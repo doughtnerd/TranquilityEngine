@@ -23,16 +23,17 @@ describe("partition stats (ADR 0786 §1.7, T30)", () => {
       loader: { loads: 4, failures: 0, cancels: 0, bytesLoaded: 1000 },
       frozenBodies: 2,
       hlod: { loaded: 5, drawn: 3, bytes: 500 },
+      recycle: { made: 4, parked: 6, reused: 5, refused: 1, pooled: 2 },
     });
     expect(out).toBe(same);
-    expect(out).toEqual({ unloaded: 10, loading: 2, loaded: 5, active: 4, cellsPending: 5, framesOverBudget: 7, frameMs: 0, poolMisses: 3, bytesResident: 6500, assetsInUse: 6, assetsIdle: 2, loadFailures: 1, frozenBodies: 2, hlodLoaded: 5, hlodDrawn: 3 });
+    expect(out).toEqual({ unloaded: 10, loading: 2, loaded: 5, active: 4, cellsPending: 5, framesOverBudget: 7, frameMs: 0, poolMisses: 3, bytesResident: 6500, assetsInUse: 6, assetsIdle: 2, loadFailures: 1, frozenBodies: 2, hlodLoaded: 5, hlodDrawn: 3, recycleReused: 5, recycleMade: 4, recycleRefused: 1, recyclePooled: 2 });
     expect([service.poolMisses, service.bytesResident]).toEqual([3, 6500]); // the service's own counters agree
     refreshPartitionStats(out, { service, pool: { hits: 0, misses: 0, dropped: 0, pooledBytes: 0, outstanding: 0 }, residency: null, loader: null, frozenBodies: 0 });
-    expect([out.bytesResident, out.assetsInUse, out.assetsIdle, out.hlodLoaded, out.hlodDrawn]).toEqual([0, 0, 0, 0, 0]);
+    expect([out.bytesResident, out.assetsInUse, out.assetsIdle, out.hlodLoaded, out.hlodDrawn, out.recycleReused, out.recyclePooled]).toEqual([0, 0, 0, 0, 0, 0, 0]);
   });
 
   it("makes the Profiler's rows", () => {
-    const s = { ...createPartitionStats(), active: 4, loaded: 5, loading: 2, unloaded: 10, cellsPending: 5, frameMs: 1.234, framesOverBudget: 7, bytesResident: 3 * 1024 * 1024, assetsInUse: 6, assetsIdle: 2, poolMisses: 3, loadFailures: 1, frozenBodies: 2, hlodLoaded: 5, hlodDrawn: 3 };
+    const s = { ...createPartitionStats(), active: 4, loaded: 5, loading: 2, unloaded: 10, cellsPending: 5, frameMs: 1.234, framesOverBudget: 7, bytesResident: 3 * 1024 * 1024, assetsInUse: 6, assetsIdle: 2, poolMisses: 3, loadFailures: 1, frozenBodies: 2, hlodLoaded: 5, hlodDrawn: 3, recycleReused: 5, recycleMade: 4, recycleRefused: 1, recyclePooled: 2 };
     expect(partitionStatsRows(s)).toEqual([
       { label: "cells active", value: "4", detail: "5 loaded, 2 loading, 10 unloaded" },
       { label: "cells pending", value: "5" },
@@ -42,6 +43,7 @@ describe("partition stats (ADR 0786 §1.7, T30)", () => {
       { label: "load failures", value: "1" },
       { label: "frozen bodies", value: "2" },
       { label: "HLOD proxies drawn", value: "3", detail: "5 loaded" },
+      { label: "instances recycled", value: "5", detail: "2 parked, 4 made, 1 refused" },
     ]);
   });
 });

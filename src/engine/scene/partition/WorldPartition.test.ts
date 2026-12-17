@@ -41,6 +41,33 @@ const HLOD_CELLS: HlodCellRecord[] = [
 
 const toBase64 = (b: Uint8Array): string => Buffer.from(b).toString("base64");
 
+/** A cell whose one actor group is an instance of the recycled vendor prefab (T35). */
+function vendorEntry(key: CellKey, id: string, x: number): Uint8Array {
+  const pose = [{ component: "engine.Transform", field: "position", value: [x, 0, 0] }];
+  const actors = { format: "myco.scene@6", groups: [{ layer: 0, count: 1, bounds: [x, 0, 0, x + 1, 1, 1], nodes: [{ id, prefab: "prefabs/vendor.prefab.json", overrides: pose }] }] };
+  return writeCellEntry({ key: cellKeyText(key, true), origin: [x, 0, 0], counts: { draws: 0, lodGroups: 0, colliders: 0, shapes: 0, actors: 1 }, assets: [] }, [{ kind: "actors", bytes: enc.encode(JSON.stringify(actors)) }]);
+}
+
+/** "scenes/market.scene.json": a vendor near the origin and one far away, both recycled prefab instances. */
+async function market(): Promise<Record<string, unknown>> {
+  const archive = await writeCellArchive([
+    { key: NEAR, bytes: vendorEntry(NEAR, "v-near", 20) },
+    { key: FAR, bytes: vendorEntry(FAR, "v-far", 1300) },
+  ]);
+  const settings = { enabled: true, cellSize: 128, loadRange: 200, activateRange: 160, levels: 1 };
+  const cell = (key: CellKey, x: number): CellRecord => ({ key: cellKeyText(key, true), bounds: [x, 0, 0, x + 1, 1, 1], offset: 0, length: 0, assets: [], layers: [0] });
+  const manifest: PartitionManifest = { format: PARTITION_FORMAT, settings: { ...settings, is2D: true, physicsOrigin: [0, 0, 0] }, layers: [""], assets: [], cells: [cell(NEAR, 20), cell(FAR, 1300)], hlodCells: [], sceneHash: "test" };
+  const player = { id: "player", name: "Player", components: [{ type: "engine.Transform", data: { position: [0, 0, 0] } }, { type: "engine.StreamingSource", data: { predict: 0 } }] };
+  const vendor = { format: "myco.scene@6", nodes: [{ id: "root", name: "Vendor", components: [{ type: "engine.Transform", data: {} }, { type: "test.partition.Marker", data: {} }, { type: "engine.Streaming", data: { mode: "actor", recycle: true } }] }] };
+  return {
+    "prefabs/vendor.prefab.json": vendor,
+    "scenes/market.scene.json": { format: "myco.scene@6", settings: { partition: settings }, nodes: [player] },
+    "scenes/market.partition/partition.json": manifest,
+    "scenes/market.partition/persistent.scene.json": { format: "myco.scene@6", settings: { partition: settings }, nodes: [player] },
+    "scenes/market.partition/cells.mycocells": `data:application/octet-stream;base64,${toBase64(archive)}`,
+  };
+}
+
 async function project(): Promise<Record<string, unknown>> {
   const archive = await writeCellArchive([
     { key: NEAR, bytes: actorEntry(NEAR, "Guard", 20) },
@@ -76,7 +103,7 @@ let engine: Engine;
 beforeEach(async () => {
   made.length = 0;
   Assets.clearSources();
-  Assets.addSource(Assets.fromObject(await project()));
+  Assets.addSource(Assets.fromObject({ ...(await project()), ...(await market()) }));
   engine = await Engine.create({ headless: true, bootstrap: { worlds: [{ name: "Main" }] } });
 });
 afterEach(() => {
@@ -183,6 +210,17 @@ describe("WorldPartition (ADR 0786 §1.7, T28)", () => {
     const runs: number[] = [];
     for (let k = 0; k < 5; k++) runs.push((await allocationsIn(ours, run)).filter(([at]) => !at.startsWith("runtime.ts:now:")).reduce((n, [, bytes]) => n + bytes, 0));
     expect(Math.min(...runs)).toBe(0);
+  });
+
+  it("counts recycled instances in stats: a vendor parked by one cell comes back for the next (T35)", async () => {
+    await SceneManager.load("scenes/market.scene.json");
+    await until(() => WorldPartition.isActive({ x: 20, y: 0, z: 0 }));
+    expect(WorldPartition.stats).toMatchObject({ recycleMade: 1, recycleReused: 0, recyclePooled: 0, recycleRefused: 0 });
+    World.require().activeScene!.children.find((n) => n.name === "Player")!.transform!.position.x = 1300;
+    await until(() => WorldPartition.isActive({ x: 1300, y: 0, z: 0 }) && WorldPartition.stats.active === 1);
+    engine.step(1 / 60);
+    expect(WorldPartition.stats).toMatchObject({ recycleMade: 1, recycleReused: 1, recyclePooled: 0, recycleRefused: 0 });
+    expect(made.filter((m) => m === "awake Vendor")).toHaveLength(1); // the same instance, never made again
   });
 
   it("streams HLOD proxies and draws them where cells aren't active (ADR 0786 §2.1, T21)", async () => {

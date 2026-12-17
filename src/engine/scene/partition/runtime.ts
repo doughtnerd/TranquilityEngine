@@ -220,6 +220,7 @@ export class PartitionRuntime {
       loader: opened.loader.stats,
       frozenBodies: 0,
       hlod: hlod ? { loaded: 0, drawn: 0, bytes: 0 } : null,
+      recycle: this.recycler.stats,
     };
     this.cells = this.manifest.cells.map((c) => {
       const b = c.bounds;
