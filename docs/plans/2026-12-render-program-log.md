@@ -962,3 +962,15 @@
 - **Flaky:** `viewVisibilitySteadyFrame.test.ts` "allocates nothing in apply" failed 1 run in 3 alone (16 KB once
   over 20,000 frames, attributed to `apply`), passing 2 of 3; V8 re-optimisation under load, to recheck at the end.
 - **Checks:** typecheck clean after merge; 614 of 615 tests in 62 files (the flake above).
+
+## 2026-12-17: no-GPU program merged the render finish (0785)
+
+- Planar debug views drawn; planar views one LOD coarser (`levelOffset`, never culls by it); warm-set `decals` and
+  `planar` (a hidden 1 mm zero-opacity box per decal look); thick transmission's GLSL path (PCSS depth textures, point
+  cubes; checked with naga's GLSL 450 front end only) and local VSM thickness; the sun VSM thickness now also reads in
+  mask mode.
+- **Owner:** bind the PCF colour-metric copy on WebGL2 (one texture unit per shadowed light) so thick transmission works
+  without soft shadows; the decal warm box heuristic.
+- **Owner instruction (same day):** nothing that renders runs in the cloud session; e2e, captures and bakes become
+  laptop commands.
+- **Checks:** typecheck clean after merge; 165 tests in 13 files.
