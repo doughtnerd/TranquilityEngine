@@ -52,6 +52,8 @@ import { worldLightmaps } from "../lightmaps/worldLightmaps";
 import { EVERYTHING } from "../../core/layers";
 import { setLightLayers } from "./layerMasks";
 import { feedsLight, manyLightsFeed, manyLightsRunning } from "./manyLightsFeed";
+import { lightmapsInactive } from "./lightmapPlugin";
+import { addGiLight, beginGiLights, endGiLights } from "./giLightFeed";
 import { anyManyLightsView, setManyLightsAreas } from "./manyLightsMaterial";
 import { setVirtualShadowRequests, virtualShadowRequest, virtualShadowsRun, type BabylonVirtualShadowRequest } from "./virtualShadowTask";
 import { virtualShadowTier } from "../lights/virtualShadowRules";
@@ -466,6 +468,7 @@ export class BabylonLighting implements LightingContributions {
     const areasFed = this.manyLights && this.areasFeedable();
     setManyLightsAreas(this.scene, areasFed);
     this.shapedAreas = false;
+    const giLights = beginGiLights(this.scene);
     for (let i = 0; i < worldLights.length; i++) {
       const l = worldLights[i]!;
       const slotted = l.type !== "area" || this.areaLit.has(l);
@@ -479,6 +482,8 @@ export class BabylonLighting implements LightingContributions {
         if (this.resolved.sun) this.applySun(entry.light);
         main = entry.light;
       }
+      // ADR 0784 §4: while GI lights the world, it lights with the same lights (the sun as the sky set it).
+      if (giLights && on) addGiLight(giLights, l.type, entry.light, l.castShadows, l === sun);
       // ADR 0699: a shadow-casting Light keeps its shadow map while it's off, undrawn, as it keeps its light (see `parked`):
       // otherwise turning it on (a lantern lit at dusk, a station's lights) recompiled every material it lights.
       // ADR 0783: a clustered light has no shadow map (under the many-lights pass a shadow-casting one is traced instead).
@@ -559,6 +564,7 @@ export class BabylonLighting implements LightingContributions {
       parked.mapSize = localShadowMapSize(e.type, mapSize);
       shadows.push(parked);
     }
+    endGiLights(giLights);
     setVirtualShadowRequests(this.scene, vsmTier, tier.shadowDistance, vsmRequests.end());
     this.selectContactShadows(world, camera, sun, tier.contactShadows);
     setAreaShapes(this.scene, this.shapedAreas);
@@ -834,7 +840,8 @@ export class BabylonLighting implements LightingContributions {
     // A Light that's off stays enabled at zero intensity, so its material variants stay (see `parked`).
     // ADR 0690 §1: a `baked` light's light is in the lightmaps (lightmapped meshes) and the light probes (the rest), so
     // once the World draws with lightmaps it lights nothing at runtime. Before a bake it lights as a real-time light.
-    const on = l.isActiveAndEnabled && slotted && !(l.bakeMode === "baked" && worldLightmaps(world).active);
+    // ADR 0784 §8: while dynamic GI lights the world the lightmaps aren't read, so a `baked` light is live again.
+    const on = l.isActiveAndEnabled && slotted && !(l.bakeMode === "baked" && worldLightmaps(world).active && !lightmapsInactive(this.scene));
     if (!light.isEnabled()) light.setEnabled(true);
     if (!on) {
       light.intensity = 0;

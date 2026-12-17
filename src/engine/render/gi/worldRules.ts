@@ -1,0 +1,125 @@
+/**
+ * The rules of GI's world lighting (ADR 0784 §4–§5), in KSL: compiled into the kernels (`worldKernels.ts`) and run as
+ * JavaScript by the tests and by the CPU where it must agree with them. Renderer-neutral, no Babylon. Internal: not
+ * public API.
+ *
+ * - **Radiance in one word** (`giPackRadiance`): each channel's log2, 11, 11 and 10 bits over `GI_RADIANCE_STOPS` stops
+ *   from `2^GI_RADIANCE_LOW` (64, 64 and 32 steps a stop: at most 1.1 % and 2.2 % apart), so a voxel face and a probe
+ *   texel cost 4 bytes, half of `rgba16float`. Below the floor is black.
+ * - **A light's falloff** (`giLightFalloff`): Babylon's physical falloff, `1 / d²` (its PBR default), times the
+ *   windowing glTF's `KHR_lights_punctual` gives a light with a range, `clamp(1 − (d / range)⁴, 0, 1)²` (Karis,
+ *   "Real Shading in Unreal Engine 4", SIGGRAPH 2013 course notes p. 12), so a light's influence ends at its range as
+ *   the world light grid assumes. A spot's cone is `smoothstep(cos outer, cos inner, cos θ)`.
+ * - **Sampling lights** (`giReservoirTake`): a weighted reservoir of one over a cell's lights (Chao, "A General
+ *   Purpose Unequal Probability Sampling Plan", Biometrika 1982; Efraimidis and Spirakis 2006 for the weighted form),
+ *   the same rule 0783's `samplingMath.ts` uses, written here because `render/gi/` may not import
+ *   `render/manyLights/` (the guard in `engine/tests/domainImports.test.ts`).
+ * - **Toroidal addresses** (`giWrap`) and the faces' normals (`giFaceNormal`, ±X, ±Y, ±Z as `layout.ts`' slabs).
+ */
+import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
+
+/** The radiance word's floor, as a power of two, and the stops it spans. */
+export const GI_RADIANCE_LOW = -16;
+export const GI_RADIANCE_STOPS = 32;
+
+export const GI_WORLD_RULES: ShaderSource = shaderSource(/* KSL */ `
+CONST(KF, GI_RADIANCE_LOW) = ${GI_RADIANCE_LOW.toFixed(1)};
+CONST(KF, GI_RADIANCE_STOPS) = ${GI_RADIANCE_STOPS.toFixed(1)};
+
+// One channel's code over bits' range (max code m): 0 is black, 1..m the stops above the floor.
+FN(KU, giRadianceCode, KF c, KF m) {
+  if (c <= exp2(GI_RADIANCE_LOW)) {
+    return 0u;
+  }
+  VAR(KF, code) = floor((log2(c) - GI_RADIANCE_LOW) / GI_RADIANCE_STOPS * (m - 1.0) + 1.5);
+  return KU(clamp(code, 1.0, m));
+}
+
+FN(KF, giRadianceValue, KU code, KF m) {
+  if (code == 0u) {
+    return 0.0;
+  }
+  return exp2((KF(code) - 1.0) / (m - 1.0) * GI_RADIANCE_STOPS + GI_RADIANCE_LOW);
+}
+
+// RGB radiance (non-negative) as one word: red in bits 0-10, green 11-21, blue 22-31.
+FN(KU, giPackRadiance, KV3 c) {
+  VAR(KU, r) = giRadianceCode(c.x, 2047.0);
+  VAR(KU, g) = giRadianceCode(c.y, 2047.0);
+  VAR(KU, b) = giRadianceCode(c.z, 1023.0);
+  return r | (g << 11u) | (b << 22u);
+}
+
+FN(KV3, giUnpackRadiance, KU w) {
+  return KV3(giRadianceValue(w & 2047u, 2047.0), giRadianceValue((w >> 11u) & 2047u, 2047.0), giRadianceValue(w >> 22u, 1023.0));
+}
+
+// A punctual light's falloff at distance d: 1 / d² (at least 1 cm away), windowed to 0 at range (no window: range <= 0).
+FN(KF, giLightFalloff, KF d, KF range) {
+  VAR(KF, inverseSquare) = 1.0 / max(d * d, 0.0001);
+  if (range <= 0.0) {
+    return inverseSquare;
+  }
+  VAR(KF, x) = d / range;
+  VAR(KF, w) = clamp(1.0 - x * x * x * x, 0.0, 1.0);
+  return inverseSquare * w * w;
+}
+
+// A spot's cone at the cosine of the angle off its axis.
+FN(KF, giSpotCone, KF cosAngle, KF cosOuter, KF cosInner) {
+  return smoothstep(cosOuter, max(cosInner, cosOuter + 0.0001), cosAngle);
+}
+
+// Whether the sphere (centre, radius) reaches the box [lo, hi].
+FN(KB, giSphereTouchesBox, KV3 centre, KF radius, KV3 lo, KV3 hi) {
+  VAR(KV3, gap) = max(max(lo - centre, centre - hi), KV3(0.0));
+  return dot(gap, gap) <= radius * radius;
+}
+
+// The toroidal slot of whole coordinate v in a ring of n.
+FN(KI, giWrap, KI v, KI n) {
+  return ((v % n) + n) % n;
+}
+
+// Face f's outward normal: +X, -X, +Y, -Y, +Z, -Z.
+FN(KV3, giFaceNormal, KU f) {
+  VAR(KU, axis) = f / 2u;
+  VAR(KF, s) = 1.0 - 2.0 * KF(f % 2u);
+  if (axis == 0u) {
+    return KV3(s, 0.0, 0.0);
+  }
+  if (axis == 1u) {
+    return KV3(0.0, s, 0.0);
+  }
+  return KV3(0.0, 0.0, s);
+}
+
+// The face of a voxel a ray in direction d sees on axis (0, 1, 2): the one facing back along d.
+FN(KU, giFaceFacing, KV3 d, KU axis) {
+  VAR(KF, c) = d.x;
+  if (axis == 1u) {
+    c = d.y;
+  }
+  if (axis == 2u) {
+    c = d.z;
+  }
+  return axis * 2u + select(0u, 1u, c > 0.0);
+}
+
+// A hash of x to [0, 1) (PCG's final permutation, O'Neill 2014).
+FN(KF, giHash, KU x) {
+  VAR(KU, state) = x * 747796405u + 2891336453u;
+  VAR(KU, word) = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+  return KF((word >> 22u) ^ word) / 4294967296.0;
+}
+
+// A weighted reservoir of one: whether candidate weight w replaces the pick, given the sum so far (w included) and u in [0, 1).
+FN(KB, giReservoirTake, KF weightSum, KF w, KF u) {
+  return w > 0.0 && u * weightSum < w;
+}
+
+// The share of a voxel clipmap's faces relit this frame: face index i is in phase when i mod period is phase.
+FN(KB, giInPhase, KU i, KU period, KU phase) {
+  return (i % max(period, 1u)) == phase;
+}
+`);

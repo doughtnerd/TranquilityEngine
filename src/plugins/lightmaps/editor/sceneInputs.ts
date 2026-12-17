@@ -11,6 +11,7 @@ import type { World } from "../../../engine/core/World";
 import { srgbToLinear } from "../../../engine/core/colorSpace";
 import { Environment, Light, MeshRenderer, ReflectionProbe, type LightAreaShape } from "../../../engine/render/components";
 import { lightIntensityScale } from "../../../engine/render/exposure";
+import { materialColors } from "../../../engine/render/gi/materialColors";
 import { hashBakeInputs, lightInput, rendererInput, type HashedInput, type HashedMaterial } from "../../../engine/render/lightmaps/inputHash";
 import type { LightmapSettings } from "../../../engine/render/lightmaps/settings";
 import { lightmapNodeKey } from "../../../engine/render/lightmaps/worldLightmaps";
@@ -74,15 +75,6 @@ export function materialSettingsOf(path: string): MaterialSettings | null {
   } catch {
     return null;
   }
-}
-
-/** A material asset's albedo and emission in linear RGB, as the bake reads them (its constant colours). */
-export function materialColors(m: MaterialSettings): { albedo: [number, number, number, number]; emission: [number, number, number] } {
-  const k = m.emissionIntensity;
-  return {
-    albedo: [srgbToLinear(m.color.r), srgbToLinear(m.color.g), srgbToLinear(m.color.b), m.color.a],
-    emission: [srgbToLinear(m.emission.r) * k, srgbToLinear(m.emission.g) * k, srgbToLinear(m.emission.b) * k],
-  };
 }
 
 /** A renderer's material slots as the hash reads them: each assigned material asset's path and colours. */

@@ -39,8 +39,8 @@ import { isMainModule } from "../isMainModule.mjs";
 /** The gate's limits. */
 export const THRESHOLDS = Object.freeze({ counts: 0.03, cpuP50: 1.25, gpuP95: 1.1, pairedFloor: 0.03, trianglesSpread: 1.5 });
 
-/** What must match for two reports to be compared (`shadows` and `lights`: a run that set them, ADR 0782 §10, 0783 §11). */
-const SAME = ["bench", "path", "frames", "tier", "backend", "size", "dynamic", "shadows", "lights"];
+/** What must match for two reports to be compared (`shadows`, `lights`, `gi`, `reflections`: a run that set them, ADR 0782 §10, 0783 §11, 0784 §12). */
+const SAME = ["bench", "path", "frames", "tier", "backend", "size", "dynamic", "shadows", "lights", "gi", "reflections"];
 
 /** Output ÷ internal per axis of each upscaling mode (ADR 0780 §1.2, FSR 2's ratios; `render/upscaling.ts`). */
 const RATIOS = Object.freeze({ native: 1, nativeAA: 1, quality: 1.5, balanced: 1.7, performance: 2, ultraPerformance: 3 });
@@ -306,7 +306,7 @@ export function formatStationComparison(result) {
 // --- The shadow and many-lights stations (ADR 0782 §10, 0783 §11) ------------------------------------------------------
 
 /** The benches that are feature stations (`FeatureStation.ts`): seven views, the feature on and off, in pairs. */
-export const FEATURE_BENCHES = Object.freeze(["shadows", "lights"]);
+export const FEATURE_BENCHES = Object.freeze(["shadows", "lights", "gi"]);
 /** What must match for two feature-station reports to be compared. */
 const FEATURE_SAME = ["bench", "path", "views", "tier", "upscaling", "backend", "size", "dynamic"];
 /**
@@ -317,6 +317,15 @@ const FEATURE_SAME = ["bench", "path", "views", "tier", "upscaling", "backend", 
 export const FEATURE_LIMITS = Object.freeze({
   shadows: Object.freeze({ passPrefix: "virtualShadows", stepsMs: 2.2, stepViews: Object.freeze(["plaza", "walk", "car"]) }),
   lights: Object.freeze({ passPrefix: "manyLights", stepsMs: 4.0, stepViews: Object.freeze(["plaza", "walk", "car"]), flatness: 0.15 }),
+  // ADR 0784 §10's diffuse total (field, voxel lighting, world probes, screen probes, gather, filter), §12's stations 9–11.
+  gi: Object.freeze({ passPrefix: "gi", stepsMs: 3.5, stepViews: Object.freeze(["plaza", "walk", "car"]), turnFrames: 16, followFrames: 20 }),
+});
+
+/** Each feature's sides when the report names none, what it needs, and which counters its container gate holds. */
+const FEATURE_TEXT = Object.freeze({
+  shadows: { labels: { on: "vsm", off: "cascades" }, needs: "virtual shadow maps need", counters: "page", adr: "0782 §8" },
+  lights: { labels: { on: "sampled", off: "clustered" }, needs: "the many-lights pass needs", counters: "light table, grid or page", adr: "0783 §10" },
+  gi: { labels: { on: "gi", off: "off" }, needs: "global illumination needs", counters: "field instance, merged brick or traced probe", adr: "0784 §11" },
 });
 
 /** A feature station's views by name, in order (the report's `views`, or none). */
@@ -348,7 +357,8 @@ function sideStat(report, side, view, read) {
 export function compareFeatureStation(report, baseline, { profile, thresholds = THRESHOLDS, limits = FEATURE_LIMITS } = {}) {
   const which = profile ?? (report.software ? "software" : "hardware");
   const feature = report.bench;
-  const label = report.labels ?? (feature === "shadows" ? { on: "vsm", off: "cascades" } : { on: "sampled", off: "clustered" });
+  const text = FEATURE_TEXT[feature];
+  const label = report.labels ?? text.labels;
   const views = viewNames(report);
   const checks = [];
   const notes = [];
@@ -373,13 +383,13 @@ export function compareFeatureStation(report, baseline, { profile, thresholds = 
     }
   }
 
-  // Gate 2 (container): the feature's counters at fixed poses. Not in the frame stats yet (ADR 0782 §8, 0783 §10).
-  skipped.push({ gate: "counters", reason: `the frame stats carry no ${feature === "shadows" ? "page" : "light table, grid or page"} counters yet (ADR ${feature === "shadows" ? "0782 §8" : "0783 §10"}), so they can't be held within ±${Math.round(thresholds.counts * 100)}%` });
+  // Gate 2 (container): the feature's counters at fixed poses. Not in the frame stats yet (ADR 0782 §8, 0783 §10, 0784 §11).
+  skipped.push({ gate: "counters", reason: `the frame stats carry no ${text.counters} counters yet (ADR ${text.adr}), so they can't be held within ±${Math.round(thresholds.counts * 100)}%` });
 
   // The owner's gates need both features able to run, and GPU time.
   const blocked =
     report.backend !== "webgpu"
-      ? `${feature === "shadows" ? "virtual shadow maps" : "the many-lights pass"} need WebGPU and this run drew with ${String(report.backend).toUpperCase()}: both sides drew alike`
+      ? `${text.needs} WebGPU and this run drew with ${String(report.backend).toUpperCase()}: both sides drew alike`
       : which === "software"
         ? "software rendering: its times say nothing of GPU cost (the container's gates are the counters and CPU time)"
         : null;
@@ -414,7 +424,14 @@ export function compareFeatureStation(report, baseline, { profile, thresholds = 
   };
   const limit = limits[feature];
   if (feature === "shadows") paired(`${label.on} no worse than ${label.off}`, views, "p95");
-  else {
+  else if (feature === "gi") {
+    // GI costs what it costs: its gates are its budget and how fast it follows (ADR 0784 §12), not a paired race.
+    const counters = `the frame stats carry no pending-brick counter yet (ADR 0784 §11)`;
+    skipped.push({ gate: "no pending bricks in clipmap 0 (car)", reason: counters });
+    const reference = "it needs reference mode (ADR 0784 §12), which isn't built yet";
+    if (views.includes("turn")) skipped.push({ gate: `turn: ≤ ${limit.turnFrames} frames to 90 % of the reference`, reason: reference });
+    if (views.includes("neon")) skipped.push({ gate: `neon: ≤ ${limit.followFrames} frames for the street to follow a sign`, reason: reference });
+  } else {
     paired(`${label.on} no slower than ${label.off}`, views.includes("avenue") ? ["avenue"] : [], "p50");
     // Flatness: the avenue's cost with the lights sampled against the plaza's.
     if (blocked) skipped.push({ gate: "avenue flat", reason: blocked });

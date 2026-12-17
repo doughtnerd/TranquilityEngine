@@ -189,6 +189,25 @@ describe("a frame of the field", () => {
     expect(new Set(made.bufferWrites.map((w) => w.label))).toEqual(new Set(["distanceField.uniforms"]));
   });
 
+  it("tells a pass that follows its bricks (GI's voxel surface, T22) which frame merged which bricks, and where", () => {
+    const { field, table } = running();
+    table.add(at(1, 1, 1), { source: BOX, localBox: UNIT, coverage: 1, flags: 0, material: NONE });
+    const merge = field.merge;
+    expect(merge.frame).not.toBe(merge.latest);
+    field.encodeFrame(encoder().e, { eye: [0, 1, 0], cut: true });
+    expect(merge.frame).toBe(merge.latest);
+    expect([...merge.clipmapBricks]).toEqual([4096, 4096, 0, 0]);
+    expect((merge.bricks as unknown as { label: string }).label).toBe("distanceField.bricks");
+    expect((merge.instances as unknown as { label: string }).label).toBe("distanceField.instances");
+    expect(merge.voxels[1]).toBeCloseTo(merge.voxels[0]! * 2);
+    expect(merge.origins[0]! * merge.voxels[0]!).toBeLessThan(0); // the clipmap is around the eye
+    field.encodeFrame(encoder().e, { eye: [0, 1, 0], cut: false });
+    field.encodeFrame(encoder().e, { eye: [0, 1, 0], cut: false });
+    field.encodeFrame(encoder().e, { eye: [0, 1, 0], cut: false });
+    expect(merge.frame).not.toBe(merge.latest); // a steady frame merged nothing
+    expect(field.merge).toBe(merge);
+  });
+
   it("uploads only the instance rows that changed", () => {
     const { field, table, made } = running();
     const rows = [0, 1, 2].map((i) => table.add(at(i, 1, 1), { source: BOX, localBox: UNIT, coverage: 1, flags: 0, material: NONE }));

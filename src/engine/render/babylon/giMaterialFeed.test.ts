@@ -1,0 +1,101 @@
+// ADR 0784 §4 (T24): each field instance row gets the colours its renderer draws: a material asset's colour and
+// emission, a script's Material values and property overrides over them, terrain rows a dull ground; a steady frame
+// changes nothing, and a script changing a colour changes the row the next frame.
+import { afterEach, describe, expect, it } from "vitest";
+import { Assets, Color, Engine, GameObject, Material } from "../../index";
+import type { DistanceField } from "../distanceField";
+import { GI_MATERIAL } from "../gi/layout";
+import { MeshRenderer } from "../components";
+import { DistanceFieldFeed } from "./distanceFieldFeed";
+import { GiMaterialFeed, TERRAIN_ALBEDO } from "./giMaterialFeed";
+
+const engines: Engine[] = [];
+const feeds: GiMaterialFeed[] = [];
+afterEach(() => {
+  for (const e of engines.splice(0)) e.dispose();
+  for (const f of feeds.splice(0)) f.dispose();
+  Material._resetShared();
+  Assets.clearSources();
+});
+
+const silentField = { setInstances() {}, setMeshField() {}, setHeightmap() {} } as unknown as DistanceField;
+
+async function setup() {
+  const engine = await Engine.create({ headless: true });
+  engines.push(engine);
+  Assets.addSource(
+    Assets.fromObject({
+      "red.material.json": { format: "myco.material@1", color: "#ff0000" },
+      "glow.material.json": { format: "myco.material@1", color: "#000000", emission: "#ffffff", emissionIntensity: 4 },
+    }),
+  );
+  const rows = new DistanceFieldFeed(silentField, 64);
+  const gi = new GiMaterialFeed();
+  feeds.push(gi);
+  const frame = () => {
+    rows.update(engine.world);
+    gi.update(rows);
+  };
+  return { engine, rows, gi, frame };
+}
+
+const albedo = (gi: GiMaterialFeed, row: number) => [0, 1, 2].map((i) => +gi.table.f32[row * GI_MATERIAL.WORDS + GI_MATERIAL.ALBEDO + i]!.toFixed(3));
+const emission = (gi: GiMaterialFeed, row: number) => [0, 1, 2].map((i) => +gi.table.f32[row * GI_MATERIAL.WORDS + GI_MATERIAL.EMISSIVE + i]!.toFixed(3));
+
+function cube(material = "") {
+  const r = GameObject.create("cube").addComponent(MeshRenderer);
+  r.mesh = "builtin:cube";
+  r.material = material;
+  return r;
+}
+
+describe("GI's material feed (ADR 0784 §4, T24)", () => {
+  it("gives each row its renderer's material colour and emission, white for the default material", async () => {
+    const { gi, frame } = await setup();
+    cube();
+    cube("red.material.json");
+    cube("glow.material.json");
+    frame();
+    expect(albedo(gi, 0)).toEqual([1, 1, 1]);
+    expect(albedo(gi, 1)).toEqual([1, 0, 0]);
+    expect(albedo(gi, 2)).toEqual([0, 0, 0]);
+    expect(emission(gi, 2)).toEqual([4, 4, 4]);
+    expect(emission(gi, 0)).toEqual([0, 0, 0]);
+  });
+
+  it("changes nothing on a steady frame, and follows a script's Material and property overrides", async () => {
+    const { gi, frame } = await setup();
+    const r = cube("red.material.json");
+    frame();
+    gi.table.takeChanges();
+    frame();
+    expect(gi.table.changedCount).toBe(0);
+
+    Material.shared("red.material.json").setColor("color", Color.from("#00ff00"));
+    frame();
+    expect(albedo(gi, 0)).toEqual([0, 1, 0]);
+    expect(gi.table.changedCount).toBe(1);
+    gi.table.takeChanges();
+
+    r.setMaterialProperty("emission", Color.from("#ffffff"));
+    frame();
+    expect(emission(gi, 0)).toEqual([1, 1, 1]);
+
+    r.material = "glow.material.json";
+    frame();
+    expect(albedo(gi, 0)).toEqual([0, 0, 0]);
+  });
+
+  it("gives a row left by its renderer the terrain's dull ground", async () => {
+    const { engine, gi, frame } = await setup();
+    const a = cube("red.material.json");
+    cube("red.material.json");
+    frame();
+    GameObject.destroy(a.node);
+    engine.step(1 / 60); // destruction lands at the frame's end
+    frame();
+    // The row the destroyed renderer held is free (or terrain): not red.
+    expect(albedo(gi, 0)).toEqual([TERRAIN_ALBEDO, TERRAIN_ALBEDO, TERRAIN_ALBEDO]);
+    expect(albedo(gi, 1)).toEqual([1, 0, 0]);
+  });
+});

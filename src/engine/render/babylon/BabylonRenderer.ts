@@ -90,6 +90,7 @@ import { DefaultLayerSweep } from "./layerMasks";
 import { setOverdrawView } from "./overdrawView";
 import { ClusterDebugView, clusterIdView } from "./clusterDebugView";
 import { distanceFieldFrame, sceneDistanceField } from "./distanceFieldTask";
+import { giWorldFrame } from "./giWorldTask";
 import { fieldDebugMode, GiDebugView } from "./giDebugView";
 import { VirtualShadowDebugView, virtualShadowDebugMode } from "./virtualShadowDebugView";
 import { virtualShadowCounters } from "./virtualShadowTask";
@@ -647,6 +648,7 @@ export class BabylonRenderer {
     // ADR 0784 §8, §11: the global distance field (WebGPU, GI on, or a field view shown); its counters only while read.
     const fieldView = this.policy.sceneView && first && fieldDebugMode(this.policy.debugView) !== null ? this.policy.debugView : "none";
     distanceFieldFrame(this.scene, world, fieldView, engine.frameId - this.diagnosticsFrame < 60);
+    giWorldFrame(this.scene, world, engine.frameId - this.diagnosticsFrame < 60); // ADR 0784 §4: GI over the field
     const fieldDebug = fieldView !== "none" ? (this.fieldDebug ??= GiDebugView.of(this.scene)) : null;
     // ADR 0782 (T18): the virtual shadow maps' debug views, on the scene view's camera, drawn over it after the frame.
     const vsmView = this.policy.sceneView && first && virtualShadowDebugMode(this.policy.debugView) !== null ? this.policy.debugView : "none";

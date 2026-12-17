@@ -52,7 +52,13 @@
 // Bench flags (passed to the page; see samples/nightcity/scripts/bench/benchFlags.ts): --bench path|poses,
 // --modes native[,…], --size WxH, --tier NAME, --dynamic 0|1, --warmup N, --frames N, --settle N, --samples N,
 // --station clusters|shadows|lights, --pairs N, --clusters ab|on|off, --shadows ab|vsm|cascades,
-// --lights ab|sampled|clustered, --still N, --turn N.
+// --lights ab|sampled|clustered, --gi ab|off|low|medium|high, --reflections off|medium|high, --still N, --turn N.
+//
+// The GI station (ADR 0784 §12): `--station gi` runs stations 8–17 (signs, plaza, walk, car, turn, neon, wet, garage,
+// cut, fog) with GI at a level and off (`--gi ab`: medium and off; one side: --gi off|low|medium|high), and gates the GI
+// steps' GPU total within §10's 3.5 ms at the plaza, the walk and the car; its counters, the car's pending bricks and the
+// turn's and the neon block's frames to 90 % of the reference are skipped with their reason until the frame stats and
+// reference mode carry them. The page side (FeatureStation.ts and a public GI switch) is still to come.
 // Capture mode (images for correctness, never timing; capture.mjs): `--capture DIR` writes PNGs of the path at fixed
 // frames, a pair each (frame F and F + 1), in a browser on this machine's GPU as --open does, with features turned off one
 // at a time: --at F1,F2,… (path frames of --frames, default 1800), --warm N (frames driven along the path before each,
@@ -86,9 +92,11 @@ const PREFIX = "[nightcity-bench]";
 // --- Options ----------------------------------------------------------------------------------------------------------
 
 const DIRTY_FLAGS = ["--count", "--steady", "--max-light-rebuilds", "--max-marks", "--max-define-work", "--stack", "--wait-warm", "--quiet"];
-const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn", "shadows", "lights"];
-/** The stations (`--station`): the cluster station (ADR 0781 §9), the shadow (0782 §10) and many-lights (0783 §11) ones. */
-const STATIONS = ["clusters", "shadows", "lights"];
+const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn", "shadows", "lights", "gi", "reflections"];
+/** The stations (`--station`): the cluster station (ADR 0781 §9), the shadow (0782 §10), many-lights (0783 §11) and GI (0784 §12) ones. */
+const STATIONS = ["clusters", "shadows", "lights", "gi"];
+/** Each feature station's side flag and its values (`ab`: both, on its station only). */
+const SIDE_FLAGS = { shadows: ["vsm", "cascades"], lights: ["sampled", "clustered"], gi: ["off", "low", "medium", "high"] };
 
 /** The command line as options. Throws on a bad one. */
 export function parseArgs(argv) {
@@ -155,16 +163,20 @@ export function parseArgs(argv) {
   if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error("--port is a whole number from 0 to 65535");
   if (o.page.bench && o.page.bench !== "path" && o.page.bench !== "poses") throw new Error("--bench is path or poses");
   if (o.page.size && !/^\d+x\d+$/i.test(o.page.size)) throw new Error("--size is WxH, such as 2560x1440");
-  if (o.page.station !== undefined && !STATIONS.includes(o.page.station)) throw new Error("--station is clusters, shadows or lights");
+  if (o.page.station !== undefined && !STATIONS.includes(o.page.station)) throw new Error("--station is clusters, shadows, lights or gi");
   if (o.page.clusters !== undefined && !["ab", "on", "off"].includes(o.page.clusters)) throw new Error("--clusters is ab, on or off");
   if (o.page.shadows !== undefined && !["ab", "vsm", "cascades"].includes(o.page.shadows)) throw new Error("--shadows is vsm or cascades (ab: both, on --station shadows)");
   if (o.page.lights !== undefined && !["ab", "sampled", "clustered"].includes(o.page.lights)) throw new Error("--lights is sampled or clustered (ab: both, on --station lights)");
+  if (o.page.gi !== undefined && !["ab", ...SIDE_FLAGS.gi].includes(o.page.gi)) throw new Error("--gi is off, low, medium or high (ab: medium and off, on --station gi)");
+  if (o.page.reflections !== undefined && !["off", "medium", "high"].includes(o.page.reflections)) throw new Error("--reflections is off, medium or high");
   if (o.page.station === undefined && ["pairs", "clusters", "still", "turn"].some((k) => o.page[k] !== undefined)) throw new Error("--pairs, --clusters, --still and --turn belong to a --station");
   if (o.page.station !== "clusters" && o.page.clusters !== undefined) throw new Error("--clusters belongs to --station clusters");
-  if (o.page.station === undefined && (o.page.shadows === "ab" || o.page.lights === "ab")) throw new Error("--shadows ab and --lights ab belong to --station shadows and --station lights (on the path, run each setting and compare)");
-  if (o.page.station === "shadows" && o.page.lights !== undefined) throw new Error("--station shadows compares shadows: drop --lights");
-  if (o.page.station === "lights" && o.page.shadows !== undefined) throw new Error("--station lights compares lights: drop --shadows");
-  if (o.page.station === "clusters" && (o.page.shadows !== undefined || o.page.lights !== undefined)) throw new Error("--station clusters compares clusters: drop --shadows and --lights");
+  if (o.page.station === undefined && (o.page.shadows === "ab" || o.page.lights === "ab" || o.page.gi === "ab")) throw new Error("--shadows ab, --lights ab and --gi ab belong to --station shadows, lights and gi (on the path, run each setting and compare)");
+  if (o.page.station !== undefined) {
+    const others = Object.keys(SIDE_FLAGS).filter((k) => k !== o.page.station && o.page[k] !== undefined);
+    if (others.length) throw new Error(`--station ${o.page.station} compares ${o.page.station}: drop ${others.map((k) => `--${k}`).join(" and ")}`);
+  }
+  if (o.page.reflections !== undefined && o.page.station !== undefined && o.page.station !== "gi") throw new Error("--reflections belongs to the path, the poses or --station gi");
   if (o.page.station !== undefined && o.sample !== "nightcity") throw new Error(`--station ${o.page.station} is the night-city sample's: drop --sample`);
   for (const k of ["pairs", "still", "turn"]) if (o.page[k] !== undefined && !(Number.isInteger(Number(o.page[k])) && Number(o.page[k]) >= 1)) throw new Error(`--${k} is a whole number from 1`);
   // A station runs on a real GPU unless told how (the spec's report shape is the upscaling station's).
@@ -472,8 +484,9 @@ export function defaultBaseline(sample, r) {
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "gpu";
   const machine = r.software ? "software" : slug(r.adapter.description || `${r.adapter.vendor} ${r.adapter.architecture}` || r.adapter.webgl);
   const station = r.bench === "clusters" || FEATURE_BENCHES.includes(r.bench) ? `${r.bench}-` : "";
-  // A path run with `shadows=` or `lights=` keeps its own baseline beside the tier's (ADR 0782 §10, 0783 §11).
-  const setting = [r.shadows, r.lights].filter(Boolean).map((s) => `${s}-`).join("");
+  // A path run with `shadows=`, `lights=`, `gi=` or `reflections=` keeps its own baseline beside the tier's (ADR 0782
+  // §10, 0783 §11, 0784 §12).
+  const setting = [r.shadows, r.lights, r.gi && `gi-${r.gi}`, r.reflections && `reflections-${r.reflections}`].filter(Boolean).map((s) => `${s}-`).join("");
   return join(root, "bench", sample, `baseline-${station}${setting}${machine}.json`);
 }
 

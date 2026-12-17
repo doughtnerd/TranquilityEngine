@@ -221,10 +221,12 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     this.hardBindForSubMesh(ubo, scene, engine, subMesh);
   }
 
-  /** Whether `mesh` draws with a lightmap: a lightmapped source with UV2, in a pass that is lit. */
+  /** Whether `mesh` draws with a lightmap: a lightmapped source with UV2, in a pass that is lit, while lightmaps are read. */
   private static lit(mesh: AbstractMesh): LightmapAtlas | null {
     const atlas = sources.get(mesh);
-    return atlas && !drawsGeometryOnly(mesh.getScene()) && mesh.isVerticesDataPresent("uv2") ? atlas : null;
+    if (!atlas) return null;
+    const scene = mesh.getScene();
+    return !inactive.has(scene) && !drawsGeometryOnly(scene) && mesh.isVerticesDataPresent("uv2") ? atlas : null;
   }
 
   override prepareDefinesBeforeAttributes(defines: LightmapDefines, _scene: Scene, mesh: AbstractMesh): void {
@@ -281,6 +283,27 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
       ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { irradiance: wgsl ? APPLY_WGSL : APPLY_GLSL }), // ADR 0222
     };
   }
+}
+
+/** Scenes whose lightmaps aren't read (ADR 0784 §8: dynamic GI lights them). */
+const inactive = new WeakSet<Scene>();
+
+/**
+ * ADR 0784 §8: whether `scene`'s lightmaps are read. Dynamic GI sets them inactive while it lights the world (its
+ * diffuse replaces the bake's), and active again when it stops (a tier change, `indirectLighting: "baked"`): every
+ * material is marked dirty, so its effect drops or regains `MYCO_LIGHTMAP` with no rebuild of the batches. A no-op
+ * when nothing changes.
+ */
+export function setLightmapsInactive(scene: Scene, value: boolean): void {
+  if (inactive.has(scene) === value) return;
+  if (value) inactive.add(scene);
+  else inactive.delete(scene);
+  scene.markAllMaterialsAsDirty(Constants.MATERIAL_AllDirtyFlag);
+}
+
+/** Whether `scene`'s lightmaps are inactive (`setLightmapsInactive`). */
+export function lightmapsInactive(scene: Scene): boolean {
+  return inactive.has(scene);
 }
 
 /** Whether a material can draw lightmaps: a PBR one, or a multi-material with at least one. */

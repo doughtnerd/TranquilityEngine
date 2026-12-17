@@ -38,8 +38,13 @@ export interface FieldRules {
 
 /** The world's lighting (§4–§5): voxel lighting and world probes, once a frame. */
 export interface WorldLightingRules {
-  /** Voxels per axis of each voxel-lighting clipmap (48, 64, 80). */
+  /**
+   * Voxels per axis of each voxel-lighting clipmap: `voxelsPerBrick` a field brick (8 field voxels), so a lighting
+   * voxel nests in the field's bricks and scrolls with them (48, 48, 64; ADR 0784 §9 said 48, 64, 80, wave 3 lead).
+   */
   readonly voxelSize: number;
+  /** Lighting voxels per field brick along an axis (3 at `low`, 2 above: 4 field voxels a lighting voxel at High). */
+  readonly voxelsPerBrick: number;
   /** Sampled local lights a face takes a frame (`voxelLights`). */
   readonly voxelLights: number;
   /** World probes per clipmap per axis (x, y, z). */
@@ -128,9 +133,9 @@ const FIELD: Readonly<Record<Exclude<GiSetting, "off">, FieldRules>> = {
 const MANY_LIGHTS_FIELD: FieldRules = fieldRules(128, 64, atlasPages(2));
 
 const WORLD: Readonly<Record<Exclude<GiSetting, "off">, WorldLightingRules>> = {
-  low: Object.freeze({ voxelSize: 48, voxelLights: 1, probeGrid: Object.freeze([24, 12, 24] as const), probesPerFrame: 1024, probeRays: 32 }),
-  medium: Object.freeze({ voxelSize: 64, voxelLights: 2, probeGrid: Object.freeze([32, 16, 32] as const), probesPerFrame: 2048, probeRays: 32 }),
-  high: Object.freeze({ voxelSize: 80, voxelLights: 4, probeGrid: Object.freeze([32, 16, 32] as const), probesPerFrame: 4096, probeRays: 64 }),
+  low: Object.freeze({ voxelSize: 48, voxelsPerBrick: 3, voxelLights: 1, probeGrid: Object.freeze([24, 12, 24] as const), probesPerFrame: 1024, probeRays: 32 }),
+  medium: Object.freeze({ voxelSize: 48, voxelsPerBrick: 2, voxelLights: 2, probeGrid: Object.freeze([32, 16, 32] as const), probesPerFrame: 2048, probeRays: 32 }),
+  high: Object.freeze({ voxelSize: 64, voxelsPerBrick: 2, voxelLights: 4, probeGrid: Object.freeze([32, 16, 32] as const), probesPerFrame: 4096, probeRays: 64 }),
 };
 
 const GATHER: Readonly<Record<"medium" | "high", GatherRules>> = {
