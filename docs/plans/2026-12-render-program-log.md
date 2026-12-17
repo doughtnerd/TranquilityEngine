@@ -734,3 +734,24 @@
   wired into the renderer's many-lights path). The export leaves out `.sdf` when the baked v8 file carries every field.
 - **Merge:** `BabylonRenderer.ts` merged with W2-A cleanly; typecheck clean; 70 tests across both sides pass.
 - **Follow-up:** remove the "Clusters Off" twin from the generator and station scene.
+
+## 2026-12-17: no-GPU program W3-B merged (0783 T19/T23/T26, 0782 T21, ADR 0789)
+
+- **T19:** extra-lobe materials (`MYCO_MANY_LIGHTS_RATIO`) multiply each container light's shadow by the pass's ratio
+  (the whole light, not only the lobes: those lobes change the base layer per light; owner to review). Shadow-casting
+  point and spot lights join the container only while some camera reads the pass.
+- **T23:** area lights in the pass: fed only while every lit area light can go (a cookie or layer mask keeps them all
+  forward), 2×2 cell picking from the visible-list mask, traced to a point in the cell, shaded with the engine's LTC
+  tables in a storage buffer. The LTC addressing is WGSL-only and untested on the CPU.
+- **Bench:** `FeatureStation` (`station=shadows`, `station=lights`, on/off pairs), `BenchPath` `shadows=`/`lights=`,
+  `compareFeatureStation`, per-station baselines; the generator adds `BenchStations` and an inactive "Light Avenue" of
+  1,000 point lights; the "Clusters Off" twin and its 59 files are gone. Public switches `Graphics.virtualShadows` and
+  `Graphics.manyLights` recorded as ADR 0789 (built, awaiting acceptance).
+- **Tiers:** the night city sets `virtualShadows` (Low off) and `manyLights` (off, off, medium, high).
+- **Jitter:** surface rebuild and march take this frame's jitter (`cameraJitter`); direction tested against a model of
+  the rasterizer, to confirm on a GPU (`lightsTrace` capture).
+- **Owner:** ADR 0789; a cap on shadowed local lights off the pass so the generator's `LOCAL_SHADOWS` can be on; the
+  whole-light ratio.
+- **Laptop:** `npm run bench:nightcity -- --station shadows --update-baseline` and `--station lights
+  --update-baseline` once per machine, then without; path A/B with `--shadows cascades` / `--lights clustered`.
+- **Checks:** typecheck clean; 396 tests in 27 files; 61 node bench tests; naga validates the seven kernels.
