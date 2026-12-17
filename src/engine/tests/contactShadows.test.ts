@@ -115,7 +115,11 @@ describe("contact shadows in lit materials (ADR 0688)", () => {
           // Light i's factor goes in just before Babylon adds its shadow to the totals.
           const at = f.indexOf(`mycoContactFactor(${cast}(${i}), mycoContact,`);
           expect(at).toBeGreaterThan(0);
-          expect(f.slice(at).search(/aggShadow\s*\+=\s*shadow/)).toBeLessThan(200);
+          // Other factors on the same light (cloud shadow, many lights' ratio) may sit between, nothing else.
+          const between = f.slice(at, at + f.slice(at).search(/aggShadow\s*\+=\s*shadow/));
+          for (const line of between.split("\n").slice(1)) {
+            if (line.trim()) expect(line).toMatch(/^\s*#|shadow\s*\*=/);
+          }
         }
         expect(f).toContain(language === "wgsl" ? "uniforms.mycoContactLights" : "mycoContactLights);");
         expect(f).toContain(language === "wgsl" ? "textureLoad(mycoContactMask" : "texelFetch(mycoContactMask");
