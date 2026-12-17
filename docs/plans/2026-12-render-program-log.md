@@ -891,3 +891,16 @@
 - **Not built:** render-texture cookies (per-slot mip rendering), thick transmission (needs `skinMaterial.ts`), the
   alpha decal's emissive copy, the planar views.
 - **Checks:** typecheck clean after merge; 411 tests in 41 files; naga on the GI, area fetch and planar sample.
+
+## 2026-12-17: no-GPU program merged 0786 contracts and wave 1 (T1–T11)
+
+- **Built:** partition types, cell file and archive, grid, buffer pool, settings and components, service and
+  sources, asset residency, render origin maths, crowd lanes/grid/sim and palettes, HLOD `merged` builder.
+- **T8 (D12):** f64 `tPos`/`tWorld`; `worldMatrix` keeps an f32 copy (navigation's `worldMatrixAt(): Float32Array`
+  is frozen; one line there lets the copy go). Cost +12 B a node for positions, +128 B for matrices, a 16-float copy
+  per recompute. Written positions read back exactly; replication's `put` compares the written value.
+- **Merge fix:** IK's `worldPose.ts` read the f32 matrix and lost bit-equality with `Transform`; it now reads
+  `worldMatrix64` with `Transform`'s scratch types.
+- **Not done:** the `gpuKernels/binning.ts` move (clusters were busy); spikes S1–S4 (timing, GPU); record defaults kept.
+- **Checks:** typecheck clean; 2,851 tests in 226 files (every test touching transforms, plus net, partition, crowds,
+  HLOD).
