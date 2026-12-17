@@ -683,6 +683,50 @@ alpha. Also to check on GPU: the mask's orientation in the debug views (top-left
 poqpoq Sundial (above); Blender EEVEE's shadow tracing (`eevee_shadow_tracing.bsl.hh`, ideas only); Jimenez,
 "Next Generation Post Processing in Call of Duty: Advanced Warfare", SIGGRAPH 2014 (interleaved gradient noise).
 
+## As built: wave 4
+
+Local lights, built without a GPU as wave 3 was (KSL rules tested as JavaScript, every VSM module's WGSL and the lit
+material's local-mask code validated with naga 31, wiring tested on NullEngine or a recording device).
+
+- **T22, local maps (§1).** `vsm/pageMath.ts` makes a local map's world-to-clip (`localClip`, `spotClip`,
+  `pointClip`: a square frustum per map, depth 0 at `LOCAL_NEAR` (0.05 m) and 1 at the range, point faces in
+  `cubeFace` order) from a typed-array pose (`LOCAL_POSE`), and its mip-0 texel (`localTexel`). A box's pages in a
+  local map are `vsmLocalBounds` (KSL): the part of the box in front of the light's plane (corners and the edges'
+  crossings), within its range, clamped to the map; `vsmBoxBounds` takes it for local maps, so invalidation and pair
+  culling no longer take a whole face for a box behind it. Marking (§2) and the coarse last mip were already in place.
+- **T23, slots, maps and masks (§2, §5, §7).** `vsm/locals.ts`: `VsmLocalLights` (the frame's drawn shadowed local
+  lights), `VsmViewLocals` (a view's 16 slots through `VirtualShadowSlots`; candidates are the lights whose sphere's
+  box the view sees, `localScreenRect`, by distance to the sphere; each slot's rectangle in depth texels and depth
+  range for marking's tiles), `VsmLocalMaps` (the union of every view's slotted lights as `VsmLocalState`s, a light's
+  pages invalidated when its pose, range, angle or kind changed). The task works every view's slots out when the
+  frame begins, so all views' lights have maps before the first view marks. The projection writes each tile's slots
+  into a `rg32uint` local mask, 4 bits a slot (`vsmLocalPack`/`vsmLocalUnpack`, `vsm/rules.ts`): the footprint's mip
+  or coarser, the normal bias of `VsmLight.normalBias` plus `normalBias` texels, then SMRT toward the light's sphere
+  (`vsmLocalTanHalf`, the cone clamped to `VSM_MAX_LOCAL_CONE_DEGREES`, 30°; rays and steps the tier's `localRays`,
+  `localSteps`) or the 3 × 3 PCF. `VsmLight`'s two pad words carry the slot's softness and normal bias. Lit materials
+  read their light's slot of the mask at `lightShadow` (`mycoVsmSlots0/1`: the slot of each of the mesh's first eight
+  lights, −1 none).
+- **T24, the lighting rig.** Under `Graphics.virtualShadows` on WebGPU, shadow-casting spot and point lights get a
+  VSM request and no Babylon shadow map; a parked light drops its map. A local light's softness is SMRT's sphere,
+  `sourceRadius × shadowSoftness / 0.3` (`PHYSICAL_SOFTNESS`), for `pcss` on a tier with soft shadows, point lights
+  included (SMRT has no cube-map limit); otherwise PCF.
+- **Capacities.** `LOCAL_LIGHTS` 16 maps at once for all views together (page-table memory, §9): a second view's other
+  lights past it are lit unshadowed. A light without a range reaches `LOCAL_MAX_RANGE` (1 km).
+- **For 0783.** `VsmBuffers.requests` is the port for sample-driven page requests (T20): a pass may set bits for a
+  view's lights between `markView` and `encodeView`. Under `manyLights` (T22) the task gives marking empty slot
+  rectangles and the projection no slots, keeping the maps.
+- **Not built in wave 4:** the forward lookup for local lights (`vsm/receiver.ts` has the sun only): blended draws,
+  and draws into a target of another size (probes), light spot and point lights unshadowed under virtual shadows. A
+  light that is off drops its maps (its pages are drawn again when it comes back on). Per-light page counters.
+
+**To tune on GPU:** `VSM_MAX_LOCAL_CONE_DEGREES`; `LOCAL_NEAR`; the local normal bias (texels and the one-texel step
+toward the light); the local rays and steps per tier; the 16-light map capacity; the slot rectangles' widening.
+Also check: point faces' seams, spot frustum edges, a light behind and beside the camera, a moving light's pages
+redrawn, a slot traded with hysteresis.
+
+**References for wave 4:** Unreal Engine's VSM documentation (local lights: a map with mips per spot light, six per
+point light, pages invalidated when the light moves; SMRT for local lights toward the source radius).
+
 ## References
 
 - **Unreal Engine documentation:**
