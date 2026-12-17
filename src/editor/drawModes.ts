@@ -50,7 +50,8 @@ const MODES: readonly { mode: DebugView; label: string; title: string; clusters?
  * they can't be chosen, the distance field views `fieldReason` (`fieldViewsUnavailable`: WebGPU with r8unorm storage
  * textures), the virtual shadow maps views `vsmReason` (`virtualShadowViewsUnavailable`: WebGPU, a tier with virtual
  * shadow maps), the many-lights views and reference mode `lightsReason` (`manyLightsViewsUnavailable`: WebGPU, a tier
- * that samples its local lights), dynamic GI's views and reference mode `giReason` (ADR 0784 §11).
+ * that samples its local lights), dynamic GI's views and reference mode `giReason` (`giViewsUnavailable`: WebGPU, GI on
+ * for the scene, a tier with GI and TAA; ADR 0784 §11).
  */
 export function drawModeChoices(clusterReason: string | null, fieldReason: string | null, vsmReason: string | null, lightsReason: string | null, giReason: string | null = null): DrawModeChoice[] {
   return MODES.map((m) => {

@@ -171,6 +171,13 @@ export class FakeViewportAdapter implements ViewportAdapter {
     return this.manyLightsViewsReason;
   }
 
+  /** What `giViewsUnavailable` answers (null: dynamic GI's debug views can be shown, as on WebGPU with GI and TAA). */
+  giViewsReason: string | null = null;
+
+  giViewsUnavailable(): string | null {
+    return this.giViewsReason;
+  }
+
   bakeReflectionProbe(_probe: ReflectionProbe): Promise<ArrayBuffer> {
     return this.bakeResult instanceof Error ? Promise.reject(this.bakeResult) : Promise.resolve(this.bakeResult);
   }

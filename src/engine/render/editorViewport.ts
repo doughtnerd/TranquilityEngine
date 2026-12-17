@@ -178,6 +178,12 @@ export interface EditorViewport {
    * reason until the renderer's editor tools have loaded.
    */
   manyLightsViewsUnavailable(): string | null;
+  /**
+   * Why dynamic GI's debug views and reference mode (ADR 0784 §11) can't be shown, as a sentence for the View menu, or
+   * null when they can: WebGPU, GI on, a scene that doesn't keep its bake, a tier with GI and TAA. A reason until the
+   * renderer's editor tools have loaded.
+   */
+  giViewsUnavailable(): string | null;
 
   // --- Queries (canvas CSS pixels, origin top-left) ------------------------------------------
   /** The grid as drawn, or null. */
@@ -261,6 +267,8 @@ export interface ViewportAdapter {
   virtualShadowViewsUnavailable(): string | null;
   /** Why the many-lights debug views can't be shown, or null (`EditorViewport.manyLightsViewsUnavailable`). */
   manyLightsViewsUnavailable(): string | null;
+  /** Why dynamic GI's debug views can't be shown, or null (`EditorViewport.giViewsUnavailable`). */
+  giViewsUnavailable(): string | null;
 }
 
 /**
@@ -479,6 +487,11 @@ export class ViewportHandle implements EditorViewport {
   manyLightsViewsUnavailable(): string | null {
     const a = this.live(false);
     return a ? a.manyLightsViewsUnavailable() : "The renderer hasn't started yet.";
+  }
+
+  giViewsUnavailable(): string | null {
+    const a = this.live(false);
+    return a ? a.giViewsUnavailable() : "The renderer hasn't started yet.";
   }
 
   // --- Queries -----------------------------------------------------------------------------------
