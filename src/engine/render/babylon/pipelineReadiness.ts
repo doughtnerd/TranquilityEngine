@@ -86,6 +86,8 @@ export class PipelineReadiness {
   private warmedSubsurface: string | null = null;
   /** The tier (`pipelineTierKey`) whose pipelines were last warmed again for hair's depth prepass (ADR 0691 §3). */
   private warmedHairPrepass: string | null = null;
+  /** The tier (`pipelineTierKey`) whose pipelines were last warmed again with the planar receivers on (ADR 0785 §1.3). */
+  private warmedPlanar: string | null = null;
   /** When a frame was last drawn. */
   private lastFrameAt = -Infinity;
   private disposed = false;
@@ -244,6 +246,17 @@ export class PipelineReadiness {
   hairPrepassRuns(): void {
     if (this.warmedHairPrepass === this.warmedTier) return;
     this.warmedHairPrepass = this.warmedTier;
+    void this.warmer.rewarm();
+  }
+
+  /**
+   * ADR 0785 §1.3, ADR 0698: the planar receivers are on (every lit material's `MYCO_PLANAR` variant). The first time per
+   * tier, everything warmed so far is warmed again; the renderer keeps the receivers on while the warm-up draws content
+   * with a planar probe, so those draws compile the variant before the probe's first frame needs it.
+   */
+  planarReceiversRun(): void {
+    if (this.warmedPlanar === this.warmedTier) return;
+    this.warmedPlanar = this.warmedTier;
     void this.warmer.rewarm();
   }
 

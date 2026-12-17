@@ -6,7 +6,6 @@
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
-import { defaultGraphics } from "../../core/graphics";
 import { Graphics } from "../Graphics";
 import { emptyPlanarDebugSlot, PLANAR_DEBUG_COLORS, reservePlanarDebugBoxes } from "../planarDebug";
 import type { PlanarDebugCamera } from "./framePasses";
@@ -80,7 +79,7 @@ const viewOf = (texture: unknown) => texture;
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe("planar reflections' debug views (ADR 0785, T25)", () => {
-  afterEach(() => Graphics._apply(defaultGraphics().quality));
+  afterEach(() => Graphics._apply("High"));
 
   it("says why they can't be shown: off WebGPU, or on a tier without planar reflections", () => {
     const babylon = new NullEngine();

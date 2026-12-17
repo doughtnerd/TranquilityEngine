@@ -19,7 +19,7 @@ import { Assets, Engine, GameObject, PlanarReflectionProbe, SceneManager, Vector
 import type { CameraView } from "../render/babylon/cameraView";
 import type { PlanarDebugCamera } from "../render/babylon/framePasses";
 import { BabylonFrame } from "../render/babylon/frameGraph";
-import { drawsInPlanarViews, leaveOutOfPlanarViews, planarReceiverView, setPlanarReceivers } from "../render/babylon/planarReceiver";
+import { drawsInPlanarViews, leaveOutOfPlanarViews, planarReceiverView, setPlanarReceivers, warmPlanarReceivers } from "../render/babylon/planarReceiver";
 import { PlanarReflectionsFeature } from "../render/babylon/planarReflections";
 import "../render/babylon/viewValues";
 import { Graphics } from "../render/Graphics";
@@ -384,12 +384,13 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
     await draw();
     await draw(); // the onDemand probe's view is now kept from the frame before
     // The graph isn't built here (its build is stubbed): record and run each view's cull as Babylon's graph does.
-    type Cull = FrameGraphTask & { kept: readonly unknown[]; _frameGraph: { _currentProcessedTask: unknown }; _execute(): void };
+    type Cull = FrameGraphTask & { kept: readonly unknown[]; _execute(): void };
     const culls = [named<Cull>("planar0_0Cull"), named<Cull>("planar0_1Cull")];
     for (const cull of culls) {
-      cull._frameGraph._currentProcessedTask = cull;
+      const graph = (cull as unknown as { _frameGraph: { _currentProcessedTask: unknown } })._frameGraph;
+      graph._currentProcessedTask = cull;
       cull.record();
-      cull._frameGraph._currentProcessedTask = null;
+      graph._currentProcessedTask = null;
       cull._execute();
     }
     const out: PlanarDebugCamera = { slots: [], count: 0, atlas: null };
@@ -440,6 +441,30 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
 });
 
 describe("the planar receivers' shader (ADR 0785 §1.3)", () => {
+  it("compiles in while the warm-up draws content with a planar probe, and out after it, unless the scene has probes (ADR 0698)", async () => {
+    const engine = nullEngine("wgsl");
+    const scene = new Scene(engine);
+    try {
+      const box = CreateBox("b", { size: 1 }, scene);
+      warmPlanarReceivers(scene, true);
+      expect((await shaderText(new PBRMaterial("warming", scene), box)).defines).toContain("#define MYCO_PLANAR");
+      warmPlanarReceivers(scene, false);
+      expect((await shaderText(new PBRMaterial("warmed", scene), box)).defines).not.toContain("MYCO_PLANAR");
+      // Probes live: the warm-up ending leaves the receivers on, and marks nothing dirty.
+      setPlanarReceivers(scene, true);
+      warmPlanarReceivers(scene, true);
+      const dirty = vi.spyOn(scene, "markAllMaterialsAsDirty");
+      warmPlanarReceivers(scene, false);
+      expect(dirty).not.toHaveBeenCalled();
+      expect((await shaderText(new PBRMaterial("live", scene), box)).defines).toContain("#define MYCO_PLANAR");
+      setPlanarReceivers(scene, false);
+      expect(dirty).toHaveBeenCalledTimes(1);
+    } finally {
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+
   for (const language of ["wgsl", "glsl"] as const) {
     it(`${language}: compiles in only while the scene has planar probes, after the reflection, without stranding a ;`, async () => {
       const engine = nullEngine(language);

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Component } from "../core/Component";
 import { component } from "../core/registry";
 import { Engine, GameObject } from "../index";
-import { MeshRenderer } from "./components";
+import { MeshRenderer, PlanarReflectionProbe } from "./components";
 import { liveWarmContent } from "./liveWarmContent";
 
 @component("test.LiveWarmFader")
@@ -50,5 +50,15 @@ describe("liveWarmContent", () => {
     const meshes = liveWarmContent(engine.world).meshes;
     expect(meshes).toHaveLength(1);
     expect(meshes[0].blended).toBe(true);
+  });
+
+  it("says whether an enabled planar probe is there, for its receivers' variant (ADR 0785 §1.3)", async () => {
+    const engine = await Engine.create({ headless: true });
+    engines.push(engine);
+    expect(liveWarmContent(engine.world).planar).toBeFalsy();
+    const probe = GameObject.create("mirror").addComponent(PlanarReflectionProbe);
+    expect(liveWarmContent(engine.world).planar).toBe(true);
+    probe.enabled = false;
+    expect(liveWarmContent(engine.world).planar).toBeFalsy();
   });
 });

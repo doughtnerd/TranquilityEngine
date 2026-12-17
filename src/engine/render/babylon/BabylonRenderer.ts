@@ -68,7 +68,7 @@ import { LIGHTS_2D_QUALITY } from "../../core/graphics";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMaterials2D } from "./materials2D";
 import { eagerFeature, lazyFeature, type BabylonFeatureHost, type FeatureSyncContext } from "./feature";
-import { PLANAR_SPEC } from "./planarReceiver"; // also gives every PBR material the planar receiver (ADR 0785 §1.3)
+import { PLANAR_SPEC, warmPlanarReceivers } from "./planarReceiver"; // also gives every PBR material the planar receiver (ADR 0785 §1.3)
 import { SYNC_PHASES, type SyncPhase } from "../renderFeatures";
 import { BabylonQuadBatches } from "./quadBatches";
 import { BabylonDecals } from "./decals";
@@ -187,6 +187,8 @@ export class BabylonRenderer {
   private lightsDebug: ManyLightsDebugView | null = null;
   private giDebug: GiViewDebug | null = null;
   private planarDebug: PlanarDebugView | null = null;
+  /** ADR 0785 §1.3, ADR 0698: content warmed (a load's set, an activation's) had a planar probe: warm-ups draw the receivers' variant. */
+  private warmsPlanar = false;
   /** ADR 0784 §11: the frame the diagnostics were last read (the Profiler or Stats open): the field's counters are read back only within a second of it. */
   private diagnosticsFrame = -1e9;
   private clearColor: Color4;
@@ -322,6 +324,7 @@ export class BabylonRenderer {
   warmUp(set: WarmContent, onProgress?: (done: number, total: number) => void): Promise<void> {
     // Each feature builds its own warm items (ADR 0130); a lazy one that hasn't loaded is loaded first (ADR 0154).
     const { items, later } = this.features.warm(set, () => !this.disposed);
+    this.warmsPlanar ||= !!set.planar; // ADR 0785 §1.3: its receivers' variant, while the warm-up draws
     return this.readiness?.warm([...set.meshes, ...items], later, onProgress) ?? Promise.resolve(); // a thumbnail renderer draws nothing hidden
   }
 
@@ -336,6 +339,7 @@ export class BabylonRenderer {
     if (!readiness || this.disposed) return Promise.resolve();
     const content = liveWarmContent(world);
     const { items, later } = this.features.warm(content, () => !this.disposed);
+    this.warmsPlanar ||= !!content.planar;
     void readiness.warmUnwarmed([...content.meshes, ...items], later);
     return readiness.ready({ what: `World "${world.name}"'s activation`, deadlineAt, lighting: false, hidden: () => world._surfaceHidden });
   }
@@ -700,6 +704,10 @@ export class BabylonRenderer {
         this.frame.hairPrepass = hairPrepassFrame(this.scene, Graphics.tier.hairQuality, readiness?.warming ?? false);
         if (this.frame.hairPrepass === "run") readiness?.hairPrepassRuns();
         this.frame.drawUndrawnShadows = readiness?.warming ?? false; // ADR 0699
+        // ADR 0785 §1.3, ADR 0698: the planar receivers' variant while the warm-up draws content with a planar probe.
+        const planarWarm = this.warmsPlanar && (readiness?.warming ?? false);
+        warmPlanarReceivers(this.scene, planarWarm);
+        if (planarWarm) readiness?.planarReceiversRun();
         this.frame.render(views, this.lighting.shadows(), this.casters.items, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
         return this.frame.ready;
       };

@@ -10,11 +10,13 @@ import type { Component } from "../../../engine/core/Component";
 import { Mat4 } from "../../../engine/core/math";
 import type { World } from "../../../engine/core/World";
 import type { BabylonFeature, BabylonFeatureFactory, DrawnNode, FeatureSyncContext } from "../../../engine/render/babylon/feature";
+import type { WarmItem, WarmParts } from "../../../engine/render/babylon/warmUp";
 import { type Camera, SpriteRenderer } from "../../../engine/render/components";
 import { DECAL_AFFECTS_ALL, type DecalBatch, type DecalHost, type DecalLook } from "../../../engine/render/decals";
 import type { QuadBatch, QuadBatchHost, QuadMask } from "../../../engine/render/quadBatches";
 import { spriteFrame, type SpriteFrame } from "../../../engine/render/spriteFrame";
 import { Assets } from "../../../engine/scene/Assets";
+import type { WarmContent, WarmDecal } from "../../../engine/scene/warmUp";
 import type { GameObject } from "../../../engine/core/GameObject";
 import { splitSpriteRef } from "../../../engine/scene/importSettings";
 import { wholeOrder } from "../../../engine/core/wholeOrder";
@@ -276,6 +278,46 @@ export class DecalRenderer implements BabylonFeature {
     }
   }
 
+  /**
+   * ADR 0698, ADR 0785 §6: one warm item per decal look the content's DecalProjectors draw (their saved data), so a
+   * DBuffer decal's, a graph decal's and an emissive graph's copy's pipelines are made before play draws them.
+   */
+  warm(content: WarmContent): WarmItem[] {
+    const items: WarmItem[] = [];
+    const keys = new Set<string>();
+    for (const data of content.decals ?? []) {
+      const look = savedLook(data);
+      const key = `decal|${lookKey(look)}`;
+      if (keys.has(key)) continue;
+      keys.add(key);
+      items.push({ key, build: (_at, position) => this.warmBatch(key, look, position) });
+    }
+    return items;
+  }
+
+  /**
+   * A batch of `look` holding one decal: a box of `WARM_DECAL_SIZE` at `position` (just past the camera's near plane),
+   * with no opacity, so the DBuffer pass (or the decal queue) draws it and makes its pipeline while nothing shows.
+   * Handed over again until its look has loaded: an alpha graph decal's emissive copy is made once its graph is found
+   * to emit (`BabylonDecals`), and is drawn from then on.
+   */
+  private warmBatch(key: string, look: DecalLook, position: { readonly x: number; readonly y: number; readonly z: number }): WarmParts {
+    const batch = this.host.decals.createBatch(`warm:${key}`, look);
+    const s = WARM_DECAL_SIZE;
+    const matrix = new Float32Array([s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, position.x, position.y, position.z, 1]);
+    const place = () => batch.setInstances(1, matrix, WARM_COLOR, WARM_UV, WARM_ANGLES);
+    batch.setVisible(true);
+    place();
+    return {
+      meshes: [],
+      ready: () => {
+        place();
+        return batch.loaded();
+      },
+      dispose: () => batch.dispose(),
+    };
+  }
+
   loaded(): boolean {
     return this.ready;
   }
@@ -308,6 +350,12 @@ export const createDecalsFeature: BabylonFeatureFactory = (host) =>
   new DecalRenderer({ decals: host.decals, quads: host.quads, pixelsPerUnit: () => host.settings.render.pixelsPerUnit, viewCamera: () => host.viewCamera() });
 
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+/** A warm decal's box, in metres: small enough to cover next to nothing, with an inverse the shader can project through. */
+const WARM_DECAL_SIZE = 1e-3;
+/** A warm decal's colour: no opacity, so whatever it covers is unchanged (the pipeline doesn't depend on the value). */
+const WARM_COLOR = new Float32Array([1, 1, 1, 0]);
+const WARM_UV = new Float32Array([1, 1, 0, 0]);
+const WARM_ANGLES = new Float32Array([Math.cos(Math.PI / 3), Math.cos(Math.PI / 2)]);
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
 /** A pooled decal's box (or pivot frame) in world space into `out`: through its parent's world matrix when it has one. False when the parent is gone. */
@@ -330,11 +378,31 @@ function distanceFade(m: Float64Array, eye: readonly [number, number, number] | 
   return range > 0 ? Math.min(1, (far - d) / range) : 1;
 }
 
+/** What of a projector makes its look. */
+type LookFields = Pick<
+  DecalProjector,
+  "material" | "texture" | "blend" | "affectsAlbedo" | "affectsNormal" | "affectsMask" | "normalBlend" | "normalMap" | "maskMap" | "roughness" | "metallic"
+>;
+const LOOK_FIELDS: readonly (keyof LookFields)[] = ["material", "texture", "blend", "affectsAlbedo", "affectsNormal", "affectsMask", "normalBlend", "normalMap", "maskMap", "roughness", "metallic"];
+const BLENDS: readonly string[] = ["alpha", "multiply", "additive"];
+let defaults: DecalProjector | null = null;
+
+/** The look a projector with this saved data draws (a warm set's `WarmDecal`): a field missing or of another type has its default. */
+function savedLook(data: WarmDecal): DecalLook {
+  const d = (defaults ??= new DecalProjector());
+  const fields: Record<string, unknown> = {};
+  for (const name of LOOK_FIELDS) {
+    const value = data[name];
+    fields[name] = typeof value === typeof d[name] && (name !== "blend" || BLENDS.includes(value as string)) ? value : d[name];
+  }
+  return projectorLook(fields as LookFields);
+}
+
 /**
  * A projector's look (ADR 0785 §6.7). Only alpha decals change the surface's channels in the DBuffer, so the channel
  * fields join the look (and split batches) for alpha decals alone; a multiply or additive decal's look is as before.
  */
-function projectorLook(p: DecalProjector): DecalLook {
+function projectorLook(p: LookFields): DecalLook {
   if (p.blend !== "alpha") return { material: p.material, texture: p.texture, blend: p.blend };
   return {
     material: p.material,
