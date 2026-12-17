@@ -308,64 +308,74 @@ export function createGerstnerResult(): GerstnerResult {
   return { dx: 0, dy: 0, dz: 0, tx: 1, ty: 0, tz: 0, bx: 0, by: 0, bz: 1, vx: 0, vy: 0, vz: 0, amplitude: 0, breaking: 0 };
 }
 
-/** One wave's amplitude grown by Green's law over `depth` (KSL `mycoShoalGrowth`): `(d₀/d)^¼` with `d₀` half the wavelength, at most 2×; `a` where `depth ≥ d₀`. */
-function shoalGrowth(k: number, a: number, depth: number): number {
-  const d0 = Math.PI / Math.max(k, 1e-6);
-  if (depth >= d0) return a;
-  return a * Math.min(Math.pow(d0 / Math.max(Math.max(depth, 0), 1e-4), 0.25), MAX_SHOAL_GROWTH);
-}
+/**
+ * The shoaling of the point in `AT` (depth `AT[2]`, shore distance `AT[3]`), worked out by `shoal` for `gerstnerAt`: each
+ * wave's grown vertical amplitude and its horizontal one, and the sums and factors below. Written to arrays, not handed
+ * across calls: V8 boxes a number passed to or returned from a call it doesn't inline, seven sums a sample.
+ */
+const GROWN = new Float64Array(MAX_WAVES);
+const REACH = new Float64Array(MAX_WAVES);
+const SHOAL = new Float64Array(4);
+/** `SHOAL`: the grown sum, the scale every grown amplitude takes, the horizontal scale, the breaking amount. */
+const SUM = 0, SCALE = 1, HORIZONTAL = 2, BREAKING = 3;
 
-/** The waves' grown amplitudes summed (KSL `mycoShoalSum`). */
-function shoalSum(packed: PackedWaves, depth: number): number {
-  const d = packed.data;
+/**
+ * The shoaling (ADR 0663, 0755) at the point in `AT`, into `GROWN`, `REACH` and `SHOAL`, each step as its KSL twin:
+ * - `mycoShoalGrowth`: one wave's amplitude grown by Green's law over the depth, `(d₀/d)^¼` with `d₀` half the
+ *   wavelength, at most 2×; unchanged where `depth ≥ d₀`. `mycoShoalSum`: the grown amplitudes summed.
+ * - `mycoShoalScale`: the factor every grown amplitude is scaled by, the breaking cap on the sum, `sum ≤ 0.39 d`
+ *   (`H ≤ 0.78 d`), times the fade `smoothstep(0, mask, d)` over the last `mask` m. Exactly 1 where the sum is under the
+ *   cap and `d ≥ mask`.
+ * - `mycoShoalReach`: one wave's horizontal amplitude for its scaled vertical one, unchanged where it doesn't feel the
+ *   bottom; shallower, its steepness `k × horizontal amplitude` rises from `k × amp` toward `qTarget` (1 over the wave
+ *   count, so the summed waves just fold at the waterline, as one wave of steepness 1 does) by `1 − d/d₀`, with the
+ *   horizontal motion at most twice the vertical. The horizontal amplitudes are then scaled so their sum is at most the
+ *   shore distance.
+ * - `mycoWaveBreaking`: how far Green's law took the summed amplitude past `0.39 d`, as a fraction of `0.39 d`, clamped
+ *   to 0–1. A sum just over the cap breaks a little; at the waterline (d → 0) the waves break fully.
+ */
+function shoal(packed: PackedWaves): void {
+  const depth = AT[2], shore = AT[3];
+  const d = packed.data, n = packed.count;
   let sum = 0;
-  for (let i = 0; i < packed.count; i++) sum += shoalGrowth(d[i * WAVE_STRIDE + 2], d[i * WAVE_STRIDE + 3], depth);
-  return sum;
-}
-
-/**
- * The factor every wave's grown amplitude is scaled by (KSL `mycoShoalScale`, ADR 0755): the breaking cap on the sum,
- * `sum ≤ 0.39 d` (`H ≤ 0.78 d`), times the fade `smoothstep(0, mask, d)` over the last `mask` m. Exactly 1 where the
- * sum is under the cap and `d ≥ mask`.
- */
-function shoalScale(sum: number, depth: number, mask: number): number {
-  const d = Math.max(depth, 0);
-  const cap = BREAKING_INDEX * 0.5 * d;
-  let s = 1;
-  if (sum > cap) s = cap / sum;
-  if (d < mask) {
-    const t = Math.min(Math.max(d / mask, 0), 1);
-    s = s * (t * t * (3 - 2 * t));
+  for (let i = 0; i < n; i++) {
+    const k = d[i * WAVE_STRIDE + 2], a = d[i * WAVE_STRIDE + 3];
+    const d0 = Math.PI / Math.max(k, 1e-6);
+    const grown = depth >= d0 ? a : a * Math.min(Math.pow(d0 / Math.max(Math.max(depth, 0), 1e-4), 0.25), MAX_SHOAL_GROWTH);
+    GROWN[i] = grown;
+    sum += grown;
   }
-  return s;
-}
-
-/**
- * One wave's horizontal amplitude for vertical amplitude `amp` (KSL `mycoShoalReach`): `amp` where it doesn't feel the
- * bottom; shallower its steepness `k × horizontal amplitude` rises from `k × amp` toward `qTarget` (1 over the wave
- * count, so the summed waves just fold at the waterline, as one wave of steepness 1 does) by `1 − d/d₀`, with the
- * horizontal motion at most twice the vertical.
- */
-function shoalReach(k: number, amp: number, depth: number, qTarget: number): number {
-  const d0 = Math.PI / Math.max(k, 1e-6);
-  if (depth >= d0) return amp;
-  const d = Math.max(depth, 0);
-  let q = k * amp;
-  q = q + Math.max(qTarget - q, 0) * (1 - d / d0);
-  q = Math.min(q, 2 * k * amp);
-  return q / k;
-}
-
-/**
- * The breaking amount from the grown sum's excess over the cap at `depth` (KSL `mycoWaveBreaking`): how far Green's law
- * took the waves' summed amplitude past `0.39 d`, as a fraction of `0.39 d`, clamped to 0–1. A sum just over the cap
- * breaks a little; at the waterline (d → 0) the waves break fully.
- */
-function breakingAmount(sum: number, depth: number): number {
-  const cap = BREAKING_INDEX * 0.5 * Math.max(depth, 0);
+  const dd = Math.max(depth, 0);
+  const cap = BREAKING_INDEX * 0.5 * dd;
+  let sc = 1;
+  if (sum > cap) sc = cap / sum;
+  const mask = packed.maskDepth;
+  if (dd < mask) {
+    const t = Math.min(Math.max(dd / mask, 0), 1);
+    sc = sc * (t * t * (3 - 2 * t));
+  }
+  const qTarget = 1 / Math.max(n, 1);
+  let reach = 0;
+  for (let i = 0; i < n; i++) {
+    const k = d[i * WAVE_STRIDE + 2];
+    const amp = GROWN[i] * sc;
+    const d0 = Math.PI / Math.max(k, 1e-6);
+    let horizontal = amp;
+    if (depth < d0) {
+      let q = k * amp;
+      q = q + Math.max(qTarget - q, 0) * (1 - dd / d0);
+      q = Math.min(q, 2 * k * amp);
+      horizontal = q / k;
+    }
+    REACH[i] = horizontal;
+    reach += horizontal;
+  }
+  const room = Math.max(shore, 0);
+  SHOAL[SUM] = sum;
+  SHOAL[SCALE] = sc;
+  SHOAL[HORIZONTAL] = reach > room ? room / reach : 1;
   const excess = sum - cap;
-  if (excess <= 0) return 0;
-  return Math.min(Math.max(excess / Math.max(cap, 1e-4), 0), 1);
+  SHOAL[BREAKING] = excess <= 0 ? 0 : Math.min(Math.max(excess / Math.max(cap, 1e-4), 0), 1);
 }
 
 /**
@@ -385,25 +395,32 @@ function breakingAmount(sum: number, depth: number): number {
  * the point (the depth changes slowly next to a wavelength).
  */
 export function gerstner(packed: PackedWaves, px: number, pz: number, out: GerstnerResult = createGerstnerResult(), depth = Infinity, shore = Infinity): GerstnerResult {
+  AT[0] = px;
+  AT[1] = pz;
+  AT[2] = depth;
+  AT[3] = shore;
+  return gerstnerAt(packed, out);
+}
+
+/**
+ * Where `gerstnerAt` sums the waves: px, pz, depth, shore. Numbers handed across a call V8 doesn't inline are boxed (one
+ * allocation each), and a sample sums the waves up to seven times, so the sampler hands them over here.
+ */
+const AT = new Float64Array(4);
+
+/** `gerstner` at the point in `AT`. */
+function gerstnerAt(packed: PackedWaves, out: GerstnerResult): GerstnerResult {
+  const px = AT[0], pz = AT[1];
   const d = packed.data, om = packed.omega;
-  const qTarget = 1 / Math.max(packed.count, 1);
-  const sum = shoalSum(packed, depth);
-  const sc = shoalScale(sum, depth, packed.maskDepth);
-  let reach = 0;
-  for (let i = 0; i < packed.count; i++) {
-    const wk = d[i * WAVE_STRIDE + 2];
-    reach += shoalReach(wk, shoalGrowth(wk, d[i * WAVE_STRIDE + 3], depth) * sc, depth, qTarget);
-  }
-  const room = Math.max(shore, 0);
-  let hs = 1;
-  if (reach > room) hs = room / reach;
+  shoal(packed);
+  const sc = SHOAL[SCALE], hs = SHOAL[HORIZONTAL];
   let gx = 0, gy = 0, gz = 0, tx = 1, ty = 0, tz = 0, bx = 0, by = 0, bz = 1;
   let vx = 0, vy = 0, vz = 0, amplitude = 0;
   for (let i = 0; i < packed.count; i++) {
     const o = i * WAVE_STRIDE;
-    const wdx = d[o], wdz = d[o + 1], wk = d[o + 2], wa = d[o + 3], wph = d[o + 4];
-    const va = shoalGrowth(wk, wa, depth) * sc;
-    const ha = shoalReach(wk, va, depth, qTarget) * hs;
+    const wdx = d[o], wdz = d[o + 1], wk = d[o + 2], wph = d[o + 4];
+    const va = GROWN[i] * sc;
+    const ha = REACH[i] * hs;
     const wf = wk * (wdx * px + wdz * pz) - wph;
     const wc = Math.cos(wf), ws = Math.sin(wf), wst = wk * ha, wsv = wk * va;
     gx += wdx * ha * wc;
@@ -427,7 +444,7 @@ export function gerstner(packed: PackedWaves, px: number, pz: number, out: Gerst
   out.bx = bx; out.by = by; out.bz = bz;
   out.vx = vx; out.vy = vy; out.vz = vz;
   out.amplitude = amplitude;
-  out.breaking = breakingAmount(sum, depth);
+  out.breaking = SHOAL[BREAKING];
   return out;
 }
 
@@ -473,12 +490,57 @@ const NEAR_ENOUGH = 5e-6;
  * `shoreAt(px, pz)`, when given, is the shore distance there (ADR 0755), read right after `depthAt` at the same point.
  */
 export function sampleWaves(packed: PackedWaves, x: number, z: number, iterations = 6, depthAt?: (px: number, pz: number) => number, shoreAt?: (px: number, pz: number) => number): LocalWaterSample {
+  const lookup: WaveDepthLookup | null =
+    depthAt || shoreAt
+      ? {
+          px: 0,
+          pz: 0,
+          depth: 0,
+          shore: 0,
+          at() {
+            this.depth = depthAt ? depthAt(this.px, this.pz) : Infinity;
+            this.shore = shoreAt ? shoreAt(this.px, this.pz) : Infinity;
+          },
+        }
+      : null;
+  const out: LocalWaterSample = { height: 0, nx: 0, ny: 1, nz: 0, px: x, pz: z, vx: 0, vy: 0, vz: 0, waveHeight: 0, breaking: 0, depth: Infinity };
+  return sampleWavesInto(packed, iterations, lookup, out);
+}
+
+/**
+ * @internal Where `sampleWavesInto` reads the depth and shore distance under a rest position (a depth map): `at()` reads
+ * `px`, `pz` and sets `depth` and `shore` (Infinity for none). Fields, not arguments and results, so no number is boxed.
+ */
+export interface WaveDepthLookup {
+  px: number;
+  pz: number;
+  depth: number;
+  shore: number;
+  at(): void;
+}
+
+/**
+ * @internal `sampleWaves` written into `out`, which holds the local (x, z) asked for in `px`, `pz` on entry, with the
+ * depth from `lookup` (or none): a sampler called many times a frame (buoyancy, impacts) allocates nothing.
+ */
+export function sampleWavesInto(packed: PackedWaves, iterations: number, lookup: WaveDepthLookup | null, out: LocalWaterSample): LocalWaterSample {
+  const x = out.px, z = out.pz;
   let px = x, pz = z;
-  let depth = depthAt ? depthAt(px, pz) : Infinity;
-  let shore = shoreAt ? shoreAt(px, pz) : Infinity;
+  let depth = Infinity, shore = Infinity;
+  if (lookup) {
+    lookup.px = px;
+    lookup.pz = pz;
+    lookup.at();
+    depth = lookup.depth;
+    shore = lookup.shore;
+  }
   let settled = false, rise = 0;
   for (let i = 0; i < iterations; i++) {
-    gerstner(packed, px, pz, tmp, depth, shore);
+    AT[0] = px;
+    AT[1] = pz;
+    AT[2] = depth;
+    AT[3] = shore;
+    gerstnerAt(packed, tmp);
     const rx = px + tmp.dx - x, rz = pz + tmp.dz - z;
     // ∂(P + D)/∂px = (tx, tz), ∂(P + D)/∂pz = (bx, bz).
     const det = tmp.tx * tmp.bz - tmp.bx * tmp.tz;
@@ -495,17 +557,39 @@ export function sampleWaves(packed: PackedWaves, x: number, z: number, iteration
       px = x - tmp.dx;
       pz = z - tmp.dz;
     }
-    if (depthAt) depth = depthAt(px, pz);
-    if (shoreAt) shore = shoreAt(px, pz);
+    if (lookup) {
+      lookup.px = px;
+      lookup.pz = pz;
+      lookup.at();
+      depth = lookup.depth;
+      shore = lookup.shore;
+    }
   }
-  if (!settled) gerstner(packed, px, pz, tmp, depth, shore);
+  if (!settled) {
+    AT[0] = px;
+    AT[1] = pz;
+    AT[2] = depth;
+    AT[3] = shore;
+    gerstnerAt(packed, tmp);
+  }
   // normal = binormal × tangent
   let nx = tmp.by * tmp.tz - tmp.bz * tmp.ty;
   let ny = tmp.bz * tmp.tx - tmp.bx * tmp.tz;
   let nz = tmp.bx * tmp.ty - tmp.by * tmp.tx;
   const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
-  nx /= len; ny /= len; nz /= len;
-  return { height: tmp.dy + rise, nx, ny, nz, px, pz, vx: tmp.vx, vy: tmp.vy, vz: tmp.vz, waveHeight: 2 * tmp.amplitude, breaking: tmp.breaking, depth };
+  out.height = tmp.dy + rise;
+  out.nx = nx / len;
+  out.ny = ny / len;
+  out.nz = nz / len;
+  out.px = px;
+  out.pz = pz;
+  out.vx = tmp.vx;
+  out.vy = tmp.vy;
+  out.vz = tmp.vz;
+  out.waveHeight = 2 * tmp.amplitude;
+  out.breaking = tmp.breaking;
+  out.depth = depth;
+  return out;
 }
 
 /** The four-wave preset the editor's Create > Water uses (and a new WaterSurface starts with); mirrored in z with scenes (ADR 0164). */

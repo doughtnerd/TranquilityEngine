@@ -19,7 +19,7 @@
  * **Bindings** (group 0): params, lights, samples (read), raw (read-write), the depth, normal and reflectivity
  * textures, and the LTC tables (read).
  *
- * References: Tatarchuk et al., "MegaLights", SIGGRAPH 2025 Advances, p. 24–25 (ideas only).
+ * References: Narkowicz and Costa, "MegaLights", SIGGRAPH 2025 Advances, p. 24–25 (ideas only).
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
 import { GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";

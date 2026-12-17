@@ -71,21 +71,33 @@ interface PointState {
   seen: number;
 }
 
+/** What `check` returns with no impacts (its kept list isn't emptied: that gives V8's storage for it back each time). */
+const NONE: readonly WaterImpact[] = Object.freeze([]);
+
+/** Forgets a point not watched for `IMPACT_FORGET_AFTER` seconds (a `forEach` callback over the states: no closure). */
+function forgetStale(this: WaterImpactDetector, st: PointState, key: unknown, states: Map<unknown, PointState>): void {
+  if (Math.abs(this.sweepTime - st.seen) > IMPACT_FORGET_AFTER) states.delete(key);
+}
+
 /** Watches points on walls and hulls and reports where waves hit them (see the module comment). */
 export class WaterImpactDetector {
   private readonly state = new Map<unknown, PointState>();
   private readonly out: WaterImpact[] = [];
   private readonly pool: WaterImpact[] = [];
   private lastSweep = -Infinity;
+  /** @internal The time of the sweep running now (read by `forgetStale`). */
+  sweepTime = 0.5;
 
   /**
-   * The impacts at `points` at water time `time` (seconds). The returned array and its objects are reused by the next
+   * The impacts at `points` at water time `time` (seconds), the water at each read with `sample` (at its `x`, `z`). The returned array and its objects are reused by the next
    * call. A point fires at most once per `IMPACT_COOLDOWN`; if `time` goes backwards (a restart), cooldowns reset.
+   * Only the first `count` points are watched (all by default).
    */
-  check(points: readonly WaterImpactPoint[], sample: (x: number, z: number) => WaterImpactSample, time: number): readonly WaterImpact[] {
+  check(points: readonly WaterImpactPoint[], sample: (point: WaterImpactPoint) => WaterImpactSample, time: number, count = points.length): readonly WaterImpact[] {
     const out = this.out;
-    out.length = 0;
-    for (const p of points) {
+    let n = 0;
+    for (let i = 0; i < count; i++) {
+      const p = points[i]!;
       let st = this.state.get(p.key);
       if (!st) {
         st = { fired: -Infinity, seen: time };
@@ -93,12 +105,12 @@ export class WaterImpactDetector {
       }
       st.seen = time;
       if (time >= st.fired && time - st.fired < IMPACT_COOLDOWN) continue;
-      const w = sample(p.x, p.z);
+      const w = sample(p); // the point, not its x and z: V8 boxes a number handed across a call
       if (!(w.vy > 0 && w.height > 0)) continue;
       const strength = -((w.vx - (p.vx ?? 0)) * p.nx + (w.vz - (p.vz ?? 0)) * p.nz);
       if (!(strength > IMPACT_MIN_SPEED)) continue;
       st.fired = time;
-      const impact = (this.pool[out.length] ??= { key: null, x: 0, z: 0, nx: 0, nz: 0, height: 0, strength: 0, waveHeight: 0, size: 0 });
+      const impact = (this.pool[n] ??= { key: null, x: 0.5, z: 0.5, nx: 0.5, nz: 0.5, height: 0.5, strength: 0.5, waveHeight: 0.5, size: 0.5 });
       impact.key = p.key;
       impact.x = p.x;
       impact.z = p.z;
@@ -109,12 +121,15 @@ export class WaterImpactDetector {
       impact.waveHeight = w.waveHeight;
       const r = strength / IMPACT_REFERENCE_SPEED;
       impact.size = (r * r * Math.max(w.waveHeight, 0)) / IMPACT_REFERENCE_HEIGHT;
-      out.push(impact);
+      out[n++] = impact;
     }
     if (Math.abs(time - this.lastSweep) >= 1) {
       this.lastSweep = time;
-      for (const [key, st] of this.state) if (Math.abs(time - st.seen) > IMPACT_FORGET_AFTER) this.state.delete(key);
+      this.sweepTime = time;
+      this.state.forEach(forgetStale, this);
     }
+    if (n === 0) return NONE;
+    if (out.length !== n) out.length = n;
     return out;
   }
 }

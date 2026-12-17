@@ -23,8 +23,8 @@
  * **Bindings** (group 0): params, lights, cells, pool, lists (read), blue-noise ranks (read), samples (`MlSample`,
  * read-write), counters (`MlCountersAtomic`), and the depth, normal and reflectivity textures.
  *
- * References: Tatarchuk et al., "MegaLights", SIGGRAPH 2025 Advances, p. 14–24; Efraimidis and Spirakis 2006; Ogaki
- * 2021 (warping). Ideas only.
+ * References: Narkowicz and Costa, "MegaLights", SIGGRAPH 2025 Advances, p. 14–24; Efraimidis and Spirakis 2006;
+ * Ogaki 2021 (warping). Ideas only.
  */
 import { GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
 import type { GpuEncoder } from "../gpuKernels/commands";

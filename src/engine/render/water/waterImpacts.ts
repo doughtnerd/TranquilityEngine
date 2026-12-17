@@ -25,9 +25,9 @@ import type { GameObject } from "../../core/GameObject";
 import type { World } from "../../core/World";
 import { surfaceDepthMap, type WaterDepthMap } from "./depthMap";
 import type { WaterFootprint } from "./disturbances";
-import { WaterImpactDetector, type WaterImpactPoint, type WaterImpactSample } from "./impacts";
+import { WaterImpactDetector, type WaterImpact, type WaterImpactPoint, type WaterImpactSample } from "./impacts";
 import { WaterDisturber } from "./WaterDisturber";
-import { firstSurface, sampleSurface, waterTime, type WaterSurface } from "./WaterSurface";
+import { firstSurface, flatSample, sampleSurfaceInto, waterTime, type SurfaceQuery, type WaterSurface } from "./WaterSurface";
 import { WaterWake } from "./WaterWake";
 
 /** How far from the camera's focus (m) wall points and hulls are watched. */
@@ -87,6 +87,11 @@ interface Hull {
   seen: number;
 }
 
+/**
+ * The frame's lists are written by index and counted, never emptied: emptying a kept array (`length = 0`) gives V8's
+ * storage for it back, and the next frame's first item grows a new one. A list handed out is cut to its count, or is
+ * `NONE` when empty.
+ */
 interface ImpactState {
   wallDetector: WaterImpactDetector;
   hullDetector: WaterImpactDetector;
@@ -102,9 +107,11 @@ interface ImpactState {
   /** The points checked this frame. */
   checked: WaterImpactPoint[];
   hullPoints: WaterImpactPoint[];
+  hullCount: number;
   hulls: Map<object, Hull>;
-  /** This frame's impacts and the objects they are kept in; the previous frame's (taken) in `back`. */
+  /** This frame's impacts (`frontCount` of them) and the objects they are kept in; the previous frame's (taken) in `back`. */
   front: WaterImpactHit[];
+  frontCount: number;
   back: WaterImpactHit[];
   frontPool: WaterImpactHit[];
   backPool: WaterImpactHit[];
@@ -114,6 +121,9 @@ interface ImpactState {
 const hullOfKey = new WeakMap<object, Hull>();
 
 const states = new WeakMap<World, ImpactState>();
+
+/** What `takeWaterImpacts` returns with none. */
+const NONE: readonly WaterImpactHit[] = Object.freeze([]);
 
 function state(world: World): ImpactState {
   let s = states.get(world);
@@ -129,8 +139,10 @@ function state(world: World): ImpactState {
       cursor: 0,
       checked: [],
       hullPoints: [],
+      hullCount: 0,
       hulls: new Map(),
       front: [],
+      frontCount: 0,
       back: [],
       frontPool: [],
       backPool: [],
@@ -143,6 +155,35 @@ function state(world: World): ImpactState {
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const unit = (v: number, d: number) => (Number.isFinite(v) ? Math.min(Math.max(v, 0), 1) : d);
 const num = (v: number, d: number) => (Number.isFinite(v) ? v : d);
+/** A horizontal distance. Not `Math.hypot`: V8 doesn't inline it, so each call boxes its numbers. */
+const distance = (dx: number, dz: number): number => Math.sqrt(dx * dx + dz * dz);
+
+/**
+ * The numbers the frame's detection hands between its functions (V8 boxes a number handed across a call it doesn't
+ * inline): the surface's rest height, the water time, the focus, and a hull's centre, heading, half-axes and spray as
+ * `lay` takes them.
+ */
+const NUM = new Float64Array(11);
+const REST = 0, TIME = 1, FOCUS_X = 2, FOCUS_Z = 3, CX = 4, CZ = 5, HX = 6, HZ = 7, HALF_A = 8, HALF_B = 9, SPRAY = 10;
+
+/** The surface the detector samples this frame, and the query and samples it reuses. */
+const SAMPLING: { surface: WaterSurface | null } = { surface: null };
+const QUERY: SurfaceQuery = { x: 0.5, z: 0.5, time: 0.5 };
+const WATER = flatSample();
+const IMPACT_SAMPLE: WaterImpactSample = { height: 0.5, vx: 0.5, vy: 0.5, vz: 0.5, waveHeight: 0.5 };
+
+/** The detector's sampler: the frame's surface at the water time, heights above its rest level, in one reused sample. */
+function sampleForImpacts(p: WaterImpactPoint): WaterImpactSample {
+  QUERY.x = p.x;
+  QUERY.z = p.z;
+  const w = sampleSurfaceInto(SAMPLING.surface!, QUERY, WATER);
+  IMPACT_SAMPLE.height = w.height - NUM[REST]!;
+  IMPACT_SAMPLE.vx = w.vx;
+  IMPACT_SAMPLE.vy = w.vy;
+  IMPACT_SAMPLE.vz = w.vz;
+  IMPACT_SAMPLE.waveHeight = w.waveHeight;
+  return IMPACT_SAMPLE;
+}
 
 /**
  * Finds the frame's impacts on walls and hulls (see the module comment), replacing the frame before's. `footprints`
@@ -151,42 +192,60 @@ const num = (v: number, d: number) => (Number.isFinite(v) ? v : d);
  */
 export function detectWaterImpacts(world: World, limits: WaterQualityLimits, focus: { x: number; z: number }, footprints: readonly WaterFootprint[]): void {
   const s = state(world);
-  s.front.length = 0;
+  s.frontCount = 0;
   const surface = firstSurface(world);
   if (!surface) return;
   const time = waterTime(world);
   const e = surface.node.entity;
   const m = surface.node.transform ? world.worldMatrix(e) : IDENTITY;
   const o = surface.node.transform ? e * 16 : 0;
-  const rest = m[o + 13]!;
-  const sample = sampler(surface, time, rest);
+  NUM[REST] = m[o + 13]!;
+  NUM[TIME] = time;
+  NUM[FOCUS_X] = focus.x;
+  NUM[FOCUS_Z] = focus.z;
+  SAMPLING.surface = surface;
+  QUERY.time = time;
 
   // Walls: the map's points near the focus, a few a frame, round-robin.
   const map = surfaceDepthMap(surface);
   wallPoints(s, map, m, o);
   const near = s.near;
-  near.length = 0;
-  for (const p of s.wallPoints) if (Math.hypot(p.wx - focus.x, p.wz - focus.z) <= IMPACT_RADIUS) near.push(p);
-  const checked = s.checked;
-  checked.length = 0;
-  const n = Math.min(near.length, Math.max(0, Math.floor(limits.wallImpactPoints)));
-  if (n > 0) {
-    if (s.cursor >= near.length) s.cursor = 0;
-    for (let i = 0; i < n; i++) checked.push(near[(s.cursor + i) % near.length]!);
-    s.cursor = (s.cursor + n) % near.length;
+  let nearCount = 0;
+  const all = s.wallPoints;
+  for (let i = 0; i < all.length; i++) {
+    const p = all[i]!;
+    if (distance(p.wx - NUM[FOCUS_X]!, p.wz - NUM[FOCUS_Z]!) <= IMPACT_RADIUS) near[nearCount++] = p;
   }
-  for (const impact of s.wallDetector.check(checked, sample, time)) {
+  const checked = s.checked;
+  const n = Math.min(nearCount, Math.max(0, Math.floor(limits.wallImpactPoints)));
+  if (n > 0) {
+    if (s.cursor >= nearCount) s.cursor = 0;
+    for (let i = 0; i < n; i++) checked[i] = near[(s.cursor + i) % nearCount]!;
+    s.cursor = (s.cursor + n) % nearCount;
+  }
+  const walls = s.wallDetector.check(checked, sampleForImpacts, time, n);
+  for (let i = 0; i < walls.length; i++) {
+    const impact = walls[i]!;
     const p = s.wallByKey.get(impact.key);
-    if (p) add(s, "wall", surface.node, surface, p.wx, rest + impact.height, p.wz, impact.nx, impact.nz, impact.strength, impact.waveHeight, impact.size);
+    if (!p) continue;
+    const hit = add(s, "wall", surface.node, surface, impact);
+    if (hit) {
+      hit.x = p.wx;
+      hit.z = p.wz;
+    }
   }
 
   // Hulls: every wake, and every disturber with spray, near the focus.
-  hullPoints(world, s, footprints, focus, time);
-  for (const impact of s.hullDetector.check(s.hullPoints, sample, time)) {
+  hullPoints(world, s, footprints);
+  const hulls = s.hullDetector.check(s.hullPoints, sampleForImpacts, time, s.hullCount);
+  for (let i = 0; i < hulls.length; i++) {
+    const impact = hulls[i]!;
     const hull = hullOfKey.get(impact.key as object);
     if (!hull) continue;
-    add(s, "hull", hull.node, surface, impact.x, rest + impact.height, impact.z, impact.nx, impact.nz, impact.strength, impact.waveHeight, impact.size * hull.spray);
+    const hit = add(s, "hull", hull.node, surface, impact);
+    if (hit) hit.size *= hull.spray;
   }
+  SAMPLING.surface = null;
 }
 
 /**
@@ -195,52 +254,47 @@ export function detectWaterImpacts(world: World, limits: WaterQualityLimits, foc
  */
 export function takeWaterImpacts(world: World): readonly WaterImpactHit[] {
   const s = states.get(world);
-  if (!s) return [];
+  if (!s) return NONE;
   const out = s.front;
+  const n = s.frontCount;
   s.front = s.back;
   s.back = out;
-  s.front.length = 0;
+  s.frontCount = 0;
   const pool = s.frontPool;
   s.frontPool = s.backPool;
   s.backPool = pool;
+  if (n === 0) return NONE;
+  if (out.length !== n) out.length = n;
   return out;
 }
 
 /** Clears the frame's impacts (interaction turned off). */
 export function clearWaterImpacts(world: World): void {
   const s = states.get(world);
-  if (s) s.front.length = 0;
+  if (s) s.frontCount = 0;
 }
 
-function add(s: ImpactState, kind: "wall" | "hull", node: GameObject, surface: WaterSurface, x: number, y: number, z: number, nx: number, nz: number, strength: number, waveHeight: number, size: number): void {
-  if (!(size > 0)) return;
-  const hit = (s.frontPool[s.front.length] ??= { kind, node, surface, x: 0, y: 0, z: 0, nx: 0, nz: 0, strength: 0, waveHeight: 0, size: 0 });
+/**
+ * The frame's next hit from the detector's `impact`: on the water at the surface's rest height plus the impact's, or
+ * null for one too small to throw spray. The caller moves (a wall's) or scales (a hull's spray) it; a hull's scaled
+ * size can't fall to 0 (its spray is above 0).
+ */
+function add(s: ImpactState, kind: "wall" | "hull", node: GameObject, surface: WaterSurface, impact: WaterImpact): WaterImpactHit | null {
+  if (!(impact.size > 0)) return null;
+  const hit = (s.frontPool[s.frontCount] ??= { kind, node, surface, x: 0.5, y: 0.5, z: 0.5, nx: 0.5, nz: 0.5, strength: 0.5, waveHeight: 0.5, size: 0.5 });
   hit.kind = kind;
   hit.node = node;
   hit.surface = surface;
-  hit.x = x;
-  hit.y = y;
-  hit.z = z;
-  hit.nx = nx;
-  hit.nz = nz;
-  hit.strength = strength;
-  hit.waveHeight = waveHeight;
-  hit.size = size;
-  s.front.push(hit);
-}
-
-/** A sampler of `surface` at water time `time` for the detector: heights above `rest`, reusing one sample. */
-function sampler(surface: WaterSurface, time: number, rest: number): (x: number, z: number) => WaterImpactSample {
-  const out: WaterImpactSample = { height: 0, vx: 0, vy: 0, vz: 0, waveHeight: 0 };
-  return (x, z) => {
-    const w = sampleSurface(surface, x, z, time);
-    out.height = w.height - rest;
-    out.vx = w.velocity.x;
-    out.vy = w.velocity.y;
-    out.vz = w.velocity.z;
-    out.waveHeight = w.waveHeight;
-    return out;
-  };
+  hit.x = impact.x;
+  hit.y = NUM[REST]! + impact.height;
+  hit.z = impact.z;
+  hit.nx = impact.nx;
+  hit.nz = impact.nz;
+  hit.strength = impact.strength;
+  hit.waveHeight = impact.waveHeight;
+  hit.size = impact.size;
+  s.front[s.frontCount++] = hit;
+  return hit;
 }
 
 /** The map's wall points in world space: remade only when the map or the surface's world matrix changes. */
@@ -276,49 +330,32 @@ function wallPoints(s: ImpactState, map: WaterDepthMap | null, m: ArrayLike<numb
   s.cursor = 0;
 }
 
-/** Lays this frame's hull points: `HULL_POINTS` around each hull near `focus`, with the hull's measured velocity. */
-function hullPoints(world: World, s: ImpactState, footprints: readonly WaterFootprint[], focus: { x: number; z: number }, time: number): void {
-  const points = s.hullPoints;
-  let used = 0;
-  const lay = (key: object, node: GameObject, spray: number, cx: number, cz: number, hx: number, hz: number, a: number, b: number) => {
-    if (!(spray > 0) || Math.hypot(cx - focus.x, cz - focus.z) > IMPACT_RADIUS) return;
-    const hull = track(s, key, node, cx, cz, time);
-    hull.spray = spray;
-    // Across: the heading turned a quarter (its sign doesn't matter: the points go all the way round).
-    const sx = hz, sz = -hx;
-    for (let i = 0; i < HULL_POINTS; i++) {
-      const t = (i / HULL_POINTS) * Math.PI * 2;
-      const cos = Math.cos(t), sin = Math.sin(t);
-      // The ellipse's outward normal at this point: the gradient of (u/a)² + (v/b)².
-      let nu = cos / a, nv = sin / b;
-      const len = Math.hypot(nu, nv) || 1;
-      nu /= len;
-      nv /= len;
-      const p = (points[used] ??= { key: null, x: 0, z: 0, nx: 0, nz: 0, vx: 0, vz: 0 });
-      p.key = hull.keys[i]!;
-      p.x = cx + hx * a * cos + sx * b * sin;
-      p.z = cz + hz * a * cos + sz * b * sin;
-      p.nx = hx * nu + sx * nv;
-      p.nz = hz * nu + sz * nv;
-      p.vx = hull.vx;
-      p.vz = hull.vz;
-      used++;
-    }
-  };
-
-  for (const wake of world._componentsOfType(WaterWake)) {
+/** Lays this frame's hull points: `HULL_POINTS` around each hull near the focus, with the hull's measured velocity. */
+function hullPoints(world: World, s: ImpactState, footprints: readonly WaterFootprint[]): void {
+  s.hullCount = 0;
+  const wakes = world._componentsOfType(WaterWake);
+  for (let w = 0; w < wakes.length; w++) {
+    const wake = wakes[w]!;
     if (!wake.isActiveAndEnabled || !wake.node.transform) continue;
     const disturber = wake.node.getBehavior(WaterDisturber);
-    const spray = disturber?.isActiveAndEnabled ? unit(disturber.impactSpray, 0) : 1;
+    NUM[SPRAY] = disturber?.isActiveAndEnabled ? unit(disturber.impactSpray, 0) : 1;
     const m = world.worldMatrix(wake.node.entity), o = wake.node.entity * 16;
-    const hl = Math.hypot(m[o + 8]!, m[o + 10]!) || 1;
+    const hl = Math.sqrt(m[o + 8]! * m[o + 8]! + m[o + 10]! * m[o + 10]!) || 1;
     const hx = m[o + 8]! / hl, hz = m[o + 10]! / hl;
     const bow = num(wake.bow, 2), stern = num(wake.stern, -2);
     const mid = (bow + stern) / 2;
-    lay(wake, wake.node, spray, m[o + 12]! + hx * mid, m[o + 14]! + hz * mid, hx, hz, Math.max(0.1, Math.abs(bow - stern) / 2), Math.max(0.2, num(wake.width, 3) * 0.3));
+    NUM[CX] = m[o + 12]! + hx * mid;
+    NUM[CZ] = m[o + 14]! + hz * mid;
+    NUM[HX] = hx;
+    NUM[HZ] = hz;
+    NUM[HALF_A] = Math.max(0.1, Math.abs(bow - stern) / 2);
+    NUM[HALF_B] = Math.max(0.2, num(wake.width, 3) * 0.3);
+    lay(s, wake, wake.node);
   }
 
-  for (const disturber of world._componentsOfType(WaterDisturber)) {
+  const disturbers = world._componentsOfType(WaterDisturber);
+  for (let d = 0; d < disturbers.length; d++) {
+    const disturber = disturbers[d]!;
     if (!disturber.isActiveAndEnabled || !(unit(disturber.impactSpray, 0) > 0)) continue;
     const node = disturber.node;
     const wake = node.getBehavior(WaterWake);
@@ -326,7 +363,8 @@ function hullPoints(world: World, s: ImpactState, footprints: readonly WaterFoot
     // Its footprints this frame: none, it isn't in the water.
     let count = 0, area = 0, x = 0, z = 0;
     let only: WaterFootprint | null = null;
-    for (const f of footprints) {
+    for (let i = 0; i < footprints.length; i++) {
+      const f = footprints[i]!;
       if (f.node !== node) continue;
       const fa = Math.PI * Math.max(0.01, f.halfLength) * Math.max(0.01, f.halfWidth);
       area += fa;
@@ -336,24 +374,79 @@ function hullPoints(world: World, s: ImpactState, footprints: readonly WaterFoot
       count++;
     }
     if (!only) continue;
+    NUM[SPRAY] = unit(disturber.impactSpray, 0);
     if (count === 1) {
-      lay(disturber, node, unit(disturber.impactSpray, 0), only.x, only.z, only.hx, only.hz, Math.max(0.1, only.halfLength), Math.max(0.1, only.halfWidth));
+      NUM[CX] = only.x;
+      NUM[CZ] = only.z;
+      NUM[HX] = only.hx;
+      NUM[HZ] = only.hz;
+      NUM[HALF_A] = Math.max(0.1, only.halfLength);
+      NUM[HALF_B] = Math.max(0.1, only.halfWidth);
+      lay(s, disturber, node);
       continue;
     }
     // Several (a Buoyancy body's sample discs): one circle around them all.
     x /= area;
     z /= area;
     let r = 0.1;
-    for (const f of footprints) if (f.node === node) r = Math.max(r, Math.hypot(f.x - x, f.z - z) + Math.max(f.halfLength, f.halfWidth));
-    lay(disturber, node, unit(disturber.impactSpray, 0), x, z, 1, 0, r, r);
+    for (let i = 0; i < footprints.length; i++) {
+      const f = footprints[i]!;
+      if (f.node === node) r = Math.max(r, distance(f.x - x, f.z - z) + Math.max(f.halfLength, f.halfWidth));
+    }
+    NUM[CX] = x;
+    NUM[CZ] = z;
+    NUM[HX] = 1;
+    NUM[HZ] = 0;
+    NUM[HALF_A] = r;
+    NUM[HALF_B] = r;
+    lay(s, disturber, node);
   }
 
-  points.length = used;
-  for (const [key, hull] of s.hulls) if (hull.seen !== time && Math.abs(time - hull.seen) > 2) s.hulls.delete(key);
+  s.hulls.forEach(forgetHull, s.hulls);
 }
 
-/** The hull for `key`, its velocity measured from where its centre was last frame. */
-function track(s: ImpactState, key: object, node: GameObject, x: number, z: number, time: number): Hull {
+/** Drops a hull not laid for two seconds of water time (a `forEach` callback over the hulls: no closure). */
+function forgetHull(this: Map<object, Hull>, hull: Hull, key: object): void {
+  const time = NUM[TIME]!;
+  if (hull.seen !== time && Math.abs(time - hull.seen) > 2) this.delete(key);
+}
+
+/**
+ * `HULL_POINTS` points around the waterline ellipse of the hull in `NUM` (centre, heading, half-axes along and across
+ * it, spray), unless its spray is 0 or it is further than `IMPACT_RADIUS` from the focus.
+ */
+function lay(s: ImpactState, key: object, node: GameObject): void {
+  const spray = NUM[SPRAY]!, cx = NUM[CX]!, cz = NUM[CZ]!;
+  if (!(spray > 0) || distance(cx - NUM[FOCUS_X]!, cz - NUM[FOCUS_Z]!) > IMPACT_RADIUS) return;
+  const hull = track(s, key, node);
+  hull.spray = spray;
+  const hx = NUM[HX]!, hz = NUM[HZ]!, a = NUM[HALF_A]!, b = NUM[HALF_B]!;
+  // Across: the heading turned a quarter (its sign doesn't matter: the points go all the way round).
+  const sx = hz, sz = -hx;
+  const points = s.hullPoints;
+  for (let i = 0; i < HULL_POINTS; i++) {
+    const t = (i / HULL_POINTS) * Math.PI * 2;
+    const cos = Math.cos(t), sin = Math.sin(t);
+    // The ellipse's outward normal at this point: the gradient of (u/a)² + (v/b)².
+    let nu = cos / a, nv = sin / b;
+    const len = Math.sqrt(nu * nu + nv * nv) || 1;
+    nu /= len;
+    nv /= len;
+    const p = (points[s.hullCount] ??= { key: null, x: 0.5, z: 0.5, nx: 0.5, nz: 0.5, vx: 0.5, vz: 0.5 });
+    p.key = hull.keys[i]!;
+    p.x = cx + hx * a * cos + sx * b * sin;
+    p.z = cz + hz * a * cos + sz * b * sin;
+    p.nx = hx * nu + sx * nv;
+    p.nz = hz * nu + sz * nv;
+    p.vx = hull.vx;
+    p.vz = hull.vz;
+    s.hullCount++;
+  }
+}
+
+/** The hull for `key`, its velocity measured from where its centre (`NUM`'s) was last frame. */
+function track(s: ImpactState, key: object, node: GameObject): Hull {
+  const x = NUM[CX]!, z = NUM[CZ]!, time = NUM[TIME]!;
   let hull = s.hulls.get(key);
   if (!hull) {
     hull = { node, spray: 1, keys: Array.from({ length: HULL_POINTS }, () => ({})), x, z, time, vx: 0, vz: 0, seen: time };

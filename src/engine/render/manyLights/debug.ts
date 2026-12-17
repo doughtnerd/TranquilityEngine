@@ -21,7 +21,8 @@
  * the depth texture, the diffuse output (as a texture), and the image (write).
  *
  * References: Unreal Engine 5's MegaLights documentation (`r.MegaLights.Debug` visualisations) and its Light Complexity
- * view mode; Tatarchuk et al., "MegaLights", SIGGRAPH 2025 Advances (ideas only).
+ * view mode; Narkowicz and Costa, "MegaLights: Stochastic Direct Lighting in Unreal Engine 5", SIGGRAPH 2025
+ * Advances (ideas only).
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
