@@ -21,7 +21,7 @@ import { CLUSTERS_SUFFIX } from "./clusters/clusterFile";
 import { httpByteSource, memoryByteSource, openClusterFile, type ByteSource } from "./clusters/pageSource";
 import { clusterHost, memoryClusterCache, withClusters, type ClusterHost } from "./meshClusters";
 import { BUILD_MESH_FIELDS, distanceFieldHost, memoryDistanceFieldCache, type DistanceFieldHost } from "./distanceField/cache";
-import { withDistanceFields, type FieldStore } from "./distanceField/meshFields";
+import { fieldIneligibility, withDistanceFields, type FieldStore } from "./distanceField/meshFields";
 import { setImageSource } from "./imageSources";
 import { texturePaths } from "./surfaces";
 import { lib, loadThree, warnOnce } from "./three";
@@ -408,14 +408,18 @@ async function bakeClusterHost(): Promise<ClusterHost> {
  * model's stored `.lightmapuv`, ADR 0695, generated again only where a stored file is stale), LOD levels (ADR 0542) and
  * cluster meshes (ADR 0781 §2: `clusters`, the bytes of `<model>.mycoclusters`, null when none was built) and mesh
  * distance fields (ADR 0784 §1: read from the model's `.sdf`, built only where it is stale; stored in the baked file) are generated
- * here when its sidecar asks for them, so the game only reads them.
+ * here when its sidecar asks for them, so the game only reads them. `carriesFields`: the game will never read the
+ * model's `.sdf` (every mesh that takes a field has it in the baked file, or the setting is off).
  */
-export async function bakeModelFile(ref: string): Promise<{ bytes: Uint8Array; dropped: string[]; clusters: Uint8Array | null }> {
+export async function bakeModelFile(ref: string): Promise<{ bytes: Uint8Array; dropped: string[]; clusters: Uint8Array | null; carriesFields: boolean }> {
   const path = splitSpriteRef(normalizeAssetPath(ref)).path;
   const settings = Assets.importSettings(path);
   const data = await parseModel(path, Assets.url(path), settings, false, settings.lod ? await bakeLodHost() : null, settings.lightmapUVs === "auto" ? bakeLightmapUvHost(path) : null, false, settings.clusters ? await bakeClusterHost() : null, settings.distanceField === "off" || !(BUILD_MESH_FIELDS || distanceFieldHost()) ? null : bakeDistanceFieldHost(path));
   try {
-    return encodeBakedModel(data, settings, { clusterFile: fileName(path) + CLUSTERS_SUFFIX });
+    // ADR 0784 §1: a game reads the model's `.sdf` only for a mesh the baked file has no field for; with none such, the
+    // export can leave it out.
+    const carriesFields = settings.distanceField === "off" || data.meshes.every((m) => m.distanceField || fieldIneligibility(m) !== null);
+    return { ...encodeBakedModel(data, settings, { clusterFile: fileName(path) + CLUSTERS_SUFFIX }), carriesFields };
   } finally {
     disposeModel(data);
   }
