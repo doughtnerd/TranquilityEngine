@@ -96,7 +96,7 @@ fn mlSurfaceAt(px: vec2u) -> MlSurface {
   if (s.sky) {
     return s;
   }
-  s.position = mlPixelPosition(vec2f(px), d, params.size, params.projectX, params.projectY);
+  s.position = mlPixelPosition(vec2f(px), params.jitter, d, params.size, params.projectX, params.projectY);
   let n = textureLoad(normalTex, vec2i(px), 0).xyz;
   s.normal = n / max(length(n), 1e-6);
   s.view = -normalize(s.position);

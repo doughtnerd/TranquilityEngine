@@ -51,6 +51,7 @@ import { provideFramePasses, type FramePassContext, type FramePassTasks, type Ma
 import type { GeometryHandles } from "./geometryPasses";
 import { setManyLightsView } from "./manyLightsMaterial";
 import { manyLightsFeed } from "./manyLightsFeed";
+import { cameraJitter } from "./taaJitter";
 import type { ViewportScale } from "./viewportScale";
 
 /** The views one module holds: the cameras of a frame that run the pass. */
@@ -341,6 +342,11 @@ class ManyLightsTask extends FrameGraphTask {
     const s = this.state;
     s.width = this.viewport.width;
     s.height = this.viewport.height;
+    // TAA's or the upscaler's jitter this frame (written before the graph ran): the geometry pass drew with it, so the
+    // kernels take it out where they rebuild surfaces and march the depth (`mlPixelPosition`, `mlViewPixel`).
+    const jitter = cameraJitter(this.camera);
+    s.jitterX = jitter.x;
+    s.jitterY = jitter.y;
     module.setView(id, s);
     const e = this._frameGraph.engine as unknown as WebGpuInternals;
     e._endCurrentRenderPass();

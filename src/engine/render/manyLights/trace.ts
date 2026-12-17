@@ -160,8 +160,8 @@ fn traceScreen(origin: vec3f, goal: vec3f) -> MlTrace {
     g = o + (g - o) * ((near - o.z) / (g.z - o.z));
     clipped = true;
   }
-  let P0 = mlViewPixel(o, params.size, params.projectX, params.projectY);
-  let P1 = mlViewPixel(g, params.size, params.projectX, params.projectY);
+  let P0 = mlViewPixel(o, params.jitter, params.size, params.projectX, params.projectY);
+  let P1 = mlViewPixel(g, params.jitter, params.size, params.projectX, params.projectY);
   let d = P1 - P0;
   let w0 = params.tilesX * ML_GRID_TILE;
   let h0 = params.tilesY * ML_GRID_TILE;
@@ -224,7 +224,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   if (mlIsSky(d, params.far)) {
     return;
   }
-  let position = mlPixelPosition(vec2f(px), d, params.size, params.projectX, params.projectY);
+  let position = mlPixelPosition(vec2f(px), params.jitter, d, params.size, params.projectX, params.projectY);
   let nv = textureLoad(normalTex, vec2i(px), 0).xyz;
   let normal = nv / max(length(nv), 1e-6);
   let footprint = d * 2.0 * params.projectY / params.size.y;

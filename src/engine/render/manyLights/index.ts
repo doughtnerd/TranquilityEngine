@@ -128,7 +128,7 @@ export interface ManyLightsViewState {
   /** `tan(fovX / 2)` and `tan(fovY / 2)`. */
   readonly projectX: number;
   readonly projectY: number;
-  /** The upscaler's sub-pixel jitter this frame, in pixels. */
+  /** TAA's or the upscaler's sub-pixel jitter this frame, in pixels along the image's axes (rows up), 0 without them: the geometry pass drew with it. */
   readonly jitterX: number;
   readonly jitterY: number;
   /** The frame's pre-exposure (ADR 0707). */

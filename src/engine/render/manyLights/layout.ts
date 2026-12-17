@@ -123,7 +123,7 @@ export const MAX_LIGHTS = SAMPLE_PACKED.INDEX_MASK;
  * - `NEAR`, `FAR` (f32): the grid's depth range (the camera's near and far, far clamped by the tier).
  * - `PROJECT_X`, `PROJECT_Y` (f32): view x / z and y / z at the viewport's right and top edges (`tan(fovX / 2)`,
  *   `tan(fovY / 2)`): a pixel's view position is `(ndc.x × PROJECT_X × z, ndc.y × PROJECT_Y × z, z)`.
- * - `JITTER` (vec2f): this frame's sub-pixel jitter in pixels (the upscaler's).
+ * - `JITTER` (vec2f): this frame's sub-pixel jitter in pixels (TAA's or the upscaler's; `mlPixelPosition`, `mlViewPixel`).
  * - `EXPOSURE` (f32): the pre-exposure (ADR 0707) lighting is written at; `THRESHOLD` (f32): a light whose pre-exposed
  *   contribution at a pixel is under it isn't weighed.
  * - `TILES_X`, `TILES_Y`, `COARSE_X`, `COARSE_Y` (u32): the grid's fine and coarse tiles.

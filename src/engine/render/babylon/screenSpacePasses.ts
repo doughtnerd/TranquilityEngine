@@ -32,6 +32,7 @@ import type { CameraView } from "./cameraView";
 import type { GeometryHandles } from "./geometryPasses";
 import { FrameGraphSSGITask } from "./ssgiPasses";
 import { FrameGraphReactiveMaskTask } from "./reactiveMask";
+import { cameraJitter } from "./taaJitter";
 import { FrameGraphMycoTAATask } from "./temporalAA";
 import { FrameGraphMycoUpscaleTask } from "./upscaler";
 import type { ViewportScale } from "./viewportScale";
@@ -232,6 +233,10 @@ export function setScreenSpaceExposure(p: ScreenSpacePasses, ev: AdaptedEv | nul
  */
 export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, engine: AbstractEngine, mipBiasOffset = 0): void {
   const e = v.effects;
+  // This frame's jitter for the passes that take it out (ADR 0783: the many-lights pass); zero without TAA or the upscaler.
+  const jitter = cameraJitter(v.camera);
+  jitter.x = 0;
+  jitter.y = 0;
   if (p.taa || p.ssgi || p.upscale) {
     // ADR 0685: a camera cut (or, in the editor's scene view, any navigation step) leaves nothing to reproject.
     const c = v.camera;
@@ -239,10 +244,12 @@ export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, eng
     const pos = c.globalPosition;
     const cut = p.cut.step(pos.x, pos.y, pos.z, viewMatrix, c.getProjectionMatrix().m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE);
     p.taa?.prepare(cut);
+    p.taa?.writeJitter(jitter);
     // ADR 0707: the exposure the finish pass applies (the compensation with automatic exposure).
     p.taa?.setExposure(v.exposure, !!e?.autoExposure);
     if (p.upscale) {
       p.upscale.prepare(cut, e?.sharpening ?? DEFAULT_SHARPENING, mipBiasOffset);
+      p.upscale.writeJitter(jitter);
       p.upscale.setExposure(v.exposure, !!e?.autoExposure);
       p.reactive?.setExposure(v.exposure, !!e?.autoExposure);
     }

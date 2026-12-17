@@ -17,7 +17,7 @@ import { BabylonFrame } from "../render/babylon/frameGraph";
 import type { CameraView } from "../render/babylon/cameraView";
 import { mipBiasOf } from "../render/babylon/mipBias";
 import type { FrameGraphReactiveMaskTask } from "../render/babylon/reactiveMask";
-import { sceneJitter } from "../render/babylon/taaJitter";
+import { cameraJitter, sceneJitter } from "../render/babylon/taaJitter";
 import type { FrameGraphMycoUpscaleTask } from "../render/babylon/upscaler";
 import type { ViewportScale } from "../render/babylon/viewportScale";
 import "../render/babylon/viewValues";
@@ -197,6 +197,10 @@ describe("the temporal upscaler in the frame (ADR 0780)", () => {
           expect(d.jitter[0]).toBeCloseTo((2 * haltonOffset(k, phases, 2)) / w, 9);
           expect(d.jitter[1]).toBeCloseTo((2 * haltonOffset(k, phases, 3)) / h, 9);
           expect(d.bias).toBeCloseTo(mipBias(w, OUTPUT.width), 9); // FSR 2's log2(ratio) − 1 upscaling, 0 at Native AA
+          // The same offset in internal pixels for the passes that take it out of the geometry they read (ADR 0783).
+          const pixels = cameraJitter(s.camera);
+          expect(pixels.x).toBeCloseTo(haltonOffset(k, phases, 2), 9);
+          expect(pixels.y).toBeCloseTo(haltonOffset(k, phases, 3), 9);
         }
         expect(seen.slice(phases)).toEqual(seen.slice(0, phases)); // the sequence repeats after its phase count
         expect(new Set(seen.slice(0, phases).map((j) => j.join())).size).toBe(phases);

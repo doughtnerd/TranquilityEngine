@@ -11,7 +11,12 @@
  *   `clusters/kernels/shared.ts`'s `occluded`, and the viewport's bottom-left sub-rectangle, `babylon/viewportScale.ts`),
  *   and a fragment's `position.y` is that row. Wave 2 found wave 1 had rows running down from the top, which flipped the
  *   grid's boxes against the pixels that read them.
- * - **Pixels** (`mlPixelPosition`, `mlViewPixel`): a pixel's centre at a view depth as a view-space point, and back.
+ * - **Pixels** (`mlPixelPosition`, `mlViewPixel`): a pixel's centre at a view depth as a view-space point, and back,
+ *   under this frame's jitter (`PARAMS.JITTER`, in pixels along the rows' axes; zero without TAA or the upscaler). The
+ *   geometry pass draws jittered with the render pass (ADR 0685): its texel at pixel `p` holds the surface whose
+ *   unjittered position is `p − jitter`, and a view-space point lands at its unjittered pixel `+ jitter` in it, so a
+ *   surface rebuilt from the depth and a ray marched through it agree with the image the pass reads. Motion vectors
+ *   carry no jitter, so reprojecting the history through them needs none (as TAA's resolve).
  * - **Tests**, each conservative (a light that reaches any point of the box passes):
  *   - `mlSphereHitsBox`: the light's range sphere against the box (point lights, IES spots, tubes);
  *   - `mlConeHitsBox`: a spot's cone against the box's bounding sphere (Wronski, "Cull that cone", 2016), after the
@@ -47,13 +52,13 @@ FN(KV3, mlViewRay, KF px, KF py, KV2 size, KF projectX, KF projectY) {
   return KV3((px / size.x * 2.0 - 1.0) * projectX, (py / size.y * 2.0 - 1.0) * projectY, 1.0);
 }
 
-FN(KV3, mlPixelPosition, KV2 pixel, KF depth, KV2 size, KF projectX, KF projectY) {
-  return mlViewRay(pixel.x + 0.5, pixel.y + 0.5, size, projectX, projectY) * depth;
+FN(KV3, mlPixelPosition, KV2 pixel, KV2 jitter, KF depth, KV2 size, KF projectX, KF projectY) {
+  return mlViewRay(pixel.x + 0.5 - jitter.x, pixel.y + 0.5 - jitter.y, size, projectX, projectY) * depth;
 }
 
-FN(KV2, mlViewPixel, KV3 p, KV2 size, KF projectX, KF projectY) {
+FN(KV2, mlViewPixel, KV3 p, KV2 jitter, KV2 size, KF projectX, KF projectY) {
   VAR(KF, z) = max(p.z, 1e-6);
-  return KV2((p.x / (z * projectX) * 0.5 + 0.5) * size.x, (p.y / (z * projectY) * 0.5 + 0.5) * size.y);
+  return KV2((p.x / (z * projectX) * 0.5 + 0.5) * size.x + jitter.x, (p.y / (z * projectY) * 0.5 + 0.5) * size.y + jitter.y);
 }
 
 FN(KV3, mlCellBoxMin, KV2 p0, KV2 p1, KF z0, KF z1, KV2 size, KF projectX, KF projectY) {
