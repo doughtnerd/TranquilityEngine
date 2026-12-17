@@ -806,3 +806,19 @@
 - **To tune on a GPU:** local cone cap, `LOCAL_NEAR` 0.05 m, `LOCAL_FRONT`, local bias and step, rays and steps,
   capacity, slot-rectangle widening. Check face seams, spot edges, slot swaps without flicker.
 - **Checks:** typecheck clean after merge; 176 tests in 18 files; naga 27/27.
+
+## 2026-12-17: no-GPU program merged 0783 T24/T25 and the CPU allocation open list (W4-A)
+
+- **0783 T24/T25:** seven views, reference mode, eight View entries, two Profiler rows, 15 counters. MegaLights
+  citations corrected to Narkowicz and Costa (SIGGRAPH 2025). Gates still skipped: counters aren't on public
+  `FrameStats` (owner: add them, and how the bench enables reference mode).
+- **Allocations (steady-frame tests, each failing with its source reverted):** visibility with two occluding cameras
+  22.4 KB → ~165 B a frame (bounded 256 B: `performance.now()` boxing, the sort under Vitest's module runner);
+  probes 4.5 KB → 0; animated slot override 5.4 KB → ~600 B (Babylon's decorated getters, bounded 1 KB); water
+  events 70–90 KB → ~6.5 KB (sampler residue ~70 B a sample, bounded 8 KB, owner).
+- **New:** `core/sortIndices.ts` (stable index sort); water `*Into` samplers; `takeWater*` return pooled objects valid
+  until the next take.
+- **Fixes:** `CopyTextures.follow` fills emissive, metallic and ambient maps; probe copies follow late textures.
+- **Not done:** `core/behaviourLifecycle.sendMessage` allocates a Set and a copy per event (core, left alone).
+- **Owner:** debug image 8 B a pixel and reference sums 32 B a pixel, both on demand.
+- **Checks:** typecheck clean after merge; 354 tests in 39 files.
