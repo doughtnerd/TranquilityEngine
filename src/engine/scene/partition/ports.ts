@@ -9,7 +9,7 @@ import type { World } from "../../core/World";
 import type { CellColliderPort, CellRowsPort } from "./activation";
 import type { CellViewTest } from "./service";
 import type { PointSource } from "./sources";
-import type { CellState, PartitionSettings, StreamingBudgets } from "./types";
+import type { CellState, HlodCellRecord, PartitionSettings, StreamingBudgets } from "./types";
 
 /** Where a point's cells stand (`WorldPartition.stateAt`), for the body freezer. */
 export interface CellStateLookup {
@@ -27,6 +27,29 @@ export interface PartitionPhysics {
   dispose(): void;
 }
 
+/** What the HLOD selection is built over (`render/hlod/selection.ts`'s setup). */
+export interface PartitionHlodSetup {
+  readonly settings: PartitionSettings;
+  readonly cells: readonly { readonly key: string }[];
+  readonly hlodCells: readonly HlodCellRecord[];
+  readonly layers: readonly { readonly cells: number }[];
+}
+
+/** What the HLOD selection asks each frame, by index. */
+export interface PartitionHlodInput {
+  /** Partition cell `cell` is active and shown. */
+  cellShown(cell: number): boolean;
+  /** HLOD proxy `hlod` is loaded and ready. */
+  proxyReady(hlod: number): boolean;
+}
+
+/** A streamed World's HLOD selection (§2.1): which loaded proxies draw, crossfaded. */
+export interface PartitionHlodView {
+  select(input: PartitionHlodInput, fadeFrames: number): void;
+  /** Proxies drawn after the last `select`. */
+  readonly drawn: number;
+}
+
 /** The ports a streamed World is given. Every one is optional. */
 export interface PartitionPorts {
   /** The World's physics for cells (none: no colliders). */
@@ -39,6 +62,8 @@ export interface PartitionPorts {
   view?(world: World): CellViewTest | null;
   /** The current tier's streaming budgets (none: `DEFAULT_BUDGETS`). */
   budgets?(): StreamingBudgets;
+  /** The HLOD selection (the renderer's draw rule and crossfade; none: proxies load but none is selected). */
+  hlod?(world: World, setup: PartitionHlodSetup): PartitionHlodView | null;
   /** The current tier's HLOD crossfade, frames (none: `HLOD_FADE_FRAMES`). */
   hlodFadeFrames?(): number;
 }

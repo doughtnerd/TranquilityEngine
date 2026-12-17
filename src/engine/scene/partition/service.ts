@@ -45,6 +45,37 @@ export interface CellActivator {
   deactivate(key: CellKey, deadline: number): boolean;
 }
 
+/** What the service tells an HLOD loader's caller when a proxy finished loading, or failed (§2.3). */
+export interface HlodLoadSink {
+  loaded(index: number): void;
+  failed(index: number, reason: string): void;
+}
+
+/**
+ * Loads HLOD proxies (§2.3): `index` is the proxy's place in `manifest.hlodCells`. Like `CellLoader`, `load` returns at
+ * once and the sink is called later from the game thread; proxy loads share `maxLoadingCells` with cell loads.
+ */
+export interface HlodLoader {
+  bind(sink: HlodLoadSink): void;
+  load(index: number): void;
+  cancel(index: number): void;
+  unload(index: number): void;
+}
+
+/** An HLOD layer as streaming reads it (`models/hlod/types.ts`'s `HlodLayer`, the fields that matter here). */
+export interface HlodLayerRange {
+  /** An HLOD cell covers `cells × cells` partition cells (its unload band is half its edge). */
+  readonly cells: number;
+  /** Metres from a source within which its proxies load, or "always" (loaded with the scene). */
+  readonly loadRange: number | "always";
+}
+
+/** HLOD proxies' streaming (§2.3): the description's layers, by `HlodCellRecord.layer`, and their loader. */
+export interface HlodStreaming {
+  readonly layers: readonly HlodLayerRange[];
+  readonly loader: HlodLoader;
+}
+
 /** Answers whether a cell's bounds are in the main view, so cells in view load first (§1.5). */
 export interface CellViewTest {
   inView(bounds: Bounds6): boolean;
@@ -73,6 +104,12 @@ export interface PartitionService {
   /** The cells the sources want this frame, each with the state they want it in (`LOADED` or `ACTIVE`). Reused each tick. */
   wanted(): ReadonlyMap<CellKey, CellStateCode>;
   stateOf(key: CellKey): CellStateCode;
+  /** The state of `manifest.cells[index]` (by index: no key passed, nothing boxed in a per-frame caller). */
+  cellState(index: number): CellStateCode;
+  /** The state of HLOD proxy `manifest.hlodCells[index]`: `UNLOADED`, `LOADING` or `LOADED` (proxies don't activate). */
+  hlodState(index: number): CellStateCode;
+  /** HLOD proxies loaded now. */
+  readonly hlodLoaded: number;
   /** The least advanced state of the cells covering a point, at any level; "active" where no cell has content. */
   stateAt(x: number, y: number, z: number): CellState;
   /** Loads and activates the cells around a point; resolves when they are active. */
@@ -91,6 +128,8 @@ export interface PartitionServiceOptions {
   readonly loader: CellLoader;
   readonly activator: CellActivator;
   readonly view?: CellViewTest | null;
+  /** HLOD proxies' streaming; none: `manifest.hlodCells` are not loaded. */
+  readonly hlod?: HlodStreaming | null;
 }
 
 /** The service. */
@@ -119,6 +158,11 @@ interface Preparation {
  * 2. **Release:** loads of unwanted cells are cancelled, loaded unwanted cells unloaded, active ones start deactivating.
  * 3. **Work, until the budget is spent,** in priority order (`high` sources first, then cells in view, then nearest):
  *    deactivation slices, activation slices, then new loads up to `maxLoadingCells` in flight.
+ *
+ * **HLOD proxies (§2.3)** stream alongside: a proxy is wanted within its layer's `loadRange` of a source (times the
+ * source's `rangeScale`; an "always" layer is always wanted), kept inside a band of half its HLOD cell's edge, and
+ * loaded nearest first with the load slots the cells left. They load and unload; whether a loaded proxy draws is the
+ * renderer's HLOD selection (`render/hlod/selection.ts`).
  */
 class StreamingService implements PartitionService {
   readonly manifest: PartitionManifest;
@@ -164,6 +208,18 @@ class StreamingService implements PartitionService {
   private readonly activated: CellListener[] = [];
   private readonly deactivating: CellListener[] = [];
   private readonly wantedView = new Map<CellKey, CellStateCode>();
+
+  /** HLOD proxies, per `manifest.hlodCells` (§2.3). */
+  private readonly hlodLoader: HlodLoader | null;
+  private readonly hlodState_: Uint8Array;
+  private readonly hlodWant: Uint8Array;
+  private readonly hlodScore: Float64Array;
+  /** Load range per proxy, metres (Infinity: "always"; -1: its layer isn't in the description). */
+  private readonly hlodRange: Float64Array;
+  /** Half the proxy's HLOD cell edge: its unload band. */
+  private readonly hlodPad: Float64Array;
+  private readonly hlodOrder: Int32Array;
+  private hlodLoadedCount = 0;
 
   // The source being walked (fields updated in place each frame; no closure, no boxed argument).
   private vSource: SourceState | null = null;
@@ -214,6 +270,22 @@ class StreamingService implements PartitionService {
     byState[S.UNLOADED] = n;
     this.stats = { cellsByState: byState, framesOverBudget: 0, cellsPending: 0, poolMisses: 0, bytesResident: 0, loadFailures: 0 };
     this.loader.bind({ loaded: (key) => this.loaded(key), failed: (key, reason) => this.failed(key, reason) });
+    const hlod = options.hlod ?? null;
+    const hlodCells = hlod ? this.manifest.hlodCells : [];
+    const m = hlodCells.length;
+    this.hlodLoader = hlod?.loader ?? null;
+    this.hlodState_ = new Uint8Array(m);
+    this.hlodWant = new Uint8Array(m);
+    this.hlodScore = new Float64Array(m);
+    this.hlodRange = new Float64Array(m);
+    this.hlodPad = new Float64Array(m);
+    this.hlodOrder = new Int32Array(m);
+    hlodCells.forEach((c, h) => {
+      const layer = hlod!.layers[c.layer];
+      this.hlodRange[h] = !layer ? -1 : layer.loadRange === "always" ? Infinity : Math.max(0, layer.loadRange);
+      this.hlodPad[h] = layer ? (Math.max(1, layer.cells) * this.settings.cellSize) / 2 : 0;
+    });
+    this.hlodLoader?.bind({ loaded: (h) => this.hlodLoadedNow(h), failed: (h, reason) => this.hlodFailed(h, reason) });
   }
 
   private buildTables(): void {
@@ -314,6 +386,18 @@ class StreamingService implements PartitionService {
     return i === undefined ? S.UNLOADED : (this.state[i] as CellStateCode);
   }
 
+  cellState(index: number): CellStateCode {
+    return (this.state[index] ?? S.UNLOADED) as CellStateCode;
+  }
+
+  hlodState(index: number): CellStateCode {
+    return (this.hlodState_[index] ?? S.UNLOADED) as CellStateCode;
+  }
+
+  get hlodLoaded(): number {
+    return this.hlodLoadedCount;
+  }
+
   stateAt(x: number, y: number, z: number): CellState {
     let least = 3; // 0 unloaded, 1 loading, 2 loaded, 3 active
     const st0 = this.settings;
@@ -359,8 +443,11 @@ class StreamingService implements PartitionService {
     const hold = this.preparations.some(isHeld);
     const deadline = hold ? Infinity : start + budgetMs;
     this.mark();
+    this.markHlod();
     this.release();
+    this.releaseHlod();
     this.work(deadline);
+    this.loadHlod(deadline);
     this.settlePreparations();
     if (this.clock.now() - start > budgetMs && !hold) this.stats.framesOverBudget++;
   }
@@ -502,18 +589,91 @@ class StreamingService implements PartitionService {
     this.stats.cellsPending = n;
   }
 
-  /** Insertion sort of `order[0..n)` by score (n is a few dozen cells; no comparator closure, no copy). */
   private sortByScore(n: number): void {
-    const order = this.order, score = this.score;
-    for (let a = 1; a < n; a++) {
-      const v = order[a]!, sv = score[v]!;
-      let b = a - 1;
-      while (b >= 0 && score[order[b]!]! > sv) {
-        order[b + 1] = order[b]!;
-        b--;
+    sortIndices(this.order, this.score, n);
+  }
+
+  // --- HLOD proxies (§2.3) ------------------------------------------------------------------------------------------
+
+  /** The proxies the sources want: within their layer's load range, or inside the band and loaded already. */
+  private markHlod(): void {
+    const n = this.hlodRange.length;
+    if (n === 0) return;
+    this.hlodWant.fill(0);
+    this.hlodScore.fill(Infinity);
+    const is2D = this.settings.is2D;
+    for (let h = 0; h < n; h++) {
+      const range = this.hlodRange[h]!;
+      if (range < 0) continue;
+      if (range === Infinity) {
+        this.hlodWant[h] = 1;
+        this.hlodScore[h] = 0;
+        continue;
       }
-      order[b + 1] = v;
+      const b = this.manifest.hlodCells[h]!.bounds;
+      const loaded = this.hlodState_[h] !== S.UNLOADED;
+      for (let s = 0; s < this.sourceList.length; s++) {
+        const src = this.sourceList[s]!;
+        const px = src.x + src.vx * src.predict, py = src.y + src.vy * src.predict, pz = src.z + src.vz * src.predict;
+        const gx = gap(px, b[0], b[3]), gz = gap(pz, b[2], b[5]), gy = is2D ? 0 : gap(py, b[1], b[4]);
+        const d = Math.sqrt(gx * gx + gy * gy + gz * gz);
+        const scale = src.rangeScale;
+        if (d > range * scale && !(loaded && d <= (range + this.hlodPad[h]!) * scale)) continue;
+        this.hlodWant[h] = 1;
+        const sc = (src.priority === "high" ? 0 : 2e9) + d;
+        if (sc < this.hlodScore[h]!) this.hlodScore[h] = sc;
+      }
     }
+  }
+
+  /** Proxies no longer wanted: loads cancelled, loaded ones unloaded. */
+  private releaseHlod(): void {
+    const loader = this.hlodLoader;
+    if (!loader) return;
+    for (let h = 0; h < this.hlodState_.length; h++) {
+      if (this.hlodWant[h] === 1) continue;
+      const st = this.hlodState_[h]!;
+      if (st === S.LOADING) {
+        loader.cancel(h);
+        this.inFlight--;
+        this.hlodState_[h] = S.UNLOADED;
+      } else if (st === S.LOADED) {
+        loader.unload(h);
+        this.hlodState_[h] = S.UNLOADED;
+        this.hlodLoadedCount--;
+      }
+    }
+  }
+
+  /** New proxy loads, nearest first, in the slots the cells left. */
+  private loadHlod(deadline: number): void {
+    const loader = this.hlodLoader;
+    if (!loader || this.inFlight >= this.budgets.maxLoadingCells) return;
+    let n = 0;
+    for (let h = 0; h < this.hlodState_.length; h++) if (this.hlodWant[h] === 1 && this.hlodState_[h] === S.UNLOADED) this.hlodOrder[n++] = h;
+    sortIndices(this.hlodOrder, this.hlodScore, n);
+    for (let k = 0; k < n && this.inFlight < this.budgets.maxLoadingCells; k++) {
+      if (this.clock.now() >= deadline) return;
+      const h = this.hlodOrder[k]!;
+      this.hlodState_[h] = S.LOADING;
+      this.inFlight++;
+      loader.load(h);
+    }
+  }
+
+  private hlodLoadedNow(h: number): void {
+    if (this.hlodState_[h] !== S.LOADING) return;
+    this.inFlight--;
+    this.hlodState_[h] = S.LOADED;
+    this.hlodLoadedCount++;
+  }
+
+  private hlodFailed(h: number, reason: string): void {
+    if (this.hlodState_[h] !== S.LOADING) return;
+    this.inFlight--;
+    this.stats.loadFailures++;
+    this.hlodState_[h] = S.UNLOADED;
+    console.warn(`[myco] partition: HLOD proxy ${this.manifest.hlodCells[h]!.key} failed to load: ${reason}`);
   }
 
   private settlePreparations(): void {
@@ -576,6 +736,19 @@ class StreamingService implements PartitionService {
 
   private emit(listeners: CellListener[], i: number): void {
     for (let k = 0; k < listeners.length; k++) listeners[k]!(this.keys[i]!, this.boxes[i]!);
+  }
+}
+
+/** Insertion sort of `order[0..n)` by `score` (n is a few dozen cells; no comparator closure, no copy). */
+function sortIndices(order: Int32Array, score: Float64Array, n: number): void {
+  for (let a = 1; a < n; a++) {
+    const v = order[a]!, sv = score[v]!;
+    let b = a - 1;
+    while (b >= 0 && score[order[b]!]! > sv) {
+      order[b + 1] = order[b]!;
+      b--;
+    }
+    order[b + 1] = v;
   }
 }
 

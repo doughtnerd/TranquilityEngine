@@ -36,11 +36,14 @@ export interface WorldPartitionStats {
   loadFailures: number;
   /** Dynamic bodies frozen over cells that aren't active. */
   frozenBodies: number;
+  /** HLOD proxies loaded, and drawn (in place of cells that aren't active, §2.1). */
+  hlodLoaded: number;
+  hlodDrawn: number;
 }
 
 /** A record with every counter at zero. */
 export function createPartitionStats(): WorldPartitionStats {
-  return { unloaded: 0, loading: 0, loaded: 0, active: 0, cellsPending: 0, framesOverBudget: 0, frameMs: 0, poolMisses: 0, bytesResident: 0, assetsInUse: 0, assetsIdle: 0, loadFailures: 0, frozenBodies: 0 };
+  return { unloaded: 0, loading: 0, loaded: 0, active: 0, cellsPending: 0, framesOverBudget: 0, frameMs: 0, poolMisses: 0, bytesResident: 0, assetsInUse: 0, assetsIdle: 0, loadFailures: 0, frozenBodies: 0, hlodLoaded: 0, hlodDrawn: 0 };
 }
 
 /** What `refreshPartitionStats` reads. */
@@ -50,12 +53,16 @@ export interface StatsSources {
   readonly residency: ResidencyStats | null;
   readonly loader: CellLoaderStats | null;
   readonly frozenBodies: number;
-  readonly frameMs: number;
+  /** HLOD proxies loaded and drawn, and their bytes (none: 0). */
+  readonly hlod?: { readonly loaded: number; readonly drawn: number; readonly bytes: number } | null;
 }
 
 const S = CellStateCode;
 
-/** Fills `out` (and the service's own pool and byte counters) from `from`, in place. */
+/**
+ * Fills `out` (and the service's own pool and byte counters) from `from`, in place. `frameMs` is the caller's to write
+ * (it measures the frame around this call; a double passed through a record here would be boxed each frame).
+ */
 export function refreshPartitionStats(out: WorldPartitionStats, from: StatsSources): void {
   const c = from.service.cellsByState;
   out.unloaded = c[S.UNLOADED]!;
@@ -65,12 +72,13 @@ export function refreshPartitionStats(out: WorldPartitionStats, from: StatsSourc
   out.cellsPending = from.service.cellsPending;
   out.framesOverBudget = from.service.framesOverBudget;
   out.loadFailures = from.service.loadFailures;
-  out.frameMs = from.frameMs;
   out.poolMisses = from.service.poolMisses = from.pool.misses;
-  out.bytesResident = from.service.bytesResident = (from.loader?.bytesLoaded ?? 0) + (from.residency?.bytesResident ?? 0);
+  out.bytesResident = from.service.bytesResident = (from.loader?.bytesLoaded ?? 0) + (from.residency?.bytesResident ?? 0) + (from.hlod?.bytes ?? 0);
   out.assetsInUse = from.residency?.inUse ?? 0;
   out.assetsIdle = from.residency?.idle ?? 0;
   out.frozenBodies = from.frozenBodies;
+  out.hlodLoaded = from.hlod?.loaded ?? 0;
+  out.hlodDrawn = from.hlod?.drawn ?? 0;
 }
 
 /** One Profiler row: a label, a formatted value and an optional muted detail. */
@@ -92,5 +100,6 @@ export function partitionStatsRows(s: Readonly<WorldPartitionStats>): PartitionS
     { label: "pool misses", value: String(s.poolMisses) },
     { label: "load failures", value: String(s.loadFailures) },
     { label: "frozen bodies", value: String(s.frozenBodies) },
+    { label: "HLOD proxies drawn", value: String(s.hlodDrawn), detail: `${s.hlodLoaded} loaded` },
   ];
 }

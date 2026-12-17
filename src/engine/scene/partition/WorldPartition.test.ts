@@ -10,7 +10,7 @@ import { allocationsIn } from "../../tests/allocationProfile";
 import { registerComponent } from "../../core/registry";
 import { writeCellArchive, writeCellEntry } from "./cellFile";
 import { cellKey, cellKeyText } from "./grid";
-import { PARTITION_FORMAT, type CellKey, type CellRecord, type PartitionManifest } from "./types";
+import { PARTITION_FORMAT, type CellKey, type CellRecord, type HlodCellRecord, type PartitionManifest } from "./types";
 
 const made: string[] = [];
 class Marker extends GameBehavior {
@@ -33,6 +33,12 @@ function actorEntry(key: CellKey, name: string, x: number, layer = 0): Uint8Arra
   return writeCellEntry({ key: cellKeyText(key, true), origin: [x, 0, 0], counts: { draws: 0, lodGroups: 0, colliders: 0, shapes: 0, actors: 1 }, assets: [] }, [{ kind: "actors", bytes: enc.encode(JSON.stringify(actors)) }]);
 }
 
+// HLOD proxies (§2.3): a "near" proxy per cell (within 2 km), and one "far" proxy over 16 × 16 cells (always). 8 bytes each.
+const HLOD_CELLS: HlodCellRecord[] = [
+  ...[0, 1, 10].map((x, i) => ({ layer: 0, key: `0,${x},0`, bounds: [x * 128, 0, 0, x * 128 + 128, 1, 128] as const, offset: i * 8, length: 8 })),
+  { layer: 1, key: "1,0,0", bounds: [0, 0, 0, 2048, 1, 2048] as const, offset: 24, length: 8 },
+];
+
 const toBase64 = (b: Uint8Array): string => Buffer.from(b).toString("base64");
 
 async function project(): Promise<Record<string, unknown>> {
@@ -45,11 +51,11 @@ async function project(): Promise<Record<string, unknown>> {
   const cell = (key: CellKey, x: number, layers: number[]): CellRecord => ({ key: cellKeyText(key, true), bounds: [x, 0, 0, x + 1, 1, 1], offset: 0, length: 0, assets: [], layers });
   const manifest: PartitionManifest = {
     format: PARTITION_FORMAT,
-    settings: { enabled: true, cellSize: 128, loadRange: 200, activateRange: 160, levels: 1, is2D: true, physicsOrigin: [0, 0, 0], hlod: null },
+    settings: { enabled: true, cellSize: 128, loadRange: 200, activateRange: 160, levels: 1, is2D: true, physicsOrigin: [0, 0, 0], hlod: "scenes/city.hlod.json" },
     layers: ["", "night"],
     assets: [],
     cells: [cell(NEAR, 20, [0]), cell(FAR, 1300, [0]), cell(NIGHT, 150, [1])],
-    hlodCells: [],
+    hlodCells: HLOD_CELLS,
     sceneHash: "test",
   };
   const player = { id: "player", name: "Player", components: [{ type: "engine.Transform", data: { position: [0, 0, 0] } }, { type: "engine.StreamingSource", data: { predict: 0 } }] };
@@ -58,6 +64,8 @@ async function project(): Promise<Record<string, unknown>> {
     "scenes/city.partition/partition.json": manifest,
     "scenes/city.partition/persistent.scene.json": { format: "myco.scene@6", settings: { partition: settings }, nodes: [player] },
     "scenes/city.partition/cells.mycocells": `data:application/octet-stream;base64,${toBase64(archive)}`,
+    "scenes/city.partition/hlod.mycocells": `data:application/octet-stream;base64,${toBase64(new Uint8Array(HLOD_CELLS.length * 8).fill(7))}`,
+    "scenes/city.hlod.json": { layers: [{ name: "near", builder: "merged", cells: 1, loadRange: 2000 }, { name: "far", builder: "approximate", cells: 16, loadRange: "always" }] },
     "scenes/unbuilt.scene.json": { format: "myco.scene@6", settings: { partition: settings }, nodes: [{ id: "all", name: "Whole Town", components: [] }] },
     "scenes/plain.scene.json": { format: "myco.scene@6", nodes: [{ id: "p", name: "Plain", components: [] }] },
   };
@@ -171,10 +179,23 @@ describe("WorldPartition (ADR 0786 §1.7, T28)", () => {
     // The streaming glue (sources, stats, activation, residency, the loader, the tier's budgets) allocates nothing. Not
     // counted: the clock's reads (`performance.now()`'s double is boxed when the call isn't inlined, 16 bytes a read) and
     // the service's own double arithmetic (`service.ts`, `grid.ts`), whose steady-tick test runs on whole-number positions.
-    const ours = /scene\/partition\/(runtime|sources|stats|activation|assetResidency|bufferPool|cellLoader)\.ts|render\/partitionPorts\.ts/;
+    const ours = /scene\/partition\/(runtime|sources|stats|activation|assetResidency|bufferPool|cellLoader|hlodLoader)\.ts|render\/(partitionPorts|hlod\/selection)\.ts/;
     const runs: number[] = [];
     for (let k = 0; k < 5; k++) runs.push((await allocationsIn(ours, run)).filter(([at]) => !at.startsWith("runtime.ts:now:")).reduce((n, [, bytes]) => n + bytes, 0));
     expect(Math.min(...runs)).toBe(0);
+  });
+
+  it("streams HLOD proxies and draws them where cells aren't active (ADR 0786 §2.1, T21)", async () => {
+    await SceneManager.load("scenes/city.scene.json");
+    await until(() => WorldPartition.stats.active === 2 && WorldPartition.stats.hlodLoaded === 4);
+    engine.step(1 / 60);
+    // The far cell (x 1,280) isn't active: its near proxy draws. The far proxy covers active cells, so it gives way.
+    expect(WorldPartition.stats).toMatchObject({ hlodLoaded: 4, hlodDrawn: 1 });
+    expect(WorldPartition.stats.bytesResident).toBeGreaterThanOrEqual(32);
+    // The player walks to the far cell: it activates and its proxy gives way; the cells left behind draw as proxies.
+    World.require().activeScene!.children.find((n) => n.name === "Player")!.transform!.position.x = 1300;
+    await until(() => WorldPartition.isActive({ x: 1300, y: 0, z: 0 }) && WorldPartition.stats.active === 1);
+    await until(() => WorldPartition.stats.hlodDrawn === 2);
   });
 
   it("loads a partitioned scene without a build whole, with one warning", async () => {

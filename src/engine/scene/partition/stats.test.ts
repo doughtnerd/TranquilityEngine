@@ -22,17 +22,17 @@ describe("partition stats (ADR 0786 §1.7, T30)", () => {
       residency: { bytesResident: 5000, inUse: 6, idle: 2, loads: 8, evictions: 0, failures: 0 },
       loader: { loads: 4, failures: 0, cancels: 0, bytesLoaded: 1000 },
       frozenBodies: 2,
-      frameMs: 1.25,
+      hlod: { loaded: 5, drawn: 3, bytes: 500 },
     });
     expect(out).toBe(same);
-    expect(out).toEqual({ unloaded: 10, loading: 2, loaded: 5, active: 4, cellsPending: 5, framesOverBudget: 7, frameMs: 1.25, poolMisses: 3, bytesResident: 6000, assetsInUse: 6, assetsIdle: 2, loadFailures: 1, frozenBodies: 2 });
-    expect([service.poolMisses, service.bytesResident]).toEqual([3, 6000]); // the service's own counters agree
-    refreshPartitionStats(out, { service, pool: { hits: 0, misses: 0, dropped: 0, pooledBytes: 0, outstanding: 0 }, residency: null, loader: null, frozenBodies: 0, frameMs: 0 });
-    expect([out.bytesResident, out.assetsInUse, out.assetsIdle]).toEqual([0, 0, 0]);
+    expect(out).toEqual({ unloaded: 10, loading: 2, loaded: 5, active: 4, cellsPending: 5, framesOverBudget: 7, frameMs: 0, poolMisses: 3, bytesResident: 6500, assetsInUse: 6, assetsIdle: 2, loadFailures: 1, frozenBodies: 2, hlodLoaded: 5, hlodDrawn: 3 });
+    expect([service.poolMisses, service.bytesResident]).toEqual([3, 6500]); // the service's own counters agree
+    refreshPartitionStats(out, { service, pool: { hits: 0, misses: 0, dropped: 0, pooledBytes: 0, outstanding: 0 }, residency: null, loader: null, frozenBodies: 0 });
+    expect([out.bytesResident, out.assetsInUse, out.assetsIdle, out.hlodLoaded, out.hlodDrawn]).toEqual([0, 0, 0, 0, 0]);
   });
 
   it("makes the Profiler's rows", () => {
-    const s = { ...createPartitionStats(), active: 4, loaded: 5, loading: 2, unloaded: 10, cellsPending: 5, frameMs: 1.234, framesOverBudget: 7, bytesResident: 3 * 1024 * 1024, assetsInUse: 6, assetsIdle: 2, poolMisses: 3, loadFailures: 1, frozenBodies: 2 };
+    const s = { ...createPartitionStats(), active: 4, loaded: 5, loading: 2, unloaded: 10, cellsPending: 5, frameMs: 1.234, framesOverBudget: 7, bytesResident: 3 * 1024 * 1024, assetsInUse: 6, assetsIdle: 2, poolMisses: 3, loadFailures: 1, frozenBodies: 2, hlodLoaded: 5, hlodDrawn: 3 };
     expect(partitionStatsRows(s)).toEqual([
       { label: "cells active", value: "4", detail: "5 loaded, 2 loading, 10 unloaded" },
       { label: "cells pending", value: "5" },
@@ -41,6 +41,7 @@ describe("partition stats (ADR 0786 §1.7, T30)", () => {
       { label: "pool misses", value: "3" },
       { label: "load failures", value: "1" },
       { label: "frozen bodies", value: "2" },
+      { label: "HLOD proxies drawn", value: "3", detail: "5 loaded" },
     ]);
   });
 });

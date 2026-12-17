@@ -29,11 +29,12 @@ import { openCellLoader, type StreamedCellLoader } from "./cellLoader";
 import { serveCellLoader, type CellWorkerPort, type CellWorkerReply, type CellWorkerRequest } from "./cellLoaderCore";
 import type { PartitionBuildPaths } from "./files";
 import { parseCellKey } from "./grid";
-import { partitionPorts, type PartitionPhysics } from "./ports";
-import { createPartitionService, type PartitionService, type StreamingClock } from "./service";
+import { HlodProxyLoader, readHlodLayers } from "./hlodLoader";
+import { partitionPorts, type PartitionHlodInput, type PartitionHlodView, type PartitionPhysics } from "./ports";
+import { createPartitionService, type HlodLayerRange, type PartitionService, type StreamingClock } from "./service";
 import { StreamingSources, type PointSource } from "./sources";
-import { createPartitionStats, refreshPartitionStats, type WorldPartitionStats } from "./stats";
-import { DEFAULT_BUDGETS, PARTITION_FORMAT, type CellKey, type LayerState, type PartitionManifest, type StreamingBudgets } from "./types";
+import { createPartitionStats, refreshPartitionStats, type StatsSources, type WorldPartitionStats } from "./stats";
+import { CellStateCode, DEFAULT_BUDGETS, PARTITION_FORMAT, type CellKey, type LayerState, type PartitionManifest, type StreamingBudgets } from "./types";
 
 /** A cell as the public API reports it (`WorldPartition.onCellActivated`). One object per cell, made once. */
 export interface PartitionCell {
@@ -64,6 +65,9 @@ export function partitionWorld(world: World): PartitionWorldState {
   if (!s) states.set(world, (s = { runtime: null, activated: new Set(), deactivating: new Set(), layers: new Map(), stats: createPartitionStats() }));
   return s;
 }
+
+/** `models/hlod/types.ts`'s `HLOD_FADE_FRAMES` (the crossfade when no tier says otherwise). */
+const HLOD_FADE_FRAMES = 8;
 
 const clock: StreamingClock = { now: () => performance.now() };
 
@@ -120,6 +124,8 @@ export interface OpenedPartition {
   readonly pool: BufferPool;
   readonly residency: AssetResidency;
   readonly budgets: StreamingBudgets;
+  /** The HLOD proxies' layers and loader (§2.3), when the scene names an HLOD description and the build has proxies. */
+  readonly hlod: { readonly layers: readonly HlodLayerRange[]; readonly loader: HlodProxyLoader } | null;
   /** Stops the worker (the load was cancelled before its swap). */
   dispose(): void;
 }
@@ -135,7 +141,14 @@ export async function openPartition(paths: PartitionBuildPaths): Promise<OpenedP
   const port = cellWorker();
   try {
     const loader = await openCellLoader({ port, url: Assets.url(paths.cells), manifest, pool, residency });
-    return { paths, manifest, loader, pool, residency, budgets, dispose: () => loader.dispose() };
+    const layers = manifest.hlodCells.length ? readHlodLayers(manifest.settings) : null;
+    const hlod = layers && Assets.has(paths.hlod) ? { layers, loader: new HlodProxyLoader(Assets.url(paths.hlod), manifest.hlodCells) } : null;
+    if (layers && !hlod) console.warn(`[myco] partition: ${paths.hlod} is missing; build the HLODs again. HLOD proxies won't stream.`);
+    const dispose = (): void => {
+      loader.dispose();
+      hlod?.loader.dispose();
+    };
+    return { paths, manifest, loader, pool, residency, budgets, hlod, dispose };
   } catch (err) {
     port.terminate?.();
     throw err;
@@ -158,6 +171,14 @@ export class PartitionRuntime {
     if (change.state === "destroyed") this.dispose();
   };
   private readonly activator: CellActivator;
+  /** The renderer's HLOD selection, and what it asks (made once: nothing per frame). */
+  private readonly hlodView: PartitionHlodView | null;
+  private readonly hlodInput: PartitionHlodInput = {
+    cellShown: (cell) => this.service.cellState(cell) === CellStateCode.ACTIVE,
+    proxyReady: (hlod) => this.service.hlodState(hlod) === CellStateCode.LOADED,
+  };
+  /** What the stats are refreshed from, rewritten in place each frame. */
+  private readonly statsFrom: { -readonly [K in keyof StatsSources]: StatsSources[K] } & { hlod: { loaded: number; drawn: number; bytes: number } | null };
   private activeLayers = 0xffffffff;
   private holds = 0;
   private readonly waiting = new Set<() => void>();
@@ -185,8 +206,18 @@ export class PartitionRuntime {
       actors: new WorldCellActors(world, scenePath, sceneNode),
       layers: () => this.activeLayers,
     }));
-    this.service = createPartitionService({ manifest: this.manifest, budgets: this.budgets, clock, loader: opened.loader, activator, view: ports.view?.(world) ?? null });
+    this.service = createPartitionService({ manifest: this.manifest, budgets: this.budgets, clock, loader: opened.loader, activator, view: ports.view?.(world) ?? null, hlod: opened.hlod });
+    const hlod = opened.hlod;
+    this.hlodView = hlod ? (ports.hlod?.(world, { settings, cells: this.manifest.cells, hlodCells: this.manifest.hlodCells, layers: hlod.layers }) ?? null) : null;
     this.sources = new StreamingSources(this.service);
+    this.statsFrom = {
+      service: this.service.stats,
+      pool: opened.pool.stats,
+      residency: opened.residency.stats,
+      loader: opened.loader.stats,
+      frozenBodies: 0,
+      hlod: hlod ? { loaded: 0, drawn: 0, bytes: 0 } : null,
+    };
     this.cells = this.manifest.cells.map((c) => {
       const b = c.bounds;
       const cell: PartitionCell = Object.freeze({ key: c.key, bounds: Object.freeze({ min: Object.freeze({ x: b[0], y: b[1], z: b[2] }), max: Object.freeze({ x: b[3], y: b[4], z: b[5] }) }) });
@@ -245,14 +276,16 @@ export class PartitionRuntime {
     this.service.tick(this.budgets.streamingBudgetMs);
     this.opened.residency.tick();
     this.physics?.tick(start, this.service);
-    refreshPartitionStats(this.state.stats, {
-      service: this.service.stats,
-      pool: this.opened.pool.stats,
-      residency: this.opened.residency.stats,
-      loader: this.opened.loader.stats,
-      frozenBodies: this.physics?.frozenBodies ?? 0,
-      frameMs: clock.now() - start,
-    });
+    const from = this.statsFrom;
+    if (from.hlod) {
+      this.hlodView?.select(this.hlodInput, partitionPorts().hlodFadeFrames?.() ?? HLOD_FADE_FRAMES);
+      from.hlod.loaded = this.service.hlodLoaded;
+      from.hlod.drawn = this.hlodView?.drawn ?? 0;
+      from.hlod.bytes = this.opened.hlod!.loader.bytesLoaded;
+    }
+    from.frozenBodies = this.physics?.frozenBodies ?? 0;
+    refreshPartitionStats(this.state.stats, from);
+    this.state.stats.frameMs = clock.now() - start;
   }
 
   /** Stops streaming: every active cell deactivated at once, loads ended, the worker stopped, holds released. */
