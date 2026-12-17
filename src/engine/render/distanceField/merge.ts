@@ -22,7 +22,7 @@ import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
 import { writeClipmapRecord } from "./clipmapMath";
 import { FieldCounterReadback } from "./counters";
-import type { DistanceField, DistanceFieldBindings, DistanceFieldCounters, DistanceFieldFrame, DistanceFieldOptions, FieldHeightmap, FieldInstanceSource } from "./index";
+import type { DistanceField, DistanceFieldBindings, DistanceFieldCounters, DistanceFieldFrame, DistanceFieldMerge, DistanceFieldOptions, FieldHeightmap, FieldInstanceSource } from "./index";
 import { BRICK, CLIPMAP, FIELD_CLIPMAPS, FIELD_COUNTERS, FIELD_ENTRY, FIELD_ENTRY_FLAGS, FIELD_GLOBALS, FIELD_MIPS, FIELD_UNIFORMS, HEIGHTMAP, INSTANCE, INSTANCE_SOURCE, MAX_ATLAS_PAGES, STASH_BRICK, ATLAS_PAGE_SIZE } from "./layout";
 import { MeshFieldAtlas, UPLOAD_LEVEL0 } from "./atlas";
 import { MERGE_BINDINGS, MERGE_BUFFERS, MERGE_PARAMS, MERGE_PARAMS_BYTES, mergeKernelWgsl, mergeLayoutEntries, type MergeBuffer } from "./mergeKernel";
@@ -63,6 +63,7 @@ class GpuDistanceField implements DistanceField {
   lost = false;
   readonly fieldSize: number;
   bindings: DistanceFieldBindings;
+  readonly merge: { -readonly [K in keyof DistanceFieldMerge]: DistanceFieldMerge[K] };
 
   private readonly schedule: MergeSchedule;
   private readonly atlas: MeshFieldAtlas;
@@ -192,6 +193,24 @@ class GpuDistanceField implements DistanceField {
       heights: storage("heights", this.heightCapacity * 4),
     };
     this.bindings = { clipmaps: this.clipmapViews, sampler: this.sampler, uniforms: this.uniforms, counters: this.buffers.counters, version: 0 };
+    const b = this.buffers;
+    this.merge = {
+      frame: -1,
+      latest: 0,
+      bricks: b.bricks,
+      clipmapFirst: this.schedule.clipmapFirst,
+      clipmapBricks: this.schedule.clipmapBricks,
+      pairs: b.pairs,
+      origins: new Int32Array(FIELD_CLIPMAPS * 3),
+      voxels: new Float32Array(FIELD_CLIPMAPS),
+      instances: b.instances,
+      entries: b.entries,
+      heightmaps: b.heightmaps,
+      heights: b.heights,
+      atlasPages: this.pageViews,
+      sampler: this.sampler,
+      version: 0,
+    };
 
     if (!this.supported) {
       this.pipeline = null;
@@ -255,6 +274,7 @@ class GpuDistanceField implements DistanceField {
   encodeFrame(encoder: GpuEncoder, frame: DistanceFieldFrame): void {
     if (this.lost || this.disposed) return;
     this.frameNumber++;
+    this.merge.latest = this.frameNumber;
     const table = this.table;
     if (!this.supported || !table) return;
     this.encoder = encoder;
@@ -481,6 +501,7 @@ class GpuDistanceField implements DistanceField {
       this.pages[p] = texture;
       this.pageViews[p] = (texture as { createView(d: unknown): unknown }).createView({ dimension: "3d" });
       this.groupsStale = true;
+      this.merge.version++;
     }
     return this.pages[p];
   }
@@ -533,6 +554,12 @@ class GpuDistanceField implements DistanceField {
       pass.dispatchWorkgroups(n);
     }
     pass.end();
+    const m = this.merge;
+    m.frame = this.frameNumber;
+    for (let k = 0; k < FIELD_CLIPMAPS; k++) {
+      for (let a = 0; a < 3; a++) m.origins[k * 3 + a] = s.clipmaps[k]!.origin[a]!;
+      m.voxels[k] = s.voxels[k]!;
+    }
   }
 
   /** Each clipmap's dynamic offset, made once. */
@@ -556,6 +583,19 @@ class GpuDistanceField implements DistanceField {
     this.buffers[name].destroy();
     this.buffers[name] = this.device.createBuffer({ label: `distanceField.${name}`, size: bytes, usage: BUFFER.STORAGE | BUFFER.COPY_DST });
     this.groupsStale = true;
+    this.syncMerge();
+  }
+
+  /** `merge`'s buffers as they are now, its version bumped. */
+  private syncMerge(): void {
+    const m = this.merge, b = this.buffers;
+    m.bricks = b.bricks;
+    m.pairs = b.pairs;
+    m.instances = b.instances;
+    m.entries = b.entries;
+    m.heightmaps = b.heightmaps;
+    m.heights = b.heights;
+    m.version++;
   }
 }
 

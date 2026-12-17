@@ -120,6 +120,34 @@ export interface DistanceFieldBindings {
   readonly version: number;
 }
 
+/**
+ * The frame's merge (§2), for a pass that follows the same bricks (wave 3: GI's voxel surface, §4): the bricks whose
+ * distance changed, by clipmap, and the resources an instance's distance reads (`instanceDistance.ts`' globals).
+ * Buffers and textures are the device's own objects; one object, updated in place.
+ */
+export interface DistanceFieldMerge {
+  /** The field's frame these bricks were merged in, and its latest frame: equal when this frame merged bricks. */
+  readonly frame: number;
+  readonly latest: number;
+  /** The `BRICK` records (`layout.ts`), grouped by clipmap: `clipmapBricks[k]` from `clipmapFirst[k]`. */
+  readonly bricks: GpuBuffer;
+  readonly clipmapFirst: Uint32Array;
+  readonly clipmapBricks: Uint32Array;
+  /** Brick-instance pairs (rows) each `BRICK` lists. */
+  readonly pairs: GpuBuffer;
+  /** Each clipmap's minimum corner in voxels (x, y, z a clipmap) and voxel (world units). */
+  readonly origins: Int32Array;
+  readonly voxels: Float32Array;
+  readonly instances: GpuBuffer;
+  readonly entries: GpuBuffer;
+  readonly heightmaps: GpuBuffer;
+  readonly heights: GpuBuffer;
+  readonly atlasPages: readonly unknown[];
+  readonly sampler: unknown;
+  /** Bumped whenever a buffer or page above is replaced, so callers rebuild their bind groups. */
+  readonly version: number;
+}
+
 /** The field's counters (§11), read back a few frames late; zeros until they arrive. One object, updated in place. */
 export interface DistanceFieldCounters {
   /** Instances in the field this frame, and those whose mesh has no resident field (left out, with a warning once). */
@@ -174,6 +202,8 @@ export interface DistanceField {
 
   /** What the trace library binds. */
   readonly bindings: DistanceFieldBindings;
+  /** The frame's merge, for passes that follow its bricks. */
+  readonly merge: DistanceFieldMerge;
   /** The latest counters. */
   readonly counters: DistanceFieldCounters;
   /** Voxels per axis of each clipmap. */
