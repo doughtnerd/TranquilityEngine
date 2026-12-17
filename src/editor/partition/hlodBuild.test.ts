@@ -118,12 +118,14 @@ describe("the partition Build's HLOD proxies (ADR 0786 §2.2, §2.3)", () => {
     expect(selection.drawn).toBe(2); // the near proxies, the far one replaced by its ready children
   });
 
-  it("writes each proxy mesh's occluder stand-in and distance field into its entry, read back as a model's (§2.4)", async () => {
+  it("writes each proxy mesh's occluder stand-in and distance field, and its caster texel, into its entry (§2.4)", async () => {
     const files = new Map<string, Uint8Array>();
     const built = await buildScenePartition(project(files), SCENE, inThread());
     const archive = files.get(`/proj/.myco/partition/${built.hash}/hlod.mycocells`)!;
     for (const h of built.manifest.hlodCells) {
-      const { model } = readHlodProxyEntry(archive.subarray(h.offset, h.offset + h.length));
+      const { header, model } = readHlodProxyEntry(archive.subarray(h.offset, h.offset + h.length));
+      // Shadows: the coarse levels only, by the layer's error (merged) or texel (approximate).
+      expect(header.casterTexel).toBe(h.layer === 0 ? 0.05 : 0.5);
       const meshes = decodeBakedModel(model.slice().buffer, HLOD_PROXY_BAKE_SETTINGS, (p) => p)!.meshes;
       for (const mesh of meshes) {
         // The stand-in: trimmed (its per-triangle errors and neighbours), at most 512 triangles, into the mesh's positions.

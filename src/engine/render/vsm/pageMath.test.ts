@@ -16,6 +16,7 @@ import {
   levelOrigin,
   levelPageWidth,
   levelTexel,
+  sunLevelForTexel,
   LOCAL_ENTRIES,
   localEntry,
   localMip,
@@ -214,6 +215,12 @@ describe("VSM page math (ADR 0782 §1)", () => {
   it("sizes levels: a 16k square of half-width 2^k m, texels 2^(k−13) m, pages 2^(k−6) m", () => {
     expect(levelTexel(2)).toBe(1 / 2048); // 0.5 mm, the finest default level
     expect(levelTexel(15)).toBe(4); // 32 km half-width, 4 m texels
+    // ADR 0786 §2.4: the finest level whose texel is at least a proxy's error.
+    expect(sunLevelForTexel(4)).toBe(15);
+    expect(sunLevelForTexel(3)).toBe(15);
+    expect(sunLevelForTexel(0.5)).toBe(12);
+    expect(sunLevelForTexel(0)).toBe(0);
+    for (const t of [0.01, 0.3, 1, 7]) expect(levelTexel(sunLevelForTexel(t))).toBeGreaterThanOrEqual(t), expect(levelTexel(sunLevelForTexel(t) - 1)).toBeLessThan(t);
     expect(levelPageWidth(2)).toBe(1 / 16);
     expect(levelPageWidth(12)).toBe(64);
     for (const level of [0, 2, 7, 15, 20]) {

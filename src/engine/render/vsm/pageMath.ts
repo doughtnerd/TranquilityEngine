@@ -69,6 +69,12 @@ export function levelTexel(level: number): number {
   return 2 ** (level - LEVEL_TEXEL_SHIFT);
 }
 
+/** The finest sun level whose texel is at least `texel` metres (0 for none: every level). */
+export function sunLevelForTexel(texel: number): number {
+  if (!(texel > 0)) return 0;
+  return Math.max(0, Math.ceil(Math.log2(texel) - 1e-9) + LEVEL_TEXEL_SHIFT);
+}
+
 /** A sun level's page width in metres. */
 export function levelPageWidth(level: number): number {
   return 2 ** (level - LEVEL_PAGE_SHIFT);

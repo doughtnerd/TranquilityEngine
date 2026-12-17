@@ -26,6 +26,8 @@
  *   `clusters` port given to `update`: the frame's cascade expander, `meshBatches.ts`), the rows of instances that cast
  *   through clusters are hidden, as the cascades leave their classic casters out: before, both drew (right depth, twice
  *   the cost). A row's world and box stay, so it shows again where it stands when the instance stops.
+ * - **HLOD proxies** (ADR 0786 §2.4 "Shadows"): a proxy's casters draw into the sun levels whose texel is at least its
+ *   layer's error or texel (`hlodCasterTexel`, `sunLevelForTexel`), the coarse levels only.
  * - **Change detection:** a caster's row is set only when something it holds changed (world, thin instances, mover,
  *   bin, hidden), so a still scene sets nothing. A steady frame allocates nothing: entries, rows and boxes are made when
  *   a mesh first appears, and the frame walks arrays by index.
@@ -54,6 +56,8 @@ import { thinInstancesVersion } from "./localShadows";
 import { fadesIn } from "./lodFade";
 import { shadowMoves } from "./movingShadows";
 import { drawTakesPart, queueOfDraw } from "./queues";
+import { sunLevelForTexel } from "../vsm/pageMath";
+import { hlodCasterTexel } from "./hlodProxies";
 
 /** A caster's row, kept and changed in place. */
 interface Row {
@@ -69,6 +73,8 @@ interface Row {
   geometry: number;
   material: number;
   version: number;
+  /** The finest sun level it draws into (0: every level; an HLOD proxy's coarse levels, ADR 0786 §2.4). */
+  minLevel: number;
 }
 
 /** A bin and how many casters draw with it. */
@@ -379,7 +385,7 @@ export class VsmCasterFeed {
       const id = this.shadows.addCaster();
       if (id === null) break;
       e.casters.push(id);
-      e.rows.push({ world: new Float32Array(16), boxMin: new Float32Array(3), boxMax: new Float32Array(3), bin: -1, casts: true, cutout: false, mover: false, mirrored: false, hidden: false, geometry: 0, material: 0, version: 0 });
+      e.rows.push({ world: new Float32Array(16), boxMin: new Float32Array(3), boxMax: new Float32Array(3), bin: -1, casts: true, cutout: false, mover: false, mirrored: false, hidden: false, geometry: 0, material: 0, version: 0, minLevel: 0 });
     }
   }
 
@@ -391,6 +397,7 @@ export class VsmCasterFeed {
     const thin = e.instances > 1 || (mesh._thinInstanceDataStorage?.instancesCount ?? 0) > 0 ? mesh._thinInstanceDataStorage!.matrixData : null;
     const pool = e.mover ? 1 : 0;
     const geometryId = (e.geometry as { uniqueId?: number } | null)?.uniqueId ?? 0;
+    const minLevel = sunLevelForTexel(hlodCasterTexel(e.mesh));
     if (moved) e.box.set(EMPTY_BOX);
     const clusters = this.clusters;
     for (let c = 0; c < e.casters.length; c++) {
@@ -418,6 +425,7 @@ export class VsmCasterFeed {
       row.geometry = geometryId;
       row.material = part.material?.uniqueId ?? 0;
       row.version = part.alpha ? alphaVersion(part.alpha) : 0;
+      row.minLevel = minLevel;
       this.shadows.setCaster(e.casters[c]!, row as VsmCasterState);
     }
   }

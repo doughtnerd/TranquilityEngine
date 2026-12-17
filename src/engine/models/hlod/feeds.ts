@@ -17,7 +17,7 @@ import { hlodStandIn } from "./standIn";
 import type { HlodProxy } from "./types";
 
 /** Each mesh's stand-in and field, by the proxy's mesh order. */
-export async function hlodProxyFeeds(proxy: HlodProxy, field: DistanceFieldBuild = DEFAULT_DISTANCE_FIELD): Promise<Required<HlodProxyFeeds>> {
+export async function hlodProxyFeeds(proxy: HlodProxy, field: DistanceFieldBuild = DEFAULT_DISTANCE_FIELD): Promise<Required<Pick<HlodProxyFeeds, "standIns" | "fields">>> {
   const standIns: (OccluderStandIn | null)[] = [];
   const fields: (StoredMeshField | null)[] = [];
   for (const m of proxy.meshes) {

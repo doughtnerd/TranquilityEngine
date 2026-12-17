@@ -230,6 +230,16 @@ describe("invalidation and culling rules (ADR 0782 §3–§4)", () => {
     expect(takes(CASTS, PAIR_POOL.STATIC)).toBe(false);
   });
 
+  it("draws a caster into sun levels no finer than its minLevel, and into every local light's map (ADR 0786 §2.4)", () => {
+    const takes = fn("vsmLevelTakes") as (minLevel: number, kind: number, level: number) => boolean;
+    expect(takes(0, MAP_KIND.SUN, 2)).toBe(true);
+    expect(takes(12, MAP_KIND.SUN, 11)).toBe(false);
+    expect(takes(12, MAP_KIND.SUN, 12)).toBe(true);
+    expect(takes(12, MAP_KIND.SUN, 15)).toBe(true);
+    expect(takes(12, MAP_KIND.SPOT, 0)).toBe(true);
+    expect(takes(12, MAP_KIND.POINT, 0)).toBe(true);
+  });
+
   it("skips casters smaller than minSize from the eye (ADR 0710), and none when it is 0", () => {
     const big = fn("vsmBigEnough") as (lo: number[], hi: number[], eye: number[], min: number) => boolean;
     // Half-diagonal √3 · 0.5 ≈ 0.87 at 100 m: 0.0087.

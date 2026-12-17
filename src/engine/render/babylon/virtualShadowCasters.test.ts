@@ -16,6 +16,13 @@ import type { VsmBinDraw, VsmCasterState } from "../vsm/index";
 import type { VsmRasterBin } from "../vsm/raster";
 import { markShadowMoves } from "./movingShadows";
 import { VsmCasterFeed, type VsmClusteredCasters, type VsmFeedShadows } from "./virtualShadowCasters";
+import { World } from "../../core/World";
+import { writeHlodProxyEntry } from "../../models/hlod/proxyFile";
+import { cellKey, cellKeyText } from "../../scene/partition/grid";
+import type { PartitionHlodSetup } from "../../scene/partition/ports";
+import { HlodProxyView } from "../hlod/proxies";
+import { levelTexel } from "../vsm/pageMath";
+import { BabylonHlodProxies } from "./hlodProxies";
 
 /** A NullEngine whose vertex and index buffers carry a stand-in GPU buffer each (a WebGPU engine's have a GPUBuffer). */
 class BufferedNullEngine extends NullEngine {
@@ -107,6 +114,28 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
     expect(label(draw.position.buffer)).toBe(label(box.getVertexBuffer(VertexBuffer.PositionKind)!.getBuffer()!.underlyingResource));
     expect(label(draw.index.buffer)).toBe(label(box.geometry!.getIndexBuffer()!.underlyingResource));
     expect([...feed.bounds]).toEqual([9, -1, -1, 11, 1, 1]);
+  });
+
+  it("casts an HLOD proxy into the sun levels whose texel is at least its layer's error, other casters into every level (ADR 0786 §2.4)", () => {
+    const { scene, feed, rows } = setup();
+    const world = new World();
+    const proxies = new BabylonHlodProxies(scene, { material: () => null });
+    disposers.push(() => proxies.dispose());
+    const streams = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: null, uvs: null, uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] };
+    const bytes = writeHlodProxyEntry({ cell: "0,0,0", layer: "near", origin: [0, 0, 0], meshes: [{ material: "m", streams, indices: new Uint32Array([0, 1, 2]) }], sourceTriangles: 1, triangles: 1, bounds: [0, 0, 0, 1, 1, 0] }, null, { casterTexel: 0.5 });
+    const view = new HlodProxyView(world, { settings: { cellSize: 128 } as PartitionHlodSetup["settings"], cells: [{ key: cellKeyText(cellKey(0, 0, 0, 0), true) }], hlodCells: [{ layer: 0, key: "0,0,0", bounds: [0, 0, 0, 0, 0, 0], offset: 0, length: 0 }], layers: [{ cells: 1 }] });
+    view.select({ cellShown: () => false, proxyReady: () => true, proxyBytes: () => bytes }, 0);
+    proxies.sync(world);
+    const casters: AbstractMesh[] = [];
+    proxies.castersInto(casters);
+    expect(casters).toHaveLength(1);
+    const box = CreateBox("box", { size: 1 }, scene);
+    feed.update([...casters, box]);
+    const levels = [...rows.values()].map((r) => r.minLevel ?? 0).sort((a, b) => a - b);
+    expect(levels[0]).toBe(0);
+    // Half a metre: level 12 (0.5 m texels), not level 11 (0.25 m).
+    expect(levels[1]).toBe(12);
+    expect(levelTexel(12)).toBe(0.5);
   });
 
   it("bounds the casters fed now: the union grows with a caster and shrinks when it goes (ADR 0786 §2.4)", () => {

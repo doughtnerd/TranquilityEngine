@@ -151,7 +151,7 @@ export async function buildHlods(build: PartitionBuild, description: HlodDescrip
       const b = proxy.bounds;
       entries.push({
         key: cellKey(l, sq.x, 0, sq.z),
-        bytes: writeHlodProxyEntry(proxy, baked, feeds),
+        bytes: writeHlodProxyEntry(proxy, baked, { ...feeds, casterTexel: layer.error ?? layer.texel }),
         record: { layer: l, key: cell, bounds: [b[0] + origin[0], b[1] + origin[1], b[2] + origin[2], b[3] + origin[0], b[4] + origin[1], b[5] + origin[2]] },
       });
       proxies++;

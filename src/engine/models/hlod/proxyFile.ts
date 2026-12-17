@@ -57,6 +57,11 @@ export interface HlodProxyHeader {
   readonly materials: readonly string[];
   /** The baked material (approximate proxies only). */
   readonly baked?: HlodBakedMaterial;
+  /**
+   * The smallest sun shadow texel it casts into, metres: its layer's `error` or `texel` (§2.4 "Shadows": a proxy casts
+   * into the coarse levels only). Absent: every level.
+   */
+  readonly casterTexel?: number;
 }
 
 /** An `approximate` proxy's four atlases as PNG files. */
@@ -82,6 +87,8 @@ export interface HlodProxyFeeds {
   readonly standIns?: readonly (OccluderStandIn | null)[];
   /** Its mesh distance field (0784's builder, over the mesh's own positions). */
   readonly fields?: readonly (StoredMeshField | null)[];
+  /** The header's `casterTexel`. */
+  readonly casterTexel?: number;
 }
 
 /** The box of `positions` (x, y, z). */
@@ -147,6 +154,7 @@ export function writeHlodProxyEntry(proxy: HlodProxy, baked: { readonly pngs: Hl
     sourceTriangles: proxy.sourceTriangles,
     materials: proxy.meshes.map((m) => (material ? material.name : m.material)),
     ...(material && { baked: material }),
+    ...(feeds.casterTexel ? { casterTexel: feeds.casterTexel } : {}),
   };
   let json = JSON.stringify(header);
   while ((16 + new TextEncoder().encode(json).byteLength) % 4) json += " ";
