@@ -24,6 +24,8 @@ import { FanLight } from "../../../samples/nightcity/scripts/behaviors/FanLight"
 import { NON_SIGN_EMISSIVE } from "../../../samples/nightcity/scripts/bench/FeatureStation";
 import { readBenchFlags } from "../../../samples/nightcity/scripts/bench/benchFlags";
 import { applyContentFlags } from "../../../samples/nightcity/scripts/bench/benchCamera";
+import { buildLaneGraph } from "../../plugins/crowds/runtime/lanes";
+import { CROWD_LANES_FORMAT, LANE_FLAGS, type CrowdLanesAsset } from "../../plugins/crowds/runtime/types";
 
 // Every script the sample's scene names registers here.
 import.meta.glob("../../../samples/nightcity/scripts/**/*.ts", { eager: true });
@@ -192,7 +194,8 @@ describe("night city sample", () => {
     // The shadow and many-lights stations' views (ADR 0782 §10, 0783 §11), a pose or two each, and the 1,000-light avenue,
     // inactive (so uncounted above) until the many-lights station's avenue view.
     const stations = named("BenchStations").children;
-    expect(stations.map((s) => s.name)).toEqual(["plaza", "walk", "car", "turn", "cut", "moon", "spots", "neon", "avenue", "fog", "signs", "wet", "garage"]);
+    // ADR 0786 §4.10: the crowd station's own views (pose 3 in the crowd, the plaza from above; its street walk is "walk").
+    expect(stations.map((s) => s.name)).toEqual(["plaza", "walk", "car", "turn", "cut", "moon", "spots", "neon", "avenue", "fog", "signs", "wet", "garage", "crowd", "overhead"]);
     expect(stations.every((s) => s.children.length >= 1 && s.children.length <= 2)).toBe(true);
     const avenue = named("Light Avenue");
     expect(avenue.active).toBe(false);
@@ -264,6 +267,27 @@ describe("night city sample", () => {
     // The city as built: nothing given, nothing changed.
     expect(applyContentFlags(roots, readBenchFlags("?bench=path")!.content)).toEqual({});
   }, 120_000);
+
+  it("has the crowd's sidewalk lanes, one connected graph the crowd's simulation builds (ADR 0786 §4.10)", () => {
+    const asset = json("crowd/sidewalks.crowdlanes.json") as CrowdLanesAsset;
+    expect(asset.format).toBe(CROWD_LANES_FORMAT);
+    const g = buildLaneGraph(asset);
+    expect(g.nodeCount).toBe(8 * 8 * 4);
+    expect([...g.edgeFlags].filter((f) => f & LANE_FLAGS.CROSSING).length).toBe(224);
+    // Density 1 is the sample's 250 walkers.
+    expect(g.totalLength * g.agentsPerMetre).toBeCloseTo(250, 0);
+    // Every corner reaches every other: an agent can walk anywhere on the sidewalks.
+    const seen = new Uint8Array(g.nodeCount), stack = [0];
+    seen[0] = 1;
+    while (stack.length) {
+      const n = stack.pop()!;
+      for (let k = g.nodeFirst[n]!; k < g.nodeFirst[n + 1]!; k++) {
+        const e = g.nodeEdges[k]!, m = g.edgeA[e] === n ? g.edgeB[e]! : g.edgeA[e]!;
+        if (!seen[m]) (seen[m] = 1), stack.push(m);
+      }
+    }
+    expect(seen.every((v) => v === 1)).toBe(true);
+  });
 
   it("lists every art file in LICENSES.md and credits the CC BY Rigged Figure", () => {
     const licences = readFileSync(join(SAMPLE, "LICENSES.md"), "utf8");
