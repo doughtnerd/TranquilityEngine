@@ -34,7 +34,11 @@ describe("cloud shadows on lit materials (ADR 0723)", () => {
         // Only the sun's light index takes it, just before Babylon adds that light's shadow to the totals.
         const at = f.indexOf("shadow *= mycoCloudLit;");
         expect(at).toBeGreaterThan(read);
-        expect(f.slice(at).search(/aggShadow\s*\+=\s*shadow/)).toBeLessThan(200);
+        // Other factors on the same light (many lights' ratio) may sit between, nothing else.
+        const between = f.slice(at, at + f.slice(at).search(/aggShadow\s*\+=\s*shadow/));
+        for (const line of between.split("\n").slice(1)) {
+          if (line.trim()) expect(line).toMatch(/^\s*#|shadow\s*\*=/);
+        }
         expect(f).toContain(language === "wgsl" ? "uniforms.mycoCloudMap.w" : "mycoCloudMap.w");
         // With contact shadows on too, the light loop is still there once (Babylon joins two plugins' code for one point).
         setContactShadowLights(scene, [sun], 1);
