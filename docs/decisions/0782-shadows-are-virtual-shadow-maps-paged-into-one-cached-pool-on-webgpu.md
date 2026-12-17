@@ -767,6 +767,50 @@ a glass pane and particles under a spot and a point light (shadow matches the op
 a probe capture beside a shadowed lamp (shadows in the reflection; no black faces), point faces' seams in a blended
 draw, a light parked or past the 16-light capacity (lit, not black).
 
+## As built: wave 5 (T25, T26)
+
+Built without a GPU as waves 3 and 4 (KSL rules run as JavaScript, every new module's WGSL validated with naga 31,
+wiring tested on NullEngine and the fake device).
+
+- **T25, cluster casters** (`vsm/clusterPairs.ts`, kernels in `vsm/cull.ts`, the raster's cluster program,
+  `babylon/virtualShadowClusters.ts`). Deviation from §4's "per map": **one cluster shadow view per virtual view**, culled
+  with no planes and no occlusion, the error measured from the camera's eye in texels of the level marking picks at each
+  cluster's distance (`pixelScale = 1 / (footprint · 2^bias)`, `vsmSunLevel`'s rule; orthographic views: the base
+  footprint). A cut per map would run the culling up to 110 times a view; this puts every cluster at about one texel of
+  the pages its own neighbourhood reads, for the sun and local maps together, as a classic caster draws the level its
+  `LODGroup` chose for the camera (§4 "Level of detail"). Each view: `CLUSTER_PREP` (the view's still and moving opaque
+  shadow bins' visible counts and first slots from the cluster draw arguments, through `render/clusters/`'s port only),
+  `CLUSTER_PAIRS` (indirect: visible clusters × render then compose items, box over page, still clusters into render
+  pages, movers into compose pages; static pairs from the front half of the buffer, composite from the back; overflow
+  dropped and counted), `CLUSTER_FINISH` (two `drawIndirect` records). The raster draws each pool's pairs after its
+  bins, vertices pulled by `clusterPull`, placed and clipped as classic vertices. Invalidation: `ClusterShadows` sends
+  its still casters' changes and movers' boxes to the new `VirtualShadows.dirtyBox`. Cutout cluster surfaces cast through
+  their classic levels under virtual maps (no cutout cluster pairs). The cluster culling's view capacity is 8 (cameras,
+  four cascades, a view per virtual view).
+- **T26, Babylon-path casters** (`vsm/pageDraws.ts`, the raster's merge, `babylon/virtualShadowPageDraws.ts`, the feed).
+  A part whose material has its own shadow-depth shader (`shadowDepthWrapper`: a graph's vertex offset or alpha) keeps
+  its row, hidden from the raw raster and moving, so its pages are composed; past `shadowMovesDistance` a moving graph
+  without alpha draws raw and rigid (`vsmBabylonPath`). The GPU decides which pages exist and the CPU can't wait for it,
+  so the CPU places the draws: the sun levels marking picks from the caster's nearest to one past its farthest distance,
+  the pages its light-space box covers there (`VirtualShadows.sunLevel` gives the levels' rows), one 128² slot of a
+  scratch atlas a page, shared by every caster over it, at most `babylonPageDraws` draws a frame (casters in turn; one
+  that doesn't fit whole waits a frame). A hidden `ShadowGenerator` (PCF, on a directional light the scene doesn't list)
+  draws each caster per slot with the slot's viewport and page matrix as the scene's view-projection, once a frame. Last
+  in the composite pass, a quad per composed page that a slot holds keeps the slot's nearer depth. Sun only: local maps
+  draw these casters raw (rest pose).
+- **Not built:** leaving cluster-casting instances' classic casters out of the virtual maps' caster feed (both draw today:
+  correct depth, extra cost; the cascades' expander can't serve the feed, whose rows are thin instances of batch
+  sources); Babylon-path draws into local maps; a page whose receivers are far from the caster at a level outside the
+  planned range misses its Babylon-path shadow.
+
+**To tune on GPU:** the cluster error under virtual maps (`clusterPixelError` × `2^bias` texels) against classic LOD;
+the visible-cluster capacity a virtual view needs (no planes: the whole scene's cut); the cluster pairs' capacity
+(`tier.pairs`); the planned level range for Babylon-path casters (nearest to farthest + 1) and the 128-draw cap against a
+forest of graph foliage; the atlas's depth convention under reversed depth and its viewport rows on WebGPU. Check: a
+cluster rock's shadow on terrain near and far (no gaps between levels, no acne against its own cluster receivers), a
+cluster mover's shadow composed each frame, wind-swayed graph grass and alpha-clipped graph leaves within and past
+`shadowMovesDistance`, more Babylon-path casters than the cap (they take turns, no permanent loss).
+
 ## References
 
 - **Unreal Engine documentation:**
