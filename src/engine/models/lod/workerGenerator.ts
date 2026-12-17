@@ -22,13 +22,17 @@ import type { DistanceFieldGenerator } from "../distanceField/cache";
 import type { MeshField } from "../distanceField/format";
 import { buildMergedProxy } from "../hlod/merge";
 import { bakeApproximateProxy, type HlodAtlases } from "../hlod/bake";
+import { hlodProxyFeeds } from "../hlod/feeds";
 import { materialTableSampler, type HlodMaterialTable } from "../hlod/materialSampler";
+import type { HlodProxyFeeds } from "../hlod/proxyFile";
 import type { HlodBuildRequest, HlodProxy } from "../hlod/types";
 
-/** An HLOD cell's built proxy, and an `approximate` one's baked atlases (null for `merged`). */
+/** An HLOD cell's built proxy, an `approximate` one's baked atlases (null for `merged`), and what it feeds (§2.4). */
 export interface HlodBuilt {
   readonly proxy: HlodProxy;
   readonly atlases: HlodAtlases | null;
+  /** Each mesh's occluder stand-in and distance field (`hlod/feeds.ts`); absent: none. */
+  readonly feeds?: HlodProxyFeeds;
 }
 
 /** A request to the worker: one mesh's levels, its lightmap UVs, its cluster mesh, its distance field (ADR 0784 §1), or an HLOD cell's proxy (ADR 0786 §2). */
@@ -80,16 +84,24 @@ function clusterTransferList(mesh: ClusterMesh): Transferable[] {
 const fieldTransferList = (field: MeshField): Transferable[] => [...new Set([field.voxels.buffer, field.mip.buffer])] as Transferable[];
 
 /** Every buffer of a proxy's meshes and of its atlases. */
-const proxyTransferList = ({ proxy, atlases }: HlodBuilt): Transferable[] =>
-  [...new Set([...proxy.meshes.flatMap((m) => [...streamArrays(m.streams), m.indices].map((a) => a.buffer)), ...(atlases ? [atlases.albedo, atlases.normal, atlases.orm, atlases.emissive].map((a) => a.buffer) : [])])] as Transferable[];
+const proxyTransferList = ({ proxy, atlases, feeds }: HlodBuilt): Transferable[] =>
+  [
+    ...new Set([
+      ...proxy.meshes.flatMap((m) => [...streamArrays(m.streams), m.indices].map((a) => a.buffer)),
+      ...(atlases ? [atlases.albedo, atlases.normal, atlases.orm, atlases.emissive].map((a) => a.buffer) : []),
+      ...(feeds?.standIns ?? []).flatMap((o) => (o ? [o.indices.buffer, o.triangleErrors.buffer, o.neighbors.buffer] : [])),
+      ...(feeds?.fields ?? []).flatMap((f) => (f ? [f.field.voxels.buffer, f.field.mip.buffer] : [])),
+    ]),
+  ] as Transferable[];
 
 /**
  * An HLOD cell's proxy by its layer's builder (ADR 0786 §2.2): `merged`, or `approximate` with its atlases baked from
- * `materials` (`materialSampler.ts`). The other builders aren't built yet.
+ * `materials` (`materialSampler.ts`), with each mesh's stand-in and field (§2.4, `hlod/feeds.ts`). The other builders
+ * aren't built yet.
  */
 export async function buildHlodProxy(request: HlodBuildRequest, materials: HlodMaterialTable): Promise<HlodBuilt> {
-  if (request.layer.builder === "approximate") return bakeApproximateProxy(request, materialTableSampler(materials));
-  return { proxy: await buildMergedProxy(request), atlases: null };
+  const built = request.layer.builder === "approximate" ? await bakeApproximateProxy(request, materialTableSampler(materials)) : { proxy: await buildMergedProxy(request), atlases: null };
+  return { ...built, feeds: await hlodProxyFeeds(built.proxy) };
 }
 
 /** The worker's side: answers every request on `port` with `generateLods`, `lightmapUvsFor`, `buildClusterMesh`, `buildMeshField` or `buildHlodProxy`. */

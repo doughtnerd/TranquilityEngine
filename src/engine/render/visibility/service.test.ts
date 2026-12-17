@@ -13,6 +13,12 @@ import { occlusionRoleOf, VIEW_EXPIRY_GATHERS, VISIBILITY_SERVICE_ID, visibility
 import { LOD_CULLED, type LodMember, type OcclusionRole } from "./types";
 import { cameraView, makeView } from "./views";
 import { loadOcclusionCore } from "./occlusion/core";
+import { writeHlodProxyEntry } from "../../models/hlod/proxyFile";
+import { loadMeshes } from "../../scene/models";
+import { cellKey, cellKeyText } from "../../scene/partition/grid";
+import type { PartitionHlodSetup } from "../../scene/partition/ports";
+import { HlodProxyView } from "../hlod/proxies";
+import { renderSpace } from "../renderOrigin";
 
 const engines: Engine[] = [];
 afterEach(() => {
@@ -436,6 +442,42 @@ describe("occlusion in the visibility service (ADR 0543)", () => {
     w.occlusion = "occluder"; // an explicit occluder skips the width test
     engine.step(1 / 60);
     expect(group.visibility).toBe("occluded");
+  });
+
+  it("occludes with an HLOD proxy drawn whole, at its origin in render space, and not while it fades (ADR 0786 §2.4)", async () => {
+    Graphics.quality = "High";
+    const { engine, service, group } = await setup();
+    place(group, 0, 0, 8);
+    Assets.addSource(Assets.fromObject({ "stone.material.json": { format: "myco.material@1", color: "#808080" }, "glass.material.json": { format: "myco.material@1", color: "#ffffff80" } }));
+    // A proxy of one 20 × 20 m slab (the built-in cube's triangles, scaled) whose origin is 4 m ahead of the camera.
+    const [cube] = await loadMeshes("builtin:cube");
+    const positions = cube!.data.positions.map((v, i) => v * [20, 20, 0.5][i % 3]!);
+    const entry = (material: string) =>
+      writeHlodProxyEntry({ cell: "0,0,0", layer: "near", origin: [0, 0, 4], meshes: [{ material, streams: { positions, normals: null, uvs: null, uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] }, indices: cube!.data.indices }], sourceTriangles: 12, triangles: 12, bounds: [-10, -10, -0.25, 10, 10, 0.25] }, null);
+    const hlodSetup = { settings: { cellSize: 128 } as PartitionHlodSetup["settings"], cells: [{ key: cellKeyText(cellKey(0, 0, 0, 0), true) }], hlodCells: [{ layer: 0, key: "0,0,0", bounds: [0, 0, 0, 0, 0, 0] as const, offset: 0, length: 0 }], layers: [{ cells: 1 }] };
+    const show = (bytes: Uint8Array, fadeFrames = 0) => {
+      const view = new HlodProxyView(engine.world, hlodSetup);
+      const input = { cellShown: () => false, proxyReady: () => true, proxyBytes: () => bytes };
+      view.select(input, fadeFrames);
+      return () => view.select(input, fadeFrames);
+    };
+    show(entry("stone.material.json"));
+    await stepLoaded(engine);
+    expect(group.visibility).toBe("occluded");
+    expect(service.stats(service.main!.view.key)!.occlusion!.occluders).toBeGreaterThanOrEqual(1);
+    // A rebase: the proxy's triangles are made again at origin − O, with the camera and the group.
+    renderSpace(engine.world).moveTo(1024, 0, -2048);
+    engine.step(1 / 60);
+    expect(group.visibility).toBe("occluded");
+    // Fading in, it may show what it hides: it doesn't occlude until drawn whole.
+    const next = show(entry("stone.material.json"), 8);
+    next();
+    engine.step(1 / 60);
+    expect(group.visibility).toBe("drawn");
+    // A see-through material doesn't occlude.
+    show(entry("glass.material.json"));
+    engine.step(1 / 60);
+    expect(group.visibility).toBe("drawn");
   });
 
   it("backs off where it culls little: after 60 frames under 10 % it pauses for 60, then retries", async () => {

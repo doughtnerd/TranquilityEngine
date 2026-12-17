@@ -14,10 +14,18 @@
  *   atlas (glTF's packing), `emissiveMap` the emissive atlas (sRGB) with `emissive` = `emissiveScale` on each channel.
  *   The atlases are PNGs held inside the baked model. The header's `baked` names the material and its four textures.
  *
+ * A mesh may carry what the other systems read (§2.4), stored as a model's are: its occluder stand-in for 0543's buffer
+ * (`lods.occluder`, with LOD0 its only level, so `visibility/occlusion/occluders.ts` reads it as a model's) and its mesh
+ * distance field for 0784's global field (`distanceField`). Entries written without them still read.
+ *
  * Pure; renderer-free. Internal: not public API.
  */
 import { encodeBakedModel } from "../bakedModel";
+import type { StoredMeshField } from "../distanceField/format";
+import { meshWithField } from "../distanceField/meshFields";
+import { attachLods } from "../lod/meshLods";
 import type { ModelMesh, SurfaceInfo, TextureInfo } from "../../scene/models";
+import type { Bounds6, OccluderStandIn } from "../../scene/lod/types";
 import type { HlodProxy } from "./types";
 
 export const HLOD_PROXY_MAGIC = "MYCOHLOD";
@@ -68,8 +76,33 @@ export function hlodBakedMaterialName(layer: string, cell: string): HlodBakedMat
 
 const png = (bytes: Uint8Array): TextureInfo => ({ image: null, src: null, bytes, mimeType: "image/png" });
 
-/** The entry of `proxy`; `baked` with an `approximate` proxy's atlases (its one mesh draws the baked material). */
-export function writeHlodProxyEntry(proxy: HlodProxy, baked: { readonly pngs: HlodAtlasPngs; readonly emissiveScale: number } | null): Uint8Array {
+/** What each proxy mesh feeds the other systems (§2.4), by the proxy's mesh order; null or absent: nothing. */
+export interface HlodProxyFeeds {
+  /** Its occluder stand-in (`models/hlod/standIn.ts`), indices into the mesh's own positions. */
+  readonly standIns?: readonly (OccluderStandIn | null)[];
+  /** Its mesh distance field (0784's builder, over the mesh's own positions). */
+  readonly fields?: readonly (StoredMeshField | null)[];
+}
+
+/** The box of `positions` (x, y, z). */
+function boundsOf(positions: Float32Array): Bounds6 {
+  let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+  for (let i = 0; i + 2 < positions.length; i += 3) {
+    lx = Math.min(lx, positions[i]!);
+    ly = Math.min(ly, positions[i + 1]!);
+    lz = Math.min(lz, positions[i + 2]!);
+    hx = Math.max(hx, positions[i]!);
+    hy = Math.max(hy, positions[i + 1]!);
+    hz = Math.max(hz, positions[i + 2]!);
+  }
+  return lx <= hx ? [lx, ly, lz, hx, hy, hz] : [0, 0, 0, 0, 0, 0];
+}
+
+/**
+ * The entry of `proxy`; `baked` with an `approximate` proxy's atlases (its one mesh draws the baked material); `feeds`
+ * with each mesh's stand-in and field.
+ */
+export function writeHlodProxyEntry(proxy: HlodProxy, baked: { readonly pngs: HlodAtlasPngs; readonly emissiveScale: number } | null, feeds: HlodProxyFeeds = {}): Uint8Array {
   const names = baked ? hlodBakedMaterialName(proxy.layer, proxy.cell) : null;
   const material: HlodBakedMaterial | undefined = names
     ? { name: names.name, textures: { albedo: names.albedo, normal: names.normal, orm: names.orm, emissive: names.emissive }, emissiveScale: baked!.emissiveScale, normalSpace: "object" }
@@ -93,11 +126,16 @@ export function writeHlodProxyEntry(proxy: HlodProxy, baked: { readonly pngs: Hl
         emissive: [s, s, s] as const,
       }),
     };
-    return {
+    let mesh: ModelMesh = {
       name: String(i),
       data: { positions: m.streams.positions, normals: m.streams.normals, uvs: m.streams.uvs, colors: m.streams.colors, indices: m.indices, groups: [] },
       surfaces: [surface],
     };
+    const standIn = feeds.standIns?.[i] ?? null;
+    if (standIn) mesh = attachLods(mesh, { levels: [], occluder: standIn, bounds: boundsOf(m.streams.positions), pixelError: 1 });
+    const field = feeds.fields?.[i] ?? null;
+    if (field) mesh = meshWithField(mesh, field);
+    return mesh;
   });
   const model = encodeBakedModel({ meshes }, HLOD_PROXY_BAKE_SETTINGS).bytes;
   const header: HlodProxyHeader = {
