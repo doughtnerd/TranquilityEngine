@@ -78,7 +78,7 @@ describe("local maps (ADR 0782 §1, wave 4 T22)", () => {
 
   it("projects a spot's map: the axis to the centre, the cone's edge to the map's edge, depth 0 at near and 1 at the range", () => {
     const m = new Float32Array(16);
-    spotClip(1, 2, 3, 0, 0, 2, Math.PI / 2, LOCAL_NEAR, 10, m, 0); // along +z, 90°, any length of direction
+    spotClip([1, 2, 3, 0, 0, 2, Math.PI / 2, 10], LOCAL_NEAR, m, 0); // along +z, 90°, any length of direction
     const centre = mul(m, 0, 1, 2, 3 + 5);
     expect(centre[0]! / centre[3]!).toBeCloseTo(0, 6);
     expect(centre[1]! / centre[3]!).toBeCloseTo(0, 6);
@@ -90,7 +90,7 @@ describe("local maps (ADR 0782 §1, wave 4 T22)", () => {
     expect(edge[1]! / edge[3]!).toBeCloseTo(1, 5);
     expect(edge[0]! / edge[3]!).toBeCloseTo(0, 5);
     // Pointing straight down still has a frame.
-    spotClip(0, 0, 0, 0, -1, 0, 1, LOCAL_NEAR, 10, m, 0);
+    spotClip([0, 0, 0, 0, -1, 0, 1, 10], LOCAL_NEAR, m, 0);
     const below = mul(m, 0, 0, -3, 0);
     expect(below[3]).toBeCloseTo(3, 5);
     expect(Math.abs(below[0]! / below[3]!) + Math.abs(below[1]! / below[3]!)).toBeCloseTo(0, 5);
@@ -98,7 +98,7 @@ describe("local maps (ADR 0782 §1, wave 4 T22)", () => {
 
   it("projects every direction into the point face marking picks for it (cubeFace), in front and inside its square", () => {
     const m = new Float32Array(16 * POINT_FACES);
-    pointClip(-2, 1, 4, LOCAL_NEAR, 20, m, 0);
+    pointClip([-2, 1, 4, 0, 0, 0, 0, 20], LOCAL_NEAR, m, 0);
     let seed = 7;
     const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
     for (let i = 0; i < 500; i++) {
@@ -119,14 +119,14 @@ describe("local maps (ADR 0782 §1, wave 4 T22)", () => {
 
   it("bounds a box in front of the light by its projection, clamped to the map", () => {
     const m = new Float32Array(16);
-    localClip(0, 0, 0, 0, 0, 1, 0, 1, 0, Math.PI / 2, LOCAL_NEAR, 10, m, 0); // +z, x right, y up; ndc = x / z
+    localClip([0, 0, 0, 0, 0, 0, 0, 10], [0, 0, 1, 0, 1, 0, Math.PI / 2], 0, LOCAL_NEAR, m, 0); // +z, x right, y up; ndc = x / z
     expect(box(m, [-1, -1, 4], [1, 1, 5])).toEqual([-0.25, -0.25, 0.25, 0.25]);
     expect(box(m, [0, 0, 2], [8, 1, 4])).toEqual([0, 0, 1, 0.5]); // clamped at the map's right edge
   });
 
   it("clips the part of a box behind the light away, so a box beside or behind it touches no page", () => {
     const m = new Float32Array(16);
-    localClip(0, 0, 0, 0, 0, 1, 0, 1, 0, Math.PI / 2, LOCAL_NEAR, 10, m, 0);
+    localClip([0, 0, 0, 0, 0, 0, 0, 10], [0, 0, 1, 0, 1, 0, Math.PI / 2], 0, LOCAL_NEAR, m, 0);
     expect(box(m, [-1, -1, -5], [1, 1, -2])).toEqual(EMPTY); // wholly behind
     expect(box(m, [3, -1, -5], [5, 1, 1])).toEqual(EMPTY); // straddles the light's plane, wholly right of the frustum
     expect(box(m, [-2, -2, -5], [-1, 2, 1])).toEqual([-1, -1, -1, 1]); // straddles, left: only the map's left edge
@@ -136,14 +136,14 @@ describe("local maps (ADR 0782 §1, wave 4 T22)", () => {
 
   it("drops a box past the light's range", () => {
     const m = new Float32Array(16);
-    localClip(0, 0, 0, 0, 0, 1, 0, 1, 0, Math.PI / 2, LOCAL_NEAR, 10, m, 0);
+    localClip([0, 0, 0, 0, 0, 0, 0, 10], [0, 0, 1, 0, 1, 0, Math.PI / 2], 0, LOCAL_NEAR, m, 0);
     expect(box(m, [-1, -1, 11], [1, 1, 12])).toEqual(EMPTY);
     expect(box(m, [-1, -1, 9], [1, 1, 12])).toEqual([-1 / 9, -1 / 9, 1 / 9, 1 / 9].map((v) => Math.round(v * 1e4) / 1e4));
   });
 
   it("touches only the faces of a point light a box is in front of", () => {
     const m = new Float32Array(16 * POINT_FACES);
-    pointClip(0, 0, 0, LOCAL_NEAR, 10, m, 0);
+    pointClip([0, 0, 0, 0, 0, 0, 0, 10], LOCAL_NEAR, m, 0);
     // A crate 3 m along +x: face +X only; the old rule took the whole map of every face it was behind.
     const hit = [0, 1, 2, 3, 4, 5].map((f) => box(m, [2.5, -0.5, -0.5], [3.5, 0.5, 0.5], f * 16)).map((b) => b[0]! <= b[2]!);
     expect(hit).toEqual([true, false, false, false, false, false]);

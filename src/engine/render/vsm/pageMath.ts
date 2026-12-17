@@ -229,28 +229,45 @@ export function localTexel(angle: number): number {
 }
 
 /**
- * Each point face's axes in world space (`POINT_FACES` order, `cubeFace`'s): forward (along the face's axis), then up;
- * right is up × forward. Any orthonormal frame works (the raster culls nothing); these keep world y up on the side faces.
+ * A local light's pose, as `spotClip` and `pointClip` read it (and `VsmLocalMaps.pose`): world position, a spot's
+ * direction (any length; a point light's is unused), a spot's full cone angle (radians), and the range (metres, the
+ * map's far plane). A typed array, so a per-frame caller boxes no number.
  */
-const FACE_AXES: readonly (readonly [number, number, number, number, number, number])[] = [
-  [1, 0, 0, 0, 1, 0],
-  [-1, 0, 0, 0, 1, 0],
-  [0, -1, 0, 0, 0, 1],
-  [0, 1, 0, 0, 0, -1],
-  [0, 0, 1, 0, 1, 0],
-  [0, 0, -1, 0, 1, 0],
-];
+export const LOCAL_POSE = { WORDS: 8, X: 0, Y: 1, Z: 2, DX: 3, DY: 4, DZ: 5, ANGLE: 6, RANGE: 7 } as const;
+
+/** A local map's frame as `localClip` reads it: forward x, y, z, up x, y, z, then the frustum's full angle (radians). */
+const FRAME_WORDS = 7;
+
+/**
+ * Each point face's frame (`FRAME_WORDS` each, `POINT_FACES` order, `cubeFace`'s): forward (along the face's axis), up,
+ * 90°; right is up × forward. Any orthonormal frame works (the raster culls nothing); these keep world y up on the side
+ * faces.
+ */
+const FACE_FRAMES = new Float64Array([
+  1, 0, 0, 0, 1, 0, POINT_FACE_ANGLE,
+  -1, 0, 0, 0, 1, 0, POINT_FACE_ANGLE,
+  0, -1, 0, 0, 0, 1, POINT_FACE_ANGLE,
+  0, 1, 0, 0, 0, -1, POINT_FACE_ANGLE,
+  0, 0, 1, 0, 1, 0, POINT_FACE_ANGLE,
+  0, 0, -1, 0, 1, 0, POINT_FACE_ANGLE,
+]);
+
+/** `spotClip`'s frame, made each call. */
+const SPOT_FRAME = new Float64Array(FRAME_WORDS);
 
 /**
  * World to clip of a local map, column-major into `out[at … at + 15]` (`VsmLocalState.toClip`, `MAP.TO_LIGHT`): a square
- * perspective frustum from `(px, py, pz)` along unit `forward` (`fx, fy, fz`) with unit `up` orthogonal to it, `angle`
- * radians wide; ndc x and y in −1…1 span the map (x right, y up seen from the light) and depth runs 0 at `near` to 1 at
- * `far` (WebGPU's range; the raster writes it, `raster.ts`). w is the distance along `forward`.
+ * perspective frustum from `pose`'s position (`LOCAL_POSE`) along `frame[f …]`'s unit forward, with its unit up
+ * orthogonal to it and its full angle (`FRAME_WORDS`); ndc x and y in −1…1 span the map (x right, y up seen from the
+ * light) and depth runs 0 at `near` to 1 at the pose's range (WebGPU's range; the raster writes it, `raster.ts`). w is
+ * the distance along forward.
  */
-export function localClip(px: number, py: number, pz: number, fx: number, fy: number, fz: number, ux: number, uy: number, uz: number, angle: number, near: number, far: number, out: Float32Array | number[], at: number): void {
+export function localClip(pose: ArrayLike<number>, frame: ArrayLike<number>, f: number, near: number, out: Float32Array | number[], at: number): void {
+  const px = pose[LOCAL_POSE.X]!, py = pose[LOCAL_POSE.Y]!, pz = pose[LOCAL_POSE.Z]!, far = pose[LOCAL_POSE.RANGE]!;
+  const fx = frame[f]!, fy = frame[f + 1]!, fz = frame[f + 2]!, ux = frame[f + 3]!, uy = frame[f + 4]!, uz = frame[f + 5]!;
   // right = up × forward.
   const rx = uy * fz - uz * fy, ry = uz * fx - ux * fz, rz = ux * fy - uy * fx;
-  const s = 1 / Math.tan(angle / 2);
+  const s = 1 / Math.tan(frame[f + 6]! / 2);
   const a = far / Math.max(far - near, 1e-6);
   const r0 = -(rx * px + ry * py + rz * pz), u0 = -(ux * px + uy * py + uz * pz), f0 = -(fx * px + fy * py + fz * pz);
   // Rows: x = s·right, y = s·up, z = a·(forward − near), w = forward (each as world · axis − pos · axis).
@@ -273,10 +290,11 @@ export function localClip(px: number, py: number, pz: number, fx: number, fy: nu
 }
 
 /**
- * A spot light's map (`localClip`) along `direction` (any length), its frustum the cone's square: `angle` radians the
- * cone's full angle. Up is world y, or z when the light points nearly straight up or down.
+ * A spot light's map (`localClip`) from `pose` (`LOCAL_POSE`), its frustum the cone's square: the pose's angle the
+ * cone's full angle (clamped short of 0 and π). Up is world y, or z when the light points nearly straight up or down.
  */
-export function spotClip(px: number, py: number, pz: number, dx: number, dy: number, dz: number, angle: number, near: number, far: number, out: Float32Array | number[], at: number): void {
+export function spotClip(pose: ArrayLike<number>, near: number, out: Float32Array | number[], at: number): void {
+  const dx = pose[LOCAL_POSE.DX]!, dy = pose[LOCAL_POSE.DY]!, dz = pose[LOCAL_POSE.DZ]!;
   const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
   const fx = dx / len, fy = dy / len, fz = dz / len;
   // up' = the world's up with its forward part removed, normalised.
@@ -287,15 +305,20 @@ export function spotClip(px: number, py: number, pz: number, dx: number, dy: num
   uy -= along * fy;
   uz -= along * fz;
   const ul = Math.sqrt(ux * ux + uy * uy + uz * uz) || 1;
-  localClip(px, py, pz, fx, fy, fz, ux / ul, uy / ul, uz / ul, Math.min(Math.max(angle, 1e-3), Math.PI - 1e-3), near, far, out, at);
+  const m = SPOT_FRAME;
+  m[0] = fx;
+  m[1] = fy;
+  m[2] = fz;
+  m[3] = ux / ul;
+  m[4] = uy / ul;
+  m[5] = uz / ul;
+  m[6] = Math.min(Math.max(pose[LOCAL_POSE.ANGLE]!, 1e-3), Math.PI - 1e-3);
+  localClip(pose, m, 0, near, out, at);
 }
 
-/** A point light's six face maps (`localClip`, 90° each) in `POINT_FACES` order, into `out[at … at + 95]`. */
-export function pointClip(px: number, py: number, pz: number, near: number, far: number, out: Float32Array | number[], at: number): void {
-  for (let f = 0; f < POINT_FACES; f++) {
-    const a = FACE_AXES[f]!;
-    localClip(px, py, pz, a[0], a[1], a[2], a[3], a[4], a[5], POINT_FACE_ANGLE, near, far, out, at + f * 16);
-  }
+/** A point light's six face maps (`localClip`, 90° each) from `pose`'s position and range, in `POINT_FACES` order, into `out[at … at + 95]`. */
+export function pointClip(pose: ArrayLike<number>, near: number, out: Float32Array | number[], at: number): void {
+  for (let f = 0; f < POINT_FACES; f++) localClip(pose, FACE_FRAMES, f * FRAME_WORDS, near, out, at + f * 16);
 }
 
 /** A page's render rank (0 finest … `RANK_COUNT − 1` coarsest): its map's rank base plus its mip, clamped. */
