@@ -20,8 +20,8 @@ import type { WorldChange } from "../../core/worldLifecycle";
 import { Assets, fetchAssetBytes } from "../Assets";
 import { splitSpriteRef } from "../importSettings";
 import { isModelPath, loadModel, type ModelData } from "../models";
-import { createCellActivator } from "./activation";
-import type { CellActivator } from "./service";
+import { createCellActivator, type CellRowsPort } from "./activation";
+import type { CellActivator, CellLoader } from "./service";
 import { AssetResidency, type AssetLoadPort } from "./assetResidency";
 import { BufferPool } from "./bufferPool";
 import { WorldCellActors } from "./cellActors";
@@ -171,6 +171,8 @@ export class PartitionRuntime {
     if (change.state === "destroyed") this.dispose();
   };
   private readonly activator: CellActivator;
+  /** The renderer's rows port (T14), told when a cell unloads so its block leaves the tables first. */
+  private readonly rows: CellRowsPort | null;
   /** The renderer's HLOD selection, and what it asks (made once: nothing per frame). */
   private readonly hlodView: PartitionHlodView | null;
   private readonly hlodInput: PartitionHlodInput = {
@@ -197,16 +199,17 @@ export class PartitionRuntime {
     this.budgets = opened.budgets;
     this.camera = ports.camera?.(world) ?? null;
     this.physics = ports.physics?.(world, settings) ?? null;
+    const rows = (this.rows = ports.rows?.(world, this.manifest.assets) ?? null);
     const activator = (this.activator = createCellActivator({
       cells: opened.loader,
       budgets: this.budgets,
       clock,
-      rows: ports.rows?.(world) ?? null,
+      rows,
       colliders: this.physics?.colliders ?? null,
       actors: new WorldCellActors(world, scenePath, sceneNode),
       layers: () => this.activeLayers,
     }));
-    this.service = createPartitionService({ manifest: this.manifest, budgets: this.budgets, clock, loader: opened.loader, activator, view: ports.view?.(world) ?? null, hlod: opened.hlod });
+    this.service = createPartitionService({ manifest: this.manifest, budgets: this.budgets, clock, loader: this.releasingLoader(opened.loader), activator, view: ports.view?.(world) ?? null, hlod: opened.hlod });
     const hlod = opened.hlod;
     this.hlodView = hlod ? (ports.hlod?.(world, { settings, cells: this.manifest.cells, hlodCells: this.manifest.hlodCells, layers: hlod.layers }) ?? null) : null;
     this.sources = new StreamingSources(this.service);
@@ -299,9 +302,28 @@ export class PartitionRuntime {
       if (this.service.stateOf(key) >= 3) this.deactivateNow(key);
     }
     this.physics?.dispose();
+    if (this.rows?.release) for (let i = 0; i < this.manifest.cells.length; i++) this.rows.release(parseCellKey(this.manifest.cells[i]!.key));
     this.opened.dispose();
     for (const done of [...this.waiting]) done();
     if (this.state.runtime === this) this.state.runtime = null;
+  }
+
+  /**
+   * The service's loader: `loader`, but a cell's rows are released (its static block removed, T14) before it unloads,
+   * while its buffers still hold them. One object, made once.
+   */
+  private releasingLoader(loader: CellLoader): CellLoader {
+    const rows = this.rows;
+    if (!rows?.release) return loader;
+    return {
+      bind: (sink) => loader.bind(sink),
+      load: (key, index, layers) => loader.load(key, index, layers),
+      cancel: (key) => loader.cancel(key),
+      unload: (key) => {
+        rows.release!(key);
+        loader.unload(key);
+      },
+    };
   }
 
   private deactivateNow(key: CellKey): void {

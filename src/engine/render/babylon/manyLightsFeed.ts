@@ -32,6 +32,7 @@ import type { AreaShape } from "../lights/areaShapes";
 import type { CookieRect } from "../lights/cookies";
 import type { ManyLightDescription } from "../manyLights/index";
 import { manyLightsLevel, type ManyLightsLevel } from "../lights/manyLightRules";
+import type { StaticLight } from "../staticContent";
 
 /** A description the feed rewrites in place. */
 interface FedLight {
@@ -125,15 +126,47 @@ export class ManyLightsFeed {
   }
 
   /**
-   * Feed `l`, lit by the Babylon `light` the rig posed (its position, direction, linear colour and intensity this frame).
-   * `castShadows`: whether its samples trace (the Light casts and the tier has shadows).
+   * ADR 0786 §2.4 (T14): feed a streamed cell's static light (`render/staticContent.ts`), which has no Light or Babylon
+   * light: placed at `(x, y, z)` in render space, its colour already linear times intensity. It casts nothing and has no
+   * Babylon light id (`ids` −1). The rig feeds these after its Lights, so their slots follow every Light's.
    */
-  add(l: Light, light: PointLight | SpotLight | RectAreaLight, castShadows: boolean): void {
+  addStatic(light: StaticLight, x: number, y: number, z: number): void {
+    const s = this.slot();
+    this.ids[this.count] = -1;
+    this.count++;
+    s.type = light.type;
+    s.cookie = null;
+    s.position[0] = x;
+    s.position[1] = y;
+    s.position[2] = z;
+    for (let k = 0; k < 3; k++) {
+      s.direction[k] = light.direction[k]!;
+      s.color[k] = light.color[k]!;
+    }
+    s.range = light.range;
+    s.spotAngle = light.spotAngle;
+    s.spotSoftness = light.spotSoftness;
+    s.castShadows = false;
+    s.sourceRadius = light.sourceRadius;
+    s.shadowSoftness = 0;
+  }
+
+  /** The next slot's description, made the first time the feed holds that many. */
+  private slot(): FedLight {
     let s = this.slots[this.count];
     if (!s) {
       s = { type: "point", position: [0, 0, 0], direction: [0, 0, 1], axisX: [1, 0, 0], axisY: [0, 1, 0], areaShape: "rectangle", width: 0, height: 0, range: 0, color: [0, 0, 0], spotAngle: 60, spotSoftness: 0, iesRow: -1, castShadows: false, sourceRadius: 0, shadowSoftness: 0, virtualMap: -1, cookie: null };
       this.slots.push(s);
     }
+    return s;
+  }
+
+  /**
+   * Feed `l`, lit by the Babylon `light` the rig posed (its position, direction, linear colour and intensity this frame).
+   * `castShadows`: whether its samples trace (the Light casts and the tier has shadows).
+   */
+  add(l: Light, light: PointLight | SpotLight | RectAreaLight, castShadows: boolean): void {
+    const s = this.slot();
     this.ids[this.count] = light.uniqueId;
     this.count++;
     s.type = l.type === "spot" ? "spot" : l.type === "area" ? "area" : "point";

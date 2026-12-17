@@ -51,7 +51,8 @@ import { onceWarner } from "../../core/onceWarnings";
 import { worldLightmaps } from "../lightmaps/worldLightmaps";
 import { EVERYTHING } from "../../core/layers";
 import { setLightLayers } from "./layerMasks";
-import { feedsLight, manyLightsFeed, manyLightsRunning } from "./manyLightsFeed";
+import { feedsLight, manyLightsFeed, manyLightsRunning, type ManyLightsFeed } from "./manyLightsFeed";
+import { staticContent } from "../staticContent";
 import { lightmapsInactive } from "./lightmapPlugin";
 import { addGiLight, beginGiLights, endGiLights } from "./giLightFeed";
 import { anyManyLightsView, setManyLightsAreas, setManyLightsFed } from "./manyLightsMaterial";
@@ -151,6 +152,22 @@ function shadowDepthRange(light: PointLight | SpotLight, range: number): void {
   const l = light as unknown as { shadowMinZ: number | undefined; shadowMaxZ: number | undefined };
   if (l.shadowMinZ !== near) l.shadowMinZ = near;
   if (l.shadowMaxZ !== far) l.shadowMaxZ = far;
+}
+
+/** The shown static blocks' lights (`render/staticContent.ts`), placed in render space (cell origin − O, in doubles). */
+function feedStaticLights(feed: ManyLightsFeed, world: World): void {
+  const blocks = staticContent(world).blocks;
+  if (blocks.length === 0) return;
+  const f = renderSpace(world).frame;
+  for (let b = 0; b < blocks.length; b++) {
+    const block = blocks[b]!;
+    const ox = block.origin[0] - f.x, oy = block.origin[1] - f.y, oz = block.origin[2] - f.z;
+    const lights = block.lights;
+    for (let i = 0; i < lights.length; i++) {
+      const l = lights[i]!;
+      feed.addStatic(l, ox + l.offset[0], oy + l.offset[1], oz + l.offset[2]);
+    }
+  }
 }
 
 function lightRange(range: number): number {
@@ -578,6 +595,8 @@ export class BabylonLighting implements LightingContributions {
     }
     if (fedCookies.length !== fedCookieCount) fedCookies.length = fedCookieCount;
     setManyLightsFed(this.scene, fedCookies);
+    // ADR 0786 §2.4 (T14): streamed cells' static lights go into the many-lights table after the Lights (no Babylon light).
+    if (feed) feedStaticLights(feed, world);
     // ADR 0700 §4: parked lights that cast keep their maps, undrawn, as Unity's shadowed-light slots: the next
     // shadow-casting Light of their type takes one and recompiles nothing. A tier without shadows lets them go.
     for (let i = 0; i < this.parked.length; i++) {

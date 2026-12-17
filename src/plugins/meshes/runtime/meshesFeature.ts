@@ -9,6 +9,7 @@ export const createMeshesFeature: BabylonFeatureFactory = (host) =>
   new BabylonMeshes({
     scene: host.scene,
     materials: host.materials,
+    decals: host.decals, // streamed cells' static decal projectors (ADR 0786 T14)
     probes: host.probes,
     reflected: () => host.probes.reflected(),
     sceneVisibility: () => host.policy().sceneVisibility,
