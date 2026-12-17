@@ -63,6 +63,8 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 const PCF: ClusterDepthTarget = { format: "depth32float", depthClamp: true, reverseDepth: false };
 const PLAIN: ClusterDepthTarget = { format: "depth24plus", depthClamp: false, reverseDepth: false };
 const REVERSED: ClusterDepthTarget = { format: "depth32float", depthClamp: true, reverseDepth: true };
+/** A point light's cube face (Poisson: a float colour target holding the distance metric). */
+const DISTANCE: ClusterDepthTarget = { format: "depth24plus", depthClamp: false, reverseDepth: false, distance: "r32float" };
 
 async function prepared(target: ClusterDepthTarget, fail = false) {
   const gpu = fakeDevice(fail);
@@ -132,6 +134,35 @@ describe("ClusterDepthDraw", () => {
     expect(reversed).toContain("clamp((-input.zSM + clusterDepthView.bias.z)");
     expect(reversed).toContain("return clamp(1.0 - d, 0.0, 1.0);");
     expect(reversedGpu.pipelines[0].depthStencil.depthCompare).toBe("greater-equal");
+  });
+
+  it("leans the normal bias toward a light's position for spot and point lights, as Babylon does without a direction in its light data", async () => {
+    const { gpu, draw } = await prepared(PLAIN);
+    const code = codeOf(gpu, false);
+    expect(code).toContain("let toLight = normalize(select(-light.xyz, light.xyz - worldPos.xyz, light.w > 0.5));");
+    draw.setSlot(0, { viewProjection: new Float32Array(16), lightDirection: [1, 5, 2], lightPosition: true, bias: 0, normalBias: 0, depthValues: [0, 1] });
+    expect(gpu.writes.at(-1)!.floats.slice(16, 20)).toEqual([1, 5, 2, 1]);
+    draw.setSlot(0, { viewProjection: new Float32Array(16), lightDirection: [0, -1, 0], bias: 0, normalBias: 0, depthValues: [0, 1] });
+    expect(gpu.writes.at(-1)!.floats.slice(16, 20)).toEqual([0, -1, 0, 0]);
+  });
+
+  it("writes a point light's distance metric into a float colour target beside the depth, with no depth bias (Babylon's SM_USEDISTANCE)", async () => {
+    const { gpu, draw } = await prepared(DISTANCE);
+    expect(draw.ready(DISTANCE)).toBe(true);
+    expect(draw.ready(PLAIN)).toBe(false);
+    for (const p of gpu.pipelines) {
+      expect(p.fragment.targets).toEqual([{ format: "r32float" }]);
+      expect(p.depthStencil).toEqual({ format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" });
+    }
+    for (const cutout of [false, true]) {
+      const code = codeOf(gpu, cutout);
+      expect(code).toContain("output.worldSM = worldPos.xyz;");
+      expect(code).not.toContain("clusterDepthView.bias.x * position.w");
+      expect(code).not.toContain("frag_depth");
+      expect(code).toContain("-> @location(0) vec4f");
+      expect(code).toContain("let d = (length(input.worldSM - clusterDepthView.lightDirection.xyz) + clusterDepthView.bias.z) / clusterDepthView.bias.w + clusterDepthView.bias.x;\n  return vec4f(d, 1.0, 1.0, 1.0);");
+    }
+    expect(codeOf(gpu, true)).toContain("discard");
   });
 
   it("runs the alpha clip in the cutout pipeline only", async () => {
