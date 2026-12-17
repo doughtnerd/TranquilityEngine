@@ -18,7 +18,7 @@ import type { BabylonFeature, BabylonFeatureFactory, BabylonFeatureHost, DrawnDe
 import { BabylonParticles, type BabylonParticleHost } from "../../../engine/render/babylon/particles";
 import { WARM_PREFIX, type WarmCustom, type WarmItem } from "../../../engine/render/babylon/warmUp";
 import { normalizeAssetPath } from "../../../engine/scene/assetPath";
-import { renderSpace } from "../../../engine/render/renderOrigin";
+import { OriginFollower, renderSpace } from "../../../engine/render/renderOrigin";
 
 declare module "../../../engine/render/RenderSurface" {
   interface RenderFeatureDiagnostics {
@@ -62,6 +62,8 @@ export class ParticlesFeature implements BabylonFeature {
   readonly particles: BabylonParticles;
   /** The preview's restart count already acted on. */
   private restarts: number;
+  /** The render origin the particles' world-space state is in (ADR 0786 §3.2). */
+  private readonly origin = new OriginFollower();
 
   constructor(private readonly host: BabylonParticleHost) {
     this.particles = new BabylonParticles(host);
@@ -74,6 +76,8 @@ export class ParticlesFeature implements BabylonFeature {
       this.restarts = restarts;
       this.particles.restartAll(); // the overlay's Restart (ADR 0057)
     }
+    const o = this.origin;
+    if (o.follow(renderSpace(world).frame)) this.particles.rebase(o.dx, o.dy, o.dz);
     this.particles.sync(world._componentsOfType(ParticleSystem), world.time.deltaTime, world.time.unscaledDeltaTime);
   }
 

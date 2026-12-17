@@ -5,7 +5,7 @@
  *
  * 1. `CULL` (indirect through `LISTS.CULL`: casters across, the render list's then the compose list's items down):
  *    a render-list page takes the still casters (static pool), a compose-list page the movers (composite pool)
- *    (`vsmCasterTakes`); live, casting, not hidden, big enough from the view's eye (`vsmBigEnough`, ADR 0710), and
+ *    (`vsmCasterTakes`), a sun level no finer than the caster's `minLevel` (`vsmLevelTakes`, ADR 0786 §2.4); live, casting, not hidden, big enough from the view's eye (`vsmBigEnough`, ADR 0710), and
  *    over the page (`vsmOverlaps` of the box's bounds in the map and the page's rectangle). Each pair goes to the flat
  *    list (`LISTS.PAIRS`, `pairs` capacity; past it pairs are dropped and counted) and counts in its caster's bin.
  * 2. `BIN_PREFIX` (one workgroup): each bin's first pair, and its draw arguments: the bin's indexed range, one
@@ -67,6 +67,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) la
   let hi = casters[caster].boxMax;
   if (!vsmBigEnough(lo, hi, params.eye.xyz, params.minSize)) { return; }
   let m = item.map;
+  if (!vsmLevelTakes(casters[caster].minLevel, maps[m].kind, maps[m].level)) { return; }
   if (!vsmOverlaps(vsmBoxBounds(m, lo, hi), vsmPageRect(m, item.entry - maps[m].table))) { return; }
   let at = vsmReserve(VSM_LIST_PAIRS);
   if (at == VSM_NONE) { return; }

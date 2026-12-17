@@ -47,7 +47,7 @@ export interface DetailFrameState {
   readonly eye: [number, number, number, number];
   /** Wind direction x, z (unit), strength (m/s), turbulence (0–1). */
   readonly wind: [number, number, number, number];
-  /** Pulse frequency (Hz), last frame's pulse frequency, 0, 0. */
+  /** Pulse frequency (Hz), last frame's pulse frequency, the render origin's x and z (ADR 0786 §3.2). */
   readonly windB: [number, number, number, number];
   /** Last frame's `eye` (where its motion vectors start). */
   readonly prevEye: [number, number, number, number];
@@ -73,7 +73,8 @@ const UNIFORMS = ["mycoDetailA", "mycoDetailB", "mycoDetailHealthy", "mycoDetail
 
 /**
  * `mycoDetailPlace`: where an instance's vertex `mycoP` (mesh units) is drawn with the camera, time and wind of one frame
- * (`mycoEyeT`, `mycoWnd`, `mycoPulseHz`): `mycoOrigin` the instance's origin in world space, `mycoKind`/`mycoSwayK` the
+ * (`mycoEyeT`, `mycoWnd`, `mycoPulseHz`): `mycoOrigin` the instance's origin in render space, `mycoRenderO` the render
+ * origin's x, z (the gusts and the pulse read the world place, `mycoOrigin.xz + mycoRenderO`, ADR 0786 §3.2), `mycoKind`/`mycoSwayK` the
  * kind's values, `mycoM` the terrain's world matrix and `mycoI0`–`mycoI2` the instance's.
  */
 const GLSL_VERTEX_DEFS = `
@@ -88,7 +89,7 @@ float mycoDetailNoise(vec2 p) {
   vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(mycoDetailHash(i), mycoDetailHash(i + vec2(1.0, 0.0)), u.x), mix(mycoDetailHash(i + vec2(0.0, 1.0)), mycoDetailHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
-vec3 mycoDetailPlace(vec3 mycoP, vec3 mycoOrigin, vec4 mycoEyeT, vec4 mycoWnd, float mycoPulseHz, vec4 mycoAttrI, vec4 mycoKind, float mycoSwayK, mat4 mycoM, vec3 mycoI0, vec3 mycoI1, vec3 mycoI2) {
+vec3 mycoDetailPlace(vec3 mycoP, vec3 mycoOrigin, vec2 mycoRenderO, vec4 mycoEyeT, vec4 mycoWnd, float mycoPulseHz, vec4 mycoAttrI, vec4 mycoKind, float mycoSwayK, mat4 mycoM, vec3 mycoI0, vec3 mycoI1, vec3 mycoI2) {
   float mycoFar = max(mycoKind.x, 1e-3);
   float mycoD = distance(mycoOrigin, mycoEyeT.xyz);
   float mycoFade = clamp((mycoFar - mycoD) / (0.2 * mycoFar), 0.0, 1.0);
@@ -98,8 +99,9 @@ vec3 mycoDetailPlace(vec3 mycoP, vec3 mycoOrigin, vec4 mycoEyeT, vec4 mycoWnd, f
   float mycoT = clamp(mycoP.y / mycoH, 0.0, 1.0);
   vec2 mycoDir = mycoWnd.xy;
   float mycoTime = mycoEyeT.w;
-  float mycoGustN = mycoDetailNoise(mycoOrigin.xz * 0.045 - mycoDir * mycoTime * (0.6 + 0.12 * mycoWnd.z));
-  float mycoPulse = 0.5 + 0.5 * sin(6.2831853 * mycoPulseHz * mycoTime - dot(mycoOrigin.xz, mycoDir) * 0.06);
+  vec2 mycoAt = mycoOrigin.xz + mycoRenderO;
+  float mycoGustN = mycoDetailNoise(mycoAt * 0.045 - mycoDir * mycoTime * (0.6 + 0.12 * mycoWnd.z));
+  float mycoPulse = 0.5 + 0.5 * sin(6.2831853 * mycoPulseHz * mycoTime - dot(mycoAt, mycoDir) * 0.06);
   float mycoGust = mycoWnd.z * mycoWnd.w * ((mycoGustN * 2.0 - 1.0) * 0.8 + (mycoPulse - 0.5) * 0.6);
   float mycoFlutter = sin(mycoTime * (5.0 + 3.0 * mycoAttrI.x) + mycoAttrI.x * 40.0) * 0.12 * mycoWnd.z * mycoWnd.w;
   float mycoBend = clamp((mycoWnd.z + mycoGust + mycoFlutter) * 0.06, -0.3, 0.9) * mycoSwayK;
@@ -118,8 +120,8 @@ vec3 mycoPrevPosition = positionUpdated;
 #ifdef INSTANCES
 {
   vec3 mycoO = (world * vec4(world3.xyz, 1.0)).xyz;
-  mycoPrevPosition = mycoDetailPlace(positionUpdated, mycoO, mycoWindPrevEye, mycoWindPrevDir, mycoWindPulse.y, ${DETAIL_ATTRIBUTE}, mycoDetailA, mycoDetailB.x, world, world0.xyz, world1.xyz, world2.xyz);
-  positionUpdated = mycoDetailPlace(positionUpdated, mycoO, mycoWindEye, mycoWindDir, mycoWindPulse.x, ${DETAIL_ATTRIBUTE}, mycoDetailA, mycoDetailB.x, world, world0.xyz, world1.xyz, world2.xyz);
+  mycoPrevPosition = mycoDetailPlace(positionUpdated, mycoO, mycoWindPulse.zw, mycoWindPrevEye, mycoWindPrevDir, mycoWindPulse.y, ${DETAIL_ATTRIBUTE}, mycoDetailA, mycoDetailB.x, world, world0.xyz, world1.xyz, world2.xyz);
+  positionUpdated = mycoDetailPlace(positionUpdated, mycoO, mycoWindPulse.zw, mycoWindEye, mycoWindDir, mycoWindPulse.x, ${DETAIL_ATTRIBUTE}, mycoDetailA, mycoDetailB.x, world, world0.xyz, world1.xyz, world2.xyz);
   vMycoDetailTint = mix(mycoDetailHealthy.rgb, mycoDetailDry.rgb, ${DETAIL_ATTRIBUTE}.y);
 }
 #else
@@ -141,7 +143,7 @@ fn mycoDetailNoise(p: vec2f) -> f32 {
   let u = f * f * (3.0 - 2.0 * f);
   return mix(mix(mycoDetailHash(i), mycoDetailHash(i + vec2f(1.0, 0.0)), u.x), mix(mycoDetailHash(i + vec2f(0.0, 1.0)), mycoDetailHash(i + vec2f(1.0, 1.0)), u.x), u.y);
 }
-fn mycoDetailPlace(mycoP: vec3f, mycoOrigin: vec3f, mycoEyeT: vec4f, mycoWnd: vec4f, mycoPulseHz: f32, mycoAttrI: vec4f, mycoKind: vec4f, mycoSwayK: f32, mycoM: mat4x4f, mycoI0: vec3f, mycoI1: vec3f, mycoI2: vec3f) -> vec3f {
+fn mycoDetailPlace(mycoP: vec3f, mycoOrigin: vec3f, mycoRenderO: vec2f, mycoEyeT: vec4f, mycoWnd: vec4f, mycoPulseHz: f32, mycoAttrI: vec4f, mycoKind: vec4f, mycoSwayK: f32, mycoM: mat4x4f, mycoI0: vec3f, mycoI1: vec3f, mycoI2: vec3f) -> vec3f {
   let mycoFar = max(mycoKind.x, 1e-3);
   let mycoD = distance(mycoOrigin, mycoEyeT.xyz);
   let mycoFade = clamp((mycoFar - mycoD) / (0.2 * mycoFar), 0.0, 1.0);
@@ -151,8 +153,9 @@ fn mycoDetailPlace(mycoP: vec3f, mycoOrigin: vec3f, mycoEyeT: vec4f, mycoWnd: ve
   let mycoT = clamp(mycoP.y / mycoH, 0.0, 1.0);
   let mycoDir = mycoWnd.xy;
   let mycoTime = mycoEyeT.w;
-  let mycoGustN = mycoDetailNoise(mycoOrigin.xz * 0.045 - mycoDir * mycoTime * (0.6 + 0.12 * mycoWnd.z));
-  let mycoPulse = 0.5 + 0.5 * sin(6.2831853 * mycoPulseHz * mycoTime - dot(mycoOrigin.xz, mycoDir) * 0.06);
+  let mycoAt = mycoOrigin.xz + mycoRenderO;
+  let mycoGustN = mycoDetailNoise(mycoAt * 0.045 - mycoDir * mycoTime * (0.6 + 0.12 * mycoWnd.z));
+  let mycoPulse = 0.5 + 0.5 * sin(6.2831853 * mycoPulseHz * mycoTime - dot(mycoAt, mycoDir) * 0.06);
   let mycoGust = mycoWnd.z * mycoWnd.w * ((mycoGustN * 2.0 - 1.0) * 0.8 + (mycoPulse - 0.5) * 0.6);
   let mycoFlutter = sin(mycoTime * (5.0 + 3.0 * mycoAttrI.x) + mycoAttrI.x * 40.0) * 0.12 * mycoWnd.z * mycoWnd.w;
   let mycoBend = clamp((mycoWnd.z + mycoGust + mycoFlutter) * 0.06, -0.3, 0.9) * mycoSwayK;
@@ -181,8 +184,8 @@ var mycoPrevPosition: vec3f = positionUpdated;
   let mycoW2 = vertexInputs.world2.xyz;
   let mycoA = uniforms.mycoDetailA;
   let mycoSway = uniforms.mycoDetailB.x;
-  mycoPrevPosition = mycoDetailPlace(positionUpdated, mycoO, uniforms.mycoWindPrevEye, uniforms.mycoWindPrevDir, uniforms.mycoWindPulse.y, mycoAttr, mycoA, mycoSway, mycoWorld, mycoW0, mycoW1, mycoW2);
-  positionUpdated = mycoDetailPlace(positionUpdated, mycoO, uniforms.mycoWindEye, uniforms.mycoWindDir, uniforms.mycoWindPulse.x, mycoAttr, mycoA, mycoSway, mycoWorld, mycoW0, mycoW1, mycoW2);
+  mycoPrevPosition = mycoDetailPlace(positionUpdated, mycoO, uniforms.mycoWindPulse.zw, uniforms.mycoWindPrevEye, uniforms.mycoWindPrevDir, uniforms.mycoWindPulse.y, mycoAttr, mycoA, mycoSway, mycoWorld, mycoW0, mycoW1, mycoW2);
+  positionUpdated = mycoDetailPlace(positionUpdated, mycoO, uniforms.mycoWindPulse.zw, uniforms.mycoWindEye, uniforms.mycoWindDir, uniforms.mycoWindPulse.x, mycoAttr, mycoA, mycoSway, mycoWorld, mycoW0, mycoW1, mycoW2);
   vertexOutputs.vMycoDetailTint = mix(uniforms.mycoDetailHealthy.rgb, uniforms.mycoDetailDry.rgb, mycoAttr.y);
 }
 #else

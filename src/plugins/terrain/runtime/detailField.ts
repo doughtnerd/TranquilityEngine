@@ -90,6 +90,9 @@ export interface DetailFrame {
   windTurbulence: number;
   windPulse: number;
   time: number;
+  /** The render origin's x and z (ADR 0786 §3.2): the eye is in render space, the gusts are read at render + origin. */
+  originX: number;
+  originZ: number;
 }
 
 /** The tier's settings the details follow. */

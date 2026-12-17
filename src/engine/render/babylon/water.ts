@@ -84,7 +84,7 @@ import { SWASH_SHADER, swashUniform } from "../water/swash";
 import { SHORE_SHADER, SHORE_TEXTURES } from "../water/shoreShader";
 import { waterTime, type WaterSurface } from "../water/WaterSurface";
 import { RIPPLE_SHADER, rippleTime } from "../water/ripples";
-import { WAKE_SHADER, WAKE_TEXTURES, wakeTimes } from "../water/wakeShader";
+import { WAKE_SHADER, WAKE_TEXTURES, wakeNoiseOrigin, wakeTimes } from "../water/wakeShader";
 import { MAX_WAKES, TRAIL_TEXELS, updateWakes, type WakeFrame } from "../water/wakes";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { BabylonWakeField, canRunWakeFieldOnGpu } from "./wakeFieldGpu";
@@ -121,6 +121,8 @@ interface WaterState {
   /** `mycoWake` and `mycoWakeArea` (`wakeShader.ts`), and the wake textures bound this frame. */
   wake: [number, number, number, number];
   wakeArea: [number, number, number, number];
+  /** `mycoWakeOrigin` (ADR 0786 §3.2): the render origin's x, z wrapped for the wake grain (`wakeNoiseOrigin`). */
+  wakeOrigin: number[];
   wakeTrail: BaseTexture | null;
   wakeField: BaseTexture | null;
   /** `mycoShoreMap` and `mycoShoreFoam` (`shoreShader.ts`), and the depth map (or its stand-in) bound this frame. */
@@ -132,13 +134,13 @@ interface WaterState {
 }
 
 function createState(): WaterState {
-  return { waves: {}, count: 0, time: 0, deep: [0, 0, 0], shallow: [0, 0, 0], foam: [0, 0, 0], foamAmount: 0, normalDetail: 0, maxHeight: 0, maskDepth: 0, swash: [0, 0, 0, 0], wake: [0, 0, 0, 0], wakeArea: [0, 0, 1, 1], wakeTrail: null, wakeField: null, shoreMap: [0, 1, 0, 0], shoreFoam: [0, 0, 0, 0], depthMap: null, sceneStandIn: null };
+  return { waves: {}, count: 0, time: 0, deep: [0, 0, 0], shallow: [0, 0, 0], foam: [0, 0, 0], foamAmount: 0, normalDetail: 0, maxHeight: 0, maskDepth: 0, swash: [0, 0, 0, 0], wake: [0, 0, 0, 0], wakeArea: [0, 0, 1, 1], wakeOrigin: [0, 0, 0, 0], wakeTrail: null, wakeField: null, shoreMap: [0, 1, 0, 0], shoreFoam: [0, 0, 0, 0], depthMap: null, sceneStandIn: null };
 }
 
 
 /** The plugin's uniform buffer entries (all vec4). */
 function waterUniformBuffer(): { name: string; size: number; type: string }[] {
-  const names = [...WAVE_UNIFORMS, ...PHASE_UNIFORMS, "mycoWaterA", "mycoWaterB", "mycoDeep", "mycoShallow", "mycoFoam", "mycoWake", "mycoWakeArea", "mycoShoreMap", "mycoShoreFoam", "mycoSceneView", "mycoRunup"];
+  const names = [...WAVE_UNIFORMS, ...PHASE_UNIFORMS, "mycoWaterA", "mycoWaterB", "mycoDeep", "mycoShallow", "mycoFoam", "mycoWake", "mycoWakeArea", "mycoWakeOrigin", "mycoShoreMap", "mycoShoreFoam", "mycoSceneView", "mycoRunup"];
   return names.map((name) => ({ name, size: 4, type: "vec4" }));
 }
 
@@ -198,12 +200,12 @@ FN(KF, mycoSwashGrain, KV2 rest, KV2 seaward, KF theta) {
 }
 FN(KV2, mycoWhiteWaterAt, KV4 w, KF breaking, KV2 slope, KV2 world, KV2 frag, KF viewDepth, KF rayScale) {
   // mycoWhiteWater's (foam, shallow fade) for a pixel. w: vMycoW; breaking: the vertex's breaking amount; slope: the
-  // waves' local height gradient; world: world xz; frag: the pixel; viewDepth and rayScale: see mycoSceneGap.
+  // waves' local height gradient; world: render-space xz (the grain adds the wrapped origin); frag: the pixel; viewDepth and rayScale: see mycoSceneGap.
   VAR(KV4, site) = mycoShoreAt(KV2(w.x, w.y));
   VAR(KF, maxH) = UNI(mycoWaterB).x;
   VAR(KF, crest) = select(0.5, clamp(w.z / max(maxH, 1e-6) * 0.5 + 0.5, 0.0, 1.0), maxH > 0.0);
   VAR(KF, phase) = crest;
-  VAR(KF, noise) = mycoWakeGrain(world * 0.9, UNI(mycoWake).z);
+  VAR(KF, noise) = mycoWakeGrain((world + UNI(mycoWakeOrigin).xy) * 0.9, UNI(mycoWake).z);
   if (UNI(mycoRunup).x > 0.0) {
     // The run-up (ADR 0765): the water is level + depth deep here (the shallow fade follows the sheet), foam rides its
     // leading edge, and the foam band below (which stands in for a run-up) is left out. The shore foam is the swash's
@@ -390,6 +392,7 @@ class MycoWaterPlugin extends MycoMaterialPlugin {
     ubo.updateFloat4("mycoFoam", s.foam[0], s.foam[1], s.foam[2], 1);
     ubo.updateFloat4("mycoWake", s.wake[0], s.wake[1], s.wake[2], s.wake[3]);
     ubo.updateFloat4("mycoWakeArea", s.wakeArea[0], s.wakeArea[1], s.wakeArea[2], s.wakeArea[3]);
+    ubo.updateFloat4("mycoWakeOrigin", s.wakeOrigin[0]!, s.wakeOrigin[1]!, 0, 0);
     if (s.wakeTrail) ubo.setTexture("mycoWakeTrail", s.wakeTrail);
     if (s.wakeField) ubo.setTexture("mycoWakeField", s.wakeField);
     ubo.updateFloat4("mycoShoreMap", s.shoreMap[0], s.shoreMap[1], s.shoreMap[2], s.shoreMap[3]);
@@ -623,7 +626,9 @@ export class BabylonWater {
    */
   private syncWakes(world: World, surface: WaterSurface, camera: TargetCamera | null): WakeFrame {
     const limits = waterLimits(surface.interaction, Graphics.tier.water, surface.farWakes !== false);
-    const frame = updateWakes(world, limits, this.focus(camera, surface), this.gpuWakes);
+    // The trails are packed in render space (ADR 0786 §3.2); the field stays in world space, placed by `applyWakes`.
+    const o = sceneOrigin(this.scene);
+    const frame = updateWakes(world, limits, this.focus(camera, surface), this.gpuWakes, o.x, o.z);
     if (frame.version === this.wakeVersion) return frame;
     this.wakeVersion = frame.version;
     if (frame.gpu) {
@@ -675,6 +680,7 @@ export class BabylonWater {
     // ADR 0786 §3.2: the field is laid out in world XZ, the surface's pixels are render space.
     const o = sceneOrigin(this.scene);
     s.wakeArea = frame && field ? [frame.fieldOrigin[0] - o.x, frame.fieldOrigin[1] - o.z, frame.fieldSize, frame.fieldResolution] : [0, 0, 1, 1];
+    wakeNoiseOrigin(o.x, o.z, s.wakeOrigin);
     this.wakeBlank ??= RawTexture.CreateRGBATexture(new Float32Array(4), 1, 1, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
     s.wakeTrail = trails > 0 ? this.wakeTrail : this.wakeBlank;
     this.fieldBlank ??= new RawTexture(new Uint16Array(4), 1, 1, Constants.TEXTUREFORMAT_RGBA, this.scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT);

@@ -234,6 +234,9 @@ FN(KB, vsmCasterTakes, KU flags, KU pool) {
   }
   return ((flags & ${CASTER_FLAGS.MOVER}u) != 0u) == (pool == ${PAIR_POOL.COMPOSITE}u);
 }
+FN(KB, vsmLevelTakes, KU minLevel, KU kind, KU level) {
+  return kind != ${MAP_KIND.SUN}u || level >= minLevel;
+}
 FN(KB, vsmBigEnough, KV3 lo, KV3 hi, KV3 eye, KF minSize) {
   if (minSize <= 0.0) {
     return true;

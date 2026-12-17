@@ -3,7 +3,8 @@
 // (`render/gpuKernels/`) took over the runners; the move must leave every byte as it was. Since then they changed
 // on purpose twice: ADR 0537 sets `k_speedMod = 1.0;` in `k_run`'s spawn path, and ADR 0670 adds the draws' camera
 // fade and screen-size cap (`kdraw4`, `k_drawLimit`). ADR 0673 adds the half-res draws' variant (its own snapshots; the
-// default draws are unchanged).
+// default draws are unchanged). ADR 0786 §3.2 moves world-space particles (and WebGPU's trail points, `k_trailShift`) by
+// the render origin's move in `ku[depth2].yzw`.
 import { describe, expect, it } from "vitest";
 import { compileParticleKernels } from "../scene/particleKernel";
 import { type KernelSystem } from "../scene/particleKernelProgram";

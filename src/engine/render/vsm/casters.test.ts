@@ -67,13 +67,13 @@ describe("the VSM caster table (ADR 0782 §3–§4)", () => {
     ]);
   });
 
-  it("dirties a still caster's box once when only its material, version or visibility changes", () => {
+  it("dirties a still caster's box once when only its material, version, visibility or finest level changes", () => {
     const { commands, writes } = fakeCommands();
     const table = new VsmCasterTable(8, 16);
     const id = table.add()!;
     table.set(id, caster());
     table.upload(commands, ROWS, DIRTY_BUFFER);
-    for (const change of [{ material: 9 }, { version: 1 }, { hidden: true }]) {
+    for (const change of [{ material: 9 }, { version: 1 }, { hidden: true }, { minLevel: 12 }]) {
       table.set(id, caster(change));
       expect(boxesOf(writes, table.upload(commands, ROWS, DIRTY_BUFFER))).toEqual([[DIRTY_KIND.STILL, 0, 1]]);
       table.set(id, caster());

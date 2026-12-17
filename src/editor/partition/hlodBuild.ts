@@ -14,7 +14,8 @@
  *   table of `hlodMaterials.ts` for `approximate`); `instanced` and `impostor` aren't built yet (the report says so).
  * - **The proxy writer** (`models/hlod/proxyFile.ts`): an `approximate` proxy's atlases go in as PNGs and its baked
  *   material is named `hlod/<layer>/<x>_<z>` with its four textures (`.albedo.png`, `.normal.png`, `.orm.png`,
- *   `.emissive.png`); a `merged` proxy keeps its sources' material assets.
+ *   `.emissive.png`); a `merged` proxy keeps its sources' material assets. Each mesh's occluder stand-in and distance
+ *   field, made by the builders' thread with the proxy (§2.4), go in too.
  *
  * The editor's Build runs the builders in the import worker; the headless build (`tools/partition.mjs`) and the Node
  * exporter run them in their own thread (`inThreadHlodPorts`). Internal to the editor.
@@ -138,7 +139,7 @@ export async function buildHlods(build: PartitionBuild, description: HlodDescrip
       const cell = cellKeyText(cellKey(l, sq.x, 0, sq.z), true);
       const request: HlodBuildRequest = { layer, cell, origin, meshes };
       const table = layer.builder === "approximate" ? await hlodMaterialTable(meshes.flatMap((m) => m.materials), decode, meshesOf) : {};
-      const { proxy, atlases } = await ports.generate(request, table);
+      const { proxy, atlases, feeds } = await ports.generate(request, table);
       if (!proxy.meshes.length) continue;
       let baked: Parameters<typeof writeHlodProxyEntry>[1] = null;
       if (atlases) {
@@ -150,7 +151,7 @@ export async function buildHlods(build: PartitionBuild, description: HlodDescrip
       const b = proxy.bounds;
       entries.push({
         key: cellKey(l, sq.x, 0, sq.z),
-        bytes: writeHlodProxyEntry(proxy, baked),
+        bytes: writeHlodProxyEntry(proxy, baked, { ...feeds, casterTexel: layer.error ?? layer.texel }),
         record: { layer: l, key: cell, bounds: [b[0] + origin[0], b[1] + origin[1], b[2] + origin[2], b[3] + origin[0], b[4] + origin[1], b[5] + origin[2]] },
       });
       proxies++;

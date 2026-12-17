@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameObject, Quaternion, SceneManager, WaterWake } from "../../myco";
 import type { World } from "../core/World";
 import { WakeField, WAKE_FIELD_WAVE_SPEED } from "../render/water/wakeField";
-import { WAKE_SHADER } from "../render/water/wakeShader";
+import { WAKE_SHADER, wakeNoiseOrigin } from "../render/water/wakeShader";
 import { WakePath, wakeStrength } from "../render/water/wakeTrail";
 import { MAX_WAKES, TRAIL_HEADER, TRAIL_TEXELS, updateWakes, type WakeFrame } from "../render/water/wakes";
 import { waterLimits } from "../render/water/waterQuality";
@@ -166,9 +166,14 @@ describe("a World's wakes and the wake shader (ADR 0459, 0663)", () => {
     return [0, 1, 2, 3].map((c) => (at(i0, j0, c) * (1 - tx) + at(i1, j0, c) * tx) * (1 - tz) + (at(i0, j1, c) * (1 - tx) + at(i1, j1, c) * tx) * tz);
   };
   /** The wake shader bound as the water's renderer binds it: the field on while the frame has one. */
-  const shader = (frame: WakeFrame) =>
+  const shader = (frame: WakeFrame, origin = [0, 0]) =>
     WAKE_SHADER.js({
-      uniforms: { mycoWake: [frame.field ? 1 : 0, frame.trailCount, 1.25, 0], mycoWakeArea: frame.field ? [frame.fieldOrigin[0], frame.fieldOrigin[1], frame.fieldSize, frame.fieldResolution] : [0, 0, 1, 1] },
+      uniforms: {
+        mycoWake: [frame.field ? 1 : 0, frame.trailCount, 1.25, 0],
+        // The field's area in render space and the grain's wrapped origin, as the water's renderer binds them (ADR 0786 §3.2).
+        mycoWakeArea: frame.field ? [frame.fieldOrigin[0] - origin[0]!, frame.fieldOrigin[1] - origin[1]!, frame.fieldSize, frame.fieldResolution] : [0, 0, 1, 1],
+        mycoWakeOrigin: [...wakeNoiseOrigin(origin[0]!, origin[1]!, []), 0, 0],
+      },
       textures: { mycoWakeTrail: trailTexture(frame), mycoWakeField: fieldTexture(frame) },
     });
 
@@ -266,6 +271,37 @@ describe("a World's wakes and the wake shader (ADR 0459, 0663)", () => {
     expect(shader(off).fn("mycoWakeAt")([x - 4, 0])).toEqual([0, 0, 0, 0]);
   });
 
+  it("follows render space (ADR 0786 §3.2): trails packed relative to the render origin, the grain anchored to the world", () => {
+    const { x } = sail(HIGH, 6, 3, 200);
+    engine.step(1 / 60);
+    const O = [12288, -3072];
+    const frame = updateWakes(world(), HIGH, { x: x + 0.1 + 200, z: 0 }, false, O[0], O[1]);
+    expect(frame.trailCount).toBe(1);
+    const stern = TRAIL_HEADER * 4;
+    expect(Math.abs(frame.trail[stern]! - (x + 0.1 - 2 - O[0]!))).toBeLessThan(0.2);
+    // The same trails back in world space: the stem, the bounds' centre and the points.
+    const back = { ...frame, trail: Float32Array.from(frame.trail) };
+    for (const t of [4, 8]) {
+      back.trail[t] = back.trail[t]! + O[0]!;
+      back.trail[t + 1] = back.trail[t + 1]! + O[1]!;
+    }
+    for (let i = TRAIL_HEADER; i < TRAIL_TEXELS; i++) {
+      back.trail[i * 4] = back.trail[i * 4]! + O[0]!;
+      back.trail[i * 4 + 1] = back.trail[i * 4 + 1]! + O[1]!;
+    }
+    const inRender = shader(frame, O).fn("mycoWakeAt"), inWorld = shader(back).fn("mycoWakeAt");
+    let foam = 0;
+    for (let d = 1; d < 9; d += 0.5) {
+      for (const across of [-1.5, 0, 0.7, 2.5]) {
+        const px = x - 2 - d, pz = across;
+        const a = inRender([px - O[0]!, pz - O[1]!]) as number[], b = inWorld([px, pz]) as number[];
+        a.forEach((v, c) => expect(v, `${d}, ${across}, ${c}`).toBeCloseTo(b[c]!, 3));
+        foam = Math.max(foam, b[2]!);
+      }
+    }
+    expect(foam).toBeGreaterThan(0.2);
+  });
+
   it("the field shader reads the simulated height, interpolated as the CPU field does, and its slope", () => {
     const { frame, x } = sail(HIGH, 6, 3);
     const prog = shader(frame);
@@ -289,7 +325,7 @@ describe("a World's wakes and the wake shader (ADR 0459, 0663)", () => {
     const prog = shader(frame);
     const wake = prog.fn("mycoWakeAt"), share = prog.fn("mycoFieldFade"), field = prog.fn("mycoFieldWake");
     const trailOnly = WAKE_SHADER.js({
-      uniforms: { mycoWake: [0, frame.trailCount, 1.25, 0], mycoWakeArea: [0, 0, 1, 1] },
+      uniforms: { mycoWake: [0, frame.trailCount, 1.25, 0], mycoWakeArea: [0, 0, 1, 1], mycoWakeOrigin: [0, 0, 0, 0] },
       textures: { mycoWakeTrail: trailTexture(frame), mycoWakeField: () => [0, 0, 0, 0] },
     }).fn("mycoWakeAt");
     const edge = frame.fieldOrigin[0];

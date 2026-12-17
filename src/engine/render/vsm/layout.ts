@@ -120,10 +120,12 @@ export const LIGHT = { WORDS: 16, POSITION: 0, RANGE: 3, RECT: 4, DEPTH_MIN: 8, 
  * - `BOX_MIN`, `BOX_MAX` (vec3f): its world box.
  * - `BIN`: the bin its pairs go to (one per geometry for opaque casters, per geometry and material for cutout ones).
  * - `FLAGS`: `CASTER_FLAGS`. `GEOMETRY`, `MATERIAL`, `VERSION`: the feed's ids (wave 2 reads them in the raster).
+ * - `MIN_LEVEL`: the finest sun level it draws into (0: every level; local lights' maps ignore it). An HLOD proxy casts
+ *   into the coarse levels only, those whose texel is at least its error (ADR 0786 §2.4 "Shadows").
  *
  * Its previous box is the CPU's (`casters.ts` uploads old and new boxes as `DIRTY` items): the kernels never need it.
  */
-export const CASTER = { WORDS: 28, WORLD: 0, BOX_MIN: 16, BIN: 19, BOX_MAX: 20, FLAGS: 23, GEOMETRY: 24, MATERIAL: 25, VERSION: 26, PAD: 27 } as const;
+export const CASTER = { WORDS: 28, WORLD: 0, BOX_MIN: 16, BIN: 19, BOX_MAX: 20, FLAGS: 23, GEOMETRY: 24, MATERIAL: 25, VERSION: 26, MIN_LEVEL: 27 } as const;
 /**
  * `CASTER.FLAGS`.
  * - `LIVE`: the row is in use. `CASTS`: it casts (rows that don't are skipped).
@@ -369,7 +371,7 @@ export const RECORDS: readonly GpuRecord[] = [
       u32("geometry", CASTER.GEOMETRY),
       u32("material", CASTER.MATERIAL),
       u32("version", CASTER.VERSION),
-      u32("pad", CASTER.PAD),
+      u32("minLevel", CASTER.MIN_LEVEL),
     ],
   },
   {

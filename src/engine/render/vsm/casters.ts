@@ -89,7 +89,7 @@ export class VsmCasterTable {
     s[CASTER.GEOMETRY] = state.geometry;
     s[CASTER.MATERIAL] = state.material;
     s[CASTER.VERSION] = state.version;
-    s[CASTER.PAD] = 0;
+    s[CASTER.MIN_LEVEL] = state.minLevel ?? 0;
     this.replace(id);
   }
 

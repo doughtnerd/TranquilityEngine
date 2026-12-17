@@ -144,6 +144,8 @@ export interface SystemRun {
   /** Steps and seconds in a row nothing of it could be alive by what the executor knows (`stepIdle`). */
   idleSteps: number;
   idleTime: number;
+  /** The render origin's moves not yet applied to a world-space system's particles (new − old; ADR 0786 §3.2). */
+  shift: Float64Array;
 }
 
 /** Steps a GPU alive count may lag (WebGPU reads it back a frame or two late), and steps idle before hiding. */
@@ -249,6 +251,7 @@ export class KernelEffect {
         quietSteps: Infinity,
         idleSteps: Infinity,
         idleTime: Infinity,
+        shift: new Float64Array(3),
       };
       sr.seed = this.kernelSeed(k, options.seed ?? 0);
       bakeLuts(k, sr.lut, null);
@@ -359,9 +362,30 @@ export class KernelEffect {
     } else {
       u[U.depth * 4 + 2] = 0;
     }
+    const shift = s.shift;
+    u[U.depth2 * 4 + 1] = shift[0]!;
+    u[U.depth2 * 4 + 2] = shift[1]!;
+    u[U.depth2 * 4 + 3] = shift[2]!;
     writeBindings(k, ctx, u);
     s.run.step(u, s.lutDirty ? s.lut : null, parent?.run ?? null);
     s.lutDirty = false;
+    shift[0] = shift[1] = shift[2] = 0;
+  }
+
+  /**
+   * The render origin moved by `(dx, dy, dz)` (new − old, ADR 0786 §3.2): the node's matrix arrives that much nearer the
+   * origin from now on, so each world-space system moves its live particles and trail points by the same amount at its
+   * next step (until then they draw where they were), and every spawner its last emitter position (emission over
+   * distance doesn't see the move).
+   */
+  rebase(dx: number, dy: number, dz: number): void {
+    for (const s of this.systems) {
+      s.spawner.rebase(dx, dy, dz);
+      if (s.kernel.space !== "world") continue;
+      s.shift[0] = s.shift[0]! + dx;
+      s.shift[1] = s.shift[1]! + dy;
+      s.shift[2] = s.shift[2]! + dz;
+    }
   }
 
   /**

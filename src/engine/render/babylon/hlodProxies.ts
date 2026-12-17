@@ -3,18 +3,17 @@
  * proxy's meshes become scene meshes placed at the proxy's origin in render space (moved on a rebase), crossfaded with
  * the selection's opacity through 0542's dithered fade (one thin instance carrying `mycoLodFade`), and hidden while their
  * opacity is 0. They are ordinary static draws, so they write depth (the HZB of 0740 and 0781 sees them), every view
- * lists them, and they are shadow casters (`castersInto`): 0782's caster feed takes them as still casters, and their
- * boxes grow the sun's depth range.
+ * lists them, and they are shadow casters (`castersInto`): 0782's caster feed takes them as still casters into the sun
+ * levels whose texel is at least the proxy's `casterTexel` (`hlodCasterTexel`), and their boxes count in the sun's depth
+ * range while they draw.
  *
  * **Materials.** A merged proxy's mesh draws its material asset (the sources' own, from the material library). An
  * approximate proxy's one mesh draws its baked material: albedo (sRGB) and emissive (sRGB, times `emissiveScale`)
  * atlases, and the ORM atlas as occlusion, roughness and metalness (glTF's packing). The normal atlas is object space,
  * so it is not bound as a tangent-space normal map; the mesh's own vertex normals light it.
  *
- * Not built: the occluder stand-in in 0543's software buffer (the proxy entry carries none yet: `models/hlod/standIn.ts`
- * makes one, the build doesn't call it), proxies in the distance field (they need a mesh field built with the proxy),
- * casting into the coarse sun levels only (no level mask in 0782's caster rows; a far proxy is outside the fine
- * clipmaps anyway), and a depth range that shrinks (0782's feed keeps a grow-only union).
+ * Their occluder stand-ins feed 0543's buffer (`visibility/occlusion/pass.ts`) and their mesh fields the global
+ * distance field (`distanceFieldFeed.ts`), both from the decoded proxies, not from these meshes.
  *
  * Relies on Babylon internals: none beyond thin instances. Not public API (ADR 0010).
  */
@@ -47,6 +46,14 @@ export interface HlodMaterialSource {
 }
 
 let bufferTextures = 0;
+
+/** Each proxy mesh's `casterTexel` (metres; absent: casts into every level). */
+const casterTexels = new WeakMap<AbstractMesh, number>();
+
+/** @internal The smallest sun texel `mesh` casts into, metres: its HLOD proxy's `casterTexel`, or 0 for any other mesh. */
+export function hlodCasterTexel(mesh: AbstractMesh): number {
+  return casterTexels.get(mesh) ?? 0;
+}
 
 /** @internal One scene's HLOD proxy meshes (see the module comment). */
 export class BabylonHlodProxies {
@@ -144,6 +151,7 @@ export class BabylonHlodProxies {
       mesh.receiveShadows = true;
       mesh.thinInstanceSetBuffer("matrix", new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), 16, true);
       markFadeSource(mesh, fade);
+      if (proxy.header.casterTexel) casterTexels.set(mesh, proxy.header.casterTexel);
       mesh.setEnabled(false);
       return mesh;
     });

@@ -30,7 +30,7 @@ import { DEFAULT_PROMOTE_DISTANCE } from "./heroes";
 import { PrefabHeroPort } from "./heroPrefabs";
 import { buildLaneGraph } from "./lanes";
 import type { SimArchetype } from "./sim";
-import { writeCrowdFrame } from "./upload";
+import { CrowdUpload } from "./upload";
 import type { CrowdSet } from "./types";
 
 /** The World service's id. */
@@ -42,6 +42,7 @@ export const MAX_SOURCES = 16;
 interface Running {
   readonly api: CrowdApi;
   readonly frame: CrowdFrame;
+  readonly upload: CrowdUpload;
   readonly heroes: PrefabHeroPort | null;
   /** What it was started from (a change restarts it): the numeric fields and the asset fields. */
   readonly capacity: number;
@@ -166,7 +167,7 @@ export class CrowdRunner {
       if (!r) r = this.start(c, tier) ?? undefined;
       if (!r) continue;
       r.api.step(dt, this.sources, count);
-      writeCrowdFrame(r.api.sim.agents, r.frame, this.frames.origin, r.castsUpTo);
+      r.upload.write(r.api.sim.agents, r.frame, this.frames.origin, r.castsUpTo);
     }
     // Crowds disabled or removed since last frame stop (only when there are any: no Set walk otherwise).
     if (this.running.size === 0) return;
@@ -244,7 +245,7 @@ export class CrowdRunner {
     const frame = new CrowdFrame(capacity, frameArchetypes(set.value));
     frames.add(frame);
     c._api = api;
-    const r: Running = { api, frame, heroes, ...startedFrom(c), castsUpTo: tier.crowdShadows === "all" ? 2 : 1 };
+    const r: Running = { api, frame, upload: new CrowdUpload(capacity), heroes, ...startedFrom(c), castsUpTo: tier.crowdShadows === "all" ? 2 : 1 };
     this.running.set(c, r);
     return r;
   }

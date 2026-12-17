@@ -27,6 +27,7 @@ import { takeWaterBursts, type WaterBurst } from "../water/waterEvents";
 import impactEffect from "../water/effects/impact.particles.json";
 import splashEffect from "../water/effects/splash.particles.json";
 import { EffectPlayer, EffectResources, type EffectHost } from "./effectPlayer";
+import { OriginFollower, renderSpace, type RenderOriginFrame } from "../renderOrigin";
 
 /** The engine's own splash and impact effects, as `splashEffect`/`impactEffect` may also name them. */
 export const WATER_SPLASH_EFFECT = "builtin:water/splash.particles.json";
@@ -70,7 +71,9 @@ export interface WaterBurstStats {
 
 interface Burst {
   player: EffectPlayer;
+  /** Its world matrix at the burst's point (world space, doubles), and that matrix in render space (each step). */
   matrix: Float64Array;
+  drawn: Float64Array;
   playing: boolean;
 }
 
@@ -93,6 +96,8 @@ export class WaterBursts {
   private readonly culled = { distance: 0, instances: 0 };
   /** Effect type references read as types (ADR 0671). */
   private readonly effectType: (ref: string) => EffectType;
+  /** The render origin bursts are placed relative to (ADR 0786 §3.2): bursts are world points, drawing is render space. */
+  private readonly origin = new OriginFollower();
 
   constructor(private readonly host: WaterBurstHost) {
     this.resources = new EffectResources(host, host.warnOnce ? (m) => host.warnOnce!(`waterBurst|${m}`, m) : undefined);
@@ -102,11 +107,23 @@ export class WaterBursts {
   /** Plays `world`'s bursts for this frame and steps every burst alive by the World's frame time. */
   sync(world: World): void {
     const dt = world.time.deltaTime;
-    for (const b of takeWaterBursts(world)) this.play(b);
+    const o = this.origin;
+    // A rebase: the bursts playing keep their world-space particles where they are (their matrices follow below).
+    if (o.follow(renderSpace(world).frame)) {
+      for (const pool of this.pools.values()) for (const burst of pool.bursts) if (burst.playing) burst.player.rebase(o.dx, o.dy, o.dz);
+    }
+    const f = renderSpace(world).frame;
+    for (const b of takeWaterBursts(world)) this.play(b, f);
     for (const pool of this.pools.values()) {
       for (const burst of pool.bursts) {
         if (!burst.playing) continue;
-        burst.player.step(dt, burst.matrix);
+        const m = burst.matrix, d = burst.drawn;
+        for (let i = 0; i < 12; i++) d[i] = m[i]!;
+        d[12] = m[12]! - f.x;
+        d[13] = m[13]! - f.y;
+        d[14] = m[14]! - f.z;
+        d[15] = 1;
+        burst.player.step(dt, d);
         if (!burst.player.alive) burst.playing = false;
       }
     }
@@ -134,7 +151,7 @@ export class WaterBursts {
     this.resources.dispose();
   }
 
-  private play(b: WaterBurst): void {
+  private play(b: WaterBurst, origin: RenderOriginFrame): void {
     const ref = effectRef(b);
     const pool = this.pool(ref);
     if (!pool.program) {
@@ -144,7 +161,8 @@ export class WaterBursts {
     // Its effect type's say (ADR 0671): culled at spawn when too far or past the type's instance cap.
     const level = effectTypeLevel(this.effectType(pool.type), this.host.particleQuality?.() ?? "high");
     const at = this.resources.cameraPosition();
-    const verdict = admit(level, at ? Math.hypot(b.x - at.x, b.y - at.y, b.z - at.z) : 0, this.playingOfType(pool.type));
+    // The camera is in render space, the burst a world point.
+    const verdict = admit(level, at ? Math.hypot(b.x - origin.x - at.x, b.y - origin.y - at.y, b.z - origin.z - at.z) : 0, this.playingOfType(pool.type));
     if (!verdict.run) {
       if (verdict.reason !== "offscreen") this.culled[verdict.reason]++;
       return;
@@ -155,7 +173,7 @@ export class WaterBursts {
         this.dropped++;
         return;
       }
-      burst = { player: new EffectPlayer(this.resources, pool.program, { name: `waterBurst:${ref}:${pool.bursts.length}`, state: "stopped" }), matrix: new Float64Array(16), playing: false };
+      burst = { player: new EffectPlayer(this.resources, pool.program, { name: `waterBurst:${ref}:${pool.bursts.length}`, state: "stopped" }), matrix: new Float64Array(16), drawn: new Float64Array(16), playing: false };
       pool.bursts.push(burst);
     } else if (this.playing() >= MAX_BURSTS) {
       this.dropped++;

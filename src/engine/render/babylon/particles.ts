@@ -355,6 +355,14 @@ export class BabylonParticles {
     return null;
   }
 
+  /**
+   * The render origin moved by `(dx, dy, dz)` (new − old, ADR 0786 §3.2): node matrices arrive in the new render space
+   * from now on, so every effect moves its world-space particles with it. Call before `sync`.
+   */
+  rebase(dx: number, dy: number, dz: number): void {
+    for (const inst of this.instances.values()) inst.player?.rebase(dx, dy, dz);
+  }
+
   /** Restart every previewed effect (the editor overlay's Restart). */
   restartAll(): void {
     for (const inst of this.instances.values()) if (inst.shown || !this.host.particlePreview()) inst.player?.restart();

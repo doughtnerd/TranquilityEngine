@@ -36,4 +36,14 @@ describe("kernel spawner bursts", () => {
     expect(spawner.advance(0.01, [0, 0, 0], 1, () => 0.5).count).toBe(16); // every cycle is due in this frame
     expect(spawner.advance(0.01, [0, 0, 0], 1, () => 0.5).count).toBe(0);
   });
+
+  it("emits nothing over distance for a rebase: the last emitter position moves with the render origin (ADR 0786 §3.2)", () => {
+    const over: SpawnSettings = { ...settings({ cycles: 0, interval: 0, probability: 0 }), looping: true, emission: { rateOverTime: 0, rateOverDistance: 10, bursts: [] } };
+    const spawner = new KernelSpawner(over, 4096);
+    spawner.advance(0.01, [1030, 0, 5], 1, () => 0.5);
+    expect(spawner.advance(0.01, [1031, 0, 5], 1, () => 0.5).count).toBe(10);
+    spawner.rebase(1024, 0, 0);
+    expect(spawner.advance(0.01, [7, 0, 5], 1, () => 0.5).count).toBe(0);
+    expect(spawner.advance(0.01, [8, 0, 5], 1, () => 0.5).count).toBe(10);
+  });
 });

@@ -14,6 +14,9 @@
  * - A mesh drawn in its node's space (a model with node pivots, ADR 0118) carries a field built in model space: its
  *   instance matrix is the node's world matrix times the inverse of the mesh's pose.
  * - Mesh fields get the field's mesh numbers by identity, given back when the last instance of one goes.
+ * - HLOD proxies (ADR 0786 §2.4 "GI", T22) are still instances while drawn (their selection opacity over 0): each mesh
+ *   at the proxy's `origin − O` with the field its entry carries (a mesh without one merges nothing). They go in and out
+ *   as the selection shows and hides them; a rebase moves them with the table.
  *
  * Steady frames allocate nothing: renderers are kept in arrays and compared by transform version.
  */
@@ -27,6 +30,7 @@ import { MeshRenderer } from "../meshRenderer";
 import { beginMeshLookups, BUILTIN_PREFIX, endMeshLookups, meshesIfLoaded, MODEL_SPACE_SUFFIX, type ModelMesh } from "../../scene/models";
 import { OriginFollower, renderSpace, type RenderOriginFrame } from "../renderOrigin";
 import { staticContent, staticRowMatrix64 } from "../staticContent";
+import { hlodProxiesOf, type HlodProxies, type HlodProxyDecoded } from "../hlod/proxies";
 
 const WORLD_ORIGIN: RenderOriginFrame = { x: 0, y: 0, z: 0, rebased: false, dx: 0, dy: 0, dz: 0, epoch: 0 };
 
@@ -113,6 +117,10 @@ export class DistanceFieldFeed {
   private readonly rowMatrix = new Float64Array(16);
   private readonly renderAt = new Float64Array(3);
   private readonly desc = { source: 0, localBox: [0, 0, 0, 0, 0, 0] as number[], coverage: 1, flags: 0, material: NONE };
+  /** Each drawn HLOD proxy's rows by its index (null: not in the field), and the proxies they were read from. */
+  private readonly proxyParts: (Part[] | null)[] = [];
+  private proxySource: HlodProxies | null = null;
+  private proxyVersion = -1;
 
   /** The render origin the rows are in (ADR 0786 §3.2), and the move not yet handed to the field (`takeOriginShift`). */
   private readonly origin = new OriginFollower();
@@ -200,6 +208,7 @@ export class DistanceFieldFeed {
     // Renderers that left: swap-removed from the back.
     for (let i = this.entries.length - 1; i >= 0; i--) if (this.entries[i]!.stamp !== stamp) this.drop(i);
     this.syncStatic(world);
+    this.syncProxies(world);
     this.counts.renderers = inField;
     this.counts.meshesWithoutField = without;
   }
@@ -276,6 +285,57 @@ export class DistanceFieldFeed {
     }
   }
 
+  /** The HLOD proxies drawn this frame in the field, the others out (module comment). Allocates nothing on a steady frame. */
+  private syncProxies(world: World): void {
+    const proxies = hlodProxiesOf(world);
+    if (proxies !== this.proxySource || proxies.version !== this.proxyVersion) {
+      // Proxies decoded or unloaded: their rows read again (a proxy's meshes are new objects each decode).
+      this.dropProxies();
+      this.proxySource = proxies;
+      this.proxyVersion = proxies.version;
+    }
+    const decoded = proxies.decoded, opacity = proxies.opacity, parts = this.proxyParts;
+    for (let i = 0; i < decoded.length; i++) {
+      const shown = decoded[i] != null && i < opacity.length && opacity[i]! > 0;
+      const held = i < parts.length && parts[i] != null;
+      if (shown && !held) this.addProxy(world, i, decoded[i]!);
+      else if (!shown && held) this.dropProxy(i);
+    }
+    for (let i = decoded.length; i < parts.length; i++) if (parts[i]) this.dropProxy(i);
+  }
+
+  /** Proxy `p` (index `i`) in: one still row a mesh at its origin in render space. */
+  private addProxy(world: World, i: number, p: HlodProxyDecoded): void {
+    const f = renderSpace(world).frame, o = p.header.origin, m = this.rowMatrix;
+    m.fill(0);
+    m[0] = m[5] = m[10] = m[15] = 1;
+    m[12] = o[0] - f.x;
+    m[13] = o[1] - f.y;
+    m[14] = o[2] - f.z;
+    const list: Part[] = [];
+    while (this.proxyParts.length <= i) this.proxyParts.push(null);
+    this.proxyParts[i] = list;
+    for (let k = 0; k < p.meshes.length; k++) {
+      const mesh = p.meshes[k]!;
+      const stored = (mesh as FieldedMesh).distanceField?.field ?? null;
+      const number = stored ? this.meshFor(stored) : -1;
+      if (!stored || number < 0) this.describe((INSTANCE_SOURCE.MESH << INSTANCE_SOURCE.KIND_SHIFT) | INSTANCE_SOURCE.INDEX_MASK, positionBox(mesh), 0);
+      else this.describe((INSTANCE_SOURCE.MESH << INSTANCE_SOURCE.KIND_SHIFT) | number, [stored.min[0], stored.min[1], stored.min[2], stored.min[0] + stored.dims[0] * stored.voxel, stored.min[1] + stored.dims[1] * stored.voxel, stored.min[2] + stored.dims[2] * stored.voxel], 0);
+      this.staticPart(m, number, null, list);
+    }
+  }
+
+  private dropProxy(i: number): void {
+    const list = this.proxyParts[i]!;
+    this.dropParts(list);
+    this.proxyParts[i] = null;
+  }
+
+  private dropProxies(): void {
+    for (let i = 0; i < this.proxyParts.length; i++) if (this.proxyParts[i]) this.dropProxy(i);
+    this.proxyParts.length = 0;
+  }
+
   /** One static row's parts: a built-in shape, or each model mesh with a field (or without one, counted as merging nothing). */
   private addStaticRow(ref: string, meshes: readonly ModelMesh[], m: Float64Array): void {
     if (ref.startsWith(BUILTIN_PREFIX)) {
@@ -303,17 +363,21 @@ export class DistanceFieldFeed {
     }
   }
 
-  /** A static row's instance at `m` (times `unpose`), with the description `describe` set. */
-  private staticPart(m: Float64Array, mesh: number, unpose: Float64Array | null): void {
+  /** A still instance at `m` (times `unpose`), with the description `describe` set, kept in `into`. */
+  private staticPart(m: Float64Array, mesh: number, unpose: Float64Array | null, into: Part[] = this.staticParts): void {
     if (unpose) Mat4.multiply(this.matrix, 0, m, 0, unpose, 0);
     else this.matrix.set(m);
     const row = this.table.add(this.matrix, this.desc);
     this.ownRow(row, null, -1);
-    this.staticParts.push({ row, mesh, unpose });
+    into.push({ row, mesh, unpose });
   }
 
   private dropStatic(): void {
-    const parts = this.staticParts;
+    this.dropParts(this.staticParts);
+  }
+
+  /** Still rows out: removed, their mesh numbers given back. */
+  private dropParts(parts: Part[]): void {
     for (let i = 0; i < parts.length; i++) {
       this.table.remove(parts[i]!.row);
       this.ownRow(parts[i]!.row, null, -1);
@@ -331,6 +395,8 @@ export class DistanceFieldFeed {
   clear(): void {
     this.dropStatic();
     this.staticVersion = -1;
+    this.dropProxies();
+    this.proxyVersion = -1;
     for (let i = this.entries.length - 1; i >= 0; i--) this.drop(i);
     for (const id of [...this.terrains.keys()]) this.setTerrain(id, null, null);
   }

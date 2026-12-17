@@ -666,6 +666,11 @@ export class EffectPlayer {
     if (count > 0) this._kfx?.emit(count);
   }
 
+  /** The render origin moved by `(dx, dy, dz)` (new − old, ADR 0786 §3.2): world-space particles keep their world place. */
+  rebase(dx: number, dy: number, dz: number): void {
+    this._kfx?.rebase(dx, dy, dz);
+  }
+
   /** Advance `dt` seconds at `world` (unless paused), then refresh what draws. */
   step(dt: number, world: ArrayLike<number> = IDENTITY): void {
     const kfx = this._kfx;

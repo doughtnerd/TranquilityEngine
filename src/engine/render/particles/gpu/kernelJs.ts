@@ -186,6 +186,7 @@ export class JsKernel {
     const dt = u[U.time * 4 + 1];
     const ev = this.kernel.event && parent ? this.eventMask(parent) : null;
     this.resetMeasure();
+    this.shiftWorld();
     if (this.free) {
       this.stepDeadList(count, frame, seed, dt);
       this.writeHistory(frame);
@@ -232,6 +233,29 @@ export class JsKernel {
     }
     this.aliveAfter = alive;
     this.writeHistory(frame);
+  }
+
+  /**
+   * A rebase (ADR 0786 §3.2, `U.depth2`'s move): a world-space system's positions and trail points move by the render
+   * origin's move, so the particles stay put in the world. (Spawns this step overwrite their slots afterwards.)
+   */
+  private shiftWorld(): void {
+    const u = this.uniforms;
+    const dx = u[U.depth2 * 4 + 1], dy = u[U.depth2 * 4 + 2], dz = u[U.depth2 * 4 + 3];
+    if (u[U.flags * 4 + 2] !== 1 || (dx === 0 && dy === 0 && dz === 0)) return;
+    const s = this.state;
+    for (let o = 0; o < s.length; o += KERNEL_FLOATS) {
+      s[o] -= dx;
+      s[o + 1] -= dy;
+      s[o + 2] -= dz;
+    }
+    const h = this.history;
+    if (!h) return;
+    for (let d = 0; d < h.length; d += 4) {
+      h[d] -= dx;
+      h[d + 1] -= dy;
+      h[d + 2] -= dz;
+    }
   }
 
   /** Trails: this frame's (position, seed) of every slot into the history. */

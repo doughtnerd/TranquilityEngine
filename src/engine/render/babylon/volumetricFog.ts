@@ -748,7 +748,9 @@ class VolumetricFogTask extends FrameGraphTask {
       // The fog graphs' inputs (ADR 0676): time, the Fog's values, the volumes, the graphs' properties.
       const fs = settingsByScene.get(g.scene);
       if (fs) {
-        effect.setFloat4("mycoVolTime", fs.time, 0, 0, 0);
+        // The time, and the render origin the graphs add to read world positions (ADR 0786 §3.2).
+        const o = sceneOrigin(g.scene);
+        effect.setFloat4("mycoVolTime", fs.time, o.x, o.y, o.z);
         effect.setFloatArray4("mycoVolFog", fs.fog);
         effect.setFloat4("mycoVolVolumeInfo", fs.volumeCount, 0, 0, 0);
         effect.setFloatArray4("mycoVolVolumes", fs.volumes);

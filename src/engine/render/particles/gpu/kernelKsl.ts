@@ -155,6 +155,10 @@ FN(void, k_run, KF spawnHere) {
     k_init();
     return;
   }
+  // A rebase (ADR 0786 §3.2): a world-space particle keeps its place in the world as render space moves under it.
+  if (ku[${U.flags}].z > 0.5) {
+    a0 = KV4(a0.xyz - ku[${U.depth2}].yzw, a0.w);
+  }
   if (a1.w < 0.0) {
     a1.w = 0.0;
     return;

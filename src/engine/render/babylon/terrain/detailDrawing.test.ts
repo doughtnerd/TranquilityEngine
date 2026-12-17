@@ -328,6 +328,24 @@ describe("BabylonTerrainDetails (ADR 0761)", () => {
     expect(v["mycoWindPrevDir"]).toEqual(v["mycoWindDir"]);
     d.dispose();
   });
+
+  it("binds the render origin for the gusts, and moves last frame's eye into this frame's render space on a rebase (ADR 0786 §3.2)", () => {
+    const d = new BabylonTerrainDetails(scene, "t", sources());
+    d.setKinds([kind()]);
+    const a = instances(1);
+    d.setChunk(0, 0, 1, a.matrices, a.params, box);
+    const m = meshes()[0]!.material!;
+    d.setFrame({ ...frame, originX: 1024, originZ: -2048 });
+    let v = bound(m);
+    expect(v["mycoWindPulse"]!.slice(2)).toEqual([1024, -2048]);
+    // The camera walks on and render space moves 1,024 m on with it: its eye reads 1,024 m less.
+    d.setFrame({ ...frame, eyeX: 11 - 1024, time: 1.02, originX: 2048, originZ: -2048 });
+    v = bound(m);
+    expect(v["mycoWindPulse"]!.slice(2)).toEqual([2048, -2048]);
+    expect(v["mycoWindEye"]!.slice(0, 3)).toEqual([11 - 1024, 4, 10]);
+    expect(v["mycoWindPrevEye"]).toEqual([10 - 1024, 4, 10, 1]);
+    d.dispose();
+  });
 });
 
 describe("MycoWind in Babylon's PBR shaders (ADR 0761, 0685)", () => {
@@ -351,8 +369,12 @@ describe("MycoWind in Babylon's PBR shaders (ADR 0761, 0685)", () => {
         const { vertex } = await shaderText(mesh.material!, mesh);
         const vec4 = language === "wgsl" ? "vec4f" : "vec4";
         expect(vertex.match(/mycoDetailPlace\(positionUpdated/g)).toHaveLength(2);
-        expect(vertex).toMatch(/mycoPrevPosition\s*=\s*mycoDetailPlace\(positionUpdated,\s*mycoO,\s*(uniforms\.)?mycoWindPrevEye,\s*(uniforms\.)?mycoWindPrevDir,\s*(uniforms\.)?mycoWindPulse\.y/);
-        expect(vertex).toMatch(/positionUpdated\s*=\s*mycoDetailPlace\(positionUpdated,\s*mycoO,\s*(uniforms\.)?mycoWindEye,\s*(uniforms\.)?mycoWindDir,\s*(uniforms\.)?mycoWindPulse\.x/);
+        expect(vertex).toMatch(/mycoPrevPosition\s*=\s*mycoDetailPlace\(positionUpdated,\s*mycoO,\s*(uniforms\.)?mycoWindPulse\.zw,\s*(uniforms\.)?mycoWindPrevEye,\s*(uniforms\.)?mycoWindPrevDir,\s*(uniforms\.)?mycoWindPulse\.y/);
+        expect(vertex).toMatch(/positionUpdated\s*=\s*mycoDetailPlace\(positionUpdated,\s*mycoO,\s*(uniforms\.)?mycoWindPulse\.zw,\s*(uniforms\.)?mycoWindEye,\s*(uniforms\.)?mycoWindDir,\s*(uniforms\.)?mycoWindPulse\.x/);
+        // The gusts and the pulse read the world place: render space plus the render origin (ADR 0786 §3.2).
+        expect(vertex).toMatch(/mycoAt\s*=\s*mycoOrigin\.xz\s*\+\s*mycoRenderO;/);
+        expect(vertex).toMatch(/mycoDetailNoise\(mycoAt \* 0\.045/);
+        expect(vertex).toMatch(/dot\(mycoAt, mycoDir\)/);
         expect(vertex.match(new RegExp(`finalPreviousWorld\\s*\\*\\s*${vec4}\\(\\(mycoPrevPosition\\)`, "g"))).toHaveLength(2);
         // Last frame's place is worked out before this frame's moves the vertex, and before Babylon reads it.
         expect(vertex.indexOf("mycoPrevPosition = mycoDetailPlace")).toBeLessThan(vertex.indexOf("positionUpdated = mycoDetailPlace"));

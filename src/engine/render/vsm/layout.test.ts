@@ -98,7 +98,7 @@ const CONSTANTS: Record<string, { words: number; fields: Record<string, number> 
   },
   VsmCaster: {
     words: CASTER.WORDS,
-    fields: { world: CASTER.WORLD, boxMin: CASTER.BOX_MIN, bin: CASTER.BIN, boxMax: CASTER.BOX_MAX, flags: CASTER.FLAGS, geometry: CASTER.GEOMETRY, material: CASTER.MATERIAL, version: CASTER.VERSION, pad: CASTER.PAD },
+    fields: { world: CASTER.WORLD, boxMin: CASTER.BOX_MIN, bin: CASTER.BIN, boxMax: CASTER.BOX_MAX, flags: CASTER.FLAGS, geometry: CASTER.GEOMETRY, material: CASTER.MATERIAL, version: CASTER.VERSION, minLevel: CASTER.MIN_LEVEL },
   },
   VsmDirty: { words: DIRTY.WORDS, fields: { boxMin: DIRTY.BOX_MIN, kind: DIRTY.KIND, boxMax: DIRTY.BOX_MAX, pad: DIRTY.PAD } },
   VsmPhysical: { words: PHYSICAL.WORDS, fields: { owner: PHYSICAL.OWNER, used: PHYSICAL.USED } },

@@ -98,6 +98,8 @@ export interface VsmCasterState {
   readonly geometry: number;
   readonly material: number;
   readonly version: number;
+  /** The finest sun level it draws into (`sunLevelForTexel`); absent or 0: every level (ADR 0786 §2.4). */
+  readonly minLevel?: number;
 }
 
 /** A bin's draw: the geometry's indexed range (wave 2 binds the geometry's buffers by bin). */

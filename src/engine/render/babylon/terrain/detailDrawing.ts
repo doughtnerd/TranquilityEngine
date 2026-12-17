@@ -89,6 +89,12 @@ export interface DetailDrawFrame {
   readonly windTurbulence: number;
   readonly windPulse: number;
   readonly time: number;
+  /**
+   * The render origin's x and z (ADR 0786 §3.2; 0 at the world origin): the eye and the instances are render space, the
+   * gusts and the pulse are read at render + origin so they don't jump on a rebase.
+   */
+  readonly originX?: number;
+  readonly originZ?: number;
 }
 
 /** The generated grass clump's geometry. */
@@ -558,6 +564,12 @@ export class BabylonTerrainDetails {
     copy4(s.prevEye, s.eye);
     copy4(s.prevWind, s.wind);
     s.windB[1] = s.windB[0];
+    // A rebase: last frame's eye into this frame's render space (its motion vectors start there).
+    const ox = f.originX ?? 0, oz = f.originZ ?? 0;
+    s.prevEye[0] += s.windB[2] - ox;
+    s.prevEye[2] += s.windB[3] - oz;
+    s.windB[2] = ox;
+    s.windB[3] = oz;
     s.eye[0] = f.eyeX;
     s.eye[1] = f.eyeY;
     s.eye[2] = f.eyeZ;

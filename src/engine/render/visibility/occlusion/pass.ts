@@ -5,6 +5,12 @@
  * hidden. It also owns the per-frame view limit, each view's back-off, the core's lazy load, the debug captures and the
  * effective-role rule the Inspector shows. Renderer-neutral; it reads members and groups through the narrow shapes
  * below, so it knows nothing of how membership is kept. Not public API.
+ *
+ * HLOD proxies (ADR 0786 §2.4 "Occlusion", T22) occlude too: each proxy drawn whole this frame (its selection opacity
+ * 1; a fading one may show what it hides) adds its meshes' stand-ins (`occluderGeometry`: the trimmed stand-in its entry
+ * carries, else a mesh of up to 512 triangles itself) at `origin − O`, after the renderers and within the triangle
+ * budget they left. A merged proxy's mesh occludes when its material asset is opaque; an approximate proxy's always
+ * (it draws opaque). They aren't occludees: a proxy has no group.
  */
 import type { QualityTier } from "../../../core/graphics";
 import type { World } from "../../../core/World";
@@ -18,7 +24,8 @@ import { loadOcclusionCore, type OcclusionCoreLoader, type WasmOcclusionCore } f
 import { occluderGeometry, opaqueMaterial, worldOccluder, type OccluderGeometry, type WorldOccluder } from "./occluders";
 import { sortIndicesDescending } from "../../../core/sortIndices";
 import { effectiveOcclusionRole, type EffectiveOcclusionRole } from "./role";
-import { renderSpace } from "../../renderOrigin";
+import { renderSpace, type RenderOriginFrame } from "../../renderOrigin";
+import { hlodProxiesOf, type HlodProxyDecoded } from "../../hlod/proxies";
 
 /**
  * One view's last occlusion run for the editor's debug view (ADR 0543 §6): its statistics, the core's buffer and the
@@ -129,6 +136,9 @@ export class OcclusionPass {
   private readonly captures = new Map<ViewKey, OcclusionDebug>();
   /** Whether the scene view asks for occlusion: it then keeps one of the tier's `occlusionViews` for itself. */
   private sceneReserved = false;
+  /** Each HLOD proxy mesh's occluder in render space, for the origin epoch it was made at (null: it doesn't occlude). */
+  private readonly proxyOccluders = new WeakMap<ModelMesh, { origin: number; triangles: WorldOccluder } | null>();
+  private readonly proxyMatrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   /** The last view occlusion ran for, and its buffer height (the width test of `roleOf`). */
   private lastView: VisibilityView | null = null;
   private lastHeight = 0;
@@ -297,7 +307,54 @@ export class OcclusionPass {
       if (capturing) occluderSlots.push(m.slot);
     }
     this.occluderCount = occluders;
+    return this.gatherProxyOccluders(n, budget);
+  }
+
+  /** The HLOD proxies drawn whole this frame, appended to the run's occluders within `budget` triangles (module comment). */
+  private gatherProxyOccluders(n: number, budget: number): number {
+    const proxies = hlodProxiesOf(this.world);
+    const decoded = proxies.decoded, opacity = proxies.opacity;
+    if (decoded.length === 0) return n;
+    const frame = renderSpace(this.world).frame;
+    const scratch = this.occ;
+    for (let i = 0; i < decoded.length; i++) {
+      const p = decoded[i];
+      if (!p || i >= opacity.length || opacity[i]! < 1) continue;
+      for (let k = 0; k < p.meshes.length; k++) {
+        const mesh = p.meshes[k]!;
+        let cached = this.proxyOccluders.get(mesh);
+        if (cached === undefined || (cached !== null && cached.origin !== frame.epoch)) {
+          cached = this.proxyOccluder(p, k, frame);
+          this.proxyOccluders.set(mesh, cached);
+        }
+        if (!cached || cached.triangles.count > budget) continue;
+        const wo = cached.triangles;
+        budget -= wo.count;
+        this.growOccluders(n + wo.count);
+        scratch.triangles.set(wo.triangles, n * 9);
+        scratch.errors.set(wo.errors, n);
+        for (let t = 0; t < wo.count * 3; t++) {
+          const nb = wo.neighbors[t]!;
+          scratch.neighbors[n * 3 + t] = nb === 0xffffffff ? nb : nb + n;
+        }
+        n += wo.count;
+        this.occluderCount++;
+      }
+    }
     return n;
+  }
+
+  /** Proxy `p`'s mesh `k` as an occluder at its origin in `frame`'s render space, or null when it doesn't occlude. */
+  private proxyOccluder(p: HlodProxyDecoded, k: number, frame: RenderOriginFrame): { origin: number; triangles: WorldOccluder } | null {
+    const mesh = p.meshes[k]!;
+    const geometry = occluderGeometry(mesh);
+    if (!geometry) return null;
+    if (!p.header.baked && !opaqueMaterial(p.header.materials[k] ?? "", [mesh])) return null;
+    const m = this.proxyMatrix, o = p.header.origin;
+    m[12] = o[0] - frame.x;
+    m[13] = o[1] - frame.y;
+    m[14] = o[2] - frame.z;
+    return { origin: frame.epoch, triangles: worldOccluder([geometry], m, 0) };
   }
 
   /**

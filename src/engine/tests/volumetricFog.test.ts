@@ -141,6 +141,8 @@ interface MediaScene {
   /** Fog volumes: each its eight rows as `fog.ts` packs them (world → unit sphere in rows 0–2, s0…s3, graph index). */
   volumes?: V[][];
   time?: number;
+  /** The render origin (`mycoVolTime.yzw`, ADR 0786 §3.2). Default: the world origin. */
+  origin?: V;
   code?: FogMediaCode | FogMedia;
   /** The Fog's s0…s3 in place of the ones made from `albedo` and `heightFog`. */
   fog?: V[];
@@ -223,7 +225,7 @@ function media(cam: Camera, s: MediaScene = {}) {
     defines: s.manyLights ? ["VOL_MANY_LIGHTS"] : [],
     uniforms: {
       ...cam.uniforms,
-      mycoVolTime: [s.time ?? 0, 0, 0, 0],
+      mycoVolTime: [s.time ?? 0, ...(s.origin ?? [0, 0, 0])],
       ...Object.fromEntries((s.code && "values" in s.code ? s.code.values : []).map((u) => [u.name, u.size === 1 ? u.value[0]! : [...u.value]])),
       mycoVolFog: s.fog ?? [[...(s.albedo ?? [1, 1, 1]).slice(0, 3), 0], s.heightFog ?? [0, 0, 1, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
       mycoVolVolumeInfo: [s.volumes?.length ?? 0, 0, 0, 0],
@@ -290,6 +292,20 @@ describe("the media and lighting pass (ADR 0675)", () => {
     const expected = (k: number) => [0, 1, 2, 3].reduce((sum, i) => sum + density(k + (i + 0.5) / 4), 0) / 4;
     for (const k of [2, 5]) expect(at(k)).toBeCloseTo(expected(k), 6);
     expect(at(5)).toBeGreaterThan(at(2));
+  });
+
+  it("reads the graphs' World Position in world space, render space plus the render origin; a volume's Object Position stays its own (ADR 0786 §3.2)", () => {
+    const cam = camera([0, 0, 0], [0, -1, 0.0001]);
+    const fog = [0.1, 0, 0.5, 1];
+    const density = (z: number, oy: number) => 0.1 * Math.exp(-0.5 * (froxelWorld(cam, 1, 0, z)[1]! + oy));
+    const expected = (k: number, oy: number) => [0, 1, 2, 3].reduce((sum, i) => sum + density(k + (i + 0.5) / 4, oy), 0) / 4;
+    const at = (origin: V) => media(cam, { heightFog: fog, origin }).at(1, 0, 5)[3]!;
+    expect(at([1024, 2, -2048])).toBeCloseTo(expected(5, 2), 6);
+    expect(at([1024, 2, -2048])).toBeLessThan(at([0, 0, 0]));
+    // A volume placed in render space reads the same wherever the origin is.
+    const vol = (origin: V) => media(cam, { volumes: [volumeRows(froxelWorld(cam, 1, 0, 5.5), 3, [1, 1, 1], 0.2)], origin }).at(1, 0, 5)[3]!;
+    expect(vol([1024, 0, -2048])).toBeCloseTo(vol([0, 0, 0]), 9);
+    expect(vol([0, 0, 0])).toBeGreaterThan(0);
   });
 
   it("reads one point at the jitter when jittered, and four jittered within their quarters when supersampled (ADR 0677)", () => {

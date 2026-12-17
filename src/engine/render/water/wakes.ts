@@ -118,8 +118,12 @@ const num = (v: number, d: number) => (Number.isFinite(v) ? v : d);
  *
  * `gpu` (ADR 0665): the renderer runs the field on the GPU. The field is then a `WakeFieldPlan` (`out.gpu`, `out.field`
  * null), which the renderer runs once a frame; changing it starts the field from still water.
+ *
+ * `originX`, `originZ` (ADR 0786 §3.2): the render origin. The field stays in world space (`out.fieldOrigin`; the
+ * renderer places it), while the trails are packed relative to the origin (subtracted in doubles), as the water's pixels
+ * read them, so they stay with their wakes on a rebase and keep their precision far out.
  */
-export function updateWakes(world: World, limits: WaterQualityLimits | null, focus: { x: number; z: number } | null, gpu = false): WakeFrame {
+export function updateWakes(world: World, limits: WaterQualityLimits | null, focus: { x: number; z: number } | null, gpu = false, originX = 0, originZ = 0): WakeFrame {
   const s = state(world);
   const out = s.out;
   if (s.frame === world.time.frameCount && s.limits === limits) return out;
@@ -202,7 +206,7 @@ export function updateWakes(world: World, limits: WaterQualityLimits | null, foc
     out.fieldOrigin = [sim.originX, sim.originZ];
     out.fieldSize = size;
     out.fieldResolution = resolution;
-    packTrails(out, live, Math.min(MAX_WAKES, Math.max(0, Math.floor(limits.farWakes))), f, sim.originX + size / 2, sim.originZ + size / 2, size * (0.5 - WAKE_FIELD_FADE) - size / resolution);
+    packTrails(out, live, Math.min(MAX_WAKES, Math.max(0, Math.floor(limits.farWakes))), f, sim.originX + size / 2, sim.originZ + size / 2, size * (0.5 - WAKE_FIELD_FADE) - size / resolution, originX, originZ);
   } else {
     // Interaction off: the water calms, so turning it back on starts from still water.
     s.sim?.clear();
@@ -270,7 +274,7 @@ type LiveWake = { wake: WaterWake; track: Track; px: number; pz: number; hx: num
  * wakes whose bounds reach outside the field's inner area (the square centred on `cx`, `cz` within the fade band,
  * `inner` m from its centre to each side), since the shader draws the field alone there.
  */
-function packTrails(out: WakeFrame, live: LiveWake[], max: number, focus: { x: number; z: number }, cx: number, cz: number, inner: number): void {
+function packTrails(out: WakeFrame, live: LiveWake[], max: number, focus: { x: number; z: number }, cx: number, cz: number, inner: number, ox: number, oz: number): void {
   out.trail.fill(0);
   out.trailCount = 0;
   if (max <= 0) return;
@@ -283,7 +287,7 @@ function packTrails(out: WakeFrame, live: LiveWake[], max: number, focus: { x: n
   }
   if (drawn.length > max) drawn.sort((a, b) => Math.hypot(a.l.px - focus.x, a.l.pz - focus.z) - Math.hypot(b.l.px - focus.x, b.l.pz - focus.z));
   const n = Math.min(max, drawn.length);
-  for (let w = 0; w < n; w++) trailRow(out.trail, w * TRAIL_TEXELS * 4, drawn[w]!.l, drawn[w]!.bounds);
+  for (let w = 0; w < n; w++) trailRow(out.trail, w * TRAIL_TEXELS * 4, drawn[w]!.l, drawn[w]!.bounds, ox, oz);
   out.trailCount = n;
 }
 
@@ -318,10 +322,11 @@ function trailBounds(l: LiveWake): [number, number, number] {
  * - 0: (points in use, width at the stern, foam, ripples) — foam and ripples already × the wake's strength;
  * - 1: (stem x, stem z, heading x, heading z);
  * - 2: (bounds centre x, z, bounds radius, bow wave arm length);
+ * (positions relative to the render origin `ox`, `oz`)
  * - 3: (bow wave strength 0..1, life (s), unused, unused);
  * - 4…: points, the stern now first, then its path newest first: (x, z, age / life, strength laid at).
  */
-function trailRow(t: Float32Array, o: number, l: LiveWake, bounds: [number, number, number]): void {
+function trailRow(t: Float32Array, o: number, l: LiveWake, bounds: [number, number, number], ox: number, oz: number): void {
   const { wake, track, px, pz, hx, hz } = l;
   const own = clamp01(wake.strength);
   const width = Math.max(0.1, num(wake.width, 3));
@@ -330,11 +335,11 @@ function trailRow(t: Float32Array, o: number, l: LiveWake, bounds: [number, numb
   const bx = px + hx * bow, bz = pz + hz * bow;
   const pts = trailPoints(l);
   t.set([pts.length, width, clamp01(wake.foam) * own, clamp01(wake.ripples) * own], o);
-  t.set([bx, bz, hx, hz], o + 4);
-  t.set([bounds[0], bounds[1], bounds[2], bowLength(l)], o + 8);
+  t.set([bx - ox, bz - oz, hx, hz], o + 4);
+  t.set([bounds[0] - ox, bounds[1] - oz, bounds[2], bowLength(l)], o + 8);
   t.set([track.eased, life, 0, 0], o + 12);
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i]!;
-    t.set([p.x, p.z, Math.min(1, p.age / life), p.strength], o + (TRAIL_HEADER + i) * 4);
+    t.set([p.x - ox, p.z - oz, Math.min(1, p.age / life), p.strength], o + (TRAIL_HEADER + i) * 4);
   }
 }

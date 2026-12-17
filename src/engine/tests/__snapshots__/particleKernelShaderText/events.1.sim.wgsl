@@ -394,6 +394,10 @@ fn k_run(spawnHere: f32) {
     k_init();
     return;
   }
+  // A rebase (ADR 0786 §3.2): a world-space particle keeps its place in the world as render space moves under it.
+  if (ku[13].z > 0.5) {
+    a0 = vec4f(a0.xyz - ku[20].yzw, a0.w);
+  }
   if (a1.w < 0.0) {
     a1.w = 0.0;
     return;

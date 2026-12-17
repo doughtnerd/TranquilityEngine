@@ -4,7 +4,10 @@
 // and its four textures named, its atlases inside), the manifest listing each entry's byte range. Tiny synthetic scenes.
 import { afterEach, describe, expect, it } from "vitest";
 import { decodeBakedModel } from "../../engine/models/bakedModel";
+import type { StoredMeshField } from "../../engine/models/distanceField/format";
 import { HLOD_PROXY_BAKE_SETTINGS, readHlodProxyEntry } from "../../engine/models/hlod/proxyFile";
+import { HLOD_STAND_IN_TRIANGLES } from "../../engine/models/hlod/standIn";
+import { occluderGeometry } from "../../engine/render/visibility/occlusion/occluders";
 import { importGeneratorsOver, serveImportGeneration, type LodPort } from "../../engine/models/lod/workerGenerator";
 import { Assets } from "../../engine/scene/Assets";
 import { readArchiveToc } from "../../engine/scene/partition/cellFile";
@@ -113,6 +116,32 @@ describe("the partition Build's HLOD proxies (ADR 0786 §2.2, §2.3)", () => {
     const selection = new HlodSelection({ settings: built.manifest.settings, cells, hlodCells, layers: [{ cells: 1 }, { cells: 4 }, { cells: 16 }] });
     selection.select({ cellShown: () => false, proxyReady: () => true }, 0);
     expect(selection.drawn).toBe(2); // the near proxies, the far one replaced by its ready children
+  });
+
+  it("writes each proxy mesh's occluder stand-in and distance field, and its caster texel, into its entry (§2.4)", async () => {
+    const files = new Map<string, Uint8Array>();
+    const built = await buildScenePartition(project(files), SCENE, inThread());
+    const archive = files.get(`/proj/.myco/partition/${built.hash}/hlod.mycocells`)!;
+    for (const h of built.manifest.hlodCells) {
+      const { header, model } = readHlodProxyEntry(archive.subarray(h.offset, h.offset + h.length));
+      // Shadows: the coarse levels only, by the layer's error (merged) or texel (approximate).
+      expect(header.casterTexel).toBe(h.layer === 0 ? 0.05 : 0.5);
+      const meshes = decodeBakedModel(model.slice().buffer, HLOD_PROXY_BAKE_SETTINGS, (p) => p)!.meshes;
+      for (const mesh of meshes) {
+        // The stand-in: trimmed (its per-triangle errors and neighbours), at most 512 triangles, into the mesh's positions.
+        const stand = mesh.lods!.occluder!;
+        expect(stand.indices.length).toBeGreaterThan(0);
+        expect(stand.indices.length / 3).toBeLessThanOrEqual(HLOD_STAND_IN_TRIANGLES);
+        expect(stand.triangleErrors.length * 3).toBe(stand.indices.length);
+        expect(Math.max(...stand.indices)).toBeLessThan(mesh.data.positions.length / 3);
+        expect(mesh.lods!.levels).toHaveLength(1);
+        expect(occluderGeometry(mesh)!.indices).toBe(stand.indices);
+        // The field: 0784's, over the proxy's box.
+        const field = (mesh as { distanceField?: StoredMeshField }).distanceField!.field;
+        expect(field.voxels.length).toBe(field.dims[0] * field.dims[1] * field.dims[2]);
+        expect(field.triangles).toBe(mesh.data.indices.length / 3);
+      }
+    }
   });
 
   it("counts the HLOD description in the build's hash: editing it makes the build stale", async () => {

@@ -29,7 +29,7 @@ export function wgslSimulation(kernel: KernelSystem, opts: { deadList?: boolean 
 ${kernel.event ? "@group(0) @binding(4) var<storage, read> kp: array<vec4f>;" : ""}
 ${kernel.depth ? "@group(0) @binding(5) var kdepth: texture_2d<f32>;" : ""}
 ${dead ? "@group(0) @binding(6) var<storage, read_write> kdead: array<i32>;\n@group(0) @binding(7) var<storage, read_write> kcount: array<atomic<i32>>;" : ""}
-${kernel.trail ? `@group(0) @binding(8) var<storage, read_write> khist: array<vec4f>;\nfn k_trailWrite(i: u32) { khist[(u32(ku[${U.spawn}].w) % ${kernel.trail}u) * ${kernel.capacity}u + i] = vec4f(a0.xyz, a3.w); }` : ""}
+${kernel.trail ? `@group(0) @binding(8) var<storage, read_write> khist: array<vec4f>;\nfn k_trailWrite(i: u32) { khist[(u32(ku[${U.spawn}].w) % ${kernel.trail}u) * ${kernel.capacity}u + i] = vec4f(a0.xyz, a3.w); }\nfn k_trailShift(i: u32) {\n  let d = ku[${U.depth2}].yzw;\n  if (ku[${U.flags}].z < 0.5 || all(d == vec3f(0.0))) { return; }\n  for (var b = 0u; b < ${kernel.trail}u; b++) { let at = b * ${kernel.capacity}u + i; khist[at] = vec4f(khist[at].xyz - d, khist[at].w); }\n}` : ""}
 fn k_lutAt(row: i32, i: i32) -> vec4f { return kl[row * ${LUT_SAMPLES} + i]; }
 ${kernel.event ? "fn k_par(i: i32, slot: i32) -> vec4f { return kp[i * 4 + slot]; }\nfn k_srcLife(j: i32) -> f32 { return ksrc[j * 4 + 1].w; }" : ""}
 ${kernel.depth ? "fn k_depthAt(x: i32, y: i32) -> f32 { return textureLoad(kdepth, vec2i(x, y), 0).r; }" : ""}
@@ -65,7 +65,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   kdst[b + 1u] = a1;
   kdst[b + 2u] = a2;
   kdst[b + 3u] = a3;
-  ${kernel.trail ? "k_trailWrite(i);" : ""}
+  ${kernel.trail ? "k_trailShift(i);\n  k_trailWrite(i);" : ""}
 }
 ${dead ? spawnMain(kernel) : ""}`;
   return head + ksl(kernelSimulationKsl(kernel), "wgsl") + main;

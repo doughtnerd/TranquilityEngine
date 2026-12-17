@@ -295,3 +295,54 @@ describe("the kernel shaders and the JavaScript executor play whole kernels alik
     });
   }
 });
+
+describe("a rebase moves world-space particles with the render origin (ADR 0786 §3.2)", () => {
+  for (const space of ["world", "local"] as const) {
+    it(`${space} space: the kernel shaders and the JavaScript executor keep the particles' world place`, () => {
+      const g = emptyGraph();
+      const sys = systemTemplate(g, "trail", [0, 0]);
+      sys.settings.capacity = 32;
+      sys.settings.space = space;
+      g.systems.push(sys);
+      const program = compileParticleGraph(g);
+      const kp = compileParticleKernels(g);
+      expect(kp.systems[0]!.trail).toBeGreaterThan(0);
+      const make = (createRun: KernelHost["createRun"]) => new KernelEffect(kp.systems, program.spawns, { executors: ["js"], createRun }, { seed: 7, random: () => 0.25 });
+      const js = make((k) => new JsRun(k, { deadList: false }));
+      const ksl = make((k) => new KslRun(k, 0));
+      const still = make((k) => new JsRun(k, { deadList: false }));
+      const d = [1024, 0, -2048];
+      for (let f = 0; f < 24; f++) {
+        const t = f / 30;
+        const w = world(t);
+        // From frame 10 the node's matrix arrives in the new render space.
+        const moved = f >= 10 ? w.map((v, i) => (i >= 12 && i < 15 ? v - d[i - 12]! : v)) : w;
+        if (f === 10) {
+          js.rebase(d[0]!, d[1]!, d[2]!);
+          ksl.rebase(d[0]!, d[1]!, d[2]!);
+        }
+        js.step(1 / 30, moved, 1, [1, 1, 1, 1], ctx(t), null);
+        ksl.step(1 / 30, moved, 1, [1, 1, 1, 1], ctx(t), null);
+        still.step(1 / 30, w, 1, [1, 1, 1, 1], ctx(t), null);
+      }
+      const a = js.systems[0]!.run.cpuState!()!, b = ksl.systems[0]!.run.cpuState!()!, c = still.systems[0]!.run.cpuState!()!;
+      let alive = 0;
+      for (let i = 0; i < a.length; i++) {
+        const slot = Math.floor(i / KERNEL_FLOATS), field = i % KERNEL_FLOATS;
+        if (c[slot * KERNEL_FLOATS + 7]! <= 0) continue;
+        if (field === 7) alive++;
+        // World space: positions are render space, so they read the move less; everything else is as if nothing moved.
+        const want = space === "world" && field < 3 ? c[i]! - d[field]! : c[i]!;
+        expect(Math.abs(a[i]! - want), `executor, slot ${slot}, float ${field}`).toBeLessThan(5e-3);
+        expect(Math.abs(b[i]! - want), `kernel shader, slot ${slot}, float ${field}`).toBeLessThan(5e-3);
+      }
+      expect(alive).toBeGreaterThan(0);
+      // The trail's points too (the JavaScript executor's history; WebGPU's kernel moves its own in place).
+      const h = (js.systems[0]!.run as JsRun).js.history!, ref = (still.systems[0]!.run as JsRun).js.history!;
+      for (let i = 0; i < h.length; i++) {
+        const want = space === "world" && i % 4 < 3 ? ref[i]! - d[i % 4]! : ref[i]!;
+        expect(Math.abs(h[i]! - want), `history ${i}`).toBeLessThan(5e-3);
+      }
+    });
+  }
+});

@@ -15,6 +15,7 @@ import { WATER_QUALITY, type ParticleQuality } from "../core/graphics";
 import { WATER_IMPACT_EFFECT, WATER_SPLASH_EFFECT, WaterBursts } from "../render/babylon/waterBursts";
 import { buildWaterDepthMap, setSurfaceDepthMap } from "../render/water/depthMap";
 import { updateWakes } from "../render/water/wakes";
+import { renderSpace } from "../render/renderOrigin";
 import { compileParticleEffect } from "../scene/particleEffect";
 
 const IMPACT_JSON = JSON.parse(readFileSync(new URL("../render/water/effects/impact.particles.json", import.meta.url), "utf8"));
@@ -217,6 +218,18 @@ describe("water bursts (ADR 0663 §3)", () => {
       for (let i = 0; i < 240; i++) frame(near.engine, near.world, b2);
       expect(b2.state().started).toBeGreaterThan(0);
       expect(b2.state().culled.distance).toBe(0);
+    });
+
+    it("measures the camera's distance in render space (ADR 0786 §3.2): a burst is a world point, the camera is render space", async () => {
+      const near = await storm();
+      // Render space 4 km off the world origin: the camera near the storm sits at render x −4096.
+      renderSpace(near.world).moveTo(4096, 0, 0);
+      const camera = new TargetCamera("camera", new Vector3(-4096, 5, 20), scene);
+      scene.activeCamera = camera;
+      const b = player("high"); // the burst type's high level: 100 m
+      for (let i = 0; i < 240; i++) frame(near.engine, near.world, b);
+      expect(b.state().started).toBeGreaterThan(0);
+      expect(b.state().culled.distance).toBe(0);
     });
 
     it("caps bursts at the burst type's maxInstances for the tier's particle quality", async () => {

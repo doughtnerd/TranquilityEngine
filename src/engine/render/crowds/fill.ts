@@ -22,8 +22,8 @@
  * **Motion vectors** (§4.5, T25): Babylon reads `previousWorld × position`. The fill folds the agent's last-frame row
  * (`crowdPrevious`, the same row last frame, moved into this frame's render space by the host) and last frame's palette
  * half into a per-vertex previous matrix: this frame's rotation with its translation moved by `before − now`
- * (`crowdPreviousTranslation`), so `previousWorld × position` is where the vertex was. A row past last frame's count reads
- * still.
+ * (`crowdPreviousTranslation`), so `previousWorld × position` is where the vertex was. A row with no history
+ * (`crowdHasHistory`: past last frame's count, a reused slot, or hidden last frame) reads still.
  *
  * **Bindings** (`CROWD_FILL_BINDINGS`, read-only storage in the vertex stage, one group of their own): the agent rows,
  * last frame's rows, the visible list, the palettes (vec4 rows), the carrier's vertices (`crowdVerts`) and the frame's
@@ -38,7 +38,7 @@
 import { MYCO_SKIN } from "../skinning/skinKernel";
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import { CROWD_FAR_RULES } from "./impostor";
-import { crowdWgsl } from "./layout";
+import { AGENT_FLAGS, crowdWgsl } from "./layout";
 import { CROWD_RULES } from "./rules";
 
 /** The fill's bindings in binding order: the WGSL name and type. */
@@ -86,6 +86,8 @@ export const CROWD_TABLE = { EYE: 0, COUNTS: 1, ARCHETYPES: 2 } as const;
  *   (the tile's first row is the card's top).
  * - `crowdPreviousTranslation(translation, now, before)`: the previous matrix's translation that takes the vertex to
  *   where it was.
+ * - `crowdHasHistory(row, previousCount, flags, previousFlags)`: whether last frame's row `row` was this agent: within
+ *   last frame's count, the row not flagged `NEW` (its slot was reused) and last frame's not hidden (nothing drawn there).
  */
 export const CROWD_FILL_RULES: ShaderSource = shaderSource(/* KSL */ `
 FN(KV4, crowdWorldColumn, KF heading, KV3 position, KI column) {
@@ -125,6 +127,15 @@ FN(KV2, crowdCardUv, KV2 corner, KV4 rect) {
 }
 FN(KV3, crowdPreviousTranslation, KV3 translation, KV3 now, KV3 before) {
   return translation + (before - now);
+}
+FN(KB, crowdHasHistory, KU row, KU previousCount, KU flags, KU previousFlags) {
+  if (row >= previousCount) {
+    return false;
+  }
+  if ((flags & ${AGENT_FLAGS.NEW}u) != 0u) {
+    return false;
+  }
+  return (previousFlags & ${AGENT_FLAGS.HIDDEN}u) == 0u;
 }
 `);
 
@@ -230,7 +241,7 @@ fn crowdFill(vertex: u32, instance: u32, previous: bool) {
   let yaw = crowdYaw(a);
   for (var c = 0; c < 4; c++) { crowdPulled.world[c] = crowdWorldColumn(yaw, a.position, c); }
   crowdPulled.previous = crowdPulled.world;
-  if (previous && row < u32(crowdTable[${CROWD_TABLE.COUNTS}].z)) {
+  if (previous && crowdHasHistory(row, u32(crowdTable[${CROWD_TABLE.COUNTS}].z), crowdFlags(a), crowdFlags(crowdPrevious[row]))) {
     let b = crowdPrevious[row];
     crowdLocal(vertex, row, b, 1u - parity);
     let local0 = crowdPulled.position;

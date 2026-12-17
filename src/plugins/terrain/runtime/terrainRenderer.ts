@@ -102,7 +102,7 @@ export class TerrainRenderer implements BabylonFeature {
   private tiledCount = 0;
   private readonly counts = { terrains: 0, patches: 0, balanced: 0, details: { cells: 0, instances: 0, chunks: 0 } };
   private readonly wind = stillWind();
-  private readonly frame: DetailFrame = { eyeX: 0, eyeY: 0, eyeZ: 0, windX: 0, windZ: 1, windStrength: 0, windTurbulence: 0, windPulse: 0, time: 0 };
+  private readonly frame: DetailFrame = { eyeX: 0, eyeY: 0, eyeZ: 0, windX: 0, windZ: 1, windStrength: 0, windTurbulence: 0, windPulse: 0, time: 0, originX: 0, originZ: 0 };
   private readonly tier = { density: 1, distance: 1 };
   private readonly now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
@@ -120,6 +120,10 @@ export class TerrainRenderer implements BabylonFeature {
     dc.cells = dc.instances = dc.chunks = 0;
     sceneWind(world, this.wind);
     this.frame.time = world.time.time;
+    // The render origin (ADR 0786 §3.2): the sway's gusts are anchored to the world, not to render space.
+    const origin = renderSpace(world).frame;
+    this.frame.originX = origin.x;
+    this.frame.originZ = origin.z;
     this.tier.density = Graphics.tier.detailDensity ?? 1;
     this.tier.distance = Graphics.tier.detailDistance ?? 1;
     this.tiles.begin();
