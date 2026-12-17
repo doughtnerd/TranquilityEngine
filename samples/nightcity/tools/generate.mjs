@@ -11,7 +11,7 @@
 import { C, ID, MeshBuilder, SCENE_FORMAT, T, inst, lookAngles, matRef, meshR, node, r3, rng, sceneText, viewQ, write, written, yawQ } from "./lib.mjs";
 import { buildStation } from "./station.mjs";
 import { PROPS, buildingMesh, markingsMesh, meshTriangles, propParts, roadMesh, sidewalkMesh } from "./models.mjs";
-import { FACADES, FLOOR_M, SIGN_SHAPES, facadeTextures, hologramTexture, rainTexture, signTexture } from "./textures.mjs";
+import { FACADES, FLOOR_M, SIGN_SHAPES, facadeTextures, fanCookie, floodlightCookie, hologramTexture, manholeDecal, rainTexture, signTexture } from "./textures.mjs";
 
 // =====================================================================================================================
 // Counts and layout (ADR 0780 §3.1's table)
@@ -47,6 +47,17 @@ const WALKERS = 250;
 const STEAM_VENTS = 40, ALLEY_HAZE = 24;
 /** One reflection probe per PROBE_SPAN × PROBE_SPAN blocks (refreshed on load). */
 const PROBE_SPAN = 2;
+// ADR 0785 §8 (planar reflections, cookies, area shapes, decals that change the surface): what the city gains, each
+// under its own root group so the bench can turn it off (`planar=`, `cookies=`, `tubes=`, `decals=`; benchFlags.ts).
+/** Shop windows on the wet avenue (station 14's street) that take a planar reflection probe. */
+const WINDOW_MIRRORS = 4;
+/** Ceiling-fan lights over the boulevard's east sidewalk (the walk station's): spot lights with a turning fan cookie. */
+const FAN_LIGHTS = 8;
+/** Neon signs along the sign wall's street (station 8's) that gain a tube light. */
+const SIGN_TUBES = 24;
+/** Manhole covers along the boulevard's lanes: decals that change the road's colour and its normal. */
+const MANHOLES = 24;
+const FLOOD_COOKIE = "asset:textures/cookies/floodlight_grille.png";
 // The shadow and many-lights stations (ADR 0782 §10, 0783 §11; scripts/bench/FeatureStation.ts).
 /**
  * The avenue the many-lights station's sixth view looks down: point lights along both curbs of one street, in the
@@ -390,6 +401,8 @@ for (const bld of buildings) {
 const chosenSigns = choose(signSlots.filter((s) => s.shape !== "banner" || s.bld.w >= 7), NEON_SIGNS, (s) => facePoint(s.bld, s.along, s.out, s.y));
 const animatedEvery = Math.round(1 / ANIMATED_SHARE);
 let signN = 0;
+/** Every sign placed, with its colour and place on its building (ADR 0785's tube lights pick from them; no random draws). */
+const placedSigns = [];
 const MODES = ["flicker", "pulse", "cycle"];
 const lightSigns = new Set(choose(chosenSigns, SIGN_LIGHTS, (s) => facePoint(s.bld, s.along, s.out, s.y)));
 for (const s of chosenSigns) {
@@ -405,6 +418,7 @@ for (const s of chosenSigns) {
   const more = [{ component: "engine.MeshRenderer", field: "material", value: matRef(mat) }];
   if (animated) more.push({ component: "nightcity.NeonSign", field: "mode", value: MODES[((signN - 1) / animatedEvery) % MODES.length] }, { component: "nightcity.NeonSign", field: "color", value: hexColour(hex) }, { component: "nightcity.NeonSign", field: "intensity", value: acrylic ? ACRYLIC_INTENSITY : NEON_INTENSITY }, { component: "nightcity.NeonSign", field: "seed", value: signN });
   add(inst(id, `${s.shape} sign`, `signs/${s.shape}${animated ? "_animated" : ""}`, s.bld.id, pos, ID, undefined, more));
+  placedSigns.push({ s, hex, pos });
   counts.signs++;
   if (animated) counts.animatedSigns++;
   if (lightSigns.has(s)) {
@@ -528,7 +542,7 @@ for (let k = 0; k < SHADOW_SPOTS; k++) {
   // The light sits half a metre in front of the lamp head, so the pole's own parts don't shadow it.
   const ahead = [Math.sin(yaw * Math.PI / 180) * Math.cos(pitch * Math.PI / 180), Math.sin(pitch * Math.PI / 180), Math.cos(yaw * Math.PI / 180) * Math.cos(pitch * Math.PI / 180)];
   const at = pos.map((v, c) => v + ahead[c] * 0.6);
-  add(node(`flood${k}`, `Floodlight ${k + 1}`, "lights", [T(at, viewQ(yaw, pitch)), spotLight([0.85, 0.92, 1, 1], 120, 36, 60, { castShadows: true, shadowQuality: "pcf", shadowSoftness: 0.3, volumetricIntensity: 1.5 })]));
+  add(node(`flood${k}`, `Floodlight ${k + 1}`, "lights", [T(at, viewQ(yaw, pitch)), spotLight([0.85, 0.92, 1, 1], 120, 36, 60, { castShadows: true, shadowQuality: "pcf", shadowSoftness: 0.3, volumetricIntensity: 1.5, cookie: FLOOD_COOKIE })]));
 }
 
 // --- Crowd --------------------------------------------------------------------------------------------------------------
@@ -693,6 +707,59 @@ add({ ...node("gi-garage", "GI Garage", null, [T()]), active: false });
   for (let k = 0; k < GARAGE_CARS; k++) {
     const lane = k % 2 ? 3 : -3;
     add(inst(`gi-car${k}`, "GI Car", `props/car_${paints[k % paints.length]}`, "gi-garage", P(lane, CURB, -half - 55 + Math.floor(k / 2) * 14), yawQ(0)));
+  }
+}
+
+// ADR 0785 §8: planar reflections on the wet avenue's shop windows and a mirror in a shop on the sign wall's street,
+// cookies on the floodlights (above) and on ceiling-fan lights, tube lights in the signs, and manhole covers whose
+// decals change the road's normal. No random draws, so the rest of the city's files stay as they were.
+floodlightCookie();
+const FAN_COOKIE = `asset:${fanCookie()}`;
+const manhole = manholeDecal();
+material("mirror", { color: "#f2f4f6", roughness: 0.02, metalness: 1 });
+{
+  /** A building's street face: its outward normal in world space. */
+  const faceNormal = (bld) => [Math.sin((bld.yaw * Math.PI) / 180), 0, Math.cos((bld.yaw * Math.PI) / 180)];
+  const byDistance = (list, at) => list.map((b) => [b, Math.hypot(b.x - at[0], b.z - at[2])]).sort((a, b) => a[1] - b[1] || (a[0].id < b[0].id ? -1 : 1)).map(([b]) => b);
+  // Buildings fronting the boulevard (x = 0) on its west side (facing +X) or its east side (facing −X).
+  const boulevard = (sign) => buildings.filter((b) => Math.abs(faceNormal(b)[0] + sign) < 1e-6 && Math.abs(facePoint(b, 0, 0, 0)[0]) < STREET / 2 + SIDEWALK + 1);
+  group("planar", "Planar Probes");
+  // The wet avenue's shop windows: west of the boulevard, facing the wet station's camera.
+  const wetAt = [-STREET / 2, 0, plazaZ - 45];
+  for (const bld of byDistance(boulevard(-1), wetAt).slice(0, WINDOW_MIRRORS)) {
+    const at = facePoint(bld, 0, 0.43, 1.7);
+    add(node(`planar-${bld.id}`, "Shop Window Probe", "planar", [T(P(...at), yawQ(bld.yaw)), C("engine.PlanarReflectionProbe", { size: [bld.w - 1.2, 3.1], influenceDepth: 0.3, maxRoughness: 0.2, refresh: "everyFrame", resolution: "tier", roughReflections: true })]));
+  }
+  // A mirror inside a shop on the sign wall's street (the GI station's view 8), behind its glass.
+  const signsAt = [-6, 0, -half + 110];
+  const shop = byDistance(boulevard(-1), signsAt)[0];
+  if (shop) {
+    const at = facePoint(shop, 0, 0.1, 1.5);
+    add(node("station8-mirror", "Station 8 Mirror", "planar", [T(P(...at), yawQ(shop.yaw)), C("engine.PlanarReflectionProbe", { size: [2, 2.4], influenceDepth: 0.1, maxRoughness: 0.1, refresh: "everyFrame", resolution: "half", roughReflections: false })]));
+    add(node("station8-mirror-glass", "Mirror", "station8-mirror", [T([0, 0, -0.02], ID, [2, 2.4, 0.02]), meshR("builtin:cube", "mirror", { castShadows: false, occlusion: "occludee" })]));
+  }
+  // Ceiling-fan lights under the awnings of the boulevard's east side, the walk station's sidewalk: each turns its cookie.
+  group("fans", "Fan Lights");
+  const walkFrom = -half + 40;
+  const fronts = boulevard(1).filter((b) => b.z > walkFrom - 20).sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : 1));
+  fronts.slice(0, FAN_LIGHTS).forEach((bld, k) => {
+    const at = facePoint(bld, 0, 1.6, 3.4);
+    add(node(`fan${k}`, "Fan Light", "fans", [T(P(...at), viewQ(bld.yaw, -90)), spotLight([1, 0.86, 0.66, 1], 30, 8, 80, { cookie: FAN_COOKIE }), C("nightcity.FanLight", { speed: 120 + 15 * (k % 4), phase: 37 * k })]));
+  });
+  // Tube lights along the signs nearest the sign wall's street: a neon tube in front of each, the sign's colour.
+  group("tubes", "Sign Tubes");
+  const near = placedSigns.filter((p) => p.s.shape !== "blade").map((p) => [p, Math.hypot(...[0, 2].map((c) => facePoint(p.s.bld, p.s.along, p.s.out, p.s.y)[c] - signsAt[c]))]);
+  near.sort((a, b) => a[1] - b[1]);
+  near.slice(0, SIGN_TUBES).forEach(([p], k) => {
+    const length = SIGN_SHAPES[p.s.shape].size[0] * 0.9;
+    const at = facePoint(p.s.bld, p.s.along, p.s.out + 0.25, p.s.y - SIGN_SHAPES[p.s.shape].size[1] / 2 - 0.1);
+    add(node(`tube${k}`, "Sign Tube", "tubes", [T(P(...at), yawQ(p.s.bld.yaw)), C("engine.Light", { type: "area", areaShape: "tube", width: r3(length), height: 0.05, color: hexColour(p.hex), intensity: 6, range: 10, castShadows: false, volumetricIntensity: 0.6 })]));
+  });
+  // Manhole covers down the boulevard's two lanes: decals over the road that change its colour, normal and smoothness.
+  group("decals", "Street Decals");
+  for (let k = 0; k < MANHOLES; k++) {
+    const lane = k % 2 ? 3.5 : -3.5, z = -half + 18 + Math.floor(k / 2) * 23 + (k % 2) * 9;
+    add(node(`manhole${k}`, "Manhole", "decals", [T(P(lane, 0.3, z), viewQ(0, -90)), C("engine.DecalProjector", { texture: `asset:${manhole.colour}`, normalMap: `asset:${manhole.normal}`, size: [0.9, 0.9, 0.6], blend: "alpha", roughness: 0.35, metallic: 0.8 })]));
   }
 }
 

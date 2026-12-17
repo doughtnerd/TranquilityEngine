@@ -43,6 +43,7 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `materials/lamp_glow.material.json` | material |
 | `materials/metal_dark.material.json` | material |
 | `materials/metal_grey.material.json` | material |
+| `materials/mirror.material.json` | material |
 | `materials/pipe_rust.material.json` | material |
 | `materials/road_marking.material.json` | material |
 | `materials/rubber.material.json` | material |
@@ -337,6 +338,10 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `textures/concrete_damp_arm.jpg.meta.json` | import settings: repeats across a tiled surface |
 | `textures/concrete_damp_color.jpg.meta.json` | import settings: repeats across a tiled surface |
 | `textures/concrete_damp_normal.jpg.meta.json` | import settings: repeats across a tiled surface |
+| `textures/cookies/fan_blades.png` | generated ceiling fan cookie, procedural |
+| `textures/cookies/floodlight_grille.png` | generated floodlight grille cookie, procedural |
+| `textures/decals/manhole_color.png` | generated manhole cover decal, procedural |
+| `textures/decals/manhole_normal.png` | generated manhole cover decal normal map, procedural |
 | `textures/facade_neon_albedo.png` | generated facade (neon): window grid, procedural |
 | `textures/facade_neon_albedo.png.meta.json` | import settings: repeats across a tiled surface |
 | `textures/facade_neon_arm.png` | generated facade (neon): window grid, procedural, occlusion/roughness/metalness |

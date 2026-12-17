@@ -16,8 +16,8 @@
 //
 // Everything here is the public `myco` API and the browser's own; nothing reads engine internals.
 import { Camera, Graphics, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type ISystem, type SystemState } from "myco";
-import { FIXED_DT, UPSCALE_MODES, applyGiFlags, applyMode, applySize, aimCamera, forwardOf, makeOverlay, pathPoints, splinePose } from "./benchCamera";
-import { POSE_COUNT, readBenchFlags, type BenchFlags } from "./benchFlags";
+import { FIXED_DT, UPSCALE_MODES, applyContentFlags, applyGiFlags, applyMode, applySize, aimCamera, forwardOf, makeOverlay, pathPoints, splinePose } from "./benchCamera";
+import { POSE_COUNT, readBenchFlags, type BenchFlags, type ContentFlag, type FeatureFlag } from "./benchFlags";
 import { ModeSamples, REPORT_PREFIX, REPORT_VERSION, isSoftware, readAdapter, type AdapterReport, type BenchReport, type ModeReport } from "./benchReport";
 
 /** The fallback orbit's radius (m): bench=path goes once around it; bench=poses stops at 8 points of it. */
@@ -50,6 +50,8 @@ export class BenchPathSystem implements ISystem {
   private camera: Camera | null = null;
   /** The run's `gi=` and `reflections=` as measured (`applyGiFlags`). */
   private gi: { gi: string | null; reflections: string | null } = { gi: null, reflections: null };
+  /** ADR 0785 §8: the content flags the run gave (`planar=`, `cookies=`, `tubes=`, `decals=`). */
+  private content: Partial<Record<ContentFlag, FeatureFlag>> = {};
   /** The path's control points (BenchPath's children), or null for the orbit. */
   private points: Vector3[] | null = null;
   private orbitCentre = new Vector3();
@@ -112,6 +114,8 @@ export class BenchPathSystem implements ISystem {
     if (f.lights === "sampled" || f.lights === "clustered") Graphics.manyLights = f.lights === "sampled";
     // ADR 0784 §12: the run's GI and traced reflections, same tier (the switches aren't saved).
     this.gi = applyGiFlags(f.gi, f.reflections);
+    // ADR 0785 §8: the city's planar probes, cookies, tube lights and street decals, as built or turned off.
+    this.content = applyContentFlags(state.world.sceneNodes, f.content);
     if (f.size) applySize(f.size);
     this.points = pathPoints(state.world.sceneNodes);
     if (!this.points) {
@@ -223,6 +227,7 @@ export class BenchPathSystem implements ISystem {
       ...(f.lights === "sampled" || f.lights === "clustered" ? { lights: f.lights } : null),
       ...(this.gi.gi !== null ? { gi: this.gi.gi } : null),
       ...(this.gi.reflections !== null ? { reflections: this.gi.reflections } : null),
+      ...this.content,
     };
     const json = JSON.stringify(report);
     console.log(`${REPORT_PREFIX} ${json}`);

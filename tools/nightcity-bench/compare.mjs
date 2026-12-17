@@ -39,8 +39,11 @@ import { isMainModule } from "../isMainModule.mjs";
 /** The gate's limits. */
 export const THRESHOLDS = Object.freeze({ counts: 0.03, cpuP50: 1.25, gpuP95: 1.1, pairedFloor: 0.03, trianglesSpread: 1.5 });
 
-/** What must match for two reports to be compared (`shadows`, `lights`, `gi`, `reflections`: a run that set them, ADR 0782 §10, 0783 §11, 0784 §12). */
-const SAME = ["bench", "path", "frames", "tier", "backend", "size", "dynamic", "shadows", "lights", "gi", "reflections"];
+/**
+ * What must match for two reports to be compared (`shadows`, `lights`, `gi`, `reflections`: a run that set them, ADR 0782
+ * §10, 0783 §11, 0784 §12; `planar`, `cookies`, `tubes`, `decals`: the ADR 0785 features a run turned off or kept, §8).
+ */
+const SAME = ["bench", "path", "frames", "tier", "backend", "size", "dynamic", "shadows", "lights", "gi", "reflections", "planar", "cookies", "tubes", "decals"];
 
 /** Output ÷ internal per axis of each upscaling mode (ADR 0780 §1.2, FSR 2's ratios; `render/upscaling.ts`). */
 const RATIOS = Object.freeze({ native: 1, nativeAA: 1, quality: 1.5, balanced: 1.7, performance: 2, ultraPerformance: 3 });

@@ -119,6 +119,11 @@ export interface BenchReport {
   readonly gi?: string;
   /** `reflections=` (ADR 0784 §12): the traced reflections' level measured; absent when the run followed the tier. */
   readonly reflections?: string;
+  /** ADR 0785 §8: `planar=`, `cookies=`, `tubes=`, `decals=`; each absent when the run kept the city as built. */
+  readonly planar?: "on" | "off";
+  readonly cookies?: "on" | "off";
+  readonly tubes?: "on" | "off";
+  readonly decals?: "on" | "off";
 }
 
 /** The adapter the page got (`GPUAdapterInfo` for WebGPU; the WebGL2 renderer string otherwise). */
