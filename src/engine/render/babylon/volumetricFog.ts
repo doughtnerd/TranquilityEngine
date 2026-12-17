@@ -104,6 +104,7 @@ import { levelTexel } from "../vsm/pageMath";
 import { VSM_RECEIVER_BINDINGS } from "../vsm/receiver";
 import { virtualShadowMaterialState } from "./virtualShadowMaterial";
 import type { ManyLightsVolume, ManyLightsVolumeGrid } from "../manyLights/index";
+import { setManyLightsFroxels } from "./manyLightsMaterial";
 import { encodeManyLightsVolume, manyLightsSamplesVolume } from "./manyLightsTask";
 
 // --- settings and the particle port ------------------------------------------------------------------------------
@@ -728,7 +729,12 @@ class VolumetricFogTask extends FrameGraphTask {
     // ADR 0783 T28: the many-lights froxel volume, recorded before the media pass reads it (outside any render pass).
     if (this.manyLights) {
       const pass = g.addPass(`${this.name}_manyLights`);
-      pass.setExecuteFunc(() => void (this.manyLightsVolume = encodeManyLightsVolume(view.camera, view.manyLightsGrid)));
+      pass.setExecuteFunc(() => {
+        const m = encodeManyLightsVolume(view.camera, view.manyLightsGrid);
+        // T29: blended draws read the same volume for the container's shadowing (`manyLightsMaterial.ts`).
+        if (m && m !== this.manyLightsVolume) setManyLightsFroxels(view.camera.getScene(), view.camera, { texture: m.texture as BaseTexture, volume: m, lookup: view.frame.lookup });
+        this.manyLightsVolume = m;
+      });
     }
     // Pass 1: media and lighting.
     fullScreenPass(g, `${this.name}_media`, lit, shadowTask ? [cells, shadowTask.outputTexture] : [cells], this.media, (context, effect) => {
@@ -883,6 +889,7 @@ class VolumetricFogTask extends FrameGraphTask {
   }
 
   override dispose(): void {
+    if (this.manyLightsVolume) setManyLightsFroxels(this.view.camera.getScene(), this.view.camera, null);
     this.cells.dispose();
     this.media.dispose();
     this.temporal?.dispose();

@@ -11,7 +11,8 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { describe, expect, it } from "vitest";
 // The contact-shadow plugin owns the `lightShadow` point and carries the ratio's per-light statement (as in the engine).
 import "../render/babylon/contactShadowMaterial";
-import { manyLightsView, setManyLightsAreas, setManyLightsView } from "../render/babylon/manyLightsMaterial";
+import type { ManyLightsVolume } from "../render/manyLights/index";
+import { manyLightsView, setManyLightsAreas, setManyLightsFroxels, setManyLightsView } from "../render/babylon/manyLightsMaterial";
 import { nullEngine, shaderText } from "./pbrShaderSource";
 
 /** Lines holding nothing but ";" (a "!"-pattern replacement that stranded one; WebGL2's processing drops them). */
@@ -105,6 +106,55 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         setManyLightsView(scene, camera, null);
         expect(manyLightsView(scene, camera)).toBeNull();
         expect((await shaderText(new PBRMaterial("after", scene), box)).defines).not.toContain("MYCO_MANY_LIGHTS");
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+
+    it(`shadows a blended draw's container light by the froxel volume while the camera's fog samples one (T29) in ${language}${ubo ? " with uniform buffers" : ""}`, async () => {
+      const engine = nullEngine(language);
+      if (ubo) Object.defineProperty(engine, "supportsUniformBuffers", { get: () => true });
+      const scene = new Scene(engine);
+      try {
+        const camera = new TargetCamera("main", new Vector3(0, 0, -5), scene);
+        scene.activeCamera = camera;
+        new PointLight("a", new Vector3(0, 2, 0), scene);
+        new PointLight("b", new Vector3(2, 0, 0), scene);
+        const box = CreateBox("box", { size: 1 }, scene);
+        const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        setManyLightsView(scene, camera, { diffuse: t, specular: t });
+        const blended = (name: string): PBRMaterial => {
+          const m = new PBRMaterial(name, scene);
+          m.alpha = 0.5;
+          m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+          return m;
+        };
+        // No volume (no volumetric fog): blended draws stay Babylon's, unshadowed.
+        expect((await shaderText(blended("no fog"), box)).defines).not.toContain("MYCO_MANY_LIGHTS");
+
+        const volume = { texture: t, columns: 2, rows: 1, slices: 4, tilesAcross: 2, tilesDown: 2, width: 4, height: 2, version: 1 } as unknown as ManyLightsVolume;
+        setManyLightsFroxels(scene, camera, { texture: t, volume, lookup: new Float32Array(28) });
+        const on = await shaderText(blended("fog"), box);
+        expect(on.defines).toContain("#define MYCO_MANY_LIGHTS_FROXEL");
+        expect(on.defines).not.toMatch(/#define MYCO_MANY_LIGHTS\n/);
+        const f = on.fragment;
+        const slots = count(f, /aggShadow\s*\+=\s*shadow\s*;/g);
+        expect(slots).toBeGreaterThanOrEqual(2);
+        for (let i = 0; i < slots; i++) {
+          expect(f, `light ${i}`).toMatch(new RegExp(`#if defined\\(MYCO_MANY_LIGHTS_FROXEL\\) && defined\\(CLUSTLIGHT${i}\\)\\nshadow \\*= mycoManyRatio;\\n#endif`));
+        }
+        const read = language === "wgsl" ? "let mycoManyRatio = mycoManyFroxelRatio(fragmentInputs.vPositionW, uniforms.mycoManyFroxelView0" : "float mycoManyRatio = mycoManyFroxelRatio(vPositionW, mycoManyFroxelView0";
+        expect(count(f, new RegExp(read.replace(/[().]/g, "\\$&"), "g"))).toBe(1);
+        expect(f.indexOf(read)).toBeLessThan(f.indexOf("shadow *= mycoManyRatio;"));
+        expect(f).toContain(language === "wgsl" ? "var mycoManyFroxels: texture_2d<f32>;" : "uniform sampler2D mycoManyFroxels;");
+        expect(f).toContain("mycoManyFroxelAtlas");
+        expect(stranded(f)).toBe(stranded((await shaderText(new PBRMaterial("plain", scene), box)).fragment));
+
+        // Opaque draws keep the pass; the volume leaving compiles the ratio out again.
+        expect((await shaderText(new PBRMaterial("opaque", scene), box)).defines).not.toContain("MYCO_MANY_LIGHTS_FROXEL");
+        setManyLightsFroxels(scene, camera, null);
+        expect((await shaderText(blended("fog gone"), box)).defines).not.toContain("MYCO_MANY_LIGHTS");
       } finally {
         scene.dispose();
         engine.dispose();
