@@ -4,13 +4,16 @@
  * prefab references expand and `awake` and `onEnable` run as for any loaded scene; `start` runs at the World's next
  * step. Destroying a group queues its roots for destruction at the end of the frame (`onDisable`, `onDestroy`).
  * Prefabs a fragment names must already be in `Assets` (the persistent scene preloads them; streaming them with the
- * cell's assets is a gap noted in 0786's as-built section). Internal: not public API.
+ * cell's assets is a gap noted in 0786's as-built section). With a recycler (`recycle.ts`, T35), a group that is one
+ * prefab instance opted in with `Streaming.recycle` is parked when destroyed and taken back by a later spawn of the
+ * same prefab and overrides, instead of being destroyed and instantiated again. Internal: not public API.
  */
 import { GameObject } from "../../core/GameObject";
 import type { World } from "../../core/World";
 import { instantiateFile, type NodeEntry } from "../SceneLoader";
 import type { CellActorPort } from "./activation";
 import type { LoadedCell } from "./cellLoader";
+import type { InstanceRecycler } from "./recycle";
 import type { CellKey } from "./types";
 
 /** Instantiates cells' actor groups in `world`. */
@@ -26,13 +29,21 @@ export class WorldCellActors implements CellActorPort {
     private readonly world: World,
     private readonly path: string,
     private readonly parent: GameObject = world.root,
+    private readonly recycler: InstanceRecycler | null = null,
   ) {}
 
   spawn(cell: LoadedCell, group: number): void {
     const actors = cell.json.actors;
     const g = actors?.groups[group];
     if (!actors || !g) throw new Error(`partition: cell ${cell.header.key} has no actor group ${group}`);
-    const roots = instantiateFile(this.world, { format: actors.format, nodes: g.nodes as NodeEntry[] }, this.parent, `${this.path}#${cell.header.key}`);
+    const nodes = g.nodes as NodeEntry[];
+    const reused = this.recycler?.take(nodes, this.parent) ?? null;
+    let roots: GameObject[];
+    if (reused) roots = [reused];
+    else {
+      roots = instantiateFile(this.world, { format: actors.format, nodes }, this.parent, `${this.path}#${cell.header.key}`);
+      this.recycler?.made(nodes, roots);
+    }
     let list = this.made.get(cell.key);
     if (!list) this.made.set(cell.key, (list = []));
     list[group] = roots;
@@ -42,7 +53,7 @@ export class WorldCellActors implements CellActorPort {
     const list = this.made.get(key);
     const roots = list?.[group];
     if (!list || !roots) return;
-    for (const root of roots) GameObject.destroy(root);
+    for (const root of roots) if (!this.recycler?.park(root)) GameObject.destroy(root);
     list[group] = null;
     if (list.every((r) => !r)) this.made.delete(key);
   }

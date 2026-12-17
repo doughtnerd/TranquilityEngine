@@ -9,6 +9,7 @@
 import { animationManifest } from "./animation/manifest";
 import { cameraShakeManifest } from "./camera-shake/manifest";
 import { audioManifest } from "./audio/manifest";
+import { crowdsManifest } from "./crowds/manifest";
 import { decalsManifest } from "./decals/manifest";
 import { environmentManifest } from "./environment/manifest";
 import { lightmapsManifest } from "./lightmaps/manifest";
@@ -65,6 +66,8 @@ export const FIRST_PARTY = {
   animation: animationManifest,
   // After physics and animation, which it needs (ADR 0375).
   ragdoll: ragdollManifest,
+  // After animation, which it needs (ADR 0786 §4.1).
+  crowds: crowdsManifest,
   // ADR 0689 §2. Its collider is the physics plugin's TerrainCollider, through a core port: no dependency.
   terrain: terrainManifest,
 } as const satisfies Readonly<Record<string, PluginManifest>>;

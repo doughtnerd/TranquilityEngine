@@ -1,9 +1,12 @@
-// Tests for tools/nightcity-bench/run.mjs's stations and its `--shadows` and `--lights` flags (ADR 0782 §10, 0783 §11).
+// Tests for tools/nightcity-bench/run.mjs's stations, its `--shadows` and `--lights` flags (ADR 0782 §10, 0783 §11), the
+// partition station's flags and the server's range reads (ADR 0786 §1.10).
 // Run: node --test tools/nightcity-bench/run.test.mjs (or `npm run test:tools`).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { basename } from "node:path";
-import { benchQuery, defaultBaseline, parseArgs } from "./run.mjs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { benchQuery, byteRange, defaultBaseline, parseArgs, serve } from "./run.mjs";
 
 test("--station shadows and lights open a real browser and pass their side flag to the page", () => {
   const shadows = parseArgs(["--station", "shadows", "--shadows", "vsm", "--pairs", "2"]);
@@ -15,7 +18,7 @@ test("--station shadows and lights open a real browser and pass their side flag 
 });
 
 test("the flags are checked: a station's own side flag only, ab only on a station", () => {
-  assert.throws(() => parseArgs(["--station", "fog"]), /--station is clusters, shadows, lights or gi/);
+  assert.throws(() => parseArgs(["--station", "fog"]), /--station is clusters, shadows, lights, gi or partition/);
   assert.throws(() => parseArgs(["--shadows", "maybe"]), /--shadows is vsm or cascades/);
   assert.throws(() => parseArgs(["--lights", "ab"]), /belong to --station shadows, lights and gi/);
   assert.throws(() => parseArgs(["--station", "shadows", "--lights", "sampled"]), /drop --lights/);
@@ -41,4 +44,49 @@ test("each station and each path setting keeps a baseline of its own", () => {
   assert.equal(basename(defaultBaseline("nightcity", { bench: "path", shadows: "cascades", lights: "sampled", ...gpu })), "baseline-cascades-sampled-radeon-8060s.json");
   assert.equal(basename(defaultBaseline("nightcity", { bench: "gi", ...gpu })), "baseline-gi-radeon-8060s.json");
   assert.equal(basename(defaultBaseline("nightcity", { bench: "path", gi: "medium", reflections: "off", ...gpu })), "baseline-gi-medium-reflections-off-radeon-8060s.json");
+});
+
+test("--station partition generates a 6 × 6 world by default and passes its laps to the page", () => {
+  const o = parseArgs(["--station", "partition", "--laps", "3"]);
+  assert.equal(o.how, "open");
+  assert.equal(o.world, 6);
+  assert.match(benchQuery(o.page), /station=partition&.*laps=3/);
+  assert.equal(parseArgs(["--station", "partition", "--world", "2", "--serve"]).world, 2);
+  assert.throws(() => parseArgs(["--world", "6"]), /--world belongs to --station partition/);
+  assert.throws(() => parseArgs(["--station", "gi", "--laps", "2"]), /--laps belongs to --station partition/);
+  assert.throws(() => parseArgs(["--station", "partition", "--world", "0"]), /--world is a whole number/);
+  assert.throws(() => parseArgs(["--station", "partition", "--pairs", "2"]), /aren't the partition station's/);
+  const gpu = { software: false, adapter: { description: "Radeon 8060S", vendor: "", architecture: "", webgl: "" } };
+  assert.equal(basename(defaultBaseline("nightcity", { bench: "partition", ...gpu })), "baseline-partition-radeon-8060s.json");
+});
+
+test("byteRange reads a Range header as the archive's range reads send it", () => {
+  assert.equal(byteRange(undefined, 100), null);
+  assert.deepEqual(byteRange("bytes=10-19", 100), [10, 19]);
+  assert.deepEqual(byteRange("bytes=90-", 100), [90, 99]);
+  assert.deepEqual(byteRange("bytes=-5", 100), [95, 99]);
+  assert.deepEqual(byteRange("bytes=95-200", 100), [95, 99]);
+  assert.equal(byteRange("bytes=100-", 100), "unsatisfiable");
+  assert.equal(byteRange("bytes=0-1,5-6", 100), null); // several ranges: the whole file
+});
+
+test("the bench server serves a world's cell archive by range (a partitioned world's cells, ADR 0786 §1.3)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "nightcity-serve-"));
+  const bytes = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+  writeFileSync(join(dir, "cells.mycocells"), bytes);
+  const server = await serve(dir, 0);
+  try {
+    const part = await fetch(`${server.url}cells.mycocells`, { headers: { Range: "bytes=16-31" } });
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get("content-range"), "bytes 16-31/256");
+    assert.deepEqual(Buffer.from(await part.arrayBuffer()), bytes.subarray(16, 32));
+    const whole = await fetch(`${server.url}cells.mycocells`);
+    assert.equal(whole.status, 200);
+    assert.equal(whole.headers.get("accept-ranges"), "bytes");
+    assert.equal((await whole.arrayBuffer()).byteLength, 256);
+    assert.equal((await fetch(`${server.url}cells.mycocells`, { headers: { Range: "bytes=300-" } })).status, 416);
+    assert.equal((await fetch(`${server.url}missing.bin`)).status, 404);
+  } finally {
+    await server.close();
+  }
 });

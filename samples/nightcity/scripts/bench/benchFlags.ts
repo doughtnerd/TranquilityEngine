@@ -18,6 +18,10 @@
 //                        and clustered, paired (FeatureStation.ts)
 //   station=gi           the GI station (ADR 0784 §12, stations 8-17): the city's ten GI views, with global illumination
 //                        traced and off, paired (FeatureStation.ts)
+//   station=partition    the partition station (ADR 0786 §1.10) on the bench world (generate.mjs --world): the drive up the
+//                        boulevard at 30 m/s, there and back (`laps=`), the teleport to the far corner without and with
+//                        hold, the rooftop overview and the far corner (PartitionStation.ts)
+//   laps=N               station=partition: the drive's laps (default 2: the first warms the pool, the gates read the rest)
 //   pairs=N              station: how many on/off pairs to run (default 3; each pair alternates which side goes first)
 //   clusters=ab|on|off   station=clusters: both sides (default), or only one (no A/B gate then)
 //   shadows=vsm|cascades the sun's and the shadowed lights' maps (`Graphics.virtualShadows`): on the path and the poses, the
@@ -42,7 +46,7 @@
 //   report=post          also POST the report to the server that served the page (tools/nightcity-bench/run.mjs --serve)
 
 export type BenchKind = "path" | "poses";
-export type StationKind = "clusters" | "shadows" | "lights" | "gi";
+export type StationKind = "clusters" | "shadows" | "lights" | "gi" | "partition";
 export type ClustersSide = "ab" | "on" | "off";
 export type ShadowsFlag = "ab" | "vsm" | "cascades";
 export type LightsFlag = "ab" | "sampled" | "clustered";
@@ -81,6 +85,8 @@ export interface BenchFlags {
   readonly content: Readonly<Record<ContentFlag, FeatureFlag | null>>;
   readonly still: number;
   readonly turn: number;
+  /** station=partition: the drive's laps. */
+  readonly laps: number;
 }
 
 /** The 8 fixed poses of bench=poses (ADR 0780 §3.2). */
@@ -92,8 +98,8 @@ export function readBenchFlags(search: string): BenchFlags | null {
   const kind = q.get("bench");
   if (kind === null) return null;
   const station = q.get("station");
-  const stationKind = station === "clusters" || station === "shadows" || station === "lights" || station === "gi" ? station : null;
-  if (station !== null && !stationKind) console.warn(`[nightcity-bench] station=${station} isn't a station: use station=clusters, shadows, lights or gi.`);
+  const stationKind = station === "clusters" || station === "shadows" || station === "lights" || station === "gi" || station === "partition" ? station : null;
+  if (station !== null && !stationKind) console.warn(`[nightcity-bench] station=${station} isn't a station: use station=clusters, shadows, lights, gi or partition.`);
   const choice = <T extends string>(key: string, options: readonly T[]): T | null => {
     const v = q.get(key);
     if (v === null) return null;
@@ -141,5 +147,6 @@ export function readBenchFlags(search: string): BenchFlags | null {
     },
     still: count("still", 120, 2),
     turn: count("turn", 90, 2),
+    laps: count("laps", 2, 1),
   };
 }

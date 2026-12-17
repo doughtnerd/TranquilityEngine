@@ -23,6 +23,7 @@ import { withRenderedSamples } from "./sampleRenders";
 import { ExportError, copiedPath, shipsPlayerFile, withBakedModels, type BakeModel, type WebBuildPlan } from "./webBuild";
 import { withCompiledClips } from "./animationClips";
 import { withMeteredAnimationNodes } from "./animationNodes";
+import { withPartitions, type BuildPartition } from "./partition";
 import { loadAnimationCompiler } from "../plugins/animation/editor/compile/compiler";
 
 /** Read access to a folder of files (a project, a built player), by "/"-separated relative path. */
@@ -63,6 +64,11 @@ export interface WriteBuildOptions {
   readonly transcode: ImageTranscoder;
   /** Baking one model (ADR 0090). */
   readonly bake: BakeModel;
+  /**
+   * ADR 0786 §1.3 (T33): a partitioned scene's build, shipped as `project/<scene>.partition/` (`partition.ts`). Absent:
+   * partitioned scenes ship without one and load whole, as the player warns.
+   */
+  readonly partition?: BuildPartition;
   /**
    * ADR 0351: audio conversion and packages for `platform`. Absent: the build ships its audio as it is (no conversion,
    * no packages, no media table). `encoder: null` is `--no-audio-convert`: packages are built from the sources.
@@ -106,6 +112,7 @@ export async function writeWebBuild(plan: WebBuildPlan, options: WriteBuildOptio
     throw new ExportError(`"${folder.where}" isn't empty and doesn't hold an earlier ${options.kind ? `${options.kind} ` : ""}build. Choose an empty folder.`);
   }
 
+  if (options.partition) plan = await withPartitions(plan, (path) => project.read(path), options.partition, log);
   plan = await withBakedModels(plan, options.bake, log);
   // ADR 0371 (T19): every referenced clip compiled to *.anim.bin, and model skeletons to *.skel.bin, for the platform.
   plan = await withCompiledClips(plan, { platform: options.platform, read: (path) => project.read(path), compiler: loadAnimationCompiler, log });

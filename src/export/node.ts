@@ -23,6 +23,7 @@ import { createNodeAudioEncoder } from "./audioEncoderNode";
 import type { ImportPlatform } from "../engine/scene/importSettings";
 import { sharpTranscoder } from "./imagesNode";
 import { ExportError, isOutputInsideProject, planWebBuild, type WebBuildPlan } from "./webBuild";
+import { nodePartitionBuilder } from "./partitionNode";
 
 export type ExportTarget = "web" | "desktop";
 
@@ -130,6 +131,8 @@ export async function exportProject(options: ExportOptions): Promise<ExportResul
       platform,
       transcode: sharpTranscoder,
       bake: bakeModelFile,
+      // ADR 0786 §1.3: partitioned scenes ship their build, from the editor's cache when it is current.
+      partition: nodePartitionBuilder({ root: project.root, scripts: [...project.scripts.values()] }),
       log,
     });
   } finally {

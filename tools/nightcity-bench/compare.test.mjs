@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compare, compareFeatureStation, compareStation, formatComparison, formatFeatureStationComparison, formatFeatureStationReport, formatStationComparison, formatStationReport, framesToReference, main, readReport, summarizeStation, THRESHOLDS } from "./compare.mjs";
+import { compare, compareCrowdStation, compareFeatureStation, comparePartitionStation, compareStation, formatComparison, formatPartitionReport, formatStreamingComparison, formatFeatureStationComparison, formatFeatureStationReport, formatStationComparison, formatStationReport, framesToReference, main, readReport, summarizeStation, THRESHOLDS } from "./compare.mjs";
 
 /** A report with one mode, `over` replacing any of its numbers. */
 function report({ software = true, gpu = null, cpu = 10, draws = 400, tris = 100_000, modes, ...rest } = {}) {
@@ -619,4 +619,100 @@ test("the command on a feature-station report prints its table's gates and PASS 
     console.log = log;
   }
   assert.match(formatFeatureStationReport(featureReport("shadows")), /moon\s+cascades\s+5\.00 ± 0\.00\s+10\.00 ± 0\.00/);
+});
+
+// --- The partition and crowd stations (ADR 0786 §1.10, §4.10) ----------------------------------------------------------
+
+/** A partition station view: frame ms p50/p99, spikes, pool misses and counts. */
+function partitionView({ p50 = 10, p99 = 11, gpu = null, spikes = 0, poolMisses = 0, active = 16, triangles = 2_000_000 } = {}) {
+  return {
+    frames: { samples: 100, cpuMs: { p50: 5, p95: 6, p99: 7 }, gpuMs: gpu, frameMs: { p50, p95: p99, p99 }, drawCalls: { p50: 900, max: 950 }, triangles: { p50: triangles, max: triangles } },
+    frameMax: p99 + 1,
+    streamingMs: { p50: 0.4, max: 1.8 },
+    cellsPending: { p50: 0, max: 3 },
+    overBudget: spikes,
+    spikes,
+    poolMisses,
+    counts: { active, loaded: 24, loading: 0, hlodDrawn: 120, assetsInUse: 300, drawCalls: 900, triangles },
+  };
+}
+function partitionReport({ software = false, laps = [partitionView({ poolMisses: 40 }), partitionView()], streams = true, ...rest } = {}) {
+  return { version: 1, bench: "partition", path: "BenchStations", scene: "main", streams, world: 3000, speed: 30, laps, teleport: { free: { ms: 800, frames: 48, counts: partitionView().counts }, hold: { ms: 350, frames: 21, counts: partitionView().counts } }, rooftop: partitionView({ gpu: { p50: 6, p95: 7, p99: 8 } }), corner: partitionView({ gpu: { p50: 5, p95: 6, p99: 7 } }), warmup: 60, settle: 8, tier: "High", upscaling: "nativeAA", dynamic: false, size: [1920, 1080], backend: "webgpu", adapter: { description: "GPU" }, software, ...rest };
+}
+
+test("partition station: a warm drive passes; the first lap's pool misses don't count", () => {
+  const r = comparePartitionStation(partitionReport(), null);
+  assert.deepEqual(r.regressions, []);
+  assert.ok(r.checks.some((c) => c.metric === "pool misses, laps 2+" && c.pass));
+  assert.ok(r.checks.some((c) => c.metric === "frame ms p99/p50" && c.pass));
+  // Without a baseline, the counts and GPU-time gates are skipped with their reason.
+  assert.deepEqual(r.skipped.map((s) => s.gate), ["counts within ±3 %", "GPU time at the rooftop and the corner"]);
+  assert.match(formatStreamingComparison(r, "partition"), /partition station compared[\s\S]*PASS/);
+  assert.match(formatPartitionReport(partitionReport()), /drive lap 2[\s\S]*teleport \(hold\): ready in 350 ms/);
+});
+
+test("partition station: pool misses after the first lap, a hitchy warm lap, a streaming spike and a whole load each fail", () => {
+  const failing = (over) => comparePartitionStation(partitionReport(over), null).regressions.map((c) => `${c.mode} ${c.metric}`);
+  assert.deepEqual(failing({ laps: [partitionView(), partitionView({ poolMisses: 2 })] }), ["drive pool misses, laps 2+"]);
+  assert.deepEqual(failing({ laps: [partitionView(), partitionView({ p99: 13 })] }), ["drive lap 2 frame ms p99/p50"]);
+  assert.deepEqual(failing({ laps: [partitionView(), partitionView({ spikes: 1 })] }), ["drive lap 2 streaming spikes"]);
+  assert.deepEqual(failing({ streams: false }), ["world streams"]);
+  // The first lap's hitches warm the pool: not gated.
+  assert.deepEqual(failing({ laps: [partitionView({ p99: 40, spikes: 9 }), partitionView()] }), []);
+});
+
+test("partition station: software rendering skips the timing gates but keeps the counters'", () => {
+  const r = comparePartitionStation(partitionReport({ software: true, laps: [partitionView(), partitionView({ p99: 50, spikes: 4, poolMisses: 1 })] }), partitionReport({ software: true }));
+  assert.deepEqual(r.regressions.map((c) => c.metric), ["pool misses, laps 2+"]);
+  assert.ok(r.skipped.some((s) => s.gate.startsWith("drive p99") && /software rendering/.test(s.reason)));
+  assert.ok(r.skipped.some((s) => s.gate === "GPU time at the rooftop and the corner"));
+});
+
+test("partition station: counts within ±3 % per station, GPU time at the rooftop and corner, against the baseline", () => {
+  const base = partitionReport();
+  assert.deepEqual(comparePartitionStation(partitionReport(), base).regressions, []);
+  const fewer = partitionReport({ corner: partitionView({ active: 12, gpu: { p50: 5, p95: 6, p99: 7 } }) });
+  assert.deepEqual(comparePartitionStation(fewer, base).regressions.map((c) => `${c.mode} ${c.metric}`), ["corner active"]);
+  const slower = partitionReport({ rooftop: partitionView({ gpu: { p50: 9, p95: 9, p99: 9 } }) });
+  assert.deepEqual(comparePartitionStation(slower, base).regressions.map((c) => `${c.mode} ${c.metric}`), ["rooftop gpuMs p95"]);
+  // Another world (drive length) or tier can't be compared.
+  assert.deepEqual(comparePartitionStation(partitionReport({ world: 500 }), base).mismatch, ["world: 3000 in the baseline, 500 now"]);
+  // One lap: no warm lap to gate.
+  const one = comparePartitionStation(partitionReport({ laps: [partitionView()] }), null);
+  assert.ok(one.skipped.some((s) => s.gate === "no pool misses after the first lap"));
+});
+
+/** A crowd station report: the 5,000 view, the 250 A/B and the 60 s run's counters. */
+function crowdReport({ software = false, gpu5000 = { p50: 9, p95: 10, p99: 11 }, crowd = { p50: 4, p95: 5, p99: 6 }, walkers = { p50: 4, p95: 5, p99: 6 }, allocations = { seconds: 60, poolMisses: 0, heroRefusals: 0 }, ...rest } = {}) {
+  const view = (gpuMs) => ({ samples: 100, cpuMs: { p50: 6, p95: 7, p99: 8 }, gpuMs, frameMs: { p50: 16, p95: 17, p99: 18 }, drawCalls: { p50: 900, max: 950 }, triangles: { p50: 1e6, max: 1e6 } });
+  return { version: 1, bench: "crowds", path: "BenchStations", tier: "High", upscaling: "nativeAA", dynamic: false, size: [1920, 1080], backend: "webgpu", software, views: { crowd1000: view(gpu5000), crowd2500: view(gpu5000), crowd5000: view(gpu5000) }, ab: { crowd: view(crowd), walkers: view(walkers) }, allocations, ...rest };
+}
+
+test("crowd station: 5,000 agents against the baseline, 250 agents against 250 walkers, no allocation in 60 s", () => {
+  const ok = compareCrowdStation(crowdReport(), crowdReport());
+  assert.deepEqual(ok.regressions, []);
+  assert.equal(ok.checks.length, 4);
+  const failing = (over, base = crowdReport()) => compareCrowdStation(crowdReport(over), base).regressions.map((c) => `${c.mode} ${c.metric}`);
+  assert.deepEqual(failing({ gpu5000: { p50: 12, p95: 12, p99: 13 } }), ["crowd5000 gpuMs p95"]);
+  assert.deepEqual(failing({ crowd: { p50: 5, p95: 6, p99: 7 } }), ["250 agents gpuMs p95 / walkers"]);
+  assert.deepEqual(failing({ allocations: { seconds: 60, poolMisses: 1, heroRefusals: 2 } }), ["60 s run pool misses", "60 s run hero refusals"]);
+  // Without a baseline, in software, or a short run: skipped with their reason, never failed.
+  const soft = compareCrowdStation(crowdReport({ software: true, crowd: { p50: 9, p95: 9, p99: 9 }, allocations: { seconds: 20, poolMisses: 5, heroRefusals: 0 } }), null);
+  assert.deepEqual(soft.regressions, []);
+  assert.deepEqual(soft.skipped.map((s) => s.gate), ["5,000 agents hold the frame-time gate", "250 agents no slower than 250 walkers", "zero allocations in 60 s"]);
+});
+
+test("the command gates a partition report without a baseline (its counter gates need none)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "nightcity-partition-"));
+  const file = join(dir, "report.json");
+  writeFileSync(file, JSON.stringify(partitionReport({ laps: [partitionView(), partitionView({ poolMisses: 3 })] })));
+  const log = console.log;
+  const lines = [];
+  console.log = (line) => lines.push(line);
+  try {
+    assert.equal(main([file, join(dir, "missing.json")]), 1);
+  } finally {
+    console.log = log;
+  }
+  assert.match(lines.join("\n"), /FAIL drive\s+pool misses, laps 2\+/);
 });

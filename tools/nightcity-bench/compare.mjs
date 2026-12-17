@@ -19,6 +19,11 @@
 // The shadow and many-lights stations (ADR 0782 §10, 0783 §11; `bench: "shadows"` or `"lights"`,
 // `compareFeatureStation`): seven views each with the feature on and off, in pairs; their gates are listed there.
 //
+// The partition and crowd stations (ADR 0786 §1.10, §4.10; `bench: "partition"` or `"crowds"`,
+// `comparePartitionStation` and `compareCrowdStation`): the bench world's drive, teleport, rooftop and far corner, and
+// the crowd at 1,000 to 5,000 agents; their gates are listed there, the GPU-timing ones skipped with their reason in
+// software rendering.
+//
 // The cluster station (ADR 0781 §9; `bench: "clusters"`, `compareStation`) has three gates of its own, on a report whose
 // `pairs` hold the same three views (path, still, turn) with clusters on and off:
 // - frame time: each side that the baseline also has holds M2's frame-time limits (the two bullets above), per view;
@@ -548,6 +553,153 @@ export function formatFeatureStationComparison(result, bench) {
   return formatStationComparison(result).replace("cluster station compared", `${bench} station compared`);
 }
 
+// --- The partition and crowd stations (ADR 0786 §1.10, §4.10) ----------------------------------------------------------
+
+/** The streaming stations: `bench: "partition"` (`comparePartitionStation`) and `bench: "crowds"` (`compareCrowdStation`). */
+export const STREAMING_BENCHES = Object.freeze(["partition", "crowds"]);
+
+/** §1.10's and §4.10's limits: p99 within 1.25 × p50 on the drive, a streaming spike at 2 × p50, 60 s without allocating. */
+export const STREAMING_LIMITS = Object.freeze({ p99OverP50: 1.25, spikeOverP50: 2, allocationSeconds: 60 });
+
+/** What must match for two streaming-station reports to be compared. */
+const STREAMING_SAME = ["bench", "path", "tier", "upscaling", "backend", "size", "dynamic", "world", "speed"];
+
+/** The content counts held within ±3 % per station (0780 §3.4's container gate, §1.10). */
+const PARTITION_COUNTS = ["active", "loaded", "hlodDrawn", "drawCalls", "triangles"];
+
+const SOFTWARE_TIMES = "software rendering's frame times are the rasteriser's: they say nothing of streaming hitches or GPU cost";
+
+/** A streaming station's views with their counts: each lap's end, the rooftop, the far corner, each teleport's arrival. */
+function partitionStations(report) {
+  const out = [];
+  (report.laps ?? []).forEach((lap, k) => out.push([`drive lap ${k + 1}`, lap.counts]));
+  for (const name of ["rooftop", "corner"]) if (report[name]) out.push([name, report[name].counts]);
+  for (const side of ["free", "hold"]) if (report.teleport?.[side]) out.push([`teleport ${side === "hold" ? "held" : "free"}`, report.teleport[side].counts]);
+  return out.filter(([, counts]) => counts);
+}
+
+/**
+ * The partition station (§1.10; `bench: "partition"`): the drive (laps of the 3 km boulevard, there and back), the
+ * teleport, the rooftop overview and the far corner of the bench world (`--world`). Its gates:
+ * - the world streamed (`streams`: the scene loaded from its partition build, not whole), else nothing else means much;
+ * - zero pool misses after the first lap (the service's own counter, so on any renderer);
+ * - the content counts at each station (active and loaded cells, HLOD proxies drawn, draws, triangles) within ±3 % of
+ *   the baseline's, per station (needs a baseline);
+ * - on a real GPU, during the drive's warm laps (after the first), p99 frame time at most 1.25 × p50, and no frame over
+ *   2 × p50 that the service counted over its streaming budget (`spikes`);
+ * - on a real GPU, GPU time p95 at the rooftop and the corner at most ×1.10 the baseline's.
+ * The timing gates are skipped with their reason in software rendering, and the GPU-time gate where there's no GPU time
+ * (an adapter without timestamp queries) or no baseline. The teleport's times to ready, with and without hold, are
+ * recorded and printed, not gated (§1.10 sets no limit).
+ */
+export function comparePartitionStation(report, baseline, { profile, thresholds = THRESHOLDS, limits = STREAMING_LIMITS } = {}) {
+  const which = profile ?? (report.software ? "software" : "hardware");
+  const checks = [], notes = [], skipped = [], mismatch = [];
+  const laps = report.laps ?? [];
+  if (!laps.length) mismatch.push("the report has no lap of the drive");
+  checks.push(same("world", "streams", report.streams ? "yes" : "no", "yes"));
+  if (laps.length < 2) skipped.push({ gate: "no pool misses after the first lap", reason: "the drive ran one lap: there is no warm lap (laps=2 or more)" });
+  else checks.push(atMost("drive", "pool misses, laps 2+", laps.slice(1).reduce((sum, lap) => sum + lap.poolMisses, 0), 0, 1));
+
+  if (which === "software") {
+    skipped.push({ gate: `drive p99 ≤ ${limits.p99OverP50} × p50`, reason: SOFTWARE_TIMES });
+    skipped.push({ gate: "no streaming spike over 2 × p50", reason: SOFTWARE_TIMES });
+  } else if (laps.length < 2) {
+    for (const gate of [`drive p99 ≤ ${limits.p99OverP50} × p50`, "no streaming spike over 2 × p50"]) skipped.push({ gate, reason: "the drive ran one lap, and the first lap warms the pool" });
+  } else
+    laps.slice(1).forEach((lap, k) => {
+      const name = `drive lap ${k + 2}`;
+      checks.push(atMost(name, "frame ms p99/p50", lap.frames.frameMs.p99, lap.frames.frameMs.p50, limits.p99OverP50));
+      checks.push(atMost(name, "streaming spikes", lap.spikes, 0, 1));
+    });
+
+  if (!baseline) {
+    skipped.push({ gate: "counts within ±3 %", reason: "no baseline to compare with (--update-baseline records this report as one)" });
+    skipped.push({ gate: "GPU time at the rooftop and the corner", reason: "no baseline to compare with" });
+  } else {
+    for (const key of STREAMING_SAME) if (JSON.stringify(report[key]) !== JSON.stringify(baseline[key])) mismatch.push(`${key}: ${JSON.stringify(baseline[key])} in the baseline, ${JSON.stringify(report[key])} now`);
+    if ((baseline.laps ?? []).length !== laps.length) mismatch.push(`laps: ${(baseline.laps ?? []).length} in the baseline, ${laps.length} now`);
+    if (!mismatch.length) {
+      const base = new Map(partitionStations(baseline));
+      for (const [station, counts] of partitionStations(report)) {
+        const was = base.get(station);
+        if (!was) {
+          notes.push(`${station}: not in the baseline, so its counts aren't gated`);
+          continue;
+        }
+        for (const key of PARTITION_COUNTS) if (typeof counts[key] === "number" && typeof was[key] === "number") checks.push(within(station, key, counts[key], was[key], thresholds.counts));
+      }
+      if (which === "software") skipped.push({ gate: "GPU time at the rooftop and the corner", reason: SOFTWARE_TIMES });
+      else
+        for (const name of ["rooftop", "corner"]) {
+          const now = report[name]?.frames.gpuMs, was = baseline[name]?.frames.gpuMs;
+          if (now && was) checks.push(atMost(name, "gpuMs p95", now.p95, was.p95, thresholds.gpuP95));
+          else skipped.push({ gate: `GPU time at the ${name}`, reason: `no GPU time in ${now ? "the baseline" : "the report"} (an adapter without timestamp queries)` });
+        }
+    }
+  }
+  for (const side of ["free", "hold"]) {
+    const t = report.teleport?.[side];
+    if (t) notes.push(`teleport ${side === "hold" ? "with hold" : "without hold"}: ready in ${t.ms.toFixed(0)} ms (${t.frames} frames)`);
+  }
+  return { profile: which, checks, regressions: checks.filter((c) => !c.pass), mismatch, notes, skipped };
+}
+
+/**
+ * The crowd station (§4.10; `bench: "crowds"`): the crowd at 1,000, 2,500 and 5,000 agents at 0780's pose 3, the plaza
+ * from above, a street walk, the 250-agent crowd against the 250 walker entities, and a 60 s run after warm-up. Its gates:
+ * - 5,000 agents hold 0780's frame-time gate against the baseline (GPU p95 ×1.10 on a real GPU; CPU p50 ×1.25 in
+ *   software), so it needs a baseline;
+ * - with 250 agents the crowd is no slower than the 250 walkers (GPU p95 on a real GPU, within `pairedFloor`; skipped in
+ *   software rendering, whose times say nothing of GPU cost);
+ * - zero allocations in the 60 s run: the crowd's pool misses and the hero pool's refusals, both 0 (any renderer).
+ */
+export function compareCrowdStation(report, baseline, { profile, thresholds = THRESHOLDS, limits = STREAMING_LIMITS } = {}) {
+  const which = profile ?? (report.software ? "software" : "hardware");
+  const checks = [], notes = [], skipped = [], mismatch = [];
+  const views = report.views ?? {};
+  const top = views.crowd5000;
+  if (!top) mismatch.push("the report has no 5,000-agent view (crowd5000)");
+  if (!baseline) skipped.push({ gate: "5,000 agents hold the frame-time gate", reason: "no baseline to compare with (--update-baseline records this report as one)" });
+  else {
+    for (const key of STREAMING_SAME) if (JSON.stringify(report[key]) !== JSON.stringify(baseline[key])) mismatch.push(`${key}: ${JSON.stringify(baseline[key])} in the baseline, ${JSON.stringify(report[key])} now`);
+    const was = baseline.views?.crowd5000;
+    if (!mismatch.length && top && was) {
+      if (which === "software") checks.push(atMost("crowd5000", "cpuMs p50", top.cpuMs.p50, was.cpuMs.p50, thresholds.cpuP50));
+      else if (top.gpuMs && was.gpuMs) checks.push(atMost("crowd5000", "gpuMs p95", top.gpuMs.p95, was.gpuMs.p95, thresholds.gpuP95));
+      else skipped.push({ gate: "5,000 agents hold the frame-time gate", reason: `no GPU time in ${top.gpuMs ? "the baseline" : "the report"} (an adapter without timestamp queries)` });
+    }
+  }
+  const crowd = report.ab?.crowd, walkers = report.ab?.walkers;
+  if (which === "software") skipped.push({ gate: "250 agents no slower than 250 walkers", reason: SOFTWARE_TIMES });
+  else if (!crowd || !walkers) skipped.push({ gate: "250 agents no slower than 250 walkers", reason: "the report has no 250-agent A/B (ab.crowd and ab.walkers)" });
+  else if (!crowd.gpuMs || !walkers.gpuMs) skipped.push({ gate: "250 agents no slower than 250 walkers", reason: "no GPU time on both sides (an adapter without timestamp queries)" });
+  else checks.push(atMost("250 agents", "gpuMs p95 / walkers", crowd.gpuMs.p95, walkers.gpuMs.p95, 1 + thresholds.pairedFloor));
+  const a = report.allocations;
+  if (!a) skipped.push({ gate: "zero allocations in 60 s", reason: "the report has no allocation counters (allocations)" });
+  else if (a.seconds < limits.allocationSeconds) skipped.push({ gate: "zero allocations in 60 s", reason: `the run lasted ${a.seconds} s, under ${limits.allocationSeconds} s` });
+  else {
+    checks.push(atMost("60 s run", "pool misses", a.poolMisses, 0, 1));
+    checks.push(atMost("60 s run", "hero refusals", a.heroRefusals, 0, 1));
+  }
+  return { profile: which, checks, regressions: checks.filter((c) => !c.pass), mismatch, notes, skipped };
+}
+
+/** A streaming station's comparison as lines for a terminal, ending with PASS or FAIL. */
+export function formatStreamingComparison(result, bench) {
+  return formatStationComparison(result).replace("cluster station compared", `${bench} station compared`);
+}
+
+/** A partition station's report as a few lines for a terminal. */
+export function formatPartitionReport(report) {
+  const lines = [`[nightcity-bench] partition station, world ${report.world ?? "?"}, tier ${report.tier}, ${report.backend}${report.software ? " (SOFTWARE rendering)" : ""}${report.streams ? "" : ", NOT STREAMING"}`, "  view          frame ms p50/p95/p99/max     streaming ms p50 (max)   pending max   over budget   spikes   pool misses"];
+  const row = (name, v) => `  ${name.padEnd(13)} ${`${v.frames.frameMs.p50.toFixed(2)} / ${v.frames.frameMs.p95.toFixed(2)} / ${v.frames.frameMs.p99.toFixed(2)} / ${v.frameMax.toFixed(2)}`.padEnd(28)} ${`${v.streamingMs.p50.toFixed(2)} (${v.streamingMs.max.toFixed(2)})`.padEnd(24)} ${String(v.cellsPending.max).padEnd(13)} ${String(v.overBudget).padEnd(13)} ${String(v.spikes).padEnd(8)} ${v.poolMisses}`;
+  (report.laps ?? []).forEach((lap, k) => lines.push(row(`drive lap ${k + 1}`, lap)));
+  for (const name of ["rooftop", "corner"]) if (report[name]) lines.push(row(name, report[name]));
+  for (const side of ["free", "hold"]) if (report.teleport?.[side]) lines.push(`  teleport ${side === "hold" ? "(hold)" : "(free)"}: ready in ${report.teleport[side].ms.toFixed(0)} ms, ${report.teleport[side].frames} frames`);
+  return lines.join("\n");
+}
+
 /** Read a saved report: a JSON file, or a log holding the `[nightcity-bench] {json}` line. */
 export function readReport(path) {
   const text = readFileSync(path, "utf8");
@@ -588,6 +740,11 @@ export function main(argv) {
     baseline = readReport(baselinePath);
   } catch {
     // The stations' A/B gates need no baseline: only their frame-time gate does (skipped, with its reason).
+    if (STREAMING_BENCHES.includes(report.bench)) {
+      const result = (report.bench === "partition" ? comparePartitionStation : compareCrowdStation)(report, null, { profile: profileArg });
+      console.log(formatStreamingComparison(result, report.bench));
+      return result.regressions.length ? 1 : 0;
+    }
     if (FEATURE_BENCHES.includes(report.bench)) {
       const result = compareFeatureStation(report, null, { profile: profileArg });
       console.log(formatFeatureStationComparison(result, report.bench));
@@ -600,6 +757,11 @@ export function main(argv) {
     }
     console.log(`[nightcity-bench] no baseline at ${baselinePath}: nothing to compare. --update-baseline records this report as the baseline.`);
     return 0;
+  }
+  if (STREAMING_BENCHES.includes(report.bench)) {
+    const result = (report.bench === "partition" ? comparePartitionStation : compareCrowdStation)(report, baseline, { profile: profileArg });
+    console.log(formatStreamingComparison(result, report.bench));
+    return result.mismatch.length ? 2 : result.regressions.length ? 1 : 0;
   }
   if (FEATURE_BENCHES.includes(report.bench)) {
     const result = compareFeatureStation(report, baseline, { profile: profileArg });

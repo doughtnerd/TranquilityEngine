@@ -989,3 +989,28 @@
 - **Flaky under load:** `meshesProbeSteadyFrame.test.ts` (animated slot override) caught 141 KB once in
   `applyParallaxOverrides` in a 320-file batch; passed 3 of 3 alone.
 - **Checks:** typecheck clean after merge; 3,513 of 3,514 tests in 320 files (every test importing a changed module).
+
+## 2026-12-17: no-GPU program merged 0786 wave 4 (T31, T32, T33, T35)
+
+- **T31:** `--world 2` generates in 13 s, partitions in 57 s (142 cells, 63,301 draw rows); the unchanged generator
+  reproduces the committed sample byte for byte; the sample gained two crowd views, a LICENSES row and the lanes file
+  (no baked data touched). Corner station at (1702, 1.7, 1702): (2400, …) is outside a 6×6 world.
+- **T32/T33/T35:** see the status row. Public: `Streaming.recycle`, `Terrain.tile`.
+- **Owner:** 16 recycled instances a prefab; `TILE_KEY_LIMIT` 16384; 8× upscaled facade sets standing in for 2048² art;
+  recycling resets declared fields only.
+- **Coordinator fix:** the Streaming components test now lists `recycle`.
+- **Laptop:** `npm run bench:nightcity -- --station partition --open [--update-baseline]` (generates a 6×6 world,
+  partitions in ~7 min, exports and serves it).
+- **Checks:** typecheck clean after merge; 287 tests in 42 files (export, terrain, partition); 81 node bench tests.
+
+## 2026-12-17: no-GPU program merged 0786 wave 3 rest (crowds plugin, T20, T24, T27)
+
+- **Public:** `Crowd` and `CrowdRaycastHit`, `CrowdReaction`, `CrowdStats`, `CrowdVector`, `CrowdHeroStats`.
+- **Deviations:** T20's rays are a TypeScript BVH behind `HlodRayCaster` (lb-core's wasm has no ray query); the normal
+  atlas is object space from vertex normals; T24's far mesh is the model's own skinned mesh.
+- **Owner:** crowds in the Animation category; `Crowd.range` separate from activation range; set and lane edits apply
+  at the next start; a tier change restarts crowds; `CrowdApi.timed` off by default (the clock allocates); HLOD atlas
+  cap 1024 at texel ≥ 1, else 2048.
+- **Bakes:** tested on tiny synthetic meshes only (no rendering in the cloud session). Laptop: Bake crowd on a
+  `*.crowdset.json` in `/editor.html?sample=nightcity`.
+- **Checks:** typecheck clean after merge; 450 tests in 57 files.

@@ -1040,3 +1040,79 @@ T25 and T22 are not built.
   `staticRowMatrix` places a row in render space.
 - **Owner decision:** clipmap extents. With powers of two (64, 128, 256, 512 m) every clipmap would keep its texels
   across any rebase. The current 51.2 m base leaves clipmap 3 re-merging on odd steps.
+
+## As built: wave 4 (T31, T32, T33, T35)
+
+- **T31.** `generate.mjs --world N` (`world.mjs`) writes N × N districts outside the sample (`test-results/nightcity-world/`):
+  each is the city, built by the same generator with a seed of its own (the module is imported once per district with a
+  query), under a `District i,j` node at its centre, ids prefixed; eight 2,048² facade sets (`textures/sets/<k>/`, the
+  1,024² maps drawn at twice the size, nearest); the road's margin dropped so districts share border streets;
+  `settings.partition` at §1.11's 128 m cells and 256 m activation. A 2 × 2 world partitions headless in under a minute
+  (142 cells, 63,301 draw rows, 5,424 actor nodes). The world's corner at ±1,776 m can't hold (2,400, 1.7, 2,400); the
+  corner station is the last crossing, (1,702, 1.7, 1,702), 2.4 km out. The sample gains
+  `crowd/sidewalks.crowdlanes.json` (`lanes.mjs`: a loop down the middle of each sidewalk, two crossings per street
+  between blocks, density 1 = the 250 walkers) and two crowd views ("crowd", pose 3; "overhead"); its other files are
+  byte-identical. `PartitionStation.ts` (drive laps there and back at 30 m/s, teleport without then with hold, rooftop,
+  corner) reports streaming ms, cells pending, frames over budget, spikes (over 2 × the median and counted over budget
+  by the service) and pool misses per view. `compare.mjs`: `comparePartitionStation` (world streams, pool misses after
+  the first lap, counts ±3 % per station, and on a GPU p99 ≤ 1.25 × p50, no spike, GPU p95 at rooftop and corner) and
+  `compareCrowdStation` (5,000 agents against the baseline, 250 agents against 250 walkers, no pool miss or hero
+  refusal in 60 s); timing gates skip in software rendering. `run.mjs --station partition [--world N] [--laps N]`
+  generates, partitions, exports and serves (with range reads). Not built: the crowd station's page script and the
+  walker/crowd A/B mode, which wait for the `Crowd` component.
+- **T32.** `tiles.ts`: a tile's grid key in `Terrain.tile` ([ix, iz], packed to a small integer), `tileProblems` (duplicate
+  keys, origins off the grid, mismatched size or resolution), `weldTileSeams` (shared border samples averaged), and
+  `TileSet`, which places each visible tile's selection and re-selects with its neighbours' edge levels until they agree
+  (≤ 1 level across a seam, stitch bits set there). `quadtree.select` takes the neighbours' edge levels; `edgeLevels`
+  writes a selection's. Tiles are actors to the classifier, so each tile's `TerrainCollider` streams with its cell.
+  `weldTileSeams` is a tool function, not yet run on import. A navmesh per tile waits for navigation's thaw.
+- **T33.** `serve.mjs` streams from disk with byte ranges (206, 416, HEAD), so a multi-gigabyte archive isn't read
+  whole. The Node export runs a partition step (`export/partition.ts`, `partitionNode.ts`): a scene whose settings
+  partition it ships its build as `<scene>.partition/` (from the editor's cache when it is current, built otherwise),
+  replacing older copies, the manifest regenerated. The editor's Export isn't wired to it yet.
+- **T35.** `scene/partition/recycle.ts`: `Streaming.recycle` opts a prefab instance into a pool per prefab and overrides
+  (16 each by default); a recycled instance is parked inactive and comes back with its subtree's active flags, local
+  poses and components' declared fields as they were made, and its new pose. Data components keep their values.
+
+## As built: wave 3 (rest)
+
+The crowds plugin, T27, T24 and T20 on `claude/m8-crowds-hlod` (2026-12-17). Nothing here was run against a real scene
+or rendered: bakes are tested on tiny synthetic inputs; the real runs are on a desktop.
+
+- **Crowds plugin.** `myco.crowds` (category Animation, depends on `myco.animation`). `Crowd` component (`set`,
+  `lanes`, `capacity` 5,000, `seed`, `density`, `range` 256 m, `heroPrefab`) on scene data and prefabs, with the
+  `CrowdApi` queries on it (`running`, `count`, `stats`, `overlap`, `raycast`, `promote`, `demote`, `agentPosition`,
+  `react`). The World service `myco.crowds` (game, play, server; not the editor World) starts each enabled Crowd once
+  its assets are loaded, steps it around the World's streaming sources (else the main camera), restarts it when its
+  fields or the tier's crowd fields change, and writes one 32-byte row per drawn agent into `crowdFramesOf(world)`
+  (`render/crowds/frames.ts`), the port the renderer draws from: rows relative to the origin the renderer fills,
+  `HIDDEN` on promoted agents, `CASTS` up to tier 1 (`crowdShadows: "near"`) or 2 (`"all"`), fade 1. Heroes are
+  `heroPrefab` instances (`heroPrefabs.ts`, the Animator playing the agent's clip). `CrowdApi.timed` turns on the
+  step's clock (off by default: it allocates). Asset edits to a running crowd's set or lanes apply at its next start.
+  Range is the Crowd's own field, not the partition's activation range.
+- **T27.** Asset kinds `crowdset` (New Crowd Set; Inspector: archetypes, model, weight, radius, variants with one
+  swatch per slot, clips with their model clip, speed and baked length, tier distances kept in order, Bake crowd) and
+  `crowdlanes` (New Crowd Lanes; no lane editor yet: lanes come from a generator or JSON), and the bake's files.
+  Bake crowd (`bakeCrowd.ts`, ports in `bakePorts.ts`): per model, every skinned part merged, palettes for the set's
+  clips (`models/crowd/trackSampler.ts` samples the imported clips' bone tracks), the reduced skeleton, VAT and
+  impostor; each clip's length and in-place speed written back. The scene toolbar's "Crowds" popover: lanes (walk,
+  crossings, closed crossings) and, in play, agents by tier as editor overlay segments. Play Stats "Crowds" table
+  (reading it turns on step timing). Not built: a per-tier agent preview in the scene view (it needs the T19 draws), a
+  lane editor.
+- **T24.** `models/crowd/`: `crowdFile.ts` (container: magic, version, JSON header, 4-aligned sections),
+  `clipsFile.ts` (`.crowdclips`: full and reduced palettes, kept bones), `vat.ts` (`.crowdvat`: positions and normals
+  as RGBA32F, rows wrapped at 4,096 texels), `impostor.ts` (`.crowdimpostor`: a CPU raster of 8 directions × 16 frames
+  per clip, 64 × 128 tiles, colour + coverage and view-space normal). `render/crowds/impostor.ts` holds the rules both
+  sides share (layout, `CROWD_FAR_RULES` in KSL: VAT texel, impostor direction, frame, tile and rect). The far mesh is
+  the model's own skinned mesh (no separate far LOD yet).
+- **T20.** `models/hlod/approximate.ts` (one mesh: every surface merged and simplified to `texel`, downward and
+  unreachable faces culled by CPU rays, xatlas UVs into an atlas sized by area, at most 2,048², 1,024² at 1 m a texel
+  or coarser), `bake.ts` (texels rasterised in UV space, a ray in along the normal from `2 × texel` out, the hit
+  material sampled through `HlodMaterialSampler`; albedo + coverage, object-space normal, ORM, emissive ÷
+  `emissiveScale`; dilated) and `rays.ts`.
+  - Deviation: the rays use a TypeScript BVH behind the `HlodRayCaster` port, not the lightmap core: its wasm build
+    exposes only the atlas and probe jobs. A ray-query entry point in `lb-core` can fill the port later.
+  - Deviation: the normal atlas is object space from the sources' vertex normals; normal-map detail isn't baked.
+  - Not yet: the import worker's `hlod` request still builds only `merged`; routing `approximate` needs the editor's
+    material sampler (textures decoded in the worker, shader graphs' GI colour) and the proxy writer naming the baked
+    material and its four textures.

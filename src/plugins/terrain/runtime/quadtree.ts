@@ -14,6 +14,11 @@
  *   coarse, which the stitched index buffers (`patchIndices.ts`) close: each selected patch gets a mask of its coarser
  *   sides. Leaves outside the view's frustum planes, when given, are left out last (they still counted for balance).
  *
+ * - **Terrain tiles** (ADR 0786 §1.9, wave 4): a tile's selection can take its neighbours' levels along its four edges
+ *   (`TileEdges`, the per-frame table `tiles.ts` keeps). Balance then also splits a border leaf two or more levels
+ *   coarser than the neighbour across the edge, and the stitch mask closes a border side against a neighbour one level
+ *   coarser, exactly as inside one terrain. `edgeLevels` gives a selection's own levels along an edge for its neighbours.
+ *
  * All in the terrain's local space (metres, its corner at the origin). Nothing is allocated per selection: the
  * output arrays are sized for the tree once.
  */
@@ -129,6 +134,22 @@ export interface TerrainView {
   readonly planes: ArrayLike<number> | null;
 }
 
+/** No neighbour level at this place along an edge (`TileEdges`): no tile there, or one that isn't drawing. */
+export const NO_EDGE = 255;
+
+/** Sides of a tile, for `TileEdges` and `PatchSelection.edgeLevels`. */
+export const TileSide = { NegX: 0, PosX: 1, NegZ: 2, PosZ: 3 } as const;
+export type TileSide = (typeof TileSide)[keyof typeof TileSide];
+
+/**
+ * The levels of the patches across each edge of a tile (ADR 0786 §1.9), per finest cell along it (`2^depth` entries:
+ * along z for the x sides, along x for the z sides), `NO_EDGE` where there is none; a side with no neighbour is null.
+ * Neighbours must have the same depth.
+ */
+export interface TileEdges {
+  readonly sides: readonly [Uint8Array | null, Uint8Array | null, Uint8Array | null, Uint8Array | null];
+}
+
 /** The terrain's shape for selection: its tree, extent and height range in local metres. */
 export interface TerrainShape {
   readonly tree: TerrainTree;
@@ -168,8 +189,8 @@ export class PatchSelection {
     this.grid = new Uint8Array(this.side * this.side);
   }
 
-  /** Choose `shape`'s patches for `view`. */
-  select(shape: TerrainShape, view: TerrainView): void {
+  /** Choose `shape`'s patches for `view`; `edges`: the neighbouring tiles' levels along its edges, to match them. */
+  select(shape: TerrainShape, view: TerrainView, edges: TileEdges | null = null): void {
     const { tree, sizeX, sizeZ, height } = shape;
     const D = tree.depth, side = this.side;
     const cellX = sizeX / tree.cells, cellZ = sizeZ / tree.cells;
@@ -206,7 +227,10 @@ export class PatchSelection {
     this.chosen = leaves;
     // 2. Each finest cell holds the level of the leaf over it.
     for (let l = 0; l < leaves; l++) this.fill(this.leaves[l]!);
-    // 3. Balance: a leaf beside a cell two or more levels finer splits, until none does.
+    // 3. Balance: a leaf beside a cell two or more levels finer splits, until none does; across a tile's edge, the
+    //    neighbour's levels count as cells beside it.
+    const nx = edges?.sides[TileSide.NegX] ?? null, px = edges?.sides[TileSide.PosX] ?? null;
+    const nz = edges?.sides[TileSide.NegZ] ?? null, pz = edges?.sides[TileSide.PosZ] ?? null;
     let balanced = 0;
     for (let changed = true; changed; ) {
       changed = false;
@@ -223,6 +247,10 @@ export class PatchSelection {
           if (cx0 + cs < side) finest = Math.max(finest, this.grid[(cz0 + k) * side + cx0 + cs]!);
           if (cz0 > 0) finest = Math.max(finest, this.grid[(cz0 - 1) * side + cx0 + k]!);
           if (cz0 + cs < side) finest = Math.max(finest, this.grid[(cz0 + cs) * side + cx0 + k]!);
+          if (cx0 === 0 && nx) finest = Math.max(finest, edgeLevel(nx[cz0 + k]!));
+          if (cx0 + cs === side && px) finest = Math.max(finest, edgeLevel(px[cz0 + k]!));
+          if (cz0 === 0 && nz) finest = Math.max(finest, edgeLevel(nz[cx0 + k]!));
+          if (cz0 + cs === side && pz) finest = Math.max(finest, edgeLevel(pz[cx0 + k]!));
         }
         if (finest <= level + 1) continue;
         this.leaves[l] = -1;
@@ -249,6 +277,10 @@ export class PatchSelection {
       if (cx0 + cs < side && this.grid[(cz0 + mid) * side + cx0 + cs]! < level) mask |= STITCH_POS_X;
       if (cz0 > 0 && this.grid[(cz0 - 1) * side + cx0 + mid]! < level) mask |= STITCH_NEG_Z;
       if (cz0 + cs < side && this.grid[(cz0 + cs) * side + cx0 + mid]! < level) mask |= STITCH_POS_Z;
+      if (cx0 === 0 && nx && nx[cz0 + mid]! < level) mask |= STITCH_NEG_X;
+      if (cx0 + cs === side && px && px[cz0 + mid]! < level) mask |= STITCH_POS_X;
+      if (cz0 === 0 && nz && nz[cx0 + mid]! < level) mask |= STITCH_NEG_Z;
+      if (cz0 + cs === side && pz && pz[cx0 + mid]! < level) mask |= STITCH_POS_Z;
       if (planes) {
         const id = nodeIndex(level, ix, iz), span = tree.cells >> level;
         const x0 = ix * span * cellX, x1 = x0 + span * cellX, z0 = iz * span * cellZ, z1 = z0 + span * cellZ;
@@ -263,6 +295,24 @@ export class PatchSelection {
     this.count = count;
   }
 
+  /**
+   * The last selection's levels along one edge (`TileSide`) into `out` (`2^depth` entries, one per finest cell along it):
+   * what a neighbouring tile's `TileEdges` holds for the side it shares. Returns whether any entry changed.
+   */
+  edgeLevels(edge: TileSide, out: Uint8Array): boolean {
+    const side = this.side, grid = this.grid;
+    let changed = false;
+    for (let k = 0; k < side; k++) {
+      const at = edge === TileSide.NegX ? k * side : edge === TileSide.PosX ? k * side + side - 1 : edge === TileSide.NegZ ? k : (side - 1) * side + k;
+      const level = grid[at]!;
+      if (out[k] !== level) {
+        out[k] = level;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   /** Set the finest cells under leaf `packed` to its level. */
   private fill(packed: number): void {
     const level = packed & 0xff, ix = (packed >>> 8) & 0xfff, iz = packed >>> 20;
@@ -270,6 +320,9 @@ export class PatchSelection {
     for (let z = iz * cs; z < (iz + 1) * cs; z++) this.grid.fill(level, z * side + ix * cs, z * side + (ix + 1) * cs);
   }
 }
+
+/** A neighbour's level at a place along an edge, as balance reads it (none: no constraint). */
+const edgeLevel = (level: number): number => (level === NO_EDGE ? 0 : level);
 
 /** Whether a box is at least partly inside six planes (its corner furthest along each plane's normal is inside every one). */
 export function boxInFrustum(planes: ArrayLike<number>, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {

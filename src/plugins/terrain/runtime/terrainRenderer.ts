@@ -25,6 +25,7 @@ import { sceneWind, stillWind } from "../../../engine/render/wind";
 import { DetailField, type DetailFrame, type TerrainDetailsPort } from "./detailField";
 import { PatchSelection, type TerrainTree, type TerrainView } from "./quadtree";
 import { Terrain } from "./Terrain";
+import { isTileKey, TileSet } from "./tiles";
 import type { TerrainData } from "./terrainData";
 import { renderSpace } from "../../../engine/render/renderOrigin";
 
@@ -95,6 +96,10 @@ export class TerrainRenderer implements BabylonFeature {
   private readonly view: { eye: Float64Array; pixelsPerMetre: number; orthographic: boolean; threshold: number; planes: null } = { eye: eyeLocal, pixelsPerMetre: 1, orthographic: false, threshold: 4, planes: null };
   private pass = 0;
   private waiting = false;
+  /** Terrain tiles drawn this frame (ADR 0786 §1.9): their edges are matched after every terrain has chosen. */
+  private readonly tiles = new TileSet();
+  private readonly tiled: Entry[] = [];
+  private tiledCount = 0;
   private readonly counts = { terrains: 0, patches: 0, balanced: 0, details: { cells: 0, instances: 0, chunks: 0 } };
   private readonly wind = stillWind();
   private readonly frame: DetailFrame = { eyeX: 0, eyeY: 0, eyeZ: 0, windX: 0, windZ: 1, windStrength: 0, windTurbulence: 0, windPulse: 0, time: 0 };
@@ -117,6 +122,8 @@ export class TerrainRenderer implements BabylonFeature {
     this.frame.time = world.time.time;
     this.tier.density = Graphics.tier.detailDensity ?? 1;
     this.tier.distance = Graphics.tier.detailDistance ?? 1;
+    this.tiles.begin();
+    this.tiledCount = 0;
     for (const t of world._componentsOfType(Terrain)) {
       const entry = this.entry(t);
       entry.seen = pass;
@@ -137,23 +144,40 @@ export class TerrainRenderer implements BabylonFeature {
       shape.sizeX = data.settings.size[0];
       shape.sizeZ = data.settings.size[1];
       shape.height = data.settings.height;
-      if (haveView) sel.select(shape, this.localView(m, o, t.lodBias, pixelError));
-      else sel.select(shape, ROOT_VIEW);
-      entry.drawing.setPatches(sel, data.tree.cells, entry.skirt);
-      entry.drawing.setCastShadows(t.castShadows);
+      const view = haveView ? this.localView(m, o, t.lodBias, pixelError) : ROOT_VIEW;
+      sel.select(shape, view);
       entry.visible = t.isActiveAndEnabled;
+      // A tile's patches wait for its neighbours' (below); a lone terrain's are final.
+      const key = t.tile;
+      if (entry.visible && isTileKey(key)) {
+        this.tiles.place(key[0], key[1], sel, shape, view);
+        if (this.tiledCount < this.tiled.length) this.tiled[this.tiledCount] = entry;
+        else this.tiled.push(entry);
+        this.tiledCount++;
+      } else entry.drawing.setPatches(sel, data.tree.cells, entry.skirt);
+      entry.drawing.setCastShadows(t.castShadows);
       entry.drawing.setVisible(entry.visible);
       this.updateBox(entry, data, m, o);
       this.syncDetails(entry, data, haveView, m, o);
       if (entry.visible) {
         this.counts.terrains++;
-        this.counts.patches += sel.count;
-        this.counts.balanced += sel.balanced;
         const d = entry.details.diagnostics();
         dc.cells += d.cells;
         dc.instances += d.instances;
         dc.chunks += d.chunks;
       }
+    }
+    if (this.tiledCount) {
+      this.tiles.resolve();
+      for (let i = 0; i < this.tiledCount; i++) {
+        const entry = this.tiled[i]!;
+        entry.drawing.setPatches(entry.selection!, entry.data!.tree.cells, entry.skirt);
+      }
+    }
+    for (const entry of this.entries.values()) {
+      if (entry.seen !== pass || !entry.visible || !entry.selection) continue;
+      this.counts.patches += entry.selection.count;
+      this.counts.balanced += entry.selection.balanced;
     }
     for (const [t, entry] of this.entries) if (entry.seen !== pass) this.release(t);
   }

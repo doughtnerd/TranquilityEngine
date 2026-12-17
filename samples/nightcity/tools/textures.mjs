@@ -20,8 +20,19 @@ export const FACADES = {
   tower: { window: [3, 4, 125, 124], wall: [30, 40, 58], glass: [14, 22, 36], lit: 0.32, palette: [[170, 205, 255], [210, 230, 255], [120, 170, 255]], wallRough: 60, wallMetal: 200 },
 };
 
+/** An RGB image `size` square, `scale` times larger (each texel a `scale` × `scale` block). */
+function upscale(px, size, scale) {
+  const n = size * scale, out = new Uint8Array(n * n * 3);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const from = ((Math.floor(y / scale) * size) + Math.floor(x / scale)) * 3, to = (y * n + x) * 3;
+      out[to] = px[from], out[to + 1] = px[from + 1], out[to + 2] = px[from + 2];
+    }
+  return out;
+}
+
 /** Write one facade style's three maps; returns their asset paths. */
-export function facadeTextures(style, seed) {
+export function facadeTextures(style, seed, { set = null, scale = 1 } = {}) {
   const f = FACADES[style];
   const rand = rng(seed);
   const size = FACADE_CELLS * CELL_PX;
@@ -56,12 +67,16 @@ export function facadeTextures(style, seed) {
           for (let c = 0; c < 3; c++) emission[o + c] = Math.round(colour[c] * k);
         }
     }
-  const base = `textures/facade_${style}`;
+  // The world mode's sets (ADR 0786 §1.10): a folder each, drawn at `scale` times the size (nearest), so a district's
+  // facades are textures of its own and asset residency is exercised, not only rows.
+  const base = set === null ? `textures/facade_${style}` : `textures/sets/${set}/facade_${style}`;
   const note = `generated facade (${style}): window grid, procedural`;
+  const out = size * scale;
+  const png = (px) => encodePng(out, out, 3, scale === 1 ? px : upscale(px, size, scale));
   return {
-    albedo: write(`${base}_albedo.png`, encodePng(size, size, 3, albedo), note),
-    emission: write(`${base}_emission.png`, encodePng(size, size, 3, emission), `${note}, lit windows`),
-    arm: write(`${base}_arm.png`, encodePng(size, size, 3, arm), `${note}, occlusion/roughness/metalness`),
+    albedo: write(`${base}_albedo.png`, png(albedo), note),
+    emission: write(`${base}_emission.png`, png(emission), `${note}, lit windows`),
+    arm: write(`${base}_arm.png`, png(arm), `${note}, occlusion/roughness/metalness`),
   };
 }
 

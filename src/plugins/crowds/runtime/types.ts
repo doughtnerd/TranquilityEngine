@@ -15,6 +15,8 @@ export interface CrowdClipRef {
   readonly clip: string;
   /** Metres a second the clip's root travels at playback rate 1 (0 for idle). */
   readonly speed: number;
+  /** The clip's length in seconds, written by Bake crowd (absent before a bake: the simulation assumes 1 s). */
+  readonly duration?: number;
 }
 
 /** One archetype of a crowd set (§4.1). */
