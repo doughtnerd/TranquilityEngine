@@ -5,12 +5,14 @@
  * `wakes.ts` packs:
  * - `mycoWake` (1 while the field is on, else 0; trail wakes in use; the grain's time and the Kelvin waves' time, both
  *   wrapped seamlessly by `wakeTimes`);
- * - `mycoWakeArea` (the field's world origin x, z, its side and its cells per side);
+ * - `mycoWakeArea` (the field's origin x, z in render space, its side and its cells per side);
+ * - `mycoWakeOrigin` (ADR 0786 §3.2): the render origin's x, z modulo `WAKE_NOISE_ORIGIN_PERIOD` (`wakeNoiseOrigin`), so
+ *   the grain is anchored to the world, not to render space, and doesn't pop on a rebase;
  * - `mycoWakeTrail`: `MAX_WAKES` rows of `TRAIL_TEXELS` RGBA texels (layout in `wakes.ts`' `trailRow`);
  * - `mycoWakeField`: the height field, RGBA per cell (height, ∂h/∂x, ∂h/∂z, foam).
  * The trail texture is float, read at texel centres; the field is half float, filtered (ADR 0665): one bilinear read.
  *
- * `mycoWakeAt(p)` at world (x, z) returns (∂h/∂x, ∂h/∂z, foam, height): the surface's slope to add, the
+ * `mycoWakeAt(p)` at render-space (x, z) (the trails are packed relative to the render origin) returns (∂h/∂x, ∂h/∂z, foam, height): the surface's slope to add, the
  * foam to mix in and the wake's height there (the water lightens its crests by it, as it does its own
  * waves'). `mycoWakeHeight(p)` is the field's height, for the vertex (trails don't raise it).
  */
@@ -38,6 +40,7 @@ TEXTURE2D(mycoWakeField);
 export const WAKE_SHADER = shaderSource(WAKE_TEXTURES, /* KSL */ `
 UNIFORM(KV4, mycoWake);
 UNIFORM(KV4, mycoWakeArea);
+UNIFORM(KV4, mycoWakeOrigin);
 FN(KF, mycoWakeHash, KV2 cell) {
   // The cell index modulo WAKE_NOISE_CELLS (floored; +0.5 keeps the floor away from a rounding edge), see wakeTimes.
   VAR(KV2, c) = cell - floor((cell + KV2(0.5)) * ${1 / WAKE_NOISE_CELLS}) * ${WAKE_NOISE_CELLS}.0;
@@ -64,7 +67,7 @@ FN(KV4, mycoTrailTexel, KI wake, KI i) {
 FN(KV4, mycoTrailWake, KV2 p) {
   VAR(KV4, acc) = KV4(0.0);
   VAR(KI, count) = KI(UNI(mycoWake).y + 0.5);
-  VAR(KF, grain) = mycoWakeGrain(p, UNI(mycoWake).z);
+  VAR(KF, grain) = mycoWakeGrain(p + UNI(mycoWakeOrigin).xy, UNI(mycoWake).z);
   VAR(KF, time) = UNI(mycoWake).w;
   for (VAR(KI, w) = 0; w < ${MAX_WAKES}; w++) {
     if (w >= count) { break; }
@@ -174,7 +177,7 @@ FN(KV4, mycoFieldAt, KV2 p) {
 }
 FN(KV4, mycoFieldWake, KV2 p) {
   VAR(KV4, v) = mycoFieldAt(p);
-  VAR(KF, grain) = mycoWakeGrain(p, UNI(mycoWake).z);
+  VAR(KF, grain) = mycoWakeGrain(p + UNI(mycoWakeOrigin).xy, UNI(mycoWake).z);
   VAR(KF, foam) = smoothstep(0.12, 0.6, v.w) * smoothstep(0.35, 0.8, grain + 0.35 * v.w);
   // The field's slopes, a little steeper than the simulated water's, so its ripples read from a ship-game camera.
   return KV4(v.y * 1.6, v.z * 1.6, foam, v.x);
@@ -197,6 +200,20 @@ FN(KF, mycoWakeHeight, KV2 p) {
 export const WAKE_GRAIN_PERIOD = 10000;
 /** The Kelvin waves' time wraps here: their phases advance 3 and 2 radians per second, so × this they are whole turns. */
 export const WAKE_WAVE_PERIOD = 2000 * Math.PI;
+
+/**
+ * The render origin is folded into the grain's position modulo this (metres): the grain (`mycoWakeGrain`, noise of
+ * `p × 1.9` and `p × 4.7` repeating every `WAKE_NOISE_CELLS` cells) repeats every 1,000 m of `p`, and the water's white
+ * water reads it at `0.9 × p`, which repeats every 10,000 m. Folding keeps the sum small in 32-bit floats.
+ */
+export const WAKE_NOISE_ORIGIN_PERIOD = 10000;
+
+/** `mycoWakeOrigin`'s x and y: the render origin's x and z, wrapped (in doubles) at `WAKE_NOISE_ORIGIN_PERIOD`. */
+export function wakeNoiseOrigin(x: number, z: number, out: number[]): number[] {
+  out[0] = wrap(x, WAKE_NOISE_ORIGIN_PERIOD);
+  out[1] = wrap(z, WAKE_NOISE_ORIGIN_PERIOD);
+  return out;
+}
 
 const wrap = (time: number, period: number): number => {
   if (!Number.isFinite(time)) return 0;

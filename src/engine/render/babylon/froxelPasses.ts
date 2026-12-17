@@ -61,15 +61,17 @@ export interface FogMediaCode {
   readonly uniforms: readonly string[];
 }
 
-/** The media pass's own uniforms for the graphs: the time, the Fog's `s0`…`s3`, the volumes and how many. */
+/** The media pass's own uniforms for the graphs: the time and the render origin, the Fog's `s0`…`s3`, the volumes and how many. */
 const GRAPH_UNIFORMS = ["mycoVolTime", "mycoVolFog", "mycoVolVolumeInfo", "mycoVolVolumes"];
 
 /** The KSL calling one set of fog graphs: the Fog's, and each fog volume's whose unit sphere holds the point. */
 function graphMediaKsl(code: FogMediaCode): string {
   const V = FOG_GRAPH_VOLUME_VEC4S;
   const volumes = code.volumes.slice(0, FOG_GRAPH_MAX);
+  // The graphs' World Position is the world's (ADR 0786 §3.2): render space plus the render origin (`mycoVolTime.yzw`),
+  // so noise and heights stay put on a rebase; a volume's Object Position stays its unit-sphere point.
   const call = (g: { fn: string; emission: string }, l: string, s: string) =>
-    `v = ${g.fn}(p, ${l}, t, ${s}0, ${s}1, ${s}2, ${s}3);\n      mycoVolEmit = mycoVolEmit + ${g.emission};`;
+    `v = ${g.fn}(w, ${l}, t, ${s}0, ${s}1, ${s}2, ${s}3);\n      mycoVolEmit = mycoVolEmit + ${g.emission};`;
   const dispatch = volumes
     .map((g, k) => (k === 0 ? `      if (k <= 0) {\n      ${call(g, "l", "s")}\n      }` : `      if (k == ${k}) {\n      ${call(g, "l", "s")}\n      }`))
     .join("\n");
@@ -81,16 +83,18 @@ UNIFORM(KV4[${FOG_VOLUME_MAX * V}], mycoVolVolumes);
 GLOBAL(KV3, mycoVolEmit);
 FN(KV4, mycoVolGlobalMedia, KV3 p) {
   VAR(KF, t) = UNI(mycoVolTime).x;
+  VAR(KV3, w) = p + UNI(mycoVolTime).yzw;
   VAR(KV4, v) = KV4(0.0, 0.0, 0.0, 0.0);
   VAR(KV4, f0) = UNI(mycoVolFog)[0];
   VAR(KV4, f1) = UNI(mycoVolFog)[1];
   VAR(KV4, f2) = UNI(mycoVolFog)[2];
   VAR(KV4, f3) = UNI(mycoVolFog)[3];
-  ${call(code.global, "p", "f").replace(/\n\s+/g, "\n  ")}
+  ${call(code.global, "w", "f").replace(/\n\s+/g, "\n  ")}
   return KV4(v.x * v.w, v.y * v.w, v.z * v.w, v.w);
 }
 FN(KV4, mycoVolVolumeMedia, KV3 p) {
   VAR(KF, t) = UNI(mycoVolTime).x;
+  VAR(KV3, w) = p + UNI(mycoVolTime).yzw;
   VAR(KV4, acc) = KV4(0.0, 0.0, 0.0, 0.0);
   VAR(KI, n) = KI(UNI(mycoVolVolumeInfo).x + 0.5);
   for (VAR(KI, i) = 0; i < ${FOG_VOLUME_MAX}; i++) {
