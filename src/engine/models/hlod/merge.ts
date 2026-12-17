@@ -20,14 +20,14 @@ export const HLOD_DEFAULT_ERROR = 0.5;
 const WEIGHT = { normal: 1, uv: 0.5, color: 0.5 } as const;
 
 /** One surface to merge: a source mesh's index range under one material. */
-interface Part { readonly mesh: HlodSourceMesh; readonly start: number; readonly count: number }
+export interface HlodPart { readonly mesh: HlodSourceMesh; readonly start: number; readonly count: number }
 
 /** Build a `merged` proxy for `request` (see the module comment). */
 export async function buildMergedProxy(request: HlodBuildRequest): Promise<HlodProxy> {
   if (request.layer.builder !== "merged") throw new Error(`HLOD: layer "${request.layer.name}" is ${request.layer.builder}, not merged`);
   await MeshoptSimplifier.ready;
   const error = request.layer.error ?? HLOD_DEFAULT_ERROR;
-  const byMaterial = new Map<string, Part[]>();
+  const byMaterial = new Map<string, HlodPart[]>();
   let sourceTriangles = 0;
   for (const mesh of request.meshes) {
     if (mesh.matrix.length !== 16) throw new Error("HLOD: a source mesh's matrix must be 16 numbers");
@@ -63,8 +63,8 @@ export async function buildMergedProxy(request: HlodBuildRequest): Promise<HlodP
   return { cell: request.cell, layer: request.layer.name, origin: request.origin, meshes, sourceTriangles, triangles, bounds };
 }
 
-/** Every part's used vertices, transformed into cell space, and its triangles, in one mesh. */
-function mergeParts(parts: readonly Part[]): { streams: VertexStreams; indices: Uint32Array } {
+/** Every part's used vertices, transformed into cell space, and its triangles, in one mesh (the `approximate` builder's too). */
+export function mergeParts(parts: readonly HlodPart[]): { streams: VertexStreams; indices: Uint32Array } {
   const withNormals = parts.every((p) => p.mesh.streams.normals);
   const withUvs = parts.every((p) => p.mesh.streams.uvs);
   const withColors = parts.every((p) => p.mesh.streams.colors);
@@ -135,8 +135,8 @@ function normalMatrix(m: Float64Array): { m: Float64Array; det: number } {
   return { m: out, det };
 }
 
-/** Weld the merged mesh, simplify it to `error` metres, and keep only the vertices the result uses. */
-function simplify(source: VertexStreams, sourceIndices: Uint32Array, error: number): { streams: VertexStreams; indices: Uint32Array } {
+/** Weld the merged mesh, simplify it to `error` metres, and keep only the vertices the result uses (`MeshoptSimplifier.ready` first). */
+export function simplify(source: VertexStreams, sourceIndices: Uint32Array, error: number): { streams: VertexStreams; indices: Uint32Array } {
   const welded = weldRemap(source);
   const streams = remapStreams(source, welded.remap, welded.unique);
   const indices = remapIndices(sourceIndices, welded.remap);
