@@ -35,7 +35,7 @@ fn reflectionResolve(@builtin(global_invocation_id) id: vec3u) {
     return;
   }
   let s = giPixelAt(id.xy);
-  if (!giReflectionTraces(s.roughness, view.maxRoughness, s.sky)) {
+  if (!giReflectionTraces(s.roughness, view.maxRoughness, s.sky, s.planar)) {
     textureStore(resolvedOut, vec2i(id.xy), vec4f(0.0));
     return;
   }

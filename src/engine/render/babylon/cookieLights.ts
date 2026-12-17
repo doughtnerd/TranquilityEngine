@@ -8,8 +8,11 @@
  *   to its totals: each is multiplied by the cookie's colour. The shadow is left alone (a cookie never changes what casts
  *   its shadow, §2.3), and IES, the cone and the falloff are already in them, so the three multiply. The contact-shadow
  *   plugin owns that point and appends this plugin's statement (`cookiePerLight`), as it does the cloud shadows'.
- * - **Which lights:** spot (a 2D cookie through the cone, Godot's projector), point (an octahedral square) and
- *   directional (tiled on the light's plane, HDRP's). A cookie light is one of the scene's own lights, never in the
+ * - **Which lights:** spot (a 2D cookie through the cone, Godot's projector), point (an octahedral square),
+ *   directional (tiled on the light's plane, HDRP's) and rectangle area lights, which emit theirs: Babylon's
+ *   `emissionTexture` reads a whole texture, not an atlas rectangle, so the statement does the textured LTC fetch itself
+ *   (`AREA_COOKIE_LOOKUP`, Heitz and Hill 2016 §6, as Godot's `area_lights_inc.glsl`): the diffuse lobe and the specular
+ *   lobe each read the cookie's prefiltered chain where their footprint falls on the rectangle, and scale that lobe. A cookie light is one of the scene's own lights, never in the
  *   clustered container (it can't carry per-light textures; `lighting.ts`), so it has an index of its own.
  * - **The table:** per light index of the draw's mesh (its place in `lightSources`, at most 8), `COOKIE_ROW_VEC4S` vec4s
  *   (`writeCookieRow`): the atlas rectangle, the light's frame, its projection's parameters, and its mip range. Written
@@ -37,130 +40,14 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import { COOKIE_PROJECTIONS, type CookieRect } from "../lights/cookies";
-import { shaderSource } from "../shaderSource/shaderSource";
+import { AREA_COOKIE_LOOKUP, COOKIE_ROW_FLOATS, COOKIE_ROW_VEC4S } from "../lights/cookieRows";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 
-/** A cookie light's vec4s in the table (`writeCookieRow`). */
-export const COOKIE_ROW_VEC4S = 5;
-/** A cookie light's floats in the table. */
-export const COOKIE_ROW_FLOATS = COOKIE_ROW_VEC4S * 4;
+export { COOKIE_KINDS, COOKIE_LOOKUP, COOKIE_ROW_FLOATS, COOKIE_ROW_VEC4S, writeCookieRow, type CookieLightPose } from "../lights/cookieRows";
+
 /** The most lights a material lights with (`maxSimultaneousLights`, `enginePbr.ts`): the table has a row for each. */
 export const COOKIE_MATERIAL_LIGHTS = 8;
-
-/** What a row says the light projects (its `r1.w`): 0 none. */
-export const COOKIE_KINDS = Object.freeze({ none: 0, spot: 1, point: 2, directional: 3 });
-
-/** How a cookie light is placed this frame: what `writeCookieRow` packs. Vectors are world space. */
-export interface CookieLightPose {
-  readonly kind: "spot" | "point" | "directional";
-  /** The light's position (spot, point). */
-  readonly origin: readonly [number, number, number];
-  /** Unit axes of the light's node: X (the cookie's u), Y (its v) and Z (where a spot points). */
-  readonly right: readonly [number, number, number];
-  readonly up: readonly [number, number, number];
-  readonly forward: readonly [number, number, number];
-  /** Spot: the cone's full angle in degrees (`Light.spotAngle`). */
-  readonly spotAngle: number;
-  /** Directional: metres per repeat (`Light.cookieSize`) and the shift in metres (`Light.cookieOffset`). */
-  readonly size: readonly [number, number];
-  readonly offset: readonly [number, number];
-}
-
-/**
- * One cookie light's row at `out[at…at + COOKIE_ROW_FLOATS)`:
- * - r0: the rectangle in atlas UV (x, y, width, height), `cookieRectUniform`'s;
- * - r1: the origin (spot, point) or (size x, size y, 0) (directional), and the kind (`COOKIE_KINDS`);
- * - r2: the right axis, and the rectangle's larger side in texels (the read's level);
- * - r3: the up axis, and the last level to read (the rectangle's `mips` − 1);
- * - r4: the forward axis and tan(half the cone) (spot), or (offset x / size x, offset y / size y, 0, 0) (directional:
- *   `cookieOffset` is metres, the projection adds repeats).
- */
-export function writeCookieRow(out: Float32Array, at: number, pose: CookieLightPose, rect: CookieRect, atlasSize: number): void {
-  out[at] = rect.x / atlasSize;
-  out[at + 1] = rect.y / atlasSize;
-  out[at + 2] = rect.width / atlasSize;
-  out[at + 3] = rect.height / atlasSize;
-  const directional = pose.kind === "directional";
-  const sx = Math.max(1e-3, Math.abs(pose.size[0])) * (pose.size[0] < 0 ? -1 : 1);
-  const sy = Math.max(1e-3, Math.abs(pose.size[1])) * (pose.size[1] < 0 ? -1 : 1);
-  out[at + 4] = directional ? sx : pose.origin[0];
-  out[at + 5] = directional ? sy : pose.origin[1];
-  out[at + 6] = directional ? 0 : pose.origin[2];
-  out[at + 7] = COOKIE_KINDS[pose.kind];
-  out[at + 8] = pose.right[0];
-  out[at + 9] = pose.right[1];
-  out[at + 10] = pose.right[2];
-  out[at + 11] = Math.max(rect.width, rect.height);
-  out[at + 12] = pose.up[0];
-  out[at + 13] = pose.up[1];
-  out[at + 14] = pose.up[2];
-  out[at + 15] = Math.max(0, rect.mips - 1);
-  if (directional) {
-    out[at + 16] = pose.offset[0] / sx;
-    out[at + 17] = pose.offset[1] / sy;
-    out[at + 18] = 0;
-    out[at + 19] = 0;
-  } else {
-    out[at + 16] = pose.forward[0];
-    out[at + 17] = pose.forward[1];
-    out[at + 18] = pose.forward[2];
-    out[at + 19] = Math.tan((Math.min(Math.max(pose.spotAngle, 1), 179) * Math.PI) / 360);
-  }
-}
-
-/**
- * The cookie read's maths (ADR 0785 §2.3), in KSL with `COOKIE_PROJECTIONS`: from a row's five vec4s, the world position
- * and its screen derivatives, the atlas UV, the level to read it at, and whether the point takes the cookie (0 behind a
- * spot or off its cookie). Shared by the forward plugin and the fog's lights.
- *
- * - `KV2 mycoCookieLocalUv(r1, r2, r3, r4, p)`: the cookie UV at `p`, unwrapped (directional) or as the projection gives it.
- * - `KV4 mycoCookieLookup(r0, r1, r2, r3, r4, p, dpx, dpy)`: (atlas u, atlas v, level, inside). The level is the
- *   footprint of the pixel on the cookie in texels (log₂, from finite differences of the UV, or for a point light the
- *   angle the pixel spans, about 0.45 × the side texels a radian on the octahedral square), clamped to the rectangle's
- *   last mip.
- */
-export const COOKIE_LOOKUP = shaderSource(
-  COOKIE_PROJECTIONS,
-  /* KSL */ `
-FN(KV2, mycoCookieLocalUv, KV4 r1, KV4 r2, KV4 r3, KV4 r4, KV3 p) {
-  if (r1.w > 2.5) {
-    return mycoCookieDirectionalUv(p, KV3(r2.x, r2.y, r2.z), KV3(r3.x, r3.y, r3.z), KV2(r1.x, r1.y), KV2(r4.x, r4.y));
-  }
-  VAR(KV3, d) = p - KV3(r1.x, r1.y, r1.z);
-  VAR(KV3, local) = KV3(dot(d, KV3(r2.x, r2.y, r2.z)), dot(d, KV3(r3.x, r3.y, r3.z)), dot(d, KV3(r4.x, r4.y, r4.z)));
-  if (r1.w > 1.5) {
-    return mycoCookiePointUv(local);
-  }
-  return mycoCookieSpotUv(local, r4.w);
-}
-
-FN(KV4, mycoCookieLookup, KV4 r0, KV4 r1, KV4 r2, KV4 r3, KV4 r4, KV3 p, KV3 dpx, KV3 dpy) {
-  VAR(KV2, uv) = mycoCookieLocalUv(r1, r2, r3, r4, p);
-  VAR(KF, inside) = 1.0;
-  VAR(KF, foot) = 0.0;
-  if (r1.w > 1.5 && r1.w < 2.5) {
-    VAR(KF, dist) = max(length(p - KV3(r1.x, r1.y, r1.z)), 0.0001);
-    foot = max(length(dpx), length(dpy)) / dist * 0.45;
-    uv = clamp(uv, KV2(0.0), KV2(0.99999));
-  } else {
-    VAR(KV2, ux) = mycoCookieLocalUv(r1, r2, r3, r4, p + dpx) - uv;
-    VAR(KV2, uy) = mycoCookieLocalUv(r1, r2, r3, r4, p + dpy) - uv;
-    foot = max(length(ux), length(uy));
-    if (r1.w < 1.5) {
-      if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-        inside = 0.0;
-      }
-      uv = clamp(uv, KV2(0.0), KV2(0.99999));
-    }
-  }
-  VAR(KF, lod) = clamp(log2(max(foot * r2.w, 0.000001)), 0.0, r3.w);
-  VAR(KV2, a) = mycoCookieAtlasUv(uv, r0);
-  return KV4(a.x, a.y, lod, inside);
-}
-`,
-);
 
 /** The atlas's sampler name in the material. */
 const ATLAS = "mycoCookieAtlas";
@@ -247,10 +134,21 @@ const GLSL_READ = `vec3 mycoCookie(vec4 r0, vec4 r1, vec4 r2, vec4 r3, vec4 r4, 
   return mycoCookieValue(textureLod(${ATLAS}, l.xy, l.z)) * l.w;
 }`;
 
+/** An area light's read: the cookie for one LTC lobe (`AREA_COOKIE_LOOKUP`), at its prefiltered level. */
+const WGSL_AREA_READ = `fn mycoAreaCookie(toLight: vec3f, w: vec3f, h: vec3f, n: vec3f, v: vec3f, t1: vec4f, specular: f32, r0: vec4f, r2: vec4f, r3: vec4f) -> vec3f {
+  let l = mycoAreaCookieLookup(toLight, w, h, n, v, t1, specular, r0, r2, r3);
+  return mycoCookieValue(textureSampleLevel(${ATLAS}, ${ATLAS}Sampler, l.xy, l.z));
+}`;
+const GLSL_AREA_READ = `vec3 mycoAreaCookie(vec3 toLight, vec3 w, vec3 h, vec3 n, vec3 v, vec4 t1, float specular, vec4 r0, vec4 r2, vec4 r3) {
+  vec3 l = mycoAreaCookieLookup(toLight, w, h, n, v, t1, specular, r0, r2, r3);
+  return mycoCookieValue(textureLod(${ATLAS}, l.xy, l.z));
+}`;
+
+// AREA_COOKIE_LOOKUP carries COOKIE_LOOKUP.
 const definitions = (wgsl: boolean): string =>
   wgsl
-    ? `#ifdef MYCO_COOKIES\nvar ${ATLAS}Sampler: sampler;\nvar ${ATLAS}: texture_2d<f32>;\n${COOKIE_LOOKUP.text("wgsl")}\n${WGSL_READ}\n#endif\n`
-    : `#ifdef MYCO_COOKIES\nuniform sampler2D ${ATLAS};\n${COOKIE_LOOKUP.text("glsl")}\n${GLSL_READ}\n#endif\n`;
+    ? `#ifdef MYCO_COOKIES\nvar ${ATLAS}Sampler: sampler;\nvar ${ATLAS}: texture_2d<f32>;\n${AREA_COOKIE_LOOKUP.text("wgsl")}\n${WGSL_READ}\n${WGSL_AREA_READ}\n#endif\n`
+    : `#ifdef MYCO_COOKIES\nuniform sampler2D ${ATLAS};\n${AREA_COOKIE_LOOKUP.text("glsl")}\n${GLSL_READ}\n${GLSL_AREA_READ}\n#endif\n`;
 
 // The world position's screen derivatives, once, before the lights (outside the loop's branches).
 const WGSL_BEFORE_LIGHTS = "#ifdef MYCO_COOKIES\nlet mycoCookieDpx = dpdx(fragmentInputs.vPositionW);\nlet mycoCookieDpy = dpdy(fragmentInputs.vPositionW);\n#endif\n";
@@ -263,15 +161,29 @@ const row = (wgsl: boolean, k: number): string => (wgsl ? `uniforms.${TABLE}[{X}
  * @internal Light {X}'s statement at the `lightShadow` point (see the module). The contact-shadow plugin, which owns the
  * point, appends it (compiled out without `MYCO_COOKIES`).
  */
-export function cookiePerLight(language: "wgsl" | "glsl"): string {
+export function cookiePerLight(language: "wgsl" | "glsl", ubo: boolean): string {
   const wgsl = language === "wgsl";
   const rows = [0, 1, 2, 3, 4].map((k) => row(wgsl, k)).join(", ");
   const p = wgsl ? "fragmentInputs.vPositionW" : "vPositionW";
   const v4 = wgsl ? "vec4f" : "vec4";
+  const decl = wgsl ? "let" : "vec3";
+  // An area light (its own branch of Babylon's loop): the light's rectangle from its uniforms, LTC1 as Babylon reads it.
+  const light = (name: string): string => (ubo ? `light{X}.${name}` : `${name}{X}`);
+  const t1uv = "LTCUv(normalW, viewDirectionW, roughness)";
+  const t1 = wgsl ? `textureSampleLevel(areaLightsLTC1Sampler, areaLightsLTC1SamplerSampler, ${t1uv}, 0.0)` : `textureLod(areaLightsLTC1Sampler, ${t1uv}, 0.0)`;
+  const area = (specular: string): string =>
+    `mycoAreaCookie(${light("vLightData")}.xyz - ${p}, ${light("vLightWidth")}.xyz, ${light("vLightHeight")}.xyz, normalW, viewDirectionW, mycoCkT1, ${specular}, ${row(wgsl, 0)}, ${row(wgsl, 2)}, ${row(wgsl, 3)})`;
   return [
     "#ifdef MYCO_COOKIES",
     `if (${row(wgsl, 1)}.w > 0.5) {`,
-    `${wgsl ? "let" : "vec3"} mycoCk = mycoCookie(${rows}, ${p}, mycoCookieDpx, mycoCookieDpy);`,
+    "#ifdef AREALIGHT{X}",
+    `${wgsl ? "let" : "vec4"} mycoCkT1 = ${t1};`,
+    `info.diffuse *= ${area("0.0")};`,
+    "#ifdef SPECULARTERM",
+    `info.specular *= ${area("1.0")};`,
+    "#endif",
+    "#else",
+    `${decl} mycoCk = mycoCookie(${rows}, ${p}, mycoCookieDpx, mycoCookieDpy);`,
     "info.diffuse *= mycoCk;",
     "#ifdef SPECULARTERM",
     "info.specular *= mycoCk;",
@@ -284,6 +196,7 @@ export function cookiePerLight(language: "wgsl" | "glsl"): string {
     "#endif",
     "#ifdef SS_TRANSLUCENCY",
     "info.diffuseTransmission *= mycoCk;",
+    "#endif",
     "#endif",
     "}",
     "#endif",

@@ -13,7 +13,7 @@ import type { GiFrame } from "./index";
 import { GI_MATERIAL } from "./layout";
 import { GiLightTable, GI_LIGHT_KIND } from "./lights";
 import { GiMaterialTable } from "./materials";
-import { GI_ENTRY, GI_ENTRY_BINDINGS } from "./worldKernels";
+import { GI_BINDINGS, GI_ENTRY, GI_ENTRY_BINDINGS, GI_PARAMS } from "./worldKernels";
 import type { GiDebugMode } from "./debugKernel";
 import type { GiRules } from "./giRules";
 import type { GiView, GiViewTexture } from "./index";
@@ -23,7 +23,7 @@ import { GI_VIEW_GROUP } from "./viewLayout";
 const buffer = (label: string) => ({ label, destroy() {} }) as unknown as GpuBuffer;
 
 function fakeDevice() {
-  const made = { calls: [] as string[], groups: [] as { label: string; entries: { binding: number; resource: unknown }[] }[], writes: [] as { label: string; offset: number }[], pipelines: [] as { entryPoint: string; layout: unknown }[] };
+  const made = { calls: [] as string[], groups: [] as { label: string; entries: { binding: number; resource: unknown }[] }[], writes: [] as { label: string; offset: number }[], pipelines: [] as { entryPoint: string; layout: unknown }[], params: new Float32Array(0) };
   const device: GiDevice = {
     createBuffer(d) {
       made.calls.push("createBuffer");
@@ -55,8 +55,10 @@ function fakeDevice() {
       throw new Error("GI records into the caller's encoder");
     },
     queue: {
-      writeBuffer(b, offset) {
-        made.writes.push({ label: (b as unknown as { label: string }).label, offset });
+      writeBuffer(b, offset, data) {
+        const label = (b as unknown as { label: string }).label;
+        made.writes.push({ label, offset });
+        if (label === "gi.params" && ArrayBuffer.isView(data)) made.params = new Float32Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
       },
       submit() {},
     },
@@ -197,6 +199,26 @@ describe("createGlobalIllumination (ADR 0784 §4–§5, wave 3)", () => {
       expect(group.entries.every((x) => x.resource !== undefined && x.resource !== null)).toBe(true);
       expect(made.groups.some((g) => g.label === `gi.${entry}.field`)).toBe(GI_ENTRY_BINDINGS[entry].traces);
     }
+  });
+
+  it("binds the cookie atlas to voxel lighting and hands it the sun's cookie row, none without an atlas (ADR 0785 §2.4, T23)", () => {
+    const { gi, made, step } = running();
+    step(10);
+    const sunCookie = Array.from({ length: 20 }, (_, k) => (k === 7 ? 3 : k / 10)); // a directional row
+    const voxelLightGroup = () => made.groups.filter((g) => g.label === "gi.voxelLight").at(-1)!;
+    const atlasBound = () => voxelLightGroup().entries.find((x) => x.binding === GI_BINDINGS.COOKIE_ATLAS)!.resource;
+    const sunRow = () => Array.from(made.params.subarray(GI_PARAMS.SUN_COOKIE, GI_PARAMS.SUN_COOKIE + 20));
+    gi.encodeFrame(encoder().e, { ...frame([0, 1, 0], true), sunCookie, cookieAtlas: null });
+    expect(atlasBound()).toEqual({ texture: "gi.noCookies", view: undefined }); // the stand-in
+    expect(sunRow()[7]).toBe(0); // no atlas: no cookie
+    gi.encodeFrame(encoder().e, { ...frame([0, 1, 0]), sunCookie, cookieAtlas: "atlas.view" });
+    expect(atlasBound()).toBe("atlas.view");
+    expect(sunRow()).toEqual(sunCookie.map((v) => Math.fround(v)));
+    expect(voxelLightGroup().entries.find((x) => x.binding === GI_BINDINGS.COOKIE_SAMPLER)!.resource).toMatchObject({ mipmapFilter: "linear" });
+    const groups = made.groups.length;
+    gi.encodeFrame(encoder().e, { ...frame([0, 1, 0]), sunCookie: null, cookieAtlas: "atlas.view" });
+    expect(made.groups.length).toBe(groups); // the same atlas: no new groups
+    expect(sunRow()[7]).toBe(0);
   });
 
   it("makes nothing on a steady frame, and records no grid or surface pass when nothing changed", () => {

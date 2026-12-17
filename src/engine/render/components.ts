@@ -237,13 +237,14 @@ export class Light extends Component {
   iesProfile = "";
   /**
    * ADR 0785 §2: a texture the light's colour is multiplied by, by direction (a cookie): blinds, stained glass, a
-   * window's frame. Spot and directional lights project a 2D texture; point lights take a cube texture; a rectangle
-   * area light emits a 2D texture; disc and tube area lights and ambient lights take none. Empty: none. It never
-   * changes what casts the light's shadow.
+   * window's frame. Spot and directional lights project a 2D texture; point lights take a cube, laid out in one image
+   * (a cross, six faces in a row or a column, or an equirectangular panorama, told apart by its aspect ratio); a
+   * rectangle area light emits a 2D texture; disc and tube area lights and ambient lights take none. Empty: none. It
+   * never changes what casts the light's shadow.
    */
   @field(AssetRef, {
     kind: ["texture", "rendertexture"],
-    description: "A texture that shapes the light's colour by direction: blinds, stained glass, a window's frame. Spot and directional lights project it; a rectangle area light emits it.",
+    description: "A texture that shapes the light's colour by direction: blinds, stained glass, a window's frame. Spot and directional lights project it; a rectangle area light emits it; a point light reads it as a cube (a cross, six faces in a row, or a panorama).",
     shownWhen: takesCookie,
   })
   cookie = "";

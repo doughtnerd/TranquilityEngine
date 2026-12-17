@@ -25,13 +25,21 @@
  * isn't linear), so the distance is taken as a constant share: the blur's footprint on screen then follows roughness
  * alone, as a contact-hardening-free blur (Babylon's `MirrorTexture` blurs by a constant kernel too).
  *
+ * **The Gaussian** (§1.2): the atlas's mips are the GPU's box chain (a pass can't read one level of the texture it
+ * renders another level of, on WebGPU without a view per level, on WebGL2 without a feedback loop), so the blur §1.2
+ * asks of each level is done where it is read: `mycoPlanarTap(lookup, ±1, ±1)` gives four taps on the level under the
+ * one asked for, `PLANAR_GAUSSIAN_TAP` texels of that level off on each axis, which with bilinear filtering is the
+ * binomial [1 3 3 1] / 8 kernel over its 4 × 4 texels (Godot's blur pyramid's separable Gaussian, one level at a time):
+ * a smooth lobe without the box chain's blocky texels. Between levels 0 and 1 the taps close in to one point, so a
+ * mirror reads one sharp texel. Each tap is held inside the probe's slot (`mycoPlanarBounds`, set by the lookup).
+ *
  * **Where it has no data** (§1.3): off the view, and within `PLANAR_EDGE_FADE` of its edge, the weight falls to 0 and the
  * receiver keeps its reflection probe or the environment; where the view drew nothing (alpha 0, beyond `far`) the
  * receiver plugin weighs by the texel's alpha too.
  *
  * **Uniforms** (all vec4): `mycoPlanarInfo` (probe count, 1 / atlas width, 1 / atlas height, 0) and `mycoPlanar`,
- * `PLANAR_VEC4S` per probe (see `packPlanarProbe`). `mycoPlanarGain` (a private global) holds the chosen probe's
- * intensity after `mycoPlanarLookup`.
+ * `PLANAR_VEC4S` per probe (see `packPlanarProbe`). `mycoPlanarGain` and `mycoPlanarBounds` (private globals) hold the
+ * chosen probe's intensity and its slot's readable rectangle after `mycoPlanarLookup`.
  */
 import { fl, shaderSource, type ShaderSource } from "./shaderSource/shaderSource";
 
@@ -45,6 +53,12 @@ export const PLANAR_EDGE_FADE = 0.05;
 export const PLANAR_RAY_MIN = 1;
 /** The reflected point's distance from the plane, as a share of the eye's, that the mip is chosen for. */
 export const PLANAR_MIP_DISTANCE = 0.5;
+
+/**
+ * Where the Gaussian read's four taps sit, in texels of the level under the one asked for (see the module): ±0.75 on
+ * each axis, which is the binomial [1 3 3 1] / 8 kernel over that level's 4 × 4 texels, done with bilinear taps.
+ */
+export const PLANAR_GAUSSIAN_TAP = 0.75;
 
 /** The uniforms' names (each a vec4; `mycoPlanar` is `PLANAR_MAX_VIEWS * PLANAR_VEC4S` of them). */
 export const PLANAR_INFO_UNIFORM = "mycoPlanarInfo";
@@ -116,6 +130,7 @@ export const PLANAR_SAMPLE_KSL: ShaderSource = shaderSource(/* KSL */ `
 UNIFORM(KV4, ${PLANAR_INFO_UNIFORM});
 UNIFORM(KV4[${PLANAR_MAX_VIEWS * PLANAR_VEC4S}], ${PLANAR_PROBES_UNIFORM});
 GLOBAL(KF, mycoPlanarGain);
+GLOBAL(KV4, mycoPlanarBounds);
 FN(KV4, mycoPlanarLookup, KV3 p, KV3 n, KV3 eye, KF roughness) {
   mycoPlanarGain = 0.0;
   VAR(KI, count) = KI(UNI(${PLANAR_INFO_UNIFORM}).x + 0.5);
@@ -163,6 +178,15 @@ FN(KV4, mycoPlanarLookup, KV3 p, KV3 n, KV3 eye, KF roughness) {
   VAR(KF, au) = clamp(slot.x + u * slot.z, slot.x + insetU, slot.x + slot.z - insetU);
   VAR(KF, av) = clamp(slot.y + t * slot.w, slot.y + insetV, slot.y + slot.w - insetV);
   mycoPlanarGain = UNI(${PLANAR_PROBES_UNIFORM})[c + 3].w;
+  mycoPlanarBounds = KV4(slot.x + insetU, slot.y + insetV, slot.x + slot.z - insetU, slot.y + slot.w - insetV);
   return KV4(au, av, lod, weight);
+}
+
+FN(KV3, mycoPlanarTap, KV4 l, KF sx, KF sy) {
+  VAR(KF, level) = max(l.z - 1.0, 0.0);
+  VAR(KF, spread) = ${fl(PLANAR_GAUSSIAN_TAP)} * exp2(level) * clamp(l.z, 0.0, 1.0);
+  VAR(KV2, uv) = KV2(l.x, l.y) + KV2(UNI(${PLANAR_INFO_UNIFORM}).y * sx, UNI(${PLANAR_INFO_UNIFORM}).z * sy) * spread;
+  uv = clamp(uv, KV2(mycoPlanarBounds.x, mycoPlanarBounds.y), KV2(mycoPlanarBounds.z, mycoPlanarBounds.w));
+  return KV3(uv.x, uv.y, level);
 }
 `);

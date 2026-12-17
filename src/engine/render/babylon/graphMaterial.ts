@@ -249,7 +249,11 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
   if (f.hair) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = hairGraphCode(f.hair);
   if (f.skin) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = skinGraphCode(f.skin.outputs, !!f.skin.diffusionProfile);
   if (f.subsurface?.mask) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = `mycoSssMaskValue = clamp(${f.subsurface.mask}, 0.0, 1.0);`;
-  if (c.target === "lit" || c.target === "physical" || c.target === "hair" || c.target === "skin" || c.target === "eye" || c.target === "subsurface") {
+  if (f.decal) {
+    code.CUSTOM_FRAGMENT_DEFINITIONS += `\n${DECAL_GRAPH_GLOBALS}`;
+    code.CUSTOM_FRAGMENT_MAIN_BEGIN += `\n${decalGraphValues(f.decal, f.emission)}`;
+  }
+  if (c.target === "lit" || c.target === "physical" || c.target === "hair" || c.target === "skin" || c.target === "eye" || c.target === "subsurface" || c.target === "decal") {
     const points: { [P in PbrPoint]?: PbrCode } = {};
     const ior = f.physical?.ior;
     if (f.metalness || f.roughness || ior) {
@@ -277,6 +281,20 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
  * A hair graph's alpha test (ADR 0691 §3), after its alpha: the hashed threshold with TAA, else the graph's clip (or the
  * material's cutoff). Babylon's own test runs earlier, on the albedo colour's alpha alone.
  */
+/**
+ * ADR 0785 §6.7: what a decal graph hands the decal plugin (`decals.ts`, under `MYCO_DECAL_GRAPH`): its opacities
+ * (Base Color, Normal, Mask, Emission), its occlusion and its emission, set once its body has run.
+ */
+const DECAL_GRAPH_GLOBALS = "var<private> mycoDecalOpacity: vec4f = vec4f(1.0);\nvar<private> mycoDecalAo: f32 = 1.0;\nvar<private> mycoDecalEmission: vec3f = vec3f(0.0);";
+
+function decalGraphValues(d: NonNullable<CompiledShaderGraph["fragment"]["decal"]>, emission: string | null): string {
+  return [
+    `mycoDecalOpacity = clamp(vec4f(${d.opacity.join(", ")}), vec4f(0.0), vec4f(1.0));`,
+    `mycoDecalAo = clamp(${d.ao}, 0.0, 1.0);`,
+    emission ? `mycoDecalEmission = ${emission};` : "",
+  ].join("\n");
+}
+
 function hairGraphClip(clip: string | null): string {
   return ["#ifdef MYCO_HAIR_HASHED", "if (alpha < mycoHairCut) { discard; }", "#else", `if (alpha < ${clip ?? "mycoHairCut"}) { discard; }`, "#endif"].join("\n");
 }
@@ -544,7 +562,8 @@ class MycoGraphPlugin extends MycoMaterialPlugin {
   ) {
     // A define per graph, so materials with different graphs never share a compiled program (Babylon
     // caches effects by defines, not by plugin code: the depth variant needs a define of its own too).
-    super(material, "MycoGraph", 200, { [`MYCO_GRAPH_${depth ? "DEPTH_" : ""}${compiled.key.replace(/[^A-Za-z0-9_]/g, "_")}`]: true, ...Object.fromEntries(allKeywordDefines(compiled.keywords ?? []).map((d) => [d, false])) });
+    // ADR 0785 §6.7: a decal graph's opacities and occlusion, which the decal plugin's DBuffer writes read (`decals.ts`).
+    super(material, "MycoGraph", 200, { [`MYCO_GRAPH_${depth ? "DEPTH_" : ""}${compiled.key.replace(/[^A-Za-z0-9_]/g, "_")}`]: true, ...(compiled.fragment.decal && !depth ? { MYCO_DECAL_GRAPH: true } : {}), ...Object.fromEntries(allKeywordDefines(compiled.keywords ?? []).map((d) => [d, false])) });
     this.register();
   }
 

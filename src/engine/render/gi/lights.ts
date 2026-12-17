@@ -2,12 +2,15 @@
  * GI's light table (ADR 0784 §4): the world's point and spot lights as voxel lighting reads them, one row each, written
  * by the renderer's feed every frame (`babylon/giWorldTask.ts`) and uploaded when it changed. The sun is not a row: it
  * comes with the frame (`GiFrame.sunDirection`). Area lights come as points at their centre (to refine: their shape).
- * Renderer-neutral, no Babylon. Internal: not public API.
+ * A light with a cookie carries its cookie row (`lights/cookieRows.ts`, ADR 0785 §2.4, T23), which voxel lighting reads
+ * at a coarse mip; the sun's comes with the frame (`GiFrame.sunCookie`). Renderer-neutral, no Babylon. Internal: not
+ * public API.
  *
  * GI keeps its own table rather than 0783's (`manyLights/lightTable.ts`): `render/gi/` may not import
  * `render/manyLights/`, and GI needs lights whether or not the many-lights pass runs.
  */
 import { wgslStruct, wgslWordConstants, type GpuRecord } from "../gpuKernels/wgslRecords";
+import { COOKIE_ROW_FLOATS } from "../lights/cookieRows";
 
 /**
  * A light's row.
@@ -15,8 +18,9 @@ import { wgslStruct, wgslWordConstants, type GpuRecord } from "../gpuKernels/wgs
  * - `DIRECTION` (vec3f): a spot's axis, the way it shines (unit). `KIND` (u32): `GI_LIGHT_KIND`.
  * - `COLOR` (vec3f): linear colour times intensity, in the frame's light units. `COS_OUTER`, `COS_INNER` (f32): a spot's
  *   cone. `FLAGS` (u32): `GI_LIGHT_FLAGS`.
+ * - `COOKIE` (five vec4f): the light's cookie row (`writeCookieRow`), its kind (`r1.w`) 0 without a cookie.
  */
-export const GI_LIGHT = { WORDS: 16, POSITION: 0, RANGE: 3, DIRECTION: 4, KIND: 7, COLOR: 8, COS_OUTER: 11, COS_INNER: 12, FLAGS: 13, PAD0: 14, PAD1: 15 } as const;
+export const GI_LIGHT = { WORDS: 36, POSITION: 0, RANGE: 3, DIRECTION: 4, KIND: 7, COLOR: 8, COS_OUTER: 11, COS_INNER: 12, FLAGS: 13, PAD0: 14, PAD1: 15, COOKIE: 16 } as const;
 export const GI_LIGHT_KIND = { POINT: 0, SPOT: 1 } as const;
 export const GI_LIGHT_FLAGS = {
   /** Its light is blocked by the field (a shadow ray a sample). */
@@ -37,6 +41,7 @@ export const GI_LIGHT_RECORD: GpuRecord = {
     { name: "flags", word: GI_LIGHT.FLAGS, type: "u32" },
     { name: "pad0", word: GI_LIGHT.PAD0, type: "u32" },
     { name: "pad1", word: GI_LIGHT.PAD1, type: "u32" },
+    { name: "cookie", word: GI_LIGHT.COOKIE, type: "array<vec4f, 5>" },
   ],
 };
 
@@ -94,7 +99,15 @@ export class GiLightTable {
     this.put(o + GI_LIGHT.COS_OUTER, cosOuter);
     this.put(o + GI_LIGHT.COS_INNER, cosInner);
     this.putU(o + GI_LIGHT.FLAGS, shadows ? GI_LIGHT_FLAGS.SHADOWS : 0);
+    this.put(o + GI_LIGHT.COOKIE + 7, 0); // no cookie until `cookie` gives one (its kind, r1.w)
     return true;
+  }
+
+  /** Give light `index` (this frame's) the cookie row at `rows[at…at + COOKIE_ROW_FLOATS)` (ADR 0785 §2.4, T23). */
+  cookie(index: number, rows: ArrayLike<number>, at: number): void {
+    if (index < 0 || index >= this.count) return;
+    const o = index * GI_LIGHT.WORDS + GI_LIGHT.COOKIE;
+    for (let k = 0; k < COOKIE_ROW_FLOATS; k++) this.put(o + k, rows[at + k]!);
   }
 
   /** End the frame's lights: `version` moves when any row or the count changed. */

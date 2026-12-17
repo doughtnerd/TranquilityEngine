@@ -12,7 +12,9 @@ import { World } from "../core/World";
 import { Assets, Engine, GameObject, Graphics, Light, SceneManager, Vector2 } from "../index";
 import { MycoAreaLight } from "../render/babylon/areaLightShapes";
 import { COOKIE_KINDS, COOKIE_ROW_FLOATS, cookieOf, cookieTable } from "../render/babylon/cookieLights";
+import { setGiLights, type GiSun } from "../render/babylon/giLightFeed";
 import { BabylonLighting } from "../render/babylon/lighting";
+import { GI_LIGHT, GI_LIGHT_KIND, GiLightTable } from "../render/gi/lights";
 import type { CookieImage } from "../render/lights/cookieTexels";
 
 describe("light cookies and area shapes in the lighting rig (ADR 0785 §2.4, §3.2)", () => {
@@ -97,6 +99,31 @@ describe("light cookies and area shapes in the lighting rig (ADR 0785 §2.4, §3
     expect(uploads).toBeGreaterThan(0);
   });
 
+  it("hands GI's voxel lighting each lit light's cookie row, and the sun's with the frame's sun (ADR 0785 §2.4, T23)", async () => {
+    Graphics.quality = "Medium";
+    light({ type: "spot", cookie: "blinds.png", spotAngle: 50 }, "spot", [1, 2, 3]);
+    light({ type: "point" }, "plain", [5, 0, 0]);
+    light({ type: "directional", sun: true, cookie: "clouds.png", cookieSize: new Vector2(8, 4) }, "sun");
+    const table = new GiLightTable();
+    const sun: GiSun = { on: false, direction: [0, 0, 0], irradiance: [0, 0, 0], cookieOn: false, cookie: new Float32Array(COOKIE_ROW_FLOATS) };
+    setGiLights(scene, table, sun);
+    await settle();
+    expect(table.count).toBe(2);
+    const cookieOfRow = (r: number) => table.f32.subarray(r * GI_LIGHT.WORDS + GI_LIGHT.COOKIE, r * GI_LIGHT.WORDS + GI_LIGHT.COOKIE + COOKIE_ROW_FLOATS);
+    const spotRow = [0, 1].find((r) => table.u32[r * GI_LIGHT.WORDS + GI_LIGHT.KIND] === GI_LIGHT_KIND.SPOT)!;
+    expect([...cookieOfRow(spotRow)]).toEqual([...row("spot")!]); // the very row the materials read
+    expect(cookieOfRow(1 - spotRow)[7]).toBe(0); // the plain point light: none
+    expect(sun.on && sun.cookieOn).toBe(true);
+    expect([...sun.cookie!]).toEqual([...row("sun")!]);
+    // Without its cookie the row says none again, and the table's version moves (the GPU copy is uploaded).
+    const version = table.version;
+    World.require()._componentsOfType(Light).find((l) => l.type === "spot")!.cookie = "";
+    await settle();
+    expect(cookieOfRow(spotRow)[7]).toBe(0);
+    expect(table.version).not.toBe(version);
+    setGiLights(scene, null, null);
+  });
+
   for (const [quality, atlas, cap] of [
     ["Low", 1024, 4],
     ["Medium", 2048, 8],
@@ -144,12 +171,17 @@ describe("light cookies and area shapes in the lighting rig (ADR 0785 §2.4, §3
     }
   });
 
-  it("lights an area Light with a cookie without it, warning once (textured area lights aren't built)", async () => {
+  it("gives a rectangle area Light its cookie (an area row, the rectangle's centre its origin); a disc takes none", async () => {
     Graphics.quality = "High";
-    light({ type: "area", cookie: "blinds.png" }, "panel");
+    light({ type: "area", cookie: "blinds.png" }, "panel", [1, 2, 3]);
+    light({ type: "area", areaShape: "disc", cookie: "blinds.png" }, "disc", [4, 0, 0]);
     await settle();
-    expect(warned("area light has a cookie")).toBe(true);
-    expect(cookieOf(scene, byName("panel"))).toBe(-1);
+    expect(warned("area light has a cookie")).toBe(false);
+    const panel = row("panel")!;
+    expect(panel[7]).toBe(COOKIE_KINDS.area);
+    expect([...panel.subarray(4, 7)]).toEqual([1, 2, 3]);
+    expect(panel[11]).toBe(16); // the rectangle's side in texels: the prefiltered chain's level 0
+    expect(row("disc")).toBeNull();
   });
 
   it("makes every area light a MycoAreaLight carrying its shape, rectangles 0", () => {

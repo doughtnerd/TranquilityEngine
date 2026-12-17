@@ -5,6 +5,7 @@ import { mirrorMatrix, planarMip, type Plane } from "./planarReflection";
 import {
   packPlanarProbe,
   PLANAR_EDGE_FADE,
+  PLANAR_GAUSSIAN_TAP,
   PLANAR_MAX_VIEWS,
   PLANAR_MIP_DISTANCE,
   PLANAR_SAMPLE_KSL,
@@ -193,6 +194,35 @@ describe("the planar receivers' lookup (ADR 0785 §1.3)", () => {
     expect(r[3]).toBeGreaterThan(0);
     const texel = 2 ** Math.ceil(r[2]) * 0.5;
     expect(r[1]).toBeGreaterThanOrEqual(0.25 + texel / 256 - 1e-6);
+  });
+
+  it("blurs a rough read with a Gaussian: four taps ±PLANAR_GAUSSIAN_TAP texels of the level under the mip, one point for a mirror, inside the slot", () => {
+    const slot = [0.5, 0.25, 0.5, 0.25];
+    const flat = new Float32Array(PLANAR_MAX_VIEWS * PLANAR_VEC4S * 4);
+    packPlanarProbe(flat, 0, floorProbe(0, { slot, maxRoughness: 1, halfWidth: 50, halfHeight: 50 }));
+    const rows: number[][] = [];
+    for (let i = 0; i < PLANAR_MAX_VIEWS * PLANAR_VEC4S; i++) rows.push(Array.from(flat.subarray(i * 4, i * 4 + 4)));
+    const program = PLANAR_SAMPLE_KSL.js({ uniforms: { mycoPlanarInfo: [1, 1 / 512, 1 / 256, 0], mycoPlanar: rows } });
+    const at = program.fn("mycoPlanarLookup") as (...a: unknown[]) => number[];
+    const tap = program.fn("mycoPlanarTap") as (l: number[], sx: number, sy: number) => number[];
+    // A mirror: the four taps are the lookup's own point, at level 0.
+    const sharp = at([1, 0, 2], [0, 1, 0], eye, 0);
+    expect([sharp[2], sharp[3]]).toEqual([0, 1]);
+    for (const [sx, sy] of [[-1, -1], [1, 1]]) expect(tap(sharp, sx!, sy!)).toEqual([sharp[0], sharp[1], 0]);
+    // Rough: mip 3 asked, read on level 2, the taps 0.75 × 4 level-0 texels off on each axis.
+    const rough = [sharp[0]!, sharp[1]!, 3, 1];
+    const [u, v, level] = tap(rough, 1, -1);
+    expect(level).toBe(2);
+    expect(u).toBeCloseTo(sharp[0]! + (PLANAR_GAUSSIAN_TAP * 4) / 512, 6);
+    expect(v).toBeCloseTo(sharp[1]! - (PLANAR_GAUSSIAN_TAP * 4) / 256, 6);
+    // Halfway to level 1: still level 0, the taps halfway out.
+    expect(tap([sharp[0]!, sharp[1]!, 0.5, 1], 1, 1)[0]).toBeCloseTo(sharp[0]! + (PLANAR_GAUSSIAN_TAP * 0.5) / 512, 6);
+    // At the slot's edge a tap is held inside it, as the lookup's point is.
+    let z = 0;
+    while (screenUv([0, 0, z])[1] > 0.001) z -= 0.001;
+    const edge = at([0, 0, z], [0, 1, 0], eye, 0.5);
+    expect(edge[3]).toBeGreaterThan(0);
+    expect(tap(edge, -1, -1)[1]).toBeCloseTo(edge[1]!, 6);
   });
 });
 

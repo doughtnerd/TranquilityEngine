@@ -36,6 +36,26 @@ describe("height fog (ADR 0110)", () => {
     expect(sum / n).toBeCloseTo(1, 1);
   });
 
+  it("attenuates an emissive draw's light without adding fog light: distance fog taken back to its factor (ADR 0785 §6.8)", () => {
+    const js = hook(ON, [0.8, 0.8, 0.8, 1]);
+    const only = js.fn("mycoFogTransmitOnly") as (c: number[], fogColor: number[], f: number, p: number[], eye: number[]) => number[];
+    const apply = js.fn("mycoApplyHeightFog") as (c: number[], p: number[], eye: number[]) => number[];
+    const p = [20, 0, 0];
+    const eye = [0, 0, 0];
+    const t = 1 - amount(0, 0, 20);
+    // Babylon's distance fog mixed its colour in at factor 0.6: only the factor stays, times the height fog's transmittance.
+    const own = [2, 1, 0.5];
+    const F = [0.5, 0.6, 0.7];
+    const mixed = own.map((c, i) => F[i]! * (1 - 0.6) + c * 0.6);
+    const got = only(mixed, F, 0.6, p, eye);
+    for (let i = 0; i < 3; i++) expect(got[i]).toBeCloseTo(own[i]! * 0.6 * t, 5);
+    // The full fog adds light where the decal emits none; transmittance-only leaves black black.
+    expect(apply([0, 0, 0], p, eye)[0]).toBeGreaterThan(0.05);
+    expect(only([0, 0, 0], [0, 0, 0], 1, p, eye)).toEqual([0, 0, 0]);
+    // No fog at all: unchanged.
+    expect(hook([]).fn("mycoFogTransmitOnly")([1, 2, 3], [0, 0, 0], 1, p, eye)).toEqual([1, 2, 3]);
+  });
+
   it("is thicker low down than high up, and grows with distance", () => {
     expect(amount(0, 0, 20)).toBeGreaterThan(amount(10, 10, 20));
     expect(amount(0, 0, 40)).toBeGreaterThan(amount(0, 0, 20));

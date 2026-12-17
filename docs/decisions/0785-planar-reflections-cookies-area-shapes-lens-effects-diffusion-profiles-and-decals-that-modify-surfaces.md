@@ -1014,3 +1014,48 @@ forward path, planar views and the profile pass stay with leads or large models.
 - `render/planarReflection.ts`, `render/lights/*`, `render/lensFlare.ts`, `render/panini.ts`, `render/filmGrain.ts`
   and `render/decalPacking.ts` import no Babylon (the `babylonImports` guard).
 - A guard test pins that no material sets Babylon's `projectionTexture` or `clipPlane`.
+
+## As built: wave-2 leftovers, T23 and T24
+
+Built without a GPU: kernel decisions are KSL rules tested as JavaScript (both languages' text checked, WGSL and GLSL
+validated with naga where a module is standalone), wiring tested on NullEngine.
+
+- **T24, planar pixels skip traced and SSR rays.** `render/geometryFlags.ts`'s `GEOMETRY_FLAG_RULES`
+  (`mycoPlanarReceiverPixel`, bit 1 of the normal target's alpha); `gi/reflectionRays.ts`'s `giReflectionTraces` takes a
+  `planar` argument; GI reads the flag per pixel (`GiPixel.planar`). SSR's trace and combiner keep the surface's colour
+  on a planar pixel (`babylon/ssrShaders.ts`, `notPlanar`).
+- **T23, cookies in voxel and hit lighting.** The row maths moved to `render/lights/cookieRows.ts` (renderer-neutral);
+  GI's light record carries a cookie row (`GI_LIGHT.WORDS` 36) and its params the sun's (`GI_PARAMS.SUN_COOKIE`); the
+  voxel light reads the atlas at the voxel's footprint (`giCookieVoxelLookup`). The atlas is bound to the voxel-light
+  group.
+- **Transmittance-only fog for additive decals (§6.8):** `mycoFogTransmitOnly` in `heightFog.ts`, the define
+  `MYCO_FOG_TRANSMITTANCE_ONLY`, set by `setFogTransmittanceOnly` on additive decal materials.
+- **The replayed-draw both-halves guard (§7):** `tests/replayedBackThenFront.test.ts` pins that a back-then-front draw
+  is never replayed and issues both halves every frame.
+- **Area-light cookies (§2.2, §2.4).** A rectangle's cookie is placed with the `area` projection (clamped border) and
+  a prefiltered chain: each level the binomial [1 3 3 1] / 8 of the one before. Babylon's `emissionTexture` can't
+  read an atlas rectangle, so the forward cookie statement does the textured fetch itself (`AREA_COOKIE_LOOKUP`,
+  Heitz and Hill 2016 §6): per lobe (diffuse at the identity, specular at LTC1's matrix), the rectangle's point nearest
+  the shading point in the lobe's frame and the footprint `distance / √area`, read at that level. The fog and GI read
+  an area row (kind 4) as the cookie's mean (its last level at the centre).
+- **Cube cookies (§2.1, §2.2).** The `cookie` field takes 2D textures, so a point light's cube comes laid out in one
+  image, told apart by aspect ratio as Unity's importer does: 6 : 1 and 1 : 6 strips, 4 : 3 and 3 : 4 crosses (the
+  vertical cross's −Z turned), anything else an equirectangular panorama. Each face is read as seen from inside, +Y up,
+  and drawn into the octahedral square, which is twice a face (decoded in whole faces, at most 512 a face).
+- **Planar Gaussian (§1.2)** is applied at the read, not built into the chain: the atlas keeps the GPU's box mips (a
+  pass can't sample one level of the texture it renders another of, on WebGPU without a view per level, on WebGL2
+  without a feedback loop), and receivers take four bilinear taps on the level under the one asked for, 0.75 of its
+  texels off on each axis, which is the binomial kernel over its 4 × 4 texels (`mycoPlanarTap`). Four reads a
+  receiver pixel instead of one.
+- **The receiver share (§1.5)** is measured on the CPU each frame: the share of the probe's screen box its visible
+  receivers' bounding boxes cover. It needs no read-back or pass, and it doesn't see occlusion. The planar visibility
+  view and the `planarProbes` debug view aren't built.
+- **The graph `decal` target (§6.7):** the lit ports (no vertex offset or refraction), Ambient Occlusion, and Base
+  Color, Normal, Mask and Emission Opacity. Metal, AO and smoothness share the DBuffer mask plane's one weight, so they
+  share one opacity (HDRP's three Affect toggles need per-channel weights the packed word 3 doesn't hold). In the DBuffer
+  the opacities scale each plane's weight; an additive decal graph emits Emission × its opacity. An alpha decal's
+  Emission (a second, emissive copy at step 5) isn't drawn yet.
+- **Not built:** render-texture cookies (a GPU copy into the rectangle and its levels each frame the texture changed:
+  the atlas would need rendering per level, clamped to the slot); thick transmission from shadow-map thickness (a
+  per-light depth read at `lightShadow`, WGSL only: WebGL2's comparison samplers can't read depth); the alpha decal's
+  emissive copy; the planar visibility and `planarProbes` views.

@@ -1,9 +1,15 @@
 /**
- * Babylon's screen-space reflections without the ones nobody would see (ADR 0752). As Unreal's
+ * Babylon's screen-space reflections without the ones nobody would see (ADR 0752), nor where a planar probe reflects
+ * (ADR 0785 §1.4, T24). As Unreal's
  * (`r.SSR.MaxRoughness`), a surface rougher than `SSR_MAX_ROUGHNESS` keeps what its reflection probe gave it, and the
  * reflection fades in below that, whole at half of it. Where the reflection would weigh less than `LEAST_WEIGHT` of the
  * pixel none is traced either, and what weighs more is lowered to meet it, so there is no edge. Babylon 9.32 traced a
  * ray for every pixel of every material, up to 128 steps, and spread rough surfaces' over whatever was drawn near them.
+ *
+ * A planar probe's receiver (the geometry pass's flag in the normal's alpha, `render/geometryFlags.ts`) traces no ray and
+ * keeps its colour in the combiner: the planar view is that pixel's reflection (exact, and complete off screen), so SSR
+ * would only add a second copy of it. The combiner reads the normals under `SSR_BLEND_WITH_FRESNEL`, which the frame
+ * always sets (`screenSpacePasses.ts`); without it Babylon binds no normals there, so the combiner can't tell.
  *
  * Importing this registers the two shaders before Babylon's own modules would (they leave a registered one alone).
  */
@@ -12,6 +18,7 @@ import { screenSpaceReflection2PixelShader } from "@babylonjs/core/Shaders/scree
 import { screenSpaceReflection2BlurCombinerPixelShader } from "@babylonjs/core/Shaders/screenSpaceReflection2BlurCombiner.fragment.js";
 import { screenSpaceReflection2PixelShaderWGSL } from "@babylonjs/core/ShadersWGSL/screenSpaceReflection2.fragment.js";
 import { screenSpaceReflection2BlurCombinerPixelShaderWGSL } from "@babylonjs/core/ShadersWGSL/screenSpaceReflection2BlurCombiner.fragment.js";
+import { GEOMETRY_FLAG_RULES } from "../geometryFlags";
 
 /** The roughness from which surfaces take no screen-space reflections (Unreal's default). */
 const SSR_MAX_ROUGHNESS = 0.6;
@@ -22,6 +29,25 @@ const LEAST_WEIGHT = 0.02;
 const TOO_LITTLE = /if \((max\(reflectivity\.r,max\(reflectivity\.g,reflectivity\.b\)\)<=(?:uniforms\.)?reflectivityThreshold)\)/;
 const TRACE = /(?=(?:var reflectionAttenuation: f32|float reflectionAttenuation)=1\.0;)/;
 const BLEND = /(?=(?:var colorMultiplier: vec3f|vec3 colorMultiplier)=1\.0-reflectionMultiplier;)/;
+
+/** Where both passes read the pixel's normal (the trace always; the combiner with Fresnel). */
+const NORMAL_READ = /((?:var csNormal: vec3f|vec3 csNormal)=(?:texelFetch|textureLoad)\(normalSampler,(?:ivec2|vec2<i32>)\((?:input\.)?vUV\*texSize\),0\)\.xyz;)/;
+/** The varying both declare, after which the planar test's function goes. */
+const VARYING = /(varying vUV: vec2f;|varying vec2 vUV;)/;
+
+/** `shader` leaving a planar probe's receivers alone: the trace writes nothing there, the combiner the image under it. */
+function notPlanar(shader: string, combiner: boolean): string {
+  const wgsl = shader.includes("vec3f");
+  if (!NORMAL_READ.test(shader) || !VARYING.test(shader)) throw new Error("Babylon's screen-space reflection shaders changed: check ssrShaders.ts");
+  const flags = wgsl ? "textureLoad(normalSampler,vec2<i32>(input.vUV*texSize),0).a" : "texelFetch(normalSampler,ivec2(vUV*texSize),0).a";
+  const out = (value: string) => (wgsl ? `fragmentOutputs.color=${value};return fragmentOutputs;` : `gl_FragColor=${value};return;`);
+  const leave = combiner
+    ? `\n#ifdef SSR_OUTPUT_IS_GAMMA_SPACE\n${out(wgsl ? "vec4f(toGammaSpaceVec3(color.rgb),color.a)" : "vec4(toGammaSpace(color.rgb),color.a)")}\n#else\n${out("color")}\n#endif\n`
+    : `\n#ifdef SSR_USE_BLUR\n${out(wgsl ? "vec4f(0.)" : "vec4(0.)")}\n#else\n${out("colorFull")}\n#endif\n`;
+  return shader
+    .replace(VARYING, (v: string) => `${v}\n${GEOMETRY_FLAG_RULES.text(wgsl ? "wgsl" : "glsl")}\n`)
+    .replace(NORMAL_READ, (read: string) => `${read}\nif (mycoPlanarReceiverPixel(${flags})) {${leave}}\n`);
+}
 
 /** `shader` for smooth surfaces only. The geometry pass keeps a surface's smoothness in its reflectivity's alpha. */
 function smoothOnly(shader: string): string {
@@ -39,5 +65,7 @@ function smoothOnly(shader: string): string {
     .replace(TRACE, `#ifdef SSR_USE_BLUR\nif (all(${wgsl ? `${weight}<=vec3f(${LEAST_WEIGHT})` : `lessThanEqual(${weight},vec3(${LEAST_WEIGHT}))`})) ${nothing}\n#endif\n`);
 }
 
-for (const { name, shader } of [screenSpaceReflection2PixelShader, screenSpaceReflection2BlurCombinerPixelShader]) ShaderStore.ShadersStore[name] = smoothOnly(shader);
-for (const { name, shader } of [screenSpaceReflection2PixelShaderWGSL, screenSpaceReflection2BlurCombinerPixelShaderWGSL]) ShaderStore.ShadersStoreWGSL[name] = smoothOnly(shader);
+ShaderStore.ShadersStore[screenSpaceReflection2PixelShader.name] = notPlanar(smoothOnly(screenSpaceReflection2PixelShader.shader), false);
+ShaderStore.ShadersStore[screenSpaceReflection2BlurCombinerPixelShader.name] = notPlanar(smoothOnly(screenSpaceReflection2BlurCombinerPixelShader.shader), true);
+ShaderStore.ShadersStoreWGSL[screenSpaceReflection2PixelShaderWGSL.name] = notPlanar(smoothOnly(screenSpaceReflection2PixelShaderWGSL.shader), false);
+ShaderStore.ShadersStoreWGSL[screenSpaceReflection2BlurCombinerPixelShaderWGSL.name] = notPlanar(smoothOnly(screenSpaceReflection2BlurCombinerPixelShaderWGSL.shader), true);

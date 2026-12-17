@@ -17,14 +17,18 @@
  * geometry configuration with the surface's normal and receive flag read from the geometry pass, writing premultiplied
  * planes in place of colour (`dbufferOutputs`); the opaque materials then mix the resolved planes into their surface
  * before lighting (`decalSurface.ts`), so these decals take the surface's shadows, GI and fog. Their boxes are on no
- * layer, so only the DBuffer draws them. `additive` decals stay in the decal queue as above: emissive, unlit, unfogged.
+ * layer, so only the DBuffer draws them. `additive` decals stay in the decal queue as above: emissive and unlit, their
+ * light attenuated by the fog with no fog colour added (§6.8, `setFogTransmittanceOnly`).
  *
  * Shadow maps are not applied to a decal box itself (Babylon works their coordinates out per vertex, from the box): the
  * decal mesh doesn't receive shadows. While a camera has no scene depth yet the material binds a 1×1 stand-in and
  * discards everything, so it is always ready and never holds a World's first frames.
  *
  * Materials: the built-in decal material (lit, rough, the texture's colour and alpha) per (texture, blend), or one copy
- * of a material asset or shader graph per (asset, blend) from the material library (ADR 0127), never the asset.
+ * of a material asset or shader graph per (asset, blend) from the material library (ADR 0127), never the asset. A graph
+ * of the `decal` target (§6.7, `MYCO_DECAL_GRAPH`) also scales each DBuffer plane's weight by its opacity output (Base
+ * Color, Normal, Mask) and gives the mask plane its Ambient Occlusion; on an additive decal it emits its Emission times
+ * its Emission Opacity. An alpha decal's Emission isn't drawn: the emissive copy at step 5 isn't built.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -49,6 +53,7 @@ import { DECAL_AFFECTS_ALL, type DecalAffects, type DecalBatch, type DecalBlend,
 import { DBufferDecals, dbufferDrawing } from "./decalBuffer";
 import { readDecalsOn, stopReadingDecalsOn } from "./decalSurface";
 import { dbufferBlendParameters } from "./geometryPasses";
+import { setFogTransmittanceOnly } from "./heightFog";
 import { requestSceneDepth, sceneDepth } from "./sceneDepthRegistry";
 import { placeDecal } from "./layeredQuads";
 import { linearRgba } from "./linearColor";
@@ -104,7 +109,11 @@ function dbufferOutputs(wgsl: boolean): string {
     "#if defined(MYCO_DECAL_DBUFFER) && defined(PREPASS)",
     "{",
     local("mycoDbA", "clamp(alpha * mycoDecalFade, 0.0, 1.0)"),
+    // A decal graph's Base Color Opacity also scales a multiply decal's tint (its albedo).
     "#ifdef MYCO_DECAL_MULTIPLY",
+    "#ifdef MYCO_DECAL_GRAPH",
+    "mycoDbA = mycoDbA * mycoDecalOpacity.x;",
+    "#endif",
     local("mycoDbVTint", `mix(${v3}(1.0), mycoDecalAlbedo, mycoDbA)`),
     write("WORLD_NORMAL", `${v4}(0.0)`),
     write("REFLECTIVITY", `${v4}(0.0)`),
@@ -136,6 +145,13 @@ function dbufferOutputs(wgsl: boolean): string {
     "#endif",
     "mycoDbRough = roughness;",
     "mycoDbAO = aoOut.ambientOcclusionColor.r;",
+    "#endif",
+    // ADR 0785 §6.7: a decal graph's opacities (HDRP's Affect options) and its occlusion.
+    "#ifdef MYCO_DECAL_GRAPH",
+    "mycoDbAa = mycoDbAa * mycoDecalOpacity.x;",
+    "mycoDbAn = mycoDbAn * mycoDecalOpacity.y;",
+    "mycoDbAm = mycoDbAm * mycoDecalOpacity.z;",
+    "mycoDbAO = mycoDecalAo;",
     "#endif",
     write("ALBEDO", `${v4}(mycoDecalAlbedo * mycoDbAa, mycoDbAa)`),
     write("WORLD_NORMAL", `${v4}((normalW * 0.5 + 0.5) * mycoDbAn, mycoDbAn)`),
@@ -221,9 +237,11 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
         "float mycoDecalNoise(float x) { float i = floor(x); float f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mycoDecalHash(i), mycoDecalHash(i + 1.0), f); }",
         "float mycoDecalEdge(float t, float band, float along) { if (band < 1e-4) { return 1.0; } float n = 0.65 * mycoDecalNoise(along) + 0.35 * mycoDecalNoise(along * 2.7 + 5.3); return smoothstep(0.0, band, t * (1.0 + n)); }",
       ];
-  // Multiply: towards white as the decal fades (Babylon's multiply blend ignores alpha); else alpha fades.
+  // Multiply: towards white as the decal fades (Babylon's multiply blend ignores alpha); else alpha fades. An additive
+  // decal graph (ADR 0785 §6.7) emits its Emission times its Emission Opacity: HDRP's emissive decal, no base colour.
   const fade = (v4: string, v3: string): string =>
-    ["#ifdef MYCO_DECAL_MULTIPLY", `finalColor = ${v4}(mix(${v3}(1.0), finalColor.rgb, clamp(finalColor.a * mycoDecalFade, 0.0, 1.0)), 1.0);`, "#else", `finalColor = ${v4}(finalColor.rgb, finalColor.a * mycoDecalFade);`, "#endif"].join("\n");
+    ["#if defined(MYCO_DECAL_GRAPH) && !defined(MYCO_DECAL_DBUFFER) && !defined(MYCO_DECAL_MULTIPLY)", `finalColor = ${v4}(mycoDecalEmission * mycoDecalOpacity.w, finalColor.a);`, "#endif",
+    "#ifdef MYCO_DECAL_MULTIPLY", `finalColor = ${v4}(mix(${v3}(1.0), finalColor.rgb, clamp(finalColor.a * mycoDecalFade, 0.0, 1.0)), 1.0);`, "#else", `finalColor = ${v4}(finalColor.rgb, finalColor.a * mycoDecalFade);`, "#endif"].join("\n");
   if (wgsl) {
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: [
@@ -446,6 +464,8 @@ export function asDecalMaterial(m: Material, blend: DecalBlend, fallback: (() =>
   // ADR 0785 §6.7: only additive decals stay in the decal queue (emissive, after the opaque pass); alpha and multiply
   // ones draw in the DBuffer, which no queue holds.
   if (blend === "additive") stampDrawRole(m, "decal");
+  // ADR 0785 §6.8: an emissive decal fades into fog like a lit sign: the fog's transmittance only, no fog colour.
+  setFogTransmittanceOnly(m, blend === "additive");
   new MycoDecalPlugin(m, blend, fallback, look);
 }
 
@@ -602,9 +622,10 @@ class BabylonDecalBatch implements DecalBatch {
       const mesh = CreateBox(`decals:${this.name}`, { size: 1 }, this.owner.scene);
       mesh.isPickable = false;
       mesh.receiveShadows = false;
-      // ADR 0785 §6.8: no decal draw is fogged. Alpha and multiply decals are part of the surface (the DBuffer), which
-      // its own fog covers; an additive decal's light is not fogged yet (the transmittance-only fog is still to come).
-      mesh.applyFog = false;
+      // ADR 0785 §6.8: alpha and multiply decals are part of the surface (the DBuffer), which its own fog covers. An
+      // additive decal's light is attenuated by the fog and adds no fog colour (its material's fog is transmittance only,
+      // `asDecalMaterial`); with volumetric fog it draws before the apply pass, which attenuates it once.
+      mesh.applyFog = this.look.blend === "additive";
       mesh.alwaysSelectAsActiveMesh = true; // thin instances anywhere: no box culling
       if (this.look.blend !== "additive") {
         // ADR 0785 §6.2: drawn by the DBuffer alone, from its own list: on no layer, so no camera's culling picks it.

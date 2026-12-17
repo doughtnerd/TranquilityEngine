@@ -27,7 +27,7 @@ import { Assets } from "../../scene/Assets";
 import { normalizeAssetPath } from "../../scene/assetPath";
 import { isRenderTexturePath } from "../renderTexture";
 import { CookieAtlas } from "../lights/cookieAtlas";
-import { cookieLevels, type CookieImage, type CookieProjection } from "../lights/cookieTexels";
+import { cookieDecodeSize, cookieLevels, pointCookieSide, type CookieImage, type CookieProjection } from "../lights/cookieTexels";
 import { COOKIE_MAX_SIZE, type CookieRect } from "../lights/cookies";
 
 /** Reads a cookie asset into RGBA8 pixels (rows top to bottom, straight alpha, sRGB as stored). */
@@ -64,8 +64,9 @@ export const decodeCookieImage: CookieDecoder = async (path) => {
   const bytes = await Assets.bytes(path);
   const bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>]), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
   try {
-    const k = Math.min(1, DECODE_MAX / Math.max(bitmap.width, bitmap.height, 1));
-    const width = Math.max(1, Math.round(bitmap.width * k)), height = Math.max(1, Math.round(bitmap.height * k));
+    const size = [0, 0];
+    cookieDecodeSize(bitmap.width, bitmap.height, DECODE_MAX, size);
+    const width = size[0]!, height = size[1]!;
     const ctx = context2d(width, height);
     ctx.drawImage(bitmap, 0, 0, width, height);
     const pixels = ctx.getImageData(0, 0, width, height).data;
@@ -87,6 +88,7 @@ interface CookieKeys {
   readonly spot: string;
   readonly directional: string;
   readonly point: string;
+  readonly area: string;
 }
 
 /** @internal The cookie atlas texture of one Babylon scene (ADR 0785 §2.2). */
@@ -159,8 +161,8 @@ export class BabylonCookieAtlas {
     const image = this.image(file);
     if (!image) return null;
     const key = cookie[projection];
-    // A point light's cube is one octahedral square, as tall as the panorama.
-    const side = Math.min(image.width, image.height);
+    // A point light's cube is one octahedral square (as tall as a panorama, twice a cube's face).
+    const side = pointCookieSide(image.width, image.height);
     const w = projection === "point" ? side : image.width, h = projection === "point" ? side : image.height;
     const rect = allocator.place(key, w, h, frame, this.evicted);
     for (const gone of this.evicted) {
@@ -202,7 +204,7 @@ export class BabylonCookieAtlas {
     let c = this.keys.get(path);
     if (c === undefined) {
       const file = normalizeAssetPath(path);
-      c = isRenderTexturePath(file) ? null : { file, spot: `spot|${file}`, directional: `directional|${file}`, point: `point|${file}` };
+      c = isRenderTexturePath(file) ? null : { file, spot: `spot|${file}`, directional: `directional|${file}`, point: `point|${file}`, area: `area|${file}` };
       this.keys.set(path, c);
     }
     if (!c) this.options.warn("cookie|rendertexture", "a light's cookie is a render texture; render-texture cookies aren't drawn yet, so its light draws without it.");
@@ -228,7 +230,7 @@ export class BabylonCookieAtlas {
   forget(path: string): void {
     const file = normalizeAssetPath(path);
     this.images.delete(file);
-    for (const projection of ["spot", "directional", "point"] as const) {
+    for (const projection of ["spot", "directional", "point", "area"] as const) {
       const key = `${projection}|${file}`;
       this.allocator?.evict(key);
       this.written.delete(key);

@@ -33,6 +33,8 @@ import { sceneDistanceField, sceneDistanceFieldFeed } from "./distanceFieldTask"
 import { sceneGiRules, worldIndirectLighting } from "./distanceFieldRules";
 import { GiMaterialFeed } from "./giMaterialFeed";
 import { setGiLights, type GiSun } from "./giLightFeed";
+import { cookieTable } from "./cookieLights";
+import { COOKIE_ROW_FLOATS } from "../lights/cookieRows";
 import { setLightmapsInactive } from "./lightmapPlugin";
 import { setProbeVolumeSource } from "./probeVolumePlugin";
 
@@ -70,7 +72,7 @@ class SceneGi {
   private field: DistanceField | null = null;
   private materials: GiMaterialFeed | null = null;
   private lights: GiLightTable | null = null;
-  private readonly sun: GiSun = { on: false, direction: [0, 1, 0], irradiance: [0, 0, 0] };
+  private readonly sun: GiSun = { on: false, direction: [0, 1, 0], irradiance: [0, 0, 0], cookieOn: false, cookie: new Float32Array(COOKIE_ROW_FLOATS) };
   private readonly volumes: BaseTexture[] = [];
   private readCounters = false;
   private encodedFrame = -1;
@@ -82,6 +84,8 @@ class SceneGi {
     sunDirection: null as ArrayLike<number> | null,
     sunIrradiance: null as ArrayLike<number> | null,
     sunConeTan: SUN_CONE_TAN,
+    sunCookie: null as ArrayLike<number> | null,
+    cookieAtlas: null as unknown,
     preExposure: 1,
     sky: null as unknown,
     skyIntensity: 1,
@@ -92,6 +96,8 @@ class SceneGi {
   };
   private skySource: unknown = null;
   private skyView: unknown = null;
+  private cookieSource: unknown = null;
+  private cookieView: unknown = null;
 
   constructor(private readonly scene: Scene) {}
 
@@ -119,6 +125,8 @@ class SceneGi {
     this.cut = false;
     f.sunDirection = this.sun.on ? this.sun.direction : null;
     f.sunIrradiance = this.sun.on ? this.sun.irradiance : null;
+    f.sunCookie = this.sun.on && this.sun.cookieOn ? this.sun.cookie! : null;
+    this.readCookies();
     f.readCounters = this.readCounters;
     if (this.readCounters && e._device) f.commands ??= frameCommands(this.scene.getEngine(), e._device);
     this.readSky();
@@ -127,6 +135,17 @@ class SceneGi {
 
   dispose(): void {
     this.rebuild(null, null);
+  }
+
+  /** The cookie atlas the lights' and the sun's cookie rows point into (ADR 0785 §2.4, T23): its GPU view, or null. */
+  private readCookies(): void {
+    const internal = cookieTable(this.scene).atlas?.getInternalTexture() as unknown as { _hardwareTexture?: { underlyingResource?: { createView(d?: unknown): unknown } } | null } | null | undefined;
+    const gpu = internal?._hardwareTexture?.underlyingResource ?? null;
+    if (gpu !== this.cookieSource) {
+      this.cookieSource = gpu;
+      this.cookieView = gpu ? gpu.createView() : null;
+    }
+    this.frame.cookieAtlas = this.cookieView;
   }
 
   /** The scene's environment as the probes' sky: its cube's GPU view, RGBD or not, its intensity, a blurred mip. */

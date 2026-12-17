@@ -197,7 +197,7 @@ fn giDebugView(@builtin(global_invocation_id) id: vec3u) {
   } else if (mode == GI_DEBUG_REFLECTION_RAYS) {
     let s = giPixelAt(id.xy);
     if (!s.sky) {
-      if (giReflectionTraces(s.roughness, view.maxRoughness, s.sky)) {
+      if (giReflectionTraces(s.roughness, view.maxRoughness, s.sky, s.planar)) {
         colour = select(vec3f(0.0, 0.35, 0.0), vec3f(0.0, 1.0, 0.0), textureLoad(reflectionTex, px, 0).a >= 0.0);
       } else {
         colour = vec3f(0.6, 0.0, 0.0);

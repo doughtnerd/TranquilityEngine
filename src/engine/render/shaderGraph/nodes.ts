@@ -43,6 +43,8 @@ export interface PortDef {
   subsurfaceOnly?: boolean;
   /** Output node: only for Sprite Lit graphs (ADR 0415). */
   spriteLitOnly?: boolean;
+  /** Output node: only for decal graphs (ADR 0785 §6.7), which take the lit ports (no vertex offset) and these. */
+  decalOnly?: boolean;
   /** Output node: only for fog graphs (ADR 0676), which take these and Emission. */
   fogOnly?: boolean;
   /** Output node: only applied when connected (or, for alpha clip, when above 0). */
@@ -224,6 +226,14 @@ export const OUTPUT_INPUTS: readonly PortDef[] = [
   { ...float("lobeMix", "Lobe Mix", 0.15), skinOnly: true },
   // ADR 0785 §5.2: a subsurface graph's mask (how much of the blur applies, 0–1, per pixel); with skin's Thickness.
   { ...float("subsurfaceMask", "Subsurface Mask", 1), subsurfaceOnly: true },
+  // ADR 0785 §6.7: a decal graph's occlusion (the DBuffer's mask plane carries it), and how much of each output it lays
+  // over the surface (0–1, times its alpha and fades: HDRP's Affect options). Metal, AO and smoothness share the mask
+  // plane's one weight, so they share Mask Opacity. Emission Opacity scales what an additive decal emits.
+  { ...float("decalAo", "Ambient Occlusion", 1), decalOnly: true },
+  { ...float("baseColorOpacity", "Base Color Opacity", 1), decalOnly: true },
+  { ...float("normalOpacity", "Normal Opacity", 1), decalOnly: true },
+  { ...float("maskOpacity", "Mask Opacity", 1), decalOnly: true },
+  { ...float("emissionOpacity", "Emission Opacity", 1), decalOnly: true },
   // ADR 0691 §4: an eye graph's refraction: the eye UV it starts from (centre the pupil; the mesh UV unconnected), the
   // iris plane's depth behind the cornea (mm), the cornea's index and the limbal ring's width (iris radii). UV reads
   // in the rest of the graph see the refracted UV inside the cornea. The defaults are the eye shader's.
@@ -278,11 +288,13 @@ export function outputPorts(target: ShaderGraphTarget): PortDef[] {
     if (p.skinOnly) return target === "skin" || target === "eye";
     if (p.eyeOnly) return target === "eye";
     if (p.subsurfaceOnly) return target === "subsurface";
+    if (p.decalOnly) return target === "decal";
+    if (target === "decal" && (p.vertex || p.id === "refraction")) return false; // a decal is a box over the surface
     if (p.spriteLitOnly) return target === "sprite-lit";
-    if (p.id === "normal") return target === "lit" || target === "physical" || target === "hair" || target === "skin" || target === "eye" || target === "subsurface" || target === "sprite-lit";
+    if (p.id === "normal") return target === "lit" || target === "physical" || target === "hair" || target === "skin" || target === "eye" || target === "subsurface" || target === "decal" || target === "sprite-lit";
     if (p.id === "refraction") return target === "lit" || target === "physical" || target === "unlit";
     if (p.id === "emission" && target === "hair") return true; // hair takes emission and the normal, not metalness or roughness
-    if (p.litOnly) return target === "lit" || target === "physical" || target === "skin" || target === "eye" || target === "subsurface";
+    if (p.litOnly) return target === "lit" || target === "physical" || target === "skin" || target === "eye" || target === "subsurface" || target === "decal";
     if (p.vertex && sprite) return false; // 2D draws have no vertex stage of their own to offset
     return true;
   });

@@ -32,7 +32,8 @@
  * **The atlas**: one slot per view, one sampler for every probe, so receivers stay inside WebGL2's sixteen. One or two
  * columns (three and four views make a 2 × 2 grid: four full-size 4K views fit in 8192); each slot padded to a multiple
  * of its coarsest mip's texel, so a mip never averages two slots; transparent black outside what was drawn. Mips are
- * the GPU's box chain (`generateMipmaps`), not §1.2's separable Gaussian: see the build log.
+ * the GPU's box chain (`generateMipmaps`); §1.2's Gaussian is applied where receivers read them (`mycoPlanarTap`,
+ * `render/planarSample.ts`).
  *
  * Nothing is allocated per frame once the probes and cameras are known.
  *
@@ -137,6 +138,8 @@ interface ProbeState {
   /** Its rectangle's corners, world space (x, y, z × 4). */
   readonly corners: Float32Array;
   readonly slab: { worldToLocal: Float32Array; halfWidth: number; halfHeight: number; influenceDepth: number };
+  /** The visible meshes whose bounds meet its slab this frame (its receivers; the list kept, refilled). */
+  readonly receivers: AbstractMesh[];
 }
 
 /** A view slot of one camera: its tasks and what it holds. */
@@ -330,7 +333,7 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
       let s = this.probes.get(p);
       if (!s) {
         const worldToLocal = new Float32Array(16);
-        s = { component: p, live: false, enables: 0, worldToLocal, plane: [0, 0, 1, 0], corners: new Float32Array(12), slab: { worldToLocal, halfWidth: 0, halfHeight: 0, influenceDepth: 0 } };
+        s = { component: p, live: false, enables: 0, worldToLocal, plane: [0, 0, 1, 0], corners: new Float32Array(12), slab: { worldToLocal, halfWidth: 0, halfHeight: 0, influenceDepth: 0 }, receivers: [] };
         this.probes.set(p, s);
       }
       const live = p.isActiveAndEnabled && p.size.x > 0 && p.size.y > 0;
@@ -395,8 +398,12 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     }
   }
 
-  /** §6.6: the planar-receiver geometry flag on each mesh whose bounds meet a live probe's slab. */
+  /**
+   * §6.6: the planar-receiver geometry flag on each mesh whose bounds meet a live probe's slab; and each probe's
+   * receivers (§1.5), the visible ones of them, which its receiver share is measured over.
+   */
   private flagReceivers(): void {
+    for (let j = 0; j < this.live.length; j++) this.live[j].receivers.length = 0;
     if (this.live.length === 0 && this.flagged.size === 0) return;
     const meshes = this.scene.meshes;
     for (let i = 0; i < meshes.length; i++) {
@@ -410,7 +417,12 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
         BOX_MAX[0] = box.maximumWorld.x;
         BOX_MAX[1] = box.maximumWorld.y;
         BOX_MAX[2] = box.maximumWorld.z;
-        for (let j = 0; j < this.live.length && !takes; j++) takes = takesProbe(this.live[j].slab as PlanarSlab, BOX_MIN, BOX_MAX);
+        const shown = mesh.isEnabled() && mesh.isVisible && mesh.visibility > 0;
+        for (let j = 0; j < this.live.length; j++) {
+          if (!takesProbe(this.live[j].slab as PlanarSlab, BOX_MIN, BOX_MAX)) continue;
+          takes = true;
+          if (shown) this.live[j].receivers.push(mesh);
+        }
       }
       if (takes === this.flagged.has(mesh)) continue;
       setMeshGeometryFlag(mesh, GEOMETRY_FLAG_PLANAR_RECEIVER, takes);
@@ -777,7 +789,8 @@ function unit(x: number, y: number, z: number, fx: number, fy: number, fz: numbe
 /**
  * How `camera` (its view-projection `vp`, eye `eye`) sees `probe` (§1.5): in view unless every corner of the rectangle is
  * past one side of the frustum; facing when the eye is in front of the mirror; its area the share of the screen its
- * corners' box covers (all of it when a corner is behind the eye). The receivers' share isn't measured: 1.
+ * corners' box covers (all of it when a corner is behind the eye); its receivers' share the part of that box their
+ * bounds' screen boxes cover (`receiverShare`).
  */
 function see(probe: ProbeState, vp: ArrayLike<number>, eye: { x: number; y: number; z: number }, out: { inView: boolean; facesCamera: boolean; screenArea: number; receiverShare: number }): void {
   const pl = probe.plane;
@@ -812,9 +825,45 @@ function see(probe: ProbeState, vp: ArrayLike<number>, eye: { x: number; y: numb
   }
   if (behind > 0) {
     out.screenArea = 1;
+    out.receiverShare = receiverShare(probe.receivers, vp, -1, 1, -1, 1);
     return;
   }
-  const w = Math.min(maxX, 1) - Math.max(minX, -1);
-  const h = Math.min(maxY, 1) - Math.max(minY, -1);
+  const x0 = Math.max(minX, -1), x1 = Math.min(maxX, 1), y0 = Math.max(minY, -1), y1 = Math.min(maxY, 1);
+  const w = x1 - x0;
+  const h = y1 - y0;
   out.screenArea = w > 0 && h > 0 ? (w * h) / 4 : 0;
+  out.receiverShare = out.screenArea > 0 ? receiverShare(probe.receivers, vp, x0, x1, y0, y1) : 0;
+}
+
+/**
+ * §1.5's receiver share, measured on the CPU this frame: the share of the probe's screen box (`x0…x1`, `y0…y1`, NDC)
+ * that its receivers' bounding boxes cover on screen (summed, at most 1; a receiver with a corner behind the eye covers
+ * all of it). The ADR measures last frame's receiver pixels; boxes need no read-back and no extra pass, and see through
+ * occluders (a hidden receiver counts as seen). A probe without receivers in view has 0, so it ranks last.
+ */
+function receiverShare(receivers: readonly AbstractMesh[], vp: ArrayLike<number>, x0: number, x1: number, y0: number, y1: number): number {
+  const box = (x1 - x0) * (y1 - y0);
+  let covered = 0;
+  for (let r = 0; r < receivers.length && covered < box; r++) {
+    const corners = receivers[r].getBoundingInfo().boundingBox.vectorsWorld;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, behind = false;
+    for (let i = 0; i < corners.length; i++) {
+      const { x, y, z } = corners[i];
+      const cw = x * vp[3] + y * vp[7] + z * vp[11] + vp[15];
+      if (cw <= 1e-6) {
+        behind = true;
+        break;
+      }
+      const nx = (x * vp[0] + y * vp[4] + z * vp[8] + vp[12]) / cw;
+      const ny = (x * vp[1] + y * vp[5] + z * vp[9] + vp[13]) / cw;
+      if (nx < minX) minX = nx;
+      if (nx > maxX) maxX = nx;
+      if (ny < minY) minY = ny;
+      if (ny > maxY) maxY = ny;
+    }
+    if (behind) return 1;
+    const w = Math.min(maxX, x1) - Math.max(minX, x0), h = Math.min(maxY, y1) - Math.max(minY, y0);
+    if (w > 0 && h > 0) covered += w * h;
+  }
+  return box > 0 ? Math.min(1, covered / box) : 0;
 }

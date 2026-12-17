@@ -8,7 +8,7 @@ import { REFLECTION_RAY_RULES } from "./reflectionRays";
 
 const rules = shaderSource(REFLECTION_RAY_RULES, REFLECTION_DENOISE_RULES).js();
 const f = <T extends (...a: never[]) => unknown>(name: string) => rules.fn(name) as unknown as T;
-const traces = f<(roughness: number, max: number, sky: boolean) => boolean>("giReflectionTraces");
+const traces = f<(roughness: number, max: number, sky: boolean, planar: boolean) => boolean>("giReflectionTraces");
 const quarter = f<(x: number, y: number, frame: number) => boolean>("giQuarterTraces");
 const sample = f<(ve: number[], alpha: number, u1: number, u2: number) => number[]>("giSampleVndf");
 const vndfPdf = f<(ve: number[], h: number[], alpha: number) => number>("giVndfPdf");
@@ -26,10 +26,10 @@ const reflect = (v: number[], h: number[]) => {
 
 describe("traced reflections' rules (ADR 0784 §7)", () => {
   it("traces pixels at or below the roughness limit, not the sky; at quarter rate each pixel of a 2 × 2 once in four frames (T43)", () => {
-    expect(traces(0.1, 0.4, false)).toBe(true);
-    expect(traces(0.4, 0.4, false)).toBe(true);
-    expect(traces(0.41, 0.4, false)).toBe(false);
-    expect(traces(0.1, 0.4, true)).toBe(false);
+    expect(traces(0.1, 0.4, false, false)).toBe(true);
+    expect(traces(0.4, 0.4, false, false)).toBe(true);
+    expect(traces(0.41, 0.4, false, false)).toBe(false);
+    expect(traces(0.1, 0.4, true, false)).toBe(false);
     for (let y = 0; y < 2; y++)
       for (let x = 0; x < 2; x++) {
         let n = 0;
@@ -41,6 +41,11 @@ describe("traced reflections' rules (ADR 0784 §7)", () => {
       for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) if (quarter(x, y, frame)) n++;
       expect(n).toBe(1);
     }
+  });
+
+  it("traces no ray at a planar probe's receiver, however smooth (ADR 0785 §1.4, T24)", () => {
+    expect(traces(0, 0.4, false, true)).toBe(false);
+    expect(traces(0.2, 0.4, false, true)).toBe(false);
   });
 
   it("samples visible normals that face the eye and reflect into the upper hemisphere, at the rate its pdf says (T43)", () => {

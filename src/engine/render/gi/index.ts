@@ -85,6 +85,12 @@ export interface GiFrame {
   readonly sunIrradiance: ArrayLike<number> | null;
   /** The sun's angular radius' tangent (the field shadow ray's cone). */
   readonly sunConeTan: number;
+  /**
+   * The sun's cookie row (`lights/cookieRows.ts`, 20 floats; ADR 0785 §2.4, T23), or null without one, and the cookie
+   * atlas its rows and the lights' point into (a 2D texture view with mips, the device's own object; null: none).
+   */
+  readonly sunCookie?: ArrayLike<number> | null;
+  readonly cookieAtlas?: unknown;
   /** The exposure the frame's lighting is pre-multiplied by (0707). */
   readonly preExposure: number;
   /** The environment the sky reads: a cube texture view with mips (the device's own object), or null for black. */

@@ -12,16 +12,25 @@
  * - spot: clamp to the edge;
  * - directional: wrap (it tiles, §2.3);
  * - point: the octahedral fold (across an edge the map continues mirrored, `(w + k, j) ↔ (w − 1 − k, h − 1 − j)`), and
- *   the image is read as an equirectangular panorama (longitude about +Y from +Z, latitude up), drawn into the
- *   octahedral square (§2.2: the `cookie` field takes 2D textures, so a point light's "cube" comes as a panorama).
+ *   the image is a cube, drawn into the octahedral square (§2.2). The `cookie` field takes 2D textures, so the cube comes
+ *   laid out in one image, told apart by its aspect ratio as Unity's cubemap importer does (Mapping: Auto): 6 : 1 and
+ *   1 : 6 are six faces in a row or a column (+X, −X, +Y, −Y, +Z, −Z), 4 : 3 a horizontal cross (−X, +Z, +X, −Z across
+ *   the middle, +Y above +Z, −Y below), 3 : 4 a vertical cross (−Z below −Y, turned half a turn); any other is an
+ *   equirectangular panorama (longitude about +Y from +Z, latitude up). A face is read as seen from inside the cube, +Y
+ *   up (the usual cube-map face orientation), bilinear within the face.
+ * - area: clamp to the edge, as a spot; the rectangle emits the image as drawn, seen from in front.
  *
  * **Mips.** The atlas's own mip grid: level k's texel i covers level-0 texels `[i·2ᵏ, (i+1)·2ᵏ)`, whatever the slot's
  * alignment, and is the mean of the four level k−1 texels under it (in linear light). Only texels wholly inside the
  * cookie's slot are written, so a neighbour's texels are never touched; down to the rectangle's last mip
- * (`CookieRect.mips`, where its shorter side is `COOKIE_MIN_MIP_SIZE`).
+ * (`CookieRect.mips`, where its shorter side is `COOKIE_MIN_MIP_SIZE`). An area cookie's levels are prefiltered instead
+ * (§2.2): each is a Gaussian of the one before (the separable binomial [1 3 3 1] / 8 over the 4 × 4 texels around the
+ * 2 × 2 under it, clamped to the slot), so a level is the image blurred by about its texel's size, the filtered fetch
+ * textured LTC needs (Heitz and Hill 2016 §6).
  *
  * References: HDRP's cookie atlas (HDRP Asset: Cookies, 2D Atlas Size, Last Valid Mip); Cigolle et al. 2014 (octahedral
- * maps, their edge fold).
+ * maps, their edge fold); Heitz and Hill 2016, "Real-Time Area Lighting: a Journey from Research to Production", §6
+ * (prefiltered textures for textured LTC).
  */
 import { linearToSrgb, srgbToLinear } from "../../core/colorSpace";
 import { COOKIE_BORDER, pointCookieDirection, type CookieRect } from "./cookies";
@@ -34,7 +43,7 @@ export interface CookieImage {
 }
 
 /** How a cookie is projected, which sets its border's addressing (see the module). */
-export type CookieProjection = "spot" | "directional" | "point";
+export type CookieProjection = "spot" | "directional" | "point" | "area";
 
 /** One mip level's texels to write: atlas texel coordinates at that level, RGBA8 sRGB, rows bottom to top. */
 export interface CookieLevel {
@@ -89,18 +98,130 @@ function bilinear(img: CookieImage, px: number, py: number, wrapX: boolean, out:
 const acc = [0, 0, 0];
 const dir = [0, 0, 0];
 
+/** How a point cookie's image holds its cube (see the module): a panorama, or faces of this many columns and rows. */
+interface CubeLayout {
+  readonly columns: number;
+  readonly rows: number;
+  /** Each face's (column, row, turned half a turn), in the order +X, −X, +Y, −Y, +Z, −Z; empty for a panorama. */
+  readonly faces: readonly (readonly [number, number, boolean])[];
+}
+
+const PANORAMA: CubeLayout = { columns: 1, rows: 1, faces: [] };
+const STRIP_H: CubeLayout = { columns: 6, rows: 1, faces: [0, 1, 2, 3, 4, 5].map((i) => [i, 0, false] as const) };
+const STRIP_V: CubeLayout = { columns: 1, rows: 6, faces: [0, 1, 2, 3, 4, 5].map((i) => [0, i, false] as const) };
+const CROSS_H: CubeLayout = { columns: 4, rows: 3, faces: [[2, 1, false], [0, 1, false], [1, 0, false], [1, 2, false], [1, 1, false], [3, 1, false]] };
+const CROSS_V: CubeLayout = { columns: 3, rows: 4, faces: [[2, 1, false], [0, 1, false], [1, 0, false], [1, 2, false], [1, 1, false], [1, 3, true]] };
+
+/** The layout an image of `width × height` holds, by its aspect ratio. */
+function cubeLayout(width: number, height: number): CubeLayout {
+  if (width === 6 * height) return STRIP_H;
+  if (height === 6 * width) return STRIP_V;
+  if (3 * width === 4 * height) return CROSS_H;
+  if (4 * width === 3 * height) return CROSS_V;
+  return PANORAMA;
+}
+
+/**
+ * The size to decode an image of `width × height` at: scaled to fit `max` a side, or for a cube layout its faces to
+ * `max / 2` a side (its octahedral square is twice a face), keeping the layout's exact ratio (whole faces), so a decoded
+ * cube is still read as one. Writes `out[0..1]`.
+ */
+export function cookieDecodeSize(width: number, height: number, max: number, out: number[]): void {
+  const layout = cubeLayout(width, height);
+  if (layout === PANORAMA) {
+    const k = Math.min(1, max / Math.max(width, height, 1));
+    out[0] = Math.max(1, Math.round(width * k));
+    out[1] = Math.max(1, Math.round(height * k));
+    return;
+  }
+  const f = Math.max(1, Math.min(width / layout.columns, Math.floor(max / 2)));
+  out[0] = f * layout.columns;
+  out[1] = f * layout.rows;
+}
+
+/**
+ * The side of a point cookie's octahedral square for an image of `width × height` (before the atlas caps it at
+ * `COOKIE_MAX_SIZE`): a panorama's height (its texels a radian, about), or twice a cube's face (an octahedral square of
+ * side 2f holds about a cube of face f's texels).
+ */
+export function pointCookieSide(width: number, height: number): number {
+  const layout = cubeLayout(width, height);
+  return layout === PANORAMA ? Math.min(width, height) : 2 * (width / layout.columns);
+}
+
+/**
+ * The cube face of direction `d` and where on it, as a cube map reads it (the major axis picks the face; `s` across it,
+ * `t` down it, both 0–1, as seen from inside with +Y up): face index (+X, −X, +Y, −Y, +Z, −Z) into `face[0]`, s, t into
+ * `face[1..2]`.
+ */
+function cubeFace(d: readonly number[], face: number[]): void {
+  const x = d[0]!, y = d[1]!, z = d[2]!;
+  const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
+  let f: number, sc: number, tc: number, ma: number;
+  if (ax >= ay && ax >= az) {
+    f = x >= 0 ? 0 : 1;
+    sc = x >= 0 ? -z : z;
+    tc = -y;
+    ma = ax;
+  } else if (ay >= az) {
+    f = y >= 0 ? 2 : 3;
+    sc = x;
+    tc = y >= 0 ? z : -z;
+    ma = ay;
+  } else {
+    f = z >= 0 ? 4 : 5;
+    sc = z >= 0 ? x : -x;
+    tc = -y;
+    ma = az;
+  }
+  face[0] = f;
+  face[1] = (sc / Math.max(ma, 1e-9) + 1) / 2;
+  face[2] = (tc / Math.max(ma, 1e-9) + 1) / 2;
+}
+
+const face = [0, 0, 0];
+
+/** Bilinear read of face (s, t) (`t` down) of a cube laid out as `layout`, clamped inside the face. */
+function cubeRead(img: CookieImage, layout: CubeLayout, d: readonly number[], out: number[]): void {
+  cubeFace(d, face);
+  const [col, row, turned] = layout.faces[face[0]!]!;
+  const fw = img.width / layout.columns, fh = img.height / layout.rows;
+  const s = turned ? 1 - face[1]! : face[1]!, t = turned ? 1 - face[2]! : face[2]!;
+  const fx = Math.min(fw - 1, Math.max(0, s * fw - 0.5)), fy = Math.min(fh - 1, Math.max(0, t * fh - 0.5));
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const tx = fx - x0, ty = fy - y0;
+  out[0] = out[1] = out[2] = 0;
+  for (let j = 0; j < 2; j++) {
+    for (let i = 0; i < 2; i++) {
+      texel(img, col * fw + Math.min(fw - 1, x0 + i), row * fh + Math.min(fh - 1, y0 + j), corner);
+      const w = (i ? tx : 1 - tx) * (j ? ty : 1 - ty);
+      out[0] += corner[0]! * w;
+      out[1] += corner[1]! * w;
+      out[2] += corner[2]! * w;
+    }
+  }
+}
+
 /**
  * The rectangle's own texels at level 0 (`width × height`, linear premultiplied RGB, rows bottom to top): the image
- * resampled, or for a point light the panorama drawn as octahedral (2 × 2 samples a texel).
+ * resampled, or for a point light its cube drawn as octahedral (2 × 2 samples a texel).
  */
 function rectTexels(img: CookieImage, projection: CookieProjection, width: number, height: number): Float32Array {
   const out = new Float32Array(width * height * 3);
   if (projection === "point") {
+    const layout = cubeLayout(img.width, img.height);
     for (let j = 0; j < height; j++) {
       for (let i = 0; i < width; i++) {
         acc[0] = acc[1] = acc[2] = 0;
         for (let s = 0; s < 4; s++) {
           pointCookieDirection((i + 0.25 + 0.5 * (s & 1)) / width, (j + 0.25 + 0.5 * (s >> 1)) / height, dir);
+          if (layout !== PANORAMA) {
+            cubeRead(img, layout, dir, tap);
+            acc[0] += tap[0]!;
+            acc[1] += tap[1]!;
+            acc[2] += tap[2]!;
+            continue;
+          }
           const lon = Math.atan2(dir[0]!, dir[2]!), lat = Math.asin(Math.max(-1, Math.min(1, dir[1]!)));
           const u = 0.5 + lon / (2 * Math.PI), v = 0.5 + lat / Math.PI;
           bilinear(img, u * img.width, (1 - v) * img.height, true, tap);
@@ -143,7 +264,7 @@ function rectTexels(img: CookieImage, projection: CookieProjection, width: numbe
 
 /** Rectangle texel (i, j), possibly outside it, to the one its border repeats, by the projection's addressing; into `at`. */
 function address(projection: CookieProjection, i: number, j: number, w: number, h: number, at: number[]): void {
-  if (projection === "spot") {
+  if (projection === "spot" || projection === "area") {
     at[0] = i < 0 ? 0 : i >= w ? w - 1 : i;
     at[1] = j < 0 ? 0 : j >= h ? h - 1 : j;
   } else if (projection === "directional") {
@@ -187,7 +308,8 @@ export function cookieLevels(image: CookieImage, projection: CookieProjection, r
       prev[d + 2] = own[s + 2]!;
     }
   }
-  let px0 = sx, py0 = sy, pw = sw;
+  let px0 = sx, py0 = sy, pw = sw, ph = sh;
+  const gaussian = projection === "area";
   const levels: CookieLevel[] = [encode(0, px0, py0, pw, sh, prev)];
   for (let k = 1; k < rect.mips; k++) {
     const step = 1 << k;
@@ -202,6 +324,10 @@ export function cookieLevels(image: CookieImage, projection: CookieProjection, r
         // The four level k−1 texels under it, inside the previous level's range (it is wholly inside the slot too).
         const cx = 2 * (x0 + x) - px0, cy = 2 * (y0 + y) - py0;
         const d = (y * lw + x) * 3;
+        if (gaussian) {
+          gaussianTexel(prev, pw, ph, cx, cy, next, d);
+          continue;
+        }
         for (let c = 0; c < 3; c++) {
           next[d + c] =
             (prev[(cy * pw + cx) * 3 + c]! + prev[(cy * pw + cx + 1) * 3 + c]! + prev[((cy + 1) * pw + cx) * 3 + c]! + prev[((cy + 1) * pw + cx + 1) * 3 + c]!) / 4;
@@ -213,8 +339,30 @@ export function cookieLevels(image: CookieImage, projection: CookieProjection, r
     px0 = x0;
     py0 = y0;
     pw = lw;
+    ph = lh;
   }
   return levels;
+}
+
+/** The binomial weights of an area cookie's mip step (see the module): a Gaussian of about one texel of the new level. */
+const BINOMIAL = [1 / 8, 3 / 8, 3 / 8, 1 / 8] as const;
+
+/**
+ * An area cookie's level-k texel over the 2 × 2 level k−1 texels at (cx, cy) of `prev` (`pw × ph`): the separable
+ * [1 3 3 1] / 8 kernel over the 4 × 4 around them, clamped to the level's texels (wholly inside the slot), into `out[d…]`.
+ */
+function gaussianTexel(prev: Float32Array, pw: number, ph: number, cx: number, cy: number, out: Float32Array, d: number): void {
+  out[d] = out[d + 1] = out[d + 2] = 0;
+  for (let b = 0; b < 4; b++) {
+    const y = Math.min(ph - 1, Math.max(0, cy - 1 + b));
+    for (let a = 0; a < 4; a++) {
+      const x = Math.min(pw - 1, Math.max(0, cx - 1 + a));
+      const w = BINOMIAL[a]! * BINOMIAL[b]!, s = (y * pw + x) * 3;
+      out[d] += prev[s]! * w;
+      out[d + 1] += prev[s + 1]! * w;
+      out[d + 2] += prev[s + 2]! * w;
+    }
+  }
 }
 
 /** A level's linear texels as RGBA8 sRGB, alpha 1. */

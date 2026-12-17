@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MycoAreaLight, setAreaShapes } from "../render/babylon/areaLightShapes";
 import { provideAreaLightTables } from "../render/babylon/areaLightTables";
 import { COOKIE_LOOKUP, COOKIE_ROW_FLOATS, MycoCookiePlugin, setCookieLights, writeCookieRow, type CookieLightPose } from "../render/babylon/cookieLights";
+import { AREA_COOKIE_LOOKUP } from "../render/lights/cookieRows";
 import "../render/babylon/contactShadowMaterial"; // owns the `lightShadow` point the cookie statement rides on
 import { cookieAtlasUv, directionalCookieUv, pointCookieUv, spotCookieUv, type CookieRect } from "../render/lights/cookies";
 import { nullEngine, shaderText } from "./pbrShaderSource";
@@ -80,6 +81,44 @@ describe("light cookies in lit materials (ADR 0785 §2.4)", () => {
         // No atlas (a tier without cookies): compiled out again.
         setCookieLights(scene, null, [spot], rows, 1);
         expect((await shaderText(new PBRMaterial("none", scene), box)).defines).not.toContain("MYCO_COOKIES");
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+  }
+
+  for (const language of LANGUAGES) for (const ubo of [false, true]) {
+    it(`emits a rectangle area light's cookie through its own textured LTC fetch, per lobe, in ${language}${ubo ? " with uniform buffers" : ""}`, async () => {
+      const engine = nullEngine(language);
+      if (ubo) Object.defineProperty(engine, "supportsUniformBuffers", { get: () => true });
+      const scene = new Scene(engine);
+      try {
+        provideAreaLightTables(scene);
+        const panel = new MycoAreaLight("panel", new Vector3(0, 2, 0), 1, 1, scene);
+        new SpotLight("spot", new Vector3(0, 2, 0), new Vector3(0, -1, 0), 1, 2, scene);
+        const box = CreateBox("box", { size: 1 }, scene);
+        const atlas = RawTexture.CreateRGBATexture(new Uint8Array(4).fill(255), 1, 1, scene);
+        const rows = new Float32Array(COOKIE_ROW_FLOATS);
+        writeCookieRow(rows, 0, pose("area"), { x: 4, y: 4, width: 64, height: 64, mips: 5 }, 1024);
+        setCookieLights(scene, atlas, [panel], rows, 1);
+        const f = (await shaderText(new PBRMaterial("m", scene), box)).fragment;
+        const data = ubo ? "light0.vLightData" : "vLightData0";
+        const table = language === "wgsl" ? "uniforms.mycoCookies" : "mycoCookies";
+        // Light 0 is the area light: each lobe scaled by the cookie where it falls on the rectangle, before its shadow.
+        const diffuse = f.indexOf(`info.diffuse *= mycoAreaCookie(${data}.xyz - `);
+        expect(diffuse).toBeGreaterThan(0);
+        expect(f.slice(diffuse, f.indexOf(";", diffuse))).toContain(", 0.0, ");
+        const specular = f.indexOf(`info.specular *= mycoAreaCookie(${data}.xyz - `);
+        expect(specular).toBeGreaterThan(diffuse);
+        expect(f.slice(specular, f.indexOf(";", specular))).toContain(", 1.0, ");
+        expect(specular).toBeLessThan(f.slice(specular).search(/aggShadow\s*\+=\s*shadow/) + specular);
+        expect(f.lastIndexOf("mycoCkT1 = ", diffuse)).toBeGreaterThan(f.lastIndexOf("computeAreaPreLightingInfo", diffuse));
+        // Light 1, the spot, takes the projector read; the area fetch is only the area light's.
+        expect(f).toContain(`mycoCookie(${table}[1 * 5 + 0]`);
+        // Its definition, and the two lobes at each place Babylon adds a light's shadow.
+        expect(f.split("mycoAreaCookie(").length - 1).toBe(1 + 2 * [...f.matchAll(/aggShadow\s*\+=\s*shadow\s*;/g)].length);
+        expect(strandedSemicolons(f)).toBe(0);
       } finally {
         scene.dispose();
         engine.dispose();
@@ -190,6 +229,55 @@ describe("the cookie read's maths (ADR 0785 §2.3)", () => {
     expect(read(p, [0.5, 0.5, 0], [4, 0, 0], [0, 4, 0])[2]).toBeCloseTo(2, 5);
     expect(read(p, [0.5, 0.5, 0], [64, 0, 0], [0, 64, 0])[2]).toBe(rect.mips - 1);
     expect(read(p, [0.5, 0.5, 0], [0.01, 0, 0], [0, 0.01, 0])[2]).toBe(0);
+  });
+
+  it("reads an area light's row (in the fog and GI) as the cookie's mean: its last level at the centre", () => {
+    expect(read(pose("area"), [3, -1, 7], [1, 0, 0], [0, 1, 0])).toEqual([...atlasAt([0.5, 0.5]), rect.mips - 1, 1]);
+  });
+});
+
+describe("an area light's textured fetch (ADR 0785 §2.4, Heitz and Hill 2016 §6)", () => {
+  const js = AREA_COOKIE_LOOKUP.js();
+  const uvOf = js.fn("mycoAreaCookieUv") as (...a: unknown[]) => number[];
+  const lookup = js.fn("mycoAreaCookieLookup") as (...a: unknown[]) => number[];
+  const I = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; // KM3 takes columns
+  const rect: CookieRect = { x: 100, y: 200, width: 64, height: 32, mips: 4 };
+  const row = new Float32Array(COOKIE_ROW_FLOATS);
+  writeCookieRow(row, 0, pose("area"), rect, 1024);
+  const r = (k: number) => [...row.subarray(k * 4, k * 4 + 4)];
+  // A 2 × 2 m panel 1 m above the shading point, facing down at it (half-edges w along +X, h along +Y).
+  const w: V3 = [1, 0, 0], h: V3 = [0, 1, 0];
+
+  it("finds the point of the rectangle nearest the shading point, in its (u, v), and the lobe's footprint", () => {
+    const [u, v, foot] = uvOf(I, [0, 0, 1], w, h);
+    expect([u, v]).toEqual([0.5, 0.5]);
+    expect(foot).toBeCloseTo(1 / 2, 6); // distance 1 over √(area 4)
+    const side = uvOf(I, [-0.5, 0.5, 1], w, h); // the centre half a metre to the −X, half to the +Y
+    expect(side[0]).toBeCloseTo(0.75, 6);
+    expect(side[1]).toBeCloseTo(0.25, 6);
+    expect(uvOf(I, [0, 0, 4], w, h)[2]).toBeCloseTo(2, 6); // farther: a wider footprint
+  });
+
+  it("reads the diffuse lobe at the identity frame and the specular at the LTC lobe, at the footprint's level, clamped to the rectangle", () => {
+    const n: V3 = [0, 0, 1], view: V3 = [0, 0, 1];
+    const t1 = [1, 0, 0, 1];
+    const near = lookup([0, 0, 0.1], w, h, n, view, t1, 0, r(0), r(2), r(3));
+    const at = [0, 0];
+    cookieAtlasUv([0.5, 0.5], rect, 1024, at);
+    expect(near[0]).toBeCloseTo(at[0]!, 6);
+    expect(near[1]).toBeCloseTo(at[1]!, 6);
+    expect(near[2]).toBeCloseTo(Math.log2(0.05 * 64), 5);
+    expect(lookup([0, 0, 0.01], w, h, n, view, t1, 0, r(0), r(2), r(3))[2]).toBe(0);
+    expect(lookup([0, 0, 50], w, h, n, view, t1, 0, r(0), r(2), r(3))[2]).toBe(rect.mips - 1);
+    // Far off the panel's side the lobe sees its edge.
+    const off = lookup([30, 0, 1], w, h, n, view, t1, 0, r(0), r(2), r(3));
+    cookieAtlasUv([0, 0.5], rect, 1024, at);
+    expect(off[0]).toBeCloseTo(at[0]!, 4);
+    // A sharp specular lobe (LTC1's matrix, diag(1, 1, α) up to scale for a mirror-like lobe) reads a narrower
+    // footprint than the diffuse one; the diffuse read ignores LTC1.
+    const sharp = [1, 0, 0, 0.25];
+    expect(lookup([0, 0, 0.2], w, h, n, view, sharp, 1, r(0), r(2), r(3))[2]).toBeCloseTo(Math.log2(0.025 * 64), 5);
+    expect(lookup([0, 0, 0.2], w, h, n, view, sharp, 0, r(0), r(2), r(3))[2]).toBeCloseTo(Math.log2(0.1 * 64), 5);
   });
 });
 

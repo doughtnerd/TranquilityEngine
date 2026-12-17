@@ -1284,7 +1284,7 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
       const mesh = new Mesh("m", scene);
       mesh.material = m;
       plugin.prepareDefines(d, scene, mesh);
-      return d;
+      return { MYCO_HEIGHT_FOG: d.MYCO_HEIGHT_FOG, MYCO_FOG_VOLUMES: d.MYCO_FOG_VOLUMES, MYCO_VOLUMETRIC_FOG: d.MYCO_VOLUMETRIC_FOG }; // the three this test is about
     };
     setHeightFog(scene, { on: true, density: 0.1, base: 0, falloff: 0.5, color: [1, 1, 1] });
     expect(definesOf(opaque)).toEqual({ MYCO_HEIGHT_FOG: true, MYCO_FOG_VOLUMES: true, MYCO_VOLUMETRIC_FOG: false });
