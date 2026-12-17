@@ -755,3 +755,22 @@
 - **Laptop:** `npm run bench:nightcity -- --station shadows --update-baseline` and `--station lights
   --update-baseline` once per machine, then without; path A/B with `--shadows cascades` / `--lights clustered`.
 - **Checks:** typecheck clean; 396 tests in 27 files; 61 node bench tests; naga validates the seven kernels.
+
+## 2026-12-17: no-GPU program merged 0782 wave 3 (T10, T16–T20)
+
+- **T10:** the mover rule is `lights/casterMotion.ts`, shared by the cascade cache and the VSM caster feed; the feed's
+  settle-frame doubling now fires (a first move settles for 60 frames, as cascades do: owner to confirm).
+- **Stale composite index** in `vsm/manage.ts`: cleared at frame start and on reclaim.
+- **T20:** a band angle per level (`bandLevel` re-bases one level a frame; a turn over 1° re-bases all); pool pressure
+  (`vsm/pressure.ts`) from read-back counters through `PARAMS.PRESSURE_BIAS`. Under D46's ranges, levels 14 and up
+  never re-base on a sun turn alone (owner).
+- **T16 SMRT** (`vsm/project.ts`): golden-angle spiral rotated by IGN, geometric steps to `MAP.CASTERS_NEAR`, coarser
+  fallback, lit skip; cone ≤ 10°; rays × steps Medium 2×4, High 4×6, Ultra 8×8; only for `pcss`.
+- **T17:** the media pass reads the sun through `mycoVsmSun` at 1.5 × the coarse texel (`VOL_SUN_VSM`, WGSL only).
+- **T18/T19:** views `vsmLevel`, `vsmPage`, `vsmCache`, `vsmPool`, `vsmRays` (raw WebGPU pass after the frame; colours
+  in KSL `vsm/debugColours.ts`); View menu entries in `drawModes.ts`; a "Shadow pages" Profiler row. `RenderStats`
+  has six flat `vsm*` fields.
+- **To tune on a GPU:** `SUN_JUMP_DEGREES`, `VSM_MAX_CONE_DEGREES`, lit-skip reach, first step, pressure constants,
+  rays and steps per tier, the fog's texel factor, debug colours; whether the views' mask comes out upside down.
+- **Not built:** per-step GPU timestamps, view legends, invalidated/evicted/pairs counters in the Profiler row.
+- **Checks:** 255 tests in 23 files; naga 27/27; merged with W2-B and W3-B cleanly, typecheck clean.
