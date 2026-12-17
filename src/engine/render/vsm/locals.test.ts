@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { allocationsIn } from "../../tests/allocationProfile";
 import { LOCAL_MAX_RANGE, localScreenRect, VsmLocalLights, VsmLocalMaps, VsmViewLocals } from "./locals";
+import { SLOT_METHOD } from "../lights/virtualShadowRules";
 import { LOCAL_NEAR, LOCAL_POSE, localTexel, pointClip, POINT_FACE_ANGLE, spotClip } from "./pageMath";
 
 interface Pose {
@@ -161,6 +162,18 @@ describe("VsmViewLocals (ADR 0782 §7)", () => {
     expect([s.depthMin, s.depthMax, s.softness]).toEqual([9, 11, Math.fround(0.03)]);
     expect(s.normalBias).toBeCloseTo(0.003, 6);
     expect([v.slotOf(3), v.slotOf(1), v.slotOf(2)]).toEqual([0, 1, -1]);
+  });
+
+  it("hands the slot rule each light's shadowMethod: shadowMap first, traced never (ADR 0783 T21)", () => {
+    const v = new VsmViewLocals(2);
+    const all = lights([[1, 0, 0, 10, 1], [2, 0, 0, 20, 1], [3, 0, 0, 30, 1], [4, 0, 0, 5, 1]]);
+    all.methods[2] = SLOT_METHOD.SHADOW_MAP; // light 3, the farthest
+    all.methods[3] = SLOT_METHOD.TRACED; // light 4, the nearest
+    v.update(all, VP, VIEW, EYE);
+    expect(held(v).sort()).toEqual([1, 3]);
+    // `add` starts every light auto again.
+    const again = lights([[1, 0, 0, 10, 1], [2, 0, 0, 20, 1], [3, 0, 0, 30, 1], [4, 0, 0, 5, 1]], all);
+    expect(Array.from(again.methods.subarray(0, 4))).toEqual([0, 0, 0, 0]);
   });
 
   it("puts a light above the view's centre in the top rows (depth texels run down)", () => {

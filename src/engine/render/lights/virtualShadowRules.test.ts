@@ -2,7 +2,7 @@
 // hysteresis, stable indices).
 import { describe, expect, it } from "vitest";
 import { SHADOW_QUALITIES } from "../../core/graphics";
-import { SLOT_HYSTERESIS, VIRTUAL_SHADOW_TIERS, VirtualShadowSlots, sphereDistance, virtualShadowTier, type VirtualShadowCandidates } from "./virtualShadowRules";
+import { SLOT_HYSTERESIS, SLOT_METHOD, slotMethod, VIRTUAL_SHADOW_TIERS, VirtualShadowSlots, sphereDistance, virtualShadowTier, type VirtualShadowCandidates } from "./virtualShadowRules";
 
 describe("virtual shadow tiers (ADR 0782 §9, G0)", () => {
   it("sizes each tier's pools, pages a frame, SMRT, stride, clip and pairs", () => {
@@ -95,6 +95,53 @@ describe("a camera's virtual shadow slots (ADR 0782 §7)", () => {
     expect([...slots.lights]).toEqual([1, -1, 3]);
     slots.update(candidates([[1, 1], [3, 3], [7, 0.5]]));
     expect([...slots.lights]).toEqual([1, 7, 3]);
+  });
+
+  describe("by the Light's shadowMethod (ADR 0783 §4, T21)", () => {
+    const withMethods = (rows: readonly (readonly [id: number, distance: number, method: number])[]): VirtualShadowCandidates => ({
+      count: rows.length,
+      ids: rows.map((r) => r[0]),
+      distances: rows.map((r) => r[1]),
+      methods: rows.map((r) => r[2]),
+    });
+    const { AUTO, SHADOW_MAP, TRACED } = SLOT_METHOD;
+
+    it("maps each shadowMethod to its slot method", () => {
+      expect([slotMethod("auto"), slotMethod("shadowMap"), slotMethod("traced")]).toEqual([AUTO, SHADOW_MAP, TRACED]);
+    });
+    it("puts shadowMap lights first, however far, then the nearest auto lights; traced lights never take one", () => {
+      const slots = new VirtualShadowSlots(3);
+      expect(slots.update(withMethods([[1, 1, AUTO], [2, 2, TRACED], [3, 50, SHADOW_MAP], [4, 3, AUTO], [5, 40, SHADOW_MAP], [6, 0.5, TRACED]]))).toBe(3);
+      expect(holders(slots)).toEqual([1, 3, 5]);
+      // Nearest first among the shadowMap lights: with two slots both go to them.
+      const two = new VirtualShadowSlots(2);
+      two.update(withMethods([[1, 1, AUTO], [3, 50, SHADOW_MAP], [5, 40, SHADOW_MAP], [7, 60, SHADOW_MAP]]));
+      expect(holders(two)).toEqual([3, 5]);
+    });
+    it("gives a holder's slot to a shadowMap light whatever the hysteresis, and keeps a shadowMap holder ahead of auto lights", () => {
+      const slots = new VirtualShadowSlots(2);
+      slots.update(withMethods([[1, 1, AUTO], [2, 2, AUTO]]));
+      expect(holders(slots)).toEqual([1, 2]);
+      // A far shadowMap light arrives: the farther auto holder (well within 25 % of anything) gives way.
+      slots.update(withMethods([[1, 1, AUTO], [2, 2, AUTO], [9, 100, SHADOW_MAP]]));
+      expect(holders(slots)).toEqual([1, 9]);
+      // The shadowMap holder stays while nearer auto lights come.
+      slots.update(withMethods([[1, 1, AUTO], [2, 0.5, AUTO], [3, 0.2, AUTO], [9, 100, SHADOW_MAP]]));
+      expect(holders(slots)).toContain(9);
+    });
+    it("lets a light that turns traced go at once", () => {
+      const slots = new VirtualShadowSlots(2);
+      slots.update(withMethods([[1, 1, AUTO], [2, 2, AUTO]]));
+      slots.update(withMethods([[1, 1, TRACED], [2, 2, AUTO]]));
+      expect([...slots.lights]).toEqual([-1, 2]);
+    });
+    it("without methods, every light is auto (0782's rule)", () => {
+      const a = new VirtualShadowSlots(2);
+      const b = new VirtualShadowSlots(2);
+      a.update(candidates([[1, 3], [2, 1], [3, 2]]));
+      b.update(withMethods([[1, 3, AUTO], [2, 1, AUTO], [3, 2, AUTO]]));
+      expect([...a.lights]).toEqual([...b.lights]);
+    });
   });
 
   it("uses fewer slots with fewer candidates, none with none", () => {
