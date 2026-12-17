@@ -9,6 +9,8 @@ import { drawPlace, sortingOrder } from "../../../engine/render/sortOrder";
 import { Decal2D, DecalProjector } from "./components";
 import { DecalRenderer } from "./decalRenderer";
 import { Decals } from "./Decals";
+import type { WarmCustom } from "../../../engine/render/babylon/warmUp";
+import { _registeredRenderFeatures } from "../../../engine/render/renderFeatures";
 
 type FakeDecalBatch = DecalBatch & { look: DecalLook; count: number; matrices: Float32Array; colors: Float32Array; uvs: Float32Array; angles: Float32Array; edges: Float32Array | undefined; order: number; disposed: boolean };
 
@@ -338,5 +340,43 @@ describe("spawned decals (ADR 0395)", () => {
     expect(Decals.count).toBe(2);
     Decals.clear();
     expect(Decals.count).toBe(0);
+  });
+});
+
+describe("warming decals (ADR 0698, ADR 0785 §6)", () => {
+  it("warms one hidden decal per look the content's projectors draw, each a tiny box just past the near plane", () => {
+    const { host, boxes } = fakeHosts();
+    const decals = new DecalRenderer(host);
+    const poster = { texture: "poster.png", size: { x: 2, y: 2, z: 1 } };
+    const items = decals.warm({
+      meshes: [],
+      effects: [],
+      worldUI: false,
+      decals: [poster, { ...poster, size: { x: 4, y: 4, z: 1 } }, { material: "fx/glow.shadergraph.json", blend: "additive" }, { texture: "dirt.png", affectsNormal: false, blend: "nonsense" }],
+    });
+    expect(items).toHaveLength(3); // two projectors of one look: one item
+    expect(boxes).toHaveLength(0); // built when the warmer takes them
+    const parts = items.map((w) => (w as WarmCustom).build(null as never, { x: 1, y: 2, z: 3 } as never, null as never)!);
+    expect(boxes.map((b) => b.look)).toEqual([
+      { material: "", texture: "poster.png", blend: "alpha", affects: { albedo: true, normal: true, mask: true }, normalBlend: 1, normalMap: "", maskMap: "", roughness: 1, metallic: 0 },
+      { material: "fx/glow.shadergraph.json", texture: "", blend: "additive" },
+      // A field of the wrong kind has its default.
+      { material: "", texture: "dirt.png", blend: "alpha", affects: { albedo: true, normal: false, mask: true }, normalBlend: 1, normalMap: "", maskMap: "", roughness: 1, metallic: 0 },
+    ]);
+    for (const b of boxes) {
+      expect(b.count).toBe(1);
+      expect([b.matrices[0], b.matrices[5], b.matrices[10], b.matrices[12], b.matrices[13], b.matrices[14]]).toEqual([Math.fround(1e-3), Math.fround(1e-3), Math.fround(1e-3), 1, 2, 3]);
+      expect(b.colors[3]).toBe(0); // no opacity: it changes nothing it covers
+    }
+    expect(parts.every((p) => p.meshes.length === 0 && p.ready())).toBe(true);
+    for (const p of parts) p.dispose();
+    expect(boxes.every((b) => b.disposed)).toBe(true);
+  });
+
+  it("is loaded by a warm-up of content with projectors, not of content without", async () => {
+    await headless();
+    const spec = _registeredRenderFeatures().find((r) => r.spec.name === "decals")!.spec;
+    expect(spec.warms?.({ meshes: [], effects: [], worldUI: false, decals: [{ texture: "a.png" }] })).toBe(true);
+    expect(spec.warms?.({ meshes: [], effects: [], worldUI: false })).toBe(false);
   });
 });

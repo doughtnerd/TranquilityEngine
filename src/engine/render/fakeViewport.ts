@@ -178,6 +178,13 @@ export class FakeViewportAdapter implements ViewportAdapter {
     return this.giViewsReason;
   }
 
+  /** What `planarViewsUnavailable` answers (null: planar reflections' debug views can be shown, as on WebGPU). */
+  planarViewsReason: string | null = null;
+
+  planarViewsUnavailable(): string | null {
+    return this.planarViewsReason;
+  }
+
   bakeReflectionProbe(_probe: ReflectionProbe): Promise<ArrayBuffer> {
     return this.bakeResult instanceof Error ? Promise.reject(this.bakeResult) : Promise.resolve(this.bakeResult);
   }

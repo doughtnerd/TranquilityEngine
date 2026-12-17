@@ -23,6 +23,8 @@ const DECALS_SPEC: RenderFeatureSpec = {
   types: [DecalProjector, Decal2D],
   lazy: true,
   holdsFirstFrame: true,
+  // ADR 0698: a warm-up of content with DecalProjectors loads the feature, which warms their looks.
+  warms: (content) => !!content.decals?.length,
   needed: (world) => world._componentsOfType(DecalProjector).length > 0 || world._componentsOfType(Decal2D).length > 0 || (decalPoolOf(world, false)?.count ?? 0) > 0,
 };
 

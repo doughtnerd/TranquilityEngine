@@ -6,7 +6,8 @@
  * Screen-relative height h is the group's size as a share of the view's height: size / (2·d·tan(fovY / 2)) in
  * perspective (d the distance from the view to the group's sphere centre), size / (2·orthoHalfHeight) in
  * orthographic, then times the tier's `lodBias`. Level i draws while h ≥ heights[i]; below the last height the group is
- * LOD-culled.
+ * LOD-culled. A view's `levelOffset` (a planar reflection's mirrored view: ADR 0785 §1.2's `lodBias` +1) then draws that
+ * many levels coarser, never past the group's last level and never culling what the height draws.
  *
  * **Crossfade (ADR 0542 §4).** In a persistent view, a group whose `fadeDuration` is above 0 (its `fade` is
  * `"crossfade"`) fades from its old level to its new one over that many seconds while the tier's `lodCrossfade` is on:
@@ -200,6 +201,7 @@ export function selectLevels(view: VisibilityView, groups: SelectionGroups, tier
   // h = size × k / d in perspective, size × k in orthographic.
   const k = perspective ? bias / (2 * Math.tan(view.fovY / 2)) : bias / (2 * Math.max(view.orthoHalfHeight, 1e-9));
   const firstLevel = tier.lodFirstLevel;
+  const levelOffset = view.levelOffset ?? 0;
   const shadowDistance = tier.shadowDistance;
   const prev = view.persistent ? state.levelsFor(view.key, count) : null;
   const down = 1 - HYSTERESIS, up = 1 + HYSTERESIS;
@@ -243,7 +245,7 @@ export function selectLevels(view: VisibilityView, groups: SelectionGroups, tier
     if (preview && preview.group === g && forced < 0) level = LOD_CULLED;
     else if (forced >= 0) level = Math.min(forced, LOD_CULLED - 1);
     else if (index >= n) level = LOD_CULLED;
-    else level = Math.max(index, Math.min(firstLevel, n - 1));
+    else level = Math.min(Math.max(index + levelOffset, Math.min(firstLevel, n - 1)), n - 1);
     out.levels[g] = level;
     // Casters draw the level shown more: the outgoing one until a fade's midpoint (ADR 0542 §3).
     let cast = level;

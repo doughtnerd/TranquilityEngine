@@ -56,7 +56,7 @@ import { authoredTextureSize } from "./authoredTextureSize";
 import type { PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
 import { Graphics } from "../Graphics";
 import { planFrame, type PlannedView } from "../framePlan";
-import { GAME_POLICY, type PreviewInset, type RenderPolicy } from "../renderPolicy";
+import { GAME_POLICY, isPlanarDebugView, type PreviewInset, type RenderPolicy } from "../renderPolicy";
 import type { PostEffects, ToneMappingName } from "../postEffects";
 import type { CameraView } from "./cameraView";
 import { BabylonFrame } from "./frameGraph";
@@ -68,7 +68,7 @@ import { LIGHTS_2D_QUALITY } from "../../core/graphics";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMaterials2D } from "./materials2D";
 import { eagerFeature, lazyFeature, type BabylonFeatureHost, type FeatureSyncContext } from "./feature";
-import { PLANAR_SPEC } from "./planarReceiver"; // also gives every PBR material the planar receiver (ADR 0785 §1.3)
+import { PLANAR_SPEC, warmPlanarReceivers } from "./planarReceiver"; // also gives every PBR material the planar receiver (ADR 0785 §1.3)
 import { SYNC_PHASES, type SyncPhase } from "../renderFeatures";
 import { BabylonQuadBatches } from "./quadBatches";
 import { BabylonDecals } from "./decals";
@@ -97,6 +97,7 @@ import { fieldDebugMode, GiDebugView } from "./giDebugView";
 import { VirtualShadowDebugView, virtualShadowDebugMode } from "./virtualShadowDebugView";
 import { virtualShadowCounters } from "./virtualShadowTask";
 import { ManyLightsDebugView, manyLightsDebugMode } from "./manyLightsDebugView";
+import { PlanarDebugView } from "./planarDebugView";
 import { manyLightsCounters, setManyLightsDebug, setManyLightsEnergy } from "./manyLightsTask";
 import { benchLightsReference } from "../lights/manyLightsBench";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
@@ -185,6 +186,9 @@ export class BabylonRenderer {
   /** ADR 0783 (T24): the scene view's many-lights debug views, made the first time one is chosen. */
   private lightsDebug: ManyLightsDebugView | null = null;
   private giDebug: GiViewDebug | null = null;
+  private planarDebug: PlanarDebugView | null = null;
+  /** ADR 0785 §1.3, ADR 0698: content warmed (a load's set, an activation's) had a planar probe: warm-ups draw the receivers' variant. */
+  private warmsPlanar = false;
   /** ADR 0784 §11: the frame the diagnostics were last read (the Profiler or Stats open): the field's counters are read back only within a second of it. */
   private diagnosticsFrame = -1e9;
   private clearColor: Color4;
@@ -320,6 +324,7 @@ export class BabylonRenderer {
   warmUp(set: WarmContent, onProgress?: (done: number, total: number) => void): Promise<void> {
     // Each feature builds its own warm items (ADR 0130); a lazy one that hasn't loaded is loaded first (ADR 0154).
     const { items, later } = this.features.warm(set, () => !this.disposed);
+    this.warmsPlanar ||= !!set.planar; // ADR 0785 §1.3: its receivers' variant, while the warm-up draws
     return this.readiness?.warm([...set.meshes, ...items], later, onProgress) ?? Promise.resolve(); // a thumbnail renderer draws nothing hidden
   }
 
@@ -334,6 +339,7 @@ export class BabylonRenderer {
     if (!readiness || this.disposed) return Promise.resolve();
     const content = liveWarmContent(world);
     const { items, later } = this.features.warm(content, () => !this.disposed);
+    this.warmsPlanar ||= !!content.planar;
     void readiness.warmUnwarmed([...content.meshes, ...items], later);
     return readiness.ready({ what: `World "${world.name}"'s activation`, deadlineAt, lighting: false, hidden: () => world._surfaceHidden });
   }
@@ -676,6 +682,8 @@ export class BabylonRenderer {
     const giReference = !!(this.policy.sceneView && first) && this.policy.debugView === "giReference";
     setGiDebug(this.scene, first?.camera ?? null, giMode, giReference);
     const giDebug = giMode !== null ? (this.giDebug ??= GiViewDebug.of(this.scene)) : null;
+    // ADR 0785 (T25): planar reflections' debug views, on the scene view's camera; drawn over it after the frame.
+    const planarDebug = this.policy.sceneView && first && isPlanarDebugView(this.policy.debugView) ? (this.planarDebug ??= PlanarDebugView.of(this.scene)) : null;
     this.cameraPreviewDrawn = previewShown && this.frame.ready;
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
     // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
@@ -696,6 +704,10 @@ export class BabylonRenderer {
         this.frame.hairPrepass = hairPrepassFrame(this.scene, Graphics.tier.hairQuality, readiness?.warming ?? false);
         if (this.frame.hairPrepass === "run") readiness?.hairPrepassRuns();
         this.frame.drawUndrawnShadows = readiness?.warming ?? false; // ADR 0699
+        // ADR 0785 §1.3, ADR 0698: the planar receivers' variant while the warm-up draws content with a planar probe.
+        const planarWarm = this.warmsPlanar && (readiness?.warming ?? false);
+        warmPlanarReceivers(this.scene, planarWarm);
+        if (planarWarm) readiness?.planarReceiversRun();
         this.frame.render(views, this.lighting.shadows(), this.casters.items, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
         return this.frame.ready;
       };
@@ -708,6 +720,7 @@ export class BabylonRenderer {
       else if (vsmDebug && this.frame.ready && plan[0]!.output.kind === "canvas") vsmDebug.draw(first!.camera, plan[0]!.output.rect, vsmView);
       else if (lightsDebug && this.frame.ready && plan[0]!.output.kind === "canvas") lightsDebug.draw(first!.camera, plan[0]!.output.rect, this.policy.debugView);
       else if (giDebug && this.frame.ready && plan[0]!.output.kind === "canvas") giDebug.draw(first!.camera, plan[0]!.output.rect, this.policy.debugView);
+      else if (planarDebug && this.frame.ready && plan[0]!.output.kind === "canvas") planarDebug.draw(first!.camera, plan[0]!.output.rect, this.policy.debugView);
     }
     if (!views.length || !this.frame.ready || held) engine.clear(this.clearColor, true, true, true);
     engine.endFrame();
@@ -794,6 +807,7 @@ export class BabylonRenderer {
     this.clusterDebug?.dispose();
     this.fieldDebug?.dispose();
     this.giDebug?.dispose();
+    this.planarDebug?.dispose();
     this.vsmDebug?.dispose();
     this.lightsDebug?.dispose();
     this.tools?.dispose();

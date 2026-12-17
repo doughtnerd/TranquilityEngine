@@ -67,7 +67,10 @@ export interface PlanarReceiverView {
 }
 
 interface PlanarState {
+  /** The planar feature has probes. */
   on: boolean;
+  /** The warm-up draws content with a probe (ADR 0698): the receivers compile their variant, reading the placeholder. */
+  warming: boolean;
   readonly views: Map<Camera, PlanarReceiverView>;
   placeholder: RawTexture | null;
 }
@@ -76,7 +79,7 @@ const states = new WeakMap<Scene, PlanarState>();
 
 function stateOf(scene: Scene): PlanarState {
   let s = states.get(scene);
-  if (!s) states.set(scene, (s = { on: false, views: new Map(), placeholder: null }));
+  if (!s) states.set(scene, (s = { on: false, warming: false, views: new Map(), placeholder: null }));
   return s;
 }
 
@@ -87,9 +90,23 @@ function stateOf(scene: Scene): PlanarState {
 export function setPlanarReceivers(scene: Scene, on: boolean): void {
   const s = stateOf(scene);
   if (s.on === on) return;
+  const was = s.on || s.warming;
   s.on = on;
   if (!on) s.views.clear();
-  scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+  if (was !== (s.on || s.warming)) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+}
+
+/**
+ * @internal ADR 0698, ADR 0785 §1.3: while the warm-up draws content that has a planar probe, the receivers compile in
+ * (reading the placeholder: nothing shows), so the probe's first frame finds every lit material's variant made, as
+ * Unreal's PSO precaching covers the permutations a level's content selects. Off again once the warm-up is done.
+ */
+export function warmPlanarReceivers(scene: Scene, warming: boolean): void {
+  const s = stateOf(scene);
+  if (s.warming === warming) return;
+  const was = s.on || s.warming;
+  s.warming = warming;
+  if (was !== (s.on || s.warming)) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
 }
 
 /** @internal The kept record `camera`'s receivers read, made on first ask (the planar feature fills it every frame). */
@@ -192,7 +209,8 @@ export class MycoPlanarReceiverPlugin extends MycoMaterialPlugin {
 
   override prepareDefines(defines: PlanarDefines, scene: Scene, mesh: AbstractMesh): void {
     const material = this._material;
-    defines.MYCO_PLANAR = !!states.get(scene)?.on && !drawsGeometryOnly(scene) && drawTakesPart(mesh, material, "receiveLighting") && queueOfDraw(mesh, material) !== "decal";
+    const s = states.get(scene);
+    defines.MYCO_PLANAR = !!(s?.on || s?.warming) && !drawsGeometryOnly(scene) && drawTakesPart(mesh, material, "receiveLighting") && queueOfDraw(mesh, material) !== "decal";
   }
 
   override fragmentTextures(defines: MaterialDefines): number {

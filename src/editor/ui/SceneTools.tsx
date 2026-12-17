@@ -307,7 +307,9 @@ function ViewMenu() {
   const lightsReason = world ? viewport(world).manyLightsViewsUnavailable() : "Open a scene to use the light views.";
   // ADR 0784 §11: the GI views and reference mode need WebGPU, GI on for the scene, and a tier with GI and TAA.
   const giReason = world ? viewport(world).giViewsUnavailable() : "Open a scene to use the global illumination views.";
-  const modes = drawModeChoices(clusterReason, fieldReason, vsmReason, lightsReason, giReason);
+  // ADR 0785 (T25): planar reflections' views need WebGPU and a tier that renders planar reflections.
+  const planarReason = world ? viewport(world).planarViewsUnavailable() : "Open a scene to use the planar reflection views.";
+  const modes = drawModeChoices(clusterReason, fieldReason, vsmReason, lightsReason, giReason, planarReason);
   const check = (label: string, title: string, value: boolean, set: (on: boolean) => void) => (
     <label class="snap-row check" title={title}>
       <input type="checkbox" checked={value} aria-label={label} onChange={(e) => set((e.currentTarget as HTMLInputElement).checked)} />
@@ -329,6 +331,7 @@ function ViewMenu() {
         {vsmReason && vsmReason !== clusterReason && vsmReason !== fieldReason && <p class="view-menu-note">{vsmReason}</p>}
         {lightsReason && lightsReason !== clusterReason && lightsReason !== fieldReason && lightsReason !== vsmReason && <p class="view-menu-note">{lightsReason}</p>}
         {giReason && giReason !== clusterReason && giReason !== fieldReason && giReason !== vsmReason && giReason !== lightsReason && <p class="view-menu-note">{giReason}</p>}
+        {planarReason && planarReason !== clusterReason && planarReason !== fieldReason && planarReason !== vsmReason && planarReason !== lightsReason && planarReason !== giReason && <p class="view-menu-note">{planarReason}</p>}
       </fieldset>
       {check("Occlusion culling", "Hide what the scene view can't see behind occluders, as game cameras do", sceneOcclusion.value === true, (on) => (sceneOcclusion.value = on))}
       {check("Freeze culling", "Keep the scene view's current LOD levels and hidden objects while the camera moves", freezeCulling.value === true, (on) => (freezeCulling.value = on))}

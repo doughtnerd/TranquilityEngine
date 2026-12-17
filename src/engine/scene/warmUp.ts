@@ -3,7 +3,8 @@
  * (nodes, nested prefab instances, prefabs its component data references), the prefabs and materials
  * the project's scripts name in string literals, the scene's own `settings.preload` list and its recorded warm file
  * (`<scene>.warm.json`, ADR 0616 §3), as the meshes the render backend draws once, hidden, so their shader pipelines exist before the game needs them,
- * with the particle effects its ParticleSystems play and whether it has world-space UI.
+ * with the particle effects its ParticleSystems play, whether it has world-space UI, the decals its DecalProjectors draw
+ * and whether it has planar reflection probes (ADR 0698, 0785).
  */
 import { Assets } from "./Assets";
 import { resolveScene } from "./resolvedScene";
@@ -58,6 +59,13 @@ export function warmsBlended(typeIds: Iterable<string | undefined>): boolean {
 /** A particle effect a scene's ParticleSystems play: its asset path, or an embedded effect object (deprecated, ADR 0060). */
 export type WarmEffect = string | Record<string, unknown>;
 
+/**
+ * ADR 0785 §6, ADR 0698: a DecalProjector's saved data (`engine.DecalProjector`, the Decals plugin's component), as the
+ * scene file has it. Only the plugin's render feature reads it: it warms the decal look the data gives (a DBuffer
+ * decal, a graph decal, an alpha graph decal's emissive copy), so the scene knows no decal fields.
+ */
+export type WarmDecal = Readonly<Record<string, unknown>>;
+
 /** The meshes a scene's load warms, and the prefab files they came from (whose textures and models load first). */
 export interface WarmSet {
   meshes: WarmMesh[];
@@ -66,6 +74,13 @@ export interface WarmSet {
   effects: WarmEffect[];
   /** Whether it has a world-space UI canvas (ADR 0076), drawn as a plane in the scene with the GUI's own material. */
   worldUI: boolean;
+  /** ADR 0785 §6: its DecalProjectors' data, one per distinct data (the Decals plugin warms their looks). Absent: none. */
+  decals?: WarmDecal[];
+  /**
+   * ADR 0785 §1.3: whether it has a planar reflection probe, so the renderer warms its receivers' variant (every lit
+   * material reading the planar atlas). Absent: false.
+   */
+  planar?: boolean;
   /**
    * ADR 0616: milliseconds each load phase took in the last playtest (the scene's recorded warm file). When present,
    * these times are the phases' progress weights.
@@ -74,11 +89,11 @@ export interface WarmSet {
 }
 
 /** What a render surface draws to warm a set up (`RenderSurface.warmUp`). */
-export type WarmContent = Pick<WarmSet, "meshes" | "effects" | "worldUI">;
+export type WarmContent = Pick<WarmSet, "meshes" | "effects" | "worldUI" | "decals" | "planar">;
 
 /** Whether a warm set has anything to draw. */
 export function warmSetEmpty(set: WarmContent): boolean {
-  return !set.meshes.length && !set.effects.length && !set.worldUI;
+  return !set.meshes.length && !set.effects.length && !set.worldUI && !set.decals?.length && !set.planar;
 }
 
 /** The files a warm set can be asked for by path (a preload list, scripts, `SceneManager.preload`): prefabs, materials and particle effects, endings in any case. */
@@ -130,6 +145,8 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
   const prefabs = new Set<string>();
   const effects = new Map<unknown, WarmEffect>();
   let worldUI = false;
+  const decals = new Map<string, WarmDecal>();
+  let planar = false;
   const seen = new Set<string>();
   const addMesh = (m: WarmMesh) => {
     const key = warmMeshKey(m);
@@ -192,6 +209,8 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
             if (has(effect)) effects.set(effect, effect);
           } else if (data.embeddedEffect && typeof data.embeddedEffect === "object") effects.set(data.embeddedEffect, data.embeddedEffect as Record<string, unknown>);
         } else if (c.type === "engine.UICanvas" && data.mode === "world") worldUI = true;
+        else if (c.type === "engine.DecalProjector") decals.set(JSON.stringify(data), data);
+        else if (c.type === "engine.PlanarReflectionProbe") planar = true;
         walkData(data, referenced);
       }
     }
@@ -215,5 +234,13 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
     for (const e of recorded.effects.map(normalizeAssetPath)) if (has(e)) effects.set(e, e);
     worldUI ||= recorded.worldUI;
   }
-  return { meshes: [...meshes.values()], prefabs: [...prefabs], effects: [...effects.values()], worldUI, ...(recorded?.phases ? { phases: recorded.phases } : {}) };
+  return {
+    meshes: [...meshes.values()],
+    prefabs: [...prefabs],
+    effects: [...effects.values()],
+    worldUI,
+    ...(decals.size ? { decals: [...decals.values()] } : {}),
+    ...(planar ? { planar } : {}),
+    ...(recorded?.phases ? { phases: recorded.phases } : {}),
+  };
 }

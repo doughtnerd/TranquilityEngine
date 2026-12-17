@@ -1132,3 +1132,60 @@ and the alpha decal's emissive copy are now built, and the planar views have men
 
 **Check on GPU:** an ear and fingers against the sun, a spot and a point light (light through thin parts, none through
 the head); the thickness's sign and scale per map kind; cascade seams.
+
+## As built: render finish (debug views, planar LOD, warm set, thick transmission on WebGL2 and local virtual maps)
+
+- **Planar debug views (T25).** `planarVisibility` and `planarProbes` now draw, like the GI and many-lights views:
+  WebGPU only, on the scene view's camera, after the frame (`babylon/planarDebugView.ts`; the slot data and vertex
+  packing are renderer-neutral in `render/planarDebug.ts`). Each probe the camera ranks has an outline of its mirror,
+  coloured by slot. `planarProbes` also fills the mirror with the slot's atlas rectangle (a checker where nothing was
+  drawn, Reinhard then gamma 2.2). `planarVisibility` adds the world box of every mesh the slot's cull kept. The feature
+  gives the data through `PlanarFramePasses.debug` (the kept list comes from `FrameGraphPlanarCullTask.kept`). The views
+  aren't offered on WebGL2 or on a tier with `planarReflections` 0; the Draw Mode menu gives the reason
+  (`EditorViewport.planarViewsUnavailable`). The overlay has no depth test. Vertices are packed into a kept buffer, so
+  nothing is allocated per frame.
+- **Planar views select coarser LODs (§1.2, lodBias +1).** `VisibilityView.levelOffset`: a view draws that many levels
+  coarser than its screen height picks, clamped to the last level and never culling. Each planar view sets 1
+  (`PLANAR_LEVEL_OFFSET`), as UE's planar reflections bias LOD down for the mirrored pass. The tier's `lodFirstLevel`
+  stays a floor and isn't added to the offset.
+- **Warm set (ADR 0698).** `WarmSet.decals` holds the saved data of each distinct `engine.DecalProjector` in the scene,
+  its prefabs and the files it names. The scene reads no decal fields: the Decals plugin turns the data into looks.
+  `WarmSet.planar` records whether the content has an `engine.PlanarReflectionProbe`, and live content sets it too
+  (`liveWarmContent`, for probes made in `start()`). The plugin's spec `warms` when the content has decals, so a
+  warm-up loads it. It warms one hidden decal per look: a 1 mm box just past the near plane with zero opacity, through
+  `DecalHost.createBatch`. That draws a DBuffer decal's, a graph decal's and an additive decal's pipelines. The batch is
+  handed over again until its look loads, so an alpha graph decal's emissive copy is made and drawn too. While a
+  warm-up draws content with a planar probe, the renderer keeps the planar receivers on
+  (`warmPlanarReceivers`; they read the placeholder, so nothing shows). The first time per tier it warms everything
+  again (`PipelineReadiness.planarReceiversRun`), like the subsurface and hair prepass re-warms. This follows UE's PSO
+  precaching of the permutations a level's content selects. **Not covered:** the mirrored views' own pipelines (front
+  face flipped), and decals a script spawns that no projector in a file names. Recorded warm files don't list decals.
+- **Thick transmission on WebGL2 (§5.3).** `skinThickTransmissionPerLight("glsl", ubo)` runs at the same point. It
+  reads Babylon's depth metric (`shadowMapVertexMetric`: `(±clip z + depthValues.x) / depthValues.y`), which is affine
+  along the light's ray:
+  - a cascade's or a plain directional map's thickness is the metric difference × `depthValues.y` over the light
+    matrix's z gradient along the light, with the sign of `USE_REVERSE_DEPTHBUFFER`;
+  - a spot's map uses the perspective rule with w 1, starting from the light's own metric;
+  - a point light's cube reads the distance metric, as in WGSL.
+
+  The maps it reads are PCSS maps (`depthTexture{X}`, the colour target holding the metric) and cubes. **PCF maps stay
+  thin on WebGL2.** Babylon binds them only as `sampler2DShadow`/`sampler2DArrayShadow`, the depth attachment with
+  its compare mode on. In WebGL2 the compare mode is texture state, and sampling such a texture through a non-shadow
+  sampler is undefined (OpenGL ES 3.0.6 §3.8.16). The colour target that holds the metric isn't bound for PCF. Binding
+  it costs a texture unit per shadowed light, in skin materials that are already near WebGL2's 16. The engine's 2D maps
+  are PCF, or PCSS on tiers with soft shadows, so WebGL2 gets shadow-map thickness only where shadows are soft.
+- **Local lights' virtual maps (§5.3, ADR 0782).** `vsm/receiver.ts`' `mycoVsmLocalDepths(record, …)` returns a spot
+  or point light's map depth at the nearest texel of the first mip from the footprint's that has a page. It returns
+  the light's and the pixel's clip z and w, divided by the pixel's w, which leaves `mycoThickPerspective` unchanged.
+  The skin plugin binds each of the mesh's first eight lights' forward record (`mycoThickRecords0/1`,
+  `VsmMaterialState.forwardLight`), because the virtual shadows' slot uniforms hold mask slots when the mask fits. The
+  sun's virtual map now gives thickness whether the draw reads the mask or the lookup: before, only the lookup did,
+  which left opaque skin in the main view thin. WGSL validated with naga (12 variants). The GLSL statement was
+  validated with naga's GLSL front end (Vulkan GLSL 450 with separate samplers, 12 variants, uniform buffers on and
+  off). That approximates WebGL2's GLSL ES 3.00; it doesn't stand in for compiling ES 3.00.
+
+**Check on a GPU (laptop):** both planar debug views (outline on the mirror, the atlas fill's orientation, kept boxes
+after a render-origin rebase); a planar view's coarser LOD; that no pipeline compiles on the first frame a decal or
+planar probe shows after a load (the variant report); thick transmission on WebGL2 with soft shadows (a PCSS sun and
+spot) and with PCF (thin); and thick transmission from a spot and point light on virtual shadow maps, in the main view
+and in a probe.

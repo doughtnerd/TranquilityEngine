@@ -28,6 +28,8 @@ import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Ta
 import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import type { PlanarDebugSlot } from "../planarDebug";
 import type { VisibilityView } from "../visibility/types";
 import type { CameraPassPlan, DBufferRequest, GiPassPlan, ManyLightsPlan, PlanarPlan, PlanarRequest } from "../passPlan";
 import type { CameraView } from "./cameraView";
@@ -77,6 +79,15 @@ export interface PlanarView {
   objects: readonly AbstractMesh[] | null;
 }
 
+/** A camera's planar views this frame, as the debug views read them (`PlanarFramePasses.debug`; kept and refilled). */
+export interface PlanarDebugCamera {
+  /** The slots, `count` of them used (made on first use and kept). */
+  readonly slots: PlanarDebugSlot[];
+  count: number;
+  /** The camera's atlas (where its views' images are), or null. */
+  atlas: BaseTexture | null;
+}
+
 export interface PlanarFramePasses {
   /** The camera's planar views this frame (`PlanarRequest`), or null: none. */
   request(view: CameraView, index: number): PlanarRequest | null;
@@ -90,6 +101,11 @@ export interface PlanarFramePasses {
    * after its clear. `objects` is the scene's mesh list (each view culls its own, ADR 0542 §3).
    */
   add(graph: FrameGraph, scene: Scene, o: FramePassContext & { planar: PlanarPlan; objects: FrameGraphObjectList }): FramePassTasks;
+  /**
+   * The debug views (`planarDebugView.ts`): `camera`'s slots this frame into `out` (refilled in place) and its atlas.
+   * False when the camera has no planar views.
+   */
+  debug(camera: TargetCamera, out: PlanarDebugCamera): boolean;
 }
 
 /** ADR 0785 §6: the DBuffer and its resolve. */

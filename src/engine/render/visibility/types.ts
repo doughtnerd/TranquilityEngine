@@ -44,6 +44,12 @@ export interface VisibilityView {
   /** The projection's x and y scale: a world size at distance 1 in half-viewports (perspective), or per world unit (orthographic). */
   readonly sx: number;
   readonly sy: number;
+  /**
+   * Levels coarser than its screen height chooses that this view draws (ADR 0785 §1.2: a planar reflection's mirrored
+   * view selects with `lodBias` +1, one level coarser). Never culls a group the height draws: clamped to its last level.
+   * Absent: 0.
+   */
+  readonly levelOffset?: number;
 }
 
 /** Why a group or renderer isn't drawn, or that it is (`LODGroup.visibility`, ADR 0542 §2). */

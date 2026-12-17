@@ -20,7 +20,7 @@ import { worldCanvasWarm } from "../render/babylon/uiWorldCanvas";
 import { PipelineWarmer, WARM_PREFIX, type WarmCustom, type WarmParts } from "../render/babylon/warmUp";
 import { defaultEmitter, defaultShape, type ParticleEffect, type ParticleEmitterSettings, type ParticleRenderer, PARTICLES_FORMAT } from "../scene/particles";
 import { scriptAssetRefs } from "../scene/scriptAssetRefs";
-import { _setScriptAssetRefs, warmSet, type WarmContent } from "../scene/warmUp";
+import { _setScriptAssetRefs, warmSet, warmSetEmpty, type WarmContent } from "../scene/warmUp";
 
 /** The world UI's warm plane, as the warm-up builds it at `at`. */
 const worldCanvasPlane = (scene: Scene, at: Matrix): WarmParts => (worldCanvasWarm(scene, { worldUI: true } as WarmContent)[0] as WarmCustom).build(at, Vector3.Zero(), null as never)!;
@@ -88,6 +88,43 @@ describe("the warm set's particles and world UI (ADR 0080)", () => {
     expect(scriptAssetRefs('const FX = "effects/spark.particles.json";')).toEqual(["effects/spark.particles.json"]);
     _setScriptAssetRefs(["prefabs/smoke.prefab.json", "effects/spark.particles.json"]);
     expect(warmSet("scenes/plain.scene.json").effects.sort()).toEqual(["effects/smoke.particles.json", "effects/spark.particles.json"]);
+  });
+});
+
+describe("the warm set's decals and planar probes (ADR 0698, ADR 0785)", () => {
+  const projector = (data: Record<string, unknown>) => ({ type: "engine.DecalProjector", data });
+  beforeEach(() => {
+    Assets.clearSources();
+    Assets.addSource(
+      Assets.fromObject({
+        "scenes/street.scene.json": {
+          format: "myco.scene@1",
+          nodes: [
+            { id: "a", name: "Poster", components: [projector({ texture: "poster.png" })] },
+            { id: "b", name: "Poster 2", components: [projector({ texture: "poster.png" })] },
+            { id: "c", name: "Glow", components: [projector({ material: "fx/glow.shadergraph.json", blend: "alpha" })] },
+            { id: "m", name: "Mirror", components: [{ type: "engine.PlanarReflectionProbe", data: {} }] },
+          ],
+        },
+        "scenes/plain.scene.json": { format: "myco.scene@1", nodes: [{ id: "r", name: "Rock", components: [renderer({ mesh: "builtin:cube" })] }] },
+        "scenes/decal.scene.json": { format: "myco.scene@1", nodes: [{ id: "a", name: "Poster", components: [projector({})] }] },
+      }),
+    );
+  });
+
+  it("takes its projectors' data (one per distinct data) and whether it has a planar probe", () => {
+    const set = warmSet("scenes/street.scene.json");
+    expect(set.decals).toEqual([{ texture: "poster.png" }, { material: "fx/glow.shadergraph.json", blend: "alpha" }]);
+    expect(set.planar).toBe(true);
+    const plain = warmSet("scenes/plain.scene.json");
+    expect(plain.decals).toBeUndefined();
+    expect(plain.planar).toBeUndefined();
+  });
+
+  it("counts a projector or a planar probe as something to warm", () => {
+    expect(warmSetEmpty({ meshes: [], effects: [], worldUI: false })).toBe(true);
+    expect(warmSetEmpty(warmSet("scenes/decal.scene.json"))).toBe(false);
+    expect(warmSetEmpty({ meshes: [], effects: [], worldUI: false, planar: true })).toBe(false);
   });
 });
 

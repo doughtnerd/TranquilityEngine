@@ -1,6 +1,7 @@
 /**
- * ADR 0616/0615: what a World shows now, as warm content: its enabled MeshRenderers and the particle effects its
- * ParticleSystems play. Activation warms what of it no warm-up drew yet: content that scripts made in `start()`
+ * ADR 0616/0615: what a World shows now, as warm content: its enabled MeshRenderers, the particle effects its
+ * ParticleSystems play and whether it has a planar reflection probe (ADR 0785 §1.3; a plugin's components, decals
+ * among them, aren't seen here). Activation warms what of it no warm-up drew yet: content that scripts made in `start()`
  * (the pirates sample's buoys), which no scene file names, so no load's warm set had it. No renderer types.
  */
 import type { GameObject } from "../core/GameObject";
@@ -9,7 +10,7 @@ import { normalizeAssetPath } from "../scene/assetPath";
 import { getComponentId, type ComponentClass } from "../core/registry";
 import { warmsBlended, type WarmContent, type WarmEffect, type WarmMesh } from "../scene/warmUp";
 import { warmMeshKey } from "../scene/warmRecording";
-import { MeshRenderer, ParticleSystem } from "./components";
+import { MeshRenderer, ParticleSystem, PlanarReflectionProbe } from "./components";
 import { worldLightmaps } from "./lightmaps/worldLightmaps";
 
 /**
@@ -34,7 +35,9 @@ export function liveWarmContent(world: World): WarmContent {
     if (p.effect) effects.set(normalizeAssetPath(p.effect), normalizeAssetPath(p.effect));
     else if (p.embeddedEffect) effects.set(p.embeddedEffect, p.embeddedEffect);
   }
-  return { meshes: [...meshes.values()], effects: [...effects.values()], worldUI: false };
+  // ADR 0785 §1.3: a probe a script made turns the receivers' variant on for every lit material.
+  const planar = world._componentsOfType(PlanarReflectionProbe).some((p) => p.isActiveAndEnabled);
+  return { meshes: [...meshes.values()], effects: [...effects.values()], worldUI: false, ...(planar ? { planar } : {}) };
 }
 
 /** Whether the renderer's node or an ancestor has a script (`warmsBlended` over its components' type ids). */

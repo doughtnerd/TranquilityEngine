@@ -33,6 +33,12 @@
  * `VSM_RECEIVER_LOCAL_DECLARATIONS` (the light records), kept apart so a pass reading only the sun (volumetric fog)
  * binds nothing more.
  *
+ * `mycoVsmLocalDepths(record, world, footprint, localBias, columns)` (ADR 0785 §5.3, thick transmission): light
+ * `record`'s map at `world`, unbiased, at the nearest texel of the first mip from the footprint's with a page: x and y
+ * the light's position through that map's clip matrix (z, w), z the pixel's clip z, each over the pixel's clip w (so the
+ * pixel's w is 1, which leaves `thickTransmission.ts`' `mycoThickPerspective` unchanged), w the map's depth (clip z / w,
+ * as the pages hold it); w −1 where the light doesn't reach `world` or no mip has a page.
+ *
  * References: Sundial (MIT, `increasinglyHuman/poqpoq-sundial` at `124a4fd`) `SundialBabylon.ts:1163-1177`; Unreal
  * Engine's VSM documentation (forward-shaded translucency samples the virtual maps directly).
  */
@@ -227,6 +233,52 @@ fn mycoVsmLocalPage(m: u32, mip: i32, clip: vec4f, columns: vec2f) -> f32 {
   let s01 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(0, 1), lo, hi)));
   let s11 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(1, 1), lo, hi)));
   return vsmBilinear(vec4f(s00, s10, s01, s11), t - floor(t));
+}
+
+/** Local map m's depth at \`mip\` under clip-space point \`clip\`, at the nearest texel: −1 where it has no valid page. */
+fn mycoVsmLocalDepth(m: u32, mip: i32, clip: vec4f, columns: vec2f) -> f32 {
+  if (clip.w <= 0.0) { return -1.0; }
+  let ndc = clip.xy / clip.w;
+  if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) { return -1.0; }
+  let pages = vsmMipPages(mip);
+  let x = vsmNdcPage(ndc.x, pages);
+  let y = vsmNdcPage(ndc.y, pages);
+  let table = bitcast<u32>(${N.maps}[m * ${MAP_ROW}u + ${MAP.TABLE >> 2}u].${"xyzw"[MAP.TABLE % 4]});
+  let entry = table + u32(vsmLocalEntry(mip, x, y));
+  let word = ${N.pageTable}[entry].x;
+  if ((word & ${hex(VALID)}) != ${hex(VALID)}) { return -1.0; }
+  let c = ${N.pageTable}[entry].y;
+  let composite = c != ${hex(NO_PAGE)} && c < ${N.lists}[${COMPOSE_COUNT}u] && ${N.items}[${N.lists}[${COMPOSE_FIRST}u] + c].x == entry;
+  var page = word & ${hex(PAGE_MASK)};
+  var cols = u32(columns.x);
+  if (composite) {
+    page = c;
+    cols = u32(columns.y);
+  }
+  let pageOrigin = vec2i(vec2u(page % cols, page / cols) * ${PAGE_TEXELS}u);
+  let at = clamp(vec2i(floor(vsmLocalPageTexel(ndc, mip, x, y))), vec2i(0), vec2i(${PAGE_TEXELS - 1}));
+  return mycoVsmPoolDepth(composite, pageOrigin + at);
+}
+
+fn mycoVsmLocalDepths(record: u32, world: vec3f, footprint: f32, localBias: f32, columns: vec2f) -> vec4f {
+  let none = vec4f(0.0, 0.0, 0.0, -1.0);
+  let at = record * ${LIGHT_ROW}u;
+  let sphere = ${N.lights}[at];
+  let ints = bitcast<vec4u>(${N.lights}[at + ${LIGHT.FIRST_MAP >> 2}u]);
+  let firstMap = ints.${"xyzw"[LIGHT.FIRST_MAP % 4]};
+  let kind = i32(ints.${"xyzw"[LIGHT.KIND % 4]});
+  if (!vsmLocalReaches(firstMap, world - sphere.xyz, sphere.w)) { return none; }
+  let m = u32(vsmLocalMap(i32(firstMap), kind, world - sphere.xyz));
+  let toClip = mycoVsmToClip(m);
+  let clip = toClip * vec4f(world, 1.0);
+  if (clip.w <= 0.0) { return none; }
+  let source = toClip * vec4f(sphere.xyz, 1.0);
+  let texel0 = ${N.maps}[m * ${MAP_ROW}u + ${MAP.TEXEL >> 2}u].${"xyzw"[MAP.TEXEL % 4]};
+  for (var k = vsmLocalMip(footprint, clip.w, texel0, localBias); k < ${LOCAL_MIPS}; k++) {
+    let d = mycoVsmLocalDepth(m, k, clip, columns);
+    if (d >= 0.0) { return vec4f(source.z / clip.w, source.w / clip.w, clip.z / clip.w, d); }
+  }
+  return none;
 }
 
 fn mycoVsmLocalLight(record: u32, world: vec3f, normal: vec3f, footprint: f32, localBias: f32, normalBias: f32, columns: vec2f) -> f32 {
