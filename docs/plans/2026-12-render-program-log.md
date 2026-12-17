@@ -667,3 +667,21 @@
   UVs leave 0–1 has only repeating textures in its material. Failed before the fix on all 18 maps.
 - **After:** the owner's pose and bench frame 1: concrete and asphalt texture down the whole street, puddles in the
   road's reflections. The bench's images and baselines change with it (the road's roughness map now applies).
+
+## 2026-12-17: no-GPU program W1-A merged (CPU pass 4's open allocations)
+
+- **Cascade cache:** a caster's `movedAt` started at `-Infinity`, a double field boxed on every load while `read` ran
+  unoptimised (the flake); now an integer. Green 12/12, inline size 76 3/3, `--no-opt` 2/2.
+- **`localShadowFrame`:** about 4.9 KB a frame to 0 (Refill lists, keys by index, cone and face tests written out).
+- **Lighting** with a plain-map sun and contact shadows: about 2.2 KB a frame to 0 (a kept shadow fit, light rules by
+  index, no `for…of` or 3-argument `hypot`, normal bias and PCF kernel recomputed on change, a kept virtual-shadow
+  request). `shadowFit` and `poseArea` use `sqrt` (results within 2e-13; no texel snap changed).
+- **`ClusterShadows.follow`** takes a settings object: 33 B a frame to 0.
+- **Tests:** `lightingPlainMapSteadyFrame.test.ts`, `shadowPassesClusterFollow.test.ts` (own isolates, see below), and
+  extended local-shadow, virtual-shadow and shadow-fit tests; each fails on the base source. Allocation tests measure
+  up to 5 times, waiting 50 ms and 2,000 frames between tries.
+- **Lessons:** `--no-opt` makes "boxed while unoptimised" flakes fail every run; a second lighting set-up in one isolate
+  makes `syncLights` allocate 200–400 B a frame (re-optimisation aborts on deprecated maps). Open, worth its own pass:
+  tier switches and editor previews could hit it.
+- **Open:** `fitShadowArea`'s Babylon setters box about 30 B under `--no-turbo-inlining` only; `virtualShadowRules.ts`
+  keeps one 3-argument `hypot`.
