@@ -50,7 +50,15 @@ const NO_PROJECTION = new Float32Array(16);
  * levels follow distance as a cube face sees them; every direction inside; not persistent (no hysteresis), no occlusion.
  */
 export function probeView(c: ProbeCaptureView): VisibilityView {
-  return {
+  // One view per capture record, refilled (`captures` keeps its records from frame to frame: W2-A).
+  const kept = PROBE_VIEWS.get(c);
+  if (kept) {
+    kept.key = c.key;
+    kept.position = c.position;
+    kept.heightPx = c.resolution;
+    return kept;
+  }
+  const view: { -readonly [K in keyof VisibilityView]: VisibilityView[K] } = {
     key: c.key,
     kind: "probe",
     position: c.position,
@@ -67,6 +75,26 @@ export function probeView(c: ProbeCaptureView): VisibilityView {
     sx: 1,
     sy: 1,
   };
+  PROBE_VIEWS.set(c, view);
+  return view;
+}
+
+/** Each capture record's view (`probeView`). */
+const PROBE_VIEWS = new WeakMap<ProbeCaptureView, { -readonly [K in keyof VisibilityView]: VisibilityView[K] }>();
+
+/** A capture record `captures` refills: its key and resolution, and the probe's position. */
+interface CaptureRecord {
+  readonly key: string;
+  readonly position: [number, number, number];
+  resolution: number;
+}
+
+/** A captured probe as `lookup` reads it, kept on its entry and refilled each sync. */
+interface ProbeBoxHit {
+  box: BlendBox;
+  texture: BaseTexture;
+  intensity: number;
+  projected: boolean;
 }
 
 interface ProbeEntry {
@@ -87,6 +115,14 @@ interface ProbeEntry {
   onCaptured: (() => void)[];
   /** On the last `sync`, whether the probe was enabled on a tier with probes. */
   live: boolean;
+  /** The last `sync` that saw its probe. */
+  stamp: number;
+  /** Its capture's record (`captures`), its render list this frame (`capture`), and that list as the capture asks for it. */
+  record: CaptureRecord;
+  own: AbstractMesh[] | null;
+  ownList: () => AbstractMesh[];
+  /** Its record in `lookup`'s list while it has captured. */
+  hit: ProbeBoxHit | null;
 }
 
 /** What a mesh reflects (`BabylonProbes.lookup`). */
@@ -115,6 +151,23 @@ function setBoxProjection(texture: BaseTexture, box: BlendBox | null): void {
 /** How long a bake waits for its fresh capture (frames must be drawn for one, and the faces' shaders compiled). */
 const BAKE_TIMEOUT_MS = 60_000;
 
+/** A probe's position for its capture (copied by `ProbeCapture.position`). */
+const AT = new Vector3();
+const NO_MESHES: AbstractMesh[] = [];
+
+/** `list[n] = item` keeping the list's storage (`refill.ts`); returns n + 1. */
+function pushAt<T>(list: T[], n: number, item: T): number {
+  if (n < list.length) list[n] = item;
+  else list.push(item);
+  return n + 1;
+}
+
+/** `pushAt` on two lists kept side by side. */
+function pushPair<A, B>(a: A[], b: B[], n: number, x: A, y: B): number {
+  pushAt(a, n, x);
+  return pushAt(b, n, y);
+}
+
 /** Syncs a map no longer used lives on: this frame's materials were chosen with it, before probes sync. */
 const RETIRE_SYNCS = 3;
 
@@ -127,12 +180,25 @@ export class BabylonProbes {
   private ids = 0;
   private round = 0;
   /** The probes that have captured, for `lookup`. */
-  private boxes: { box: BlendBox; texture: BaseTexture; intensity: number; projected: boolean }[] = [];
+  private boxes: ProbeBoxHit[] = [];
+  /** The syncs so far (an entry's `stamp`), and this sync's enabled probes with their entries (kept lists). */
+  private syncs = 0;
+  private readonly liveProbes: ReflectionProbe[] = [];
+  private readonly liveEntries: ProbeEntry[] = [];
+  /** `captures`' list, refilled. */
+  private readonly captureList: CaptureRecord[] = [];
+  /** Drop the entries of probes the last sync didn't see (a kept function for `Map.forEach`: no closure a sync). */
+  private readonly dropUnseen = (entry: ProbeEntry, p: ReflectionProbe): void => {
+    if (entry.stamp === this.syncs) return;
+    entry.probe?.dispose();
+    entry.baked?.texture?.dispose();
+    this.entries.delete(p);
+  };
   /** Grows when `lookup` may answer differently: another probe, map, box or intensity. */
   version = 0;
   private seen: number[] = [];
   /** Probes to render this frame (see `capture`). */
-  private toRender: ProbeEntry[] = [];
+  private readonly toRender: ProbeEntry[] = [];
   /** Maps on their way out (`retire`). */
   private retiring: { map: { dispose(): void }; syncs: number }[] = [];
   private readonly copier: CubeCopier;
@@ -153,24 +219,42 @@ export class BabylonProbes {
    * scene has finished loading (models and textures), so a capture now is worth keeping.
    */
   sync(world: World, captured: () => AbstractMesh[], ready: boolean): void {
+    // Kept lists and records refilled in place: nothing is made in a steady sync (W2-A).
     const resolution = PROBE_RESOLUTION[Graphics.tier.reflectionProbes];
-    this.retiring = this.retiring.filter((r) => r.syncs-- > 0 || void r.map.dispose());
-    const seen = new Set<ReflectionProbe>();
-    const live: [ReflectionProbe, ProbeEntry][] = [];
-    for (const p of world._componentsOfType(ReflectionProbe)) {
+    const retiring = this.retiring;
+    let kept = 0;
+    for (let i = 0; i < retiring.length; i++) {
+      const r = retiring[i]!;
+      if (r.syncs-- > 0) retiring[kept++] = r;
+      else r.map.dispose();
+    }
+    if (retiring.length !== kept) retiring.length = kept;
+    const stamp = ++this.syncs;
+    const liveProbes = this.liveProbes, liveEntries = this.liveEntries;
+    let nlive = 0;
+    const probes = world._componentsOfType(ReflectionProbe);
+    for (let i = 0; i < probes.length; i++) {
+      const p = probes[i]!;
       let entry = this.entries.get(p);
       if (!entry) {
-        entry = { probe: null, pending: 0, captured: false, requests: p._captureRequests, box: { id: ++this.ids, center: { x: 0, y: 0, z: 0 }, size: { x: 1, y: 1, z: 1 }, blendDistance: 0 }, baked: null, environment: null, baking: 0, onCaptured: [], live: false };
-        this.entries.set(p, entry);
+        const id = ++this.ids;
+        const record: CaptureRecord = { key: `probe:${id}`, position: [0, 0, 0], resolution: 0 };
+        const made: ProbeEntry = { probe: null, pending: 0, captured: false, requests: p._captureRequests, box: { id, center: { x: 0, y: 0, z: 0 }, size: { x: 1, y: 1, z: 1 }, blendDistance: 0 }, baked: null, environment: null, baking: 0, onCaptured: [], live: false, stamp, record, own: null, ownList: () => made.own ?? NO_MESHES, hit: null };
+        this.entries.set(p, (entry = made));
       }
-      seen.add(p);
+      entry.stamp = stamp;
       const m = world.worldMatrix(p.node.entity);
       const o = p.node.entity * 16;
-      const c = { x: m[o + 12], y: m[o + 13], z: m[o + 14] };
-      const moved = entry.box.center.x !== c.x || entry.box.center.y !== c.y || entry.box.center.z !== c.z;
-      entry.box.center = c;
-      entry.box.size = { x: Math.abs(p.size.x), y: Math.abs(p.size.y), z: Math.abs(p.size.z) };
-      entry.box.blendDistance = Math.max(0, p.blendDistance);
+      const cx = m[o + 12]!, cy = m[o + 13]!, cz = m[o + 14]!;
+      const box = entry.box;
+      const moved = box.center.x !== cx || box.center.y !== cy || box.center.z !== cz;
+      box.center.x = cx;
+      box.center.y = cy;
+      box.center.z = cz;
+      box.size.x = Math.abs(p.size.x);
+      box.size.y = Math.abs(p.size.y);
+      box.size.z = Math.abs(p.size.z);
+      box.blendDistance = Math.max(0, p.blendDistance);
       // A baked probe costs no capture, only its map: it lights on every tier, as Unity keeps baked probes when its
       // quality setting turns realtime ones off. Without it, indoor rooms at the lowest tier took the sky's light.
       const baked = p.refresh === "baked" && !entry.baking;
@@ -179,7 +263,7 @@ export class BabylonProbes {
       if (moved && entry.captured && p.refresh === "onLoad") entry.captured = false;
       if (!entry.live) continue;
       if (!entry.baking && this.syncBaked(p, entry)) {
-        live.push([p, entry]);
+        nlive = pushPair(liveProbes, liveEntries, nlive, p, entry);
         continue; // a baked capture: nothing to render
       }
       if (!resolution) {
@@ -195,45 +279,77 @@ export class BabylonProbes {
         entry.probe = new ProbeCapture(`probe:${p.node.name}`, resolution, this.scene);
         this.copier.ready(); // compiling while the scene loads
       }
-      entry.probe.position = new Vector3(c.x, c.y, c.z);
+      entry.probe.position = AT.set(cx, cy, cz);
       entry.probe.renderList = captured;
       if (this.followEnvironment && p.refresh === "onLoad" && entry.environment !== this.scene.environmentTexture) entry.captured = false;
-      live.push([p, entry]);
+      nlive = pushPair(liveProbes, liveEntries, nlive, p, entry);
     }
-    for (const [p, entry] of [...this.entries]) {
-      if (seen.has(p)) continue;
-      entry.probe?.dispose();
-      entry.baked?.texture?.dispose();
-      this.entries.delete(p);
+    if (liveProbes.length !== nlive) {
+      liveProbes.length = nlive;
+      liveEntries.length = nlive;
     }
-    this.toRender = [];
+    if (this.entries.size !== probes.length) this.entries.forEach(this.dropUnseen);
+    const toRender = this.toRender;
+    let nr = 0;
     if (ready) {
-      for (const [p, entry] of live) {
+      let every = 0;
+      for (let i = 0; i < nlive; i++) {
+        const p = liveProbes[i]!, entry = liveEntries[i]!;
         if (!entry.captured || entry.requests !== p._captureRequests) {
           entry.requests = p._captureRequests;
           entry.captured = true;
           entry.pending = CAPTURE_FRAMES;
           entry.environment = this.scene.environmentTexture;
         }
-        if (entry.pending > 0) this.toRender.push(entry);
+        if (entry.pending > 0) nr = pushAt(toRender, nr, entry);
+        if (p.refresh === "everyFrame") every++;
       }
       // everyFrame probes: one recaptured per frame, round-robin.
-      const every = live.filter(([p]) => p.refresh === "everyFrame");
-      if (every.length) {
-        const entry = every[this.round++ % every.length][1];
-        if (!this.toRender.includes(entry)) this.toRender.push(entry);
+      if (every) {
+        let pick = this.round++ % every;
+        for (let i = 0; i < nlive; i++) {
+          if (liveProbes[i]!.refresh !== "everyFrame" || pick-- > 0) continue;
+          const entry = liveEntries[i]!;
+          if (toRender.indexOf(entry) < 0 || toRender.indexOf(entry) >= nr) nr = pushAt(toRender, nr, entry);
+          break;
+        }
       }
     }
-    this.boxes = [];
-    for (const [p, e] of live) {
+    if (toRender.length !== nr) toRender.length = nr;
+    // `lookup`'s list, and whether it may answer differently now (`version`): compared with the last sync's values in place.
+    const boxes = this.boxes, seen = this.seen;
+    let nb = 0, ns = 0, changed = false;
+    for (let i = 0; i < nlive; i++) {
+      const p = liveProbes[i]!, e = liveEntries[i]!;
       const texture = e.baked?.texture?.isReady() ? e.baked.texture : e.captured && e.probe ? e.probe.texture : null;
       if (!texture) continue;
       setBoxProjection(texture, p.boxProjection ? e.box : null);
-      this.boxes.push({ box: e.box, texture, intensity: Math.max(0, p.intensity), projected: p.boxProjection });
+      const hit = (e.hit ??= { box: e.box, texture, intensity: 0, projected: false });
+      hit.texture = texture;
+      hit.intensity = Math.max(0, p.intensity);
+      hit.projected = p.boxProjection;
+      nb = pushAt(boxes, nb, hit);
+      const b = e.box;
+      for (let k = 0; k < 11; k++) {
+        const v = k === 0 ? b.id : k === 1 ? b.center.x : k === 2 ? b.center.y : k === 3 ? b.center.z : k === 4 ? b.size.x : k === 5 ? b.size.y : k === 6 ? b.size.z : k === 7 ? b.blendDistance : k === 8 ? texture.uniqueId : k === 9 ? hit.intensity : hit.projected ? 1 : 0;
+        if (ns < seen.length) {
+          if (seen[ns] !== v) {
+            seen[ns] = v;
+            changed = true;
+          }
+        } else {
+          seen.push(v);
+          changed = true;
+        }
+        ns++;
+      }
     }
-    const now = this.boxes.flatMap(({ box, texture, intensity, projected }) => [box.id, box.center.x, box.center.y, box.center.z, box.size.x, box.size.y, box.size.z, box.blendDistance, texture.uniqueId, intensity, projected ? 1 : 0]);
-    if (now.length !== this.seen.length || now.some((v, i) => v !== this.seen[i])) this.version++;
-    this.seen = now;
+    if (boxes.length !== nb) boxes.length = nb;
+    if (seen.length !== ns) {
+      seen.length = ns;
+      changed = true;
+    }
+    if (changed) this.version++;
   }
 
   /**
@@ -324,13 +440,21 @@ export class BabylonProbes {
   }
 
   /** The captures this frame renders (after `sync`), for their selections (ADR 0542 §3). */
-  captures(): ProbeCaptureView[] {
-    const out: ProbeCaptureView[] = [];
-    for (const e of this.toRender) {
+  captures(): readonly ProbeCaptureView[] {
+    // Each entry's own record, refilled, in a kept list: no list, record or key a frame (W2-A).
+    const out = this.captureList, toRender = this.toRender;
+    let n = 0;
+    for (let i = 0; i < toRender.length; i++) {
+      const e = toRender[i]!;
       if (!e.probe) continue;
-      const c = e.box.center;
-      out.push({ key: `probe:${e.box.id}`, position: [c.x, c.y, c.z], resolution: e.probe.resolution });
+      const r = e.record, c = e.box.center;
+      r.position[0] = c.x;
+      r.position[1] = c.y;
+      r.position[2] = c.z;
+      r.resolution = e.probe.resolution;
+      n = pushAt(out, n, r);
     }
+    if (out.length !== n) out.length = n;
     return out;
   }
 
@@ -344,8 +468,9 @@ export class BabylonProbes {
     if (camera) this.scene.activeCamera = camera; // render targets read the scene's camera for culling and LOD
     for (const e of this.toRender) {
       if (!e.probe) continue;
-      const own = lists?.(`probe:${e.box.id}`);
-      if (own) e.probe.renderList = () => own;
+      const own = lists?.(e.record.key);
+      e.own = own ?? null;
+      if (own) e.probe.renderList = e.ownList;
       e.probe.capture(this.copier);
     }
     this.scene.activeCamera = previous;
@@ -434,7 +559,8 @@ export class BabylonProbes {
   release(p: ReflectionProbe): void {
     const e = this.entries.get(p);
     if (!e) return;
-    this.toRender = this.toRender.filter((r) => r !== e);
+    const at = this.toRender.indexOf(e);
+    if (at >= 0) this.toRender.splice(at, 1);
     this.boxes = this.boxes.filter((b) => b.box !== e.box);
     e.probe?.dispose();
     e.baked?.texture?.dispose();
@@ -449,7 +575,7 @@ export class BabylonProbes {
     for (const r of this.retiring) r.map.dispose();
     this.retiring = [];
     this.copier.dispose();
-    this.toRender = [];
+    this.toRender.length = 0;
     this.entries.clear();
   }
 }

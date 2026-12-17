@@ -18,6 +18,15 @@ const unit = (n: number) => (n > 0 ? Math.min(1, n) : 0);
 
 /** The rectangle a camera with these `viewportPosition` and `viewportSize` fields covers, clamped into the canvas. */
 export function viewportRect(position: Vec2Like, size: Vec2Like): ViewportRect {
+  return viewportRectInto({ x: 0, y: 0, width: 0, height: 0 }, position, size);
+}
+
+/** `viewportRect` filled into `out` (a caller's kept record: nothing allocated), which it returns. */
+export function viewportRectInto(out: ViewportRect, position: Vec2Like, size: Vec2Like): ViewportRect {
   const x = unit(position.x), y = unit(position.y);
-  return { x, y, width: Math.max(0.001, Math.min(unit(size.x), 1 - x)), height: Math.max(0.001, Math.min(unit(size.y), 1 - y)) };
+  out.x = x;
+  out.y = y;
+  out.width = Math.max(0.001, Math.min(unit(size.x), 1 - x));
+  out.height = Math.max(0.001, Math.min(unit(size.y), 1 - y));
+  return out;
 }

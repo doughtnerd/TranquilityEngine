@@ -45,11 +45,28 @@ export interface OcclusionRun {
   readonly culled: number;
 }
 
+/** Typed views over the module's regions, for one memory buffer and layout. */
+interface Regions {
+  readonly mem: ArrayBuffer;
+  readonly layout: number;
+  readonly header: Float32Array;
+  readonly triangles: Float32Array;
+  readonly errors: Float32Array;
+  readonly neighbors: Uint32Array;
+  readonly boxes: Float32Array;
+  readonly hidden: Uint8Array;
+  readonly stats: Uint32Array;
+}
+
 /** @internal The core over an instantiated module. One per page: the module keeps one buffer. */
 export class WasmOcclusionCore implements OcclusionCore {
   private triangleCapacity = 0;
   private boxCapacity = 0;
   private ready = false;
+  /** Grows each time `init` lays the regions out again. */
+  private layout = 0;
+  private views: Regions | null = null;
+  private readonly result = { triangles: 0, rasterised: 0, tested: 0, culled: 0 };
 
   constructor(
     private readonly wasm: VisibilityWasm,
@@ -70,11 +87,19 @@ export class WasmOcclusionCore implements OcclusionCore {
     this.ready = false;
   }
 
-  occlude(view: VisibilityView, camera: OcclusionCamera, occluders: Float32Array, errors: Float32Array, neighbors: Uint32Array, occludees: Float32Array, hidden: Uint8Array): OcclusionRun {
-    const n = errors.length, m = occludees.length / 6;
-    if (!this.reserve(n, m)) return { triangles: n, rasterised: 0, tested: 0, culled: 0 };
-    const w = this.wasm, mem = this.buffer();
-    const header = new Float32Array(mem, w.view_ptr(), VIEW_LEN);
+  /**
+   * The `OcclusionCore` run. `n` triangles and `m` boxes are read (by default all of `errors` and `occludees`), so a
+   * caller can pass its whole scratch arrays (grown by doubling) with this frame's counts: nothing is allocated in a
+   * steady frame (W2-A), and the result is this core's own record, valid until the next call.
+   */
+  occlude(view: VisibilityView, camera: OcclusionCamera, occluders: Float32Array, errors: Float32Array, neighbors: Uint32Array, occludees: Float32Array, hidden: Uint8Array, n = errors.length, m = occludees.length / 6): OcclusionRun {
+    const out = this.result;
+    out.triangles = n;
+    out.rasterised = out.tested = out.culled = 0;
+    // Room for the whole arrays given, so each copies in one `set` into a view kept over the module's region.
+    if (!this.reserve(Math.max(n, errors.length), Math.max(m, occludees.length / 6))) return out;
+    const r = this.regions();
+    const header = r.header;
     header.set(view.viewProjection, 0);
     header[16] = camera.eye[0];
     header[17] = camera.eye[1];
@@ -83,23 +108,48 @@ export class WasmOcclusionCore implements OcclusionCore {
     header[20] = camera.far;
     header[21] = camera.sx;
     header[22] = camera.sy;
-    new Float32Array(mem, w.triangles_ptr(), n * 9).set(occluders.subarray(0, n * 9));
-    new Float32Array(mem, w.errors_ptr(), n).set(errors);
-    new Uint32Array(mem, w.neighbors_ptr(), n * 3).set(neighbors.subarray(0, n * 3));
-    new Float32Array(mem, w.boxes_ptr(), m * 6).set(occludees);
-    const status = w.occlude(n, m);
-    const stats = new Uint32Array(this.buffer(), w.stats_ptr(), w.stats_len());
-    if (status !== OK) return { triangles: n, rasterised: 0, tested: 0, culled: 0 };
-    const out = new Uint8Array(this.buffer(), w.hidden_ptr(), m);
+    r.triangles.set(occluders.length <= r.triangles.length ? occluders : occluders.subarray(0, n * 9));
+    r.errors.set(errors);
+    r.neighbors.set(neighbors.length <= r.neighbors.length ? neighbors : neighbors.subarray(0, n * 3));
+    r.boxes.set(occludees);
+    const status = this.wasm.occlude(n, m);
+    // The module may have grown its memory: views over the old buffer are detached.
+    const after = this.regions();
+    if (status !== OK) return out;
+    const back = after.hidden;
     let culled = 0;
     for (let i = 0; i < m; i++) {
-      if (out[i]) {
+      if (back[i]) {
         hidden[i] = 1;
         culled++;
       }
     }
     // Stats: [status, triangles, invalid, facing_away, near_skipped, clipped, rasterised, tested, outside, near_visible, culled].
-    return { triangles: stats[1], rasterised: stats[6], tested: stats[7], culled };
+    const stats = after.stats;
+    out.triangles = stats[1];
+    out.rasterised = stats[6];
+    out.tested = stats[7];
+    out.culled = culled;
+    return out;
+  }
+
+  /** Views over the module's regions, made again only when its memory grew or `init` laid them out anew. */
+  private regions(): Regions {
+    const mem = this.buffer();
+    const r = this.views;
+    if (r && r.mem === mem && r.layout === this.layout) return r;
+    const w = this.wasm, t = this.triangleCapacity, b = this.boxCapacity;
+    return (this.views = {
+      mem,
+      layout: this.layout,
+      header: new Float32Array(mem, w.view_ptr(), VIEW_LEN),
+      triangles: new Float32Array(mem, w.triangles_ptr(), t * 9),
+      errors: new Float32Array(mem, w.errors_ptr(), t),
+      neighbors: new Uint32Array(mem, w.neighbors_ptr(), t * 3),
+      boxes: new Float32Array(mem, w.boxes_ptr(), b * 6),
+      hidden: new Uint8Array(mem, w.hidden_ptr(), b),
+      stats: new Uint32Array(mem, w.stats_ptr(), w.stats_len()),
+    });
   }
 
   /** The last view's buffer (1/w per pixel, 0 where nothing was drawn), row by row from the top, for the debug image. */
@@ -126,6 +176,7 @@ export class WasmOcclusionCore implements OcclusionCore {
     }
     this.triangleCapacity = t;
     this.boxCapacity = b;
+    this.layout++;
     this.ready = true;
     return true;
   }

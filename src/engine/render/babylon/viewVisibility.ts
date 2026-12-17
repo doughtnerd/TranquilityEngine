@@ -106,8 +106,9 @@ export class ViewVisibility {
       // The scene view runs occlusion only while its View menu's toggle is on (ADR 0543 §4).
       options.kind = kind;
       options.occlusion = kind === "sceneView" ? tools.occlusion && p.camera.projection === "perspective" : undefined;
-      const visibility = visibilityViewOf(p.camera, width, height, options as CameraViewOptions);
+      // Each view's visibility view is refilled in place (`into`): no arrays or record a view a frame.
       let fv = this.views.get(v);
+      const visibility = visibilityViewOf(p.camera, width, height, options as CameraViewOptions, fv?.visibility);
       if (!fv) this.views.set(v, (fv = { camera: v.camera, visibility, result: null }));
       fv.camera = v.camera;
       fv.visibility = visibility;

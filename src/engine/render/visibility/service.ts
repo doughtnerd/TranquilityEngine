@@ -29,7 +29,7 @@ import { SelectionState, screenHeightOf, selectLevels, type SelectionOut } from 
 import { LOD_CULLED, type LodMember, type LodVisibility, type ViewKey, type VisibilityResult, type VisibilityStats, type VisibilityView } from "./types";
 import { cameraView } from "./views";
 import { loadOcclusionCore, type OcclusionCoreLoader } from "./occlusion/core";
-import { OcclusionPass, occlusionRoleWithout, type OcclusionBackoff, type OcclusionDebug, type OcclusionScene } from "./occlusion/pass";
+import { OcclusionPass, occlusionRoleWithout, type OcclusionBackoff, type OcclusionDebug, type OcclusionScene, type OcclusionStatsRecord } from "./occlusion/pass";
 import type { EffectiveOcclusionRole } from "./occlusion/role";
 
 export type { OcclusionDebug } from "./occlusion/pass";
@@ -49,13 +49,29 @@ export const VISIBILITY_SERVICE_ID = "myco.visibility";
 /** Gathers a view may go unselected before it is forgotten (about a second at one or two gathers a frame). */
 export const VIEW_EXPIRY_GATHERS = 120;
 
+/** A view's statistics as `run` refills them. */
+interface StatsRecord {
+  groups: number;
+  perLevel: number[];
+  lodCulled: number;
+  fading: number;
+  occlusion: OcclusionStatsRecord | null;
+}
+
 /** One view's buffers, and its occlusion back-off. */
 interface ViewEntry extends OcclusionBackoff {
-  result: VisibilityResult;
+  /** Its key (the map's), so the list of views can be walked without an iterator. */
+  readonly key: ViewKey;
+  result: { -readonly [K in keyof VisibilityResult]: VisibilityResult[K] };
   /** Per slot during a fade: the outgoing level (`LOD_CULLED` when fading in from culled, or steady). */
   fadeLevels: Uint8Array;
   groupOut: SelectionOut;
-  stats: VisibilityStats;
+  /** Refilled each run (W2-A: no record a view a frame); `stats` gives it as `VisibilityStats`. */
+  stats: StatsRecord;
+  /** What it was last selected with (copied: callers refill their views in place, W2-A). */
+  readonly selected: { viewProjection: Float32Array; heightPx: number; projection: VisibilityView["projection"] };
+  /** The record occlusion fills for this view. */
+  readonly occlusionStats: OcclusionStatsRecord;
   /** The gather generation it was last selected with. */
   generation: number;
 }
@@ -77,6 +93,14 @@ export class VisibilityService {
   private lastFrame = -1;
   private rendered = false;
   private readonly views = new Map<ViewKey, ViewEntry>();
+  /** The same entries as a list, walked by index each gather (a Map's iterator is an object a walk). */
+  private readonly viewList: ViewEntry[] = [];
+  /** The main camera's view, refilled each `update` (`cameraView`'s `into`). */
+  private mainView: VisibilityView | null = null;
+  /** The occluding tier for the view the renderer depth-tests (`setDepthTested`), kept while the tier is the same. */
+  private coarseTier: { of: Readonly<QualityTier> | null; tier: Readonly<QualityTier> | null } = { of: null, tier: null };
+  /** The level preview as the selection reads it, refilled (`previewOf`). */
+  private readonly preview = { group: 0, level: 0 };
   private generation = 0;
   private mainEntry: ViewEntry | null = null;
   private readonly removeHook: () => void;
@@ -118,7 +142,8 @@ export class VisibilityService {
       return;
     }
     const px = camera._devicePixelSize();
-    this.mainEntry = this.run(cameraView(camera, px.width, px.height));
+    this.mainView = cameraView(camera, px.width, px.height, undefined, this.mainView);
+    this.mainEntry = this.run(this.mainView);
   }
 
   /** The main camera's result this frame, or null without an enabled camera. */
@@ -132,7 +157,7 @@ export class VisibilityService {
    */
   select(view: VisibilityView): VisibilityResult {
     const main = this.mainEntry;
-    if (main && main.generation === this.generation && sameView(main.result.view, view)) {
+    if (main && main.generation === this.generation && sameView(main, view)) {
       this.rendered = true;
       return main.result;
     }
@@ -265,18 +290,20 @@ export class VisibilityService {
   forgetView(key: ViewKey): void {
     const v = this.views.get(key);
     this.views.delete(key);
+    if (v) this.viewList.splice(this.viewList.indexOf(v), 1);
     this.state.dropView(key);
     this.occlusion.forget(key);
     if (!v) return;
     if (this.mainEntry === v) this.mainEntry = null;
     // A scene view gone gives back the occlusion view it kept for itself.
-    if (v.result.view.kind === "sceneView" && ![...this.views.values()].some((o) => o.result.view.kind === "sceneView")) this.occlusion.reserveForSceneView(false);
+    if (v.result.view.kind === "sceneView" && !this.viewList.some((o) => o.result.view.kind === "sceneView")) this.occlusion.reserveForSceneView(false);
   }
 
   dispose(): void {
     this.removeHook();
     this.scene.clear();
     this.views.clear();
+    this.viewList.length = 0;
     this.occlusion.dispose();
     this.mainEntry = null;
   }
@@ -287,7 +314,11 @@ export class VisibilityService {
   private gather(): void {
     ++this.generation;
     this.tick();
-    for (const [key, v] of this.views) if (this.generation - v.generation > VIEW_EXPIRY_GATHERS) this.forgetView(key);
+    const list = this.viewList;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const v = list[i]!;
+      if (this.generation - v.generation > VIEW_EXPIRY_GATHERS) this.forgetView(v.key);
+    }
     this.scene.gather();
   }
 
@@ -309,7 +340,20 @@ export class VisibilityService {
 
   private previewOf(p: { group: LODGroup; level: number }): { group: number; level: number } | null {
     const e = this.scene.groupOf(p.group);
-    return e ? { group: e.index, level: p.level } : null;
+    if (!e) return null;
+    this.preview.group = e.index;
+    this.preview.level = p.level;
+    return this.preview;
+  }
+
+  /** The tier occlusion runs with for the view the renderer depth-tests: the Medium tier's buffer and budget, made once per tier. */
+  private coarse(tier: Readonly<QualityTier>): Readonly<QualityTier> {
+    const c = this.coarseTier;
+    if (c.of !== tier) {
+      c.of = tier;
+      c.tier = { ...tier, occlusionBuffer: "low", occluderBudget: Math.min(tier.occluderBudget, COARSE_OCCLUDERS) };
+    }
+    return c.tier!;
   }
 
   private run(view: VisibilityView): ViewEntry {
@@ -326,24 +370,36 @@ export class VisibilityService {
     }
     if (!v || v.groupOut.levels.length < groups || v.result.levels.length < slots) {
       const gn = Math.max(groups, 16), sn = Math.max(slots, 16);
+      const previous = v;
       v = {
+        key: view.key,
         result: { view, levels: new Uint8Array(sn), casterLevels: new Uint8Array(sn), hidden: new Uint8Array(sn), fade: new Float32Array(sn) },
         fadeLevels: new Uint8Array(sn),
         groupOut: { levels: new Uint8Array(gn), casterLevels: new Uint8Array(gn), hidden: new Uint8Array(gn), fade: new Float32Array(gn), fadeFrom: new Uint8Array(gn) },
         stats: { groups: 0, perLevel: [], lodCulled: 0, fading: 0, occlusion: null },
+        occlusionStats: { occluders: 0, triangles: 0, tested: 0, culled: 0, ms: 0 },
+        selected: { viewProjection: new Float32Array(16), heightPx: 0, projection: "perspective" },
         generation: 0,
         lowFrames: 0,
         pausedFrames: 0,
       };
+      if (previous) this.viewList[this.viewList.indexOf(previous)] = v;
+      else this.viewList.push(v);
       this.views.set(view.key, v);
-    } else v.result = { ...v.result, view };
+    } else v.result.view = view;
     v.generation = this.generation;
+    const selected = v.selected;
+    selected.viewProjection.set(view.viewProjection);
+    selected.heightPx = view.heightPx;
+    selected.projection = view.projection;
     const tier: Readonly<QualityTier> = Graphics.tier;
     const out = v.groupOut;
     const preview = view.kind === "sceneView" && this.lodPreview ? this.previewOf(this.lodPreview) : null;
-    selectLevels(view, scene.input, tier, this.state, out, this.now, preview);
-    const occluding: Readonly<QualityTier> = view.key === this.depthTested && tier.occlusionBuffer === "high" ? { ...tier, occlusionBuffer: "low", occluderBudget: Math.min(tier.occluderBudget, COARSE_OCCLUDERS) } : tier;
-    const occlusion = this.occlusion.run(view, this.occlusionScene, out, v, occluding, this.generation);
+    // The fade clock goes in as the state's (a number passed to `selectLevels` would be boxed each call).
+    this.state.clock = this.now;
+    selectLevels(view, scene.input, tier, this.state, out, undefined, preview);
+    const occluding: Readonly<QualityTier> = view.key === this.depthTested && tier.occlusionBuffer === "high" ? this.coarse(tier) : tier;
+    const occlusion = this.occlusion.run(view, this.occlusionScene, out, v, occluding, this.generation, v.occlusionStats);
     const r = v.result;
     const levels = r.levels as Uint8Array, casters = r.casterLevels as Uint8Array, hidden = r.hidden as Uint8Array, fade = r.fade as Float32Array;
     const fadeLevels = v.fadeLevels, fadeFrom = out.fadeFrom!;
@@ -352,7 +408,9 @@ export class VisibilityService {
     hidden.fill(1);
     fade.fill(0);
     fadeLevels.fill(LOD_CULLED);
-    for (const m of scene.memberEntries) {
+    const members = scene.memberEntries;
+    for (let k = 0; k < members.length; k++) {
+      const m = members[k]!;
       const g = m.group!.index;
       levels[m.slot] = out.levels[g];
       hidden[m.slot] = out.hidden[g];
@@ -361,17 +419,29 @@ export class VisibilityService {
       fadeLevels[m.slot] = fadeFrom[g];
     }
     let count = 0, lodCulled = 0, fading = 0;
-    const perLevel: number[] = [];
-    for (const g of scene.groupEntries) {
+    const stats = v.stats, perLevel = stats.perLevel;
+    // Counted in place: zeroed, then cut to the highest level drawn (a steady frame keeps its length, so its store).
+    for (let i = 0; i < perLevel.length; i++) perLevel[i] = 0;
+    let levelsUsed = 0;
+    const groupEntries = scene.groupEntries;
+    for (let k = 0; k < groupEntries.length; k++) {
+      const g = groupEntries[k]!;
       if (!g.owner) continue;
       count++;
       const level = out.levels[g.index];
       if (out.fade[g.index] !== 0) fading++;
       if (level === LOD_CULLED) lodCulled++;
-      else if (!out.hidden[g.index]) perLevel[level] = (perLevel[level] ?? 0) + 1;
+      else if (!out.hidden[g.index]) {
+        while (perLevel.length <= level) perLevel.push(0);
+        perLevel[level]!++;
+        if (level >= levelsUsed) levelsUsed = level + 1;
+      }
     }
-    for (let i = 0; i < perLevel.length; i++) perLevel[i] ??= 0;
-    v.stats = { groups: count, perLevel, lodCulled, fading, occlusion };
+    if (perLevel.length !== levelsUsed) perLevel.length = levelsUsed;
+    stats.groups = count;
+    stats.lodCulled = lodCulled;
+    stats.fading = fading;
+    stats.occlusion = occlusion;
     return v;
   }
 }
@@ -379,14 +449,20 @@ export class VisibilityService {
 /** The World's main camera: the enabled `Camera` with the lowest depth (the first such, as `Camera.main`). */
 function mainCamera(world: World): Camera | null {
   let best: Camera | null = null;
-  for (const c of world._componentsOfType(Camera)) if (c.isActiveAndEnabled && (!best || c.depth < best.depth)) best = c;
+  const cameras = world._componentsOfType(Camera);
+  for (let i = 0; i < cameras.length; i++) {
+    const c = cameras[i]!;
+    if (c.isActiveAndEnabled && (!best || c.depth < best.depth)) best = c;
+  }
   return best;
 }
 
-function sameView(a: VisibilityView, b: VisibilityView): boolean {
-  if (a === b) return true;
-  if (a.key !== b.key || a.heightPx !== b.heightPx || a.projection !== b.projection) return false;
-  for (let i = 0; i < 16; i++) if (a.viewProjection[i] !== b.viewProjection[i]) return false;
+/** Whether `b` is the view entry `a` was last selected with: same key, height, projection and matrix. */
+function sameView(a: ViewEntry, b: VisibilityView): boolean {
+  const s = a.selected;
+  if (a.key !== b.key || s.heightPx !== b.heightPx || s.projection !== b.projection) return false;
+  const m = s.viewProjection, n = b.viewProjection;
+  for (let i = 0; i < 16; i++) if (m[i] !== n[i]) return false;
   return true;
 }
 

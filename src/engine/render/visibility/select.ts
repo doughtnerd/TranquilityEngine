@@ -98,6 +98,8 @@ interface FadeState {
   t: Float32Array;
   /** The time the view was last selected at (seconds), or NaN. */
   time: number;
+  /** Seconds since the selection before (this selection's step, read by `stepFade`). */
+  dt: number;
 }
 
 /**
@@ -105,6 +107,11 @@ interface FadeState {
  * frames; `forget` a group's index before giving it to another group.
  */
 export class SelectionState {
+  /**
+   * The clock `selectLevels` reads when its caller gives no `time` (seconds). The visibility service sets it each frame
+   * rather than passing it: a number handed to a call V8 doesn't inline is boxed, an allocation a frame (W2-A).
+   */
+  clock = 0.5;
   private readonly views = new Map<ViewKey, Uint8Array>();
   private readonly fades = new Map<ViewKey, FadeState>();
 
@@ -130,7 +137,7 @@ export class SelectionState {
         from.set(f.from);
         t.set(f.t);
       }
-      this.fades.set(key, (f = { level, from, t, time: f?.time ?? NaN }));
+      this.fades.set(key, (f = { level, from, t, time: f?.time ?? NaN, dt: 0.5 }));
     }
     return f;
   }
@@ -183,10 +190,11 @@ export function screenHeightOf(view: VisibilityView, size: number, distance: num
  * `state` when the view is persistent; other views (probe faces, thumbnails) choose from h alone, snap, and leave `state`
  * untouched. `time` is the engine's clock in seconds: fades advance by the time since the view was last selected.
  */
-export function selectLevels(view: VisibilityView, groups: SelectionGroups, tier: SelectionTier, state: SelectionState, out: SelectionOut, time = 0, preview: LevelPreview | null = null): void {
+export function selectLevels(view: VisibilityView, groups: SelectionGroups, tier: SelectionTier, state: SelectionState, out: SelectionOut, time = state.clock, preview: LevelPreview | null = null): void {
   const { count, sphere, size, heights, heightStart, heightCount, forceLevel, fadeDuration } = groups;
   const planes = view.planes;
-  const [px, py, pz] = view.position;
+  const position = view.position;
+  const px = position[0], py = position[1], pz = position[2];
   const perspective = view.projection === "perspective";
   const bias = tier.lodBias;
   // h = size × k / d in perspective, size × k in orthographic.
@@ -196,12 +204,12 @@ export function selectLevels(view: VisibilityView, groups: SelectionGroups, tier
   const prev = view.persistent ? state.levelsFor(view.key, count) : null;
   const down = 1 - HYSTERESIS, up = 1 + HYSTERESIS;
   const fades = view.persistent ? state.fadesFor(view.key, count) : null;
-  let dt = 0;
   if (fades) {
-    dt = Number.isNaN(fades.time) ? 0 : Math.max(0, time - fades.time);
+    fades.dt = Number.isNaN(fades.time) ? 0 : Math.max(0, time - fades.time);
     fades.time = time;
   }
   const crossfade = !!tier.lodCrossfade && !!fadeDuration;
+  const durations = crossfade ? fadeDuration! : null;
   const fadeFrom = out.fadeFrom;
   for (let g = 0; g < count; g++) {
     const s = g * 4;
@@ -241,8 +249,7 @@ export function selectLevels(view: VisibilityView, groups: SelectionGroups, tier
     let cast = level;
     let from: number = NONE;
     if (fades) {
-      const duration = crossfade ? fadeDuration![g] : 0;
-      from = stepFade(fades, g, level, duration > 0 ? dt / duration : -1);
+      from = stepFade(fades, g, level, durations);
       if (from !== NONE) {
         const t = fades.t[g];
         out.fade[g] = fadeIn(t);
@@ -256,10 +263,12 @@ export function selectLevels(view: VisibilityView, groups: SelectionGroups, tier
 }
 
 /**
- * Advance group `g`'s fade in one view by `step` (the share of its duration that passed; below 0 when it can't
- * crossfade, which snaps), towards `level`. Returns the outgoing level while it fades, else `NONE`.
+ * Advance group `g`'s fade in one view by the share of its duration (`durations`, null when nothing crossfades) that
+ * `f.dt` is, towards `level`; with no duration it snaps. Returns the outgoing level while it fades, else `NONE`.
  */
-function stepFade(f: FadeState, g: number, level: number, step: number): number {
+function stepFade(f: FadeState, g: number, level: number, durations: ArrayLike<number> | null): number {
+  const duration = durations ? durations[g]! : 0;
+  const step = duration > 0 ? f.dt / duration : -1;
   const shown = f.level[g];
   f.level[g] = level;
   if (step < 0 || shown === NONE) {

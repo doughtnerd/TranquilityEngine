@@ -37,7 +37,14 @@ export interface OcclusionRoleFacts {
 const NONE: EffectiveOcclusionRole = Object.freeze({ occluder: false, occludee: false, reason: null });
 const OCCLUDEE: EffectiveOcclusionRole = Object.freeze({ occluder: false, occludee: true, reason: null });
 const BOTH: EffectiveOcclusionRole = Object.freeze({ occluder: true, occludee: true, reason: null });
-const only = (reason: OcclusionRoleReason): EffectiveOcclusionRole => ({ occluder: false, occludee: true, reason });
+/** The occludee-only roles, one per reason (made once: the stage asks per renderer per frame). */
+const ONLY: Readonly<Record<OcclusionRoleReason, EffectiveOcclusionRole>> = {
+  noGeometry: Object.freeze({ occluder: false, occludee: true, reason: "noGeometry" }),
+  transparent: Object.freeze({ occluder: false, occludee: true, reason: "transparent" }),
+  narrow: Object.freeze({ occluder: false, occludee: true, reason: "narrow" }),
+  skinned: Object.freeze({ occluder: false, occludee: true, reason: "skinned" }),
+};
+const only = (reason: OcclusionRoleReason): EffectiveOcclusionRole => ONLY[reason];
 
 /** The effective role of a renderer whose `occlusion` is `role` (an unknown value counts as `"auto"`). */
 export function effectiveOcclusionRole(role: OcclusionRole, facts: OcclusionRoleFacts): EffectiveOcclusionRole {
