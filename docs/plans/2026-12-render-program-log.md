@@ -1278,3 +1278,13 @@ The 2.2 ms of unlabelled compute, labelled: skinning's batch pass 0.65 ms, virtu
 dispatch waited out its memory latency in turn. Batched as Unity's batched GPU skinning: shared tables, every
 output a range of one buffer, one dispatch a frame. Skinning 0.65 -> 0.02 ms, frame about 24.6 -> 23.9 ms;
 walkers draw as before.
+
+## 2026-12-18: small dispatches audited; single-pass mip chains, tried
+
+Every compute pass counted over 270 frames: about 104 dispatches a frame, none of them many small independent ones
+like skinning was. The chains left depend on the step before (virtual shadow maps: about 20 dispatches, 0.6 ms) or are
+large (many-lights grid). The three mip chains were built as single-pass downsamplers (Unreal's HZB, AMD's SPD): the
+depth pyramid in two dispatches (16 × 16 tiles reduced in shared memory, then one workgroup for the top), the depth
+chain in one (a workgroup a grid tile), the GI colour mips in two (levels 1-3, then 4-5, half floats quantised as
+stored). Bit-exact against the old kernels on the GPU, but against a control build: pyramid 0.18 -> 0.18 ms (its
+cost is reading the full-resolution depth into level 0), depth chain 0.11 -> 0.10 ms, frame within noise. Not kept.
