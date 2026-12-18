@@ -86,5 +86,6 @@ on one plane now share).
 ## References
 
 - `bench/nightcity/` and the render program log, 2026-12-17 entries.
-- Unreal Engine documentation: MegaLights (`r.MegaLights.DownsampleFactor`, `r.MegaLights.NumSamplesPerPixel`).
+- Unreal Engine 5 source, `ManyLights.cpp` (MegaLights' predecessor): `r.ManyLights.NumSamplesPerPixel` defaults to 4, "samples (shadow rays) per half-res pixel … 4 - 1 trace per pixel", laid out 2 × 2 (cvar wiki: https://indxzero.github.io/ue544cvarwiki/articles/r.manylights.numsamplesperpixel). The MegaLights downsample factor's default of 2 is from Epic's forums, not confirmed in source.
+- Unreal's volumetric fog at Epic (`ShadowQuality@3`): `GridPixelSize` 8, `GridSizeZ` 128, as our `high`.
 - E. Lengyel, "Oblique View Frustum Depth Projection and Clipping", 2005.
