@@ -1120,3 +1120,11 @@ A CPU profile of the main-thread-bound frame put the visibility membership fill 
 (~1.5 ms) among the largest per-frame walks, over ~8,800 groups that rarely change. A World transform change log, a
 model load counter and `distanceField` as a reported field let both read only what moved or changed (Unreal's dirty
 marks). A/B at Ultra: CPU 23.6 -> 22.0 ms, frame 34.4 -> 31.8 ms.
+
+## 2026-12-17: Night City fog samples one jittered point a froxel
+
+Per-pass timing with real names (a profiling build) put the fog's media pass at 2.8 ms: the Fog's default `stable`
+sampling (ADR 0677) reads four points a froxel. Unreal reads one jittered point and lets the temporal blend average it;
+so does ADR 0677's `jittered`. Night City's scenes now choose it (the engine default stays `stable`): media 2.8 ->
+1.05 ms; A/B at Ultra GPU 30.0 -> 28.3 ms, frame 33.0 -> 31.6 ms; screenshots unchanged. Tried and reverted: Ultra's
+many-lights volume at 1 sample a froxel (-0.2 ms only).
