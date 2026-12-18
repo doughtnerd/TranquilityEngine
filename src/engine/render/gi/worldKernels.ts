@@ -33,7 +33,7 @@ import { fieldInstanceDeclarations, fieldInstanceWgsl } from "../distanceField/i
 import { MERGE_RULES } from "../distanceField/mergeRules";
 import { fieldShapesWgsl } from "../distanceField/shapes";
 import { fieldTraceWgsl } from "../distanceField/traceShader";
-import { giWgsl, PROBE_OCT_SIZE, WORLD_PROBE } from "./layout";
+import { GI_ALL_READERS, GI_READER_VIEWS, giWgsl, PROBE_OCT_SIZE, WORLD_PROBE } from "./layout";
 import { giLightWgsl } from "./lights";
 import { octahedralWgsl } from "./octahedral";
 import { GI_COOKIE_RULES, GI_WORLD_RULES } from "./worldRules";
@@ -109,7 +109,7 @@ export const GI_TRACE_GROUP = 1;
 
 /** `GiWorldParams`, in words. */
 export const GI_PARAMS = {
-  WORDS: 148,
+  WORDS: 152 + GI_READER_VIEWS * 16,
   VOXEL_CLIPMAPS: 0,
   PROBE_CLIPMAPS: 48,
   SUN_DIRECTION: 96,
@@ -135,6 +135,9 @@ export const GI_PARAMS = {
   SKY_RGBD: 127,
   /** The sun's cookie row (five vec4s, `lights/cookieRows.ts`; its kind, word 7 of it, 0 without one). */
   SUN_COOKIE: 128,
+  /** The probe volumes' reader views (ADR 0805): their count (`GI_ALL_READERS`: every probe seen), then four planes each. */
+  READER_VIEWS: 148,
+  READER_PLANES: 152,
 } as const;
 
 /**
@@ -184,6 +187,8 @@ struct GiWorldParams {
   skyMips: f32,
   skyRgbd: u32,
   sunCookie: array<vec4f, 5>,
+  readerViews: u32,
+  readerPlanes: array<vec4f, ${GI_READER_VIEWS * 4}>,
 }
 
 const GI_PROBE_WORDS: u32 = ${PROBE_WORDS}u;
@@ -251,6 +256,26 @@ fn giStamp(at: u32) {
 
 fn giWasRead(at: u32) -> bool {
   return giStampRecent(params.frame, stamps[at], ${GI_USED_FRAMES}u);
+}
+
+// Whether a view that reads the probe volumes sees within reach of p (ADR 0805): inside its four side planes.
+fn giSeenByReader(p: vec3f, reach: f32) -> bool {
+  if (params.readerViews == ${GI_ALL_READERS}u) {
+    return true;
+  }
+  for (var v = 0u; v < min(params.readerViews, ${GI_READER_VIEWS}u); v++) {
+    var inside = true;
+    for (var j = 0u; j < 4u; j++) {
+      let plane = params.readerPlanes[v * 4u + j];
+      if (dot(plane.xyz, p) + plane.w < -reach) {
+        inside = false;
+      }
+    }
+    if (inside) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Voxel stamp of toroidal texel t of clipmap k.
@@ -745,9 +770,10 @@ fn probeTrace(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index)
     let farSkip = (flags & GI_PROBE_FAR) != 0u && (flags & GI_PROBE_VALID) != 0u && ((params.frame + slot) % 4u) != 0u;
     let fresh = entered || (flags & GI_PROBE_VALID) == 0u || (flags & GI_PROBE_NEW) != 0u;
     // A probe no one read lately (ADR 0804) is traced once its light is GI_UNUSED_FRAMES old, and its rays stamp nothing.
-    // The probe volumes' readers (fog, blended draws, planar views) stamp nothing: the two nearest clipmaps stand in use.
-    let read = giWasRead(slot);
-    let idle = !read && k >= 2u && !fresh && params.frame - probeData[stateAt + ${WORLD_PROBE.LAST_FRAME}u] < ${GI_UNUSED_FRAMES}u;
+    // The probe volumes' readers (fog, blended draws, planar views) read what their views see: within a cell of the probe
+    // (ADR 0805).
+    let read = giWasRead(slot) || giSeenByReader(home, spacing * 1.7320508);
+    let idle = !read && !fresh && params.frame - probeData[stateAt + ${WORLD_PROBE.LAST_FRAME}u] < ${GI_UNUSED_FRAMES}u;
     let skip = farSkip || (flags & GI_PROBE_INVALID) != 0u || idle;
     if (idle && !farSkip && (flags & GI_PROBE_INVALID) == 0u) {
       atomicAdd(&giCounters.probesSkipped, 1u);

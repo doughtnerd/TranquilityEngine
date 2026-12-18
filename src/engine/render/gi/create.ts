@@ -21,7 +21,7 @@ import { FIELD_TRACE_BINDINGS } from "../distanceField/traceShader";
 import type { ProbeVolumeEntry, ProbeVolumeSource } from "../probeVolume/selection";
 import { GiCounterReadback } from "./counters";
 import type { GiCounters, GiFrame, GiLightSource, GiMaterialSource, GiOutputs, GiView, GiViewTexture, GlobalIllumination, GlobalIlluminationOptions } from "./index";
-import { GI_COUNTERS, GI_MATERIAL, PROBE_OCT_SIZE, VOXEL_FACES } from "./layout";
+import { GI_ALL_READERS, GI_COUNTERS, GI_MATERIAL, GI_READER_VIEWS, PROBE_OCT_SIZE, VOXEL_FACES } from "./layout";
 import { GI_LIGHT } from "./lights";
 import { COOKIE_ROW_FLOATS } from "../lights/cookieRows";
 import { octTexelSolidAngle } from "./octahedral";
@@ -282,6 +282,10 @@ class GpuGlobalIllumination implements GlobalIllumination {
     // The sun's cookie row (ADR 0785 §2.4, T23); without one (or without an atlas to read it from) its kind is 0.
     const cookie = frame.cookieAtlas ? frame.sunCookie : null;
     for (let k = 0; k < COOKIE_ROW_FLOATS; k++) f[GI_PARAMS.SUN_COOKIE + k] = cookie ? cookie[k]! : 0;
+    // The probe volumes' reader views (ADR 0805); none told, or too many, and every probe counts as seen.
+    const views = frame.readerViews, count = views ? views.length >> 4 : 0;
+    u[GI_PARAMS.READER_VIEWS] = views && count <= GI_READER_VIEWS ? count : GI_ALL_READERS;
+    if (views && count <= GI_READER_VIEWS) for (let k = 0; k < count * 16; k++) f[GI_PARAMS.READER_PLANES + k] = views[k]!;
   }
 
   /** The light grid around the eye, as wide as field clipmap 1, snapped to its cells; true when it moved. */

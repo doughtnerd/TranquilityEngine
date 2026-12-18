@@ -1255,3 +1255,8 @@ the two near clipmaps count as read for the fog and blended draws (0.3 ms of the
   surface, velocity, history and geometry, both written back): 180 MB a frame at 1080p, its 0.89 ms at about
   200 GB/s. Shared memory saves only repeated reads, which the cache already serves (measured: -0.04 ms); the
   spatial taps reach 4-8 pixels, so fusing it into the temporal tile would recompute more than it saves. Not built.
+
+## 2026-12-18: the probe volumes' readers mark their views (ADR 0805)
+
+GI is told the cameras' side planes; a probe within a cell of a camera's view counts as in use, so the two near probe
+clipmaps no longer do by themselves. World-probe trace 1.22 -> 1.01 ms, frame 24.9 -> 24.7 ms; screenshots match.

@@ -133,6 +133,14 @@ export const SCREEN_PROBE_FLAGS = {
  * answered (screen, field, world probe, sky); reflection rays; temporal history resets; screen probes placed (grid and
  * adaptive); voxel faces and world probes skipped as no one read them lately (ADR 0804).
  */
+/**
+ * The most views GI is told read its probe volumes (fog, blended draws, planar views; ADR 0805): each four side planes.
+ * More, or none told, and every probe counts as seen.
+ */
+export const GI_READER_VIEWS = 8;
+/** `readerViews` when every probe counts as seen. */
+export const GI_ALL_READERS = 0xffffffff;
+
 export const GI_COUNTERS = {
   WORDS: 14,
   FACES_LIT: 0,

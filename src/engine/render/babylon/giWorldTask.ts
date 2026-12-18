@@ -6,7 +6,8 @@
  * - the scene's lightmaps are inactive and its `baked` lights live (§8: `lightmapPlugin.ts`' `setLightmapsInactive`);
  * - the lighting rig hands it the lights it lights (`giLightFeed.ts`);
  * - its world-probe clipmaps are the scene's probe volumes (§5: `probeVolumePlugin.ts`' `setProbeVolumeSource`), so
- *   every probe-volume reader reads dynamic light.
+ *   every probe-volume reader reads dynamic light. Each frame it is told the scene's cameras' side planes (the views that
+ *   may read those volumes: the main view's fog and blended draws, planar views, probe captures; ADR 0805).
  * The cameras' gathers (`giTask.ts`) read it through `sceneGiInUse`; their textures are `viewTexture`'s (storage
  * `rgba16float` raw textures the materials sample). Counters are read back through frame commands on the upload encoder.
  * Relies on Babylon internals: `_device`, `_uploadEncoder`, `_hardwareTexture`. Internal: not public API.
@@ -17,6 +18,8 @@ import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import { Frustum } from "@babylonjs/core/Maths/math.frustum.js";
+import { Plane } from "@babylonjs/core/Maths/math.plane.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { RawTexture3D } from "@babylonjs/core/Materials/Textures/rawTexture3D.js";
 import type { Scene } from "@babylonjs/core/scene.js";
@@ -27,6 +30,7 @@ import { createGlobalIllumination, type GiDevice } from "../gi/create";
 import type { GiRules } from "../gi/giRules";
 import type { GiViewTexture, GlobalIllumination } from "../gi/index";
 import { GiLightTable } from "../gi/lights";
+import { GI_READER_VIEWS } from "../gi/layout";
 import type { ProbeVolumeSource } from "../probeVolume/selection";
 import { Graphics } from "../Graphics";
 import { sceneDistanceField, sceneDistanceFieldFeed } from "./distanceFieldTask";
@@ -91,6 +95,7 @@ class SceneGi {
     sunIrradiance: null as ArrayLike<number> | null,
     sunConeTan: SUN_CONE_TAN,
     sunCookie: null as ArrayLike<number> | null,
+    readerViews: null as ArrayLike<number> | null,
     cookieAtlas: null as unknown,
     preExposure: 1,
     sky: null as unknown,
@@ -100,6 +105,10 @@ class SceneGi {
     readCounters: false,
     commands: undefined as FrameCommands | undefined,
   };
+  /** The cameras' side planes, four a camera, and the views told this frame (a view onto them). */
+  private readonly readerPlanes = new Float32Array(GI_READER_VIEWS * 16);
+  private readonly readerViews: Float32Array[] = Array.from({ length: GI_READER_VIEWS + 1 }, (_, n) => this.readerPlanes.subarray(0, n * 16));
+  private readonly frustum = Array.from({ length: 6 }, () => new Plane(0, 0, 0, 0));
   private skySource: unknown = null;
   private skyView: unknown = null;
   private cookieSource: unknown = null;
@@ -138,6 +147,7 @@ class SceneGi {
     f.sunIrradiance = this.sun.on ? this.sun.irradiance : null;
     f.sunCookie = this.sun.on && this.sun.cookieOn ? this.sun.cookie! : null;
     this.readCookies();
+    f.readerViews = this.readReaderViews();
     f.readCounters = this.readCounters;
     if (this.readCounters && e._device) f.commands ??= frameCommands(this.scene.getEngine(), e._device);
     this.readSky();
@@ -146,6 +156,24 @@ class SceneGi {
 
   dispose(): void {
     this.rebuild(null, null);
+  }
+
+  /** Every camera's four side planes (Babylon's frustum planes 2–5, pointing in); null past `GI_READER_VIEWS` (all seen). */
+  private readReaderViews(): Float32Array | null {
+    const cameras = this.scene.cameras;
+    if (cameras.length > GI_READER_VIEWS) return null;
+    const out = this.readerPlanes, planes = this.frustum;
+    for (let c = 0; c < cameras.length; c++) {
+      Frustum.GetPlanesToRef(cameras[c]!.getTransformationMatrix(), planes);
+      for (let j = 0; j < 4; j++) {
+        const p = planes[2 + j]!, at = c * 16 + j * 4;
+        out[at] = p.normal.x;
+        out[at + 1] = p.normal.y;
+        out[at + 2] = p.normal.z;
+        out[at + 3] = p.d;
+      }
+    }
+    return this.readerViews[cameras.length]!;
   }
 
   /** The cookie atlas the lights' and the sun's cookie rows point into (ADR 0785 §2.4, T23): its GPU view, or null. */

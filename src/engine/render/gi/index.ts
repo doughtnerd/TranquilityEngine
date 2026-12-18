@@ -97,6 +97,12 @@ export interface GiFrame {
    * atlas its rows and the lights' point into (a 2D texture view with mips, the device's own object; null: none).
    */
   readonly sunCookie?: ArrayLike<number> | null;
+  /**
+   * The views that read the probe volumes this frame (fog, blended draws, planar views, probe captures; ADR 0805): each
+   * view's four side planes as (nx, ny, nz, d), unit normals pointing in, render space, `layout.ts`' `GI_READER_VIEWS`
+   * views at most. A probe they may read counts as in use. Null or absent, or more views: every probe counts.
+   */
+  readonly readerViews?: ArrayLike<number> | null;
   readonly cookieAtlas?: unknown;
   /** The exposure the frame's lighting is pre-multiplied by (0707). */
   readonly preExposure: number;

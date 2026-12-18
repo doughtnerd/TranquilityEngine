@@ -766,6 +766,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0802](decisions/0802-gi-relights-voxel-faces-in-blocks.md) | GI relights its voxel faces in blocks of neighbours | Proposed (built, awaiting acceptance) |
 | [0803](decisions/0803-the-distance-field-keeps-its-inside.md) | The distance field keeps its inside | Proposed (built, awaiting acceptance) |
 | [0804](decisions/0804-gi-updates-what-was-read.md) | GI updates what was read | Proposed (built, awaiting acceptance) |
+| [0805](decisions/0805-probe-volume-readers-mark-their-views.md) | The probe volumes' readers mark their views | Proposed (built, awaiting acceptance) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions
