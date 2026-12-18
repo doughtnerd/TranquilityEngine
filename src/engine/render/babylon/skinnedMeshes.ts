@@ -32,7 +32,7 @@ import { SKIN_STRIDE } from "../skinning/skinKernel";
 import { vertexCount, type SkinnedMeshSource } from "../skinning/skinData";
 import type { Box6 } from "../skinning/skinBounds";
 import type { SkinnedDraw, SkinnedDraws } from "../skinning/skinnedDraws";
-import { FeedbackSkinRuns, JsSkinRuns, WebGpuSkinRuns, type SkinExecutor, type SkinPalette, type SkinRun, type SkinRuns } from "../skinning/skinRuns";
+import { FeedbackSkinRuns, JsSkinRuns, WebGpuSkinRuns, type SkinExecutor, type SkinOutputRange, type SkinPalette, type SkinRun, type SkinRuns } from "../skinning/skinRuns";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { setMeshLayer } from "./layerMasks";
 
@@ -98,7 +98,7 @@ export class BabylonSkinnedMeshes implements SkinnedDraws<Mesh> {
   readonly executor: SkinExecutor;
   private readonly runs: SkinRuns<unknown>;
   private readonly engine: AbstractEngine;
-  /** WebGPU: the Babylon storage buffer around each run output (its draws bind it). */
+  /** WebGPU: the Babylon storage buffer around each output buffer (each run's output is a range of one; its draws bind it). */
   private readonly wrappers = new Map<GpuBuffer, StorageBuffer>();
   private readonly draws = new Set<BabylonSkinnedDraw>();
   private dispatched = false;
@@ -147,6 +147,8 @@ export class BabylonSkinnedMeshes implements SkinnedDraws<Mesh> {
   dispose(): void {
     for (const d of [...this.draws]) d.dispose();
     this.runs.dispose?.();
+    for (const sb of this.wrappers.values()) sb.dispose();
+    this.wrappers.clear();
   }
 
   // --- for draws ---------------------------------------------------------------------------------------
@@ -159,24 +161,24 @@ export class BabylonSkinnedMeshes implements SkinnedDraws<Mesh> {
     return this.host.materials;
   }
 
-  /** @internal A run's output as a Babylon buffer of skinned vertices (stride 48 bytes); `update` refreshes a CPU one. */
-  skinnedBuffer(run: SkinRun<unknown>): { buffer: Buffer; update?: () => void; release(): void } {
+  /**
+   * @internal A run's output as a Babylon buffer of skinned vertices (stride 48 bytes) from `byteOffset`; `update`
+   * refreshes a CPU one. On WebGPU the buffer is an output buffer runs share (freed with the backend).
+   */
+  skinnedBuffer(run: SkinRun<unknown>): { buffer: Buffer; byteOffset: number; update?: () => void; release(): void } {
     const output = run.output;
     if (output instanceof Float32Array) {
       const buffer = new Buffer(this.engine, output, true, SKIN_STRIDE / 4);
-      return { buffer, update: () => buffer.update(run.output as Float32Array), release: () => buffer.dispose() };
+      return { buffer, byteOffset: 0, update: () => buffer.update(run.output as Float32Array), release: () => buffer.dispose() };
     }
     let data: DataBuffer;
-    let release = () => {};
+    let byteOffset = 0;
     if (this.executor === "webgpu") {
-      const sb = this.wrappers.get(output as GpuBuffer)!;
-      data = sb.getBuffer();
-      release = () => {
-        this.wrappers.delete(output as GpuBuffer);
-        sb.dispose();
-      };
+      const range = output as SkinOutputRange;
+      data = this.wrappers.get(range.buffer)!.getBuffer();
+      byteOffset = range.byteOffset;
     } else data = new WebGLDataBuffer(output as WebGLBuffer);
-    return { buffer: new Buffer(this.engine, data, false, SKIN_STRIDE, false, false, true), release };
+    return { buffer: new Buffer(this.engine, data, false, SKIN_STRIDE, false, false, true), byteOffset, release: () => {} };
   }
 
   /** @internal */ noteDispatch(): void {
@@ -190,7 +192,7 @@ export class BabylonSkinnedMeshes implements SkinnedDraws<Mesh> {
 
 class BabylonSkinnedDraw implements SkinnedDraw<Mesh>, BabylonSkinnedLevels {
   readonly mesh: Mesh;
-  private readonly skinned: { buffer: Buffer; update?: () => void; release(): void };
+  private readonly skinned: { buffer: Buffer; byteOffset: number; update?: () => void; release(): void };
   private readonly matrix = new Matrix();
   private readonly bounds: BoundingInfo;
   private material: SlotRequest | null = null;
@@ -221,7 +223,7 @@ class BabylonSkinnedDraw implements SkinnedDraw<Mesh>, BabylonSkinnedLevels {
     this.skinned = owner.skinnedBuffer(run);
     for (const [kind, offset, size] of SKINNED_KINDS) {
       if (kind === VertexBuffer.TangentKind && !source.geometry.tangents) continue; // the material derives tangents itself
-      mesh.setVerticesBuffer(this.skinned.buffer.createVertexBuffer(kind, offset, size, SKIN_STRIDE, false, true), true, n);
+      mesh.setVerticesBuffer(this.skinned.buffer.createVertexBuffer(kind, this.skinned.byteOffset + offset, size, SKIN_STRIDE, false, true), true, n);
     }
     // Static streams are `VertexBuffer`s of their own, shared by this mesh and its levels' (ADR 0542 §1, §6).
     const engine = scene.getEngine();

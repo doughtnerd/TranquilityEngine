@@ -261,3 +261,56 @@ function padded(palette: Float32Array, matrices: Float32Array | null): Float32Ar
   if (matrices) for (let i = 0; i < matrices.length; i++) palette[i] = matrices[i]!;
   return palette;
 }
+
+/** Vertices per workgroup of the batched kernel (`skinBatchWgsl`). */
+export const SKIN_BATCH_WORKGROUP = 64;
+
+/**
+ * The batched skinning kernel (WGSL; WebGPU only): `MYCO_SKIN` over many meshes in one dispatch, as Unity's batched GPU
+ * skinning does, since a frame's many small per-mesh dispatches each wait out their memory latency in turn (250 meshes
+ * of 370 vertices took 0.65 ms; an eighth of the vertices in as many dispatches still 0.60 ms). Every table is shared:
+ *
+ * - bindings 0–3: `verts`, `morphs`, `bones` and `params` as `skinKernelSpec` reads them, each mesh's tables a range of
+ *   one buffer (the `in_` functions add the mesh's first row);
+ * - binding 4, `runs` (vec4u per mesh): its first `verts` row, first `morphs` row, first `params` row and first output
+ *   vertex;
+ * - binding 5, `work` (u32): the workgroup count, then two per workgroup: the mesh's `runs` row and the first vertex it
+ *   skins (`SKIN_BATCH_WORKGROUP` from there, those below the mesh's vertex count);
+ * - binding 6, the output (`SKIN_OUTPUTS`, three vec4 a vertex), every mesh's vertices a range of it.
+ */
+export function skinBatchWgsl(influences: SkinInfluences): string {
+  const body = shaderSource(`CONST(KI, SKIN_INFLUENCES) = ${influences};\nCONST(KI, SKIN_VERTEX_ROWS) = ${skinVertexRows(influences)};\n`, MYCO_SKIN);
+  return `// Batched skinning (render/skinning/skinKernel.ts): ${influences} influences.
+@group(0) @binding(0) var<storage, read> kin_verts: array<vec4f>;
+@group(0) @binding(1) var<storage, read> kin_morphs: array<vec4f>;
+@group(0) @binding(2) var<storage, read> kin_bones: array<vec4f>;
+@group(0) @binding(3) var<storage, read> kin_params: array<vec4f>;
+@group(0) @binding(4) var<storage, read> kruns: array<vec4u>;
+@group(0) @binding(5) var<storage, read> kwork: array<u32>;
+@group(0) @binding(6) var<storage, read_write> kout: array<vec4f>;
+var<private> kVerts: i32;
+var<private> kMorphs: i32;
+var<private> kParams: i32;
+fn in_verts(j: i32) -> vec4f { return kin_verts[kVerts + j]; }
+fn in_morphs(j: i32) -> vec4f { return kin_morphs[kMorphs + j]; }
+fn in_bones(j: i32) -> vec4f { return kin_bones[j]; }
+fn in_params(j: i32) -> vec4f { return kin_params[kParams + j]; }
+${body.text("wgsl")}
+@compute @workgroup_size(${SKIN_BATCH_WORKGROUP})
+fn main(@builtin(workgroup_id) wid: vec3u, @builtin(num_workgroups) nwg: vec3u, @builtin(local_invocation_index) li: u32) {
+  let w = wid.x + wid.y * nwg.x;
+  if (w >= kwork[0]) { return; }
+  let run = kruns[kwork[1u + w * 2u]];
+  let v = kwork[2u + w * 2u] + li;
+  kVerts = i32(run.x);
+  kMorphs = i32(run.y);
+  kParams = i32(run.z);
+  if (v >= u32(kin_params[kParams].x)) { return; }
+  mycoSkin(i32(v));
+  let o = (run.w + v) * 3u;
+  kout[o] = skinPosition;
+  kout[o + 1u] = skinNormal;
+  kout[o + 2u] = skinTangent;
+}
+`;
+}

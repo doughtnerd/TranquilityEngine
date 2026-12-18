@@ -34,7 +34,7 @@ interface Buf {
 }
 
 function recordingDevice() {
-  const rec = { buffers: [] as Buf[], writes: [] as { buffer: unknown; offset: number; bytes: number; data: unknown }[], dispatches: 0, submits: 0, passes: 0, pipelines: 0, setPipelines: 0, groups: [] as { binding: number; resource: unknown }[][] };
+  const rec = { copies: [] as { from: unknown; to: unknown; bytes: number }[], workgroups: [] as number[], buffers: [] as Buf[], writes: [] as { buffer: unknown; offset: number; bytes: number; data: unknown }[], dispatches: 0, submits: 0, passes: 0, pipelines: 0, setPipelines: 0, groups: [] as { binding: number; resource: unknown }[][] };
   const device = {
     createBuffer: (d: { size: number; usage: number; label?: string }) => {
       const b = { ...d, destroyed: false, destroy: () => (b.destroyed = true) };
@@ -47,7 +47,8 @@ function recordingDevice() {
     createComputePipeline: () => (rec.pipelines++, {}),
     createBindGroup: (d: { entries: { binding: number; resource: unknown }[] }) => (rec.groups.push(d.entries), {}),
     createCommandEncoder: () => ({
-      beginComputePass: () => (rec.passes++, { setPipeline: () => rec.setPipelines++, setBindGroup: () => {}, dispatchWorkgroups: () => rec.dispatches++, end: () => {} }),
+      copyBufferToBuffer: (from: unknown, _a: number, to: unknown, _b: number, bytes: number) => rec.copies.push({ from, to, bytes }),
+      beginComputePass: () => (rec.passes++, { setPipeline: () => rec.setPipelines++, setBindGroup: () => {}, dispatchWorkgroups: (x: number, y = 1) => (rec.dispatches++, rec.workgroups.push(x * y)), end: () => {} }),
       finish: () => ({}),
     }),
     queue: {
@@ -79,8 +80,11 @@ function recordingGl() {
   return { gl, calls, named: (n: string) => calls.filter(([c]) => c === n).map(([, a]) => a) };
 }
 
+/** The u32s of a recorded write. */
+const u32 = (w: { data: unknown }) => Array.from(new Uint32Array((w.data as Float32Array).buffer));
+
 describe("skinning on WebGPU (recording device)", () => {
-  it("writes into a vertex-usage output; every palette in one table uploaded once; one pass and one submit per flush", () => {
+  it("skins every run of a frame in one dispatch: shared tables, one output buffer, every palette uploaded once", () => {
     const { device, rec } = recordingDevice();
     const runs = new WebGpuSkinRuns(device);
     const hero = runs.palette("hero");
@@ -88,11 +92,14 @@ describe("skinning on WebGPU (recording device)", () => {
     const a = runs.run(GEOMETRY);
     const b = runs.run(GEOMETRY);
     const c = runs.run(GEOMETRY);
-    const out = rec.buffers.filter((x) => x.label === "kernel mycoSkin4 output");
-    expect(out).toHaveLength(3);
-    expect(out[0].size).toBe(2 * SKIN_STRIDE);
+    const out = rec.buffers.filter((x) => x.label === "skin output 4");
+    expect(out).toHaveLength(1); // one output buffer for the three
     expect(out[0].usage & (BUFFER.VERTEX | BUFFER.STORAGE)).toBe(BUFFER.VERTEX | BUFFER.STORAGE);
-    expect(rec.pipelines).toBe(1); // one pipeline for every run of the spec
+    expect([a, b, c].map((r) => r.output.buffer)).toEqual([out[0], out[0], out[0]]);
+    expect([a, b, c].map((r) => r.output.byteOffset)).toEqual([1, 3, 5].map((v) => v * SKIN_STRIDE)); // vertex 0 never handed out
+    const verts = rec.buffers.find((x) => x.label === "skin verts 4")!;
+    expect(rec.writes.filter((w) => w.buffer === verts)).toHaveLength(1); // one geometry, one copy of its tables
+    expect(rec.pipelines).toBe(1);
     a.setPalette(hero);
     b.setPalette(hero);
     c.setPalette(villain);
@@ -101,23 +108,20 @@ describe("skinning on WebGPU (recording device)", () => {
     villain.upload(identityPalette(3));
     expect(rec.writes.length - writes).toBe(0); // written before the next pass, not at once
     a.dispatch();
-    const table = rec.buffers.find((x) => x.label === "skin palettes" && !x.destroyed)!;
-    const tableWrites = rec.writes.filter((w) => w.buffer === table);
-    expect(tableWrites).toEqual([expect.objectContaining({ offset: 0, bytes: 5 * 48 })]); // both palettes, one write
     b.dispatch();
     c.dispatch();
-    expect(rec.writes.filter((w) => w.buffer === table)).toHaveLength(1);
-    expect(rec.dispatches).toBe(3);
-    expect(rec.submits).toBe(0); // recorded, not yet submitted
+    c.dispatch(); // queued once
+    expect(rec.dispatches).toBe(0); // queued until the flush
     runs.flush();
-    expect(rec.submits).toBe(1);
-    expect(rec.passes).toBe(1);
-    expect(rec.setPipelines).toBe(1); // set once for the pass
-    expect(rec.groups).toHaveLength(3); // one bind group per run, cached
-    expect(rec.groups[0][3].resource).toEqual({ buffer: table }); // binding 3: bones, the shared table
+    const table = rec.buffers.find((x) => x.label === "skin palettes" && !x.destroyed)!;
+    expect(rec.writes.filter((w) => w.buffer === table)).toEqual([expect.objectContaining({ offset: 0, bytes: 5 * 48 })]); // both palettes, one write
+    expect([rec.submits, rec.passes, rec.dispatches]).toEqual([1, 1, 1]);
+    const work = rec.buffers.find((x) => x.label === "skin work")!;
+    expect(u32(rec.writes.filter((w) => w.buffer === work).at(-1)!)).toEqual([3, 0, 0, 1, 0, 2, 0]); // a workgroup per run: its runs row, its first vertex
+    expect(rec.groups[0][2].resource).toEqual({ buffer: table }); // binding 2: bones, the shared table
     // The villain's run reads from joint 2 of the table: its params say so.
-    const cParams = rec.writes.filter((w) => w.data instanceof Float32Array && w.data.length === 8 && w.data[2] === 2);
-    expect(cParams).toHaveLength(1);
+    const params = rec.buffers.find((x) => x.label === "skin params 4")!;
+    expect(rec.writes.filter((w) => w.buffer === params && (w.data as Float32Array)[2] === 2)).toHaveLength(1);
     // A flush without dispatches submits nothing; an unchanged frame uploads nothing.
     runs.flush();
     expect(rec.submits).toBe(1);
@@ -125,55 +129,74 @@ describe("skinning on WebGPU (recording device)", () => {
     runs.flush();
     expect(rec.writes.filter((w) => w.buffer === table)).toHaveLength(1);
     expect(rec.submits).toBe(2);
-    // A skeleton that outgrows the table regrows it; the runs rebind it.
+    expect(rec.groups).toHaveLength(1); // the bind group kept
+    // A skeleton that outgrows the table regrows it; the kernel rebinds it.
     const big = runs.palette("big");
     big.upload(identityPalette(80));
     a.dispatch();
     runs.flush();
     expect(table.destroyed).toBe(true);
     const grown = rec.buffers.find((x) => x.label === "skin palettes" && !x.destroyed)!;
-    expect(grown.size).toBeGreaterThanOrEqual(85 * 48);
     expect(rec.writes.filter((w) => w.buffer === grown)).toEqual([expect.objectContaining({ offset: 0, bytes: 85 * 48 })]); // written whole
-    expect(rec.groups).toHaveLength(4);
-    // Morph weights rewrite the small params table only.
+    expect(rec.groups).toHaveLength(2);
+    expect(rec.groups[1][2].resource).toEqual({ buffer: grown });
+    // Morph weights rewrite the run's params only.
     const before = rec.writes.length;
     a.setMorphWeights([0.5]);
-    expect(rec.writes.length - before).toBe(1);
+    expect(rec.writes.slice(before)).toEqual([expect.objectContaining({ buffer: params })]);
     for (const x of [a, b, c]) x.dispose();
     for (const p of [hero, villain, big]) p.dispose();
     runs.dispose();
     expect(rec.buffers.every((x) => x.destroyed)).toBe(true);
   });
 
-  it("reuses a disposed skeleton's range and keeps a pass's table alive until it is submitted", () => {
+  it("gives a mesh a workgroup per 64 vertices, skips a run disposed before the flush, and reuses its ranges", () => {
     const { device, rec } = recordingDevice();
     const runs = new WebGpuSkinRuns(device);
-    const one = runs.palette("one");
-    one.upload(identityPalette(2));
-    const run = runs.run(GEOMETRY);
-    run.setPalette(one);
-    run.dispatch(); // recorded with the first table
-    const first = rec.buffers.find((x) => x.label === "skin palettes" && !x.destroyed)!;
-    const big = runs.palette("big");
-    big.upload(identityPalette(100)); // grows the table while the pass is pending
-    const other = runs.run(GEOMETRY);
-    other.setPalette(big);
-    other.dispatch();
-    expect(first.destroyed).toBe(false); // the pending pass still reads it
+    const pal = runs.palette("p");
+    pal.upload(identityPalette(2));
+    const n = 130;
+    const big: SkinGeometry = { positions: new Float32Array(n * 3), normals: null, tangents: null, skin: null, morphTargets: [] };
+    const a = runs.run(big);
+    const b = runs.run(GEOMETRY);
+    a.setPalette(pal);
+    b.setPalette(pal);
+    a.dispatch();
+    b.dispatch();
     runs.flush();
-    expect(first.destroyed).toBe(true);
-    one.dispose();
-    const two = runs.palette("two");
-    two.upload(identityPalette(2));
-    run.setPalette(two);
-    const writes = rec.writes.length;
-    run.dispatch();
+    const work = rec.buffers.find((x) => x.label === "skin work")!;
+    expect(u32(rec.writes.filter((w) => w.buffer === work).at(-1)!)).toEqual([4, 0, 0, 0, 64, 0, 128, 1, 0]);
+    expect(rec.workgroups).toEqual([4]);
+    a.dispatch();
+    b.dispatch();
+    b.dispose();
     runs.flush();
-    const table = rec.buffers.find((x) => x.label === "skin palettes" && !x.destroyed)!;
-    expect(rec.writes.slice(writes).filter((w) => w.buffer === table)).toEqual([expect.objectContaining({ offset: 0, bytes: 2 * 48 })]); // the freed range at joint 0
+    expect(u32(rec.writes.filter((w) => w.buffer === work).at(-1)!)).toEqual([3, 0, 0, 0, 64, 0, 128]);
+    const c = runs.run(GEOMETRY);
+    expect(c.output.byteOffset).toBe((1 + n) * SKIN_STRIDE); // b's freed range
   });
 
-  it("makes its outputs through the renderer's factory", () => {
+  it("grows a shared table by copying it on the GPU, and rebinds it", () => {
+    const { device, rec } = recordingDevice();
+    const runs = new WebGpuSkinRuns(device);
+    const pal = runs.palette("p");
+    pal.upload(identityPalette(2));
+    const first = runs.run(GEOMETRY);
+    first.setPalette(pal);
+    first.dispatch();
+    runs.flush();
+    const verts = rec.buffers.find((x) => x.label === "skin verts 4")!;
+    // Distinct geometries of 2 vertices (10 rows each) outgrow its first 64 rows.
+    for (let i = 0; i < 7; i++) runs.run({ ...GEOMETRY, positions: new Float32Array(6) });
+    expect(verts.destroyed).toBe(true);
+    const grown = rec.buffers.find((x) => x.label === "skin verts 4" && !x.destroyed)!;
+    expect(rec.copies).toEqual([{ from: verts, to: grown, bytes: verts.size }]);
+    first.dispatch();
+    runs.flush();
+    expect(rec.groups.at(-1)![0].resource).toEqual({ buffer: grown });
+  });
+
+  it("makes its output buffers through the renderer's factory", () => {
     const { device } = recordingDevice();
     const made: [number, string][] = [];
     const runs = new WebGpuSkinRuns(device, (size, label) => {
@@ -181,12 +204,15 @@ describe("skinning on WebGPU (recording device)", () => {
       return { destroy: () => {} };
     });
     runs.run(GEOMETRY);
-    expect(made).toEqual([[96, "kernel mycoSkin4 output"]]);
+    runs.run(GEOMETRY);
+    expect(made).toEqual([[65536 * SKIN_STRIDE, "skin output 4"]]);
   });
 
   it("doesn't dispatch without a palette", () => {
     const { device, rec } = recordingDevice();
-    new WebGpuSkinRuns(device).run(GEOMETRY).dispatch();
+    const runs = new WebGpuSkinRuns(device);
+    runs.run(GEOMETRY).dispatch();
+    runs.flush();
     expect(rec.dispatches).toBe(0);
   });
 });

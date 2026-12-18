@@ -1269,3 +1269,12 @@ records, lists and samples. Halving that maths' cost would save under 0.1 ms, an
 square falloff, pre-exposed) overflows half floats near a light. The shade kernel's GGX terms cancel catastrophically
 in half floats at low roughness, which would change mirror-like highlights. GI's traces wait on 3D texture reads.
 Not built.
+
+## 2026-12-18: skinning dispatches once a frame (ADR 0806)
+
+The 2.2 ms of unlabelled compute, labelled: skinning's batch pass 0.65 ms, virtual shadow maps 0.49 (project) +
+0.60 (three passes), colour history 0.14, particle sort 0.04, the rest 0.25. Skinning ran one dispatch per mesh
+(250 walkers of 370 vertices); an eighth of the vertices in the same 250 dispatches still took 0.60 ms, so each
+dispatch waited out its memory latency in turn. Batched as Unity's batched GPU skinning: shared tables, every
+output a range of one buffer, one dispatch a frame. Skinning 0.65 -> 0.02 ms, frame about 24.6 -> 23.9 ms;
+walkers draw as before.
