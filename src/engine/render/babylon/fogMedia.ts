@@ -55,6 +55,8 @@ export class FogMediaBuilder {
   private readonly parsed = new WeakMap<object, { graph: ShaderGraph | null; hash: string }>();
   private readonly compiled = new Map<string, CompiledFogGraph>();
   private set: { key: string; media: FogMedia; slots: CompiledFogGraph[] } | null = null;
+  /** The built-in graphs, parsed once (they never change): a Fog without a material read one every frame. */
+  private readonly builtins = new Map<string, ResolvedFogGraph>();
 
   constructor(
     private readonly warnOnce: (key: string, message: string) => void,
@@ -127,9 +129,15 @@ export class FogMediaBuilder {
     return c;
   }
 
+  private builtin(ref: string): ResolvedFogGraph {
+    let r = this.builtins.get(ref);
+    if (!r) this.builtins.set(ref, (r = { key: ref, graph: builtinFogGraph(ref)!, properties: {} }));
+    return r;
+  }
+
   /** A material field's graph and property values; the built-in graph for empty or bad. */
   private resolve(material: string, builtin: string, component: string): ResolvedFogGraph {
-    const fallback = (): ResolvedFogGraph => ({ key: builtin, graph: builtinFogGraph(builtin)!, properties: {} });
+    const fallback = (): ResolvedFogGraph => this.builtin(builtin);
     const path = material.trim();
     if (!path || path === builtin) return fallback();
     const at = normalizeAssetPath(path);

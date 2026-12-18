@@ -102,8 +102,8 @@ export interface BabylonMeshHost {
   readonly decals?: DecalHost;
   /** Reflection probes (ADR 0054): whether any exist, and the one a world position lies in. */
   readonly probes: { readonly any: boolean; /** Grows when `lookup` may answer differently. */ readonly version: number; lookup(x: number, y: number, z: number): ProbeHit | null };
-  /** A mesh drew with a probe's reflection this frame (the renderer counts them for diagnostics). Optional. */
-  reflected?(): void;
+  /** `count` meshes drew with a probe's reflection this frame (the renderer counts them for diagnostics). Optional. */
+  reflected?(count: number): void;
   /** The scene view's visibility tools from the render policy (ADR 0543 §6); absent: none. */
   sceneVisibility?(): SceneVisibilityTools;
   /** The scene view's lightmap debug view from the render policy (ADR 0690 §8); absent or null: none. */
@@ -484,6 +484,15 @@ export class BabylonMeshes implements BabylonFeature {
   private steadyLayer = new Uint8Array(0);
   /** The shared looks steady renderers draw, each worked out again once a quiet sync (a material or model changing). */
   private readonly steadyLooks = new Refill<Look>();
+  /**
+   * The probe copies steady renderers draw (ADR 0796): plain copies only (a blended copy is a renderer near a probe's
+   * face, kept steady never), each following its base once a quiet sync, as `unchanged` would for each renderer.
+   * Listed as renderers become steady, once a listing (`copyListed`).
+   */
+  private readonly steadyCopies = new Refill<MeshEntry["reflecting"][number]>();
+  private readonly copyListed = new WeakMap<BabylonMaterial, number>();
+  /** Probe reflections over every entry's `reflecting`: what `reflected` is told each sync. */
+  private reflectingTotal = 0;
   /** Grows with every sync of every renderer, which lists `steadyLooks` anew. */
   private listing = 0;
   /** Where this feature is in `MeshRenderer._changes`, and the World's structure and render origin it last synced at. */
@@ -591,6 +600,7 @@ export class BabylonMeshes implements BabylonFeature {
     } finally {
       endMeshLookups();
     }
+    if (this.reflectingTotal) this.host.reflected?.(this.reflectingTotal);
     this.changesRead = end;
     this.host.materials.endSync();
     this.syncStatics(world);
@@ -945,6 +955,7 @@ export class BabylonMeshes implements BabylonFeature {
     if (e) {
       this.releaseAll(e);
       this.meshRenderers.delete(c);
+      this.reflectingTotal -= e.reflecting.length;
       // Swap-remove from the list: the last entry takes its place.
       const last = this.entries.pop()!;
       if (last !== e) {
@@ -971,6 +982,7 @@ export class BabylonMeshes implements BabylonFeature {
     this.hlod.dispose();
     this.meshRenderers.clear();
     this.entries.length = 0;
+    this.reflectingTotal = 0;
     for (const m of this.tintMaterials.values()) m.dispose();
     this.tintMaterials.clear();
     this.debugMaterials?.dispose();
@@ -1172,7 +1184,6 @@ export class BabylonMeshes implements BabylonFeature {
     const reflecting = e.reflecting;
     for (let i = 0; i < reflecting.length; i++) {
       const { copy, base, hit } = reflecting[i]!;
-      this.host.reflected?.();
       // A copy follows its base's values, once a sync for all that draw it.
       if (this.followed.get(copy) === this.syncs) continue;
       this.followed.set(copy, this.syncs);
@@ -1284,6 +1295,7 @@ export class BabylonMeshes implements BabylonFeature {
   private syncEvery(world: World, renderers: readonly MeshRenderer[], lightmaps: WorldLightmaps): void {
     this.listing++;
     this.steadyLooks.begin();
+    this.steadyCopies.begin();
     for (let i = 0; i < renderers.length; i++) {
       const r = renderers[i]!;
       const entry = this.meshRenderers.get(r);
@@ -1294,6 +1306,7 @@ export class BabylonMeshes implements BabylonFeature {
       this.noteSteady(entry && this.unchanged(world, r, entry, lightmaps) ? entry : this.resync(world, r, entry, lightmaps));
     }
     this.steadyLooks.end();
+    this.steadyCopies.end();
     // Every renderer drawing a listed look was just synced from its version.
     const looks = this.steadyLooks.items;
     for (let i = 0; i < looks.length; i++) looks[i]!.steadyVersion = looks[i]!.version;
@@ -1328,6 +1341,14 @@ export class BabylonMeshes implements BabylonFeature {
       if (!rep || entries[rep.index] !== rep || rep.synced?.look !== look) return false;
       if (this.lookNow(look, rep.renderer).version !== look.steadyVersion) return false;
     }
+    // The steady renderers' probe copies follow their bases (and stay drawn), once each a sync.
+    const copies = this.steadyCopies.items;
+    for (let i = 0; i < copies.length; i++) {
+      const { copy, base, hit } = copies[i]!;
+      if (this.followed.get(copy) === this.syncs) continue;
+      this.followed.set(copy, this.syncs);
+      if (this.host.materials.probeCopy(base, hit) !== copy) return false;
+    }
     return true;
   }
 
@@ -1344,7 +1365,7 @@ export class BabylonMeshes implements BabylonFeature {
     const k = e.index;
     if (k >= this.steadyNode.length) this.growSteady(k + 1);
     const s = e.synced;
-    if (!s || !s.plain || s.lightmapped || e.reflecting.length || e.renderer.materials.length) {
+    if (!s || !s.plain || s.lightmapped || e.renderer.materials.length || !this.steadyReflections(e)) {
       this.steadyNode[k] = -1;
       return;
     }
@@ -1358,6 +1379,22 @@ export class BabylonMeshes implements BabylonFeature {
     look.rep = e;
     look.steadyVersion = s.version;
     this.steadyLooks.push(look);
+  }
+
+  /**
+   * Whether `e`'s probe reflections let it be steady (ADR 0796, Unreal's cached reflection capture per primitive): none,
+   * or plain copies only, each then listed in `steadyCopies` to follow its base each quiet sync.
+   */
+  private steadyReflections(e: MeshEntry): boolean {
+    const reflecting = e.reflecting;
+    for (let i = 0; i < reflecting.length; i++) if (reflecting[i]!.hit.blend) return false;
+    for (let i = 0; i < reflecting.length; i++) {
+      const r = reflecting[i]!;
+      if (this.copyListed.get(r.copy) === this.listing) continue;
+      this.copyListed.set(r.copy, this.listing);
+      this.steadyCopies.push(r);
+    }
+    return true;
   }
 
   private growSteady(n: number): void {
@@ -1383,6 +1420,7 @@ export class BabylonMeshes implements BabylonFeature {
       this.entries.push(entry);
     }
     entry.synced = null;
+    this.reflectingTotal -= entry.reflecting.length;
     entry.reflecting.length = 0;
     const sources = meshesIfLoaded(r.mesh); // null while the model loads
     const same = entry.sources !== null && sources !== null && entry.sources.length === sources.length && entry.sources.every((m, i) => m === sources[i]);
@@ -1422,7 +1460,7 @@ export class BabylonMeshes implements BabylonFeature {
       const drawn = probe ? materials.probeCopy(base as PBRMaterial, probe) : base;
       if (probe) {
         entry!.reflecting.push({ copy: drawn as PBRMaterial, base: base as PBRMaterial, hit: probe });
-        this.host.reflected?.();
+        this.reflectingTotal++;
       }
       // The batch it draws in (ADR 0108): same geometry, material and shadow settings draw instanced.
       const key = wantedKey;

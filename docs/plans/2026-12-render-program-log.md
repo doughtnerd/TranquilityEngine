@@ -1143,3 +1143,11 @@ The visibility stage takes about 8 ms of the main thread at Ultra; the occlusion
 of it and need nothing from the World. A playing World now sends them to a module Worker (arrays transferred) and
 applies last frame's answer, as Unreal's software occlusion does. A/B: frame 32.4 -> 30.1 ms, GPU unchanged, the same
 ~1037 groups occluded. Selection and membership stay on the main thread.
+
+## 2026-12-18: main thread measured again; probe-reflecting renderers steady (ADR 0796)
+
+CPU profiles undercount the main thread by about 16%, spread evenly (`(program)` samples are sampler gaps): wall-clock
+phase timing (temporary, not committed) gave update 2.3, visibility 4.3, sync 7.6 and render 17.4 ms of a 32.7 ms
+frame; GC 0.1 ms, WebGPU calls 2.8 ms. 720 renderers reflecting a probe were checked every quiet sync: now steady, as
+Unreal caches a primitive's reflection capture. Fog parsed its built-in graph every frame: now once. A/B: frame 30.2
+-> 28.9 ms. Light sync push-model left for its own record (Light fields aren't reporting accessors).

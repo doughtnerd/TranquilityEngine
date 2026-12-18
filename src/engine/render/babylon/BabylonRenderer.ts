@@ -609,7 +609,7 @@ export class BabylonRenderer {
           return probes.version;
         },
         lookup: (x, y, z) => probes.lookup(x, y, z),
-        reflected: () => void this.reflecting++,
+        reflected: (count) => void (this.reflecting += count),
       },
       settings: this.settings,
       policy: () => this.policy,

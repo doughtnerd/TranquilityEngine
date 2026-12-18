@@ -11,7 +11,7 @@ export const createMeshesFeature: BabylonFeatureFactory = (host) =>
     materials: host.materials,
     decals: host.decals, // streamed cells' static decal projectors (ADR 0786 T14)
     probes: host.probes,
-    reflected: () => host.probes.reflected(),
+    reflected: (count) => host.probes.reflected(count),
     sceneVisibility: () => host.policy().sceneVisibility,
     // The scene view's lightmap debug view (ADR 0690 §8): only while the World is the editor's scene view.
     lightmapDebug: () => {
