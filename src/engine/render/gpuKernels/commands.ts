@@ -16,6 +16,7 @@ export interface GpuEncoder {
   beginComputePass(): any;
   copyBufferToBuffer(source: GpuBuffer, sourceOffset: number, target: GpuBuffer, targetOffset: number, size: number): void;
   copyBufferToTexture(source: unknown, target: unknown, size: readonly number[]): void;
+  copyTextureToTexture?(source: unknown, target: unknown, size: readonly number[]): void;
   clearBuffer(buffer: GpuBuffer, offset?: number, size?: number): void;
   finish(): any;
 }
@@ -59,11 +60,29 @@ export interface FrameEncoderHost {
 
 const UPLOAD_BYTES = 64 * 1024;
 
-/** Records into the renderer's frame. Writes are staged in one upload buffer and copied in order. */
+/**
+ * Records into the renderer's frame. Writes are staged in one upload buffer and copied in order. The staged bytes are
+ * gathered on the CPU and go to the GPU in one `writeBuffer`, their copies recorded after it, before the next piece of
+ * work is recorded or the encoder is finished (before its submit): a frame of many small writes (shadow casters' rows,
+ * GI's records) costs one queue write, not one each, as Unreal's and Godot's upload rings batch theirs.
+ */
 export class FrameCommands implements GpuCommands {
   private upload: GpuBuffer | null = null;
   private size = 0;
   private used = 0;
+  /** The upload buffer's bytes on the CPU, and how far they have been written to it. */
+  private staging = new Uint8Array(0);
+  private stagingWords = new Uint32Array(0);
+  private stagingFloats = new Float32Array(0);
+  private stagingInts = new Int32Array(0);
+  private flushed = 0;
+  /** The copies of the bytes staged since the last flush: target, offset in the upload, offset in the target, size. */
+  private readonly copyTargets: GpuBuffer[] = [];
+  private readonly copyNumbers: number[] = [];
+  private copies = 0;
+  /** The encoder whose `finish` writes the staged bytes first, and that hook (made once). */
+  private hooked: GpuEncoder | null = null;
+  private readonly flushBeforeFinish = (): void => this.flush();
   private done: (() => void)[] = [];
   private waiting = false;
 
@@ -74,6 +93,7 @@ export class FrameCommands implements GpuCommands {
 
   record(work: (encoder: GpuEncoder) => void): void {
     this.wait();
+    this.flush();
     work(this.host.encoder());
   }
 
@@ -81,15 +101,65 @@ export class FrameCommands implements GpuCommands {
     this.wait();
     const n = bytes.byteLength;
     if (!this.upload || this.used + n > this.size) {
+      this.flush();
       const full = this.upload;
       if (full) this.submitted(() => full.destroy());
       this.size = Math.max(UPLOAD_BYTES, this.size * 2, n);
       this.upload = this.device.createBuffer({ size: this.size, usage: BUFFER.COPY_SRC | BUFFER.COPY_DST, label: "frame uploads" });
-      this.used = 0;
+      if (this.staging.length < this.size) {
+        const b = new ArrayBuffer(this.size);
+        this.staging = new Uint8Array(b);
+        this.stagingWords = new Uint32Array(b);
+        this.stagingFloats = new Float32Array(b);
+        this.stagingInts = new Int32Array(b);
+      }
+      this.used = this.flushed = 0;
     }
-    this.device.queue.writeBuffer(this.upload, this.used, bytes.buffer, bytes.byteOffset, n);
-    this.host.encoder().copyBufferToBuffer(this.upload, this.used, buffer, offset, n);
+    this.stage(bytes, this.used);
+    this.hook(this.host.encoder());
+    const k = this.copies++;
+    this.copyTargets[k] = buffer;
+    const at = k * 3;
+    this.copyNumbers[at] = this.used;
+    this.copyNumbers[at + 1] = offset;
+    this.copyNumbers[at + 2] = n;
     this.used += n;
+  }
+
+  /** Copy `bytes` into the staging bytes at `at` (a multiple of 4): through a view of its own kind, allocating nothing. */
+  private stage(bytes: ArrayBufferView, at: number): void {
+    if (bytes instanceof Float32Array) this.stagingFloats.set(bytes, at >> 2);
+    else if (bytes instanceof Uint32Array) this.stagingWords.set(bytes, at >> 2);
+    else if (bytes instanceof Int32Array) this.stagingInts.set(bytes, at >> 2);
+    else if (bytes instanceof Uint8Array) this.staging.set(bytes, at);
+    else this.staging.set(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), at);
+  }
+
+  /** Write the bytes staged since the last flush into the upload buffer, then record their copies. */
+  private flush(): void {
+    if (!this.upload || this.copies === 0) return;
+    this.device.queue.writeBuffer(this.upload, this.flushed, this.staging.buffer, this.staging.byteOffset + this.flushed, this.used - this.flushed);
+    this.flushed = this.used;
+    const encoder = this.host.encoder();
+    const numbers = this.copyNumbers, targets = this.copyTargets;
+    for (let k = 0; k < this.copies; k++) {
+      encoder.copyBufferToBuffer(this.upload, numbers[k * 3]!, targets[k]!, numbers[k * 3 + 1]!, numbers[k * 3 + 2]!);
+      targets[k] = null as unknown as GpuBuffer; // not kept alive past the frame
+    }
+    this.copies = 0;
+  }
+
+  /** Have `encoder` take the staged writes before it finishes (its copies read them at its submit). */
+  private hook(encoder: GpuEncoder): void {
+    if (this.hooked === encoder) return;
+    this.hooked = encoder;
+    const e = encoder as GpuEncoder & { finish: () => unknown };
+    const finish = e.finish;
+    const flush = this.flushBeforeFinish;
+    e.finish = function (this: unknown, ...args: unknown[]) {
+      flush();
+      return (finish as (...a: unknown[]) => unknown).apply(this, args);
+    };
   }
 
   submitted(done: () => void): void {
@@ -104,7 +174,8 @@ export class FrameCommands implements GpuCommands {
       const done = this.done;
       this.done = [];
       this.waiting = false;
-      this.used = 0;
+      this.flush();
+      this.used = this.flushed = 0;
       for (const d of done) d();
     });
   }

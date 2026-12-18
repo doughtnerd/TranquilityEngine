@@ -766,14 +766,14 @@ material("mirror", { color: "#f2f4f6", roughness: 0.02, metalness: 1 });
   const wetAt = [-STREET / 2, 0, plazaZ - 45];
   for (const bld of byDistance(boulevard(-1), wetAt).slice(0, WINDOW_MIRRORS)) {
     const at = facePoint(bld, 0, 0.43, 1.7);
-    add(node(`planar-${bld.id}`, "Shop Window Probe", "planar", [T(P(...at), yawQ(bld.yaw)), C("engine.PlanarReflectionProbe", { size: [bld.w - 1.2, 3.1], influenceDepth: 0.3, maxRoughness: 0.2, refresh: "everyFrame", resolution: "tier", roughReflections: true })]));
+    add(node(`planar-${bld.id}`, "Shop Window Probe", "planar", [T(P(...at), yawQ(bld.yaw)), C("engine.PlanarReflectionProbe", { size: [bld.w - 1.2, 3.1], influenceDepth: 0.3, maxRoughness: 0.2, refresh: "everyFrame", far: 60, resolution: "tier", roughReflections: true })]));
   }
   // A mirror inside a shop on the sign wall's street (the GI station's view 8), behind its glass.
   const signsAt = [-6, 0, -half + 110];
   const shop = byDistance(boulevard(-1), signsAt)[0];
   if (shop) {
     const at = facePoint(shop, 0, 0.1, 1.5);
-    add(node("station8-mirror", "Station 8 Mirror", "planar", [T(P(...at), yawQ(shop.yaw)), C("engine.PlanarReflectionProbe", { size: [2, 2.4], influenceDepth: 0.1, maxRoughness: 0.1, refresh: "everyFrame", resolution: "half", roughReflections: false })]));
+    add(node("station8-mirror", "Station 8 Mirror", "planar", [T(P(...at), yawQ(shop.yaw)), C("engine.PlanarReflectionProbe", { size: [2, 2.4], influenceDepth: 0.1, maxRoughness: 0.1, refresh: "everyFrame", far: 30, resolution: "half", roughReflections: false })]));
     add(node("station8-mirror-glass", "Mirror", "station8-mirror", [T([0, 0, -0.02], ID, [2, 2.4, 0.02]), meshR("builtin:cube", "mirror", { castShadows: false, occlusion: "occludee" })]));
   }
   // Ceiling-fan lights under the awnings of the boulevard's east side, the walk station's sidewalk: each turns its cookie.

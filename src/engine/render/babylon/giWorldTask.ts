@@ -232,7 +232,7 @@ class SceneGi {
     t.name = label;
     const gpu = (t.getInternalTexture() as unknown as { _hardwareTexture?: { underlyingResource?: { createView(): unknown } } | null } | null)?._hardwareTexture?.underlyingResource;
     if (!gpu) throw new Error("global illumination: Babylon made no GPU texture");
-    return { view: gpu.createView(), handle: t, destroy: () => t.dispose() };
+    return { view: gpu.createView(), handle: t, gpu, destroy: () => t.dispose() };
   }
 
   private make3D(width: number, height: number, depth: number): RawTexture3D {

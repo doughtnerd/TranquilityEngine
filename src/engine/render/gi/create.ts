@@ -25,7 +25,7 @@ import { GI_COUNTERS, GI_MATERIAL, PROBE_OCT_SIZE, VOXEL_FACES } from "./layout"
 import { GI_LIGHT } from "./lights";
 import { COOKIE_ROW_FLOATS } from "../lights/cookieRows";
 import { octTexelSolidAngle } from "./octahedral";
-import { GI_BINDINGS, GI_ENTRY, GI_ENTRY_BINDINGS, GI_PARAMS, GI_TRACE_GROUP, GI_WORKGROUP, giWorldKernelWgsl, PROBE_WORDS, type GiEntry } from "./worldKernels";
+import { GI_BINDINGS, GI_ENTRY, GI_ENTRY_BINDINGS, GI_PARAMS, GI_DISPATCH_X, GI_TRACE_GROUP, GI_WORKGROUP, giWorldKernelWgsl, PROBE_WORDS, type GiEntry } from "./worldKernels";
 import { WorldSchedule } from "./worldSchedule";
 import { GiViewPass, type GiWorldGroups } from "./viewPass";
 
@@ -257,7 +257,7 @@ class GpuGlobalIllumination implements GlobalIllumination {
     const groups = this.groups.get(entry)!;
     pass.setPipeline(this.pipelines.get(entry));
     for (let g = 0; g < groups.length; g++) pass.setBindGroup(g, groups[g]);
-    pass.dispatchWorkgroups(workgroups);
+    pass.dispatchWorkgroups(Math.min(workgroups, GI_DISPATCH_X), Math.ceil(workgroups / GI_DISPATCH_X));
   }
 
   /** The frame's sun, sky and counts into the params. */

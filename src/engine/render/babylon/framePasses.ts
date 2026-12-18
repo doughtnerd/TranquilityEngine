@@ -92,8 +92,9 @@ export interface PlanarFramePasses {
   /** The camera's planar views this frame (`PlanarRequest`), or null: none. */
   request(view: CameraView, index: number): PlanarRequest | null;
   /**
-   * T25: `camera`'s planar views that draw this frame, ranked and aimed now (before the frame's visibility, which
-   * selects and culls each as a view of its own and sets its `objects`). Empty before its graph has views.
+   * T25: `camera`'s planar views that draw this frame, and those held from an earlier frame (listed too, so the views
+   * stay the same while slots take turns), ranked and aimed (before the frame's visibility, which selects and culls each
+   * as a view of its own and sets its `objects`). Empty before its graph has views.
    */
   views(camera: TargetCamera): readonly PlanarView[];
   /**

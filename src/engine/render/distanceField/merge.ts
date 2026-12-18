@@ -25,7 +25,7 @@ import { FieldCounterReadback } from "./counters";
 import type { DistanceField, DistanceFieldBindings, DistanceFieldCounters, DistanceFieldFrame, DistanceFieldMerge, DistanceFieldOptions, FieldHeightmap, FieldInstanceSource } from "./index";
 import { BRICK, CLIPMAP, FIELD_CLIPMAPS, FIELD_COUNTERS, FIELD_ENTRY, FIELD_ENTRY_FLAGS, FIELD_GLOBALS, FIELD_MIPS, FIELD_UNIFORMS, HEIGHTMAP, INSTANCE, INSTANCE_SOURCE, MAX_ATLAS_PAGES, STASH_BRICK, ATLAS_PAGE_SIZE } from "./layout";
 import { MeshFieldAtlas, UPLOAD_LEVEL0 } from "./atlas";
-import { MERGE_BINDINGS, MERGE_BUFFERS, MERGE_PARAMS, MERGE_PARAMS_BYTES, mergeKernelWgsl, mergeLayoutEntries, type MergeBuffer } from "./mergeKernel";
+import { MERGE_BINDINGS, MERGE_BUFFERS, MERGE_DISPATCH_X, MERGE_PARAMS, MERGE_PARAMS_BYTES, mergeKernelWgsl, mergeLayoutEntries, type MergeBuffer } from "./mergeKernel";
 import { MergeSchedule } from "./mergeSchedule";
 import { FIELD_SAMPLER_DESCRIPTOR } from "./traceShader";
 
@@ -543,6 +543,7 @@ class GpuDistanceField implements DistanceField {
       this.paramsU32[at + MERGE_PARAMS.BRICKS_PER_AXIS] = this.bricksPerAxis;
       this.paramsU32[at + MERGE_PARAMS.FIRST_BRICK] = s.clipmapFirst[k]!;
       this.paramsU32[at + MERGE_PARAMS.PENDING] = s.clipmapBricks[k]! > 0 ? pending : 0;
+      this.paramsU32[at + MERGE_PARAMS.COUNT] = s.clipmapBricks[k]!;
       if (s.clipmapBricks[k]! > 0) pending = 0;
     }
     q.writeBuffer(this.params, 0, this.paramsU32, 0, this.paramsU32.length);
@@ -553,7 +554,7 @@ class GpuDistanceField implements DistanceField {
       const n = s.clipmapBricks[k]!;
       if (n === 0) continue;
       pass.setBindGroup(0, this.groups[k], this.offsets[k]);
-      pass.dispatchWorkgroups(n);
+      pass.dispatchWorkgroups(Math.min(n, MERGE_DISPATCH_X), Math.ceil(n / MERGE_DISPATCH_X));
     }
     pass.end();
     const m = this.merge;

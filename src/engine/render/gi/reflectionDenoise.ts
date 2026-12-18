@@ -68,7 +68,7 @@ fn reflectionBilateral(@builtin(global_invocation_id) id: vec3u) {
   let px = vec2i(id.xy);
   let centre = textureLoad(specularCurrentTex, px, 0);
   let s = giPixelAt(id.xy);
-  if (!giReflectionTraces(s.roughness, view.maxRoughness, s.sky)) {
+  if (!giReflectionTraces(s.roughness, view.maxRoughness, s.sky, s.planar)) {
     textureStore(filteredOut, px, centre);
     return;
   }

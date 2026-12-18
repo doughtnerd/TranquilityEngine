@@ -37,8 +37,8 @@ export interface GiWorldGroups {
   readonly version: number;
 }
 
-type ViewTextures = "gatherDiffuse" | "gatherSpecular" | "diffuse0" | "specular0" | "diffuse1" | "specular1" | "reflection" | "reflectionRay" | "resolved" | "filtered";
-const VIEW_TEXTURES: readonly ViewTextures[] = ["gatherDiffuse", "gatherSpecular", "diffuse0", "specular0", "diffuse1", "specular1", "reflection", "reflectionRay", "resolved", "filtered"];
+type ViewTextures = "gatherDiffuse" | "gatherSpecular" | "diffuse0" | "specular0" | "diffuse1" | "specular1" | "reflection" | "reflectionRay" | "resolved" | "filtered" | "diffuseOut" | "specularOut";
+const VIEW_TEXTURES: readonly ViewTextures[] = ["gatherDiffuse", "gatherSpecular", "diffuse0", "specular0", "diffuse1", "specular1", "reflection", "reflectionRay", "resolved", "filtered", "diffuseOut", "specularOut"];
 /** The textures only traced reflections make. */
 const traced = (t: ViewTextures): boolean => t === "reflection" || t === "reflectionRay" || t === "resolved" || t === "filtered";
 
@@ -166,13 +166,27 @@ export class GiViewPass {
       this.run(pass, s, p, "gatherHistory", px, py);
       if (this.reflections !== "off") this.run(pass, s, p, "reflectionBilateral", px, py);
       s.hadFrame = true;
-      s.outputs.diffuse = (p ? s.textures.diffuse1 : s.textures.diffuse0)!.handle;
-      // The bilateral's result while reflections are traced; the history keeps the unfiltered accumulation.
-      s.outputs.specular = (this.reflections !== "off" ? s.textures.filtered : p ? s.textures.specular1 : s.textures.specular0)!.handle;
-      s.outputs.version++;
     }
     if (v.debug !== null) this.run(pass, s, p, worldDebug ? "giDebugWorld" : "giDebugView", px, py);
     pass.end();
+    if (this.gathers) {
+      // The outputs keep one texture each from frame to frame (the histories alternate): every lit material binds them,
+      // and a texture that changed each frame made Babylon look up every draw's bind groups and record its bundle anew.
+      const t = s.textures;
+      const diffuse = (p ? t.diffuse1 : t.diffuse0)!;
+      // The bilateral's result while reflections are traced; the history keeps the unfiltered accumulation.
+      const specular = this.reflections !== "off" ? t.filtered! : (p ? t.specular1 : t.specular0)!;
+      s.outputs.diffuse = this.stable(encoder, s, diffuse, t.diffuseOut);
+      s.outputs.specular = this.reflections !== "off" ? specular.handle : this.stable(encoder, s, specular, t.specularOut);
+      s.outputs.version++;
+    }
+  }
+
+  /** `from` copied into `into` (its handle), or `from`'s own handle where the maker gave no GPU textures to copy. */
+  private stable(encoder: GpuEncoder, s: ViewState, from: GiViewTexture, into: GiViewTexture | undefined): unknown {
+    if (!into?.gpu || !from.gpu || !encoder.copyTextureToTexture) return from.handle;
+    encoder.copyTextureToTexture({ texture: from.gpu }, { texture: into.gpu }, [s.width, s.height]);
+    return into.handle;
   }
 
   outputs(id: number): GiOutputs | null {
@@ -230,6 +244,7 @@ export class GiViewPass {
     for (const t of VIEW_TEXTURES) {
       if (!this.gathers) break;
       if (traced(t) && this.reflections === "off") continue;
+      if (t === "specularOut" && this.reflections !== "off") continue; // the bilateral's result is already one texture
       textures[t] = make(s.width, s.height, `gi.${t}${v.id}`);
     }
     s.textures = textures;

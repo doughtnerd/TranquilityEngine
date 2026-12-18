@@ -106,6 +106,9 @@ import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameSta
 import { DynamicResolutionFeed } from "../dynamicResolution";
 import { renderSpace } from "../renderOrigin";
 import { setSceneRenderSpace } from "./sceneRenderSpace";
+import { giLightsAnyCamera } from "./giMaterial";
+import { queueOfMaterial } from "./queues";
+import { isBlendedQueue } from "../renderQueue";
 
 /**
  * How long GPU timing keeps running after the last read of `Graphics.frameStats.gpuMs` (ms): longer than the Stats view's
@@ -307,7 +310,8 @@ export class BabylonRenderer {
       ? null
       : new PipelineReadiness(engine, scene, {
           materials: this.materials,
-          probeVariants: (base) => this.probes.warmHits().map((hit) => this.materials.probeCopy(base, hit)),
+          // Under the gather an opaque material draws without probe copies (`meshes.ts`): none to warm.
+          probeVariants: (base) => (giLightsAnyCamera(scene) && !isBlendedQueue(queueOfMaterial(base)) ? [] : this.probes.warmHits().map((hit) => this.materials.probeCopy(base, hit))),
           levelsApplied: () => ViewVisibility.applies(this.owner),
           describe: (m) => this.features.describe(m),
           lighting: () => this.lightingReadiness(),

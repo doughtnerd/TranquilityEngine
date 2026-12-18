@@ -35,7 +35,13 @@ export const MERGE_LIST = 256;
 /** Bytes of one clipmap's `MergeParams` slot (the dynamic offset's alignment). */
 export const MERGE_PARAMS_BYTES = 256;
 /** `MergeParams`, in words. */
-export const MERGE_PARAMS = { ORIGIN_BRICK: 0, CLIPMAP: 3, VOXEL: 4, BRICKS_PER_AXIS: 5, FIRST_BRICK: 6, PENDING: 7, WORDS: 8 } as const;
+export const MERGE_PARAMS = { ORIGIN_BRICK: 0, CLIPMAP: 3, VOXEL: 4, BRICKS_PER_AXIS: 5, FIRST_BRICK: 6, PENDING: 7, COUNT: 8, WORDS: 12 } as const; // WORDS: the struct's size, 9 words rounded to its 16-byte alignment (vec3i)
+
+/**
+ * Workgroups a merge dispatch has along x (WebGPU's guaranteed `maxComputeWorkgroupsPerDimension`): a clipmap with more
+ * bricks dispatches rows of this many (a clipmap cut fills 64³ bricks, one over the limit).
+ */
+export const MERGE_DISPATCH_X = 65535;
 
 /** The storage buffers the kernel binds, in binding order from 1. */
 export const MERGE_BUFFERS = ["instances", "entries", "bricks", "pairs", "stash", "counters", "heightmaps", "heights"] as const;
@@ -73,6 +79,7 @@ struct MergeParams {
   bricksPerAxis: u32,
   firstBrick: u32,
   pending: u32,
+  count: u32,
 }
 
 @group(0) @binding(${MERGE_BINDINGS.PARAMS}) var<uniform> params: MergeParams;
@@ -132,7 +139,9 @@ fn mergeStashByte(slot: u32, word: u32, byteIndex: u32) -> f32 {
 
 @compute @workgroup_size(${MERGE_WORKGROUP})
 fn main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
-  let brick = bricks[params.firstBrick + wid.x];
+  let index = wid.y * ${MERGE_DISPATCH_X}u + wid.x;
+  if (index >= params.count) { return; } // the last row's spare workgroups (uniform across the workgroup)
+  let brick = bricks[params.firstBrick + index];
   let coord = fieldUnpackBrickCoord(brick.coord);
   let fromStash = (brick.coord & FIELD_BRICK_FROM_STASH) != 0u;
   let stashStill = (brick.coord & FIELD_BRICK_STASH_STILL) != 0u;
@@ -152,7 +161,7 @@ fn main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid:
   if (lid == 0u) {
     atomicStore(&fineCount, 0u);
     atomicStore(&anyCount, 0u);
-    if (wid.x == 0u) { atomicAdd(&counters.bricksPending, params.pending); }
+    if (index == 0u) { atomicAdd(&counters.bricksPending, params.pending); }
   }
   workgroupBarrier();
 

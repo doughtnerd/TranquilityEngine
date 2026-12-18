@@ -48,6 +48,12 @@ export const GI_SCHEDULE_ENTERED = 0x80000000;
 
 /** Workgroup sizes. */
 export const GI_WORKGROUP = 64;
+/**
+ * Workgroups a world dispatch has along x (WebGPU's guaranteed `maxComputeWorkgroupsPerDimension`): a bigger one runs in
+ * rows of this many, and each kernel reads its linear index from the row and column (a scene's first frame voxelises
+ * 64³ bricks, one over the limit).
+ */
+export const GI_DISPATCH_X = 65535;
 
 /** The kernels' entry points. */
 export const GI_ENTRY = ["lightGrid", "voxelSurface", "voxelLight", "probeTrace", "probePublish"] as const;
@@ -353,7 +359,8 @@ fn giSky(dir: vec3f) -> vec3f {
 // --- lightGrid ------------------------------------------------------------------------------------------------------
 
 @compute @workgroup_size(${GI_WORKGROUP})
-fn lightGrid(@builtin(global_invocation_id) id: vec3u) {
+fn lightGrid(@builtin(global_invocation_id) gid: vec3u) {
+  let id = vec3u(gid.y * ${GI_DISPATCH_X * GI_WORKGROUP}u + gid.x, 0u, 0u);
   let g = params.gridSize;
   let cell = id.x;
   if (cell >= g.x * g.y * g.z) {
@@ -377,7 +384,8 @@ fn lightGrid(@builtin(global_invocation_id) id: vec3u) {
 // --- voxelSurface ---------------------------------------------------------------------------------------------------
 
 @compute @workgroup_size(${GI_WORKGROUP})
-fn voxelSurface(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
+fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) lid: u32) {
+  let wid = vec3u(wg.y * ${GI_DISPATCH_X}u + wg.x, 0u, 0u);
   if (wid.x >= params.bricks) {
     return;
   }
@@ -468,7 +476,8 @@ fn giLightAt(l: GiLight, p: vec3f, n: vec3f, voxel: f32) -> vec3f {
 }
 
 @compute @workgroup_size(${GI_WORKGROUP})
-fn voxelLight(@builtin(global_invocation_id) id: vec3u) {
+fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
+  let id = vec3u(gid.y * ${GI_DISPATCH_X * GI_WORKGROUP}u + gid.x, 0u, 0u);
   let g = id.x;
   if (g >= params.faceTotal) {
     return;
@@ -557,7 +566,9 @@ var<workgroup> shG: array<vec4f, ${PROBE_RADIANCE_WORDS}>;
 var<workgroup> shB: array<vec4f, ${PROBE_RADIANCE_WORDS}>;
 
 @compute @workgroup_size(${PROBE_RADIANCE_WORDS})
-fn probeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
+fn probeTrace(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) lid: u32) {
+  let wid = vec3u(wg.y * ${GI_DISPATCH_X}u + wg.x, 0u, 0u);
+  if (wid.x >= params.scheduled) { return; } // the last row's spare workgroups (uniform across the workgroup)
   // A schedule word: the probe slot, and in the top bit whether it entered with a scroll (its history is another probe's).
   let scheduled = schedule[min(wid.x, params.scheduled - 1u)];
   let slot = scheduled & GI_SCHEDULE_SLOT_MASK;
@@ -670,7 +681,8 @@ fn giWriteVolume(k: u32, texel: vec3u, value: vec4f) {
 }
 
 @compute @workgroup_size(${GI_WORKGROUP})
-fn probePublish(@builtin(global_invocation_id) id: vec3u) {
+fn probePublish(@builtin(global_invocation_id) gid: vec3u) {
+  let id = vec3u(gid.y * ${GI_DISPATCH_X * GI_WORKGROUP}u + gid.x, 0u, 0u);
   let k = id.x / params.probesPerClipmap;
   if (k >= 4u) {
     return;

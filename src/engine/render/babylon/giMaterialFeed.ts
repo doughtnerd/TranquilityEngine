@@ -11,7 +11,9 @@
  *
  * **When a row is worked out again:** when its renderer or mesh changes, when a slot's material asset path changes, when
  * a `Material` it draws changes (`_version`: a script making a sign flicker), when a texture's mean arrives, or when a
- * material asset changes on disk. Otherwise a frame compares a few numbers per renderer and allocates nothing.
+ * material asset changes on disk. Otherwise a frame compares a few numbers per renderer for at most `ROWS_PER_FRAME`
+ * rows, in turn (a city has tens of thousands: a change shows within a few frames, as Lumen's surface cache budgets its
+ * updates), and allocates nothing; a frame whose rows or means changed looks at every row.
  *
  * **Texture means** are worked out once per texture, off the frame: the image is decoded and drawn at 16 × 16 into a
  * canvas, and its texels averaged in linear light (`textureMean`). Until a mean arrives (and where images can't be
@@ -117,6 +119,9 @@ class TextureMeans {
 const canDecode = (): boolean => typeof createImageBitmap === "function" && typeof OffscreenCanvas === "function";
 
 /** The feed of a world's materials into GI's material table. */
+/** Rows a frame compares when nothing says every row may have changed. */
+const ROWS_PER_FRAME = 4096;
+
 export class GiMaterialFeed {
   /** The table GI reads (`GlobalIllumination.setMaterials`). */
   readonly table = new GiMaterialTable(256);
@@ -131,6 +136,8 @@ export class GiMaterialFeed {
   private assetsSeen = -1;
   private assetsVersion = 0;
   private frame = 0;
+  /** The next row a budgeted frame compares. */
+  private cursor = 0;
   private readonly means = new TextureMeans();
   private readonly settings = new Map<string, MaterialSettings | null>();
   private readonly mix = new GiColorMix();
@@ -154,9 +161,13 @@ export class GiMaterialFeed {
     const rowsChanged = rows.rowsVersion !== this.rowsVersion;
     this.rowsVersion = rows.rowsVersion;
     const n = rows.rowRenderer.length;
+    const every = all || rowsChanged || n <= ROWS_PER_FRAME;
+    const count = every ? n : ROWS_PER_FRAME;
+    let row = every || this.cursor >= n ? 0 : this.cursor;
     beginMeshLookups();
     try {
-      for (let row = 0; row < n; row++) {
+      for (let k = 0; k < count; k++, row++) {
+        if (row >= n) row = 0;
         const r = rows.rowRenderer[row] ?? null;
         const mesh = rows.rowMesh[row] ?? -1;
         if (!r) {
@@ -171,6 +182,7 @@ export class GiMaterialFeed {
         this.remember(row, r, mesh, state.stamp);
         this.work(row, r, mesh);
       }
+      this.cursor = row;
     } finally {
       endMeshLookups();
     }

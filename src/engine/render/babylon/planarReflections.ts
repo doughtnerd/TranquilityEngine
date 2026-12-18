@@ -191,7 +191,7 @@ interface CameraPlanar {
   receiver: PlanarReceiverView;
   /** The frame it was last asked for views (a camera not asked any more is dropped). */
   asked: number;
-  /** T25: the engine frame it was last ranked and aimed in (`prepare`), whether a drawn probe wants mips, the views drawn. */
+  /** T25: the engine frame it was last ranked and aimed in (`prepare`), whether a drawn probe wants mips, the views listed (drawn this frame, or held from their last draw). */
   prepared: number;
   /** …and the feature's sync it was in (a frame is one engine frame and one sync). */
   preparedSync: number;
@@ -254,8 +254,11 @@ class FrameGraphPlanarCullTask extends FrameGraphTask {
     const pass = this._frameGraph.addObjectListPass(this.name);
     pass.setObjectList(this.outputObjectList);
     pass.setExecuteFunc(() => {
+      // Filled by index, never `push`: the list is an object renderer's render list, whose `push` Babylon observes, and
+      // a push into an empty list marks every mesh of the scene light-dirty (`_renderListHasChanged`), so each frame
+      // every material prepared its defines again (0.45 s a frame in the night city).
       const out = this.meshes;
-      out.length = 0;
+      let kept = 0;
       this.outputObjectList.particleSystems = this.objectList.particleSystems;
       this.outputObjectList.spriteManagers = this.objectList.spriteManagers;
       const camera = this.camera;
@@ -266,8 +269,9 @@ class FrameGraphPlanarCullTask extends FrameGraphTask {
         const mesh = meshes[i];
         if (mesh.isBlocked || !mesh.isReady() || !mesh.isEnabled() || mesh.scaling.hasAZeroComponent) continue;
         if (!mesh.isVisible || mesh.visibility <= 0 || (mesh.layerMask & camera.layerMask) === 0 || !drawsInPlanarViews(mesh)) continue;
-        if (this.scene.skipFrustumClipping || mesh.alwaysSelectAsActiveMesh || mesh.isInFrustum(planes)) out.push(mesh);
+        if (this.scene.skipFrustumClipping || mesh.alwaysSelectAsActiveMesh || mesh.isInFrustum(planes)) out[kept++] = mesh;
       }
+      out.length = kept;
     });
     const disabled = this._frameGraph.addObjectListPass(`${this.name}_disabled`, true);
     disabled.setObjectList(this.outputObjectList);
@@ -703,6 +707,11 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
           // never reaches here).
           slot.valid = true;
           if (p.roughReflections && c.mips > 1) mips = true;
+          drawn.push(slot.view);
+        } else if (slot.valid) {
+          // Held (drawn on another frame): still listed, aimed as it was drawn, so the views the frame lists stay the
+          // same from frame to frame. Its passes don't run (`update`), but the meshes' lists, kept while the views
+          // are unchanged, aren't all made again each time the alternating slots trade turns.
           drawn.push(slot.view);
         }
       }

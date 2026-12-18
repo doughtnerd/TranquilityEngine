@@ -71,6 +71,8 @@ export interface GlobalIlluminationOptions {
 export interface GiViewTexture {
   readonly view: unknown;
   readonly handle: unknown;
+  /** The GPU texture itself, where the maker has one: copied into for outputs that keep one texture across frames. */
+  readonly gpu?: unknown;
   destroy(): void;
 }
 

@@ -79,6 +79,14 @@ export function setGiView(scene: Scene, camera: Camera, textures: GiViewTextures
   if (!had !== !textures) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
 }
 
+/**
+ * @internal Whether the gather lights any camera of `scene` now: its opaque surfaces take their reflections and ambient
+ * light from it, not from a reflection probe's map (`GI_RADIANCE_WGSL` replaces the probe's radiance).
+ */
+export function giLightsAnyCamera(scene: Scene): boolean {
+  return (states.get(scene)?.cameras.size ?? 0) > 0;
+}
+
 /** @internal `camera`'s gather outputs, or null. */
 export function giView(scene: Scene, camera: Camera | null): GiViewTextures | null {
   if (!camera) return null;

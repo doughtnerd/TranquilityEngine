@@ -125,14 +125,15 @@ function encoder() {
 const frame = (eye: number[], cut = false): GiFrame => ({ eye, cut, sunDirection: [0, 1, 0], sunIrradiance: [3, 3, 3], sunConeTan: 0.01, preExposure: 1, sky: null });
 const rules = giRules("medium", "off", { webgpu: true, manyLights: false, indirectLighting: "auto" });
 
-function running(tier: GiRules = rules) {
+/** `textured`: its view textures are GPU textures the outputs can be copied into (`GiViewTexture.gpu`). */
+function running(tier: GiRules = rules, textured = false) {
   const { device, made } = fakeDevice();
   const { field, merge, step } = fakeField();
   const volumes: number[][] = [];
   const textures: string[] = [];
   const viewTexture = (w: number, h: number, label: string): GiViewTexture => {
     textures.push(`${label} ${w}x${h}`);
-    return { view: `${label}.view`, handle: `${label}.handle`, destroy: () => void textures.push(`destroy ${label}`) };
+    return { view: `${label}.view`, handle: `${label}.handle`, gpu: textured ? { label } : undefined, destroy: () => void textures.push(`destroy ${label}`) };
   };
   const gi = createGlobalIllumination(device, { rules: tier, field, viewTexture, volumeTexture: (k, w, h, d) => (volumes.push([k, w, h, d]), { gpu: { createView: (v: unknown) => ({ volume: k, v }) }, handle: `volume${k}` }) })!;
   const materials = new GiMaterialTable(4);
@@ -322,7 +323,7 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
     step(1);
     gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
     gi.encodeView(encoder().e, cameraView());
-    expect(textures.filter((t) => !t.startsWith("destroy")).sort()).toEqual(["gi.diffuse00 320x180", "gi.diffuse10 320x180", "gi.gatherDiffuse0 320x180", "gi.gatherSpecular0 320x180", "gi.specular00 320x180", "gi.specular10 320x180"]);
+    expect(textures.filter((t) => !t.startsWith("destroy")).sort()).toEqual(["gi.diffuse00 320x180", "gi.diffuse10 320x180", "gi.diffuseOut0 320x180", "gi.gatherDiffuse0 320x180", "gi.gatherSpecular0 320x180", "gi.specular00 320x180", "gi.specular10 320x180", "gi.specularOut0 320x180"]);
     const first = { ...gi.outputs(0)! };
     gi.encodeFrame(encoder().e, frame([0, 1, 0]));
     gi.encodeView(encoder().e, cameraView());
@@ -331,6 +332,29 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
     expect(second.specular).not.toBe(first.specular);
     expect(second.version).toBeGreaterThan(first.version);
     expect([first.diffuse, second.diffuse].sort()).toEqual(["gi.diffuse00.handle", "gi.diffuse10.handle"]);
+  });
+
+  it("hands out the same output textures every frame where it can copy into them, this frame's outputs copied in", () => {
+    const { gi, step } = running(tiers.medium, true);
+    step(1);
+    const copies: string[] = [];
+    const copying = () => {
+      const c = encoder();
+      c.e.copyTextureToTexture = (from: unknown, into: unknown) => void copies.push(`${(from as { texture: { label: string } }).texture.label} > ${(into as { texture: { label: string } }).texture.label}`);
+      return c.e;
+    };
+    gi.encodeFrame(copying(), frame([0, 1, 0], true));
+    gi.encodeView(copying(), cameraView());
+    const first = { ...gi.outputs(0)! };
+    gi.encodeFrame(copying(), frame([0, 1, 0]));
+    gi.encodeView(copying(), cameraView());
+    const second = gi.outputs(0)!;
+    // Materials bind one texture each from frame to frame (a texture that changed each frame rebuilt their bind groups).
+    expect([first.diffuse, first.specular]).toEqual(["gi.diffuseOut0.handle", "gi.specularOut0.handle"]);
+    expect([second.diffuse, second.specular]).toEqual([first.diffuse, first.specular]);
+    expect(second.version).toBeGreaterThan(first.version);
+    // Each frame's history pair, in turn, is what was copied in.
+    expect(copies).toEqual(["gi.diffuse10 > gi.diffuseOut0", "gi.specular10 > gi.specularOut0", "gi.diffuse00 > gi.diffuseOut0", "gi.specular00 > gi.specularOut0"]);
   });
 
   it("hands out the bilateral's result as the specular while reflections are traced, filtering this frame's history output (T45)", () => {

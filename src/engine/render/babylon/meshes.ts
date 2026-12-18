@@ -79,6 +79,8 @@ import { ViewChoices } from "./viewChoices";
 import { Refill, type Sink } from "./refill";
 import { clusterDebugCamera } from "./clusterDebugView";
 import { queueOfMaterial } from "./queues";
+import { giLightsAnyCamera } from "./giMaterial";
+import { isBlendedQueue } from "../renderQueue";
 import { renderSpace } from "../renderOrigin";
 import type { DecalHost } from "../decals";
 import { staticBlockRoute } from "../staticBlocks";
@@ -174,6 +176,8 @@ interface Synced {
   contributeGI: boolean;
   sortingOffset: number;
   lightmapped: boolean;
+  /** Whether a source's material reflects a probe where it stands (it then looks its probe up again when it moves). */
+  probed: boolean;
   /** Whether it had no property overrides then (`look` is shared), or only renderer-wide ones (`look` is its own). */
   plain: boolean;
 }
@@ -453,6 +457,11 @@ export class BabylonMeshes implements BabylonFeature {
   private lightmapGeneration = -1;
   /** This sync's lightmap debug view (ADR 0690 §8), or null, and its materials (made the first time one is on). */
   private lightmapDebug: LightmapDebugSettings | null = null;
+  /**
+   * Whether the gather lights the cameras (`giLightsAnyCamera`): opaque materials then draw without probe copies, which
+   * would only split their batches (one copy per material, probe and blend; the gather's radiance replaces the probe's).
+   */
+  private giLit = false;
   private debugMaterials: LightmapDebugMaterials | null = null;
   /** Looks by material, then model. */
   private readonly looks = new Map<string, Map<string, Look>>();
@@ -538,6 +547,8 @@ export class BabylonMeshes implements BabylonFeature {
     changed = keepAt(shared, 4, this.host.probes.any) || changed;
     changed = keepAt(shared, 5, this.host.probes.version) || changed;
     changed = keepAt(shared, 6, this.clusters?.ready ?? false) || changed;
+    this.giLit = giLightsAnyCamera(this.host.scene);
+    changed = keepAt(shared, 7, this.giLit) || changed;
     if (changed) this.epoch++;
     this.host.materials.beginSync();
     beginMeshLookups();
@@ -1107,7 +1118,7 @@ export class BabylonMeshes implements BabylonFeature {
     const version = world.tVersion[s.entity];
     const space = renderSpace(world);
     if (version !== s.moved || space.frame.epoch !== s.origin) {
-      if (s.lightmapped || this.host.probes.any) return false;
+      if (s.lightmapped || (this.host.probes.any && s.probed)) return false;
       s.moved = version;
       s.origin = space.frame.epoch;
       if (s.active && matrixChanged(e, space.matrix(world, s.entity), s.entity * 16)) {
@@ -1271,11 +1282,15 @@ export class BabylonMeshes implements BabylonFeature {
     // Its baked lightmap (ADR 0690 §7): null when it has none, or moved since it got one.
     const lightmap = sources?.length ? lightmaps.slotsOf(r) : null;
     let changed = !same;
+    let probed = false;
     (sources ?? []).forEach((src, i) => {
       // One material, or a multi-material shared by every renderer with the same slot materials, so they batch (ADR 0108).
       const base = drawnBy.of(src);
       // A reflection probe (ADR 0054) for built-in materials; graph materials keep the scene's environment.
-      const probe = !debug && visible && probes.any && base instanceof PBRMaterial && !materials.isGraph(base) ? probes.lookup(world16[e * 16 + 12], world16[e * 16 + 13], world16[e * 16 + 14]) : null;
+      // Under the gather an opaque material reflects its radiance instead (a blended one still reflects the probe).
+      const reflects = !debug && base instanceof PBRMaterial && !materials.isGraph(base) && !(this.giLit && !isBlendedQueue(queueOfMaterial(base)));
+      if (reflects) probed = true;
+      const probe = reflects && visible && probes.any ? probes.lookup(world16[e * 16 + 12], world16[e * 16 + 13], world16[e * 16 + 14]) : null;
       const drawn = probe ? materials.probeCopy(base as PBRMaterial, probe) : base;
       if (probe) {
         entry!.reflecting.push({ copy: drawn as PBRMaterial, base: base as PBRMaterial, hit: probe });
@@ -1351,7 +1366,7 @@ export class BabylonMeshes implements BabylonFeature {
     // ADR 0049: renderer-wide overrides change the renderer's own copy in place, so it keeps its own look (W2-A).
     const plain = r._plainMaterials;
     const look = plain ? this.lookOf(r) : this.lookNow((entry.ownLook ??= newLook()), r);
-    entry.synced = { plain, look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], origin: renderSpace(world).frame.epoch, layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, receiveDecals: r.receiveDecals, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap };
+    entry.synced = { plain, look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], origin: renderSpace(world).frame.epoch, layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, receiveDecals: r.receiveDecals, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap, probed };
   }
 
   /**
