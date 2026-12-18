@@ -144,6 +144,19 @@ export class MycoProbeBlendPlugin extends MycoMaterialPlugin {
     };
   }
 
+  /** ADR 0735: what `bindForSubMesh` binds, so a draw whose blend hasn't changed keeps its values. */
+  override keptValues(put: (value: unknown) => void): void {
+    const s = this.state, b = s.box;
+    put(s.weight);
+    put(s.intensityRatio);
+    put(s.texture);
+    put(b);
+    if (b) {
+      put(b.size.x), put(b.size.y), put(b.size.z);
+      put(b.center.x), put(b.center.y), put(b.center.z);
+    }
+  }
+
   override bindForSubMesh(ubo: UniformBuffer, _scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
     const s = this.state;
     ubo.updateFloat4("mycoBlend", s.weight, s.intensityRatio, 0, 0);

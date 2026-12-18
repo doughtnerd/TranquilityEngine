@@ -163,6 +163,17 @@ export class MycoRefractionPlugin extends MycoMaterialPlugin {
     ubo.setTexture(TEX, fits ? copy.texture : placeholder(scene));
   }
 
+  /**
+   * ADR 0735: the IOR and thickness are the material's own values; the scene colour copy and its size are the view's
+   * (`viewValues.ts`), bound by the pass's first draw, so a later draw that keeps its values plays back.
+   */
+  override keptValues(put: (value: unknown) => void): void {
+    const s = (this._material as PBRBaseMaterial).subSurface;
+    put(this.thick);
+    put(s.indexOfRefraction);
+    put(s.maximumThickness);
+  }
+
   /** A clone's plugin (Babylon's `_clonePlugins`) takes whether it refracts through the thickness. */
   override copyTo(plugin: MycoRefractionPlugin): void {
     plugin.thick = this.thick;
