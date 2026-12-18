@@ -60,6 +60,11 @@ export class Material {
     return shared.get(normalizeAssetPath(asset));
   }
 
+  /** @internal How many shared Materials were made (they're never forgotten): it grows when a script first touches an asset's. */
+  static get _sharedCount(): number {
+    return shared.size;
+  }
+
   /** @internal Forget every shared Material's values (the editor leaving play mode, tests). */
   static _resetShared(): void {
     for (const m of shared.values()) {

@@ -77,6 +77,7 @@ import { glassTransmission } from "./glass";
 import { ClusterDraws, type ClusterDrawn } from "./clusterDraws";
 import { ViewChoices } from "./viewChoices";
 import { Refill, type Sink } from "./refill";
+import type { ChangeLog } from "../../core/changeLog";
 import { clusterDebugCamera } from "./clusterDebugView";
 import { queueOfMaterial } from "./queues";
 import { giLightsAnyCamera } from "./giMaterial";
@@ -152,6 +153,11 @@ interface Look {
   drawn: BabylonMaterial[];
   fogless: boolean[];
   mode: MaterialInstancing;
+  /** A steady renderer drawing it (`BabylonMeshes.steadyLooks`), whose renderer it's worked out again from. */
+  rep: MeshEntry | null;
+  /** The listing (`BabylonMeshes.listing`) it was put in `steadyLooks` in, and its version then. */
+  listed: number;
+  steadyVersion: number;
 }
 
 /** What a renderer was last synced from: while it holds, its drawables do. */
@@ -200,6 +206,8 @@ interface MeshEntry {
   readonly choice: Chosen;
   /** Its place in `BabylonMeshes.entries`. */
   index: number;
+  /** The sync it was last checked in. */
+  checked: number;
   /** The `prepareViews` frame (or, without levels per view, the sync) its drawables were last gone through: those drawn then still are. */
   at: number;
   /** Whether what's in front of it may hide it, when last listed. */
@@ -244,7 +252,7 @@ interface MeshEntry {
 
 /** A look not worked out yet. */
 function newLook(): Look {
-  return { sync: -1, version: 0, sources: null, slots: [], material: null, drawnBy: null, drawn: [], fogless: [], mode: "auto" };
+  return { sync: -1, version: 0, sources: null, slots: [], material: null, drawnBy: null, drawn: [], fogless: [], mode: "auto", rep: null, listed: -1, steadyVersion: -1 };
 }
 
 /** Each model mesh's UV2-space area (the texel density view's), worked out once. */
@@ -465,6 +473,23 @@ export class BabylonMeshes implements BabylonFeature {
   private debugMaterials: LightmapDebugMaterials | null = null;
   /** Looks by material, then model. */
   private readonly looks = new Map<string, Map<string, Look>>();
+  /**
+   * Steady renderers (ADR 0785's push model, Unreal's `MarkRenderStateDirty`): a renderer synced from a shared look, with
+   * no probe copies, lightmap or slot list, whose sync reads nothing of its own that can change unreported. A quiet sync
+   * (`syncReported`) skips one unless it reported a change (`MeshRenderer._changes`), its node moved or changed layer.
+   * Per entry (`MeshEntry.index`): its node (-1: not steady), the node's `tVersion` and layer then.
+   */
+  private steadyNode = new Int32Array(0);
+  private steadyMoved = new Uint32Array(0);
+  private steadyLayer = new Uint8Array(0);
+  /** The shared looks steady renderers draw, each worked out again once a quiet sync (a material or model changing). */
+  private readonly steadyLooks = new Refill<Look>();
+  /** Grows with every sync of every renderer, which lists `steadyLooks` anew. */
+  private listing = 0;
+  /** Where this feature is in `MeshRenderer._changes`, and the World's structure and render origin it last synced at. */
+  private changesRead = -1;
+  private structureSeen = -1;
+  private originSeen = -1;
   /** Grows when something every renderer's sync reads changed; `shared` is what it was. */
   private epoch = 0;
   private readonly shared: unknown[] = [];
@@ -550,14 +575,23 @@ export class BabylonMeshes implements BabylonFeature {
     this.giLit = giLightsAnyCamera(this.host.scene);
     changed = keepAt(shared, 7, this.giLit) || changed;
     if (changed) this.epoch++;
+    // A quiet sync looks only at what changed: nothing every renderer reads, no renderer added, removed, turned on or off
+    // or moved in the tree, no rebase, and every change since the last sync still in the log.
+    const renderers = world._componentsOfType(MeshRenderer);
+    const log = MeshRenderer._changes;
+    const end = log.end;
+    const origin = renderSpace(world).frame.epoch;
+    const quiet = !changed && log.readable(this.changesRead) && world.structureVersion === this.structureSeen && origin === this.originSeen && renderers.length === this.entries.length;
+    this.structureSeen = world.structureVersion;
+    this.originSeen = origin;
     this.host.materials.beginSync();
     beginMeshLookups();
     try {
-      const renderers = world._componentsOfType(MeshRenderer);
-      for (let i = 0; i < renderers.length; i++) this.syncMesh(world, renderers[i]!, lightmaps);
+      if (!quiet || !this.syncReported(world, lightmaps, log, end)) this.syncEvery(world, renderers, lightmaps);
     } finally {
       endMeshLookups();
     }
+    this.changesRead = end;
     this.host.materials.endSync();
     this.syncStatics(world);
     this.crowds?.sync(world, ctx?.viewCamera ?? null);
@@ -914,8 +948,14 @@ export class BabylonMeshes implements BabylonFeature {
       // Swap-remove from the list: the last entry takes its place.
       const last = this.entries.pop()!;
       if (last !== e) {
+        const from = last.index;
         last.index = e.index;
         this.entries[e.index] = last;
+        if (from < this.steadyNode.length) {
+          this.steadyNode[e.index] = this.steadyNode[from]!;
+          this.steadyMoved[e.index] = this.steadyMoved[from]!;
+          this.steadyLayer[e.index] = this.steadyLayer[from]!;
+        }
       }
     }
     this.host.materials.release(c);
@@ -1240,17 +1280,105 @@ export class BabylonMeshes implements BabylonFeature {
     return ld;
   }
 
-  private syncMesh(world: World, r: MeshRenderer, lightmaps: WorldLightmaps): void {
-    const entry = this.meshRenderers.get(r);
-    if (!entry || !this.unchanged(world, r, entry, lightmaps)) this.resync(world, r, entry, lightmaps);
+  /** Every renderer synced (those this sync already checked aside), and the steady ones' looks listed anew. */
+  private syncEvery(world: World, renderers: readonly MeshRenderer[], lightmaps: WorldLightmaps): void {
+    this.listing++;
+    this.steadyLooks.begin();
+    for (let i = 0; i < renderers.length; i++) {
+      const r = renderers[i]!;
+      const entry = this.meshRenderers.get(r);
+      if (entry?.checked === this.syncs) {
+        this.noteSteady(entry);
+        continue;
+      }
+      this.noteSteady(entry && this.unchanged(world, r, entry, lightmaps) ? entry : this.resync(world, r, entry, lightmaps));
+    }
+    this.steadyLooks.end();
+    // Every renderer drawing a listed look was just synced from its version.
+    const looks = this.steadyLooks.items;
+    for (let i = 0; i < looks.length; i++) looks[i]!.steadyVersion = looks[i]!.version;
   }
 
-  /** Work out what `r` draws anew. Apart from `syncMesh`, whose every call would pay for this one's closures. */
-  private resync(world: World, r: MeshRenderer, known: MeshEntry | undefined, lightmaps: WorldLightmaps): void {
+  /**
+   * A quiet sync: the renderers that reported a change, those not steady, those whose node moved or changed layer; then
+   * the steady renderers' looks worked out again. False when a look changed, or lost the renderer it's worked out from:
+   * every renderer is then synced (`syncEvery`), as the renderers drawing it may now draw something else.
+   */
+  private syncReported(world: World, lightmaps: WorldLightmaps, log: ChangeLog<MeshRenderer>, end: number): boolean {
+    for (let p = this.changesRead; p < end; p++) {
+      const entry = this.meshRenderers.get(log.at(p));
+      if (entry && entry.checked !== this.syncs) this.check(world, entry, lightmaps);
+    }
+    const entries = this.entries;
+    const tVersion = world.tVersion;
+    const layers = world.layers;
+    const nodes = this.steadyNode;
+    const moved = this.steadyMoved;
+    const layer = this.steadyLayer;
+    for (let k = 0; k < entries.length; k++) {
+      const node = nodes[k]!;
+      if (node >= 0 && tVersion[node] === moved[k] && layers[node] === layer[k]) continue;
+      const entry = entries[k]!;
+      if (entry.checked !== this.syncs) this.check(world, entry, lightmaps);
+    }
+    const looks = this.steadyLooks.items;
+    for (let i = 0; i < looks.length; i++) {
+      const look = looks[i]!;
+      const rep = look.rep;
+      if (!rep || entries[rep.index] !== rep || rep.synced?.look !== look) return false;
+      if (this.lookNow(look, rep.renderer).version !== look.steadyVersion) return false;
+    }
+    return true;
+  }
+
+  /** `entry` synced again if anything it was synced from changed. */
+  private check(world: World, entry: MeshEntry, lightmaps: WorldLightmaps): void {
+    const r = entry.renderer;
+    if (!this.unchanged(world, r, entry, lightmaps)) this.resync(world, r, entry, lightmaps);
+    this.noteSteady(entry);
+  }
+
+  /** Whether a quiet sync may skip `e` while nothing reports it (`steadyNode`), and its look listed if so. */
+  private noteSteady(e: MeshEntry): void {
+    e.checked = this.syncs;
+    const k = e.index;
+    if (k >= this.steadyNode.length) this.growSteady(k + 1);
+    const s = e.synced;
+    if (!s || !s.plain || s.lightmapped || e.reflecting.length || e.renderer.materials.length) {
+      this.steadyNode[k] = -1;
+      return;
+    }
+    const node = s.entity;
+    this.steadyNode[k] = node;
+    this.steadyMoved[k] = s.moved;
+    this.steadyLayer[k] = s.layer;
+    const look = s.look;
+    if (look.listed === this.listing) return;
+    look.listed = this.listing;
+    look.rep = e;
+    look.steadyVersion = s.version;
+    this.steadyLooks.push(look);
+  }
+
+  private growSteady(n: number): void {
+    const size = Math.max(n, this.steadyNode.length * 2, 256);
+    const nodes = new Int32Array(size).fill(-1);
+    nodes.set(this.steadyNode);
+    const moved = new Uint32Array(size);
+    moved.set(this.steadyMoved);
+    const layer = new Uint8Array(size);
+    layer.set(this.steadyLayer);
+    this.steadyNode = nodes;
+    this.steadyMoved = moved;
+    this.steadyLayer = layer;
+  }
+
+  /** Work out what `r` draws anew. Apart from `unchanged`'s callers, whose every call would pay for this one's closures. */
+  private resync(world: World, r: MeshRenderer, known: MeshEntry | undefined, lightmaps: WorldLightmaps): MeshEntry {
     const { materials, probes } = this.host;
     let entry = known;
     if (!entry) {
-      entry = { renderer: r, synced: null, chosen: null, choice: { slot: NOWHERE, membership: -1, occlusion: r.occlusion }, index: this.entries.length, at: -1, occludable: true, active: false, casts: false, reflecting: [], meshes: [], shown: new Refill(), levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null, clusters: [], ownLook: null };
+      entry = { renderer: r, synced: null, chosen: null, choice: { slot: NOWHERE, membership: -1, occlusion: r.occlusion }, index: this.entries.length, checked: -1, at: -1, occludable: true, active: false, casts: false, reflecting: [], meshes: [], shown: new Refill(), levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null, clusters: [], ownLook: null };
       this.meshRenderers.set(r, entry);
       this.entries.push(entry);
     }
@@ -1362,11 +1490,12 @@ export class BabylonMeshes implements BabylonFeature {
     if (changed || entry.active !== visible || entry.casts !== r.castShadows) entry.chosen = null;
     entry.active = visible;
     entry.casts = r.castShadows;
-    if (!sources || debug || variant || r.variant || !r._plainSlots) return;
+    if (!sources || debug || variant || r.variant || !r._plainSlots) return entry;
     // ADR 0049: renderer-wide overrides change the renderer's own copy in place, so it keeps its own look (W2-A).
     const plain = r._plainMaterials;
     const look = plain ? this.lookOf(r) : this.lookNow((entry.ownLook ??= newLook()), r);
     entry.synced = { plain, look, version: look.version, epoch: this.epoch, mesh: r.mesh, material: r.material, entity: e, moved: world.tVersion[e], origin: renderSpace(world).frame.epoch, layer: r.node.layer, active: visible, castShadows: r.castShadows, receiveShadows: r.receiveShadows, receiveDecals: r.receiveDecals, contributeGI: r.contributeGI, sortingOffset: r.sortingOffset, lightmapped: !!lightmap, probed };
+    return entry;
   }
 
   /**
