@@ -11,7 +11,8 @@ import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _startWorldService } from "../../core/worldServices";
-import { Assets, Engine, GameObject, Graphics, Material, SceneManager } from "../../index";
+import { Assets, Color, Component, Engine, GameObject, Graphics, Material, SceneManager } from "../../index";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { loadMeshes, type ModelMesh } from "../../scene/models";
 import { memoryLodCache, setLodHost } from "../../models/lod/cache";
 import { generateLods } from "../../models/lod/generate";
@@ -152,6 +153,80 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     const shape = [...feature.drawn()][0].shape;
     expect(shape?.kind === "meshes" && drawnTriangles(shape.meshes)).toEqual([tris(0)]);
     expect(feature.diagnostics()).toBeUndefined();
+  });
+
+  it("follows each change the sync it's made in, while a quiet sync looks only at what reported one (Unreal's MarkRenderStateDirty)", () => {
+    eye();
+    const plain = Array.from({ length: 40 }, (_, i) => GameObject.create(`p${i}`).addBehavior(MeshRenderer, { mesh: ROCK }));
+    const off = Array.from({ length: 10 }, (_, i) => GameObject.create(`o${i}`).addBehavior(MeshRenderer, { mesh: ROCK, material: OFF }));
+    plain.forEach((r, i) => r.node.transform!.position.set(i, 0, 4));
+    off.forEach((r, i) => r.node.transform!.position.set(i, 2, 4));
+    frame();
+    frame();
+    const meshOf = (r: MeshRenderer): AbstractMesh => {
+      const shape = [...feature.drawn()].find((d) => d.component === r)!.shape;
+      if (shape?.kind !== "meshes") throw new Error("drawn as meshes");
+      return shape.meshes[0]!;
+    };
+    const source = (m: AbstractMesh): Mesh => (m instanceof InstancedMesh ? m.sourceMesh : (m as Mesh));
+    const [r, other] = [plain[29]!, plain[3]!];
+    const base = meshOf(other).material;
+    frame();
+
+    // A steady sync looks at none of the renderers (each one it checks asks whether it's on).
+    engine.step(1 / 60);
+    const asked = vi.spyOn(Component.prototype, "isActiveAndEnabled", "get");
+    feature.sync(engine.world);
+    expect(asked.mock.calls.length).toBe(0);
+    asked.mockRestore();
+
+    r.material = OFF;
+    frame();
+    expect(meshOf(r).material).toBe(lib.material(OFF));
+    expect(meshOf(other).material).toBe(base);
+    r.material = "";
+    r.receiveShadows = false;
+    frame();
+    expect(meshOf(r).material).toBe(base);
+    expect(source(meshOf(r)).receiveShadows).toBe(false);
+    expect(source(meshOf(other)).receiveShadows).toBe(true);
+    r.receiveShadows = true;
+    r.node.layer = 5;
+    frame();
+    expect(meshOf(r).layerMask).toBe(1 << 5);
+    expect(meshOf(other).layerMask).toBe(1);
+    r.node.layer = 0;
+    r.node.transform!.position.x = 100;
+    frame();
+    expect(meshOf(r).getWorldMatrix().m[12]).toBeCloseTo(100);
+
+    // Property overrides and a slot's own Material (on a material asset's renderer).
+    const o = off[2]!;
+    o.setMaterialProperty("color", new Color(1, 0, 0));
+    frame();
+    const own = meshOf(o).material as PBRMaterial;
+    expect(own).not.toBe(lib.material(OFF));
+    expect([own.albedoColor.r, own.albedoColor.g]).toEqual([1, 0]);
+    expect(meshOf(off[3]!).material).toBe(lib.material(OFF));
+    o.clearMaterialProperties();
+    frame();
+    expect(meshOf(o).material).toBe(lib.material(OFF));
+    o.getMaterialInstance(0).setColor("color", new Color(0, 0, 1));
+    frame();
+    expect((meshOf(o).material as PBRMaterial).albedoColor.b).toBeCloseTo(1);
+    expect((meshOf(o).material as PBRMaterial).albedoColor.r).toBeCloseTo(0);
+    o.setSharedMaterial(0, null);
+    o.material = OFF;
+    frame();
+    expect(meshOf(o).material).toBe(lib.material(OFF));
+
+    // A shared Material's values reach every renderer drawing its asset the same sync, though none of them reported.
+    const steady = off[7]!;
+    Material.shared(OFF).setColor("color", new Color(0, 1, 0));
+    frame();
+    expect(meshOf(steady).material).toBe(lib.material(OFF));
+    expect((meshOf(steady).material as PBRMaterial).albedoColor.g).toBeCloseTo(1);
+    expect((meshOf(steady).material as PBRMaterial).albedoColor.r).toBeCloseTo(0);
   });
 
   it("draws the World's decoded HLOD proxies (ADR 0786 T22) and lists the drawn ones as shadow casters", () => {

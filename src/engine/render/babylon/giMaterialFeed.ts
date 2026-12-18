@@ -11,15 +11,18 @@
  *
  * **When a row is worked out again:** when its renderer or mesh changes, when a slot's material asset path changes, when
  * a `Material` it draws changes (`_version`: a script making a sign flicker), when a texture's mean arrives, or when a
- * material asset changes on disk. Otherwise a frame compares a few numbers per renderer for at most `ROWS_PER_FRAME`
- * rows, in turn (a city has tens of thousands: a change shows within a few frames, as Lumen's surface cache budgets its
- * updates), and allocates nothing; a frame whose rows or means changed looks at every row.
+ * material asset changes on disk. A frame learns of these as they're reported, not by asking every row (a city has tens
+ * of thousands): renderers report their own changes (`MeshRenderer._changes`, Unreal's `MarkRenderStateDirty`), and the
+ * feed watches each script `Material` its rows draw for a new `_version`. A frame whose rows changed compares each row's
+ * renderer and mesh with what it held; a frame whose means or assets changed, that fell too far behind the reports, or
+ * in which a script made an asset's shared Material (rows drawing the asset then follow it) looks at every row. A steady
+ * frame looks at nothing and allocates nothing; a change shows the same frame.
  *
  * **Texture means** are worked out once per texture, off the frame: the image is decoded and drawn at 16 × 16 into a
  * canvas, and its texels averaged in linear light (`textureMean`). Until a mean arrives (and where images can't be
  * decoded: tests, workers without `createImageBitmap`) the texture counts as white.
  */
-import type { MeshRenderer } from "../meshRenderer";
+import { MeshRenderer } from "../meshRenderer";
 import { Material } from "../Material";
 import { GiColorMix, materialColors, surfaceColors, textureMean, type GiAlphaUse, type MaterialColors } from "../gi/materialColors";
 import { GiMaterialTable } from "../gi/materials";
@@ -61,6 +64,18 @@ interface RendererState {
   /** The renderer's property-override versions. */
   properties: number;
   slotProperties: number;
+  readonly renderer: MeshRenderer;
+  /** The rows it was given (some may since have gone to another renderer: dropped when next gone through). */
+  readonly rows: number[];
+  /** The script Materials whose changes it follows (`Watch`). */
+  readonly watching: Material[];
+}
+
+/** A script Material rows draw, its version when last looked at, and the renderers drawing it. */
+interface Watch {
+  readonly material: Material;
+  version: number;
+  readonly states: RendererState[];
 }
 
 /** Means of textures, worked out once each, off the frame. */
@@ -119,9 +134,6 @@ class TextureMeans {
 const canDecode = (): boolean => typeof createImageBitmap === "function" && typeof OffscreenCanvas === "function";
 
 /** The feed of a world's materials into GI's material table. */
-/** Rows a frame compares when nothing says every row may have changed. */
-const ROWS_PER_FRAME = 4096;
-
 export class GiMaterialFeed {
   /** The table GI reads (`GlobalIllumination.setMaterials`). */
   readonly table = new GiMaterialTable(256);
@@ -136,8 +148,13 @@ export class GiMaterialFeed {
   private assetsSeen = -1;
   private assetsVersion = 0;
   private frame = 0;
-  /** The next row a budgeted frame compares. */
-  private cursor = 0;
+  /** Its place in `MeshRenderer._changes` (-1: look at every row). */
+  private cursor = -1;
+  /** `Material._sharedCount` when last looked. */
+  private sharedSeen = -1;
+  /** The script Materials rows draw, by Material and in a list. */
+  private readonly watches = new Map<Material, Watch>();
+  private readonly watchList: Watch[] = [];
   private readonly means = new TextureMeans();
   private readonly settings = new Map<string, MaterialSettings | null>();
   private readonly mix = new GiColorMix();
@@ -160,32 +177,115 @@ export class GiMaterialFeed {
     this.assetsSeen = this.assetsVersion;
     const rowsChanged = rows.rowsVersion !== this.rowsVersion;
     this.rowsVersion = rows.rowsVersion;
+    const log = MeshRenderer._changes;
+    const reported = log.readable(this.cursor);
+    // A shared Material made since: rows drawing its asset follow it from now on (their states look it up again).
+    const every = all || !reported || this.sharedSeen !== Material._sharedCount;
+    this.sharedSeen = Material._sharedCount;
     const n = rows.rowRenderer.length;
-    const every = all || rowsChanged || n <= ROWS_PER_FRAME;
-    const count = every ? n : ROWS_PER_FRAME;
-    let row = every || this.cursor >= n ? 0 : this.cursor;
     beginMeshLookups();
     try {
-      for (let k = 0; k < count; k++, row++) {
-        if (row >= n) row = 0;
-        const r = rows.rowRenderer[row] ?? null;
-        const mesh = rows.rowMesh[row] ?? -1;
-        if (!r) {
-          if (rowsChanged && this.rowRenderer[row] !== null) {
-            this.remember(row, null, -1, 0);
-            this.table.set(row, TERRAIN, 1, BLACK);
+      if (every || rowsChanged) {
+        for (let row = 0; row < n; row++) {
+          const r = rows.rowRenderer[row] ?? null;
+          const mesh = rows.rowMesh[row] ?? -1;
+          const same = this.rowRenderer[row] === r && this.rowMesh[row] === mesh;
+          if (same && !every) continue;
+          if (!r) {
+            if (this.rowRenderer[row] !== null) {
+              this.remember(row, null, -1, 0);
+              this.table.set(row, TERRAIN, 1, BLACK);
+            }
+            continue;
           }
-          continue;
+          const state = this.check(r);
+          if (!same) this.own(state, row);
+          if (!all && same && this.rowStamp[row] === state.stamp) continue;
+          this.remember(row, r, mesh, state.stamp);
+          this.work(row, r, mesh);
         }
-        const state = this.check(r);
-        if (!all && this.rowRenderer[row] === r && this.rowMesh[row] === mesh && this.rowStamp[row] === state.stamp) continue;
-        this.remember(row, r, mesh, state.stamp);
-        this.work(row, r, mesh);
       }
-      this.cursor = row;
+      // The renderers that reported a change since the last frame (one with no rows has no state, or none left).
+      if (reported) {
+        for (let p = this.cursor; p < log.end; p++) {
+          const s = this.states.get(log.at(p));
+          if (s) this.follow(s);
+        }
+      }
+      // The script Materials that changed.
+      const watches = this.watchList;
+      for (let i = 0; i < watches.length; i++) {
+        const w = watches[i]!;
+        if (w.material._version === w.version) continue;
+        w.version = w.material._version;
+        this.followAll(w);
+      }
     } finally {
       endMeshLookups();
     }
+    this.cursor = log.end;
+  }
+
+  /** `s`'s rows worked out again if its state changed (rows gone to another renderer are dropped). */
+  private follow(s: RendererState): void {
+    this.check(s.renderer);
+    const rows = s.rows;
+    for (let i = 0; i < rows.length; ) {
+      const row = rows[i]!;
+      if (this.rowRenderer[row] !== s.renderer) {
+        rows[i] = rows[rows.length - 1]!;
+        rows.pop();
+        continue;
+      }
+      if (this.rowStamp[row] !== s.stamp) {
+        this.rowStamp[row] = s.stamp;
+        this.work(row, s.renderer, this.rowMesh[row]!);
+      }
+      i++;
+    }
+  }
+
+  /** Every renderer drawing a changed script Material followed; those left with no rows stop watching it. */
+  private followAll(w: Watch): void {
+    const states = w.states;
+    for (let i = 0; i < states.length; ) {
+      const s = states[i]!;
+      this.follow(s);
+      if (s.rows.length) {
+        i++;
+        continue;
+      }
+      states[i] = states[states.length - 1]!;
+      states.pop();
+      s.watching.splice(s.watching.indexOf(w.material), 1);
+    }
+  }
+
+  /** Row `row` is `s`'s now: noted, and its Materials watched. */
+  private own(s: RendererState, row: number): void {
+    if (!s.rows.includes(row)) s.rows.push(row);
+    this.watchAll(s);
+  }
+
+  /** Watch the script Materials `s` draws (those it drew before stay watched until they change). */
+  private watchAll(s: RendererState): void {
+    if (s.shared) this.watch(s, s.shared);
+    for (let i = 0; i < s.drawn.length; i++) {
+      const m = s.drawn[i];
+      if (m) this.watch(s, m);
+    }
+  }
+
+  private watch(s: RendererState, m: Material): void {
+    if (s.watching.includes(m)) return;
+    s.watching.push(m);
+    let w = this.watches.get(m);
+    if (!w) {
+      w = { material: m, version: m._version, states: [] };
+      this.watches.set(m, w);
+      this.watchList.push(w);
+    }
+    w.states.push(s);
   }
 
   dispose(): void {
@@ -207,7 +307,7 @@ export class GiMaterialFeed {
   private check(r: MeshRenderer): RendererState {
     let s = this.states.get(r);
     if (!s) {
-      s = { stamp: 0, checked: -1, mesh: "", material: "", slots: [], shared: null, sharedVersion: -1, drawn: [], drawnVersions: [], plain: true, properties: -1, slotProperties: -1 };
+      s = { stamp: 0, checked: -1, mesh: "", material: "", slots: [], shared: null, sharedVersion: -1, drawn: [], drawnVersions: [], plain: true, properties: -1, slotProperties: -1, renderer: r, rows: [], watching: [] };
       this.states.set(r, s);
       this.read(r, s);
       return s;
@@ -253,6 +353,7 @@ export class GiMaterialFeed {
         s.drawnVersions.push(m ? m._version : -1);
       }
     }
+    if (s.rows.length) this.watchAll(s);
   }
 
   /** Row `row`'s colours from mesh `mesh` of `r`'s model (white while its model loads). */

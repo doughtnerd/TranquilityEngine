@@ -4,7 +4,8 @@
  */
 import { Component } from "../core/Component";
 import { Color, Vector2, Vector3 } from "../core/math";
-import { AssetRef, component, field } from "../core/registry";
+import { AssetRef, component, field, type FieldWriteObserver } from "../core/registry";
+import { ChangeLog } from "../core/changeLog";
 import { Material } from "./Material";
 import { meshesIfLoaded, modelVariantsIfLoaded, type ModelMesh } from "../scene/models";
 import { registerLodMemberType } from "./visibility/lodMember";
@@ -18,37 +19,45 @@ import type { LodMember, LodVisibility, OcclusionRole } from "./visibility/types
  * World's Lights; a World with no Light gets a default sun and ambient light.
  */
 @component("engine.MeshRenderer")
-export class MeshRenderer extends Component implements LodMember {
-  @field(AssetRef, { kind: "mesh" }) mesh = "builtin:cube";
+export class MeshRenderer extends Component implements LodMember, FieldWriteObserver {
+  /**
+   * @internal Renderers whose drawing state changed (Unreal's `MarkRenderStateDirty`): a write of `mesh`, `material`,
+   * `materials`, `variant`, the shadow, decal, GI or sorting fields, a slot's Material, or a property override. The render
+   * backend's steady frames look only at these (and at what moved), not at every renderer. Changing `materials` in place
+   * (`r.materials[1] = …`) isn't reported: assign the list, or use `setSharedMaterial`.
+   */
+  static readonly _changes = new ChangeLog<MeshRenderer>(8192);
+
+  @field(AssetRef, { kind: "mesh" }) accessor mesh = "builtin:cube";
   /**
    * A material asset (`asset:materials/wood.material.json`). Empty: the model's own materials,
    * or the default material (white, lit) for meshes without one.
    */
-  @field(AssetRef, { kind: "material" }) material = "";
+  @field(AssetRef, { kind: "material" }) accessor material = "";
   /**
    * A material asset per material slot (ADR 0089), drawn in place of `material` for that slot.
    * The slots are the model's own materials, in the order its meshes first use them (a built-in
    * mesh has one); an empty entry, or none, leaves the slot to `material`, then to the model's
    * import settings, then to the model's own material.
    */
-  @field([AssetRef], { kind: "material" }) materials: string[] = [];
+  @field([AssetRef], { kind: "material" }) accessor materials: string[] = [];
   /** Cast shadows from Lights with `castShadows` on. */
-  @field(Boolean) castShadows = true;
+  @field(Boolean) accessor castShadows = true;
   /** Show shadows cast onto it. */
-  @field(Boolean) receiveShadows = true;
+  @field(Boolean) accessor receiveShadows = true;
   /**
    * ADR 0785 §6.7 (0395's open per-mesh opt-out): whether decals change this mesh's surface (its colour, normal and
    * material values, before lighting). Turn it off for characters, held props and vehicles that decals shouldn't mark.
    * Saved and shown; the decal pass that reads it is a later wave.
    */
   @field(Boolean, { description: "Whether decals mark it: they change its colour, normal and material values before lighting. Turn off for characters, held props and vehicles." })
-  receiveDecals = true;
+  accessor receiveDecals = true;
   /**
    * The model's material variant to draw (glTF `KHR_materials_variants`, ADR 0118), by name; empty
    * draws the file's default materials. It changes only slots drawing the model's own material: a
    * slot with a material asset keeps it. The choices are `variants`.
    */
-  @field(String) variant = "";
+  @field(String) accessor variant = "";
   /**
    * Its part in occlusion culling (ADR 0543 §3). Auto: hides what's behind it when it has occluder geometry, an opaque
    * material and is wide enough on screen, and is hidden when something covers it. Occluder: hides what's behind it
@@ -65,7 +74,7 @@ export class MeshRenderer extends Component implements LodMember {
    * whose node moves warns once and falls back to the light probes.
    */
   @field(Boolean, { description: "Bake it into the scene's lightmaps (static: it must not move at runtime). Its baked light then replaces the environment's and the light probes' diffuse light." })
-  contributeGI = false;
+  accessor contributeGI = false;
   /** ADR 0690 §1: how many lightmap texels it gets, relative to the scene's texels per unit (1). */
   @field(Number, { description: "Its share of lightmap texels, times the scene's texels per unit: 2 is twice as sharp, 0.5 half.", shownWhen: (t) => t.contributeGI === true })
   lightmapScale = 1;
@@ -75,7 +84,7 @@ export class MeshRenderer extends Component implements LodMember {
    * draws ignore it.
    */
   @field(Number, { description: "Metres taken off its distance to the camera when transparent surfaces sort back to front: positive draws it as if nearer, over transparents just in front; negative as if farther. Opaque surfaces ignore it." })
-  sortingOffset = 0;
+  accessor sortingOffset = 0;
   /**
    * ADR 0784 §1 (Unreal's "Affect Distance Field Lighting"): whether its mesh is in the global distance field that dynamic
    * global illumination, traced reflections and many lights' shadow rays trace. Off: light passes through it there.
@@ -87,6 +96,11 @@ export class MeshRenderer extends Component implements LodMember {
   /** @internal The LOD0 model meshes it draws (ADR 0542 §2: what an `LODGroup` controls), or null while its model loads. */
   lodMeshes(): readonly ModelMesh[] | null {
     return meshesIfLoaded(this.mesh);
+  }
+
+  /** @internal A declared accessor field changed (ADR 0667's hook): report it. */
+  _fieldChanged(): void {
+    MeshRenderer._changes.push(this);
   }
 
   /** The names of the material variants the model offers (ADR 0118): empty until it has loaded, or for a model without variants. */
@@ -118,6 +132,7 @@ export class MeshRenderer extends Component implements LodMember {
     }
     while (this.materials.length <= slot) this.materials.push("");
     this.materials[slot] = path;
+    MeshRenderer._changes.push(this); // changed in place: no field write reported it
   }
 
   /**
@@ -137,6 +152,7 @@ export class MeshRenderer extends Component implements LodMember {
     this.assigned.delete(slot);
     this.setSlotPath(slot, m ? m.asset : "");
     if (m?.isInstance) this.assigned.set(slot, { material: m, path: this.slotPath(slot), owned: false });
+    MeshRenderer._changes.push(this);
   }
 
   /**
@@ -150,6 +166,7 @@ export class MeshRenderer extends Component implements LodMember {
     const path = this.slotPath(slot);
     const m = (a?.material ?? (path ? Material.shared(path) : new Material(""))).clone();
     this.assigned.set(slot, { material: m, path, owned: true });
+    MeshRenderer._changes.push(this);
     return m;
   }
 
@@ -236,12 +253,14 @@ export class MeshRenderer extends Component implements LodMember {
     if (slot === undefined) {
       this.materialProperties.set(name, v);
       this._materialPropertiesVersion++;
+      MeshRenderer._changes.push(this);
       return;
     }
     let own = this.slotProperties.get(slot);
     if (!own) this.slotProperties.set(slot, (own = new Map()));
     own.set(name, v);
     this._slotMaterialPropertiesVersion++;
+    MeshRenderer._changes.push(this);
   }
 
   /** The value set with `setMaterialProperty`, or undefined when the material's own value is used. */
@@ -252,13 +271,16 @@ export class MeshRenderer extends Component implements LodMember {
   /** Go back to the material's own value for one property. */
   clearMaterialProperty(name: string, slot?: number): void {
     if (slot === undefined) {
-      if (this.materialProperties.delete(name)) this._materialPropertiesVersion++;
+      if (!this.materialProperties.delete(name)) return;
+      this._materialPropertiesVersion++;
+      MeshRenderer._changes.push(this);
       return;
     }
     const own = this.slotProperties.get(slot);
     if (!own?.delete(name)) return;
     if (own.size === 0) this.slotProperties.delete(slot);
     this._slotMaterialPropertiesVersion++;
+    MeshRenderer._changes.push(this);
   }
 
   /** Go back to the material's own values for every property (of the slot `slot`, or, without it, the whole renderer's). */
@@ -267,10 +289,12 @@ export class MeshRenderer extends Component implements LodMember {
       if (this.materialProperties.size === 0) return;
       this.materialProperties.clear();
       this._materialPropertiesVersion++;
+      MeshRenderer._changes.push(this);
       return;
     }
     if (!this.slotProperties.delete(slot)) return;
     this._slotMaterialPropertiesVersion++;
+    MeshRenderer._changes.push(this);
   }
 
   /** @internal The overrides, by name. */

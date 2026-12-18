@@ -86,6 +86,53 @@ describe("GI's material feed (ADR 0784 §4, T24)", () => {
     expect(albedo(gi, 0)).toEqual([0, 0, 0]);
   });
 
+  it("follows a change the frame it's made in a city of rows, and looks at nothing on a steady frame", async () => {
+    // More rows than a frame used to compare in turn: a change reaches every row it touches the same frame.
+    const { gi, frame } = await setup();
+    const shared = Material.shared("red.material.json"); // made before the rows, so its changes are a watched Material's
+    const cubes = Array.from({ length: 4500 }, () => cube("red.material.json"));
+    frame();
+    const last = cubes.length - 1;
+    expect(albedo(gi, last)).toEqual([1, 0, 0]);
+    gi.table.takeChanges();
+    for (let i = 0; i < 3; i++) frame();
+    expect(gi.table.changedCount).toBe(0);
+
+    shared.setColor("color", Color.from("#0000ff"));
+    frame();
+    expect(gi.table.changedCount).toBe(cubes.length);
+    expect(albedo(gi, 0)).toEqual([0, 0, 1]);
+    expect(albedo(gi, last)).toEqual([0, 0, 1]);
+    gi.table.takeChanges();
+
+    // The renderer's material, properties, slot Material and a slot's own Material's values, each picked up the frame it changes.
+    const r = cubes[last - 7]!;
+    const row = last - 7;
+    r.material = "glow.material.json";
+    frame();
+    expect(emission(gi, row)).toEqual([4, 4, 4]);
+    r.setMaterialProperty("emissionIntensity", 2);
+    frame();
+    expect(emission(gi, row)).toEqual([2, 2, 2]);
+    r.clearMaterialProperties();
+    r.material = "red.material.json";
+    frame();
+    expect(albedo(gi, row)).toEqual([0, 0, 1]);
+    r.setSharedMaterial(0, Material.shared("glow.material.json"));
+    frame();
+    expect(emission(gi, row)).toEqual([4, 4, 4]);
+    const own = r.getMaterialInstance(0);
+    frame();
+    own.setColor("emission", Color.from("#ff0000"));
+    gi.table.takeChanges();
+    frame();
+    expect(emission(gi, row)).toEqual([4, 0, 0]);
+    expect(gi.table.changedCount).toBe(1);
+    gi.table.takeChanges();
+    frame();
+    expect(gi.table.changedCount).toBe(0);
+  });
+
   it("gives a row left by its renderer the terrain's dull ground", async () => {
     const { engine, gi, frame } = await setup();
     const a = cube("red.material.json");
