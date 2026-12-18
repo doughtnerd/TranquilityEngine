@@ -1260,3 +1260,12 @@ the two near clipmaps count as read for the fog and blended draws (0.3 ms of the
 
 GI is told the cameras' side planes; a probe within a cell of a camera's view counts as in use, so the two near probe
 clipmaps no longer do by themselves. World-probe trace 1.22 -> 1.01 ms, frame 24.9 -> 24.7 ms; screenshots match.
+
+## 2026-12-18: 16-bit maths, sized before building
+
+The many-lights sampling kernel with every light's importance maths replaced by a constant (the light records still
+read): 1.61 -> 1.40 ms. The maths 16-bit floats could speed up is at most 0.2 ms of it; the rest is reading light
+records, lists and samples. Halving that maths' cost would save under 0.1 ms, and the importance's range (inverse
+square falloff, pre-exposed) overflows half floats near a light. The shade kernel's GGX terms cancel catastrophically
+in half floats at low roughness, which would change mirror-like highlights. GI's traces wait on 3D texture reads.
+Not built.
