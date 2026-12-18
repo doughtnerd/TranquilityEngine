@@ -49,7 +49,7 @@ const kept = new WeakMap<object, Kept>();
 /** What the draw with draw context `context` was last bound with, when its values are known. */
 export const keptDraw = (context: object): Kept | undefined => kept.get(context);
 
-const now: DrawStamp = { material: 0, mesh: 0, scene: 0, world: 0 };
+const now: DrawStamp = { material: 0, shape: 0, mesh: 0, scene: 0, world: 0 };
 
 /** The draw's record when its values are those it was last bound with, its place aside; brings the record up to date. */
 function unchanged(material: PBRBaseMaterial, mesh: Mesh, effect: Effect, draw: DrawContext, own: MaterialContext): Kept | null {
@@ -65,6 +65,7 @@ function unchanged(material: PBRBaseMaterial, mesh: Mesh, effect: Effect, draw: 
   was.mesh = mesh;
   was.textures = own.textures;
   s.material = now.material;
+  s.shape = now.shape;
   s.mesh = now.mesh;
   s.scene = now.scene;
   was.view = null;
