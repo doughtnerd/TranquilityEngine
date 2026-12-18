@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { FIELD_CLIPMAPS } from "../distanceField/layout";
 import { VOXEL_CLIPMAP, PROBE_CLIPMAP } from "./layout";
-import { GI_PARAMS, GI_SCHEDULE_ENTERED } from "./worldKernels";
+import { GI_PARAMS, GI_RELIGHT_BLOCK, GI_SCHEDULE_ENTERED } from "./worldKernels";
 import { VOXEL_PERIODS, WorldSchedule } from "./worldSchedule";
 
 const params = () => {
@@ -39,7 +39,7 @@ describe("GI's world schedule (ADR 0784 §4–§5)", () => {
     expect(s.faceTotal).toBe(0);
   });
 
-  it("relights every face once over each clipmap's period", () => {
+  it("relights every face once over each clipmap's period, in blocks of neighbouring faces (ADR 0802)", () => {
     const s = new WorldSchedule(options);
     const p = params();
     const faces = 6 * 48 ** 3;
@@ -47,7 +47,7 @@ describe("GI's world schedule (ADR 0784 §4–§5)", () => {
     for (let frame = 0; frame < 32; frame++) {
       s.plan([0, 0, 0], false, frame, fieldOrigins(), p);
       lit += s.faceTotal;
-      expect(p.u32[GI_PARAMS.FACE_FIRST + 1]).toBe(Math.ceil((faces - (frame % 4)) / 4));
+      expect(p.u32[GI_PARAMS.FACE_FIRST + 1]).toBe(Math.ceil((faces / GI_RELIGHT_BLOCK - (frame % 4)) / 4) * GI_RELIGHT_BLOCK);
     }
     expect(lit).toBe(faces * (8 + 4 + 2 + 1));
   });

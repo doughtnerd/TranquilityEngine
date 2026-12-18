@@ -50,6 +50,12 @@ export const GI_SCHEDULE_ENTERED = 0x80000000;
 /** Workgroup sizes. */
 export const GI_WORKGROUP = 64;
 /**
+ * Faces `voxelLight` relights side by side (ADR 0802): a clipmap relights every `period`-th block of this many faces
+ * from its phase, not every `period`-th face, so a workgroup's faces are neighbours (one 64 × 64 slice at Ultra's size)
+ * and their field traces read the same bricks. Each face still relights once a period.
+ */
+export const GI_RELIGHT_BLOCK = 4096;
+/**
  * Workgroups a world dispatch has along x (WebGPU's guaranteed `maxComputeWorkgroupsPerDimension`): a bigger one runs in
  * rows of this many, and each kernel reads its linear index from the row and column (a scene's first frame voxelises
  * 64³ bricks, one over the limit).
@@ -555,7 +561,9 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
     }
   }
   let clip = params.voxelClipmaps[k];
-  let i = (g - params.faceFirst[k]) * max(clip.period, 1u) + clip.phase;
+  let local = g - params.faceFirst[k];
+  // This frame's blocks of GI_RELIGHT_BLOCK neighbouring faces: every period-th block from the phase.
+  let i = ((local / ${GI_RELIGHT_BLOCK}u) * max(clip.period, 1u) + clip.phase) * ${GI_RELIGHT_BLOCK}u + local % ${GI_RELIGHT_BLOCK}u;
   let count = giVoxelCount(k);
   if (i >= GI_VOXEL_FACES * count) {
     return;

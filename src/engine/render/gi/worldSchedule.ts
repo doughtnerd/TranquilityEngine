@@ -6,7 +6,7 @@
  * - **Voxel clipmaps** follow the field's (`DistanceFieldMerge.origins`): clipmap k's lighting voxel is `8 / m` field
  *   voxels (`voxelsPerBrick` m), its corner the field clipmap's, so its voxels scroll with the field's bricks and the
  *   voxel surface (rebuilt only in merged bricks) is never stale. Clipmap k relights a `1 / PERIODS[k]` share of its
- *   faces a frame (4, 8, 16, 32 frames: the layout's `VOXEL_CLIPMAP.PERIOD`; ADR 0792: Godot's SDFGI relights
+ *   faces a frame, in blocks of `GI_RELIGHT_BLOCK` neighbouring faces (ADR 0802) (4, 8, 16, 32 frames: the layout's `VOXEL_CLIPMAP.PERIOD`; ADR 0792: Godot's SDFGI relights
  *   its cascades every 4 frames by default, `frames_to_update_lights`, and Unreal's surface cache 1/32 of its texels a
  *   frame, `r.LumenScene.DirectLighting.UpdateFactor` 32).
  * - **Probe clipmaps** centre on the eye, a probe every `PROBE_SPACING_VOXELS` field voxels (Godot's `PROBE_DIVISOR`),
@@ -18,7 +18,7 @@
  */
 import { CLIPMAP0_EXTENT, FIELD_CLIPMAPS } from "../distanceField/layout";
 import { GI_CLIPMAP_FLAGS, PROBE_CLIPMAP, PROBE_SPACING_VOXELS, VOXEL_CLIPMAP, VOXEL_FACES } from "./layout";
-import { GI_PARAMS, GI_SCHEDULE_ENTERED } from "./worldKernels";
+import { GI_PARAMS, GI_RELIGHT_BLOCK, GI_SCHEDULE_ENTERED } from "./worldKernels";
 import { rebaseCells } from "../../core/renderOrigin";
 
 /** Frames over which clipmap k relights all its faces. */
@@ -129,7 +129,7 @@ export class WorldSchedule {
       this.faceFirst[k] = first;
       params.u32[GI_PARAMS.FACE_FIRST + k] = first;
       const faces = VOXEL_FACES * n * n * n;
-      first += fieldOrigins ? Math.ceil((faces - phase) / period) : 0;
+      first += fieldOrigins ? Math.max(0, Math.ceil((Math.ceil(faces / GI_RELIGHT_BLOCK) - phase) / period)) * GI_RELIGHT_BLOCK : 0;
     }
     this.faceTotal = first;
     params.u32[GI_PARAMS.FACE_TOTAL] = first;

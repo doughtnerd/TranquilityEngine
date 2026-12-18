@@ -1204,3 +1204,10 @@ trace 1.7, gather 1.3), many lights 5.5 (sampling 1.6, denoise 1.5, shade 1.3, g
 order in the many-lights screen kernels (no gain: they are ALU-bound); grid candidates 32 -> 16 (-0.55 ms); voxel
 relight every 8/16/32/32 frames (-0.4 ms); spatial taps 12 -> 8 (-0.06 ms); voxel lights 4 -> 2 (-0.1 ms). Each
 pass costs about what its Unreal or Godot counterpart does; larger cuts are quality choices for the owner.
+
+## 2026-12-18: same-image GPU work only (owner: no quality trade-offs)
+
+GI voxel faces relight in blocks of 4,096 neighbours (ADR 0802): voxelLight 1.51 -> 1.26 ms, same faces, same rate.
+Checked and found nothing to cut without changing the image: the main view's light tile mask (the lit, blended
+holograms and the transparent queue read it; planar views draw with the clustered loop), and world probes in empty
+space (far probes already trace one frame in four, probes stuck in geometry are skipped).
