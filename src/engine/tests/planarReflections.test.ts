@@ -10,6 +10,8 @@ import type { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.j
 import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import type { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { geometryFlagsOf } from "../render/babylon/geometryFlags";
+import { GEOMETRY_FLAG_PLANAR_RECEIVER } from "../render/geometryFlags";
 import { Color4 } from "@babylonjs/core/Maths/math.color.js";
 import { Vector3 as BabylonVector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
@@ -24,7 +26,7 @@ import { PlanarReflectionsFeature } from "../render/babylon/planarReflections";
 import "../render/babylon/viewValues";
 import { Graphics } from "../render/Graphics";
 import type { PostEffects } from "../render/postEffects";
-import { PLANAR_VEC4S } from "../render/planarSample";
+import { PLANAR_MAX_PROBES, PLANAR_VEC4S } from "../render/planarSample";
 import { nullEngine, shaderText } from "./pbrShaderSource";
 
 const effects: PostEffects = { toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null };
@@ -71,10 +73,18 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
     Graphics._apply(before);
   });
 
-  /** A mirror facing the camera (its +Z turned to −Z) at `x`, 4 m wide. */
-  const mirror = (x = 0, props: Record<string, unknown> = {}) => {
+  /**
+   * A mirror facing the camera (its +Z turned to −Z) at `x`, 4 m wide. Each made in a test sits 5 cm further back than
+   * the one before (on a plane of its own: coplanar mirrors share a view), unless `z` places it.
+   */
+  let mirrors = 0;
+  beforeEach(() => {
+    mirrors = 0;
+  });
+  const mirror = (x = 0, props: Record<string, unknown> = {}, z = mirrors * 0.05) => {
+    mirrors++;
     const n = GameObject.create("mirror");
-    n.transform!.position.set(x, 1, 0);
+    n.transform!.position.set(x, 1, z);
     n.transform!.eulerAngles = [0, Math.PI, 0];
     return n.addBehavior(PlanarReflectionProbe, { size: new Vector2(4, 3), ...props });
   };
@@ -426,6 +436,89 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
     expect([out.count, out.atlas]).toEqual([0, null]);
   });
 
+  describe("one view per plane (coplanar probes share it, as Unreal's planar reflection)", () => {
+    /** Receiver record `k`'s vec4 `v` (`packPlanarProbe`'s layout). */
+    const record = (k: number, v: number) => Array.from(planarReceiverView(scene, camera).data.subarray((k * PLANAR_VEC4S + v) * 4, (k * PLANAR_VEC4S + v) * 4 + 4));
+
+    it("draws two coplanar probes' reflection once and feeds both receivers from it; another plane gets a view of its own", async () => {
+      Graphics._apply("Ultra");
+      mirror(-1.5, { size: new Vector2(1, 1) }, 0);
+      mirror(1.5, { size: new Vector2(2, 1) }, 0);
+      receiver(-1.5, 1, 1);
+      receiver(1.5, 2, 1);
+      await draw();
+      expect(feature.request(view, 0)).toMatchObject({ views: 1 });
+      expect(names()).toContain("planar0_0Clear");
+      expect(names()).not.toContain("planar0_1Clear");
+      expect(drawsSlot(0)).toBe(true);
+      expect(planarReceiverView(scene, camera).count).toBe(2);
+      // Each its own rectangle; the same slot and view-projection.
+      expect([record(0, 3)[0], record(1, 3)[0]].map((v) => Math.round(v! * 100) / 100).sort()).toEqual([0.5, 1]);
+      expect(record(0, 8)).toEqual(record(1, 8));
+      for (let v = 4; v < 8; v++) expect(record(0, v)).toEqual(record(1, v));
+      mirror(0, { size: new Vector2(1, 1) }, 2); // further back: a plane of its own
+      await draw();
+      expect(feature.request(view, 0)).toMatchObject({ views: 2 });
+      expect(names()).toContain("planar0_1Clear");
+      expect(planarReceiverView(scene, camera).count).toBe(3);
+    });
+
+    it("keeps coplanar probes apart when the view they'd draw differs (far, layers, clip offset, resolution, refresh)", async () => {
+      Graphics._apply("Ultra");
+      mirror(-1.5, { size: new Vector2(1, 1) }, 0);
+      const other = mirror(1.5, { size: new Vector2(1, 1), far: 30 }, 0);
+      await draw();
+      expect(feature.request(view, 0)).toMatchObject({ views: 2 });
+      other.far = 0;
+      await draw();
+      expect(feature.request(view, 0)).toMatchObject({ views: 1 });
+      other.refresh = "onDemand";
+      await draw();
+      expect(feature.request(view, 0)).toMatchObject({ views: 2 });
+    });
+
+    it("redraws an onDemand plane's shared view when any of its probes asks", async () => {
+      Graphics._apply("Medium");
+      mirror(-1.5, { size: new Vector2(1, 1), refresh: "onDemand" }, 0);
+      const second = mirror(1.5, { size: new Vector2(1, 1), refresh: "onDemand" }, 0);
+      await draw();
+      expect(drawsSlot(0)).toBe(true);
+      await draw();
+      expect(drawsSlot(0)).toBe(false);
+      second.capture();
+      await draw();
+      expect(drawsSlot(0)).toBe(true);
+      await draw();
+      expect(drawsSlot(0)).toBe(false);
+    });
+  });
+
+  it("flags a mesh as a receiver when it or a probe moves into the other, after frames where nothing moved (§6.6)", async () => {
+    Graphics._apply("Medium");
+    const material = new PBRMaterial("m", scene);
+    const flagged = (mesh: ReturnType<typeof receiver>) => (geometryFlagsOf(mesh, material) & GEOMETRY_FLAG_PLANAR_RECEIVER) !== 0;
+    const p = mirror(0, {}, 0);
+    const box = receiver(10, 1, 1); // well outside the mirror's 4 × 3 m rectangle
+    await draw();
+    await draw();
+    expect(flagged(box)).toBe(false);
+    box.position.set(0, 1, 0);
+    box.computeWorldMatrix(true);
+    await draw();
+    expect(flagged(box)).toBe(true);
+    await draw();
+    expect(flagged(box)).toBe(true); // kept
+    p.node.transform!.position.set(20, 1, 0);
+    await draw();
+    expect(flagged(box)).toBe(false);
+    p.size = new Vector2(44, 3); // reaching back over it
+    await draw();
+    expect(flagged(box)).toBe(true);
+    p.enabled = false;
+    await draw();
+    expect(flagged(box)).toBe(false);
+  });
+
   it("fills the same receiver record frame after frame (nothing made per frame), every drawn probe in it", async () => {
     Graphics._apply("Ultra");
     for (let i = 0; i < 4; i++) mirror(i * 1.5 - 2.25, { refresh: i === 3 ? "onDemand" : "everyFrame" });
@@ -436,7 +529,7 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
     await draw();
     expect(planarReceiverView(scene, camera).data).toBe(data);
     expect(r.count).toBe(4);
-    expect(data.length).toBe(4 * PLANAR_VEC4S * 4);
+    expect(data.length).toBe(PLANAR_MAX_PROBES * PLANAR_VEC4S * 4);
   });
 });
 

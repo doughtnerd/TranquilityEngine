@@ -174,6 +174,60 @@ describe("the visibility service", () => {
     void service;
   });
 
+  it("takes in an LODGroup's settings changed after steady frames: size, forced level, levels edited in place, fade", async () => {
+    const { engine, service, group, renderer } = await setup();
+    Graphics.quality = "High";
+    try {
+      place(group, 0, 0, 2); // h = 0.25: level 1
+      for (let i = 0; i < 3; i++) engine.step(1 / 60);
+      expect(group.currentLevel).toBe(1);
+      group.size = 4; // h = 1
+      engine.step(1 / 60);
+      expect(group.currentLevel).toBe(0);
+      group.size = 1;
+      engine.step(1 / 60);
+      expect(group.currentLevel).toBe(1);
+      group.forceLevel = 2;
+      engine.step(1 / 60);
+      expect(group.currentLevel).toBe(2);
+      group.forceLevel = -1;
+      engine.step(1 / 60);
+      expect(group.currentLevel).toBe(1);
+      group.levels[1] = 0.3; // in place: 0.25 is now below level 1's height
+      engine.step(1 / 60);
+      expect(group.currentLevel).toBe(2);
+      expect(service.crossfades(renderer)).toBe(true);
+      group.fade = "none";
+      engine.step(1 / 60);
+      expect(service.crossfades(renderer)).toBe(false);
+      group.fade = "crossfade";
+      group.fadeDuration = 0;
+      engine.step(1 / 60);
+      expect(service.crossfades(renderer)).toBe(false);
+    } finally {
+      Graphics.quality = Graphics.defaultQuality;
+    }
+  });
+
+  it("gives a freed group index to a new group with its own settings, and a lone renderer's index draws LOD0", async () => {
+    const { engine, service, group, renderer } = await setup();
+    place(group, 0, 0, 2);
+    engine.step(1 / 60);
+    expect(group.currentLevel).toBe(1);
+    GameObject.destroy(group.node);
+    engine.step(1 / 60);
+    engine.step(1 / 60);
+    expect(service.slotOf(renderer)).toBe(-1);
+    const next = GameObject.create("next").addComponent(LODGroup);
+    next.forceLevel = 2;
+    const member = GameObject.create("m", { parent: next.node }).addComponent(MeshRenderer);
+    const loose = GameObject.create("loose").addComponent(MeshRenderer);
+    engine.step(1 / 60);
+    expect(next.currentLevel).toBe(2);
+    expect(service.main!.levels[service.slotOf(member)]).toBe(2);
+    expect(service.main!.levels[service.slotOf(loose)]).toBe(0);
+  });
+
   it("derives automatic heights from members' measured errors (a plugin's member type), and LOD0 without levels", async () => {
     const { engine, group, renderer } = await setup();
     renderer.enabled = false;

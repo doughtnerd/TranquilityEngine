@@ -95,16 +95,16 @@ export class RendererBounds {
     const s = this.sphere;
     if (!this.hasLocal) {
       // No geometry yet: a point at the node's origin.
-      this.world.set([w[12], w[13], w[14], w[12], w[13], w[14]]);
-      s.set([w[12], w[13], w[14], 0]);
+      setPoint(this.world, s, w[12]!, w[13]!, w[14]!);
       return true;
     }
     transformAabb(this.local, w, 0, this.world);
     const l = this.local;
-    const c = Mat4.transformPoint(w, 0, (l[0] + l[3]) / 2, (l[1] + l[4]) / 2, (l[2] + l[5]) / 2);
-    s[0] = c[0];
-    s[1] = c[1];
-    s[2] = c[2];
+    const cx = (l[0] + l[3]) / 2, cy = (l[1] + l[4]) / 2, cz = (l[2] + l[5]) / 2;
+    // Mat4.transformPoint, without its tuple.
+    s[0] = w[0] * cx + w[4] * cy + w[8] * cz + w[12];
+    s[1] = w[1] * cx + w[5] * cy + w[9] * cz + w[13];
+    s[2] = w[2] * cx + w[6] * cy + w[10] * cz + w[14];
     s[3] = (length(l[3] - l[0], l[4] - l[1], l[5] - l[2]) / 2) * maxScale(w, 0);
     return true;
   }
@@ -120,7 +120,7 @@ export class RendererBounds {
     const was = this.hasLocal;
     this.hasLocal = false;
     const l = this.local;
-    l.set([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    emptyAabb(l);
     for (const mesh of meshes ?? []) {
       const b = meshBounds(mesh);
       for (let i = 0; i < 3; i++) {
@@ -160,8 +160,8 @@ const local = new Float32Array(6);
  */
 export function computeGroupBounds(members: readonly RendererBounds[], g: ArrayLike<number>, go: number, out: GroupBounds): void {
   const w = out.world;
-  w.set([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
-  box.set([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+  emptyAabb(w);
+  emptyAabb(box);
   const invertible = Mat4.invert(inverse, 0, g as Float32Array, go);
   let any = false;
   for (const m of members) {
@@ -181,8 +181,7 @@ export function computeGroupBounds(members: readonly RendererBounds[], g: ArrayL
   }
   const s = out.sphere;
   if (!any) {
-    w.set([g[go + 12], g[go + 13], g[go + 14], g[go + 12], g[go + 13], g[go + 14]]);
-    s.set([g[go + 12], g[go + 13], g[go + 14], 0]);
+    setPoint(w, s, g[go + 12], g[go + 13], g[go + 14]);
     out.size = 0;
     return;
   }
@@ -191,4 +190,18 @@ export function computeGroupBounds(members: readonly RendererBounds[], g: ArrayL
   s[2] = (w[2] + w[5]) / 2;
   s[3] = length(w[3] - w[0], w[4] - w[1], w[5] - w[2]) / 2;
   out.size = invertible ? length(box[3] - box[0], box[4] - box[1], box[5] - box[2]) * maxScale(g, go) : 2 * s[3];
+}
+
+/** An inverted AABB, ready to take a union (no array literal: this runs for everything that moves). */
+function emptyAabb(b: Float32Array): void {
+  b[0] = b[1] = b[2] = Infinity;
+  b[3] = b[4] = b[5] = -Infinity;
+}
+
+/** A point's AABB and its sphere of radius 0. */
+function setPoint(box: Float32Array, sphere: Float32Array, x: number, y: number, z: number): void {
+  box[0] = box[3] = sphere[0] = x;
+  box[1] = box[4] = sphere[1] = y;
+  box[2] = box[5] = sphere[2] = z;
+  sphere[3] = 0;
 }
