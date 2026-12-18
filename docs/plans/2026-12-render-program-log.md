@@ -1223,3 +1223,16 @@ marking; needs every probe reader to mark), (2) compact unfinished rays between 
 dispatch indirectly (Lumen), (3) shared-memory neighbourhoods in the many-lights temporal filter and TAA (TSR, Godot's
 taa_resolve), (4) 16-bit maths for colour, weights and clamps (TSR's 16-bit VALU; near-exact, not exact). Not useful
 here: Godot's subgroup-merged tile atomics (our mask has one raster pixel a tile, so a wave's lanes never share one).
+
+## 2026-12-18: the three same-image candidates, tried
+
+- Shared-memory 3 × 3 neighbourhood in the many-lights temporal filter: 1.53 -> 1.49 ms, not kept. The temporal
+  filter alone is 0.89 ms and reads ~170 bytes a pixel: it is bound by memory traffic, which the cache already serves;
+  TAA's fragment passes would gain less. Not built.
+- Reading GI's counters for ray compaction found the field had no inside (ADR 0803): no radiance ray hit anything.
+  Fixed. Now a screen probe's rays end about 9 % on screen, 9 % in the field, 79 % at the world probes, 3 % at the
+  sky, every lane doing the same screen-then-field walk: little divergence for compaction to remove. Not built.
+- Tracing only the world probes a reader used: voxel lighting reads the probes beside every lit face in the clipmap,
+  so the probes near surfaces are all used; far probes already trace one frame in four and probes in walls are skipped
+  (about 700 of the 4,096 a frame). Not built.
+- Still open, optional: 16-bit maths (near-exact).
