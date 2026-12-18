@@ -36,8 +36,9 @@ vi.mock("../render/babylon/steadyDraws", () => ({
 }));
 vi.mock("../render/babylon/viewValues", () => ({ viewHolds: () => true }));
 vi.mock("../render/babylon/drawStamps", () => ({
-  stampDraw: (out: { material: number; mesh: number; scene: number; world: number }) => {
-    out.material = out.mesh = out.scene = out.world = 1;
+  stampsOf: () => ({}),
+  restamp: (out: { material: number; shape: number; mesh: number; scene: number; world: number }) => {
+    out.material = out.shape = out.mesh = out.scene = out.world = 1;
     return true;
   },
 }));
@@ -96,7 +97,7 @@ function blended(name: string, backThenFront: boolean) {
   const wrapper = subMesh._drawWrapper as unknown as { drawContext: object; materialContext: object };
   wrapper.drawContext = context;
   wrapper.materialContext = { isDirty: false, forceBindGroupCreation: false, updateId: 0 };
-  kept.set(context, { effect, material, view: { version: 0 }, stamp: { material: 1, mesh: 1, scene: 1, world: 1 }, moved: false, uniforms: undefined, slot: -1 });
+  kept.set(context, { effect, material, view: { version: 0 }, stamp: { material: 1, shape: 1, mesh: 1, scene: 1, world: 1 }, moved: false, uniforms: undefined, slot: -1 });
   /** Faces each draw culled (Babylon's `setState` before each half): back faces first, then front. */
   const halves: string[] = [];
   const own = mesh as unknown as { _processRendering(...a: unknown[]): void };

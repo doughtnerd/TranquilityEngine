@@ -12,7 +12,8 @@
  * - its instances, vertex buffers, effect, and the engine state the pass draws with.
  *
  * While they are the same, the pass gets the draw's bundle and nothing else runs: the matrices of a mesh or instances that
- * moved are written to the buffers the bundle reads. Any difference, and any draw Babylon
+ * moved are written to the buffers the bundle reads, and when its material's values alone changed (an animated sign), its
+ * material is bound again for them to reach its buffers, as Unity's SRP Batcher uploads only what changed. Any other difference, and any draw Babylon
  * runs more than a plain draw for (observers, outlines, occlusion queries, two culling passes), goes through Babylon.
  *
  * Relies on Babylon internals (`RenderingGroup._RenderSorted`, `Mesh.render`, the WebGPU contexts): re-check on each
@@ -21,17 +22,18 @@
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { DrawWrapper } from "@babylonjs/core/Materials/drawWrapper.js";
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
+import { WebGPUShaderProcessor } from "@babylonjs/core/Engines/WebGPU/webgpuShaderProcessor.js";
 import { PBRBaseMaterial } from "@babylonjs/core/Materials/PBR/pbrBaseMaterial.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { RenderingGroup } from "@babylonjs/core/Rendering/renderingGroup.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import { type DrawStamp, stampDraw } from "./drawStamps";
+import { type DrawStamp, type DrawStamps, restamp, stampsOf } from "./drawStamps";
 import { follow, type Kept, keptDraw, useOwnValues } from "./steadyMaterials";
 import { feedInstances, readyWith, stillReady, thinVersion } from "./steadyDraws";
 import { blendedDepthPrepass } from "./queues";
-import { type DrawContext, type Gpu, type MaterialContext, viewHolds, type View } from "./viewValues";
+import { type DrawContext, type Gpu, type MaterialContext, type Pipeline, viewHolds, type View } from "./viewValues";
 
 // --- Babylon's internals --------------------------------------------------------------------------------------------
 
@@ -51,9 +53,9 @@ interface Engine extends Gpu {
   compatibilityMode: boolean;
   snapshotRendering: boolean;
   _currentDrawContext: Context | undefined;
+  _currentEffect: Effect | null;
   _bundleList: { addBundle(bundle: object): void };
   _currentRenderTarget: object | null;
-  _currentEffect: { _pipelineContext: { shaderProcessingContext: { attributeNamesFromEffect: string[] } } };
   _cacheRenderPipeline: { indexBuffer: { underlyingResource: unknown } | null; _vertexBuffers: Buffers | null; _overrideVertexBuffers: Buffers | null; _mrtEnabledMask: number; _writeMask: number };
   _depthCullingState: { depthTest: boolean; depthMask: boolean; depthFunc: number | null; zOffset: number; zOffsetUnits: number };
   _stencilStateComposer: { enabled: boolean };
@@ -126,6 +128,11 @@ interface Recorded {
   material: PBRBaseMaterial;
   kept: Kept;
   stamp: DrawStamp;
+  /** Where its stamps are read from, looked up once. */
+  stamps: DrawStamps;
+  /** The mesh that draws it, and the flags of the mesh it is of. */
+  mesh: Mesh;
+  flags: MeshInternals["_internalAbstractMeshDataInfo"];
   view: View;
   viewVersion: number;
   pass: Pass;
@@ -142,7 +149,7 @@ const recorded = new WeakMap<object, Recorded>();
 /** Each thin draw's `thinVersion` when last drawn: the frame after a change still writes last frame's matrices. */
 const thinDrawn = new WeakMap<object, number>();
 
-const now: DrawStamp = { material: 0, mesh: 0, scene: 0, world: 0 };
+const now: DrawStamp = { material: 0, shape: 0, mesh: 0, scene: 0, world: 0 };
 
 /** Whether Babylon would do no more for `mesh` than draw it. */
 function simple(mesh: Mesh, subMesh: SubMesh): boolean {
@@ -167,6 +174,37 @@ const mirrored = (mesh: Mesh): boolean => mesh._getWorldMatrixDeterminant() < 0;
 /** How `mesh` draws: alone, thin instances, or instances. */
 const instanced = (mesh: Mesh): boolean => mesh.hasThinInstances || mesh.hasInstances;
 
+/**
+ * Write the values of a recorded draw whose material's values alone changed (an animated colour or intensity) to the
+ * buffers its commands read, as Unity's SRP Batcher uploads only what changed: its material binds as Babylon binds it,
+ * without the rest of a draw. False when that bind gave the draw other buffers or textures than its commands hold.
+ */
+function bindValues(r: Recorded, subMesh: SubMesh, context: Context, textures: Textures, engine: Engine): boolean {
+  const { mesh, material, effect, kept: k } = r;
+  const draw = engine._currentDrawContext;
+  const own = engine._currentMaterialContext;
+  const current = engine._currentEffect;
+  engine._currentDrawContext = context;
+  engine._currentMaterialContext = textures;
+  engine._currentEffect = effect;
+  material.bindForSubMesh(mesh.getWorldMatrix(), mesh, subMesh);
+  // What Babylon's draw does with the effect's own block: its values go to the draw's buffer.
+  const uniforms = (effect.getPipelineContext() as unknown as Pipeline | null)?.uniformBuffer;
+  let same = keptDraw(context) === k;
+  if (uniforms && same) {
+    uniforms._updateOwnerKeyed(context);
+    const slot = uniforms._slotByOwner.get(context);
+    const buffer = uniforms.getBuffer();
+    same = slot !== undefined && uniforms._buffers[slot]?.[0] === buffer;
+    context.setBuffer(WebGPUShaderProcessor.LeftOvertUBOName, buffer);
+  }
+  material.unbind();
+  engine._currentDrawContext = draw;
+  engine._currentMaterialContext = own;
+  engine._currentEffect = current;
+  return same && !textures.isDirty && !textures.forceBindGroupCreation && !context.isDirty(textures.updateId);
+}
+
 /** Plays `subMesh` back when its draw would be the one recorded. */
 function replay(subMesh: SubMesh, scene: Scene, engine: Engine): boolean {
   const wrapper = subMesh._drawWrapper;
@@ -175,9 +213,10 @@ function replay(subMesh: SubMesh, scene: Scene, engine: Engine): boolean {
   if (!r || r.pass !== pass || context.fastBundle !== r.bundle || r.wrapper !== wrapper || r.effect !== wrapper.effect) return false;
   const textures = wrapper.materialContext as unknown as Textures | undefined;
   if (!textures || textures.isDirty || textures.forceBindGroupCreation || context.isDirty(textures.updateId)) return false;
-  const mesh = subMesh.getRenderingMesh();
-  if (subMesh.getMaterial() !== r.material || !viewHolds(r.view, scene, mesh, engine) || r.view.version !== r.viewVersion) return false;
-  if (!stampDraw(now, r.material, mesh, subMesh, engine) || now.material !== r.stamp.material || now.mesh !== r.stamp.mesh || now.scene !== r.stamp.scene) return false;
+  const mesh = r.mesh;
+  if (subMesh.getRenderingMesh() !== mesh || subMesh.getMaterial() !== r.material || r.view.version !== r.viewVersion || !viewHolds(r.view, scene, mesh, engine)) return false;
+  const was = r.stamp;
+  if (!restamp(now, r.stamps, mesh, engine) || now.shape !== was.shape || now.mesh !== was.mesh || now.scene !== was.scene) return false;
   if (!simple(mesh, subMesh)) return false;
   if (mesh.hasThinInstances && (mesh.thinInstanceCount !== r.count || thinVersion(mesh) !== r.thin)) return false;
   if (instanced(mesh) !== r.instanced || (wrapper.defines as { isDirty?: boolean } | null)?.isDirty !== false) return false;
@@ -186,16 +225,22 @@ function replay(subMesh: SubMesh, scene: Scene, engine: Engine): boolean {
   const k = r.kept;
   const moved = k.stamp.world !== now.world;
   if (moved && mirrored(mesh) !== r.mirrored) return false;
-  if (k.uniforms && !useOwnValues(k.uniforms, k.slot)) return false;
-  if (moved || k.moved) {
-    const current = engine._currentDrawContext;
-    engine._currentDrawContext = context;
-    follow(k, now.world, engine);
-    engine._currentDrawContext = current;
-    if (context.isDirty(textures.updateId)) return false; // the mesh's values are in another buffer
+  if (now.material !== was.material) {
+    // Its material's values alone changed: they are bound, with its place, and the commands stay.
+    if (!bindValues(r, subMesh, context, textures, engine)) return false;
+    was.material = now.material;
+  } else {
+    if (k.uniforms && !useOwnValues(k.uniforms, k.slot)) return false;
+    if (moved || k.moved) {
+      const current = engine._currentDrawContext;
+      engine._currentDrawContext = context;
+      follow(k, now.world, engine);
+      engine._currentDrawContext = current;
+      if (context.isDirty(textures.updateId)) return false; // the mesh's values are in another buffer
+    }
   }
 
-  const flags = (subMesh.getMesh() as unknown as MeshInternals)._internalAbstractMeshDataInfo;
+  const flags = r.flags;
   if (flags._isActiveIntermediate) flags._isActiveIntermediate = false;
   else flags._isActive = false;
   engine._bundleList.addBundle(r.bundle);
@@ -221,7 +266,7 @@ function record(subMesh: SubMesh, engine: Engine, calls: number): void {
   if (mesh.hasInstances && !mesh.hasThinInstances && mesh.isVisible) return; // it draws itself too
   if (!stillReady(material, subMesh, instanced(mesh))) return;
   const state = engine._cacheRenderPipeline;
-  const names = engine._currentEffect._pipelineContext.shaderProcessingContext.attributeNamesFromEffect;
+  const names = (engine._currentEffect as unknown as { _pipelineContext: { shaderProcessingContext: { attributeNamesFromEffect: string[] } } })._pipelineContext.shaderProcessingContext.attributeNamesFromEffect;
   const geometry = (mesh as unknown as MeshInternals)._geometry;
   const buffers: VertexBuffer[] = [];
   for (const name of names) {
@@ -235,6 +280,9 @@ function record(subMesh: SubMesh, engine: Engine, calls: number): void {
     material,
     kept,
     stamp: { ...kept.stamp },
+    stamps: stampsOf(material, subMesh, engine),
+    mesh,
+    flags: (subMesh.getMesh() as unknown as MeshInternals)._internalAbstractMeshDataInfo,
     view: kept.view,
     viewVersion: kept.view.version,
     pass,
@@ -256,6 +304,9 @@ interface SubMeshes {
 type RenderSorted = (subMeshes: SubMeshes, compare: ((a: SubMesh, b: SubMesh) => number) | null | undefined, camera: Camera | null, transparent: boolean, disableDepthPrePass: boolean) => void;
 const groups = RenderingGroup as unknown as { _RenderSorted: RenderSorted & { replays?: boolean } };
 const renderEach = groups._RenderSorted;
+/** The lists being drawn, by depth (a draw may draw a list of its own), reused so a pass allocates none. */
+const lists: SubMesh[][] = [];
+let depth = 0;
 if (!renderEach.replays) {
   const render: RenderSorted & { replays?: boolean } = (subMeshes, compare, camera, transparent, disableDepthPrePass) => {
     const scene = subMeshes.data[0]?.getMesh().getScene();
@@ -264,7 +315,15 @@ if (!renderEach.replays) {
       renderEach(subMeshes, compare, camera, transparent, disableDepthPrePass);
       return;
     }
-    const list = subMeshes.length === subMeshes.data.length ? subMeshes.data : subMeshes.data.slice(0, subMeshes.length);
+    const n = subMeshes.length;
+    let list = subMeshes.data;
+    if (n !== list.length) {
+      // The drawn part of Babylon's array, which is longer: copied, as Babylon's `slice` does, to a list kept for it.
+      const into = (lists[depth] ??= []);
+      for (let i = 0; i < n; i++) into[i] = list[i]!;
+      into.length = n;
+      list = into;
+    }
     if (transparent) {
       const eye = camera ? camera.globalPosition : Vector3.ZeroReadOnly;
       for (const subMesh of list) {
@@ -274,21 +333,32 @@ if (!renderEach.replays) {
     }
     if (compare) list.sort(compare);
     readPass(scene, engine);
-    for (const subMesh of list) {
-      if (transparent && !disableDepthPrePass && blendedDepthPrepass(subMesh)) {
-        engine.setColorWrite(false);
-        engine.setAlphaMode(0);
-        subMesh.render(false);
-        engine.setColorWrite(true);
-        subMesh.render(true);
-        continue;
-      }
-      if (replay(subMesh, scene, engine)) continue;
-      const calls = engine._drawCalls?.current ?? 0;
-      subMesh.render(transparent);
-      record(subMesh, engine, calls);
+    depth++;
+    try {
+      drawList(list, scene, engine, transparent, disableDepthPrePass);
+    } finally {
+      depth--;
     }
   };
   render.replays = true;
   groups._RenderSorted = render;
+}
+
+/** Draws a sorted list: each draw played back when it can be, else through Babylon. */
+function drawList(list: SubMesh[], scene: Scene, engine: Engine, transparent: boolean, disableDepthPrePass: boolean): void {
+  for (let i = 0; i < list.length; i++) {
+    const subMesh = list[i]!;
+    if (transparent && !disableDepthPrePass && blendedDepthPrepass(subMesh)) {
+      engine.setColorWrite(false);
+      engine.setAlphaMode(0);
+      subMesh.render(false);
+      engine.setColorWrite(true);
+      subMesh.render(true);
+      continue;
+    }
+    if (replay(subMesh, scene, engine)) continue;
+    const calls = engine._drawCalls?.current ?? 0;
+    subMesh.render(transparent);
+    record(subMesh, engine, calls);
+  }
 }

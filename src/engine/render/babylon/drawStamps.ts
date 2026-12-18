@@ -2,7 +2,9 @@
  * What a PBR draw depends on besides its view (ADR 0735, 0737), as version numbers: a material's values and textures, a
  * mesh's, and the scene's. Each is read once a frame however many passes draw it (the scene's once a pass: a geometry pass
  * draws without its environment), and its version grows when anything in it changed. So a draw is known to be last frame's
- * by comparing a few numbers.
+ * by comparing a few numbers. A material's version is told apart into its shape and the values a bind only writes to
+ * uniforms, so a draw whose material's values alone changed can keep its commands; a geometry's buffers are read once a
+ * frame for all the meshes that share it.
  *
  * Reads Babylon's private fields, as `PBRBaseMaterial.bindForSubMesh` does: re-check on each Babylon upgrade. Not public
  * API (ADR 0010).
@@ -185,9 +187,12 @@ function plainMaterial(material: PBRBaseMaterial): boolean {
   return true;
 }
 
+/**
+ * The material's values that a bind only writes to its uniforms: a change of these alone leaves the draw's commands as
+ * they were (whether a value is set at all, which can change its shader, is the material's shape).
+ */
 function materialValues(material: PBRBaseMaterial): void {
   const m = material as unknown as MaterialFields;
-  put(material.alpha);
   put(m._metallic);
   put(m._roughness);
   put(m._baseWeight);
@@ -201,12 +206,7 @@ function materialValues(material: PBRBaseMaterial): void {
   put(m._parallaxScaleBias);
   put(m._microSurface);
   put(m._metallicF0Factor);
-  put(m._invertNormalMapX);
-  put(m._invertNormalMapY);
-  put(m._disableBumpMap);
-  put(m._disableLighting);
   put(material.pointSize);
-  put(material.debugLimit);
   put(material.debugFactor);
   put(material.subSurface._indexOfRefraction);
   for (const v of material.textureRepetitionHexTilingParams) put(v);
@@ -216,6 +216,20 @@ function materialValues(material: PBRBaseMaterial): void {
   color(m._reflectivityColor);
   color(m._reflectionColor);
   color(m._metallicReflectanceColor);
+}
+
+/** Everything else of the material a draw depends on: its textures, layers, switches and pipeline state. */
+function materialShape(material: PBRBaseMaterial): void {
+  const m = material as unknown as MaterialFields;
+  put(material.alpha); // blending, and the queue it draws in
+  put(m._metallic === null);
+  put(m._roughness === null);
+  put(m._baseDiffuseRoughness === null);
+  put(m._invertNormalMapX);
+  put(m._invertNormalMapY);
+  put(m._disableBumpMap);
+  put(m._disableLighting);
+  put(material.debugLimit);
   texture(m._albedoTexture);
   texture(m._baseWeightTexture);
   texture(m._baseDiffuseRoughnessTexture);
@@ -313,25 +327,28 @@ function materialValues(material: PBRBaseMaterial): void {
 
 // --- meshes ---------------------------------------------------------------------------------------------------------
 
-function meshValues(subMesh: SubMesh, mesh: Mesh, material: PBRBaseMaterial): void {
+/** What every draw of a geometry reads of it: read once a frame however many meshes and submeshes share it. */
+function geometryValues(geometry: Geometry): void {
+  put(geometry.getIndexBuffer()?.underlyingResource);
+  const buffers = geometry._vertexBuffers;
+  for (const kind in buffers) {
+    const buffer = buffers[kind];
+    put(buffer); // it stands for its offset, stride and format, which never change
+    put(buffer?.effectiveBuffer?.underlyingResource);
+  }
+}
+
+function meshValues(subMesh: SubMesh, mesh: Mesh, material: PBRBaseMaterial, geometry: Stamp | null): void {
   put(mesh.visibility);
   put(mesh.geometry);
+  put(geometry?.version);
   put(subMesh.indexStart);
   put(subMesh.indexCount);
   put(subMesh.verticesStart);
   put(subMesh.verticesCount);
-  const geometry = mesh.geometry as unknown as Geometry | null;
-  if (geometry) {
-    put(geometry.getIndexBuffer()?.underlyingResource);
-    for (const kind in geometry._vertexBuffers) {
-      const buffer = geometry._vertexBuffers[kind];
-      put(buffer); // it stands for its offset, stride and format, which never change
-      put(buffer?.effectiveBuffer?.underlyingResource);
-    }
-  }
   if (beneath(material)) put(mesh.getWorldMatrix().updateFlag); // its scale thickens it
   const plugins = activePlugins(material);
-  if (plugins) for (const plugin of plugins) plugin.keptValues?.(put, subMesh);
+  if (plugins) for (let i = 0; i < plugins.length; i++) plugins[i]!.keptValues?.(put, subMesh);
 }
 
 // --- scenes ---------------------------------------------------------------------------------------------------------
@@ -355,52 +372,132 @@ function plainScene(scene: Scene, pass: number): boolean {
 
 /** The versions of what a draw depends on. */
 export interface DrawStamp {
+  /** Its material's, as a whole. */
   material: number;
+  /** Its material's apart from the values a bind only writes to uniforms (`materialValues`). */
+  shape: number;
   mesh: number;
   scene: number;
   /** Which matrix places the mesh (`updateFlag`). A draw whose place alone changed is moved, not bound again. */
   world: number;
 }
 
-const materials = new WeakMap<PBRBaseMaterial, Stamp>();
+/** A material's stamps: the values its binds write to uniforms, and the rest. */
+interface MaterialStamps {
+  values: Stamp;
+  shape: Stamp;
+}
+
+const materials = new WeakMap<PBRBaseMaterial, MaterialStamps>();
 const meshes = new WeakMap<SubMesh, Stamp>();
+const geometries = new WeakMap<object, Stamp>();
 const scenes = new WeakMap<Scene, Map<number, Stamp>>();
+
+/**
+ * The stamps one draw reads, looked up once: a draw that keeps them (`stampsOf`) is stamped again (`restamp`) without
+ * looking anything up.
+ */
+export interface DrawStamps {
+  readonly material: PBRBaseMaterial;
+  readonly subMesh: SubMesh;
+  readonly scene: Scene;
+  /** The render pass its scene stamp is of. */
+  pass: number;
+  materialStamps: MaterialStamps;
+  meshStamp: Stamp;
+  sceneStamp: Stamp;
+}
+
+function materialStampsOf(material: PBRBaseMaterial): MaterialStamps {
+  let m = materials.get(material);
+  if (!m) materials.set(material, (m = { values: stamp(), shape: stamp() }));
+  return m;
+}
+function meshStampOf(subMesh: SubMesh): Stamp {
+  let d = meshes.get(subMesh);
+  if (!d) meshes.set(subMesh, (d = stamp()));
+  return d;
+}
+function sceneStampOf(scene: Scene, pass: number): Stamp {
+  let passes = scenes.get(scene);
+  if (!passes) scenes.set(scene, (passes = new Map()));
+  let s = passes.get(pass);
+  if (!s) passes.set(pass, (s = stamp()));
+  return s;
+}
+
+/** The stamps a draw of `subMesh` with `material` reads in the current pass, for `restamp`. */
+export function stampsOf(material: PBRBaseMaterial, subMesh: SubMesh, engine: { currentRenderPassId: number }): DrawStamps {
+  const scene = material.getScene();
+  const pass = engine.currentRenderPassId;
+  return { material, subMesh, scene, pass, materialStamps: materialStampsOf(material), meshStamp: meshStampOf(subMesh), sceneStamp: sceneStampOf(scene, pass) };
+}
+
+/** The stamp of a geometry, read at most once a frame. */
+function geometryStamp(geometry: Geometry | null, frame: number, turn: number): Stamp | null {
+  if (!geometry) return null;
+  let g = geometries.get(geometry);
+  if (!g) geometries.set(geometry, (g = stamp()));
+  if (begin(g, frame, turn)) {
+    geometryValues(geometry);
+    end(g, true);
+  }
+  return g;
+}
+
+/** Reads the draw's stamps, each at most once a frame (the scene's once a pass), into `out`. */
+function read(out: DrawStamp, ms: MaterialStamps, d: Stamp, s: Stamp, material: PBRBaseMaterial, mesh: Mesh, subMesh: SubMesh, scene: Scene, frame: number, pass: number): boolean {
+  const turn = scene.getFrameId();
+  const { values: v, shape } = ms;
+  if (begin(v, frame, turn)) {
+    materialValues(material);
+    end(v, true);
+  }
+  if (begin(shape, frame, turn)) {
+    materialShape(material);
+    end(shape, plainMaterial(material));
+  }
+  if (!shape.plain) return false;
+  if (begin(s, frame, scene.getRenderId())) {
+    sceneValues(scene);
+    end(s, plainScene(scene, pass));
+  }
+  if (!s.plain) return false;
+  if (d.frame !== frame || d.turn !== turn) {
+    // The geometry's first: a stamp is read whole before the next begins.
+    const g = geometryStamp(mesh.geometry as unknown as Geometry | null, frame, turn);
+    begin(d, frame, turn);
+    meshValues(subMesh, mesh, material, g);
+    end(d, true);
+  }
+  out.material = v.version + shape.version; // each only grows, so the sum changes when either does
+  out.shape = shape.version;
+  out.mesh = d.version;
+  out.scene = s.version;
+  out.world = mesh.getWorldMatrix().updateFlag;
+  return true;
+}
+
+const deformed = (mesh: Mesh): boolean => !!(mesh.skeleton || mesh.morphTargetManager || mesh.bakedVertexAnimationManager);
 
 /**
  * Read what drawing `subMesh` with `material` in the current pass depends on into `out`; false when a bind of it reads or
  * changes something stamps don't cover (a skeleton, refraction, a plugin that doesn't state its values…).
  */
 export function stampDraw(out: DrawStamp, material: PBRBaseMaterial, mesh: Mesh, subMesh: SubMesh, engine: { frameId: number; currentRenderPassId: number }): boolean {
-  if (mesh.skeleton || mesh.morphTargetManager || mesh.bakedVertexAnimationManager) return false;
+  if (deformed(mesh)) return false;
   const scene = material.getScene();
-  const frame = engine.frameId;
-  const turn = scene.getFrameId();
-  let m = materials.get(material);
-  if (!m) materials.set(material, (m = stamp()));
-  if (begin(m, frame, turn)) {
-    materialValues(material);
-    end(m, plainMaterial(material));
-  }
-  if (!m.plain) return false;
   const pass = engine.currentRenderPassId;
-  let passes = scenes.get(scene);
-  if (!passes) scenes.set(scene, (passes = new Map()));
-  let s = passes.get(pass);
-  if (!s) passes.set(pass, (s = stamp()));
-  if (begin(s, frame, scene.getRenderId())) {
-    sceneValues(scene);
-    end(s, plainScene(scene, pass));
+  return read(out, materialStampsOf(material), meshStampOf(subMesh), sceneStampOf(scene, pass), material, mesh, subMesh, scene, engine.frameId, pass);
+}
+
+/** `stampDraw` for the draw `stamps` are of (`stampsOf`), drawn by `mesh` in the current pass. */
+export function restamp(out: DrawStamp, stamps: DrawStamps, mesh: Mesh, engine: { frameId: number; currentRenderPassId: number }): boolean {
+  if (deformed(mesh)) return false;
+  const pass = engine.currentRenderPassId;
+  if (stamps.pass !== pass) {
+    stamps.pass = pass;
+    stamps.sceneStamp = sceneStampOf(stamps.scene, pass);
   }
-  if (!s.plain) return false;
-  let d = meshes.get(subMesh);
-  if (!d) meshes.set(subMesh, (d = stamp()));
-  if (begin(d, frame, turn)) {
-    meshValues(subMesh, mesh, material);
-    end(d, true);
-  }
-  out.material = m.version;
-  out.mesh = d.version;
-  out.scene = s.version;
-  out.world = mesh.getWorldMatrix().updateFlag;
-  return true;
+  return read(out, stamps.materialStamps, stamps.meshStamp, stamps.sceneStamp, stamps.material, mesh, stamps.subMesh, stamps.scene, engine.frameId, pass);
 }
