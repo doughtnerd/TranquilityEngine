@@ -23,9 +23,9 @@ import type { QualityTier } from "../../core/graphics";
 import type { World } from "../../core/World";
 import { _registerWorldService, _worldServiceOf } from "../../core/worldServices";
 import { Graphics } from "../Graphics";
-import { Camera, LODGroup } from "../components";
+import { Camera, LODGroup, MeshRenderer } from "../components";
 import { VisibilityMembership } from "./membership";
-import { SelectionState, screenHeightOf, selectLevels, type SelectionOut } from "./select";
+import { followLevels, SelectionState, screenHeightOf, selectLevels, type SelectionOut } from "./select";
 import { LOD_CULLED, type LodMember, type LodVisibility, type ViewKey, type VisibilityResult, type VisibilityStats, type VisibilityView } from "./types";
 import { cameraView } from "./views";
 import { loadOcclusionCore, type OcclusionCoreLoader } from "./occlusion/core";
@@ -114,6 +114,12 @@ export class VisibilityService {
 
   /** The view whose instances the renderer tests against depth itself (`setDepthTested`). */
   private depthTested: ViewKey | null = null;
+  /**
+   * ADR 0801: per member (in `memberEntries` order) its slot, its group's index and whether it casts shadows, as flat
+   * arrays a view's results are scattered by. Made again when membership is rebuilt or the change log fell behind;
+   * otherwise only the renderers that reported a change, and members of other types, have `casts` read again.
+   */
+  private readonly scatter = { rebuilds: -1, read: -1, count: 0, slot: new Int32Array(0), group: new Int32Array(0), casts: new Uint8Array(0), at: new Map<LodMember, number>(), polled: [] as number[] };
 
   constructor(
     private readonly world: World,
@@ -161,9 +167,10 @@ export class VisibilityService {
 
   /**
    * One view's result. The main camera's view (same key, same matrix and height) reuses the frame's result; any other
-   * view is selected now, with hysteresis kept per view key when the view is persistent.
+   * view is selected now, with hysteresis kept per view key when the view is persistent. `parent`: the result of the
+   * view it is drawn for, which a view with `levelsFrom: "parent"` takes its levels from (ADR 0801).
    */
-  select(view: VisibilityView): VisibilityResult {
+  select(view: VisibilityView, parent: VisibilityResult | null = null): VisibilityResult {
     const main = this.mainEntry;
     if (main && main.generation === this.generation && sameView(main, view)) {
       this.rendered = true;
@@ -173,7 +180,7 @@ export class VisibilityService {
     // edit-mode World that isn't stepped), so gather first.
     if (this.generation === 0 || this.views.get(view.key)?.generation === this.generation) this.gather();
     this.rendered = true;
-    return this.run(view).result;
+    return this.run(view, parent).result;
   }
 
   /**
@@ -367,7 +374,41 @@ export class VisibilityService {
     return c.tier!;
   }
 
-  private run(view: VisibilityView): ViewEntry {
+  /** The members' flat slots, group indices and shadow flags (`scatter`), brought up to date. */
+  private refreshScatter(): typeof this.scatter {
+    const sc = this.scatter, scene = this.scene, changes = MeshRenderer._changes;
+    const members = scene.memberEntries;
+    if (sc.rebuilds !== scene.rebuilds || !changes.readable(sc.read) || sc.count !== members.length) {
+      const n = members.length;
+      if (sc.slot.length < n) {
+        sc.slot = new Int32Array(n * 2);
+        sc.group = new Int32Array(n * 2);
+        sc.casts = new Uint8Array(n * 2);
+      }
+      sc.at.clear();
+      sc.polled.length = 0;
+      for (let k = 0; k < n; k++) {
+        const m = members[k]!;
+        sc.slot[k] = m.slot;
+        sc.group[k] = m.group!.index;
+        sc.casts[k] = castsShadows(m.member) ? 1 : 0;
+        sc.at.set(m.member, k);
+        if (!(m.member instanceof MeshRenderer)) sc.polled.push(k);
+      }
+      sc.count = n;
+      sc.rebuilds = scene.rebuilds;
+    } else {
+      for (let p = sc.read; p < changes.end; p++) {
+        const k = sc.at.get(changes.at(p));
+        if (k !== undefined) sc.casts[k] = castsShadows(members[k]!.member) ? 1 : 0;
+      }
+      for (let i = 0; i < sc.polled.length; i++) sc.casts[sc.polled[i]!] = castsShadows(members[sc.polled[i]!]!.member) ? 1 : 0;
+    }
+    sc.read = changes.end;
+    return sc;
+  }
+
+  private run(view: VisibilityView, parent: VisibilityResult | null = null): ViewEntry {
     const scene = this.scene;
     const groups = scene.groupIndices, slots = scene.slots;
     let v = this.views.get(view.key);
@@ -408,7 +449,9 @@ export class VisibilityService {
     const preview = view.kind === "sceneView" && this.lodPreview ? this.previewOf(this.lodPreview) : null;
     // The fade clock goes in as the state's (a number passed to `selectLevels` would be boxed each call).
     this.state.clock = this.now;
-    selectLevels(view, scene.input, tier, this.state, out, undefined, preview);
+    const from = view.levelsFrom === "parent" && parent ? this.views.get(parent.view.key) : undefined;
+    if (from && from !== v && from.result === parent && from.generation === this.generation && from.groupOut.levels.length >= groups) followLevels(view, scene.input, from.groupOut, out);
+    else selectLevels(view, scene.input, tier, this.state, out, undefined, preview);
     const occluding: Readonly<QualityTier> = view.key === this.depthTested && tier.occlusionBuffer === "high" ? this.coarse(tier) : tier;
     const occlusion = this.occlusion.run(view, this.occlusionScene, out, v, occluding, this.generation, v.occlusionStats, this.stepping);
     const r = v.result;
@@ -419,15 +462,16 @@ export class VisibilityService {
     hidden.fill(1);
     fade.fill(0);
     fadeLevels.fill(LOD_CULLED);
-    const members = scene.memberEntries;
-    for (let k = 0; k < members.length; k++) {
-      const m = members[k]!;
-      const g = m.group!.index;
-      levels[m.slot] = out.levels[g];
-      hidden[m.slot] = out.hidden[g];
-      casters[m.slot] = m.member.castShadows ? out.casterLevels[g] : LOD_CULLED;
-      fade[m.slot] = out.fade[g];
-      fadeLevels[m.slot] = fadeFrom[g];
+    const sc = this.refreshScatter();
+    const slotOf = sc.slot, groupOf = sc.group, casts = sc.casts;
+    const ol = out.levels, oh = out.hidden, oc = out.casterLevels, of = out.fade;
+    for (let k = 0; k < sc.count; k++) {
+      const s = slotOf[k]!, g = groupOf[k]!;
+      levels[s] = ol[g]!;
+      hidden[s] = oh[g]!;
+      casters[s] = casts[k] ? oc[g]! : LOD_CULLED;
+      fade[s] = of[g]!;
+      fadeLevels[s] = fadeFrom[g]!;
     }
     let count = 0, lodCulled = 0, fading = 0;
     const stats = v.stats, perLevel = stats.perLevel;
@@ -456,6 +500,9 @@ export class VisibilityService {
     return v;
   }
 }
+
+/** Whether a member casts shadows now. */
+const castsShadows = (m: LodMember): boolean => !!m.castShadows;
 
 /** The World's main camera: the enabled `Camera` with the lowest depth (the first such, as `Camera.main`). */
 function mainCamera(world: World): Camera | null {

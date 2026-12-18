@@ -1180,3 +1180,9 @@ The occludee gather walked every member of every group each run (~0.66 ms). It k
 `MeshRenderer._changes` (`occlusion` is now an accessor). A/B: frame 27.6 -> 27.3 ms, GPU 25.7 ms: the frame is within
 ~1.6 ms of the GPU. Not done: the planar receiver flags (~0.6 ms, a walk of every Babylon mesh with no change signal
 to read) and moving the occluder gather into the worker (it would need a mirror of the scene there).
+
+## 2026-12-18: dependent planar views, flat scatter, kept occluders (ADR 0801)
+
+Planar views take their camera's levels (Unreal's dependent views); results scatter from flat per-member arrays;
+occluder facts skip `Assets.get` between changes; the worker keeps occluders by id. A/B: frame 27.7 -> 26.0 ms, GPU
+25.6 ms: GPU-bound now.

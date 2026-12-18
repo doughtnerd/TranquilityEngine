@@ -97,6 +97,8 @@ interface OccluderInfo {
 /** A member's cached occluder: its facts, and its triangles in world space for a `tVersion` and meshes. */
 interface OccluderCache {
   info: OccluderInfo | null;
+  /** The facts epoch `info` was last checked at (`factsEpoch`): while it holds, the check is skipped (ADR 0801). */
+  epoch: number;
   world: { tv: number; origin: number; meshes: readonly ModelMesh[]; triangles: WorldOccluder } | null;
 }
 
@@ -174,6 +176,16 @@ export class OcclusionPass {
   private testableLoads = -1;
   private testableRead = -1;
   private readonly polled: OcclusionGroup[] = [];
+  /** ADR 0801: a worker run's occluders, as their kept triangle lists, and what it sends (refilled each run). */
+  private readonly refs: WorldOccluder[] = [];
+  private readonly gathered: { occluders: readonly WorldOccluder[]; count: number; boxes: Float32Array; groups: readonly number[] } = { occluders: this.refs, count: 0, boxes: new Float32Array(0), groups: [] };
+  /**
+   * ADR 0801: occluder facts are checked against their renderer's material once per epoch. The epoch grows when the
+   * assets may have changed or the change log fell behind; a renderer that reported a change has its own check redone.
+   */
+  private factsEpoch = 0;
+  private factsAssets = -1;
+  private factsRead = -1;
 
   constructor(
     private readonly world: World,
@@ -336,7 +348,7 @@ export class OcclusionPass {
     if (!remote.inFlight(view.key)) {
       const nc = this.gatherCandidates(view, scene, out, height);
       sortIndicesDescending(this.candidateOrder, nc, this.candidateSize, this.sortScratch);
-      const n = this.gatherOccluders(tier, false);
+      const n = this.gatherOccluders(tier, false, true);
       const ng = n > 0 ? this.gatherOccludees(scene, out) : this.clearOccludees();
       this.sentOccluders = this.occluderCount;
       this.sentTriangles = n;
@@ -347,7 +359,11 @@ export class OcclusionPass {
         camera.sx = view.sx;
         camera.sy = view.sy;
         camera.eye = view.position;
-        remote.send(view.key, frame, scene.version, view, camera, width, height, this.occ, n);
+        const g = this.gathered;
+        g.count = this.refs.length;
+        g.boxes = this.occ.boxes;
+        g.groups = this.occ.groups;
+        remote.send(view.key, frame, scene.version, view, camera, width, height, g, n);
       }
     }
     let culled = 0, tested = 0, total = 0;
@@ -386,11 +402,14 @@ export class OcclusionPass {
     return f[0] * forward[0]! + f[1] * forward[1]! + f[2] * forward[2]! < CUT_COS;
   }
 
-  /** This run's occluders, biggest first, into the scratch up to `budget` triangles; returns the triangles (`occluderCount`: the occluders). */
-  private gatherOccluders(tier: Readonly<QualityTier>, capturing: boolean): number {
+  /**
+   * This run's occluders, biggest first, up to `budget` triangles: into the scratch, or (`byRef`, for the worker, ADR
+   * 0801) as their kept triangle lists into `refs`. Returns the triangles (`occluderCount`: the occluders).
+   */
+  private gatherOccluders(tier: Readonly<QualityTier>, capturing: boolean, byRef = false): number {
+    this.refs.length = 0;
     let budget = tier.occluderBudget;
     const world = this.world, candidates = this.candidates, order = this.candidateOrder, occluderSlots = this.occluderSlots;
-    const scratch = this.occ;
     const space = renderSpace(world);
     let n = 0, occluders = 0;
     for (let o = 0, nc = this.candidateCount; o < nc; o++) {
@@ -407,28 +426,34 @@ export class OcclusionPass {
         cache.world = { tv, origin, meshes: m.meshes!, triangles: worldOccluder(info.geometries, mat, m.entity >= 0 ? m.entity * 16 : 0) };
       }
       const wo = cache.world.triangles;
-      this.growOccluders(n + wo.count);
-      scratch.triangles.set(wo.triangles, n * 9);
-      scratch.errors.set(wo.errors, n);
-      for (let k = 0; k < wo.count * 3; k++) {
-        const nb = wo.neighbors[k];
-        scratch.neighbors[n * 3 + k] = nb === 0xffffffff ? nb : nb + n;
-      }
+      if (byRef) this.refs.push(wo);
+      else this.copyOccluder(wo, n);
       n += wo.count;
       occluders++;
       if (capturing) occluderSlots.push(m.slot);
     }
     this.occluderCount = occluders;
-    return this.gatherProxyOccluders(n, budget);
+    return this.gatherProxyOccluders(n, budget, byRef);
+  }
+
+  /** One occluder's triangles into the scratch at triangle `n`, its neighbours rebased. */
+  private copyOccluder(wo: WorldOccluder, n: number): void {
+    const scratch = this.occ;
+    this.growOccluders(n + wo.count);
+    scratch.triangles.set(wo.triangles, n * 9);
+    scratch.errors.set(wo.errors, n);
+    for (let k = 0; k < wo.count * 3; k++) {
+      const nb = wo.neighbors[k]!;
+      scratch.neighbors[n * 3 + k] = nb === 0xffffffff ? nb : nb + n;
+    }
   }
 
   /** The HLOD proxies drawn whole this frame, appended to the run's occluders within `budget` triangles (module comment). */
-  private gatherProxyOccluders(n: number, budget: number): number {
+  private gatherProxyOccluders(n: number, budget: number, byRef: boolean): number {
     const proxies = hlodProxiesOf(this.world);
     const decoded = proxies.decoded, opacity = proxies.opacity;
     if (decoded.length === 0) return n;
     const frame = renderSpace(this.world).frame;
-    const scratch = this.occ;
     for (let i = 0; i < decoded.length; i++) {
       const p = decoded[i];
       if (!p || i >= opacity.length || opacity[i]! < 1) continue;
@@ -442,13 +467,8 @@ export class OcclusionPass {
         if (!cached || cached.triangles.count > budget) continue;
         const wo = cached.triangles;
         budget -= wo.count;
-        this.growOccluders(n + wo.count);
-        scratch.triangles.set(wo.triangles, n * 9);
-        scratch.errors.set(wo.errors, n);
-        for (let t = 0; t < wo.count * 3; t++) {
-          const nb = wo.neighbors[t]!;
-          scratch.neighbors[n * 3 + t] = nb === 0xffffffff ? nb : nb + n;
-        }
+        if (byRef) this.refs.push(wo);
+        else this.copyOccluder(wo, n);
         n += wo.count;
         this.occluderCount++;
       }
@@ -501,6 +521,22 @@ export class OcclusionPass {
     return ng;
   }
 
+  /** Starts a new facts epoch when the assets changed, or redoes the check of the renderers that reported a change. */
+  private refreshFacts(scene: OcclusionScene): void {
+    const changes = MeshRenderer._changes, assets = Assets._version;
+    if (assets !== this.factsAssets || !changes.readable(this.factsRead)) {
+      this.factsEpoch++;
+      this.factsAssets = assets;
+    } else {
+      for (let p = this.factsRead; p < changes.end; p++) {
+        const m = scene.memberOf(changes.at(p));
+        const cache = m && this.caches.get(m);
+        if (cache) cache.epoch = -1;
+      }
+    }
+    this.factsRead = changes.end;
+  }
+
   /** The groups that can be occludees (`testable`), brought up to date. */
   private refreshTestable(scene: OcclusionScene): Uint8Array {
     const changes = MeshRenderer._changes, loads = modelLoadVersion();
@@ -544,6 +580,7 @@ export class OcclusionPass {
 
   /** This run's occluder candidates (`candidates`) and their sizes on screen (`candidateSize`); returns how many. */
   private gatherCandidates(view: VisibilityView, scene: OcclusionScene, out: SelectionOut, height: number): number {
+    this.refreshFacts(scene);
     const candidates = this.candidates;
     let sizes = this.candidateSize, order = this.candidateOrder;
     const ex = view.position[0], ey = view.position[1], ez = view.position[2];
@@ -600,17 +637,22 @@ export class OcclusionPass {
     if (!(member instanceof MeshRenderer)) return occlusionRoleWithout(member);
     const meshes = entry?.meshes ?? member.lodMeshes();
     if (!meshes) return effectiveOcclusionRole(member.occlusion, { geometry: false, opaque: false, widthPx: null });
-    const info = entry ? this.infoOf(entry, member, meshes) : occluderFacts(member, meshes);
+    const info = entry ? this.infoOf(entry, member, meshes, true) : occluderFacts(member, meshes);
     const last = this.lastView;
     const widthPx = entry && last && entry.bounds.hasLocal ? occluderWidthPx(entry.bounds, last, this.lastHeight) : null;
     return effectiveOcclusionRole(member.occlusion, { geometry: info.geometries.length > 0, opaque: info.opaque, widthPx });
   }
 
-  /** A member's occluder facts, worked out again when its meshes or material change. */
-  private infoOf(m: OcclusionMember, r: MeshRenderer, meshes: readonly ModelMesh[]): OccluderInfo {
+  /**
+   * A member's occluder facts, worked out again when its meshes or material change. A run checks the material once a
+   * facts epoch (`refreshFacts`); `checked` (the Inspector, between frames) checks it now.
+   */
+  private infoOf(m: OcclusionMember, r: MeshRenderer, meshes: readonly ModelMesh[], checked = false): OccluderInfo {
     let cache = this.caches.get(m);
-    if (!cache) this.caches.set(m, (cache = { info: null, world: null }));
+    if (!cache) this.caches.set(m, (cache = { info: null, epoch: -1, world: null }));
     const info = cache.info;
+    if (!checked && info && cache.epoch === this.factsEpoch && info.meshes === meshes) return info;
+    cache.epoch = this.factsEpoch;
     const path = materialPath(r), raw = materialRaw(path);
     if (info && info.meshes === meshes && info.path === path && info.raw === raw) return info;
     return (cache.info = occluderFacts(r, meshes));

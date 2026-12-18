@@ -137,10 +137,11 @@ export class ViewVisibility {
     if (planarPasses) {
       for (let i = 0; i < views.length; i++) {
         const pv = planarPasses.views(views[i]!.camera);
+        const parent = this.views.get(views[i]!)?.result ?? null; // ADR 0801: a planar view takes its camera's levels
         for (let k = 0; k < pv.length; k++) {
           const p = pv[k]!;
           planar.push(p);
-          fviews.push({ camera: p.camera, visibility: p.visibility, result: service.select(p.visibility) });
+          fviews.push({ camera: p.camera, visibility: p.visibility, result: service.select(p.visibility, parent) });
         }
       }
     }

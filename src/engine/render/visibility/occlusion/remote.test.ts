@@ -40,7 +40,7 @@ async function answered(remote: OcclusionRemote, key: string): Promise<void> {
 /** One wall, and two boxes: one behind it (group 7), one beside it out of its shadow (group 9). */
 function gathered() {
   const w = worldOccluder([WALL], IDENTITY, 0);
-  return { triangles: w.triangles, errors: w.errors, neighbors: w.neighbors, boxes: new Float32Array([-1, -1, 9, 1, 1, 11, 40, -1, 9, 42, 1, 11]), groups: [7, 9], n: w.count };
+  return { occluders: [w], count: 1, boxes: new Float32Array([-1, -1, 9, 1, 1, 11, 40, -1, 9, 42, 1, 11]), groups: [7, 9], n: w.count };
 }
 
 describe("occlusion on a worker (ADR 0795)", () => {
@@ -73,6 +73,34 @@ describe("occlusion on a worker (ADR 0795)", () => {
     expect(first.frame).toBe(3);
     remote.forget("main");
     expect(remote.answer("main")).toBeUndefined();
+  });
+
+  it("sends an occluder's triangles once: later requests name it by id, and it still hides what it did (ADR 0801)", async () => {
+    const c = new MessageChannel();
+    channels.push(c);
+    serveOcclusion(c.port2 as unknown as OcclusionPort<OcclusionRequest, OcclusionReply>, loadOcclusionCore);
+    const sent: { k: number; f: number }[] = [];
+    const port = c.port1 as unknown as OcclusionPort<OcclusionReply, OcclusionRequest>;
+    const tap: OcclusionPort<OcclusionReply, OcclusionRequest> = {
+      postMessage: (q, transfer) => {
+        sent.push({ k: q.k, f: q.f });
+        port.postMessage(q, transfer);
+      },
+      set onmessage(h) {
+        port.onmessage = h;
+      },
+      get onmessage() {
+        return port.onmessage;
+      },
+    };
+    const remote = new OcclusionRemote(tap);
+    const g = gathered();
+    remote.send("main", 1, 0, view, camera, 256, 128, g, g.n);
+    await answered(remote, "main");
+    remote.send("main", 2, 0, view, camera, 256, 128, g, g.n);
+    await answered(remote, "main");
+    expect(sent).toEqual([{ k: 1, f: 1 }, { k: 1, f: 0 }]);
+    expect([...remote.answer("main")!.hidden.subarray(0, 2)]).toEqual([1, 0]);
   });
 
   it("says so when the worker's core can't load", async () => {

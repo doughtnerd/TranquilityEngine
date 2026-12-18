@@ -118,6 +118,8 @@ function localisedPath(p: string): string {
 
 /** Listeners of `Assets.onChanged`. */
 const changeListeners = new Set<(path: string) => void>();
+/** Grows whenever what `get` may return can have changed: a source added or removed, compiled modules, a reported change. */
+let version = 0;
 
 /** The first of `list` that has `p`, or null. An indexed loop: renderers read their assets' files every frame. */
 function sourceWith(list: readonly AssetSource[], p: string): AssetSource | null {
@@ -135,6 +137,7 @@ export const Assets = {
    * runtimes that cache what an asset held (audio's clips and music events) drop it. Each listener's error is logged, not thrown.
    */
   notifyChanged(path: string): void {
+    version++;
     const p = normalizeAssetPath(path);
     for (const listener of [...changeListeners]) {
       try {
@@ -151,21 +154,33 @@ export const Assets = {
     return () => changeListeners.delete(listener);
   },
 
+  /**
+   * @internal Grows whenever what `get` returns may have changed (ADR 0801): a source added or removed, compiled modules
+   * set, a change reported. Caches of what an asset held compare it rather than reading the asset again.
+   */
+  get _version(): number {
+    return version;
+  },
+
   addSource(source: AssetSource): void {
+    version++;
     sources.unshift(source);
   },
 
   removeSource(source: AssetSource): void {
+    version++;
     const i = sources.indexOf(source);
     if (i >= 0) sources.splice(i, 1);
   },
 
   clearSources(): void {
+    version++;
     sources.length = 0;
   },
 
   /** @internal Add files the engine itself provides (`@myco/…` paths): looked up after the game's sources, and never cleared. */
   addBuiltinSource(source: AssetSource): void {
+    version++;
     if (!builtinSources.includes(source)) builtinSources.push(source);
   },
 
@@ -174,6 +189,7 @@ export const Assets = {
    * the asset value of its source file, in place of the file's text, replacing what the last link set.
    */
   setCompiledModules(modules: ReadonlyMap<string, unknown>): void {
+    version++;
     compiledModules = new Map([...modules].map(([p, m]) => [normalizeAssetPath(p), m]));
   },
 

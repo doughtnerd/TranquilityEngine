@@ -1,7 +1,7 @@
 // LOD selection (ADR 0542 §2–3): screen-relative heights, bias, first level, forced levels, hysteresis, culling,
 // automatic heights, shadow casters and the frustum test, through `selectLevels` and `automaticHeights`.
 import { describe, expect, it } from "vitest";
-import { AUTOMATIC_CULL_HEIGHT, screenHeightOf, SelectionState, automaticHeights, fadeIn, fadeOut, outgoingOf, selectLevels, type SelectionGroups, type SelectionOut, type SelectionTier } from "./select";
+import { AUTOMATIC_CULL_HEIGHT, screenHeightOf, SelectionState, automaticHeights, fadeIn, fadeOut, followLevels, outgoingOf, selectLevels, type SelectionGroups, type SelectionOut, type SelectionTier } from "./select";
 import { LOD_CULLED, type VisibilityView } from "./types";
 import { makeView } from "./views";
 
@@ -438,5 +438,24 @@ describe("level preview (the editor's scene view, ADR 0542 §7)", () => {
     expect(screenHeightOf(view(), 1, 2, 1)).toBeCloseTo(0.25, 6);
     expect(screenHeightOf(view(), 1, 2, 2)).toBeCloseTo(0.5, 6);
     expect(screenHeightOf(view({ projection: "orthographic", orthoHalfHeight: 5 }), 1, 99, 1)).toBeCloseTo(0.1, 6);
+  });
+});
+
+describe("followLevels (ADR 0801)", () => {
+  it("takes the parent's levels one coarser, keeps culled and forced ones, and tests only its own frustum", () => {
+    const g = groups([
+      { at: [0, 0, 2], heights: HEIGHTS }, // level 1 for the parent
+      { at: [0, 0, 9.5], heights: HEIGHTS }, // level 2: already the last
+      { at: [0, 0, 11], heights: HEIGHTS }, // culled
+      { at: [0, 0, 2], heights: HEIGHTS, force: 0 }, // forced to 0
+      { at: [0, 0, -5], heights: HEIGHTS }, // behind the follower's view
+    ]);
+    const parent = out(), follower = out();
+    selectLevels(view({ persistent: false }), g, TIER, new SelectionState(), parent);
+    const mirrored = { ...view({ persistent: false, key: "planar" }), levelOffset: 1 };
+    followLevels(mirrored, g, parent, follower);
+    expect([...follower.levels.slice(0, 5)]).toEqual([2, 2, LOD_CULLED, 0, parent.levels[4]! === LOD_CULLED ? LOD_CULLED : Math.min(parent.levels[4]! + 1, 2)]);
+    expect([...follower.hidden.slice(0, 5)]).toEqual([0, 0, 0, 0, 1]);
+    expect([...follower.casterLevels.slice(0, 5)]).toEqual([...parent.casterLevels.slice(0, 5)]);
   });
 });

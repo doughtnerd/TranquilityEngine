@@ -387,3 +387,40 @@ export function automaticHeights(meshes: readonly MeshLevelErrors[]): number[] {
   out.push(Math.min(AUTOMATIC_CULL_HEIGHT, out[n - 2]));
   return out;
 }
+
+/**
+ * ADR 0801: a view that takes its levels from another's selection this frame (`from`, the main camera's), as Unreal's
+ * shadow and dependent views take the main view's LOD: only the frustum test is its own. Each level is `from`'s plus the
+ * view's `levelOffset` (clamped to the group's last level; a forced or culled level is kept), its fade, outgoing level
+ * and casters too. No hysteresis or fade state of its own is kept.
+ */
+export function followLevels(view: VisibilityView, groups: SelectionGroups, from: SelectionOut, out: SelectionOut): void {
+  const { count, sphere, heightCount, forceLevel } = groups;
+  const planes = view.planes;
+  const offset = view.levelOffset ?? 0;
+  const { hidden, fade, levels, casterLevels } = out;
+  const fadeFrom = out.fadeFrom, sourceFrom = from.fadeFrom;
+  const fl = from.levels, ff = from.fade, fc = from.casterLevels;
+  for (let g = 0; g < count; g++) {
+    const s = g * 4;
+    const x = sphere[s]!, y = sphere[s + 1]!, z = sphere[s + 2]!, r = sphere[s + 3]!;
+    let outside = 0;
+    for (let p = 0; p < 24; p += 4) {
+      if (planes[p]! * x + planes[p + 1]! * y + planes[p + 2]! * z + planes[p + 3]! < -r) {
+        outside = 1;
+        break;
+      }
+    }
+    hidden[g] = outside;
+    const last = heightCount[g]! - 1;
+    const shift = offset !== 0 && forceLevel[g]! < 0;
+    const level = fl[g]!;
+    levels[g] = shift && level !== LOD_CULLED ? Math.min(level + offset, last) : level;
+    fade[g] = ff[g]!;
+    if (fadeFrom) {
+      const was = sourceFrom ? sourceFrom[g]! : LOD_CULLED;
+      fadeFrom[g] = shift && was !== LOD_CULLED ? Math.min(was + offset, last) : was;
+    }
+    casterLevels[g] = fc[g]!;
+  }
+}

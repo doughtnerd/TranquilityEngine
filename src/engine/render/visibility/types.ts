@@ -50,6 +50,13 @@ export interface VisibilityView {
    * Absent: 0.
    */
   readonly levelOffset?: number;
+  /**
+   * ADR 0801: `"parent"` takes its levels, fades and casters from the selection this frame of the view it is drawn for
+   * (the caller names it: `VisibilityService.select`'s `parent`), offset by `levelOffset`, as Unreal's dependent views
+   * take their main view's LOD; only its frustum test is its own. Absent, or no parent selected this frame: it selects
+   * for itself.
+   */
+  readonly levelsFrom?: "parent";
 }
 
 /** Why a group or renderer isn't drawn, or that it is (`LODGroup.visibility`, ADR 0542 §2). */

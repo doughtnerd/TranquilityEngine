@@ -1112,10 +1112,11 @@ const NO_MESHES: readonly AbstractMesh[] = Object.freeze([]);
 
 /**
  * A planar view's visibility view, filled by `fillVisibility` (kind `texture`: the render-texture camera path, §1.2),
- * selecting one level coarser than its screen height says (§1.2's `lodBias` +1, `PLANAR_LEVEL_OFFSET`).
+ * one level coarser than its camera's view draws (§1.2's `lodBias` +1, `PLANAR_LEVEL_OFFSET`), from that view's levels
+ * (ADR 0801).
  */
 function emptyVisibility(key: string): MutableVisibility {
-  return { key, kind: "texture", position: [0, 0, 0], viewProjection: new Float32Array(16), planes: new Float32Array(24), projection: "perspective", fovY: 1, orthoHalfHeight: 0, heightPx: 1, persistent: true, occlusion: false, near: 0.1, far: 1000, sx: 1, sy: 1, levelOffset: PLANAR_LEVEL_OFFSET };
+  return { key, kind: "texture", position: [0, 0, 0], viewProjection: new Float32Array(16), planes: new Float32Array(24), projection: "perspective", fovY: 1, orthoHalfHeight: 0, heightPx: 1, persistent: true, occlusion: false, near: 0.1, far: 1000, sx: 1, sy: 1, levelOffset: PLANAR_LEVEL_OFFSET, levelsFrom: "parent" };
 }
 
 /**
