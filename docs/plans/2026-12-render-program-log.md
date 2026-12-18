@@ -1078,3 +1078,28 @@
   `lb-core` (its source hash covers it; same bytes). The crowds zero-allocation test samples with `tries: 40` like the
   others (it missed under full-suite load).
 - **Checks:** full Vitest suite on Node 26 and Node 22; typecheck clean.
+
+## 2026-12-17: Night City at Ultra, 47 -> 34 ms (CPU pass, then the GPU measured whole)
+
+Bench: `?bench=path&size=1920x1080`, Chrome with `--disable-gpu-vsync --disable-frame-rate-limit`, AMD 8060S. A/B
+runs load fresh pages alternately from two exports (the first page of a browser is a warm-up and is dropped).
+
+- **CPU pass (merged earlier today):** frame commands write once per frame and defer their copies; per-pass material
+  contexts and view values; GI-lit materials without probe copies; replayed draws for refraction and probe-blend
+  materials (`keptValues`) and animated materials keep their bundles (ADR 0737); meshes and the GI material feed follow
+  a change log; incremental visibility input and planar receivers. About 55 -> 47 ms.
+- **The GPU was mismeasured (ADR 0791):** `gpuMs` summed only Babylon's render passes; timing every pass showed 37-40 ms
+  of GPU work against the 16-18 reported, and the old per-pass read-back cost about 50 submits a frame. `cpuMs` also
+  holds waits on the GPU (960 x 540: 26 -> 15 ms). Frame -> 40 ms with the one-read-back timer.
+- **Planar views culled through the oblique far plane:** about 840 draws a frame in the mirrored views -> about 75.
+- **Clustered tile mask:** drawn once per camera and frame from the lights reaching the view: 3.1 -> 0.8 ms GPU.
+- **Many lights `high` on a 2 x 2 grid** (Unreal's MegaLights budget): GPU 37.6 -> 34.6 ms, frame 35.2 -> 34.1 ms.
+- **Tried, no gain:** flushing the command buffer after GI's world update (to start the GPU earlier), the occlusion
+  buffer at `low` with 10,000 occluder triangles.
+- **Where the frame goes now (GPU, ms):** GI 11 (world 5.8, view 5.4), many lights 6, fog 5.3 (media 2.9, 7 scan
+  passes 1.8), virtual shadows 2.7, main pass 2.3, transparent 1.3, upscaler 1.3. Main thread: frame graph 16, renderer
+  sync 8, visibility 8 (occlusion raster 3, `fillInput` 2.4), scripts 2.7.
+- **Reported, not fixed:** the WebGL2 decal-with-bump shader fails to compile; the clusters station's cluster triangles
+  read 0.
+- **Checks:** typecheck; Vitest for the touched modules (gpuPassTimer, drawCounter, planar reflections, lighting, many
+  lights).
