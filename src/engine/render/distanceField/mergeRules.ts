@@ -60,8 +60,13 @@ FN(KF, fieldBoxGap, KV3 aLo, KV3 aHi, KV3 bLo, KV3 bHi) {
   return length(max(max(aLo - bHi, bLo - aHi), KV3(0.0)));
 }
 
-// An instance's world distance from its local one: times its smallest scale, bounded below by its box's distance.
+// An instance's world distance from its local one: times its smallest scale, bounded below by its box's distance
+// outside the box. Inside it (box distance 0) the local distance stands, negative within the surface: clamping it at
+// the box's 0 left the field without an inside, so no radiance ray's sample ever reached the surface (ADR 0803).
 FN(KF, fieldInstanceBound, KF local, KF scaleMin, KF boxDistance) {
+  if (boxDistance <= 0.0) {
+    return local * scaleMin;
+  }
   return max(local * scaleMin, boxDistance);
 }
 

@@ -42,6 +42,9 @@ describe("the merge kernel's rules (ADR 0784 §2)", () => {
     // A local distance scales by the smallest axis scale, but never below the box's distance.
     expect(bound(2, 0.5, 0.3)).toBe(1);
     expect(bound(2, 0.5, 1.5)).toBe(1.5);
+    // Inside its box the local distance stands, inside the surface too (ADR 0803).
+    expect(bound(-2, 0.5, 0)).toBe(-1);
+    expect(bound(2, 0.5, 0)).toBe(1);
     // A mesh field read from outside its box: the clamped texel's distance less the way outside.
     expect(meshLocal(0.75, 0.1, 0.05)).toBeCloseTo(0.2 - 0.05, 6);
   });
