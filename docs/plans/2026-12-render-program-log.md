@@ -1186,3 +1186,11 @@ to read) and moving the occluder gather into the worker (it would need a mirror 
 Planar views take their camera's levels (Unreal's dependent views); results scatter from flat per-member arrays;
 occluder facts skip `Assets.get` between changes; the worker keeps occluders by id. A/B: frame 27.7 -> 26.0 ms, GPU
 25.6 ms: GPU-bound now.
+
+## 2026-12-18: what CPU occlusion still buys, and what was left
+
+Measured Ultra with the CPU occlusion off (the GPU depth test of ADR 0740 still culls batched instances): CPU 20.4 ->
+25.1 ms, GPU 25.6 -> 25.9 ms. The CPU raster culls the draws the GPU test can't reach, which saves far more draw
+recording than its gather costs. Replacing it with a GPU depth-pyramid test read back a frame late would add GPU time
+to a frame that is now GPU-bound, to remove ~1 ms of CPU the GPU already hides: not built. Merging static props into
+bigger HLOD groups (fewer per-group walks) is likewise CPU-only and left for when the CPU is the limit again.
