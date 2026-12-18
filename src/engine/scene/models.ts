@@ -334,6 +334,17 @@ export function loadModel(ref: string): Promise<ModelData> {
   return startLoad(path, url, sidecar, storedUvs, storedImpostor, cached);
 }
 
+/** Bumped when a model starts loading (anew) or settles: what `meshesIfLoaded` returns may differ from then on. */
+let modelLoads = 0;
+
+/**
+ * @internal A number that grows whenever a model load starts or settles. Readers that keep the meshes of many references
+ * (the visibility stage) look at them all again only when it moved, and otherwise only at what reported a change.
+ */
+export function modelLoadVersion(): number {
+  return modelLoads;
+}
+
 /** A model's stored lightmap UV and impostor files' paths (`loadModel`). */
 const storedPaths = new Map<string, readonly [string, string]>();
 
@@ -343,13 +354,16 @@ const storedPaths = new Map<string, readonly [string, string]>();
  */
 function startLoad(path: string, url: string, sidecar: object | undefined, storedUvs: string, storedImpostor: unknown, cached: CacheEntry | undefined): Promise<ModelData> {
   const entry: CacheEntry = { url, sidecar, storedUvs, storedImpostor, data: null, error: null, promise: null! };
+  modelLoads++;
   entry.promise = importModel(path, url, Assets.importSettings(path)).then(
     (data) => {
       entry.data = data;
+      modelLoads++;
       return data;
     },
     (err) => {
       entry.error = err;
+      modelLoads++;
       throw err;
     },
   );

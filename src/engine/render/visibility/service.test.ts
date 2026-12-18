@@ -209,6 +209,18 @@ describe("the visibility service", () => {
     }
   });
 
+  it("takes in a renderer's mesh changed after steady frames (ADR 0793: what reported a change)", async () => {
+    const { engine, group, renderer } = await setup();
+    group.size = 0; // from the members' bounds
+    renderer.mesh = "builtin:cube";
+    place(group, 0, 0, 8);
+    for (let i = 0; i < 3; i++) engine.step(1 / 60);
+    const small = group.currentLevel;
+    renderer.mesh = "builtin:plane"; // 10 m across: a far larger group
+    engine.step(1 / 60);
+    expect(group.currentLevel).toBeLessThan(small);
+  });
+
   it("gives a freed group index to a new group with its own settings, and a lone renderer's index draws LOD0", async () => {
     const { engine, service, group, renderer } = await setup();
     place(group, 0, 0, 2);

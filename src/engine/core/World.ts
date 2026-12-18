@@ -27,6 +27,7 @@ import { ScriptSwap } from "./scriptSwap";
 import { WorldData } from "./worldData";
 import { WorldRefs } from "./worldRefs";
 import { onceWarner } from "./onceWarnings";
+import { ChangeLog } from "./changeLog";
 
 export type WorldKind = "runtime" | "editor" | "server";
 
@@ -253,6 +254,12 @@ export class World {
   private tWorld32 = new Float32Array(0);
   private worldDirty = new Uint8Array(0);
   /** @internal Incremented whenever a node's world transform may have changed. */ tVersion = new Uint32Array(0);
+  /**
+   * @internal The nodes whose `tVersion` moved, in order (Unreal's `MarkRenderTransformDirty`): what mirrors world
+   * transforms (the visibility stage, the distance field's feed) reads what moved since its cursor, not every node, and
+   * looks at everything again when it fell more than the log's capacity behind or `structureVersion` moved.
+   */
+  readonly _moved = new ChangeLog<number>(16384);
   /**
    * @internal Incremented whenever which components are live and active, or where nodes sit, may have changed: a
    * component added, removed, replaced, enabled or disabled (its node too), a node reparented or destroyed. Services that
@@ -933,6 +940,7 @@ export class World {
       // A leaf (most moving nodes): no subtree to walk, so no stack to allocate.
       this.worldDirty[e] = 1;
       this.tVersion[e]++;
+      this._moved.push(e);
       return;
     }
     const stack = [e];
@@ -940,6 +948,7 @@ export class World {
       const n = stack.pop()!;
       this.worldDirty[n] = 1;
       this.tVersion[n]++;
+      this._moved.push(n);
       for (let c = this.firstChild[n]; c !== NONE; c = this.nextSibling[c]) stack.push(c);
     }
   }

@@ -115,6 +115,28 @@ describe("the distance field's feed (ADR 0784 §2, T18)", () => {
     expect(feed.table.count).toBe(2);
   });
 
+  it("takes in an opt-out, a mesh change and a move between steady frames (ADR 0793: only what changed is read)", async () => {
+    const { feed, world } = await setup();
+    const a = GameObject.create("a").addComponent(MeshRenderer);
+    const b = GameObject.create("b").addComponent(MeshRenderer);
+    feed.update(world);
+    feed.update(world);
+    expect(feed.table.count).toBe(2);
+    a.distanceField = false;
+    feed.update(world);
+    expect(feed.table.count).toBe(1);
+    a.distanceField = true;
+    feed.update(world);
+    expect(feed.table.count).toBe(2);
+    b.mesh = "builtin:sphere";
+    feed.update(world);
+    const live = [...Array(feed.table.capacity).keys()].filter((row) => kindOf(feed, row) === INSTANCE_SOURCE.SPHERE);
+    expect(live.length).toBe(1);
+    b.node.transform!.position.set(5, 0, 0);
+    feed.update(world);
+    expect(boxOf(feed, live[0]!)).toEqual([4.5, -0.5, -0.5, 5.5, 0.5, 0.5]);
+  });
+
   it("puts a terrain in through its hook, as a heightmap row over its samples", async () => {
     const { feed, heightmaps } = await setup();
     const map = { heights: new Float32Array([0, 1, 2, 3, 4, 5]), columns: 3, rows: 2, cell: 2 };

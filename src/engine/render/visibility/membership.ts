@@ -22,6 +22,10 @@ import { lodMemberTypes } from "./lodMember";
 import { automaticHeights, type MeshLevelErrors, type SelectionGroups } from "./select";
 import type { LodMember } from "./types";
 import { renderSpace } from "../renderOrigin";
+import { MeshRenderer } from "../meshRenderer";
+import { modelLoadVersion } from "../../scene/models";
+
+type RenderSpace = ReturnType<typeof renderSpace>;
 
 /** The most levels a group has: heights past this are ignored. */
 export const MAX_LOD_LEVELS = 8;
@@ -67,6 +71,8 @@ export interface GroupEntry {
   /** Whether its heights were last derived automatically (they are again when its members' meshes change). */
   automatic: boolean;
   seen: number;
+  /** The steady frame that last marked it for its row to be read again (`fillChanged`). */
+  dirty: number;
 }
 
 /** The selection input, grown as groups are added (indexed by group index). */
@@ -98,6 +104,20 @@ export class VisibilityMembership {
   private frame = 0;
   /** The render space's rebases the bounds were computed in. */
   private origin = 0;
+  /** ADR 0793: where the steady frames read the change logs from, and the model loads last seen. */
+  private movedRead = -1;
+  private changesRead = -1;
+  private loadsSeen = -1;
+  /** Members by the node they draw at, and `LODGroup` groups by theirs (made at each rebuild). */
+  private readonly byEntity = new Map<number, MemberEntry[]>();
+  private readonly groupsByEntity = new Map<number, GroupEntry[]>();
+  /** The live `LODGroup` groups (their settings are read each frame). */
+  private owned: GroupEntry[] = [];
+  /** Members a steady frame reads anyway: other member types, and models not loaded (made at each full frame). */
+  private readonly polled: MemberEntry[] = [];
+  /** A steady frame's marked groups, and its stamp. */
+  private readonly dirty: GroupEntry[] = [];
+  private dirtyStamp = 0;
   private data: MembershipInput = {
     count: 0,
     sphere: new Float32Array(0),
@@ -124,12 +144,13 @@ export class VisibilityMembership {
     const frame = ++this.frame;
     beginMeshLookups();
     try {
-      if (this.world.structureVersion !== this.structureSeen) {
+      const rebuilt = this.world.structureVersion !== this.structureSeen;
+      if (rebuilt) {
         this.structureSeen = this.world.structureVersion;
         this.rebuilds++;
         this.rebuild(frame);
       }
-      this.fillInput();
+      this.fillInput(rebuilt);
     } finally {
       endMeshLookups();
     }
@@ -235,6 +256,21 @@ export class VisibilityMembership {
     }
     this.memberList = [...this.members.values()];
     this.groupList = [...this.groups.values()];
+    this.byEntity.clear();
+    for (const m of this.memberList) {
+      if (m.entity < 0) continue;
+      const list = this.byEntity.get(m.entity);
+      if (list) list.push(m);
+      else this.byEntity.set(m.entity, [m]);
+    }
+    this.groupsByEntity.clear();
+    this.owned = this.groupList.filter((g) => g.owner !== null);
+    for (const g of this.owned) {
+      if (g.entity < 0) continue;
+      const list = this.groupsByEntity.get(g.entity);
+      if (list) list.push(g);
+      else this.groupsByEntity.set(g.entity, [g]);
+    }
     for (const g of this.groupList) if (g.members.length !== g.previous.length || g.members.some((m, i) => m !== g.previous[i])) g.membersChanged = true;
   }
 
@@ -261,6 +297,7 @@ export class VisibilityMembership {
         membersChanged: true,
         automatic: false,
         seen: 0,
+        dirty: 0,
       };
       this.groups.set(key, g);
       this.entries[index] = g;
@@ -304,10 +341,15 @@ export class VisibilityMembership {
   /**
    * Bounds, sizes, heights and forced levels into the selection input. Only what changed is written (Unreal's and
    * Godot's dirty updates): a group's row is rewritten when its members, their meshes or transforms, its node's
-   * transform or its `LODGroup`'s settings change, when the render origin rebases, or when its index changed hands. A
-   * steady frame reads each member's transform version and meshes, and each group's settings, and writes nothing.
+   * transform or its `LODGroup`'s settings change, when the render origin rebases, or when its index changed hands.
+   *
+   * ADR 0793: a steady frame (no membership rebuild, no rebase, no model load started or settled, and the change logs
+   * still hold everything since the last frame) looks only at the groups whose nodes moved (`World._moved`), whose
+   * renderers reported a change (`MeshRenderer._changes`) or whose members' meshes it can't be told about (other member
+   * types, models still loading), and at each `LODGroup`'s settings, as Unreal's primitives update their bounds when
+   * `MarkRenderTransformDirty` says so. Any other frame reads every group.
    */
-  private fillInput(): void {
+  private fillInput(rebuilt: boolean): void {
     this.grow(this.groupCount);
     const input = this.data;
     input.count = this.groupCount;
@@ -316,8 +358,20 @@ export class VisibilityMembership {
     const space = renderSpace(world);
     const rebased = space.frame.epoch !== this.origin;
     this.origin = space.frame.epoch;
-    const versions = world.tVersion, hasTransform = world.hasTransform;
-    const rows = this.rows, entries = this.entries, sphere = input.sphere;
+    const moved = world._moved, changes = MeshRenderer._changes, loads = modelLoadVersion();
+    const steady = !rebuilt && !rebased && loads === this.loadsSeen && moved.readable(this.movedRead) && changes.readable(this.changesRead);
+    this.loadsSeen = loads;
+    if (steady) this.fillChanged(space);
+    else this.fillAll(space, rebased);
+    this.movedRead = moved.end;
+    this.changesRead = changes.end;
+  }
+
+  /** Every group's row (`fillInput`'s full frame), and the lists a steady frame reads from. */
+  private fillAll(space: RenderSpace, rebased: boolean): void {
+    const rows = this.rows, entries = this.entries, sphere = this.data.sphere;
+    const polled = this.polled;
+    polled.length = 0;
     for (let index = 0; index < this.groupCount; index++) {
       const g = entries[index] ?? null;
       const fresh = rows[index] !== g; // the row describes another group (or none yet)
@@ -329,72 +383,121 @@ export class VisibilityMembership {
         this.plain(index);
         continue;
       }
-      const members = g.members;
-      const membership = g.membersChanged;
-      if (membership) {
-        g.membersChanged = false;
-        const list = g.memberBounds;
-        list.length = members.length;
-        for (let k = 0; k < members.length; k++) list[k] = members[k]!.bounds;
-      }
-      let dirty = membership || fresh, meshesChanged = membership || fresh;
-      for (let k = 0; k < members.length; k++) {
-        const m = members[k]!;
-        // Only what moved (its node's transform version) or whose meshes changed (a load, another mesh).
-        const meshes = m.member.lodMeshes();
-        const e = m.entity;
-        const tv = e >= 0 ? versions[e]! : 0;
-        if (tv === m.tv && meshes === m.meshes && !rebased) continue;
-        m.tv = tv;
-        m.meshes = meshes;
-        const version = m.bounds.localVersion;
-        if (m.bounds.update(meshes, e >= 0 ? space.matrix(world, e) : IDENTITY, e >= 0 ? e * 16 : 0)) dirty = true;
-        if (m.bounds.localVersion !== version) meshesChanged = true;
-      }
-      const owner = g.owner;
-      if (owner) {
-        const e = g.entity;
-        const placed = e >= 0 && hasTransform[e] === 1;
-        const tv = placed ? versions[e]! : 0;
-        if (!g.matrix || tv !== g.tv || rebased) {
-          const gm = placed ? space.matrix(world, e) : IDENTITY;
-          const go = placed ? e * 16 : 0;
-          g.tv = tv;
-          if (!g.matrix || !sameMatrix(g.matrix, gm, go)) {
-            (g.matrix ??= new Float32Array(16)).set(gm.subarray(go, go + 16));
-            dirty = true;
-          }
-        }
-        if (dirty) {
-          computeGroupBounds(g.memberBounds, g.matrix, 0, g.bounds);
-          copySphere(g.bounds.sphere, sphere, index * 4);
-        }
-        const size = owner.size;
-        if (dirty || size !== g.size) {
-          g.size = size;
-          input.size[index] = size > 0 ? size : g.bounds.size;
-        }
-        const forced = owner.forceLevel;
-        if (fresh || forced !== g.forceLevel) {
-          g.forceLevel = forced;
-          input.forceLevel[index] = Number.isInteger(forced) && forced >= 0 ? Math.min(forced, 254) : -1;
-        }
-        const fade = owner.fade, duration = owner.fadeDuration;
-        if (fresh || fade !== g.fade || duration !== g.fadeDuration) {
-          g.fade = fade;
-          g.fadeDuration = duration;
-          input.fadeDuration[index] = fade === "crossfade" && Number.isFinite(duration) ? Math.max(0, duration) : 0;
-        }
-        // Automatic heights stand until the meshes change; explicit ones are read again (an array edited in place).
-        if (owner.levels.length || !g.automatic || meshesChanged) this.fillHeights(g, owner, meshesChanged);
-      } else {
-        if (dirty) {
-          const b = members[0]?.bounds;
-          if (b) copySphere(b.sphere, sphere, index * 4);
-        }
-        if (fresh) this.plain(index);
-      }
+      this.fillGroup(g, index, fresh, rebased, space);
+      for (const m of g.members) if (!(m.member instanceof MeshRenderer) || !m.meshes?.length) polled.push(m);
     }
+  }
+
+  /** A steady frame's rows: the groups that moved or reported a change, and every `LODGroup`'s settings. */
+  private fillChanged(space: RenderSpace): void {
+    const stamp = ++this.dirtyStamp;
+    const dirty = this.dirty;
+    dirty.length = 0;
+    const moved = this.world._moved;
+    for (let p = this.movedRead; p < moved.end; p++) {
+      const e = moved.at(p);
+      const list = this.byEntity.get(e);
+      if (list) for (let k = 0; k < list.length; k++) this.mark(list[k]!.group);
+      const groups = this.groupsByEntity.get(e);
+      if (groups) for (let k = 0; k < groups.length; k++) this.mark(groups[k]);
+    }
+    const changes = MeshRenderer._changes;
+    for (let p = this.changesRead; p < changes.end; p++) this.mark(this.members.get(changes.at(p))?.group);
+    const polled = this.polled;
+    for (let k = 0; k < polled.length; k++) this.mark(polled[k]!.group);
+    for (let k = 0; k < dirty.length; k++) this.fillGroup(dirty[k]!, dirty[k]!.index, false, false, space);
+    // Settings are plain fields, read each frame (no change is reported for them).
+    const owned = this.owned;
+    for (let k = 0; k < owned.length; k++) {
+      const g = owned[k]!;
+      if (g.dirty !== stamp) this.fillOwner(g, g.owner!, g.index, false, false, false);
+    }
+  }
+
+  /** Group `g` read again this steady frame (once). */
+  private mark(g: GroupEntry | null | undefined): void {
+    if (g && g.dirty !== this.dirtyStamp) {
+      g.dirty = this.dirtyStamp;
+      this.dirty.push(g);
+    }
+  }
+
+  /** One group's row: its members' bounds where they moved or their meshes changed, then its sphere and settings. */
+  private fillGroup(g: GroupEntry, index: number, fresh: boolean, rebased: boolean, space: RenderSpace): void {
+    const world = this.world;
+    const versions = world.tVersion, hasTransform = world.hasTransform;
+    const sphere = this.data.sphere;
+    const members = g.members;
+    const membership = g.membersChanged;
+    if (membership) {
+      g.membersChanged = false;
+      const list = g.memberBounds;
+      list.length = members.length;
+      for (let k = 0; k < members.length; k++) list[k] = members[k]!.bounds;
+    }
+    let dirty = membership || fresh, meshesChanged = membership || fresh;
+    for (let k = 0; k < members.length; k++) {
+      const m = members[k]!;
+      // Only what moved (its node's transform version) or whose meshes changed (a load, another mesh).
+      const meshes = m.member.lodMeshes();
+      const e = m.entity;
+      const tv = e >= 0 ? versions[e]! : 0;
+      if (tv === m.tv && meshes === m.meshes && !rebased) continue;
+      m.tv = tv;
+      m.meshes = meshes;
+      const version = m.bounds.localVersion;
+      if (m.bounds.update(meshes, e >= 0 ? space.matrix(world, e) : IDENTITY, e >= 0 ? e * 16 : 0)) dirty = true;
+      if (m.bounds.localVersion !== version) meshesChanged = true;
+    }
+    const owner = g.owner;
+    if (owner) {
+      const e = g.entity;
+      const placed = e >= 0 && hasTransform[e] === 1;
+      const tv = placed ? versions[e]! : 0;
+      if (!g.matrix || tv !== g.tv || rebased) {
+        const gm = placed ? space.matrix(world, e) : IDENTITY;
+        const go = placed ? e * 16 : 0;
+        g.tv = tv;
+        if (!g.matrix || !sameMatrix(g.matrix, gm, go)) {
+          (g.matrix ??= new Float32Array(16)).set(gm.subarray(go, go + 16));
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        computeGroupBounds(g.memberBounds, g.matrix, 0, g.bounds);
+        copySphere(g.bounds.sphere, sphere, index * 4);
+      }
+      this.fillOwner(g, owner, index, fresh, dirty, meshesChanged);
+    } else {
+      if (dirty) {
+        const b = members[0]?.bounds;
+        if (b) copySphere(b.sphere, sphere, index * 4);
+      }
+      if (fresh) this.plain(index);
+    }
+  }
+
+  /** An `LODGroup`'s settings into its row: size, forced level, fade, heights. */
+  private fillOwner(g: GroupEntry, owner: LODGroup, index: number, fresh: boolean, dirty: boolean, meshesChanged: boolean): void {
+    const input = this.data;
+    const size = owner.size;
+    if (dirty || size !== g.size) {
+      g.size = size;
+      input.size[index] = size > 0 ? size : g.bounds.size;
+    }
+    const forced = owner.forceLevel;
+    if (fresh || forced !== g.forceLevel) {
+      g.forceLevel = forced;
+      input.forceLevel[index] = Number.isInteger(forced) && forced >= 0 ? Math.min(forced, 254) : -1;
+    }
+    const fade = owner.fade, duration = owner.fadeDuration;
+    if (fresh || fade !== g.fade || duration !== g.fadeDuration) {
+      g.fade = fade;
+      g.fadeDuration = duration;
+      input.fadeDuration[index] = fade === "crossfade" && Number.isFinite(duration) ? Math.max(0, duration) : 0;
+    }
+    // Automatic heights stand until the meshes change; explicit ones are read again (an array edited in place).
+    if (owner.levels.length || !g.automatic || meshesChanged) this.fillHeights(g, owner, meshesChanged);
   }
 
   /** A group's heights: its `levels`, or automatic ones derived again whenever its members' meshes change. */

@@ -18,7 +18,9 @@
  *   at the proxy's `origin − O` with the field its entry carries (a mesh without one merges nothing). They go in and out
  *   as the selection shows and hides them; a rebase moves them with the table.
  *
- * Steady frames allocate nothing: renderers are kept in arrays and compared by transform version.
+ * Steady frames allocate nothing: renderers are kept in arrays and compared by transform version. ADR 0793: a frame with
+ * no structure change and no model load started or settled reads only the nodes that moved (`World._moved`) and the
+ * renderers that reported a change (`MeshRenderer._changes`); any other frame reads every renderer.
  */
 import type { World } from "../../core/World";
 import { Mat4 } from "../../core/mat4";
@@ -27,7 +29,7 @@ import type { DistanceField, FieldHeightmap } from "../distanceField";
 import { FieldInstanceTable } from "../distanceField/instances";
 import { INSTANCE_FLAGS, INSTANCE_SOURCE, NONE } from "../distanceField/layout";
 import { MeshRenderer } from "../meshRenderer";
-import { beginMeshLookups, BUILTIN_PREFIX, endMeshLookups, meshesIfLoaded, MODEL_SPACE_SUFFIX, type ModelMesh } from "../../scene/models";
+import { beginMeshLookups, BUILTIN_PREFIX, endMeshLookups, meshesIfLoaded, modelLoadVersion, MODEL_SPACE_SUFFIX, type ModelMesh } from "../../scene/models";
 import { OriginFollower, renderSpace, type RenderOriginFrame } from "../renderOrigin";
 import { staticContent, staticRowMatrix64 } from "../staticContent";
 import { hlodProxiesOf, type HlodProxies, type HlodProxyDecoded } from "../hlod/proxies";
@@ -103,6 +105,13 @@ export class DistanceFieldFeed {
 
   private readonly entries: Entry[] = [];
   private readonly entryOf = new Map<MeshRenderer, number>();
+  /** ADR 0793: entries by node, what a steady frame was read up to, and the model loads and structure it saw. */
+  private readonly byEntity = new Map<number, Entry[]>();
+  private movedRead = -1;
+  private changesRead = -1;
+  private loadsSeen = -1;
+  private structureSeen = -1;
+  private withoutField = 0;
   private stamp = 0;
   private readonly meshNumber = new Map<MeshField, number>();
   private readonly meshUsers: number[] = [];
@@ -173,11 +182,65 @@ export class DistanceFieldFeed {
    */
   update(world: World): void {
     this.table.endFrame();
+    this.follow();
+    const moved = world._moved, changes = MeshRenderer._changes, loads = modelLoadVersion();
+    const steady = world.structureVersion === this.structureSeen && loads === this.loadsSeen && moved.readable(this.movedRead) && changes.readable(this.changesRead);
+    this.structureSeen = world.structureVersion;
+    this.loadsSeen = loads;
+    if (steady) this.updateChanged(world);
+    else this.updateAll(world);
+    this.movedRead = moved.end;
+    this.changesRead = changes.end;
+    this.syncStatic(world);
+    this.syncProxies(world);
+    this.counts.renderers = this.entries.length;
+    this.counts.meshesWithoutField = this.withoutField;
+  }
+
+  /** A steady frame: the entries whose nodes moved, and the renderers that reported a change. */
+  private updateChanged(world: World): void {
+    const space = renderSpace(world);
+    const moved = world._moved;
+    for (let p = this.movedRead; p < moved.end; p++) {
+      const e = moved.at(p);
+      const list = this.byEntity.get(e);
+      if (list) for (let k = 0; k < list.length; k++) this.place(world, space, list[k]!);
+    }
+    const changes = MeshRenderer._changes;
+    if (this.changesRead === changes.end) return;
+    beginMeshLookups();
+    try {
+      for (let p = this.changesRead; p < changes.end; p++) {
+        const r = changes.at(p);
+        const index = this.entryOf.get(r);
+        if (r._world !== world && index === undefined) continue; // another World's
+        const wanted = !r._destroyed && r.isActiveAndEnabled && r.distanceField;
+        let entry = index === undefined ? undefined : this.entries[index];
+        if (entry && (!wanted || entry.ref !== r.mesh)) {
+          this.drop(index!);
+          entry = undefined;
+        }
+        if (!entry && wanted) this.add(world, r, r.node.entity, this.stamp);
+      }
+    } finally {
+      endMeshLookups();
+    }
+  }
+
+  /** An entry's rows to its node's world matrix, when its node moved. */
+  private place(world: World, space: ReturnType<typeof renderSpace>, entry: Entry): void {
+    const e = entry.entity;
+    if (world.tVersion[e] === entry.version) return;
+    entry.version = world.tVersion[e]!;
+    const m = space.matrix(world, e);
+    for (let p = 0; p < entry.parts.length; p++) this.table.setMatrix(entry.parts[p]!.row, this.instanceMatrix(m, e * 16, entry.parts[p]!.unpose));
+  }
+
+  /** Every renderer: rows added, moved or removed. */
+  private updateAll(world: World): void {
     const stamp = ++this.stamp;
     const space = renderSpace(world);
-    this.follow();
     const renderers = world._componentsOfType(MeshRenderer);
-    let inField = 0, without = 0;
     beginMeshLookups();
     try {
       for (let i = 0; i < renderers.length; i++) {
@@ -199,18 +262,12 @@ export class DistanceFieldFeed {
           for (let p = 0; p < entry.parts.length; p++) this.table.setMatrix(entry.parts[p]!.row, this.instanceMatrix(m, e * 16, entry.parts[p]!.unpose));
         }
         entry.stamp = stamp;
-        inField++;
-        without += entry.withoutField;
       }
     } finally {
       endMeshLookups();
     }
     // Renderers that left: swap-removed from the back.
     for (let i = this.entries.length - 1; i >= 0; i--) if (this.entries[i]!.stamp !== stamp) this.drop(i);
-    this.syncStatic(world);
-    this.syncProxies(world);
-    this.counts.renderers = inField;
-    this.counts.meshesWithoutField = without;
   }
 
   /**
@@ -440,6 +497,10 @@ export class DistanceFieldFeed {
     }
     this.entryOf.set(r, this.entries.length);
     this.entries.push(entry);
+    this.withoutField += entry.withoutField;
+    const list = this.byEntity.get(e);
+    if (list) list.push(entry);
+    else this.byEntity.set(e, [entry]);
     return entry;
   }
 
@@ -469,6 +530,13 @@ export class DistanceFieldFeed {
       if (part.mesh >= 0) this.releaseMesh(part.mesh);
     }
     this.entryOf.delete(entry.renderer);
+    this.withoutField -= entry.withoutField;
+    const list = this.byEntity.get(entry.entity);
+    if (list) {
+      const k = list.indexOf(entry);
+      if (k >= 0) list.splice(k, 1);
+      if (list.length === 0) this.byEntity.delete(entry.entity);
+    }
     const last = this.entries.pop()!;
     if (last !== entry) {
       this.entries[i] = last;

@@ -1113,3 +1113,10 @@ frame) and one light evaluation for all of a face's reservoirs (2.8 -> 1.3 ms); 
 before the world probes answer (Lumen shortens them, 3.3 -> ~1.75 ms). World probe tracing already matches Unreal's
 Epic budget (300 x 32^2 vs 4096 x 64). A/B at Ultra: GPU 34.6 -> 30.3 ms, frame 34.5 -> 33.6 ms; the frame is now
 main-thread-bound.
+
+## 2026-12-17: steady frames read only what changed (ADR 0793)
+
+A CPU profile of the main-thread-bound frame put the visibility membership fill (~2.2 ms) and the distance field feed
+(~1.5 ms) among the largest per-frame walks, over ~8,800 groups that rarely change. A World transform change log, a
+model load counter and `distanceField` as a reported field let both read only what moved or changed (Unreal's dirty
+marks). A/B at Ultra: CPU 23.6 -> 22.0 ms, frame 34.4 -> 31.8 ms.

@@ -91,7 +91,7 @@ export class MeshRenderer extends Component implements LodMember, FieldWriteObse
    * Its model's import setting builds the field; detail meshes are left out by rule.
    */
   @field(Boolean, { description: "Whether it is in the distance field dynamic global illumination and traced reflections trace. Off: their light passes through it (its own shadows and drawing are unchanged)." })
-  distanceField = true;
+  accessor distanceField = true;
 
   /** @internal The LOD0 model meshes it draws (ADR 0542 §2: what an `LODGroup` controls), or null while its model loads. */
   lodMeshes(): readonly ModelMesh[] | null {
