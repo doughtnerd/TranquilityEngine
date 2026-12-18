@@ -53,6 +53,15 @@ export interface GroupEntry {
   /** The group node's world matrix the bounds were computed for, and that node's `tVersion` then (-1: never). */
   matrix: Float32Array | null;
   tv: number;
+  /** Its `LODGroup`'s node (the one it acts for), -1 for a lone member; found at each membership rebuild. */
+  entity: number;
+  /** Its members' bounds, in member order (rebuilt when its members change, so moving groups allocate nothing). */
+  memberBounds: RendererBounds[];
+  /** The `LODGroup` settings its input row was last written from (NaN: never). */
+  size: number;
+  forceLevel: number;
+  fade: string;
+  fadeDuration: number;
   /** Its members changed at the last membership rebuild, and `fillInput` hasn't taken it in yet. */
   membersChanged: boolean;
   /** Whether its heights were last derived automatically (they are again when its members' meshes change). */
@@ -77,6 +86,8 @@ export class VisibilityMembership {
   private readonly freeGroups: number[] = [];
   private groupCount = 0;
   private readonly entries: (GroupEntry | null)[] = [];
+  /** The group each selection input row was last written for (null: a free index), by index; undefined: never written. */
+  private readonly rows: (GroupEntry | null | undefined)[] = [];
   /** The live members and groups, as flat lists (rebuilt with membership). */
   private memberList: MemberEntry[] = [];
   private groupList: GroupEntry[] = [];
@@ -181,7 +192,7 @@ export class VisibilityMembership {
       const active = g.isActiveAndEnabled;
       if (active && !owners.get(e)) owners.set(e, g);
       else if (!owners.has(e)) owners.set(e, null);
-      if (active) this.groupEntry(g, frame);
+      if (active) this.groupEntry(g, frame).entity = g.owner.entity;
     }
     for (const type of lodMemberTypes()) {
       for (const c of world._componentsOfType(type)) {
@@ -233,7 +244,24 @@ export class VisibilityMembership {
     if (!g) {
       const index = this.freeGroups.pop() ?? this.groupCount++;
       this.groupIndexReset(index);
-      g = { owner: key instanceof LODGroup ? key : null, index, members: [], previous: [], bounds: newGroupBounds(), matrix: null, tv: -1, membersChanged: true, automatic: false, seen: 0 };
+      g = {
+        owner: key instanceof LODGroup ? key : null,
+        index,
+        members: [],
+        previous: [],
+        bounds: newGroupBounds(),
+        matrix: null,
+        tv: -1,
+        entity: -1,
+        memberBounds: [],
+        size: NaN,
+        forceLevel: NaN,
+        fade: "",
+        fadeDuration: NaN,
+        membersChanged: true,
+        automatic: false,
+        seen: 0,
+      };
       this.groups.set(key, g);
       this.entries[index] = g;
     }
@@ -273,7 +301,12 @@ export class VisibilityMembership {
     input.fadeDuration[index] = 0;
   }
 
-  /** Bounds, sizes, heights and forced levels into the selection input. */
+  /**
+   * Bounds, sizes, heights and forced levels into the selection input. Only what changed is written (Unreal's and
+   * Godot's dirty updates): a group's row is rewritten when its members, their meshes or transforms, its node's
+   * transform or its `LODGroup`'s settings change, when the render origin rebases, or when its index changed hands. A
+   * steady frame reads each member's transform version and meshes, and each group's settings, and writes nothing.
+   */
   private fillInput(): void {
     this.grow(this.groupCount);
     const input = this.data;
@@ -283,53 +316,83 @@ export class VisibilityMembership {
     const space = renderSpace(world);
     const rebased = space.frame.epoch !== this.origin;
     this.origin = space.frame.epoch;
+    const versions = world.tVersion, hasTransform = world.hasTransform;
+    const rows = this.rows, entries = this.entries, sphere = input.sphere;
     for (let index = 0; index < this.groupCount; index++) {
-      const g = this.entries[index];
+      const g = entries[index] ?? null;
+      const fresh = rows[index] !== g; // the row describes another group (or none yet)
+      if (fresh) rows[index] = g;
       if (!g) {
+        if (!fresh) continue;
         // A free index: a group of nothing, LOD0, never culled, off nowhere.
-        input.sphere.fill(0, index * 4, index * 4 + 4);
+        sphere.fill(0, index * 4, index * 4 + 4);
         this.plain(index);
         continue;
       }
+      const members = g.members;
       const membership = g.membersChanged;
-      g.membersChanged = false;
-      let dirty = membership, meshesChanged = membership;
-      const versions = world.tVersion;
-      for (const m of g.members) {
+      if (membership) {
+        g.membersChanged = false;
+        const list = g.memberBounds;
+        list.length = members.length;
+        for (let k = 0; k < members.length; k++) list[k] = members[k]!.bounds;
+      }
+      let dirty = membership || fresh, meshesChanged = membership || fresh;
+      for (let k = 0; k < members.length; k++) {
+        const m = members[k]!;
         // Only what moved (its node's transform version) or whose meshes changed (a load, another mesh).
         const meshes = m.member.lodMeshes();
-        const tv = m.entity >= 0 ? versions[m.entity] : 0;
+        const e = m.entity;
+        const tv = e >= 0 ? versions[e]! : 0;
         if (tv === m.tv && meshes === m.meshes && !rebased) continue;
         m.tv = tv;
         m.meshes = meshes;
         const version = m.bounds.localVersion;
-        if (m.bounds.update(meshes, m.entity >= 0 ? space.matrix(world, m.entity) : IDENTITY, m.entity >= 0 ? m.entity * 16 : 0)) dirty = true;
+        if (m.bounds.update(meshes, e >= 0 ? space.matrix(world, e) : IDENTITY, e >= 0 ? e * 16 : 0)) dirty = true;
         if (m.bounds.localVersion !== version) meshesChanged = true;
       }
       const owner = g.owner;
       if (owner) {
-        const node = owner.owner;
-        const e = node.entity;
-        const tv = node.transform ? versions[e] : 0;
+        const e = g.entity;
+        const placed = e >= 0 && hasTransform[e] === 1;
+        const tv = placed ? versions[e]! : 0;
         if (!g.matrix || tv !== g.tv || rebased) {
-          const gm = node.transform ? space.matrix(world, e) : IDENTITY;
-          const go = node.transform ? e * 16 : 0;
+          const gm = placed ? space.matrix(world, e) : IDENTITY;
+          const go = placed ? e * 16 : 0;
           g.tv = tv;
           if (!g.matrix || !sameMatrix(g.matrix, gm, go)) {
             (g.matrix ??= new Float32Array(16)).set(gm.subarray(go, go + 16));
             dirty = true;
           }
         }
-        if (dirty) computeGroupBounds(g.members.map((m) => m.bounds), g.matrix, 0, g.bounds);
-        input.sphere.set(g.bounds.sphere, index * 4);
-        input.size[index] = owner.size > 0 ? owner.size : g.bounds.size;
-        input.forceLevel[index] = Number.isInteger(owner.forceLevel) && owner.forceLevel >= 0 ? Math.min(owner.forceLevel, 254) : -1;
-        input.fadeDuration[index] = owner.fade === "crossfade" && Number.isFinite(owner.fadeDuration) ? Math.max(0, owner.fadeDuration) : 0;
-        this.fillHeights(g, owner, meshesChanged);
+        if (dirty) {
+          computeGroupBounds(g.memberBounds, g.matrix, 0, g.bounds);
+          copySphere(g.bounds.sphere, sphere, index * 4);
+        }
+        const size = owner.size;
+        if (dirty || size !== g.size) {
+          g.size = size;
+          input.size[index] = size > 0 ? size : g.bounds.size;
+        }
+        const forced = owner.forceLevel;
+        if (fresh || forced !== g.forceLevel) {
+          g.forceLevel = forced;
+          input.forceLevel[index] = Number.isInteger(forced) && forced >= 0 ? Math.min(forced, 254) : -1;
+        }
+        const fade = owner.fade, duration = owner.fadeDuration;
+        if (fresh || fade !== g.fade || duration !== g.fadeDuration) {
+          g.fade = fade;
+          g.fadeDuration = duration;
+          input.fadeDuration[index] = fade === "crossfade" && Number.isFinite(duration) ? Math.max(0, duration) : 0;
+        }
+        // Automatic heights stand until the meshes change; explicit ones are read again (an array edited in place).
+        if (owner.levels.length || !g.automatic || meshesChanged) this.fillHeights(g, owner, meshesChanged);
       } else {
-        const b = g.members[0]?.bounds;
-        if (b) input.sphere.set(b.sphere, index * 4);
-        this.plain(index);
+        if (dirty) {
+          const b = members[0]?.bounds;
+          if (b) copySphere(b.sphere, sphere, index * 4);
+        }
+        if (fresh) this.plain(index);
       }
     }
   }
@@ -355,6 +418,13 @@ export class VisibilityMembership {
     for (let i = 0; i < n; i++) input.heights[at + i] = heights[i];
     input.heightCount[g.index] = n;
   }
+}
+
+function copySphere(from: Float32Array, to: Float32Array, o: number): void {
+  to[o] = from[0]!;
+  to[o + 1] = from[1]!;
+  to[o + 2] = from[2]!;
+  to[o + 3] = from[3]!;
 }
 
 function sameMatrix(a: Float32Array, b: ArrayLike<number>, o: number): boolean {

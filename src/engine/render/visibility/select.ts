@@ -213,6 +213,8 @@ export function selectLevels(view: VisibilityView, groups: SelectionGroups, tier
   const crossfade = !!tier.lodCrossfade && !!fadeDuration;
   const durations = crossfade ? fadeDuration! : null;
   const fadeFrom = out.fadeFrom;
+  const previewGroup = preview ? preview.group : -1;
+  const { hidden, fade: fadeOut, levels: outLevels, casterLevels } = out;
   for (let g = 0; g < count; g++) {
     const s = g * 4;
     const x = sphere[s], y = sphere[s + 1], z = sphere[s + 2], r = sphere[s + 3];
@@ -223,8 +225,8 @@ export function selectLevels(view: VisibilityView, groups: SelectionGroups, tier
         break;
       }
     }
-    out.hidden[g] = outside;
-    out.fade[g] = 0;
+    hidden[g] = outside;
+    fadeOut[g] = 0;
     const dx = x - px, dy = y - py, dz = z - pz;
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
     const h = perspective ? (size[g] * k) / Math.max(d, 1e-9) : size[g] * k;
@@ -235,32 +237,51 @@ export function selectLevels(view: VisibilityView, groups: SelectionGroups, tier
       if (was === NONE) index = pick(h, heights, start, n, 1);
       else {
         const p = Math.min(was === LOD_CULLED ? n : was, n);
-        const coarser = pick(h, heights, start, n, down), finer = pick(h, heights, start, n, up);
+        // Both picks in one walk: the first level h reaches at the ×down and at the ×up thresholds (with heights ≥ 0 the
+        // ×down one comes first; a negative height falls back to its own walk).
+        let coarser = n, finer = n;
+        for (let i = 0; i < n; i++) {
+          const t = heights[start + i]!;
+          if (coarser === n && h >= t * down) coarser = i;
+          if (h >= t * up) {
+            finer = i;
+            break;
+          }
+        }
+        if (coarser === n && finer < n) coarser = pick(h, heights, start, n, down);
         index = p < coarser ? coarser : p > finer ? finer : p;
       }
       prev[g] = index >= n ? LOD_CULLED : index;
     } else index = pick(h, heights, start, n, 1);
     let level: number;
-    const forced = preview && preview.group === g ? preview.level : forceLevel[g];
-    if (preview && preview.group === g && forced < 0) level = LOD_CULLED;
+    const previewed = g === previewGroup;
+    const forced = previewed ? preview!.level : forceLevel[g];
+    if (previewed && forced < 0) level = LOD_CULLED;
     else if (forced >= 0) level = Math.min(forced, LOD_CULLED - 1);
     else if (index >= n) level = LOD_CULLED;
     else level = Math.min(Math.max(index + levelOffset, Math.min(firstLevel, n - 1)), n - 1);
-    out.levels[g] = level;
+    outLevels[g] = level;
     // Casters draw the level shown more: the outgoing one until a fade's midpoint (ADR 0542 §3).
     let cast = level;
     let from: number = NONE;
     if (fades) {
-      from = stepFade(fades, g, level, durations);
-      if (from !== NONE) {
-        const t = fades.t[g];
-        out.fade[g] = fadeIn(t);
-        if (t < 0.5) cast = from;
+      if (durations && durations[g]! > 0) {
+        from = stepFade(fades, g, level, durations);
+        if (from !== NONE) {
+          const t = fades.t[g];
+          fadeOut[g] = fadeIn(t);
+          if (t < 0.5) cast = from;
+        }
+      } else {
+        // `stepFade` with no duration: it snaps (most groups, every frame).
+        fades.level[g] = level;
+        fades.from[g] = NONE;
+        fades.t[g] = 0;
       }
     }
     if (fadeFrom) fadeFrom[g] = from === NONE ? LOD_CULLED : from;
-    if (cast !== LOD_CULLED) out.casterLevels[g] = cast;
-    else out.casterLevels[g] = d - r <= shadowDistance ? n - 1 : LOD_CULLED;
+    if (cast !== LOD_CULLED) casterLevels[g] = cast;
+    else casterLevels[g] = d - r <= shadowDistance ? n - 1 : LOD_CULLED;
   }
 }
 
