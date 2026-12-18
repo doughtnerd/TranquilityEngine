@@ -190,7 +190,7 @@ describe("createManyLights", () => {
     ml.encodeView(gpu.encoder(), v, inputs);
     const enc = gpu.encoder();
     const volume = ml.encodeVolume(enc, v, grid)!;
-    expect(enc.log.filter((l) => l.startsWith("pipeline"))).toEqual(["pipeline main"]);
+    expect(enc.log.filter((l) => l.startsWith("pipeline"))).toEqual(["pipeline grid", "pipeline main"]);
     expect(volume).toMatchObject({ columns: 80, rows: 45, slices: 32, version: 1 });
     expect(textures.at(-1)).toBe("many lights volume 480x270");
     expect(gpu.commands.writes.at(-1)!.buffer.label).toBe("many lights volume params");

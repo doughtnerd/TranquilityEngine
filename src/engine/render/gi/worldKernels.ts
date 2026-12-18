@@ -4,7 +4,8 @@
  * bind). Renderer-neutral, no Babylon. Internal: not public API.
  *
  * - `lightGrid` (T25): one invocation a cell of the world light grid lists the lights whose range reaches it (the
- *   first `cellLights`; Lumen p. 86's light grid, built on the GPU from GI's own table, `lights.ts`).
+ *   first `cellLights`; Lumen p. 86's light grid, built on the GPU from GI's own table, `lights.ts`), from the lights
+ *   its workgroup's 4 × 4 × 4 block of cells found reaching the block first.
  * - `voxelSurface` (T22): one workgroup a brick the field merged this frame finds, for each lighting voxel inside it
  *   and each of its six faces, the instance a ray entering through that face meets first and how deep (Lumen p. 80–83:
  *   24 bits of instance, 8 of depth), from the brick's own instance list (`instanceDistance.ts`). Bricks rebuilt from
@@ -54,6 +55,8 @@ export const GI_WORKGROUP = 64;
  * 64³ bricks, one over the limit).
  */
 export const GI_DISPATCH_X = 65535;
+/** The most lights a 4 × 4 × 4 block of light grid cells lists before its cells test them (more: they test every light). */
+export const GI_BLOCK_LIGHTS = 256;
 
 /** The kernels' entry points. */
 export const GI_ENTRY = ["lightGrid", "voxelSurface", "voxelLight", "probeTrace", "probePublish"] as const;
@@ -358,24 +361,84 @@ fn giSky(dir: vec3f) -> vec3f {
 
 // --- lightGrid ------------------------------------------------------------------------------------------------------
 
+var<workgroup> gridScan: array<u32, ${GI_WORKGROUP}>;
+var<workgroup> blockLights: array<u32, ${GI_BLOCK_LIGHTS}>;
+
+/** The exclusive prefix of \`v\` over the workgroup; \`gridScan[${GI_WORKGROUP - 1}]\` holds the total after. */
+fn gridPrefix(l: u32, v: u32) -> u32 {
+  workgroupBarrier();
+  gridScan[l] = v;
+  workgroupBarrier();
+  for (var o = 1u; o < ${GI_WORKGROUP}u; o = o << 1u) {
+    var add = 0u;
+    if (l >= o) {
+      add = gridScan[l - o];
+    }
+    workgroupBarrier();
+    gridScan[l] = gridScan[l] + add;
+    workgroupBarrier();
+  }
+  return gridScan[l] - v;
+}
+
+fn lightTouches(i: u32, lo: vec3f, hi: vec3f) -> bool {
+  let l = lights[i];
+  return l.range <= 0.0 || giSphereTouchesBox(l.position, l.range, lo, hi);
+}
+
+/**
+ * One workgroup a block of 4 × 4 × 4 cells: the lights reaching the block are listed first, in light order, then each
+ * cell tests only those (a block that more lights reach than its list holds tests them all), as the many-lights grid's
+ * coarse cells do. A cell keeps the first \`cellLights\` in light order either way.
+ */
 @compute @workgroup_size(${GI_WORKGROUP})
-fn lightGrid(@builtin(global_invocation_id) gid: vec3u) {
-  let id = vec3u(gid.y * ${GI_DISPATCH_X * GI_WORKGROUP}u + gid.x, 0u, 0u);
+fn lightGrid(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) lid: u32) {
   let g = params.gridSize;
-  let cell = id.x;
-  if (cell >= g.x * g.y * g.z) {
+  let blocks = (g + vec3u(3u)) / 4u;
+  let block = wg.y * ${GI_DISPATCH_X}u + wg.x;
+  if (block >= blocks.x * blocks.y * blocks.z) {
     return;
   }
-  let c = vec3u(cell % g.x, (cell / g.x) % g.y, cell / (g.x * g.y));
+  let b = vec3u(block % blocks.x, (block / blocks.x) % blocks.y, block / (blocks.x * blocks.y));
+  let blockLo = params.gridOrigin + vec3f(b * 4u) * params.gridCell;
+  let blockHi = blockLo + vec3f(params.gridCell * 4.0);
+  var found = 0u;
+  for (var base = 0u; base < params.lightCount; base = base + ${GI_WORKGROUP}u) {
+    let i = base + lid;
+    var hit = 0u;
+    if (i < params.lightCount && lightTouches(i, blockLo, blockHi)) {
+      hit = 1u;
+    }
+    let at = found + gridPrefix(lid, hit);
+    if (hit == 1u && at < ${GI_BLOCK_LIGHTS}u) {
+      blockLights[at] = i;
+    }
+    found = found + gridScan[${GI_WORKGROUP - 1}u];
+  }
+  workgroupBarrier();
+  let c = b * 4u + vec3u(lid % 4u, (lid / 4u) % 4u, lid / 16u);
+  if (any(c >= g)) {
+    return;
+  }
+  let cell = c.x + g.x * (c.y + g.y * c.z);
   let lo = params.gridOrigin + vec3f(c) * params.gridCell;
   let hi = lo + vec3f(params.gridCell);
   let first = cell * (params.cellLights + 1u);
   var count = 0u;
-  for (var i = 0u; i < params.lightCount && count < params.cellLights; i++) {
-    let l = lights[i];
-    if (l.range <= 0.0 || giSphereTouchesBox(l.position, l.range, lo, hi)) {
-      cells[first + 1u + count] = i;
-      count++;
+  if (found <= ${GI_BLOCK_LIGHTS}u) {
+    for (var k = 0u; k < found && count < params.cellLights; k++) {
+      let i = blockLights[k];
+      if (lightTouches(i, lo, hi)) {
+        cells[first + 1u + count] = i;
+        count++;
+      }
+    }
+  } else {
+    for (var i = 0u; i < params.lightCount && count < params.cellLights; i++) {
+      if (lightTouches(i, lo, hi)) {
+        cells[first + 1u + count] = i;
+        count++;
+      }
     }
   }
   cells[first] = count;

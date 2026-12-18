@@ -8,7 +8,7 @@ import { fakeGpu } from "./fakeGpu.testSupport";
 import type { ManyLightsTexture, ManyLightsVolumeGrid } from "./index";
 import type { TraceDistanceField } from "./sdfSource";
 import { TRACE_VARIANT } from "./trace";
-import { Volume, VOLUME_CANDIDATES, VOLUME_PARAMS, VOLUME_RULES, volumeGrid, volumeKernel } from "./volume";
+import { Volume, VOLUME_CANDIDATES, VOLUME_CELL, VOLUME_CELL_LIGHTS, volumeCells, VOLUME_PARAMS, VOLUME_RULES, volumeGrid, volumeKernel } from "./volume";
 
 type F = (...a: (number | boolean | number[])[]) => unknown;
 const rules = VOLUME_RULES.js();
@@ -64,9 +64,9 @@ describe("the froxel volume's rules (ADR 0783 §7)", () => {
 
 describe("the volume kernel (ADR 0783 §7)", () => {
   it("binds the view's params, lights, its own params and texture, then the screen's chain, then the map's in its variants", () => {
-    // The cookie atlas and its sampler (ADR 0785 T22) sit past every source's bindings.
-    const kinds = (v: number) => volumeKernel(v).bindings.map((b) => `${b.binding}:${b.kind}`).filter((k) => !k.startsWith("64:") && !k.startsWith("65:"));
-    expect(volumeKernel(0).bindings.slice(-2).map((b) => `${b.binding}:${b.kind}`)).toEqual(["64:filterTexture", "65:sampler"]);
+    // The cookie atlas and its sampler (ADR 0785 T22), then the volume grid, sit past every source's bindings.
+    const kinds = (v: number) => volumeKernel(v).bindings.map((b) => `${b.binding}:${b.kind}`).filter((k) => !k.startsWith("64:") && !k.startsWith("65:") && !k.startsWith("66:"));
+    expect(volumeKernel(0).bindings.slice(-3).map((b) => `${b.binding}:${b.kind}`)).toEqual(["64:filterTexture", "65:sampler", "66:storage"]);
     expect(kinds(0)).toEqual(["0:read", "1:read", "2:read", "3:writeTexture", "4:read"]);
     expect(kinds(TRACE_VARIANT.VIRTUAL_MAP)).toEqual([...kinds(0), "5:read", "6:read", "7:read", "8:read", "9:depthTexture", "10:depthTexture", "11:read"]);
     // Only a variant with the map reads its coarse mips (the froxel's footprint).
@@ -91,12 +91,18 @@ describe("Volume (ADR 0783 §7)", () => {
     return { gpu, volume, made, retired };
   }
 
-  it("dispatches once over the sampling froxels into its texture, made again only when a grid outgrows it", () => {
+  it("lists each grid cell's lights, then dispatches over the sampling froxels into its texture, made again only when a grid outgrows it", () => {
     const { gpu, volume, made, retired } = setup();
     const enc = gpu.encoder();
     const out = volume.encode(enc, inputs, GRID);
     const g = volumeGrid(GRID.columns, GRID.rows, GRID.slices);
-    expect(enc.log).toEqual(["begin", "pipeline main", "group", `dispatch ${Math.ceil((g.x * g.y * g.z) / 64)} 1`, "end"]);
+    const cells = volumeCells(g.x, g.y, g.z);
+    expect([cells.x, cells.y, cells.z]).toEqual([Math.ceil(g.x / VOLUME_CELL), Math.ceil(g.y / VOLUME_CELL), Math.ceil(g.z / VOLUME_CELL)]);
+    // A workgroup a cell, then a thread a sampling froxel, in one pass (the grid's writes are seen by the next dispatch).
+    expect(enc.log).toEqual(["begin", "pipeline grid", "group", `dispatch ${cells.count} 1`, "pipeline main", "group", `dispatch ${Math.ceil((g.x * g.y * g.z) / 64)} 1`, "end"]);
+    // Its count and list a cell, bound with the rest.
+    const grid = gpu.groups.at(-1)!.entries.find((e) => e.binding === 66)!.resource as { buffer: { size: number; label: string } };
+    expect(grid.buffer).toMatchObject({ size: cells.count * (VOLUME_CELL_LIGHTS + 1) * 4, label: "many lights volume grid" });
     expect(made).toEqual([`many lights volume ${g.width}x${g.height}`]);
     expect(out).toMatchObject({ columns: g.x, rows: g.y, slices: g.z, tilesAcross: g.tilesAcross, version: 1 });
     // A smaller grid fits; a larger one makes a texture again, the old one retired.
@@ -115,7 +121,7 @@ describe("Volume (ADR 0783 §7)", () => {
     const withField = { ...inputs, distanceField: field };
     volume.encode(gpu.encoder(), withField, GRID);
     const entries = gpu.groups.at(-1)!.entries;
-    expect(entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 64, 65]);
+    expect(entries.map((e) => e.binding)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 64, 65, 66]);
     expect(entries[5]!.resource).toEqual({ k: 0 });
     expect(volumeKernel(TRACE_VARIANT.DISTANCE_FIELD).code).toContain("fn traceDistanceField(origin: vec3f, goal: vec3f, coneTan: f32) -> MlTrace {\n  let r = fieldMarchShadow(");
     const steady = gpu.made.length;

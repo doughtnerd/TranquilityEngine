@@ -758,6 +758,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0794](decisions/0794-virtual-shadow-compose-pages-cull-only-the-movers.md) | Virtual shadow maps' compose pages cull only the movers (a movers' id list), not every caster | Proposed (built, awaiting acceptance) |
 | [0795](decisions/0795-occlusion-runs-on-a-worker-one-frame-behind.md) | Occlusion runs on a worker for a playing World, its answer applied one frame behind | Proposed (built, awaiting acceptance) |
 | [0796](decisions/0796-probe-reflecting-renderers-stay-steady.md) | Renderers reflecting a plain probe copy stay steady between syncs; built-in fog graphs parsed once | Proposed (built, awaiting acceptance) |
+| [0797](decisions/0797-froxels-pick-lights-from-a-volume-grid-and-gi-grid-culls-by-block.md) | The many-lights froxel volume picks lights from its own light grid; GI's world light grid culls by 4³ block | Proposed (built, awaiting acceptance) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

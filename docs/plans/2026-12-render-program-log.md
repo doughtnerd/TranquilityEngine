@@ -1151,3 +1151,12 @@ phase timing (temporary, not committed) gave update 2.3, visibility 4.3, sync 7.
 frame; GC 0.1 ms, WebGPU calls 2.8 ms. 720 renderers reflecting a probe were checked every quiet sync: now steady, as
 Unreal caches a primitive's reflection capture. Fog parsed its built-in graph every frame: now once. A/B: frame 30.2
 -> 28.9 ms. Light sync push-model left for its own record (Light fields aren't reporting accessors).
+
+## 2026-12-18: froxels pick lights from a volume grid; GI light grid culls by block (ADR 0797)
+
+Per-kernel GPU timing at Ultra (27 ms): GI world 3.9 (probe trace 2.0, voxel light 1.3, light grid 0.5), GI view 3.7
+(screen probe trace 1.75), many lights 5.6 (sampling 1.6, denoise 1.5, shade 1.3, volume 1.3), main pass 3.0. The
+froxel volume walked the whole table with a stride; it now picks from its own 8³-froxel light grid, as Unreal's
+froxels pick from their light grid cell: 1.26 -> 0.30 ms, and the fog near lights is no longer blotchy (it matches
+the stride-1 reference). GI's light grid culls by 4³ block first: 0.50 -> 0.11 ms. A/B: GPU 26.9 -> 26.0 ms; the frame
+(~28.5 ms) is main-thread bound again. Tried and dropped: Unreal's 4 spatial denoise taps (-0.1 ms only).

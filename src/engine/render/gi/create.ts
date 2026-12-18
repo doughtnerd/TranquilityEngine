@@ -208,7 +208,8 @@ class GpuGlobalIllumination implements GlobalIllumination {
     encoder.clearBuffer(this.buffers.counters);
     const pass = encoder.beginComputePass();
     const lightCount = this.paramsU32[GI_PARAMS.LIGHT_COUNT]!;
-    if (lightCount > 0 && (lightsChanged || gridMoved)) this.run(pass, "lightGrid", Math.ceil((LIGHT_GRID[0] * LIGHT_GRID[1] * LIGHT_GRID[2]) / GI_WORKGROUP));
+    // A workgroup a 4 × 4 × 4 block of cells.
+    if (lightCount > 0 && (lightsChanged || gridMoved)) this.run(pass, "lightGrid", Math.ceil(LIGHT_GRID[0] / 4) * Math.ceil(LIGHT_GRID[1] / 4) * Math.ceil(LIGHT_GRID[2] / 4));
     const bricks = this.paramsU32[GI_PARAMS.BRICKS]!;
     if (bricks > 0) this.run(pass, "voxelSurface", bricks);
     if (this.world.faceTotal > 0) this.run(pass, "voxelLight", Math.ceil(this.world.faceTotal / GI_WORKGROUP));

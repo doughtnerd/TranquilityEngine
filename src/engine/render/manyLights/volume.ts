@@ -9,15 +9,19 @@
  *
  * **Sampling** (`volume` kernel, one thread per sampling froxel): the froxel's point in the world (the fog's slice
  * distribution, `mlVolumeDepth`, and the view's rays, `mlViewRay`); `samples` lights (the tier's `volumeSamples`) picked
- * by weighted reservoir sampling over every `mlVolumeStride`-th light of the table from a random start (at most
- * `VOLUME_CANDIDATES` a froxel), each weighed by its in-scatter's luminance there: colour × the glTF falloff × the cone
+ * by weighted reservoir sampling over every `mlVolumeStride`-th light of its volume grid cell's list from a random start
+ * (at most `VOLUME_CANDIDATES` a froxel), each weighed by its in-scatter's luminance there: colour × the glTF falloff × the cone
  * × Henyey–Greenstein's phase toward the eye (the fog's own loop, `froxelPasses.ts`, with Babylon's falloff, as the
  * surfaces have). Points and spots without an IES profile; area lights don't light the fog (nor did its loop). A light
  * with a cookie (ADR 0785 §2.4, T22) multiplies it in, read at the sampling froxel's footprint (its width at its depth,
  * so the beam takes the cookie's shape at the detail the volume holds) and at its last level while weighing (64
  * candidates a froxel each read one texel then).
- * **Deviation:** the record picks from the froxel's grid cell; the light grid skips the empty air in front of the
- * surfaces (its depth skip), which is where fog is, so the froxels walk the table with a stride instead.
+ * **The volume grid** (`grid` kernel, ADR 0797, one workgroup a cell of `VOLUME_CELL`³ sampling froxels, dispatched
+ * first in the same pass): the lights that can light the fog and reach the cell's box, in light order, at most
+ * `VOLUME_CELL_LIGHTS`. The record picks from the froxel's cell of the light grid, but that grid skips the empty air in
+ * front of the surfaces (its depth skip), which is where fog is, so the volume keeps its own over the whole frustum.
+ * Walking the whole table with a stride instead weighed ~64 lights a froxel that mostly couldn't reach it and scaled
+ * the few that could by the stride, which showed as blotchy, too-bright fog near lights.
  *
  * **Tracing** each pick through the visibility contract (`visibility.ts`) from the froxel's point toward a point on the
  * light: the screen, then the light's virtual map, read at the froxel's footprint (`mlVsmFootprintScale`: the coarse
@@ -50,6 +54,18 @@ import { visibilityWgsl, type VisibilitySources } from "./visibility";
 
 /** The most lights a sampling froxel weighs (the stride grows past it). */
 export const VOLUME_CANDIDATES = 64;
+/** A volume grid cell is this many sampling froxels along each axis. */
+export const VOLUME_CELL = 8;
+/** The most lights a volume grid cell lists (a fuller cell keeps its first, in light order). */
+export const VOLUME_CELL_LIGHTS = 511;
+/** The volume grid's words a cell: its count, then its list. */
+const CELL_WORDS = VOLUME_CELL_LIGHTS + 1;
+
+/** The volume grid over a sampling grid of `x × y × z`: cells of `VOLUME_CELL`³ sampling froxels, rounded up. */
+export function volumeCells(x: number, y: number, z: number): { x: number; y: number; z: number; count: number } {
+  const cx = Math.ceil(x / VOLUME_CELL), cy = Math.ceil(y / VOLUME_CELL), cz = Math.ceil(z / VOLUME_CELL);
+  return { x: cx, y: cy, z: cz, count: cx * cy * cz };
+}
 
 /** `MlVolumeParams` as words (all `f32`). */
 export const VOLUME_PARAMS = {
@@ -123,6 +139,8 @@ const WORKGROUP = 64;
 const FIRST_SOURCE_BINDING = 4;
 /** The cookie atlas and its sampler (ADR 0785 T22), past every source's bindings. */
 const COOKIE_BINDING = 64;
+/** The volume grid (count and list a cell), past the cookie's. */
+const CELLS_BINDING = 66;
 
 const PARAMS_STRUCT = /* wgsl */ `
 struct MlVolumeParams {
@@ -153,6 +171,7 @@ ${PARAMS_STRUCT}
 @group(0) @binding(1) var<storage, read> lights: array<MlLight>;
 @group(0) @binding(2) var<storage, read> vparams: MlVolumeParams;
 @group(0) @binding(3) var volumeOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(${CELLS_BINDING}) var<storage, read_write> volumeCells: array<u32>;
 ${cookieBindingsWgsl(COOKIE_BINDING, COOKIE_BINDING + 1)}
 ${visibility.code}
 ${COOKIE_WGSL}
@@ -183,6 +202,89 @@ fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f, coarse: bool) -> vec
   return vec4f(f, mlLuminance(f));
 }
 
+var<workgroup> scan: array<u32, ${WORKGROUP}>;
+
+/** The exclusive prefix of \`v\` over the workgroup; \`scan[${WORKGROUP - 1}]\` holds the total after. */
+fn prefix(l: u32, v: u32) -> u32 {
+  workgroupBarrier();
+  scan[l] = v;
+  workgroupBarrier();
+  for (var o = 1u; o < ${WORKGROUP}u; o = o << 1u) {
+    var add = 0u;
+    if (l >= o) {
+      add = scan[l - o];
+    }
+    workgroupBarrier();
+    scan[l] = scan[l] + add;
+    workgroupBarrier();
+  }
+  return scan[l] - v;
+}
+
+/** Whether a light that can light the fog (a point, or a spot without an IES profile) reaches the view-space box. */
+fn volumeLightHitsBox(light: MlLight, boxMin: vec3f, boxMax: vec3f) -> bool {
+  if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE) {
+    return false;
+  }
+  let center = (params.view * vec4f(light.position, 1.0)).xyz;
+  if (!mlSphereHitsBox(center, light.range, boxMin, boxMax)) {
+    return false;
+  }
+  if (light.kind == ML_LIGHT_SPOT) {
+    let dir = normalize((params.view * vec4f(light.direction, 0.0)).xyz);
+    let cosHalf = clamp(-light.coneOffset / max(light.coneScale, 1e-6), -1.0, 1.0);
+    return mlConeHitsBox(center, dir, cosHalf, sqrt(max(1.0 - cosHalf * cosHalf, 0.0)), light.range, boxMin, boxMax);
+  }
+  return true;
+}
+
+/** The depth of sampling slice boundary \`s\`. */
+fn volumeSliceDepth(s: u32) -> f32 {
+  return mlVolumeDepth(f32(s) * vparams.slices / max(vparams.extent.z, 1.0), vparams.slices, vparams.start, vparams.end);
+}
+
+/**
+ * The volume grid: one workgroup a cell of ${VOLUME_CELL}³ sampling froxels lists, in light order, the lights that can
+ * reach its box (Unreal's froxels pick from their cell of the light grid; this grid covers the air the surfaces' skips).
+ */
+@compute @workgroup_size(${WORKGROUP})
+fn grid(@builtin(workgroup_id) wid: vec3u, @builtin(num_workgroups) groups: vec3u, @builtin(local_invocation_index) l: u32) {
+  let hx = u32(vparams.extent.x);
+  let hy = u32(vparams.extent.y);
+  let hz = u32(vparams.extent.z);
+  let gx = (hx + ${VOLUME_CELL - 1}u) / ${VOLUME_CELL}u;
+  let gy = (hy + ${VOLUME_CELL - 1}u) / ${VOLUME_CELL}u;
+  let gz = (hz + ${VOLUME_CELL - 1}u) / ${VOLUME_CELL}u;
+  let cell = wid.x + wid.y * groups.x;
+  if (cell >= gx * gy * gz) {
+    return;
+  }
+  let c = vec3u(cell % gx, (cell / gx) % gy, cell / (gx * gy));
+  let p0 = vec2f(c.xy * ${VOLUME_CELL}u) / vparams.extent.xy * params.size;
+  let p1 = vec2f((c.xy + 1u) * ${VOLUME_CELL}u) / vparams.extent.xy * params.size;
+  let z0 = volumeSliceDepth(c.z * ${VOLUME_CELL}u);
+  let z1 = volumeSliceDepth((c.z + 1u) * ${VOLUME_CELL}u);
+  let boxMin = mlCellBoxMin(p0, p1, z0, z1, params.size, params.projectX, params.projectY);
+  let boxMax = mlCellBoxMax(p0, p1, z0, z1, params.size, params.projectX, params.projectY);
+  let first = cell * ${CELL_WORDS}u;
+  var found = 0u;
+  for (var base = 0u; base < params.lightCount; base = base + ${WORKGROUP}u) {
+    let i = base + l;
+    var hit = 0u;
+    if (i < params.lightCount && volumeLightHitsBox(lights[i], boxMin, boxMax)) {
+      hit = 1u;
+    }
+    let at = found + prefix(l, hit);
+    if (hit == 1u && at < ${VOLUME_CELL_LIGHTS}u) {
+      volumeCells[first + 1u + at] = i;
+    }
+    found = found + scan[${WORKGROUP - 1}u];
+  }
+  if (l == 0u) {
+    volumeCells[first] = min(found, ${VOLUME_CELL_LIGHTS}u);
+  }
+}
+
 @compute @workgroup_size(${WORKGROUP})
 fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
   let i = gid.x + gid.y * groups.x * ${WORKGROUP}u;
@@ -205,16 +307,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   ${mapped ? "mlVsmFootprintScale = params.size.y / max(vparams.extent.y, 1.0);" : ""}
 
   let n = min(u32(vparams.samples), ${MAX_SAMPLES}u);
-  let count = params.lightCount;
+  // The lights of the froxel's grid cell: every other light can't reach it, so it weighs 0 and needs no look.
+  let gx = (hx + ${VOLUME_CELL - 1}u) / ${VOLUME_CELL}u;
+  let gy = (hy + ${VOLUME_CELL - 1}u) / ${VOLUME_CELL}u;
+  let cv = vec3u(cell) / ${VOLUME_CELL}u;
+  let first = (cv.x + gx * (cv.y + gy * cv.z)) * ${CELL_WORDS}u;
+  let count = volumeCells[first];
   let stride = mlVolumeStride(count, u32(vparams.candidates));
   var picks: array<vec4f, ${MAX_SAMPLES}>;
   for (var k = 0u; k < n; k = k + 1u) {
     picks[k] = mlReservoirStart(mlSampleNumber(mlHashNumber(i, 1u, 0u, frame), k, n));
   }
   for (var j = min(u32(mlHashNumber(i, 2u, 0u, frame) * f32(stride)), stride - 1u); j < count; j = j + stride) {
-    let w = mlVolumeInScatter(lights[j], p, vdir, true).w;
+    let index = volumeCells[first + 1u + j];
+    let w = mlVolumeInScatter(lights[index], p, vdir, true).w;
     for (var k = 0u; k < n; k = k + 1u) {
-      picks[k] = mlReservoirStep(picks[k], f32(j), w);
+      picks[k] = mlReservoirStep(picks[k], f32(index), w);
     }
   }
 
@@ -253,14 +361,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     { binding: 3, kind: "writeTexture" },
   ];
   for (const b of visibility.bindings) bindings.push({ binding: b.binding, kind: b.kind });
-  bindings.push({ binding: COOKIE_BINDING, kind: "filterTexture" }, { binding: COOKIE_BINDING + 1, kind: "sampler" });
+  bindings.push({ binding: COOKIE_BINDING, kind: "filterTexture" }, { binding: COOKIE_BINDING + 1, kind: "sampler" }, { binding: CELLS_BINDING, kind: "storage" });
   return { code, bindings };
 }
 
 /** The volume kernel of trace variant `variant` (`TRACE_VARIANT`: the same sources as the surfaces' trace). */
 export function volumeKernel(variant: number): GpuKernelSpec {
   const { code, bindings } = volumeWgsl(traceSources(variant), (variant & TRACE_VARIANT.VIRTUAL_MAP) !== 0);
-  return { label: "many lights volume", code, entryPoints: ["main"], bindings, workgroup: WORKGROUP };
+  return { label: "many lights volume", code, entryPoints: ["grid", "main"], bindings, workgroup: WORKGROUP };
 }
 
 /** Every variant's volume kernel, by variant: compiled with the module. */
@@ -302,7 +410,16 @@ export class Volume {
   private readonly boundMaps: number[] = [];
   private readonly boundField: number[] = [];
   private readonly boundTexture: number[] = [];
-  private readonly dispatches = [{ entry: "main", items: 0 }];
+  private readonly dispatches = [
+    { entry: "grid", items: 0 },
+    { entry: "main", items: 0 },
+  ];
+  private readonly device: GpuDevice;
+  /** The volume grid (`grid` writes it, `main` reads it), made again larger on demand. */
+  private cells: GpuBuffer | null = null;
+  private cellCapacity = 0;
+  private cellsVersion = 0;
+  private readonly boundCells: number[] = [];
   private texture: ManyLightsTexture | null = null;
   private width = 0;
   private height = 0;
@@ -329,7 +446,7 @@ export class Volume {
       next += VIRTUAL_MAP_SOURCE.bindings.length;
     }
     if (this.variant & TRACE_VARIANT.DISTANCE_FIELD && b.distanceField) pushFieldResources(l, next, b.distanceField);
-    l.push({ binding: COOKIE_BINDING, view: b.cookieAtlas }, { binding: COOKIE_BINDING + 1, view: b.cookieSampler });
+    l.push({ binding: COOKIE_BINDING, view: b.cookieAtlas }, { binding: COOKIE_BINDING + 1, view: b.cookieSampler }, { binding: CELLS_BINDING, buffer: this.cells! });
     return l;
   };
 
@@ -338,6 +455,7 @@ export class Volume {
     private readonly makeTexture: (width: number, height: number, label: string) => ManyLightsTexture,
     private readonly retire: (texture: ManyLightsTexture) => void,
   ) {
+    this.device = device;
     this.params = device.createBuffer({ size: VOLUME_PARAMS.WORDS * 4, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label: "many lights volume params" });
     for (let v = 0; v < TRACE_VARIANT.COUNT; v++) {
       this.kernels.push(new GpuKernel(device, volumeKernel(v)));
@@ -346,6 +464,7 @@ export class Volume {
       this.boundMaps.push(-1);
       this.boundField.push(-1);
       this.boundTexture.push(-1);
+      this.boundCells.push(-1);
     }
   }
 
@@ -398,22 +517,31 @@ export class Volume {
     o.tilesDown = h.tilesDown;
     o.width = this.width;
     o.height = this.height;
+    const cells = volumeCells(h.x, h.y, h.z);
+    if (cells.count > this.cellCapacity) {
+      this.cells?.destroy();
+      this.cellCapacity = cells.count;
+      this.cells = this.device.createBuffer({ size: cells.count * CELL_WORDS * 4, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label: "many lights volume grid" });
+      this.cellsVersion++;
+    }
     const maps = inputs.virtualMaps, field = inputs.distanceField;
     const v = traceVariant(maps, field);
     const kernel = this.kernels[v]!;
     const mapsVersion = maps ? maps.version : -1;
     const fieldVersion = field ? field.version : -1;
-    if (inputs.version !== this.boundVersion[v] || mapsVersion !== this.boundMaps[v] || fieldVersion !== this.boundField[v] || o.version !== this.boundTexture[v] || inputs !== this.bound || this.groups[v] === null) {
+    if (inputs.version !== this.boundVersion[v] || mapsVersion !== this.boundMaps[v] || fieldVersion !== this.boundField[v] || o.version !== this.boundTexture[v] || this.cellsVersion !== this.boundCells[v] || inputs !== this.bound || this.groups[v] === null) {
       this.boundVersion[v] = inputs.version;
       this.boundMaps[v] = mapsVersion;
       this.boundField[v] = fieldVersion;
       this.boundTexture[v] = o.version;
+      this.boundCells[v] = this.cellsVersion;
       this.bound = inputs;
       this.variant = v;
       kernel.invalidate();
       this.groups[v] = kernel.group("volume", this.resources);
     }
-    this.dispatches[0]!.items = h.x * h.y * h.z;
+    this.dispatches[0]!.items = cells.count * WORKGROUP; // a workgroup a cell
+    this.dispatches[1]!.items = h.x * h.y * h.z;
     kernel.encode(encoder, this.groups[v], this.dispatches);
     return o;
   }
@@ -421,6 +549,8 @@ export class Volume {
   dispose(): void {
     for (const k of this.kernels) k.dispose();
     this.params.destroy();
+    this.cells?.destroy();
+    this.cells = null;
     if (this.texture) this.texture.destroy();
     this.texture = null;
   }

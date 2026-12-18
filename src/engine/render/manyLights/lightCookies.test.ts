@@ -180,6 +180,6 @@ describe("the kernels bind the atlas (T20, T22)", () => {
     }
     expect(SAMPLING_KERNEL.code).toContain("* cookieWeight(light, s)");
     expect(SHADE_KERNEL.code).toContain("mlAreaCookieAt(light.cookie");
-    expect(volumeKernel(0).code).toContain("mlVolumeInScatter(lights[j], p, vdir, true)");
+    expect(volumeKernel(0).code).toContain("mlVolumeInScatter(lights[index], p, vdir, true)");
   });
 });
