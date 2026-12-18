@@ -131,10 +131,10 @@ export const SCREEN_PROBE_FLAGS = {
 /**
  * GI's GPU counters, a frame: voxel faces lit; world probes traced, moved, invalid; gather rays by the source that
  * answered (screen, field, world probe, sky); reflection rays; temporal history resets; screen probes placed (grid and
- * adaptive).
+ * adaptive); voxel faces and world probes skipped as no one read them lately (ADR 0804).
  */
 export const GI_COUNTERS = {
-  WORDS: 12,
+  WORDS: 14,
   FACES_LIT: 0,
   PROBES_TRACED: 1,
   PROBES_MOVED: 2,
@@ -147,6 +147,8 @@ export const GI_COUNTERS = {
   HISTORY_RESETS: 9,
   SCREEN_PROBES: 10,
   ADAPTIVE_PROBES: 11,
+  FACES_SKIPPED: 12,
+  PROBES_SKIPPED: 13,
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------

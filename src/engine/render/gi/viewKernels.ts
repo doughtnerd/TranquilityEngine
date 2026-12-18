@@ -49,7 +49,7 @@ export interface GiViewEntryBindings {
 
 const W = GI_BINDINGS;
 /** What a field-tracing entry reads of the world: lit voxels, materials' emission, world probes, the sky, the counters. */
-const TRACING = [W.PARAMS, W.MATERIALS, W.SURFACE, W.RADIANCE, W.PROBES, W.COUNTERS, W.SKY, W.SKY_SAMPLER];
+const TRACING = [W.PARAMS, W.MATERIALS, W.SURFACE, W.RADIANCE, W.PROBES, W.COUNTERS, W.SKY, W.SKY_SAMPLER, W.STAMPS];
 
 export const GI_VIEW_ENTRY_BINDINGS: Readonly<Record<GiViewEntry, GiViewEntryBindings>> = {
   screenProbePlace: { group0: [], traces: false, view: [V.VIEW, V.RECORDS, V.ADAPTIVE, V.DEPTH, V.NORMALS] },
@@ -57,7 +57,7 @@ export const GI_VIEW_ENTRY_BINDINGS: Readonly<Record<GiViewEntry, GiViewEntryBin
   screenProbeTrace: { group0: TRACING, traces: true, view: [V.VIEW, V.RECORDS, V.PROBE_MAPS, V.DEPTH, V.SCENE_COLOR] },
   screenProbeFilter: { group0: [W.SOLID_ANGLES], traces: false, view: [V.VIEW, V.RECORDS, V.PROBE_MAPS] },
   gatherIntegrate: {
-    group0: [W.PARAMS, W.PROBES],
+    group0: [W.PARAMS, W.PROBES, W.STAMPS],
     traces: false,
     view: [V.VIEW, V.RECORDS, V.PROBE_MAPS, V.ADAPTIVE_READ, V.DEPTH, V.NORMALS, V.REFLECTIVITY, V.GATHER_DIFFUSE_OUT, V.GATHER_SPECULAR_OUT],
   },
@@ -69,7 +69,7 @@ export const GI_VIEW_ENTRY_BINDINGS: Readonly<Record<GiViewEntry, GiViewEntryBin
     view: [V.VIEW, V.VELOCITY, V.GATHER_DIFFUSE, V.GATHER_SPECULAR, V.HISTORY_DIFFUSE, V.HISTORY_SPECULAR, V.DIFFUSE_OUT, V.SPECULAR_OUT, V.RESOLVED],
   },
   reflectionBilateral: { group0: [], traces: false, view: [V.VIEW, V.DEPTH, V.NORMALS, V.REFLECTIVITY, V.SPECULAR_CURRENT, V.FILTERED_OUT] },
-  giDebugWorld: { group0: [W.PARAMS, W.MATERIALS, W.SURFACE, W.RADIANCE, W.PROBES, W.SKY, W.SKY_SAMPLER], traces: true, view: [V.VIEW, V.DEBUG_OUT] },
+  giDebugWorld: { group0: [W.PARAMS, W.MATERIALS, W.SURFACE, W.RADIANCE, W.PROBES, W.SKY, W.SKY_SAMPLER, W.STAMPS], traces: true, view: [V.VIEW, V.DEBUG_OUT] },
   giDebugView: {
     group0: [],
     traces: false,

@@ -180,6 +180,9 @@ export interface GiCounters {
   readonly historyResets: number;
   readonly screenProbes: number;
   readonly adaptiveProbes: number;
+  /** Voxel faces and world probes whose turn came but no one had read them lately (ADR 0804). */
+  readonly facesSkipped: number;
+  readonly probesSkipped: number;
 }
 
 /**

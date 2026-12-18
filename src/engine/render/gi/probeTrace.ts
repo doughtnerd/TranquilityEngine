@@ -71,6 +71,7 @@ fn giWorldProbeRadiance(p: vec3f, dir: vec3f) -> vec4f {
     for (var corner = 0u; corner < 8u; corner++) {
       let o = vec3i(i32(corner & 1u), i32((corner >> 1u) & 1u), i32((corner >> 2u) & 1u));
       let slot = giProbeSlot(k, base + o);
+      giStamp(slot);
       let state = probeData[slot * GI_PROBE_WORDS + GI_PROBE_STATE + 3u];
       if ((state & GI_PROBE_VALID) == 0u || (state & GI_PROBE_INVALID) != 0u) {
         continue;
@@ -161,7 +162,7 @@ fn giTraceRay(origin: vec3f, dir: vec3f, screenLength: f32, fieldLength: f32, ji
   let reach = max(fieldLength - resume, 0.0);
   let hit = traceFieldHit(start, dir, reach, 0.0);
   if (hit.hit) {
-    out.radiance = giHitLighting(start + dir * hit.t, dir);
+    out.radiance = giHitLighting(start + dir * hit.t, dir, true);
     out.distance = resume + hit.t;
     out.source = GI_SOURCE_FIELD;
     return out;

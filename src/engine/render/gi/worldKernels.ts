@@ -64,6 +64,15 @@ export const GI_DISPATCH_X = 65535;
 /** The most lights a 4 × 4 × 4 block of light grid cells lists before its cells test them (more: they test every light). */
 export const GI_BLOCK_LIGHTS = 256;
 
+/** A world probe or lighting voxel read within this many frames is in use (ADR 0804): it updates at its full rate. */
+export const GI_USED_FRAMES = 64;
+
+/** A voxel no one read lately relights every this-many-th of its turns; a probe no one read retraces after `GI_UNUSED_FRAMES`. */
+export const GI_UNUSED_EVERY = 8;
+
+/** Frames after which a world probe no one read is traced again (8 of the rotation's 16-frame visits at Ultra). */
+export const GI_UNUSED_FRAMES = 128;
+
 /** The kernels' entry points. */
 export const GI_ENTRY = ["lightGrid", "voxelSurface", "voxelLight", "probeTrace", "probePublish"] as const;
 export type GiEntry = (typeof GI_ENTRY)[number];
@@ -91,6 +100,8 @@ export const GI_BINDINGS = {
   /** The cookie atlas (ADR 0785 §2.4, T23: `rgba8unorm-srgb` with mips) and its sampler, after the instances' 13. */
   COOKIE_ATLAS: 31,
   COOKIE_SAMPLER: 32,
+  /** When each world probe and lighting voxel was last read (ADR 0804): u32 frame + 1, 0 never. */
+  STAMPS: 33,
 } as const;
 
 /** Group 1: the field's trace library (`fieldTraceWgsl(1, 0)`). */
@@ -137,11 +148,11 @@ export const GI_ENTRY_BINDINGS: Readonly<Record<GiEntry, { readonly group0: read
     traces: false,
   },
   voxelLight: {
-    group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.MATERIALS, GI_BINDINGS.LIGHTS, GI_BINDINGS.CELLS, GI_BINDINGS.SURFACE, GI_BINDINGS.RADIANCE, GI_BINDINGS.PROBES, GI_BINDINGS.COUNTERS, GI_BINDINGS.COOKIE_ATLAS, GI_BINDINGS.COOKIE_SAMPLER],
+    group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.MATERIALS, GI_BINDINGS.LIGHTS, GI_BINDINGS.CELLS, GI_BINDINGS.SURFACE, GI_BINDINGS.RADIANCE, GI_BINDINGS.PROBES, GI_BINDINGS.COUNTERS, GI_BINDINGS.COOKIE_ATLAS, GI_BINDINGS.COOKIE_SAMPLER, GI_BINDINGS.STAMPS],
     traces: true,
   },
   probeTrace: {
-    group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.MATERIALS, GI_BINDINGS.SURFACE, GI_BINDINGS.RADIANCE, GI_BINDINGS.PROBES, GI_BINDINGS.SCHEDULE, GI_BINDINGS.COUNTERS, GI_BINDINGS.SKY, GI_BINDINGS.SKY_SAMPLER, GI_BINDINGS.SOLID_ANGLES],
+    group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.MATERIALS, GI_BINDINGS.SURFACE, GI_BINDINGS.RADIANCE, GI_BINDINGS.PROBES, GI_BINDINGS.SCHEDULE, GI_BINDINGS.COUNTERS, GI_BINDINGS.SKY, GI_BINDINGS.SKY_SAMPLER, GI_BINDINGS.SOLID_ANGLES, GI_BINDINGS.STAMPS],
     traces: true,
   },
   probePublish: { group0: [GI_BINDINGS.PARAMS, GI_BINDINGS.PROBES, GI_BINDINGS.VOLUMES, GI_BINDINGS.VOLUMES + 1, GI_BINDINGS.VOLUMES + 2, GI_BINDINGS.VOLUMES + 3], traces: false },
@@ -191,6 +202,7 @@ const GI_SCHEDULE_SLOT_MASK: u32 = 0x7fffffffu;
 @group(0) @binding(${GI_BINDINGS.PROBES}) var<storage, read_write> probeData: array<u32>;
 @group(0) @binding(${GI_BINDINGS.SCHEDULE}) var<storage, read> schedule: array<u32>;
 @group(0) @binding(${GI_BINDINGS.COUNTERS}) var<storage, read_write> giCounters: GiCountersAtomic;
+@group(0) @binding(${GI_BINDINGS.STAMPS}) var<storage, read_write> stamps: array<u32>;
 @group(0) @binding(${GI_BINDINGS.SKY}) var skyTexture: texture_cube<f32>;
 @group(0) @binding(${GI_BINDINGS.SKY_SAMPLER}) var skySampler: sampler;
 @group(0) @binding(${GI_BINDINGS.BRICKS}) var<storage, read> bricks: array<FieldBrick>;
@@ -227,6 +239,31 @@ fn giFaceWord(k: u32, w: vec3i, f: u32) -> u32 {
   return giClipmapBase(k) + f * un * un * un + t.x + un * (t.y + un * t.z);
 }
 
+// --- Feedback (ADR 0804) ---------------------------------------------------------------------------------------------
+// When each world probe (its slot) and lighting voxel (toroidal, its six faces together) was last read: frame + 1, 0
+// never. The probes' slots come first, then each voxel clipmap's voxels.
+
+fn giStamp(at: u32) {
+  if (stamps[at] != params.frame + 1u) {
+    stamps[at] = params.frame + 1u;
+  }
+}
+
+fn giWasRead(at: u32) -> bool {
+  return giStampRecent(params.frame, stamps[at], ${GI_USED_FRAMES}u);
+}
+
+// Voxel stamp of toroidal texel t of clipmap k.
+fn giVoxelStamp(k: u32, t: vec3u) -> u32 {
+  let n = params.voxelClipmaps[k].size;
+  return 4u * params.probesPerClipmap + k * n * n * n + t.x + n * (t.y + n * t.z);
+}
+
+fn giVoxelStampWorld(k: u32, w: vec3i) -> u32 {
+  let n = i32(params.voxelClipmaps[k].size);
+  return giVoxelStamp(k, vec3u(u32(giWrap(w.x, n)), u32(giWrap(w.y, n)), u32(giWrap(w.z, n))));
+}
+
 // Whether clipmap k holds world voxel w.
 fn giHoldsVoxel(k: u32, w: vec3i) -> bool {
   let c = params.voxelClipmaps[k];
@@ -250,8 +287,8 @@ fn giClipmapAt(p: vec3f) -> u32 {
 
 // The light a ray in direction dir finds at p (a field hit): the lighting voxels' faces facing back along dir,
 // trilinear between voxel centres, each face weighted by dir's component squared, empty faces left out; the hit's
-// emission added from its material (pre-exposed). Black outside the voxels.
-fn giHitLighting(p: vec3f, dir: vec3f) -> vec3f {
+// emission added from its material (pre-exposed). Black outside the voxels. With mark, the voxels read are stamped.
+fn giHitLighting(p: vec3f, dir: vec3f, mark: bool) -> vec3f {
   let k = giClipmapAt(p);
   if (k == 4u) {
     return vec3f(0.0);
@@ -267,6 +304,9 @@ fn giHitLighting(p: vec3f, dir: vec3f) -> vec3f {
     let o = vec3i(i32(corner & 1u), i32((corner >> 1u) & 1u), i32((corner >> 2u) & 1u));
     let wt = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1) * select(1.0 - frac.z, frac.z, o.z == 1);
     let w = base + o;
+    if (mark) {
+      giStamp(giVoxelStampWorld(k, w));
+    }
     for (var a = 0u; a < 3u; a++) {
       let f = giFaceFacing(dir, a);
       let word = giFaceWord(k, w, f);
@@ -321,8 +361,8 @@ fn giProbeSh(slot: u32, c: u32) -> vec4f {
 }
 
 // The world probes' irradiance at p for normal n: trilinear over the finest probe clipmap holding p, invalid probes
-// left out. Black outside them.
-fn giProbeIrradiance(p: vec3f, n: vec3f) -> vec3f {
+// left out. Black outside them. With mark, the probes read are stamped.
+fn giProbeIrradiance(p: vec3f, n: vec3f, mark: bool) -> vec3f {
   for (var k = 0u; k < 4u; k++) {
     let c = params.probeClipmaps[k];
     if ((c.flags & GI_CLIPMAP_VALID) == 0u) {
@@ -340,6 +380,9 @@ fn giProbeIrradiance(p: vec3f, n: vec3f) -> vec3f {
     for (var corner = 0u; corner < 8u; corner++) {
       let o = vec3i(i32(corner & 1u), i32((corner >> 1u) & 1u), i32((corner >> 2u) & 1u));
       let slot = giProbeSlot(k, base + o);
+      if (mark) {
+        giStamp(slot);
+      }
       let state = probeData[slot * GI_PROBE_WORDS + GI_PROBE_STATE + ${WORLD_PROBE.FLAGS}u];
       if ((state & GI_PROBE_VALID) == 0u || (state & GI_PROBE_INVALID) != 0u) {
         continue;
@@ -579,6 +622,12 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
   let un = clip.size;
   let t = vec3i(i32(linear % un), i32((linear / un) % un), i32(linear / (un * un)));
   let n = i32(un);
+  // A voxel no one read lately (ADR 0804) relights every GI_UNUSED_EVERY-th turn of its block, its light kept between.
+  let used = giWasRead(giVoxelStamp(k, vec3u(t)));
+  if (!used && !giUnreadTurn(params.frame, clip.period, i / ${GI_RELIGHT_BLOCK}u, ${GI_UNUSED_EVERY}u)) {
+    atomicAdd(&giCounters.facesSkipped, 1u);
+    return;
+  }
   let w = clip.originVoxel + vec3i(giWrap(t.x - clip.originVoxel.x, n), giWrap(t.y - clip.originVoxel.y, n), giWrap(t.z - clip.originVoxel.z, n));
   let normal = giFaceNormal(f);
   let depth = f32(surface >> GI_SURFACE_DEPTH_SHIFT) / 255.0;
@@ -629,8 +678,8 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
       }
     }
   }
-  // One bounce: the world probes' irradiance (last frames' light).
-  irradiance += giProbeIrradiance(origin, normal);
+  // One bounce: the world probes' irradiance (last frames' light); a voxel in use stamps the probes it reads.
+  irradiance += giProbeIrradiance(origin, normal, used);
   let row = surface & GI_SURFACE_INSTANCE_MASK;
   var albedo = vec3f(1.0);
   if (row < arrayLength(&materials)) {
@@ -644,6 +693,7 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
 
 var<workgroup> probeOrigin: vec3f;
 var<workgroup> probeSkip: u32;
+var<workgroup> probeMarks: u32;
 var<workgroup> probeBlend: f32;
 var<workgroup> shR: array<vec4f, ${PROBE_RADIANCE_WORDS}>;
 var<workgroup> shG: array<vec4f, ${PROBE_RADIANCE_WORDS}>;
@@ -693,8 +743,16 @@ fn probeTrace(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index)
     }
     // A far probe is traced a frame in four (its slot's turn).
     let farSkip = (flags & GI_PROBE_FAR) != 0u && (flags & GI_PROBE_VALID) != 0u && ((params.frame + slot) % 4u) != 0u;
-    let skip = farSkip || (flags & GI_PROBE_INVALID) != 0u;
     let fresh = entered || (flags & GI_PROBE_VALID) == 0u || (flags & GI_PROBE_NEW) != 0u;
+    // A probe no one read lately (ADR 0804) is traced once its light is GI_UNUSED_FRAMES old, and its rays stamp nothing.
+    // The probe volumes' readers (fog, blended draws, planar views) stamp nothing: the two nearest clipmaps stand in use.
+    let read = giWasRead(slot);
+    let idle = !read && k >= 2u && !fresh && params.frame - probeData[stateAt + ${WORLD_PROBE.LAST_FRAME}u] < ${GI_UNUSED_FRAMES}u;
+    let skip = farSkip || (flags & GI_PROBE_INVALID) != 0u || idle;
+    if (idle && !farSkip && (flags & GI_PROBE_INVALID) == 0u) {
+      atomicAdd(&giCounters.probesSkipped, 1u);
+    }
+    probeMarks = select(0u, 1u, read);
     probeBlend = select(params.hysteresis, 0.0, fresh);
     probeOrigin = best;
     probeSkip = select(0u, 1u, skip);
@@ -719,7 +777,7 @@ fn probeTrace(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index)
   let hit = traceFieldHit(origin, dir, GI_SKY_FAR, 0.0);
   var radiance = vec3f(0.0);
   if (hit.hit) {
-    radiance = giHitLighting(origin + dir * hit.t, dir);
+    radiance = giHitLighting(origin + dir * hit.t, dir, probeMarks != 0u);
   } else {
     radiance = giSky(dir);
   }

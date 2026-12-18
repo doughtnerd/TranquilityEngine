@@ -65,7 +65,7 @@ class GpuGlobalIllumination implements GlobalIllumination {
   private readonly paramsU32 = new Uint32Array(this.paramsF32.buffer);
   private readonly paramsI32 = new Int32Array(this.paramsF32.buffer);
   private readonly paramWords = { f32: this.paramsF32, u32: this.paramsU32, i32: this.paramsI32 };
-  private readonly buffers: Record<"materials" | "lights" | "cells" | "surface" | "radiance" | "probes" | "schedule" | "counters" | "solidAngles", GpuBuffer>;
+  private readonly buffers: Record<"materials" | "lights" | "cells" | "surface" | "radiance" | "probes" | "schedule" | "counters" | "solidAngles" | "stamps", GpuBuffer>;
   private materialRows = 0;
   private lightRows = 0;
   private materials: GiMaterialSource | null = null;
@@ -122,6 +122,7 @@ class GpuGlobalIllumination implements GlobalIllumination {
       probes: storage("probes", this.world.probeTotal * PROBE_WORDS * 4),
       schedule: storage("schedule", this.world.schedule.length * 4),
       counters: storage("counters", GI_COUNTERS.WORDS * 4, BUFFER.COPY_SRC),
+      stamps: storage("stamps", (this.world.probeTotal + FIELD_CLIPMAPS * n ** 3) * 4),
       solidAngles: storage("solidAngles", PROBE_OCT_SIZE * PROBE_OCT_SIZE * 4),
     };
     const solid = new Float32Array(PROBE_OCT_SIZE * PROBE_OCT_SIZE);
@@ -365,6 +366,7 @@ class GpuGlobalIllumination implements GlobalIllumination {
       [GI_BINDINGS.PROBES, { buffer: b.probes }],
       [GI_BINDINGS.SCHEDULE, { buffer: b.schedule }],
       [GI_BINDINGS.COUNTERS, { buffer: b.counters }],
+      [GI_BINDINGS.STAMPS, { buffer: b.stamps }],
       [GI_BINDINGS.SKY, this.sky ?? this.blackSky],
       [GI_BINDINGS.SKY_SAMPLER, this.skySampler],
       [GI_BINDINGS.BRICKS, { buffer: merge.bricks }],

@@ -19,6 +19,8 @@ const facing = f<(d: number[], axis: number) => number>("giFaceFacing");
 const hash = f<(x: number) => number>("giHash");
 const take = f<(sum: number, w: number, u: number) => boolean>("giReservoirTake");
 const inPhase = f<(i: number, period: number, phase: number) => boolean>("giInPhase");
+const recent = f<(frame: number, stamp: number, window: number) => boolean>("giStampRecent");
+const unreadTurn = f<(frame: number, period: number, block: number, every: number) => boolean>("giUnreadTurn");
 
 describe("GI's world lighting rules (ADR 0784 §4–§5)", () => {
   it("packs radiance into one word within 1.1 % (red, green) and 2.2 % (blue), black below the floor", () => {
@@ -85,6 +87,23 @@ describe("GI's world lighting rules (ADR 0784 §4–§5)", () => {
     const seen = new Array(24).fill(0);
     for (let phase = 0; phase < 4; phase++) for (let i = 0; i < 24; i++) if (inPhase(i, 4, phase)) seen[i]++;
     expect(seen.every((n) => n === 1)).toBe(true);
+  });
+
+  it("holds a read as recent for its window, and a never-read stamp as old (ADR 0804)", () => {
+    expect(recent(1000, 1001, 64)).toBe(true);
+    expect(recent(1000, 1001 - 63, 64)).toBe(true);
+    expect(recent(1000, 1001 - 64, 64)).toBe(false);
+    expect(recent(1000, 0, 64)).toBe(false);
+  });
+
+  it("relights an unread block on one turn in every, each block on its own turn (ADR 0804)", () => {
+    const period = 4, every = 8;
+    for (let block = 0; block < 16; block++) {
+      let turns = 0;
+      for (let frame = 0; frame < period * every; frame += period) if (unreadTurn(frame, period, block, every)) turns++;
+      expect(turns).toBe(1);
+    }
+    expect([0, 1, 2, 3].map((block) => unreadTurn(0, period, block, every))).toEqual([true, false, false, false]);
   });
 
   it("compiles to WGSL and GLSL", () => {

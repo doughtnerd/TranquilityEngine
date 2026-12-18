@@ -1236,3 +1236,11 @@ here: Godot's subgroup-merged tile atomics (our mask has one raster pixel a tile
   so the probes near surfaces are all used; far probes already trace one frame in four and probes in walls are skipped
   (about 700 of the 4,096 a frame). Not built.
 - Still open, optional: 16-bit maths (near-exact).
+
+## 2026-12-18: GI updates what was read (ADR 0804)
+
+Owner: light a few frames old where nothing read it is fine. Lumen-style feedback: readers stamp the voxels and
+probes they read; what nothing read in 64 frames relights on one turn in 8 (voxels) or after 128 frames (probes).
+89 % of the faces whose turn came were unread. Ultra, Night City, three runs against a control build: voxel
+lighting 1.2 -> 0.85 ms, world-probe trace 1.75 -> 1.22 ms, frame 25.7 -> 24.9 ms; screenshots match. Probes in
+the two near clipmaps count as read for the fog and blended draws (0.3 ms of the probe saving left on the table).

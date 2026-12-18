@@ -129,9 +129,9 @@ fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
     cosineLobe /= weight;
   } else {
     // No screen probe stands for this pixel: the world probes (and their cosine lobe for the specular).
-    diffuse = giProbeIrradiance(s.world, s.normal);
+    diffuse = giProbeIrradiance(s.world, s.normal, true);
     lobe = giWorldProbeRadiance(s.world, r).rgb;
-    cosineLobe = giProbeIrradiance(s.world, r);
+    cosineLobe = giProbeIrradiance(s.world, r, true);
   }
   let blend = giRoughSpecularBlend(s.roughness, view.maxRoughness);
   let specular = mix(lobe, cosineLobe, blend);

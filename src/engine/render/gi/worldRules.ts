@@ -19,6 +19,8 @@
  *   path reads it (`lights/cookieRows.ts`' `mycoCookieLookup`) at the mip whose texel matches the voxel's footprint on the
  *   cookie (one voxel along the cookie's right and up axes), so a voxel takes the cookie's mean over what it covers:
  *   "the cookie at the voxel, coarse mip" (§2.4's table).
+ * - **Feedback** (`giStampRecent`, `giUnreadTurn`, ADR 0804): a voxel or probe read within a window is in use and updates
+ *   at its full rate; one no one read relights on a fraction of its turns, spread over its blocks.
  */
 import { COOKIE_LOOKUP } from "../lights/cookieRows";
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
@@ -126,6 +128,16 @@ FN(KB, giReservoirTake, KF weightSum, KF w, KF u) {
 // The share of a voxel clipmap's faces relit this frame: face index i is in phase when i mod period is phase.
 FN(KB, giInPhase, KU i, KU period, KU phase) {
   return (i % max(period, 1u)) == phase;
+}
+
+// Feedback (ADR 0804): a stamp (frame + 1 when last read, 0 never) is recent within window frames.
+FN(KB, giStampRecent, KU frame, KU stamp, KU window) {
+  return frame + 1u - stamp < window;
+}
+
+// An unread voxel relights on every every-th turn of its block (frame / period turns), blocks spread over the turns.
+FN(KB, giUnreadTurn, KU frame, KU period, KU block, KU every) {
+  return ((frame / max(period, 1u) + block) % max(every, 1u)) == 0u;
 }
 `);
 

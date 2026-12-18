@@ -28,7 +28,7 @@ export class GiCounterReadback {
   };
 
   constructor(device: GpuDevice) {
-    this.values = { facesLit: 0, probesTraced: 0, probesMoved: 0, probesInvalid: 0, raysScreen: 0, raysField: 0, raysWorldProbe: 0, raysSky: 0, reflectionRays: 0, historyResets: 0, screenProbes: 0, adaptiveProbes: 0 };
+    this.values = { facesLit: 0, probesTraced: 0, probesMoved: 0, probesInvalid: 0, raysScreen: 0, raysField: 0, raysWorldProbe: 0, raysSky: 0, reflectionRays: 0, historyResets: 0, screenProbes: 0, adaptiveProbes: 0, facesSkipped: 0, probesSkipped: 0 };
     this.counters = this.values;
     this.readback = new GpuReadback(device, GI_COUNTERS.WORDS * 4, "gi counters", SLOTS);
     for (let s = 0; s < SLOTS; s++) {
@@ -63,5 +63,7 @@ export class GiCounterReadback {
     v.historyResets = w[GI_COUNTERS.HISTORY_RESETS]!;
     v.screenProbes = w[GI_COUNTERS.SCREEN_PROBES]!;
     v.adaptiveProbes = w[GI_COUNTERS.ADAPTIVE_PROBES]!;
+    v.facesSkipped = w[GI_COUNTERS.FACES_SKIPPED]!;
+    v.probesSkipped = w[GI_COUNTERS.PROBES_SKIPPED]!;
   }
 }

@@ -41,6 +41,6 @@ describe("GI's counters", () => {
     for (let k = 0; k < GI_COUNTERS.WORDS; k++) words[k] = 10 + k;
     r.request(gpu.commands, b);
     await gpu.submit();
-    expect(r.counters).toEqual({ facesLit: 10, probesTraced: 11, probesMoved: 12, probesInvalid: 13, raysScreen: 14, raysField: 15, raysWorldProbe: 16, raysSky: 17, reflectionRays: 18, historyResets: 19, screenProbes: 20, adaptiveProbes: 21 });
+    expect(r.counters).toEqual({ facesLit: 10, probesTraced: 11, probesMoved: 12, probesInvalid: 13, raysScreen: 14, raysField: 15, raysWorldProbe: 16, raysSky: 17, reflectionRays: 18, historyResets: 19, screenProbes: 20, adaptiveProbes: 21, facesSkipped: 22, probesSkipped: 23 });
   });
 });

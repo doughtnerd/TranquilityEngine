@@ -90,9 +90,9 @@ fn giDebugWorld(@builtin(global_invocation_id) id: vec3u) {
   if (hit.hit) {
     let p = view.eye + dir * hit.t;
     if (view.debugMode == GI_DEBUG_SCENE) {
-      colour = select(vec3f(1.0, 0.0, 1.0), giHitLighting(p, dir), giHasCoverage(p));
+      colour = select(vec3f(1.0, 0.0, 1.0), giHitLighting(p, dir, false), giHasCoverage(p));
     } else {
-      colour = giProbeIrradiance(p - dir * 0.05, fieldNormal(p)) * 0.5;
+      colour = giProbeIrradiance(p - dir * 0.05, fieldNormal(p), false) * 0.5;
     }
   } else if (view.debugMode == GI_DEBUG_SCENE) {
     colour = giSky(dir);
