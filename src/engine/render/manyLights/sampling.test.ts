@@ -41,10 +41,10 @@ describe("sample pixels", () => {
       expect(seen.size).toBe(4);
     }
   });
-  it("grid one sample pixel a pixel or a 2 × 2 cell, at every tier", () => {
+  it("grid one sample pixel a 2 × 2 cell at every tier (Unreal's MegaLights downsampling)", () => {
     expect(sampleGrid(1707, 960, MANY_LIGHTS_TIERS.low)).toEqual({ width: 854, height: 480 });
     expect(sampleGrid(1707, 960, MANY_LIGHTS_TIERS.medium)).toEqual({ width: 854, height: 480 });
-    expect(sampleGrid(1707, 960, MANY_LIGHTS_TIERS.high)).toEqual({ width: 1707, height: 960 });
+    expect(sampleGrid(1707, 960, MANY_LIGHTS_TIERS.high)).toEqual({ width: 854, height: 480 });
     for (const t of Object.values(MANY_LIGHTS_TIERS)) expect(t.samples).toBeLessThanOrEqual(MAX_SAMPLES);
   });
 });

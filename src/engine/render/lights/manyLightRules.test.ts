@@ -12,7 +12,7 @@ describe("many-lights tier table (ADR 0783 §9, D35, D37)", () => {
   it("traces the rays per pixel §9 budgets: 0.5 shared, 1, 2", () => {
     expect(raysPerPixel(MANY_LIGHTS_TIERS.low)).toBe(0.5);
     expect(raysPerPixel(MANY_LIGHTS_TIERS.medium)).toBe(1);
-    expect(raysPerPixel(MANY_LIGHTS_TIERS.high)).toBe(2);
+    expect(raysPerPixel(MANY_LIGHTS_TIERS.high)).toBe(1);
     expect(MANY_LIGHTS_TIERS.low.sharedRays).toBe(true);
   });
 

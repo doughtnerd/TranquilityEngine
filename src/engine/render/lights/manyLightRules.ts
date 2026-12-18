@@ -83,11 +83,15 @@ export function holdsLight(c: ManyLightCandidate): boolean {
  * - The grid caps each cell's list (D37: at 4,000 lights 32k cells overflowed a 1 M pool and the grid took 1.06 ms).
  *   `medium` (High's default) is sized for 1,000 lights, `high` (Ultra's) for 2,000: the measured mean was 11 lights a
  *   cell at 520 lights and 16.4 at 1,000, so the pool holds about 1.5 × that per cell.
+ * - Samples are taken on a 2 × 2 grid at every quality, 4 a sample pixel at `medium` and `high`: one ray per pixel, as
+ *   Unreal's MegaLights at all its scalability levels (`r.MegaLights.DownsampleFactor` 2, `NumSamplesPerPixel` 4).
+ *   `high` once sampled every pixel twice (2 rays a pixel): 4.7 of a 37 ms Ultra frame in the Night City bench, for
+ *   twice Unreal's budget. `high` keeps its longer traces, larger lists and wider denoise.
  */
 export const MANY_LIGHTS_TIERS: Readonly<Record<ManyLightsLevel, ManyLightsTier>> = Object.freeze({
   low: Object.freeze({ sampleStride: 2, samples: 2, sharedRays: true, screenSteps: 12, screenStepsWithField: 8, listLights: 8, gridLights: 8, spatialTaps: 8, fog: "nearest", volumeSamples: 0, sizedForLights: 500, cellLights: 32, poolPerCell: 16 }),
   medium: Object.freeze({ sampleStride: 2, samples: 4, sharedRays: false, screenSteps: 16, screenStepsWithField: 8, listLights: 16, gridLights: 16, spatialTaps: 8, fog: "sampled", volumeSamples: 1, sizedForLights: 1000, cellLights: 64, poolPerCell: 24 }),
-  high: Object.freeze({ sampleStride: 1, samples: 2, sharedRays: false, screenSteps: 24, screenStepsWithField: 12, listLights: 16, gridLights: 32, spatialTaps: 12, fog: "sampled", volumeSamples: 2, sizedForLights: 2000, cellLights: 128, poolPerCell: 48 }),
+  high: Object.freeze({ sampleStride: 2, samples: 4, sharedRays: false, screenSteps: 24, screenStepsWithField: 12, listLights: 16, gridLights: 32, spatialTaps: 12, fog: "sampled", volumeSamples: 2, sizedForLights: 2000, cellLights: 128, poolPerCell: 48 }),
 } as const satisfies Record<ManyLightsLevel, ManyLightsTier>);
 
 /** The settings of a tier's `manyLights` quality, or null at `off`. */
