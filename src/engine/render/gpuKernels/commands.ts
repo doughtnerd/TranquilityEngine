@@ -13,7 +13,8 @@ import { BUFFER, type GpuBuffer, type GpuDevice } from "./webgpu";
 // The few WebGPU encoder methods used (the DOM lib in this TypeScript has none).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface GpuEncoder {
-  beginComputePass(): any;
+  /** `label` names the pass in GPU captures and timings. */
+  beginComputePass(descriptor?: { label?: string }): any;
   copyBufferToBuffer(source: GpuBuffer, sourceOffset: number, target: GpuBuffer, targetOffset: number, size: number): void;
   copyBufferToTexture(source: unknown, target: unknown, size: readonly number[]): void;
   copyTextureToTexture?(source: unknown, target: unknown, size: readonly number[]): void;

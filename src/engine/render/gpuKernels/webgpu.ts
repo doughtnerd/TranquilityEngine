@@ -204,6 +204,8 @@ export class GpuKernel {
   private readonly layout: unknown;
   private readonly pipelines: ReadonlyMap<string, unknown>;
   private readonly groups = new Map<string, unknown>();
+  /** The pass descriptor, made once: names the kernel's passes in GPU captures and timings. */
+  private readonly passDescriptor: { label: string };
   private isLost = false;
 
   constructor(
@@ -214,6 +216,7 @@ export class GpuKernel {
     this.ready = c.ready;
     this.layout = c.layout;
     this.pipelines = c.pipelines;
+    this.passDescriptor = { label: spec.label };
     device.lost?.then(() => {
       this.isLost = true;
     });
@@ -254,7 +257,7 @@ export class GpuKernel {
    */
   encode(encoder: Pick<GpuEncoder, "beginComputePass">, group: unknown, dispatches: readonly GpuDispatch[]): void {
     if (this.isLost) return;
-    const pass = encoder.beginComputePass();
+    const pass = encoder.beginComputePass(this.passDescriptor);
     // No tuple per dispatch (ADR 0783's passes record every frame and allocate nothing): `dispatchGroups` inline.
     for (let i = 0; i < dispatches.length; i++) {
       const d = dispatches[i]!;

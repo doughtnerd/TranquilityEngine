@@ -1194,3 +1194,13 @@ Measured Ultra with the CPU occlusion off (the GPU depth test of ADR 0740 still 
 recording than its gather costs. Replacing it with a GPU depth-pyramid test read back a frame late would add GPU time
 to a frame that is now GPU-bound, to remove ~1 ms of CPU the GPU already hides: not built. Merging static props into
 bigger HLOD groups (fewer per-group walks) is likewise CPU-only and left for when the CPU is the limit again.
+
+## 2026-12-18: GPU breakdown at Ultra, and what the knobs buy
+
+Kernel passes are now labelled (`GpuKernel` passes its spec's label), so captures and timestamp queries name them.
+Ultra, Night City path, 1920 × 1080, GPU 26.0 ms: GI 7.5 (world probe trace 2.0, voxel lighting 1.5, screen probe
+trace 1.7, gather 1.3), many lights 5.5 (sampling 1.6, denoise 1.5, shade 1.3, grid 0.55), opaque 1.9, transparent
+1.2, fog 1.8, planar views 1.6 + their tile masks 0.5, TAA 1.2, SSAO 0.9. Measured, not taken: 8 × 8 tile thread
+order in the many-lights screen kernels (no gain: they are ALU-bound); grid candidates 32 -> 16 (-0.55 ms); voxel
+relight every 8/16/32/32 frames (-0.4 ms); spatial taps 12 -> 8 (-0.06 ms); voxel lights 4 -> 2 (-0.1 ms). Each
+pass costs about what its Unreal or Godot counterpart does; larger cuts are quality choices for the owner.
