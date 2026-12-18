@@ -12,6 +12,7 @@
  */
 import type { Camera as BabylonCamera } from "@babylonjs/core/Cameras/camera.js";
 import { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/clusteredLightContainer.js";
+import { cullClusteredLights } from "./clusteredLightCulling";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
 import type { Light as BabylonLight } from "@babylonjs/core/Lights/light.js";
@@ -1007,6 +1008,7 @@ export class BabylonLighting implements LightingContributions {
       this.clusterless = true;
       return null;
     }
+    cullClusteredLights(container); // each view lists only the lights reaching into it
     this.cluster = container;
     return container;
   }
