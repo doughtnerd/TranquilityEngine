@@ -26,8 +26,19 @@
  *
  * **Refresh** (§1.1, HDRP's Realtime Mode): `everyFrame` draws every frame for the first `PLANAR_EVERY_FRAME` ranks,
  * every other frame after (`planarRendersOnFrame`); `onEnable` once each time the probe turns on; `onDemand` when
- * `capture()` is called. A probe newly given a slot draws at once (it has no image there yet). A kept view is read
+ * `capture()` is called. A plane group newly given a slot draws at once (it has no image there yet). A kept view is read
  * through the view-projection it was drawn with, so it stays on the mirror while the camera moves.
+ *
+ * **One view per plane** (Unreal's planar reflection is per plane): live probes whose mirrors coincide (normals within
+ * `COPLANAR_NORMAL`, plane offsets within `COPLANAR_DISTANCE`) and whose view settings match (`far`, `cullingMask`,
+ * `clipOffset`, `resolution`, `refresh`) form one *plane group* and share one view, drawn once. Every member in view is
+ * still a receiver record of its own (its rectangle, influence, intensity and roughness), all reading that view's slot
+ * and view-projection. The tier's `planarReflections` counts views, so planes; a group ranks as its best member. An
+ * `onEnable` or `onDemand` group draws again when any member turns on or asks.
+ *
+ * **Receivers** (§6.6) are found incrementally, as Unreal and Godot update only what is dirty: a mesh's slabs are
+ * tested again only when its world bounds change or a probe's slab does, and each probe's list of meshes meeting it is
+ * rebuilt only when one of those answers (or the scene's mesh list) changes.
  *
  * **The atlas**: one slot per view, one sampler for every probe, so receivers stay inside WebGL2's sixteen. One or two
  * columns (three and four views make a 2 × 2 grid: four full-size 4K views fit in 8192); each slot padded to a multiple
@@ -76,7 +87,7 @@ import {
   type PlanarSlab,
   type Plane,
 } from "../planarReflection";
-import { packPlanarProbe, PLANAR_MAX_VIEWS, type PlanarProbeUniforms } from "../planarSample";
+import { packPlanarProbe, PLANAR_MAX_PROBES, PLANAR_MAX_VIEWS, type PlanarProbeUniforms } from "../planarSample";
 import type { CameraView } from "./cameraView";
 import type { BabylonFeature } from "./feature";
 import { provideFramePasses, type FramePassContext, type FramePassTasks, type PlanarDebugCamera, type PlanarFramePasses, type PlanarView } from "./framePasses";
@@ -91,6 +102,13 @@ import { renderSpace } from "../renderOrigin";
 const RETIRE_FRAMES = 3;
 /** Task indices of the views: past any camera's (`render${i}` names stay unique; none is the main object renderer). */
 const VIEW_INDEX_BASE = 1000;
+
+/** Coplanar probes share a view (§ One view per plane): normals this close per component, and… */
+const COPLANAR_NORMAL = 1e-4;
+/** …plane offsets this close, metres. */
+const COPLANAR_DISTANCE = 1e-3;
+/** Most live probes whose receivers are tracked incrementally (one bit each); past it every mesh is tested each frame. */
+const MASK_PROBES = 31;
 
 const FULL_VIEWPORT = new Viewport(0, 0, 1, 1);
 const TRANSPARENT = new Color4(0, 0, 0, 0);
@@ -143,16 +161,50 @@ interface ProbeState {
   readonly slab: { worldToLocal: Float32Array; halfWidth: number; halfHeight: number; influenceDepth: number };
   /** The visible meshes whose bounds meet its slab this frame (its receivers; the list kept, refilled). */
   readonly receivers: AbstractMesh[];
+  /** Every mesh whose bounds meet its slab, in the scene's order (kept; rebuilt only when a mesh's answer changes). */
+  readonly meets: AbstractMesh[];
+  /** The slab `meets` was found for: `worldToLocal`, half width, half height, influence depth. */
+  readonly tested: Float64Array;
+  /** Its index in the frame's live list, and its plane group (live probes only). */
+  index: number;
+  group: PlaneGroup | null;
+}
+
+/** Live probes that share one mirrored view (§ One view per plane): the first in the World's order leads. */
+interface PlaneGroup {
+  leader: ProbeState;
+  readonly members: ProbeState[];
+}
+
+/** What the receiver search keeps per mesh (§6.6). */
+interface MeshState {
+  readonly mesh: AbstractMesh;
+  /** The world bounds last tested (min x, y, z, max x, y, z). */
+  x0: number;
+  y0: number;
+  z0: number;
+  x1: number;
+  y1: number;
+  z1: number;
+  /** The probe epoch it was tested in (-1: never), and the live probes whose slab it meets (bit j: live probe j). */
+  epoch: number;
+  mask: number;
+  /** Its planar-receiver flag is on. */
+  flagged: boolean;
+  /** The sweep it was last seen in. */
+  seen: number;
 }
 
 /** A view slot of one camera: its tasks and what it holds. */
 interface Slot {
   readonly index: number;
   readonly camera: PlanarCamera;
+  /** The plane group's leader it holds the view of (the key a group keeps its slot by), and the group this frame. */
   probe: ProbeState | null;
+  group: PlaneGroup | null;
   /** Its texels in the atlas hold the probe's view (drawn at least once since it was given the slot or the atlas was made). */
   valid: boolean;
-  /** `probe.enables` and `_captureRequests` when it was last drawn. */
+  /** Its group's summed `enables` and `_captureRequests` when it was last drawn. */
   drawnEnables: number;
   drawnRequests: number;
   /** Ranked this frame, at `rank`. */
@@ -186,7 +238,9 @@ interface CameraPlanar {
   height: number;
   mips: number;
   compose: FrameGraphPlanarComposeTask | null;
+  /** Per plane group (ranked), and per live probe (what each member's group candidate is chosen from). */
   readonly candidates: { inView: boolean; facesCamera: boolean; screenArea: number; receiverShare: number }[];
+  readonly probeCandidates: { inView: boolean; facesCamera: boolean; screenArea: number; receiverShare: number }[];
   readonly rank: number[];
   receiver: PlanarReceiverView;
   /** The frame it was last asked for views (a camera not asked any more is dropped). */
@@ -334,6 +388,17 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
   private readonly retiring: { thing: { dispose(): void }; frames: number }[] = [];
   /** Meshes whose planar-receiver flag is on. */
   private readonly flagged = new Set<AbstractMesh>();
+  /** The live probes' plane groups (kept; the first `groupCount` are this frame's). */
+  private readonly groups: PlaneGroup[] = [];
+  private groupCount = 0;
+  /** The receiver search's state per mesh, and by the mesh's index in the scene's list (the steady frame's lookup). */
+  private readonly meshStates = new Map<AbstractMesh, MeshState>();
+  private readonly meshOrder: (MeshState | undefined)[] = [];
+  /** Bumped when the live probes or a slab change: every mesh is tested again. */
+  private probeEpoch = 0;
+  /** The live probes `probeEpoch` was taken for. */
+  private readonly tested: ProbeState[] = [];
+  private sweep = 0;
   private readonly unprovide: () => void;
   private frame = 0;
 
@@ -356,7 +421,20 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
       let s = this.probes.get(p);
       if (!s) {
         const worldToLocal = new Float32Array(16);
-        s = { component: p, live: false, enables: 0, worldToLocal, plane: [0, 0, 1, 0], corners: new Float32Array(12), slab: { worldToLocal, halfWidth: 0, halfHeight: 0, influenceDepth: 0 }, receivers: [] };
+        s = {
+          component: p,
+          live: false,
+          enables: 0,
+          worldToLocal,
+          plane: [0, 0, 1, 0],
+          corners: new Float32Array(12),
+          slab: { worldToLocal, halfWidth: 0, halfHeight: 0, influenceDepth: 0 },
+          receivers: [],
+          meets: [],
+          tested: new Float64Array(19).fill(NaN),
+          index: -1,
+          group: null,
+        };
         this.probes.set(p, s);
       }
       const live = p.isActiveAndEnabled && p.size.x > 0 && p.size.y > 0;
@@ -364,8 +442,10 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
       s.live = live;
       if (!live) continue;
       this.place(s, renderSpace(world).matrix(world, p.node.entity), p.node.entity * 16); // ADR 0786 §3.2: render space
+      s.index = this.live.length;
       this.live.push(s);
     }
+    this.groupProbes();
     setPlanarReceivers(this.scene, this.live.length > 0);
     this.flagReceivers();
     // A camera not asked for views since the last sync has no planar views any more.
@@ -421,31 +501,142 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     }
   }
 
+  /** The live probes' plane groups (§ One view per plane), in the World's order of their leaders. */
+  private groupProbes(): void {
+    const live = this.live, groups = this.groups;
+    let count = 0;
+    for (let j = 0; j < live.length; j++) {
+      const s = live[j];
+      let g: PlaneGroup | null = null;
+      for (let i = 0; i < count && !g; i++) if (sharesView(groups[i].leader, s)) g = groups[i];
+      if (!g) {
+        g = groups[count] ??= { leader: s, members: [] };
+        g.leader = s;
+        g.members.length = 0;
+        count++;
+      }
+      g.members.push(s);
+      s.group = g;
+    }
+    for (let i = count; i < groups.length; i++) groups[i].members.length = 0; // no stale probes held
+    this.groupCount = count;
+  }
+
   /**
    * §6.6: the planar-receiver geometry flag on each mesh whose bounds meet a live probe's slab; and each probe's
-   * receivers (§1.5), the visible ones of them, which its receiver share is measured over.
+   * receivers (§1.5), the visible ones of them, which its receiver share is measured over. Incremental: a mesh is
+   * tested again only when its world bounds or a slab changed, and the probes' lists rebuilt only when an answer did.
    */
   private flagReceivers(): void {
-    for (let j = 0; j < this.live.length; j++) this.live[j].receivers.length = 0;
-    if (this.live.length === 0 && this.flagged.size === 0) return;
+    const live = this.live;
+    for (let j = 0; j < live.length; j++) live[j].receivers.length = 0;
+    if (live.length === 0 && this.flagged.size === 0) return;
+    if (live.length > MASK_PROBES) {
+      this.flagEveryMesh();
+      return;
+    }
+    // The probes changed (one came or went, or a slab moved): every mesh is tested again.
+    let probesChanged = live.length !== this.tested.length;
+    for (let j = 0; j < live.length; j++) {
+      const s = live[j];
+      if (this.tested[j] !== s) probesChanged = true;
+      if (sameSlab(s)) continue;
+      probesChanged = true;
+    }
+    if (probesChanged) {
+      this.probeEpoch++;
+      this.tested.length = live.length;
+      for (let j = 0; j < live.length; j++) this.tested[j] = live[j];
+    }
+    const epoch = this.probeEpoch;
+    const sweep = ++this.sweep;
+    const meshes = this.scene.meshes;
+    const order = this.meshOrder;
+    let listChanged = probesChanged || order.length !== meshes.length;
+    let answersChanged = listChanged;
+    for (let i = 0; i < meshes.length; i++) {
+      const mesh = meshes[i];
+      let st = order[i];
+      if (!st || st.mesh !== mesh) {
+        st = this.meshStates.get(mesh);
+        if (!st) {
+          st = { mesh, x0: NaN, y0: NaN, z0: NaN, x1: NaN, y1: NaN, z1: NaN, epoch: -1, mask: 0, flagged: this.flagged.has(mesh), seen: 0 };
+          this.meshStates.set(mesh, st);
+        }
+        order[i] = st;
+        listChanged = true;
+        answersChanged = true;
+      }
+      st.seen = sweep;
+      let mask = 0;
+      if (live.length > 0) {
+        const box = mesh.getBoundingInfo().boundingBox;
+        const lo = box.minimumWorld, hi = box.maximumWorld;
+        if (st.epoch === epoch && st.x0 === lo.x && st.y0 === lo.y && st.z0 === lo.z && st.x1 === hi.x && st.y1 === hi.y && st.z1 === hi.z) mask = st.mask;
+        else {
+          BOX_MIN[0] = st.x0 = lo.x;
+          BOX_MIN[1] = st.y0 = lo.y;
+          BOX_MIN[2] = st.z0 = lo.z;
+          BOX_MAX[0] = st.x1 = hi.x;
+          BOX_MAX[1] = st.y1 = hi.y;
+          BOX_MAX[2] = st.z1 = hi.z;
+          st.epoch = epoch;
+          for (let j = 0; j < live.length; j++) if (takesProbe(live[j].slab as PlanarSlab, BOX_MIN, BOX_MAX)) mask |= 1 << j;
+          if (mask !== st.mask) answersChanged = true;
+        }
+      }
+      st.mask = mask;
+      const takes = mask !== 0;
+      if (takes === st.flagged) continue;
+      st.flagged = takes;
+      setMeshGeometryFlag(mesh, GEOMETRY_FLAG_PLANAR_RECEIVER, takes);
+      if (takes) this.flagged.add(mesh);
+      else this.flagged.delete(mesh);
+    }
+    if (listChanged) {
+      // Meshes gone from the scene: their state goes (a mesh added again starts from its flag).
+      order.length = meshes.length;
+      for (const [mesh, st] of this.meshStates) if (st.seen !== sweep) this.meshStates.delete(mesh);
+    }
+    if (answersChanged) {
+      for (let j = 0; j < live.length; j++) live[j].meets.length = 0;
+      for (let i = 0; i < meshes.length; i++) {
+        const mask = order[i]!.mask;
+        if (mask === 0) continue;
+        for (let j = 0; j < live.length; j++) if (mask & (1 << j)) live[j].meets.push(meshes[i]);
+      }
+    }
+    // This frame's receivers: the ones shown now.
+    for (let j = 0; j < live.length; j++) {
+      const s = live[j], meets = s.meets;
+      for (let i = 0; i < meets.length; i++) {
+        const mesh = meets[i];
+        if (mesh.isEnabled() && mesh.isVisible && mesh.visibility > 0) s.receivers.push(mesh);
+      }
+    }
+  }
+
+  /** `flagReceivers` without its kept answers: every mesh against every slab (more live probes than mask bits). */
+  private flagEveryMesh(): void {
+    this.tested.length = 0; // the incremental path starts again when it can
+    this.meshOrder.length = 0;
+    this.meshStates.clear();
     const meshes = this.scene.meshes;
     for (let i = 0; i < meshes.length; i++) {
       const mesh = meshes[i];
       let takes = false;
-      if (this.live.length > 0) {
-        const box = mesh.getBoundingInfo().boundingBox;
-        BOX_MIN[0] = box.minimumWorld.x;
-        BOX_MIN[1] = box.minimumWorld.y;
-        BOX_MIN[2] = box.minimumWorld.z;
-        BOX_MAX[0] = box.maximumWorld.x;
-        BOX_MAX[1] = box.maximumWorld.y;
-        BOX_MAX[2] = box.maximumWorld.z;
-        const shown = mesh.isEnabled() && mesh.isVisible && mesh.visibility > 0;
-        for (let j = 0; j < this.live.length; j++) {
-          if (!takesProbe(this.live[j].slab as PlanarSlab, BOX_MIN, BOX_MAX)) continue;
-          takes = true;
-          if (shown) this.live[j].receivers.push(mesh);
-        }
+      const box = mesh.getBoundingInfo().boundingBox;
+      BOX_MIN[0] = box.minimumWorld.x;
+      BOX_MIN[1] = box.minimumWorld.y;
+      BOX_MIN[2] = box.minimumWorld.z;
+      BOX_MAX[0] = box.maximumWorld.x;
+      BOX_MAX[1] = box.maximumWorld.y;
+      BOX_MAX[2] = box.maximumWorld.z;
+      const shown = mesh.isEnabled() && mesh.isVisible && mesh.visibility > 0;
+      for (let j = 0; j < this.live.length; j++) {
+        if (!takesProbe(this.live[j].slab as PlanarSlab, BOX_MIN, BOX_MAX)) continue;
+        takes = true;
+        if (shown) this.live[j].receivers.push(mesh);
       }
       if (takes === this.flagged.has(mesh)) continue;
       setMeshGeometryFlag(mesh, GEOMETRY_FLAG_PLANAR_RECEIVER, takes);
@@ -458,7 +649,7 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
 
   request(view: CameraView, index: number): PlanarRequest | null {
     const tier = Graphics.tier;
-    const views = Math.min(tier.planarReflections | 0, this.live.length, PLANAR_MAX_VIEWS);
+    const views = Math.min(tier.planarReflections | 0, this.groupCount, PLANAR_MAX_VIEWS);
     if (views <= 0) return null;
     let scale = 0;
     for (let i = 0; i < this.live.length; i++) {
@@ -595,21 +786,29 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     const views = c.views;
     let count = 0;
     const receiver = c.receiver;
+    const seen = c.probeCandidates;
     for (let k = 0; k < views; k++) {
       const slot = slots[k];
-      const probe = slot.probe;
-      if (slot.ranked && probe) {
-        const p = probe.component;
+      const group = slot.group;
+      if (slot.ranked && group) {
+        // Each member in view is a record of its own, all reading the slot's view (§ One view per plane).
         const u = slot.uniforms;
-        u.intensity = p.intensity;
-        u.maxRoughness = p.maxRoughness;
-        u.influenceDepth = probe.slab.influenceDepth;
-        u.halfWidth = probe.slab.halfWidth;
-        u.halfHeight = probe.slab.halfHeight;
-        u.maxMip = p.roughReflections ? c.mips - 1 : 0;
-        for (let i = 0; i < 16; i++) u.worldToLocal[i] = probe.worldToLocal[i];
-        for (let i = 0; i < 4; i++) u.plane[i] = probe.plane[i];
-        packPlanarProbe(receiver.data, count++, u);
+        const members = group.members;
+        for (let i = 0; i < members.length && count < PLANAR_MAX_PROBES; i++) {
+          const probe = members[i];
+          const cand = seen[probe.index];
+          if (!cand || !cand.inView || !cand.facesCamera) continue;
+          const p = probe.component;
+          u.intensity = p.intensity;
+          u.maxRoughness = p.maxRoughness;
+          u.influenceDepth = probe.slab.influenceDepth;
+          u.halfWidth = probe.slab.halfWidth;
+          u.halfHeight = probe.slab.halfHeight;
+          u.maxMip = p.roughReflections ? c.mips - 1 : 0;
+          for (let j = 0; j < 16; j++) u.worldToLocal[j] = probe.worldToLocal[j];
+          for (let j = 0; j < 4; j++) u.plane[j] = probe.plane[j];
+          packPlanarProbe(receiver.data, count++, u);
+        }
       }
       if (slot.clear) slot.clear.disabled = !slot.draws;
       if (slot.cull) slot.cull.disabled = !slot.draws;
@@ -642,30 +841,37 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     const vp = camera.getTransformationMatrix().m;
     const eye = camera.globalPosition;
 
-    // §1.5: the candidates as this camera sees them.
+    // §1.5: the probes as this camera sees them, and each plane group as its best member.
+    const seen = c.probeCandidates;
+    while (seen.length < live.length) seen.push({ inView: false, facesCamera: false, screenArea: 0, receiverShare: 1 });
+    for (let j = 0; j < live.length; j++) see(live[j], vp, eye, seen[j]);
+    const groups = this.groups, groupCount = this.groupCount;
     const cands = c.candidates;
-    while (cands.length < live.length) cands.push({ inView: false, facesCamera: false, screenArea: 0, receiverShare: 1 });
-    for (let j = 0; j < live.length; j++) see(live[j], vp, eye, cands[j]);
-    for (let j = live.length; j < cands.length; j++) cands[j].inView = false; // probes gone since: never ranked
+    while (cands.length < groupCount) cands.push({ inView: false, facesCamera: false, screenArea: 0, receiverShare: 1 });
+    for (let i = 0; i < groupCount; i++) bestOf(groups[i], seen, cands[i]);
+    for (let j = groupCount; j < cands.length; j++) cands[j].inView = false; // groups gone since: never ranked
     const ranked = rankProbes(cands as readonly PlanarCandidate[], views, c.rank);
 
-    // Slots: a ranked probe keeps the slot it holds; the others take a slot no ranked probe holds.
+    // Slots: a ranked group keeps the slot it holds (by its leader); the others take a slot no ranked group holds.
     for (let k = 0; k < views; k++) {
       slots[k].ranked = false;
       slots[k].draws = false;
+      slots[k].group = null;
     }
     for (let r = 0; r < ranked; r++) {
-      const probe = live[c.rank[r]];
+      const group = groups[c.rank[r]];
       for (let k = 0; k < views; k++) {
-        if (slots[k].probe === probe) {
+        if (slots[k].probe === group.leader) {
           slots[k].ranked = true;
           slots[k].rank = r;
+          slots[k].group = group;
           break;
         }
       }
     }
     for (let r = 0; r < ranked; r++) {
-      const probe = live[c.rank[r]];
+      const group = groups[c.rank[r]];
+      const probe = group.leader;
       let held = false;
       for (let k = 0; k < views && !held; k++) held = slots[k].probe === probe && slots[k].ranked;
       if (held) continue;
@@ -677,6 +883,7 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
       if (free < 0) break;
       const slot = slots[free];
       slot.probe = probe;
+      slot.group = group;
       slot.valid = false;
       slot.ranked = true;
       slot.rank = r;
@@ -689,20 +896,29 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     for (let k = 0; k < views; k++) {
       const slot = slots[k];
       const probe = slot.probe;
+      const group = slot.group;
       slot.view.objects = null; // until the frame's visibility chooses its list
-      if (slot.ranked && probe) {
+      if (slot.ranked && probe && group) {
         const p = probe.component;
+        // The group's members share the leader's refresh; any member turning on or asking redraws it.
+        let enables = 0, requests = 0, rough = false;
+        const members = group.members;
+        for (let i = 0; i < members.length; i++) {
+          enables += members[i].enables;
+          requests += members[i].component._captureRequests;
+          if (members[i].component.roughReflections) rough = true;
+        }
         slot.draws =
           !slot.valid ||
-          (p.refresh === "everyFrame" ? planarRendersOnFrame(slot.rank, frame) : p.refresh === "onEnable" ? slot.drawnEnables !== probe.enables : slot.drawnRequests !== p._captureRequests);
+          (p.refresh === "everyFrame" ? planarRendersOnFrame(slot.rank, frame) : p.refresh === "onEnable" ? slot.drawnEnables !== enables : slot.drawnRequests !== requests);
         if (slot.draws) {
           this.aim(slot, probe, camera, engine.isNDCHalfZRange, engine.useReverseDepthBuffer, c);
-          slot.drawnEnables = probe.enables;
-          slot.drawnRequests = p._captureRequests;
+          slot.drawnEnables = enables;
+          slot.drawnRequests = requests;
           // Held from now on: the graph runs this frame once it is asked to update (a frame it skips, while it builds,
           // never reaches here).
           slot.valid = true;
-          if (p.roughReflections && c.mips > 1) mips = true;
+          if (rough && c.mips > 1) mips = true;
           drawn.push(slot.view);
         }
       }
@@ -750,7 +966,7 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
   private cameraFor(camera: TargetCamera): CameraPlanar {
     let c = this.cameras.get(camera);
     if (!c) {
-      c = { camera, slots: [], views: 0, atlas: null, width: 0, height: 0, mips: 1, compose: null, candidates: [], rank: [], receiver: planarReceiverView(this.scene, camera), asked: this.frame, prepared: -1, preparedSync: -1, mipsWanted: false, drawn: [] };
+      c = { camera, slots: [], views: 0, atlas: null, width: 0, height: 0, mips: 1, compose: null, candidates: [], probeCandidates: [], rank: [], receiver: planarReceiverView(this.scene, camera), asked: this.frame, prepared: -1, preparedSync: -1, mipsWanted: false, drawn: [] };
       this.cameras.set(camera, c);
     }
     return c;
@@ -763,6 +979,7 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
         index: k,
         camera: new PlanarCamera(`planar:${c.camera.name}:${k}`, this.scene),
         probe: null,
+        group: null,
         valid: false,
         drawnEnables: -1,
         drawnRequests: -1,
@@ -843,6 +1060,7 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     // Slots past the new count hold nothing.
     for (let k = views; k < c.slots.length; k++) {
       c.slots[k].probe = null;
+      c.slots[k].group = null;
       c.slots[k].valid = false;
       c.slots[k].clear = c.slots[k].cull = null;
       c.slots[k].render = null;
@@ -907,6 +1125,47 @@ function fillVisibility(v: MutableVisibility, camera: PlanarCamera, heightPx: nu
   v.near = camera.minZ;
   v.far = camera.maxZ;
   v.heightPx = Math.max(1, heightPx);
+}
+
+/**
+ * Whether probes `a` and `b` share one mirrored view (§ One view per plane): their planes coincide and every setting
+ * the view is drawn with matches.
+ */
+function sharesView(a: ProbeState, b: ProbeState): boolean {
+  const pa = a.plane, pb = b.plane;
+  if (Math.abs(pa[0] - pb[0]) > COPLANAR_NORMAL || Math.abs(pa[1] - pb[1]) > COPLANAR_NORMAL || Math.abs(pa[2] - pb[2]) > COPLANAR_NORMAL) return false;
+  if (Math.abs(pa[3] - pb[3]) > COPLANAR_DISTANCE) return false;
+  const p = a.component, q = b.component;
+  return p.far === q.far && p.cullingMask === q.cullingMask && p.clipOffset === q.clipOffset && p.resolution === q.resolution && p.refresh === q.refresh;
+}
+
+/** A plane group's candidate: its best member's (in view and facing, the largest area × share; ties: the World's order). */
+function bestOf(group: PlaneGroup, seen: readonly PlanarCandidate[], out: { inView: boolean; facesCamera: boolean; screenArea: number; receiverShare: number }): void {
+  let best: PlanarCandidate | null = null;
+  const members = group.members;
+  for (let i = 0; i < members.length; i++) {
+    const c = seen[members[i].index]!;
+    if (!c.inView || !c.facesCamera) continue;
+    if (!best || c.screenArea * c.receiverShare > best.screenArea * best.receiverShare) best = c;
+  }
+  const from = best ?? seen[group.leader.index]!;
+  out.inView = best !== null;
+  out.facesCamera = from.facesCamera;
+  out.screenArea = from.screenArea;
+  out.receiverShare = from.receiverShare;
+}
+
+/** Whether a probe's slab is the one its receivers were found for; if not, it is taken as found now. */
+function sameSlab(s: ProbeState): boolean {
+  const t = s.tested, w = s.worldToLocal, slab = s.slab;
+  let same = t[16] === slab.halfWidth && t[17] === slab.halfHeight && t[18] === slab.influenceDepth;
+  for (let i = 0; i < 16 && same; i++) same = t[i] === w[i];
+  if (same) return true;
+  for (let i = 0; i < 16; i++) t[i] = w[i];
+  t[16] = slab.halfWidth;
+  t[17] = slab.halfHeight;
+  t[18] = slab.influenceDepth;
+  return false;
 }
 
 /** Scratch for `unit`. */

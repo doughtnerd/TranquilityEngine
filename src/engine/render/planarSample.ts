@@ -43,8 +43,13 @@
  */
 import { fl, shaderSource, type ShaderSource } from "./shaderSource/shaderSource";
 
-/** Most probes one camera renders (the Ultra tier's `planarReflections`). */
+/** Most mirrored views one camera renders (the Ultra tier's `planarReflections`). */
 export const PLANAR_MAX_VIEWS = 4;
+/**
+ * Most probes the receivers read: coplanar probes share one view (Unreal's planar reflection is per plane), each still
+ * a record of its own (its rectangle, influence and roughness), so there may be more records than views.
+ */
+export const PLANAR_MAX_PROBES = 8;
 /** vec4s per probe in `mycoPlanar`. */
 export const PLANAR_VEC4S = 10;
 /** The share of the view (0–1, per side) over which a receiver fades back to its reflection probe at the view's edge. */
@@ -60,7 +65,7 @@ export const PLANAR_MIP_DISTANCE = 0.5;
  */
 export const PLANAR_GAUSSIAN_TAP = 0.75;
 
-/** The uniforms' names (each a vec4; `mycoPlanar` is `PLANAR_MAX_VIEWS * PLANAR_VEC4S` of them). */
+/** The uniforms' names (each a vec4; `mycoPlanar` is `PLANAR_MAX_PROBES * PLANAR_VEC4S` of them). */
 export const PLANAR_INFO_UNIFORM = "mycoPlanarInfo";
 export const PLANAR_PROBES_UNIFORM = "mycoPlanar";
 /** The atlas texture's name. */
@@ -128,7 +133,7 @@ export function packPlanarProbe(out: Float32Array, k: number, u: PlanarProbeUnif
  */
 export const PLANAR_SAMPLE_KSL: ShaderSource = shaderSource(/* KSL */ `
 UNIFORM(KV4, ${PLANAR_INFO_UNIFORM});
-UNIFORM(KV4[${PLANAR_MAX_VIEWS * PLANAR_VEC4S}], ${PLANAR_PROBES_UNIFORM});
+UNIFORM(KV4[${PLANAR_MAX_PROBES * PLANAR_VEC4S}], ${PLANAR_PROBES_UNIFORM});
 GLOBAL(KF, mycoPlanarGain);
 GLOBAL(KV4, mycoPlanarBounds);
 FN(KV4, mycoPlanarLookup, KV3 p, KV3 n, KV3 eye, KF roughness) {
@@ -136,7 +141,7 @@ FN(KV4, mycoPlanarLookup, KV3 p, KV3 n, KV3 eye, KF roughness) {
   VAR(KI, count) = KI(UNI(${PLANAR_INFO_UNIFORM}).x + 0.5);
   VAR(KI, best) = -1;
   VAR(KF, nearest) = 1e30;
-  for (VAR(KI, i) = 0; i < ${PLANAR_MAX_VIEWS}; i++) {
+  for (VAR(KI, i) = 0; i < ${PLANAR_MAX_PROBES}; i++) {
     if (i >= count) { break; }
     VAR(KI, b) = i * ${PLANAR_VEC4S};
     VAR(KV4, pl) = UNI(${PLANAR_PROBES_UNIFORM})[b];

@@ -38,7 +38,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { PlanarReflectionProbe } from "../components";
-import { PLANAR_ATLAS, PLANAR_INFO_UNIFORM, PLANAR_MAX_VIEWS, PLANAR_PROBES_UNIFORM, PLANAR_SAMPLE_KSL, PLANAR_VEC4S } from "../planarSample";
+import { PLANAR_ATLAS, PLANAR_INFO_UNIFORM, PLANAR_MAX_PROBES, PLANAR_PROBES_UNIFORM, PLANAR_SAMPLE_KSL, PLANAR_VEC4S } from "../planarSample";
 import type { RenderFeatureSpec } from "../renderFeatures";
 import { compiledWith } from "./effectDefines";
 import { drawsGeometryOnly } from "./geometryOnly";
@@ -55,7 +55,7 @@ export const PLANAR_SPEC: RenderFeatureSpec = { name: "planarReflections", phase
 
 /** @internal What a camera's receivers read this frame (kept and refilled: nothing allocated per frame). */
 export interface PlanarReceiverView {
-  /** Probes in `data` (0 to `PLANAR_MAX_VIEWS`). */
+  /** Probes in `data` (0 to `PLANAR_MAX_PROBES`). */
   count: number;
   /** `mycoPlanar`'s values (`packPlanarProbe`). */
   readonly data: Float32Array;
@@ -113,7 +113,7 @@ export function warmPlanarReceivers(scene: Scene, warming: boolean): void {
 export function planarReceiverView(scene: Scene, camera: Camera): PlanarReceiverView {
   const s = stateOf(scene);
   let v = s.views.get(camera);
-  if (!v) s.views.set(camera, (v = { count: 0, data: new Float32Array(PLANAR_MAX_VIEWS * PLANAR_VEC4S * 4), width: 1, height: 1, texture: null }));
+  if (!v) s.views.set(camera, (v = { count: 0, data: new Float32Array(PLANAR_MAX_PROBES * PLANAR_VEC4S * 4), width: 1, height: 1, texture: null }));
   return v;
 }
 
@@ -225,7 +225,7 @@ export class MycoPlanarReceiverPlugin extends MycoMaterialPlugin {
     return {
       ubo: [
         { name: PLANAR_INFO_UNIFORM, size: 4, type: "vec4" },
-        { name: PLANAR_PROBES_UNIFORM, size: 4, type: "vec4", arraySize: PLANAR_MAX_VIEWS * PLANAR_VEC4S },
+        { name: PLANAR_PROBES_UNIFORM, size: 4, type: "vec4", arraySize: PLANAR_MAX_PROBES * PLANAR_VEC4S },
       ],
       fragment: "",
     };

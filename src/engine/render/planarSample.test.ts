@@ -6,7 +6,7 @@ import {
   packPlanarProbe,
   PLANAR_EDGE_FADE,
   PLANAR_GAUSSIAN_TAP,
-  PLANAR_MAX_VIEWS,
+  PLANAR_MAX_PROBES,
   PLANAR_MIP_DISTANCE,
   PLANAR_SAMPLE_KSL,
   PLANAR_VEC4S,
@@ -81,10 +81,10 @@ function floorProbe(y: number, over: Partial<PlanarProbeUniforms> = {}, cz = 0):
 
 /** The lookup as JavaScript with `probes` packed as the renderer packs them, an atlas of `w × h` pixels. */
 function lookup(probes: PlanarProbeUniforms[], w = 1024, h = 1024) {
-  const flat = new Float32Array(PLANAR_MAX_VIEWS * PLANAR_VEC4S * 4);
+  const flat = new Float32Array(PLANAR_MAX_PROBES * PLANAR_VEC4S * 4);
   probes.forEach((p, k) => packPlanarProbe(flat, k, p));
   const rows: number[][] = [];
-  for (let i = 0; i < PLANAR_MAX_VIEWS * PLANAR_VEC4S; i++) rows.push(Array.from(flat.subarray(i * 4, i * 4 + 4)));
+  for (let i = 0; i < PLANAR_MAX_PROBES * PLANAR_VEC4S; i++) rows.push(Array.from(flat.subarray(i * 4, i * 4 + 4)));
   const program = PLANAR_SAMPLE_KSL.js({ uniforms: { mycoPlanarInfo: [probes.length, 1 / w, 1 / h, 0], mycoPlanar: rows } });
   const fn = program.fn("mycoPlanarLookup");
   return {
@@ -134,10 +134,10 @@ describe("the planar receivers' lookup (ADR 0785 §1.3)", () => {
 
   it("takes none with no probes, and only the first `count` probes", () => {
     expect(lookup([]).at([0, 0, 0])[3]).toBe(0);
-    const flat = new Float32Array(PLANAR_MAX_VIEWS * PLANAR_VEC4S * 4);
+    const flat = new Float32Array(PLANAR_MAX_PROBES * PLANAR_VEC4S * 4);
     packPlanarProbe(flat, 0, floorProbe(0));
     const rows: number[][] = [];
-    for (let i = 0; i < PLANAR_MAX_VIEWS * PLANAR_VEC4S; i++) rows.push(Array.from(flat.subarray(i * 4, i * 4 + 4)));
+    for (let i = 0; i < PLANAR_MAX_PROBES * PLANAR_VEC4S; i++) rows.push(Array.from(flat.subarray(i * 4, i * 4 + 4)));
     const none = PLANAR_SAMPLE_KSL.js({ uniforms: { mycoPlanarInfo: [0, 1, 1, 0], mycoPlanar: rows } }).fn("mycoPlanarLookup");
     expect((none([0, 0, 0], [0, 1, 0], eye, 0) as number[])[3]).toBe(0);
   });
@@ -198,10 +198,10 @@ describe("the planar receivers' lookup (ADR 0785 §1.3)", () => {
 
   it("blurs a rough read with a Gaussian: four taps ±PLANAR_GAUSSIAN_TAP texels of the level under the mip, one point for a mirror, inside the slot", () => {
     const slot = [0.5, 0.25, 0.5, 0.25];
-    const flat = new Float32Array(PLANAR_MAX_VIEWS * PLANAR_VEC4S * 4);
+    const flat = new Float32Array(PLANAR_MAX_PROBES * PLANAR_VEC4S * 4);
     packPlanarProbe(flat, 0, floorProbe(0, { slot, maxRoughness: 1, halfWidth: 50, halfHeight: 50 }));
     const rows: number[][] = [];
-    for (let i = 0; i < PLANAR_MAX_VIEWS * PLANAR_VEC4S; i++) rows.push(Array.from(flat.subarray(i * 4, i * 4 + 4)));
+    for (let i = 0; i < PLANAR_MAX_PROBES * PLANAR_VEC4S; i++) rows.push(Array.from(flat.subarray(i * 4, i * 4 + 4)));
     const program = PLANAR_SAMPLE_KSL.js({ uniforms: { mycoPlanarInfo: [1, 1 / 512, 1 / 256, 0], mycoPlanar: rows } });
     const at = program.fn("mycoPlanarLookup") as (...a: unknown[]) => number[];
     const tap = program.fn("mycoPlanarTap") as (l: number[], sx: number, sy: number) => number[];
@@ -228,7 +228,7 @@ describe("the planar receivers' lookup (ADR 0785 §1.3)", () => {
 
 describe("packPlanarProbe", () => {
   it("writes probe k's vec4s at k × PLANAR_VEC4S and nothing else", () => {
-    const out = new Float32Array(PLANAR_MAX_VIEWS * PLANAR_VEC4S * 4).fill(-7);
+    const out = new Float32Array(PLANAR_MAX_PROBES * PLANAR_VEC4S * 4).fill(-7);
     const p = floorProbe(1, { intensity: 3, slot: [0.1, 0.2, 0.3, 0.4], maxRoughness: 0.4, mipK: 12, maxMip: 5 });
     packPlanarProbe(out, 2, p);
     const o = 2 * PLANAR_VEC4S * 4;
