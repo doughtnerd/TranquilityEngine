@@ -109,8 +109,15 @@ interface Stamp {
   turn: number;
   /** Whether a bind reads only what stamps and the view cover, and changes no engine state. */
   plain: boolean;
+  /**
+   * A geometry's: its vertex buffers' object and kinds when last listed, so a frame reads them by index rather than by
+   * `for…in` (CPU pass 5). A mesh's: the geometry it was last read with and that geometry's stamp.
+   */
+  owner: object | null;
+  kinds: string[];
+  geometry: Stamp | null;
 }
-const stamp = (): Stamp => ({ values: [], count: 0, version: 0, frame: -1, turn: -1, plain: true });
+const stamp = (): Stamp => ({ values: [], count: 0, version: 0, frame: -1, turn: -1, plain: true, owner: null, kinds: [], geometry: null });
 
 /** The values of the stamp being taken. */
 let values: unknown[] = [];
@@ -172,7 +179,17 @@ const reflection = (r: BaseTexture | null): void => {
   vector(box.boundingBoxPosition);
   vector(box.boundingBoxSize);
   const p = r.sphericalPolynomial;
-  if (p) for (const v of [p.x, p.y, p.z, p.xx, p.yy, p.zz, p.xy, p.yz, p.zx]) vector(v);
+  if (!p) return;
+  // One by one: an array literal here was made each read.
+  vector(p.x);
+  vector(p.y);
+  vector(p.z);
+  vector(p.xx);
+  vector(p.yy);
+  vector(p.zz);
+  vector(p.xy);
+  vector(p.yz);
+  vector(p.zx);
 };
 
 // --- materials ------------------------------------------------------------------------------------------------------
@@ -183,7 +200,7 @@ function plainMaterial(material: PBRBaseMaterial): boolean {
   if (material.detailMap.isEnabled) return false;
   if (material.subSurface.isScatteringEnabled) return false;
   const plugins = activePlugins(material);
-  if (plugins) for (const p of plugins) if (!p.keptValues && !BABYLON_PLUGINS.has(p.name)) return false;
+  if (plugins) for (let i = 0; i < plugins.length; i++) if (!plugins[i]!.keptValues && !BABYLON_PLUGINS.has(plugins[i]!.name)) return false;
   return true;
 }
 
@@ -327,12 +344,22 @@ function materialShape(material: PBRBaseMaterial): void {
 
 // --- meshes ---------------------------------------------------------------------------------------------------------
 
-/** What every draw of a geometry reads of it: read once a frame however many meshes and submeshes share it. */
-function geometryValues(geometry: Geometry): void {
+/**
+ * What every draw of a geometry reads of it: read once a frame however many meshes and submeshes share it. Its buffers
+ * are read by the kinds listed when its buffer object was new: a kind removed or replaced reads as a changed buffer, and
+ * one added (Babylon's `setVerticesBuffer`) marks its meshes' defines dirty, which no replay or kept bind passes.
+ */
+function geometryValues(geometry: Geometry, g: Stamp): void {
   put(geometry.getIndexBuffer()?.underlyingResource);
   const buffers = geometry._vertexBuffers;
-  for (const kind in buffers) {
-    const buffer = buffers[kind];
+  const kinds = g.kinds;
+  if (g.owner !== buffers) {
+    g.owner = buffers;
+    kinds.length = 0;
+    for (const kind in buffers) kinds.push(kind);
+  }
+  for (let i = 0; i < kinds.length; i++) {
+    const buffer = buffers[kinds[i]!];
     put(buffer); // it stands for its offset, stride and format, which never change
     put(buffer?.effectiveBuffer?.underlyingResource);
   }
@@ -433,15 +460,11 @@ export function stampsOf(material: PBRBaseMaterial, subMesh: SubMesh, engine: { 
   return { material, subMesh, scene, pass, materialStamps: materialStampsOf(material), meshStamp: meshStampOf(subMesh), sceneStamp: sceneStampOf(scene, pass) };
 }
 
-/** The stamp of a geometry, read at most once a frame. */
-function geometryStamp(geometry: Geometry | null, frame: number, turn: number): Stamp | null {
+/** The stamp of a geometry. */
+function geometryStampOf(geometry: Geometry | null): Stamp | null {
   if (!geometry) return null;
   let g = geometries.get(geometry);
   if (!g) geometries.set(geometry, (g = stamp()));
-  if (begin(g, frame, turn)) {
-    geometryValues(geometry);
-    end(g, true);
-  }
   return g;
 }
 
@@ -464,8 +487,17 @@ function read(out: DrawStamp, ms: MaterialStamps, d: Stamp, s: Stamp, material: 
   }
   if (!s.plain) return false;
   if (d.frame !== frame || d.turn !== turn) {
-    // The geometry's first: a stamp is read whole before the next begins.
-    const g = geometryStamp(mesh.geometry as unknown as Geometry | null, frame, turn);
+    // The geometry's first (a stamp is read whole before the next begins), its stamp kept on the mesh's while the mesh keeps it.
+    const geometry = mesh.geometry as unknown as Geometry | null;
+    if (d.owner !== geometry) {
+      d.owner = geometry;
+      d.geometry = geometryStampOf(geometry);
+    }
+    const g = d.geometry;
+    if (g && begin(g, frame, turn)) {
+      geometryValues(geometry!, g);
+      end(g, true);
+    }
     begin(d, frame, turn);
     meshValues(subMesh, mesh, material, g);
     end(d, true);

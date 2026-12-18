@@ -107,12 +107,12 @@ export class VisibilityMembership {
   /** ADR 0793: where the steady frames read the change logs from, and the model loads last seen. */
   private movedRead = -1;
   private changesRead = -1;
+  /** ADR 0799: where the steady frames read `LODGroup._changes` from. */
+  private settingsRead = -1;
   private loadsSeen = -1;
   /** Members by the node they draw at, and `LODGroup` groups by theirs (made at each rebuild). */
   private readonly byEntity = new Map<number, MemberEntry[]>();
   private readonly groupsByEntity = new Map<number, GroupEntry[]>();
-  /** The live `LODGroup` groups (their settings are read each frame). */
-  private owned: GroupEntry[] = [];
   /** Members a steady frame reads anyway: other member types, and models not loaded (made at each full frame). */
   private readonly polled: MemberEntry[] = [];
   /** A steady frame's marked groups, and its stamp. */
@@ -264,9 +264,8 @@ export class VisibilityMembership {
       else this.byEntity.set(m.entity, [m]);
     }
     this.groupsByEntity.clear();
-    this.owned = this.groupList.filter((g) => g.owner !== null);
-    for (const g of this.owned) {
-      if (g.entity < 0) continue;
+    for (const g of this.groupList) {
+      if (g.owner === null || g.entity < 0) continue;
       const list = this.groupsByEntity.get(g.entity);
       if (list) list.push(g);
       else this.groupsByEntity.set(g.entity, [g]);
@@ -346,8 +345,8 @@ export class VisibilityMembership {
    * ADR 0793: a steady frame (no membership rebuild, no rebase, no model load started or settled, and the change logs
    * still hold everything since the last frame) looks only at the groups whose nodes moved (`World._moved`), whose
    * renderers reported a change (`MeshRenderer._changes`) or whose members' meshes it can't be told about (other member
-   * types, models still loading), and at each `LODGroup`'s settings, as Unreal's primitives update their bounds when
-   * `MarkRenderTransformDirty` says so. Any other frame reads every group.
+   * types, models still loading), and (ADR 0799) whose `LODGroup` reported a write, as Unreal's primitives update their
+   * bounds when `MarkRenderTransformDirty` says so. Any other frame reads every group.
    */
   private fillInput(rebuilt: boolean): void {
     this.grow(this.groupCount);
@@ -358,13 +357,14 @@ export class VisibilityMembership {
     const space = renderSpace(world);
     const rebased = space.frame.epoch !== this.origin;
     this.origin = space.frame.epoch;
-    const moved = world._moved, changes = MeshRenderer._changes, loads = modelLoadVersion();
-    const steady = !rebuilt && !rebased && loads === this.loadsSeen && moved.readable(this.movedRead) && changes.readable(this.changesRead);
+    const moved = world._moved, changes = MeshRenderer._changes, settings = LODGroup._changes, loads = modelLoadVersion();
+    const steady = !rebuilt && !rebased && loads === this.loadsSeen && moved.readable(this.movedRead) && changes.readable(this.changesRead) && settings.readable(this.settingsRead);
     this.loadsSeen = loads;
     if (steady) this.fillChanged(space);
     else this.fillAll(space, rebased);
     this.movedRead = moved.end;
     this.changesRead = changes.end;
+    this.settingsRead = settings.end;
   }
 
   /** Every group's row (`fillInput`'s full frame), and the lists a steady frame reads from. */
@@ -388,9 +388,9 @@ export class VisibilityMembership {
     }
   }
 
-  /** A steady frame's rows: the groups that moved or reported a change, and every `LODGroup`'s settings. */
+  /** A steady frame's rows: the groups that moved, or whose renderers or `LODGroup` reported a change. */
   private fillChanged(space: RenderSpace): void {
-    const stamp = ++this.dirtyStamp;
+    ++this.dirtyStamp;
     const dirty = this.dirty;
     dirty.length = 0;
     const moved = this.world._moved;
@@ -403,15 +403,12 @@ export class VisibilityMembership {
     }
     const changes = MeshRenderer._changes;
     for (let p = this.changesRead; p < changes.end; p++) this.mark(this.members.get(changes.at(p))?.group);
+    // ADR 0799: an `LODGroup` reports its settings' writes, as a renderer does.
+    const settings = LODGroup._changes;
+    for (let p = this.settingsRead; p < settings.end; p++) this.mark(this.groups.get(settings.at(p)));
     const polled = this.polled;
     for (let k = 0; k < polled.length; k++) this.mark(polled[k]!.group);
     for (let k = 0; k < dirty.length; k++) this.fillGroup(dirty[k]!, dirty[k]!.index, false, false, space);
-    // Settings are plain fields, read each frame (no change is reported for them).
-    const owned = this.owned;
-    for (let k = 0; k < owned.length; k++) {
-      const g = owned[k]!;
-      if (g.dirty !== stamp) this.fillOwner(g, g.owner!, g.index, false, false, false);
-    }
   }
 
   /** Group `g` read again this steady frame (once). */
@@ -496,7 +493,7 @@ export class VisibilityMembership {
       g.fadeDuration = duration;
       input.fadeDuration[index] = fade === "crossfade" && Number.isFinite(duration) ? Math.max(0, duration) : 0;
     }
-    // Automatic heights stand until the meshes change; explicit ones are read again (an array edited in place).
+    // Automatic heights stand until the meshes change; explicit ones are read whenever the row is.
     if (owner.levels.length || !g.automatic || meshesChanged) this.fillHeights(g, owner, meshesChanged);
   }
 

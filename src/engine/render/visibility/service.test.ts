@@ -176,7 +176,7 @@ describe("the visibility service", () => {
     void service;
   });
 
-  it("takes in an LODGroup's settings changed after steady frames: size, forced level, levels edited in place, fade", async () => {
+  it("takes in an LODGroup's settings changed after steady frames: size, forced level, levels, fade (ADR 0799: writes, not edits in place)", async () => {
     const { engine, service, group, renderer } = await setup();
     Graphics.quality = "High";
     try {
@@ -195,7 +195,10 @@ describe("the visibility service", () => {
       group.forceLevel = -1;
       engine.step(1 / 60);
       expect(group.currentLevel).toBe(1);
-      group.levels[1] = 0.3; // in place: 0.25 is now below level 1's height
+      group.levels[1] = 0.3; // in place: not reported (as Unity's LODs, applied by SetLODs)
+      engine.step(1 / 60);
+      expect(group.currentLevel).toBe(1);
+      group.levels = [...group.levels]; // assigned: 0.25 is now below level 1's height
       engine.step(1 / 60);
       expect(group.currentLevel).toBe(2);
       expect(service.crossfades(renderer)).toBe(true);

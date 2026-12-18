@@ -325,29 +325,41 @@ export type LodFade = "none" | "crossfade";
  * `lodBias`.
  */
 @component("engine.LODGroup")
-export class LODGroup extends Component {
+export class LODGroup extends Component implements FieldWriteObserver {
+  /**
+   * @internal Groups whose settings changed (ADR 0799, as `MeshRenderer._changes`): a write of any field below. The
+   * visibility membership's steady frames read these rather than every group's settings. Changing `levels` in place
+   * (`g.levels[1] = …`) isn't reported: assign the list, as Unity's `LODGroup.SetLODs` applies it.
+   */
+  static readonly _changes = new ChangeLog<LODGroup>(4096);
+
+  /** @internal A declared accessor field changed: report it. */
+  _fieldChanged(): void {
+    LODGroup._changes.push(this);
+  }
+
   /**
    * Transition heights, descending, one per level (at most 8): level i draws while the screen-relative height is at
    * least `levels[i]`; below the last value the group isn't drawn (a last value of 0 never culls). Empty: automatic,
    * derived from the meshes' measured simplification error and their import settings' `pixelError`.
    */
   @field([Number], { description: "Screen heights (0–1) where each level stops drawing, descending; below the last the group is culled (end with 0 to never cull). Empty: automatic, from the meshes' measured error." })
-  levels: number[] = [];
+  accessor levels: number[] = [];
   /** How a level change looks: at once, or a dithered crossfade over `fadeDuration` (when the quality tier allows it). */
   @field(String, { choices: ["none", "crossfade"], description: "How a level change looks: at once, or a dithered crossfade (when the quality tier allows it)." })
-  fade: LodFade = "crossfade";
+  accessor fade: LodFade = "crossfade";
   /** How long a crossfade lasts, in seconds. */
   @field(Number, { description: "How long a crossfade lasts, in seconds." })
-  fadeDuration = 0.3;
+  accessor fadeDuration = 0.3;
   /** -1 chooses the level automatically; n always draws level n (for debugging). */
   @field(Number, { description: "-1 chooses the level automatically; a level number always draws that level (for debugging)." })
-  forceLevel = -1;
+  accessor forceLevel = -1;
   /**
    * The group's size in world units, the measure the screen height is taken of. 0: automatic, the diagonal of its
    * meshes' combined bounds times the node's largest world scale.
    */
   @field(Number, { description: "The group's size in world units for its screen height. 0: automatic, from its meshes' bounds." })
-  size = 0;
+  accessor size = 0;
 
   /**
    * The level drawn for the main camera (the enabled Camera with the lowest depth), -1 while the group is too small to

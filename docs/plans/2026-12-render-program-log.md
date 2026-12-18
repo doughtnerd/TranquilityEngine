@@ -1167,3 +1167,9 @@ CPU left after 0797: render ~17 ms (draw recording 6.6, extra views 3.1), sync ~
 (occlusion gather 1.9). Lights now report field writes (accessors, as Unreal's `MarkRenderStateDirty`); the rig
 re-mirrors a point, spot or area light only when its version, node, colour, state or the rig's epoch changed. A/B:
 CPU 21.4 -> 20.8 ms, frame 28.7 -> 28.0 ms.
+
+## 2026-12-18: LOD groups report their changes (ADR 0799)
+
+A fresh profile: the membership fill re-read every `LODGroup`'s settings each steady frame (~1 ms, half of it explicit
+levels). They now report writes to `LODGroup._changes` (in-place edits of `levels` need an assignment, as Unity's
+`SetLODs`). Draw stamps read a geometry's buffers by index rather than `for…in`. A/B: frame 29.8 -> 29.3 ms.
