@@ -30,6 +30,7 @@ import { LOD_CULLED, type LodMember, type LodVisibility, type ViewKey, type Visi
 import { cameraView } from "./views";
 import { loadOcclusionCore, type OcclusionCoreLoader } from "./occlusion/core";
 import { OcclusionPass, occlusionRoleWithout, type OcclusionBackoff, type OcclusionDebug, type OcclusionScene, type OcclusionStatsRecord } from "./occlusion/pass";
+import { occlusionWorker, type OcclusionPort, type OcclusionReply, type OcclusionRequest } from "./occlusion/remote";
 import type { EffectiveOcclusionRole } from "./occlusion/role";
 
 export type { OcclusionDebug } from "./occlusion/pass";
@@ -92,6 +93,8 @@ export class VisibilityService {
   /** The World's frame count at the last tick, and whether a renderer selected a view since (`select`). */
   private lastFrame = -1;
   private rendered = false;
+  /** Whether the World steps each frame it's drawn (a playing World): occlusion may then answer a frame late (ADR 0795). */
+  private stepping = false;
   private readonly views = new Map<ViewKey, ViewEntry>();
   /** The same entries as a list, walked by index each gather (a Map's iterator is an object a walk). */
   private readonly viewList: ViewEntry[] = [];
@@ -115,10 +118,14 @@ export class VisibilityService {
   constructor(
     private readonly world: World,
     loadCore: OcclusionCoreLoader = loadOcclusionCore,
+    occlusionPort: () => OcclusionPort<OcclusionReply, OcclusionRequest> | null = occlusionWorker,
   ) {
     const scene = (this.scene = new VisibilityMembership(world, (index) => this.state.forget(index)));
-    this.occlusion = new OcclusionPass(world, loadCore);
+    this.occlusion = new OcclusionPass(world, loadCore, occlusionPort);
     this.occlusionScene = {
+      get version() {
+        return scene.rebuilds;
+      },
       get members() {
         return scene.memberEntries;
       },
@@ -329,6 +336,9 @@ export class VisibilityService {
     const delta = this.lastRealtime >= 0 ? real - this.lastRealtime : 0;
     this.lastRealtime = real;
     const frame = time.frameCount;
+    // A new frame steps; the same frame drawn again doesn't; the same frame gathered again (before it's drawn) keeps it.
+    if (frame !== this.lastFrame) this.stepping = true;
+    else if (this.rendered) this.stepping = false;
     if (delta > 0) this.now += delta;
     else if (frame === this.lastFrame && this.rendered) this.now += 1 / 60; // a World that isn't stepped, drawn again
     // Otherwise the same frame again (the animation gather's `update`, then the one after propagation): no advance.
@@ -399,7 +409,7 @@ export class VisibilityService {
     this.state.clock = this.now;
     selectLevels(view, scene.input, tier, this.state, out, undefined, preview);
     const occluding: Readonly<QualityTier> = view.key === this.depthTested && tier.occlusionBuffer === "high" ? this.coarse(tier) : tier;
-    const occlusion = this.occlusion.run(view, this.occlusionScene, out, v, occluding, this.generation, v.occlusionStats);
+    const occlusion = this.occlusion.run(view, this.occlusionScene, out, v, occluding, this.generation, v.occlusionStats, this.stepping);
     const r = v.result;
     const levels = r.levels as Uint8Array, casters = r.casterLevels as Uint8Array, hidden = r.hidden as Uint8Array, fade = r.fade as Float32Array;
     const fadeLevels = v.fadeLevels, fadeFrom = out.fadeFrom!;

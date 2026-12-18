@@ -1136,3 +1136,10 @@ main-thread bound; GPU work continued anyway. VSM per-view work timed kernel by 
 of it every caster tested against every compose page though only movers take one. `CULL_MOVERS` walks the movers'
 ids: the view's page work 1.37 -> 0.23 ms, GPU sum 28.1 -> 27.2 ms. Tried and dropped: planar views without MSAA
 (GPU unchanged).
+
+## 2026-12-18: occlusion on a worker, one frame behind (ADR 0795)
+
+The visibility stage takes about 8 ms of the main thread at Ultra; the occlusion core's raster and tests are 2.5 ms
+of it and need nothing from the World. A playing World now sends them to a module Worker (arrays transferred) and
+applies last frame's answer, as Unreal's software occlusion does. A/B: frame 32.4 -> 30.1 ms, GPU unchanged, the same
+~1037 groups occluded. Selection and membership stay on the main thread.

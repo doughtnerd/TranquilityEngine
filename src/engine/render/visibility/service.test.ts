@@ -13,6 +13,8 @@ import { occlusionRoleOf, VIEW_EXPIRY_GATHERS, VISIBILITY_SERVICE_ID, visibility
 import { LOD_CULLED, type LodMember, type OcclusionRole } from "./types";
 import { cameraView, makeView } from "./views";
 import { loadOcclusionCore } from "./occlusion/core";
+import { serveOcclusion, type OcclusionPort, type OcclusionReply, type OcclusionRequest } from "./occlusion/remote";
+import { VisibilityService as Service } from "./service";
 import { writeHlodProxyEntry } from "../../models/hlod/proxyFile";
 import { loadMeshes } from "../../scene/models";
 import { cellKey, cellKeyText } from "../../scene/partition/grid";
@@ -462,6 +464,40 @@ describe("occlusion in the visibility service (ADR 0543)", () => {
     expect(stats.culled).toBe(1);
     // Casters are never occlusion-culled: an object hidden from the camera can still cast a visible shadow.
     expect(service.main!.casterLevels[service.slotOf(renderer)]).not.toBe(LOD_CULLED);
+  });
+
+  it("on a stepping World with a worker, applies the answer to last frame's request, and drops it across a cut (ADR 0795)", async () => {
+    Graphics.quality = "High";
+    const { engine, camera, service, group, renderer } = await setup();
+    service.dispose();
+    const channel = new MessageChannel();
+    serveOcclusion(channel.port2 as unknown as OcclusionPort<OcclusionRequest, OcclusionReply>, loadOcclusionCore);
+    const latent = new Service(engine.world, loadOcclusionCore, () => channel.port1 as unknown as OcclusionPort<OcclusionReply, OcclusionRequest>);
+    const hidden = () => latent.main!.hidden[latent.slotOf(renderer)];
+    const answered = () => new Promise((r) => setTimeout(r, 50));
+    try {
+      place(group, 0, 0, 8);
+      wall(4);
+      await stepLoaded(engine);
+      expect(hidden()).toBe(0); // sent; nothing answered yet
+      await answered();
+      engine.step(1 / 60);
+      expect(hidden()).toBe(2);
+      expect(latent.stats(latent.main!.view.key)!.occlusion!.culled).toBe(1);
+      place(camera, 6, 0, 0); // a cut: answers sent from before it aren't applied
+      engine.step(1 / 60);
+      expect(hidden()).toBe(0);
+      await answered();
+      engine.step(1 / 60); // the request in flight at the cut came back: still from before it
+      expect(hidden()).toBe(0);
+      await answered();
+      engine.step(1 / 60);
+      expect(hidden()).toBe(2);
+    } finally {
+      latent.dispose();
+      channel.port1.close();
+      channel.port2.close();
+    }
   });
 
   it("draws what each role, the camera and the tier say it may not hide", async () => {

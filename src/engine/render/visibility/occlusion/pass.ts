@@ -26,6 +26,7 @@ import { sortIndicesDescending } from "../../../core/sortIndices";
 import { effectiveOcclusionRole, type EffectiveOcclusionRole } from "./role";
 import { renderSpace, type RenderOriginFrame } from "../../renderOrigin";
 import { hlodProxiesOf, type HlodProxyDecoded } from "../../hlod/proxies";
+import { OcclusionRemote, occlusionWorker, type OcclusionPort, type OcclusionReply, type OcclusionRequest } from "./remote";
 
 /**
  * One view's last occlusion run for the editor's debug view (ADR 0543 §6): its statistics, the core's buffer and the
@@ -65,6 +66,8 @@ export interface OcclusionGroup {
 
 /** The stage's members and groups this frame. */
 export interface OcclusionScene {
+  /** Grows when members join, leave or change group: group indices hold while it's the same (ADR 0795's answers). */
+  readonly version: number;
   readonly members: readonly OcclusionMember[];
   readonly groups: readonly OcclusionGroup[];
   entryAt(index: number): OcclusionGroup | null;
@@ -97,6 +100,15 @@ interface OccluderCache {
 
 /** Frames of low culling before occlusion pauses, and frames it pauses for (ADR 0543 §4). */
 const BACKOFF_FRAMES = 60;
+
+/**
+ * A worker's answer older than this many gathers isn't applied (ADR 0795), nor one sent from an eye this far away or a
+ * direction this far turned (a camera cut, where Unreal drops its last frame's occlusion too): the view then draws what
+ * selection kept.
+ */
+const ANSWER_AGE = 3;
+const CUT_DISTANCE = 4;
+const CUT_COS = Math.cos((25 * Math.PI) / 180);
 
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
@@ -143,9 +155,17 @@ export class OcclusionPass {
   private lastView: VisibilityView | null = null;
   private lastHeight = 0;
 
+  /** The worker the latent runs use (ADR 0795): undefined until the first, null where there is none. */
+  private remote: OcclusionRemote | null | undefined;
+  /** The last request's occluders and triangles, reported while the next is in flight. */
+  private sentOccluders = 0;
+  private sentTriangles = 0;
+  private readonly forward = new Float64Array(3);
+
   constructor(
     private readonly world: World,
     private readonly loadCore: OcclusionCoreLoader = loadOcclusionCore,
+    private readonly makeWorker: () => OcclusionPort<OcclusionReply, OcclusionRequest> | null = occlusionWorker,
   ) {}
 
   /** Keep (or stop keeping, dropping what was kept) each run for `debug`. */
@@ -173,10 +193,13 @@ export class OcclusionPass {
   /** Forget a view's capture. */
   forget(key: ViewKey): void {
     this.captures.delete(key);
+    this.remote?.forget(key);
   }
 
   dispose(): void {
     this.captures.clear();
+    this.remote?.dispose();
+    this.remote = null;
   }
 
   /**
@@ -184,14 +207,18 @@ export class OcclusionPass {
    * hidden with 2 in `out.hidden` (1 is off-screen). Runs for perspective views that ask for it, on tiers with a buffer,
    * for at most the tier's `occlusionViews` views per frame (the first selected first), unless backed off; until the
    * core has loaded (lazily, here) the view draws unculled. Returns its statistics, or null when it didn't run.
+   *
+   * `latent` (ADR 0795): the World steps and draws every frame, so the view may apply the answer a worker gave to last
+   * frame's request rather than wait for this frame's; where the page has a worker (and debug captures are off) the raster
+   * and tests then leave this thread.
    */
-  run(view: VisibilityView, scene: OcclusionScene, out: SelectionOut, backoff: OcclusionBackoff, tier: Readonly<QualityTier>, frame: number, into: OcclusionStatsRecord): OcclusionStatsRecord | null {
-    const stats = this.occlude(view, scene, out, backoff, tier, frame, into);
+  run(view: VisibilityView, scene: OcclusionScene, out: SelectionOut, backoff: OcclusionBackoff, tier: Readonly<QualityTier>, frame: number, into: OcclusionStatsRecord, latent = false): OcclusionStatsRecord | null {
+    const stats = this.occlude(view, scene, out, backoff, tier, frame, into, latent);
     if (!stats) this.captures.delete(view.key);
     return stats;
   }
 
-  private occlude(view: VisibilityView, scene: OcclusionScene, out: SelectionOut, backoff: OcclusionBackoff, tier: Readonly<QualityTier>, frame: number, into: OcclusionStatsRecord): OcclusionStatsRecord | null {
+  private occlude(view: VisibilityView, scene: OcclusionScene, out: SelectionOut, backoff: OcclusionBackoff, tier: Readonly<QualityTier>, frame: number, into: OcclusionStatsRecord, latent: boolean): OcclusionStatsRecord | null {
     if (!view.occlusion || view.projection !== "perspective" || tier.occlusionBuffer === "off" || tier.occluderBudget <= 0) return null;
     if (this.frame !== frame) {
       this.frame = frame;
@@ -215,6 +242,8 @@ export class OcclusionPass {
       return null;
     }
     this.viewsRun++;
+    const remote = latent && !this.capturing ? this.remoteFor() : null;
+    if (remote) return this.occludeRemote(remote, view, scene, out, backoff, tier, frame, into, width, height);
     core.resize(width, height);
     // The run's start time, kept in the caller's record rather than a local: fewer numbers live across calls.
     into.ms = performance.now();
@@ -252,13 +281,7 @@ export class OcclusionPass {
         culled++;
       }
     }
-    // Back-off: under 10 % culled for 60 frames in a row pauses it for 60, then it retries for one frame.
-    if (culled < 0.1 * Math.max(1, groups.length)) {
-      if (++backoff.lowFrames >= BACKOFF_FRAMES) {
-        backoff.pausedFrames = BACKOFF_FRAMES;
-        backoff.lowFrames = BACKOFF_FRAMES - 1;
-      }
-    } else backoff.lowFrames = 0;
+    backOff(backoff, culled, groups.length);
     // The caller's record, refilled each run (the service keeps one per view); a capture keeps a copy of its own.
     const stats = into;
     stats.occluders = occluders;
@@ -272,6 +295,82 @@ export class OcclusionPass {
       this.captures.set(view.key, { key: view.key, kind: view.kind, stats: { ...stats }, depth: rasterised ? core.depth() : null, culled: boxes, occluders: occluderSlots });
     }
     return stats;
+  }
+
+  /** The worker's runs, made on the first latent run; null where the page has none or its core can't load. */
+  private remoteFor(): OcclusionRemote | null {
+    if (this.remote === undefined) {
+      const port = this.makeWorker();
+      this.remote = port ? new OcclusionRemote(port) : null;
+    }
+    if (this.remote?.unsupported) {
+      this.remote.dispose();
+      this.remote = null;
+    }
+    return this.remote;
+  }
+
+  /**
+   * A latent run (ADR 0795): sends this frame's occluders and occludees to the worker unless the view's last request is
+   * still there, then marks what the latest answer proved hidden, where it still applies (`ANSWER_AGE`, a cut, the same
+   * membership) and the group is still drawn. The request is gathered first: it reads `out.hidden` before the answer
+   * marks it, so what the last answer hid is tested again.
+   */
+  private occludeRemote(remote: OcclusionRemote, view: VisibilityView, scene: OcclusionScene, out: SelectionOut, backoff: OcclusionBackoff, tier: Readonly<QualityTier>, frame: number, into: OcclusionStatsRecord, width: number, height: number): OcclusionStatsRecord {
+    into.ms = performance.now();
+    this.lastView = view;
+    this.lastHeight = height;
+    if (!remote.inFlight(view.key)) {
+      const nc = this.gatherCandidates(view, scene, out, height);
+      sortIndicesDescending(this.candidateOrder, nc, this.candidateSize, this.sortScratch);
+      const n = this.gatherOccluders(tier, false);
+      const ng = n > 0 ? this.gatherOccludees(scene, out) : this.clearOccludees();
+      this.sentOccluders = this.occluderCount;
+      this.sentTriangles = n;
+      if (n > 0 && ng > 0) {
+        const camera = this.camera;
+        camera.near = view.near;
+        camera.far = view.far;
+        camera.sx = view.sx;
+        camera.sy = view.sy;
+        camera.eye = view.position;
+        remote.send(view.key, frame, scene.version, view, camera, width, height, this.occ, n);
+      }
+    }
+    let culled = 0, tested = 0, total = 0;
+    const a = remote.answer(view.key);
+    if (a && a.version === scene.version && frame - a.frame <= ANSWER_AGE && !this.cut(a.eye, a.forward, view)) {
+      tested = a.tested;
+      total = a.m;
+      const hidden = a.hidden, groups = a.groups, oh = out.hidden, ol = out.levels;
+      for (let k = 0; k < a.m; k++) {
+        if (!hidden[k]) continue;
+        const g = groups[k]!;
+        if (oh[g] || ol[g] === LOD_CULLED) continue;
+        oh[g] = 2;
+        culled++;
+      }
+    }
+    backOff(backoff, culled, total);
+    into.occluders = this.sentOccluders;
+    into.triangles = this.sentTriangles;
+    into.tested = tested;
+    into.culled = culled;
+    into.ms = performance.now() - into.ms;
+    return into;
+  }
+
+  /** Whether `view` is a cut from an answer's eye and direction (`CUT_DISTANCE`, `CUT_COS`). */
+  private cut(eye: Float64Array, forward: Float64Array, view: VisibilityView): boolean {
+    const p = view.position;
+    const dx = p[0] - eye[0]!, dy = p[1] - eye[1]!, dz = p[2] - eye[2]!;
+    if (dx * dx + dy * dy + dz * dz > CUT_DISTANCE * CUT_DISTANCE) return true;
+    const vp = view.viewProjection, f = this.forward;
+    const l = Math.hypot(vp[3]!, vp[7]!, vp[11]!) || 1;
+    f[0] = vp[3]! / l;
+    f[1] = vp[7]! / l;
+    f[2] = vp[11]! / l;
+    return f[0] * forward[0]! + f[1] * forward[1]! + f[2] * forward[2]! < CUT_COS;
   }
 
   /** This run's occluders, biggest first, into the scratch up to `budget` triangles; returns the triangles (`occluderCount`: the occluders). */
@@ -498,6 +597,16 @@ export class OcclusionPass {
     s.boxes = new Float32Array(size * 6);
     s.hidden = new Uint8Array(size);
   }
+}
+
+/** Back-off (ADR 0543 §4): under 10 % of `total` culled for 60 frames in a row pauses a view for 60, then it retries for one. */
+function backOff(backoff: OcclusionBackoff, culled: number, total: number): void {
+  if (culled < 0.1 * Math.max(1, total)) {
+    if (++backoff.lowFrames >= BACKOFF_FRAMES) {
+      backoff.pausedFrames = BACKOFF_FRAMES;
+      backoff.lowFrames = BACKOFF_FRAMES - 1;
+    }
+  } else backoff.lowFrames = 0;
 }
 
 /** `a` twice as long, its values kept. */
