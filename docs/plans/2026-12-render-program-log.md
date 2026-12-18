@@ -1211,3 +1211,15 @@ GI voxel faces relight in blocks of 4,096 neighbours (ADR 0802): voxelLight 1.51
 Checked and found nothing to cut without changing the image: the main view's light tile mask (the lit, blended
 holograms and the transparent queue read it; planar views draw with the clustered loop), and world probes in empty
 space (far probes already trace one frame in four, probes stuck in geometry are skipped).
+
+## 2026-12-18: Godot and Unreal compared, same-image only
+
+Read Godot master's renderer_rd (fog, SDFGI, cluster builder, forward clustered, TAA, SSAO) and Unreal's Lumen,
+MegaLights, TSR docs and talks. Already here: one candidate loop feeding every reservoir, spatial filtering only on
+young or noisy history, the fog's empty-froxel early-out and per-column integration, light and probe updates spread
+over frames, far probes one frame in four. The owner's adapter (RDNA 3.5) has `shader-f16` and `subgroups`.
+Left, each exact and each sizeable: (1) trace only world probes a reader used last frame (Lumen's radiance cache
+marking; needs every probe reader to mark), (2) compact unfinished rays between the screen and field traces and
+dispatch indirectly (Lumen), (3) shared-memory neighbourhoods in the many-lights temporal filter and TAA (TSR, Godot's
+taa_resolve), (4) 16-bit maths for colour, weights and clamps (TSR's 16-bit VALU; near-exact, not exact). Not useful
+here: Godot's subgroup-merged tile atomics (our mask has one raster pixel a tile, so a wave's lanes never share one).
