@@ -48,6 +48,8 @@
  * Particle density, like the fog's, is extinction per metre; colour tints the Fog's albedo.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import "@babylonjs/core/Engines/WebGPU/Extensions/engine.computeShader.js";
+import { ComputeShader } from "@babylonjs/core/Compute/computeShader.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
@@ -60,6 +62,7 @@ import type { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGener
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
 import { EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
+import { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { RawTexture3D } from "@babylonjs/core/Materials/Textures/rawTexture3D.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
@@ -95,7 +98,7 @@ import { sceneProbeVolumes } from "./probeVolumePlugin";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
 import { FROXEL_ATLAS } from "./froxelLookup";
 import { ViewportScale } from "./viewportScale";
-import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_COOKIE_ATLAS, VOLUMETRIC_COOKIES, VOLUMETRIC_GPU_SAMPLERS, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, VOLUMETRIC_PROBE_SAMPLERS, gpuCellsSize, mediaPass, type PassShader } from "./froxelPasses";
+import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_COOKIE_ATLAS, VOLUMETRIC_COOKIES, VOLUMETRIC_GPU_SAMPLERS, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, VOLUMETRIC_INTEGRATE_WGSL, VOLUMETRIC_PROBE_SAMPLERS, gpuCellsSize, mediaPass, type PassShader } from "./froxelPasses";
 import type { FogMedia } from "./fogMedia";
 import type { VolumetricSampling } from "../components";
 import { FOG_VOLUME_MAX } from "../fogVolumes";
@@ -303,6 +306,8 @@ export class BabylonVolumetricView {
   readonly atlas: FroxelAtlas;
   /** The integrated atlas the render pass's transparent materials and the apply pass read. */
   readonly integrated: FrameGraphTextureHandle;
+  /** ADR 0792: the storage texture behind `integrated` on WebGPU (the compute integration writes it); null with the scan. */
+  private readonly integratedTexture: RawTexture | null = null;
   readonly task: FrameGraphTask;
   private readonly values: FrameValues;
   private readonly spheres = new SphereList();
@@ -382,10 +387,21 @@ export class BabylonVolumetricView {
     });
     const lit = atlas("volumetricLit");
     const temporal = layout.temporal ? atlas("volumetricHistory", true) : null;
+    // ADR 0792: on WebGPU one compute dispatch integrates each column into a storage atlas the view owns; else the scan.
+    const engine = scene.getEngine();
+    if (engine.isWebGPU && engine.getCaps().supportComputeShaders) {
+      const t = new RawTexture(null, this.atlas.width, this.atlas.height, Constants.TEXTUREFORMAT_RGBA, scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT, Constants.TEXTURE_CREATIONFLAG_STORAGE);
+      t.name = `myco.volumetricIntegrated${index}`;
+      t.wrapU = t.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
+      this.integratedTexture = t;
+      this.integrated = tm.importTexture(`volumetricIntegrated${index}`, t.getInternalTexture()!);
+      this.task = new VolumetricFogTask(`volumetric${index}`, graph, this, { cells, lit, temporal, scan: [], passes: 0, integrate: t });
+      return;
+    }
     const scan = [atlas("volumetricScanA"), atlas("volumetricScanB")];
     const passes = scanPasses(layout.grid[2]);
     this.integrated = scan[(passes - 1) % 2]!;
-    this.task = new VolumetricFogTask(`volumetric${index}`, graph, this, { cells, lit, temporal, scan, passes });
+    this.task = new VolumetricFogTask(`volumetric${index}`, graph, this, { cells, lit, temporal, scan, passes, integrate: null });
   }
 
   /** The values passes read this frame (the tasks bind them). */
@@ -595,6 +611,7 @@ export class BabylonVolumetricView {
     this.tileTexture.dispose();
     this.placeholder.dispose();
     this.placeholder3D?.dispose();
+    this.integratedTexture?.dispose();
     setVolumetricView(this.scene, this.camera, null);
   }
 }
@@ -679,7 +696,9 @@ class VolumetricFogTask extends FrameGraphTask {
   /** The fog graphs the media pass was built for (their property values change in place each frame). */
   private readonly mediaValues: FogMedia;
   private readonly temporal: EffectWrapper | null;
-  private readonly scan: EffectWrapper;
+  private readonly scan: EffectWrapper | null;
+  /** ADR 0792: the column integration and its uniforms (WebGPU), in place of the scan. */
+  private readonly integrate: { shader: ComputeShader; params: UniformBuffer; target: RawTexture } | null;
   /** ADR 0783 T28: the camera's many-lights pass samples a froxel volume, which the media pass reads (`VOL_MANY_LIGHTS`). */
   private readonly manyLights: boolean;
   /** This frame's volume (null until the module is ready, and on frames the pass didn't run). */
@@ -690,7 +709,7 @@ class VolumetricFogTask extends FrameGraphTask {
     graph: FrameGraph,
     private readonly view: BabylonVolumetricView,
     /** `temporal`: the history texture the temporal blend draws into (its read side holds last frame's blend). */
-    private readonly textures: { cells: FrameGraphTextureHandle; lit: FrameGraphTextureHandle; temporal: FrameGraphTextureHandle | null; scan: FrameGraphTextureHandle[]; passes: number },
+    private readonly textures: { cells: FrameGraphTextureHandle; lit: FrameGraphTextureHandle; temporal: FrameGraphTextureHandle | null; scan: FrameGraphTextureHandle[]; passes: number; integrate: RawTexture | null },
   ) {
     super(name, graph);
     const scene = graph.scene;
@@ -705,7 +724,22 @@ class VolumetricFogTask extends FrameGraphTask {
     this.manyLights = manyLightsSamplesVolume(view.camera, graph);
     this.media = passEffect(scene, pass, MEDIA_DEFINES + shadow + (this.manyLights ? "#define VOL_MANY_LIGHTS\n" : ""));
     this.temporal = textures.temporal ? passEffect(scene, VOLUMETRIC_PASSES.temporal) : null;
-    this.scan = passEffect(scene, VOLUMETRIC_PASSES.scan);
+    if (textures.integrate) {
+      const engine = scene.getEngine();
+      const shader = new ComputeShader(`${name}_integrate`, engine, { computeSource: VOLUMETRIC_INTEGRATE_WGSL }, {
+        bindingsMapping: { scanIn: { group: 0, binding: 0 }, integrated: { group: 0, binding: 1 }, params: { group: 0, binding: 2 } },
+      });
+      const params = new UniformBuffer(engine, undefined, true, `${name}_integrateParams`);
+      for (const u of ["info", "grid", "proj", "proj2"]) params.addUniform(u, 4);
+      params.create();
+      shader.setUniformBuffer("params", params);
+      shader.setStorageTexture("integrated", textures.integrate);
+      this.integrate = { shader, params, target: textures.integrate };
+      this.scan = null;
+    } else {
+      this.integrate = null;
+      this.scan = passEffect(scene, VOLUMETRIC_PASSES.scan);
+    }
   }
 
   override getClassName(): string {
@@ -713,7 +747,7 @@ class VolumetricFogTask extends FrameGraphTask {
   }
 
   override isReady(): boolean {
-    return this.cells.isReady() && this.media.isReady() && (this.temporal?.isReady() ?? true) && this.scan.isReady();
+    return this.cells.isReady() && this.media.isReady() && (this.temporal?.isReady() ?? true) && (this.scan?.isReady() ?? true) && (this.integrate?.shader.isReady() ?? true);
   }
 
   record(): void {
@@ -808,13 +842,37 @@ class VolumetricFogTask extends FrameGraphTask {
       });
       input = temporal;
     }
+    // Pass 3 (ADR 0792, WebGPU): one compute invocation per column, front to back. Its input lives to the task's end
+    // (a plain pass declares no textures, so the task names it for the graph's allocation).
+    const integrate = this.integrate;
+    if (integrate) {
+      this.dependencies = new Set([input]);
+      const tm = g.textureManager;
+      const pass = g.addPass(`${this.name}_integrate`);
+      pass.setExecuteFunc(() => {
+        const source = tm.getTextureFromHandle(input, true); // a history texture's write side: this frame's blend
+        if (!source) return;
+        const L = view.frame.lookup;
+        const p = integrate.params;
+        p.updateFloat4("info", L[0]!, L[1]!, L[2]!, L[3]!);
+        p.updateFloat4("grid", L[4]!, L[5]!, L[6]!, L[7]!);
+        p.updateFloat4("proj", L[20]!, L[21]!, L[22]!, L[23]!);
+        p.updateFloat4("proj2", L[24]!, L[25]!, L[26]!, L[27]!);
+        p.update();
+        integrate.shader.setInternalTexture("scanIn", source);
+        const [x, y] = view.layout.grid;
+        integrate.shader.dispatch(Math.ceil(x / 8), Math.ceil(y / 8), 1);
+      });
+      return;
+    }
     // Pass 3: the prefix scan, ping-ponging between the two scan atlases; the last one written is `integrated`.
+    const scanEffect = this.scan!;
     for (let s = 0; s < passes; s++) {
       const source = s === 0 ? input : scan[(s - 1) % 2]!;
       const target = scan[s % 2]!;
       const offset = 2 ** s;
       const last = s === passes - 1;
-      fullScreenPass(g, `${this.name}_scan${s}`, target, [source], this.scan, (context, effect) => {
+      fullScreenPass(g, `${this.name}_scan${s}`, target, [source], scanEffect, (context, effect) => {
         bindCamera(effect, view.frame);
         effect.setFloat4("mycoVolScan", offset, s === 0 ? 1 : 0, 0, 0);
         context.bindTextureHandle(effect, "mycoVolScanIn", source);
@@ -900,7 +958,8 @@ class VolumetricFogTask extends FrameGraphTask {
     this.cells.dispose();
     this.media.dispose();
     this.temporal?.dispose();
-    this.scan.dispose();
+    this.scan?.dispose();
+    this.integrate?.params.dispose();
     this.view.dispose();
     super.dispose();
   }

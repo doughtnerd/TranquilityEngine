@@ -669,6 +669,49 @@ FN(KV4, mycoVolScanAt, KV2 uv) {
 `);
 
 /**
+ * Pass 3 on WebGPU (ADR 0792): one compute invocation per froxel column walks its slices front to back, forming each
+ * froxel's segment and composing it onto the column's running total, as Godot's `volumetric_fog_process.glsl` (MODE_FOG)
+ * and Unreal's final integration do. One dispatch replaces the ⌈log₂ Z⌉ full-atlas scan passes; same maths
+ * (`mycoFroxelSegment`, `mycoFroxelCompose`), so the same atlas. Texels of the unused tiles hold (0, 0, 0, 1), as the
+ * scan leaves them.
+ */
+export const VOLUMETRIC_INTEGRATE_WGSL = /* wgsl */ `struct IntegrateParams {
+  info: vec4f, // mycoVolInfo
+  grid: vec4f, // mycoVolGrid
+  proj: vec4f, // mycoVolProj
+  proj2: vec4f, // mycoVolProj2
+};
+@group(0) @binding(0) var scanIn: texture_2d<f32>;
+@group(0) @binding(1) var integrated: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(2) var<uniform> params: IntegrateParams;
+${FROXEL_MATH.text("wgsl")}
+${FROXEL_SEGMENTS.text("wgsl")}
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let g = params.grid;
+  let columns = u32(g.x);
+  let rows = u32(g.y);
+  if (id.x >= columns || id.y >= rows) { return; }
+  let tiles = u32(g.z);
+  let slices = u32(params.info.y);
+  let suv = (vec2f(id.xy) + 0.5) / g.xy;
+  let rayScale = mycoFroxelRayScale(suv, params.proj, params.proj2);
+  var total = vec4f(0.0, 0.0, 0.0, 1.0);
+  var near = mycoFroxelDepth(0.0, params.info);
+  for (var k = 0u; k < slices; k++) {
+    let far = mycoFroxelDepth(f32(k + 1u), params.info);
+    let texel = vec2u((k % tiles) * columns + id.x, (k / tiles) * rows + id.y);
+    total = mycoFroxelCompose(total, mycoFroxelSegment(textureLoad(scanIn, texel, 0), (far - near) * rayScale));
+    textureStore(integrated, texel, total);
+    near = far;
+  }
+  for (var k = slices; k < tiles * u32(g.w); k++) {
+    textureStore(integrated, vec2u((k % tiles) * columns + id.x, (k / tiles) * rows + id.y), vec4f(0.0, 0.0, 0.0, 1.0));
+  }
+}
+`;
+
+/**
  * Pass 4: apply to the opaque scene from its view depth; the analytic fog beyond the grid. ADR 0780 §2.2: it draws this
  * frame's sub-rectangle of the camera's targets, `uv` is a whole-view UV (the grid's), and the colour and depth are read
  * through `mycoViewUv`. (The grid itself is addressed in screen fractions, ADR 0771, so passes 1-3 and the temporal
