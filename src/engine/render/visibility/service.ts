@@ -133,6 +133,7 @@ export class VisibilityService {
         return scene.groupEntries;
       },
       entryAt: (index) => scene.entryAt(index),
+      memberOf: (member) => scene.memberOf(member),
     };
     this.removeHook = world._afterPropagation(() => this.update());
   }

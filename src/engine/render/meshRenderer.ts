@@ -68,7 +68,7 @@ export class MeshRenderer extends Component implements LodMember, FieldWriteObse
     choices: ["auto", "occluder", "occludee", "none"],
     description: "Its part in occlusion culling. Auto: hides what's behind it when wide enough on screen, and is hidden when covered. Occluder: always hides what's behind it. Occludee: is hidden when covered, hides nothing. None: always drawn.",
   })
-  occlusion: OcclusionRole = "auto";
+  accessor occlusion: OcclusionRole = "auto";
   /**
    * ADR 0690 §1: bake this renderer into the scene's lightmaps. It must not move at runtime: a lightmapped renderer
    * whose node moves warns once and falls back to the light probes.

@@ -761,6 +761,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0797](decisions/0797-froxels-pick-lights-from-a-volume-grid-and-gi-grid-culls-by-block.md) | The many-lights froxel volume picks lights from its own light grid; GI's world light grid culls by 4³ block | Proposed (built, awaiting acceptance) |
 | [0798](decisions/0798-lights-report-their-changes.md) | Lights report their changes; the light rig re-mirrors only the changed ones | Proposed (built, awaiting acceptance) |
 | [0799](decisions/0799-lod-groups-report-their-changes.md) | LOD groups report their changes; draw stamps read geometries by index | Proposed (built, awaiting acceptance) |
+| [0800](decisions/0800-occlusion-keeps-which-groups-can-be-hidden.md) | Occlusion keeps which groups can be hidden between frames | Proposed (built, awaiting acceptance) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

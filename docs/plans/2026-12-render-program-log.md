@@ -1173,3 +1173,10 @@ CPU 21.4 -> 20.8 ms, frame 28.7 -> 28.0 ms.
 A fresh profile: the membership fill re-read every `LODGroup`'s settings each steady frame (~1 ms, half of it explicit
 levels). They now report writes to `LODGroup._changes` (in-place edits of `levels` need an assignment, as Unity's
 `SetLODs`). Draw stamps read a geometry's buffers by index rather than `for…in`. A/B: frame 29.8 -> 29.3 ms.
+
+## 2026-12-18: occlusion keeps which groups can be hidden (ADR 0800)
+
+The occludee gather walked every member of every group each run (~0.66 ms). It keeps a flag per group, updated from
+`MeshRenderer._changes` (`occlusion` is now an accessor). A/B: frame 27.6 -> 27.3 ms, GPU 25.7 ms: the frame is within
+~1.6 ms of the GPU. Not done: the planar receiver flags (~0.6 ms, a walk of every Babylon mesh with no change signal
+to read) and moving the occluder gather into the worker (it would need a mirror of the scene there).

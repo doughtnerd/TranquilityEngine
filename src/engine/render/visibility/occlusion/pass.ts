@@ -15,7 +15,7 @@
 import type { QualityTier } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Assets } from "../../../scene/Assets";
-import type { ModelMesh } from "../../../scene/models";
+import { modelLoadVersion, type ModelMesh } from "../../../scene/models";
 import { MeshRenderer } from "../../components";
 import type { GroupBounds, RendererBounds } from "../bounds";
 import type { SelectionOut } from "../select";
@@ -71,6 +71,8 @@ export interface OcclusionScene {
   readonly members: readonly OcclusionMember[];
   readonly groups: readonly OcclusionGroup[];
   entryAt(index: number): OcclusionGroup | null;
+  /** A member's entry, or undefined while it has none. */
+  memberOf(member: LodMember): OcclusionMember | undefined;
 }
 
 /** A view's back-off (ADR 0543 §4): frames in a row that culled under 10 %, and frames left paused. Kept per view. */
@@ -161,6 +163,17 @@ export class OcclusionPass {
   private sentOccluders = 0;
   private sentTriangles = 0;
   private readonly forward = new Float64Array(3);
+  /**
+   * ADR 0800: per group index, 1 when the group can be an occludee (no member is "none", one has bounds), kept from
+   * frame to frame and worked out again for the groups whose renderers reported a change; every group when membership
+   * was rebuilt, a model load started or settled, or the change log fell behind. Groups with other member types are read
+   * each frame (`polled`).
+   */
+  private testable = new Uint8Array(0);
+  private testableVersion = -1;
+  private testableLoads = -1;
+  private testableRead = -1;
+  private readonly polled: OcclusionGroup[] = [];
 
   constructor(
     private readonly world: World,
@@ -465,18 +478,9 @@ export class OcclusionPass {
     const scratch = this.occ;
     const groups = scratch.groups;
     let ng = 0;
-    const sceneGroups = scene.groups;
-    for (let k = 0; k < sceneGroups.length; k++) {
-      const g = sceneGroups[k]!;
-      const i = g.index;
-      if (out.hidden[i] || out.levels[i] === LOD_CULLED || !g.members.length) continue;
-      let testable = true, any = false;
-      for (let j = 0; j < g.members.length; j++) {
-        const m = g.members[j]!;
-        if (m.member.occlusion === "none") testable = false;
-        if (m.bounds.hasLocal) any = true;
-      }
-      if (!testable || !any) continue;
+    const testable = this.refreshTestable(scene), hidden = out.hidden, levels = out.levels;
+    for (let i = 0; i < testable.length; i++) {
+      if (!testable[i] || hidden[i] || levels[i] === LOD_CULLED) continue;
       if (ng < groups.length) groups[ng] = i;
       else groups.push(i);
       ng++;
@@ -495,6 +499,41 @@ export class OcclusionPass {
       boxes[o + 5] = b[5]!;
     }
     return ng;
+  }
+
+  /** The groups that can be occludees (`testable`), brought up to date. */
+  private refreshTestable(scene: OcclusionScene): Uint8Array {
+    const changes = MeshRenderer._changes, loads = modelLoadVersion();
+    let t = this.testable;
+    if (scene.version !== this.testableVersion || loads !== this.testableLoads || !changes.readable(this.testableRead)) {
+      const groups = scene.groups;
+      let n = 0;
+      for (let k = 0; k < groups.length; k++) n = Math.max(n, groups[k]!.index + 1);
+      if (t.length !== n) t = this.testable = new Uint8Array(n);
+      else t.fill(0);
+      this.polled.length = 0;
+      for (let k = 0; k < groups.length; k++) {
+        const g = groups[k]!;
+        t[g.index] = occludee(g) ? 1 : 0;
+        for (let j = 0; j < g.members.length; j++) {
+          if (g.members[j]!.member instanceof MeshRenderer) continue;
+          this.polled.push(g);
+          break;
+        }
+      }
+    } else {
+      for (let p = this.testableRead; p < changes.end; p++) {
+        const index = scene.memberOf(changes.at(p))?.group?.index ?? -1;
+        const g = index >= 0 && index < t.length ? scene.entryAt(index) : null;
+        if (g) t[index] = occludee(g) ? 1 : 0;
+      }
+      const polled = this.polled;
+      for (let k = 0; k < polled.length; k++) t[polled[k]!.index] = occludee(polled[k]!) ? 1 : 0;
+    }
+    this.testableVersion = scene.version;
+    this.testableLoads = loads;
+    this.testableRead = changes.end;
+    return t;
   }
 
   /** No occludees this run. */
@@ -672,4 +711,17 @@ function occluderWidthPx(b: RendererBounds, view: VisibilityView, height: number
   const d = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz) - s[3], view.near);
   const narrowest = Math.min(w[3] - w[0], w[4] - w[1], w[5] - w[2]);
   return (narrowest / d) * view.sy * (height / 2);
+}
+
+/** Whether group `g` can be hidden: it has members, none of them "none", and one with bounds. */
+function occludee(g: OcclusionGroup): boolean {
+  const members = g.members;
+  if (!members.length) return false;
+  let any = false;
+  for (let j = 0; j < members.length; j++) {
+    const m = members[j]!;
+    if (m.member.occlusion === "none") return false;
+    if (m.bounds.hasLocal) any = true;
+  }
+  return any;
 }
