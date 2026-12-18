@@ -95,6 +95,21 @@ interface LightEntry {
   virtual?: BabylonVirtualShadowRequest;
   /** ADR 0785 T20: its place in this frame's many-lights feed (−1: not fed), for its cookie (`selectCookies`). */
   feedSlot?: number;
+  /** ADR 0798: what its Light was when last mirrored, and what that gave (`syncLight` skips it while they hold). */
+  seen?: SeenLight;
+}
+
+/** A Light as `syncLight` last mirrored it (ADR 0798): its field version, node, colour, state and the rig's epoch. */
+interface SeenLight {
+  version: number;
+  t: number;
+  r: number;
+  g: number;
+  b: number;
+  active: boolean;
+  slotted: boolean;
+  epoch: number;
+  on: boolean;
 }
 
 /** A light entry's shadow request, made once (`LightEntry.request`); `syncLights` sets every field each frame. */
@@ -483,6 +498,8 @@ export class BabylonLighting implements LightingContributions {
     // ADR 0783 (T18): while the many-lights pass runs, the clustered point and spot lights are fed to it too.
     this.manyLights = manyLightsRunning(this.scene.getEngine(), tier) !== null;
     this.manyLightsTraced = this.manyLights && anyManyLightsView(this.scene);
+    this.lightsBakedOut = worldLightmaps(world).active && !lightmapsInactive(this.scene);
+    this.stepEpoch(world, tier);
     const feed = this.manyLights ? manyLightsFeed(this.scene) : null;
     feed?.begin();
     let main: BabylonLight | null = null;
@@ -893,22 +910,71 @@ export class BabylonLighting implements LightingContributions {
     }
   }
 
-  /** Mirror one Light; true if it lights the scene. `slotted` false (an area light past the tier's slots) keeps it dark. */
+  /**
+   * ADR 0798: the rig's state every mirrored light depends on, as one number that grows when any of it changes: the
+   * tier, whether the many-lights pass traces, whether baked lights are out, the clustered container, the render origin.
+   */
+  private stepEpoch(world: World, tier: object): void {
+    const o = renderSpace(world).fromWorld;
+    const k = this.epochKey;
+    if (k.tier === tier && k.version === Graphics._version && k.traced === this.manyLightsTraced && k.baked === this.lightsBakedOut && k.cluster === this.cluster && k.x === o[12] && k.y === o[13] && k.z === o[14]) return;
+    k.tier = tier;
+    k.version = Graphics._version;
+    k.traced = this.manyLightsTraced;
+    k.baked = this.lightsBakedOut;
+    k.cluster = this.cluster;
+    k.x = o[12]!;
+    k.y = o[13]!;
+    k.z = o[14]!;
+    this.lightEpoch++;
+  }
+  private readonly epochKey: { tier: object | null; version: number; traced: boolean; baked: boolean; cluster: unknown; x: number; y: number; z: number } = { tier: null, version: -1, traced: false, baked: false, cluster: null, x: 0, y: 0, z: 0 };
+  private lightEpoch = 0;
+  /** This frame: `baked` Lights light nothing (the World draws with its lightmaps, ADR 0690 §1). */
+  private lightsBakedOut = false;
+
+  /**
+   * Mirror one Light; true if it lights the scene. `slotted` false (an area light past the tier's slots) keeps it dark.
+   * ADR 0798 (Unreal's `MarkRenderStateDirty`, Godot's `light_set_*`): a point, spot or area Light whose fields, node,
+   * colour, state and the rig's epoch are as when last mirrored is left as it is.
+   */
   private syncLight(world: World, l: Light, slotted: boolean): boolean {
     let entry = this.lights.get(l);
+    const active = l.isActiveAndEnabled;
+    const s = entry?.seen;
+    const c = l.color;
+    if (s && s.version === l._version && s.t === world.tVersion[l.node.entity] && s.epoch === this.lightEpoch && s.active === active && s.slotted === slotted && s.r === c.r && s.g === c.g && s.b === c.b) return s.on;
     const clustered = this.wantsCluster(l);
     if (!entry || entry.type !== l.type || entry.clustered !== clustered) {
       if (entry) this.release(l);
       entry = this.unpark(l, clustered, this.castsLocal(l)) ?? this.create(l, clustered);
+      entry.seen = undefined;
       this.lights.set(l, entry);
     }
+    const on = this.mirror(world, l, entry, clustered, active, slotted);
+    // Directional lights follow the sky and their shadow fit, and an IES profile loads late: those are mirrored each frame.
+    if (l.type === "directional" || l.iesProfile) return on;
+    const seen = (entry.seen ??= { version: 0, t: 0, r: 0, g: 0, b: 0, active: false, slotted: false, epoch: 0, on: false });
+    seen.version = l._version;
+    seen.t = world.tVersion[l.node.entity]!;
+    seen.r = c.r;
+    seen.g = c.g;
+    seen.b = c.b;
+    seen.active = active;
+    seen.slotted = slotted;
+    seen.epoch = this.lightEpoch;
+    seen.on = on;
+    return on;
+  }
+
+  private mirror(world: World, l: Light, entry: LightEntry, clustered: boolean, active: boolean, slotted: boolean): boolean {
     const { light } = entry;
     setLightLayers(light, l.cullingMask); // ADR 0696: the layers it lights
     // A Light that's off stays enabled at zero intensity, so its material variants stay (see `parked`).
     // ADR 0690 §1: a `baked` light's light is in the lightmaps (lightmapped meshes) and the light probes (the rest), so
     // once the World draws with lightmaps it lights nothing at runtime. Before a bake it lights as a real-time light.
     // ADR 0784 §8: while dynamic GI lights the world the lightmaps aren't read, so a `baked` light is live again.
-    const on = l.isActiveAndEnabled && slotted && !(l.bakeMode === "baked" && worldLightmaps(world).active && !lightmapsInactive(this.scene));
+    const on = active && slotted && !(l.bakeMode === "baked" && this.lightsBakedOut);
     if (!light.isEnabled()) light.setEnabled(true);
     if (!on) {
       light.intensity = 0;

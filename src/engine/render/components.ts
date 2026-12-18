@@ -192,9 +192,21 @@ const castsShadowMaps = (t: Readonly<Record<string, unknown>>): boolean => (t.ty
  */
 @component("engine.Light")
 export class Light extends Component {
-  @field(String, { choices: ["directional", "point", "spot", "ambient", "area"] }) type: LightType = "directional";
-  @field(Color) color = Color.white;
-  @field(Number) intensity = 1;
+  /**
+   * @internal Grows with every write of a field to another value (ADR 0798, as Unreal's `MarkRenderStateDirty`): the
+   * renderer re-mirrors only the lights whose count, node or colour changed. A colour changed in place (`color.r = …`)
+   * is compared by value.
+   */
+  _version = 0;
+
+  /** @internal */
+  _fieldChanged(): void {
+    this._version++;
+  }
+
+  @field(String, { choices: ["directional", "point", "spot", "ambient", "area"] }) accessor type: LightType = "directional";
+  @field(Color) accessor color = Color.white;
+  @field(Number) accessor intensity = 1;
   /**
    * ADR 0686: what `intensity` is measured in. `legacy` (the default) keeps the unitless scale above. Directional
    * lights take `lux`; point and spot `lumen` or `candela`; area lights `lumen` or `nits`; any other pairing reads as
@@ -205,13 +217,13 @@ export class Light extends Component {
     description: "What intensity is measured in. Legacy keeps the engine's unitless scale; physical units (lux for the sun, lumen or candela for lamps, nits for area lights) pair with a physical or automatic exposure.",
     shownWhen: (t) => t.type !== "ambient",
   })
-  unit: LightUnit = "legacy";
+  accessor unit: LightUnit = "legacy";
   /** Point and spot: how far the light reaches, in metres (0 = no limit). */
-  @field(Number) range = 10;
+  @field(Number) accessor range = 10;
   /** Spot: the cone's full angle in degrees. */
-  @field(Number) spotAngle = 30;
+  @field(Number) accessor spotAngle = 30;
   /** Spot: how soft the cone's edge is, 0 (hard) to 1. */
-  @field(Number) spotSoftness = 0.2;
+  @field(Number) accessor spotSoftness = 0.2;
   /**
    * Area (ADR 0785 §3): the light's shape. `rectangle` (the default) is a rectangle facing +Z; `disc` an ellipse with
    * axes `width` and `height` facing +Z; `tube` a capsule along the node's X, `width` long and `height` across, that
@@ -222,19 +234,19 @@ export class Light extends Component {
     description: "The area light's shape: a rectangle or disc facing the node's +Z axis, or a tube along its X axis that shines all around.",
     shownWhen: (t) => t.type === "area",
   })
-  areaShape: LightAreaShape = "rectangle";
+  accessor areaShape: LightAreaShape = "rectangle";
   /** Area (ADR 0688): the rectangle's width along the node's X axis, in metres (a disc's X axis; a tube's length). */
   @field(Number, { description: "The area light's width (along its node's X axis), in metres: a tube's length.", shownWhen: (t) => t.type === "area" })
-  width = 1;
+  accessor width = 1;
   /** Area: the rectangle's height along the node's Y axis, in metres (a disc's Y axis; a tube's diameter). */
   @field(Number, { description: "The area light's height (along its node's Y axis), in metres: a tube's diameter.", shownWhen: (t) => t.type === "area" })
-  height = 1;
+  accessor height = 1;
   /**
    * Spot (ADR 0688): a photometric profile (`.ies`, IESNA LM-63) that shapes the light by angle in place of the
    * cone's soft edge. Empty: none. Point lights don't take profiles yet.
    */
   @field(AssetRef, { kind: "ies", description: "A photometric profile (.ies) that shapes the light by angle, in place of the cone's soft edge.", shownWhen: (t) => t.type === "spot" })
-  iesProfile = "";
+  accessor iesProfile = "";
   /**
    * ADR 0785 §2: a texture the light's colour is multiplied by, by direction (a cookie): blinds, stained glass, a
    * window's frame. Spot and directional lights project a 2D texture; point lights take a cube, laid out in one image
@@ -247,47 +259,47 @@ export class Light extends Component {
     description: "A texture that shapes the light's colour by direction: blinds, stained glass, a window's frame. Spot and directional lights project it; a rectangle area light emits it; a point light reads it as a cube (a cross, six faces in a row, or a panorama).",
     shownWhen: takesCookie,
   })
-  cookie = "";
+  accessor cookie = "";
   /** Directional (ADR 0785 §2.1): how many metres one repeat of the cookie covers on the light's plane. */
   @field(Vector2, { description: "How many metres one repeat of the cookie covers (directional lights tile it, for cloud shadows and foliage dapple).", shownWhen: (t) => t.type === "directional" && hasCookie(t) })
-  cookieSize = new Vector2(10, 10);
+  accessor cookieSize = new Vector2(10, 10);
   /** Directional: where the cookie is shifted to on the light's plane, in metres. */
   @field(Vector2, { description: "Shifts the cookie along the light's plane, in metres (animate it to drift clouds).", shownWhen: (t) => t.type === "directional" && hasCookie(t) })
-  cookieOffset = new Vector2(0, 0);
+  accessor cookieOffset = new Vector2(0, 0);
   /**
    * Directional: this is the World's sun (ADR 0393), the light shader graphs' Main Light nodes read. Its rotation
    * places a procedural sky's sun, which colours it (ADR 0539), unless a `Sky` component runs the time of day. Without one flagged, the brightest directional light is the sun; with several, the
    * brightest of them.
    */
   @field(Boolean, { description: "The World's sun, which shader graphs' Main Light reads: rotating it moves a procedural sky's sun (unless a Sky component sets the time of day). With none flagged, the sky drives the brightest directional light." })
-  sun = false;
+  accessor sun = false;
   /**
    * Directional, point and spot: cast shadows from meshes with `castShadows`. A directional
    * light's shadows cover `shadowArea` metres around its node.
    */
-  @field(Boolean) castShadows = false;
-  @field(Number) shadowArea = 20;
+  @field(Boolean) accessor castShadows = false;
+  @field(Number) accessor shadowArea = 20;
   /**
    * ADR 0688: `pcss` softens shadows with distance from their caster (contact hardening), sized by `lightSize` or
    * `sourceRadius`, on tiers with soft shadows; other tiers, and point lights, use `pcf`.
    */
   @field(String, { choices: ["pcf", "pcss"], description: "PCSS softens shadows with distance from what casts them, on quality tiers with soft shadows; PCF keeps an even edge.", shownWhen: castsShadowMaps })
-  shadowQuality: LightShadowQuality = "pcf";
+  accessor shadowQuality: LightShadowQuality = "pcf";
   /** How soft shadow edges are, 0 (hard) to 1: PCF's kernel, or PCSS's light size (0.3 is the light's own size). */
   @field(Number, { description: "How soft shadow edges are, 0 (hard) to 1. With PCSS, 0.3 is the light's physical size.", shownWhen: castsShadowMaps })
-  shadowSoftness = 0.3;
+  accessor shadowSoftness = 0.3;
   /** The shadow map's depth bias, against shadow acne. */
   @field(Number, { description: "Pushes shadow tests away from surfaces, against shadow acne. Too much detaches shadows from their casters.", shownWhen: castsShadowMaps })
-  shadowBias = 0.0005;
+  accessor shadowBias = 0.0005;
   /** The shadow map's normal bias, along the surface's normal. */
   @field(Number, { description: "Moves shadow tests along the surface's normal, against acne on surfaces at grazing angles.", shownWhen: castsShadowMaps })
-  shadowNormalBias = 0.02;
+  accessor shadowNormalBias = 0.02;
   /** Directional, PCSS: the light's angular diameter in degrees (the sun is about 0.53). */
   @field(Number, { description: "The light's angular size in degrees, which sizes PCSS penumbrae (the sun is about 0.53).", shownWhen: (t) => t.type === "directional" && castsShadowMaps(t) && t.shadowQuality === "pcss" })
-  lightSize = 0.53;
+  accessor lightSize = 0.53;
   /** Spot, PCSS: the emitter's radius in metres. */
   @field(Number, { description: "The emitter's radius in metres, which sizes PCSS penumbrae.", shownWhen: (t) => t.type === "spot" && castsShadowMaps(t) && t.shadowQuality === "pcss" })
-  sourceRadius = 0.05;
+  accessor sourceRadius = 0.05;
   /**
    * ADR 0783 §4 (Unreal's per-light Shadow Method): point, spot and area lights under many lights (WebGPU). `auto` follows
    * the virtual shadow maps' nearest-first rule, `shadowMap` puts it first in line for a map, `traced` never takes one
@@ -298,22 +310,22 @@ export class Light extends Component {
     description: "How its shadows are made where Many Lights is on (WebGPU). Auto: the nearest lights get a shadow map, the rest are traced. Shadow Map: first in line for a map. Traced: always traced. No effect on WebGL2.",
     shownWhen: (t) => (t.type === "point" || t.type === "spot" || t.type === "area") && t.castShadows === true,
   })
-  shadowMethod: LightShadowMethod = "auto";
+  accessor shadowMethod: LightShadowMethod = "auto";
   /**
    * ADR 0688: short screen-space shadows toward the light, for contact detail below the shadow map's texel size.
    * Saved and shown; not drawn yet (a later wave builds the pass).
    */
   @field(Boolean, { description: "Short screen-space shadows toward the light, for small contact details the shadow map misses.", shownWhen: (t) => t.type !== "ambient" })
-  contactShadows = false;
+  accessor contactShadows = false;
   /** How far contact shadows reach toward the light, in metres. */
   @field(Number, { description: "How far contact shadows reach toward the light, in metres.", shownWhen: (t) => t.type !== "ambient" && t.contactShadows === true })
-  contactShadowLength = 0.3;
+  accessor contactShadowLength = 0.3;
   /**
    * Directional, point and spot: how strongly the light lights volumetric fog (ADR 0675), times its intensity; 0 keeps
    * it out of the fog. The sun's fog has its shadows; point and spot lights (the 8 nearest the camera) have none.
    */
   @field(Number, { description: "How strongly this light lights volumetric fog (times its intensity); 0 keeps it out of the fog.", shownWhen: (t) => t.type !== "ambient" })
-  volumetricIntensity = 1;
+  accessor volumetricIntensity = 1;
   /**
    * ADR 0690 §1: what the lightmap bake takes of it. `realtime`: nothing. `mixed`: its bounced light is baked, its direct
    * light and shadows stay real-time. `baked`: direct and bounced light are baked; once the scene's lightmaps are
@@ -324,14 +336,14 @@ export class Light extends Component {
     description: "What the lightmap bake takes of it. Realtime: nothing. Mixed: its bounced light is baked, its direct light and shadows stay real-time. Baked: all of its light is baked, and it costs nothing at runtime once the lightmaps load.",
     shownWhen: (t) => t.type !== "ambient",
   })
-  bakeMode: LightBakeMode = "realtime";
+  accessor bakeMode: LightBakeMode = "realtime";
   /**
    * The layers it lights (ADR 0696, Unity's `Light.cullingMask`): bit `n` for layer `n`, -1 for Everything (the default).
    * A point or spot light with any other mask is one of the scene's own lights rather than a clustered one (ADR 0079).
    * It doesn't choose which objects cast its shadows.
    */
   @field(Number, { integer: true, layerMask: true, animatable: false, description: "The layers this light lights. Objects on other layers are left unlit by it (they still cast its shadows).", shownWhen: (t) => t.type !== "ambient" })
-  cullingMask = EVERYTHING;
+  accessor cullingMask = EVERYTHING;
 
   override _onDetach(): void {
     this._world.render?.release(this);

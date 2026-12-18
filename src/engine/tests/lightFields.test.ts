@@ -13,7 +13,7 @@ describe("Light's ADR 0688 fields", () => {
 
   it("default to today's shadows (PCF, bias 0.0005, normal bias 0.02), a 1 × 1 m area, no profile and no contact shadows", () => {
     const l = new Light();
-    expect({ ...l }).toMatchObject({
+    expect(l).toMatchObject({
       width: 1,
       height: 1,
       iesProfile: "",

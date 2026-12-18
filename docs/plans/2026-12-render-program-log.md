@@ -1160,3 +1160,10 @@ froxel volume walked the whole table with a stride; it now picks from its own 8Â
 froxels pick from their light grid cell: 1.26 -> 0.30 ms, and the fog near lights is no longer blotchy (it matches
 the stride-1 reference). GI's light grid culls by 4Â³ block first: 0.50 -> 0.11 ms. A/B: GPU 26.9 -> 26.0 ms; the frame
 (~28.5 ms) is main-thread bound again. Tried and dropped: Unreal's 4 spatial denoise taps (-0.1 ms only).
+
+## 2026-12-18: lights report their changes (ADR 0798)
+
+CPU left after 0797: render ~17 ms (draw recording 6.6, extra views 3.1), sync ~6 (lights 1.65), visibility ~4
+(occlusion gather 1.9). Lights now report field writes (accessors, as Unreal's `MarkRenderStateDirty`); the rig
+re-mirrors a point, spot or area light only when its version, node, colour, state or the rig's epoch changed. A/B:
+CPU 21.4 -> 20.8 ms, frame 28.7 -> 28.0 ms.
