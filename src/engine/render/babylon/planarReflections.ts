@@ -62,6 +62,8 @@ import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Ta
 import { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
 import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture.js";
 import { Color4 } from "@babylonjs/core/Maths/math.color.js";
+import { Frustum } from "@babylonjs/core/Maths/math.frustum.js";
+import { Plane as BabylonPlane } from "@babylonjs/core/Maths/math.plane.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
@@ -268,6 +270,9 @@ const VIEW_INV = new Matrix();
 const PROJ = new Matrix();
 const OBLIQUE = new Float32Array(16);
 const CLIP_PLANE: [number, number, number, number] = [0, 0, 1, 0];
+/** The mirrored view's culling: the frustum of its projection before the oblique near plane, that near plane the mirror's. */
+const CULL_VP = new Matrix();
+const CULL_PLANES: BabylonPlane[] = [0, 1, 2, 3, 4, 5].map(() => new BabylonPlane(0, 0, 1, 0));
 const BOX_MIN: [number, number, number] = [0, 0, 0];
 const BOX_MAX: [number, number, number] = [0, 0, 0];
 const SIZE = [0, 0];
@@ -959,6 +964,20 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     } else {
       PROJ.copyFrom(source);
     }
+    // Culling: the oblique projection skews its far plane (Lengyel 2005), so a frustum read from it stretches far past
+    // `far`. The view culls with the plain projection's four side planes (independent of the depth convention), the
+    // mirror as its near plane and a far plane `far` (else the camera's) along the mirrored view's forward axis.
+    VIEW.multiplyToRef(PROJ, CULL_VP);
+    Frustum.GetPlanesToRef(CULL_VP, CULL_PLANES);
+    const len = Math.hypot(pa, pb, pc) || 1;
+    CULL_PLANES[0]!.normal.set(pa / len, pb / len, pc / len);
+    CULL_PLANES[0]!.d = pd / len;
+    const sign = this.scene.useRightHandedSystem ? -1 : 1;
+    const fx = sign * w[8]!, fy = sign * w[9]!, fz = sign * w[10]!;
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    const reach = p.far > 0 ? p.far : camera.maxZ > 0 ? camera.maxZ : Number.MAX_VALUE;
+    CULL_PLANES[1]!.normal.set(-fx / fl, -fy / fl, -fz / fl);
+    CULL_PLANES[1]!.d = (fx * w[12]! + fy * w[13]! + fz * w[14]!) / fl + reach;
     obliqueProjectionFor(PROJ.m, CLIP_PLANE, halfZ, reversed, OBLIQUE);
     slot.camera.aim(VIEW.m, OBLIQUE);
     slot.camera.layerMask = camera.layerMask & LAYER_BITS & p.cullingMask;
@@ -969,7 +988,7 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
     Matrix.FromArrayToRef(OBLIQUE, 0, PROJ);
     VIEW.multiplyToArray(PROJ, slot.uniforms.viewProjection, 0);
     slot.uniforms.mipK = planarMipK(c.height, fovY);
-    fillVisibility(slot.view.visibility, slot.camera, c.height);
+    fillVisibility(slot.view.visibility, slot.camera, CULL_PLANES, c.height);
   }
 
   private cameraFor(camera: TargetCamera): CameraPlanar {
@@ -1107,14 +1126,13 @@ function emptyVisibility(key: string): MutableVisibility {
 const PLANAR_LEVEL_OFFSET = 1;
 
 /**
- * T25: `v` from the mirrored view's camera just aimed: its eye, its view-projection, its frustum's six planes (Babylon's,
- * inside where a·x + b·y + c·z + d ≥ 0 as the visibility's: the oblique near plane on the mirror among them, so what is
- * behind the mirror is culled), its field of view and `heightPx` (the slot's height). No occlusion: the view has no
+ * T25: `v` from the mirrored view's camera just aimed: its eye, its view-projection, the six culling `planes` (Babylon's,
+ * inside where a·x + b·y + c·z + d ≥ 0 as the visibility's: the plain projection's frustum, out to the probe's `far`,
+ * with the mirror as its near plane, so what is behind the mirror is culled), its field of view and `heightPx` (the slot's height). No occlusion: the view has no
  * depth of its own until it draws.
  */
-function fillVisibility(v: MutableVisibility, camera: PlanarCamera, heightPx: number): void {
+function fillVisibility(v: MutableVisibility, camera: PlanarCamera, planes: readonly BabylonPlane[], heightPx: number): void {
   camera._updateFrustumPlanes();
-  const planes = camera._frustumPlanes;
   for (let i = 0; i < 6; i++) {
     const p = planes[i]!;
     v.planes[i * 4] = p.normal.x;

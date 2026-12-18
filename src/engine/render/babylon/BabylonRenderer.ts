@@ -78,7 +78,8 @@ import { FOG_SPEC, FogFeature } from "./fog";
 import { BabylonPostFeatures, POST_FEATURES_SPEC } from "./postFeatures";
 import { unknownLayerMessage } from "../sortOrder";
 import { createEngine } from "./createEngine";
-import { DrawCounter, GpuPassTimer, type TimedEngine } from "./drawCounter";
+import { DrawCounter } from "./drawCounter";
+import { GpuPassTimer, type TimedEngine } from "./gpuPassTimer";
 import { clusterStatsOf } from "../clusters/counters";
 import { PipelineReadiness, type LightingReadiness } from "./pipelineReadiness";
 import type { ReadinessReport } from "../RenderSurface";
@@ -765,6 +766,7 @@ export class BabylonRenderer {
       this.gpuTime = new GpuPassTimer();
       this.gpuTime.attach(engine as unknown as TimedEngine);
     }
+    this.gpuTime.endFrame(); // after the frame's last submit: its passes' timestamps resolve and read back
     const s = Graphics._frameStats;
     const cpuMs = now - began;
     const frameMs = this.lastFrameBegan >= 0 ? began - this.lastFrameBegan : 0;
@@ -774,7 +776,7 @@ export class BabylonRenderer {
     const resolution = this.resolution;
     if (drew) resolution.frame(this.frame.dynamicMaxScale, Graphics.tier.dynamicResolutionMin, this.settings.graphics?.targetFrameRate ?? 60, gpuMs, cpuMs, frameMs);
     Graphics._resolution = resolution;
-    // GPU timing costs a read-back per pass: it runs only while someone reads the GPU time (the Stats view, a benchmark)
+    // GPU timing costs a read-back a frame: it runs only while someone reads the GPU time (the Stats view, a benchmark)
     // or dynamic resolution steers by it.
     if (takeGpuMsRead(s)) this.gpuWantedUntil = now + GPU_TIMING_LINGER_MS;
     this.gpuTime.active = now < this.gpuWantedUntil || resolution.active;

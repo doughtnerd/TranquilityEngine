@@ -377,6 +377,8 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
     });
     expect(inside(0, 1, -2)).toBe(true);
     expect(inside(0, 1, 2)).toBe(false);
+    // Far away along the view: inside (the camera's far), not culled by the oblique projection's skewed far plane.
+    expect(inside(0, 1, -500)).toBe(true);
     // Asked again in the same frame (the graph's update): the same list, not ranked again.
     expect(feature.views(camera)).toBe(views);
     // The view's cull reads that list once it has one.
@@ -384,6 +386,24 @@ describe("planar reflection views in the frame graph (ADR 0785 §1.2, §1.5)", (
     expect(cull.view).toBe(v);
     // A camera without planar views has none.
     expect(feature.views(new TargetCamera("other", new BabylonVector3(0, 0, 0), scene))).toEqual([]);
+  });
+
+  it("culls a view at its probe's far distance from the mirrored eye, and behind the mirror", async () => {
+    Graphics._apply("Medium");
+    mirror(0, { clipOffset: 0, far: 10 });
+    await draw();
+    engine.step(1 / 60);
+    feature.sync(World.require());
+    babylon.endFrame();
+    const v = feature.views(camera)[0]!;
+    const eye = v.visibility.position[2]!; // the mirrored eye, behind the mirror at z = 0
+    const inside = (z: number) => [0, 1, 2, 3, 4, 5].every((i) => {
+      const p = v.visibility.planes;
+      return p[i * 4]! * 0 + p[i * 4 + 1]! * 1 + p[i * 4 + 2]! * z + p[i * 4 + 3]! >= -1e-4;
+    });
+    expect(inside(-2)).toBe(true); // in front of the mirror, 7 m from the eye
+    expect(inside(eye - 12)).toBe(false); // past the 10 m far
+    expect(inside(2)).toBe(false); // behind the mirror
   });
 
   it("tells the debug views each slot's mirror, view-projection, atlas rectangle and the boxes its cull kept (T25)", async () => {
