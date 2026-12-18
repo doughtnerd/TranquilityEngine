@@ -67,8 +67,10 @@ interface ViewEntry extends OcclusionBackoff {
   /** Per slot during a fade: the outgoing level (`LOD_CULLED` when fading in from culled, or steady). */
   fadeLevels: Uint8Array;
   groupOut: SelectionOut;
-  /** Refilled each run (W2-A: no record a view a frame); `stats` gives it as `VisibilityStats`. */
+  /** Refilled each run (W2-A: no record a view a frame); `stats` gives it as `VisibilityStats`, counting its groups when asked. */
   stats: StatsRecord;
+  /** Whether `stats` has counted this run's groups yet: a run leaves that until someone asks (`count`). */
+  counted: boolean;
   /** What it was last selected with (copied: callers refill their views in place, W2-A). */
   readonly selected: { viewProjection: Float32Array; heightPx: number; projection: VisibilityView["projection"] };
   /** The record occlusion fills for this view. */
@@ -119,7 +121,7 @@ export class VisibilityService {
    * arrays a view's results are scattered by. Made again when membership is rebuilt or the change log fell behind;
    * otherwise only the renderers that reported a change, and members of other types, have `casts` read again.
    */
-  private readonly scatter = { rebuilds: -1, read: -1, count: 0, slot: new Int32Array(0), group: new Int32Array(0), casts: new Uint8Array(0), at: new Map<LodMember, number>(), polled: [] as number[] };
+  private readonly scatter = { rebuilds: -1, read: -1, count: 0, slots: -1, dense: false, slot: new Int32Array(0), group: new Int32Array(0), casts: new Uint8Array(0), at: new Map<LodMember, number>(), polled: [] as number[] };
 
   constructor(
     private readonly world: World,
@@ -298,7 +300,15 @@ export class VisibilityService {
 
   /** The statistics of a view's last selection (`LODGroup`s only), or null when it hasn't been selected. */
   stats(key: ViewKey): VisibilityStats | null {
-    return this.views.get(key)?.stats ?? null;
+    const v = this.views.get(key);
+    if (!v) return null;
+    if (!v.counted) this.count(v);
+    return v.stats;
+  }
+
+  /** The statistics of a view's last occlusion run, or null when it hasn't been selected or occlusion didn't run. */
+  occlusionStats(key: ViewKey): OcclusionStatsRecord | null {
+    return this.views.get(key)?.stats.occlusion ?? null;
   }
 
   /** Forget a view: its buffers, hysteresis and occlusion capture (a camera removed, a probe face done). */
@@ -396,6 +406,18 @@ export class VisibilityService {
         if (!(m.member instanceof MeshRenderer)) sc.polled.push(k);
       }
       sc.count = n;
+      sc.slots = scene.slots;
+      // Whether the members hold every slot once, so a run writes each of a result's slots and needn't clear them first.
+      let dense = n === sc.slots;
+      if (dense) {
+        const seen = new Uint8Array(n);
+        for (let k = 0; k < n && dense; k++) {
+          const s = sc.slot[k]!;
+          if (s < 0 || s >= n || seen[s]) dense = false;
+          else seen[s] = 1;
+        }
+      }
+      sc.dense = dense;
       sc.rebuilds = scene.rebuilds;
     } else {
       for (let p = sc.read; p < changes.end; p++) {
@@ -429,6 +451,7 @@ export class VisibilityService {
         fadeLevels: new Uint8Array(sn),
         groupOut: { levels: new Uint8Array(gn), casterLevels: new Uint8Array(gn), hidden: new Uint8Array(gn), fade: new Float32Array(gn), fadeFrom: new Uint8Array(gn) },
         stats: { groups: 0, perLevel: [], lodCulled: 0, fading: 0, occlusion: null },
+        counted: false,
         occlusionStats: { occluders: 0, triangles: 0, tested: 0, culled: 0, ms: 0 },
         selected: { viewProjection: new Float32Array(16), heightPx: 0, projection: "perspective" },
         generation: 0,
@@ -457,12 +480,14 @@ export class VisibilityService {
     const r = v.result;
     const levels = r.levels as Uint8Array, casters = r.casterLevels as Uint8Array, hidden = r.hidden as Uint8Array, fade = r.fade as Float32Array;
     const fadeLevels = v.fadeLevels, fadeFrom = out.fadeFrom!;
-    levels.fill(LOD_CULLED);
-    casters.fill(LOD_CULLED);
-    hidden.fill(1);
-    fade.fill(0);
-    fadeLevels.fill(LOD_CULLED);
     const sc = this.refreshScatter();
+    // Slots no member holds are drawn by no one: all of them, or (every slot held, `dense`) those past the last.
+    const clearFrom = sc.dense && sc.slots === slots ? slots : 0;
+    levels.fill(LOD_CULLED, clearFrom);
+    casters.fill(LOD_CULLED, clearFrom);
+    hidden.fill(1, clearFrom);
+    fade.fill(0, clearFrom);
+    fadeLevels.fill(LOD_CULLED, clearFrom);
     const slotOf = sc.slot, groupOf = sc.group, casts = sc.casts;
     const ol = out.levels, oh = out.hidden, oc = out.casterLevels, of = out.fade;
     for (let k = 0; k < sc.count; k++) {
@@ -473,6 +498,14 @@ export class VisibilityService {
       fade[s] = of[g]!;
       fadeLevels[s] = fadeFrom[g]!;
     }
+    v.stats.occlusion = occlusion;
+    v.counted = false;
+    return v;
+  }
+
+  /** Count a view's groups for its statistics (`stats`), as its last run selected them. */
+  private count(v: ViewEntry): void {
+    const scene = this.scene, out = v.groupOut;
     let count = 0, lodCulled = 0, fading = 0;
     const stats = v.stats, perLevel = stats.perLevel;
     // Counted in place: zeroed, then cut to the highest level drawn (a steady frame keeps its length, so its store).
@@ -496,8 +529,7 @@ export class VisibilityService {
     stats.groups = count;
     stats.lodCulled = lodCulled;
     stats.fading = fading;
-    stats.occlusion = occlusion;
-    return v;
+    v.counted = true;
   }
 }
 

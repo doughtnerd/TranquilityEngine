@@ -58,9 +58,9 @@ import { CLUSTER_STREAM, type ClusterMesh } from "../../models/clusters/types";
 import { MeshRenderer } from "../components";
 import type { DrawnMaterial } from "../RenderSurface";
 import type { SceneVisibilityTools } from "../renderPolicy";
-import { visibilityService } from "../visibility/service";
+import { type VisibilityService, visibilityService } from "../visibility/service";
 import { outgoingOf } from "../visibility/select";
-import { LOD_CULLED, type OcclusionRole, type VisibilityResult, type VisibilityStats } from "../visibility/types";
+import { LOD_CULLED, type OcclusionRole, type ViewKey, type VisibilityResult } from "../visibility/types";
 import { canFade } from "./lodFade";
 import { impostorMaterial } from "./impostorMaterial";
 import { PICK_ORDER, type BabylonFeature, type DrawnDescription, type DrawnNode, type FeatureSyncContext, type FeatureView, type ViewDrawing } from "./feature";
@@ -454,7 +454,16 @@ export class BabylonMeshes implements BabylonFeature {
   private readonly viewLists: Refill<AbstractMesh>[] = [];
   private readonly casterMeshes = new Refill<AbstractMesh>();
   /** The first view's visibility statistics at the last `prepareViews` (the `lod` diagnostics). */
-  private stats: VisibilityStats | null = null;
+  /** The main view's level statistics, counted when asked (`diagnostics`), from the service that selected it. */
+  private stats: { service: VisibilityService; key: ViewKey } | null = null;
+  private readonly statsRecord: { service: VisibilityService | null; key: ViewKey | null } = { service: null, key: null };
+  /** The kept record pointing at `key`'s statistics (no record a frame, W2-A). */
+  private statsOf(service: VisibilityService, key: ViewKey): { service: VisibilityService; key: ViewKey } {
+    const r = this.statsRecord;
+    r.service = service;
+    r.key = key;
+    return r as { service: VisibilityService; key: ViewKey };
+  }
   /** The occlusion totals over this frame's views at the last `prepareViews`, or null when no view ran it. */
   private occlusion: OcclusionTotals | null = null;
   private readonly occlusionTotals: OcclusionTotals = { views: 0, occluders: 0, triangles: 0, tested: 0, culled: 0, ms: 0 };
@@ -855,12 +864,12 @@ export class BabylonMeshes implements BabylonFeature {
     for (let k = 0; k < views.length; k++) lists[k]!.end();
     casterMeshes.end();
     const first = views[0]?.visibility.key;
-    this.stats = first !== undefined ? service.stats(first) : null;
+    this.stats = first !== undefined ? this.statsOf(service, first) : null;
     // Occlusion over every view that ran it this frame (ADR 0543 §6).
     let occ: OcclusionTotals | null = null;
     for (let k = 0; k < views.length; k++) {
       const v = views[k]!;
-      const o = v.result ? service.stats(v.visibility.key)?.occlusion : null;
+      const o = v.result ? service.occlusionStats(v.visibility.key) : null;
       if (!o) continue;
       if (!occ) {
         // The kept record (`diagnostics` copies it): a frame that ran occlusion makes nothing.
@@ -1020,7 +1029,7 @@ export class BabylonMeshes implements BabylonFeature {
    * totals over the views it ran for this frame (`views`: how many); else nothing.
    */
   diagnostics(): unknown {
-    const s = this.stats;
+    const s = this.stats && this.stats.service.stats(this.stats.key);
     if (!s) return undefined;
     return { lod: { groups: s.groups, perLevel: [...s.perLevel], culled: s.lodCulled, fading: s.fading }, ...(this.occlusion ? { occlusion: { ...this.occlusion } } : {}) };
   }

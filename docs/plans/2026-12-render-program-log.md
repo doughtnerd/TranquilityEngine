@@ -1288,3 +1288,20 @@ depth pyramid in two dispatches (16 × 16 tiles reduced in shared memory, then o
 chain in one (a workgroup a grid tile), the GI colour mips in two (levels 1-3, then 4-5, half floats quantised as
 stored). Bit-exact against the old kernels on the GPU, but against a control build: pyramid 0.18 -> 0.18 ms (its
 cost is reading the full-resolution depth into level 0), depth chain 0.11 -> 0.10 ms, frame within noise. Not kept.
+
+## 2026-12-18: main thread after the GPU work: draw replay, visibility, light data
+
+Profiled on an unminified player build (about 15 % slower). The frame loop runs about 28 ms of script, and added
+main-thread work lengthens the frame by about 0.6 ms a millisecond: CPU and GPU limit it together.
+
+- Draw replay: 429 of about 455 draws a frame already play back their commands. Its checks cost about 3 ms (stamp
+  reads half). The 25 that go through Babylon are each pass's view leads (16) and the sky, rain and light proxies.
+  Leads played back after a full bind: about 0.1 ms, within noise, since the bind is most of a lead's cost. Not kept
+  (it also needed the pass key to name the attachments: a decal draws into the D-buffer and then its resolve).
+- Visibility, timed in place: 3.4 ms a frame over three views (selection 1.1, occlusion's main-thread side 1.4, the
+  rest spreading groups to slots and counting statistics). Statistics are now counted when asked (the diagnostics),
+  and a run no longer clears the slots every member writes: 3.4 -> 3.1 ms. Reading members' group indices from a
+  typed array before their records, in occlusion's candidate gather: no change, not kept.
+- Clustered light data: once per view (three), 0.42 ms each over 1,521 lights (values 0.08 a view, cull 0.06,
+  sort 0.06, slices 0.08, flush 0.05, upload 0.09). A typed stable sort and a copy without subarrays: no change; a
+  skip for a camera's second pass in a frame never applies (each view asks once). Not kept.
