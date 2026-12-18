@@ -1244,3 +1244,14 @@ probes they read; what nothing read in 64 frames relights on one turn in 8 (voxe
 89 % of the faces whose turn came were unread. Ultra, Night City, three runs against a control build: voxel
 lighting 1.2 -> 0.85 ms, world-probe trace 1.75 -> 1.22 ms, frame 25.7 -> 24.9 ms; screenshots match. Probes in
 the two near clipmaps count as read for the fog and blended draws (0.3 ms of the probe saving left on the table).
+
+## 2026-12-18: trace split and fused filters, tried
+
+- Screen-probe trace split as Lumen splits its tracing (choose rays; trace, a ray a thread with nothing else live;
+  resolve the texels), so the trace kernel holds only the trace's registers. Three kernels: 0.22 + 1.59 + 0.19 =
+  2.00 ms; choose, then trace and resolve together: 0.22 + 1.69 = 1.91 ms; one kernel as built: 1.89 ms. At Ultra
+  every lane already traces (64 rays, 64 threads) and the trace's own registers set the occupancy: not kept.
+- Many-lights filters tiled and fused: the temporal filter reads and writes about 88 unique bytes a pixel (raw,
+  surface, velocity, history and geometry, both written back): 180 MB a frame at 1080p, its 0.89 ms at about
+  200 GB/s. Shared memory saves only repeated reads, which the cache already serves (measured: -0.04 ms); the
+  spatial taps reach 4-8 pixels, so fusing it into the temporal tile would recompute more than it saves. Not built.
