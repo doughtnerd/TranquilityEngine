@@ -6,7 +6,9 @@
  * - **Voxel clipmaps** follow the field's (`DistanceFieldMerge.origins`): clipmap k's lighting voxel is `8 / m` field
  *   voxels (`voxelsPerBrick` m), its corner the field clipmap's, so its voxels scroll with the field's bricks and the
  *   voxel surface (rebuilt only in merged bricks) is never stale. Clipmap k relights a `1 / PERIODS[k]` share of its
- *   faces a frame (2, 4, 8, 16 frames: the layout's `VOXEL_CLIPMAP.PERIOD`).
+ *   faces a frame (4, 8, 16, 32 frames: the layout's `VOXEL_CLIPMAP.PERIOD`; ADR 0792: Godot's SDFGI relights
+ *   its cascades every 4 frames by default, `frames_to_update_lights`, and Unreal's surface cache 1/32 of its texels a
+ *   frame, `r.LumenScene.DirectLighting.UpdateFactor` 32).
  * - **Probe clipmaps** centre on the eye, a probe every `PROBE_SPACING_VOXELS` field voxels (Godot's `PROBE_DIVISOR`),
  *   `probeGrid` probes per axis, y spaced as x and z (fewer probes, half the height).
  * - **The schedule** (`probesPerFrame` a frame): probes that entered with a scroll first (flagged
@@ -20,7 +22,7 @@ import { GI_PARAMS, GI_SCHEDULE_ENTERED } from "./worldKernels";
 import { rebaseCells } from "../../core/renderOrigin";
 
 /** Frames over which clipmap k relights all its faces. */
-export const VOXEL_PERIODS = [2, 4, 8, 16] as const;
+export const VOXEL_PERIODS = [4, 8, 16, 32] as const;
 
 export interface WorldScheduleOptions {
   readonly fieldSize: number;

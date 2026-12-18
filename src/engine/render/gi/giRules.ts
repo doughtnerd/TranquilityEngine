@@ -61,7 +61,11 @@ export interface GatherRules {
   readonly directionShare: number;
   /** Screen-trace steps before the field takes over. */
   readonly screenSteps: number;
-  /** How far a probe ray traces the field before the world probes answer (metres; Lumen's 2–16 m). */
+  /**
+   * How far a probe ray traces the field before the world probes answer (metres). ADR 0792: 4 m, two world-probe cells
+   * (1.6 m in clipmap 0), as Lumen shortens its screen-probe traces and interpolates its world radiance cache past them
+   * ("solving lighting further than two meters", Wright et al., SIGGRAPH 2022); it was 16 m, most of the gather's cost.
+   */
   readonly probeTraceDistance: number;
 }
 
@@ -139,8 +143,8 @@ const WORLD: Readonly<Record<Exclude<GiSetting, "off">, WorldLightingRules>> = {
 };
 
 const GATHER: Readonly<Record<"medium" | "high", GatherRules>> = {
-  medium: Object.freeze({ mode: "screenProbes", directionShare: 0.5, screenSteps: 16, probeTraceDistance: 16 }),
-  high: Object.freeze({ mode: "adaptiveProbes", directionShare: 1, screenSteps: 32, probeTraceDistance: 16 }),
+  medium: Object.freeze({ mode: "screenProbes", directionShare: 0.5, screenSteps: 16, probeTraceDistance: 4 }),
+  high: Object.freeze({ mode: "adaptiveProbes", directionShare: 1, screenSteps: 32, probeTraceDistance: 4 }),
 };
 
 const REFLECTIONS: Readonly<Record<"quarter" | "full", ReflectionRules>> = {

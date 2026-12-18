@@ -1103,3 +1103,13 @@ runs load fresh pages alternately from two exports (the first page of a browser 
   read 0.
 - **Checks:** typecheck; Vitest for the touched modules (gpuPassTimer, drawCounter, planar reflections, lighting, many
   lights).
+
+## 2026-12-17: fog column integration and GI on Godot/Lumen budgets (ADR 0792)
+
+Per-kernel GPU timing (each GI kernel in its own pass, a profiling build only) put GI at 10.6 ms at Ultra: screen probe
+trace 3.3, voxel relighting 2.8, world probe trace 2.0. Changes: fog integrates each froxel column in one compute pass
+(1.8 -> 0.3 ms, Godot's MODE_FOG); voxel relight periods 4/8/16/32 (Godot's default 4; Unreal's surface cache 1/32 a
+frame) and one light evaluation for all of a face's reservoirs (2.8 -> 1.3 ms); screen probe rays trace 4 m, not 16,
+before the world probes answer (Lumen shortens them, 3.3 -> ~1.75 ms). World probe tracing already matches Unreal's
+Epic budget (300 x 32^2 vs 4096 x 64). A/B at Ultra: GPU 34.6 -> 30.3 ms, frame 34.5 -> 33.6 ms; the frame is now
+main-thread-bound.

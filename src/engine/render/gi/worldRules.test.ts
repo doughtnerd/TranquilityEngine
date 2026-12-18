@@ -133,6 +133,6 @@ describe("cookies in voxel lighting (ADR 0785 §2.4, T23)", () => {
     expect(wgsl).toContain("fn giCookieAt(c: array<vec4f, 5>, p: vec3f, voxel: f32) -> vec3f");
     expect(wgsl).toContain("return l.color * giCookieAt(l.cookie, p, voxel) *");
     expect(wgsl).toContain("params.sunColor * giCookieAt(params.sunCookie, p, clip.voxel)");
-    expect(wgsl.match(/giLightAt\([^)]*, clip\.voxel\)/g)?.length).toBe(2); // the reservoir's weights and the pick
+    expect(wgsl.match(/giLightAt\([^)]*, clip\.voxel\)/g)?.length).toBe(1); // once a light: the reservoirs' weights, kept for the picks (ADR 0792)
   });
 });

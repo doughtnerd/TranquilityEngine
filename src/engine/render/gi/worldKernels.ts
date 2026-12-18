@@ -439,6 +439,9 @@ fn voxelSurface(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_inde
   }
 }
 
+// The most local lights a face samples (the high tier's voxelLights).
+const GI_VOXEL_LIGHTS_MAX: u32 = 4u;
+
 // --- voxelLight -----------------------------------------------------------------------------------------------------
 
 // A sun or light's visibility from p toward goal: 1 unblocked, or where the field doesn't know.
@@ -516,32 +519,42 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
   if (ndl > 0.0 && any(params.sunColor > vec3f(0.0))) {
     irradiance += params.sunColor * giCookieAt(params.sunCookie, p, clip.voxel) * (ndl * giVisible(origin, origin + params.sunDirection * GI_SKY_FAR, params.sunConeTan));
   }
-  // Local lights: voxelLights picks from the cell's list, each by a weighted reservoir, one shadow ray each.
+  // Local lights: voxelLights picks from the cell's list, each by its own weighted reservoir, one shadow ray each. The
+  // reservoirs stream the list together, so each light is evaluated once however many picks (ADR 0792).
   let cellPos = (p - params.gridOrigin) / params.gridCell;
   if (params.lightCount > 0u && all(cellPos >= vec3f(0.0)) && all(cellPos < vec3f(params.gridSize))) {
     let cell = vec3u(cellPos);
     let first = (cell.x + params.gridSize.x * (cell.y + params.gridSize.y * cell.z)) * (params.cellLights + 1u);
     let listed = cells[first];
-    for (var s = 0u; s < params.voxelLights; s++) {
-      var sum = 0.0;
-      var pick = GI_NONE;
-      var pickWeight = 0.0;
-      for (var j = 0u; j < listed; j++) {
-        let e = giLightAt(lights[cells[first + 1u + j]], p, normal, clip.voxel);
-        let wj = dot(e, vec3f(0.2126, 0.7152, 0.0722));
-        sum += wj;
+    let picks = min(params.voxelLights, GI_VOXEL_LIGHTS_MAX);
+    var pick = array<u32, GI_VOXEL_LIGHTS_MAX>(GI_NONE, GI_NONE, GI_NONE, GI_NONE);
+    var pickLight: array<vec3f, GI_VOXEL_LIGHTS_MAX>;
+    var pickWeight = array<f32, GI_VOXEL_LIGHTS_MAX>(0.0, 0.0, 0.0, 0.0);
+    var sum = 0.0;
+    for (var j = 0u; j < listed; j++) {
+      let index = cells[first + 1u + j];
+      let e = giLightAt(lights[index], p, normal, clip.voxel);
+      let wj = dot(e, vec3f(0.2126, 0.7152, 0.0722));
+      if (wj <= 0.0) {
+        continue;
+      }
+      sum += wj;
+      for (var s = 0u; s < picks; s++) {
         if (giReservoirTake(sum, wj, giHash(word * 7919u + params.frame * 131u + s * 31u + j))) {
-          pick = cells[first + 1u + j];
-          pickWeight = wj;
+          pick[s] = index;
+          pickLight[s] = e;
+          pickWeight[s] = wj;
         }
       }
-      if (pick != GI_NONE && pickWeight > 0.0) {
-        let l = lights[pick];
+    }
+    for (var s = 0u; s < picks; s++) {
+      if (pick[s] != GI_NONE && pickWeight[s] > 0.0) {
+        let l = lights[pick[s]];
         var vis = 1.0;
         if ((l.flags & GI_LIGHT_FLAG_SHADOWS) != 0u) {
           vis = giVisible(origin, l.position, 0.0);
         }
-        irradiance += giLightAt(l, p, normal, clip.voxel) * (vis * sum / pickWeight / f32(params.voxelLights));
+        irradiance += pickLight[s] * (vis * sum / pickWeight[s] / f32(picks));
       }
     }
   }

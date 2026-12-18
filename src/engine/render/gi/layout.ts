@@ -65,7 +65,7 @@ export const VOXEL_SURFACE = {
  * - `ORIGIN` (vec3f), `VOXEL` (f32): its minimum corner and voxel (the field's clipmap's corner; voxel 4 × the field's
  *   at High: 0.8 m in clipmap 0).
  * - `ORIGIN_VOXEL` (vec3i), `SIZE` (u32): the corner in whole voxels (toroidal, as the field) and voxels per axis.
- * - `PERIOD` (u32), `PHASE` (u32): it relights a `1 / PERIOD` share of its faces a frame (2, 4, 8, 16 frames for
+ * - `PERIOD` (u32), `PHASE` (u32): it relights a `1 / PERIOD` share of its faces a frame (4, 8, 16, 32 frames for
  *   clipmaps 0–3), this frame's share being `PHASE`.
  * - `FLAGS` (u32): `GI_CLIPMAP_FLAGS`.
  */

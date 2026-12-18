@@ -44,10 +44,10 @@ describe("GI's world schedule (ADR 0784 §4–§5)", () => {
     const p = params();
     const faces = 6 * 48 ** 3;
     let lit = 0;
-    for (let frame = 0; frame < 16; frame++) {
+    for (let frame = 0; frame < 32; frame++) {
       s.plan([0, 0, 0], false, frame, fieldOrigins(), p);
       lit += s.faceTotal;
-      expect(p.u32[GI_PARAMS.FACE_FIRST + 1]).toBe(Math.ceil((faces - (frame % 2)) / 2));
+      expect(p.u32[GI_PARAMS.FACE_FIRST + 1]).toBe(Math.ceil((faces - (frame % 4)) / 4));
     }
     expect(lit).toBe(faces * (8 + 4 + 2 + 1));
   });
