@@ -64,6 +64,7 @@ export interface VsmPoolLayout {
     readonly counters: number;
     readonly tileMasks: number;
     readonly mapWork: number;
+    readonly moverIds: number;
     readonly params: number;
   };
 }
@@ -93,6 +94,7 @@ export function poolLayout(tier: VirtualShadowTier, capacities: VsmCapacities): 
   lists[LISTS.FREE] = { first: 0, capacity: staticPages };
   lists[LISTS.RECLAIM] = { first: staticPages, capacity: staticPages };
   lists[LISTS.CULL] = { first: 0, capacity: 0 };
+  lists[LISTS.CULL_MOVERS] = { first: 0, capacity: 0 };
   const words = (n: number, w: number) => Math.max(16, n * w * 4);
   const paramSlots = 1 + capacities.views;
   return {
@@ -119,6 +121,7 @@ export function poolLayout(tier: VirtualShadowTier, capacities: VsmCapacities): 
       pages: words(2 * staticPages, 1),
       buckets: words(BUCKETS, BUCKET.WORDS),
       casters: words(capacities.casters, CASTER.WORDS),
+      moverIds: words(capacities.casters, 1),
       dirty: words(capacities.dirty, DIRTY.WORDS),
       bins: words(capacities.bins, BIN.WORDS),
       flatPairs: words(tier.pairs, PAIR.WORDS),

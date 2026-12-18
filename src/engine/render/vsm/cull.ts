@@ -3,9 +3,10 @@
  * bin, and each bin's `drawIndexedIndirect` arguments. WGSL plumbing over `rules.ts`'s rules; `shadows.ts` records
  * them after the page management (`manage.ts`). Internal: not public API.
  *
- * 1. `CULL` (indirect through `LISTS.CULL`: casters across, the render list's then the compose list's items down):
- *    a render-list page takes the still casters (static pool), a compose-list page the movers (composite pool)
- *    (`vsmCasterTakes`), a sun level no finer than the caster's `minLevel` (`vsmLevelTakes`, ADR 0786 §2.4); live, casting, not hidden, big enough from the view's eye (`vsmBigEnough`, ADR 0710), and
+ * 1. `CULL` (indirect through `LISTS.CULL`: casters across, the render list's items down) and `CULL_MOVERS` (through
+ *    `LISTS.CULL_MOVERS`: the movers, `moverIds`, across, the compose list's items down; ADR 0794: a compose page takes
+ *    only movers, so it no longer walks every caster): a render-list page takes the still casters (static pool), a
+ *    compose-list page the movers (composite pool) (`vsmCasterTakes`), a sun level no finer than the caster's `minLevel` (`vsmLevelTakes`, ADR 0786 §2.4); live, casting, not hidden, big enough from the view's eye (`vsmBigEnough`, ADR 0710), and
  *    over the page (`vsmOverlaps` of the box's bounds in the map and the page's rectangle). Each pair goes to the flat
  *    list (`LISTS.PAIRS`, `pairs` capacity; past it pairs are dropped and counted) and counts in its caster's bin.
  * 2. `BIN_PREFIX` (one workgroup): each bin's first pair, and its draw arguments: the bin's indexed range, one
@@ -35,33 +36,9 @@ fn listCount(l: u32) -> u32 {
 }
 `;
 
-export const CULL_KERNEL: VsmKernelSpec = vsmKernel(
-  "vsm cull",
-  [
-    ["lists", "storage"],
-    ["items", "read"],
-    ["maps", "read"],
-    ["casters", "read"],
-    ["flatPairs", "storage"],
-    ["bins", "storage"],
-  ],
-  [LIST_COUNT_WGSL, RESERVE_WGSL, BOX_BOUNDS_WGSL],
-  `
-@compute @workgroup_size(64)
-fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
-  let caster = group.x * WORKGROUP + lane;
-  if (caster >= params.casters) { return; }
-  let rendered = listCount(VSM_LIST_RENDER);
-  var item: VsmItem;
-  var pool = VSM_POOL_STATIC;
-  if (group.y < rendered) {
-    item = items[lists[VSM_LIST_RENDER].first + group.y];
-  } else {
-    let c = group.y - rendered;
-    if (c >= listCount(VSM_LIST_COMPOSE)) { return; }
-    item = items[lists[VSM_LIST_COMPOSE].first + c];
-    pool = VSM_POOL_COMPOSITE;
-  }
+/** `CULL`'s pair test and output, for a caster and a list item in a pool (both culling kernels). */
+const CULL_PAIR_WGSL = `
+fn vsmCullPair(caster: u32, item: VsmItem, pool: u32) {
   if (!vsmCasterTakes(casters[caster].flags, pool)) { return; }
   let lo = casters[caster].boxMin;
   let hi = casters[caster].boxMax;
@@ -73,6 +50,51 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) la
   if (at == VSM_NONE) { return; }
   flatPairs[at] = VsmPair(caster, item.entry, m, pool);
   atomicAdd(&bins[casters[caster].bin].count, 1u);
+}
+`;
+
+export const CULL_KERNEL: VsmKernelSpec = vsmKernel(
+  "vsm cull",
+  [
+    ["lists", "storage"],
+    ["items", "read"],
+    ["maps", "read"],
+    ["casters", "read"],
+    ["flatPairs", "storage"],
+    ["bins", "storage"],
+  ],
+  [LIST_COUNT_WGSL, RESERVE_WGSL, BOX_BOUNDS_WGSL, CULL_PAIR_WGSL],
+  `
+@compute @workgroup_size(64)
+fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+  let caster = group.x * WORKGROUP + lane;
+  if (caster >= params.casters) { return; }
+  if (group.y >= listCount(VSM_LIST_RENDER)) { return; }
+  vsmCullPair(caster, items[lists[VSM_LIST_RENDER].first + group.y], VSM_POOL_STATIC);
+}
+`,
+);
+
+/** `CULL_MOVERS` (ADR 0794): the movers across (`moverIds`, `params.movers` of them), the compose list's items down. */
+export const CULL_MOVERS_KERNEL: VsmKernelSpec = vsmKernel(
+  "vsm cull movers",
+  [
+    ["lists", "storage"],
+    ["items", "read"],
+    ["maps", "read"],
+    ["casters", "read"],
+    ["flatPairs", "storage"],
+    ["bins", "storage"],
+    ["moverIds", "read"],
+  ],
+  [LIST_COUNT_WGSL, RESERVE_WGSL, BOX_BOUNDS_WGSL, CULL_PAIR_WGSL],
+  `
+@compute @workgroup_size(64)
+fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+  let i = group.x * WORKGROUP + lane;
+  if (i >= params.movers) { return; }
+  if (group.y >= listCount(VSM_LIST_COMPOSE)) { return; }
+  vsmCullPair(moverIds[i], items[lists[VSM_LIST_COMPOSE].first + group.y], VSM_POOL_COMPOSITE);
 }
 `,
 );

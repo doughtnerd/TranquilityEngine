@@ -173,7 +173,7 @@ const CONSTANTS: Record<string, { words: number; fields: Record<string, number> 
       minSize: PARAMS.MIN_SIZE,
       rowEntries: PARAMS.ROW_ENTRIES,
       pressureBias: PARAMS.PRESSURE_BIAS,
-      pad1: PARAMS.PAD1,
+      movers: PARAMS.MOVERS,
       pad2: PARAMS.PAD2,
     },
   },

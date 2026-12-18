@@ -9,12 +9,12 @@ import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
 import { createVirtualShadows, type VsmCapacities, type VsmCasterState, type VsmMapsState, type VsmViewState } from "./index";
 import { BIN, COUNTERS, LIGHT, LIST, LISTS, MAP_KIND, MAX_SLOTS, NO_PAGE, NONE, PARAMS } from "./layout";
 import { LOCAL_ENTRIES } from "./pageMath";
-import { BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL, CULL_KERNEL } from "./cull";
+import { BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL, CULL_KERNEL, CULL_MOVERS_KERNEL } from "./cull";
 import { INVALIDATE_KERNEL } from "./invalidate";
 import * as manage from "./manage";
 import { COARSE_KERNEL, MARK_KERNEL } from "./marking";
 
-const KERNELS = [...Object.values(manage), MARK_KERNEL, COARSE_KERNEL, INVALIDATE_KERNEL, CULL_KERNEL, BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL];
+const KERNELS = [...Object.values(manage), MARK_KERNEL, COARSE_KERNEL, INVALIDATE_KERNEL, CULL_KERNEL, CULL_MOVERS_KERNEL, BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL];
 
 interface FakeBuffer extends GpuBuffer {
   label: string;
@@ -258,7 +258,7 @@ describe("createVirtualShadows (ADR 0782)", () => {
     expect(u[row(0) + LIGHT.FIRST_MAP]).toBe(15);
   });
 
-  it("records a view's page management and culling: six indirect dispatches, each armed from its list", () => {
+  it("records a view's page management and culling: seven indirect dispatches, each armed from its list (ADR 0794: movers cull apart)", () => {
     const { shadows, enc, log } = setup();
     shadows.addView();
     const view = shadows.addView()!;
@@ -286,12 +286,14 @@ describe("createVirtualShadows (ADR 0782)", () => {
       `vsm compose ${at(LISTS.MOVERS)}`,
       "vsm arm 1x1",
       `vsm cull ${at(LISTS.CULL)}`,
+      "vsm arm 1x1",
+      `vsm cull movers ${at(LISTS.CULL_MOVERS)}`,
       "vsm bin prefix 1x1",
       "vsm arm 1x1",
       `vsm bin scatter ${at(LISTS.PAIRS)}`,
       "vsm finish 1x1",
     ]);
-    expect(log.filter((l) => l.includes("indirect"))).toHaveLength(6);
+    expect(log.filter((l) => l.includes("indirect"))).toHaveLength(7);
     // Every kernel reads the view's slot.
     expect(log.filter((l) => l.includes("@")).every((l) => l.endsWith(`@${(1 + view) * PARAMS.SLOT_BYTES}`))).toBe(true);
   });

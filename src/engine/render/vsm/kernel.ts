@@ -43,7 +43,8 @@ export type VsmResource =
   | "quadArgs"
   | "counters"
   | "tileMasks"
-  | "mapWork";
+  | "mapWork"
+  | "moverIds";
 
 /** Each resource's element: a record of `layout.ts`, or a plain `u32` (atomic where `atomic` and read-write). */
 const ELEMENT: Record<Exclude<VsmResource, "params">, { type: string; atomic?: boolean }> = {
@@ -68,6 +69,7 @@ const ELEMENT: Record<Exclude<VsmResource, "params">, { type: string; atomic?: b
   counters: { type: "VsmCounters" },
   tileMasks: { type: "u32" },
   mapWork: { type: "u32", atomic: true },
+  moverIds: { type: "u32" },
 };
 
 const hasAtomics = new Set(RECORDS.filter((r) => r.fields.some((f) => f.atomic)).map((r) => r.name));

@@ -167,7 +167,7 @@ export const LIST = { WORDS: 8, COUNT: 0, DISPATCH_X: 1, DISPATCH_Y: 2, DISPATCH
  *
  * Each view's `RESET` empties every list but `FREE` (its count carries from frame to frame).
  */
-export const LISTS = { NEED: 0, DRAW: 1, MOVERS: 2, RENDER: 3, COMPOSE: 4, PAIRS: 5, RECLAIM: 6, FREE: 7, CULL: 8, COUNT: 9 } as const;
+export const LISTS = { NEED: 0, DRAW: 1, MOVERS: 2, RENDER: 3, COMPOSE: 4, PAIRS: 5, RECLAIM: 6, FREE: 7, CULL: 8, CULL_MOVERS: 9, COUNT: 10 } as const;
 /** A list item: a page-table entry and its map. */
 export const ITEM = { WORDS: 2, ENTRY: 0, MAP: 1 } as const;
 /** A bucket of a counting sort (render ranks, LRU ages): items counted, its first slot after the prefix sum, the scatter cursor. */
@@ -255,6 +255,7 @@ export const COUNTERS = {
  * - `MAPS`, `ENTRIES`: map rows and page-table entries in use. `LIGHTS`, `FIRST_LIGHT`: the view's local slots.
  * - `TILES_X`, `TILES_Y`: the viewport's 8 × 8 tiles.
  * - `PAGES_PER_FRAME`, `STATIC_PAGES`, `COMPOSITE_PAGES`, `EVICT_FRAMES`.
+ * - `MOVERS`: the movers in `moverIds` (ADR 0794: the compose pages' culling walks them, not every caster).
  * - `CASTERS`, `DIRTY`, `BINS`, `PAIR_CAPACITY`, `MIN_SIZE` (f32, ADR 0710's size rule, 0 for none), `ROW_ENTRIES`
  *   (the update pass's 2D dispatch: entries a map row covers).
  * - `PRESSURE_BIAS` (f32): the pool-pressure offset already in `SUN_BIAS` and `LOCAL_BIAS` (ADR 0782 §3 step 4, T20);
@@ -298,7 +299,7 @@ export const PARAMS = {
   MIN_SIZE: 59,
   ROW_ENTRIES: 60,
   PRESSURE_BIAS: 61,
-  PAD1: 62,
+  MOVERS: 62,
   PAD2: 63,
 } as const;
 
@@ -483,7 +484,7 @@ export const RECORDS: readonly GpuRecord[] = [
       f32("minSize", PARAMS.MIN_SIZE),
       u32("rowEntries", PARAMS.ROW_ENTRIES),
       f32("pressureBias", PARAMS.PRESSURE_BIAS),
-      u32("pad1", PARAMS.PAD1),
+      u32("movers", PARAMS.MOVERS),
       u32("pad2", PARAMS.PAD2),
     ],
   },
@@ -526,6 +527,7 @@ const CONSTANTS: readonly (readonly [string, number])[] = [
   ["VSM_LIST_RECLAIM", LISTS.RECLAIM],
   ["VSM_LIST_FREE", LISTS.FREE],
   ["VSM_LIST_CULL", LISTS.CULL],
+  ["VSM_LIST_CULL_MOVERS", LISTS.CULL_MOVERS],
   ["VSM_LISTS", LISTS.COUNT],
   ["VSM_RANKS", RANKS],
   ["VSM_AGE_BUCKETS", AGE_BUCKETS],

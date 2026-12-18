@@ -32,6 +32,9 @@ export class VsmCasterTable {
   private readonly movers: Int32Array;
   private readonly moverAt: Int32Array;
   private moverCount = 0;
+  /** The movers list changed since its last upload (`upload`'s `moverIds`). */
+  private moversChanged = true;
+  private readonly moverViews: (Int32Array | undefined)[] = [];
   private readonly boxes: Float32Array;
   private readonly boxWords: Uint32Array;
   private readonly boxViews: (Uint32Array | undefined)[] = [];
@@ -42,6 +45,11 @@ export class VsmCasterTable {
   /** Movers' boxes given by `box` this frame (six numbers each), written after the rows' movers. */
   private readonly moverBoxes: Float32Array;
   private moverBoxCount = 0;
+  /** How many casters are movers (live, casting, moving): the first ids of `upload`'s `moverIds`. */
+  get moverTotal(): number {
+    return this.moverCount;
+  }
+
   /** The highest caster id handed out, plus one (`PARAMS.CASTERS`: the culling's width). */
   extent = 0;
 
@@ -158,10 +166,17 @@ export class VsmCasterTable {
 
   /**
    * Writes the changed rows into `rows`, and this frame's dirty boxes (still ones queued since the last upload, then
-   * every mover's) into `dirty`; returns how many boxes it wrote.
+   * every mover's) into `dirty`; returns how many boxes it wrote. With `moverIds`, the movers' ids too when their list
+   * changed (ADR 0794: the compose pages' culling walks `movers` of them).
    */
-  upload(commands: GpuCommands, rows: GpuBuffer, dirty: GpuBuffer): number {
+  upload(commands: GpuCommands, rows: GpuBuffer, dirty: GpuBuffer, moverIds?: GpuBuffer): number {
     this.rebasing = false;
+    if (moverIds && this.moversChanged && this.moverCount > 0) {
+      let view = this.moverViews[this.moverCount];
+      if (!view) this.moverViews[this.moverCount] = view = this.movers.subarray(0, this.moverCount);
+      commands.write(moverIds, 0, view);
+    }
+    this.moversChanged = false;
     for (let i = 0; i < this.changedCount; i++) {
       const id = this.changedIds[i]!;
       this.changed[id] = 0;
@@ -240,6 +255,7 @@ export class VsmCasterTable {
   private setMover(id: number, mover: boolean): void {
     const at = this.moverAt[id]!;
     if (mover === at >= 0) return;
+    this.moversChanged = true;
     if (mover) {
       this.moverAt[id] = this.moverCount;
       this.movers[this.moverCount++] = id;

@@ -1128,3 +1128,11 @@ sampling (ADR 0677) reads four points a froxel. Unreal reads one jittered point 
 so does ADR 0677's `jittered`. Night City's scenes now choose it (the engine default stays `stable`): media 2.8 ->
 1.05 ms; A/B at Ultra GPU 30.0 -> 28.3 ms, frame 33.0 -> 31.6 ms; screenshots unchanged. Tried and reverted: Ultra's
 many-lights volume at 1 sample a froxel (-0.2 ms only).
+
+## 2026-12-17: virtual shadow compose pages cull only the movers (ADR 0794)
+
+A Chrome trace showed the main thread busy the whole frame (~33 ms; `cpuMs` reads 22), so the Ultra frame is
+main-thread bound; GPU work continued anyway. VSM per-view work timed kernel by kernel: `CULL` 1.16 of 1.37 ms, most
+of it every caster tested against every compose page though only movers take one. `CULL_MOVERS` walks the movers'
+ids: the view's page work 1.37 -> 0.23 ms, GPU sum 28.1 -> 27.2 ms. Tried and dropped: planar views without MSAA
+(GPU unchanged).

@@ -11,8 +11,8 @@
  *   and `COARSE`.
  * - `markView`: `MARK` over the view's tiles.
  * - `encodeView`: `RESET`, `VIEW_ENTRIES`, the three age kernels, then `ARM` before each drained list: `ALLOCATE`,
- *   `RENDER_COUNT`, `RENDER_PREFIX`, `RENDER_SCATTER`, `COMPOSE`, `CULL`, `BIN_PREFIX`, `BIN_SCATTER`, and `FINISH`.
- *   Six indirect dispatches a view (G0: an indirect dispatch costs about 1.6 µs against 0.13 µs for an indirect draw).
+ *   `RENDER_COUNT`, `RENDER_PREFIX`, `RENDER_SCATTER`, `COMPOSE`, `CULL`, `CULL_MOVERS`, `BIN_PREFIX`, `BIN_SCATTER`, and
+ *   `FINISH`. Seven indirect dispatches a view (G0: an indirect dispatch costs about 1.6 µs against 0.13 µs for an indirect draw).
  *
  * **Per frame** nothing is allocated: pipelines, bind groups and the CPU views of every buffer region it writes are
  * made at creation; a view's depth bind group is made again only when its depth texture changes.
@@ -23,7 +23,7 @@ import type { VsmBinDraw, VsmBinId, VsmBuffers, VsmCasterId, VsmCasterState, Vsm
 import { VsmCasterTable } from "./casters";
 import { VsmCounterReadback } from "./counters";
 import { VsmPoolPressure } from "./pressure";
-import { BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL, CULL_KERNEL } from "./cull";
+import { BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL, CULL_KERNEL, CULL_MOVERS_KERNEL } from "./cull";
 import { INVALIDATE_KERNEL } from "./invalidate";
 import { makePipeline, WORKGROUP, type VsmPipeline, type VsmKernelSpec, type VsmResource } from "./kernel";
 import { BIN, DRAW_ARGS, LIGHT, LIST, LISTS, MAX_SLOTS, NONE, PARAMS, TILE } from "./layout";
@@ -56,6 +56,7 @@ const SPECS = {
   renderScatter: RENDER_SCATTER_KERNEL,
   compose: COMPOSE_KERNEL,
   cull: CULL_KERNEL,
+  cullMovers: CULL_MOVERS_KERNEL,
   binPrefix: BIN_PREFIX_KERNEL,
   binScatter: BIN_SCATTER_KERNEL,
   finish: FINISH_KERNEL,
@@ -152,6 +153,7 @@ class Shadows implements VirtualShadows {
       counters: plain("counters", b.counters),
       tileMasks: shared("tile masks", b.tileMasks),
       mapWork: plain("map work", b.mapWork),
+      moverIds: plain("mover ids", b.moverIds),
     };
     const o = this.own;
     this.buffers = { pageTable: o.pageTable, maps: o.maps, casters: o.casters, lists: o.lists, items: o.items, pairs: o.pairs, bins: o.bins, drawArgs: o.drawArgs, quadArgs: o.quadArgs, tileMasks: o.tileMasks, lights: o.lights, requests: o.requests };
@@ -304,7 +306,7 @@ class Shadows implements VirtualShadows {
       const c = this.readback.counters;
       this.pressure.step(c.requested, c.failures);
     }
-    this.dirty = this.casters.upload(this.commands, o.casters, o.dirty);
+    this.dirty = this.casters.upload(this.commands, o.casters, o.dirty, o.moverIds);
     if (this.casters.overflowed) this.maps.invalidateAll();
     this.commands.write(o.maps, 0, this.maps.words);
     this.commands.write(o.lights, this.firstForwardLight * LIGHT.WORDS * 4, this.forwardRows);
@@ -382,6 +384,7 @@ class Shadows implements VirtualShadows {
     pass.dispatchWorkgroupsIndirect(this.own.dispatch, dispatchAt(LISTS.DRAW));
     this.drain(pass, "compose", LISTS.MOVERS, slot);
     this.drain(pass, "cull", LISTS.CULL, slot);
+    this.drain(pass, "cullMovers", LISTS.CULL_MOVERS, slot);
     this.once(pass, "binPrefix", slot);
     this.drain(pass, "binScatter", LISTS.PAIRS, slot);
     this.once(pass, "finish", slot);
@@ -435,6 +438,7 @@ class Shadows implements VirtualShadows {
     u[at + PARAMS.COMPOSITE_PAGES] = layout.compositePages;
     u[at + PARAMS.EVICT_FRAMES] = EVICT_FRAMES;
     u[at + PARAMS.CASTERS] = this.casters.extent;
+    u[at + PARAMS.MOVERS] = this.casters.moverTotal;
     u[at + PARAMS.DIRTY] = this.dirty;
     u[at + PARAMS.BINS] = this.binTop;
     u[at + PARAMS.PAIR_CAPACITY] = tier.pairs;

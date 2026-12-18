@@ -221,8 +221,8 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid:
 );
 
 /**
- * Each list's dispatch arguments from its count (`vsmGroupsX`/`Y`), and `CULL`'s: casters across, the render and
- * compose items down. Written into `dispatch` (the lists' headers' twin): the indirect dispatches read it while their
+ * Each list's dispatch arguments from its count (`vsmGroupsX`/`Y`), `CULL`'s (casters across, the render items down)
+ * and `CULL_MOVERS`' (the movers across, the compose items down: ADR 0794). Written into `dispatch` (the lists' headers' twin): the indirect dispatches read it while their
  * kernels bind `lists` read-write.
  */
 export const ARM_KERNEL: VsmKernelSpec = vsmKernel(
@@ -237,8 +237,15 @@ export const ARM_KERNEL: VsmKernelSpec = vsmKernel(
 fn main(@builtin(local_invocation_index) lane: u32) {
   if (lane >= VSM_LISTS) { return; }
   if (lane == VSM_LIST_CULL) {
-    let rows = min(lists[VSM_LIST_RENDER].count, lists[VSM_LIST_RENDER].capacity) + min(lists[VSM_LIST_COMPOSE].count, lists[VSM_LIST_COMPOSE].capacity);
+    let rows = min(lists[VSM_LIST_RENDER].count, lists[VSM_LIST_RENDER].capacity);
     dispatch[lane].dispatchX = select(vsmGroupsX(params.casters), 0u, rows == 0u);
+    dispatch[lane].dispatchY = max(rows, 1u);
+    dispatch[lane].dispatchZ = 1u;
+    return;
+  }
+  if (lane == VSM_LIST_CULL_MOVERS) {
+    let rows = min(lists[VSM_LIST_COMPOSE].count, lists[VSM_LIST_COMPOSE].capacity);
+    dispatch[lane].dispatchX = select(vsmGroupsX(params.movers), 0u, rows == 0u);
     dispatch[lane].dispatchY = max(rows, 1u);
     dispatch[lane].dispatchZ = 1u;
     return;

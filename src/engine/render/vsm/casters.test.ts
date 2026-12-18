@@ -10,6 +10,7 @@ import { CASTER, CASTER_FLAGS, DIRTY, DIRTY_KIND } from "./layout";
 
 const ROWS = { destroy() {} } as GpuBuffer;
 const DIRTY_BUFFER = { destroy() {} } as GpuBuffer;
+const MOVER_IDS = { destroy() {} } as GpuBuffer;
 
 function fakeCommands() {
   const writes: { buffer: GpuBuffer; offset: number; words: Uint32Array }[] = [];
@@ -79,6 +80,28 @@ describe("the VSM caster table (ADR 0782 §3–§4)", () => {
       table.set(id, caster());
       table.upload(commands, ROWS, DIRTY_BUFFER);
     }
+  });
+
+  it("uploads the movers' ids when that list changes, for the compose pages' culling (ADR 0794)", () => {
+    const { commands, writes } = fakeCommands();
+    const table = new VsmCasterTable(8, 16);
+    const a = table.add()!, b = table.add()!, c = table.add()!;
+    table.set(a, caster({ mover: true }));
+    table.set(b, caster());
+    table.set(c, caster({ mover: true }));
+    table.upload(commands, ROWS, DIRTY_BUFFER, MOVER_IDS);
+    expect(table.moverTotal).toBe(2);
+    expect([...writes.filter((w) => w.buffer === MOVER_IDS).at(-1)!.words].sort()).toEqual([a, c].sort());
+    // Movers moving again leave the list as it is: nothing written.
+    writes.length = 0;
+    table.set(a, caster({ mover: true, boxMin: [2, 0, 0], boxMax: [3, 1, 1] }));
+    table.upload(commands, ROWS, DIRTY_BUFFER, MOVER_IDS);
+    expect(writes.some((w) => w.buffer === MOVER_IDS)).toBe(false);
+    // One stops: the list shrinks.
+    table.set(a, caster());
+    table.upload(commands, ROWS, DIRTY_BUFFER, MOVER_IDS);
+    expect(table.moverTotal).toBe(1);
+    expect([...writes.filter((w) => w.buffer === MOVER_IDS).at(-1)!.words]).toEqual([c]);
   });
 
   it("dirties a mover's box every frame as MOVER, and its old box as STILL when it starts moving", () => {
