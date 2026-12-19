@@ -1305,3 +1305,37 @@ main-thread work lengthens the frame by about 0.6 ms a millisecond: CPU and GPU 
 - Clustered light data: once per view (three), 0.42 ms each over 1,521 lights (values 0.08 a view, cull 0.06,
   sort 0.06, slices 0.08, flush 0.05, upload 0.09). A typed stable sort and a copy without subarrays: no change; a
   skip for a camera's second pass in a frame never applies (each view asks once). Not kept.
+
+## 2026-12-19: the golden hour demo's empty gallery, black eaves and mirrored fruit
+
+Reported by the owner in the tech demo (Ultra, WebGPU). Each traced in the editor's Play view by headless Edge.
+
+- **The curio shop's gallery (station 11) drew empty shelves.** Engine: occlusion judged a material asset opaque from
+  its alpha mode and colour alone, so the bay window's glass (`shop_window`, physical, `transmission` 1) occluded,
+  and every item behind it was culled (they showed with `occlusionCulling` off). Glass and hair no longer occlude;
+  a material asset's surface is resolved once, for the renderer and occlusion (`render/materialSurface.ts`).
+- **The dirt decals under the eaves drew as black, mirror-smooth boxes.** Engine: on WebGPU, Babylon's prepass copies
+  its `fragData` array into the named outputs before `CUSTOM_FRAGMENT_MAIN_END`, so the DBuffer planes the decal
+  material wrote there were never output: a multiply decal wrote its own colour with no weight (black) and the
+  reflectivity plane's roughness 0 (rainbow reflections of the bunting). The planes are copied again after they are
+  written. Every alpha and multiply DBuffer decal on WebGPU had it, the night city's manholes included. The streaks
+  now show as authored: faint (opacity 0.6 over a texture whose alpha averages 0.14).
+- **The fruit drew smeared, hard-edged copies of their neighbours.** Two causes. Sample data: the lemon's roughness
+  map holds roughness in red with green black, and glTF reads green, so the lemons were mirrors; `prepare-assets.mjs`
+  copies red into green for it (`redRoughness`) and `models/lemon.glb`'s map was rewritten the same way (its source
+  isn't cached here). Engine: SSR weighed a reflection by Schlick's Fresnel towards white, 1 at grazing angles
+  whatever the roughness, so a glossy apple's rim became a flat copy of the ground beside the stall; it now takes the
+  environment BRDF for the surface's roughness, as Unreal's SSR does. With SSR on, the fruit now looks as with it off,
+  less the reflections their roughness gives them.
+- **Also tried:** Babylon's roughness blur (`blurDispersionStrength`) and its back-face attenuation (whose WGSL
+  doesn't compile in 9.32: `texelFetch` and the GLSL parameter's name): neither changed the fruit once the lemon was
+  fixed; not kept.
+- **Not adopted: the night city's newer tier fields** (upscaling, planar reflections, cookies, lens flares, virtual
+  shadows, many lights, distance-field GI and traced reflections). With them on the tech demo hit engine problems the
+  night city (no lightmaps) doesn't: PBR variants with lightmaps, IES and area lights plus many lights, virtual shadows
+  or GI declare 17-18 samplers (WebGPU allows 16), so those materials fail to compile; switching `Graphics.
+  globalIllumination` off during Play bound null probe-volume textures (`mycoPV1`-`3`) and drew black; switching
+  `virtualShadows` and `manyLights` off drew the village in shadow. GI on also looked flatter than the 4-bounce
+  lightmaps. The tiers stay as they were until those are fixed.
+- **Environment, not engine:** this worktree's `node_modules` lacked the Babylon patch, which showed as 17-18 sampler
+  and "vertex attribute slot not present" errors on every PBR draw; `npm install` then `npx patch-package` fixed it.

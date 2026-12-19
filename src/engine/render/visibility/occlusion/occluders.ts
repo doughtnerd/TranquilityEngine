@@ -5,7 +5,8 @@
  *   neighbours), else, for a mesh of at most 512 triangles, the mesh itself (error 0, neighbours computed here once).
  *   A mesh with neither doesn't occlude.
  * - **Opacity:** only a material in the opaque queue occludes (ADR 0779): a material asset whose `alphaMode` is `"opaque"`, or `"auto"` with
- *   a fully opaque colour (cut-outs and blends don't); without an asset, the model's own surfaces, all opaque. Anything
+ *   a fully opaque colour, and not glass (cut-outs, blends, glass and hair don't: `materialSurface.ts`); without an asset,
+ *   the model's own surfaces, all opaque and none glass. Anything
  *   else (a shader graph named directly, a file that doesn't parse) doesn't occlude.
  * - **Winding:** triangles go to the core as engine meshes wind them (`scene/winding.ts`, ADR 0546), with their edge
  *   neighbours as they are.
@@ -17,6 +18,7 @@
 import { Assets } from "../../../scene/Assets";
 import { parseMaterial } from "../../../scene/material";
 import type { ModelMesh } from "../../../scene/models";
+import { materialAssetSurface } from "../../materialSurface";
 import { queueOf } from "../../renderQueue";
 import { resolveSurface, surfaceRule } from "../../surfaceRules";
 import { maxScale } from "../bounds";
@@ -73,7 +75,7 @@ export function opaqueMaterial(path: string, meshes: readonly ModelMesh[]): bool
     let opaque = false;
     try {
       const { settings } = parseMaterial(raw, path);
-      opaque = queueOf(resolveSurface(surfaceRule(settings.alphaMode), { alpha: settings.color.a })) === "opaque";
+      opaque = queueOf(materialAssetSurface(settings)) === "opaque";
     } catch {
       opaque = false;
     }
@@ -83,7 +85,9 @@ export function opaqueMaterial(path: string, meshes: readonly ModelMesh[]): bool
   for (const m of meshes) {
     for (const s of m.surfaces) {
       // Its opacity below 1 keeps it out even when it says opaque: what shows through it mustn't be hidden.
-      if (queueOf(resolveSurface(surfaceRule(s.alphaMode ?? (s.transparent ? "blend" : "opaque")), { alpha: s.opacity })) !== "opaque" || s.opacity < 1) return false;
+      // Glass (KHR_materials_transmission, ADR 0764) is blended and shows what is behind it too.
+      const glass = (s.physical?.transmission ?? 0) > 0;
+      if (queueOf(resolveSurface(surfaceRule(s.alphaMode ?? (s.transparent ? "blend" : "opaque")), { alpha: s.opacity, glass })) !== "opaque" || s.opacity < 1) return false;
     }
   }
   return true;

@@ -26,7 +26,8 @@ import { setCutout } from "./cutout";
 import { glassTransmission, setGlass } from "./glass";
 import { stampSurface } from "./queues";
 import { applySurface, setSurfaceRule } from "./surfaceState";
-import { resolveSurface, surfaceRule, type SurfaceRule } from "../surfaceRules";
+import { materialAssetRule } from "../materialSurface";
+import { resolveSurface } from "../surfaceRules";
 
 /** A built-in shader's name. */
 type BuiltinShader = (typeof BUILTIN_SHADERS)[number];
@@ -155,7 +156,7 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
   m.backFaceCulling = !settings.doubleSided;
   m.twoSidedLighting = settings.doubleSided;
   // The surface (ADR 0779 §3, 0118): "auto" blends when the colour's alpha is below 1 (ADR 0043); hair is always cut out.
-  const rule = builtinSurfaceRule(settings);
+  const rule = materialAssetRule(settings);
   setSurfaceRule(m, rule);
   const surface = resolveSurface(rule, { alpha: settings.color.a });
   const blended = surface.kind === "transparent";
@@ -182,14 +183,6 @@ export function applyBuiltinSettings(m: PBRMaterial, settings: MaterialSettings)
   setGlass(m, settings.shader === "physical" ? settings.transmission : 0);
   // Hair's own setup stamps a plain cutout; glass, a blended surface: the material's priority and glass go on last.
   stampSurface(m, resolveSurface(rule, { alpha: settings.color.a, glass: glassTransmission(m) > 0 }));
-}
-
-/**
- * The surface rule a built-in material asset authors (ADR 0779 §3): its `alphaMode` with its blend, depth prepass,
- * priority and reactive value (ADR 0780 §1.4); hair is always `cutout` (ADR 0691 §3), whatever `alphaMode` says.
- */
-function builtinSurfaceRule(settings: MaterialSettings): SurfaceRule {
-  return surfaceRule(settings.shader === "hair" ? "cutout" : settings.alphaMode, settings.blendMode, settings.depthPrepass, settings.renderPriority, settings.backThenFront, settings.reactive);
 }
 
 /**
