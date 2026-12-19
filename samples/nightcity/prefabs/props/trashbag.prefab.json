@@ -1,0 +1,71 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "root",
+      "name": "rubbish bag",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.08,
+              0.03,
+              0.012
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "bag",
+      "name": "bag",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/trashbag/trashbag_2k.gltf",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    }
+  ]
+}

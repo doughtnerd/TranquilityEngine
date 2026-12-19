@@ -9,13 +9,16 @@
 //   the street is damp (rougher than a puddle, smoother than dry asphalt). The concrete (sidewalks) is damp only.
 // - Khronos glTF Sample Assets (CC BY 4.0): the Rigged Figure, copied from the tech demo (which fetched it), and the
 //   tech demo's own walk and idle clips authored for it (generated, CC0).
+// - The street's models (hifi.mjs): Poly Haven glTFs at 2k (CC0) and Khronos's Car Concept (CC BY 4.0), each in its own
+//   folder under models/hifi/, unchanged; files already there are kept.
 //
 // When ambientCG can't be reached, it falls back to procedural asphalt and concrete (seeded noise) and says so.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import sharp from "sharp";
+import { HIFI } from "./hifi.mjs";
 import { REPO, SAMPLE, tileNoise } from "./lib.mjs";
 
 const arg = (name, fallback) => {

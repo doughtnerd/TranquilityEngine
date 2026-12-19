@@ -1,0 +1,8 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#07090c",
+  "metalness": 0,
+  "roughness": 0.05,
+  "doubleSided": true
+}

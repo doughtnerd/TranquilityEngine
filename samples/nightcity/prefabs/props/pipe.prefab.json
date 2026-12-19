@@ -25,6 +25,8 @@
           "type": "engine.LODGroup",
           "data": {
             "levels": [
+              0.3,
+              0.1,
               0.02
             ],
             "fade": "crossfade",
@@ -34,8 +36,8 @@
       ]
     },
     {
-      "id": "run",
-      "name": "run",
+      "id": "section",
+      "name": "section",
       "parent": "root",
       "components": [
         {
@@ -43,7 +45,44 @@
           "data": {
             "position": [
               0,
+              0.2,
+              0
+            ],
+            "rotation": [
               0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              9.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/modular_metal_gutter/modular_metal_gutter_2k.gltf#modular_metal_gutter_section",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "funnel",
+      "name": "funnel",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              9.8,
               0
             ],
             "rotation": [
@@ -57,8 +96,7 @@
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "asset:models/pipe_run.glb",
-            "material": "asset:materials/pipe_rust.material.json",
+            "mesh": "asset:models/hifi/modular_metal_gutter/modular_metal_gutter_2k.gltf#modular_metal_gutter_funnel",
             "castShadows": true,
             "receiveShadows": true,
             "occlusion": "occludee"

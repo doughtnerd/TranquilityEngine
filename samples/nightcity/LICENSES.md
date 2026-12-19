@@ -25,6 +25,8 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `materials/beacon_red.material.json` | material |
 | `materials/bin_green.material.json` | material |
 | `materials/bollard_yellow.material.json` | material |
+| `materials/bulb_led.material.json` | material |
+| `materials/bulb_sodium.material.json` | material |
 | `materials/car_glass.material.json` | material |
 | `materials/car_paint_black.material.json` | material |
 | `materials/car_paint_blue.material.json` | material |
@@ -43,6 +45,8 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `materials/holo_1_violet.material.json` | material |
 | `materials/hydrant_red.material.json` | material |
 | `materials/lamp_glow.material.json` | material |
+| `materials/lantern_led.material.json` | material |
+| `materials/lantern_sodium.material.json` | material |
 | `materials/metal_dark.material.json` | material |
 | `materials/metal_grey.material.json` | material |
 | `materials/mirror.material.json` | material |
@@ -98,6 +102,16 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `materials/walker_navy.material.json` | material |
 | `materials/walker_olive.material.json` | material |
 | `materials/walker_wine.material.json` | material |
+| `materials/window_dark.material.json` | material |
+| `materials/window_lit_neon_0.material.json` | material |
+| `materials/window_lit_neon_1.material.json` | material |
+| `materials/window_lit_neon_2.material.json` | material |
+| `materials/window_lit_neon_3.material.json` | material |
+| `materials/window_lit_tenement_0.material.json` | material |
+| `materials/window_lit_tenement_1.material.json` | material |
+| `materials/window_lit_tenement_2.material.json` | material |
+| `materials/window_lit_tenement_3.material.json` | material |
+| `materials/window_lit_tenement_4.material.json` | material |
 | `materials/wood_dark.material.json` | material |
 | `models/ac_unit_body.glb` | generated prop part (ac_unit: body) |
 | `models/ac_unit_body.glb.meta.json` | import settings |
@@ -107,14 +121,6 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `models/antenna_beacon.glb.meta.json` | import settings |
 | `models/antenna_mast.glb` | generated prop part (antenna: mast) |
 | `models/antenna_mast.glb.meta.json` | import settings |
-| `models/bench_legs.glb` | generated prop part (bench: legs) |
-| `models/bench_legs.glb.meta.json` | import settings |
-| `models/bench_seat.glb` | generated prop part (bench: seat) |
-| `models/bench_seat.glb.meta.json` | import settings |
-| `models/bin_body.glb` | generated prop part (bin: body) |
-| `models/bin_body.glb.meta.json` | import settings |
-| `models/bin_lid.glb` | generated prop part (bin: lid) |
-| `models/bin_lid.glb.meta.json` | import settings |
 | `models/bollard_body.glb` | generated prop part (bollard: body) |
 | `models/bollard_body.glb.meta.json` | import settings |
 | `models/building_12x12x10.glb` | generated building body (box, facade UVs) |
@@ -189,16 +195,6 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `models/bus_shelter_frame.glb.meta.json` | import settings |
 | `models/bus_shelter_glass.glb` | generated prop part (bus_shelter: glass) |
 | `models/bus_shelter_glass.glb.meta.json` | import settings |
-| `models/car_body.glb` | generated prop part (car: body) |
-| `models/car_body.glb.meta.json` | import settings |
-| `models/car_cabin.glb` | generated prop part (car: cabin) |
-| `models/car_cabin.glb.meta.json` | import settings |
-| `models/car_headlights.glb` | generated prop part (car: headlights) |
-| `models/car_headlights.glb.meta.json` | import settings |
-| `models/car_taillights.glb` | generated prop part (car: taillights) |
-| `models/car_taillights.glb.meta.json` | import settings |
-| `models/car_wheels.glb` | generated prop part (car: wheels) |
-| `models/car_wheels.glb.meta.json` | import settings |
 | `models/flood_pole_lamp.glb` | generated prop part (flood_pole: lamp) |
 | `models/flood_pole_lamp.glb.meta.json` | import settings |
 | `models/flood_pole_pole.glb` | generated prop part (flood_pole: pole) |
@@ -207,10 +203,6 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `models/ground_road.glb.meta.json` | import settings |
 | `models/hologram.glb` | generated sign panel (hologram) |
 | `models/hologram.glb.meta.json` | import settings |
-| `models/hydrant_body.glb` | generated prop part (hydrant: body) |
-| `models/hydrant_body.glb.meta.json` | import settings |
-| `models/pipe_run.glb` | generated prop part (pipe: run) |
-| `models/pipe_run.glb.meta.json` | import settings |
 | `models/road_markings.glb` | generated lane markings and crosswalks |
 | `models/road_markings.glb.meta.json` | import settings |
 | `models/sidewalk_block.glb` | generated sidewalk slab and curb |
@@ -271,10 +263,6 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `models/station/on/streetlamp_head.glb.meta.json` | import settings |
 | `models/station/on/streetlamp_pole.glb` | generated station mesh (a cluster station twin) |
 | `models/station/on/streetlamp_pole.glb.meta.json` | import settings |
-| `models/streetlamp_head.glb` | generated prop part (streetlamp: head) |
-| `models/streetlamp_head.glb.meta.json` | import settings |
-| `models/streetlamp_pole.glb` | generated prop part (streetlamp: pole) |
-| `models/streetlamp_pole.glb.meta.json` | import settings |
 | `models/vending_body.glb` | generated prop part (vending: body) |
 | `models/vending_body.glb.meta.json` | import settings |
 | `models/vending_screen.glb` | generated prop part (vending: screen) |
@@ -289,28 +277,40 @@ Written by `tools/generate.mjs` (seed 20261216) from no source data, dedicated t
 | `prefabs/crowd/walker_wine.prefab.json` | prefab: walker (wine jacket) |
 | `prefabs/props/ac_unit.prefab.json` | prefab: ac_unit |
 | `prefabs/props/antenna.prefab.json` | prefab: antenna |
-| `prefabs/props/bench.prefab.json` | prefab: bench |
-| `prefabs/props/bin.prefab.json` | prefab: bin |
+| `prefabs/props/barrier_2.prefab.json` | prefab: road barrier (Concrete Road Barrier 02, Poly Haven, CC0 1.0) |
+| `prefabs/props/barrier.prefab.json` | prefab: road barrier (Concrete Road Barrier, Poly Haven, CC0 1.0) |
+| `prefabs/props/bench.prefab.json` | prefab: bench (Modular Street Seating, Poly Haven, CC0 1.0) |
+| `prefabs/props/bin_rust.prefab.json` | prefab: bin (Metal Trash Can, Poly Haven, CC0 1.0) |
+| `prefabs/props/bin.prefab.json` | prefab: bin (Metal Trash Can, Poly Haven, CC0 1.0) |
 | `prefabs/props/bollard.prefab.json` | prefab: bollard |
 | `prefabs/props/bus_shelter.prefab.json` | prefab: bus_shelter |
-| `prefabs/props/car_black_lit.prefab.json` | prefab: car |
-| `prefabs/props/car_black.prefab.json` | prefab: car |
-| `prefabs/props/car_blue_lit.prefab.json` | prefab: car |
-| `prefabs/props/car_blue.prefab.json` | prefab: car |
-| `prefabs/props/car_red_lit.prefab.json` | prefab: car |
-| `prefabs/props/car_red.prefab.json` | prefab: car |
-| `prefabs/props/car_white_lit.prefab.json` | prefab: car |
-| `prefabs/props/car_white.prefab.json` | prefab: car |
-| `prefabs/props/car_yellow_lit.prefab.json` | prefab: car |
-| `prefabs/props/car_yellow.prefab.json` | prefab: car |
+| `prefabs/props/car_black_lit.prefab.json` | prefab: car (Car Concept, Khronos glTF Sample Assets, CC BY 4.0) |
+| `prefabs/props/car_black.prefab.json` | prefab: car (Car Concept, Khronos glTF Sample Assets, CC BY 4.0) |
+| `prefabs/props/car_blue_lit.prefab.json` | prefab: car (Car Concept, Khronos glTF Sample Assets, CC BY 4.0) |
+| `prefabs/props/car_blue.prefab.json` | prefab: car (Car Concept, Khronos glTF Sample Assets, CC BY 4.0) |
+| `prefabs/props/car_red_lit.prefab.json` | prefab: car (Car Concept, Khronos glTF Sample Assets, CC BY 4.0) |
+| `prefabs/props/car_red.prefab.json` | prefab: car (Car Concept, Khronos glTF Sample Assets, CC BY 4.0) |
+| `prefabs/props/car_white_lit.prefab.json` | prefab: car (Car Concept, Khronos glTF Sample Assets, CC BY 4.0) |
+| `prefabs/props/car_white.prefab.json` | prefab: car (Car Concept, Khronos glTF Sample Assets, CC BY 4.0) |
+| `prefabs/props/car_yellow_lit.prefab.json` | prefab: car (Car Concept, Khronos glTF Sample Assets, CC BY 4.0) |
+| `prefabs/props/car_yellow.prefab.json` | prefab: car (Car Concept, Khronos glTF Sample Assets, CC BY 4.0) |
 | `prefabs/props/flood_pole.prefab.json` | prefab: flood_pole |
-| `prefabs/props/hydrant.prefab.json` | prefab: hydrant |
-| `prefabs/props/pipe.prefab.json` | prefab: pipe |
-| `prefabs/props/streetlamp_lit_led.prefab.json` | prefab: streetlamp |
-| `prefabs/props/streetlamp_lit_sodium.prefab.json` | prefab: streetlamp |
-| `prefabs/props/streetlamp.prefab.json` | prefab: streetlamp |
+| `prefabs/props/hydrant_aged.prefab.json` | prefab: hydrant (Fire Hydrant, Poly Haven, CC0 1.0) |
+| `prefabs/props/hydrant.prefab.json` | prefab: hydrant (Fire Hydrant, Poly Haven, CC0 1.0) |
+| `prefabs/props/kiosk.prefab.json` | prefab: kiosk (Coffee Cart 01, Poly Haven, CC0 1.0) |
+| `prefabs/props/pipe.prefab.json` | prefab: pipe (Modular Metal Gutter, Poly Haven, CC0 1.0) |
+| `prefabs/props/shutter_door_graffiti.prefab.json` | prefab: shutter (Rollershutter Door, Poly Haven, CC0 1.0) |
+| `prefabs/props/shutter_door.prefab.json` | prefab: shutter (Rollershutter Door, Poly Haven, CC0 1.0) |
+| `prefabs/props/shutter_window_graffiti.prefab.json` | prefab: shutter (Rollershutter Window 01, Poly Haven, CC0 1.0) |
+| `prefabs/props/shutter_window.prefab.json` | prefab: shutter (Rollershutter Window 01, Poly Haven, CC0 1.0) |
+| `prefabs/props/streetlamp_lit_led.prefab.json` | prefab: streetlamp (Street Lamp 01, Poly Haven, CC0 1.0) |
+| `prefabs/props/streetlamp_lit_sodium.prefab.json` | prefab: streetlamp (Street Lamp 01, Poly Haven, CC0 1.0) |
+| `prefabs/props/streetlamp.prefab.json` | prefab: streetlamp (Street Lamp 01, Poly Haven, CC0 1.0) |
+| `prefabs/props/trashbag.prefab.json` | prefab: rubbish bag (Trash Bag, Poly Haven, CC0 1.0) |
+| `prefabs/props/utility_box.prefab.json` | prefab: utility box (Utility Box 02, Poly Haven, CC0 1.0) |
 | `prefabs/props/vending_lit.prefab.json` | prefab: vending |
 | `prefabs/props/vending.prefab.json` | prefab: vending |
+| `prefabs/props/wall_lamp.prefab.json` | prefab: wall lamp (Street Lamp 02, Poly Haven, CC0 1.0) |
 | `prefabs/props/water_tank.prefab.json` | prefab: water_tank |
 | `prefabs/signs/banner_animated.prefab.json` | prefab: animated banner sign |
 | `prefabs/signs/banner.prefab.json` | prefab: banner sign |
@@ -405,3 +405,178 @@ licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See CR
 |---|---|---|---|---|
 | `models/RiggedFigure.glb` | [Rigged Figure](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/RiggedFigure) | Cesium (© 2017 Cesium) | CC BY 4.0 | copied unchanged from the tech demo: the walkers |
 | `models/RiggedFigure.glb.meta.json` | as above | Cesium (© 2017 Cesium) | CC BY 4.0 | import settings |
+
+### Poly Haven (CC0 1.0)
+
+Fetched by `tools/prepare-assets.mjs` (glTF, 2k textures) and copied unchanged into `models/hifi/`. Poly Haven's
+assets are CC0 (<https://polyhaven.com/license>); each is credited to its author anyway.
+
+| File | Source | Author | Licence | Notes |
+|---|---|---|---|---|
+| `models/hifi/street_lamp_01/street_lamp_01.bin` | [Street Lamp 01](https://polyhaven.com/a/street_lamp_01) | Josh Dean | CC0 1.0 | unchanged: the street lamps |
+| `models/hifi/street_lamp_01/street_lamp_01_2k.gltf` | [Street Lamp 01](https://polyhaven.com/a/street_lamp_01) | Josh Dean | CC0 1.0 | unchanged: the street lamps |
+| `models/hifi/street_lamp_01/street_lamp_01_2k.gltf.meta.json` | [Street Lamp 01](https://polyhaven.com/a/street_lamp_01) | Josh Dean | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/street_lamp_01/textures/street_lamp_01_arm_2k.jpg` | [Street Lamp 01](https://polyhaven.com/a/street_lamp_01) | Josh Dean | CC0 1.0 | unchanged: the street lamps |
+| `models/hifi/street_lamp_01/textures/street_lamp_01_diff_2k.jpg` | [Street Lamp 01](https://polyhaven.com/a/street_lamp_01) | Josh Dean | CC0 1.0 | unchanged: the street lamps |
+| `models/hifi/street_lamp_01/textures/street_lamp_01_nor_gl_2k.jpg` | [Street Lamp 01](https://polyhaven.com/a/street_lamp_01) | Josh Dean | CC0 1.0 | unchanged: the street lamps |
+| `models/hifi/street_lamp_02/street_lamp_02.bin` | [Street Lamp 02](https://polyhaven.com/a/street_lamp_02) | Josh Dean | CC0 1.0 | unchanged: wall lamps over the corner shutters |
+| `models/hifi/street_lamp_02/street_lamp_02_2k.gltf` | [Street Lamp 02](https://polyhaven.com/a/street_lamp_02) | Josh Dean | CC0 1.0 | unchanged: wall lamps over the corner shutters |
+| `models/hifi/street_lamp_02/street_lamp_02_2k.gltf.meta.json` | [Street Lamp 02](https://polyhaven.com/a/street_lamp_02) | Josh Dean | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/street_lamp_02/textures/street_lamp_02_arm_2k.jpg` | [Street Lamp 02](https://polyhaven.com/a/street_lamp_02) | Josh Dean | CC0 1.0 | unchanged: wall lamps over the corner shutters |
+| `models/hifi/street_lamp_02/textures/street_lamp_02_diff_2k.jpg` | [Street Lamp 02](https://polyhaven.com/a/street_lamp_02) | Josh Dean | CC0 1.0 | unchanged: wall lamps over the corner shutters |
+| `models/hifi/street_lamp_02/textures/street_lamp_02_nor_gl_2k.jpg` | [Street Lamp 02](https://polyhaven.com/a/street_lamp_02) | Josh Dean | CC0 1.0 | unchanged: wall lamps over the corner shutters |
+| `models/hifi/fire_hydrant/fire_hydrant.bin` | [Fire Hydrant](https://polyhaven.com/a/fire_hydrant) | Gonçalo Felício | CC0 1.0 | unchanged: the hydrants (new and aged) |
+| `models/hifi/fire_hydrant/fire_hydrant_2k.gltf` | [Fire Hydrant](https://polyhaven.com/a/fire_hydrant) | Gonçalo Felício | CC0 1.0 | unchanged: the hydrants (new and aged) |
+| `models/hifi/fire_hydrant/fire_hydrant_2k.gltf.meta.json` | [Fire Hydrant](https://polyhaven.com/a/fire_hydrant) | Gonçalo Felício | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/fire_hydrant/textures/fire_hydrant_aged_arm_2k.jpg` | [Fire Hydrant](https://polyhaven.com/a/fire_hydrant) | Gonçalo Felício | CC0 1.0 | unchanged: the hydrants (new and aged) |
+| `models/hifi/fire_hydrant/textures/fire_hydrant_aged_diff_2k.jpg` | [Fire Hydrant](https://polyhaven.com/a/fire_hydrant) | Gonçalo Felício | CC0 1.0 | unchanged: the hydrants (new and aged) |
+| `models/hifi/fire_hydrant/textures/fire_hydrant_aged_nor_gl_2k.jpg` | [Fire Hydrant](https://polyhaven.com/a/fire_hydrant) | Gonçalo Felício | CC0 1.0 | unchanged: the hydrants (new and aged) |
+| `models/hifi/fire_hydrant/textures/fire_hydrant_arm_2k.jpg` | [Fire Hydrant](https://polyhaven.com/a/fire_hydrant) | Gonçalo Felício | CC0 1.0 | unchanged: the hydrants (new and aged) |
+| `models/hifi/fire_hydrant/textures/fire_hydrant_diff_2k.jpg` | [Fire Hydrant](https://polyhaven.com/a/fire_hydrant) | Gonçalo Felício | CC0 1.0 | unchanged: the hydrants (new and aged) |
+| `models/hifi/fire_hydrant/textures/fire_hydrant_nor_gl_2k.jpg` | [Fire Hydrant](https://polyhaven.com/a/fire_hydrant) | Gonçalo Felício | CC0 1.0 | unchanged: the hydrants (new and aged) |
+| `models/hifi/metal_trash_can/metal_trash_can.bin` | [Metal Trash Can](https://polyhaven.com/a/metal_trash_can) | GurJas Studios | CC0 1.0 | unchanged: the bins (clean and rusted) |
+| `models/hifi/metal_trash_can/metal_trash_can_2k.gltf` | [Metal Trash Can](https://polyhaven.com/a/metal_trash_can) | GurJas Studios | CC0 1.0 | unchanged: the bins (clean and rusted) |
+| `models/hifi/metal_trash_can/metal_trash_can_2k.gltf.meta.json` | [Metal Trash Can](https://polyhaven.com/a/metal_trash_can) | GurJas Studios | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/metal_trash_can/textures/metal_trash_can_arm_2k.jpg` | [Metal Trash Can](https://polyhaven.com/a/metal_trash_can) | GurJas Studios | CC0 1.0 | unchanged: the bins (clean and rusted) |
+| `models/hifi/metal_trash_can/textures/metal_trash_can_diff_2k.jpg` | [Metal Trash Can](https://polyhaven.com/a/metal_trash_can) | GurJas Studios | CC0 1.0 | unchanged: the bins (clean and rusted) |
+| `models/hifi/metal_trash_can/textures/metal_trash_can_nor_gl_2k.jpg` | [Metal Trash Can](https://polyhaven.com/a/metal_trash_can) | GurJas Studios | CC0 1.0 | unchanged: the bins (clean and rusted) |
+| `models/hifi/metal_trash_can/textures/metal_trash_can_rust_arm_2k.jpg` | [Metal Trash Can](https://polyhaven.com/a/metal_trash_can) | GurJas Studios | CC0 1.0 | unchanged: the bins (clean and rusted) |
+| `models/hifi/metal_trash_can/textures/metal_trash_can_rust_diff_2k.jpg` | [Metal Trash Can](https://polyhaven.com/a/metal_trash_can) | GurJas Studios | CC0 1.0 | unchanged: the bins (clean and rusted) |
+| `models/hifi/metal_trash_can/textures/metal_trash_can_rust_nor_gl_2k.jpg` | [Metal Trash Can](https://polyhaven.com/a/metal_trash_can) | GurJas Studios | CC0 1.0 | unchanged: the bins (clean and rusted) |
+| `models/hifi/concrete_road_barrier/concrete_road_barrier.bin` | [Concrete Road Barrier](https://polyhaven.com/a/concrete_road_barrier) | Amal Kumar | CC0 1.0 | unchanged: road barriers: closed street ends and roadworks round steam vents |
+| `models/hifi/concrete_road_barrier/concrete_road_barrier_2k.gltf` | [Concrete Road Barrier](https://polyhaven.com/a/concrete_road_barrier) | Amal Kumar | CC0 1.0 | unchanged: road barriers: closed street ends and roadworks round steam vents |
+| `models/hifi/concrete_road_barrier/concrete_road_barrier_2k.gltf.meta.json` | [Concrete Road Barrier](https://polyhaven.com/a/concrete_road_barrier) | Amal Kumar | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/concrete_road_barrier/textures/concrete_road_barrier_arm_2k.jpg` | [Concrete Road Barrier](https://polyhaven.com/a/concrete_road_barrier) | Amal Kumar | CC0 1.0 | unchanged: road barriers: closed street ends and roadworks round steam vents |
+| `models/hifi/concrete_road_barrier/textures/concrete_road_barrier_diff_2k.jpg` | [Concrete Road Barrier](https://polyhaven.com/a/concrete_road_barrier) | Amal Kumar | CC0 1.0 | unchanged: road barriers: closed street ends and roadworks round steam vents |
+| `models/hifi/concrete_road_barrier/textures/concrete_road_barrier_nor_gl_2k.jpg` | [Concrete Road Barrier](https://polyhaven.com/a/concrete_road_barrier) | Amal Kumar | CC0 1.0 | unchanged: road barriers: closed street ends and roadworks round steam vents |
+| `models/hifi/concrete_road_barrier_02/concrete_road_barrier_02.bin` | [Concrete Road Barrier 02](https://polyhaven.com/a/concrete_road_barrier_02) | Amal Kumar | CC0 1.0 | unchanged: road barriers (second shape) |
+| `models/hifi/concrete_road_barrier_02/concrete_road_barrier_02_2k.gltf` | [Concrete Road Barrier 02](https://polyhaven.com/a/concrete_road_barrier_02) | Amal Kumar | CC0 1.0 | unchanged: road barriers (second shape) |
+| `models/hifi/concrete_road_barrier_02/concrete_road_barrier_02_2k.gltf.meta.json` | [Concrete Road Barrier 02](https://polyhaven.com/a/concrete_road_barrier_02) | Amal Kumar | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/concrete_road_barrier_02/textures/concrete_road_barrier_02_arm_2k.jpg` | [Concrete Road Barrier 02](https://polyhaven.com/a/concrete_road_barrier_02) | Amal Kumar | CC0 1.0 | unchanged: road barriers (second shape) |
+| `models/hifi/concrete_road_barrier_02/textures/concrete_road_barrier_02_diff_2k.jpg` | [Concrete Road Barrier 02](https://polyhaven.com/a/concrete_road_barrier_02) | Amal Kumar | CC0 1.0 | unchanged: road barriers (second shape) |
+| `models/hifi/concrete_road_barrier_02/textures/concrete_road_barrier_02_nor_gl_2k.jpg` | [Concrete Road Barrier 02](https://polyhaven.com/a/concrete_road_barrier_02) | Amal Kumar | CC0 1.0 | unchanged: road barriers (second shape) |
+| `models/hifi/modular_street_seating/modular_street_seating.bin` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/modular_street_seating_2k.gltf` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/modular_street_seating_2k.gltf.meta.json` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_armrests_arm_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_armrests_diff_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_armrests_nor_gl_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_connectors_arm_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_connectors_diff_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_connectors_nor_gl_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_supports_arm_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_supports_diff_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_supports_nor_gl_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_timber_arm_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_timber_diff_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/modular_street_seating/textures/modular_street_seating_timber_nor_gl_2k.jpg` | [Modular Street Seating](https://polyhaven.com/a/modular_street_seating) | Stuart Attenborrow | CC0 1.0 | unchanged: the benches |
+| `models/hifi/utility_box_02/textures/utility_box_02_arm_2k.jpg` | [Utility Box 02](https://polyhaven.com/a/utility_box_02) | James Ray Cock | CC0 1.0 | unchanged: street utility boxes |
+| `models/hifi/utility_box_02/textures/utility_box_02_diff_2k.jpg` | [Utility Box 02](https://polyhaven.com/a/utility_box_02) | James Ray Cock | CC0 1.0 | unchanged: street utility boxes |
+| `models/hifi/utility_box_02/textures/utility_box_02_nor_gl_2k.jpg` | [Utility Box 02](https://polyhaven.com/a/utility_box_02) | James Ray Cock | CC0 1.0 | unchanged: street utility boxes |
+| `models/hifi/utility_box_02/utility_box_02.bin` | [Utility Box 02](https://polyhaven.com/a/utility_box_02) | James Ray Cock | CC0 1.0 | unchanged: street utility boxes |
+| `models/hifi/utility_box_02/utility_box_02_2k.gltf` | [Utility Box 02](https://polyhaven.com/a/utility_box_02) | James Ray Cock | CC0 1.0 | unchanged: street utility boxes |
+| `models/hifi/utility_box_02/utility_box_02_2k.gltf.meta.json` | [Utility Box 02](https://polyhaven.com/a/utility_box_02) | James Ray Cock | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/trashbag/textures/trashbag_arm_2k.jpg` | [Trash Bag](https://polyhaven.com/a/trashbag) | Benny Weimer | CC0 1.0 | unchanged: rubbish bags beside the bins |
+| `models/hifi/trashbag/textures/trashbag_diff_2k.jpg` | [Trash Bag](https://polyhaven.com/a/trashbag) | Benny Weimer | CC0 1.0 | unchanged: rubbish bags beside the bins |
+| `models/hifi/trashbag/textures/trashbag_nor_gl_2k.jpg` | [Trash Bag](https://polyhaven.com/a/trashbag) | Benny Weimer | CC0 1.0 | unchanged: rubbish bags beside the bins |
+| `models/hifi/trashbag/trashbag.bin` | [Trash Bag](https://polyhaven.com/a/trashbag) | Benny Weimer | CC0 1.0 | unchanged: rubbish bags beside the bins |
+| `models/hifi/trashbag/trashbag_2k.gltf` | [Trash Bag](https://polyhaven.com/a/trashbag) | Benny Weimer | CC0 1.0 | unchanged: rubbish bags beside the bins |
+| `models/hifi/trashbag/trashbag_2k.gltf.meta.json` | [Trash Bag](https://polyhaven.com/a/trashbag) | Benny Weimer | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/CoffeeCart_01/CoffeeCart_01.bin` | [Coffee Cart 01](https://polyhaven.com/a/CoffeeCart_01) | Joe Seabuhr | CC0 1.0 | unchanged: street kiosks (coffee carts) in the plaza and on sidewalks |
+| `models/hifi/CoffeeCart_01/CoffeeCart_01_2k.gltf` | [Coffee Cart 01](https://polyhaven.com/a/CoffeeCart_01) | Joe Seabuhr | CC0 1.0 | unchanged: street kiosks (coffee carts) in the plaza and on sidewalks |
+| `models/hifi/CoffeeCart_01/CoffeeCart_01_2k.gltf.meta.json` | [Coffee Cart 01](https://polyhaven.com/a/CoffeeCart_01) | Joe Seabuhr | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/CoffeeCart_01/textures/CoffeeCart_01_cart_arm_2k.jpg` | [Coffee Cart 01](https://polyhaven.com/a/CoffeeCart_01) | Joe Seabuhr | CC0 1.0 | unchanged: street kiosks (coffee carts) in the plaza and on sidewalks |
+| `models/hifi/CoffeeCart_01/textures/CoffeeCart_01_cart_diff_2k.jpg` | [Coffee Cart 01](https://polyhaven.com/a/CoffeeCart_01) | Joe Seabuhr | CC0 1.0 | unchanged: street kiosks (coffee carts) in the plaza and on sidewalks |
+| `models/hifi/CoffeeCart_01/textures/CoffeeCart_01_cart_nor_gl_2k.jpg` | [Coffee Cart 01](https://polyhaven.com/a/CoffeeCart_01) | Joe Seabuhr | CC0 1.0 | unchanged: street kiosks (coffee carts) in the plaza and on sidewalks |
+| `models/hifi/CoffeeCart_01/textures/CoffeeCart_01_props_arm_2k.jpg` | [Coffee Cart 01](https://polyhaven.com/a/CoffeeCart_01) | Joe Seabuhr | CC0 1.0 | unchanged: street kiosks (coffee carts) in the plaza and on sidewalks |
+| `models/hifi/CoffeeCart_01/textures/CoffeeCart_01_props_diff_2k.jpg` | [Coffee Cart 01](https://polyhaven.com/a/CoffeeCart_01) | Joe Seabuhr | CC0 1.0 | unchanged: street kiosks (coffee carts) in the plaza and on sidewalks |
+| `models/hifi/CoffeeCart_01/textures/CoffeeCart_01_props_nor_gl_2k.jpg` | [Coffee Cart 01](https://polyhaven.com/a/CoffeeCart_01) | Joe Seabuhr | CC0 1.0 | unchanged: street kiosks (coffee carts) in the plaza and on sidewalks |
+| `models/hifi/modular_urban_apartments_facade/modular_urban_apartments_facade.bin` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/modular_urban_apartments_facade_2k.gltf` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/modular_urban_apartments_facade_2k.gltf.meta.json` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_objects_arm_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_objects_diff_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_objects_nor_gl_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_plaster_arm_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_plaster_diff_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_plaster_nor_gl_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_trim_01_arm_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_trim_01_diff_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_trim_01_nor_gl_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_trim_02_arm_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_trim_02_diff_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_urban_apartments_facade/textures/modular_urban_apartments_facade_trim_02_nor_gl_2k.jpg` | [Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low tenement buildings' street faces |
+| `models/hifi/modular_factory_facade/modular_factory_facade.bin` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/modular_factory_facade_2k.gltf` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/modular_factory_facade_2k.gltf.meta.json` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_brick_arm_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_brick_diff_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_brick_nor_gl_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_doors_arm_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_doors_diff_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_doors_nor_gl_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_garage_arm_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_garage_diff_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_garage_nor_gl_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_trim_01_arm_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_trim_01_diff_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_trim_01_nor_gl_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_windows_arm_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_windows_diff_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_factory_facade/textures/modular_factory_facade_windows_nor_gl_2k.jpg` | [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) | James Ray Cock | CC0 1.0 | unchanged: kit facades on the low neon buildings' street faces |
+| `models/hifi/modular_fire_escape/modular_fire_escape.bin` | [Modular Fire Escape](https://polyhaven.com/a/modular_fire_escape) | Juniix | CC0 1.0 | unchanged: fire escapes on kit facades |
+| `models/hifi/modular_fire_escape/modular_fire_escape_2k.gltf` | [Modular Fire Escape](https://polyhaven.com/a/modular_fire_escape) | Juniix | CC0 1.0 | unchanged: fire escapes on kit facades |
+| `models/hifi/modular_fire_escape/modular_fire_escape_2k.gltf.meta.json` | [Modular Fire Escape](https://polyhaven.com/a/modular_fire_escape) | Juniix | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/modular_fire_escape/textures/modular_fire_escape_01_arm_2k.jpg` | [Modular Fire Escape](https://polyhaven.com/a/modular_fire_escape) | Juniix | CC0 1.0 | unchanged: fire escapes on kit facades |
+| `models/hifi/modular_fire_escape/textures/modular_fire_escape_01_diff_2k.jpg` | [Modular Fire Escape](https://polyhaven.com/a/modular_fire_escape) | Juniix | CC0 1.0 | unchanged: fire escapes on kit facades |
+| `models/hifi/modular_fire_escape/textures/modular_fire_escape_01_nor_gl_2k.jpg` | [Modular Fire Escape](https://polyhaven.com/a/modular_fire_escape) | Juniix | CC0 1.0 | unchanged: fire escapes on kit facades |
+| `models/hifi/modular_fire_escape/textures/modular_fire_escape_02_arm_2k.jpg` | [Modular Fire Escape](https://polyhaven.com/a/modular_fire_escape) | Juniix | CC0 1.0 | unchanged: fire escapes on kit facades |
+| `models/hifi/modular_fire_escape/textures/modular_fire_escape_02_diff_2k.jpg` | [Modular Fire Escape](https://polyhaven.com/a/modular_fire_escape) | Juniix | CC0 1.0 | unchanged: fire escapes on kit facades |
+| `models/hifi/modular_fire_escape/textures/modular_fire_escape_02_nor_gl_2k.jpg` | [Modular Fire Escape](https://polyhaven.com/a/modular_fire_escape) | Juniix | CC0 1.0 | unchanged: fire escapes on kit facades |
+| `models/hifi/modular_metal_gutter/modular_metal_gutter.bin` | [Modular Metal Gutter](https://polyhaven.com/a/modular_metal_gutter) | Maxim Domnin | CC0 1.0 | unchanged: downpipes on the buildings' sides |
+| `models/hifi/modular_metal_gutter/modular_metal_gutter_2k.gltf` | [Modular Metal Gutter](https://polyhaven.com/a/modular_metal_gutter) | Maxim Domnin | CC0 1.0 | unchanged: downpipes on the buildings' sides |
+| `models/hifi/modular_metal_gutter/modular_metal_gutter_2k.gltf.meta.json` | [Modular Metal Gutter](https://polyhaven.com/a/modular_metal_gutter) | Maxim Domnin | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/modular_metal_gutter/textures/modular_metal_gutter_arm_2k.jpg` | [Modular Metal Gutter](https://polyhaven.com/a/modular_metal_gutter) | Maxim Domnin | CC0 1.0 | unchanged: downpipes on the buildings' sides |
+| `models/hifi/modular_metal_gutter/textures/modular_metal_gutter_diff_2k.jpg` | [Modular Metal Gutter](https://polyhaven.com/a/modular_metal_gutter) | Maxim Domnin | CC0 1.0 | unchanged: downpipes on the buildings' sides |
+| `models/hifi/modular_metal_gutter/textures/modular_metal_gutter_nor_gl_2k.jpg` | [Modular Metal Gutter](https://polyhaven.com/a/modular_metal_gutter) | Maxim Domnin | CC0 1.0 | unchanged: downpipes on the buildings' sides |
+| `models/hifi/rollershutter_door/rollershutter_door.bin` | [Rollershutter Door](https://polyhaven.com/a/rollershutter_door) | MP | CC0 1.0 | unchanged: shutter doors on corner buildings' side streets |
+| `models/hifi/rollershutter_door/rollershutter_door_2k.gltf` | [Rollershutter Door](https://polyhaven.com/a/rollershutter_door) | MP | CC0 1.0 | unchanged: shutter doors on corner buildings' side streets |
+| `models/hifi/rollershutter_door/rollershutter_door_2k.gltf.meta.json` | [Rollershutter Door](https://polyhaven.com/a/rollershutter_door) | MP | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/rollershutter_door/textures/rollershutter_door_arm_2k.jpg` | [Rollershutter Door](https://polyhaven.com/a/rollershutter_door) | MP | CC0 1.0 | unchanged: shutter doors on corner buildings' side streets |
+| `models/hifi/rollershutter_door/textures/rollershutter_door_diff_2k.jpg` | [Rollershutter Door](https://polyhaven.com/a/rollershutter_door) | MP | CC0 1.0 | unchanged: shutter doors on corner buildings' side streets |
+| `models/hifi/rollershutter_door/textures/rollershutter_door_graffiti_diff_2k.jpg` | [Rollershutter Door](https://polyhaven.com/a/rollershutter_door) | MP | CC0 1.0 | unchanged: shutter doors on corner buildings' side streets |
+| `models/hifi/rollershutter_door/textures/rollershutter_door_nor_gl_2k.jpg` | [Rollershutter Door](https://polyhaven.com/a/rollershutter_door) | MP | CC0 1.0 | unchanged: shutter doors on corner buildings' side streets |
+| `models/hifi/rollershutter_window_01/rollershutter_window_01.bin` | [Rollershutter Window 01](https://polyhaven.com/a/rollershutter_window_01) | MP | CC0 1.0 | unchanged: shutter windows on corner buildings' side streets |
+| `models/hifi/rollershutter_window_01/rollershutter_window_01_2k.gltf` | [Rollershutter Window 01](https://polyhaven.com/a/rollershutter_window_01) | MP | CC0 1.0 | unchanged: shutter windows on corner buildings' side streets |
+| `models/hifi/rollershutter_window_01/rollershutter_window_01_2k.gltf.meta.json` | [Rollershutter Window 01](https://polyhaven.com/a/rollershutter_window_01) | MP | CC0 1.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/rollershutter_window_01/textures/rollershutter_window_01_arm_2k.jpg` | [Rollershutter Window 01](https://polyhaven.com/a/rollershutter_window_01) | MP | CC0 1.0 | unchanged: shutter windows on corner buildings' side streets |
+| `models/hifi/rollershutter_window_01/textures/rollershutter_window_01_diff_2k.jpg` | [Rollershutter Window 01](https://polyhaven.com/a/rollershutter_window_01) | MP | CC0 1.0 | unchanged: shutter windows on corner buildings' side streets |
+| `models/hifi/rollershutter_window_01/textures/rollershutter_window_01_graffiti_diff_2k.jpg` | [Rollershutter Window 01](https://polyhaven.com/a/rollershutter_window_01) | MP | CC0 1.0 | unchanged: shutter windows on corner buildings' side streets |
+| `models/hifi/rollershutter_window_01/textures/rollershutter_window_01_nor_gl_2k.jpg` | [Rollershutter Window 01](https://polyhaven.com/a/rollershutter_window_01) | MP | CC0 1.0 | unchanged: shutter windows on corner buildings' side streets |
+
+### Khronos glTF Sample Assets: Car Concept (CC BY 4.0)
+
+**Attribution required:** the parked cars are the Khronos glTF sample model *Car Concept* by Eric Chadwick, © 2024
+Darmstadt Graphics Group GmbH, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The Khronos
+and 3D Commerce logos on it are trademarks of the Khronos Group, not covered by that licence. Fetched by
+`tools/prepare-assets.mjs` (its glTF-JPG variant) and copied unchanged. See CREDITS.md.
+
+| File | Source | Author | Licence | Notes |
+|---|---|---|---|---|
+| `models/hifi/CarConcept/CarConcept.data.bin` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/CarConcept.gltf` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/CarConcept.gltf.meta.json` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | import settings (tools/hifi.mjs) |
+| `models/hifi/CarConcept/Dash_E.jpg` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Dot_C.png` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Dot_N.jpg` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Hex_N.jpg` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Khronos_C.jpg` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Mechanical_N.jpg` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Mechanical_ORM.jpg` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Occlusion.jpg` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Powdercoat_N.png` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Rib_N.png` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Thickness.jpg` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Tireside_C.png` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Tireside_N.jpg` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |
+| `models/hifi/CarConcept/Tiretread_N.jpg` | [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept) | Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH) | CC BY 4.0 | unchanged: the parked cars (glTF-JPG variant) |

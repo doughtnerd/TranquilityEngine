@@ -1,0 +1,168 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "root",
+      "name": "bin",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.16,
+              0.07,
+              0.035,
+              0.02
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal_trash_can_rust",
+      "name": "metal_trash_can_rust",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.5,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/metal_trash_can/metal_trash_can_2k.gltf#metal_trash_can_rust#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal_trash_can_rust_lid",
+      "name": "metal_trash_can_rust_lid",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.5,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/metal_trash_can/metal_trash_can_2k.gltf#metal_trash_can_rust_lid#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal_trash_can_rust_handle_left",
+      "name": "metal_trash_can_rust_handle_left",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.5,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/metal_trash_can/metal_trash_can_2k.gltf#metal_trash_can_rust_handle_left#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal_trash_can_rust_handle_right",
+      "name": "metal_trash_can_rust_handle_right",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.5,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/metal_trash_can/metal_trash_can_2k.gltf#metal_trash_can_rust_handle_right#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    }
+  ]
+}

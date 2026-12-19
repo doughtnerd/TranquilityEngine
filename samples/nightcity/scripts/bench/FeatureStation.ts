@@ -86,6 +86,13 @@ export const NON_SIGN_EMISSIVE: readonly string[] = [
   "taillight",
   "vending_screen",
   "beacon_red",
+  // The third-party models' lit parts (tools/hifi.mjs): lanterns, bulbs and the kit facades' lit windows.
+  "lantern_sodium",
+  "lantern_led",
+  "bulb_sodium",
+  "bulb_led",
+  ...[0, 1, 2, 3, 4].map((k) => `window_lit_tenement_${k}`),
+  ...[0, 1, 2, 3].map((k) => `window_lit_neon_${k}`),
 ].map((name) => `asset:materials/${name}.material.json`);
 /** The node holding the moon's light, which the moon view turns. */
 const MOON_NODE = "Moon";

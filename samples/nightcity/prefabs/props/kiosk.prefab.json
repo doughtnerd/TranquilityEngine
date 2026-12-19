@@ -1,0 +1,72 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "root",
+      "name": "kiosk",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.2,
+              0.08,
+              0.04,
+              0.02
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "cart",
+      "name": "cart",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.31,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/CoffeeCart_01/CoffeeCart_01_2k.gltf",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    }
+  ]
+}

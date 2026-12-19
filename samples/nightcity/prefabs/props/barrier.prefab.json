@@ -1,0 +1,72 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "root",
+      "name": "road barrier",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.15,
+              0.06,
+              0.03,
+              0.015
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "barrier",
+      "name": "barrier",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/concrete_road_barrier/concrete_road_barrier_2k.gltf",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    }
+  ]
+}

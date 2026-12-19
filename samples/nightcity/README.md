@@ -29,6 +29,7 @@ Every count is a constant at the head of `tools/generate.mjs`.
 | Emissive signs | 300 signs: 270 neon panels (blades, banners, emblems; some emblems backlit transmissive acrylic) and 30 transparent holograms. 100 animate (flicker, pulse, colour cycle) through their renderer's `emission` property (`scripts/behaviors/NeonSign.ts`) |
 | Wet streets | ambientCG asphalt made wet by `tools/prepare-assets.mjs`: seeded puddles are mirror-smooth, darker and flat; damp concrete sidewalks; SSR, SSGI and bloom on the camera; a reflection probe per 2 × 2 blocks |
 | Dense city | 8 × 8 blocks round a plaza: 616 buildings (window-grid facades with lit windows, made by the tool, four styles), 168 tower crowns, 616 glass storefronts over lit shops, about 6,200 props (street lamps, cars, bollards, bins, hydrants, benches, vending machines, bus shelters, rooftop AC units, water tanks, antennas, wall pipes). Every prop has an LODGroup that culls it when small; buildings are occluders |
+| Game-ready models | Third-party glTF models with PBR texture sets and generated LOD levels (`tools/hifi.mjs`, `models/hifi/`): the 768 parked cars are Khronos's Car Concept (213k triangles, three paint variants and two generated paints); lantern street lamps, bins, hydrants, benches, downpipes, rubbish bags, utility boxes, kiosks, road barriers, roller shutters and wall lamps are Poly Haven's (CC0, 2k); the low tenement and neon buildings' street faces are built from Poly Haven's modular apartment and factory facade kits (3 m bays and storeys, one window design per building, about 40 % of the windows lit), whose LODGroup hands over to the generated facade behind them in the distance. Bollards, vending machines, bus shelters, rooftop clutter, floodlights, the towers and the signs stay generated |
 | Volumetric fog | Exponential and height fog, volumetric, lit by the lamps and the moon; 40 steam vents and 24 back-court hazes as fog volumes |
 | Crowd | 250 walkers (the Rigged Figure, four jackets) looping round their blocks' sidewalks, blending idle, walk and brisk walk by speed (`scripts/behaviors/SidewalkWalker.ts`) |
 | Glass | Glass storefronts and bus shelters (thin transmission), acrylic emblems (transmission), holograms (alpha blended, emissive), rain (GPU particles following the camera) |
@@ -150,15 +151,20 @@ plaza from above, the street walk, then the 250 walkers against 250 agents, and 
 The tools are run by hand and their output is committed:
 
 1. `node samples/nightcity/tools/prepare-assets.mjs` downloads the ambientCG textures (falls back to procedural ones
-   offline), makes them wet, and copies the Rigged Figure and its clips from the tech demo.
+   offline), makes them wet, copies the Rigged Figure and its clips from the tech demo, and fetches the street's
+   models into `models/hifi/` (Poly Haven at 2k, the Car Concept; files already there are kept).
 2. `node samples/nightcity/tools/generate.mjs` writes everything else from a fixed seed: textures, meshes, materials,
    prefabs, the scene and LICENSES.md. It prints the content counts.
 
 `src/engine/tests/nightcitySample.test.ts` checks that the scene loads headless without a warning, holds these
 counts, that walkers and signs follow the city's clock, that every art file is licensed, and that the folder stays under
-its 20 MB size tripwire.
+its 280 MB size tripwire. The tripwire was 20 MB while everything but the walkers was generated; the street's
+third-party models (`models/hifi/`, 236 MB: glTF meshes of 6k–270k triangles with 2k PBR texture sets, which is what
+game-ready assets weigh) took it to 280 MB on 2026-12-18, leaving room for regenerating but not for another model set
+by accident.
 
 ## Licences
 
-Generated content is CC0; the asphalt and concrete are ambientCG (CC0); the Rigged Figure is CC BY 4.0 (Cesium). See
+Generated content is CC0; the asphalt and concrete are ambientCG (CC0); the street's models are Poly Haven's (CC0) and
+the Car Concept (CC BY 4.0, Eric Chadwick, © Darmstadt Graphics Group); the Rigged Figure is CC BY 4.0 (Cesium). See
 [LICENSES.md](LICENSES.md) and [CREDITS.md](CREDITS.md).

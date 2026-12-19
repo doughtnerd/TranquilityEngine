@@ -1,0 +1,10 @@
+{
+  "format": "myco.material@1",
+  "shader": "lit",
+  "color": "#e4ecff66",
+  "alphaMode": "blend",
+  "roughness": 0.15,
+  "doubleSided": true,
+  "emission": "#cfe0ff",
+  "emissionIntensity": 5
+}

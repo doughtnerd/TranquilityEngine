@@ -25,10 +25,76 @@
           "type": "engine.LODGroup",
           "data": {
             "levels": [
+              0.16,
+              0.06,
               0.02
             ],
             "fade": "crossfade",
             "fadeDuration": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "legs_single",
+      "name": "legs_single",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.16,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/modular_street_seating/modular_street_seating_2k.gltf#legs_single#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "legs_double",
+      "name": "legs_double",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.16,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/modular_street_seating/modular_street_seating_2k.gltf#legs_double#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
           }
         }
       ]
@@ -42,7 +108,7 @@
           "type": "engine.Transform",
           "data": {
             "position": [
-              0,
+              1.16,
               0,
               0
             ],
@@ -57,8 +123,7 @@
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "asset:models/bench_seat.glb",
-            "material": "asset:materials/wood_dark.material.json",
+            "mesh": "asset:models/hifi/modular_street_seating/modular_street_seating_2k.gltf#seat#model",
             "castShadows": true,
             "receiveShadows": true,
             "occlusion": "occludee"
@@ -67,15 +132,15 @@
       ]
     },
     {
-      "id": "legs",
-      "name": "legs",
+      "id": "seat_back",
+      "name": "seat_back",
       "parent": "root",
       "components": [
         {
           "type": "engine.Transform",
           "data": {
             "position": [
-              0,
+              1.16,
               0,
               0
             ],
@@ -90,8 +155,199 @@
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "asset:models/bench_legs.glb",
-            "material": "asset:materials/metal_dark.material.json",
+            "mesh": "asset:models/hifi/modular_street_seating/modular_street_seating_2k.gltf#seat_back#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "back_support_r",
+      "name": "back_support_r",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.16,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/modular_street_seating/modular_street_seating_2k.gltf#back_support_r#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "back_support_l",
+      "name": "back_support_l",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.16,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/modular_street_seating/modular_street_seating_2k.gltf#back_support_l#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "arm_rest_01",
+      "name": "arm_rest_01",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.16,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/modular_street_seating/modular_street_seating_2k.gltf#arm_rest_01#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "arm_rest_02",
+      "name": "arm_rest_02",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.16,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/modular_street_seating/modular_street_seating_2k.gltf#arm_rest_02#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crossbar",
+      "name": "crossbar",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.16,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/modular_street_seating/modular_street_seating_2k.gltf#crossbar#model",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "suspended_support_01",
+      "name": "suspended_support_01",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.16,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/modular_street_seating/modular_street_seating_2k.gltf#suspended_support_01#model",
             "castShadows": true,
             "receiveShadows": true,
             "occlusion": "occludee"

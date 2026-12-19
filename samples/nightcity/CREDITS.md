@@ -8,6 +8,11 @@ Every file with its source is in [LICENSES.md](LICENSES.md). This page credits t
 Source: <https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/RiggedFigure>. Copied unchanged: `models/RiggedFigure.glb`
 (the walkers).
 
+**Car Concept** (Khronos glTF Sample Assets), Eric Chadwick (© 2024 Darmstadt Graphics Group GmbH), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: <https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept>
+(its glTF-JPG variant). Copied unchanged: `models/hifi/CarConcept/` (the parked cars). The Khronos and 3D Commerce
+logos on it are trademarks of the Khronos Group and are not covered by that licence.
+
 ## CC0 (public domain), credited with thanks
 
 No attribution is required for these; they are credited anyway.

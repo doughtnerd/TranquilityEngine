@@ -1,0 +1,77 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "root",
+      "name": "wall lamp",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.1,
+              0.04,
+              0.02,
+              0.01
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "lamp",
+      "name": "lamp",
+      "parent": "root",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/hifi/street_lamp_02/street_lamp_02_2k.gltf",
+            "castShadows": true,
+            "receiveShadows": true,
+            "occlusion": "occludee",
+            "materials": [
+              "",
+              "asset:materials/lantern_sodium.material.json",
+              "asset:materials/bulb_sodium.material.json"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

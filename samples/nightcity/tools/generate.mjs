@@ -19,6 +19,7 @@ import { lanesText, sidewalkLanes } from "./lanes.mjs";
 import { buildStation } from "./station.mjs";
 import { PROPS, buildingMesh, markingsMesh, meshTriangles, propParts, roadMesh, sidewalkMesh } from "./models.mjs";
 import { FACADES, FLOOR_M, SIGN_SHAPES, facadeTextures, fanCookie, floodlightCookie, hologramTexture, manholeDecal, rainTexture, signTexture } from "./textures.mjs";
+import { HIFI, gltfOf, hifiLicences, hifiRef, modelSlotOverride, nodeAt, slotMaterials, writeHifiMeta } from "./hifi.mjs";
 
 if (world.district === null && process.argv.includes("--world")) {
   const { buildWorld } = await import("./world.mjs");
@@ -105,6 +106,8 @@ const WALK_SPEED = 1.5, CAR_SPEED = 15;
 const GARAGE = { x: 24, z: -(BLOCKS * PITCH) / 2 - 30, w: 12, h: 4.5, d: 10, wall: 0.4 }, GARAGE_CARS = 40;
 
 const rand = rng(SEED);
+/** The third-party dressing's own random source (hifi.mjs: kit facades, variants, new clutter), so the city's other draws stay as they were. */
+const dress = rng(SEED + 7919);
 const half = (BLOCKS * PITCH) / 2;
 /** A block's centre. */
 const blockCentre = (i, j) => [(i - (BLOCKS - 1) / 2) * PITCH, (j - (BLOCKS - 1) / 2) * PITCH];
@@ -177,6 +180,16 @@ material("wood_dark", { color: "#3a2a1e", roughness: 0.75 });
 material("beacon_red", { color: "#400000", emission: "#ff1010", emissionIntensity: 8 });
 material("shelter_glass", { shader: "physical", color: "#ffffff", roughness: 0.05, transmission: 0.9, thickness: 0.01, ior: 1.5, doubleSided: true });
 material("ad_panel", { color: "#101010", emissionMap: `asset:${signMaps.banner_1}`, emission: "#c0e0ff", emissionIntensity: 3 });
+// The third-party models' lit parts (hifi.mjs): a lantern's glass and bulb glow in its lamp's colour; a kit facade's
+// windows are dark glass or lit rooms (in their style's palette, about as many lit as the generated facades have).
+const LANTERNS = { sodium: ["#ffd4a0", "#ffb46a"], led: ["#e4ecff", "#cfe0ff"] };
+for (const [k, [glass, glow]] of Object.entries(LANTERNS)) {
+  material(`lantern_${k}`, { color: `${glass}66`, alphaMode: "blend", roughness: 0.15, doubleSided: true, emission: glow, emissionIntensity: 5 });
+  material(`bulb_${k}`, { color: "#fff6e8", roughness: 0.3, emission: glow, emissionIntensity: 16 });
+}
+material("window_dark", { color: "#07090c", metalness: 0, roughness: 0.05, doubleSided: true });
+const toHex = (rgb) => `#${rgb.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+for (const style of ["tenement", "neon"]) FACADES[style].palette.forEach((rgb, k) => material(`window_lit_${style}_${k}`, { color: "#0b0b0b", roughness: 0.08, doubleSided: true, emission: toHex(rgb), emissionIntensity: 1.6 }));
 const JACKETS = { navy: "#2b3f5c", wine: "#5c2b3f", olive: "#3f4f2f", grey: "#5a5a5e" };
 for (const [k, c] of Object.entries(JACKETS)) material(`walker_${k}`, { color: c, roughness: 0.7 });
 
@@ -197,14 +210,85 @@ function propPrefab(rel, prop, { swap = {}, extra = [] } = {}) {
   return prefab(rel, nodes, `prefab: ${prop}`);
 }
 
-for (const prop of ["flood_pole", "bin", "bollard", "vending", "hydrant", "ac_unit", "pipe", "water_tank", "antenna", "bench", "bus_shelter", "streetlamp"]) propPrefab(`props/${prop}`, prop);
-const LAMP_COLOURS = { sodium: [1, 0.72, 0.42, 1], led: [0.82, 0.9, 1, 1] };
-for (const [k, c] of Object.entries(LAMP_COLOURS)) propPrefab(`props/streetlamp_lit_${k}`, "streetlamp", { extra: [node("light", "Lamp Light", "root", [T([0, 5.8, 1.45]), pointLight(c, 30, 12, LOCAL_SHADOWS)])] });
+// The props no third-party model replaces stay generated (models.mjs).
+for (const prop of ["flood_pole", "bollard", "vending", "ac_unit", "water_tank", "antenna", "bus_shelter"]) propPrefab(`props/${prop}`, prop);
 propPrefab("props/vending_lit", "vending", { extra: [node("light", "Screen Glow", "root", [T([0, 1.2, 0.9]), pointLight([0.6, 0.9, 1, 1], 4, 5)])] });
-for (const paint of Object.keys(PAINTS)) {
-  propPrefab(`props/car_${paint}`, "car", { swap: { car_paint: `car_paint_${paint}` } });
-  propPrefab(`props/car_${paint}_lit`, "car", { swap: { car_paint: `car_paint_${paint}` }, extra: [node("light", "Headlights", "root", [T([0, 0.7, 2.3], viewQ(0, -8)), spotLight([0.95, 0.97, 1, 1], 40, 22, 55)])] });
+
+/**
+ * A prefab of a third-party model (hifi.mjs): a root with its LODGroup (`levels`: the screen heights where each of the
+ * model's levels stops drawing, the last culling it), a child per renderer, `extra` children. A part:
+ * `{ id, mesh, at?, rot?, scale?, materials?, variant? }`.
+ */
+function hifiPrefab(rel, name, key, levels, parts, extra = []) {
+  const nodes = [node("root", name, null, [T(), C("engine.LODGroup", { levels, fade: "crossfade", fadeDuration: 0.3 })])];
+  for (const p of parts)
+    nodes.push(node(p.id, p.id, "root", [T(p.at ?? [0, 0, 0], p.rot ?? ID, p.scale), meshR(p.mesh, null, { castShadows: true, receiveShadows: true, occlusion: "occludee", ...(p.materials ? { materials: p.materials } : {}), ...(p.variant ? { variant: p.variant } : {}) })]));
+  nodes.push(...extra);
+  return prefab(rel, nodes, `prefab: ${name} (${HIFI[key].what}, ${HIFI[key].source}, ${HIFI[key].licence})`);
 }
+/** Parts in model space (`#node#model`), moved across the ground so `centre` (a node's place in the file) stands over the prefab's origin; heights stay the file's. */
+const modelParts = (key, names, centre) => {
+  const c = nodeAt(key, centre);
+  return names.map((n) => ({ id: n, mesh: hifiRef(key, n, { model: true }), at: [-c[0], 0, -c[2]] }));
+};
+
+// Street lamps: a lantern post. The lit ones' glass and bulb glow, and their light sits at the bulb.
+const LAMP_COLOURS = { sodium: [1, 0.72, 0.42, 1], led: [0.82, 0.9, 1, 1] };
+const LAMP_LEVELS = [0.24, 0.1, 0.05, 0.03];
+const LAMP_BULB = [0, 3.27, 0];
+hifiPrefab("props/streetlamp", "streetlamp", "streetLamp", LAMP_LEVELS, [{ id: "lamp", mesh: hifiRef("streetLamp") }]);
+for (const [k, c] of Object.entries(LAMP_COLOURS)) {
+  const lit = slotMaterials("streetLamp", "street_lamp_01", [[/glass/, matRef(`lantern_${k}`)], [/bulb/, matRef(`bulb_${k}`)]]);
+  hifiPrefab(`props/streetlamp_lit_${k}`, "streetlamp", "streetLamp", LAMP_LEVELS, [{ id: "lamp", mesh: hifiRef("streetLamp"), materials: lit }], [node("light", "Lamp Light", "root", [T(LAMP_BULB), pointLight(c, 12, 12, LOCAL_SHADOWS)])]);
+}
+// A wall lamp (a lantern on a bracket, lit by its glow alone) for the corner buildings' side streets.
+{
+  const lit = slotMaterials("wallLamp", "street_lamp_02", [[/glass/, matRef("lantern_sodium")], [/bulb/, matRef("bulb_sodium")]]);
+  hifiPrefab("props/wall_lamp", "wall lamp", "wallLamp", [0.1, 0.04, 0.02, 0.01], [{ id: "lamp", mesh: hifiRef("wallLamp"), materials: lit }]);
+}
+
+// Cars: the Car Concept, whole, in its three paint variants; blue and yellow cars paint its body with the generated
+// clearcoat paints. Its headlights and tail lights draw the generated emissive materials (the GI station's signs view
+// darkens those by name, scripts/bench/FeatureStation.ts). Its body is centred on the prefab's origin, front to +Z.
+const CAR_VARIANTS = { red: "Carmine Candy", white: "Pearly Swirly", black: "Torched Graphite" };
+const CAR_LEVELS = [0.15, 0.06, 0.025, 0.012];
+const carMaterials = (paint) => {
+  const out = [];
+  const put = (slot, ref) => modelSlotOverride("car", slot, ref).forEach((m, i) => m && (out[i] = m));
+  put("Headlight", matRef("headlight"));
+  put("Brakelight", matRef("taillight"));
+  if (!CAR_VARIANTS[paint]) put("Paint 1 Carmine", matRef(`car_paint_${paint}`));
+  return Array.from(out, (m) => m ?? "");
+};
+for (const paint of Object.keys(PAINTS)) {
+  const car = { id: "car", mesh: hifiRef("car"), at: [0, 0, -0.23], materials: carMaterials(paint), variant: CAR_VARIANTS[paint] };
+  hifiPrefab(`props/car_${paint}`, "car", "car", CAR_LEVELS, [car]);
+  hifiPrefab(`props/car_${paint}_lit`, "car", "car", CAR_LEVELS, [car], [node("light", "Headlights", "root", [T([0, 0.66, 2.3], viewQ(0, -8)), spotLight([0.95, 0.97, 1, 1], 40, 22, 55)])]);
+}
+
+// Bins and hydrants: the clean and the worn of each file, every part in model space round the body.
+const BIN_PARTS = (s) => [`metal_trash_can${s}`, `metal_trash_can${s}_lid`, `metal_trash_can${s}_handle_left`, `metal_trash_can${s}_handle_right`];
+hifiPrefab("props/bin", "bin", "bin", [0.16, 0.07, 0.035, 0.02], modelParts("bin", BIN_PARTS(""), "metal_trash_can"));
+hifiPrefab("props/bin_rust", "bin", "bin", [0.16, 0.07, 0.035, 0.02], modelParts("bin", BIN_PARTS("_rust"), "metal_trash_can_rust"));
+const HYDRANT_PARTS = (s) => [`fire_hydrant${s}`, `fire_hydrant_cap_01${s}`, `fire_hydrant_cap_02${s}`, `fire_hydrant_cap_03${s}`, `fire_hydrant_chain${s}`];
+hifiPrefab("props/hydrant", "hydrant", "hydrant", [0.12, 0.05, 0.025, 0.015], modelParts("hydrant", HYDRANT_PARTS(""), "fire_hydrant"));
+hifiPrefab("props/hydrant_aged", "hydrant", "hydrant", [0.12, 0.05, 0.025, 0.015], modelParts("hydrant", HYDRANT_PARTS("_aged"), "fire_hydrant_aged"));
+// Benches: the street seating's backed two-seater (the file's left module), facing +Z.
+hifiPrefab("props/bench", "bench", "seating", [0.16, 0.06, 0.02],
+  modelParts("seating", ["legs_single", "legs_double", "seat", "seat_back", "back_support_r", "back_support_l", "arm_rest_01", "arm_rest_02", "crossbar", "suspended_support_01"], "seat"));
+// Wall pipes: a downpipe (one gutter section drawn the pipe's height) under its funnel.
+hifiPrefab("props/pipe", "pipe", "gutter", [0.3, 0.1, 0.02], [
+  { id: "section", mesh: hifiRef("gutter", "modular_metal_gutter_section"), at: [0, 0.2, 0], scale: [1, 9.6, 1] },
+  { id: "funnel", mesh: hifiRef("gutter", "modular_metal_gutter_funnel"), at: [0, 9.8, 0] },
+]);
+// New street clutter (placed below from a random source of its own, so the rest of the city stays as it was).
+hifiPrefab("props/trashbag", "rubbish bag", "trashbag", [0.08, 0.03, 0.012], [{ id: "bag", mesh: hifiRef("trashbag") }]);
+hifiPrefab("props/utility_box", "utility box", "utilityBox", [0.12, 0.05, 0.02], [{ id: "box", mesh: hifiRef("utilityBox") }]);
+hifiPrefab("props/kiosk", "kiosk", "kiosk", [0.2, 0.08, 0.04, 0.02], [{ id: "cart", mesh: hifiRef("kiosk"), at: [0.31, 0, 0] }]);
+hifiPrefab("props/barrier", "road barrier", "barrier", [0.15, 0.06, 0.03, 0.015], [{ id: "barrier", mesh: hifiRef("barrier") }]);
+hifiPrefab("props/barrier_2", "road barrier", "barrier2", [0.15, 0.06, 0.03, 0.015], [{ id: "barrier", mesh: hifiRef("barrier2") }]);
+for (const [k, n] of Object.entries({ shutter_door: ["shutterDoor", "rollershutter_door"], shutter_door_graffiti: ["shutterDoor", "rollershutter_door_graffiti"], shutter_window: ["shutterWindow", "rollershutter_window_01"], shutter_window_graffiti: ["shutterWindow", "rollershutter_window_01_graffiti"] }))
+  hifiPrefab(`props/${k}`, "shutter", n[0], [0.02], [{ id: "shutter", mesh: hifiRef(n[0], n[1]) }]);
 
 // Signs: one prefab per shape (the instance sets its material), an animated twin with the NeonSign behaviour.
 const SIGN_MESH = {};
@@ -358,6 +442,30 @@ const facePoint = (bld, along, out, y) => {
   return [bld.x + local[0] * c + local[2] * s, CURB + y, bld.z - local[0] * s + local[2] * c];
 };
 
+/**
+ * Kit facades (hifi.mjs): the low tenement and neon buildings' street faces above the shop are built from Poly Haven's
+ * modular facade kits (3 m bays and storeys), the apartments' plaster for tenements and the factory's brick for neon
+ * blocks; one window design per building. The kit stands KIT_DEPTH in front of the generated wall, so its recessed
+ * windows clear it, and that building's signs move out by SIGN_CLEAR. Beyond the kit's LODGroup the generated facade
+ * behind it is what shows. Chosen from the dressing's own random source.
+ */
+const KITS = {
+  tenement: { key: "apartments", windows: ["centered_large", "centered_small", "centered_double", "offset_small"], pier: "wall_pier_standard_01", cornice: "cornice_standard_standard_01", crown: "crown_standard_standard_01" },
+  neon: { key: "factory", windows: ["centered_large", "centered_medium", "centered_small", "centered_double"], pier: null, cornice: "cornice01_standard_standard_01", crown: "crown_standard_standard_01" },
+};
+const KIT_MAX_FLOORS = 10, KIT_BAY = 3, KIT_DEPTH = 0.21, SIGN_CLEAR = 0.26;
+const kitSuffixes = (key, type) => {
+  const names = new Set(gltfOf(key).nodes.map((n) => n.name));
+  return [...names].filter((n) => n?.startsWith(`wall_window_${type}_`) && names.has(n.slice("wall_".length))).map((n) => n.slice(`wall_window_${type}_`.length)).sort();
+};
+for (const bld of buildings) {
+  const kit = KITS[bld.style];
+  if (!kit || bld.floors > KIT_MAX_FLOORS) continue;
+  const type = dress.pick(kit.windows);
+  bld.kit = { ...kit, type, suffix: dress.pick(kitSuffixes(kit.key, type)) };
+}
+const signClear = (bld) => (bld.kit ? SIGN_CLEAR : 0);
+
 for (const bld of buildings) {
   counts.buildings++;
   add(node(bld.id, `Building ${counts.buildings}`, "buildings", [T([bld.x, CURB, bld.z], yawQ(bld.yaw)), meshR(buildingMesh(bld.w, bld.d, bld.floors), facade(bld.style), { occlusion: "occluder" })]));
@@ -396,9 +504,9 @@ for (const bld of choose(buildings, STOREFRONT_SPOTS, (b) => facePoint(b, 0, 0, 
 
 // Rooftop clutter and wall pipes.
 let propId = 0;
-const prop = (kind, prefabName, parent, position, rotation = ID, more = []) => {
+const prop = (kind, prefabName, parent, position, rotation = ID, scale = undefined) => {
   countProp(kind);
-  return add(inst(`p${propId++}`, kind, prefabName, parent, position, rotation, undefined, more));
+  return add(inst(`p${propId++}`, kind, prefabName, parent, position, rotation, scale));
 };
 for (const bld of buildings) {
   const roofY = bld.floors * FLOOR_M; // local, on the main roof (round the crown when there is one)
@@ -441,7 +549,8 @@ for (const s of chosenSigns) {
   const animated = signN % animatedEvery === 0;
   const id = `sg${signN++}`;
   // Local to the building: a blade stands out from the wall (its centre `out` in front), the others lie on it.
-  const pos = [s.along, s.y, s.bld.d / 2 + (s.shape === "blade" ? 0.5 + s.out : s.out)];
+  // Emblems stand clear of a kit facade's window sills (hifi.mjs).
+  const pos = [s.along, s.y, s.bld.d / 2 + signClear(s.bld) + (s.shape === "blade" ? 0.5 + s.out : s.out + (s.shape === "emblem" ? 0.14 : 0))];
   const more = [{ component: "engine.MeshRenderer", field: "material", value: matRef(mat) }];
   if (animated) more.push({ component: "nightcity.NeonSign", field: "mode", value: MODES[((signN - 1) / animatedEvery) % MODES.length] }, { component: "nightcity.NeonSign", field: "color", value: hexColour(hex) }, { component: "nightcity.NeonSign", field: "intensity", value: acrylic ? ACRYLIC_INTENSITY : NEON_INTENSITY }, { component: "nightcity.NeonSign", field: "seed", value: signN });
   add(inst(id, `${s.shape} sign`, `signs/${s.shape}${animated ? "_animated" : ""}`, s.bld.id, pos, ID, undefined, more));
@@ -464,7 +573,7 @@ const curbPoint = (i, j, side, t, inset, y = CURB) => {
   const [bx, bz] = blockCentre(i, j), e = BLOCK / 2 - inset, u = t * (BLOCK / 2 - 3);
   return [[bx + u, y, bz - e], [bx + e, y, bz + u], [bx - u, y, bz + e], [bx - e, y, bz - u]][side];
 };
-const lamps = [], cars = [], vendings = [];
+const lamps = [], cars = [], vendings = [], bins = [];
 for (let i = 0; i < BLOCKS; i++)
   for (let j = 0; j < BLOCKS; j++) {
     const plaza = isPlaza(i, j);
@@ -484,8 +593,12 @@ for (let i = 0; i < BLOCKS; i++)
       const r = rand.int(0, k);
       [sides[k], sides[r]] = [sides[r], sides[k]];
     }
-    for (let k = 0; k < BINS_PER_BLOCK; k++) prop("bin", "props/bin", "props", curbPoint(i, j, sides[k % 4], rand.range(-0.6, 0.6), plaza ? 1 : SIDEWALK - 0.45));
-    for (let k = 0; k < HYDRANTS_PER_BLOCK; k++) prop("hydrant", "props/hydrant", "props", curbPoint(i, j, sides[(k + 1) % 4], rand.range(-0.8, 0.8), 0.7));
+    for (let k = 0; k < BINS_PER_BLOCK; k++) {
+      const pos = curbPoint(i, j, sides[k % 4], rand.range(-0.6, 0.6), plaza ? 1 : SIDEWALK - 0.45);
+      bins.push({ pos, side: sides[k % 4] });
+      prop("bin", dress.chance(0.4) ? "props/bin_rust" : "props/bin", "props", pos, yawQ(dress.range(0, 360)));
+    }
+    for (let k = 0; k < HYDRANTS_PER_BLOCK; k++) prop("hydrant", dress.chance(0.35) ? "props/hydrant_aged" : "props/hydrant", "props", curbPoint(i, j, sides[(k + 1) % 4], rand.range(-0.8, 0.8), 0.7), yawQ(SIDE_YAW[sides[(k + 1) % 4]]));
     for (let k = 0; k < BENCHES_PER_BLOCK; k++) {
       const side = sides[(k + 2) % 4];
       prop("bench", "props/bench", "props", curbPoint(i, j, side, rand.range(-0.5, 0.5), plaza ? 1.2 : SIDEWALK - 0.6), yawQ(SIDE_YAW[side]));
@@ -634,6 +747,99 @@ for (let i = 0; i < BLOCKS; i += PROBE_SPAN)
     add(node(`probe-${i}-${j}`, "Reflection Probe", "atmosphere", [T([(x0 + x1) / 2, 30, (z0 + z1) / 2]), C("engine.ReflectionProbe", { size: [PITCH * PROBE_SPAN, 80, PITCH * PROBE_SPAN], intensity: 1, refresh: "onLoad", boxProjection: false, blendDistance: 8 })]));
     counts.probes++;
   }
+
+// --- Third-party dressing (hifi.mjs): kit facades, corner shutters, street clutter, road barriers ----------------------
+// From the dressing's own random source, after everything else, so the city's other files keep their draws and ids.
+
+const kitNode = (id, name, parent, mesh, at, scale, materials) =>
+  add(node(id, name, parent, [T(at, ID, scale), meshR(mesh, null, { castShadows: true, receiveShadows: true, occlusion: "occludee", ...(materials ? { materials } : {}) })]));
+for (const bld of buildings) {
+  const kit = bld.kit;
+  if (!kit) continue;
+  counts.kitFacades = (counts.kitFacades ?? 0) + 1;
+  const g = add(node(`${bld.id}k`, "Kit Facade", bld.id, [T(), C("engine.LODGroup", { levels: [0.3, 0.12, 0.05], fade: "crossfade", fadeDuration: 0.3 })])).id;
+  const bays = Math.max(1, Math.round(bld.w / KIT_BAY)), sx = bld.w / (bays * KIT_BAY);
+  const top = bld.floors * FLOOR_M, rows = Math.floor((top - FLOOR_M) / KIT_BAY), y0 = top - rows * KIT_BAY;
+  const z = bld.d / 2 + KIT_DEPTH;
+  const wall = `wall_window_${kit.type}_${kit.suffix}`, win = `window_${kit.type}_${kit.suffix}`;
+  const palette = FACADES[bld.style].palette;
+  let n = 0;
+  const piece = (name, at, scale, materials) => kitNode(`${g}${n++}`, name, g, hifiRef(kit.key, name), at, scale, materials);
+  // The band between the shop and the first kit storey: plain wall, as tall as it needs to be.
+  if (y0 - FLOOR_M > 0.05) for (let k = 0; k < bays; k++) piece("wall_standard_standard_01", [-bld.w / 2 + (k + 1) * KIT_BAY * sx, FLOOR_M, z], [sx, (y0 - FLOOR_M) / KIT_BAY, 1]);
+  for (let r = 0; r < rows; r++)
+    for (let k = 0; k < bays; k++) {
+      const at = [-bld.w / 2 + (k + 1) * KIT_BAY * sx, y0 + r * KIT_BAY, z];
+      piece(wall, at, [sx, 1, 1]);
+      const lit = dress.chance(FACADES[bld.style].lit);
+      piece(win, at, [sx, 1, 1], slotMaterials(kit.key, win, [[/glass/, matRef(lit ? `window_lit_${bld.style}_${dress.int(0, palette.length - 1)}` : "window_dark")]]));
+    }
+  if (kit.pier) for (const side of [-1, 1]) for (let r = 0; r < rows; r++) piece(kit.pier, [side * bld.w / 2, y0 + r * KIT_BAY, z], undefined);
+  for (let k = 0; k < bays; k++) {
+    const at = [-bld.w / 2 + (k + 1) * KIT_BAY * sx, top, z];
+    piece(kit.cornice, at, [sx, 1, 1]);
+    piece(kit.crown, [at[0], top + 0.2, z], [sx, 1, 1]);
+  }
+}
+
+// Corner buildings' side streets: roller shutters at the ground floor, a wall lamp over the door.
+const blockOf = (bld) => blockCentre(bld.i, bld.j);
+for (const bld of buildings) {
+  const [bx, bz] = blockOf(bld);
+  for (const side of [-1, 1]) {
+    // The side face's centre, a metre out, in world space: past the lots' edge means it faces a street.
+    const [wx, , wz] = facePoint(bld, side * (bld.w / 2 + 1), -bld.d / 2, 0);
+    if (Math.max(Math.abs(wx - bx), Math.abs(wz - bz)) < BLOCK / 2 - SIDEWALK + 0.5) continue;
+    counts.cornerFaces = (counts.cornerFaces ?? 0) + 1;
+    const yaw = yawQ(side * 90), x = side * (bld.w / 2);
+    const graffiti = () => (dress.chance(0.4) ? "_graffiti" : "");
+    prop("shutter", `props/shutter_door${graffiti()}`, bld.id, [x, 0, -0.8], yaw);
+    prop("shutter", `props/shutter_window${graffiti()}`, bld.id, [x, 0.35, -3.4], yaw);
+    prop("shutter", `props/shutter_window${graffiti()}`, bld.id, [x, 0.35, 1.8], yaw);
+    prop("wall lamp", "props/wall_lamp", bld.id, [x, 2.75, -0.8], yaw);
+  }
+}
+
+// Street clutter: rubbish bags by the bins, utility boxes against the shops, kiosks on the plaza and a few sidewalks.
+for (const b of bins) {
+  const along = [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]][b.side];
+  for (let k = 0, n = dress.int(1, 3); k < n; k++) {
+    const t = (k % 2 ? -1 : 1) * dress.range(0.55, 1.1);
+    prop("trashbag", "props/trashbag", "props", [b.pos[0] + along[0] * t, CURB, b.pos[2] + along[2] * t], yawQ(dress.range(0, 360)), [dress.range(0.85, 1.15), dress.range(0.85, 1.15), dress.range(0.85, 1.15)]);
+  }
+}
+for (let i = 0; i < BLOCKS; i++)
+  for (let j = 0; j < BLOCKS; j++) {
+    if (isPlaza(i, j)) continue;
+    for (let k = 0; k < 2; k++) {
+      const side = dress.int(0, 3);
+      prop("utility box", "props/utility_box", "props", curbPoint(i, j, side, dress.range(-0.8, 0.8), SIDEWALK - 0.75), yawQ(SIDE_YAW[side]));
+    }
+    if (dress.chance(0.2)) {
+      const side = dress.int(0, 3);
+      prop("kiosk", "props/kiosk", "props", curbPoint(i, j, side, dress.range(-0.5, 0.5), 2.2), yawQ(SIDE_YAW[side] + 90));
+    }
+  }
+for (let k = 0; k < 4; k++) {
+  const a = ((k + 0.5) / 4) * Math.PI * 2;
+  prop("kiosk", "props/kiosk", "plaza", [plazaX + Math.sin(a) * 17, CURB, plazaZ + Math.cos(a) * 17], yawQ((a * 180) / Math.PI + 180));
+}
+
+// Road barriers: the streets closed where the city ends, and roadworks round the steam vents off the boulevard.
+const barrier = (parent, pos, yawDeg) => prop("road barrier", dress.chance(0.5) ? "props/barrier" : "props/barrier_2", parent, pos, yawQ(yawDeg + dress.range(-6, 6)));
+if (!district)
+  for (let k = 0; k <= BLOCKS; k++) {
+    const s = -half + k * PITCH, e = half + MARGIN - 4;
+    for (const end of [-1, 1])
+      for (const off of [-4.5, -1.5, 1.5, 4.5]) {
+        barrier("props", [s + off, 0, end * e], 0);
+        barrier("props", [end * e, 0, s + off], 90);
+      }
+  }
+for (const v of vents.filter((p) => Math.abs(p[0]) > 10).slice(0, 12)) {
+  const alongZ = Math.abs(((v[0] + half) % PITCH + PITCH) % PITCH) < STREET || Math.abs(((v[0] + half) % PITCH + PITCH) % PITCH - PITCH) < STREET;
+  for (const side of [-1, 1]) barrier("atmosphere", alongZ ? [v[0] + side * 2.4, 0, v[2]] : [v[0], 0, v[2] + side * 2.4], alongZ ? 90 : 0);
+}
 
 // =====================================================================================================================
 // World: sky, moon, fog, rain, camera, the benchmark's path
@@ -910,6 +1116,7 @@ const fog = node("fog", "Fog", null, [
     anisotropy: 0.55,
     ambient: 0.5,
     temporal: true,
+    volumetricSampling: "jittered",
     noise: 0.4,
     noiseScale: 18,
     wind: [1.2, 0, 0.6],
@@ -950,6 +1157,8 @@ if (district) {
   }, "the crowd set: the walkers' figure, its four jackets and its clips, for the Crowd Agents node (ADR 0786 §4.10)");
 }
 
+// The third-party models' import settings (listed with their models under Third-party art).
+writeHifiMeta();
 // Materials last (their files are listed with the rest).
 for (const [name, m] of materials) write(`materials/${name}.material.json`, m, m.texture?.includes("asphalt") || m.texture?.includes("concrete") ? "material: ambientCG maps, made wet by prepare-assets.mjs (see Third-party art)" : "material");
 
@@ -979,7 +1188,7 @@ const THIRD_PARTY = [
   ["textures/concrete_damp_normal.jpg", "ambientCG Concrete034", "OpenGL normal, resized"],
   ["textures/concrete_damp_arm.jpg", "ambientCG Concrete034", "roughness, resized, damp"],
 ];
-const ours = [...written.entries()].filter(([f]) => !THIRD_PARTY.some(([t]) => t === f)).sort(([a], [b]) => a.localeCompare(b));
+const ours = [...written.entries()].filter(([f]) => !THIRD_PARTY.some(([t]) => t === f) && !f.startsWith("models/hifi/")).sort(([a], [b]) => a.localeCompare(b));
 const licences = `# Night city: licences
 
 Every file of the sample that isn't code or text, where it came from and under what licence. Code (\`scripts/\`,
@@ -1016,7 +1225,8 @@ licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See CR
 |---|---|---|---|---|
 | \`models/RiggedFigure.glb\` | [Rigged Figure](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/RiggedFigure) | Cesium (© 2017 Cesium) | CC BY 4.0 | copied unchanged from the tech demo: the walkers |
 | \`models/RiggedFigure.glb.meta.json\` | as above | Cesium (© 2017 Cesium) | CC BY 4.0 | import settings |
-`;
+
+${hifiLicences()}`;
 write("LICENSES.md", licences, "this file");
 // LICENSES.md lists itself; take it back out of the next run's table.
 written.delete("LICENSES.md");

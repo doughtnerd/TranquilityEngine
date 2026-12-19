@@ -25,7 +25,9 @@
           "type": "engine.LODGroup",
           "data": {
             "levels": [
-              0.05,
+              0.15,
+              0.06,
+              0.025,
               0.012
             ],
             "fade": "crossfade",
@@ -35,8 +37,8 @@
       ]
     },
     {
-      "id": "body",
-      "name": "body",
+      "id": "car",
+      "name": "car",
       "parent": "root",
       "components": [
         {
@@ -45,7 +47,7 @@
             "position": [
               0,
               0,
-              0
+              -0.23
             ],
             "rotation": [
               0,
@@ -58,143 +60,29 @@
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "asset:models/car_body.glb",
-            "material": "asset:materials/car_paint_black.material.json",
+            "mesh": "asset:models/hifi/CarConcept/CarConcept.gltf",
             "castShadows": true,
             "receiveShadows": true,
-            "occlusion": "occludee"
-          }
-        }
-      ]
-    },
-    {
-      "id": "cabin",
-      "name": "cabin",
-      "parent": "root",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              0,
-              0
+            "occlusion": "occludee",
+            "materials": [
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "asset:materials/taillight.material.json",
+              "asset:materials/headlight.material.json"
             ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "asset:models/car_cabin.glb",
-            "material": "asset:materials/car_glass.material.json",
-            "castShadows": true,
-            "receiveShadows": true,
-            "occlusion": "occludee"
-          }
-        }
-      ]
-    },
-    {
-      "id": "wheels",
-      "name": "wheels",
-      "parent": "root",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              0,
-              0
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "asset:models/car_wheels.glb",
-            "material": "asset:materials/rubber.material.json",
-            "castShadows": true,
-            "receiveShadows": true,
-            "occlusion": "occludee"
-          }
-        }
-      ]
-    },
-    {
-      "id": "headlights",
-      "name": "headlights",
-      "parent": "root",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              0,
-              0
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "asset:models/car_headlights.glb",
-            "material": "asset:materials/headlight.material.json",
-            "castShadows": true,
-            "receiveShadows": true,
-            "occlusion": "occludee"
-          }
-        }
-      ]
-    },
-    {
-      "id": "taillights",
-      "name": "taillights",
-      "parent": "root",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              0,
-              0
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
-            ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "asset:models/car_taillights.glb",
-            "material": "asset:materials/taillight.material.json",
-            "castShadows": true,
-            "receiveShadows": true,
-            "occlusion": "occludee"
+            "variant": "Torched Graphite"
           }
         }
       ]

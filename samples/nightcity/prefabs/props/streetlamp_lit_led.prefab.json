@@ -25,6 +25,9 @@
           "type": "engine.LODGroup",
           "data": {
             "levels": [
+              0.24,
+              0.1,
+              0.05,
               0.03
             ],
             "fade": "crossfade",
@@ -34,8 +37,8 @@
       ]
     },
     {
-      "id": "pole",
-      "name": "pole",
+      "id": "lamp",
+      "name": "lamp",
       "parent": "root",
       "components": [
         {
@@ -57,44 +60,15 @@
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "asset:models/streetlamp_pole.glb",
-            "material": "asset:materials/metal_dark.material.json",
+            "mesh": "asset:models/hifi/street_lamp_01/street_lamp_01_2k.gltf",
             "castShadows": true,
             "receiveShadows": true,
-            "occlusion": "occludee"
-          }
-        }
-      ]
-    },
-    {
-      "id": "head",
-      "name": "head",
-      "parent": "root",
-      "components": [
-        {
-          "type": "engine.Transform",
-          "data": {
-            "position": [
-              0,
-              0,
-              0
-            ],
-            "rotation": [
-              0,
-              0,
-              0,
-              1
+            "occlusion": "occludee",
+            "materials": [
+              "",
+              "asset:materials/lantern_led.material.json",
+              "asset:materials/bulb_led.material.json"
             ]
-          }
-        },
-        {
-          "type": "engine.MeshRenderer",
-          "data": {
-            "mesh": "asset:models/streetlamp_head.glb",
-            "material": "asset:materials/lamp_glow.material.json",
-            "castShadows": true,
-            "receiveShadows": true,
-            "occlusion": "occludee"
           }
         }
       ]
@@ -109,8 +83,8 @@
           "data": {
             "position": [
               0,
-              5.8,
-              1.45
+              3.27,
+              0
             ],
             "rotation": [
               0,
@@ -130,7 +104,7 @@
               1,
               1
             ],
-            "intensity": 30,
+            "intensity": 12,
             "range": 12,
             "castShadows": false,
             "volumetricIntensity": 0.6
