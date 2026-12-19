@@ -183,3 +183,15 @@ Log of builds, measurements and findings. Newest last.
 - **Translucent glow.** A review of 0808 found that blended emissive surfaces stopped lighting the bake once path rays
   passed through them. They now add emission × opacity (cargo `a_translucent_surface_glows_by_its_emission_times_its_opacity`).
 - **wasm size:** 168,478 bytes (164.5 KB), under the 174 KB tripwire.
+- **Analytic check of the GI reference.**
+  - The scene: a 2 m wall facing along a sunlit 100 m floor, placed in the demo. Grey and dark floors were drawn in
+    separate pages, with tone mapping off and a manual exposure.
+  - The wall's bounce over the floor's radiance should be ρ_wall × F ≈ 0.105.
+  - The path tracer gets it within 3% (a new cargo test).
+  - The GI reference gets 0.070, 0.050 and 0.030 at the foot, middle and top.
+  - So the reference undercounts a floor's bounce on walls by about half. The lightmaps' brighter shaded sides are right.
+- **Found on the way.**
+  - The sky bake's fog light included the clouds' shadow at the camera, so drifting clouds kept asking for rebakes.
+    It is now left out of the bake, as the lightmap bake leaves it out.
+  - Each swap could then trip WebGPU's "destroyed texture used in a submit" on a 256² cube. With the fix, the lit
+    Fog settles in four bakes and the error is gone.

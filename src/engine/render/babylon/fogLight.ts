@@ -62,14 +62,15 @@ export function fogSunShare(scene: Scene, out: Float32Array | number[], toward: 
 /**
  * The radiance a white, thick fog sends toward the eye: the ambient radiance plus each lit directional light's
  * illuminance through an isotropic phase. Analytic fog has no view direction to aim a phase lobe with, nor shadows,
- * so this is the volumetric fog's lighting without its sunbeams.
+ * so this is the volumetric fog's lighting without its sunbeams. `cloudShadow` false leaves out the clouds' shadow at the
+ * camera (ADR 0809: the sky bake's fog, which is lit for the whole scene, not where the camera is).
  */
-export function fogLight(scene: Scene, out: Float32Array | number[]): void {
+export function fogLight(scene: Scene, out: Float32Array | number[], cloudShadow = true): void {
   ambientRadiance(scene, out);
   for (const light of scene.lights) {
     if (light.getTypeID() !== LightConstants.LIGHTTYPEID_DIRECTIONALLIGHT || !light.isEnabled() || !(light.intensity > 0)) continue;
     // ADR 0723: fog has no surface to read the clouds' shadow map at; the cloud-shadowed sun lights it as at the camera.
-    const d = (light as DirectionalLight).diffuse, k = light.intensity * ISOTROPIC * cloudShadowAtCamera(scene, light);
+    const d = (light as DirectionalLight).diffuse, k = light.intensity * ISOTROPIC * (cloudShadow ? cloudShadowAtCamera(scene, light) : 1);
     out[0]! += d.r * k;
     out[1]! += d.g * k;
     out[2]! += d.b * k;

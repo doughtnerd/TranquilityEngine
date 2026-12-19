@@ -65,6 +65,8 @@ We will bake with the runtime's own inputs, as Lightmass bakes with the level's.
    - `BabylonSky` lights a lit Fog with `fogLight`'s output.
    - It asks for a rebake (`SkyBakeScheduler.request`, throttled by `rebakeInterval`) when the bake's fog moves by more
      than 1%: a new Fog, or its light settling.
+   - The bake's fog is lit without the clouds' shadow at the camera (`fogLight(scene, out, false)`), as the lightmap
+     bake lights it. Otherwise clouds drifting over the camera would rebake the sky every `rebakeInterval`.
 4. **The capture point.**
    - The runtime's sky bake and the lightmap bake both see the height fog from the Environment's node: its world
      height, where Unreal's sky light captures.
@@ -101,8 +103,7 @@ We will bake with the runtime's own inputs, as Lightmass bakes with the level's.
 - Making a sky asset's bake map takes about 2.5 s instead of 0.5 s: four rounds of two renders on a clouded sky.
 - On tiers that march volumetric clouds, the runtime's sky still differs from the bake's flat-drawn one by 10–25% per
   face (the demo: +X 1296 vs 1406, +Y 1351 vs 1087).
-- The runtime may rebake its sky when the cloud shadow at the camera moves the lit Fog's light by more than 1%,
-  throttled by `rebakeInterval`.
+- A lit Fog's sky bake settles over a few rebakes after load (four in the demo).
 - Every lightmap baked with a sky asset reads as out of date.
 
 ## Deprecates
@@ -116,12 +117,14 @@ We will bake with the runtime's own inputs, as Lightmass bakes with the level's.
     interpreter, so roughly 25 minutes.
   - The other way is reading the GPU's capture.
   - Which tier should a lightmap match when the runtime's sky differs by tier?
-- **Shaded faces against the GI reference.**
-  - With these inputs the village's shaded house sides draw brighter with the lightmap than with the GI reference
-    (screen luminance 0.021 vs 0.011). They had been darker (0.010 vs 0.015) while the bake's sun was 4.5× too dim.
-  - Sunlit faces, the terrain and the market agree within 1–5%.
-  - Which is right needs an analytic scene drawn by both: say a wall beside a sunlit plane, where the bounce is
-    ρE/2. The reference is the real-time GI converged, not a path tracer.
+- **The GI reference is not ground truth on vertical faces.** This was checked on 2026-12-19 with a 2 m wall facing
+  along a sunlit 100 m floor, set up in the demo. The ratio of the wall's bounce to the floor's radiance (grey floor
+  minus dark floor) should be ρ_wall × F = 0.103–0.106 up the wall.
+  - The path tracer matches the view factor within 3% (cargo
+    `a_wall_beside_a_sunlit_floor_gets_the_floors_bounce_by_its_view_factor`).
+  - The GI reference gives 0.070 at the foot, 0.050 at mid-height and 0.030 at the top: 68%, 47% and 29%.
+  - That explains the village's shaded sides (lightmap 0.021 against reference 0.011): the lightmaps are right there.
+  - Why the real-time GI loses about half a floor's bounce on walls is a question for its own records (0784).
 
 ## References
 

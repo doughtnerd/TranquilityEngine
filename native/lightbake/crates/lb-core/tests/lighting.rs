@@ -474,3 +474,59 @@ fn a_translucent_surface_glows_by_its_emission_times_its_opacity() {
         assert!(close(glass[c], 0.5 * opaque[c], 1e-3), "{glass:?} vs {opaque:?}");
     }
 }
+
+#[test]
+fn a_wall_beside_a_sunlit_floor_gets_the_floors_bounce_by_its_view_factor() {
+    // ADR 0809's analytic check: a black, one-sided wall at x = 0 facing +X, 2 m tall and 2 m wide, on a grey floor
+    // (albedo 0.5) lit by a sun shining along the wall's plane (none reaches the wall, and a wall of no thickness casts
+    // no shadow), under a black sky. The wall's irradiance is the floor's radiance (albedo × the sun's irradiance / π)
+    // times π times the view factor from the wall point to the floor in front of it (½ for an endless floor).
+    let half = 50.0;
+    let mut s = Builder::new();
+    let floor = s.add_material(material([0.5; 3], [0.0; 3], false));
+    let wall = s.add_material(material([0.0; 3], [0.0; 3], false));
+    s.quad(
+        [-half, 0.0, -half],
+        [2.0 * half, 0.0, 0.0],
+        [0.0, 0.0, 2.0 * half],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0],
+        [1.0, 1.0],
+        floor,
+        lb_core::NOT_LIGHTMAPPED,
+    );
+    // UV2 u along z, v up the wall.
+    s.quad(
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -2.0],
+        [0.0, 2.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0],
+        [1.0, 1.0],
+        wall,
+        0,
+    );
+    let (sin, cos) = (0.6f32, 0.8f32);
+    s.directional_light([0.0, -sin, -cos], [10.0; 3], 0.0);
+    let n = 8;
+    let r = bake(&s.scene(), 0, n, 4096, 1, false);
+    for (x, y) in [(3, 1), (4, 3), (3, 6)] {
+        let height = 2.0 * (y as f32 + 0.5) / n as f32;
+        let z = 1.0 - 2.0 * (x as f32 + 0.5) / n as f32;
+        // The view factor from the wall point (0, height, z), facing +X, to the floor x ∈ (0, half), z ∈ (−half, half).
+        let mut f = 0.0f64;
+        let (cells, step) = (2000usize, half as f64 / 2000.0);
+        for i in 0..cells {
+            let px = (i as f64 + 0.5) * step;
+            for j in 0..2 * cells {
+                let pz = -half as f64 + (j as f64 + 0.5) * step - z as f64;
+                let r2 = px * px + pz * pz + (height as f64).powi(2);
+                f += px * height as f64 / (r2 * r2) * step * step;
+            }
+        }
+        f /= std::f64::consts::PI;
+        let expect = 0.5 * 10.0 * sin * f as f32;
+        let t = texel(&r, x, y);
+        assert!(close(t[0], expect, 0.03), "texel ({x}, {y}) at height {height}: {t:?}, analytic {expect} (F {f:.4})");
+    }
+}

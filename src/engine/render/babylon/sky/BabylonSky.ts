@@ -441,11 +441,15 @@ export class BabylonSky implements BabylonFeature {
     this.time = time;
     const fog = world._componentsOfType(Fog).find((f) => f.isActiveAndEnabled) ?? null;
     // ADR 0701: a lit Fog hands the sky its colour already lit (nits), so the horizon meets the fogged geometry there.
-    const light = fog?.colorMode === "lit" ? (fogLight(this.scene, this.fogLightScratch), this.fogLightScratch) : null;
+    const lit = fog?.colorMode === "lit";
+    const light = lit ? (fogLight(this.scene, this.fogLightScratch), this.fogLightScratch) : null;
+    // ADR 0809: the bake's fog is lit without the clouds' shadow at the camera, as the lightmap bake lights it, so
+    // clouds drifting over the camera don't rebake the scene's lighting.
+    const bakeLight = lit ? (fogLight(this.scene, this.bakeFogLightScratch, false), this.bakeFogLightScratch) : null;
     // ADR 0729: the drawn sky's height fog is seen from the active camera; ADR 0809: the bake's from the Environment's
     // node, where Unreal's sky light captures, so the lighting doesn't hang on where a camera stood when it baked.
     const fogFrame = skyFog(fog, light, this.scene.activeCamera?.globalPosition.y ?? null);
-    const bakeFog = skyFog(fog, light, environmentHeight(world, env));
+    const bakeFog = skyFog(fog, bakeLight, environmentHeight(world, env));
 
     this.drawable ??= new SkyDrawable(this.scene);
     this.drawable.mesh.setEnabled(env.skybox);
@@ -520,6 +524,7 @@ export class BabylonSky implements BabylonFeature {
   private fogFrame: SkyFrame["fog"] = null;
   private bakedFog: SkyFrame["fog"] = null;
   private readonly fogLightScratch = new Float32Array(3);
+  private readonly bakeFogLightScratch = new Float32Array(3);
   /** This frame's drawn sky, put back after a bake packs its own uniforms. */
   private drawnFrame: Omit<SkyFrame, "moonTexture" | "milkyWayTexture"> | null = null;
 
