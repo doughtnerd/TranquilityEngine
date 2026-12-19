@@ -939,12 +939,10 @@ export class KernelDraw implements Draw {
         effect.setFloat4("ksoft", s.width, s.height, 0, 0);
       } else if (this.soft) {
         // The camera drawing now: each camera has its own depth (ADR 0109).
-        const map = this.soft.depth.map(cam);
-        if (map) {
-          effect.setTexture("kdepthTex", map);
-          const s = map.getSize();
-          effect.setFloat4("ksoft", s.width, s.height, 0, 0);
-        }
+        const map = this.softDepth(cam);
+        effect.setTexture("kdepthTex", map);
+        const s = map.getSize();
+        effect.setFloat4("ksoft", s.width, s.height, 0, 0);
       }
     });
     this.mesh.material = m;
@@ -958,6 +956,15 @@ export class KernelDraw implements Draw {
   /** The half-size depth of the camera drawing (ADR 0673), or an empty one (every particle passes) before it exists. */
   private halfDepth(cam: Camera | null): BaseTexture {
     return (cam instanceof TargetCamera ? lowResDepth(this.scene, cam) : null) ?? emptyLowResDepth(this.scene);
+  }
+
+  /**
+   * The scene depth of the camera drawing for the soft fade, or an empty one (nothing drawn: no fade) while it has none
+   * (no camera, the frame graph rebuilding, a view it doesn't draw). A depth is always bound: WebGPU can't draw a
+   * material with a texture missing from its bind group.
+   */
+  private softDepth(cam: Camera | null): BaseTexture {
+    return this.soft?.depth.map(cam) ?? emptyLowResDepth(this.scene);
   }
 
   /** How far a mesh output's model reaches per unit of size (its bounds' padding, ADR 0670 §3). */
@@ -1005,8 +1012,7 @@ export class KernelDraw implements Draw {
     if (this.halfRes) this.material.setTexture("kdepthTex", this.halfDepth(cam)); // bound per camera while drawing, too
     else if (this.soft) {
       // Bound per camera while drawing (onBind); set here too so the material has a texture to compile with.
-      const map = this.soft.depth.map();
-      if (map) this.material.setTexture("kdepthTex", map);
+      this.material.setTexture("kdepthTex", this.softDepth(cam));
     }
   }
 
