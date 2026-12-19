@@ -1,5 +1,6 @@
 /**
- * Bake crowd (ADR 0786 §4.2, T27): for each archetype of a crowd set, its model's clips baked to palettes
+ * Bake crowd (ADR 0786 §4.2, T27): for each archetype of a crowd set, its clips (the model's own, or authored clip
+ * assets, `.anim.json`, over the model's skeleton) baked to palettes
  * (`<model>.crowdclips`, the full skeleton's and the reduced far skeleton's), its far mesh's vertex animation
  * (`<model>.crowdvat`) and its animated impostor (`<model>.crowdimpostor`), then each clip's measured duration and
  * in-place speed written back into the set. The model is read and the files written through `CrowdBakePorts` (the
@@ -10,7 +11,7 @@ import type { ImportedSkeleton } from "../../../engine/animation/import/skeleton
 import { encodeCrowdClips, selectBones } from "../../../engine/models/crowd/clipsFile";
 import { bakeImpostor, encodeImpostor, type ImpostorBakeMesh } from "../../../engine/models/crowd/impostor";
 import { bakeClipPalettes, reduceSkeleton, remapWeights } from "../../../engine/models/crowd/palettes";
-import { trackPoseSampler, type SampledClip } from "../../../engine/models/crowd/trackSampler";
+import { crowdClipName, trackPoseSampler, type SampledClip } from "../../../engine/models/crowd/trackSampler";
 import { bakeVat, encodeVat } from "../../../engine/models/crowd/vat";
 import { crowdBakePaths } from "../runtime/crowdService";
 import type { CrowdSet } from "../runtime/types";
@@ -27,6 +28,8 @@ export interface CrowdBakeModel {
 /** What the bake reads and writes. */
 export interface CrowdBakePorts {
   loadModel(ref: string): Promise<CrowdBakeModel>;
+  /** An authored clip asset (`.anim.json`) a set names, or null when `ref` isn't one or can't be read. */
+  loadClip(ref: string): Promise<SampledClip | null>;
   writeBinary(path: string, bytes: Uint8Array): Promise<void>;
   /** Called after each model: models done of models. */
   progress?(done: number, total: number, model: string): void;
@@ -68,7 +71,16 @@ async function bakeModel(model: string, refs: readonly string[], ports: CrowdBak
   if (refs.length === 0) return void problems.push(`${model}: no clips to bake`), null;
   const data = await ports.loadModel(model);
   if (!data.skeleton || !data.mesh) return void problems.push(`${model}: not a skinned model; skipped`), null;
-  const sampler = trackPoseSampler(data.skeleton, data.clips);
+  // Clips the model doesn't have may be authored clip assets over its skeleton.
+  const own = new Set(data.clips.map((c) => c.name));
+  const authored: SampledClip[] = [];
+  for (const r of refs) {
+    const name = crowdClipName(r);
+    if (own.has(name)) continue;
+    const clip = await ports.loadClip(r);
+    if (clip) authored.push({ name, source: clip.source });
+  }
+  const sampler = trackPoseSampler(data.skeleton, authored.length ? [...data.clips, ...authored] : data.clips);
   const usable = refs.filter((r) => {
     try {
       sampler.duration(r);

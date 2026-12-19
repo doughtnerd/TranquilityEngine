@@ -21,12 +21,14 @@
         {
           "name": "idle",
           "clip": "asset:clips/idle.anim.json",
-          "speed": 0
+          "speed": 0,
+          "duration": 4
         },
         {
           "name": "walk",
           "clip": "asset:clips/walk.anim.json",
-          "speed": 1.322
+          "speed": 1.322,
+          "duration": 1
         }
       ],
       "tierDistances": [

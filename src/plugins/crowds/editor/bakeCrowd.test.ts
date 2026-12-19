@@ -38,6 +38,7 @@ describe("Bake crowd", () => {
     const progress: string[] = [];
     const result = await bakeCrowd(set, {
       loadModel: async (ref) => (loads.push(ref), ref.includes("b.glb") ? { skeleton: null, clips: [], mesh: null } : model),
+      loadClip: async () => null,
       writeBinary: async (path, bytes) => void written.set(path, bytes),
       progress: (done, total) => progress.push(`${done}/${total}`),
     });
@@ -60,9 +61,26 @@ describe("Bake crowd", () => {
   it("reports clips the model doesn't have and bakes the rest", async () => {
     let set = addArchetype(emptyCrowdSet(), "a.glb");
     set = { ...set, archetypes: [{ ...set.archetypes[0]!, clips: [{ name: "walk", clip: "a.glb#Anim/Walk", speed: 1 }, { name: "run", clip: "a.glb#Anim/Run", speed: 3 }] }] };
-    const result = await bakeCrowd(set, { loadModel: async () => model, writeBinary: async () => {} });
+    const result = await bakeCrowd(set, { loadModel: async () => model, loadClip: async () => null, writeBinary: async () => {} });
     expect(result.problems).toEqual(['a.glb: crowd bake: the model has no clip "a.glb#Anim/Run"']);
     expect(result.files.length).toBe(3);
+  });
+
+  it("bakes authored clip assets over the model's skeleton", async () => {
+    let set = addArchetype(emptyCrowdSet(), "a.glb");
+    const jog = "asset:clips/jog.anim.json";
+    set = { ...set, archetypes: [{ ...set.archetypes[0]!, clips: [{ name: "walk", clip: "a.glb#Anim/Walk", speed: 1 }, { name: "jog", clip: jog, speed: 1 }] }] };
+    const asked: string[] = [];
+    const written = new Map<string, Uint8Array>();
+    const result = await bakeCrowd(set, {
+      loadModel: async () => model,
+      loadClip: async (ref) => (asked.push(ref), ref === jog ? { name: "clips/jog.anim.json", source: { duration: 0.5, tracks: [{ kind: "bone", bone: "Hips", translation: [[0, 0, 0, 0], [0.5, 0, 0, 1.5]], rotation: [], scale: [] } as never] } } : null),
+      writeBinary: async (path, bytes) => void written.set(path, bytes),
+    });
+    expect(asked).toEqual([jog]); // the model's own clip isn't asked for
+    expect(result.problems).toEqual([]);
+    expect(result.set.archetypes[0]!.clips[1]).toEqual({ name: "jog", clip: jog, speed: 3, duration: 0.5 });
+    expect(decodeCrowdClips(written.get("a.glb.crowdclips")!)!.palettes.clips.map((c) => c.name)).toEqual(["a.glb#Anim/Walk", jog]);
   });
 
   it("merges skinned parts, giving normals and colours to parts without", () => {
