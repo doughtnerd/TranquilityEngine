@@ -1020,7 +1020,9 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
       let v = view.frame;
       expect(v.probeInfo[0]).toBe(1);
       expect(v.probeTextures).toEqual([ready, null, null, null]);
-      expect(Array.from(v.probes)).toEqual(Array.from(data));
+      // The two volumes as given; the slots past them hold no volume (a box of negative size).
+      expect(Array.from(v.probes.subarray(0, 24))).toEqual(Array.from(data.subarray(0, 24)));
+      for (let slot = 2; slot < 4; slot++) expect(v.probes[slot * 12 + 4]).toBeLessThan(0);
       expect(v.ambient[3]).toBeCloseTo(0.4, 6);
       expect(Array.from(v.sun.subarray(0, 3))).toEqual([2, 3, 4]); // the sun as the rig gives it, unshadowed: the map shadows it per froxel
       close(Array.from(v.cloudMap), [10, -20, 1 / 500, 0.3]);

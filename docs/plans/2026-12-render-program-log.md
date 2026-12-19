@@ -1339,3 +1339,30 @@ Reported by the owner in the tech demo (Ultra, WebGPU). Each traced in the edito
   lightmaps. The tiers stay as they were until those are fixed.
 - **Environment, not engine:** this worktree's `node_modules` lacked the Babylon patch, which showed as 17-18 sampler
   and "vertex attribute slot not present" errors on every PBR draw; `npm install` then `npx patch-package` fixed it.
+
+## 2026-12-19: the golden hour demo under the night city's tiers
+
+Four engine bugs the tech demo (lightmaps, IES, area lights, probe volumes) hit with the night city's newer tier fields.
+
+- **Materials past 16 samplers didn't draw.** Babylon's WGSL declares a sampler beside every texture and builds the
+  pipeline layout from the declarations, so textures read only with `textureLoad` (the many-lights and GI view inputs)
+  still took one of a stage's 16. The Babylon patch now drops a sampler the stage never reads
+  (`MycoDropUnusedSamplers`, as a compiler drops unused resources before D3D reflection gives Unreal its layout), the
+  area lights' two LTC tables share one sampler (`MycoShareShadowSamplers`, both bilinear and clamped), and the four
+  probe-volume slots share the first's sampler in WGSL (baked and GI volumes are all bilinear and clamped). A blended,
+  shadowed, area-lit glass inside four GI clipmaps went from 18 to about 14. Tests: `webgpuSamplers.test.ts`.
+- **GI off during Play drew black.** A draw compiled for four volumes bound nothing in slots 2-4 once the scene had
+  one, so Babylon reused its cached bind group, which held GI's disposed clipmaps; every submit using it failed (the
+  VSM page generator's render bundles included). Every slot a draw compiled in is now bound: the scene's volumes, then
+  a volume of no size and weight 0 (`probeVolumePlugin.ts`). Test: `probeVolumeShader.test.ts`.
+- **Virtual shadows and many lights off drew the village in shadow.** The same sampler failures (the shadowed
+  variants compiled past 16); fixed by the first item, checked on the market view.
+- **GI looked flatter than the 4-bounce lightmaps.** The screen gather evaluated each probe's diffuse as L1 SH, which
+  can't hold a low sun's sky: a wall turned 90° from a golden-hour sun got about three times the integral of its
+  probe's 64 directions, the ground got light from below, and the shaded fronts were lifted. Each screen probe now has
+  an octahedral irradiance map (8 × 8 with a border, the 64 directions integrated against each texel's direction, read
+  bilinearly at the normal), Lumen's default `IrradianceFormat` (Lumen takes 6 × 6; 8 costs microseconds and cuts the error
+  on the terminator by a third). Faces turned from the sun now darken toward the lightmaps. Test: `gatherRules.test.ts`.
+  *Left:* walls in deep shade facing open sky are still brighter under GI than in the lightmaps, which draw them
+  nearly black; the lightmaps there look too dark rather than GI too bright (a reference comparison would settle it).
+

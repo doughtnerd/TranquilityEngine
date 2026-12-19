@@ -2,11 +2,14 @@
 // volumes, a PBR material compiles one 3D sampler per volume and replaces `finalIrradiance` (the environment's diffuse
 // irradiance) right where Babylon sets it; without, it compiles none of it. ADR 0784 §7 (T47): while the volumes are
 // GI's world probes (a dynamic source), it also normalises the reflection by them, after Babylon's irradiance.
+import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { describe, expect, it } from "vitest";
-import { probeVolumeCount, setProbeVolumes, setProbeVolumeSource } from "../render/babylon/probeVolumePlugin";
+import { probeVolumeCount, sceneProbeVolumes, setProbeVolumes, setProbeVolumeSource } from "../render/babylon/probeVolumePlugin";
 import type { ProbeVolumeSource } from "../render/probeVolume/selection";
 import { nullEngine, shaderText } from "./pbrShaderSource";
 
@@ -113,6 +116,46 @@ describe("light probe volumes in the PBR shader (ADR 0687)", () => {
         setProbeVolumes(scene, 0, new Float32Array(48), []);
         const text = await shaderText(new PBRMaterial("plain", scene));
         expect(text.defines).not.toMatch(/MYCO_PV/);
+      } finally {
+        scene.dispose();
+        engine.dispose();
+      }
+    });
+
+    it(`${language}: a draw compiled for more volumes than the scene has now binds no volume in the rest, never nothing`, async () => {
+      // Dynamic GI turned off: its four clipmaps go, the scene's one baked volume comes back, and a draw still has the
+      // effect compiled for four until it compiles again. Its slots past the count bound nothing (or the disposed
+      // clipmaps), which on WebGPU failed every submit: the frame drew black.
+      const engine = nullEngine(language);
+      const scene = new Scene(engine);
+      try {
+        const camera = (scene.activeCamera = new TargetCamera("view", new Vector3(0, 0, -5), scene));
+        scene.setTransformMatrix(camera.getViewMatrix(), camera.getProjectionMatrix());
+        const clipmap = new Texture("clipmap.png", scene);
+        const data = new Float32Array(48).fill(1);
+        setProbeVolumes(scene, 4, data, [clipmap, clipmap, clipmap, clipmap]);
+        const box = CreateBox("box", { size: 1 }, scene);
+        const material = new PBRMaterial("lit", scene);
+        box.material = material;
+        expect((await shaderText(material, box)).defines).toMatch(/^#define MYCO_PV4\b/m);
+
+        const baked = new Texture("baked.png", scene);
+        setProbeVolumes(scene, 1, data, [baked]);
+        const effect = box.subMeshes[0]!.effect!;
+        const bound = new Map<string, unknown>();
+        const setTexture = effect.setTexture.bind(effect);
+        effect.setTexture = (name, texture) => (bound.set(name, texture), setTexture(name, texture));
+        material.bindForSubMesh(box.getWorldMatrix(), box, box.subMeshes[0]!);
+        expect(bound.get("mycoPV0")).toBe(baked);
+        for (const slot of ["mycoPV1", "mycoPV2", "mycoPV3"]) {
+          const t = bound.get(slot) as Texture | null | undefined;
+          expect(t, slot).toBeTruthy();
+          expect(t, slot).not.toBe(clipmap);
+        }
+        // The empty slots hold no point: a box of negative size, so their weight is 0 and the blend passes through them.
+        const v = sceneProbeVolumes(scene)!.data;
+        for (let slot = 1; slot < 4; slot++) for (let c = 0; c < 3; c++) expect(v[slot * 12 + 4 + c], `slot ${slot}`).toBeLessThan(0);
+        expect(v[4]).toBe(1); // the volume itself as given
       } finally {
         scene.dispose();
         engine.dispose();

@@ -2,10 +2,10 @@
  * Interpolate and integrate (ADR 0784 §6, T37; Wright 2021 s. 39, Lumen 2022 p. 183): at full internal resolution
  * each pixel takes the grid probes around it (bilinear by their place, times the plane weight, with a per-pixel jitter
  * of the lookup), or the adaptive probe of its 8 × 8 cell where those can't stand for it, or the world probes where no
- * screen probe can. Diffuse: each probe's L1 SH (the filter's projection of its 64 directions) evaluated at the
- * pixel's normal, the same E/π quantity the world probes and Babylon's environment irradiance hold. Specular: the
+ * screen probe can. Diffuse: each probe's octahedral irradiance map (the filter's integral of its 64 directions)
+ * read bilinearly at the pixel's normal (`giIrradianceLookup`), the same E/π quantity the world probes and Babylon's environment irradiance hold. Specular: the
  * probes' radiance in the reflected direction (one texel, about 0.2 sr: a lobe near roughness 0.4) blended toward the
- * SH's cosine lobe as roughness rises past `maxRoughnessToTrace` (`giRoughSpecularBlend`); smooth pixels get the same
+ * irradiance (the cosine lobe) as roughness rises past `maxRoughnessToTrace` (`giRoughSpecularBlend`); smooth pixels get the same
  * coarse answer until traced reflections (`reflections.ts`) replace it. Outputs, before the temporal filter
  * (`gatherHistory.ts`): diffuse with the pixel's view depth in alpha, specular. Renderer-neutral, no Babylon.
  * Internal: not public API.
@@ -19,6 +19,14 @@ FN(KF, giRoughSpecularBlend, KF roughness, KF maxRoughness) {
   return clamp((roughness - maxRoughness) / max(1.0 - maxRoughness, 1e-4), 0.0, 1.0);
 }
 
+// Where a probe's bordered irradiance map (size² texels inside a one-texel border) is read bilinearly for an
+// octahedral coordinate in [-1, 1]²: the lower texel (x, y, in the bordered map) and the weights toward the next (z, w).
+FN(KV4, giIrradianceLookup, KV2 oct, KF size) {
+  VAR(KV2, f) = clamp(oct * 0.5 + KV2(0.5, 0.5), KV2(0.0, 0.0), KV2(1.0, 1.0)) * size + KV2(0.5, 0.5);
+  VAR(KV2, base) = min(floor(f), KV2(size, size));
+  return KV4(base.x, base.y, f.x - base.x, f.y - base.y);
+}
+
 // The lookup's jitter for a pixel (s. 39): up to a quarter of a probe cell either way, different each frame.
 FN(KV2, giGatherJitter, KU pixel, KU frame, KF cellPixels) {
   return (KV2(giHash(pixel * 2654435761u + frame), giHash(pixel * 2246822519u + frame + 7u)) - KV2(0.5, 0.5)) * (cellPixels * 0.5);
@@ -26,14 +34,13 @@ FN(KV2, giGatherJitter, KU pixel, KU frame, KF cellPixels) {
 `);
 
 export const GATHER_WGSL = /* wgsl */ `
-fn giScreenProbeSh(probe: u32, n: vec3f) -> vec3f {
-  let at = giShAt(probe);
-  var out = vec3f(0.0);
-  for (var c = 0u; c < 3u; c++) {
-    let k = vec4f(bitcast<f32>(probeMaps[at + c * 4u]), bitcast<f32>(probeMaps[at + c * 4u + 1u]), bitcast<f32>(probeMaps[at + c * 4u + 2u]), bitcast<f32>(probeMaps[at + c * 4u + 3u]));
-    out[c] = giShL1Evaluate(k, n);
-  }
-  return out;
+fn giScreenProbeIrradiance(probe: u32, n: vec3f) -> vec3f {
+  let l = giIrradianceLookup(giOctEncode(n), f32(GI_IRRADIANCE_SIZE));
+  let at = giIrradianceAt(probe) + u32(l.x) + u32(l.y) * (GI_IRRADIANCE_SIZE + 2u);
+  let row = GI_IRRADIANCE_SIZE + 2u;
+  let bottom = mix(giUnpackRadiance(probeMaps[at]), giUnpackRadiance(probeMaps[at + 1u]), l.z);
+  let top = mix(giUnpackRadiance(probeMaps[at + row]), giUnpackRadiance(probeMaps[at + row + 1u]), l.z);
+  return mix(bottom, top, l.w);
 }
 
 fn giProbeTexelRadiance(probe: u32, dir: vec3f) -> vec3f {
@@ -106,9 +113,9 @@ fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
       continue;
     }
     let probe = corners.probes[k];
-    diffuse += giScreenProbeSh(probe, s.normal) * w;
+    diffuse += giScreenProbeIrradiance(probe, s.normal) * w;
     lobe += giProbeTexelRadiance(probe, r) * w;
-    cosineLobe += giScreenProbeSh(probe, r) * w;
+    cosineLobe += giScreenProbeIrradiance(probe, r) * w;
     weight += w;
   }
   if (giNeedsAdaptive(corners.sum) && (view.flags & GI_VIEW_ADAPTIVE) != 0u) {
@@ -117,9 +124,9 @@ fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
     if (slot != GI_NONE && slot < view.adaptiveCapacity) {
       let probe = view.grid.x * view.grid.y + slot;
       let w = 1.0;
-      diffuse += giScreenProbeSh(probe, s.normal) * w;
+      diffuse += giScreenProbeIrradiance(probe, s.normal) * w;
       lobe += giProbeTexelRadiance(probe, r) * w;
-      cosineLobe += giScreenProbeSh(probe, r) * w;
+      cosineLobe += giScreenProbeIrradiance(probe, r) * w;
       weight += w;
     }
   }

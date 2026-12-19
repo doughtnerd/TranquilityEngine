@@ -938,6 +938,14 @@ environment highlight from a sky the gather doesn't see). Tune `NORMALISE_MAX`, 
 **Check on GPU:** an eye and a clear-coated car under GI at night and indoors (no sky in the cornea, the coat's
 highlight follows the room's lights).
 
+## As built: screen probes' irradiance maps (2026-12-19)
+
+- **Diffuse from an octahedral irradiance map** (§6's "integrates the 64 directions against its normal"): the probe
+  filter writes each screen probe's 64 directions, integrated against each texel's direction, into an 8 × 8 map with a
+  border, and the gather reads it bilinearly at the pixel's normal (Lumen's default `IrradianceFormat`, at 6 × 6
+  there). It replaces the L1 SH the gather read, which spread a low sun's sky onto the faces turned from it (about
+  three times the integral on a wall at 90° to a golden-hour sun). World probes keep L1, as 0687's volumes do.
+
 ## References
 
 - **Wright, Narkowicz, Kelly**, [Lumen: Real-time Global Illumination in Unreal Engine 5](https://advances.realtimerendering.com/s2022/SIGGRAPH2022-Advances-Lumen-Wright%20et%20al.pdf),

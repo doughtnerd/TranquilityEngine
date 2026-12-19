@@ -6,10 +6,13 @@ import { describe, expect, it } from "vitest";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { GATHER_RULES } from "./gather";
 import { GATHER_HISTORY_RULES, GI_HISTORY_DEPTH_TOLERANCE } from "./gatherHistory";
+import { PROBE_OCT_SIZE } from "./layout";
+import { octBorderSource, octEncode, octTexelDirection, octTexelSolidAngle, projectOctToL1 } from "./octahedral";
 import { GI_FILTER_ANGLE, PROBE_FILTER_RULES } from "./probeFilter";
 import { GI_RAY_TEXELS, PROBE_RAY_RULES } from "./probeRayMath";
 import { PROBE_TRACE_RULES } from "./probeTrace";
 import { GI_ADAPTIVE_THRESHOLD, GI_PLANE_TOLERANCE, SCREEN_PROBE_RULES } from "./screenProbes";
+import { SCREEN_PROBE_IRRADIANCE_SIZE } from "./viewLayout";
 import { GI_WORLD_RULES } from "./worldRules";
 
 const ALL = shaderSource(GI_WORLD_RULES, SCREEN_PROBE_RULES, PROBE_RAY_RULES, PROBE_TRACE_RULES, PROBE_FILTER_RULES, GATHER_RULES, GATHER_HISTORY_RULES);
@@ -26,6 +29,7 @@ const pick = f<(cdf: number[], x: number) => number>("giRayPick");
 const screenHit = f<(ray: number, scene: number, thickness: number) => number>("giScreenHit");
 const thickness = f<(step: number, depth: number) => number>("giScreenThickness");
 const angleWeight = f<(cos: number) => number>("giFilterAngleWeight");
+const irradianceLookup = f<(oct: number[], size: number) => number[]>("giIrradianceLookup");
 const roughBlend = f<(roughness: number, max: number) => number>("giRoughSpecularBlend");
 const gatherJitter = f<(pixel: number, frame: number, pixels: number) => number[]>("giGatherJitter");
 const historyWeight = f<(expected: number, kept: number, frames: number, max: number, valid: boolean) => number>("giHistoryWeight");
@@ -102,6 +106,46 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
     expect(angleWeight(Math.cos(GI_FILTER_ANGLE / 2))).toBeGreaterThan(0);
     expect(angleWeight(Math.cos(GI_FILTER_ANGLE))).toBeCloseTo(0, 6);
     expect(angleWeight(0)).toBe(0);
+  });
+
+  it("reads a probe's irradiance map bilinearly, close to the integral of its 64 directions at every normal, where L1 SH spread a low sun round (T36–T37)", () => {
+    // A golden-hour sky: a dim dome and a bright glow round a sun 6° above the horizon, no light from below.
+    const sun = [-0.995, 0.1, 0];
+    const radiance = (d: number[]) => (d[1]! <= 0 ? 0 : 0.2 + 40 * Math.max(0, d[0]! * sun[0]! + d[1]! * sun[1]! + d[2]! * sun[2]!) ** 32);
+    const n = PROBE_OCT_SIZE, texels: { d: number[]; L: number; sa: number }[] = [];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const d = [...octTexelDirection(i, j, n, [0, 0, 0])];
+      texels.push({ d, L: radiance(d), sa: octTexelSolidAngle(i, j, n) });
+    }
+    // The reference, and what the filter writes at each texel: the 64 directions against the normal, over π.
+    const exact = (m: number[]) => texels.reduce((sum, t) => sum + t.L * Math.max(0, t.d[0]! * m[0]! + t.d[1]! * m[1]! + t.d[2]! * m[2]!) * t.sa, 0) / Math.PI;
+    const size = SCREEN_PROBE_IRRADIANCE_SIZE, row = size + 2;
+    const map = Array.from({ length: row * row }, (_, t) => {
+      const [i, j] = octBorderSource(t % row, Math.floor(t / row), size, [0, 0]);
+      return exact([...octTexelDirection(i - 1, j - 1, size, [0, 0, 0])]);
+    });
+    const read = (m: number[]) => {
+      const [x, y, fx, fy] = irradianceLookup([...octEncode(m[0]!, m[1]!, m[2]!, [0, 0])], size) as [number, number, number, number];
+      const at = x + y * row;
+      const lerp = (a: number, b: number, w: number) => a + (b - a) * w;
+      return lerp(lerp(map[at]!, map[at + 1]!, fx), lerp(map[at + row]!, map[at + row + 1]!, fx), fy);
+    };
+    const shOf = new Float32Array(12);
+    projectOctToL1(new Float32Array(texels.flatMap((t) => [t.L, t.L, t.L])), n, shOf);
+    const l1 = (m: number[]) => Math.max(0, shOf[0]! + shOf[1]! * m[0]! + shOf[2]! * m[1]! + shOf[3]! * m[2]!);
+    const peak = exact([-1, 0, 0]);
+    const r = Math.SQRT1_2;
+    // Facing the sun, turned away, the side walls (twice: the octahedron's seam lies under the horizon), roofs, the ground.
+    for (const m of [[-1, 0, 0], [1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [-r, r, 0], [r, r, 0], [0, r, -r], [0, -1, 0], [r, 0, -r], [-r, -0.2, r]]) {
+      const len = Math.hypot(m[0]!, m[1]!, m[2]!), u = m.map((v) => v / len);
+      expect(Math.abs(read(u) - exact(u)), `normal ${u}`).toBeLessThan(0.07 * peak);
+    }
+    // L1 lit the side walls with three times their light (the golden-hour village's flat, bright shaded fronts) and
+    // gave the ground light from below; the map's error is a fraction of that, on the terminator's kink.
+    const wall = [0, 0, 1];
+    expect(l1(wall)).toBeGreaterThan(2.5 * exact(wall));
+    expect(Math.abs(read(wall) - exact(wall))).toBeLessThan(0.4 * Math.abs(l1(wall) - exact(wall)));
+    expect(read([0, -1, 0])).toBeLessThan(0.01 * peak);
   });
 
   it("blends rough specular from the texel lobe to the cosine lobe above the traced roughness, and jitters the lookup (T37)", () => {
