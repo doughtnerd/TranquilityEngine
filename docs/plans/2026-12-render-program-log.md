@@ -1365,4 +1365,8 @@ Four engine bugs the tech demo (lightmaps, IES, area lights, probe volumes) hit 
   on the terminator by a third). Faces turned from the sun now darken toward the lightmaps. Test: `gatherRules.test.ts`.
   *Left:* walls in deep shade facing open sky are still brighter under GI than in the lightmaps, which draw them
   nearly black; the lightmaps there look too dark rather than GI too bright (a reference comparison would settle it).
+- **Adopted:** the tech demo's tiers now take the night city's newer fields tier for tier (`TIER_RENDERING` in
+  `tools/materials.mjs`; Cinematic is Ultra with full-resolution planar reflections and 64 cookie lights). Played in
+  headless Edge on Ultra with them: no sampler, null-binding or submit errors, GI on and off during Play, and virtual
+  shadows with many lights off.
 
