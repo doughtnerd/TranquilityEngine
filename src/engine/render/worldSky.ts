@@ -18,3 +18,12 @@ export function worldSkyPath(world: World): string {
   const path = env ? normalizeAssetPath(env.map) : "";
   return isSkyPath(path) ? path : "";
 }
+
+/**
+ * @internal ADR 0809: the height (the World's y, metres) an Environment's sky is captured from for lighting, its node's:
+ * where Unreal's sky light captures. The runtime's sky bake and a lightmap bake see the height fog from there.
+ */
+export function environmentHeight(world: World, env: Environment): number {
+  const e = env.node.entity;
+  return world.worldMatrix(e)[e * 16 + 13]!;
+}

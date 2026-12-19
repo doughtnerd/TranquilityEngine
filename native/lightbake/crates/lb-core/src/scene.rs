@@ -753,6 +753,17 @@ impl Scene {
         Some(Vec3::ONE + (base - Vec3::ONE) * a)
     }
 
+    /// The light a translucent hit gives off as drawn with alpha blending: its emission times its opacity (none past
+    /// its alpha cutoff).
+    pub(crate) fn glow(&self, hit: &Hit) -> Vec3 {
+        let mat = &self.materials[self.material_index(hit)];
+        let (_, alpha, emission) = self.surface(hit);
+        if mat.cutoff > 0.0 && alpha < mat.cutoff {
+            return Vec3::ZERO;
+        }
+        emission * alpha.clamp(0.0, 1.0)
+    }
+
     #[inline]
     pub(crate) fn material_of(&self, hit: &Hit) -> &Material {
         &self.materials[self.material_index(hit)]

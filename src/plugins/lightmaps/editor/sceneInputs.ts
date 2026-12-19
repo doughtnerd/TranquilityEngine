@@ -20,7 +20,8 @@ import { LightProbeVolume } from "../../../engine/render/probeVolume/LightProbeV
 import { Assets, normalizeAssetPath } from "../../../engine/scene/Assets";
 import { parseMaterial, type MaterialSettings } from "../../../engine/scene/material";
 import { isSkyPath, parseSky } from "../../../engine/sky/skyFormat";
-import { skyPlacedBySun } from "../../../engine/render/sunLight";
+import { skyPlacedBySun, worldSun } from "../../../engine/render/sunLight";
+import { skyDrivenSun, skyFogInputs } from "./environmentMap";
 import { LIGHT_FLOATS, LightType } from "./bakeCore";
 
 /** A renderer the bake lightmaps. */
@@ -165,9 +166,10 @@ export function lightRecord(l: Light, m: ArrayLike<number>, o: number): Float32A
 
 /**
  * Which version of the bake's sky a sky asset is drawn with (`environmentMap.ts`), so bakes made by an earlier one read
- * as out of date. 2 (ADR 0727): the sky shader itself, run on the CPU, with multiple scattering and ozone.
+ * as out of date. 2 (ADR 0727): the sky shader itself, run on the CPU, with multiple scattering and ozone. 3 (ADR 0809):
+ * fogged by the World's Fog, as the runtime's sky bake is.
  */
-const SKY_ENVIRONMENT_VERSION = "sky-environment-2";
+const SKY_ENVIRONMENT_VERSION = "sky-environment-3";
 
 /**
  * The environment's part of the hash: its map (and a JSON map's contents, a sky asset's settings), intensity and turn;
@@ -185,7 +187,7 @@ function environmentInput(env: Environment | null, world: World): HashedInput {
       contents = JSON.stringify(json);
       if (isSkyPath(p)) {
         const sun = skyPlacedBySun(world, parseSky(json, p).settings, false).sun;
-        numbers.push(sun.elevation, sun.azimuth);
+        numbers.push(sun.elevation, sun.azimuth, ...skyFogInputs(env, world));
         strings.push(SKY_ENVIRONMENT_VERSION, sun.placement);
       }
     }
@@ -213,6 +215,11 @@ export function sceneInputs(world: World, sceneNode: GameObject, settings: Light
     const m = world.worldMatrix(r.node.entity);
     renderers.push({ renderer: r, key, matrix: m.slice(r.node.entity * 16, r.node.entity * 16 + 16) });
   }
+  const environment = live(world, Environment, sceneNode)[0] ?? null;
+  // ADR 0809: a sky that drives the sun sets the sun Light's colour, intensity and direction at runtime; the bake traces
+  // the light the runtime draws.
+  const skySun = skyDrivenSun(environment, world);
+  const drivenLight = skySun ? worldSun(world).light : null;
   const lights: BakedLight[] = [];
   for (const l of live(world, Light, sceneNode)) {
     if (l.bakeMode !== "mixed" && l.bakeMode !== "baked") continue;
@@ -220,6 +227,10 @@ export function sceneInputs(world: World, sceneNode: GameObject, settings: Light
     if (!values) {
       problems.push(`"${l.node.name}" is an ambient light, which the bake doesn't trace: the environment lights the bake instead.`);
       continue;
+    }
+    if (skySun && l === drivenLight) {
+      for (let c = 0; c < 3; c++) values[1 + c] = skySun.color[c]! * skySun.intensity;
+      for (let c = 0; c < 3; c++) values[7 + c] = -skySun.direction[c]!;
     }
     lights.push({ light: l, key: lightmapNodeKey(l.node) ?? `#${l.node.entity}`, values });
   }
@@ -233,7 +244,6 @@ export function sceneInputs(world: World, sceneNode: GameObject, settings: Light
     surfaces.push({ source, key });
   }
   const probeVolumes = live(world, LightProbeVolume, sceneNode).filter((v) => v.refresh === "baked");
-  const environment = live(world, Environment, sceneNode)[0] ?? null;
   const reflectionProbes = live(world, ReflectionProbe, sceneNode).filter((p) => p.refresh !== "baked");
   const inputHash = hashBakeInputs({
     renderers: renderers.map((s) => rendererInput(s.key, s.matrix, s.renderer.mesh, meshVersion(s.renderer.mesh), s.renderer.lightmapScale, hashedMaterials(s.renderer), s.renderer.receiveGI)),

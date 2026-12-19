@@ -46,8 +46,9 @@ minutes. Six things were open.
    Shadow rays collect the product of `lerp(1, base, alpha)` over the translucent triangles they cross
    (`Scene::transmittance`; each triangle is met once, since the BVH holds each once). Path rays find the closest
    solid hit, then take a second walk up to it to collect what lies in front. With no translucent material, both
-   paths are the plain occlusion test. A ray through a shared edge of a translucent mesh counts both triangles: the
-   watertight test hits each, and that set has measure zero.
+   paths are the plain occlusion test. A ray through a shared edge of a translucent mesh may count both triangles,
+   one or neither (Möller–Trumbore isn't watertight), and that set has measure zero. ADR 0809 adds what such
+   surfaces give off: a path ray crossing one gains its emission times its opacity.
 3. **Landscape lightmaps.**
    - `BakedSurface` gains `uv` (the metres its materials' textures repeat over) and an optional `lightmap`: its UVs in
      [0, 1]² and its texels a side.

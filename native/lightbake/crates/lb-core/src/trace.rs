@@ -53,11 +53,21 @@ impl Scene {
                 });
             return if clear { Vec3::ONE } else { Vec3::ZERO };
         }
+        self.translucent_span(o, d, t_max, None)
+    }
+
+    /// `transmittance`, and with `glow` the light the translucent surfaces along the span give off themselves, each
+    /// its emission times its opacity, as alpha blending draws it over what lies behind (the surfaces are met in no
+    /// order, so one glow isn't filtered by another in front of it).
+    fn translucent_span(&self, o: Vec3, d: Vec3, t_max: f32, mut glow: Option<&mut Vec3>) -> Vec3 {
         let mut through = Vec3::ONE;
         let mut stop = |h: &Hit| match self.transmission(h) {
             Some(t) => {
                 through = through * t;
-                through.max_element() <= 1e-6
+                if let Some(g) = glow.as_deref_mut() {
+                    *g += self.glow(h);
+                }
+                glow.is_none() && through.max_element() <= 1e-6
             }
             None => self.solid(h),
         };
@@ -371,8 +381,10 @@ impl Scene {
             if self.has_translucent {
                 // Translucent surfaces before the hit filter what arrives from it (a second walk: the closest-hit one
                 // also meets translucent triangles past the hit).
-                throughput = throughput
-                    * self.transmittance(origin, dir, hit.map_or(f32::INFINITY, |h| h.t));
+                let mut glow = Vec3::ZERO;
+                let through = self.translucent_span(origin, dir, hit.map_or(f32::INFINITY, |h| h.t), Some(&mut glow));
+                radiance += throughput * glow;
+                throughput = throughput * through;
                 if throughput.max_element() <= 0.0 {
                     break;
                 }

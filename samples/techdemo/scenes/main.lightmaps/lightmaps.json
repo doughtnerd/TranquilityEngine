@@ -9,21 +9,21 @@
     "denoise": true,
     "filtering": "bilinear"
   },
-  "inputHash": "26d288fd6d1fde58",
+  "inputHash": "cb93fc7f3e4798d2",
   "atlases": [
     {
       "width": 2048,
       "height": 2048,
       "light": "light-0.png",
       "direction": "dir-0.png",
-      "scale": 32
+      "scale": 128
     },
     {
       "width": 2048,
       "height": 1024,
       "light": "light-1.png",
       "direction": "dir-1.png",
-      "scale": 64
+      "scale": 128
     }
   ],
   "renderers": {

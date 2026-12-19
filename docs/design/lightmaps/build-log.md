@@ -155,3 +155,31 @@ Log of builds, measurements and findings. Newest last.
 - **wasm size:** 167,937 bytes (164.0 KB), under the 174 KB tripwire. The mesh-field builder is 48,795 bytes (gate 53 KB).
 - **Found on the way:** declaring the terrain's lightmap scale-offset as a uniform on every PBR material made cluster
   draws lose their albedo, so the pier drew white. Only terrain materials declare it now.
+
+## 2026-12-19 — the runtime's sun and fogged sky, translucent glow (ADR 0809)
+
+- **Ground truth for the shaded-sides gap.** The 0808 entry put the shaded sides' gap (0.010 vs 0.015) down to the
+  reference. That was wrong: the bake had different inputs from the runtime.
+  - The sky-driven sun was traced as authored: 12,000 lux, where the runtime draws 53,709 lux in another colour.
+  - The bake's sky left out the World's Fog, which the runtime's sky bake includes.
+  - Cube faces, cosine-weighted, in nits: the GPU sky bake read 2222/6862/1412/180/2065/2080, the bake's sky
+    1733/7191/1049/180/1558/1576.
+  - Feeding the CPU sky the GPU bake's own fog uniforms gave 2210/6956/1413/180/2051/2069, so the fog was the
+    whole sky gap. Volumetric clouds were under 1% at that point.
+- **Runtime bug.** `BabylonSky` took `fogLight`'s return value, which is nothing, so a lit Fog's sky colour was the Fog
+  colour × 33,400 nits rather than × the fog's ≈ 7,000. The haze was 4.7–6.7× too bright and grey.
+- **After the fix:**
+  - The runtime sky bake is 1296/5233/1351/180/1103/1182 on tier High and 1440/6145/1085/180/1284/1299 on Low,
+    where volumetric clouds are drawn flat.
+  - The bake's sky is 1406/5945/1087/180/1250/1270, within 2–3% of Low.
+  - High marches its clouds and is 10–25% off; that is left open.
+  - The bake's map takes 2.5 s: four rounds of two sky renders.
+- **Lightmaps against the GI reference** (screen luminance, lightmap/reference):
+  - Terrain view: within 1–2%, except the sea, which is water.
+  - Market: 2–5%, and shaded cells 0.044/0.034.
+  - Village shaded house sides: 0.021/0.011, now brighter.
+  - With the true sun, bounce light roughly doubles. Which of the two is right on those faces needs an analytic
+    check of the GI reference (ADR 0809, open questions).
+- **Translucent glow.** A review of 0808 found that blended emissive surfaces stopped lighting the bake once path rays
+  passed through them. They now add emission × opacity (cargo `a_translucent_surface_glows_by_its_emission_times_its_opacity`).
+- **wasm size:** 168,478 bytes (164.5 KB), under the 174 KB tripwire.

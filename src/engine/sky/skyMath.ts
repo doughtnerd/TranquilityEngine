@@ -349,6 +349,11 @@ export class SkyBakeScheduler {
     this.lastBake = -Infinity;
   }
 
+  /** Ask for a bake for something the settings don't hold (the World's Fog): as a settings change, no sooner than `rebakeInterval`. */
+  request(): void {
+    this.dirty = true;
+  }
+
   /** Whether to bake now (`now` in seconds); counts the bake as done when it says yes. */
   update(now: number, sky: SkySettings, timeOfDay: number): boolean {
     const signature = bakeSignature(sky);

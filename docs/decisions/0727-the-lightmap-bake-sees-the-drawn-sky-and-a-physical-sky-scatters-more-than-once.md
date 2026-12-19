@@ -1,6 +1,6 @@
 # 0727. The lightmap bake sees the drawn sky, and a physical sky scatters light more than once and through ozone
 
-- **Status:** Accepted
+- **Status:** Accepted (in part superseded by [0809](0809-bakes-see-the-runtimes-sun-and-fogged-sky-and-translucent-surfaces-glow.md): the World's Fog now fogs the bake's sky)
 - **Date:** 2026-12-11
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

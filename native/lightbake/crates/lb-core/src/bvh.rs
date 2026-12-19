@@ -248,6 +248,7 @@ impl Bvh {
                 }
                 if n > 0 {
                     for k in (1..n).rev() {
+                        debug_assert!(sp < STACK, "BVH stack overflow: a child would be skipped");
                         if sp < STACK {
                             stack[sp] = near[k];
                             sp += 1;
@@ -352,6 +353,7 @@ impl Bvh {
                 }
                 if n > 0 {
                     for k in (1..n).rev() {
+                        debug_assert!(sp < STACK, "BVH stack overflow: a child would be skipped");
                         if sp < STACK {
                             stack[sp] = near[k];
                             sp += 1;

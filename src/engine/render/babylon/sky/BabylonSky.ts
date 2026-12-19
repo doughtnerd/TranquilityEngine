@@ -34,11 +34,11 @@ import { ToHalfFloat } from "@babylonjs/core/Misc/halfFloat.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import { srgbToLinear } from "../../../core/colorSpace";
+import { skyFog, skyFogChanged } from "../../sky/skyFog";
 import type { World } from "../../../core/World";
 import { Assets } from "../../../scene/Assets";
 import { readSkyAsset, type LiveSky } from "../../../sky/skyAsset";
-import { worldEnvironment, worldSkyPath } from "../../worldSky";
+import { environmentHeight, worldEnvironment, worldSkyPath } from "../../worldSky";
 import { skyInWorld, skyPlacedBySun } from "../../sunLight";
 import { skyUnitScale, type SkySettings } from "../../../sky/skyFormat";
 import { SkyBakeScheduler, skyLight } from "../../../sky/skyMath";
@@ -441,21 +441,11 @@ export class BabylonSky implements BabylonFeature {
     this.time = time;
     const fog = world._componentsOfType(Fog).find((f) => f.isActiveAndEnabled) ?? null;
     // ADR 0701: a lit Fog hands the sky its colour already lit (nits), so the horizon meets the fogged geometry there.
-    const lit = fog?.colorMode === "lit" ? fogLight(this.scene, this.fogLightScratch) : null;
-    const fogFrame = fog
-      ? {
-          color: [srgbToLinear(fog.color.r) * (lit?.[0] ?? 1), srgbToLinear(fog.color.g) * (lit?.[1] ?? 1), srgbToLinear(fog.color.b) * (lit?.[2] ?? 1)] as [number, number, number],
-          amount: fog.affectsSkybox ? Math.min(1, Math.max(0, fog.skyboxFog)) : 0,
-          lit: !!lit,
-          // ADR 0729: height fog fogs the sky by its optical depth from the eye (the active camera's height).
-          height: fog.heightFog
-            ? {
-                density: Math.max(0, fog.heightFogDensity) * Math.exp(-Math.max(0, fog.heightFogFalloff) * ((this.scene.activeCamera?.globalPosition.y ?? fog.heightFogBase) - fog.heightFogBase)),
-                falloff: fog.heightFogFalloff,
-              }
-            : null,
-        }
-      : null;
+    const light = fog?.colorMode === "lit" ? (fogLight(this.scene, this.fogLightScratch), this.fogLightScratch) : null;
+    // ADR 0729: the drawn sky's height fog is seen from the active camera; ADR 0809: the bake's from the Environment's
+    // node, where Unreal's sky light captures, so the lighting doesn't hang on where a camera stood when it baked.
+    const fogFrame = skyFog(fog, light, this.scene.activeCamera?.globalPosition.y ?? null);
+    const bakeFog = skyFog(fog, light, environmentHeight(world, env));
 
     this.drawable ??= new SkyDrawable(this.scene);
     this.drawable.mesh.setEnabled(env.skybox);
@@ -497,7 +487,8 @@ export class BabylonSky implements BabylonFeature {
       this.scheduler.invalidate();
     }
     this.envRotation = env.rotation;
-    this.fogFrame = fogFrame;
+    if (skyFogChanged(bakeFog, this.bakedFog)) this.scheduler.request(); // a new Fog, or its light settling (ADR 0809)
+    this.fogFrame = bakeFog;
     if (this.scheduler.update(performance.now() / 1000, settings, time)) this.wantBake = true;
     this.promote();
     this.lighting.contribute({ skyEnvironment: this.current });
@@ -525,7 +516,9 @@ export class BabylonSky implements BabylonFeature {
   private envRotation = 0;
   /** The bake's face size: the asset's, capped by the quality tier. */
   private bakeSize = 128;
+  /** The sky fog the next bake draws, and the one the last bake drew (ADR 0809). */
   private fogFrame: SkyFrame["fog"] = null;
+  private bakedFog: SkyFrame["fog"] = null;
   private readonly fogLightScratch = new Float32Array(3);
   /** This frame's drawn sky, put back after a bake packs its own uniforms. */
   private drawnFrame: Omit<SkyFrame, "moonTexture" | "milkyWayTexture"> | null = null;
@@ -572,6 +565,7 @@ export class BabylonSky implements BabylonFeature {
     const pending = this.baker.bake(this.bakeSize, uniforms, clouds, (set) => this.drawable!.bindTextures(set));
     if (!pending) return; // the bake shader is still compiling
     this.lastBakeMs = performance.now() - start;
+    this.bakedFog = this.fogFrame;
     this.pending = pending;
     this.wantBake = false;
     this.bakes++;

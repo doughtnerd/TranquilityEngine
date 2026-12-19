@@ -174,6 +174,12 @@ describe("sky maths", () => {
     expect(hoursApart(23.5, 0.5)).toBe(1);
     sky.sun.timeOfDay = 3; // the asset's time of day isn't a setting that rebakes; the clock passed in is
     expect(s.update(10, sky, 10.6)).toBe(false);
+    s.request(); // ADR 0809: something outside the settings (the World's Fog) changed: a bake, still throttled
+    expect(s.update(10.5, sky, 10.6)).toBe(true);
+    s.request();
+    expect(s.update(10.8, sky, 10.6)).toBe(false);
+    expect(s.update(11.6, sky, 10.6)).toBe(true);
+    expect(s.update(13, sky, 10.6)).toBe(false);
   });
 
   it("rebakes after the clock runs a threshold over 12 hours, which two clock times are never apart", () => {
