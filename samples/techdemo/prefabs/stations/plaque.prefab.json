@@ -53,7 +53,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/plaque_post.material.json"
+            "material": "asset:materials/plaque_post.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -88,7 +89,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plaque_brass.material.json"
+            "material": "asset:materials/plaque_brass.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -123,7 +125,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/plaque_brass.material.json"
+            "material": "asset:materials/plaque_brass.material.json",
+            "contributeGI": true
           }
         }
       ]

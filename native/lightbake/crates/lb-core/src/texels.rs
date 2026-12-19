@@ -236,6 +236,7 @@ pub fn rasterise(scene: &Scene, atlas: u32, width: usize, height: usize) -> Texe
                 u: 1.0 / 3.0,
                 v: 1.0 / 3.0,
                 tri: t as u32,
+                inst: crate::bvh::NO_INSTANCE,
             };
             scene.surface(&hit)
         };

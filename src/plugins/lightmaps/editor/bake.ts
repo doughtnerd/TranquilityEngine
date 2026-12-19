@@ -1,13 +1,15 @@
 /**
- * Baking a scene's lightmaps (ADR 0690 §3, §4, §6, §7): what the Lighting panel's Bake, Clear and out-of-date state
+ * Baking a scene's lightmaps (ADR 0690 §3, §4, §6, §7; ADR 0807): what the Lighting panel's Bake, Clear and out-of-date state
  * run, with no UI, so it is testable without a browser.
  *
  * **Bake.** Reads the scene (`sceneInputs.ts`), stores the lightmap UVs of the models it bakes where they're missing or
  * stale (ADR 0695 as amended: only lightmapped models get them), loads each static renderer's meshes and puts them in world space (a mesh
- * without a second UV set occludes and bounces light but gets no texels, with a problem saying so), packs one chart
- * per lightmapped mesh into atlases (`packing.ts`, `texelsPerUnit × lightmapScale`), builds the core's flat scene (each
- * triangle's material: the renderer's material asset's constant colours, else the model's own surface's; textures
- * aren't averaged), traces each atlas with the bake core (`bakeCore.ts`: native in the desktop editor, wasm in a Web
+ * without a second UV set, or a renderer lit by the light probes (`receiveGI`), occludes and bounces light but gets no
+ * texels), adds the static surfaces that aren't Mesh Renderers (the terrain, ADR 0807 §3) with per-vertex colours,
+ * packs one chart per lightmapped mesh into atlases (`packing.ts`, `texelsPerUnit × lightmapScale`), builds the core's
+ * flat scene (each triangle's material: the renderer's material asset's colours, else the model's own surface's, times
+ * their textures' means) and each atlas's texels of albedo, alpha and emission read from the textures (the meta pass,
+ * `metaPass.ts`), traces each atlas with the bake core (`bakeCore.ts`: native in the desktop editor, wasm in a Web
  * Worker in a browser so the page stays responsive, ADR 0695; wasm inline in Node), encodes the texels as RGBD and
  * direction PNGs, and writes `<scene>.lightmaps/` (stale atlas files go). Then every light probe volume with `refresh: "baked"` is traced from its
  * probes (§4) and written as `.lpv`, the World reads the new bake (`_reloadLightmaps`) and reflection probes capture
@@ -19,6 +21,7 @@ import { encodePng, type PngImage } from "../../../engine/core/png";
 import type { GameObject } from "../../../engine/core/GameObject";
 import type { World } from "../../../engine/core/World";
 import type { MeshRenderer } from "../../../engine/render/components";
+import type { MaterialSettings } from "../../../engine/scene/material";
 import { encodeDirections } from "../../../engine/render/lightmaps/directional";
 import { directionTextureName, formatLightmaps, LIGHTMAPS_FILE, lightTextureName, parseLightmaps, type LightmapAtlasEntry, type LightmapEntry, type LightmapPlacement, type LightmapsFile } from "../../../engine/render/lightmaps/format";
 import { applyScaleOffset, packCharts, uvChartStats, type LightmapChart } from "../../../engine/render/lightmaps/packing";
@@ -35,13 +38,15 @@ import { SH_FLOATS } from "../../../engine/render/probeVolume/sh";
 import { Assets, type AssetSource } from "../../../engine/scene/Assets";
 import { normalizeAssetPath } from "../../../engine/scene/assetPath";
 import { splitSpriteRef } from "../../../engine/scene/importSettings";
-import { BUILTIN_PREFIX, DEFAULT_SLOT, loadMeshes, materialSlots, storeLightmapUvs, type ModelMesh, type SurfaceInfo } from "../../../engine/scene/models";
+import { BUILTIN_PREFIX, DEFAULT_SLOT, loadMeshes, materialSlots, storeLightmapUvs, type ModelMesh, type SurfaceInfo, type TextureInfo } from "../../../engine/scene/models";
 import { lightmapsFolderOf } from "../../../engine/scene/scenePath";
 import { loadBakeCore } from "./bakeBackend";
-import { MATERIAL_FLOATS, NOT_LIGHTMAPPED, PROBE_FLOATS, type BakeCore, type BakeScene } from "./bakeCore";
+import { MATERIAL_FLOATS, NOT_LIGHTMAPPED, PROBE_FLOATS, type AtlasMaterial, type BakeCore, type BakeInstances, type BakeMesh, type BakeScene, type MaterialTexture } from "./bakeCore";
 import { bakeEnvironment } from "./environmentMap";
-import { materialColors } from "../../../engine/render/gi/materialColors";
-import { materialSettingsOf, sceneInputs, type StaticRenderer } from "./sceneInputs";
+import { materialColors, surfaceColors, type MaterialColors } from "../../../engine/render/gi/materialColors";
+import { rasterizeMeta, type MetaMesh, type MetaSurface } from "./metaPass";
+import { defaultImageDecoder, SurfaceImages, type ImageDecoder, type ImageRef } from "./surfaceImages";
+import { materialSettingsOf, sceneInputs, staticSurfacesReady, type StaticRenderer, type StaticSurface } from "./sceneInputs";
 
 /** The project a bake reads and writes (the editor's open project fits it). */
 export interface LightmapProject {
@@ -91,6 +96,11 @@ export interface LightmapBakeOptions {
   readonly meshVersion?: (mesh: string) => string;
   /** The baker (default: the one for where the editor runs, `bakeBackend.ts`); the Node command passes its pool. */
   readonly core?: BakeCore;
+  /**
+   * Decodes the textures the meta pass reads (default: PNG anywhere, other formats where the page decodes images,
+   * `surfaceImages.ts`); the Node command passes one for every format.
+   */
+  readonly decodeImage?: ImageDecoder;
 }
 
 export interface LightmapBakeResult {
@@ -110,45 +120,152 @@ const SEED = 0x6d79636f;
 
 /** One mesh of a static renderer, in world space. */
 interface Piece {
-  readonly renderer: StaticRenderer;
+  /** The renderer it is a mesh of, or null for another static surface (a Terrain). */
+  readonly renderer: StaticRenderer | null;
   readonly mesh: number;
   readonly positions: Float32Array;
   readonly normals: Float32Array;
+  /** Its texture UVs, or null. */
+  readonly uv0: Float32Array | null;
   /** Its own UV2, or null (it occludes and bounces only). */
   readonly uv2: Float32Array | null;
   readonly indices: Uint32Array;
   /** Per triangle, its material's index in the table. */
   readonly materials: Uint32Array;
+  /** RGBA per vertex multiplying its material's albedo and alpha, or null (white). */
+  readonly colors?: Float32Array;
   /** Its chart's index in the packing, or -1. */
   chart: number;
 }
 
-/** The core's material table, one entry per distinct material. */
+/**
+ * A mesh of a renderer that only shadows and bounces light (lit by the light probes, or without a second UV set),
+ * traced as an instance of its model's mesh (ADR 0807 §6): one copy of the mesh however many renderers draw it.
+ */
+interface Placed {
+  readonly data: ModelMesh["data"];
+  /** Its renderer's world matrix (column major, 4 × 4). */
+  readonly matrix: Float32Array;
+  /** Per draw group of `data` (or the one group when it has none), its material's index in the table. */
+  readonly materials: readonly number[];
+}
+
+/** Sides of the textures the core reads over UV0 at instanced hits (Lightmass exports material maps at a fixed size too). */
+const INSTANCE_TEXTURE_SIDE = 512;
+
+/** The instanced geometry and the material textures its hits read. */
+function buildInstances(placed: readonly Placed[], surfaces: readonly MetaSurface[]): { instances?: BakeInstances; materialTextures?: MaterialTexture[] } {
+  if (placed.length === 0) return {};
+  const meshIndex = new Map<ModelMesh["data"], number>();
+  const meshes: BakeMesh[] = [];
+  const instances: BakeInstances["instances"][number][] = [];
+  const slots: number[] = [];
+  const used = new Set<number>();
+  for (const p of placed) {
+    let mesh = meshIndex.get(p.data);
+    if (mesh === undefined) {
+      const d = p.data;
+      const tri = new Uint32Array(d.indices.length / 3);
+      d.groups.forEach((g, k) => tri.fill(k, Math.floor(g.start / 3), Math.min(tri.length, Math.floor((g.start + g.count) / 3))));
+      meshIndex.set(d, (mesh = meshes.length));
+      const normals = d.normals ?? new Float32Array(d.positions.length).map((_, i) => (i % 3 === 1 ? 1 : 0));
+      meshes.push({ positions: d.positions, normals, uv0: d.uvs ?? new Float32Array(0), indices: d.indices, slots: tri });
+    }
+    const m = p.matrix;
+    instances.push({ mesh, matrix: [m[0]!, m[4]!, m[8]!, m[12]!, m[1]!, m[5]!, m[9]!, m[13]!, m[2]!, m[6]!, m[10]!, m[14]!], firstSlot: slots.length, slotCount: p.materials.length });
+    slots.push(...p.materials);
+    for (const k of p.materials) used.add(k);
+  }
+  const materialTextures: MaterialTexture[] = [];
+  for (const k of [...used].sort((a, b) => a - b)) {
+    const s = surfaces[k]!;
+    if (!s.albedoMap || s.unlit || s.uvSet !== 0) continue;
+    materialTextures.push({ material: k, ...s.albedoMap.relativeLevel(INSTANCE_TEXTURE_SIDE), tiling: s.tiling });
+  }
+  return { instances: { meshes, instances, slots: Uint32Array.from(slots) }, ...(materialTextures.length ? { materialTextures } : {}) };
+}
+
+/** Where a model texture's bytes come from, for the meta pass (null: it has none). */
+function modelImage(info: TextureInfo | null | undefined): ImageRef | null {
+  if (!info) return null;
+  const path = info.path ? normalizeAssetPath(info.path) : null;
+  const load = info.bytes ? () => Promise.resolve(info.bytes!) : path ? () => Assets.bytes(path) : info.src ? () => fetch(info.src!).then(async (r) => new Uint8Array(await r.arrayBuffer())) : null;
+  return load ? { key: path ?? info, load, mimeType: info.mimeType ?? null, name: path ?? "inside its model" } : null;
+}
+
+/** A material asset's texture (`asset:` path) for the meta pass, or null. */
+function assetImage(ref: string): ImageRef | null {
+  if (!ref) return null;
+  const path = normalizeAssetPath(ref);
+  return { key: path, load: () => Assets.bytes(path), mimeType: null, name: path };
+}
+
+/**
+ * The core's material table, one entry per distinct material, and each entry's colours for the meta pass. The core's
+ * constants (what rays hitting triangles without atlas texels read) are the constant colours times their textures'
+ * means, the rule dynamic GI's material rows follow (`gi/materialColors.ts`); unlit materials emit their colour.
+ */
 class MaterialTable {
-  private readonly index = new Map<unknown, number>();
+  private readonly index = new Map<unknown, Promise<number>>();
   readonly values: number[] = [];
+  readonly surfaces: MetaSurface[] = [];
+
+  private whiteIndex = -1;
+
+  constructor(readonly images: SurfaceImages) {}
+
+  /** An opaque, one-sided white material (a surface coloured by its vertices). */
+  white(): number {
+    if (this.whiteIndex < 0) {
+      this.whiteIndex = this.values.length / MATERIAL_FLOATS;
+      this.values.push(1, 1, 1, 1, ...new Array<number>(MATERIAL_FLOATS - 4).fill(0));
+      this.surfaces.push({ albedo: [1, 1, 1, 1], emission: [0, 0, 0], unlit: false, albedoMap: null, emissionMap: null, tiling: [1, 1], uvSet: 0 });
+    }
+    return this.whiteIndex;
+  }
 
   /** The material a renderer's slot `slot` (whose model surface is `surface`) draws: its material asset's, else the surface's own. */
-  of(r: MeshRenderer, slot: number, surface: SurfaceInfo): number {
+  of(r: MeshRenderer, slot: number, surface: SurfaceInfo): Promise<number> {
     const path = r.materials[slot] || r.material;
     const settings = path ? materialSettingsOf(path) : null;
     const key = settings ? `asset:${path}` : surface;
-    const known = this.index.get(key);
-    if (known !== undefined) return known;
+    let known = this.index.get(key);
+    if (!known) this.index.set(key, (known = this.add(settings, surface)));
+    return known;
+  }
+
+  private async add(settings: MaterialSettings | null, surface: SurfaceInfo): Promise<number> {
     const m = new Array<number>(MATERIAL_FLOATS).fill(0);
+    let colors: MaterialColors, unlit: boolean, albedoRef: ImageRef | null, emissionRef: ImageRef | null, tiling: [number, number] = [1, 1], uvSet = 0;
     if (settings) {
-      const { albedo, emission } = materialColors(settings);
-      m.splice(0, 7, ...albedo, ...emission);
+      colors = materialColors(settings);
+      unlit = settings.shader === "unlit" || settings.shader === "sprite-unlit";
+      albedoRef = assetImage(settings.texture);
+      emissionRef = unlit ? null : assetImage(settings.emissionMap);
+      tiling = [settings.tiling[0], settings.tiling[1]];
       m[7] = queueOf(resolveSurface(surfaceRule(settings.alphaMode), { alpha: settings.color.a })) === "cutout" ? settings.alphaCutoff : 0;
       m[8] = settings.doubleSided ? 1 : 0;
     } else {
-      m.splice(0, 7, ...surface.color, surface.opacity, ...(surface.emissive ?? [0, 0, 0]));
+      colors = surfaceColors(surface);
+      unlit = surface.unlit === true;
+      albedoRef = modelImage(surface.map);
+      emissionRef = unlit ? null : modelImage(surface.emissiveMap);
+      uvSet = surface.map?.uvSet ?? 0;
       m[7] = queueOf(resolveSurface(surfaceRule(surface.alphaMode ?? "opaque"), { alpha: surface.opacity })) === "cutout" ? (surface.alphaCutoff ?? 0.5) : 0;
       m[8] = surface.doubleSided ? 1 : 0;
     }
+    const [albedoMap, emissionMap] = await Promise.all([this.images.get(albedoRef, true), this.images.get(emissionRef, true)]);
+    const meta: MetaSurface = { albedo: colors.albedo, emission: colors.emission, unlit, albedoMap, emissionMap, tiling, uvSet };
+    const ma = albedoMap?.mean([0, 0, 0, 0]) ?? [1, 1, 1, 1], me = emissionMap?.mean([0, 0, 0, 0]) ?? [1, 1, 1, 1];
+    for (let c = 0; c < 3; c++) {
+      const base = colors.albedo[c]! * ma[c]!;
+      m[c] = unlit ? 0 : base;
+      m[4 + c] = unlit ? base : colors.emission[c]! * me[c]!;
+    }
+    m[3] = colors.albedo[3] * ma[3]!;
     const i = this.values.length / MATERIAL_FLOATS;
     this.values.push(...m);
-    this.index.set(key, i);
+    this.surfaces.push(meta);
     return i;
   }
 }
@@ -188,9 +305,13 @@ function surfaceArea(p: Float32Array, idx: Uint32Array): number {
   return area;
 }
 
-/** Each mesh of each static renderer in world space, with its triangles' materials. */
-async function gatherPieces(renderers: readonly StaticRenderer[], table: MaterialTable, problems: string[]): Promise<{ pieces: Piece[]; meshCounts: Map<StaticRenderer, number> }> {
+/**
+ * Each mesh of each static renderer: a lightmapped one in world space with its triangles' materials, one that only
+ * shadows and bounces light placed as an instance of its model's mesh.
+ */
+async function gatherPieces(renderers: readonly StaticRenderer[], table: MaterialTable, problems: string[]): Promise<{ pieces: Piece[]; placed: Placed[]; meshCounts: Map<StaticRenderer, number> }> {
   const pieces: Piece[] = [];
+  const placed: Placed[] = [];
   const meshCounts = new Map<StaticRenderer, number>();
   for (const s of renderers) {
     const r = s.renderer;
@@ -203,24 +324,73 @@ async function gatherPieces(renderers: readonly StaticRenderer[], table: Materia
     }
     meshCounts.set(s, meshes.length);
     const slots = materialSlots(meshes);
-    meshes.forEach((mesh, index) => {
-      if (mesh.hidden) return;
+    for (let index = 0; index < meshes.length; index++) {
+      const mesh = meshes[index]!;
+      if (mesh.hidden) continue;
       const data = mesh.data;
-      const world = toWorld(s.matrix, data.positions, data.normals);
-      const materials = new Uint32Array(data.indices.length / 3);
       const groups = data.groups.length ? data.groups : [{ start: 0, count: data.indices.length, materialIndex: 0 }];
+      const groupMaterials: number[] = [];
       for (const g of groups) {
         const surface = mesh.surfaces[g.materialIndex] ?? DEFAULT_SLOT;
         const slot = Math.max(0, slots.findIndex((x) => x.surface === surface));
-        const m = table.of(r, slot, surface);
-        for (let t = Math.floor(g.start / 3); t < Math.floor((g.start + g.count) / 3) && t < materials.length; t++) materials[t] = m;
+        groupMaterials.push(await table.of(r, slot, surface));
       }
-      const uv2 = data.uvs2 ?? null;
-      if (!uv2) problems.push(`"${r.node.name}"${meshes.length > 1 ? ` (mesh ${mesh.name})` : ""} has no second UV set, so it isn't lightmapped (it still shadows and bounces light). Set its model's Lightmap UVs to Auto and re-import it.`);
-      pieces.push({ renderer: s, mesh: index, positions: world.positions, normals: world.normals, uv2, indices: data.indices, materials, chart: -1 });
-    });
+      // Lit by the light probes: it shadows and bounces light, and gets no texels.
+      const probed = r.receiveGI === "lightProbes";
+      const uv2 = probed ? null : (data.uvs2 ?? null);
+      if (!uv2 && !probed) problems.push(`"${r.node.name}"${meshes.length > 1 ? ` (mesh ${mesh.name})` : ""} has no second UV set, so it isn't lightmapped (it still shadows and bounces light). Set its model's Lightmap UVs to Auto and re-import it.`);
+      if (!uv2) {
+        placed.push({ data, matrix: s.matrix, materials: groupMaterials }); // no groups: every triangle is slot 0
+        continue;
+      }
+      const world = toWorld(s.matrix, data.positions, data.normals);
+      const materials = new Uint32Array(data.indices.length / 3);
+      groups.forEach((g, k) => {
+        for (let t = Math.floor(g.start / 3); t < Math.floor((g.start + g.count) / 3) && t < materials.length; t++) materials[t] = groupMaterials[k]!;
+      });
+      pieces.push({ renderer: s, mesh: index, positions: world.positions, normals: world.normals, uv0: data.uvs ?? null, uv2, indices: data.indices, materials, chart: -1 });
+    }
   }
-  return { pieces, meshCounts };
+  return { pieces, placed, meshCounts };
+}
+
+/**
+ * Metres between a static surface's vertices in the bake (a terrain's static-lighting level): fine enough for the
+ * light it shadows and bounces, coarse enough that a square kilometre stays a few hundred thousand triangles. To tune.
+ */
+const SURFACE_SPACING = 2;
+
+/**
+ * The other static surfaces (`bakedSurfaceSource.ts`) as pieces that shadow and bounce light: each vertex coloured by
+ * its blend of materials, each material its tint times its texture's mean (the rule meshes' constants follow).
+ */
+async function surfacePieces(surfaces: readonly StaticSurface[], table: MaterialTable, problems: string[]): Promise<Piece[]> {
+  const out: Piece[] = [];
+  for (const { source } of surfaces) {
+    const surface = source.bakedSurface(SURFACE_SPACING);
+    if (!surface) {
+      problems.push(`"${source.node.name}" hasn't loaded, so it was left out of the bake.`);
+      continue;
+    }
+    const k = surface.materials.length;
+    const albedos = await Promise.all(
+      surface.materials.map(async (m) => {
+        const mean = (await table.images.get(assetImage(m.texture), true))?.mean([0, 0, 0, 0]) ?? [1, 1, 1, 1];
+        return [m.tint[0] * mean[0]!, m.tint[1] * mean[1]!, m.tint[2] * mean[2]!] as const;
+      }),
+    );
+    const n = surface.positions.length / 3;
+    const colors = new Float32Array(n * 4);
+    for (let v = 0; v < n; v++) {
+      for (let l = 0; l < k; l++) {
+        const w = surface.weights[v * k + l]!;
+        for (let c = 0; c < 3; c++) colors[v * 4 + c] += w * albedos[l]![c]!;
+      }
+      colors[v * 4 + 3] = 1;
+    }
+    out.push({ renderer: null, mesh: 0, positions: surface.positions, normals: surface.normals, uv0: null, uv2: null, indices: surface.indices, materials: new Uint32Array(surface.indices.length / 3).fill(table.white()), colors, chart: -1 });
+  }
+  return out;
 }
 
 /** The core's scene from the pieces, each lightmapped one's UV2 moved into its atlas. */
@@ -229,9 +399,11 @@ function buildScene(pieces: readonly Piece[], placements: readonly { atlas: numb
   const tris = pieces.reduce((n, p) => n + p.indices.length / 3, 0);
   const positions = new Float32Array(vertices * 3), normals = new Float32Array(vertices * 3), uv2 = new Float32Array(vertices * 2);
   const indices = new Uint32Array(tris * 3), triangles = new Uint32Array(tris * 2);
+  const vertexColors = pieces.some((p) => p.colors) ? new Float32Array(vertices * 4).fill(1) : undefined;
   let v = 0, t = 0;
   for (const p of pieces) {
     positions.set(p.positions, v * 3);
+    if (vertexColors && p.colors) vertexColors.set(p.colors, v * 4);
     normals.set(p.normals, v * 3);
     const place = p.chart >= 0 ? placements[p.chart]! : null;
     if (place && p.uv2) uv2.set(applyScaleOffset(p.uv2, place.scaleOffset), v * 2);
@@ -243,7 +415,20 @@ function buildScene(pieces: readonly Piece[], placements: readonly { atlas: numb
     v += p.positions.length / 3;
     t += p.indices.length / 3;
   }
-  return { positions, normals, uv2, indices, triangles, materials: Float32Array.from(materials), lights, environment };
+  return { positions, normals, uv2, indices, triangles, ...(vertexColors ? { vertexColors } : {}), materials: Float32Array.from(materials), lights, environment };
+}
+
+/** The meta pass (`metaPass.ts`) for every atlas: its lightmapped pieces' surface colours in its texels. */
+function metaPass(pieces: readonly Piece[], packing: { readonly atlases: readonly { width: number; height: number }[]; readonly placements: readonly { atlas: number; scaleOffset: readonly number[] }[] }, surfaces: readonly MetaSurface[]): AtlasMaterial[] {
+  return packing.atlases.map(({ width, height }, atlas) => {
+    const meshes: MetaMesh[] = [];
+    for (const p of pieces) {
+      const place = p.chart >= 0 ? packing.placements[p.chart]! : null;
+      if (!place || place.atlas !== atlas || !p.uv2) continue;
+      meshes.push({ atlasUv: applyScaleOffset(p.uv2, place.scaleOffset), uv0: p.uv0, uv1: p.uv2, indices: p.indices, surfaces: p.materials });
+    }
+    return { atlas, width, height, ...rasterizeMeta(width, height, meshes, surfaces) };
+  });
 }
 
 function concat(parts: readonly Float32Array[]): Float32Array {
@@ -263,12 +448,13 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
   const { project, settings, signal } = options;
   if (!project.canSave) throw new Error(`${project.name} is read-only: open a project folder to bake lighting.`);
   const started = performance.now();
+  await staticSurfacesReady(options.world, options.sceneNode); // a terrain still loading is waited for, not left out
   const inputs = sceneInputs(options.world, options.sceneNode, settings, options.meshVersion);
   const problems = [...inputs.problems];
   if (inputs.renderers.length === 0 && inputs.probeVolumes.length === 0) throw new Error("Nothing to bake: turn on Contribute GI for the static Mesh Renderers (or add a Light Probe Volume with Refresh set to baked).");
   // ADR 0695 as amended: the models baked here are lightmapped, so their lightmap UVs are generated and stored first
   // where missing or stale (each model then loads again with them).
-  const models = [...new Set(inputs.renderers.map((s) => splitSpriteRef(normalizeAssetPath(s.renderer.mesh)).path).filter((m) => m && !m.startsWith(BUILTIN_PREFIX)))].sort();
+  const models = [...new Set(inputs.renderers.filter((s) => s.renderer.receiveGI !== "lightProbes").map((s) => splitSpriteRef(normalizeAssetPath(s.renderer.mesh)).path).filter((m) => m && !m.startsWith(BUILTIN_PREFIX)))].sort();
   for (let i = 0; i < models.length; i++) {
     if (signal?.aborted) throw abortError();
     options.onProgress?.({ stage: "uvs", item: i, items: models.length, done: 0, total: 1, rays: 0, elapsedMs: performance.now() - started });
@@ -278,14 +464,16 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
       problems.push(`${models[i]}: couldn't generate its lightmap UVs (${err instanceof Error ? err.message : String(err)}).`);
     }
   }
-  const table = new MaterialTable();
-  const { pieces, meshCounts } = await gatherPieces(inputs.renderers, table, problems);
+  const table = new MaterialTable(new SurfaceImages(options.decodeImage ?? defaultImageDecoder, problems));
+  const { pieces, placed, meshCounts } = await gatherPieces(inputs.renderers, table, problems);
+  pieces.push(...(await surfacePieces(inputs.surfaces, table, problems)));
   if (signal?.aborted) throw abortError();
 
   // One chart per lightmapped mesh.
   const charts: LightmapChart[] = [];
   for (const p of pieces) {
     if (!p.uv2) continue;
+    if (!p.renderer) continue;
     p.chart = charts.length;
     charts.push({ id: `${p.renderer.key}#${p.mesh}`, ...uvChartStats(p.uv2, p.indices), surfaceArea: surfaceArea(p.positions, p.indices), lightmapScale: p.renderer.renderer.lightmapScale });
   }
@@ -293,7 +481,7 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
   problems.push(...packing.problems);
   const { environment, problems: envProblems } = bakeEnvironment(inputs.environment, options.world);
   problems.push(...envProblems);
-  const scene = buildScene(pieces, packing.placements, table.values.length ? table.values : new Array<number>(MATERIAL_FLOATS).fill(0), concat(inputs.lights.map((l) => l.values)), environment);
+  const scene = { ...buildScene(pieces, packing.placements, table.values.length ? table.values : new Array<number>(MATERIAL_FLOATS).fill(0), concat(inputs.lights.map((l) => l.values)), environment), atlasMaterials: metaPass(pieces, packing, table.surfaces), ...buildInstances(placed, table.surfaces) };
 
   const core = options.core ?? (await loadBakeCore());
   const loaded = await core.loadScene(scene);

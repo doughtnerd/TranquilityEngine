@@ -23,8 +23,9 @@ import { SH_FLOATS } from "../render/probeVolume/sh";
 import { normalizeAssetPath } from "../scene/assetPath";
 import type { SceneFile } from "../scene/SceneLoader";
 import { lightmapsFolderOf } from "../scene/scenePath";
+import { assetRefPath } from "../../editor/assetRefValues";
 import { lightmapStatus } from "../../plugins/lightmaps/editor/bake";
-import { sceneInputs } from "../../plugins/lightmaps/editor/sceneInputs";
+import { sceneInputs, staticSurfacesReady } from "../../plugins/lightmaps/editor/sceneInputs";
 import { serveSampleUI } from "./sampleUI";
 
 // Every script the sample's scene names registers here, as in techdemoSample.test.ts.
@@ -60,11 +61,13 @@ async function editorScene() {
   const meshVersion = (mesh: string) => {
     if (mesh.startsWith("builtin:")) return "";
     try {
-      return String(statSync(join(SAMPLE, normalizeAssetPath(mesh))).size);
+      // A model's file, without the `#mesh` naming one of its meshes (as `tools/bake-lightmaps.mjs` reads it).
+      return String(statSync(join(SAMPLE, assetRefPath(normalizeAssetPath(mesh)))).size);
     } catch {
       return "";
     }
   };
+  await staticSurfacesReady(engine.world, sceneNode); // the terrain's heights, which its input hash reads
   return { project, engine, sceneNode, inputs: sceneInputs(engine.world, sceneNode, sceneLightmapSettings(file.settings), meshVersion) };
 }
 
@@ -104,8 +107,12 @@ describe("tech demo lightmaps (M8)", () => {
     const { project, inputs } = await editorScene();
     const file = committed();
     const keys = Object.keys(file.renderers).sort();
-    const statics = inputs.renderers.map((r) => r.key).sort();
+    // Renderers lit by the light probes (the scanned cliffs, rocks and trees) are traced but get no entry.
+    const statics = inputs.renderers.filter((r) => r.renderer.receiveGI !== "lightProbes").map((r) => r.key).sort();
     expect(keys).toEqual(statics);
+    expect(inputs.renderers.some((r) => r.renderer.receiveGI === "lightProbes" && r.renderer.mesh.includes("coastal_cliff"))).toBe(true);
+    // The bay's terrain shadows and bounces light in the bake (ADR 0807 §3).
+    expect(inputs.surfaces.map((s) => s.source.node.name)).toContain("Bay Terrain");
     // The tavern (station 7) and the market fronts (station 6) are what bakes.
     expect(keys.some((k) => k.startsWith("t-tavern/"))).toBe(true);
     expect(keys).toContain("v-market/v-square");

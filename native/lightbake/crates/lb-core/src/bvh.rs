@@ -69,14 +69,19 @@ struct Node {
     offset: u32,
 }
 
-/// A ray hit: distance along the (unnormalised) direction, barycentrics `(u, v)` of vertices 1 and 2, and the
-/// triangle's index in the input.
+/// `Hit::inst` of a hit on the scene's own (world-space) triangles rather than an instance's.
+pub const NO_INSTANCE: u32 = u32::MAX;
+
+/// A ray hit: distance along the (unnormalised) direction, barycentrics `(u, v)` of vertices 1 and 2, the
+/// triangle's index in the input, and the instance it belongs to ([`NO_INSTANCE`]: the scene's own triangles; else
+/// `tri` indexes that instance's mesh).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
     pub t: f32,
     pub u: f32,
     pub v: f32,
     pub tri: u32,
+    pub inst: u32,
 }
 
 /// The hierarchy. Built once per scene; read-only while tracing (shared across threads).
@@ -99,7 +104,7 @@ impl Bvh {
     /// Builds over the triangles `indices[3i..3i+3]` into `positions` (xyz per vertex). Degenerate triangles are kept
     /// (they never report hits). Indices must be in range (the scene checks them).
     pub fn build(positions: &[Vec3], indices: &[[u32; 3]]) -> Bvh {
-        let mut items: Vec<BuildTri> = indices
+        let items: Vec<BuildTri> = indices
             .iter()
             .enumerate()
             .map(|(i, t)| {
@@ -114,22 +119,7 @@ impl Bvh {
                 }
             })
             .collect();
-        let mut nodes = Vec::with_capacity(items.len().max(1) * 2);
-        let mut bounds = Aabb::EMPTY;
-        for it in &items {
-            bounds.union(&it.bounds);
-        }
-        if items.is_empty() {
-            nodes.push(Node {
-                min: [0.0; 3],
-                count: 0,
-                max: [0.0; 3],
-                offset: 0,
-            });
-        } else {
-            let n = items.len();
-            build_range(&mut items, 0, n, &mut nodes);
-        }
+        let (nodes, items, bounds) = build_items(items);
         let tris = items
             .iter()
             .map(|it| {
@@ -148,6 +138,80 @@ impl Bvh {
             tris,
             ids,
             bounds,
+        }
+    }
+
+    /// Builds over boxes (the instances of a two-level hierarchy): leaves hold box indices, walked by [`Bvh::visit`].
+    pub fn build_boxes(boxes: &[Aabb]) -> Bvh {
+        let items = boxes
+            .iter()
+            .enumerate()
+            .map(|(i, b)| BuildTri {
+                bounds: *b,
+                centroid: (b.min + b.max) * 0.5,
+                id: i as u32,
+            })
+            .collect();
+        let (nodes, items, bounds) = build_items(items);
+        Bvh {
+            nodes,
+            tris: Vec::new(),
+            ids: items.iter().map(|it| it.id).collect(),
+            bounds,
+        }
+    }
+
+    /// Walks the leaves a ray `o + t·d` with `t_min < t < *t_far` reaches, nearer side first, calling `leaf` with
+    /// each leaf item's id (a box index of [`Bvh::build_boxes`]); `leaf` may shorten `*t_far`, and returns true to
+    /// stop the walk.
+    pub(crate) fn visit(
+        &self,
+        o: Vec3,
+        d: Vec3,
+        t_min: f32,
+        t_far: &mut f32,
+        leaf: &mut dyn FnMut(u32, &mut f32) -> bool,
+    ) {
+        if self.ids.is_empty() {
+            return;
+        }
+        let inv = Vec3::new(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+        let neg = [inv.x < 0.0, inv.y < 0.0, inv.z < 0.0];
+        let mut stack = [0u32; 64];
+        let mut sp = 0usize;
+        let mut node = 0u32;
+        loop {
+            let n = &self.nodes[node as usize];
+            if box_hit(n, o, inv, t_min, *t_far) {
+                if n.count > 0 {
+                    let first = n.offset as usize;
+                    for k in first..first + n.count as usize {
+                        if leaf(self.ids[k], t_far) {
+                            return;
+                        }
+                    }
+                } else {
+                    let left = node + 1;
+                    let right = n.offset;
+                    let axis = split_axis(&self.nodes[left as usize], &self.nodes[right as usize]);
+                    let (first, second) = if neg[axis] {
+                        (right, left)
+                    } else {
+                        (left, right)
+                    };
+                    if sp < stack.len() {
+                        stack[sp] = second;
+                        sp += 1;
+                    }
+                    node = first;
+                    continue;
+                }
+            }
+            if sp == 0 {
+                break;
+            }
+            sp -= 1;
+            node = stack[sp];
         }
     }
 
@@ -283,6 +347,7 @@ impl Bvh {
                                 u,
                                 v,
                                 tri: self.ids[k],
+                                inst: NO_INSTANCE,
                             };
                             if accept(&hit) {
                                 t_far = t;
@@ -462,6 +527,28 @@ fn node_from(b: &Aabb, count: u32, offset: u32) -> Node {
         max: [b.max.x, b.max.y, b.max.z],
         offset,
     }
+}
+
+/// The nodes over `items` (reordered into leaf order) and their bounds. The node list holds no spare capacity.
+fn build_items(mut items: Vec<BuildTri>) -> (Vec<Node>, Vec<BuildTri>, Aabb) {
+    let mut nodes = Vec::with_capacity(items.len().max(1) * 2);
+    let mut bounds = Aabb::EMPTY;
+    for it in &items {
+        bounds.union(&it.bounds);
+    }
+    if items.is_empty() {
+        nodes.push(Node {
+            min: [0.0; 3],
+            count: 0,
+            max: [0.0; 3],
+            offset: 0,
+        });
+    } else {
+        let n = items.len();
+        build_range(&mut items, 0, n, &mut nodes);
+    }
+    nodes.shrink_to_fit();
+    (nodes, items, bounds)
 }
 
 /// Builds the node for `items[start..end]` at the end of `nodes`, then its subtree.

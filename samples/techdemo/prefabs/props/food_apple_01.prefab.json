@@ -24,7 +24,8 @@
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "asset:models/food_apple_01.glb"
+            "mesh": "asset:models/food_apple_01.glb",
+            "contributeGI": true
           }
         }
       ]

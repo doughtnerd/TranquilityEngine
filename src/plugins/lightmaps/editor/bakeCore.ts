@@ -52,6 +52,12 @@ export const TexelMask = { padding: 0, covered: 1, insideGeometry: 2 } as const;
  *   `v = acos(y)/π`. 1 × 1 is a uniform sky; 0 × 0 black.
  * - `atlasMaterials` (optional): per lightmapped atlas, its surfaces' albedo (RGBA) and emission (RGB) rasterised into
  *   its texels; rays hitting that atlas's triangles read these instead of the material constants.
+ * - `instances` (optional, ADR 0807 §6): geometry that only shadows and bounces light, each mesh stored once in its own
+ *   space and placed by instances (a 3 × 4 object-to-world matrix, row major, the translation in the last column);
+ *   a mesh's triangles name material slots, an instance's slots (a range of `slots`) name materials.
+ * - `materialTextures` (optional): a material's albedo and alpha over UV0 (RGBA, row 0 at the top, `v = 1`; sampled
+ *   at `uv0 × tiling`, bilinear, wrapping), read where a hit has UV0 (instanced meshes), multiplying the material's
+ *   constants. Sent divided by its mean: the constants already hold the colour times the texture's mean.
  */
 export interface BakeScene {
   readonly positions: Float32Array;
@@ -64,6 +70,46 @@ export interface BakeScene {
   readonly lights: Float32Array;
   readonly environment: { readonly width: number; readonly height: number; readonly data: Float32Array };
   readonly atlasMaterials?: readonly AtlasMaterial[];
+  readonly instances?: BakeInstances;
+  readonly materialTextures?: readonly MaterialTexture[];
+}
+
+/** A mesh of instanced geometry, in its own space. */
+export interface BakeMesh {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  /** 2 floats per vertex, or empty. */
+  readonly uv0: Float32Array;
+  readonly indices: Uint32Array;
+  /** A material slot per triangle. */
+  readonly slots: Uint32Array;
+}
+
+/** One placement of a mesh. */
+export interface BakeInstance {
+  readonly mesh: number;
+  /** 3 × 4 object-to-world, row major. */
+  readonly matrix: readonly number[];
+  readonly firstSlot: number;
+  readonly slotCount: number;
+}
+
+/** The instanced geometry. */
+export interface BakeInstances {
+  readonly meshes: readonly BakeMesh[];
+  readonly instances: readonly BakeInstance[];
+  /** Material indices. */
+  readonly slots: Uint32Array;
+}
+
+/** A material's texture over UV0. */
+export interface MaterialTexture {
+  readonly material: number;
+  readonly width: number;
+  readonly height: number;
+  readonly tiling: readonly [number, number];
+  /** RGBA per texel, row 0 at the top. */
+  readonly rgba: Float32Array;
 }
 
 /** One atlas's surface texels (the meta pass). */
@@ -170,6 +216,12 @@ export function packScene(scene: BakeScene): Uint8Array {
     ["lights", scene.lights.length % LIGHT_FLOATS === 0],
     ["environment", env.data.length === env.width * env.height * 3],
     ...atlases.map((a): [string, boolean] => [`atlasMaterials (atlas ${a.atlas})`, a.albedo.length === a.width * a.height * 4 && a.emission.length === a.width * a.height * 3]),
+    ...(scene.instances?.meshes ?? []).map((m, i): [string, boolean] => {
+      const v = m.positions.length / 3;
+      return [`instances (mesh ${i})`, Number.isInteger(v) && m.normals.length === v * 3 && (m.uv0.length === 0 || m.uv0.length === v * 2) && m.indices.length === m.slots.length * 3];
+    }),
+    ...(scene.instances?.instances ?? []).map((t, i): [string, boolean] => [`instances (instance ${i})`, t.matrix.length === 12]),
+    ...(scene.materialTextures ?? []).map((t): [string, boolean] => [`materialTextures (material ${t.material})`, t.rgba.length === t.width * t.height * 4]),
   ];
   const bad = checks.find(([, ok]) => !ok);
   if (bad) throw new Error(`The bake scene's ${bad[0]} buffer has the wrong length for its vertex, triangle or item count.`);
@@ -185,10 +237,22 @@ export function packScene(scene: BakeScene): Uint8Array {
     env.data,
   ];
   for (const a of atlases) parts.push(Uint32Array.of(a.atlas, a.width, a.height), a.albedo, a.emission);
+  const inst = scene.instances;
+  if (inst) {
+    parts.push(Uint32Array.of(inst.meshes.length, inst.instances.length, inst.slots.length));
+    for (const m of inst.meshes) parts.push(Uint32Array.of(m.positions.length / 3, m.slots.length, m.uv0.length > 0 ? 1 : 0), m.positions, m.normals, m.uv0, m.indices, m.slots);
+    for (const t of inst.instances) parts.push(Uint32Array.of(t.mesh, t.firstSlot, t.slotCount), Float32Array.from(t.matrix));
+    parts.push(inst.slots);
+  }
+  const textures = scene.materialTextures ?? [];
+  if (textures.length > 0) {
+    parts.push(Uint32Array.of(textures.length));
+    for (const t of textures) parts.push(Uint32Array.of(t.material, t.width, t.height), Float32Array.from(t.tiling), t.rgba);
+  }
   const words = SCENE_HEADER_WORDS + parts.reduce((n, p) => n + p.length, 0);
   const out = new Uint8Array(words * 4);
   const view = new DataView(out.buffer);
-  const header = [SCENE_MAGIC, vertices, scene.indices.length / 3, scene.materials.length / MATERIAL_FLOATS, scene.lights.length / LIGHT_FLOATS, env.width, env.height, colors ? 1 : 0, atlases.length, 0];
+  const header = [SCENE_MAGIC, vertices, scene.indices.length / 3, scene.materials.length / MATERIAL_FLOATS, scene.lights.length / LIGHT_FLOATS, env.width, env.height, (colors ? 1 : 0) | (inst ? 2 : 0) | (textures.length > 0 ? 4 : 0), atlases.length, 0];
   header.forEach((w, i) => view.setUint32(i * 4, w, true));
   let at = SCENE_HEADER_WORDS * 4;
   for (const p of parts) {

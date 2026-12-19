@@ -24,7 +24,8 @@
         {
           "type": "engine.MeshRenderer",
           "data": {
-            "mesh": "asset:models/lemon.glb"
+            "mesh": "asset:models/lemon.glb",
+            "contributeGI": true
           }
         }
       ]

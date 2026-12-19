@@ -53,7 +53,9 @@ for (const [name, s] of Object.entries(SCANS)) {
         name: name.replace(/(^|_)(\w)/g, (_, sep, c) => (sep ? " " : "") + c.toUpperCase()),
         components: [
           { type: "engine.Transform", data: {} },
-          { type: "engine.MeshRenderer", data: { mesh: `asset:models/${name}.glb`, castShadows: true, receiveShadows: true, occlusion: s.occlusion } },
+          // Static: they shadow and bounce light in the bake, and are lit by the light probes (their LOD levels have no
+          // lightmap of their own; Unity's Receive GI: Light Probes).
+          { type: "engine.MeshRenderer", data: { mesh: `asset:models/${name}.glb`, castShadows: true, receiveShadows: true, occlusion: s.occlusion, contributeGI: true, receiveGI: "lightProbes" } },
           { type: "engine.LODGroup", data: { fade: "crossfade", fadeDuration: s.fade } },
         ],
       },

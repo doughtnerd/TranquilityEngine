@@ -53,7 +53,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lantern_iron.material.json"
+            "material": "asset:materials/lantern_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -88,7 +89,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lantern_iron.material.json"
+            "material": "asset:materials/lantern_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -124,7 +126,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lantern_glow.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -159,7 +162,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lantern_iron.material.json"
+            "material": "asset:materials/lantern_iron.material.json",
+            "contributeGI": true
           }
         }
       ]

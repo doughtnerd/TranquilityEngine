@@ -19,6 +19,7 @@ pub mod atlas;
 pub mod bvh;
 pub mod denoise;
 pub mod dilate;
+pub mod instances;
 pub mod math;
 pub mod packed;
 pub mod probes;

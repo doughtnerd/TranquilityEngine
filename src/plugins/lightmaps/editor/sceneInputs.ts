@@ -15,6 +15,7 @@ import { materialColors } from "../../../engine/render/gi/materialColors";
 import { hashBakeInputs, lightInput, rendererInput, type HashedInput, type HashedMaterial } from "../../../engine/render/lightmaps/inputHash";
 import type { LightmapSettings } from "../../../engine/render/lightmaps/settings";
 import { lightmapNodeKey } from "../../../engine/render/lightmaps/worldLightmaps";
+import { isBakedSurfaceSource, type BakedSurfaceSource } from "../../../engine/render/lightmaps/bakedSurfaceSource";
 import { LightProbeVolume } from "../../../engine/render/probeVolume/LightProbeVolume";
 import { Assets, normalizeAssetPath } from "../../../engine/scene/Assets";
 import { parseMaterial, type MaterialSettings } from "../../../engine/scene/material";
@@ -39,10 +40,18 @@ export interface BakedLight {
   readonly values: Float32Array;
 }
 
+/** A static surface that isn't a Mesh Renderer (a Terrain): it shadows and bounces light, and gets no texels. */
+export interface StaticSurface {
+  readonly source: Component & BakedSurfaceSource;
+  readonly key: string;
+}
+
 /** Everything a bake reads from the scene's World, before meshes load. */
 export interface SceneInputs {
   readonly renderers: readonly StaticRenderer[];
   readonly lights: readonly BakedLight[];
+  /** Other static surfaces (`engine/render/lightmaps/bakedSurfaceSource.ts`) with Contribute GI on. */
+  readonly surfaces: readonly StaticSurface[];
   /** Light probe volumes with `refresh: "baked"`: the tracer fills them (§4). */
   readonly probeVolumes: readonly LightProbeVolume[];
   /** The scene's Environment component (the first enabled one), or null: the studio room lights it. */
@@ -64,6 +73,23 @@ function isUnder(node: GameObject, root: GameObject): boolean {
 /** The components of `type` drawn in the scene under `sceneNode`: enabled, on active nodes. */
 function live<T extends Component>(world: World, type: abstract new () => T, sceneNode: GameObject): T[] {
   return world._componentsOfType(type).filter((c) => c.enabled && c.node.activeInHierarchy && isUnder(c.node, sceneNode));
+}
+
+/** The components under `sceneNode` (on active nodes, enabled) that offer a baked surface and contribute GI. */
+/** Settles once every static surface `sceneNode` holds can be known (its asset loaded), so its inputs can be read. */
+export async function staticSurfacesReady(world: World, sceneNode: GameObject): Promise<void> {
+  await Promise.all(liveSurfaces(world, sceneNode).map((s) => s.bakedSurfaceReady()));
+}
+
+function liveSurfaces(world: World, sceneNode: GameObject): (Component & BakedSurfaceSource)[] {
+  const out: (Component & BakedSurfaceSource)[] = [];
+  const visit = (n: GameObject): void => {
+    if (!n.active) return;
+    for (const c of world._componentsOf(n.entity)) if (isBakedSurfaceSource(c) && c.enabled && c.contributeGI) out.push(c);
+    for (const child of n.children) visit(child);
+  };
+  visit(sceneNode);
+  return out;
 }
 
 /** A material asset's settings, or null when the path names none (or it can't be read). */
@@ -197,14 +223,24 @@ export function sceneInputs(world: World, sceneNode: GameObject, settings: Light
     }
     lights.push({ light: l, key: lightmapNodeKey(l.node) ?? `#${l.node.entity}`, values });
   }
+  const surfaces: StaticSurface[] = [];
+  for (const source of liveSurfaces(world, sceneNode)) {
+    const key = lightmapNodeKey(source.node);
+    if (!key) {
+      problems.push(`"${source.node.name}" has Contribute GI on but no saved id in the scene, so the bake can't trace it.`);
+      continue;
+    }
+    surfaces.push({ source, key });
+  }
   const probeVolumes = live(world, LightProbeVolume, sceneNode).filter((v) => v.refresh === "baked");
   const environment = live(world, Environment, sceneNode)[0] ?? null;
   const reflectionProbes = live(world, ReflectionProbe, sceneNode).filter((p) => p.refresh !== "baked");
   const inputHash = hashBakeInputs({
-    renderers: renderers.map((s) => rendererInput(s.key, s.matrix, s.renderer.mesh, meshVersion(s.renderer.mesh), s.renderer.lightmapScale, hashedMaterials(s.renderer))),
+    renderers: renderers.map((s) => rendererInput(s.key, s.matrix, s.renderer.mesh, meshVersion(s.renderer.mesh), s.renderer.lightmapScale, hashedMaterials(s.renderer), s.renderer.receiveGI)),
     lights: lights.map((l) => lightInput(l.key, l.light.bakeMode, l.light.type, l.values)),
+    surfaces: surfaces.map((s): HashedInput => ({ key: s.key, strings: [s.source.bakedSurfaceSignature()] })),
     environment: environmentInput(environment, world),
     settings,
   });
-  return { renderers, lights, probeVolumes, environment, reflectionProbes, problems, inputHash };
+  return { renderers, lights, surfaces, probeVolumes, environment, reflectionProbes, problems, inputHash };
 }

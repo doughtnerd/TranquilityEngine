@@ -31,13 +31,24 @@ impl Scene {
     /// The closest solid hit along `o + t·d`, `t ∈ (0, t_max)`.
     #[inline]
     pub(crate) fn trace(&self, o: Vec3, d: Vec3, t_max: f32) -> Option<Hit> {
-        self.bvh.intersect(o, d, 0.0, t_max, &mut |h| self.solid(h))
+        let own = self.bvh.intersect(o, d, 0.0, t_max, &mut |h| self.solid(h));
+        let Some(instances) = &self.instances else {
+            return own;
+        };
+        let limit = own.map_or(t_max, |h| h.t);
+        instances
+            .trace(o, d, 0.0, limit, false, &mut |h| self.solid(h))
+            .or(own)
     }
 
     /// Whether nothing solid lies along `o + t·d` for `t ∈ (0, t_max)`.
     #[inline]
     pub(crate) fn unoccluded(&self, o: Vec3, d: Vec3, t_max: f32) -> bool {
         !self.bvh.occluded(o, d, 0.0, t_max, &mut |h| self.solid(h))
+            && self.instances.as_ref().is_none_or(|i| {
+                i.trace(o, d, 0.0, t_max, true, &mut |h| self.solid(h))
+                    .is_none()
+            })
     }
 
     /// The ray origin off a surface point, pushed along its geometric normal `ng` to the side `towards` points to.
@@ -324,10 +335,10 @@ impl Scene {
                 radiance += throughput * self.env.radiance(dir);
                 break;
             };
-            let mut ng = self.tri_normal[hit.tri as usize];
+            let mut ng = self.geo_normal(&hit);
             let mut n = self.hit_normal(&hit);
             if ng.dot(dir) > 0.0 {
-                if !self.material_of(hit.tri).two_sided {
+                if !self.material_of(&hit).two_sided {
                     if depth == 0 {
                         backface = true;
                     }

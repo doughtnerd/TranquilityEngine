@@ -21,7 +21,7 @@ const OUT_NAME = "myco_lightbake";
  * probes, denoiser, seams, dilation and the boundary), + 20% = 134,131 B -> 131 KB. Raise it with a line in
  * docs/design/lightmaps/build-log.md saying why; never cut a feature to stay under it.
  */
-const SIZE_LIMIT = 131 * 1024;
+const SIZE_LIMIT = 174 * 1024;
 
 /** The environment of host tools (wasm-bindgen): RUSTFLAGS are dropped, so nothing but the configs applies. */
 function hostEnv() {

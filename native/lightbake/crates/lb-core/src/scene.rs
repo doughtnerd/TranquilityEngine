@@ -11,6 +11,13 @@
 //! - `indices`: 3 vertex indices per triangle.
 //! - `triangles`: 2 words per triangle, `[material, atlas]`: an index into the material table, and the atlas the
 //!   triangle's texels bake into ([`NOT_LIGHTMAPPED`] for geometry that only occludes and bounces light).
+//! - Instanced geometry (optional, [`Scene::set_instances`], [`crate::instances`]): meshes placed by transforms,
+//!   that occlude and bounce light and bake no texels.
+//! - Material textures (optional, [`Scene::set_material_texture`]): a material's albedo and alpha over UV0, read where
+//!   a hit has UV0 (instanced meshes): RGBA per texel, row 0 at the top (`v = 1`), sampled bilinearly and wrapping
+//!   at `uv0 × tiling`, multiplying the material's albedo and alpha. The editor sends each texture divided by its
+//!   mean, so the material's constants (its colour times the texture's mean, what hits without UV0 read) times the
+//!   texture give its colour times the texel.
 //! - `vertex_colors` (optional, may be empty): 4 floats per vertex, RGBA, multiplying the material's albedo and alpha.
 //! - `materials`: [`MATERIAL_FLOATS`] per material: `albedo r, g, b, alpha, emission r, g, b, alpha cutoff, two-sided
 //!   (0 or 1), 0, 0, 0`. Emission is radiance. A cutoff above 0 makes the material alpha-tested: a point whose alpha
@@ -27,7 +34,8 @@
 //!
 //! The face a normal points out of is the front: a triangle's geometric normal is oriented to agree with the sum of
 //! its vertices' normals, so the winding order doesn't matter.
-use crate::bvh::{Aabb, Bvh, Hit};
+use crate::bvh::{Aabb, Bvh, Hit, NO_INSTANCE};
+use crate::instances::{Instances, InstancesInput};
 use crate::math::{Vec3, PI};
 
 /// Floats per material.
@@ -189,6 +197,37 @@ pub struct AtlasMaterial {
     pub emission: Vec<Vec3>,
 }
 
+/// A material's albedo and alpha over UV0 (see the module documentation).
+pub struct MaterialTexture {
+    pub width: usize,
+    pub height: usize,
+    pub tiling: [f32; 2],
+    pub rgba: Vec<[f32; 4]>,
+}
+
+impl MaterialTexture {
+    /// Bilinear at `(u, v)` (already tiled), wrapping; row 0 is `v = 1`.
+    pub(crate) fn sample(&self, u: f32, v: f32) -> [f32; 4] {
+        let (w, h) = (self.width as i64, self.height as i64);
+        let x = u * w as f32 - 0.5;
+        let y = (1.0 - v) * h as f32 - 0.5;
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let wrap = |i: i64, n: i64| i.rem_euclid(n) as usize;
+        let (a, b) = (wrap(x0 as i64, w), wrap(x0 as i64 + 1, w));
+        let (c, d) = (wrap(y0 as i64, h), wrap(y0 as i64 + 1, h));
+        let at = |x: usize, y: usize| self.rgba[y * self.width + x];
+        let (p00, p10, p01, p11) = (at(a, c), at(b, c), at(a, d), at(b, d));
+        let mut out = [0.0; 4];
+        for k in 0..4 {
+            let top = p00[k] + (p10[k] - p00[k]) * fx;
+            let bottom = p01[k] + (p11[k] - p01[k]) * fx;
+            out[k] = top + (bottom - top) * fy;
+        }
+        out
+    }
+}
+
 /// Borrowed input buffers (see the module documentation for the layout).
 #[derive(Clone, Copy, Debug)]
 pub struct SceneInput<'a> {
@@ -259,10 +298,26 @@ pub struct Scene {
     pub(crate) env: Environment,
     pub(crate) atlas_materials: Vec<(u32, AtlasMaterial)>,
     pub(crate) bvh: Bvh,
-    /// The ray offset off surfaces: a small fraction of the scene's size.
+    pub(crate) instances: Option<Instances>,
+    /// Per material: its texture over UV0, if any.
+    pub(crate) textures: Vec<Option<MaterialTexture>>,
+    /// The ray offset off surfaces ([`epsilon_for`]).
     pub(crate) epsilon: f32,
     /// Whether any material is alpha-tested (else traversal skips the cutout callback's work).
     has_cutout: bool,
+}
+
+/// The ray offset off surfaces (also the seams' and texel insets' scale): a few float steps at the scene's farthest
+/// coordinate, at least 0.1 mm. From the coordinates' size, not the scene's: a kilometre of terrain beside a village
+/// mustn't push rays centimetres off an apple (nor weld the apple's seams at that scale).
+fn epsilon_for(b: &Aabb) -> f32 {
+    if b.min.x > b.max.x {
+        return 1e-4;
+    }
+    let far = [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]
+        .iter()
+        .fold(0.0f32, |m, v| m.max(v.abs()));
+    (far * 2e-6).max(1e-4)
 }
 
 fn check_finite(data: &[f32], name: &'static str) -> Result<(), BakeError> {
@@ -392,9 +447,9 @@ impl Scene {
                 .collect(),
         };
         let bvh = Bvh::build(&positions, &indices);
-        let diag = bvh.bounds().diagonal();
-        let epsilon = (diag * 2e-5).max(1e-5);
+        let epsilon = epsilon_for(&bvh.bounds());
         let has_cutout = materials.iter().any(|m| m.cutoff > 0.0);
+        let textures = materials.iter().map(|_| None).collect();
         Ok(Scene {
             positions,
             normals,
@@ -410,6 +465,8 @@ impl Scene {
             env,
             atlas_materials: Vec::new(),
             bvh,
+            instances: None,
+            textures,
             epsilon,
             has_cutout,
         })
@@ -451,9 +508,54 @@ impl Scene {
         Ok(())
     }
 
-    /// The scene's bounds.
+    /// Sets the instanced geometry (replacing any), and the ray offset from the bounds of everything.
+    pub fn set_instances(&mut self, input: &InstancesInput) -> Result<(), BakeError> {
+        let instances = Instances::new(input, self.materials.len())?;
+        self.instances = (!instances.instances.is_empty()).then_some(instances);
+        self.epsilon = epsilon_for(&self.bounds());
+        Ok(())
+    }
+
+    /// Sets material `material`'s texture over UV0: `rgba` 4 floats per texel of a `width × height` grid, row 0 at
+    /// the top, sampled at `uv0 × tiling`.
+    pub fn set_material_texture(
+        &mut self,
+        material: u32,
+        width: u32,
+        height: u32,
+        tiling: [f32; 2],
+        rgba: &[f32],
+    ) -> Result<(), BakeError> {
+        let n = width as usize * height as usize;
+        if material as usize >= self.materials.len() {
+            return Err(BakeError::Index("material textures"));
+        }
+        if n == 0 || !tiling.iter().all(|t| t.is_finite()) {
+            return Err(BakeError::Setting("material texture"));
+        }
+        if rgba.len() != n * 4 {
+            return Err(BakeError::Length("material texture"));
+        }
+        check_finite(rgba, "material texture")?;
+        self.textures[material as usize] = Some(MaterialTexture {
+            width: width as usize,
+            height: height as usize,
+            tiling,
+            rgba: rgba
+                .chunks_exact(4)
+                .map(|c| [c[0], c[1], c[2], c[3]])
+                .collect(),
+        });
+        Ok(())
+    }
+
+    /// The scene's bounds (its own triangles and its instances).
     pub fn bounds(&self) -> Aabb {
-        self.bvh.bounds()
+        let mut b = self.bvh.bounds();
+        if let Some(i) = &self.instances {
+            b.union(&i.bounds());
+        }
+        b
     }
 
     /// The number of triangles.
@@ -490,9 +592,58 @@ impl Scene {
         ]
     }
 
+    /// The unit geometric normal of a hit's triangle, facing its front.
+    #[inline]
+    pub(crate) fn geo_normal(&self, hit: &Hit) -> Vec3 {
+        if hit.inst == NO_INSTANCE {
+            return self.tri_normal[hit.tri as usize];
+        }
+        let (inst, mesh) = self.instance_of(hit);
+        inst.world_normal(mesh.tri_normal[hit.tri as usize])
+    }
+
+    #[inline]
+    fn instance_of(&self, hit: &Hit) -> (&crate::instances::Instance, &crate::instances::Mesh) {
+        let all = self
+            .instances
+            .as_ref()
+            .expect("an instance hit without instances");
+        let inst = &all.instances[hit.inst as usize];
+        (inst, &all.meshes[inst.mesh as usize])
+    }
+
+    /// The material index of a hit's triangle.
+    #[inline]
+    fn material_index(&self, hit: &Hit) -> usize {
+        if hit.inst == NO_INSTANCE {
+            return self.tri_material[hit.tri as usize] as usize;
+        }
+        let all = self
+            .instances
+            .as_ref()
+            .expect("an instance hit without instances");
+        let inst = &all.instances[hit.inst as usize];
+        let slot = all.meshes[inst.mesh as usize].tri_slot[hit.tri as usize];
+        all.slots[(inst.first_slot + slot) as usize] as usize
+    }
+
     /// The interpolated, normalised shading normal of a hit (falls back to the geometric normal).
     #[inline]
     pub(crate) fn hit_normal(&self, hit: &Hit) -> Vec3 {
+        if hit.inst != NO_INSTANCE {
+            let (inst, mesh) = self.instance_of(hit);
+            let t = mesh.indices[hit.tri as usize];
+            let w = 1.0 - hit.u - hit.v;
+            let n = mesh.normals[t[0] as usize] * w
+                + mesh.normals[t[1] as usize] * hit.u
+                + mesh.normals[t[2] as usize] * hit.v;
+            let n = if n.normalize() == Vec3::ZERO {
+                mesh.tri_normal[hit.tri as usize]
+            } else {
+                n
+            };
+            return inst.world_normal(n);
+        }
         let t = self.indices[hit.tri as usize];
         let w = 1.0 - hit.u - hit.v;
         let n = (self.normals[t[0] as usize] * w
@@ -509,6 +660,25 @@ impl Scene {
     /// The surface at a hit: albedo, alpha and emission, from the atlas texels when the triangle's atlas has them,
     /// else the material's constants times the vertex colour.
     pub(crate) fn surface(&self, hit: &Hit) -> (Vec3, f32, Vec3) {
+        if hit.inst != NO_INSTANCE {
+            let m = self.material_index(hit);
+            let mat = &self.materials[m];
+            let (_, mesh) = self.instance_of(hit);
+            if let (Some(tex), Some(uv0)) = (&self.textures[m], &mesh.uv0) {
+                let t = mesh.indices[hit.tri as usize];
+                let w = 1.0 - hit.u - hit.v;
+                let (a, b, c) = (uv0[t[0] as usize], uv0[t[1] as usize], uv0[t[2] as usize]);
+                let u = (a[0] * w + b[0] * hit.u + c[0] * hit.v) * tex.tiling[0];
+                let v = (a[1] * w + b[1] * hit.u + c[1] * hit.v) * tex.tiling[1];
+                let s = tex.sample(u, v);
+                return (
+                    mat.albedo * Vec3::new(s[0], s[1], s[2]),
+                    mat.alpha * s[3],
+                    mat.emission,
+                );
+            }
+            return (mat.albedo, mat.alpha, mat.emission);
+        }
         let tri = hit.tri as usize;
         let mat = &self.materials[self.tri_material[tri] as usize];
         let atlas = self.tri_atlas[tri];
@@ -545,7 +715,7 @@ impl Scene {
         if !self.has_cutout {
             return true;
         }
-        let mat = &self.materials[self.tri_material[hit.tri as usize] as usize];
+        let mat = &self.materials[self.material_index(hit)];
         if mat.cutoff <= 0.0 {
             return true;
         }
@@ -553,8 +723,8 @@ impl Scene {
     }
 
     #[inline]
-    pub(crate) fn material_of(&self, tri: u32) -> &Material {
-        &self.materials[self.tri_material[tri as usize] as usize]
+    pub(crate) fn material_of(&self, hit: &Hit) -> &Material {
+        &self.materials[self.material_index(hit)]
     }
 }
 

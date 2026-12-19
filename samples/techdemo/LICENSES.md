@@ -411,11 +411,19 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | File | Made by | Notes |
 |---|---|---|
 | `scenes/main.lightmaps/dir-0.png` | `tools/bake-lightmaps.mjs` | lightmap atlas: dominant light direction |
+| `scenes/main.lightmaps/dir-1.png` | `tools/bake-lightmaps.mjs` | lightmap atlas: dominant light direction |
 | `scenes/main.lightmaps/light-0.png` | `tools/bake-lightmaps.mjs` | lightmap atlas: irradiance, RGBD |
+| `scenes/main.lightmaps/light-1.png` | `tools/bake-lightmaps.mjs` | lightmap atlas: irradiance, RGBD |
 | `scenes/main.lightmaps/lightmaps.json` | `tools/bake-lightmaps.mjs` | which atlas and where each lightmapped renderer samples, the settings and input hash |
 | `scenes/main.probes/probes.lpv` | `tools/bake-lightmaps.mjs` | light probe volume traced by the lightmap baker (L1 SH, validity) |
 | `models/Barrel_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/Barrel_01.glb` (xatlas, ADR 0695) |
+| `models/Lantern_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/Lantern_01.glb` (xatlas, ADR 0695) |
+| `models/food_apple_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/food_apple_01.glb` (xatlas, ADR 0695) |
+| `models/lemon.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/lemon.glb` (xatlas, ADR 0695) |
+| `models/marble_bust_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/marble_bust_01.glb` (xatlas, ADR 0695) |
+| `models/modular_wooden_pier.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/modular_wooden_pier.glb` (xatlas, ADR 0695) |
 | `models/wicker_basket_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/wicker_basket_01.glb` (xatlas, ADR 0695) |
+| `models/wooden_barrels_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/wooden_barrels_01.glb` (xatlas, ADR 0695) |
 | `models/wooden_crate_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/wooden_crate_01.glb` (xatlas, ADR 0695) |
 <!-- lightmaps:end -->
 

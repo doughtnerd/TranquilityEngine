@@ -7,13 +7,18 @@
  * terrain nodes upright (turned about Y only): `heightAt` reads the surface straight below a world point.
  */
 import { Component } from "../../../engine/core/Component";
+import { fnv1a, hex32 } from "../../../engine/core/hash";
 import { Mat4, Vector3 } from "../../../engine/core/math";
 import { AssetRef, component, field } from "../../../engine/core/registry";
 import type { Heightfield3D, HeightfieldSource3D } from "../../../engine/physics/heightfieldSource";
 import { HEIGHT_MAX, localHeightAt, localNormalAt } from "./heightmap";
+import type { BakedSurface, BakedSurfaceSource } from "../../../engine/render/lightmaps/bakedSurfaceSource";
+import { bakedTerrainSurface } from "./bakedTerrain";
 import type { TerrainData } from "./terrainData";
+import { terrainDataOf, whenTerrainLoaded } from "./terrainLoading";
 
 const inv = new Float64Array(16);
+const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 const local = [0, 1, 0];
 let nextDataId = 1;
 const dataIds = new WeakMap<TerrainData, number>();
@@ -23,14 +28,34 @@ const idOf = (data: TerrainData): number => {
   return id;
 };
 
+/** Each loaded terrain's heights and weights hashed (FNV-1a), kept while their versions stand. */
+const contentHashes = new WeakMap<TerrainData, { height: number; splat: number; hash: string }>();
+/** The terrain's heights and splat weights as a hash: the same data gives the same hash in every session. */
+function contentHash(data: TerrainData): string {
+  const kept = contentHashes.get(data);
+  if (kept && kept.height === data.heightVersion && kept.splat === data.splatVersion) return kept.hash;
+  const heights = data.heights.data;
+  let h = fnv1a(new Uint8Array(heights.buffer, heights.byteOffset, heights.byteLength));
+  for (const m of data.splat.maps) h = fnv1a(m, h);
+  const hash = `${data.heights.resolution}.${data.splat.resolution}.${hex32(h)}`;
+  contentHashes.set(data, { height: data.heightVersion, splat: data.splatVersion, hash });
+  return hash;
+}
+
 @component("engine.Terrain")
-export class Terrain extends Component implements HeightfieldSource3D {
+export class Terrain extends Component implements HeightfieldSource3D, BakedSurfaceSource {
   @field(AssetRef, { kind: "terrain", animatable: false, description: "The terrain asset (*.terrain.json): its size, heightmap and splat layers." })
   terrain = "";
   @field(Boolean, { description: "Whether the terrain casts shadows (it always receives them)." })
   castShadows = true;
   @field(Number, { description: "Detail: above 1 splits patches sooner (more triangles), below 1 later. Scales the quality tier's terrain detail." })
   lodBias = 1;
+  /**
+   * Whether baked lighting traces it (ADR 0690 as amended, 2026-12-19): it shadows and bounces light into the scene's
+   * lightmaps and baked probes. On by default, as Unreal's landscapes are static.
+   */
+  @field(Boolean, { description: "Trace it in the scene's baked lighting: it shadows and bounces light into the lightmaps and baked probes (static: it must not move at runtime)." })
+  contributeGI = true;
   /**
    * Its grid key `[ix, iz]` when it is one tile of a tiled world (ADR 0786 §1.9), placed at `key × size` beside tiles of
    * the same size and resolution: its patches' levels then match its neighbours' along their shared edges. Empty: a
@@ -120,6 +145,34 @@ export class Terrain extends Component implements HeightfieldSource3D {
     const field: Heightfield3D = { columns: n, rows: n, sizeX: data.settings.size[0], sizeZ: data.settings.size[1], heights };
     this._field = { data, height: data.heightVersion, settings: data.settingsVersion, field };
     return field;
+  }
+
+  // --- the surface baked lighting traces (engine/render/lightmaps/bakedSurfaceSource.ts) ----------------------------
+
+  /** Its loaded data: the loader's, else the shared one for its asset where no frame has handed it over yet (a bake in Node). */
+  private bakeData(): TerrainData | null {
+    return this._data ?? (this.terrain ? terrainDataOf(this.terrain) : null);
+  }
+
+  bakedSurfaceReady(): Promise<void> {
+    return this.terrain ? whenTerrainLoaded(this.terrain).then(() => undefined) : Promise.resolve();
+  }
+
+  bakedSurfaceSignature(): string {
+    const data = this.bakeData();
+    if (!data) return "";
+    const m = this.node.transform ? this._world.worldMatrix(this.node.entity) : null;
+    const o = this.node.entity * 16;
+    const place = m ? Array.from(m.subarray(o, o + 16), (v) => v.toFixed(5)).join(",") : "";
+    const s = data.settings;
+    return `terrain:${contentHash(data)}:${JSON.stringify([s.size, s.height, s.layers.map((l) => [l.albedo, l.tint, l.tiling])])}:${place}`;
+  }
+
+  bakedSurface(spacing: number): BakedSurface | null {
+    const data = this.bakeData();
+    if (!data) return null;
+    const m = this.node.transform ? this._world.worldMatrix(this.node.entity) : IDENTITY;
+    return bakedTerrainSurface(data.settings, data.heights, data.splat, m, this.node.transform ? this.node.entity * 16 : 0, spacing);
   }
 
   override _onDetach(): void {

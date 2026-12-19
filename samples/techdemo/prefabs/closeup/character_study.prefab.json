@@ -76,7 +76,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/c_plinth.material.json"
+            "material": "asset:materials/c_plinth.material.json",
+            "contributeGI": true
           }
         }
       ]

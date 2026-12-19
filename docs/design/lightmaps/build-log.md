@@ -108,3 +108,29 @@ Log of builds, measurements and findings. Newest last.
 - Tech demo: 124 s on 32 threads, 3649 M rays (29 M rays/s); one thread took about 44 minutes. Same bytes as one thread.
 - Checked in Chrome on the dev server (31 module Workers) and in the built editor (its bundled `bakePoolWorker` asset
   and wasm, 4 Workers): a 128² atlas byte-identical to the inline core.
+
+## 2026-12-19 — textures per texel, the terrain, instanced occluders (ADR 0807)
+
+- The bake reads its surfaces' textures (the meta pass, `metaPass.ts`), traces the terrain at a 2 m static-lighting
+  level, and `MeshRenderer.receiveGI: "lightProbes"` puts a static renderer in the bake without texels of its own.
+- The tech demo with its static props, cliffs, rocks and trees in the bake was 6.7 M triangles written out in world
+  space (20 cliffs of 120 k, 14 trees of 138 k, 30 pier sections of 50 k), and the wasm bake ran out of its 4 GB
+  address space in `finish` (3.9 GB). Geometry without texels is now instanced (`lb-core/src/instances.rs`: a BVH over
+  the instances' boxes, each mesh's own BVH in its space): each model's mesh is stored once. The flat BVH's node list
+  is shrunk to fit after its build (it reserved two nodes per triangle). Material textures over UV0 cut instanced
+  leaves out by their alpha, as Lightmass reads a masked material's opacity.
+- **wasm size:** 144,688 bytes (141.3 KB), past the 131 KB tripwire: the instance hierarchy and its blob section,
+  and the material textures. The growth is wanted; the tripwire is raised to 174 KB (this size plus 20%, as the first
+  one was set). With the seam and offset work below it is 161,333 bytes.
+- **`finish` still ran out of memory with the terrain in** (3.8 GB; 5.5 GB natively, measured with a counting
+  allocator over the dumped scene). The ray offset was 2 × 10⁻⁵ of the scene's diagonal, about 3 cm with the bay's
+  terrain, and the seam stitcher welds edges quantised at 4× that: it paired the edges of hundreds of small props'
+  charts at 12 cm, and its map of key → sides vectors and the cloned footprints of every link took gigabytes. The
+  offset now follows the coordinates' size (2 × 10⁻⁶ of the farthest coordinate, at least 0.1 mm; a regression test
+  shows the old one lifting rays past a 1 cm contact shadow), and the stitcher sorts (triangle, edge) pairs and keeps
+  footprints inline. Peak of `finish` on atlas 0: 1.17 GB natively. The full bake (256 samples, 4 bounces, 14
+  threads): 2,200 M rays in 578 s.
+- Against the GI reference (scene view, same cameras as before): the plaza, the market's right walls and the stall
+  agree within 0.05 stops, the middle house front and the roofs within 0.18; the left house's sea-facing front is
+  0.44 stops darker in the lightmaps. Not traced yet: the reference is the runtime GI's own scene (distance fields, its
+  material feed), so either side may be the one that's off there.

@@ -63,7 +63,7 @@ const { sceneLightmapSettings } = await src("engine/render/lightmaps/settings.ts
 const { assetRefPath } = await src("editor/assetRefValues.ts");
 const { bakeLightmaps, lightmapStatus } = await src("plugins/lightmaps/editor/bake.ts");
 const { bakeThreads, pooledBakeCore } = await src("plugins/lightmaps/editor/bakePool.ts");
-const { sceneInputs } = await src("plugins/lightmaps/editor/sceneInputs.ts");
+const { sceneInputs, staticSurfacesReady } = await src("plugins/lightmaps/editor/sceneInputs.ts");
 const { lightmapsFolderOf } = await src("engine/scene/scenePath.ts");
 const { probeVolumeBakePath } = await src("engine/render/probeVolume/files.ts");
 const { normalizeAssetPath } = await src("engine/scene/assetPath.ts");
@@ -79,6 +79,21 @@ const meshVersion = (mesh) => String(sizes.get(assetRefPath(mesh)) ?? "");
 
 Assets.clearSources();
 Assets.addSource(project.assets);
+/**
+ * Writes a file, trying again for a few seconds while Windows holds it (a virus scanner or the search indexer opening
+ * the files just written: EBUSY, EPERM or UNKNOWN), so a finished bake isn't lost to a moment's lock.
+ */
+async function writeHeld(path, data) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await writeFile(path, data);
+    } catch (err) {
+      if (attempt >= 20 || !["EBUSY", "EPERM", "UNKNOWN", "EACCES"].includes(err?.code)) throw err;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+}
+
 /** Stored lightmap UVs go to disk, and are served from then on (the model loads again with them). */
 async function storeUvs(path, bytes) {
   if (!bytes) return rm(full(path), { force: true });
@@ -98,6 +113,7 @@ const settings = sceneLightmapSettings(file.settings, problems);
 for (const p of problems) console.warn(`warning: ${p}`);
 const world = new World("editor", { ...project.settings, autoload: [] });
 const sceneNode = World._runIn(world, () => instantiateDocument(world, file, scenePath, { onProblem: () => {} }));
+await staticSurfacesReady(world, sceneNode); // a terrain's heights, which the input hash reads
 
 if (statusOnly) {
   const inputs = sceneInputs(world, sceneNode, settings, meshVersion);
@@ -107,7 +123,7 @@ if (statusOnly) {
 }
 
 /** The model files the scene's lightmapped renderers use (what the bake stores lightmap UVs for). */
-const bakedModels = () => [...new Set(sceneInputs(world, sceneNode, settings, meshVersion).renderers.map((s) => splitSpriteRef(normalizeAssetPath(s.renderer.mesh)).path).filter((m) => m && !m.startsWith(BUILTIN_PREFIX)))].sort();
+const bakedModels = () => [...new Set(sceneInputs(world, sceneNode, settings, meshVersion).renderers.filter((s) => s.renderer.receiveGI !== "lightProbes").map((s) => splitSpriteRef(normalizeAssetPath(s.renderer.mesh)).path).filter((m) => m && !m.startsWith(BUILTIN_PREFIX)))].sort();
 
 /** Rewrite the `lightmaps` block of the project's LICENSES.md (see the head of this file) to list the bake's files. */
 async function writeLicences() {
@@ -147,11 +163,11 @@ const lightmapProject = {
   assets: project.assets,
   async writeBinary(path, bytes) {
     await mkdir(dirname(full(path)), { recursive: true });
-    await writeFile(full(path), bytes);
+    await writeHeld(full(path), bytes);
   },
   async writeFile(path, text) {
     await mkdir(dirname(full(path)), { recursive: true });
-    await writeFile(full(path), text);
+    await writeHeld(full(path), text);
   },
   deleteFile: (path) => rm(full(path), { force: true }),
   deleteFolder: (path) => rm(full(path), { recursive: true, force: true }),
@@ -173,6 +189,14 @@ function startWorker() {
 let threadsUsed = 0;
 const core = pooledBakeCore(startWorker, (sceneBytes) => (threadsUsed = threadsArg ?? bakeThreads(availableParallelism(), sceneBytes, freemem())));
 
+// The meta pass reads the surfaces' textures (JPEG and WebP too): sharp decodes them, no larger than the bake keeps them.
+const { MAX_IMAGE_SIDE } = await src("plugins/lightmaps/editor/surfaceImages.ts");
+const { default: sharp } = await import("sharp");
+const decodeImage = async (bytes) => {
+  const { data, info } = await sharp(bytes).resize(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE, { fit: "inside", withoutEnlargement: true }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { width: info.width, height: info.height, data };
+};
+
 const pointAt = [];
 let last = 0;
 const started = Date.now();
@@ -185,6 +209,7 @@ const result = await bakeLightmaps({
   project: lightmapProject,
   meshVersion,
   core,
+  decodeImage,
   onProgress: (p) => {
     const now = Date.now();
     if (now - last < 15000 && p.done !== p.total) return;

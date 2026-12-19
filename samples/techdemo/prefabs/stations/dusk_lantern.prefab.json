@@ -53,7 +53,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:sphere",
-            "material": "asset:materials/dusk_lantern_glow.material.json"
+            "material": "asset:materials/dusk_lantern_glow.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -88,7 +89,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/dusk_lantern_iron.material.json"
+            "material": "asset:materials/dusk_lantern_iron.material.json",
+            "contributeGI": true
           }
         }
       ]

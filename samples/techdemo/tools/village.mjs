@@ -19,6 +19,7 @@ import sharp from "sharp";
 import { heightAt } from "./bay.mjs";
 import { REPO, SAMPLE } from "./lib.mjs";
 import { pbrMaps } from "./scenekit.mjs";
+import { staticGI } from "./staticGI.mjs";
 
 const FORMAT = "myco.scene@6";
 const D = Math.PI / 180;
@@ -65,7 +66,7 @@ const ref = (id) => ({ $node: id });
 const n = (id, name, parent, components, extra = {}) => ({ id, name, ...(parent ? { parent } : {}), components, ...extra });
 
 function prefab(rel, nodes, note) {
-  write(`prefabs/${rel}.prefab.json`, { format: FORMAT, nodes }, note);
+  write(`prefabs/${rel}.prefab.json`, { format: FORMAT, nodes: staticGI(nodes, (m) => materials.get(m)) }, note);
   return `prefabs/${rel}.prefab.json`;
 }
 

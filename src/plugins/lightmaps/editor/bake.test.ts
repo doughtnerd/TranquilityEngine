@@ -4,8 +4,9 @@
 // only its bounces; a light probe volume set to baked gets its `.lpv` from the tracer; the models it bakes get stored
 // lightmap UVs first (ADR 0695).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { decodePng } from "../../../engine/core/png";
-import { Assets, Engine, SceneManager } from "../../../engine/index";
+import { decodePng, encodePng } from "../../../engine/core/png";
+import { Assets, Engine, Quaternion, SceneManager } from "../../../engine/index";
+import { Terrain } from "../../../myco";
 import { Light, MeshRenderer } from "../../../engine/render/components";
 import { parseLightmaps, placementOf } from "../../../engine/render/lightmaps/format";
 import { decodeRGBD } from "../../../engine/render/lightmaps/rgbd";
@@ -173,6 +174,73 @@ describe("baking lightmaps (ADR 0690)", () => {
       setLightmapUvHost(null);
     }
   }, 60_000);
+
+  it("reflects and emits what a surface's textures draw, texel by texel (the meta pass)", async () => {
+    // A ceiling half a metre over the ground, facing it, emitting through a texture black on one half and white on the
+    // other; the sun can't reach past it. The ground under the white half is lit, under the black half barely.
+    const half = await encodePng({ width: 2, height: 1, channels: 4, depth: 8, data: new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255]) });
+    const glow = { format: "myco.material@1", shader: "lit", color: "#000000", emission: "#ffffff", emissionIntensity: 1, emissionMap: "asset:textures/half.png" };
+    const ceiling = node("ceiling", [{ type: "engine.MeshRenderer", data: { mesh: "builtin:plane", material: "asset:materials/glow.material.json", contributeGI: true } }], { position: [0, 0.5, 0], rotation: [1, 0, 0, 0] });
+    await open("baked", [ceiling], { "materials/glow.material.json": JSON.stringify(glow), "textures/half.png": half });
+    const result = await bakeLightmaps(options({ settings: { ...SETTINGS, samples: 64 } }));
+    expect(result.problems).toEqual([]);
+    const json = parseLightmaps(JSON.parse(file(`${FOLDER}/lightmaps.json`) as string)).file!;
+    const place = placementOf(json.renderers.ground, 0)!;
+    const png = await decodePng(file(`${FOLDER}/light-0.png`) as Uint8Array);
+    const at = (u: number) => {
+      const [sx, sy, ox, oy] = place.scaleOffset;
+      const x = Math.floor((u * sx + ox) * png.width), y = Math.floor((0.5 * sy + oy) * png.height);
+      const c = [0, 0, 0];
+      decodeRGBD(png.data, y * png.width + x, c);
+      return c[0]!;
+    };
+    const [a, b] = [at(0.2), at(0.8)];
+    expect(Math.max(a, b)).toBeGreaterThan(0.2);
+    expect(Math.max(a, b)).toBeGreaterThan(5 * Math.min(a, b));
+  });
+
+
+  it("traces a terrain that contributes GI: it shadows and bounces light, as Unreal's landscapes do", async () => {
+    // The ground plane shrunk to a metre and turned to face down a metre over a flat grey terrain lit by the sun: its
+    // light is what bounces off the terrain (all but the patch its own shadow darkens), none without it.
+    const terrain = (contributeGI: boolean) => node("land", [{ type: "engine.Terrain", data: { terrain: "asset:terrain/flat.terrain.json", contributeGI } }], { position: [-32, -1, -32] });
+    const files = { "terrain/flat.terrain.json": JSON.stringify({ format: "myco.terrain@1", size: [64, 64], height: 10, heightmap: "", splat: [], layers: [{ tint: "#808080" }] }) };
+    const bounce = async (contributeGI: boolean) => {
+      await open("baked", [terrain(contributeGI)], files);
+      const t = engine.world._componentsOfType(Terrain)[0]!;
+      for (let i = 0; i < 100 && !t.loaded; i++) await new Promise((r) => setTimeout(r, 5));
+      expect(t.loaded).toBe(true);
+      const plane = engine.world._componentsOfType(MeshRenderer)[0]!.node.transform!;
+      plane.rotation = Quaternion.fromEuler(Math.PI, 0, 0);
+      plane.scale = [0.1, 1, 0.1];
+      engine.step(1 / 60);
+      const result = await bakeLightmaps(options({ settings: { ...SETTINGS, texelsPerUnit: 16, samples: 128 } }));
+      expect(result.problems).toEqual([]);
+      const light = await middleTexel();
+      engine.dispose();
+      closeTestProject();
+      return light;
+    };
+    const without = await bounce(false), traced = await bounce(true);
+    expect(without).toBeLessThan(0.01);
+    // Grey #808080 (0.216 linear) under E/π = 2 reflects 0.43; the shadowed patch takes about a fifth of the view.
+    expect(traced).toBeGreaterThan(0.25);
+    expect(traced).toBeLessThan(0.45);
+  });
+
+
+  it("gives a renderer lit by the light probes no texels, but still has it shadow what's under it", async () => {
+    // A roof a metre over the ground, lit by the light probes: the ground under it is in its shadow, and it gets no
+    // lightmap of its own (Unity's Receive GI: Light Probes).
+    const roof = node("roof", [{ type: "engine.MeshRenderer", data: { mesh: "builtin:plane", contributeGI: true, receiveGI: "lightProbes" } }], { position: [0, 1, 0], scale: [0.4, 1, 0.4] });
+    await open("baked", [roof]);
+    const result = await bakeLightmaps(options());
+    expect(result.problems).toEqual([]);
+    expect(result.lightmapped).toBe(1);
+    expect(Object.keys(parseLightmaps(JSON.parse(file(`${FOLDER}/lightmaps.json`) as string)).file!.renderers)).toEqual(["ground"]);
+    expect(await middleTexel()).toBeLessThan(0.2);
+  });
+
 
   it("refuses a read-only project and stops when cancelled", async () => {
     await open();

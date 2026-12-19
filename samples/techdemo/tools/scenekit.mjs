@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import sharp from "sharp";
 import { SAMPLE } from "./lib.mjs";
+import { staticGI } from "./staticGI.mjs";
 
 export const FORMAT = "myco.scene@6";
 export const D = Math.PI / 180;
@@ -54,7 +55,7 @@ export class Tool {
   }
 
   prefab(rel, nodes, note) {
-    return this.write(`prefabs/${rel}.prefab.json`, { format: FORMAT, nodes }, note);
+    return this.write(`prefabs/${rel}.prefab.json`, { format: FORMAT, nodes: staticGI(nodes, (m) => this.materials.get(m)) }, note);
   }
 
   /** A material asset; `pbr` names an ambientCG set from prepare-assets (colour, normal, packed ARM; height for parallax). */

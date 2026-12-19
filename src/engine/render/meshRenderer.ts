@@ -79,6 +79,14 @@ export class MeshRenderer extends Component implements LodMember, FieldWriteObse
   @field(Number, { description: "Its share of lightmap texels, times the scene's texels per unit: 2 is twice as sharp, 0.5 half.", shownWhen: (t) => t.contributeGI === true })
   lightmapScale = 1;
   /**
+   * ADR 0690 as amended (2026-12-19; Unity's "Receive Global Illumination"): where a renderer that contributes GI gets
+   * its own baked light. `lightmaps`: texels of its own. `lightProbes`: none; it still shadows and bounces light in the
+   * bake, and is lit by the light probes, as a moving renderer is (for large or far things whose texels would cost
+   * more than they show: cliffs, distant rocks).
+   */
+  @field(String, { choices: ["lightmaps", "lightProbes"], description: "Where it gets its own baked light: lightmap texels of its own, or the light probes (it still shadows and bounces light in the bake). Light probes suit large or far things whose texels would cost more than they show.", shownWhen: (t) => t.contributeGI === true })
+  receiveGI: "lightmaps" | "lightProbes" = "lightmaps";
+  /**
    * ADR 0779 §5 (Godot's `sorting_offset`): metres taken off its distance to the camera when transparent draws sort back
    * to front. Positive draws it as if nearer (over the transparents just in front of it), negative as if farther. Opaque
    * draws ignore it.
