@@ -34,7 +34,7 @@ import.meta.glob("../../../samples/nightcity/scripts/**/*.ts", { eager: true });
 
 const SAMPLE = fileURLToPath(new URL("../../../samples/nightcity", import.meta.url));
 /** The size tripwire. Raise it with a reason in the sample's README (CLAUDE.md: gates are tripwires). */
-const SIZE_LIMIT_MB = 20;
+const SIZE_LIMIT_MB = 30;
 /** Code and text that need no licence entry. */
 const UNLICENSED = [/^scripts\//, /^tools\//, /^LICENSES\.md$/, /^CREDITS\.md$/, /^README\.md$/, /^project\.json$/, /^sample\.json$/];
 

@@ -405,3 +405,6 @@ licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See CR
 |---|---|---|---|---|
 | `models/RiggedFigure.glb` | [Rigged Figure](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/RiggedFigure) | Cesium (© 2017 Cesium) | CC BY 4.0 | copied unchanged from the tech demo: the walkers |
 | `models/RiggedFigure.glb.meta.json` | as above | Cesium (© 2017 Cesium) | CC BY 4.0 | import settings |
+| `models/RiggedFigure.glb.crowdclips` | baked from the above | Cesium (© 2017 Cesium) | CC BY 4.0 | the crowd bake's clip palettes (ADR 0786 §4.2) |
+| `models/RiggedFigure.glb.crowdvat` | baked from the above | Cesium (© 2017 Cesium) | CC BY 4.0 | the crowd bake's vertex animation |
+| `models/RiggedFigure.glb.crowdimpostor` | baked from the above | Cesium (© 2017 Cesium) | CC BY 4.0 | the crowd bake's animated impostors |

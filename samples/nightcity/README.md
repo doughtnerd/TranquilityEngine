@@ -156,7 +156,8 @@ The tools are run by hand and their output is committed:
 
 `src/engine/tests/nightcitySample.test.ts` checks that the scene loads headless without a warning, holds these
 counts, that walkers and signs follow the city's clock, that every art file is licensed, and that the folder stays under
-its 20 MB size tripwire.
+its 30 MB size tripwire. (Raised from 20 MB on 2026-12-18 for the walkers' crowd bakes, about 20 MB, most of it the
+18 MB animated-impostor atlas; the editor's crowd bake writes them and they are committed.)
 
 ## Licences
 
