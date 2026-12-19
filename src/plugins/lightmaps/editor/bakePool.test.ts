@@ -106,9 +106,9 @@ describe("the bake pool", () => {
     expect(stopped).toBe(1);
   });
 
-  it("takes a worker a core, as many as a quarter of the memory holds, and at least one", () => {
+  it("takes a worker a core, as many as half the memory holds, and at least one", () => {
     expect(bakeThreads(32, 10e6, null)).toBe(32);
-    expect(bakeThreads(32, 10e6, 1.2e9)).toBe(10); // 300 MB / 30 MB a worker
+    expect(bakeThreads(32, 10e6, 1.2e9)).toBe(15); // 600 MB / 40 MB a worker
     expect(bakeThreads(8, 1e9, 1e9)).toBe(1);
     expect(bakeThreads(0, 1, null)).toBe(1);
   });

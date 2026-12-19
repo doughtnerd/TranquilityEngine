@@ -28,6 +28,7 @@ import { Terrain } from "./Terrain";
 import { isTileKey, TileSet } from "./tiles";
 import type { TerrainData } from "./terrainData";
 import { renderSpace } from "../../../engine/render/renderOrigin";
+import { worldLightmaps, type LightmapSlot } from "../../../engine/render/lightmaps/worldLightmaps";
 
 type Casters = Parameters<NonNullable<BabylonFeature["casters"]>>[0];
 
@@ -38,6 +39,8 @@ export interface TerrainDrawingPort {
   setSplat(resolution: number, maps: readonly Uint8Array[]): void;
   setLayers(layers: readonly TerrainDrawLayer[], triplanarAngleDeg: number): void;
   setMatrix(m: ArrayLike<number> | null, offset?: number): void;
+  /** ADR 0808: the baked lightmap it draws with, or none. */
+  setLightmap(slot: LightmapSlot | null): void;
   setPatches(patches: TerrainDrawPatches, cells: number, skirt: (level: number) => number): void;
   setVisible(visible: boolean): void;
   setCastShadows(on: boolean): void;
@@ -142,6 +145,8 @@ export class TerrainRenderer implements BabylonFeature {
       this.upload(entry, data);
       const e = t.node.entity, m = t.node.transform ? renderSpace(world).matrix(world, e) : null, o = e * 16;
       entry.drawing.setMatrix(m, o);
+      // ADR 0808: its baked lightmap (Unreal's landscape lightmaps), while it takes part in baked lighting.
+      entry.drawing.setLightmap(t.contributeGI && t.receiveGI === "lightmaps" ? worldLightmaps(world).surfaceSlot(t.node) : null);
       const sel = entry.selection!;
       const shape = entry.shape;
       shape.tree = data.tree;

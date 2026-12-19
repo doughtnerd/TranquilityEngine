@@ -2,7 +2,10 @@
  * A terrain as baked lighting traces it (`engine/render/lightmaps/bakedSurfaceSource.ts`): its heightmap as a grid of
  * world-space triangles at a static-lighting level (every 2ᵏ-th sample, the coarsest no wider than the spacing asked
  * for; Unreal's landscape "static lighting LOD"), and per vertex its splat layers' weights averaged over the ground the
- * vertex stands for, with each layer's colour texture and tint. Pure.
+ * vertex stands for, with each layer's colour texture and tint, the local (x, z) its layers' textures repeat over
+ * and, when it receives a lightmap (ADR 0808), the lightmap UV (the heightmap's own: x and z over the size, as the
+ * terrain shader's) and its texels a side (one per heightmap cell at `lightmapScale` 1, Unreal's default Static
+ * Lighting Resolution of one texel per landscape quad). Pure.
  */
 import { parseHex, srgbToLinear } from "../../../engine/core/colorSpace";
 import type { BakedSurface, BakedSurfaceMaterial } from "../../../engine/render/lightmaps/bakedSurfaceSource";
@@ -18,7 +21,7 @@ function bakedTerrainStride(cells: number, cellSize: number, spacing: number): n
 }
 
 /** The terrain's surface for the bake, its local grid placed by `matrix` (column-major, 16, at `o`). */
-export function bakedTerrainSurface(settings: TerrainSettings, heights: Heightmap, splat: SplatMaps, matrix: ArrayLike<number>, o: number, spacing: number): BakedSurface {
+export function bakedTerrainSurface(settings: TerrainSettings, heights: Heightmap, splat: SplatMaps, matrix: ArrayLike<number>, o: number, spacing: number, lightmapScale: number | null = null): BakedSurface {
   const n = heights.resolution, cells = n - 1;
   const [sizeX, sizeZ] = settings.size;
   const stride = bakedTerrainStride(cells, Math.max(sizeX, sizeZ) / cells, spacing);
@@ -26,20 +29,26 @@ export function bakedTerrainSurface(settings: TerrainSettings, heights: Heightma
   const scale = settings.height / HEIGHT_MAX;
   const at = (i: number, j: number) => heights.data[Math.min(cells, j) * n + Math.min(cells, i)]! * scale;
   const m = (k: number) => matrix[o + k]!;
-  // Normals by the cofactor of the upper 3 × 3 (det · inverse transpose), the front kept under mirroring.
-  const c00 = m(5) * m(10) - m(6) * m(9), c01 = m(6) * m(8) - m(4) * m(10), c02 = m(4) * m(9) - m(5) * m(8);
-  const c10 = m(2) * m(9) - m(1) * m(10), c11 = m(0) * m(10) - m(2) * m(8), c12 = m(1) * m(8) - m(0) * m(9);
-  const c20 = m(1) * m(6) - m(2) * m(5), c21 = m(2) * m(4) - m(0) * m(6), c22 = m(0) * m(5) - m(1) * m(4);
-  const sign = m(0) * c00 + m(4) * c10 + m(8) * c20 < 0 ? -1 : 1;
+  // Normals by the cofactor matrix of the upper 3 × 3 (det · inverse transpose), the front kept under mirroring: `cRC`
+  // is the cofactor of row R, column C, and a normal is its rows times n.
+  const c00 = m(5) * m(10) - m(6) * m(9), c01 = m(2) * m(9) - m(1) * m(10), c02 = m(1) * m(6) - m(2) * m(5);
+  const c10 = m(6) * m(8) - m(4) * m(10), c11 = m(0) * m(10) - m(2) * m(8), c12 = m(2) * m(4) - m(0) * m(6);
+  const c20 = m(4) * m(9) - m(5) * m(8), c21 = m(1) * m(8) - m(0) * m(9), c22 = m(0) * m(5) - m(1) * m(4);
+  const sign = m(0) * c00 + m(4) * c01 + m(8) * c02 < 0 ? -1 : 1;
 
   const layers = settings.layers.length;
   const positions = new Float32Array(count * count * 3), normals = new Float32Array(count * count * 3);
   const weights = new Float32Array(count * count * Math.max(1, layers));
+  const uv = new Float32Array(count * count * 2), lightmapUv = new Float32Array(count * count * 2);
   const dx = sizeX / cells, dz = sizeZ / cells;
   for (let r = 0; r < count; r++) {
     for (let c = 0; c < count; c++) {
       const i = c * stride, j = r * stride, v = r * count + c;
       const x = i * dx, z = j * dz, y = at(i, j);
+      uv[v * 2] = x;
+      uv[v * 2 + 1] = z;
+      lightmapUv[v * 2] = i / cells;
+      lightmapUv[v * 2 + 1] = j / cells;
       positions[v * 3] = m(0) * x + m(4) * y + m(8) * z + m(12);
       positions[v * 3 + 1] = m(1) * x + m(5) * y + m(9) * z + m(13);
       positions[v * 3 + 2] = m(2) * x + m(6) * y + m(10) * z + m(14);
@@ -68,7 +77,8 @@ export function bakedTerrainSurface(settings: TerrainSettings, heights: Heightma
   });
   if (!materials.length) materials.push({ texture: "", tint: [1, 1, 1], tiling: 1 });
   else if (!layers) weights.fill(1);
-  return { positions, normals, indices, materials, weights };
+  const texels = lightmapScale !== null && lightmapScale > 0 && Number.isFinite(lightmapScale) ? Math.max(1, Math.round(cells * lightmapScale)) : 0;
+  return { positions, normals, indices, materials, weights, uv, ...(texels ? { lightmap: { uv: lightmapUv, texels } } : {}) };
 }
 
 /**

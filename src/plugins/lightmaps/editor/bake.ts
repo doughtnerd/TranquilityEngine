@@ -22,12 +22,13 @@ import type { GameObject } from "../../../engine/core/GameObject";
 import type { World } from "../../../engine/core/World";
 import type { MeshRenderer } from "../../../engine/render/components";
 import type { MaterialSettings } from "../../../engine/scene/material";
+import type { BakedSurfaceMaterial } from "../../../engine/render/lightmaps/bakedSurfaceSource";
 import { encodeDirections } from "../../../engine/render/lightmaps/directional";
 import { directionTextureName, formatLightmaps, LIGHTMAPS_FILE, lightTextureName, parseLightmaps, type LightmapAtlasEntry, type LightmapEntry, type LightmapPlacement, type LightmapsFile } from "../../../engine/render/lightmaps/format";
 import { applyScaleOffset, packCharts, uvChartStats, type LightmapChart } from "../../../engine/render/lightmaps/packing";
 import { decodeRGBD, encodeRGBD, rgbdScaleFor } from "../../../engine/render/lightmaps/rgbd";
 import type { LightmapSettings } from "../../../engine/render/lightmaps/settings";
-import { queueOf } from "../../../engine/render/renderQueue";
+import { isBlendedQueue, queueOf } from "../../../engine/render/renderQueue";
 import { resolveSurface, surfaceRule } from "../../../engine/render/surfaceRules";
 import { _reloadLightmaps } from "../../../engine/render/lightmaps/worldLightmaps";
 import { primeProbeVolumeFile, probeVolumeBakePath } from "../../../engine/render/probeVolume/files";
@@ -136,6 +137,8 @@ interface Piece {
   readonly colors?: Float32Array;
   /** Its chart's index in the packing, or -1. */
   chart: number;
+  /** Another static surface's (a Terrain's): its node key, its lightmap's texels a side when it gets one, and its per-vertex blend of materials for the meta pass. */
+  readonly surface?: { readonly key: string; readonly texels: number; readonly blend: { readonly weights: Float32Array; readonly surfaces: readonly number[] } };
 }
 
 /**
@@ -214,6 +217,28 @@ class MaterialTable {
 
   constructor(readonly images: SurfaceImages) {}
 
+  /**
+   * A static surface's material (a terrain layer): its tint times its texture, read over the surface's `uv` metres
+   * once every `tiling` of them; the constants its tint times the texture's mean.
+   */
+  layer(m: BakedSurfaceMaterial): Promise<number> {
+    const key = `layer:${m.texture}|${m.tint.join(",")}|${m.tiling}`;
+    let known = this.index.get(key);
+    if (!known) {
+      known = (async () => {
+        const map = await this.images.get(assetImage(m.texture), true);
+        const mean = map?.mean([0, 0, 0, 0]) ?? [1, 1, 1, 1];
+        const i = this.values.length / MATERIAL_FLOATS;
+        this.values.push(m.tint[0] * mean[0]!, m.tint[1] * mean[1]!, m.tint[2] * mean[2]!, 1, ...new Array<number>(MATERIAL_FLOATS - 4).fill(0));
+        const k = 1 / Math.max(m.tiling, 1e-3);
+        this.surfaces.push({ albedo: [m.tint[0], m.tint[1], m.tint[2], 1], emission: [0, 0, 0], unlit: false, albedoMap: map, emissionMap: null, tiling: [k, k], uvSet: 0 });
+        return i;
+      })();
+      this.index.set(key, known);
+    }
+    return known;
+  }
+
   /** An opaque, one-sided white material (a surface coloured by its vertices). */
   white(): number {
     if (this.whiteIndex < 0) {
@@ -243,16 +268,20 @@ class MaterialTable {
       albedoRef = assetImage(settings.texture);
       emissionRef = unlit ? null : assetImage(settings.emissionMap);
       tiling = [settings.tiling[0], settings.tiling[1]];
-      m[7] = queueOf(resolveSurface(surfaceRule(settings.alphaMode), { alpha: settings.color.a })) === "cutout" ? settings.alphaCutoff : 0;
+      const queue = queueOf(resolveSurface(surfaceRule(settings.alphaMode), { alpha: settings.color.a }));
+      m[7] = queue === "cutout" ? settings.alphaCutoff : 0;
       m[8] = settings.doubleSided ? 1 : 0;
+      m[9] = isBlendedQueue(queue) ? (unlit ? 2 : 1) : 0;
     } else {
       colors = surfaceColors(surface);
       unlit = surface.unlit === true;
       albedoRef = modelImage(surface.map);
       emissionRef = unlit ? null : modelImage(surface.emissiveMap);
       uvSet = surface.map?.uvSet ?? 0;
-      m[7] = queueOf(resolveSurface(surfaceRule(surface.alphaMode ?? "opaque"), { alpha: surface.opacity })) === "cutout" ? (surface.alphaCutoff ?? 0.5) : 0;
+      const queue = queueOf(resolveSurface(surfaceRule(surface.alphaMode ?? "opaque"), { alpha: surface.opacity }));
+      m[7] = queue === "cutout" ? (surface.alphaCutoff ?? 0.5) : 0;
       m[8] = surface.doubleSided ? 1 : 0;
+      m[9] = isBlendedQueue(queue) ? (unlit ? 2 : 1) : 0;
     }
     const [albedoMap, emissionMap] = await Promise.all([this.images.get(albedoRef, true), this.images.get(emissionRef, true)]);
     const meta: MetaSurface = { albedo: colors.albedo, emission: colors.emission, unlit, albedoMap, emissionMap, tiling, uvSet };
@@ -274,12 +303,13 @@ class MaterialTable {
 function toWorld(m: Float32Array, positions: Float32Array, normals: Float32Array | null): { positions: Float32Array; normals: Float32Array } {
   const n = positions.length / 3;
   const p = new Float32Array(n * 3), nn = new Float32Array(n * 3);
-  // The cofactor matrix of the upper 3 × 3 is det · inverse transpose: right for normals up to length.
+  // The cofactor matrix of the upper 3 × 3 is det · inverse transpose: right for normals up to length. `cRC` is the
+  // cofactor of row R, column C of [[a d g], [b e h], [c f i]] (the column-major matrix); a normal is its rows times n.
   const [a, b, c, d, e, f, g, h, i] = [m[0]!, m[1]!, m[2]!, m[4]!, m[5]!, m[6]!, m[8]!, m[9]!, m[10]!];
-  const c00 = e * i - f * h, c01 = f * g - d * i, c02 = d * h - e * g;
-  const c10 = c * h - b * i, c11 = a * i - c * g, c12 = b * g - a * h;
-  const c20 = b * f - c * e, c21 = c * d - a * f, c22 = a * e - b * d;
-  const sign = a * c00 + d * c10 + g * c20 < 0 ? -1 : 1;
+  const c00 = e * i - f * h, c01 = c * h - b * i, c02 = b * f - c * e;
+  const c10 = f * g - d * i, c11 = a * i - c * g, c12 = c * d - a * f;
+  const c20 = d * h - e * g, c21 = b * g - a * h, c22 = a * e - b * d;
+  const sign = a * c00 + d * c01 + g * c02 < 0 ? -1 : 1;
   for (let v = 0; v < n; v++) {
     const x = positions[v * 3]!, y = positions[v * 3 + 1]!, z = positions[v * 3 + 2]!;
     p[v * 3] = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!;
@@ -362,23 +392,21 @@ const SURFACE_SPACING = 2;
 
 /**
  * The other static surfaces (`bakedSurfaceSource.ts`) as pieces that shadow and bounce light: each vertex coloured by
- * its blend of materials, each material its tint times its texture's mean (the rule meshes' constants follow).
+ * its blend of materials, each material its tint times its texture's mean (the rule meshes' constants follow). One that
+ * receives a lightmap (ADR 0808) gets a chart of the size it asks for, and its texels read its materials' textures
+ * (the meta pass's blend), as a lightmapped mesh's read its own.
  */
 async function surfacePieces(surfaces: readonly StaticSurface[], table: MaterialTable, problems: string[]): Promise<Piece[]> {
   const out: Piece[] = [];
-  for (const { source } of surfaces) {
+  for (const { source, key } of surfaces) {
     const surface = source.bakedSurface(SURFACE_SPACING);
     if (!surface) {
       problems.push(`"${source.node.name}" hasn't loaded, so it was left out of the bake.`);
       continue;
     }
     const k = surface.materials.length;
-    const albedos = await Promise.all(
-      surface.materials.map(async (m) => {
-        const mean = (await table.images.get(assetImage(m.texture), true))?.mean([0, 0, 0, 0]) ?? [1, 1, 1, 1];
-        return [m.tint[0] * mean[0]!, m.tint[1] * mean[1]!, m.tint[2] * mean[2]!] as const;
-      }),
-    );
+    const layers = await Promise.all(surface.materials.map((m) => table.layer(m)));
+    const albedos = layers.map((i) => [table.values[i * MATERIAL_FLOATS]!, table.values[i * MATERIAL_FLOATS + 1]!, table.values[i * MATERIAL_FLOATS + 2]!] as const);
     const n = surface.positions.length / 3;
     const colors = new Float32Array(n * 4);
     for (let v = 0; v < n; v++) {
@@ -388,7 +416,20 @@ async function surfacePieces(surfaces: readonly StaticSurface[], table: Material
       }
       colors[v * 4 + 3] = 1;
     }
-    out.push({ renderer: null, mesh: 0, positions: surface.positions, normals: surface.normals, uv0: null, uv2: null, indices: surface.indices, materials: new Uint32Array(surface.indices.length / 3).fill(table.white()), colors, chart: -1 });
+    const lit = surface.lightmap && surface.lightmap.texels > 0 ? surface.lightmap : null;
+    out.push({
+      renderer: null,
+      mesh: 0,
+      positions: surface.positions,
+      normals: surface.normals,
+      uv0: lit ? (surface.uv ?? null) : null,
+      uv2: lit ? lit.uv : null,
+      indices: surface.indices,
+      materials: new Uint32Array(surface.indices.length / 3).fill(table.white()),
+      colors,
+      chart: -1,
+      ...(lit ? { surface: { key, texels: lit.texels, blend: { weights: surface.weights, surfaces: layers } } } : {}),
+    });
   }
   return out;
 }
@@ -425,7 +466,7 @@ function metaPass(pieces: readonly Piece[], packing: { readonly atlases: readonl
     for (const p of pieces) {
       const place = p.chart >= 0 ? packing.placements[p.chart]! : null;
       if (!place || place.atlas !== atlas || !p.uv2) continue;
-      meshes.push({ atlasUv: applyScaleOffset(p.uv2, place.scaleOffset), uv0: p.uv0, uv1: p.uv2, indices: p.indices, surfaces: p.materials });
+      meshes.push({ atlasUv: applyScaleOffset(p.uv2, place.scaleOffset), uv0: p.uv0, uv1: p.uv2, indices: p.indices, surfaces: p.materials, ...(p.surface ? { blend: p.surface.blend } : {}) });
     }
     return { atlas, width, height, ...rasterizeMeta(width, height, meshes, surfaces) };
   });
@@ -469,13 +510,17 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
   pieces.push(...(await surfacePieces(inputs.surfaces, table, problems)));
   if (signal?.aborted) throw abortError();
 
-  // One chart per lightmapped mesh.
+  // One chart per lightmapped mesh, and one per static surface that receives a lightmap (the size it asks for).
   const charts: LightmapChart[] = [];
   for (const p of pieces) {
     if (!p.uv2) continue;
-    if (!p.renderer) continue;
-    p.chart = charts.length;
-    charts.push({ id: `${p.renderer.key}#${p.mesh}`, ...uvChartStats(p.uv2, p.indices), surfaceArea: surfaceArea(p.positions, p.indices), lightmapScale: p.renderer.renderer.lightmapScale });
+    if (p.renderer) {
+      p.chart = charts.length;
+      charts.push({ id: `${p.renderer.key}#${p.mesh}`, ...uvChartStats(p.uv2, p.indices), surfaceArea: surfaceArea(p.positions, p.indices), lightmapScale: p.renderer.renderer.lightmapScale });
+    } else if (p.surface) {
+      p.chart = charts.length;
+      charts.push({ id: `${p.surface.key}#surface`, uvBounds: [0, 0, 1, 1], surfaceArea: 1, texelsPerUv: p.surface.texels });
+    }
   }
   const packing = charts.length ? packCharts(charts, { texelsPerUnit: settings.texelsPerUnit, maxAtlasSize: settings.maxAtlasSize }) : { atlases: [], placements: [], problems: [] };
   problems.push(...packing.problems);
@@ -537,6 +582,10 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
     }
     if (!list.some(Boolean)) continue;
     renderers[s.key] = count === 1 ? list[0]! : { meshes: list };
+  }
+  for (const p of pieces) {
+    const place = p.surface && p.chart >= 0 ? packing.placements[p.chart]! : null;
+    if (place) renderers[p.surface!.key] = { atlas: place.atlas, scaleOffset: place.scaleOffset };
   }
   const file: LightmapsFile = { settings, inputHash: inputs.inputHash, atlases, renderers };
 

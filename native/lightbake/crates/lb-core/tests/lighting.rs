@@ -1,5 +1,5 @@
 //! Lightmap texels against analytic answers: furnaces, a point light, a directional light, a spot cone, a range
-//! window, a rectangle light, and an occluder's shadow.
+//! window, a rectangle light, an occluder's shadow, and a translucent one's coloured shadow.
 mod common;
 use common::{ground_texel, material, Builder};
 use lb_core::atlas::{MASK_COVERED, MASK_PADDING};
@@ -399,4 +399,41 @@ fn a_bounces_only_light_lights_what_the_texel_sees_but_not_the_texel() {
         "baked − mixed = direct: {} vs {d}",
         tb - tm
     );
+}
+
+#[test]
+fn a_translucent_sheet_filters_the_light_by_lightmass_transmission() {
+    // A sheet over the ground, half opaque and reddish, between it and a sun straight overhead: the ground under it
+    // gets the sun times lerp(1, base colour, opacity) per crossing (Lightmass's coloured translucent shadows), and
+    // the sheet doesn't bounce. Unlit, the base colour is its emission.
+    for (unlit, base) in [(false, [0.8, 0.2, 0.1]), (true, [0.3, 0.6, 0.9])] {
+        let mut s = Builder::new();
+        let ground = s.add_material(material([0.5; 3], [0.0; 3], false));
+        let mut glass = if unlit {
+            material([0.0; 3], base, true)
+        } else {
+            material(base, [0.0; 3], true)
+        };
+        glass[3] = 0.5;
+        glass[9] = if unlit { 2.0 } else { 1.0 };
+        let glass = s.add_material(glass);
+        s.ground(1.0, ground);
+        s.quad(
+            [-5.0, 1.0, -5.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 0.0, 10.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0],
+            [1.0, 1.0],
+            glass,
+            lb_core::NOT_LIGHTMAPPED,
+        );
+        s.directional_light([0.0, -1.0, 0.0], [2.0; 3], 0.0);
+        let r = bake(&s.scene(), 0, 4, 4, 2, false);
+        let t = texel(&r, 1, 2); // off the sheet's diagonal, where a ray would cross both its triangles
+        for c in 0..3 {
+            let expect = 2.0 * (1.0 + (base[c] - 1.0) * 0.5);
+            assert!(close(t[c], expect, 1e-4), "unlit {unlit}: {t:?}");
+        }
+    }
 }

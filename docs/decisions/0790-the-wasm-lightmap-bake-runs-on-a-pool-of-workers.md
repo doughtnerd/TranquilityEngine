@@ -30,8 +30,9 @@ We will run the wasm bake on a pool of workers, each with its own copy of the sc
   of kind `"wasm"`. Every worker makes the job; the next free worker traces the next tile; the first worker (the owner)
   stores every tile and finishes the atlas (denoise, seams, dilation). Progress is per tile; an abort stops each worker
   at its current tile; a failed worker fails the bake and halts the others.
-- **Threads:** `bakeThreads(cores, sceneBytes, memory)`: one a core, no more than a quarter of the memory holds at
-  three scene copies each, at least one. The browser takes `hardwareConcurrency − 1` and `deviceMemory`; the command
+- **Threads:** `bakeThreads(cores, sceneBytes, memory)`: one a core, no more than half the memory holds at
+  four blobs' worth each (measured 3.4 on the tech demo; a quarter at three was 14 of 32 cores there, amended
+  2026-12-19 with ADR 0808), at least one. The browser takes `hardwareConcurrency − 1` and `deviceMemory`; the command
   takes `availableParallelism()` and `freemem()`, and `--threads N` overrides.
 - **Hosts:** the browser editor starts module Workers on `bakePoolWorker.ts` (`bakeBackend.ts` picks native, the pool
   or inline wasm); `tools/bake-lightmaps.mjs` starts Node worker threads on `tools/bake-lightmaps-worker.mjs` and passes

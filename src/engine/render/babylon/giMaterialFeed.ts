@@ -6,8 +6,8 @@
  *
  * **A row's colours** (`render/gi/materialColors.ts`, the rule the lightmap baker uses): per geometry group of the row's
  * mesh, the material its slot draws (the slot's material asset, with a script's `Material` values over it, or the
- * model's own material) times the mean of its albedo and emission textures; the groups mixed by triangle area. Terrain
- * rows take `TERRAIN_ALBEDO` (the terrain's layers aren't read yet).
+ * model's own material) times the mean of its albedo and emission textures; the groups mixed by triangle area. A terrain
+ * row takes its layers' mean colour (`gi/terrainAlbedo.ts`, `GiRowSource.rowAlbedo`); a free row, `TERRAIN_ALBEDO`.
  *
  * **When a row is worked out again:** when its renderer or mesh changes, when a slot's material asset path changes, when
  * a `Material` it draws changes (`_version`: a script making a sign flicker), when a texture's mean arrives, or when a
@@ -33,7 +33,7 @@ import { beginMeshLookups, DEFAULT_SLOT, endMeshLookups, meshesIfLoaded, type Mo
 import { Color } from "../../core/color";
 import { srgbToLinear } from "../../core/colorSpace";
 
-/** A terrain row's albedo (linear): a mid-dark ground until terrain layers are read. To tune. */
+/** A free row's albedo (linear), and a terrain's until its layers' colour is known: a mid-dark ground. */
 export const TERRAIN_ALBEDO = 0.25;
 /** The side images are drawn at to average them. */
 const MEAN_SIZE = 16;
@@ -42,6 +42,8 @@ const MEAN_SIZE = 16;
 export interface GiRowSource {
   readonly rowRenderer: readonly (MeshRenderer | null)[];
   readonly rowMesh: readonly number[];
+  /** A terrain row's colour (linear RGB), null or absent for the stand-in. */
+  readonly rowAlbedo?: readonly (readonly number[] | null)[];
   readonly rowsVersion: number;
 }
 
@@ -143,6 +145,8 @@ export class GiMaterialFeed {
   private readonly rowRenderer: (MeshRenderer | null)[] = [];
   private readonly rowMesh: number[] = [];
   private readonly rowStamp: number[] = [];
+  /** Per renderer-less row: the terrain colour it was set to. */
+  private readonly rowAlbedo: (readonly number[] | null)[] = [];
   private rowsVersion = -1;
   private meansSeen = -1;
   private assetsSeen = -1;
@@ -190,14 +194,16 @@ export class GiMaterialFeed {
           const r = rows.rowRenderer[row] ?? null;
           const mesh = rows.rowMesh[row] ?? -1;
           const same = this.rowRenderer[row] === r && this.rowMesh[row] === mesh;
-          if (same && !every) continue;
           if (!r) {
-            if (this.rowRenderer[row] !== null) {
+            const color = rows.rowAlbedo?.[row] ?? null;
+            if (this.rowRenderer[row] !== null || this.rowAlbedo[row] !== color) {
               this.remember(row, null, -1, 0);
-              this.table.set(row, TERRAIN, 1, BLACK);
+              this.rowAlbedo[row] = color;
+              this.table.set(row, color ?? TERRAIN, 1, BLACK);
             }
             continue;
           }
+          if (same && !every) continue;
           const state = this.check(r);
           if (!same) this.own(state, row);
           if (!all && same && this.rowStamp[row] === state.stamp) continue;
@@ -301,6 +307,7 @@ export class GiMaterialFeed {
     this.rowRenderer[row] = r;
     this.rowMesh[row] = mesh;
     this.rowStamp[row] = stamp;
+    if (r) this.rowAlbedo[row] = null;
   }
 
   /** `r`'s state, checked once a frame: its stamp moves when its mesh, slot paths or drawn Materials changed. */

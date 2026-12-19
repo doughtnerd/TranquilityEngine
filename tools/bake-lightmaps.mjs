@@ -9,7 +9,7 @@
 //   model it bakes whose sidecar says `lightmapUVs: "auto"` (`<model>.lightmapuv` beside the model, ADR 0695 as amended;
 //   generated inline with the xatlas the editor's import worker runs, only where missing or stale), as the editor does.
 // - The tracing runs on a pool of worker threads (ADR 0790, `bakePool.ts`, `bake-lightmaps-worker.mjs`): one per core
-//   (`os.availableParallelism()`) while a quarter of the free memory holds their scene copies; `--threads N` sets it.
+//   (`os.availableParallelism()`) while half the free memory holds their scene copies (ADR 0808); `--threads N` sets it.
 //   The texels are the ones one thread bakes.
 // - `--uvs` only stores those lightmap UVs (no bake), so a project can commit them before or without a bake.
 // - The settings are the scene file's `settings.lightmapping` (the Lighting panel's), and a mesh's data version for the

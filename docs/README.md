@@ -769,6 +769,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0805](decisions/0805-probe-volume-readers-mark-their-views.md) | The probe volumes' readers mark their views | Proposed (built, awaiting acceptance) |
 | [0806](decisions/0806-skinning-dispatches-once-a-frame.md) | Skinning dispatches once a frame | Proposed (built, awaiting acceptance) |
 | [0807](decisions/0807-bakes-read-textures-terrain-and-probe-lit-static-geometry.md) | Bakes read textures per texel, trace the terrain, and let static geometry be lit by probes | Proposed (built, awaiting acceptance) |
+| [0808](decisions/0808-bakes-run-faster-and-match-lightmass-on-normals-translucency-and-landscapes.md) | Bakes run faster, and match Lightmass on normals, translucency and landscapes | Proposed (built, awaiting acceptance) |
 | [0683](decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md) | Data components hold references to nodes and their components: `ref(GameObject)` / `ref(Hud)`, stored as slot + generation (8 bytes), read as the node or its component or null; same World only; saved as `{"$node"}`, replicated as ghost ids; not a general object handle | Proposed |
 
 ## Working with decisions

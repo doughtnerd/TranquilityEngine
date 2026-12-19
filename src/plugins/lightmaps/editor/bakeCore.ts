@@ -39,7 +39,9 @@ export const TexelMask = { padding: 0, covered: 1, insideGeometry: 2 } as const;
  * - `triangles`: 2 per triangle, `[material, atlas]` (atlas {@link NOT_LIGHTMAPPED}: occludes and bounces only).
  * - `vertexColors` (optional): RGBA per vertex, multiplying the material's albedo and alpha.
  * - `materials`: {@link MATERIAL_FLOATS} each: `albedo r, g, b, alpha, emission r, g, b (radiance), alpha cutoff
- *   (> 0: alpha-tested), two-sided (0/1), 0, 0, 0`. A one-sided material's back face absorbs.
+ *   (> 0: alpha-tested), two-sided (0/1), translucent (0; 1 blended, filtering by its albedo; 2 blended and unlit, by
+ *   its emission), 0, 0`. A one-sided material's back face absorbs; a translucent one lets rays through times
+ *   Lightmass's transmission `lerp(1, base colour, opacity)`.
  * - `lights`: {@link LIGHT_FLOATS} each: `[0] type ({@link LightType}), [1–3] colour × intensity, [4–6] position,
  *   [7–9] direction it shines (node +Z), [10–12] area light width axis (node +X; a tube's axis), [13] range
  *   (0 = unlimited), [14] point/spot emitter radius in metres or directional angular radius in radians, [15] spot

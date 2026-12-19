@@ -20,8 +20,10 @@
 //!   texture give its colour times the texel.
 //! - `vertex_colors` (optional, may be empty): 4 floats per vertex, RGBA, multiplying the material's albedo and alpha.
 //! - `materials`: [`MATERIAL_FLOATS`] per material: `albedo r, g, b, alpha, emission r, g, b, alpha cutoff, two-sided
-//!   (0 or 1), 0, 0, 0`. Emission is radiance. A cutoff above 0 makes the material alpha-tested: a point whose alpha
-//!   is below it lets rays through. A one-sided material's back face absorbs (and counts as a back-face hit for
+//!   (0 or 1), translucent (0, 1 or 2), 0, 0`. Emission is radiance. A cutoff above 0 makes the material alpha-tested: a
+//!   point whose alpha is below it lets rays through. A translucent material (blended) neither stops nor reflects
+//!   rays: they pass through filtered by its transmission, Lightmass's `lerp(1, base colour, opacity)` per surface
+//!   crossed, the base colour its albedo (1) or, unlit, its emission (2). A one-sided material's back face absorbs (and counts as a back-face hit for
 //!   validity); a two-sided one reflects from both faces.
 //! - `lights`: [`LIGHT_FLOATS`] per light, see [`Light`] for the fields.
 //! - The environment: an equirectangular map of radiance, 3 floats per pixel, `env_width × env_height`, row 0 at the
@@ -63,6 +65,8 @@ pub struct Material {
     pub emission: Vec3,
     pub cutoff: f32,
     pub two_sided: bool,
+    /// 0 opaque or cutout; 1 translucent, filtering by its albedo; 2 translucent and unlit, filtering by its emission.
+    pub translucent: u8,
 }
 
 /// A light, decoded from its [`LIGHT_FLOATS`] floats:
@@ -303,8 +307,10 @@ pub struct Scene {
     pub(crate) textures: Vec<Option<MaterialTexture>>,
     /// The ray offset off surfaces ([`epsilon_for`]).
     pub(crate) epsilon: f32,
-    /// Whether any material is alpha-tested (else traversal skips the cutout callback's work).
+    /// Whether any material is alpha-tested or translucent (else traversal skips the callback's work).
     has_cutout: bool,
+    /// Whether any material is translucent (else shadow rays skip collecting transmission).
+    pub(crate) has_translucent: bool,
 }
 
 /// The ray offset off surfaces (also the seams' and texel insets' scale): a few float steps at the scene's farthest
@@ -427,6 +433,7 @@ impl Scene {
                 emission: Vec3::new(m[4], m[5], m[6]),
                 cutoff: m[7],
                 two_sided: m[8] != 0.0,
+                translucent: m[9].clamp(0.0, 2.0) as u8,
             })
             .collect();
         let lights = input
@@ -448,7 +455,8 @@ impl Scene {
         };
         let bvh = Bvh::build(&positions, &indices);
         let epsilon = epsilon_for(&bvh.bounds());
-        let has_cutout = materials.iter().any(|m| m.cutoff > 0.0);
+        let has_translucent = materials.iter().any(|m| m.translucent != 0);
+        let has_cutout = has_translucent || materials.iter().any(|m| m.cutoff > 0.0);
         let textures = materials.iter().map(|_| None).collect();
         Ok(Scene {
             positions,
@@ -469,6 +477,7 @@ impl Scene {
             textures,
             epsilon,
             has_cutout,
+            has_translucent,
         })
     }
 
@@ -709,17 +718,39 @@ impl Scene {
         (albedo, alpha, mat.emission)
     }
 
-    /// Whether the hit is solid (not cut out by its material's alpha test).
+    /// Whether the hit is solid: neither cut out by its material's alpha test nor translucent.
     #[inline]
     pub(crate) fn solid(&self, hit: &Hit) -> bool {
         if !self.has_cutout {
             return true;
         }
         let mat = &self.materials[self.material_index(hit)];
+        if mat.translucent != 0 {
+            return false;
+        }
         if mat.cutoff <= 0.0 {
             return true;
         }
         self.surface(hit).1 >= mat.cutoff
+    }
+
+    /// The light a translucent hit lets through (Lightmass: `lerp(1, base colour, opacity)`), none for a solid one.
+    pub(crate) fn transmission(&self, hit: &Hit) -> Option<Vec3> {
+        let mat = &self.materials[self.material_index(hit)];
+        if mat.translucent == 0 {
+            return None;
+        }
+        let (albedo, alpha, emission) = self.surface(hit);
+        if mat.cutoff > 0.0 && alpha < mat.cutoff {
+            return Some(Vec3::ONE);
+        }
+        let base = if mat.translucent == 2 {
+            emission
+        } else {
+            albedo
+        };
+        let a = alpha.clamp(0.0, 1.0);
+        Some(Vec3::ONE + (base - Vec3::ONE) * a)
     }
 
     #[inline]

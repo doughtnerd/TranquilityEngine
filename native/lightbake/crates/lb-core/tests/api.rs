@@ -207,10 +207,14 @@ fn tiles_traced_by_other_bakes_finish_like_one_bake() {
     for t in 0..tiles {
         one.bake_tile(&scene, t);
     }
-    let workers = [AtlasBake::new(&scene, settings()).unwrap(), AtlasBake::new(&scene, settings()).unwrap()];
+    let workers = [
+        AtlasBake::new(&scene, settings()).unwrap(),
+        AtlasBake::new(&scene, settings()).unwrap(),
+    ];
     let mut kept = AtlasBake::new(&scene, settings()).unwrap();
     for t in (0..tiles).rev() {
-        kept.store_bytes(&workers[t % 2].trace_tile(&scene, t).to_bytes()).unwrap();
+        kept.store_bytes(&workers[t % 2].trace_tile(&scene, t).to_bytes())
+            .unwrap();
     }
     assert!(kept.complete());
     let (a, b) = (one.finish(&scene), kept.finish(&scene));
@@ -227,13 +231,22 @@ fn a_tile_that_isnt_this_atlas_is_refused() {
     let worker = AtlasBake::new(&scene, settings()).unwrap();
     let mut kept = AtlasBake::new(&scene, settings()).unwrap();
     let bytes = worker.trace_tile(&scene, 0).to_bytes();
-    assert!(matches!(kept.store_bytes(&bytes[..bytes.len() - 4]), Err(BakeError::Length(_))));
+    assert!(matches!(
+        kept.store_bytes(&bytes[..bytes.len() - 4]),
+        Err(BakeError::Length(_))
+    ));
     let mut bad_magic = bytes.clone();
     bad_magic[0] ^= 1;
-    assert!(matches!(kept.store_bytes(&bad_magic), Err(BakeError::Length(_))));
+    assert!(matches!(
+        kept.store_bytes(&bad_magic),
+        Err(BakeError::Length(_))
+    ));
     let mut unknown = bytes.clone();
     unknown[4..8].copy_from_slice(&(kept.tile_count() as u32).to_le_bytes());
-    assert!(matches!(kept.store_bytes(&unknown), Err(BakeError::Index(_))));
+    assert!(matches!(
+        kept.store_bytes(&unknown),
+        Err(BakeError::Index(_))
+    ));
     // Tile 0's texels presented as another tile's: outside that tile.
     let mut moved = bytes.clone();
     moved[4..8].copy_from_slice(&1u32.to_le_bytes());

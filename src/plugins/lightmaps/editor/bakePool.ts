@@ -221,10 +221,10 @@ export function pooledBakeCore(start: () => PoolWorker, threads: (sceneBytes: nu
 
 /**
  * How many workers a bake of a scene whose packed blob is `sceneBytes` gets: one per core in `cores`, but no more than
- * a quarter of `memoryBytes` (when known) holds at about three scene copies a worker (the scene, its BVH, an atlas's
- * texels). At least one.
+ * half of `memoryBytes` (when known) holds at four blobs' worth a worker (the blob copied in, the scene and its BVH,
+ * an atlas's texels: 3.4 on the tech demo, 2026-12-19). At least one.
  */
 export function bakeThreads(cores: number, sceneBytes: number, memoryBytes: number | null): number {
-  const byMemory = memoryBytes === null ? Infinity : Math.floor(memoryBytes / 4 / Math.max(1, sceneBytes * 3));
+  const byMemory = memoryBytes === null ? Infinity : Math.floor(memoryBytes / 2 / Math.max(1, sceneBytes * 4));
   return Math.max(1, Math.min(Math.floor(cores), byMemory));
 }

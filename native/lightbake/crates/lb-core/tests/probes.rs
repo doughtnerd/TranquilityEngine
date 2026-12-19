@@ -107,12 +107,20 @@ fn probe_tiles_traced_by_other_bakes_finish_like_one_bake() {
     s.uniform_env([1.0, 0.5, 0.25]);
     let scene = s.scene();
     // 40 probes: three tiles, the last short.
-    let positions: Vec<f32> = (0..40).flat_map(|i| [i as f32 * 0.1 - 2.0, 0.5, (i % 7) as f32 * 0.3 - 1.0]).collect();
-    let settings = ProbeSettings { samples: 64, bounces: 2, seed: 9 };
+    let positions: Vec<f32> = (0..40)
+        .flat_map(|i| [i as f32 * 0.1 - 2.0, 0.5, (i % 7) as f32 * 0.3 - 1.0])
+        .collect();
+    let settings = ProbeSettings {
+        samples: 64,
+        bounces: 2,
+        seed: 9,
+    };
     let worker = ProbeBake::new(&positions, settings).unwrap();
     let mut kept = ProbeBake::new(&positions, settings).unwrap();
     assert_eq!(kept.tile_count(), 3);
-    let tiles: Vec<Vec<u8>> = (0..3).map(|t| worker.trace_tile(&scene, t).to_bytes()).collect();
+    let tiles: Vec<Vec<u8>> = (0..3)
+        .map(|t| worker.trace_tile(&scene, t).to_bytes())
+        .collect();
     assert!(kept.store_bytes(&tiles[2][..tiles[2].len() - 4]).is_err());
     let mut wrong = tiles[2].clone();
     wrong[4..8].copy_from_slice(&0u32.to_le_bytes()); // the short tile's probes as a full tile's

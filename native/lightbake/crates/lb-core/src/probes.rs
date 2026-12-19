@@ -43,7 +43,8 @@ impl ProbeTile {
     /// The tile as bytes, little-endian: [`PROBE_TILE_MAGIC`], index, probe count, rays (2 words), then
     /// [`PROBE_FLOATS`] floats per probe. Another bake of the same probes keeps it with [`ProbeBake::store_bytes`].
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity((PROBE_TILE_HEADER_WORDS + self.values.len() * PROBE_FLOATS) * 4);
+        let mut out =
+            Vec::with_capacity((PROBE_TILE_HEADER_WORDS + self.values.len() * PROBE_FLOATS) * 4);
         let mut word = |w: u32| out.extend_from_slice(&w.to_le_bytes());
         word(PROBE_TILE_MAGIC);
         word(self.index as u32);
@@ -123,7 +124,14 @@ impl ProbeBake {
     /// Keeps a tile another bake of the same probes and settings traced ([`ProbeTile::to_bytes`]). Refuses bytes that
     /// aren't one of its tiles: a bad header or length, an unknown tile, or the wrong number of probes for it.
     pub fn store_bytes(&mut self, bytes: &[u8]) -> Result<(), BakeError> {
-        let word = |k: usize| u32::from_le_bytes([bytes[k * 4], bytes[k * 4 + 1], bytes[k * 4 + 2], bytes[k * 4 + 3]]);
+        let word = |k: usize| {
+            u32::from_le_bytes([
+                bytes[k * 4],
+                bytes[k * 4 + 1],
+                bytes[k * 4 + 2],
+                bytes[k * 4 + 3],
+            ])
+        };
         if bytes.len() < PROBE_TILE_HEADER_WORDS * 4 || word(0) != PROBE_TILE_MAGIC {
             return Err(BakeError::Length("probe tile"));
         }
@@ -138,10 +146,18 @@ impl ProbeBake {
             return Err(BakeError::Length("probe tile"));
         }
         let values = (0..count)
-            .map(|p| std::array::from_fn(|n| f32::from_bits(word(PROBE_TILE_HEADER_WORDS + p * PROBE_FLOATS + n))))
+            .map(|p| {
+                std::array::from_fn(|n| {
+                    f32::from_bits(word(PROBE_TILE_HEADER_WORDS + p * PROBE_FLOATS + n))
+                })
+            })
             .collect();
         let rays = word(3) as u64 | (word(4) as u64) << 32;
-        self.store(ProbeTile { index, values, rays });
+        self.store(ProbeTile {
+            index,
+            values,
+            rays,
+        });
         Ok(())
     }
 
@@ -202,7 +218,7 @@ impl ProbeBake {
                 .zip(&scene.bounce_only)
                 .filter(|(_, &b)| !b)
             {
-                if let Some(ls) = scene.sample_light(light, p, Vec3::ZERO, &mut ctx) {
+                if let Some(ls) = scene.sample_light(light, p, Vec3::ZERO, Vec3::ZERO, &mut ctx) {
                     add(&mut c0, &mut c1, ls.value * 0.25, ls.value * 0.5, ls.dir);
                 }
             }

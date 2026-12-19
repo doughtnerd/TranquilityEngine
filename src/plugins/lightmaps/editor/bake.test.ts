@@ -203,7 +203,7 @@ describe("baking lightmaps (ADR 0690)", () => {
   it("traces a terrain that contributes GI: it shadows and bounces light, as Unreal's landscapes do", async () => {
     // The ground plane shrunk to a metre and turned to face down a metre over a flat grey terrain lit by the sun: its
     // light is what bounces off the terrain (all but the patch its own shadow darkens), none without it.
-    const terrain = (contributeGI: boolean) => node("land", [{ type: "engine.Terrain", data: { terrain: "asset:terrain/flat.terrain.json", contributeGI } }], { position: [-32, -1, -32] });
+    const terrain = (contributeGI: boolean) => node("land", [{ type: "engine.Terrain", data: { terrain: "asset:terrain/flat.terrain.json", contributeGI, receiveGI: "lightProbes" } }], { position: [-32, -1, -32] });
     const files = { "terrain/flat.terrain.json": JSON.stringify({ format: "myco.terrain@1", size: [64, 64], height: 10, heightmap: "", splat: [], layers: [{ tint: "#808080" }] }) };
     const bounce = async (contributeGI: boolean) => {
       await open("baked", [terrain(contributeGI)], files);
@@ -228,6 +228,69 @@ describe("baking lightmaps (ADR 0690)", () => {
     expect(traced).toBeLessThan(0.45);
   });
 
+
+  it("lights a turned mesh on the side its normals face in the world", async () => {
+    // The ground turned 60° about x (facing up and toward +z) and the sun shining straight at that face: E/π = 2 there.
+    // Normals turned the other way (by the matrix's inverse rather than its inverse transpose) would face away from it.
+    await open();
+    const lights = engine.world._componentsOfType(Light);
+    lights[0]!.node.transform!.rotation = Quaternion.fromEuler((150 * Math.PI) / 180, 0, 0);
+    engine.world._componentsOfType(MeshRenderer)[0]!.node.transform!.rotation = Quaternion.fromEuler(Math.PI / 3, 0, 0);
+    engine.step(1 / 60);
+    const result = await bakeLightmaps(options());
+    expect(result.problems).toEqual([]);
+    expect(await middleTexel()).toBeCloseTo(2, 1);
+  });
+
+  it("gives a terrain that receives GI a lightmap of its own, its texels a heightmap cell times its scale, under its node's key", async () => {
+    // A flat terrain under the sun, a metre below the ground plane: its lightmap holds the sun's E/π = 2 in the open and
+    // a slab's shadow under it; set to the light probes it gets none.
+    const files = { "terrain/flat.terrain.json": JSON.stringify({ format: "myco.terrain@1", size: [64, 64], height: 10, heightmap: "", splat: [], layers: [{ tint: "#808080" }] }) };
+    const bake = async (receiveGI: string) => {
+      const land = node("land", [{ type: "engine.Terrain", data: { terrain: "asset:terrain/flat.terrain.json", receiveGI, lightmapScale: 1 / 16 } }], { position: [-32, -1, -32] });
+      const slab = node("slab", [{ type: "engine.MeshRenderer", data: { mesh: "builtin:cube", contributeGI: true, receiveGI: "lightProbes" } }], { position: [-20, 0, -20], scale: [8, 0.5, 8] });
+      await open("baked", [land, slab], files);
+      const t = engine.world._componentsOfType(Terrain)[0]!;
+      for (let i = 0; i < 100 && !t.loaded; i++) await new Promise((r) => setTimeout(r, 5));
+      const result = await bakeLightmaps(options());
+      expect(result.problems).toEqual([]);
+      return parseLightmaps(JSON.parse(file(`${FOLDER}/lightmaps.json`) as string)).file!;
+    };
+    const json = await bake("lightmaps");
+    const place = placementOf(json.renderers.land, 0)!;
+    const atlas = json.atlases[place.atlas]!;
+    const png = await decodePng(file(`${FOLDER}/${atlas.light}`) as Uint8Array);
+    const at = (u: number, v: number) => {
+      const [sx, sy, ox, oy] = place.scaleOffset;
+      const c = [0, 0, 0];
+      decodeRGBD(png.data, Math.floor((v * sy + oy) * png.height) * png.width + Math.floor((u * sx + ox) * png.width), c, atlas.scale ?? 1);
+      return c[0]!;
+    };
+    expect(Math.round(place.scaleOffset[0] * png.width)).toBe(32); // the empty heightmap's 512 cells a side, / 16
+    expect(at(0.1, 0.1)).toBeCloseTo(2, 1);
+    expect(at(12 / 64, 12 / 64)).toBeLessThan(0.3); // under the slab (world x, z = −20)
+    engine.dispose();
+    closeTestProject();
+    expect(Object.keys((await bake("lightProbes")).renderers)).toEqual(["ground"]);
+  });
+
+  it("casts a blended material's coloured shadow, as Lightmass's translucent shadows do", async () => {
+    // A red sheet at half opacity a metre over the ground: the sun reaches the ground times lerp(1, red, 0.5).
+    const glass = { format: "myco.material@1", shader: "lit", color: "#ff000080", alphaMode: "blend", doubleSided: true };
+    const sheet = node("sheet", [{ type: "engine.MeshRenderer", data: { mesh: "builtin:plane", material: "asset:materials/glass.material.json", contributeGI: true, receiveGI: "lightProbes" } }], { position: [0, 1, 0], scale: [2, 1, 2] });
+    await open("baked", [sheet], { "materials/glass.material.json": JSON.stringify(glass) });
+    const result = await bakeLightmaps(options());
+    expect(result.problems).toEqual([]);
+    const json = parseLightmaps(JSON.parse(file(`${FOLDER}/lightmaps.json`) as string)).file!;
+    const place = placementOf(json.renderers.ground, 0)!;
+    const png = await decodePng(file(`${FOLDER}/light-0.png`) as Uint8Array);
+    const [sx, sy, ox, oy] = place.scaleOffset;
+    const c = [0, 0, 0];
+    decodeRGBD(png.data, Math.floor((0.4 * sy + oy) * png.height) * png.width + Math.floor((0.45 * sx + ox) * png.width), c);
+    expect(c[0]).toBeCloseTo(2, 1);
+    expect(c[1]).toBeCloseTo(1, 1);
+    expect(c[2]).toBeCloseTo(1, 1);
+  });
 
   it("gives a renderer lit by the light probes no texels, but still has it shadow what's under it", async () => {
     // A roof a metre over the ground, lit by the light probes: the ground under it is in its shadow, and it gets no

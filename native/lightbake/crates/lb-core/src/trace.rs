@@ -41,14 +41,36 @@ impl Scene {
             .or(own)
     }
 
-    /// Whether nothing solid lies along `o + t·d` for `t ∈ (0, t_max)`.
+    /// The light let through along `o + t·d`, `t ∈ (0, t_max)`: zero past anything solid, else the product of the
+    /// translucent surfaces' transmissions (one, with none). Each triangle is met once (the hierarchies hold each once).
     #[inline]
-    pub(crate) fn unoccluded(&self, o: Vec3, d: Vec3, t_max: f32) -> bool {
-        !self.bvh.occluded(o, d, 0.0, t_max, &mut |h| self.solid(h))
-            && self.instances.as_ref().is_none_or(|i| {
-                i.trace(o, d, 0.0, t_max, true, &mut |h| self.solid(h))
-                    .is_none()
-            })
+    pub(crate) fn transmittance(&self, o: Vec3, d: Vec3, t_max: f32) -> Vec3 {
+        if !self.has_translucent {
+            let clear = !self.bvh.occluded(o, d, 0.0, t_max, &mut |h| self.solid(h))
+                && self.instances.as_ref().is_none_or(|i| {
+                    i.trace(o, d, 0.0, t_max, true, &mut |h| self.solid(h))
+                        .is_none()
+                });
+            return if clear { Vec3::ONE } else { Vec3::ZERO };
+        }
+        let mut through = Vec3::ONE;
+        let mut stop = |h: &Hit| match self.transmission(h) {
+            Some(t) => {
+                through = through * t;
+                through.max_element() <= 1e-6
+            }
+            None => self.solid(h),
+        };
+        let blocked = self.bvh.occluded(o, d, 0.0, t_max, &mut stop)
+            || self
+                .instances
+                .as_ref()
+                .is_some_and(|i| i.trace(o, d, 0.0, t_max, true, &mut stop).is_some());
+        if blocked {
+            Vec3::ZERO
+        } else {
+            through
+        }
     }
 
     /// The ray origin off a surface point, pushed along its geometric normal `ng` to the side `towards` points to.
@@ -61,14 +83,18 @@ impl Scene {
         p + ng * (s * scale)
     }
 
-    /// One sample of light `light` seen from `p` (whose geometric normal is `ng`, or zero for a probe in free space).
+    /// One sample of light `light` seen from `p` (whose geometric normal is `ng`, or zero for a probe in free space;
+    /// `n` the shading normal). A sample below either normal's horizon adds nothing at a surface, so it is dropped
+    /// before its shadow ray is traced (the random numbers drawn are the same either way).
     pub(crate) fn sample_light(
         &self,
         light: &Light,
         p: Vec3,
         ng: Vec3,
+        n: Vec3,
         ctx: &mut Ctx,
     ) -> Option<LightSample> {
+        let faces = |l: Vec3| ng == Vec3::ZERO || (l.dot(n) > 0.0 && l.dot(ng) > 0.0);
         match *light {
             Light::Directional {
                 color,
@@ -76,18 +102,19 @@ impl Scene {
                 cos_radius,
             } => {
                 let l = uniform_cone(-dir, cos_radius, ctx.rng.next_f32(), ctx.rng.next_f32());
+                if !faces(l) {
+                    return None;
+                }
                 let o = if ng == Vec3::ZERO {
                     p
                 } else {
                     self.offset(p, ng, l)
                 };
-                {
-                    ctx.rays += 1;
-                    self.unoccluded(o, l, f32::INFINITY)
-                }
-                .then_some(LightSample {
+                ctx.rays += 1;
+                let through = self.transmittance(o, l, f32::INFINITY);
+                (through.max_element() > 0.0).then_some(LightSample {
                     dir: l,
-                    value: color,
+                    value: color * through,
                 })
             }
             Light::Point {
@@ -95,7 +122,7 @@ impl Scene {
                 pos,
                 radius,
                 inv_range2,
-            } => self.sample_sphere(color, pos, radius, inv_range2, None, p, ng, ctx),
+            } => self.sample_sphere(color, pos, radius, inv_range2, None, p, ng, &faces, ctx),
             Light::Spot {
                 color,
                 pos,
@@ -112,6 +139,7 @@ impl Scene {
                 Some((dir, cos_outer, cone_scale)),
                 p,
                 ng,
+                &faces,
                 ctx,
             ),
             Light::Rect {
@@ -128,7 +156,7 @@ impl Scene {
                 let q = pos
                     + half_x * (2.0 * ctx.rng.next_f32() - 1.0)
                     + half_y * (2.0 * ctx.rng.next_f32() - 1.0);
-                self.sample_area(color, q, dir, area, p, ng, ctx)
+                self.sample_area(color, q, dir, area, p, ng, &faces, ctx)
             }
             Light::Disc {
                 color,
@@ -145,7 +173,7 @@ impl Scene {
                 // linear map, so still uniform by area.
                 let (x, y) = uniform_disk(ctx.rng.next_f32(), ctx.rng.next_f32());
                 let q = pos + half_x * x + half_y * y;
-                self.sample_area(color, q, dir, area, p, ng, ctx)
+                self.sample_area(color, q, dir, area, p, ng, &faces, ctx)
             }
             Light::Tube {
                 color,
@@ -178,7 +206,7 @@ impl Scene {
                     let (x, y) = uniform_disk(u1, u2);
                     (pos + half_len * end + (t * x + b * y) * radius, axis * end)
                 };
-                self.sample_area(color, q, n, area, p, ng, ctx)
+                self.sample_area(color, q, n, area, p, ng, &faces, ctx)
             }
         }
     }
@@ -195,6 +223,7 @@ impl Scene {
         area: f32,
         p: Vec3,
         ng: Vec3,
+        faces: &dyn Fn(Vec3) -> bool,
         ctx: &mut Ctx,
     ) -> Option<LightSample> {
         let w = q - p;
@@ -205,7 +234,7 @@ impl Scene {
         let d = d2.sqrt();
         let l = w / d;
         let cos_l = -l.dot(n);
-        if cos_l <= 0.0 {
+        if cos_l <= 0.0 || !faces(l) {
             return None;
         }
         let o = if ng == Vec3::ZERO {
@@ -214,12 +243,13 @@ impl Scene {
             self.offset(p, ng, l)
         };
         ctx.rays += 1;
-        if !self.unoccluded(o, l, d * (1.0 - 1e-4)) {
+        let through = self.transmittance(o, l, d * (1.0 - 1e-4));
+        if through.max_element() <= 0.0 {
             return None;
         }
         Some(LightSample {
             dir: l,
-            value: color * (area * cos_l / (PI * d2)),
+            value: color * through * (area * cos_l / (PI * d2)),
         })
     }
 
@@ -235,6 +265,7 @@ impl Scene {
         spot: Option<(Vec3, f32, f32)>,
         p: Vec3,
         ng: Vec3,
+        faces: &dyn Fn(Vec3) -> bool,
         ctx: &mut Ctx,
     ) -> Option<LightSample> {
         let to_center = pos - p;
@@ -272,20 +303,25 @@ impl Scene {
         let w = q - p;
         let dq = w.length();
         let l = if dq > 0.0 { w / dq } else { axis };
+        let mut through = Vec3::ONE;
         if radius < d {
+            if !faces(l) {
+                return None;
+            }
             let o = if ng == Vec3::ZERO {
                 p
             } else {
                 self.offset(p, ng, l)
             };
             ctx.rays += 1;
-            if !self.unoccluded(o, l, dq * (1.0 - 1e-4)) {
+            through = self.transmittance(o, l, dq * (1.0 - 1e-4));
+            if through.max_element() <= 0.0 {
                 return None;
             }
         }
         Some(LightSample {
             dir: l,
-            value: color * falloff,
+            value: color * through * falloff,
         })
     }
 
@@ -306,7 +342,7 @@ impl Scene {
             if primary && bounce_only {
                 continue;
             }
-            if let Some(s) = self.sample_light(light, p, ng, ctx) {
+            if let Some(s) = self.sample_light(light, p, ng, n, ctx) {
                 let c = s.dir.dot(n);
                 if c > 0.0 && s.dir.dot(ng) > 0.0 {
                     let v = s.value * c;
@@ -331,7 +367,17 @@ impl Scene {
         let mut depth = 0;
         loop {
             ctx.rays += 1;
-            let Some(hit) = self.trace(origin, dir, f32::INFINITY) else {
+            let hit = self.trace(origin, dir, f32::INFINITY);
+            if self.has_translucent {
+                // Translucent surfaces before the hit filter what arrives from it (a second walk: the closest-hit one
+                // also meets translucent triangles past the hit).
+                throughput = throughput
+                    * self.transmittance(origin, dir, hit.map_or(f32::INFINITY, |h| h.t));
+                if throughput.max_element() <= 0.0 {
+                    break;
+                }
+            }
+            let Some(hit) = hit else {
                 radiance += throughput * self.env.radiance(dir);
                 break;
             };

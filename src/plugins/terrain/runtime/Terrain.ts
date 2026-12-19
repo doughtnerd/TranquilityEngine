@@ -57,6 +57,15 @@ export class Terrain extends Component implements HeightfieldSource3D, BakedSurf
   @field(Boolean, { description: "Trace it in the scene's baked lighting: it shadows and bounces light into the lightmaps and baked probes (static: it must not move at runtime)." })
   contributeGI = true;
   /**
+   * ADR 0808 (Unity's "Receive Global Illumination", Unreal's landscape lightmaps): where it gets its own baked light.
+   * `lightmaps`: a lightmap of its own. `lightProbes`: none; it still shadows and bounces light in the bake.
+   */
+  @field(String, { choices: ["lightmaps", "lightProbes"], description: "Where it gets its own baked light: a lightmap of its own, or the light probes (it still shadows and bounces light in the bake).", shownWhen: (t) => t.contributeGI === true })
+  receiveGI: "lightmaps" | "lightProbes" = "lightmaps";
+  /** ADR 0808: lightmap texels per heightmap cell (Unreal's landscape Static Lighting Resolution): 1 is one a cell. */
+  @field(Number, { description: "Lightmap texels per heightmap cell: 1 is one a cell, 2 twice as sharp, 0.5 half.", shownWhen: (t) => t.contributeGI === true && t.receiveGI === "lightmaps" })
+  lightmapScale = 1;
+  /**
    * Its grid key `[ix, iz]` when it is one tile of a tiled world (ADR 0786 §1.9), placed at `key × size` beside tiles of
    * the same size and resolution: its patches' levels then match its neighbours' along their shared edges. Empty: a
    * terrain on its own.
@@ -165,14 +174,14 @@ export class Terrain extends Component implements HeightfieldSource3D, BakedSurf
     const o = this.node.entity * 16;
     const place = m ? Array.from(m.subarray(o, o + 16), (v) => v.toFixed(5)).join(",") : "";
     const s = data.settings;
-    return `terrain:${contentHash(data)}:${JSON.stringify([s.size, s.height, s.layers.map((l) => [l.albedo, l.tint, l.tiling])])}:${place}`;
+    return `terrain:${contentHash(data)}:${JSON.stringify([s.size, s.height, s.layers.map((l) => [l.albedo, l.tint, l.tiling]), this.receiveGI, this.lightmapScale])}:${place}`;
   }
 
   bakedSurface(spacing: number): BakedSurface | null {
     const data = this.bakeData();
     if (!data) return null;
     const m = this.node.transform ? this._world.worldMatrix(this.node.entity) : IDENTITY;
-    return bakedTerrainSurface(data.settings, data.heights, data.splat, m, this.node.transform ? this.node.entity * 16 : 0, spacing);
+    return bakedTerrainSurface(data.settings, data.heights, data.splat, m, this.node.transform ? this.node.entity * 16 : 0, spacing, this.receiveGI === "lightmaps" ? this.lightmapScale : null);
   }
 
   override _onDetach(): void {

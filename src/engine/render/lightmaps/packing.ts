@@ -23,6 +23,8 @@ export interface LightmapChart {
   readonly uvArea?: number;
   /** The renderer's `lightmapScale` (1). */
   readonly lightmapScale?: number;
+  /** Texels per UV2 unit, when the chart asks for a size of its own (a terrain's lightmap) rather than its area's. */
+  readonly texelsPerUv?: number;
 }
 
 export interface PackingOptions {
@@ -70,7 +72,7 @@ function sizeOf(chart: LightmapChart, texelsPerUnit: number): { w: number; h: nu
   const uvArea = chart.uvArea !== undefined && chart.uvArea > 0 ? chart.uvArea : bw * bh;
   const scale = chart.lightmapScale !== undefined && Number.isFinite(chart.lightmapScale) ? Math.max(0, chart.lightmapScale) : 1;
   const area = Number.isFinite(chart.surfaceArea) ? Math.max(0, chart.surfaceArea) : 0;
-  const k = texelsPerUnit * scale * Math.sqrt(area / uvArea);
+  const k = chart.texelsPerUv !== undefined && chart.texelsPerUv > 0 ? chart.texelsPerUv : texelsPerUnit * scale * Math.sqrt(area / uvArea);
   return { w: Math.max(1, Math.ceil(bw * k)), h: Math.max(1, Math.ceil(bh * k)), k };
 }
 

@@ -134,3 +134,24 @@ Log of builds, measurements and findings. Newest last.
   agree within 0.05 stops, the middle house front and the roofs within 0.18; the left house's sea-facing front is
   0.44 stops darker in the lightmaps. Not traced yet: the reference is the runtime GI's own scene (distance fields, its
   material feed), so either side may be the one that's off there.
+
+## 2026-12-19 — faster bakes, the normal fix, translucent shadows, landscape lightmaps (ADR 0808)
+
+- **Speed.** A 4-wide BVH collapsed from the binary SAH build, and light samples below the horizon dropped before their
+  shadow ray. Measured on atlas 0 of the demo (every 40th tile, 16 samples, 4 bounces): wasm went from 6.29 s to 2.12 s
+  per thread, native from 3.06 s to 1.85 s. 10 to 13 of 78k texels differ, from exact ray-hit ties. The pool's
+  thread rule now gives the demo 28 workers instead of 14 on 32 cores. The full bake fell from 578 s to 272 s, and is
+  219 s with the terrain's chart.
+- **The 0.44-stop gap on the left house was the bake's normal transform.** It used the transpose of the cofactor
+  matrix, so normals of meshes turned about Y pointed into the house and their texels saw back faces. With the cofactor
+  matrix, the market view agrees with the GI reference within a few per cent per grid cell (left-house crop 0.136
+  against 0.139).
+- **Translucent shadows** follow Lightmass's `lerp(1, base colour, opacity)`. A bake with translucency off changes only
+  the blended flames' own texels: none of the demo's lit surfaces sit behind glass.
+- **Landscape lightmaps.** The bay's terrain has a 512² chart, one texel a heightmap cell. Against the GI reference, its
+  ground agrees within 2–4 % across the village and beach views. Shaded house sides at golden hour read about 0.005
+  darker in luminance than the reference (0.010 against 0.015): they are the darkest pixels in view, where the
+  reference's distance-field GI is the less exact of the two.
+- **wasm size:** 167,937 bytes (164.0 KB), under the 174 KB tripwire. The mesh-field builder is 48,795 bytes (gate 53 KB).
+- **Found on the way:** declaring the terrain's lightmap scale-offset as a uniform on every PBR material made cluster
+  draws lose their albedo, so the pier drew white. Only terrain materials declare it now.

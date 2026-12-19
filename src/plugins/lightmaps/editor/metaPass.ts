@@ -8,6 +8,9 @@
  * Every triangle covers the texels whose centres it holds, then the texels it only touches (their nearest point on
  * it), then filled texels grow by a few texels into empty ones, so a hit near a chart's edge reads its own surface. A
  * texture is read at the mip level whose texels match the footprint of one lightmap texel on it.
+ *
+ * A mesh may blend materials per vertex instead (`MetaMesh.blend`: a terrain's splat layers, ADR 0808): a texel's colour
+ * is then each material's at that point, weighted by the vertices' weights there.
  */
 import type { SurfaceTexture } from "./surfaceImages";
 
@@ -36,8 +39,10 @@ export interface MetaMesh {
   readonly uv0: Float32Array | null;
   readonly uv1: Float32Array | null;
   readonly indices: Uint32Array;
-  /** Per triangle, its surface's index in `surfaces`. */
+  /** Per triangle, its surface's index in `surfaces` (unread with `blend`). */
   readonly surfaces: Uint32Array;
+  /** A per-vertex blend of surfaces instead: `surfaces.length` weights a vertex, for those indices into `surfaces`. */
+  readonly blend?: { readonly weights: Float32Array; readonly surfaces: readonly number[] };
 }
 
 /** One atlas's texels: albedo RGBA and emission RGB, linear. */
@@ -55,8 +60,31 @@ export function rasterizeMeta(width: number, height: number, meshes: readonly Me
   const filled = new Uint8Array(width * height);
   const a: [number, number, number, number] = [0, 0, 0, 0], e: [number, number, number, number] = [0, 0, 0, 0];
 
-  const write = (mesh: MetaMesh, t: number, w0: number, w1: number, w2: number, footprint: number, texel: number): void => {
-    const s = surfaces[mesh.surfaces[t]!]!;
+  const sum: [number, number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0, 0];
+  const write = (mesh: MetaMesh, t: number, w0: number, w1: number, w2: number, texelArea: number, texel: number): void => {
+    const blend = mesh.blend;
+    if (!blend) {
+      const s = surfaces[mesh.surfaces[t]!]!;
+      shade(s, mesh, t, w0, w1, w2, uvFootprint(mesh, t, texelArea, s), texel);
+      filled[texel] = 1;
+      return;
+    }
+    const k = blend.surfaces.length, i0 = mesh.indices[t * 3]! * k, i1 = mesh.indices[t * 3 + 1]! * k, i2 = mesh.indices[t * 3 + 2]! * k;
+    sum.fill(0);
+    for (let l = 0; l < k; l++) {
+      const w = blend.weights[i0 + l]! * w0 + blend.weights[i1 + l]! * w1 + blend.weights[i2 + l]! * w2;
+      if (w <= 1e-4) continue;
+      const s = surfaces[blend.surfaces[l]!]!;
+      shade(s, mesh, t, w0, w1, w2, uvFootprint(mesh, t, texelArea, s), texel);
+      for (let c = 0; c < 4; c++) sum[c] += w * albedo[texel * 4 + c]!;
+      for (let c = 0; c < 3; c++) sum[4 + c] += w * emission[texel * 3 + c]!;
+    }
+    for (let c = 0; c < 4; c++) albedo[texel * 4 + c] = sum[c]!;
+    for (let c = 0; c < 3; c++) emission[texel * 3 + c] = sum[4 + c]!;
+    filled[texel] = 1;
+  };
+  /** Surface `s`'s colours at a point of triangle `t` into the texel. */
+  const shade = (s: MetaSurface, mesh: MetaMesh, t: number, w0: number, w1: number, w2: number, footprint: number, texel: number): void => {
     const uv = s.uvSet === 1 ? mesh.uv1 : mesh.uv0;
     let u = 0, v = 0;
     if (uv) {
@@ -74,7 +102,6 @@ export function rasterizeMeta(width: number, height: number, meshes: readonly Me
       emission[texel * 3 + c] = s.unlit ? base : s.emission[c]! * e[c]!;
     }
     albedo[texel * 4 + 3] = s.albedo[3] * a[3];
-    filled[texel] = 1;
   };
 
   for (const pass of [0, 1] as const) {
@@ -87,7 +114,7 @@ export function rasterizeMeta(width: number, height: number, meshes: readonly Me
         const cx = p[i2]! * width, cy = p[i2 + 1]! * height;
         const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
         if (Math.abs(area) < 1e-12) continue;
-        const footprint = uvFootprint(mesh, t, Math.abs(area) / 2, surfaces);
+        const texelArea = Math.abs(area) / 2;
         const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx) - pass)), x1 = Math.min(width - 1, Math.ceil(Math.max(ax, bx, cx) + pass));
         const y0 = Math.max(0, Math.floor(Math.min(ay, by, cy) - pass)), y1 = Math.min(height - 1, Math.ceil(Math.max(ay, by, cy) + pass));
         for (let y = y0; y <= y1; y++) {
@@ -108,7 +135,7 @@ export function rasterizeMeta(width: number, height: number, meshes: readonly Me
               w2 = ((bx - ax) * (q[1] - ay) - (q[0] - ax) * (by - ay)) / area;
               w0 = 1 - w1 - w2;
             }
-            write(mesh, t, w0, w1, w2, footprint, texel);
+            write(mesh, t, w0, w1, w2, texelArea, texel);
           }
         }
       }
@@ -119,11 +146,10 @@ export function rasterizeMeta(width: number, height: number, meshes: readonly Me
 }
 
 /**
- * One lightmap texel's size on triangle `t`'s textures in UV units (texture texels are this times the texture's
+ * One lightmap texel's size on triangle `t`'s textures (surface `s`'s) in UV units (texture texels are this times the texture's
  * width): the square root of its UV area over its area in atlas texels.
  */
-function uvFootprint(mesh: MetaMesh, t: number, texelArea: number, surfaces: readonly MetaSurface[]): number {
-  const s = surfaces[mesh.surfaces[t]!]!;
+function uvFootprint(mesh: MetaMesh, t: number, texelArea: number, s: MetaSurface): number {
   const uv = s.uvSet === 1 ? mesh.uv1 : mesh.uv0;
   if (!uv) return 0;
   const i0 = mesh.indices[t * 3]! * 2, i1 = mesh.indices[t * 3 + 1]! * 2, i2 = mesh.indices[t * 3 + 2]! * 2;
