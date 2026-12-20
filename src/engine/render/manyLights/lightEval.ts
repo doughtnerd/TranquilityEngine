@@ -19,9 +19,10 @@
  *   doesn't widen the roughness: Babylon's `adjustRoughnessFromLightProperties` reads its `radius`, which the engine
  *   leaves at Babylon's 1e-5.
  * - **Area lights** (`computeAreaPreLightingInfo`, 0688, ADR 0785 §3): the shape's LTC integral in the shading frame
- *   (`lights/areaShapes.ts`'s `mycoAreaShapeLight`): diffuse is the identity's form factor × colour; specular Babylon's
- *   `computeAreaSpecularLighting`, `c × (F0·c·fresnel.x + (1 − c)·fresnel.y·F90) × form factor` with `c` the light's
- *   colour (its specular colour, which the rig sets equal) and `fresnel` the LTC2 table's magnitude and bias.
+ *   (`lights/areaShapes.ts`'s `mycoAreaShapeLight`): diffuse is the identity's form factor × colour; specular the
+ *   forward path's `computeAreaSpecularLighting` as the engine corrects it (ADR 0811 §2), `c × (F0·fresnel.x + (F90 −
+ *   F0)·fresnel.y) × form factor` with `c` the light's colour (its specular colour, which the rig sets equal) and
+ *   `fresnel` the LTC2 table's magnitude and bias.
  *
  * `mlPunctualTerms` returns the per-colour-channel factors (the colour multiplies them; `F` is per channel), so the shade
  * pass keeps diffuse and specular apart and demodulated (§1): `diffuse = colour × x`, `specular = colour × F(VdotH) × y`.
@@ -142,7 +143,7 @@ FN(KV2, mlAreaTerms, KF shape, KM3 minv, KV3 surface, KV3 N, KV3 V, KV3 center, 
 }
 
 FN(KF, mlAreaSpecularChannel, KF lightColor, KF f0, KF f90, KV2 fresnel, KF formFactor) {
-  return lightColor * (f0 * lightColor * fresnel.x + (1.0 - lightColor) * fresnel.y * f90) * formFactor;
+  return lightColor * (f0 * fresnel.x + (f90 - f0) * fresnel.y) * formFactor;
 }
 
 FN(KF, mlLuminance, KV3 c) {
