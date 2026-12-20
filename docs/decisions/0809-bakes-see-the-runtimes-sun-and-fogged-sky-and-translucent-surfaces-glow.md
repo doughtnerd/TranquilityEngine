@@ -130,10 +130,16 @@ We will bake with the runtime's own inputs, as Lightmass bakes with the level's.
     built-in plane and quad were invisible to them; a sheet's box bound dropped its thickness; a ray that left the
     field or ran out of steps went on into the world probes from its full reach, not from where it stopped; world
     probes had no hit distances, so a ray continuing into them couldn't leave out probes behind a surface (§5–§6).
-  - What is left is in the field's hit light, not in the gather. With the screen trace off, the wall gets 0.04 at
-    the foot and 0.017 at the top (16–40%), so floor light read from voxel lighting is about a third of the same
-    floor read off the screen. Near the wall the screen trace hides it. The units of voxel lighting's sun and probe
-    terms against the scene colour are the next thing to check (0784 §4).
+  - The field-only shortfall (0.04 at the foot and 0.017 at the top with the screen trace off) was not voxel
+    lighting: a ray leaving a sheet (plane, quad) began its field march inside the half voxel the field draws the sheet
+    as, stopped at once and read its own surface. The march now starts outside it (`giFieldStartLift`). Over a glowing
+    floor, which takes lighting units out of the check, the reference gives 0.100–0.119 up the wall, field-only as
+    well (0.124 at the top, was 0.025).
+  - Over the sunlit floor the top is still 0.073 (0.107 at the foot). Voxel lighting reads the floor as Lambert lit
+    by the sun at its 11° (albedo × E × cos, the renderer's own light values), but the rendered floor the check
+    divides by is about 1.6× that, while a wall facing the sun renders as predicted. The ratio uses the rendered
+    floor, so the top, which reads the far floor through the field, comes out short. That grazing-sun brightness is
+    the renderer's, not GI's, and is the next thing to check.
   - The village's shaded sides (lightmap 0.021 against reference 0.011) follow from that: the lightmaps are right.
 
 ## References

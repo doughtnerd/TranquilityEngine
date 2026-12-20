@@ -20,7 +20,7 @@
  * 0783's depth chain (`manyLights/depthChain.ts`) would let the screen trace skip empty space; `render/gi/` may not
  * import `render/manyLights/` (the domain guard), so the trace marches the full-resolution depth linearly instead.
  *
- * KSL rules (`PROBE_TRACE_RULES`): the screen trace's depth test and its thickness.
+ * KSL rules (`PROBE_TRACE_RULES`): the screen trace's depth test and its thickness, and where the field's march starts.
  */
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import { GI_RAY_TEXELS } from "./probeRayMath";
@@ -41,6 +41,14 @@ FN(KU, giScreenHit, KF rayDepth, KF sceneDepth, KF thickness) {
 // How thick a surface the screen trace assumes: one and a half steps, and at least 1.5 % of its view depth.
 FN(KF, giScreenThickness, KF stepLength, KF depth) {
   return max(stepLength * 1.5, depth * 0.015);
+}
+
+// How far off the surface a ray leaves (along its normal) the field's march starts, for a field voxel of voxel metres
+// there: out of the half voxel each side the field draws a sheet as (\`fieldSheetThickness\`), less what the screen trace
+// already took it away (resume metres along a direction cosine to the normal). From inside it, the march stopped at once
+// on the surface the ray leaves and the ray read that surface's own light (Lumen biases its traces off the surface too).
+FN(KF, giFieldStartLift, KF voxel, KF cosine, KF resume) {
+  return max(0.5 * voxel - max(cosine, 0.0) * resume, 0.0);
 }
 `);
 
@@ -161,9 +169,10 @@ fn giSceneColorAt(p: vec3f, mip: f32) -> vec4f {
   return vec4f(max(c.rgb, vec3f(0.0)) * view.exposureRatio * params.preExposure, 1.0);
 }
 
-// A ray from world point origin along dir: the screen over at most screenLength, then the field to fieldLength, then the
-// world probes and the sky. coneMip: the scene colour mip a screen hit reads per metre travelled (0: level 0).
-fn giTraceRay(origin: vec3f, dir: vec3f, screenLength: f32, fieldLength: f32, jitter: f32, coneMip: f32) -> GiRayResult {
+// A ray from world point origin (off a surface of normal n) along dir: the screen over at most screenLength, then the
+// field to fieldLength, then the world probes and the sky. coneMip: the scene colour mip a screen hit reads per metre
+// travelled (0: level 0).
+fn giTraceRay(origin: vec3f, n: vec3f, dir: vec3f, screenLength: f32, fieldLength: f32, jitter: f32, coneMip: f32) -> GiRayResult {
   var out: GiRayResult;
   var resume = 0.0;
   let steps = max(view.screenSteps, 1u);
@@ -202,7 +211,7 @@ fn giTraceRay(origin: vec3f, dir: vec3f, screenLength: f32, fieldLength: f32, ji
       break;
     }
   }
-  let start = origin + dir * resume;
+  let start = origin + dir * resume + n * giFieldStartLift(fieldVoxelSize(origin), dot(dir, n), resume);
   let reach = max(fieldLength - resume, 0.0);
   let hit = traceFieldHit(start, dir, reach, FIELD_RAY_EXPAND);
   if (hit.hit) {
@@ -213,7 +222,7 @@ fn giTraceRay(origin: vec3f, dir: vec3f, screenLength: f32, fieldLength: f32, ji
   }
   // The ray goes on from where the march stopped: its reach, or short of it where it left the field or ran out of steps
   // (a grazing ray along a floor), not from its reach regardless, which can lie past the surface it was closing on.
-  let beyond = giBeyondField(origin + dir * (resume + hit.t), dir);
+  let beyond = giBeyondField(start + dir * hit.t, dir);
   out.radiance = beyond.rgb;
   out.distance = GI_SKY_FAR;
   out.source = u32(beyond.w);
@@ -335,7 +344,7 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
     let bias = max(0.02, depth * 0.004);
     let origin = p + n * bias + dir * bias;
     let screenLength = min(view.probeTraceDistance, depth * 0.5);
-    let r = giTraceRay(origin, dir, screenLength, view.probeTraceDistance, giHash(seed + lid * 3u), 0.0);
+    let r = giTraceRay(origin, n, dir, screenLength, view.probeTraceDistance, giHash(seed + lid * 3u), 0.0);
     rayRadiance[lid] = vec4f(r.radiance, r.distance);
     raySource[lid] = r.source;
     atomicAdd(&sourceCounts[r.source], 1u);

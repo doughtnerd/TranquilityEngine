@@ -64,7 +64,7 @@ fn reflectionTrace(@builtin(global_invocation_id) id: vec3u, @builtin(local_invo
       let bias = max(0.02, s.depth * 0.003);
       let origin = s.world + s.normal * bias;
       // The colour's mip grows with roughness and distance (a cone of about the lobe's width).
-      let r = giTraceRay(origin, l, min(view.reflectionDistance, s.depth), view.reflectionDistance, giHash(seed + 2u), s.roughness * 4.0);
+      let r = giTraceRay(origin, s.normal, l, min(view.reflectionDistance, s.depth), view.reflectionDistance, giHash(seed + 2u), s.roughness * 4.0);
       textureStore(reflectionOut, vec2i(id.xy), vec4f(r.radiance, r.distance));
       textureStore(reflectionRayOut, vec2i(id.xy), vec4f(giOctEncode(l), pdf, 0.0));
       atomicAdd(&tileRays, 1u);

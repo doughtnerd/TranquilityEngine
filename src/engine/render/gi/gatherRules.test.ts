@@ -28,6 +28,7 @@ const stratum = f<(r: number, n: number, u: number) => number>("giRayStratum");
 const pick = f<(cdf: number[], x: number) => number>("giRayPick");
 const screenHit = f<(ray: number, scene: number, thickness: number) => number>("giScreenHit");
 const thickness = f<(step: number, depth: number) => number>("giScreenThickness");
+const fieldStartLift = f<(voxel: number, cosine: number, resume: number) => number>("giFieldStartLift");
 const angleWeight = f<(cos: number) => number>("giFilterAngleWeight");
 const irradianceLookup = f<(oct: number[], size: number) => number[]>("giIrradianceLookup");
 const roughBlend = f<(roughness: number, max: number) => number>("giRoughSpecularBlend");
@@ -165,6 +166,14 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
     expect(historyWeight(10, 10, 3, 16, false)).toBe(0);
     expect(historyWeight(10, 10 * (1 + GI_HISTORY_DEPTH_TOLERANCE * 2), 3, 16, true)).toBe(0);
     expect(historyWeight(10, 0, 3, 16, true)).toBe(0); // the sky held no history
+  });
+
+  it("starts the field's march outside the sheet the ray leaves, less what the screen trace already took it away", () => {
+    expect(fieldStartLift(0.2, 1, 0)).toBeCloseTo(0.1); // straight off the surface: out of the half voxel
+    expect(fieldStartLift(0.2, 0.1, 0)).toBeCloseTo(0.1); // a grazing ray too: it would run inside the sheet
+    expect(fieldStartLift(0.2, 1, 0.04)).toBeCloseTo(0.06);
+    expect(fieldStartLift(0.2, 0.5, 1)).toBe(0); // the screen trace took it clear
+    expect(fieldStartLift(0.8, -0.5, 1)).toBeCloseTo(0.4); // into the surface: the lift alone
   });
 
   it("translates to GLSL and WGSL", () => {

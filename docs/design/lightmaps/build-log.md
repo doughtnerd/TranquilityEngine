@@ -208,6 +208,20 @@ Log of builds, measurements and findings. Newest last.
     voxel lighting is about a third of the floor read off the screen, and the screen trace only hides it near the
     wall. Open: the units of voxel lighting's sun and probe terms against the scene colour (0784 §4).
   - The lightmaps' brighter shaded sides are right.
+- **The field-only shortfall tracked down (same day).**
+  - Not voxel lighting. A glowing floor (black albedo, 5000 nits) takes lighting units out of the check: with screen
+    and field rays the wall gave 0.100–0.119, but field-only gave 0.096 at the foot and 0.025 at the top.
+  - The GI rays view showed the wall's front rays as field hits worth about 800, not the floor's 5000: the wall itself.
+    A screen probe's ray starts 2 cm off its surface, inside the half voxel (10 cm at High) the field draws a sheet as,
+    so the march stopped at t = 0. The field's march now starts outside that shell, less what the screen trace already
+    covered (`giFieldStartLift`, probe and reflection rays). Field-only top: 0.025 → 0.124.
+  - Voxel lighting's sun is the renderer's light (53708 lux × (1, 0.73, 0.59), logged from both sides). An earlier
+    "a third" reading came from decoding the GI debug views as sRGB; they hold raw values.
+  - Sunlit floor after the fix: 0.107 at the foot, 0.073 at the top, unchanged, while the glowing floor stays right.
+    The renderer draws the floor under the 11° sun about 1.6× brighter than Lambert (sun alone, no sky: 7420 against
+    albedo × E × cos = 4430), while a wall facing the sun renders as predicted (11300 against 11370). Field hits read
+    the Lambert value, so the far floor the wall's top sees through the field is darker than the rendered floor the
+    ratio divides by. Open: the renderer's grazing-sun diffuse.
 - **Found on the way.**
   - The sky bake's fog light included the clouds' shadow at the camera, so drifting clouds kept asking for rebakes.
     It is now left out of the bake, as the lightmap bake leaves it out.
