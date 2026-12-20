@@ -1,6 +1,8 @@
 //! A bounding volume hierarchy over triangles, built with the binned surface area heuristic (Wald 2007; PBR 4th ed.
-//! §7.3) and laid out depth first (a node's left child follows it; the node stores its right child's index). The
-//! triangles are copied in leaf order as `v0, e1, e2` for Möller–Trumbore, so a leaf's triangles are contiguous.
+//! §7.3) as a binary tree, then collapsed into a 4-wide one (each node holds up to 4 children's boxes side by side,
+//! Dammertz et al. 2008, "Shallow Bounding Volume Hierarchies"; Embree's BVH4): a ray tests 4 boxes per node in one
+//! pass that the compiler vectorises, and walks half the depth. The triangles are copied in leaf order as `v0, e1, e2`
+//! for Möller–Trumbore, so a leaf's triangles are contiguous.
 use crate::math::Vec3;
 
 /// SAH bins per axis.
@@ -69,19 +71,45 @@ struct Node {
     offset: u32,
 }
 
-/// A ray hit: distance along the (unnormalised) direction, barycentrics `(u, v)` of vertices 1 and 2, and the
-/// triangle's index in the input.
+/// A 4-wide node: its children's boxes as structs of arrays (`min[axis][child]`) and their links: an interior
+/// node's index, [`LEAF`] | an index into the leaves, or [`EMPTY`] (a lane with no child; its box is empty, so no
+/// ray enters it).
+#[derive(Clone, Copy, Debug)]
+#[repr(C, align(16))]
+struct Wide {
+    min: [[f32; 4]; 3],
+    max: [[f32; 4]; 3],
+    link: [u32; 4],
+}
+
+/// A link to a leaf (its index in `Bvh::leaves` in the low bits).
+const LEAF: u32 = 1 << 31;
+/// A lane with no child.
+const EMPTY: u32 = u32::MAX;
+/// Entries of a walk's stack: a 4-wide walk pushes up to 3 per level.
+const STACK: usize = 192;
+
+/// `Hit::inst` of a hit on the scene's own (world-space) triangles rather than an instance's.
+pub const NO_INSTANCE: u32 = u32::MAX;
+
+/// A ray hit: distance along the (unnormalised) direction, barycentrics `(u, v)` of vertices 1 and 2, the
+/// triangle's index in the input, and the instance it belongs to ([`NO_INSTANCE`]: the scene's own triangles; else
+/// `tri` indexes that instance's mesh).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
     pub t: f32,
     pub u: f32,
     pub v: f32,
     pub tri: u32,
+    pub inst: u32,
 }
 
 /// The hierarchy. Built once per scene; read-only while tracing (shared across threads).
 pub struct Bvh {
-    nodes: Vec<Node>,
+    /// The 4-wide nodes, the root first.
+    wide: Vec<Wide>,
+    /// Per leaf: its first triangle in leaf order and its count.
+    leaves: Vec<(u32, u32)>,
     /// Per triangle in leaf order: v0, e1 = v1 - v0, e2 = v2 - v0.
     tris: Vec<[Vec3; 3]>,
     /// Per triangle in leaf order: its index in the input.
@@ -99,7 +127,7 @@ impl Bvh {
     /// Builds over the triangles `indices[3i..3i+3]` into `positions` (xyz per vertex). Degenerate triangles are kept
     /// (they never report hits). Indices must be in range (the scene checks them).
     pub fn build(positions: &[Vec3], indices: &[[u32; 3]]) -> Bvh {
-        let mut items: Vec<BuildTri> = indices
+        let items: Vec<BuildTri> = indices
             .iter()
             .enumerate()
             .map(|(i, t)| {
@@ -114,22 +142,7 @@ impl Bvh {
                 }
             })
             .collect();
-        let mut nodes = Vec::with_capacity(items.len().max(1) * 2);
-        let mut bounds = Aabb::EMPTY;
-        for it in &items {
-            bounds.union(&it.bounds);
-        }
-        if items.is_empty() {
-            nodes.push(Node {
-                min: [0.0; 3],
-                count: 0,
-                max: [0.0; 3],
-                offset: 0,
-            });
-        } else {
-            let n = items.len();
-            build_range(&mut items, 0, n, &mut nodes);
-        }
+        let (wide, leaves, items, bounds) = build_items(items);
         let tris = items
             .iter()
             .map(|it| {
@@ -144,10 +157,116 @@ impl Bvh {
             .collect();
         let ids = items.iter().map(|it| it.id).collect();
         Bvh {
-            nodes,
+            wide,
+            leaves,
             tris,
             ids,
             bounds,
+        }
+    }
+
+    /// Builds over boxes (the instances of a two-level hierarchy): leaves hold box indices, walked by [`Bvh::visit`].
+    pub fn build_boxes(boxes: &[Aabb]) -> Bvh {
+        let items = boxes
+            .iter()
+            .enumerate()
+            .map(|(i, b)| BuildTri {
+                bounds: *b,
+                centroid: (b.min + b.max) * 0.5,
+                id: i as u32,
+            })
+            .collect();
+        let (wide, leaves, items, bounds) = build_items(items);
+        Bvh {
+            wide,
+            leaves,
+            tris: Vec::new(),
+            ids: items.iter().map(|it| it.id).collect(),
+            bounds,
+        }
+    }
+
+    /// Walks the leaves a ray `o + t·d` with `t_min < t < *t_far` reaches, nearer side first, calling `leaf` with
+    /// each leaf item's id (a box index of [`Bvh::build_boxes`]); `leaf` may shorten `*t_far`, and returns true to
+    /// stop the walk.
+    pub(crate) fn visit(
+        &self,
+        o: Vec3,
+        d: Vec3,
+        t_min: f32,
+        t_far: &mut f32,
+        leaf: &mut dyn FnMut(u32, &mut f32) -> bool,
+    ) {
+        if self.ids.is_empty() {
+            return;
+        }
+        self.walk(o, d, t_min, t_far, |k, t_far| leaf(self.ids[k], t_far));
+    }
+
+    /// The walk under [`Bvh::visit`] and [`Bvh::intersect`]: at each node the ray enters the children it reaches
+    /// nearest first, the others kept with their entry distances, so one is skipped when a hit nearer than its entry
+    /// has been found by the time it is popped. `leaf` gets each reached leaf item's index in leaf order, may shorten
+    /// `*t_far`, and returns true to stop.
+    #[inline(always)]
+    fn walk(
+        &self,
+        o: Vec3,
+        d: Vec3,
+        t_min: f32,
+        t_far: &mut f32,
+        mut leaf: impl FnMut(usize, &mut f32) -> bool,
+    ) {
+        let inv = Vec3::new(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+        let neg = [inv.x < 0.0, inv.y < 0.0, inv.z < 0.0];
+        let mut stack = [(0u32, 0.0f32); STACK];
+        let mut sp = 0usize;
+        let mut link = 0u32;
+        'walk: loop {
+            if link & LEAF != 0 {
+                let (first, count) = self.leaves[(link & !LEAF) as usize];
+                for k in first as usize..(first + count) as usize {
+                    if leaf(k, t_far) {
+                        return;
+                    }
+                }
+            } else {
+                let w = &self.wide[link as usize];
+                let (t0, hit) = entries(w, o, inv, neg, t_min, *t_far);
+                // The reached children, nearest first (lanes in order on ties).
+                let mut near = [(0u32, 0.0f32); 4];
+                let mut n = 0;
+                for i in 0..4 {
+                    if hit[i] {
+                        let mut j = n;
+                        while j > 0 && near[j - 1].1 > t0[i] {
+                            near[j] = near[j - 1];
+                            j -= 1;
+                        }
+                        near[j] = (w.link[i], t0[i]);
+                        n += 1;
+                    }
+                }
+                if n > 0 {
+                    for k in (1..n).rev() {
+                        debug_assert!(sp < STACK, "BVH stack overflow: a child would be skipped");
+                        if sp < STACK {
+                            stack[sp] = near[k];
+                            sp += 1;
+                        }
+                    }
+                    link = near[0].0;
+                    continue;
+                }
+            }
+            while sp > 0 {
+                sp -= 1;
+                let (next, entry) = stack[sp];
+                if entry <= *t_far * 1.000_000_2 {
+                    link = next;
+                    continue 'walk;
+                }
+            }
+            return;
         }
     }
 
@@ -156,9 +275,9 @@ impl Bvh {
         self.bounds
     }
 
-    /// The number of nodes (for tests and statistics).
+    /// The number of (4-wide) nodes (for statistics).
     pub fn node_count(&self) -> usize {
-        self.nodes.len()
+        self.wide.len()
     }
 
     /// The closest hit with `t_min < t < t_max` that `accept` agrees to (alpha cutout), or none.
@@ -196,14 +315,13 @@ impl Bvh {
             point: p,
             tri: u32::MAX,
         };
-        let mut stack = [0u32; 64];
+        let mut stack = [(0u32, 0.0f32); STACK];
         let mut sp = 0usize;
-        let mut node = 0u32;
-        loop {
-            let n = &self.nodes[node as usize];
-            if n.count > 0 {
-                let first = n.offset as usize;
-                for k in first..first + n.count as usize {
+        let mut link = 0u32;
+        'walk: loop {
+            if link & LEAF != 0 {
+                let (first, count) = self.leaves[(link & !LEAF) as usize];
+                for k in first as usize..(first + count) as usize {
                     let q = closest_on_triangle(&self.tris[k], p);
                     let d = (q - p).length_squared();
                     if d < best.distance_squared {
@@ -215,39 +333,46 @@ impl Bvh {
                     }
                 }
             } else {
-                let left = node + 1;
-                let right = n.offset;
-                let dl = box_distance_squared(&self.nodes[left as usize], p);
-                let dr = box_distance_squared(&self.nodes[right as usize], p);
-                let (first, d_first, second, d_second) = if dl <= dr {
-                    (left, dl, right, dr)
-                } else {
-                    (right, dr, left, dl)
-                };
-                if d_second < best.distance_squared && sp < stack.len() {
-                    stack[sp] = second;
-                    sp += 1;
+                let w = &self.wide[link as usize];
+                let mut near = [(0u32, 0.0f32); 4];
+                let mut n = 0;
+                for i in 0..4 {
+                    if w.link[i] == EMPTY {
+                        continue;
+                    }
+                    let d = box_distance_squared(w, i, p);
+                    if d < best.distance_squared {
+                        let mut j = n;
+                        while j > 0 && near[j - 1].1 > d {
+                            near[j] = near[j - 1];
+                            j -= 1;
+                        }
+                        near[j] = (w.link[i], d);
+                        n += 1;
+                    }
                 }
-                if d_first < best.distance_squared {
-                    node = first;
+                if n > 0 {
+                    for k in (1..n).rev() {
+                        debug_assert!(sp < STACK, "BVH stack overflow: a child would be skipped");
+                        if sp < STACK {
+                            stack[sp] = near[k];
+                            sp += 1;
+                        }
+                    }
+                    link = near[0].0;
                     continue;
                 }
             }
-            // Pop the next node still nearer than the best.
-            let mut next = None;
+            // Pop the next child still nearer than the best.
             while sp > 0 {
                 sp -= 1;
-                let candidate = stack[sp];
-                if box_distance_squared(&self.nodes[candidate as usize], p) < best.distance_squared
-                {
-                    next = Some(candidate);
-                    break;
+                let (next, d) = stack[sp];
+                if d < best.distance_squared {
+                    link = next;
+                    continue 'walk;
                 }
             }
-            match next {
-                Some(n) => node = n,
-                None => break,
-            }
+            break;
         }
         (best.tri != u32::MAX).then_some(best)
     }
@@ -264,59 +389,25 @@ impl Bvh {
         if self.tris.is_empty() {
             return None;
         }
-        let inv = Vec3::new(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
-        let neg = [inv.x < 0.0, inv.y < 0.0, inv.z < 0.0];
         let mut best: Option<Hit> = None;
         let mut t_far = t_max;
-        let mut stack = [0u32; 64];
-        let mut sp = 0usize;
-        let mut node = 0u32;
-        loop {
-            let n = &self.nodes[node as usize];
-            if box_hit(n, o, inv, t_min, t_far) {
-                if n.count > 0 {
-                    let first = n.offset as usize;
-                    for k in first..first + n.count as usize {
-                        if let Some((t, u, v)) = triangle(&self.tris[k], o, d, t_min, t_far) {
-                            let hit = Hit {
-                                t,
-                                u,
-                                v,
-                                tri: self.ids[k],
-                            };
-                            if accept(&hit) {
-                                t_far = t;
-                                best = Some(hit);
-                                if any {
-                                    return best;
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    // Visit the child nearer along the ray's direction on the split axis first.
-                    let left = node + 1;
-                    let right = n.offset;
-                    let axis = split_axis(&self.nodes[left as usize], &self.nodes[right as usize]);
-                    let (first, second) = if neg[axis] {
-                        (right, left)
-                    } else {
-                        (left, right)
-                    };
-                    if sp < stack.len() {
-                        stack[sp] = second;
-                        sp += 1;
-                    }
-                    node = first;
-                    continue;
+        self.walk(o, d, t_min, &mut t_far, |k, t_far| {
+            if let Some((t, u, v)) = triangle(&self.tris[k], o, d, t_min, *t_far) {
+                let hit = Hit {
+                    t,
+                    u,
+                    v,
+                    tri: self.ids[k],
+                    inst: NO_INSTANCE,
+                };
+                if accept(&hit) {
+                    *t_far = t;
+                    best = Some(hit);
+                    return any;
                 }
             }
-            if sp == 0 {
-                break;
-            }
-            sp -= 1;
-            node = stack[sp];
-        }
+            false
+        });
         best
     }
 }
@@ -329,16 +420,16 @@ pub struct Closest {
     pub tri: u32,
 }
 
-/// The squared distance from `p` to a node's box (0 inside).
+/// The squared distance from `p` to child `i`'s box of a 4-wide node (0 inside).
 #[inline]
-fn box_distance_squared(n: &Node, p: Vec3) -> f32 {
+fn box_distance_squared(w: &Wide, i: usize, p: Vec3) -> f32 {
     let mut d = 0.0;
     for k in 0..3 {
         let v = p[k];
-        let e = if v < n.min[k] {
-            n.min[k] - v
-        } else if v > n.max[k] {
-            v - n.max[k]
+        let e = if v < w.min[k][i] {
+            w.min[k][i] - v
+        } else if v > w.max[k][i] {
+            v - w.max[k][i]
         } else {
             0.0
         };
@@ -393,38 +484,43 @@ fn closest_on_triangle(tri: &[Vec3; 3], p: Vec3) -> Vec3 {
     a + ab * v + ac * w
 }
 
-/// The axis along which the two children's centres differ most.
-#[inline]
-fn split_axis(a: &Node, b: &Node) -> usize {
-    let mut best = 0;
-    let mut gap = -1.0;
-    for k in 0..3 {
-        let g = ((a.min[k] + a.max[k]) - (b.min[k] + b.max[k])).abs();
-        if g > gap {
-            gap = g;
-            best = k;
+/// Where the ray enters each of a 4-wide node's child boxes within `(t_min, t_max)`, and whether it does. The slab
+/// planes are taken near then far by the ray's direction signs (`neg`), so the 4 lanes run the same instructions.
+#[inline(always)]
+fn entries(
+    w: &Wide,
+    o: Vec3,
+    inv: Vec3,
+    neg: [bool; 3],
+    t_min: f32,
+    t_max: f32,
+) -> ([f32; 4], [bool; 4]) {
+    let mut t0 = [t_min; 4];
+    let mut t1 = [t_max; 4];
+    for a in 0..3 {
+        let (near, far) = if neg[a] {
+            (&w.max[a], &w.min[a])
+        } else {
+            (&w.min[a], &w.max[a])
+        };
+        let (oa, ia) = (o[a], inv[a]);
+        for i in 0..4 {
+            let lo = (near[i] - oa) * ia;
+            let hi = (far[i] - oa) * ia;
+            // NaN (0 * inf, a ray in a slab's plane) compares false and leaves the interval unchanged.
+            if lo > t0[i] {
+                t0[i] = lo;
+            }
+            if hi < t1[i] {
+                t1[i] = hi;
+            }
         }
     }
-    best
-}
-
-#[inline]
-fn box_hit(n: &Node, o: Vec3, inv: Vec3, t_min: f32, t_max: f32) -> bool {
-    let mut t0 = t_min;
-    let mut t1 = t_max;
-    for k in 0..3 {
-        let a = (n.min[k] - o[k]) * inv[k];
-        let b = (n.max[k] - o[k]) * inv[k];
-        // NaN (0 * inf, a ray in a slab's plane) compares false and leaves the interval unchanged.
-        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
-        if lo > t0 {
-            t0 = lo;
-        }
-        if hi < t1 {
-            t1 = hi;
-        }
+    let mut hit = [false; 4];
+    for i in 0..4 {
+        hit[i] = t0[i] <= t1[i] * 1.000_000_2;
     }
-    t0 <= t1 * 1.000_000_2
+    (t0, hit)
 }
 
 /// Möller–Trumbore, both faces.
@@ -462,6 +558,106 @@ fn node_from(b: &Aabb, count: u32, offset: u32) -> Node {
         max: [b.max.x, b.max.y, b.max.z],
         offset,
     }
+}
+
+/// The nodes over `items` (reordered into leaf order) and their bounds. The node list holds no spare capacity.
+#[allow(clippy::type_complexity)]
+fn build_items(mut items: Vec<BuildTri>) -> (Vec<Wide>, Vec<(u32, u32)>, Vec<BuildTri>, Aabb) {
+    let mut nodes = Vec::new();
+    let mut bounds = Aabb::EMPTY;
+    for it in &items {
+        bounds.union(&it.bounds);
+    }
+    if items.is_empty() {
+        nodes.push(Node {
+            min: [0.0; 3],
+            count: 0,
+            max: [0.0; 3],
+            offset: 0,
+        });
+    } else {
+        let n = items.len();
+        build_range(&mut items, 0, n, &mut nodes);
+    }
+    let mut wide = Vec::with_capacity(nodes.len() / 3 + 1);
+    let mut leaves = Vec::with_capacity(nodes.len() / 2 + 1);
+    if items.is_empty() {
+        // No items: one node with no children, which no ray enters.
+        wide.push(Wide {
+            min: [[f32::INFINITY; 4]; 3],
+            max: [[f32::NEG_INFINITY; 4]; 3],
+            link: [EMPTY; 4],
+        });
+    } else {
+        collapse(&nodes, 0, &mut wide, &mut leaves);
+    }
+    drop(nodes);
+    wide.shrink_to_fit();
+    leaves.shrink_to_fit();
+    (wide, leaves, items, bounds)
+}
+
+/// The 4-wide node over binary node `root` (pushed at the end of `wide`, then its subtrees): its children are the
+/// binary tree's nodes up to two levels down, a child opened while there is room, the largest by surface area first,
+/// as it is the likeliest to be entered.
+fn collapse(
+    nodes: &[Node],
+    root: usize,
+    wide: &mut Vec<Wide>,
+    leaves: &mut Vec<(u32, u32)>,
+) -> u32 {
+    let area = |n: &Node| {
+        let d = [
+            n.max[0] - n.min[0],
+            n.max[1] - n.min[1],
+            n.max[2] - n.min[2],
+        ];
+        d[0] * d[1] + d[1] * d[2] + d[2] * d[0]
+    };
+    let mut kids = [0usize; 4];
+    let mut n;
+    if nodes[root].count > 0 {
+        kids[0] = root;
+        n = 1;
+    } else {
+        kids[0] = root + 1;
+        kids[1] = nodes[root].offset as usize;
+        n = 2;
+        while n < 4 {
+            let open = (0..n)
+                .filter(|&i| nodes[kids[i]].count == 0)
+                .max_by(|&a, &b| area(&nodes[kids[a]]).total_cmp(&area(&nodes[kids[b]])));
+            let Some(i) = open else {
+                break;
+            };
+            let k = kids[i];
+            kids[i] = k + 1;
+            kids[n] = nodes[k].offset as usize;
+            n += 1;
+        }
+    }
+    let index = wide.len();
+    wide.push(Wide {
+        min: [[f32::INFINITY; 4]; 3],
+        max: [[f32::NEG_INFINITY; 4]; 3],
+        link: [EMPTY; 4],
+    });
+    for (i, &k) in kids[..n].iter().enumerate() {
+        let node = &nodes[k];
+        let link = if node.count > 0 {
+            leaves.push((node.offset, node.count));
+            LEAF | (leaves.len() - 1) as u32
+        } else {
+            collapse(nodes, k, wide, leaves)
+        };
+        let w = &mut wide[index];
+        for a in 0..3 {
+            w.min[a][i] = node.min[a];
+            w.max[a][i] = node.max[a];
+        }
+        w.link[i] = link;
+    }
+    index as u32
 }
 
 /// Builds the node for `items[start..end]` at the end of `nodes`, then its subtree.

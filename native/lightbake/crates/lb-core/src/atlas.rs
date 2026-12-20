@@ -72,7 +72,8 @@ impl TileResult {
     /// The tile as bytes, little-endian: [`TILE_MAGIC`], index, texel count, rays (2 words), then per texel its index
     /// and 8 floats. Another bake of the same scene and settings keeps it with [`AtlasBake::store_bytes`].
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity((TILE_HEADER_WORDS + self.texels.len() * TILE_TEXEL_WORDS) * 4);
+        let mut out =
+            Vec::with_capacity((TILE_HEADER_WORDS + self.texels.len() * TILE_TEXEL_WORDS) * 4);
         let mut word = |w: u32| out.extend_from_slice(&w.to_le_bytes());
         word(TILE_MAGIC);
         word(self.index as u32);
@@ -81,7 +82,16 @@ impl TileResult {
         word((self.rays >> 32) as u32);
         for (i, t) in &self.texels {
             word(*i as u32);
-            for v in [t.irradiance.x, t.irradiance.y, t.irradiance.z, t.direction.x, t.direction.y, t.direction.z, t.variance, t.backface] {
+            for v in [
+                t.irradiance.x,
+                t.irradiance.y,
+                t.irradiance.z,
+                t.direction.x,
+                t.direction.y,
+                t.direction.z,
+                t.variance,
+                t.backface,
+            ] {
                 word(v.to_bits());
             }
         }
@@ -204,7 +214,14 @@ impl AtlasBake {
     /// Keeps a tile another bake of the same scene and settings traced ([`TileResult::to_bytes`]). Refuses bytes that
     /// aren't a tile of this atlas: a bad header or length, an unknown tile, or a texel outside the tile or uncovered.
     pub fn store_bytes(&mut self, bytes: &[u8]) -> Result<(), BakeError> {
-        let word = |k: usize| u32::from_le_bytes([bytes[k * 4], bytes[k * 4 + 1], bytes[k * 4 + 2], bytes[k * 4 + 3]]);
+        let word = |k: usize| {
+            u32::from_le_bytes([
+                bytes[k * 4],
+                bytes[k * 4 + 1],
+                bytes[k * 4 + 2],
+                bytes[k * 4 + 3],
+            ])
+        };
         if bytes.len() < TILE_HEADER_WORDS * 4 || word(0) != TILE_MAGIC {
             return Err(BakeError::Length("tile"));
         }
@@ -234,7 +251,11 @@ impl AtlasBake {
             ));
         }
         let rays = word(3) as u64 | (word(4) as u64) << 32;
-        self.store(TileResult { index, texels, rays });
+        self.store(TileResult {
+            index,
+            texels,
+            rays,
+        });
         Ok(())
     }
 

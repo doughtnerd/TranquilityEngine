@@ -6,7 +6,8 @@ import { defaultBlock } from "../../scene/particleBlocks";
 import type { ParticleGraph } from "../../scene/particleGraph";
 import { newGraphId, systemTemplate } from "../../scene/particleGraphFormat";
 import { compileParticleKernels } from "../../scene/particleKernel";
-import { BabylonKernelHost, SceneDepth } from "./gpuParticles";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
+import { BabylonKernelHost, KernelDraw, SceneDepth } from "./gpuParticles";
 
 it("frees a particle run's buffers once the frame that may draw them ends", () => {
   const engine = new NullEngine(), scene = new Scene(engine);
@@ -43,6 +44,31 @@ it("frees a particle run's buffers once the frame that may draw them ends", () =
   run.dispose();
   endFrame();
   expect(left()).toEqual([]);
+  scene.dispose();
+  engine.dispose();
+});
+
+it("binds a soft particle draw an empty scene depth while its camera has none, so WebGPU can still draw it", () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  const graph: ParticleGraph = { properties: [], systems: [], nodes: [], edges: [], events: [], notes: [], groups: [] };
+  const system = systemTemplate(graph, "empty", [0, 0]);
+  graph.systems.push(system);
+  system.spawn.blocks.push(defaultBlock("spawn.rate", newGraphId(graph, "b")));
+  const kernel = compileParticleKernels(graph).systems[0];
+  const depth = new SceneDepth(scene);
+  const run = new BabylonKernelHost(scene, depth).createRun(kernel, "js");
+  const texture = new Texture(null, scene);
+  // No active camera: no scene depth to read.
+  const hard = new KernelDraw(scene, "hard", kernel, 0, run, texture, null, {});
+  const draw = new KernelDraw(scene, "soft", kernel, 0, run, texture, { softness: 1, depth }, {});
+  hard.update();
+  draw.update();
+  const extra = draw.material.getActiveTextures().filter((t) => !hard.material.getActiveTextures().includes(t));
+  expect(extra).toHaveLength(1); // the depth the soft fade reads: an empty one, which fades nothing
+  expect(extra[0]!.getSize()).toEqual({ width: 1, height: 1 });
+  hard.dispose();
+  draw.dispose();
+  run.dispose();
   scene.dispose();
   engine.dispose();
 });

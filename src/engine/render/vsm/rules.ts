@@ -98,9 +98,10 @@ FN(KB, vsmMarked, KI x, KI y, KI frame, KI stride) {
 FN(KB, vsmIsSurface, KF z, KF far) {
   return z > 0.0 && z < far;
 }
-FN(KF, vsmPixelNdc, KF p, KF origin, KF size, KB down) {
-  VAR(KF, n) = 2.0 * (p + 0.5 - origin) / size - 1.0;
-  return select(n, -n, down);
+// A texel's ndc along one axis of the viewport. Rows count up from the bottom of the view (ADR 0810): Babylon's WebGPU
+// render targets, the view depth among them, store the image Y-flipped (WebGL's texture convention).
+FN(KF, vsmPixelNdc, KF p, KF origin, KF size) {
+  return 2.0 * (p + 0.5 - origin) / size - 1.0;
 }
 FN(KF, vsmForward, KF z, KF ndc, KV4 k) {
   return z * (k.x + k.y * ndc) + k.z + k.w * ndc;

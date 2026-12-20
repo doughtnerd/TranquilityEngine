@@ -74,7 +74,7 @@ export interface VsmProjectView {
   readonly depth: unknown;
   readonly depthWidth: number;
   readonly depthHeight: number;
-  /** The internal viewport in depth texels: x, y, width, height (y down). */
+  /** The internal viewport in depth texels: x, y, width, height (rows up from the bottom of the view, ADR 0810). */
   readonly viewport: ArrayLike<number>;
   /** View to world, with z along the view (column-major). */
   readonly toWorld: ArrayLike<number>;
@@ -265,8 +265,8 @@ const PROJECT_WGSL = [
 /** The view position of pixel (px, py) at view depth z (marking's rays). */
 fn vsmViewPosition(px: f32, py: f32, z: f32) -> vec3f {
   let size = vec2f(f32(params.viewport.z), f32(params.viewport.w));
-  let nx = vsmPixelNdc(px, f32(params.viewport.x), size.x, false);
-  let ny = vsmPixelNdc(py, f32(params.viewport.y), size.y, true);
+  let nx = vsmPixelNdc(px, f32(params.viewport.x), size.x);
+  let ny = vsmPixelNdc(py, f32(params.viewport.y), size.y);
   return vec3f(vsmForward(z, nx, params.rayX), vsmForward(z, ny, params.rayY), z);
 }
 

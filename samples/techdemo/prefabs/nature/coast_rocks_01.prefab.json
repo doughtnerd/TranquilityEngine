@@ -15,7 +15,9 @@
             "mesh": "asset:models/coast_rocks_01.glb",
             "castShadows": true,
             "receiveShadows": true,
-            "occlusion": "auto"
+            "occlusion": "auto",
+            "contributeGI": true,
+            "receiveGI": "lightProbes"
           }
         },
         {

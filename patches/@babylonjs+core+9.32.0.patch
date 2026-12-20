@@ -537,7 +537,7 @@ index cc6717c..45aa57c 100644
      // GLSL types
      bool: 1,
 diff --git a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
-index 53b08a8..7f9c953 100644
+index 14056db..a7f80bf 100644
 --- a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
 +++ b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
 @@ -6,6 +6,7 @@ import { RemoveComments, InjectStartingAndEndingCode } from "../../Misc/codeStri
@@ -548,7 +548,7 @@ index 53b08a8..7f9c953 100644
  const internalsVarName = "internals";
  const gpuTextureViewDimensionByWebGPUTextureFunction = {
      texture_1d: "1d" /* WebGPUConstants.TextureViewDimension.E1d */,
-@@ -26,6 +27,35 @@ const gpuTextureViewDimensionByWebGPUTextureFunction = {
+@@ -26,6 +27,56 @@ const gpuTextureViewDimensionByWebGPUTextureFunction = {
      texture_storage_3d: "3d" /* WebGPUConstants.TextureViewDimension.E3d */,
      texture_external: null,
  };
@@ -558,10 +558,11 @@ index 53b08a8..7f9c953 100644
 + * went past the 16 a WebGPU stage may have: its pipeline failed and the mesh didn't draw. Every shadow generator's map
 + * is sampled the same way (one comparison function, clamped, filtered as its type says), so the lights' samplers of one
 + * family and type are one: the first declared stays, bound from its own texture; the others are dropped and their uses
-+ * read it. Unreal and Unity sample every shadow through one sampler too (their shadow atlases).
++ * read it. Unreal and Unity sample every shadow through one sampler too (their shadow atlases). The area lights' two
++ * LTC lookup tables are one family too: both bilinear and clamped (`CreateSceneLTCTextures`).
 + */
 +function MycoShareShadowSamplers(code) {
-+    const declaration = /var\s+((shadowTexture|depthTexture)\d+Sampler)\s*:\s*(sampler|sampler_comparison)\s*;/g;
++    const declaration = /var\s+((shadowTexture|depthTexture|areaLightsLTC)\d+(?:Sampler)?Sampler)\s*:\s*(sampler|sampler_comparison)\s*;/g;
 +    const first = {};
 +    const renamed = {};
 +    let match;
@@ -581,10 +582,30 @@ index 53b08a8..7f9c953 100644
 +    code = code.replace(declaration, (all, name) => (renamed[name] ? "" : all));
 +    return code.replace(new RegExp("\\b(" + names.join("|") + ")\\b", "g"), (name) => renamed[name]);
 +}
++/**
++ * Myco patch: a sampler the stage's code declares but never reads is dropped. Babylon's WGSL declares a sampler beside
++ * every texture, and the pipeline's layout is built from the declarations, so a texture read only with `textureLoad`
++ * (a screen-space input read at the pixel, a lookup table) still took one of the 16 samplers a WebGPU stage may have: a
++ * lightmapped, area-lit material under many lights, virtual shadows or GI declared 17-18 and its pipeline failed (the
++ * frame with it). A compiler drops unused resources before the layout is made from the shader's reflection (D3D's,
++ * which Unreal builds its layouts from); this does the same for samplers. The texture is still bound, with no sampler.
++ */
++function MycoDropUnusedSamplers(code) {
++    const declaration = /var\s+(\w+Sampler)\s*:\s*(sampler|sampler_comparison)\s*;/g;
++    const unused = new Set();
++    let match;
++    while ((match = declaration.exec(code)) !== null) {
++        const uses = code.match(new RegExp("\\b" + match[1] + "\\b", "g"));
++        if (uses.length === 1) {
++            unused.add(match[1]);
++        }
++    }
++    return unused.size === 0 ? code : code.replace(declaration, (all, name) => (unused.has(name) ? "" : all));
++}
  /** @internal */
  export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
      constructor() {
-@@ -65,6 +95,8 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -65,6 +116,8 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          this._varyingsWGSL = [];
          this._varyingNamesWGSL = [];
          this._stridedUniformArrays = [];
@@ -593,7 +614,7 @@ index 53b08a8..7f9c953 100644
      }
      preProcessShaderCode(code) {
          // Same check as in webgpuShaderProcessorsGLSL to avoid same ubDelcaration to be injected twice.
-@@ -110,6 +142,32 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -110,6 +163,32 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          if (match !== null) {
              const attributeType = match[2];
              const name = match[1];
@@ -626,7 +647,7 @@ index 53b08a8..7f9c953 100644
              const location = this._webgpuProcessingContext.getAttributeNextLocation(attributeType, this._getArraySize(name, attributeType, preProcessors)[2]);
              this._webgpuProcessingContext.availableAttributes[name] = location;
              this._webgpuProcessingContext.orderedAttributes[location] = name;
-@@ -298,9 +356,38 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -298,9 +377,38 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          vertexCode = this._processCustomBuffers(vertexCode, true);
          fragmentCode = this._processCustomBuffers(fragmentCode, false);
          // Builds the leftover UBOs.
@@ -665,7 +686,7 @@ index 53b08a8..7f9c953 100644
          // Vertex code
          vertexCode = vertexCode.replace(/#define /g, "//#define ");
          vertexCode = this._processStridedUniformArrays(vertexCode);
-@@ -477,10 +564,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -477,10 +585,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          this._webgpuProcessingContext.vertexBufferKindToNumberOfComponents = {};
          return { vertexCode, fragmentCode };
      }
@@ -696,7 +717,7 @@ index 53b08a8..7f9c953 100644
              const type = leftOverUniform.type.replace(/^(.*?)(<.*>)?$/, "$1");
              const size = WebGPUShaderProcessor.UniformSizes[type];
              if (leftOverUniform.length > 0) {
-@@ -503,10 +608,11 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -503,10 +629,11 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          }
          ubo += "};\n";
          ubo = `${stridedArrays}\n${ubo}`;
@@ -705,11 +726,11 @@ index 53b08a8..7f9c953 100644
          return ubo;
      }
      _processSamplers(code, isVertex) {
-+        code = MycoShareShadowSamplers(code);
++        code = MycoDropUnusedSamplers(MycoShareShadowSamplers(code));
          const samplerRegexp = /var\s+(\w+Sampler)\s*:\s*(sampler|sampler_comparison)\s*;/gm;
          // eslint-disable-next-line no-constant-condition
          while (true) {
-@@ -596,4 +702,16 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -596,4 +723,16 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          return code;
      }
  }

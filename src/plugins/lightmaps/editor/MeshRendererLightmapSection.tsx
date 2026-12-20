@@ -17,7 +17,7 @@ type State = "idle" | "working" | "done" | { error: string };
 export function MeshRendererLightmapSection({ info }: InspectorSectionProps) {
   void editor.project.version; // follows file writes (the stored file appearing)
   const project = editor.project.current;
-  const lightmapped = sectionField(info, "contributeGI") === true;
+  const lightmapped = sectionField(info, "contributeGI") === true && sectionField(info, "receiveGI") !== "lightProbes";
   const mesh = String(sectionField(info, "mesh") ?? "");
   const path = mesh && !mesh.startsWith(BUILTIN_PREFIX) ? assetRefPath(mesh) : "";
   const known = path !== "" && Assets.has(path);

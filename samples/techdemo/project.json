@@ -95,7 +95,18 @@
         "terrainDetail": "low",
         "subsurface": "off",
         "parallaxSteps": 0,
-        "hairQuality": "low"
+        "hairQuality": "low",
+        "upscaling": "nativeAA",
+        "dynamicResolution": false,
+        "planarReflections": 0,
+        "planarResolution": 0.25,
+        "cookieAtlas": 1024,
+        "cookieLights": 4,
+        "screenSpaceLensFlare": false,
+        "virtualShadows": false,
+        "manyLights": "off",
+        "globalIllumination": "off",
+        "tracedReflections": "off"
       },
       {
         "name": "Medium",
@@ -133,7 +144,18 @@
         "terrainDetail": "medium",
         "subsurface": "low",
         "parallaxSteps": 8,
-        "hairQuality": "high"
+        "hairQuality": "high",
+        "upscaling": "nativeAA",
+        "dynamicResolution": false,
+        "planarReflections": 1,
+        "planarResolution": 0.25,
+        "cookieAtlas": 2048,
+        "cookieLights": 8,
+        "screenSpaceLensFlare": false,
+        "virtualShadows": true,
+        "manyLights": "off",
+        "globalIllumination": "low",
+        "tracedReflections": "off"
       },
       {
         "name": "High",
@@ -171,7 +193,18 @@
         "terrainDetail": "high",
         "subsurface": "medium",
         "parallaxSteps": 16,
-        "hairQuality": "high"
+        "hairQuality": "high",
+        "upscaling": "quality",
+        "dynamicResolution": false,
+        "planarReflections": 2,
+        "planarResolution": 0.5,
+        "cookieAtlas": 2048,
+        "cookieLights": 16,
+        "screenSpaceLensFlare": true,
+        "virtualShadows": true,
+        "manyLights": "medium",
+        "globalIllumination": "medium",
+        "tracedReflections": "medium"
       },
       {
         "name": "Ultra",
@@ -209,7 +242,18 @@
         "terrainDetail": "high",
         "subsurface": "high",
         "parallaxSteps": 32,
-        "hairQuality": "high"
+        "hairQuality": "high",
+        "upscaling": "nativeAA",
+        "dynamicResolution": false,
+        "planarReflections": 4,
+        "planarResolution": 0.75,
+        "cookieAtlas": 4096,
+        "cookieLights": 32,
+        "screenSpaceLensFlare": true,
+        "virtualShadows": true,
+        "manyLights": "high",
+        "globalIllumination": "high",
+        "tracedReflections": "high"
       },
       {
         "name": "Cinematic",
@@ -247,7 +291,18 @@
         "terrainDetail": "high",
         "subsurface": "high",
         "parallaxSteps": 64,
-        "hairQuality": "high"
+        "hairQuality": "high",
+        "upscaling": "nativeAA",
+        "dynamicResolution": false,
+        "planarReflections": 4,
+        "planarResolution": 1,
+        "cookieAtlas": 4096,
+        "cookieLights": 64,
+        "screenSpaceLensFlare": true,
+        "virtualShadows": true,
+        "manyLights": "high",
+        "globalIllumination": "high",
+        "tracedReflections": "high"
       }
     ]
   },

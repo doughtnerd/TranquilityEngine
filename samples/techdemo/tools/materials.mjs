@@ -8,7 +8,8 @@
 // - parallax occlusion on every material drawing an ambientCG set with a height map (cobbles, bricks, plaster, roof
 //   tiles, planks): `heightMap` and the set's `heightScale` from `PARALLAX_HEIGHTS` (scenekit.mjs), added to material
 //   files other tools wrote before M9 (their generators now add the same through `pbrMaps`, so a re-run keeps it);
-// - the project's tiers' `parallaxSteps`, `subsurface` and `hairQuality` (plan §3; ADR 0691 §3);
+// - the project's tiers' `parallaxSteps`, `subsurface` and `hairQuality` (plan §3; ADR 0691 §3), and the rendering
+//   features added after the tiers were written, as the night city's tiers set them (`TIER_RENDERING`);
 // - station 4, the character study: at the pier's end, a MakeHuman head and shoulders on a plinth (prepare-assets.mjs
 //   builds the meshes and textures from MakeHuman's CC0 assets) drawn with every ADR 0691 shader:
 //   - the skin (`skin`): MakeHuman's skin texture, scattering colour and radius, translucency with a thickness map,
@@ -56,10 +57,25 @@ const TIER_MATERIALS = {
   Ultra: { subsurface: "high", parallaxSteps: 32, hairQuality: "high" },
   Cinematic: { subsurface: "high", parallaxSteps: 64, hairQuality: "high" },
 };
+/**
+ * The rendering features added after the tiers were written: upscaling (ADR 0780), planar reflections, cookies and
+ * screen-space lens flares (0785), many lights (0783), virtual shadow maps (0782) and distance-field GI and traced
+ * reflections (0784). The night city's values tier for tier (dynamic resolution off, as there, so a tier's image is the
+ * same from run to run); Cinematic takes Ultra's with the largest cookie budget. A tier without them read every one as
+ * off, so the demo drew without any of these.
+ */
+const ULTRA_RENDERING = { upscaling: "nativeAA", dynamicResolution: false, planarReflections: 4, planarResolution: 0.75, cookieAtlas: 4096, cookieLights: 32, screenSpaceLensFlare: true, virtualShadows: true, manyLights: "high", globalIllumination: "high", tracedReflections: "high" };
+const TIER_RENDERING = {
+  Low: { upscaling: "nativeAA", dynamicResolution: false, planarReflections: 0, planarResolution: 0.25, cookieAtlas: 1024, cookieLights: 4, screenSpaceLensFlare: false, virtualShadows: false, manyLights: "off", globalIllumination: "off", tracedReflections: "off" },
+  Medium: { upscaling: "nativeAA", dynamicResolution: false, planarReflections: 1, planarResolution: 0.25, cookieAtlas: 2048, cookieLights: 8, screenSpaceLensFlare: false, virtualShadows: true, manyLights: "off", globalIllumination: "low", tracedReflections: "off" },
+  High: { upscaling: "quality", dynamicResolution: false, planarReflections: 2, planarResolution: 0.5, cookieAtlas: 2048, cookieLights: 16, screenSpaceLensFlare: true, virtualShadows: true, manyLights: "medium", globalIllumination: "medium", tracedReflections: "medium" },
+  Ultra: ULTRA_RENDERING,
+  Cinematic: { ...ULTRA_RENDERING, planarResolution: 1, cookieLights: 64 },
+};
 {
   const path = join(SAMPLE, "project.json");
   const project = JSON.parse(readFileSync(path, "utf8"));
-  for (const tier of project.graphics.tiers) Object.assign(tier, TIER_MATERIALS[tier.name] ?? {});
+  for (const tier of project.graphics.tiers) Object.assign(tier, TIER_MATERIALS[tier.name] ?? {}, TIER_RENDERING[tier.name] ?? {});
   writeFileSync(path, JSON.stringify(project, null, 2) + "\n");
 }
 

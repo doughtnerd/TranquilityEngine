@@ -53,7 +53,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/candle_wax.material.json"
+            "material": "asset:materials/candle_wax.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -89,7 +90,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/candle_flame.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]

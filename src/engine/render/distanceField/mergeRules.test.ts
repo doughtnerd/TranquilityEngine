@@ -13,6 +13,8 @@ const byteOf = f<(s: number) => number>("fieldByte");
 const boxDistance = f<(p: number[], lo: number[], hi: number[]) => number>("fieldBoxDistance");
 const boxGap = f<(a: number[], b: number[], c: number[], d: number[]) => number>("fieldBoxGap");
 const bound = f<(l: number, s: number, b: number) => number>("fieldInstanceBound");
+const sheetBox = f<(b: number, voxel: number) => number>("fieldSheetBoxDistance");
+const sheetThickness = f<(voxel: number, s: number) => number>("fieldSheetThickness");
 const meshLocal = f<(v: number, voxel: number, out: number) => number>("fieldMeshLocal");
 const useMip = f<(k: number, flags: number) => boolean>("fieldUseMeshMip");
 const skipSmall = f<(k: number, extent: number, voxel: number) => boolean>("fieldSkipSmall");
@@ -45,6 +47,12 @@ describe("the merge kernel's rules (ADR 0784 §2)", () => {
     // Inside its box the local distance stands, inside the surface too (ADR 0803).
     expect(bound(-2, 0.5, 0)).toBe(-1);
     expect(bound(2, 0.5, 0)).toBe(1);
+    // A sheet's flat box: a point a quarter voxel above a plane sheet (half a voxel thick each side) is inside it, so its
+    // bound must reach below zero there, and a point far off it still reads its box's distance less the half voxel.
+    const voxel = 0.2, above = 0.05;
+    expect(bound(above - sheetThickness(voxel, 1), 1, sheetBox(above, voxel))).toBeCloseTo(-0.05, 6);
+    expect(sheetBox(1, voxel)).toBeCloseTo(0.9, 6);
+    expect(sheetBox(0.05, voxel)).toBe(0);
     // A mesh field read from outside its box: the clamped texel's distance less the way outside.
     expect(meshLocal(0.75, 0.1, 0.05)).toBeCloseTo(0.2 - 0.05, 6);
   });

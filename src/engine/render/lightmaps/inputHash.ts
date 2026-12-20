@@ -23,6 +23,8 @@ export interface BakeInputs {
   readonly renderers: readonly HashedInput[];
   /** Each baked or mixed light: see `lightInput`. */
   readonly lights: readonly HashedInput[];
+  /** Each other static surface the bake traces (a Terrain): its node key and its surface's signature. */
+  readonly surfaces?: readonly HashedInput[];
   /** The environment the bake used as its sky (a sky asset path, a colour, or its prefiltered map's values). */
   readonly environment: HashedInput | null;
   readonly settings: LightmapSettings;
@@ -81,8 +83,9 @@ const byKey = (items: readonly HashedInput[]): HashedInput[] => [...items].sort(
 
 /** The hash of a bake's inputs (16 hex digits). */
 export function hashBakeInputs(inputs: BakeInputs): string {
-  const h = new InputHasher().string("myco.lightmaps.inputs@1");
-  for (const [tag, list] of [["renderers", inputs.renderers], ["lights", inputs.lights]] as const) {
+  // @2: the meta pass (surfaces reflect what their textures draw) and other static surfaces (2026-12-19).
+  const h = new InputHasher().string("myco.lightmaps.inputs@2");
+  for (const [tag, list] of [["renderers", inputs.renderers], ["lights", inputs.lights], ["surfaces", inputs.surfaces ?? []]] as const) {
     h.string(tag).number(list.length);
     for (const item of byKey(list)) h.input(item);
   }
@@ -103,13 +106,13 @@ export interface HashedMaterial {
 
 /**
  * A static renderer's part of the hash: its node key, world matrix (16 floats), mesh reference and a version of that
- * mesh's data (the model file's import hash, say), `lightmapScale`, and its slots' materials.
+ * mesh's data (the model file's import hash, say), `lightmapScale`, its slots' materials, and where it receives GI.
  */
-export function rendererInput(key: string, matrix: ArrayLike<number>, mesh: string, meshVersion: string, lightmapScale: number, materials: readonly HashedMaterial[]): HashedInput {
+export function rendererInput(key: string, matrix: ArrayLike<number>, mesh: string, meshVersion: string, lightmapScale: number, materials: readonly HashedMaterial[], receiveGI = "lightmaps"): HashedInput {
   const numbers: number[] = [];
   for (let i = 0; i < 16; i++) numbers.push(matrix[i] ?? 0);
   numbers.push(lightmapScale);
-  const strings = [mesh, meshVersion];
+  const strings = [mesh, meshVersion, receiveGI];
   for (const m of materials) {
     numbers.push(...m.albedo, ...m.emission);
     strings.push((m.textures ?? []).join("|"));

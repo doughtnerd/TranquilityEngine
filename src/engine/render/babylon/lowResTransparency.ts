@@ -386,7 +386,8 @@ const emptyDepths = new WeakMap<Scene, RawTexture>();
 
 /**
  * A 1×1 depth of 0 ("nothing drawn": every particle passes) for a half-res material to compile with before its
- * camera's downsampled depth exists (the frame graph rebuilding).
+ * camera's downsampled depth exists (the frame graph rebuilding), and for a soft particle material while its camera
+ * has no scene depth (the same encoding: linear view depth, 0 nothing drawn, so nothing fades).
  */
 export function emptyLowResDepth(scene: Scene): RawTexture {
   let t = emptyDepths.get(scene);

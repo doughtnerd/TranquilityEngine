@@ -18,6 +18,9 @@
  *   batches), a thin-instance buffer (thin batches) or the mesh's own instanced buffer value (a mesh drawn alone,
  *   which Babylon then draws as one instance). The atlas textures are bound per mesh at every draw
  *   (`hardBindForSubMesh`), since meshes of one material and one effect sample different atlases.
+ * - **Terrain** (ADR 0808, `markTerrainLightmapSource`): a terrain's patch meshes draw with the terrain plugin's
+ *   heightmap UV (`vMycoTerrain.xy`, `terrain/terrainMaterial.ts`) as their lightmap UV, with no UV2, and their one
+ *   scale-offset in the uniform `mycoLightmapTerrainST` (`MYCO_LIGHTMAP_TERRAIN`): every patch of a terrain shares it.
  * - **Decoding:** RGBD with Babylon's approximate gamma (`render/lightmaps/rgbd.ts` writes it), the direction as
  *   `render/lightmaps/directional.ts` encodes it, both sampled at level 0 (lightmaps have no mips).
  *
@@ -59,6 +62,15 @@ const DIR_SAMPLER = "mycoLightmapDir";
 
 /** Lightmapped batch sources and the atlas each samples. */
 const sources = new WeakMap<AbstractMesh, LightmapAtlas>();
+/** Terrain patch meshes among them, and their scale-offset (ADR 0808). */
+const terrainSources = new WeakMap<AbstractMesh, Float32Array>();
+/**
+ * Their materials: only these declare the terrain's scale-offset uniform. A uniform more in every PBR material's
+ * buffer broke cluster draws (ADR 0781), which then drew without their albedo.
+ */
+const terrainMaterials = new WeakSet<Material>();
+const TERRAIN_ST = "mycoLightmapTerrainST";
+const NO_TERRAIN_ST = new Float32Array([1, 1, 0, 0]);
 
 /** Atlases the warm-up draws with (ADR 0080): placeholder textures, flat or directional. */
 export const WARM_LIGHTMAP_ATLASES: { readonly flat: LightmapAtlas; readonly directional: LightmapAtlas } = {
@@ -80,29 +92,38 @@ export function warmLightmapAtlas(variant: "flat" | "directional", scale = 1): L
 class LightmapDefines extends MaterialDefines {
   MYCO_LIGHTMAP = false;
   MYCO_LIGHTMAP_DIR = false;
+  MYCO_LIGHTMAP_TERRAIN = false;
   /** The atlas's RGBD `scale` (a power of two), a define like the direction flag, so it's per mesh with no uniform; false (not written) without a lightmap. */
   MYCO_LIGHTMAP_SCALE: number | false = false;
 }
 
 const GLSL_VERTEX_DEFINITIONS = `
 #ifdef MYCO_LIGHTMAP
+#ifndef MYCO_LIGHTMAP_TERRAIN
 attribute vec4 ${LIGHTMAP_ST_ATTRIBUTE};
+#endif
 varying vec2 vMycoLightmapUV;
 #endif
 `;
 const GLSL_VERTEX_END = `
-#ifdef MYCO_LIGHTMAP
+#if defined(MYCO_LIGHTMAP) && defined(MYCO_LIGHTMAP_TERRAIN)
+vMycoLightmapUV = vMycoTerrain.xy * ${TERRAIN_ST}.xy + ${TERRAIN_ST}.zw;
+#elif defined(MYCO_LIGHTMAP)
 vMycoLightmapUV = uv2Updated * ${LIGHTMAP_ST_ATTRIBUTE}.xy + ${LIGHTMAP_ST_ATTRIBUTE}.zw;
 #endif
 `;
 const WGSL_VERTEX_DEFINITIONS = `
 #ifdef MYCO_LIGHTMAP
+#ifndef MYCO_LIGHTMAP_TERRAIN
 attribute ${LIGHTMAP_ST_ATTRIBUTE}: vec4f;
+#endif
 varying vMycoLightmapUV: vec2f;
 #endif
 `;
 const WGSL_VERTEX_END = `
-#ifdef MYCO_LIGHTMAP
+#if defined(MYCO_LIGHTMAP) && defined(MYCO_LIGHTMAP_TERRAIN)
+vertexOutputs.vMycoLightmapUV = vertexOutputs.vMycoTerrain.xy * uniforms.${TERRAIN_ST}.xy + uniforms.${TERRAIN_ST}.zw;
+#elif defined(MYCO_LIGHTMAP)
 vertexOutputs.vMycoLightmapUV = uv2Updated * vertexInputs.${LIGHTMAP_ST_ATTRIBUTE}.xy + vertexInputs.${LIGHTMAP_ST_ATTRIBUTE}.zw;
 #endif
 `;
@@ -212,6 +233,8 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     const atlas = sources.get(mesh);
     put(atlas);
     if (!atlas) return;
+    const st = terrainSources.get(mesh);
+    if (st) for (const v of st) put(v);
     const t = lightmapTextures(mesh.getScene(), atlas);
     put(t.light._texture);
     put(t.direction?._texture);
@@ -226,12 +249,12 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     const atlas = sources.get(mesh);
     if (!atlas) return null;
     const scene = mesh.getScene();
-    return !inactive.has(scene) && !drawsGeometryOnly(scene) && mesh.isVerticesDataPresent("uv2") ? atlas : null;
+    return !inactive.has(scene) && !drawsGeometryOnly(scene) && (terrainSources.has(mesh) || mesh.isVerticesDataPresent("uv2")) ? atlas : null;
   }
 
   override prepareDefinesBeforeAttributes(defines: LightmapDefines, _scene: Scene, mesh: AbstractMesh): void {
     // Babylon binds `uv2` (and defines UV2) only when something asks for UVs.
-    if (MycoLightmapPlugin.lit(mesh)) defines._needUVs = true;
+    if (MycoLightmapPlugin.lit(mesh) && !terrainSources.has(mesh)) defines._needUVs = true;
   }
 
   override prepareDefines(defines: LightmapDefines, _scene: Scene, mesh: AbstractMesh): void {
@@ -239,11 +262,17 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     defines.MYCO_LIGHTMAP = !!atlas;
     defines.MYCO_LIGHTMAP_DIR = !!atlas && atlas.directionUrl !== null;
     defines.MYCO_LIGHTMAP_SCALE = atlas ? atlas.scale : false;
+    defines.MYCO_LIGHTMAP_TERRAIN = !!atlas && terrainSources.has(mesh);
   }
 
   override getAttributes(attributes: string[], _scene: Scene, mesh: AbstractMesh): void {
-    if (MycoLightmapPlugin.lit(mesh)) attributes.push(LIGHTMAP_ST_ATTRIBUTE);
+    if (MycoLightmapPlugin.lit(mesh) && !terrainSources.has(mesh)) attributes.push(LIGHTMAP_ST_ATTRIBUTE);
   }
+
+  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; vertex: string } {
+    return { ubo: terrainMaterials.has(this._material) ? [{ name: TERRAIN_ST, size: 4, type: "vec4" }] : [], vertex: "" };
+  }
+
 
   override fragmentTextures(defines: MaterialDefines): number {
     const d = defines as unknown as Record<string, unknown>;
@@ -272,6 +301,11 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     const t = lightmapTextures(scene, atlas);
     ubo.setTexture(LIGHT_SAMPLER, t.light);
     if (dir) ubo.setTexture(DIR_SAMPLER, t.direction ?? lightmapTextures(scene, WARM_LIGHTMAP_ATLASES.directional).direction!);
+    // A terrain's scale-offset, at every draw: terrains sharing a material have their own.
+    if (compiledWith(effect, "MYCO_LIGHTMAP_TERRAIN")) {
+      const st = terrainSources.get(subMesh.getRenderingMesh()) ?? NO_TERRAIN_ST;
+      ubo.updateFloat4(TERRAIN_ST, st[0]!, st[1]!, st[2]!, st[3]!);
+    }
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
@@ -337,6 +371,29 @@ export function markLightmapSource(mesh: Mesh, atlas: LightmapAtlas, thin?: Floa
     // Babylon draws a lone mesh with instanced buffers as one instance of itself: give it a value until one is set.
     mesh.instancedBuffers[LIGHTMAP_ST_ATTRIBUTE] = new Vector4(1, 1, 0, 0);
   }
+}
+
+/**
+ * ADR 0808: make a terrain's patch mesh a lightmapped source sampling `atlas` at the terrain's heightmap UV times
+ * `scaleOffset` (`[sx, sy, ox, oy]`), or (null) not lightmapped any more.
+ */
+export function markTerrainLightmapSource(mesh: Mesh, atlas: LightmapAtlas | null, scaleOffset: ArrayLike<number> | null): void {
+  const was = sources.get(mesh), st = terrainSources.get(mesh);
+  const same = was === (atlas ?? undefined) && (!atlas || (!!st && !!scaleOffset && [0, 1, 2, 3].every((i) => st[i] === scaleOffset[i])));
+  if (same) return;
+  if (atlas && scaleOffset) {
+    sources.set(mesh, atlas);
+    terrainSources.set(mesh, Float32Array.from([scaleOffset[0]!, scaleOffset[1]!, scaleOffset[2]!, scaleOffset[3]!]));
+    if (mesh.material) {
+      // Before the plugin, so its uniform buffer layout has the scale-offset.
+      terrainMaterials.add(mesh.material);
+      addLightmap(mesh.material);
+    }
+  } else {
+    sources.delete(mesh);
+    terrainSources.delete(mesh);
+  }
+  mesh.material?.markAsDirty(Constants.MATERIAL_AllDirtyFlag);
 }
 
 /** Set an instance's (or a lone mesh's) `[sx, sy, ox, oy]` in its instanced buffer: a vector of its own, as Babylon starts an instance with its source's. */

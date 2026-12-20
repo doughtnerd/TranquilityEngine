@@ -1,5 +1,5 @@
 //! Lightmap texels against analytic answers: furnaces, a point light, a directional light, a spot cone, a range
-//! window, a rectangle light, and an occluder's shadow.
+//! window, a rectangle light, an occluder's shadow, and a translucent one's coloured shadow.
 mod common;
 use common::{ground_texel, material, Builder};
 use lb_core::atlas::{MASK_COVERED, MASK_PADDING};
@@ -399,4 +399,134 @@ fn a_bounces_only_light_lights_what_the_texel_sees_but_not_the_texel() {
         "baked − mixed = direct: {} vs {d}",
         tb - tm
     );
+}
+
+#[test]
+fn a_translucent_sheet_filters_the_light_by_lightmass_transmission() {
+    // A sheet over the ground, half opaque and reddish, between it and a sun straight overhead: the ground under it
+    // gets the sun times lerp(1, base colour, opacity) per crossing (Lightmass's coloured translucent shadows), and
+    // the sheet doesn't bounce. Unlit, the base colour is its emission (which also glows: the sun's share is the
+    // difference with the sun off).
+    for (unlit, base) in [(false, [0.8, 0.2, 0.1]), (true, [0.3, 0.6, 0.9])] {
+        let texel_with = |sun: f32| {
+            let mut s = Builder::new();
+            let ground = s.add_material(material([0.5; 3], [0.0; 3], false));
+            let mut glass = if unlit {
+                material([0.0; 3], base, true)
+            } else {
+                material(base, [0.0; 3], true)
+            };
+            glass[3] = 0.5;
+            glass[9] = if unlit { 2.0 } else { 1.0 };
+            let glass = s.add_material(glass);
+            s.ground(1.0, ground);
+            s.quad(
+                [-5.0, 1.0, -5.0],
+                [10.0, 0.0, 0.0],
+                [0.0, 0.0, 10.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0],
+                [1.0, 1.0],
+                glass,
+                lb_core::NOT_LIGHTMAPPED,
+            );
+            s.directional_light([0.0, -1.0, 0.0], [sun; 3], 0.0);
+            let r = bake(&s.scene(), 0, 4, 4, 2, false);
+            texel(&r, 1, 2) // off the sheet's diagonal, where a ray would cross both its triangles
+        };
+        let (on, off) = (texel_with(2.0), texel_with(0.0));
+        for c in 0..3 {
+            let expect = 2.0 * (1.0 + (base[c] - 1.0) * 0.5);
+            assert!(close(on[c] - off[c], expect, 1e-3), "unlit {unlit}: {on:?} − {off:?}");
+        }
+    }
+}
+
+#[test]
+fn a_translucent_surface_glows_by_its_emission_times_its_opacity() {
+    // An emissive sheet over the ground and nothing else: opaque, the ground sees its emission; half opaque and
+    // translucent, half of it, as alpha blending draws it (the bake once let such surfaces light nothing).
+    let texel_under = |translucent: bool| {
+        let mut s = Builder::new();
+        let ground = s.add_material(material([0.5; 3], [0.0; 3], false));
+        let mut sheet = material([0.0; 3], [1.0, 2.0, 3.0], true);
+        if translucent {
+            sheet[3] = 0.5;
+            sheet[9] = 1.0;
+        }
+        let sheet = s.add_material(sheet);
+        s.ground(1.0, ground);
+        s.quad(
+            [-5.0, 1.0, -5.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 0.0, 10.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0],
+            [1.0, 1.0],
+            sheet,
+            lb_core::NOT_LIGHTMAPPED,
+        );
+        texel(&bake(&s.scene(), 0, 4, 64, 1, false), 1, 2)
+    };
+    let (opaque, glass) = (texel_under(false), texel_under(true));
+    for c in 0..3 {
+        assert!(opaque[c] > 0.5 * (c as f32 + 1.0), "{opaque:?}");
+        assert!(close(glass[c], 0.5 * opaque[c], 1e-3), "{glass:?} vs {opaque:?}");
+    }
+}
+
+#[test]
+fn a_wall_beside_a_sunlit_floor_gets_the_floors_bounce_by_its_view_factor() {
+    // ADR 0809's analytic check: a black, one-sided wall at x = 0 facing +X, 2 m tall and 2 m wide, on a grey floor
+    // (albedo 0.5) lit by a sun shining along the wall's plane (none reaches the wall, and a wall of no thickness casts
+    // no shadow), under a black sky. The wall's irradiance is the floor's radiance (albedo × the sun's irradiance / π)
+    // times π times the view factor from the wall point to the floor in front of it (½ for an endless floor).
+    let half = 50.0;
+    let mut s = Builder::new();
+    let floor = s.add_material(material([0.5; 3], [0.0; 3], false));
+    let wall = s.add_material(material([0.0; 3], [0.0; 3], false));
+    s.quad(
+        [-half, 0.0, -half],
+        [2.0 * half, 0.0, 0.0],
+        [0.0, 0.0, 2.0 * half],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0],
+        [1.0, 1.0],
+        floor,
+        lb_core::NOT_LIGHTMAPPED,
+    );
+    // UV2 u along z, v up the wall.
+    s.quad(
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -2.0],
+        [0.0, 2.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0],
+        [1.0, 1.0],
+        wall,
+        0,
+    );
+    let (sin, cos) = (0.6f32, 0.8f32);
+    s.directional_light([0.0, -sin, -cos], [10.0; 3], 0.0);
+    let n = 8;
+    let r = bake(&s.scene(), 0, n, 4096, 1, false);
+    for (x, y) in [(3, 1), (4, 3), (3, 6)] {
+        let height = 2.0 * (y as f32 + 0.5) / n as f32;
+        let z = 1.0 - 2.0 * (x as f32 + 0.5) / n as f32;
+        // The view factor from the wall point (0, height, z), facing +X, to the floor x ∈ (0, half), z ∈ (−half, half).
+        let mut f = 0.0f64;
+        let (cells, step) = (2000usize, half as f64 / 2000.0);
+        for i in 0..cells {
+            let px = (i as f64 + 0.5) * step;
+            for j in 0..2 * cells {
+                let pz = -half as f64 + (j as f64 + 0.5) * step - z as f64;
+                let r2 = px * px + pz * pz + (height as f64).powi(2);
+                f += px * height as f64 / (r2 * r2) * step * step;
+            }
+        }
+        f /= std::f64::consts::PI;
+        let expect = 0.5 * 10.0 * sin * f as f32;
+        let t = texel(&r, x, y);
+        assert!(close(t[0], expect, 0.03), "texel ({x}, {y}) at height {height}: {t:?}, analytic {expect} (F {f:.4})");
+    }
 }

@@ -49,13 +49,34 @@ function notPlanar(shader: string, combiner: boolean): string {
     .replace(NORMAL_READ, (read: string) => `${read}\nif (mycoPlanarReceiverPixel(${flags})) {${leave}}\n`);
 }
 
+/** Babylon's weight for the reflection: Schlick's Fresnel towards white, whatever the surface's roughness (both languages). */
+const SCHLICK = /fresnelSchlickGGX(?:Vec3)?\(max\(dot\(csNormal,-csViewDirection\),0\.0\),F0,\s*vec3f?\(1\.\)\)/;
+
+/**
+ * `shader` weighing the reflection as the material weighs its environment's: by the split-sum environment BRDF for the
+ * surface's roughness (Karis's analytic fit, as Unreal's `EnvBRDFApprox` weighs SSR), not by Schlick's Fresnel alone.
+ * Schlick's reaches 1 at grazing angles on every surface, so a rough apple's rim became a hard-edged copy of whatever
+ * the ray hit (the ground beside a fruit stall), where its own shading reflects a little of a blurred environment.
+ * Unreal also stops the reflection under 2% reflectance (its F90), as the material does.
+ */
+function weighedByRoughness(shader: string): string {
+  const wgsl = shader.includes("vec3f");
+  if (!SCHLICK.test(shader) || !VARYING.test(shader)) throw new Error("Babylon's screen-space reflection shaders changed: check ssrShaders.ts");
+  const fn = wgsl
+    ? "fn mycoSsrWeight(NoV: f32,F0: vec3f,roughness: f32)->vec3f {let r=roughness*vec4f(-1.0,-0.0275,-0.572,0.022)+vec4f(1.0,0.0425,1.04,-0.04);let a004=min(r.x*r.x,exp2(-9.28*NoV))*r.x+r.y;let AB=vec2f(-1.04,1.04)*a004+r.zw;return F0*AB.x+clamp(50.0*F0.g,0.0,1.0)*AB.y;}"
+    : "vec3 mycoSsrWeight(float NoV,vec3 F0,float roughness) {vec4 r=roughness*vec4(-1.0,-0.0275,-0.572,0.022)+vec4(1.0,0.0425,1.04,-0.04);float a004=min(r.x*r.x,exp2(-9.28*NoV))*r.x+r.y;vec2 AB=vec2(-1.04,1.04)*a004+r.zw;return F0*AB.x+clamp(50.0*F0.g,0.0,1.0)*AB.y;}";
+  return shader
+    .replace(VARYING, (v: string) => `${v}\n${fn}\n`)
+    .replace(SCHLICK, "mycoSsrWeight(max(dot(csNormal,-csViewDirection),0.0),F0,1.0-reflectivity.a)");
+}
+
 /** `shader` for smooth surfaces only. The geometry pass keeps a surface's smoothness in its reflectivity's alpha. */
 function smoothOnly(shader: string): string {
   const least = (1 - SSR_MAX_ROUGHNESS).toFixed(3);
   const fade = `clamp((reflectivity.a-${least})/${(SSR_MAX_ROUGHNESS / 2).toFixed(3)},0.0,1.0)`;
   const wgsl = shader.includes("vec3f");
   const facing = "max(dot(csNormal,-csViewDirection),0.0)";
-  const weight = wgsl ? `fresnelSchlickGGXVec3(${facing},reflectivity.rgb,vec3f(1.))*uniforms.strength*${fade}` : `fresnelSchlickGGX(${facing},reflectivity.rgb,vec3(1.))*strength*${fade}`;
+  const weight = `mycoSsrWeight(${facing},reflectivity.rgb,1.0-reflectivity.a)*${wgsl ? "uniforms." : ""}strength*${fade}`;
   const nothing = wgsl ? "{fragmentOutputs.color=vec4f(0.);return fragmentOutputs;}" : "{gl_FragColor=vec4(0.);return;}";
   const vec3 = wgsl ? "vec3f" : "vec3";
   if (!TOO_LITTLE.test(shader) || !BLEND.test(shader) || TRACE.test(shader) !== shader.includes("rayHasHit")) throw new Error("Babylon's screen-space reflection shaders changed: check ssrShaders.ts");
@@ -65,7 +86,7 @@ function smoothOnly(shader: string): string {
     .replace(TRACE, `#ifdef SSR_USE_BLUR\nif (all(${wgsl ? `${weight}<=vec3f(${LEAST_WEIGHT})` : `lessThanEqual(${weight},vec3(${LEAST_WEIGHT}))`})) ${nothing}\n#endif\n`);
 }
 
-ShaderStore.ShadersStore[screenSpaceReflection2PixelShader.name] = notPlanar(smoothOnly(screenSpaceReflection2PixelShader.shader), false);
-ShaderStore.ShadersStore[screenSpaceReflection2BlurCombinerPixelShader.name] = notPlanar(smoothOnly(screenSpaceReflection2BlurCombinerPixelShader.shader), true);
-ShaderStore.ShadersStoreWGSL[screenSpaceReflection2PixelShaderWGSL.name] = notPlanar(smoothOnly(screenSpaceReflection2PixelShaderWGSL.shader), false);
-ShaderStore.ShadersStoreWGSL[screenSpaceReflection2BlurCombinerPixelShaderWGSL.name] = notPlanar(smoothOnly(screenSpaceReflection2BlurCombinerPixelShaderWGSL.shader), true);
+ShaderStore.ShadersStore[screenSpaceReflection2PixelShader.name] = notPlanar(weighedByRoughness(smoothOnly(screenSpaceReflection2PixelShader.shader)), false);
+ShaderStore.ShadersStore[screenSpaceReflection2BlurCombinerPixelShader.name] = notPlanar(weighedByRoughness(smoothOnly(screenSpaceReflection2BlurCombinerPixelShader.shader)), true);
+ShaderStore.ShadersStoreWGSL[screenSpaceReflection2PixelShaderWGSL.name] = notPlanar(weighedByRoughness(smoothOnly(screenSpaceReflection2PixelShaderWGSL.shader)), false);
+ShaderStore.ShadersStoreWGSL[screenSpaceReflection2BlurCombinerPixelShaderWGSL.name] = notPlanar(weighedByRoughness(smoothOnly(screenSpaceReflection2BlurCombinerPixelShaderWGSL.shader)), true);

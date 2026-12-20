@@ -10,6 +10,8 @@
  *   windowing glTF's `KHR_lights_punctual` gives a light with a range, `clamp(1 − (d / range)⁴, 0, 1)²` (Karis,
  *   "Real Shading in Unreal Engine 4", SIGGRAPH 2013 course notes p. 12), so a light's influence ends at its range as
  *   the world light grid assumes. A spot's cone is `smoothstep(cos outer, cos inner, cos θ)`.
+ * - **A face's light** (`giFaceRadiance`, ADR 0810): Lambert, albedo × (E / π + the probes' E / π); the sun and local
+ *   lights give E, as they do to the materials.
  * - **Sampling lights** (`giReservoirTake`): a weighted reservoir of one over a cell's lights (Chao, "A General
  *   Purpose Unequal Probability Sampling Plan", Biometrika 1982; Efraimidis and Spirakis 2006 for the weighted form),
  *   the same rule 0783's `samplingMath.ts` uses, written here because `render/gi/` may not import
@@ -19,6 +21,9 @@
  *   path reads it (`lights/cookieRows.ts`' `mycoCookieLookup`) at the mip whose texel matches the voxel's footprint on the
  *   cookie (one voxel along the cookie's right and up axes), so a voxel takes the cookie's mean over what it covers:
  *   "the cookie at the voxel, coarse mip" (§2.4's table).
+ * - **Continuing into the probes** (`giProbeSeesPoint`, `giSphereExit`; ADR 0784 §5–§6, Wright 2021 s. 70–82): a probe
+ *   whose rays toward a point stopped short of it (by more than a fifth of the spacing) is behind a surface from it, and
+ *   a probe's texel is read where the ray meets the sphere of the probe's hit distance (sphere parallax).
  * - **Feedback** (`giStampRecent`, `giUnreadTurn`, ADR 0804): a voxel or probe read within a window is in use and updates
  *   at its full rate; one no one read relights on a fraction of its turns, spread over its blocks.
  */
@@ -72,9 +77,37 @@ FN(KF, giLightFalloff, KF d, KF range) {
   return inverseSquare * w * w;
 }
 
+// The light leaving a Lambert face (ADR 0810): albedo × (direct / π + bounced), direct the lights' irradiance E (the
+// sun's lux × cos, a local light's falloff × cos), bounced the probes' irradiance over π (the E / π they hold, as
+// Babylon's environment irradiance). The materials' own lights take the same 1 / π (Babylon's computeDiffuseLighting).
+FN(KV3, giFaceRadiance, KV3 albedo, KV3 direct, KV3 bounced) {
+  return albedo * (direct * 0.3183098861837907 + bounced);
+}
+
 // A spot's cone at the cosine of the angle off its axis.
 FN(KF, giSpotCone, KF cosAngle, KF cosOuter, KF cosInner) {
   return smoothstep(cosOuter, max(cosInner, cosOuter + 0.0001), cosAngle);
+}
+
+// Whether a world probe sees a point dist metres away, its rays toward it having gone reach metres: they must reach it,
+// less a fifth of the probe spacing (a texel spans 64 directions, and the distances are blended over frames).
+FN(KB, giProbeSeesPoint, KF reach, KF dist, KF spacing) {
+  return reach >= dist - spacing * 0.2;
+}
+
+// Where a ray from o (relative to a sphere's centre) along unit dir leaves the sphere of radius r: the distance along
+// it, or -1 when it doesn't (o outside and the ray passing it, or the sphere behind).
+FN(KF, giSphereExit, KV3 o, KV3 dir, KF r) {
+  VAR(KF, b) = dot(o, dir);
+  VAR(KF, disc) = b * b - (dot(o, o) - r * r);
+  if (disc < 0.0) {
+    return -1.0;
+  }
+  VAR(KF, t) = -b + sqrt(disc);
+  if (t <= 0.0) {
+    return -1.0;
+  }
+  return t;
 }
 
 // Whether the sphere (centre, radius) reaches the box [lo, hi].

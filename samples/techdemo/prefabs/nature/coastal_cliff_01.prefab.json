@@ -15,7 +15,9 @@
             "mesh": "asset:models/coastal_cliff_01.glb",
             "castShadows": true,
             "receiveShadows": true,
-            "occlusion": "occluder"
+            "occlusion": "occluder",
+            "contributeGI": true,
+            "receiveGI": "lightProbes"
           }
         },
         {

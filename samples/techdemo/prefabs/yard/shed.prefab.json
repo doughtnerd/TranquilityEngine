@@ -86,7 +86,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/gate_planks.material.json"
+            "material": "asset:materials/gate_planks.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -121,7 +122,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/gate_planks.material.json"
+            "material": "asset:materials/gate_planks.material.json",
+            "contributeGI": true
           }
         },
         {
@@ -166,7 +168,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/gate_planks.material.json"
+            "material": "asset:materials/gate_planks.material.json",
+            "contributeGI": true
           }
         },
         {
@@ -211,7 +214,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/house_a_roof.material.json"
+            "material": "asset:materials/house_a_roof.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -246,7 +250,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/iron.material.json"
+            "material": "asset:materials/iron.material.json",
+            "contributeGI": true
           }
         },
         {

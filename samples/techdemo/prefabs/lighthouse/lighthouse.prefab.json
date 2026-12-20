@@ -86,7 +86,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_stone.material.json"
+            "material": "asset:materials/lh_stone.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -121,7 +122,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_plaster.material.json"
+            "material": "asset:materials/lh_plaster.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -156,7 +158,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_plaster.material.json"
+            "material": "asset:materials/lh_plaster.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -191,7 +194,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_plaster.material.json"
+            "material": "asset:materials/lh_plaster.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -226,7 +230,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_red.material.json"
+            "material": "asset:materials/lh_red.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -261,7 +266,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_plaster.material.json"
+            "material": "asset:materials/lh_plaster.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -296,7 +302,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_stone.material.json"
+            "material": "asset:materials/lh_stone.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -331,7 +338,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_wood.material.json"
+            "material": "asset:materials/lh_wood.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -366,7 +374,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_stone.material.json"
+            "material": "asset:materials/lh_stone.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -402,7 +411,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_window.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -438,7 +448,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_window.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -474,7 +485,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_window.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -510,7 +522,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_window.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -568,7 +581,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -603,7 +617,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -638,7 +653,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -673,7 +689,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -708,7 +725,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -743,7 +761,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -778,7 +797,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -813,7 +833,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -848,7 +869,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -883,7 +905,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -918,7 +941,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -953,7 +977,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -988,7 +1013,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1023,7 +1049,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1058,7 +1085,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1093,7 +1121,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1128,7 +1157,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1163,7 +1193,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1198,7 +1229,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1233,7 +1265,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1268,7 +1301,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1303,7 +1337,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1338,7 +1373,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1373,7 +1409,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1408,7 +1445,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1443,7 +1481,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1478,7 +1517,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1513,7 +1553,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1548,7 +1589,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1583,7 +1625,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1618,7 +1661,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1653,7 +1697,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1688,7 +1733,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1746,7 +1792,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_red.material.json"
+            "material": "asset:materials/lh_red.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1818,7 +1865,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_iron.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -1854,7 +1902,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_iron.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -1890,7 +1939,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_iron.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -1926,7 +1976,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_iron.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -1962,7 +2013,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_iron.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -1998,7 +2050,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_iron.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -2034,7 +2087,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_iron.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -2070,7 +2124,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_iron.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -2105,7 +2160,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_copper.material.json"
+            "material": "asset:materials/lh_copper.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -2140,7 +2196,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:sphere",
-            "material": "asset:materials/lh_copper.material.json"
+            "material": "asset:materials/lh_copper.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -2175,7 +2232,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:sphere",
-            "material": "asset:materials/lh_copper.material.json"
+            "material": "asset:materials/lh_copper.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -2210,7 +2268,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_iron.material.json"
+            "material": "asset:materials/lh_iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -2275,7 +2334,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/lh_brass.material.json"
+            "material": "asset:materials/lh_brass.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -2893,7 +2953,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_stone.material.json"
+            "material": "asset:materials/lh_stone.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -2928,7 +2989,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_plaster.material.json"
+            "material": "asset:materials/lh_plaster.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -2963,7 +3025,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_plaster.material.json"
+            "material": "asset:materials/lh_plaster.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -2998,7 +3061,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_roof.material.json"
+            "material": "asset:materials/lh_roof.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -3033,7 +3097,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_roof.material.json"
+            "material": "asset:materials/lh_roof.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -3068,7 +3133,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_wood.material.json"
+            "material": "asset:materials/lh_wood.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -3104,7 +3170,8 @@
           "data": {
             "mesh": "builtin:cube",
             "material": "asset:materials/lh_window.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -3139,7 +3206,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lh_stone.material.json"
+            "material": "asset:materials/lh_stone.material.json",
+            "contributeGI": true
           }
         }
       ]

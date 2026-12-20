@@ -53,7 +53,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/lantern_post.material.json"
+            "material": "asset:materials/lantern_post.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -88,7 +89,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/iron.material.json"
+            "material": "asset:materials/iron.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -123,7 +125,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "asset:models/Lantern_01.glb",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -159,7 +162,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/lantern_flame.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]

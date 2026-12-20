@@ -92,6 +92,13 @@ FN(KF, fieldSheetThickness, KF voxel, KF scaleMin) {
   return 0.5 * voxel / max(scaleMin, 1.0e-6);
 }
 
+// A sheet's distance to its world box, at a level of voxel metres. Its box is flat (no thickness), but the sheet is half
+// a voxel thick each side, so the bound under its local distance is the box's distance less that: else every point off
+// the sheet's plane would read at least its height above it, and no sample would ever reach the surface.
+FN(KF, fieldSheetBoxDistance, KF boxDistance, KF voxel) {
+  return max(boxDistance - 0.5 * voxel, 0.0);
+}
+
 // The fine cull (Lumen's "sample SDF for fine culling", p. 41) for a brick of half-diagonal halfDiag: whether an
 // instance whose box is gap metres from the brick and whose distance at the brick's centre is centre matters to the
 // level-0 voxels (within the band) ...

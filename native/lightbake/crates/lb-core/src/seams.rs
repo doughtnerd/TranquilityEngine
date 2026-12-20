@@ -5,7 +5,6 @@
 use crate::math::Vec3;
 use crate::scene::Scene;
 use crate::texels::Texels;
-use std::collections::HashMap;
 
 /// A world position quantised for matching.
 type PosKey = (i64, i64, i64);
@@ -17,7 +16,9 @@ struct Side {
     uv: [[f32; 2]; 2],
 }
 
-/// The seams of atlas `atlas`: pairs of sides sharing a world edge with different UV2.
+/// The seams of atlas `atlas`: pairs of sides sharing a world edge with different UV2. The edges are listed as
+/// (triangle, edge) and sorted by their world endpoints' keys, computed where compared: 8 bytes an edge, where a map
+/// from keys to sides took a few hundred (an atlas of millions of triangles ran the wasm bake out of memory).
 fn seam_pairs(scene: &Scene, atlas: u32, tex: &Texels) -> Vec<(Side, Side)> {
     let q = (scene.epsilon * 4.0).max(1e-6);
     let key = |p: Vec3| {
@@ -27,29 +28,54 @@ fn seam_pairs(scene: &Scene, atlas: u32, tex: &Texels) -> Vec<(Side, Side)> {
             (p.z / q).round() as i64,
         )
     };
-    let mut edges: HashMap<(PosKey, PosKey), Vec<Side>> = HashMap::new();
-    for (t, idx) in scene.indices.iter().enumerate() {
+    let ends = |&(t, k): &(u32, u8)| {
+        let idx = scene.indices[t as usize];
+        let (ia, ib) = (idx[k as usize] as usize, idx[(k as usize + 1) % 3] as usize);
+        (ia, ib, key(scene.positions[ia]), key(scene.positions[ib]))
+    };
+    let edge_key = |e: &(u32, u8)| -> (PosKey, PosKey) {
+        let (_, _, ka, kb) = ends(e);
+        if ka < kb {
+            (ka, kb)
+        } else {
+            (kb, ka)
+        }
+    };
+    let side = |e: &(u32, u8)| {
+        let (ia, ib, ka, kb) = ends(e);
+        let to_tex = |uv: [f32; 2]| [uv[0] * tex.width as f32, uv[1] * tex.height as f32];
+        let (ua, ub) = (to_tex(scene.uv2[ia]), to_tex(scene.uv2[ib]));
+        Side {
+            tri: e.0,
+            uv: if ka < kb { [ua, ub] } else { [ub, ua] },
+        }
+    };
+    let mut edges: Vec<(u32, u8)> = Vec::new();
+    for t in 0..scene.indices.len() {
         if scene.tri_atlas[t] != atlas {
             continue;
         }
-        for k in 0..3 {
-            let (ia, ib) = (idx[k] as usize, idx[(k + 1) % 3] as usize);
-            let (ka, kb) = (key(scene.positions[ia]), key(scene.positions[ib]));
-            if ka == kb {
-                continue;
+        for k in 0..3u8 {
+            let (_, _, ka, kb) = ends(&(t as u32, k));
+            if ka != kb {
+                edges.push((t as u32, k));
             }
-            let to_tex = |uv: [f32; 2]| [uv[0] * tex.width as f32, uv[1] * tex.height as f32];
-            let (ua, ub) = (to_tex(scene.uv2[ia]), to_tex(scene.uv2[ib]));
-            let (k, uv) = if ka < kb {
-                ((ka, kb), [ua, ub])
-            } else {
-                ((kb, ka), [ub, ua])
-            };
-            edges.entry(k).or_default().push(Side { tri: t as u32, uv });
         }
     }
+    // Ties keep triangle order, as the sides of an edge were listed before.
+    edges.sort_unstable_by(|a, b| edge_key(a).cmp(&edge_key(b)).then(a.cmp(b)));
     let mut out = Vec::new();
-    for sides in edges.values() {
+    let mut sides: Vec<Side> = Vec::new();
+    let mut i = 0;
+    while i < edges.len() {
+        let k = edge_key(&edges[i]);
+        let mut j = i + 1;
+        while j < edges.len() && edge_key(&edges[j]) == k {
+            j += 1;
+        }
+        sides.clear();
+        sides.extend(edges[i..j].iter().map(side));
+        i = j;
         for a in 0..sides.len() {
             for b in a + 1..sides.len() {
                 let (sa, sb) = (sides[a], sides[b]);
@@ -66,8 +92,34 @@ fn seam_pairs(scene: &Scene, atlas: u32, tex: &Texels) -> Vec<(Side, Side)> {
     out
 }
 
+/// Up to 4 texel indices, without a heap allocation of their own.
+#[derive(Clone, Copy, PartialEq)]
+struct Footprint {
+    texels: [u32; 4],
+    len: u8,
+}
+
+impl Footprint {
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+    fn push(&mut self, i: usize) {
+        self.texels[self.len as usize] = i as u32;
+        self.len += 1;
+    }
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    fn len(&self) -> usize {
+        self.len as usize
+    }
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.texels[..self.len as usize].iter().map(|&i| i as usize)
+    }
+}
+
 /// The covered texels of `chart` that bilinear filtering at `uv` (in texels) reads: the 2 × 2 footprint.
-fn footprint(tex: &Texels, chart: u32, uv: [f32; 2], out: &mut Vec<usize>) {
+fn footprint(tex: &Texels, chart: u32, uv: [f32; 2], out: &mut Footprint) {
     out.clear();
     let (x0, y0) = ((uv[0] - 0.5).floor() as i64, (uv[1] - 0.5).floor() as i64);
     for y in y0..=y0 + 1 {
@@ -92,8 +144,12 @@ pub fn stitch(scene: &Scene, atlas: u32, tex: &Texels, data: &mut [f32], channel
     }
     let charts = crate::texels::charts(scene, atlas);
     // The footprint pairs, collected once.
-    let mut links: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
-    let (mut fa, mut fb) = (Vec::new(), Vec::new());
+    let mut links: Vec<(Footprint, Footprint)> = Vec::new();
+    let empty = Footprint {
+        texels: [0; 4],
+        len: 0,
+    };
+    let (mut fa, mut fb) = (empty, empty);
     for (a, b) in &pairs {
         let len = |s: &Side| {
             let (dx, dy) = (s.uv[1][0] - s.uv[0][0], s.uv[1][1] - s.uv[0][1]);
@@ -111,7 +167,7 @@ pub fn stitch(scene: &Scene, atlas: u32, tex: &Texels, data: &mut [f32], channel
             footprint(tex, charts[a.tri as usize], at(a), &mut fa);
             footprint(tex, charts[b.tri as usize], at(b), &mut fb);
             if !fa.is_empty() && !fb.is_empty() && fa != fb {
-                links.push((fa.clone(), fb.clone()));
+                links.push((fa, fb));
             }
         }
     }
@@ -123,11 +179,11 @@ pub fn stitch(scene: &Scene, atlas: u32, tex: &Texels, data: &mut [f32], channel
         count.iter_mut().for_each(|v| *v = 0);
         for (sa, sb) in &links {
             for (c, tc) in target.iter_mut().enumerate() {
-                let ma = sa.iter().map(|&i| data[i * channels + c]).sum::<f32>() / sa.len() as f32;
-                let mb = sb.iter().map(|&i| data[i * channels + c]).sum::<f32>() / sb.len() as f32;
+                let ma = sa.iter().map(|i| data[i * channels + c]).sum::<f32>() / sa.len() as f32;
+                let mb = sb.iter().map(|i| data[i * channels + c]).sum::<f32>() / sb.len() as f32;
                 *tc = 0.5 * (ma + mb);
             }
-            for &i in sa.iter().chain(sb.iter()) {
+            for i in sa.iter().chain(sb.iter()) {
                 for c in 0..channels {
                     sum[i * channels + c] += target[c];
                 }

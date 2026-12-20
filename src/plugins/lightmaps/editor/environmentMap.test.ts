@@ -1,14 +1,17 @@
 // ADR 0690 §3, 0727: the sky a lightmap bake sees is the sky shader's own, at the scene's sun.
 import { afterEach, describe, expect, it } from "vitest";
-import { GameObject, Vector3 } from "../../../engine/index";
+import { Color, GameObject, Vector3 } from "../../../engine/index";
+import type { ComponentInit } from "../../../engine/core/GameObject";
 import { World } from "../../../engine/core/World";
-import { Environment, Light } from "../../../engine/render/components";
+import { srgbToLinear } from "../../../engine/core/colorSpace";
+import { Environment, Fog, Light } from "../../../engine/render/components";
 import { DEFAULT_LIGHTMAP_SETTINGS } from "../../../engine/render/lightmaps/settings";
 import { cpuSky } from "../../../engine/render/sky/cpuSky";
 import { studioRadiance } from "../../../engine/render/studioRoom";
 import { Assets, type AssetSource } from "../../../engine/scene/Assets";
-import { defaultSky, formatSky, type SkySettings } from "../../../engine/sky/skyFormat";
+import { defaultSky, formatSky, skyUnitScale, type SkySettings } from "../../../engine/sky/skyFormat";
 import { skyLight } from "../../../engine/sky/skyMath";
+import { skyInWorld, skyPlacedBySun } from "../../../engine/render/sunLight";
 import { bakeEnvironment, ENVIRONMENT_HEIGHT, ENVIRONMENT_WIDTH } from "./environmentMap";
 import { sceneInputs } from "./sceneInputs";
 
@@ -72,7 +75,7 @@ function groundIlluminance(data: Float32Array): number {
   return e;
 }
 
-describe("the lightmap bake's environment", () => {
+describe("the lightmap bake's environment", { timeout: 30000 }, () => {
   it("is the studio room without an Environment", () => {
     const { environment, problems } = bakeEnvironment(null, new World());
     expect(problems).toEqual([]);
@@ -136,5 +139,61 @@ describe("the lightmap bake's environment", () => {
     const a = at(new Vector3(0.3, 1, 0));
     expect(at(new Vector3(0.3, 1, 0))).toBe(a);
     expect(at(new Vector3(0.3, 2, 0))).not.toBe(a);
+  });
+
+  /** A Fog under the scene's root of `world` with `data`. */
+  const addFog = (world: World, root: GameObject, data: ComponentInit<Fog>) => World._runIn(world, () => GameObject.create("fog", { parent: root }).addBehavior(Fog, data));
+  const texel = (data: Float32Array, row: number, col: number) => [0, 1, 2].map((c) => data[(row * ENVIRONMENT_WIDTH + col) * 3 + c]!);
+
+  it("fogs the sky with the World's Fog, as the runtime's sky bake does (ADR 0809)", () => {
+    const sky = clearSky(30);
+    const { world, root, env } = scene(sky);
+    addFog(world, root, { color: new Color(0.5, 0.25, 0.75, 1), affectsSkybox: true, skyboxFog: 1 });
+    const data = bakeEnvironment(env, world).environment.data;
+    // All the way to a constant colour, at the sky's scale (ADR 0686), above the horizon; the ground below isn't fogged.
+    const want = [0.5, 0.25, 0.75].map((v) => srgbToLinear(v) * skyUnitScale(sky));
+    for (const [row, col] of [[0, 0], [6, 20], [14, 50]] as const) texel(data, row, col).forEach((v, c) => expect(v).toBeCloseTo(want[c]!, 1));
+    const clear = bakeEnvironment(scene(sky).env, scene(sky).world).environment.data;
+    expect(texel(data, 28, 10)).toEqual(texel(clear, 28, 10));
+  });
+
+  it("lights a lit Fog as the renderer does: the sky's own mean radiance and each directional Light through an isotropic phase", () => {
+    const sky = { ...clearSky(30), lighting: { ...defaultSky().lighting, driveSunLight: false } };
+    const { world, root, env } = scene(sky, {}, new Vector3(0.5, 1, 0));
+    World._runIn(world, () => Object.assign(env.node.getBehavior(Environment)!, { intensity: 1 }));
+    const light = env.node.parent!.children.find((n) => n.name === "sun")!.getBehavior(Light)!;
+    Object.assign(light, { intensity: 50000, unit: "lux", color: new Color(1, 1, 1, 1) });
+    addFog(world, root, { colorMode: "lit", color: new Color(1, 1, 1, 1), affectsSkybox: true, skyboxFog: 1 });
+    const data = bakeEnvironment(env, world).environment.data;
+    // The fixed point: the fog's colour is the light reaching it, and the map it fogs gives that light's ambient part.
+    let mean = 0, total = 0;
+    for (let row = 0; row < ENVIRONMENT_HEIGHT; row++) {
+      const dw = Math.sin(((row + 0.5) / ENVIRONMENT_HEIGHT) * Math.PI);
+      for (let col = 0; col < ENVIRONMENT_WIDTH; col++) {
+        mean += texel(data, row, col)[0]! * dw;
+        total += dw;
+      }
+    }
+    expect(texel(data, 0, 0)[0]).toBeCloseTo(mean / total + 50000 / (4 * Math.PI), -1);
+  });
+
+  it("traces the sun Light a sky drives with the sky's light, as the runtime sets it", () => {
+    const sky = clearSky(30);
+    const { world, root, light } = scene(sky, {}, new Vector3(0.6, 1.2, 0));
+    light!.getBehavior(Light)!.bakeMode = "mixed";
+    const [baked] = sceneInputs(world, root, DEFAULT_LIGHTMAP_SETTINGS).lights;
+    const sun = skyLight(skyInWorld(world, skyPlacedBySun(world, sky, false)));
+    for (let c = 0; c < 3; c++) expect(baked!.values[1 + c]).toBeCloseTo(sun.color[c]! * sun.intensity, -1);
+    for (let c = 0; c < 3; c++) expect(baked!.values[7 + c]).toBeCloseTo(-sun.direction[c]!, 4);
+  });
+
+  it("marks the bake out of date when the World's Fog changes", () => {
+    const at = (density: number) => {
+      const { world, root } = scene(clearSky(30));
+      addFog(world, root, { affectsSkybox: true, skyboxFog: 0.3, heightFog: true, heightFogDensity: density });
+      return sceneInputs(world, root, DEFAULT_LIGHTMAP_SETTINGS).inputHash;
+    };
+    expect(at(0.01)).toBe(at(0.01));
+    expect(at(0.02)).not.toBe(at(0.01));
   });
 });

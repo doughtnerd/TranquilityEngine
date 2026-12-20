@@ -63,7 +63,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/arcade_side.material.json"
+            "material": "asset:materials/arcade_side.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -98,7 +99,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/arcade_side.material.json"
+            "material": "asset:materials/arcade_side.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -133,7 +135,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/arcade_body.material.json"
+            "material": "asset:materials/arcade_body.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -168,7 +171,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/arcade_body.material.json"
+            "material": "asset:materials/arcade_body.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -203,7 +207,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/arcade_bezel.material.json"
+            "material": "asset:materials/arcade_bezel.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -238,7 +243,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/arcade_coin.material.json"
+            "material": "asset:materials/arcade_coin.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -273,7 +279,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/arcade_panel.material.json"
+            "material": "asset:materials/arcade_panel.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -308,7 +315,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/arcade_bezel.material.json"
+            "material": "asset:materials/arcade_bezel.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -343,7 +351,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:sphere",
-            "material": "asset:materials/arcade_stick.material.json"
+            "material": "asset:materials/arcade_stick.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -378,7 +387,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/arcade_button_a.material.json"
+            "material": "asset:materials/arcade_button_a.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -413,7 +423,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cylinder",
-            "material": "asset:materials/arcade_button_b.material.json"
+            "material": "asset:materials/arcade_button_b.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -448,7 +459,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/arcade_body.material.json"
+            "material": "asset:materials/arcade_body.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -483,7 +495,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/arcade_bezel.material.json"
+            "material": "asset:materials/arcade_bezel.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -587,7 +600,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/arcade_body.material.json"
+            "material": "asset:materials/arcade_body.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -623,7 +637,8 @@
           "data": {
             "mesh": "builtin:quad",
             "material": "asset:materials/arcade_marquee.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -658,7 +673,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/arcade_trim.material.json"
+            "material": "asset:materials/arcade_trim.material.json",
+            "contributeGI": true
           }
         }
       ]

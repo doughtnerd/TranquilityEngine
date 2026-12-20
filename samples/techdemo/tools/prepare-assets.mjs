@@ -38,11 +38,20 @@ import { glb, irisUv } from "./meshkit.mjs";
 
 sharp.concurrency(2);
 
+/** `img` (a roughness map) with its red channel copied into green, where glTF reads roughness. */
+async function redIntoGreen(img) {
+  const { data, info } = await img.removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  for (let k = 0; k < info.width * info.height; k++) data[k * info.channels + 1] = data[k * info.channels];
+  return sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels } });
+}
+
 /**
  * The models (Poly Haven, CC0). `tris`: LOD0 triangle budget for the whole model; `tex`: the largest texture side;
  * `lod`: generated levels (null: none, for small props); `occluder`: the sidecar's occluder stand-in;
  * `alpha`: a Poly Haven map merged into a material's base colour alpha (the 1k glTF ships it separately);
- * `mask`: materials drawn alpha-tested instead of blended; `cards`: leaf surfaces thinned by whole card to a triangle budget (counted in `tris`); `surfaces`: surfaces drawn with one of the sample's material assets.
+ * `mask`: materials drawn alpha-tested instead of blended; `cards`: leaf surfaces thinned by whole card to a triangle budget (counted in `tris`); `surfaces`: surfaces drawn with one of the sample's material assets;
+ * `redRoughness`: the glTF's roughness map holds the roughness in red with green black, where glTF reads green, so the
+ * model drew as a mirror (the lemon, whose screen-space reflections copied its neighbours): red is copied to green.
  */
 const LOD3 = { levels: [{ ratio: 0.5, error: 0.01 }, { ratio: 0.25, error: 0.02 }, { ratio: 0.1, error: 0.05 }], attributes: true, permissive: false, lockBorders: false, pixelError: 1 };
 /** Model surfaces drawn with parallax (M9, below): the model's sidecar maps each one to its material asset. */
@@ -78,7 +87,7 @@ export const MODELS = [
   { name: "fishermans_hat", tris: 6000, tex: 512, lod: null, occluder: "none" },
   { name: "wicker_basket_01", tris: 8000, tex: 512, lod: null, occluder: "none" },
   { name: "food_apple_01", tris: 3000, tex: 512, lod: null, occluder: "none" },
-  { name: "lemon", tris: 2000, tex: 512, lod: null, occluder: "none" },
+  { name: "lemon", tris: 2000, tex: 512, lod: null, occluder: "none", redRoughness: true },
   { name: "marble_bust_01", tris: 17456, tex: 1024, lod: null, occluder: "none" },
 ];
 
@@ -723,6 +732,7 @@ async function processModel(spec) {
       img = sharp(rgba, { raw: { width: size, height: size, channels: 4 } });
     }
     const role = roles.get(i) ?? "color";
+    if (spec.redRoughness && role === "data") img = await redIntoGreen(img);
     const webp = await img.webp({ quality: role === "normal" ? 85 : role === "data" ? 78 : 80, alphaQuality: 90, effort: 6 }).toBuffer();
     gltf.images[i] = { name: image.name, mimeType: "image/webp", bufferView: w.raw(new Uint8Array(webp)) };
   }

@@ -85,7 +85,7 @@ fn giDebugWorld(@builtin(global_invocation_id) id: vec3u) {
   }
   let dir = giEyeRay(id.xy);
   let reach = select(1000.0, view.far, view.far > 0.0);
-  let hit = traceFieldHit(view.eye, dir, reach, 0.0);
+  let hit = traceFieldHit(view.eye, dir, reach, FIELD_RAY_EXPAND);
   var colour = vec3f(0.0);
   if (hit.hit) {
     let p = view.eye + dir * hit.t;

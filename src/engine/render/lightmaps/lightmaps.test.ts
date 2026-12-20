@@ -132,6 +132,11 @@ describe("chart packing (ADR 0690 §8)", () => {
     expect(sparse.placements[0]!.rect).toMatchObject({ width: 20, height: 20 });
   });
 
+  it("gives a chart that asks for its own texels per UV unit that many, whatever its area (a terrain's lightmap)", () => {
+    const r = packCharts([{ id: "t", uvBounds: [0, 0, 1, 1], surfaceArea: 1e6, texelsPerUv: 64 }], { texelsPerUnit: 10, maxAtlasSize: 1024 });
+    expect(r.placements[0]!.rect).toMatchObject({ width: 64, height: 64 });
+  });
+
   it("packs many charts without overlap into power-of-two atlases, deterministically", () => {
     const charts: LightmapChart[] = [];
     let seed = 7;

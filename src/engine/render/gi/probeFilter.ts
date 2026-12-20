@@ -3,8 +3,10 @@
  * 3 × 3 grid neighbours, each weighted by how well it stands on this probe's plane (`giPlaneWeight`) and by the angle
  * between the texel's direction and the neighbour's hit seen from this probe (a near hit from a probe a metre away is
  * another direction here; the sky is the same everywhere). Adaptive probes and reference mode keep their own map. The
- * filtered map is then projected onto L1 SH (`octahedral.ts`' convention, as the world probes), which the gather
- * evaluates per pixel. Renderer-neutral, no Babylon. Internal: not public API.
+ * filtered map is then integrated against the clamped cosine into the probe's octahedral irradiance map
+ * (`SCREEN_PROBE_IRRADIANCE_SIZE`² texels and a border, Lumen's default `IrradianceFormat`), each texel the irradiance
+ * over π for its direction (the quantity the world probes' SH and Babylon's environment irradiance hold), which the
+ * gather reads bilinearly at each pixel's normal. Renderer-neutral, no Babylon. Internal: not public API.
  *
  * KSL rule (`PROBE_FILTER_RULES`): the angle weight.
  */
@@ -27,9 +29,7 @@ FN(KF, giFilterAngleWeight, KF cosError) {
 
 export const PROBE_FILTER_WGSL = /* wgsl */ `
 var<workgroup> filterSkip: u32;
-var<workgroup> filterShR: array<vec4f, ${GI_RAY_TEXELS}>;
-var<workgroup> filterShG: array<vec4f, ${GI_RAY_TEXELS}>;
-var<workgroup> filterShB: array<vec4f, ${GI_RAY_TEXELS}>;
+var<workgroup> filterRadiance: array<vec3f, ${GI_RAY_TEXELS}>;
 
 fn giRawRadiance(half: u32, probe: u32, texel: u32) -> vec3f {
   return giUnpackRadiance(probeMaps[giRawAt(half, probe) + texel * 2u]);
@@ -90,29 +90,20 @@ fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocatio
   }
   let filtered = max(sum / weight, vec3f(0.0));
   probeMaps[giFilteredAt(probe) + lid] = giPackRadiance(filtered);
-  // L1 SH of the filtered map: solid-angle-weighted sums, then octahedral.ts' convolution (as the world probes').
-  let sa = solidAngles[lid];
-  filterShR[lid] = vec4f(1.0, dir) * (filtered.x * sa);
-  filterShG[lid] = vec4f(1.0, dir) * (filtered.y * sa);
-  filterShB[lid] = vec4f(1.0, dir) * (filtered.z * sa);
+  // The irradiance map: each texel (a border texel stands for the interior texel it copies) the filtered map's 64
+  // directions weighted by their solid angle and the clamped cosine to the texel's direction, over π.
+  filterRadiance[lid] = filtered * (solidAngles[lid] / 3.141592653589793);
   workgroupBarrier();
-  if (lid == 0u) {
-    var r = vec4f(0.0);
-    var g = vec4f(0.0);
-    var b = vec4f(0.0);
+  let bordered = GI_IRRADIANCE_SIZE + 2u;
+  for (var t = lid; t < GI_IRRADIANCE_WORDS; t += ${GI_RAY_TEXELS}u) {
+    let source = giOctBorderSource(vec2u(t % bordered, t / bordered), GI_IRRADIANCE_SIZE) - vec2u(1u);
+    let normal = giOctTexelDirection(source, GI_IRRADIANCE_SIZE);
+    var irradiance = vec3f(0.0);
     for (var k = 0u; k < ${GI_RAY_TEXELS}u; k++) {
-      r += filterShR[k];
-      g += filterShG[k];
-      b += filterShB[k];
+      let d = giOctTexelDirection(vec2u(k % GI_PROBE_OCT_SIZE, k / GI_PROBE_OCT_SIZE), GI_PROBE_OCT_SIZE);
+      irradiance += filterRadiance[k] * max(dot(normal, d), 0.0);
     }
-    let scale = vec4f(0.07957747154594767, 0.15915494309189535, 0.15915494309189535, 0.15915494309189535);
-    let sh = array<vec4f, 3>(r * scale, g * scale, b * scale);
-    let shAt = giShAt(probe);
-    for (var c = 0u; c < 3u; c++) {
-      for (var s = 0u; s < 4u; s++) {
-        probeMaps[shAt + c * 4u + s] = bitcast<u32>(sh[c][s]);
-      }
-    }
+    probeMaps[giIrradianceAt(probe) + t] = giPackRadiance(irradiance);
   }
 }
 `;

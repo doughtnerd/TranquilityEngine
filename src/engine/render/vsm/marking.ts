@@ -104,8 +104,8 @@ fn main(@builtin(workgroup_id) tile: vec3u, @builtin(local_invocation_id) local:
   if (lane == 0u) { tileMasks[tile.y * params.tilesX + tile.x] = mask; }
   if (!surface || !vsmMarked(i32(px), i32(py), i32(params.frame), i32(params.stride))) { return; }
   let size = vec2f(f32(params.viewport.z), f32(params.viewport.w));
-  let nx = vsmPixelNdc(f32(px), f32(params.viewport.x), size.x, false);
-  let ny = vsmPixelNdc(f32(py), f32(params.viewport.y), size.y, true);
+  let nx = vsmPixelNdc(f32(px), f32(params.viewport.x), size.x);
+  let ny = vsmPixelNdc(f32(py), f32(params.viewport.y), size.y);
   let forward = vec4f(vsmForward(z, nx, params.rayX), vsmForward(z, ny, params.rayY), z, 1.0);
   let world = (params.toWorld * forward).xyz;
   let footprint = vsmFootprint(z, params.footprint, params.footprintBase);

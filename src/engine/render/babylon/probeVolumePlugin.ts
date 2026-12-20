@@ -23,6 +23,7 @@
  * (`probeVolume/normalisation.ts`), so a capture darkens when the lights go out. Outside every volume the lookup falls
  * back to the cube's own irradiance and the scale is 1.
  */
+import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { EngineStore } from "@babylonjs/core/Engines/engineStore.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
@@ -31,7 +32,9 @@ import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPlugin
 import { PBRBaseMaterial } from "@babylonjs/core/Materials/PBR/pbrBaseMaterial.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import { RawTexture3D } from "@babylonjs/core/Materials/Textures/rawTexture3D.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { PROBE_NORMALISE_GLSL, PROBE_NORMALISE_WGSL } from "../probeVolume/normalisation";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW, type ProbeVolumeSource } from "../probeVolume/selection";
@@ -44,6 +47,8 @@ interface ProbeVolumesState {
   count: number;
   readonly data: Float32Array;
   readonly textures: (BaseTexture | null)[];
+  /** What a slot past `count` binds: no volume (`bindForSubMesh`). */
+  empty: RawTexture3D | null;
 }
 
 const states = new WeakMap<Scene, ProbeVolumesState>();
@@ -51,6 +56,8 @@ const states = new WeakMap<Scene, ProbeVolumesState>();
 /** The sampler of volume slot `i`. */
 const sampler = (i: number): string => `mycoPV${i}`;
 const DEFINE = (i: number): string => `MYCO_PV${i + 1}`;
+/** The WGSL sampler every volume is read through: the first volume's, bound from its texture (`declarations`). */
+const SHARED_SAMPLER = `${sampler(0)}Sampler`;
 
 /**
  * @internal Set a scene's volumes for this frame: `count` of them (already chosen and ordered, at most 4), their vec4s
@@ -58,14 +65,34 @@ const DEFINE = (i: number): string => `MYCO_PV${i + 1}`;
  */
 export function setProbeVolumes(scene: Scene, count: number, data: Float32Array, textures: readonly BaseTexture[]): void {
   let s = states.get(scene);
-  if (!s) states.set(scene, (s = { count: 0, data: new Float32Array(PROBE_VOLUMES_PER_VIEW * PROBE_VOLUME_VEC4S * 4), textures: [null, null, null, null] }));
+  if (!s) states.set(scene, (s = { count: 0, data: new Float32Array(PROBE_VOLUMES_PER_VIEW * PROBE_VOLUME_VEC4S * 4), textures: [null, null, null, null], empty: null }));
   const n = Math.max(0, Math.min(PROBE_VOLUMES_PER_VIEW, count));
   s.data.set(data.subarray(0, s.data.length));
+  for (let i = n; i < PROBE_VOLUMES_PER_VIEW; i++) s.data.set(EMPTY_SLOT, i * PROBE_VOLUME_VEC4S * 4);
   for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) s.textures[i] = i < n ? textures[i]! : null;
   if (s.count !== n) {
     s.count = n;
     scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag: compile in as many volumes as there are now
   }
+}
+
+/**
+ * A slot with no volume: a box of negative size, which holds no point (its weight is 0 everywhere, so the blend passes
+ * through it), read from any live volume texture (the first volume's, or a black one when there's none). A draw compiled for more volumes than the scene has now (until it compiles
+ * again: the count marks every material dirty, but a draw in flight, or one Babylon hasn't asked again yet, still has the
+ * old effect) binds it in the slots past the count, and shades as it will once it has compiled. Without it those slots
+ * bound nothing, or what was there: when dynamic GI stopped, its disposed clipmaps, which fail every submit that uses
+ * them, so the whole frame drew black.
+ */
+const EMPTY_SLOT = new Float32Array([0, 0, 0, 0, -1, -1, -1, 0, 1, 1, 1, 0]);
+
+function emptyVolume(scene: Scene, s: ProbeVolumesState): RawTexture3D {
+  if (!s.empty || s.empty.getScene() !== scene) {
+    s.empty = new RawTexture3D(new Uint8Array(4), 1, 1, 1, Constants.TEXTUREFORMAT_RGBA, scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
+    s.empty.wrapU = s.empty.wrapV = s.empty.wrapR = Constants.TEXTURE_CLAMP_ADDRESSMODE;
+    s.empty.name = "myco.probeVolumeNone";
+  }
+  return s.empty;
 }
 
 /**
@@ -114,12 +141,17 @@ class ProbeVolumeDefines extends MaterialDefines {
  * A lightmapped mesh (ADR 0690 §7) takes none of it, its samplers included: its lightmap holds the irradiance, and on
  * WebGPU every declared sampler counts against the 16 a stage may have (a lightmapped, shadowed, area-lit material in a
  * volume declared 17 and its pipeline failed).
+ *
+ * In WGSL the volumes share the first one's sampler: every volume's texture, baked (`probeVolumes.ts`) or GI's world
+ * probes (`giWorldTask.ts`), is sampled bilinearly and clamped, so one sampler reads them all, as Unreal reads its
+ * screen and volume textures through shared samplers. Four GI clipmaps took four of a stage's 16, and a blended,
+ * shadowed, area-lit glass in them declared 18 and failed.
  */
 const declarations = (wgsl: boolean): string => {
   let out = "";
   for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) {
     out += `#if defined(${DEFINE(i)}) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\n`;
-    out += wgsl ? `var ${sampler(i)}Sampler: sampler;\nvar ${sampler(i)}: texture_3d<f32>;\n` : `uniform highp sampler3D ${sampler(i)};\n`;
+    out += wgsl ? `${i === 0 ? `var ${SHARED_SAMPLER}: sampler;\n` : ""}var ${sampler(i)}: texture_3d<f32>;\n` : `uniform highp sampler3D ${sampler(i)};\n`;
     out += "#endif\n";
   }
   return out;
@@ -170,7 +202,7 @@ vec4 mycoPVSample(highp sampler3D t, int i, vec3 p, vec3 n) {
 function blend(wgsl: boolean): string {
   let body = "";
   for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) {
-    const call = wgsl ? `mycoPVSample(${sampler(i)}, ${sampler(i)}Sampler, ${i}, p, n)` : `mycoPVSample(${sampler(i)}, ${i}, p, n)`;
+    const call = wgsl ? `mycoPVSample(${sampler(i)}, ${SHARED_SAMPLER}, ${i}, p, n)` : `mycoPVSample(${sampler(i)}, ${i}, p, n)`;
     body += `#ifdef ${DEFINE(i)}\n  s = ${call};\n  sum += left * s.w * s.rgb;\n  left *= 1.0 - s.w;\n#endif\n`;
   }
   return wgsl
@@ -272,11 +304,15 @@ export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
     return { ubo: [{ name: "mycoProbeVolumes", size: 4, type: "vec4", arraySize: PROBE_VOLUMES_PER_VIEW * PROBE_VOLUME_VEC4S }], fragment: "" };
   }
 
-  override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine): void {
+  /** Every slot the draw's effect compiled in: the scene's volumes, then no volume (`EMPTY_SLOT`) in the rest. */
+  override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
     const s = states.get(scene);
-    if (!s || s.count === 0 || drawsGeometryOnly(scene)) return;
+    const d = subMesh?.materialDefines as unknown as Record<string, unknown> | null;
+    if (!s || !d?.[DEFINE(0)] || drawsGeometryOnly(scene)) return;
     ubo.updateFloatArray("mycoProbeVolumes", s.data);
-    for (let i = 0; i < s.count; i++) if (s.textures[i]) ubo.setTexture(sampler(i), s.textures[i]);
+    for (let i = 0; i < PROBE_VOLUMES_PER_VIEW && d[DEFINE(i)]; i++) {
+      ubo.setTexture(sampler(i), (i < s.count ? s.textures[i] : null) ?? (s.count > 0 ? s.textures[0] : null) ?? emptyVolume(scene, s));
+    }
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {

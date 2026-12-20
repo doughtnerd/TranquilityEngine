@@ -162,6 +162,11 @@ function dbufferOutputs(wgsl: boolean): string {
     write("LOCAL_POSITION", `${v4}(1.0)`),
     "#endif",
     "#endif",
+    // WGSL has no fragment outputs to write by index: Babylon's prepass block (`pbrBlockPrePass`) fills a local
+    // `fragData` array and copies it to `fragmentOutputs.fragDataN` before this code runs, so the planes written above
+    // are copied again here. Without the copy every DBuffer decal on WebGPU wrote Babylon's geometry values instead: a
+    // multiply decal's own colour at full weight and a mirror's roughness (black, reflective walls under the eaves).
+    ...(wgsl ? Array.from({ length: 8 }, (_, i) => `#if SCENE_MRT_COUNT>${i}\nfragmentOutputs.fragData${i} = fragData[${i}];\n#endif`) : []),
     "}",
     "#endif",
   ].join("\n");

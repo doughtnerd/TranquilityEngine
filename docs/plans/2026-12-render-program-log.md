@@ -1305,3 +1305,68 @@ main-thread work lengthens the frame by about 0.6 ms a millisecond: CPU and GPU 
 - Clustered light data: once per view (three), 0.42 ms each over 1,521 lights (values 0.08 a view, cull 0.06,
   sort 0.06, slices 0.08, flush 0.05, upload 0.09). A typed stable sort and a copy without subarrays: no change; a
   skip for a camera's second pass in a frame never applies (each view asks once). Not kept.
+
+## 2026-12-19: the golden hour demo's empty gallery, black eaves and mirrored fruit
+
+Reported by the owner in the tech demo (Ultra, WebGPU). Each traced in the editor's Play view by headless Edge.
+
+- **The curio shop's gallery (station 11) drew empty shelves.** Engine: occlusion judged a material asset opaque from
+  its alpha mode and colour alone, so the bay window's glass (`shop_window`, physical, `transmission` 1) occluded,
+  and every item behind it was culled (they showed with `occlusionCulling` off). Glass and hair no longer occlude;
+  a material asset's surface is resolved once, for the renderer and occlusion (`render/materialSurface.ts`).
+- **The dirt decals under the eaves drew as black, mirror-smooth boxes.** Engine: on WebGPU, Babylon's prepass copies
+  its `fragData` array into the named outputs before `CUSTOM_FRAGMENT_MAIN_END`, so the DBuffer planes the decal
+  material wrote there were never output: a multiply decal wrote its own colour with no weight (black) and the
+  reflectivity plane's roughness 0 (rainbow reflections of the bunting). The planes are copied again after they are
+  written. Every alpha and multiply DBuffer decal on WebGPU had it, the night city's manholes included. The streaks
+  now show as authored: faint (opacity 0.6 over a texture whose alpha averages 0.14).
+- **The fruit drew smeared, hard-edged copies of their neighbours.** Two causes. Sample data: the lemon's roughness
+  map holds roughness in red with green black, and glTF reads green, so the lemons were mirrors; `prepare-assets.mjs`
+  copies red into green for it (`redRoughness`) and `models/lemon.glb`'s map was rewritten the same way (its source
+  isn't cached here). Engine: SSR weighed a reflection by Schlick's Fresnel towards white, 1 at grazing angles
+  whatever the roughness, so a glossy apple's rim became a flat copy of the ground beside the stall; it now takes the
+  environment BRDF for the surface's roughness, as Unreal's SSR does. With SSR on, the fruit now looks as with it off,
+  less the reflections their roughness gives them.
+- **Also tried:** Babylon's roughness blur (`blurDispersionStrength`) and its back-face attenuation (whose WGSL
+  doesn't compile in 9.32: `texelFetch` and the GLSL parameter's name): neither changed the fruit once the lemon was
+  fixed; not kept.
+- **Not adopted: the night city's newer tier fields** (upscaling, planar reflections, cookies, lens flares, virtual
+  shadows, many lights, distance-field GI and traced reflections). With them on the tech demo hit engine problems the
+  night city (no lightmaps) doesn't: PBR variants with lightmaps, IES and area lights plus many lights, virtual shadows
+  or GI declare 17-18 samplers (WebGPU allows 16), so those materials fail to compile; switching `Graphics.
+  globalIllumination` off during Play bound null probe-volume textures (`mycoPV1`-`3`) and drew black; switching
+  `virtualShadows` and `manyLights` off drew the village in shadow. GI on also looked flatter than the 4-bounce
+  lightmaps. The tiers stay as they were until those are fixed.
+- **Environment, not engine:** this worktree's `node_modules` lacked the Babylon patch, which showed as 17-18 sampler
+  and "vertex attribute slot not present" errors on every PBR draw; `npm install` then `npx patch-package` fixed it.
+
+## 2026-12-19: the golden hour demo under the night city's tiers
+
+Four engine bugs the tech demo (lightmaps, IES, area lights, probe volumes) hit with the night city's newer tier fields.
+
+- **Materials past 16 samplers didn't draw.** Babylon's WGSL declares a sampler beside every texture and builds the
+  pipeline layout from the declarations, so textures read only with `textureLoad` (the many-lights and GI view inputs)
+  still took one of a stage's 16. The Babylon patch now drops a sampler the stage never reads
+  (`MycoDropUnusedSamplers`, as a compiler drops unused resources before D3D reflection gives Unreal its layout), the
+  area lights' two LTC tables share one sampler (`MycoShareShadowSamplers`, both bilinear and clamped), and the four
+  probe-volume slots share the first's sampler in WGSL (baked and GI volumes are all bilinear and clamped). A blended,
+  shadowed, area-lit glass inside four GI clipmaps went from 18 to about 14. Tests: `webgpuSamplers.test.ts`.
+- **GI off during Play drew black.** A draw compiled for four volumes bound nothing in slots 2-4 once the scene had
+  one, so Babylon reused its cached bind group, which held GI's disposed clipmaps; every submit using it failed (the
+  VSM page generator's render bundles included). Every slot a draw compiled in is now bound: the scene's volumes, then
+  a volume of no size and weight 0 (`probeVolumePlugin.ts`). Test: `probeVolumeShader.test.ts`.
+- **Virtual shadows and many lights off drew the village in shadow.** The same sampler failures (the shadowed
+  variants compiled past 16); fixed by the first item, checked on the market view.
+- **GI looked flatter than the 4-bounce lightmaps.** The screen gather evaluated each probe's diffuse as L1 SH, which
+  can't hold a low sun's sky: a wall turned 90° from a golden-hour sun got about three times the integral of its
+  probe's 64 directions, the ground got light from below, and the shaded fronts were lifted. Each screen probe now has
+  an octahedral irradiance map (8 × 8 with a border, the 64 directions integrated against each texel's direction, read
+  bilinearly at the normal), Lumen's default `IrradianceFormat` (Lumen takes 6 × 6; 8 costs microseconds and cuts the error
+  on the terminator by a third). Faces turned from the sun now darken toward the lightmaps. Test: `gatherRules.test.ts`.
+  *Left:* walls in deep shade facing open sky are still brighter under GI than in the lightmaps, which draw them
+  nearly black; the lightmaps there look too dark rather than GI too bright (a reference comparison would settle it).
+- **Adopted:** the tech demo's tiers now take the night city's newer fields tier for tier (`TIER_RENDERING` in
+  `tools/materials.mjs`; Cinematic is Ultra with full-resolution planar reflections and 64 cookie lights). Played in
+  headless Edge on Ultra with them: no sampler, null-binding or submit errors, GI on and off during Play, and virtual
+  shadows with many lights off.
+

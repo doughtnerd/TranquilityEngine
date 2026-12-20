@@ -1,5 +1,5 @@
 // ADR 0784 §4 (T24): each field instance row gets the colours its renderer draws: a material asset's colour and
-// emission, a script's Material values and property overrides over them, terrain rows a dull ground; a steady frame
+// emission, a script's Material values and property overrides over them, terrain rows their layers' colour; a steady frame
 // changes nothing, and a script changing a colour changes the row the next frame.
 import { afterEach, describe, expect, it } from "vitest";
 import { Assets, Color, Engine, GameObject, Material } from "../../index";
@@ -131,6 +131,21 @@ describe("GI's material feed (ADR 0784 §4, T24)", () => {
     gi.table.takeChanges();
     frame();
     expect(gi.table.changedCount).toBe(0);
+  });
+
+  it("gives a terrain's row its layers' colour, and follows it when the colour changes", async () => {
+    const { gi, rows, frame } = await setup();
+    const map = { heights: new Float32Array(4), columns: 2, rows: 2, cell: 1 };
+    const place = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    rows.setTerrain("land", place, map, [0.2, 0.3, 0.1]);
+    frame();
+    expect(albedo(gi, 0)).toEqual([0.2, 0.3, 0.1]);
+    rows.setTerrain("land", place, map, [0.4, 0.1, 0.1]);
+    frame();
+    expect(albedo(gi, 0)).toEqual([0.4, 0.1, 0.1]);
+    rows.setTerrain("land", place, map, null);
+    frame();
+    expect(albedo(gi, 0)).toEqual([TERRAIN_ALBEDO, TERRAIN_ALBEDO, TERRAIN_ALBEDO]);
   });
 
   it("gives a row left by its renderer the terrain's dull ground", async () => {

@@ -81,11 +81,27 @@ describe("occluder opacity", () => {
     expect(opaqueMaterial("missing.material.json", [])).toBe(false);
   });
 
+  it("never lets glass or hair occlude: a shop window hid the gallery behind it", () => {
+    Assets.addSource(
+      Assets.fromObject({
+        "window.material.json": { format: "myco.material@1", shader: "physical", color: "#ffffff", transmission: 1, thickness: 0.006 },
+        "solid.material.json": { format: "myco.material@1", shader: "physical", color: "#ffffff", transmission: 0, clearcoat: 1 },
+        "hair.material.json": { format: "myco.material@1", shader: "hair", color: "#402010" },
+      }),
+    );
+    expect(opaqueMaterial("window.material.json", [])).toBe(false);
+    expect(opaqueMaterial("solid.material.json", [])).toBe(true);
+    expect(opaqueMaterial("hair.material.json", [])).toBe(false);
+  });
+
   it("without an asset, needs every model surface opaque", () => {
     expect(opaqueMaterial("", [mesh([{}, {}])])).toBe(true);
     expect(opaqueMaterial("", [mesh([{}, { transparent: true }])])).toBe(false);
     expect(opaqueMaterial("", [mesh([{ alphaMode: "cutout" }])])).toBe(false);
     expect(opaqueMaterial("", [mesh([{ opacity: 0.5, alphaMode: "opaque" }])])).toBe(false);
+    const layers = { clearcoat: 0, clearcoatRoughness: 0, sheen: 0, sheenColor: [0, 0, 0], sheenRoughness: 0, thickness: 0, ior: 1.5 };
+    expect(opaqueMaterial("", [mesh([{ physical: { ...layers, transmission: 1 } } as never])])).toBe(false);
+    expect(opaqueMaterial("", [mesh([{ physical: { ...layers, transmission: 0 } } as never])])).toBe(true);
   });
 });
 

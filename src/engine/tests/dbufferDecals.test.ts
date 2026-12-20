@@ -220,6 +220,11 @@ describe("the decal material in the DBuffer (ADR 0785 §6.2)", () => {
       const babylons = language === "wgsl" ? "fragData[PREPASS_ALBEDO_INDEX]=vec4f(surfaceAlbedo" : "WRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_ALBEDO_INDEX,vec4(surfaceAlbedo";
       expect(text.fragment.indexOf(babylons)).toBeGreaterThan(-1);
       expect(text.fragment.indexOf(babylons)).toBeLessThan(albedo);
+      if (language === "wgsl") {
+        // WGSL writes outputs by name: Babylon copies `fragData` into them before this code, so the planes are copied
+        // again after it. Without that every DBuffer decal on WebGPU wrote Babylon's values (black, mirror-smooth walls).
+        for (let i = 0; i < 4; i++) expect(text.fragment.lastIndexOf(`fragmentOutputs.fragData${i} = fragData[${i}];`)).toBeGreaterThan(albedo);
+      }
       // The albedo it writes is taken where Babylon's albedo block ends, before the reflectivity block changes it.
       expect(text.fragment.indexOf("mycoDecalAlbedo = surfaceAlbedo;")).toBeGreaterThan(text.fragment.search(/surfaceAlbedo\s*(?::\s*vec3f)?\s*=\s*albedoOpacityOut\.surfaceAlbedo/));
       expect(text.fragment).toMatch(language === "wgsl" ? /textureLoad\(mycoDecalSurface, vec2i\(fragmentInputs\.position\.xy\), 0\)/ : /texelFetch\(mycoDecalSurface, ivec2\(gl_FragCoord\.xy\), 0\)/);

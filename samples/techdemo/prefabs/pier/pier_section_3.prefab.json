@@ -48,7 +48,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "asset:models/modular_wooden_pier.glb#modular_wooden_pier_section_03",
-            "occlusion": "occludee"
+            "occlusion": "occludee",
+            "contributeGI": true
           }
         },
         {

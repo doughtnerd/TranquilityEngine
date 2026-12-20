@@ -343,7 +343,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_scales.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -379,7 +380,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_scales.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -415,7 +417,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_scales.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -451,7 +454,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_dark.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -487,7 +491,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_scales.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -523,7 +528,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_scales.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -559,7 +565,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_scales.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -595,7 +602,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_dark.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -631,7 +639,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_scales.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -667,7 +676,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_scales.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -703,7 +713,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_scales.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -739,7 +750,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_dark.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -775,7 +787,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_scales.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -811,7 +824,8 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/fish_scales.material.json",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]
@@ -898,7 +912,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:sphere",
-            "material": "asset:materials/gull_perched_body.material.json"
+            "material": "asset:materials/gull_perched_body.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -933,7 +948,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:sphere",
-            "material": "asset:materials/gull_perched_body.material.json"
+            "material": "asset:materials/gull_perched_body.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -968,7 +984,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/gull_beak.material.json"
+            "material": "asset:materials/gull_beak.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1003,7 +1020,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/gull_perched_wing.material.json"
+            "material": "asset:materials/gull_perched_wing.material.json",
+            "contributeGI": true
           }
         }
       ]
@@ -1038,7 +1056,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "builtin:cube",
-            "material": "asset:materials/gull_perched_wing.material.json"
+            "material": "asset:materials/gull_perched_wing.material.json",
+            "contributeGI": true
           }
         }
       ]

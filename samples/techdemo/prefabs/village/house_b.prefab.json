@@ -1656,7 +1656,8 @@
           "type": "engine.MeshRenderer",
           "data": {
             "mesh": "asset:models/Lantern_01.glb",
-            "castShadows": false
+            "castShadows": false,
+            "contributeGI": true
           }
         }
       ]

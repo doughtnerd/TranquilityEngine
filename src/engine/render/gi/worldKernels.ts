@@ -26,7 +26,8 @@
  * clipmaps one after another; one word a face: `layout.ts`' `VOXEL_SURFACE`, and radiance as `giPackRadiance`), not
  * 3D textures: 6N exceeds `maxTextureDimension3D` at 48 and up, and a read-write `rgba16float` storage texture isn't
  * core WebGPU. `probeData` holds `PROBE_WORDS` words a probe (64 radiance words, 12 SH floats, the `WORLD_PROBE`
- * state).
+ * state, then its 64 hit distances as 32 pairs of halves: ADR 0784 §5's "radiance and hit distance", which the rays
+ * that continue into the probes test against).
  */
 import { distanceFieldWgsl } from "../distanceField/layout";
 import { fieldInstanceDeclarations, fieldInstanceWgsl } from "../distanceField/instanceDistance";
@@ -38,11 +39,13 @@ import { giLightWgsl } from "./lights";
 import { octahedralWgsl } from "./octahedral";
 import { GI_COOKIE_RULES, GI_WORLD_RULES } from "./worldRules";
 
-/** Words a world probe holds in `probeData`: its 8 × 8 radiance, 12 SH floats, its `WORLD_PROBE` state. */
+/** Words a world probe holds in `probeData`: its 8 × 8 radiance, 12 SH floats, its `WORLD_PROBE` state, its 8 × 8 hit
+ * distances two to a word. */
 export const PROBE_RADIANCE_WORDS = PROBE_OCT_SIZE * PROBE_OCT_SIZE;
 export const PROBE_SH_WORD = PROBE_RADIANCE_WORDS;
 export const PROBE_STATE_WORD = PROBE_SH_WORD + 12;
-export const PROBE_WORDS = PROBE_STATE_WORD + WORLD_PROBE.WORDS;
+export const PROBE_DISTANCE_WORD = PROBE_STATE_WORD + WORLD_PROBE.WORDS;
+export const PROBE_WORDS = PROBE_DISTANCE_WORD + PROBE_RADIANCE_WORDS / 2;
 
 /** A schedule word's top bit: the probe entered with a scroll (its history is the slot's previous probe's). */
 export const GI_SCHEDULE_ENTERED = 0x80000000;
@@ -194,7 +197,10 @@ struct GiWorldParams {
 const GI_PROBE_WORDS: u32 = ${PROBE_WORDS}u;
 const GI_PROBE_SH: u32 = ${PROBE_SH_WORD}u;
 const GI_PROBE_STATE: u32 = ${PROBE_STATE_WORD}u;
+const GI_PROBE_DISTANCE: u32 = ${PROBE_DISTANCE_WORD}u;
 const GI_SKY_FAR: f32 = 1.0e4;
+// A probe ray that hit nothing, as a stored hit distance (a half float holds it).
+const GI_PROBE_FAR_DISTANCE: f32 = 1.0e4;
 const GI_SCHEDULE_ENTERED: u32 = 0x80000000u;
 const GI_SCHEDULE_SLOT_MASK: u32 = 0x7fffffffu;
 
@@ -378,6 +384,19 @@ fn giProbeSlot(k: u32, w: vec3i) -> u32 {
 
 fn giProbePosition(k: u32, w: vec3i) -> vec3f {
   return (vec3f(w) + vec3f(0.5)) * giProbeSpacing(k);
+}
+
+// A probe's position: its grid point plus its relocation offset (WORLD_PROBE.OFFSET).
+fn giWorldProbeAt(k: u32, w: vec3i, slot: u32) -> vec3f {
+  let at = slot * GI_PROBE_WORDS + GI_PROBE_STATE + ${WORLD_PROBE.OFFSET}u;
+  return giProbePosition(k, w) + vec3f(bitcast<f32>(probeData[at]), bitcast<f32>(probeData[at + 1u]), bitcast<f32>(probeData[at + 2u]));
+}
+
+// How far a probe's rays in the octahedral texel's directions went before they hit (GI_SKY_FAR: none).
+fn giProbeHitDistance(slot: u32, texel: vec2u) -> f32 {
+  let i = texel.x + texel.y * ${PROBE_OCT_SIZE}u;
+  let pair = unpack2x16float(probeData[slot * GI_PROBE_WORDS + GI_PROBE_DISTANCE + i / 2u]);
+  return select(pair.x, pair.y, (i & 1u) == 1u);
 }
 
 fn giProbeSh(slot: u32, c: u32) -> vec4f {
@@ -658,11 +677,11 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
   let depth = f32(surface >> GI_SURFACE_DEPTH_SHIFT) / 255.0;
   let p = (vec3f(w) + vec3f(0.5) + normal * (0.5 - depth)) * clip.voxel;
   let origin = p + normal * (clip.voxel * 0.5);
-  var irradiance = vec3f(0.0);
+  var direct = vec3f(0.0); // E: the sun and the local lights (giFaceRadiance divides it by π)
   // The sun.
   let ndl = dot(normal, params.sunDirection);
   if (ndl > 0.0 && any(params.sunColor > vec3f(0.0))) {
-    irradiance += params.sunColor * giCookieAt(params.sunCookie, p, clip.voxel) * (ndl * giVisible(origin, origin + params.sunDirection * GI_SKY_FAR, params.sunConeTan));
+    direct += params.sunColor * giCookieAt(params.sunCookie, p, clip.voxel) * (ndl * giVisible(origin, origin + params.sunDirection * GI_SKY_FAR, params.sunConeTan));
   }
   // Local lights: voxelLights picks from the cell's list, each by its own weighted reservoir, one shadow ray each. The
   // reservoirs stream the list together, so each light is evaluated once however many picks (ADR 0792).
@@ -699,18 +718,18 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
         if ((l.flags & GI_LIGHT_FLAG_SHADOWS) != 0u) {
           vis = giVisible(origin, l.position, 0.0);
         }
-        irradiance += pickLight[s] * (vis * sum / pickWeight[s] / f32(picks));
+        direct += pickLight[s] * (vis * sum / pickWeight[s] / f32(picks));
       }
     }
   }
   // One bounce: the world probes' irradiance (last frames' light); a voxel in use stamps the probes it reads.
-  irradiance += giProbeIrradiance(origin, normal, used);
+  let bounced = giProbeIrradiance(origin, normal, used);
   let row = surface & GI_SURFACE_INSTANCE_MASK;
   var albedo = vec3f(1.0);
   if (row < arrayLength(&materials)) {
     albedo = materials[row].albedo;
   }
-  radianceWords[word] = giPackRadiance(albedo * irradiance);
+  radianceWords[word] = giPackRadiance(giFaceRadiance(albedo, direct, bounced));
   atomicAdd(&giCounters.facesLit, 1u);
 }
 
@@ -721,6 +740,7 @@ var<workgroup> probeSkip: u32;
 var<workgroup> probeMarks: u32;
 var<workgroup> probeBlend: f32;
 var<workgroup> shR: array<vec4f, ${PROBE_RADIANCE_WORDS}>;
+var<workgroup> probeDistance: array<f32, ${PROBE_RADIANCE_WORDS}>;
 var<workgroup> shG: array<vec4f, ${PROBE_RADIANCE_WORDS}>;
 var<workgroup> shB: array<vec4f, ${PROBE_RADIANCE_WORDS}>;
 
@@ -800,7 +820,7 @@ fn probeTrace(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index)
   let texel = vec2u(lid % ${PROBE_OCT_SIZE}u, lid / ${PROBE_OCT_SIZE}u);
   let dir = giOctTexelDirection(texel, ${PROBE_OCT_SIZE}u);
   let origin = probeOrigin;
-  let hit = traceFieldHit(origin, dir, GI_SKY_FAR, 0.0);
+  let hit = traceFieldHit(origin, dir, GI_SKY_FAR, FIELD_RAY_EXPAND);
   var radiance = vec3f(0.0);
   if (hit.hit) {
     radiance = giHitLighting(origin + dir * hit.t, dir, probeMarks != 0u);
@@ -810,12 +830,19 @@ fn probeTrace(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index)
   let at = slot * GI_PROBE_WORDS + lid;
   let blended = mix(radiance, giUnpackRadiance(probeData[at]), probeBlend);
   probeData[at] = giPackRadiance(max(blended, vec3f(0.0)));
+  // The hit distance, blended as the radiance is (DDGI's), for the rays that continue into the probe (ADR 0784 §5).
+  let traced = select(GI_PROBE_FAR_DISTANCE, min(hit.t, GI_PROBE_FAR_DISTANCE), hit.hit);
+  probeDistance[lid] = mix(traced, giProbeHitDistance(slot, texel), probeBlend);
   // L1 SH: the solid-angle-weighted sums of radiance and radiance times direction, then 0687's convolution.
   let w = solidAngles[lid];
   shR[lid] = vec4f(1.0, dir) * (blended.x * w);
   shG[lid] = vec4f(1.0, dir) * (blended.y * w);
   shB[lid] = vec4f(1.0, dir) * (blended.z * w);
   workgroupBarrier();
+  // Two distances a word: the even texel writes its pair once both are in (each was read before the barrier).
+  if ((lid & 1u) == 0u) {
+    probeData[slot * GI_PROBE_WORDS + GI_PROBE_DISTANCE + lid / 2u] = pack2x16float(vec2f(probeDistance[lid], probeDistance[lid + 1u]));
+  }
   if (lid == 0u) {
     var r = vec4f(0.0);
     var gg = vec4f(0.0);

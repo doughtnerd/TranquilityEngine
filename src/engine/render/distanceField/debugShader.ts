@@ -113,7 +113,7 @@ fn fragmentMain(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let ndc = vec2f(px.x * 2.0 - 1.0, 1.0 - px.y * 2.0);
   let through = debugParams.invViewProjection * vec4f(ndc, 0.5, 1.0);
   let dir = normalize(through.xyz / through.w - debugParams.eye);
-  let r = fieldMarchHit(debugParams.eye, dir, debugParams.maxT, 0.0);
+  let r = fieldMarchHit(debugParams.eye, dir, debugParams.maxT, FIELD_RAY_EXPAND);
   let p = debugParams.eye + dir * r.x;
   if (r.y < 0.5) {
     var miss = select(vec3f(0.03, 0.04, 0.09), vec3f(0.25, 0.0, 0.3), r.w > 1.5);

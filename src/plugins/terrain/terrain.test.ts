@@ -47,6 +47,7 @@ const expected = (lx: number, lz: number) => 5 + 30 * h01((lx / 64) * (N - 1), (
 /** A drawing port that records what the renderer hands it. */
 function fakeHost() {
   const calls: string[] = [];
+  const lightmaps: string[] = [];
   const disposed: string[] = [];
   const host: TerrainRenderHost = {
     create: (name) => {
@@ -56,6 +57,7 @@ function fakeHost() {
         setSplat: (res, maps) => void calls.push(`splat ${res}x${maps.length}`),
         setLayers: (layers) => void calls.push(`layers ${layers.length}`),
         setMatrix: () => {},
+        setLightmap: (slot) => void lightmaps.push(slot ? `${slot.atlas.index} ${Array.from(slot.scaleOffset).join(",")}` : "none"),
         setPatches: (p) => void calls.push(`patches ${p.count}`),
         setVisible: (v) => void calls.push(`visible ${v}`),
         setCastShadows: () => {},
@@ -74,7 +76,7 @@ function fakeHost() {
       return true;
     },
   };
-  return { host, calls, disposed };
+  return { host, calls, disposed, lightmaps };
 }
 
 describe("Terrain drawing, renderer-neutral (ADR 0689 §2)", () => {
@@ -101,6 +103,33 @@ describe("Terrain drawing, renderer-neutral (ADR 0689 §2)", () => {
     engine.step(1 / 60);
     renderer.sync(engine.world);
     expect(disposed).toEqual(["ground"]);
+  });
+
+  it("draws a terrain with its scene's baked lightmap, by its node's key, while it receives GI from lightmaps (ADR 0808)", async () => {
+    Assets.clearSources();
+    Assets.addSource(
+      Assets.fromObject({
+        "scenes/bay.scene.json": { format: "myco.scene@5", nodes: [{ id: "land", name: "land", components: [{ type: "engine.Transform", data: {} }, { type: "engine.Terrain", data: { terrain: "asset:terrain/flat.terrain.json" } }] }] },
+        "terrain/flat.terrain.json": { format: "myco.terrain@1", size: [64, 64], height: 10, heightmap: "", splat: [], layers: [{}] },
+        "scenes/bay.lightmaps/lightmaps.json": { format: "myco.lightmaps@1", settings: {}, inputHash: "0123456789abcdef", atlases: [{ width: 64, height: 64, light: "light-0.png" }], renderers: { land: { atlas: 0, scaleOffset: [0.5, 0.5, 0.25, 0] } } },
+        "scenes/bay.lightmaps/light-0.png": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      }),
+    );
+    const engine = await Engine.create({ headless: true });
+    await SceneManager.load("scenes/bay.scene.json");
+    const terrain = engine.world._componentsOfType(Terrain)[0]!;
+    for (let i = 0; i < 50 && !terrain.loaded; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+      engine.step(1 / 60);
+    }
+    const { host, lightmaps } = fakeHost();
+    const renderer = new TerrainRenderer(host);
+    renderer.sync(engine.world);
+    expect(lightmaps).toEqual(["0 0.5,0.5,0.25,0"]);
+    terrain.receiveGI = "lightProbes";
+    renderer.sync(engine.world);
+    expect(lightmaps.at(-1)).toBe("none");
+    engine.dispose();
   });
 
   it("grows its layers' details near the main view, swayed by the strongest WindZone in the terrain's space (ADR 0761)", async () => {

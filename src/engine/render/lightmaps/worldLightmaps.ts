@@ -12,6 +12,8 @@
  *   matches where it is.
  *
  * Renderer backends ask per renderer each frame (`slotsOf`), which allocates nothing once the renderer is resolved.
+ * Static surfaces that aren't renderers (a Terrain, ADR 0808) ask by node (`surfaceSlot`): one placement under their
+ * node's key, the same static check.
  * Not public API.
  */
 import { Assets } from "../../scene/Assets";
@@ -145,6 +147,7 @@ function urlOf(path: string): string | null {
 export class WorldLightmaps {
   private readonly scenes = new Map<string, SceneBake | null>();
   private readonly renderers = new WeakMap<MeshRenderer, RendererState>();
+  private readonly surfaces = new WeakMap<GameObject, { generation: number; slot: LightmapSlot | null; matrix: Float32Array | null }>();
   private sceneGeneration = generation;
   /** Renderers given slots this frame and last frame (`beginFrame`): `active` reads both, so a frame's order doesn't matter. */
   private current = 0;
@@ -190,6 +193,39 @@ export class WorldLightmaps {
     }
     this.current++;
     return s.slots;
+  }
+
+  /**
+   * Where a static surface on `node` (a Terrain, ADR 0808) samples its lightmap, or null: no bake for its scene or entry
+   * for its node, or it moved after getting one (warned once; it falls back until a new bake is read). Counts it as
+   * drawn with a lightmap this frame. The caller checks that it takes part in baked lighting.
+   */
+  surfaceSlot(node: GameObject): LightmapSlot | null {
+    let s = this.surfaces.get(node);
+    if (!s || s.generation !== generation) {
+      s = { generation, slot: this.resolveSurface(node), matrix: null };
+      this.surfaces.set(node, s);
+    }
+    if (!s.slot) return null;
+    const e = node.entity, m = this.world.worldMatrix(e), o = e * 16;
+    if (!s.matrix) s.matrix = m.slice(o, o + 16);
+    else if (moved(s.matrix, m, o)) {
+      s.slot = null;
+      this.warnOnce(`lightmap:moved:${node.name}:${e}`, `"${node.name}" has Contribute GI on and a baked lightmap, but it moved at runtime: it falls back to the light probes. Turn Contribute GI off for what moves.`);
+      return null;
+    }
+    this.current++;
+    return s.slot;
+  }
+
+  private resolveSurface(node: GameObject): LightmapSlot | null {
+    const scene = sceneOf(node);
+    const bake = scene ? this.bakeOf(scene) : null;
+    const key = bake ? lightmapNodeKey(node) : null;
+    const entry = key ? bake!.file.renderers[key] : undefined;
+    if (!entry || "meshes" in entry) return null;
+    const atlas = bake!.atlases[entry.atlas];
+    return atlas ? { atlas, scaleOffset: Float32Array.from(entry.scaleOffset) } : null;
   }
 
   /** A renderer that got slots before hasn't moved or changed: it draws with them this frame too. */

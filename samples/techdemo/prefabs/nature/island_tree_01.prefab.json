@@ -15,7 +15,9 @@
             "mesh": "asset:models/island_tree_01.glb",
             "castShadows": true,
             "receiveShadows": true,
-            "occlusion": "occludee"
+            "occlusion": "occludee",
+            "contributeGI": true,
+            "receiveGI": "lightProbes"
           }
         },
         {

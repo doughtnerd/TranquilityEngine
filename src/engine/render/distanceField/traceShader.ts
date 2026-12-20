@@ -70,6 +70,13 @@ export const SHADER_STAGE = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 } as const;
 export const FIELD_SHADOW_EXPAND = 0.5;
 
 /**
+ * Voxels a radiance ray grows surfaces by, from zero at its origin (ADR 0784 §3's bias, Lumen p. 49–51). Without it a
+ * surface no thicker than a voxel can read just above zero at every sample (the stored byte rounds up at a voxel
+ * boundary) and rays pass through it: a floor or a wall drawn as a plane or quad then bounces no light.
+ */
+export const FIELD_RAY_EXPAND = 0.5;
+
+/**
  * The bind-group layout entries of the filtered library's bindings from `first`, visible to `visibility` (fragment or
  * compute: the counters are writable storage, which vertex shaders can't take).
  */
@@ -200,6 +207,7 @@ const marchWgsl = (): string => (march ??= FIELD_TRACE_KSL.text("wgsl"));
 /** The ADR's names over the march. */
 const PUBLIC_FUNCTIONS = /* wgsl */ `
 const FIELD_SHADOW_EXPAND: f32 = ${FIELD_SHADOW_EXPAND.toFixed(2)};
+const FIELD_RAY_EXPAND: f32 = ${FIELD_RAY_EXPAND.toFixed(2)};
 
 fn fieldDistance(p: vec3f) -> f32 {
   return fieldDistanceAt(p);

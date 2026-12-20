@@ -77,6 +77,8 @@ interface Terrain {
   readonly matrix: Float64Array;
 }
 
+const sameColor = (a: readonly number[] | null, b: readonly number[] | null): boolean => a === b || (!!a && !!b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2]);
+
 /** A render-space matrix the same placement as `kept` (one moved by a rebase): equal but for f32 rounding of the move. */
 const samePlace = (kept: Float64Array, m: ArrayLike<number>): boolean => {
   for (let i = 0; i < 16; i++) if (Math.abs(kept[i]! - m[i]!) > (i >= 12 && i < 15 ? 1e-3 : 0)) return false;
@@ -100,7 +102,9 @@ export class DistanceFieldFeed {
    */
   readonly rowRenderer: (MeshRenderer | null)[] = [];
   readonly rowMesh: number[] = [];
-  /** Bumped whenever a row is added or removed. */
+  /** Per row: a terrain's colour (linear RGB, its layers' mean, `gi/terrainAlbedo.ts`); null for other rows and a terrain without one. */
+  readonly rowAlbedo: (readonly number[] | null)[] = [];
+  /** Bumped whenever a row is added or removed, or a terrain's colour changes. */
   rowsVersion = 0;
 
   private readonly entries: Entry[] = [];
@@ -272,11 +276,16 @@ export class DistanceFieldFeed {
 
   /**
    * A terrain's heightmap in the field under `id` (the terrain plugin's hook): its world matrix (column-major; its local
-   * space has the first sample at the origin, x along columns, z along rows) and heights. Null takes it out.
+   * space has the first sample at the origin, x along columns, z along rows) and heights. Null takes it out. `albedo`:
+   * its colour for GI's material rows (`rowAlbedo`), null for the stand-in.
    */
-  setTerrain(id: string, matrix: ArrayLike<number> | null, map: FieldHeightmap | null): void {
+  setTerrain(id: string, matrix: ArrayLike<number> | null, map: FieldHeightmap | null, albedo: readonly number[] | null = null): void {
     this.follow();
     const old = this.terrains.get(id);
+    if (old && matrix && map && !sameColor(this.rowAlbedo[old.row] ?? null, albedo)) {
+      this.rowAlbedo[old.row] = albedo ? [albedo[0]!, albedo[1]!, albedo[2]!] : null;
+      this.rowsVersion++;
+    }
     // The same heights moved: only the row's matrix changes (the field merges it as a mover); nothing is uploaded again.
     // Its drawing's matrix after a rebase is the same place, already moved with the table: not a move.
     if (old && matrix && map && old.map === map) {
@@ -304,6 +313,7 @@ export class DistanceFieldFeed {
     const box = [0, lo - 4 * map.cell, 0, (map.columns - 1) * map.cell, hi, (map.rows - 1) * map.cell];
     const row = this.table.add(matrix, { source: (INSTANCE_SOURCE.HEIGHTMAP << INSTANCE_SOURCE.KIND_SHIFT) | heightmap, localBox: box, coverage: 1, flags: 0, material: NONE });
     this.ownRow(row, null, -1);
+    this.rowAlbedo[row] = albedo ? [albedo[0]!, albedo[1]!, albedo[2]!] : null;
     this.terrains.set(id, { row, heightmap, map, matrix: Float64Array.from({ length: 16 }, (_, i) => matrix[i]!) });
   }
 
@@ -509,9 +519,11 @@ export class DistanceFieldFeed {
     while (this.rowRenderer.length <= row) {
       this.rowRenderer.push(null);
       this.rowMesh.push(-1);
+      this.rowAlbedo.push(null);
     }
     this.rowRenderer[row] = r;
     this.rowMesh[row] = r ? mesh : -1;
+    this.rowAlbedo[row] = null;
     this.rowsVersion++;
   }
 

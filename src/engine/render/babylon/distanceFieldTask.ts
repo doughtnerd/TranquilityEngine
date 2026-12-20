@@ -106,7 +106,7 @@ class SceneField {
     });
     const feed = (this.feed = new DistanceFieldFeed(this.field, rules.meshFields, () => sceneOrigin(this.scene)));
     // The scene's terrains outlive any one field: a new feed starts with them.
-    terrainsOf(this.scene)?.forEach((t, id) => feed.setTerrain(id, t.matrix, t.map));
+    terrainsOf(this.scene)?.forEach((t, id) => feed.setTerrain(id, t.matrix, t.map, t.albedo));
   }
 }
 
@@ -116,6 +116,7 @@ const fields = new WeakMap<Scene, SceneField>();
 interface FieldTerrain {
   readonly matrix: Float64Array;
   map: FieldHeightmap;
+  albedo: readonly number[] | null;
 }
 
 /** Each scene's terrains, by id, kept whether or not a field runs. */
@@ -126,9 +127,10 @@ const terrainsOf = (scene: Scene): Map<string, FieldTerrain> | undefined => terr
  * A terrain into `scene`'s field under `id` (ADR 0784 §2; the terrain drawing's call, `terrain/terrainDrawing.ts`): its
  * world matrix (column-major at `offset`) and heights, or null for either to take it out. Kept for the scene, so a field
  * made later (the tier turns GI on, a field view opens) or remade starts with it. A call with the same `map` object
- * moves it; a new object (heights or shape changed) replaces its heights. Allocates nothing for a move.
+ * moves it; a new object (heights or shape changed) replaces its heights. Allocates nothing for a move. `albedo` is
+ * its colour for GI's material rows (linear RGB, its layers' mean; null: `giMaterialFeed`'s stand-in).
  */
-export function setSceneFieldTerrain(scene: Scene, id: string, matrix: ArrayLike<number> | null, map: FieldHeightmap | null, offset = 0): void {
+export function setSceneFieldTerrain(scene: Scene, id: string, matrix: ArrayLike<number> | null, map: FieldHeightmap | null, offset = 0, albedo: readonly number[] | null = null): void {
   let all = terrains.get(scene);
   if (!matrix || !map) {
     if (!all?.delete(id)) return;
@@ -137,10 +139,11 @@ export function setSceneFieldTerrain(scene: Scene, id: string, matrix: ArrayLike
   }
   if (!all) terrains.set(scene, (all = new Map()));
   let t = all.get(id);
-  if (!t) all.set(id, (t = { matrix: new Float64Array(16), map }));
+  if (!t) all.set(id, (t = { matrix: new Float64Array(16), map, albedo }));
   for (let i = 0; i < 16; i++) t.matrix[i] = matrix[offset + i]!;
   t.map = map;
-  fields.get(scene)?.feed?.setTerrain(id, t.matrix, map);
+  t.albedo = albedo;
+  fields.get(scene)?.feed?.setTerrain(id, t.matrix, map, albedo);
 }
 
 /**

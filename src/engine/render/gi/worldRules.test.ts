@@ -12,6 +12,7 @@ const pack = f<(c: number[]) => number>("giPackRadiance");
 const unpack = f<(w: number) => number[]>("giUnpackRadiance");
 const falloff = f<(d: number, range: number) => number>("giLightFalloff");
 const cone = f<(c: number, o: number, i: number) => number>("giSpotCone");
+const faceRadiance = f<(albedo: number[], direct: number[], bounced: number[]) => number[]>("giFaceRadiance");
 const touches = f<(c: number[], r: number, lo: number[], hi: number[]) => boolean>("giSphereTouchesBox");
 const wrap = f<(v: number, n: number) => number>("giWrap");
 const faceNormal = f<(face: number) => number[]>("giFaceNormal");
@@ -20,6 +21,8 @@ const hash = f<(x: number) => number>("giHash");
 const take = f<(sum: number, w: number, u: number) => boolean>("giReservoirTake");
 const inPhase = f<(i: number, period: number, phase: number) => boolean>("giInPhase");
 const recent = f<(frame: number, stamp: number, window: number) => boolean>("giStampRecent");
+const seesPoint = f<(reach: number, dist: number, spacing: number) => boolean>("giProbeSeesPoint");
+const sphereExit = f<(o: number[], dir: number[], r: number) => number>("giSphereExit");
 const unreadTurn = f<(frame: number, period: number, block: number, every: number) => boolean>("giUnreadTurn");
 
 describe("GI's world lighting rules (ADR 0784 §4–§5)", () => {
@@ -44,6 +47,16 @@ describe("GI's world lighting rules (ADR 0784 §4–§5)", () => {
     expect(cone(1, 0.8, 0.9)).toBe(1);
     expect(cone(0.7, 0.8, 0.9)).toBe(0);
     expect(cone(0.85, 0.8, 0.9)).toBeCloseTo(0.5);
+  });
+
+  it("lights a face as Lambert: albedo × E / π from the lights, plus the probes' E / π as it is (ADR 0810)", () => {
+    // The tech demo's floor under its 11° sun: 0.4423 × 53,708 lux × 0.191 / π = 1444 nits, what the materials draw.
+    const sunlit = faceRadiance([0.4423, 0.4423, 0.4423], [53708 * 0.191, 0, 0], [0, 0, 0]);
+    expect(sunlit[0]).toBeCloseTo((0.4423 * 53708 * 0.191) / Math.PI, 0);
+    expect(sunlit[1]).toBe(0);
+    // Bounced light already holds E / π (Babylon's environment irradiance): a white face under 1 of it gives 1.
+    expect(faceRadiance([1, 1, 1], [0, 0, 0], [1, 1, 1])).toEqual([1, 1, 1]);
+    expect(faceRadiance([0.5, 0.5, 0.5], [Math.PI, Math.PI, Math.PI], [1, 1, 1]).map((v) => +v.toFixed(6))).toEqual([1, 1, 1]);
   });
 
   it("puts a light in the cells its range reaches", () => {
@@ -153,5 +166,18 @@ describe("cookies in voxel lighting (ADR 0785 §2.4, T23)", () => {
     expect(wgsl).toContain("return l.color * giCookieAt(l.cookie, p, voxel) *");
     expect(wgsl).toContain("params.sunColor * giCookieAt(params.sunCookie, p, clip.voxel)");
     expect(wgsl.match(/giLightAt\([^)]*, clip\.voxel\)/g)?.length).toBe(1); // once a light: the reservoirs' weights, kept for the picks (ADR 0792)
+  });
+
+  it("leaves out a probe behind a surface from the point a ray continues from, and reads probes by sphere parallax", () => {
+    // A probe 0.8 m under a floor, a point 1 m above it: its rays up stop at the floor, 0.8 m, short of the 1.8 m.
+    expect(seesPoint(0.8, 1.8, 1.6)).toBe(false);
+    // A probe in the open, its rays toward the point going past it (or stopping within a fifth of a spacing).
+    expect(seesPoint(10000, 1.8, 1.6)).toBe(true);
+    expect(seesPoint(1.6, 1.8, 1.6)).toBe(true);
+    // From 1 m beside a probe, along +x, the sphere of radius 3 around it is left 2 m on (a point on the far side).
+    expect(sphereExit([1, 0, 0], [1, 0, 0], 3)).toBeCloseTo(2, 6);
+    // From outside a sphere of radius 1, passing it: no exit; heading away from a sphere behind: none either.
+    expect(sphereExit([0, 3, 0], [1, 0, 0], 1)).toBe(-1);
+    expect(sphereExit([3, 0, 0], [1, 0, 0], 1)).toBe(-1);
   });
 });

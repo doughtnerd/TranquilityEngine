@@ -15,7 +15,9 @@
             "mesh": "asset:models/sand_rocks_small_01.glb",
             "castShadows": true,
             "receiveShadows": true,
-            "occlusion": "occludee"
+            "occlusion": "occludee",
+            "contributeGI": true,
+            "receiveGI": "lightProbes"
           }
         },
         {

@@ -35,6 +35,9 @@ import { TERRAIN_SHADER_LAYERS, TerrainMaterialPlugin, type TerrainShaderState }
 import { setThinInstanceMatrices } from "../thinInstanceMatrices";
 import type { FieldHeightmap } from "../../distanceField";
 import { setSceneFieldTerrain } from "../distanceFieldTask";
+import { terrainAlbedo, type TerrainAlbedoSplat } from "../../gi/terrainAlbedo";
+import type { LightmapSlot } from "../../lightmaps/worldLightmaps";
+import { markTerrainLightmapSource } from "../lightmapPlugin";
 
 /** Texels a side of each layer's textures in the layer arrays. */
 export const LAYER_TEXTURE_SIZE = 1024;
@@ -130,6 +133,13 @@ export class BabylonTerrainDrawing {
   private readonly fieldMatrix = new Float64Array(16);
   private fieldScaleX = 1;
   private fieldScaleZ = 1;
+  // ADR 0784 §4: the terrain's one colour in GI's material rows, from its layers and splat weights (`gi/terrainAlbedo`).
+  private giTints: (readonly [number, number, number])[] = [];
+  private giTexels: (Uint8Array | null)[] = [];
+  private giSplat: TerrainAlbedoSplat | null = null;
+  private giAlbedo: [number, number, number] | null = null;
+  /** ADR 0808: its baked lightmap, or null. */
+  private lightmap: LightmapSlot | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -213,6 +223,8 @@ export class BabylonTerrainDrawing {
     this.splatTextures.length = maps.length;
     this.state.splat0 = this.splatTextures[0] ?? this.blankSplat;
     this.state.splat1 = this.splatTextures[1] ?? this.blankSplat;
+    this.giSplat = { resolution, maps };
+    this.updateGiAlbedo();
   }
 
   /** The layers: tints and tilings now, their textures once their images have loaded. */
@@ -224,6 +236,9 @@ export class BabylonTerrainDrawing {
     for (const l of layers.slice(0, TERRAIN_SHADER_LAYERS)) s.layers.push([l.tint[0], l.tint[1], l.tint[2], l.tiling]);
     if (s.layers.length === 0) s.layers.push([0.5, 0.5, 0.5, 10]);
     const key = layers.map((l) => `${l.albedo}|${l.normal}|${l.mask}`).join(";");
+    this.giTints = layers.slice(0, TERRAIN_SHADER_LAYERS).map((l) => l.tint);
+    if (key !== this.layerKey) this.giTexels = [];
+    this.updateGiAlbedo();
     if (key === this.layerKey) return;
     this.layerKey = key;
     void this.loadLayers(layers.slice(0, TERRAIN_SHADER_LAYERS), key);
@@ -235,6 +250,8 @@ export class BabylonTerrainDrawing {
     const load = (ref: string) => (ref ? this.loadImage(ref, size).catch(() => null) : Promise.resolve(null));
     const [albedos, masks, normals] = await Promise.all([Promise.all(layers.map((l) => load(l.albedo))), Promise.all(layers.map((l) => load(l.mask))), Promise.all(layers.map((l) => load(l.normal)))]);
     if (this.disposed || key !== this.layerKey) return;
+    this.giTexels = albedos.map((a) => a ?? null);
+    this.updateGiAlbedo();
     const haveAlbedo = anyAlbedo && albedos.some((a) => a);
     const haveNormal = anyNormal && normals.some((n) => n);
     this.layerArrays?.albedo.dispose();
@@ -271,6 +288,23 @@ export class BabylonTerrainDrawing {
     this.state.normal = normalArray;
     this.state.info[2] = haveAlbedo ? 1 : 0;
     this.state.info[3] = haveNormal ? 1 : 0;
+  }
+
+  /** GI's colour for the terrain from its layers and splat weights, into the field when it changed. */
+  private updateGiAlbedo(): void {
+    const layers = this.giTints.map((tint, i) => ({ tint, texels: this.giTexels[i] ?? null }));
+    const a = terrainAlbedo(layers, this.giSplat, [0.5, 0.5, 0.5]);
+    const old = this.giAlbedo;
+    if (old && Math.abs(old[0] - a[0]) < 1e-6 && Math.abs(old[1] - a[1]) < 1e-6 && Math.abs(old[2] - a[2]) < 1e-6) return;
+    this.giAlbedo = a;
+    if (this.inField) this.fieldMoved = true;
+  }
+
+  /** ADR 0808: the lightmap it draws with (its patches sample it at the heightmap UV), or none. */
+  setLightmap(slot: LightmapSlot | null): void {
+    if (slot === this.lightmap) return;
+    this.lightmap = slot;
+    for (const mesh of this.meshes) if (mesh) markTerrainLightmapSource(mesh, slot?.atlas ?? null, slot?.scaleOffset ?? null);
   }
 
   /** The terrain node's world matrix (column-major at `offset`). */
@@ -341,6 +375,7 @@ export class BabylonTerrainDrawing {
     mesh.alwaysSelectAsActiveMesh = true;
     mesh.doNotSerialize = true;
     mesh.freezeWorldMatrix(this.matrix);
+    markTerrainLightmapSource(mesh, this.lightmap?.atlas ?? null, this.lightmap?.scaleOffset ?? null);
     this.meshes[mask] = mesh;
     this.refreshBounds();
     return mesh;
@@ -392,7 +427,7 @@ export class BabylonTerrainDrawing {
       f[i] = f[i]! * this.fieldScaleX;
       f[8 + i] = f[8 + i]! * this.fieldScaleZ;
     }
-    setSceneFieldTerrain(this.scene, this.fieldId, f, this.fieldMap);
+    setSceneFieldTerrain(this.scene, this.fieldId, f, this.fieldMap, 0, this.giAlbedo);
     this.inField = true;
     this.fieldMoved = false;
   }
