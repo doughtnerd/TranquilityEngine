@@ -594,7 +594,7 @@ class SceneShadows {
     v.eye[0] = eye.x;
     v.eye[1] = eye.y;
     v.eye[2] = eye.z;
-    // This frame's sub-rectangle (ADR 0780 §2.2), from the top-left texel; the footprint at the upscaling mode's scale
+    // This frame's sub-rectangle (ADR 0780 §2.2), from the first texel (the bottom left: ADR 0810); the footprint at the upscaling mode's scale
     // (the allocated height, §2.1), not dynamic resolution's current one.
     v.viewport[0] = 0;
     v.viewport[1] = 0;

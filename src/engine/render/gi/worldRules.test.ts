@@ -12,6 +12,7 @@ const pack = f<(c: number[]) => number>("giPackRadiance");
 const unpack = f<(w: number) => number[]>("giUnpackRadiance");
 const falloff = f<(d: number, range: number) => number>("giLightFalloff");
 const cone = f<(c: number, o: number, i: number) => number>("giSpotCone");
+const faceRadiance = f<(albedo: number[], direct: number[], bounced: number[]) => number[]>("giFaceRadiance");
 const touches = f<(c: number[], r: number, lo: number[], hi: number[]) => boolean>("giSphereTouchesBox");
 const wrap = f<(v: number, n: number) => number>("giWrap");
 const faceNormal = f<(face: number) => number[]>("giFaceNormal");
@@ -46,6 +47,16 @@ describe("GI's world lighting rules (ADR 0784 §4–§5)", () => {
     expect(cone(1, 0.8, 0.9)).toBe(1);
     expect(cone(0.7, 0.8, 0.9)).toBe(0);
     expect(cone(0.85, 0.8, 0.9)).toBeCloseTo(0.5);
+  });
+
+  it("lights a face as Lambert: albedo × E / π from the lights, plus the probes' E / π as it is (ADR 0810)", () => {
+    // The tech demo's floor under its 11° sun: 0.4423 × 53,708 lux × 0.191 / π = 1444 nits, what the materials draw.
+    const sunlit = faceRadiance([0.4423, 0.4423, 0.4423], [53708 * 0.191, 0, 0], [0, 0, 0]);
+    expect(sunlit[0]).toBeCloseTo((0.4423 * 53708 * 0.191) / Math.PI, 0);
+    expect(sunlit[1]).toBe(0);
+    // Bounced light already holds E / π (Babylon's environment irradiance): a white face under 1 of it gives 1.
+    expect(faceRadiance([1, 1, 1], [0, 0, 0], [1, 1, 1])).toEqual([1, 1, 1]);
+    expect(faceRadiance([0.5, 0.5, 0.5], [Math.PI, Math.PI, Math.PI], [1, 1, 1]).map((v) => +v.toFixed(6))).toEqual([1, 1, 1]);
   });
 
   it("puts a light in the cells its range reaches", () => {

@@ -140,6 +140,12 @@ We will bake with the runtime's own inputs, as Lightmass bakes with the level's.
     divides by is about 1.6× that, while a wall facing the sun renders as predicted. The ratio uses the rendered
     floor, so the top, which reads the far floor through the field, comes out short. That grazing-sun brightness is
     the renderer's, not GI's, and is the next thing to check.
+  - Checked (ADR 0810): the renderer counted the sun again for every light the many-lights pass skipped after it
+    (five times on the test floor), and the sun's virtual shadow mask read the upper half of the view as shadowed.
+    Both are fixed; the sunlit floor now renders at Lambert exactly. That exposed the third: voxel lighting left
+    out the 1 / π on the sun's and local lights' E (its "Lambert" read above was albedo × E × cos, π too bright),
+    now `giFaceRadiance`. Over the sunlit floor the reference now gives 0.102–0.106 at the top (analytic
+    0.103–0.106) and 0.107–0.114 lower down, nearer the floor.
   - The village's shaded sides (lightmap 0.021 against reference 0.011) follow from that: the lightmaps are right.
 
 ## References

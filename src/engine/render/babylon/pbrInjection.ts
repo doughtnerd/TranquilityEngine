@@ -210,6 +210,9 @@ export type PbrCode = string | { before?: string; after?: string };
 
 type Spelling = { match: string; restate: string };
 
+/** A "perLightCondition" spelling: the condition goes, joined by `||`, between `restate` and `tail`, which restate the match. */
+type Conditional = Spelling & { index: number; tail: string };
+
 /** A "lighting" point's spelling: the code goes between `before` and `after`, which restate the match (with its captures). */
 type Around = { match: string; before: string; after: string };
 
@@ -221,7 +224,7 @@ type Definition =
   | { kind: "read"; wgsl: string }
   | { kind: "perLight"; wgsl: Spelling & { index: number }; glsl: Spelling & { index: number } }
   | { kind: "perLightAfter"; wgsl: Spelling & { index: number }; glsl: Spelling & { index: number } }
-  | { kind: "perLightCondition"; wgsl: Spelling & { index: number }; glsl: Spelling & { index: number } }
+  | { kind: "perLightCondition"; wgsl: Conditional[]; glsl: Conditional[] }
   | { kind: "lighting"; unrolled: Around & { index: number }; clustered: Around }
   | { kind: "replace"; wgsl: Spelling; glsl: Spelling };
 
@@ -290,12 +293,23 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     wgsl: { match: "!aggShadow\\s*\\+=\\s*shadow\\s*;([\\s\\S]*?#ifdef\\s+SHADOWCSMDEBUG(\\d+))", restate: "aggShadow+=shadow;$1", index: 2 },
     glsl: { match: "!aggShadow\\s*\\+=\\s*shadow\\s*;([\\s\\S]*?#ifdef\\s+SHADOWCSMDEBUG(\\d+))", restate: "aggShadow+=shadow;$1", index: 2 },
   },
-  // ADR 0783 §1: the `#if` opening each light's body in `lightFragment` (its `#else` holds the body), which carries the
-  // light's index; the condition is restated with the code joined by `||`.
+  // ADR 0783 §1, 0810: two `#if`s of each light in `lightFragment`, both carrying the light's index, each restated with
+  // the code joined by `||`. The first opens the light's body (its `#else` holds the colour, the pre-lighting and the
+  // lobes). The second is the `#ifndef SHADOWONLY` of the light's totals (`diffuseBase+=info.diffuse*shadow;` and the
+  // other lobes'), which Babylon keeps outside the first: with only the first, a skipped light's totals added the
+  // previous light's `info` again. It becomes `#if defined(SHADOWONLY) || …` with an empty branch and the totals in its
+  // `#else` (the block has no `#else` of its own), matched through the light's `#elif … LIGHTMAPEXCLUDED{X}`, a few
+  // lines on, which carries the index.
   lightSkip: {
     kind: "perLightCondition",
-    wgsl: { match: "!#if\\s+defined\\(SHADOWONLY\\)\\s*\\|\\|\\s*defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\)\\s*&&\\s*defined\\(LIGHTMAPNOSPECULAR\\1\\)", restate: "#if defined(SHADOWONLY) || defined(LIGHTMAP) && defined(LIGHTMAPEXCLUDED$1) && defined(LIGHTMAPNOSPECULAR$1)", index: 1 },
-    glsl: { match: "!#if\\s+defined\\(SHADOWONLY\\)\\s*\\|\\|\\s*defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\)\\s*&&\\s*defined\\(LIGHTMAPNOSPECULAR\\1\\)", restate: "#if defined(SHADOWONLY) || defined(LIGHTMAP) && defined(LIGHTMAPEXCLUDED$1) && defined(LIGHTMAPNOSPECULAR$1)", index: 1 },
+    wgsl: [
+      { match: "!#if\\s+defined\\(SHADOWONLY\\)\\s*\\|\\|\\s*defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\)\\s*&&\\s*defined\\(LIGHTMAPNOSPECULAR\\1\\)", restate: "#if defined(SHADOWONLY) || defined(LIGHTMAP) && defined(LIGHTMAPEXCLUDED$1) && defined(LIGHTMAPNOSPECULAR$1)", index: 1, tail: "" },
+      { match: "!#ifndef\\s+SHADOWONLY(\\s*#ifdef\\s+CUSTOMUSERLIGHTING\\b[\\s\\S]*?#elif\\s+defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\))", restate: "#if defined(SHADOWONLY)", index: 2, tail: "\n#else$1" },
+    ],
+    glsl: [
+      { match: "!#if\\s+defined\\(SHADOWONLY\\)\\s*\\|\\|\\s*defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\)\\s*&&\\s*defined\\(LIGHTMAPNOSPECULAR\\1\\)", restate: "#if defined(SHADOWONLY) || defined(LIGHTMAP) && defined(LIGHTMAPEXCLUDED$1) && defined(LIGHTMAPNOSPECULAR$1)", index: 1, tail: "" },
+      { match: "!#ifndef\\s+SHADOWONLY(\\s*#ifdef\\s+CUSTOMUSERLIGHTING\\b[\\s\\S]*?#elif\\s+defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\))", restate: "#if defined(SHADOWONLY)", index: 2, tail: "\n#else$1" },
+    ],
   },
   // ADR 0783 §1: the head of the final lit components, once every light is summed (the same in both languages).
   lightTotals: {
@@ -475,7 +489,7 @@ export function pbrInjections(language: PbrLanguage, shader: PbrStage, points: {
         break;
       case "perLightCondition":
         if (!before || before.includes("$") || before.includes("\n")) throw new Error(`PBR point "${name}" takes a one-line condition with no "$"`);
-        entries[def[language].match] = `${def[language].restate} || ${before.replace(/\{X\}/g, `$${def[language].index}`)}`;
+        for (const c of def[language]) entries[c.match] = `${c.restate} || ${before.replace(/\{X\}/g, `$${c.index}`)}${c.tail}`;
         break;
     }
   }

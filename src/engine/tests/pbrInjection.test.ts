@@ -48,6 +48,53 @@ function patch(text: string, entries: { [key: string]: string }): string {
 }
 const count = (text: string, re: RegExp): number => [...text.matchAll(re)].length;
 
+/** `#if` conditions of `defined(X)` and `!defined(X)` terms joined by `&&` (binding first) and `||`; anything else is false. */
+function holds(condition: string, defines: readonly string[]): boolean {
+  return condition.split("||").some((all) =>
+    all.split("&&").every((term) => {
+      const m = /^\s*(!?)\s*defined\(\s*(\w+)\s*\)\s*$/.exec(term);
+      return !!m && defines.includes(m[2]!) !== (m[1] === "!");
+    }),
+  );
+}
+
+/**
+ * Light `i`'s block of the unrolled light loop (`#ifdef LIGHT{i}` through its `#endif`), with only the lines `defines`
+ * select: the preprocessor's view of what the light compiles to.
+ */
+function lightSection(text: string, i: number, defines: readonly string[]): string {
+  const at = new RegExp(`#ifdef LIGHT${i}\\s*#if defined\\(SHADOWONLY\\)`).exec(text)?.index; // the body, not the uniforms'
+  expect(at).toBeDefined();
+  const lines = text.slice(at).split("\n");
+  const out: string[] = [];
+  const stack: { taking: boolean; taken: boolean }[] = [];
+  for (let n = 0; n < lines.length; n++) {
+    const t = lines[n]!.trim();
+    let m: RegExpExecArray | null;
+    if ((m = /^#(ifdef|ifndef)\s+(\w+)/.exec(t))) {
+      const on = defines.includes(m[2]!) === (m[1] === "ifdef");
+      stack.push({ taking: on, taken: on });
+    } else if ((m = /^#if\s+(.*)$/.exec(t))) {
+      const on = holds(m[1]!, defines);
+      stack.push({ taking: on, taken: on });
+    } else if ((m = /^#elif\s+(.*)$/.exec(t))) {
+      const top = stack[stack.length - 1]!;
+      top.taking = !top.taken && holds(m[1]!, defines);
+      top.taken ||= top.taking;
+    } else if (t.startsWith("#else")) {
+      const top = stack[stack.length - 1]!;
+      top.taking = !top.taken;
+      top.taken = true;
+    } else if (t.startsWith("#endif")) {
+      stack.pop();
+      if (stack.length === 0) break;
+    } else if (stack.every((s) => s.taking)) {
+      out.push(lines[n]!);
+    }
+  }
+  return out.join("\n");
+}
+
 /** The one entry a point makes, as Babylon takes it: a regular expression key and its replacement. */
 function entry(language: PbrLanguage, point: PbrPoint, code = "CODE"): [RegExp, string] {
   const entries = Object.entries(pbrInjections(language, PBR_POINTS[point], { [point]: code }));
@@ -101,20 +148,33 @@ describe("PBR injection points match Babylon's shipped shaders (ADR 0222)", () =
 
       it("lightSkip joins its condition, with the light's index, to the #if opening each light's body, which compiles it all out", () => {
         const entries = pbrInjections(language, "fragment", { lightSkip: "defined(CLUSTLIGHT{X}) && defined(SKIP)" });
-        const [key] = Object.keys(entries);
-        const matches = [...source.fragment.matchAll(new RegExp(key!.slice(1), "g"))];
         const lights = count(source.fragment, /aggShadow\s*\+=\s*shadow\s*;/g);
         expect(lights).toBeGreaterThan(1);
-        expect(matches).toHaveLength(lights);
-        expect(matches.map((m) => m[1])).toEqual(matches.map((_, i) => String(i)));
+        const keys = Object.keys(entries);
+        expect(keys).toHaveLength(2); // the body's `#if`, then the totals'
+        for (const key of keys) {
+          const matches = [...source.fragment.matchAll(new RegExp(key.slice(1), "g"))];
+          expect(matches).toHaveLength(lights);
+          expect(matches.map((m) => m[m.length - 1])).toEqual(matches.map((_, i) => String(i)));
+        }
         const patched = patch(source.fragment, entries);
         for (let i = 0; i < lights; i++) {
           // The light's `#ifdef`, then its condition with the code joined, then the empty branch, then the body (its colour first).
           const lightDiffuse = `(?:light${i}\\.vLightDiffuse|vLightDiffuse${i})`; // with uniform buffers, and without (NullEngine)
           expect(patched).toMatch(new RegExp(`#ifdef LIGHT${i}\\s*#if defined\\(SHADOWONLY\\) \\|\\| defined\\(LIGHTMAP\\) && defined\\(LIGHTMAPEXCLUDED${i}\\) && defined\\(LIGHTMAPNOSPECULAR${i}\\) \\|\\| defined\\(CLUSTLIGHT${i}\\) && defined\\(SKIP\\)\\s*#else\\s*(?:var|vec4)\\s+diffuse${i}\\b[^;]*${lightDiffuse}`));
         }
-        expect(count(patched, /defined\(SKIP\)/g)).toBe(lights);
+        expect(count(patched, /defined\(SKIP\)/g)).toBe(2 * lights);
         expect(count(patched, LONE_SEMICOLONS)).toBe(count(source.fragment, LONE_SEMICOLONS));
+        // Preprocessed, a skipped light adds nothing to the totals (ADR 0810: before, its totals added the previous light's
+        // `info` again), and one not skipped adds its lobes as before.
+        const totals = /diffuseBase\+=info\.diffuse\*shadow;|specularBase\+=info\.specular\*shadow;/g;
+        for (let i = 0; i < lights; i++) {
+          const plain = ["SPECULARTERM", `LIGHT${i}`, `CLUSTLIGHT${i}`];
+          expect(count(noSpace(lightSection(patched, i, plain)), totals), `light ${i} kept`).toBe(2);
+          const skipped = noSpace(lightSection(patched, i, [...plain, "SKIP"]));
+          expect(count(skipped, totals), `light ${i} skipped`).toBe(0);
+          expect(skipped).not.toMatch(/diffuseBase\+=|specularBase\+=/);
+        }
         expect(() => pbrInjections(language, "fragment", { lightSkip: "a$1" })).toThrow(/"\$"/);
         expect(() => pbrInjections(language, "fragment", { lightSkip: "a\nb" })).toThrow(/one-line/);
       });

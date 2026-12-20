@@ -362,8 +362,9 @@ export class VsmViewLocals {
   }
 
   /**
-   * The slots' rectangles in depth texels of a `width` × `height` viewport from the texture's top left (x0, y0, x1, y1;
-   * exclusive; y down), widened to whole texels. A sampled light's is empty (0, 0, 0, 0: no tile meets it, ADR 0783 T22).
+   * The slots' rectangles in depth texels of a `width` × `height` viewport from the texture's first texel (x0, y0, x1,
+   * y1; exclusive; rows up from the bottom of the view, as Babylon's WebGPU render targets store the image, ADR 0810),
+   * widened to whole texels. A sampled light's is empty (0, 0, 0, 0: no tile meets it, ADR 0783 T22).
    */
   texels(width: number, height: number): void {
     for (let s = 0; s < this.slotCount; s++) {
@@ -373,9 +374,9 @@ export class VsmViewLocals {
         continue;
       }
       rect[0] = Math.max(0, Math.floor((this.ndc[n]! * 0.5 + 0.5) * width));
-      rect[1] = Math.max(0, Math.floor((0.5 - this.ndc[n + 3]! * 0.5) * height));
+      rect[1] = Math.max(0, Math.floor((this.ndc[n + 1]! * 0.5 + 0.5) * height));
       rect[2] = Math.min(width, Math.ceil((this.ndc[n + 2]! * 0.5 + 0.5) * width));
-      rect[3] = Math.min(height, Math.ceil((0.5 - this.ndc[n + 1]! * 0.5) * height));
+      rect[3] = Math.min(height, Math.ceil((this.ndc[n + 3]! * 0.5 + 0.5) * height));
     }
   }
 }

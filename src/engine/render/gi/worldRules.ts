@@ -10,6 +10,8 @@
  *   windowing glTF's `KHR_lights_punctual` gives a light with a range, `clamp(1 − (d / range)⁴, 0, 1)²` (Karis,
  *   "Real Shading in Unreal Engine 4", SIGGRAPH 2013 course notes p. 12), so a light's influence ends at its range as
  *   the world light grid assumes. A spot's cone is `smoothstep(cos outer, cos inner, cos θ)`.
+ * - **A face's light** (`giFaceRadiance`, ADR 0810): Lambert, albedo × (E / π + the probes' E / π); the sun and local
+ *   lights give E, as they do to the materials.
  * - **Sampling lights** (`giReservoirTake`): a weighted reservoir of one over a cell's lights (Chao, "A General
  *   Purpose Unequal Probability Sampling Plan", Biometrika 1982; Efraimidis and Spirakis 2006 for the weighted form),
  *   the same rule 0783's `samplingMath.ts` uses, written here because `render/gi/` may not import
@@ -73,6 +75,13 @@ FN(KF, giLightFalloff, KF d, KF range) {
   VAR(KF, x) = d / range;
   VAR(KF, w) = clamp(1.0 - x * x * x * x, 0.0, 1.0);
   return inverseSquare * w * w;
+}
+
+// The light leaving a Lambert face (ADR 0810): albedo × (direct / π + bounced), direct the lights' irradiance E (the
+// sun's lux × cos, a local light's falloff × cos), bounced the probes' irradiance over π (the E / π they hold, as
+// Babylon's environment irradiance). The materials' own lights take the same 1 / π (Babylon's computeDiffuseLighting).
+FN(KV3, giFaceRadiance, KV3 albedo, KV3 direct, KV3 bounced) {
+  return albedo * (direct * 0.3183098861837907 + bounced);
 }
 
 // A spot's cone at the cosine of the angle off its axis.

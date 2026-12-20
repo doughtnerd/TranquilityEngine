@@ -172,7 +172,7 @@ describe("VsmViewLocals (ADR 0782 §7)", () => {
     expect(held(v)).toEqual([3, 1]); // 2 is behind the camera
     v.texels(90, 90);
     const s = v.slots[0]!;
-    // ndc ±1/9 of a 90-texel square: texels 40 … 50 both ways (y down), widened to whole texels past float32's rounding.
+    // ndc ±1/9 of a 90-texel square: texels 40 … 50 both ways, widened to whole texels past float32's rounding.
     expect(Array.from(s.rect).map((t, i) => t - [40, 40, 50, 50][i]!)).toEqual([-1, -1, 1, 1]);
     expect([s.depthMin, s.depthMax, s.softness]).toEqual([9, 11, Math.fround(0.03)]);
     expect(s.normalBias).toBeCloseTo(0.003, 6);
@@ -204,12 +204,13 @@ describe("VsmViewLocals (ADR 0782 §7)", () => {
     expect(Array.from(lights([[1, 0, 0, 20, 2], [3, 0, 0, 10, 1]], all).sampled.subarray(0, 2))).toEqual([0, 0]);
   });
 
-  it("puts a light above the view's centre in the top rows (depth texels run down)", () => {
+  it("puts a light above the view's centre in the upper rows, counted up from the texture's first (ADR 0810)", () => {
+    // Babylon's WebGPU render targets store the image Y-flipped: the depth texture's row 0 is the bottom of the view.
     const v = new VsmViewLocals();
     v.update(lights([[1, 0, 5, 10, 1]]), VP, VIEW, EYE); // ndc y 4/11 … 6/9
     v.texels(99, 99);
     const r = v.slots[0]!.rect;
-    expect([r[1], r[3]]).toEqual([Math.floor((0.5 - 6 / 18) * 99), Math.ceil((0.5 - 4 / 22) * 99)]);
+    expect([r[1], r[3]]).toEqual([Math.floor((0.5 + 4 / 22) * 99), Math.ceil((0.5 + 6 / 18) * 99)]);
   });
 
   it("keeps a light's slot while it stays a candidate; a freed slot below the last holds no light", () => {

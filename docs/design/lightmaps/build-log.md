@@ -227,3 +227,19 @@ Log of builds, measurements and findings. Newest last.
     It is now left out of the bake, as the lightmap bake leaves it out.
   - Each swap could then trip WebGPU's "destroyed texture used in a submit" on a 256² cube. With the fix, the lit
     Fog settles in four bakes and the error is gone.
+
+## 2026-12-20 — the grazing-sun floor: three renderer and GI bugs (ADR 0810)
+
+- **Skipped lights re-added the light before them.** The many-lights pass (0783) compiles a light out of Babylon's
+  loop by its body only; the totals after it (`diffuseBase += info.diffuse * shadow`) stayed, so each skipped light
+  added the previous light's `info` again. On the test floor the sun came in five times (diffuseBase 16200 against
+  3190). `lightSkip` now compiles the totals out too. The floor reads 0.0144 at exposure 1e-5, Lambert's
+  0.4423 × 53708 × cos 11° / π exactly; over 347,086 lit pixels diffuse / (N·L·E / π) is 1.00, none above.
+- **The VSM passes read the view upside down.** Babylon's WebGPU render targets store rows bottom-up; marking and
+  the screen mask counted them top-down, so the upper half of the view took the lower half's shadow. A Y-mirrored
+  lookup reproduced the old mask exactly. `vsmPixelNdc` and `texels()` now count up; the mask matches a direct lookup.
+- **Voxel lighting was π too bright.** It added the lights' E to the probes' E / π and took albedo × the sum. Now
+  `giFaceRadiance` = albedo × (E / π + bounced). Sunlit wall check, wall over floor by height: 0.102–0.106 at the top
+  (was 0.21 after the first two fixes, 0.073 before any), 0.107–0.114 lower down; analytic 0.103–0.106 at the top.
+- Tech demo scenes on High and above get darker where they had several lights in view: the sun was counted once per
+  skipped light. Exposure and light intensities there were tuned against the wrong image and may want an eye check.

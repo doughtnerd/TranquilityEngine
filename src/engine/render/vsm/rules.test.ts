@@ -43,12 +43,11 @@ describe("marking rules (ADR 0782 §2)", () => {
     expect(surface(1000, 1000)).toBe(false);
   });
 
-  it("rebuilds a pixel's forward position as contactShadowMarch does (ndc from the viewport, y down the rows)", () => {
-    const ndc = fn("vsmPixelNdc") as (p: number, origin: number, size: number, down: boolean) => number;
-    expect(ndc(0, 0, 4, false)).toBe(-0.75);
-    expect(ndc(3, 0, 4, false)).toBe(0.75);
-    expect(ndc(0, 0, 4, true)).toBe(0.75);
-    expect(ndc(13, 10, 4, false)).toBe(0.75); // the viewport's origin
+  it("rebuilds a pixel's forward position as contactShadowMarch does (ndc from the viewport, rows up from the bottom)", () => {
+    const ndc = fn("vsmPixelNdc") as (p: number, origin: number, size: number) => number;
+    expect(ndc(0, 0, 4)).toBe(-0.75); // row 0 is the bottom of the view (Babylon's WebGPU render targets, ADR 0810)
+    expect(ndc(3, 0, 4)).toBe(0.75);
+    expect(ndc(13, 10, 4)).toBe(0.75); // the viewport's origin
     const forward = fn("vsmForward") as (z: number, n: number, k: number[]) => number;
     // z (k0 + k1 n) + k2 + k3 n: a symmetric perspective (k1 = tan) at depth 10 and ndc 0.5.
     expect(forward(10, 0.5, [0, 1, 0, 0])).toBe(5);

@@ -677,11 +677,11 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
   let depth = f32(surface >> GI_SURFACE_DEPTH_SHIFT) / 255.0;
   let p = (vec3f(w) + vec3f(0.5) + normal * (0.5 - depth)) * clip.voxel;
   let origin = p + normal * (clip.voxel * 0.5);
-  var irradiance = vec3f(0.0);
+  var direct = vec3f(0.0); // E: the sun and the local lights (giFaceRadiance divides it by π)
   // The sun.
   let ndl = dot(normal, params.sunDirection);
   if (ndl > 0.0 && any(params.sunColor > vec3f(0.0))) {
-    irradiance += params.sunColor * giCookieAt(params.sunCookie, p, clip.voxel) * (ndl * giVisible(origin, origin + params.sunDirection * GI_SKY_FAR, params.sunConeTan));
+    direct += params.sunColor * giCookieAt(params.sunCookie, p, clip.voxel) * (ndl * giVisible(origin, origin + params.sunDirection * GI_SKY_FAR, params.sunConeTan));
   }
   // Local lights: voxelLights picks from the cell's list, each by its own weighted reservoir, one shadow ray each. The
   // reservoirs stream the list together, so each light is evaluated once however many picks (ADR 0792).
@@ -718,18 +718,18 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
         if ((l.flags & GI_LIGHT_FLAG_SHADOWS) != 0u) {
           vis = giVisible(origin, l.position, 0.0);
         }
-        irradiance += pickLight[s] * (vis * sum / pickWeight[s] / f32(picks));
+        direct += pickLight[s] * (vis * sum / pickWeight[s] / f32(picks));
       }
     }
   }
   // One bounce: the world probes' irradiance (last frames' light); a voxel in use stamps the probes it reads.
-  irradiance += giProbeIrradiance(origin, normal, used);
+  let bounced = giProbeIrradiance(origin, normal, used);
   let row = surface & GI_SURFACE_INSTANCE_MASK;
   var albedo = vec3f(1.0);
   if (row < arrayLength(&materials)) {
     albedo = materials[row].albedo;
   }
-  radianceWords[word] = giPackRadiance(albedo * irradiance);
+  radianceWords[word] = giPackRadiance(giFaceRadiance(albedo, direct, bounced));
   atomicAdd(&giCounters.facesLit, 1u);
 }
 
