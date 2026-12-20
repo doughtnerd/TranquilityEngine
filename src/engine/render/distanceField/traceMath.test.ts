@@ -4,6 +4,7 @@
 // unknown, clipmap hand-over, the valid box, and the coarse mip saving steps.
 import { describe, expect, it } from "vitest";
 import { MERGE_RULES } from "./mergeRules";
+import { FIELD_RAY_EXPAND } from "./traceShader";
 import { sdBox, sdSphere } from "./shapes";
 import { FIELD_COARSE_SKIP, fieldTraceJs, sampleRepeatTrilinear, TRACE_END, type FieldTraceHost } from "./traceMath";
 
@@ -270,3 +271,26 @@ describe("the far lever: only mip 2 past the coarse distance", () => {
     expect(coarse.steps).toBeLessThanOrEqual(fine.steps);
   });
 });
+
+describe("a sheet one voxel thick (ADR 0784 §3's radiance expand)", () => {
+  // A built-in plane on a voxel boundary (y = 0 at 0.2 m voxels), half a voxel thick each side as the merge writes
+  // sheets: the voxel centres either side read exactly zero, which the byte rounds up to just above it.
+  const voxel = 0.2;
+  const sheet: Sdf = (_x, y) => Math.abs(y) - voxel / 2;
+  const field = buildClipmaps(sheet, [0, 1, 0], 64, voxel);
+  const js = fieldTraceJs(field);
+  const down = [0, -Math.SQRT1_2, Math.SQRT1_2];
+
+  it("reads just above zero on it everywhere", () => {
+    for (const y of [-0.1, -0.05, 0, 0.05, 0.1]) expect(js.distance([0.3, y, 0.3])).toBeGreaterThan(0);
+  });
+
+  it("is missed by a ray that doesn't expand surfaces, and hit by one that grows them half a voxel", () => {
+    expect(js.hit([0, 1, 0], down, 4, 0).hit).toBe(false);
+    const hit = js.hit([0, 1, 0], down, 4, FIELD_RAY_EXPAND);
+    expect(hit.hit).toBe(true);
+    // On the grown surface: the sheet's half voxel plus the expand's, a voxel above y = 0, met at 45°.
+    expect(hit.t).toBeCloseTo((1 - voxel) * Math.SQRT2, 1);
+  });
+});
+

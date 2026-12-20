@@ -13,7 +13,7 @@
  *    depth, linear through the geometry pass's view depth; a hit reads last frame's finished colour at the hit's previous
  *    pixel; passing behind a surface or leaving the screen stops it at the last unoccluded point); the field
  *    (`traceFieldHit` to `probeTraceDistance`, a hit lit by `giHitLighting`); the world probes in the ray's direction at
- *    its end (`giWorldProbeRadiance`, trilinear over the valid probes there); the sky.
+ *    its end (`giWorldProbeRadiance`, trilinear over the valid probes there that see it, sphere-parallaxed); the sky.
  * 4. **The map**: each texel the mean of its rays; a texel no ray reached keeps its history, or without one the world
  *    probes' radiance in its direction (the sky past them). Counters: rays by the source that answered, probes placed.
  *
@@ -49,8 +49,12 @@ export const GI_DISPATCH_FOLD = 32768;
 
 /** WGSL: world-probe radiance in a direction (needs the world kernels' bindings and helpers). */
 export const WORLD_PROBE_RADIANCE_WGSL = /* wgsl */ `
-// The world probes' radiance arriving at p from direction dir (their octahedral texel for dir, trilinear over the
-// finest probe clipmap holding p, invalid probes left out): rgb, and the weight found (0: no probe here).
+// The world probes' radiance along dir from p (a ray continuing past its trace; Wright 2021 s. 70–82, ADR 0784 §6):
+// trilinear over the valid probes of the finest clipmap holding p. A probe that saw a surface between itself and p, by
+// its stored hit distance toward p, is on the far side of it (under a floor, behind a wall) and is left out; each probe
+// is read where the ray meets the sphere of its hit distance along dir (sphere parallax), so a near surface it sees is
+// looked up from where the ray would meet it. When every probe is occluded the plain trilinear mean stands. w: the
+// weight (0: no probe).
 fn giWorldProbeRadiance(p: vec3f, dir: vec3f) -> vec4f {
   let texel = giOctDirectionTexel(dir, GI_PROBE_OCT_SIZE);
   let word = texel.x + texel.y * GI_PROBE_OCT_SIZE;
@@ -59,7 +63,8 @@ fn giWorldProbeRadiance(p: vec3f, dir: vec3f) -> vec4f {
     if ((c.flags & GI_CLIPMAP_VALID) == 0u) {
       continue;
     }
-    let q = p / giProbeSpacing(k) - vec3f(0.5);
+    let spacing = giProbeSpacing(k);
+    let q = p / spacing - vec3f(0.5);
     let base = vec3i(floor(q));
     let rel = base - c.originProbe;
     if (any(rel < vec3i(0)) || any(rel >= vec3i(c.grid) - vec3i(1))) {
@@ -68,6 +73,8 @@ fn giWorldProbeRadiance(p: vec3f, dir: vec3f) -> vec4f {
     let frac = q - floor(q);
     var sum = vec3f(0.0);
     var weight = 0.0;
+    var allSum = vec3f(0.0);
+    var allWeight = 0.0;
     for (var corner = 0u; corner < 8u; corner++) {
       let o = vec3i(i32(corner & 1u), i32((corner >> 1u) & 1u), i32((corner >> 2u) & 1u));
       let slot = giProbeSlot(k, base + o);
@@ -77,15 +84,52 @@ fn giWorldProbeRadiance(p: vec3f, dir: vec3f) -> vec4f {
         continue;
       }
       let wt = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1) * select(1.0 - frac.z, frac.z, o.z == 1);
-      sum += giUnpackRadiance(probeData[slot * GI_PROBE_WORDS + word]) * wt;
-      weight += wt;
+      let probe = giWorldProbeAt(k, base + o, slot);
+      let along = giWorldProbeParallax(slot, probe, p, dir);
+      let radiance = giUnpackRadiance(probeData[slot * GI_PROBE_WORDS + along.x + along.y * GI_PROBE_OCT_SIZE]);
+      allSum += giUnpackRadiance(probeData[slot * GI_PROBE_WORDS + word]) * wt;
+      allWeight += wt;
+      if (giWorldProbeSees(slot, probe, p, spacing.x)) {
+        sum += radiance * wt;
+        weight += wt;
+      }
     }
     if (weight > 0.0) {
       return vec4f(sum / weight, weight);
     }
+    if (allWeight > 0.0) {
+      return vec4f(allSum / allWeight, allWeight);
+    }
     return vec4f(0.0);
   }
   return vec4f(0.0);
+}
+
+// Whether a world probe at probe sees p (giProbeSeesPoint, by its hit distance toward p).
+fn giWorldProbeSees(slot: u32, probe: vec3f, p: vec3f, spacing: f32) -> bool {
+  let toward = p - probe;
+  let d = length(toward);
+  if (d <= 1.0e-4) {
+    return true;
+  }
+  return giProbeSeesPoint(giProbeHitDistance(slot, giOctDirectionTexel(toward / d, GI_PROBE_OCT_SIZE)), d, spacing);
+}
+
+// The texel of a world probe at probe to read for the ray from p along dir: where the ray leaves the sphere of the
+// probe's hit distance along dir (the surface the probe sees that way), seen from the probe.
+fn giWorldProbeParallax(slot: u32, probe: vec3f, p: vec3f, dir: vec3f) -> vec2u {
+  let texel = giOctDirectionTexel(dir, GI_PROBE_OCT_SIZE);
+  let radius = giProbeHitDistance(slot, texel);
+  if (radius >= GI_PROBE_FAR_DISTANCE * 0.5) {
+    return texel;
+  }
+  let o = p - probe;
+  let t = giSphereExit(o, dir, radius);
+  if (t < 0.0) {
+    return texel;
+  }
+  let seen = o + dir * t;
+  return giOctDirectionTexel(normalize(seen), GI_PROBE_OCT_SIZE);
 }
 
 // Past the field: the world probes, else the sky (source in w).
@@ -160,14 +204,16 @@ fn giTraceRay(origin: vec3f, dir: vec3f, screenLength: f32, fieldLength: f32, ji
   }
   let start = origin + dir * resume;
   let reach = max(fieldLength - resume, 0.0);
-  let hit = traceFieldHit(start, dir, reach, 0.0);
+  let hit = traceFieldHit(start, dir, reach, FIELD_RAY_EXPAND);
   if (hit.hit) {
     out.radiance = giHitLighting(start + dir * hit.t, dir, true);
     out.distance = resume + hit.t;
     out.source = GI_SOURCE_FIELD;
     return out;
   }
-  let beyond = giBeyondField(origin + dir * max(fieldLength, resume), dir);
+  // The ray goes on from where the march stopped: its reach, or short of it where it left the field or ran out of steps
+  // (a grazing ray along a floor), not from its reach regardless, which can lie past the surface it was closing on.
+  let beyond = giBeyondField(origin + dir * (resume + hit.t), dir);
   out.radiance = beyond.rgb;
   out.distance = GI_SKY_FAR;
   out.source = u32(beyond.w);

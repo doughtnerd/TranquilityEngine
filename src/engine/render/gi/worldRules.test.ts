@@ -20,6 +20,8 @@ const hash = f<(x: number) => number>("giHash");
 const take = f<(sum: number, w: number, u: number) => boolean>("giReservoirTake");
 const inPhase = f<(i: number, period: number, phase: number) => boolean>("giInPhase");
 const recent = f<(frame: number, stamp: number, window: number) => boolean>("giStampRecent");
+const seesPoint = f<(reach: number, dist: number, spacing: number) => boolean>("giProbeSeesPoint");
+const sphereExit = f<(o: number[], dir: number[], r: number) => number>("giSphereExit");
 const unreadTurn = f<(frame: number, period: number, block: number, every: number) => boolean>("giUnreadTurn");
 
 describe("GI's world lighting rules (ADR 0784 §4–§5)", () => {
@@ -153,5 +155,18 @@ describe("cookies in voxel lighting (ADR 0785 §2.4, T23)", () => {
     expect(wgsl).toContain("return l.color * giCookieAt(l.cookie, p, voxel) *");
     expect(wgsl).toContain("params.sunColor * giCookieAt(params.sunCookie, p, clip.voxel)");
     expect(wgsl.match(/giLightAt\([^)]*, clip\.voxel\)/g)?.length).toBe(1); // once a light: the reservoirs' weights, kept for the picks (ADR 0792)
+  });
+
+  it("leaves out a probe behind a surface from the point a ray continues from, and reads probes by sphere parallax", () => {
+    // A probe 0.8 m under a floor, a point 1 m above it: its rays up stop at the floor, 0.8 m, short of the 1.8 m.
+    expect(seesPoint(0.8, 1.8, 1.6)).toBe(false);
+    // A probe in the open, its rays toward the point going past it (or stopping within a fifth of a spacing).
+    expect(seesPoint(10000, 1.8, 1.6)).toBe(true);
+    expect(seesPoint(1.6, 1.8, 1.6)).toBe(true);
+    // From 1 m beside a probe, along +x, the sphere of radius 3 around it is left 2 m on (a point on the far side).
+    expect(sphereExit([1, 0, 0], [1, 0, 0], 3)).toBeCloseTo(2, 6);
+    // From outside a sphere of radius 1, passing it: no exit; heading away from a sphere behind: none either.
+    expect(sphereExit([0, 3, 0], [1, 0, 0], 1)).toBe(-1);
+    expect(sphereExit([3, 0, 0], [1, 0, 0], 1)).toBe(-1);
   });
 });

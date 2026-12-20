@@ -9,7 +9,8 @@
  * a whole frame: the world's and every view's. Renderer-neutral, no Babylon. Internal: not public API.
  *
  * GPU memory at the tiers' sizes (4 clipmaps): voxel surface and radiance `2 × 4 × 6 × N³ × 4` bytes (21 MB at 48³,
- * 50 MB at 64³), world probes `4 × probes × PROBE_WORDS × 4` bytes (1.9 MB at 24 × 12 × 24, 4.4 MB at 32 × 16 × 32),
+ * 50 MB at 64³), world probes `4 × probes × PROBE_WORDS × 4` bytes, 116 words a probe (12.8 MB at 24 × 12 × 24, 30.4 MB at
+ * 32 × 16 × 32),
  * the probe volumes `4 × 3 × probes × 8` bytes.
  */
 import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";

@@ -122,9 +122,19 @@ We will bake with the runtime's own inputs, as Lightmass bakes with the level's.
   minus dark floor) should be ρ_wall × F = 0.103–0.106 up the wall.
   - The path tracer matches the view factor within 3% (cargo
     `a_wall_beside_a_sunlit_floor_gets_the_floors_bounce_by_its_view_factor`).
-  - The GI reference gives 0.070 at the foot, 0.050 at mid-height and 0.030 at the top: 68%, 47% and 29%.
-  - That explains the village's shaded sides (lightmap 0.021 against reference 0.011): the lightmaps are right there.
-  - Why the real-time GI loses about half a floor's bounce on walls is a question for its own records (0784).
+  - The first run of this check gave 68%, 47% and 29% (0.070, 0.050 and 0.030). Its harness set a property that
+    does nothing (`localScale`), so the floor was 10 m and the wall 1 m. Those numbers are withdrawn.
+  - With the real 100 m floor and 2 m wall, and the GI fixes below, the reference gives 0.107 at the foot, 0.090 at
+    mid-height and 0.073–0.077 at the top: right at the foot, about 27% short at the top.
+  - Fixed on the way, in the GI (0784 as written): radiance rays didn't grow surfaces by half a voxel (§3), so the
+    built-in plane and quad were invisible to them; a sheet's box bound dropped its thickness; a ray that left the
+    field or ran out of steps went on into the world probes from its full reach, not from where it stopped; world
+    probes had no hit distances, so a ray continuing into them couldn't leave out probes behind a surface (§5–§6).
+  - What is left is in the field's hit light, not in the gather. With the screen trace off, the wall gets 0.04 at
+    the foot and 0.017 at the top (16–40%), so floor light read from voxel lighting is about a third of the same
+    floor read off the screen. Near the wall the screen trace hides it. The units of voxel lighting's sun and probe
+    terms against the scene colour are the next thing to check (0784 §4).
+  - The village's shaded sides (lightmap 0.021 against reference 0.011) follow from that: the lightmaps are right.
 
 ## References
 

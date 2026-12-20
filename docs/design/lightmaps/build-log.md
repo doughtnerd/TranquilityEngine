@@ -188,8 +188,26 @@ Log of builds, measurements and findings. Newest last.
     separate pages, with tone mapping off and a manual exposure.
   - The wall's bounce over the floor's radiance should be ρ_wall × F ≈ 0.105.
   - The path tracer gets it within 3% (a new cargo test).
-  - The GI reference gets 0.070, 0.050 and 0.030 at the foot, middle and top.
-  - So the reference undercounts a floor's bounce on walls by about half. The lightmaps' brighter shaded sides are right.
+  - The first run gave 0.070, 0.050 and 0.030 at the foot, middle and top. Withdrawn: the harness set `localScale`,
+    which does nothing, so the floor was 10 m and the wall 1 m.
+- **The GI reference against the analytic answer, rerun (same day).**
+  - With the real sizes the reference first gave 0.107, 0.090 and 0.077. Four GI bugs were found and fixed on the way:
+    - Radiance rays didn't grow surfaces by half a voxel (ADR 0784 §3; `FIELD_RAY_EXPAND`). A plane or quad on a
+      voxel boundary reads just above zero once the byte rounds up, so GI rays went through the built-in plane and
+      quad. The field debug view showed purple (out of steps) on them, and the GI rays view showed no field hits.
+    - A sheet's world-box bound returned |y|, dropping the half voxel of thickness the merge gives it
+      (`fieldSheetBoxDistance`).
+    - A ray that left the field or ran out of steps continued into the world probes from its full reach, which can
+      lie past the surface it was closing on. It now continues from where the march stopped.
+    - World probes stored no hit distances. They now keep one per texel (two halves a word, blended as the radiance
+      is), and a ray continuing into them leaves out probes whose rays toward it stopped short, then reads each by
+      sphere parallax (0784 §5–§6, Wright 2021).
+  - After the fixes: 0.108, 0.089, 0.073–0.077 against 0.103–0.106. A 4 m floor matches within 4–11%.
+  - Experiments that changed nothing: a 200 m screen-probe trace, a 512-step march, no sun shadow on voxel faces.
+  - With the screen trace off the wall gets 0.04 to 0.017, 16–40% of the answer. So the floor's light read from
+    voxel lighting is about a third of the floor read off the screen, and the screen trace only hides it near the
+    wall. Open: the units of voxel lighting's sun and probe terms against the scene colour (0784 §4).
+  - The lightmaps' brighter shaded sides are right.
 - **Found on the way.**
   - The sky bake's fog light included the clouds' shadow at the camera, so drifting clouds kept asking for rebakes.
     It is now left out of the bake, as the lightmap bake leaves it out.

@@ -86,13 +86,16 @@ fn fieldHeightmapAt(map: FieldHeightmap, local: vec3f) -> f32 {
 // An instance's world distance at p (a lower bound) for clipmap \`clipmap\`; its box's distance when that is already past cap.
 fn fieldInstanceDistance(row: u32, p: vec3f, voxel: f32, cap: f32, clipmap: u32) -> f32 {
   let inst = instances[row];
-  let boxDistance = fieldBoxDistance(p, inst.boxMin, inst.boxMax);
+  let kind = inst.source >> FIELD_SOURCE_KIND_SHIFT;
+  var boxDistance = fieldBoxDistance(p, inst.boxMin, inst.boxMax);
+  if (kind == FIELD_SOURCE_PLANE || kind == FIELD_SOURCE_QUAD) {
+    boxDistance = fieldSheetBoxDistance(boxDistance, voxel);
+  }
   if (boxDistance >= cap) {
     return boxDistance;
   }
   let p1 = vec4f(p, 1.0);
   let local = vec3f(dot(inst.worldToLocal[0], p1), dot(inst.worldToLocal[1], p1), dot(inst.worldToLocal[2], p1));
-  let kind = inst.source >> FIELD_SOURCE_KIND_SHIFT;
   let index = inst.source & FIELD_SOURCE_INDEX_MASK;
   var d = FIELD_INSTANCE_FAR;
   if (kind == FIELD_SOURCE_MESH) {
