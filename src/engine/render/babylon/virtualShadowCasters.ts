@@ -15,7 +15,10 @@
  * - **Movers** (0741's rule, `lights/casterMotion.ts`, shared with `cascadeCache.ts`'s `CasterWatch`): a skinned mesh
  *   (its positions are the skin kernel's output, `SKIN_STRIDE` bytes a vertex: ADR 0370), a mesh with morph targets or a
  *   Babylon skeleton, a material whose vertices move with time (`shadowMoves`), a fading LOD (`fadesIn`), and one that
- *   moved (world matrix or thin instances) within its settle frames (doubled each time it moves again after settling).
+ *   moved within its settle frames (doubled each time it moves again after settling). Motion is each caster's own (ADR
+ *   0812, as Unreal invalidates instance by instance): a mesh's world matrix or thin-instance buffer changing only says
+ *   to look, and a row moved when its world differs from the one it held, so one swaying instance of a caster batch
+ *   doesn't send the batch's still instances (a building's walls and roof) to the composite pool.
  * - **Cutout:** a material that alpha-tests draws its albedo's (or opacity texture's) alpha against its cutoff; until
  *   the texture is on the GPU the caster is hidden.
  * - **Babylon-path casters** (wave 5, T26, `vsmBabylonPath`): a part whose material has its own shadow-depth shader
@@ -43,6 +46,7 @@
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import type { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { CascadeExpander } from "./shadowCulling";
@@ -75,6 +79,8 @@ interface Row {
   version: number;
   /** The finest sun level it draws into (0: every level; an HLOD proxy's coarse levels, ADR 0786 §2.4). */
   minLevel: number;
+  /** 0741's mover rule for this instance alone (ADR 0812): its own world decides whether it moved. */
+  readonly motion: CasterMotion;
 }
 
 /** A bin and how many casters draw with it. */
@@ -117,9 +123,10 @@ interface Entry {
   instances: number;
   flag: number;
   thin: number;
-  /** 0741's mover rule (`casterMotion.ts`). */
-  readonly motion: CasterMotion;
-  mover: boolean;
+  /** Whether its vertices move whatever its matrices do (skinned, morphs, a moving material, a fade, the Babylon path). */
+  always: boolean;
+  /** How many of its rows are movers (each row follows its own motion, ADR 0812). */
+  moving: number;
   at: number;
   /** Where it was in the live list. */
   index: number;
@@ -146,7 +153,7 @@ interface BabylonInternals {
   morphTargetManager?: unknown;
   skeleton?: unknown;
   sourceMesh?: AbstractMesh;
-  geometry?: { uniqueId: number; getIndexBuffer(): { underlyingResource?: GpuBuffer; is32Bits?: boolean } | null } | null;
+  geometry?: { uniqueId: number; readonly extend?: { minimum: Vector3; maximum: Vector3 }; getIndexBuffer(): { underlyingResource?: GpuBuffer; is32Bits?: boolean } | null } | null;
 }
 
 /**
@@ -214,7 +221,7 @@ export class VsmCasterFeed {
       if (!mesh || !mesh.isEnabled() || !mesh.isVisible) continue;
       let e = this.entries.get(mesh);
       if (!e) {
-        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, motion: casterMotion(frame), mover: false, at: frame, index: this.live.length, clustered: NO_CLUSTERS, box: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), page: null };
+        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, always: false, moving: 0, at: frame, index: this.live.length, clustered: NO_CLUSTERS, box: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), page: null };
         this.entries.set(mesh, e);
         this.live.push(e);
       }
@@ -320,15 +327,15 @@ export class VsmCasterFeed {
     }
     let always = !!mesh.skeleton || !!mesh.morphTargetManager || fadesIn(source) || babylon;
     for (let p = 0; p < e.parts.length; p++) if (this.skinned(e.parts[p]!) || movesHere(e.parts[p]!)) always = true;
-    const mover = !stepCasterMotion(e.motion, frame, moved && known, always);
-    const turned = e.mover !== mover || switched;
-    e.mover = mover;
+    const turned = e.always !== always || switched;
+    e.always = always;
     this.pageOf(e, babylon);
     const clustered = this.clusters ? this.clusters.clusterVersion(mesh) : NO_CLUSTERS;
     const reclustered = clustered !== e.clustered;
     e.clustered = clustered;
-    if (!moved && !turned && !reclustered && !this.pending(e)) return;
-    this.write(e, moved);
+    // A row still settling steps its motion every frame until it is still again.
+    if (!moved && !turned && e.moving === 0 && !reclustered && !this.pending(e)) return;
+    this.write(e, moved, known, frame);
   }
 
   /** `e`'s page draws' caster: its Babylon-path parts' submeshes and its box, while it has some (`babylon`). */
@@ -385,40 +392,55 @@ export class VsmCasterFeed {
       const id = this.shadows.addCaster();
       if (id === null) break;
       e.casters.push(id);
-      e.rows.push({ world: new Float32Array(16), boxMin: new Float32Array(3), boxMax: new Float32Array(3), bin: -1, casts: true, cutout: false, mover: false, mirrored: false, hidden: false, geometry: 0, material: 0, version: 0, minLevel: 0 });
+      e.rows.push({ world: new Float32Array(16), boxMin: new Float32Array(3), boxMax: new Float32Array(3), bin: -1, casts: true, cutout: false, mover: false, mirrored: false, hidden: false, geometry: 0, material: 0, version: 0, minLevel: 0, motion: casterMotion(this.frame) });
     }
   }
 
-  /** Writes `e`'s rows: worlds and boxes when it `moved`, bins and flags always. */
-  private write(e: Entry, moved: boolean): void {
+  /**
+   * Writes `e`'s rows: worlds and boxes when its matrices may have changed (`moved`), bins and flags always. Each row
+   * is a mover by its own motion (ADR 0812): a row moved when its world differs from the one it held (`known`: it held
+   * one; a first sight isn't a move), so a buffer written again for one instance (a caster batch with a swaying member)
+   * leaves its still neighbours in the static pool.
+   */
+  private write(e: Entry, moved: boolean, known: boolean, frame: number): void {
     const mesh = e.mesh as AbstractMesh & BabylonInternals;
     const world = mesh.getWorldMatrix().m;
-    const local = ((mesh.sourceMesh ?? mesh) as AbstractMesh).getBoundingInfo().boundingBox;
     const thin = e.instances > 1 || (mesh._thinInstanceDataStorage?.instancesCount ?? 0) > 0 ? mesh._thinInstanceDataStorage!.matrixData : null;
-    const pool = e.mover ? 1 : 0;
+    // ADR 0812: an instance's box is its geometry's through its world. A thin-instanced mesh's own bounds cover every
+    // instance (or nothing, for a batch whose bounds Babylon doesn't sync), so they can't box one.
+    const extend = thin ? (e.geometry as BabylonInternals["geometry"])?.extend : undefined;
+    const local = extend ?? ((mesh.sourceMesh ?? mesh) as AbstractMesh).getBoundingInfo().boundingBox;
     const geometryId = (e.geometry as { uniqueId?: number } | null)?.uniqueId ?? 0;
     const minLevel = sunLevelForTexel(hlodCasterTexel(e.mesh));
     if (moved) e.box.set(EMPTY_BOX);
-    const clusters = this.clusters;
+    const clusters = this.clusters, next = SCRATCH_WORLD;
+    let moving = 0;
     for (let c = 0; c < e.casters.length; c++) {
       const instance = (c / e.parts.length) | 0;
       const part = e.parts[c % e.parts.length]!;
       const row = e.rows[c]!;
+      let rowMoved = false;
       if (moved) {
-        if (thin) multiply(world, thin, instance * 16, row.world);
-        else row.world.set(world);
-        transformBox(row.world, local.minimum, local.maximum, row.boxMin, row.boxMax);
-        row.mirrored = determinant3(row.world) < 0;
-        this.boundsStale = true;
+        if (thin) multiply(world, thin, instance * 16, next);
+        else next.set(world);
+        rowMoved = known && !sameMatrix(row.world, next);
+        if (rowMoved || !known) {
+          row.world.set(next);
+          transformBox(row.world, local.minimum, local.maximum, row.boxMin, row.boxMax);
+          row.mirrored = determinant3(row.world) < 0;
+          this.boundsStale = true;
+        }
         for (let k = 0; k < 3; k++) {
           if (row.boxMin[k]! < e.box[k]!) e.box[k] = row.boxMin[k]!;
           if (row.boxMax[k]! > e.box[3 + k]!) e.box[3 + k] = row.boxMax[k]!;
         }
       }
-      const bin = this.binOf(e, part, pool);
+      const mover = !stepCasterMotion(row.motion, frame, rowMoved, e.always);
+      if (mover) moving++;
+      const bin = this.binOf(e, part, mover ? 1 : 0);
       row.bin = bin ? bin.id : -1;
       row.cutout = part.cutout;
-      row.mover = e.mover;
+      row.mover = mover;
       // A Babylon-path part's row stays (its box composes its pages) but draws nothing raw: the renderer draws it (T26).
       // One whose instance casts through clusters is drawn by the cluster pairs (T25).
       row.hidden = !bin || part.babylon || (part.cutout && !part.alpha) || (clusters !== null && clusters.castsThroughClusters(mesh, instance));
@@ -428,6 +450,7 @@ export class VsmCasterFeed {
       row.minLevel = minLevel;
       this.shadows.setCaster(e.casters[c]!, row as VsmCasterState);
     }
+    e.moving = moving;
   }
 
   /** `part`'s bin for `pool` (0 static, 1 composite), made the first time. */
@@ -520,6 +543,15 @@ function movesHere(part: Part): boolean {
 }
 
 const EMPTY_BOX = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+
+/** A row's world as computed this frame, before it is compared with the one it held. */
+const SCRATCH_WORLD = new Float32Array(16);
+
+/** Whether two 4×4 matrices are the same, value for value. */
+function sameMatrix(a: Float32Array, b: Float32Array): boolean {
+  for (let k = 0; k < 16; k++) if (a[k] !== b[k]) return false;
+  return true;
+}
 
 /** The distance from `eye` (NaN: none, 0) to world box `b` (0 inside; an empty box: 0). */
 function boxDistance(b: Float32Array, eye: Float64Array): number {

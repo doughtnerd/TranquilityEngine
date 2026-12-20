@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
 import type { VsmBinDraw, VsmCasterState } from "../vsm/index";
 import type { VsmRasterBin } from "../vsm/raster";
+import { markThinInstancesChanged } from "./localShadows";
 import { markShadowMoves } from "./movingShadows";
 import { VsmCasterFeed, type VsmClusteredCasters, type VsmFeedShadows } from "./virtualShadowCasters";
 import { World } from "../../core/World";
@@ -252,6 +253,47 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
     expect(Array.from(all[0]!.world).slice(12, 15)).toEqual([5, 1, 0]);
     expect(Array.from(all[0]!.boxMin)).toEqual([4.5, 0.5, -0.5]);
     expect([all[0]!.mirrored, all[1]!.mirrored]).toEqual([false, true]);
+  });
+
+  it("boxes each thin instance by its geometry, not by the mesh's bounds over every instance (ADR 0812)", () => {
+    const { scene, feed, rows } = setup();
+    const shell = CreateBox("shell", { size: 1 }, scene);
+    const matrices = new Float32Array(32);
+    Matrix.Translation(10, 0, 0).copyToArray(matrices, 0);
+    Matrix.Translation(-10, 0, 0).copyToArray(matrices, 16);
+    shell.thinInstanceSetBuffer("matrix", matrices, 16);
+    // Babylon's bounds of a thin-instanced mesh cover all its instances (x −10.5 … 10.5).
+    shell.thinInstanceRefreshBoundingInfo();
+    expect(shell.getBoundingInfo().boundingBox.maximum.x).toBe(10.5);
+    feed.update([shell]);
+    const boxes = [...rows.values()].map((r) => [...Array.from(r.boxMin), ...Array.from(r.boxMax)]).sort((a, b) => a[0]! - b[0]!);
+    expect(boxes).toEqual([
+      [-10.5, -0.5, -0.5, -9.5, 0.5, 0.5],
+      [9.5, -0.5, -0.5, 10.5, 0.5, 0.5],
+    ]);
+  });
+
+  it("makes a mover of the thin instance that moves, not of its still neighbours in the same buffer (ADR 0812, Unreal's per-instance invalidation)", () => {
+    const { scene, feed, rows, raster } = setup();
+    const shell = CreateBox("shell", { size: 1 }, scene);
+    const matrices = new Float32Array(48);
+    for (let i = 0; i < 3; i++) Matrix.Translation(i * 3, 0, 0).copyToArray(matrices, i * 16);
+    shell.thinInstanceSetBuffer("matrix", matrices, 16);
+    feed.update([shell]);
+    const pools = () => [...rows.values()].map((r) => `${r.world[12]}:${r.mover}:${raster.get(r.bin)!.pool}`).sort();
+    expect(pools()).toEqual(["0:false:static", "3:false:static", "6:false:static"]);
+    // Instance 1 sways every frame: the buffer is written again each time (as a caster batch with a moving member is).
+    for (let f = 1; f <= 5; f++) {
+      Matrix.Translation(3, f * 0.01, 0).copyToArray(matrices, 16);
+      shell.thinInstanceBufferUpdated("matrix");
+      markThinInstancesChanged(shell);
+      feed.update([shell]);
+    }
+    expect(pools()).toEqual(["0:false:static", "3:true:composite", "6:false:static"]);
+    // The buffer written again with nothing in it moved (a batch refilled in the same order) moves nothing.
+    markThinInstancesChanged(shell);
+    for (let f = 0; f <= 2 * CASCADE_SETTLE_FRAMES; f++) feed.update([shell]);
+    expect(pools()).toEqual(["0:false:static", "3:false:static", "6:false:static"]);
   });
 
   it("hides the rows of instances that cast through clusters while the cluster casters draw, and shows them again after (0781 §7, T25)", () => {

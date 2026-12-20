@@ -11,6 +11,8 @@ import { type Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { Effect } from "@babylonjs/core/Materials/effect.js";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
+import { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
@@ -71,6 +73,11 @@ function shader(values: Record<string, number>, defines = "#define FOG", texture
     setFloat4: (n: string, ...v: number[]) => write(n, v),
     setFloat: (n: string, v: number) => write(n, [v]),
     setMatrix: (n: string, m: Matrix) => write(n, [...m.asArray()]),
+    // What WebGPU's does: the texture goes to the material context of the draw being bound.
+    setTexture: (n: string, t: unknown) => {
+      const own = (engine as unknown as { _currentMaterialContext?: { textures: Record<string, unknown> } })._currentMaterialContext;
+      if (own) own.textures[n] = { texture: t };
+    },
   };
   // Babylon sets many values a small shader doesn't have.
   const effect = new Proxy(own, { get: (o, k) => (k in o ? o[k as string] : () => undefined) }) as unknown as Effect;
@@ -102,6 +109,15 @@ function thing(s: Shader, name = "thing") {
   return { mesh, material, draw, own, shader: s };
 }
 type Thing = ReturnType<typeof thing>;
+
+/** Draw `others` with `first`'s material. */
+function share(first: Thing, ...others: Thing[]): void {
+  for (const t of others) {
+    t.mesh.material = first.material;
+    t.material = first.material;
+    t.mesh.subMeshes[0]!.setEffect(t.shader.effect, { METALLICWORKFLOW: true } as unknown as MaterialDefines);
+  }
+}
 
 /** Draws `things` as one pass of a new frame; returns what each draw's GPU buffer holds, and how many were bound. */
 function pass(...things: Thing[]) {
@@ -255,6 +271,40 @@ describe("kept materials (ADR 0735)", () => {
     } finally {
       MaterialHelperGeometryRendering.DeleteConfiguration(pass0);
     }
+  });
+
+  it("binds each draw of a shared material in full into its own buffer when the material changes", () => {
+    const s = shader(VALUES);
+    const a = thing(s, "a"), b = thing(s, "b");
+    share(a, b); // two draws, one material: each has its own draw context and buffer
+    settle(a, b);
+    a.material.albedoColor = new Color3(0.2, 0.4, 0.6);
+    const p = pass(a, b);
+    expect([p.read(0, "vAlbedoColor"), p.read(1, "vAlbedoColor")]).toEqual([
+      [0.2, 0.4, 0.6],
+      [0.2, 0.4, 0.6],
+    ]);
+  });
+
+  it("binds a new environment into every draw's own textures, though the draws share their material", () => {
+    // ADR 0811: a sky baked again (the fog thinning indoors) swapped the environment; only the first draw of each
+    // material got the new map, the others kept drawing with the old one once it was destroyed.
+    const s = shader(VALUES);
+    const a = thing(s, "a"), b = thing(s, "b"), c = thing(s, "c");
+    share(a, b, c);
+    const environment = (name: string) => {
+      const t = new BaseTexture(scene);
+      t.name = name;
+      t.coordinatesMode = Texture.CUBIC_MODE;
+      return t;
+    };
+    scene.environmentTexture = environment("first bake");
+    settle(a, b, c);
+    const next = (scene.environmentTexture = environment("second bake"));
+    pass(a, b, c);
+    pass(a, b, c);
+    const bound = (t: Thing) => (t.own.textures as Record<string, { texture: unknown } | undefined>).reflectionSampler?.texture;
+    expect([bound(a), bound(b), bound(c)]).toEqual([next, next, next]);
   });
 
   it("uploads values that are those the pass's first draw has", () => {

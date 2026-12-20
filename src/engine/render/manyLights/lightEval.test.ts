@@ -277,10 +277,12 @@ describe("area lights against Babylon's LTC shading (ADR 0688, 0785 §3)", () =>
     });
   }
 
-  it("specular colour as Babylon's computeAreaSpecularLighting, per channel", () => {
-    // c × (F0·c·fresnel.x + (1 − c)·fresnel.y·F90) × form factor.
-    expect(areaSpecular(0.8, 0.04, 1, [0.9, 0.1], 0.3)).toBeCloseTo(0.8 * (0.04 * 0.8 * 0.9 + 0.2 * 0.1 * 1) * 0.3, 12);
-    expect(areaSpecular(1, 0.5, 1, [0.7, 0.2], 1)).toBeCloseTo(0.35, 12);
+  it("specular colour as the forward path's computeAreaSpecularLighting (ADR 0811 §2), per channel", () => {
+    // c × (F0·fresnel.x + (F90 − F0)·fresnel.y) × form factor.
+    expect(areaSpecular(0.8, 0.04, 1, [0.9, 0.1], 0.3)).toBeCloseTo(0.8 * (0.04 * 0.9 + 0.96 * 0.1) * 0.3, 12);
+    expect(areaSpecular(1, 0.5, 1, [0.7, 0.2], 1)).toBeCloseTo(0.45, 12);
+    // Linear in the light: a light in nits (thousands) is as bright as its colour says, not its square.
+    expect(areaSpecular(15000, 0.04, 1, [0.9, 0.1], 0.3)).toBeCloseTo(15000 * areaSpecular(1, 0.04, 1, [0.9, 0.1], 0.3), 6);
   });
 });
 

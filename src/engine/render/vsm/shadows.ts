@@ -9,7 +9,7 @@
  * **Recorded work** (one compute pass each):
  * - `encodeFrame`: the counters read back and cleared, then `FRAME_ENTRIES`, `INVALIDATE` (when there are dirty boxes)
  *   and `COARSE`.
- * - `markView`: `MARK` over the view's tiles.
+ * - `markView`: `MARK` over the view's tiles, then `MARK_FROXELS` over its fog grid's columns when it has one (ADR 0812).
  * - `encodeView`: `RESET`, `VIEW_ENTRIES`, the three age kernels, then `ARM` before each drained list: `ALLOCATE`,
  *   `RENDER_COUNT`, `RENDER_PREFIX`, `RENDER_SCATTER`, `COMPOSE`, `CULL`, `CULL_MOVERS`, `BIN_PREFIX`, `BIN_SCATTER`, and
  *   `FINISH`. Seven indirect dispatches a view (G0: an indirect dispatch costs about 1.6 µs against 0.13 µs for an indirect draw).
@@ -29,7 +29,7 @@ import { makePipeline, WORKGROUP, type VsmPipeline, type VsmKernelSpec, type Vsm
 import { BIN, DRAW_ARGS, LIGHT, LIST, LISTS, MAX_SLOTS, NONE, PARAMS, TILE } from "./layout";
 import { AGE_COUNT_KERNEL, AGE_PREFIX_KERNEL, AGE_SCATTER_KERNEL, ALLOCATE_KERNEL, ARM_KERNEL, COMPOSE_KERNEL, FINISH_KERNEL, FRAME_ENTRIES_KERNEL, RENDER_COUNT_KERNEL, RENDER_PREFIX_KERNEL, RENDER_SCATTER_KERNEL, RESET_KERNEL, VIEW_ENTRIES_KERNEL } from "./manage";
 import { VsmMapTable } from "./maps";
-import { COARSE_KERNEL, MARK_KERNEL } from "./marking";
+import { COARSE_KERNEL, MARK_FROXELS_KERNEL, MARK_KERNEL } from "./marking";
 import { EVICT_FRAMES, LOCAL_ENTRIES } from "./pageMath";
 import { initialLists, initialPageTable, initialPages, initialPhysical, poolLayout, type VsmPoolLayout } from "./pool";
 
@@ -44,6 +44,7 @@ const SPECS = {
   invalidate: INVALIDATE_KERNEL,
   coarse: COARSE_KERNEL,
   mark: MARK_KERNEL,
+  markFroxels: MARK_FROXELS_KERNEL,
   reset: RESET_KERNEL,
   viewEntries: VIEW_ENTRIES_KERNEL,
   ageCount: AGE_COUNT_KERNEL,
@@ -354,13 +355,29 @@ class Shadows implements VirtualShadows {
     u[at + PARAMS.LIGHTS] = slots;
     u[at + PARAMS.FIRST_LIGHT] = view * MAX_SLOTS;
     this.writeLights(view, state, slots);
+    const froxels = state.froxels;
+    const columns = froxels ? Math.max(0, Math.floor(froxels.columns)) : 0;
+    const rows = froxels ? Math.max(0, Math.floor(froxels.rows)) : 0;
+    u[at + PARAMS.FROXEL_COLUMNS] = columns;
+    u[at + PARAMS.FROXEL_ROWS] = rows;
+    u[at + PARAMS.FROXEL_SLICES] = froxels ? Math.max(0, Math.floor(froxels.slices)) : 0;
+    f[at + PARAMS.FROXEL_START] = froxels?.start ?? 0;
+    f[at + PARAMS.FROXEL_END] = froxels?.end ?? 0;
+    f[at + PARAMS.FROXEL_DISTRIBUTION] = froxels?.distribution ?? 1;
     this.commands.write(this.own.params, s * PARAMS.SLOT_BYTES, this.paramSlots[s]!);
     this.commands.write(this.own.lights, view * MAX_SLOTS * LIGHT.WORDS * 4, this.lightViews[view]!);
     if (tilesX === 0 || tilesY === 0) return;
     const pass = encoder.beginComputePass() as Pass;
+    const depth = this.depthGroup(view, state.depth);
     this.use(pass, "mark", this.offsets[s]!);
-    pass.setBindGroup(1, this.depthGroup(view, state.depth));
+    pass.setBindGroup(1, depth);
     pass.dispatchWorkgroups(tilesX, tilesY);
+    // ADR 0812: the fog grid's froxels, in the same pass (their requests only add bits).
+    if (columns > 0 && rows > 0 && u[at + PARAMS.FROXEL_SLICES]! > 0) {
+      this.use(pass, "markFroxels", this.offsets[s]!);
+      pass.setBindGroup(1, depth);
+      pass.dispatchWorkgroups(Math.ceil(columns / TILE), Math.ceil(rows / TILE));
+    }
     pass.end();
   }
 

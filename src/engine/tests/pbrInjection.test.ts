@@ -35,6 +35,8 @@ const MULTI: PbrPoint[] = ["alphaTestCutoff"];
 const PREVIOUS: PbrPoint[] = ["previousPosition"];
 /** Expressions of Babylon's translucency, each replaced once with the code in parentheses. */
 const TRANSLUCENCY: PbrPoint[] = ["translucencyFront", "translucencyIrradiance"];
+/** ADR 0811 §2: the Fresnel of Babylon's area specular, its declaration restated around the code. */
+const AREA_FRESNEL: PbrPoint[] = ["areaSpecularFresnel"];
 /** ADR 0785, 0780 §1.4: points tested one by one below (their restatements are captures). */
 const OWN_TESTS: PbrPoint[] = ["surfaceNormal", "areaLighting", "geometryNormalAlpha", "linearVelocityBlue", "lightSkip"];
 /** Lines holding nothing but ";": WebGL2's processing drops them, so a replacement must never leave one (ground rule 12). */
@@ -262,6 +264,17 @@ describe("PBR injection points match Babylon's shipped shaders (ADR 0222)", () =
             const patched = patch(source.fragment, pbrInjections(language, "fragment", { [point]: "EXPR" }));
             const statement = point === "translucencyFront" ? /finalIrradiance\s*\*=\s*\(EXPR\)\s*;/ : /finalIrradiance\s*\+=\s*\(EXPR\)\s*;/;
             expect(patched).toMatch(statement);
+          });
+          continue;
+        }
+        if (AREA_FRESNEL.includes(point)) {
+          it(`${point} replaces the Fresnel of the area specular once, restating its declaration with the ";"`, () => {
+            const [regex, replacement] = entry(language, point, "EXPR");
+            expect([...source.fragment.matchAll(regex)]).toHaveLength(1);
+            expect(replacement).toBe(language === "wgsl" ? "var fresnel: vec3f=(EXPR);" : "vec3 fresnel=(EXPR);");
+            const patched = patch(source.fragment, pbrInjections(language, "fragment", { [point]: "EXPR" }));
+            const head = language === "wgsl" ? /fn\s+computeAreaSpecularLighting\([^)]*\)\s*->\s*vec3f\s*\{\s*var fresnel: vec3f=\(EXPR\);\s*return/ : /vec3\s+computeAreaSpecularLighting\([^)]*\)\s*\{\s*vec3 fresnel=\(EXPR\);\s*return/;
+            expect(patched).toMatch(head);
           });
           continue;
         }

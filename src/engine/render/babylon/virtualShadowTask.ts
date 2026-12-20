@@ -58,11 +58,11 @@ import { PHYSICAL_SOFTNESS, shadowFilterFor } from "../lights/lightRules";
 import type { LightShadowMethod } from "../lights/manyLightRules";
 import { slotMethod, type VirtualShadowRequest, type VirtualShadowTier } from "../lights/virtualShadowRules";
 import type { ManyLightsVirtualMaps } from "../manyLights/index";
-import { createVirtualShadows, type VirtualShadows, type VsmCounters, type VsmLocalState, type VsmViewId, type VsmViewSlot } from "../vsm/index";
+import { createVirtualShadows, type VirtualShadows, type VsmCounters, type VsmLocalState, type VsmFroxels, type VsmViewId, type VsmViewSlot } from "../vsm/index";
 import { LOCAL_MAX_RANGE, VsmLocalLights, VsmLocalMaps, VsmViewLocals } from "../vsm/locals";
 import { OriginFollower } from "../renderOrigin";
 import { sceneOrigin } from "./sceneRenderSpace";
-import { coarseLevel, LOCAL_POSE } from "../vsm/pageMath";
+import { LOCAL_POSE } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster, type VsmRenderEncoder } from "../vsm/raster";
 import { VsmCasterFeed, type VsmClusteredCasters } from "./virtualShadowCasters";
@@ -295,7 +295,6 @@ class SceneShadows {
       sunBias: tier.lodBias,
       normalBias: VSM_NORMAL_BIAS,
       lightBias: 0,
-      coarseLevel: tier.lastLevel,
       mask: (camera) => views.get(camera)?.mask ?? null,
       footprint: (camera, out) => {
         const v = views.get(camera);
@@ -376,8 +375,6 @@ class SceneShadows {
     (this.material as { sunBias: number }).sunBias = this.tier.lodBias + this.shadows.lodBias;
     const localBias = this.tier.localLodBias + this.shadows.lodBias;
     if (this.material.localBias !== localBias) (this.material as { localBias: number }).localBias = localBias;
-    // Volumetric fog reads the coarse level, the one marking keeps resident (ADR 0782 §5, T17).
-    (this.material as { coarseLevel: number }).coarseLevel = coarseLevel(r.shadowDistance, this.tier.firstLevel, this.tier.lastLevel);
   }
 
   private readonly lights = new VsmLocalLights();
@@ -462,8 +459,8 @@ class SceneShadows {
    * View `v`'s marking, page work, raster and projection, from its depth (`depth`, the geometry pass's). A view the
    * many-lights pass pulled this frame (`pull`) has marked and drawn its pages already: it projects alone.
    */
-  encodeView(v: View, depth: InternalTexture, viewport: ViewportScale | undefined, sun: BabylonVirtualShadowRequest | null): void {
-    if (!this.prepareView(v, depth, viewport)) return;
+  encodeView(v: View, depth: InternalTexture, viewport: ViewportScale | undefined, sun: BabylonVirtualShadowRequest | null, froxels: VsmFroxels | null): void {
+    if (!this.prepareView(v, depth, viewport, froxels)) return;
     const state = this.viewState;
     const e = this.engine;
     e._endCurrentRenderPass();
@@ -494,8 +491,8 @@ class SceneShadows {
    * and the pixel ranges of slotted lights it doesn't sample) and returns the maps whose `drawPages` records the page
    * work and raster after its requests. The view's own task then projects alone. Null without its depth.
    */
-  pull(v: View, depth: InternalTexture, viewport: ViewportScale | undefined): ManyLightsVirtualMaps | null {
-    if (!this.prepareView(v, depth, viewport)) return null;
+  pull(v: View, depth: InternalTexture, viewport: ViewportScale | undefined, froxels: VsmFroxels | null): ManyLightsVirtualMaps | null {
+    if (!this.prepareView(v, depth, viewport, froxels)) return null;
     const e = this.engine;
     e._endCurrentRenderPass();
     this.shadows.markView(e._renderEncoder, v.id, this.viewState);
@@ -510,8 +507,8 @@ class SceneShadows {
   /** The maps as the many-lights pass reads them (`pull`). */
   private readonly pages: VsmPages;
 
-  /** Fills `viewState` with `v` this frame; false without its depth's GPU texture. */
-  private prepareView(v: View, depth: InternalTexture, viewport: ViewportScale | undefined): boolean {
+  /** Fills `viewState` with `v` this frame (and its fog grid, ADR 0812); false without its depth's GPU texture. */
+  private prepareView(v: View, depth: InternalTexture, viewport: ViewportScale | undefined, froxels: VsmFroxels | null): boolean {
     const gpuTexture = (depth._hardwareTexture as { underlyingResource?: { createView(d?: object): unknown } } | null)?.underlyingResource;
     if (!gpuTexture) return false;
     if (v.depthTexture !== gpuTexture) {
@@ -544,6 +541,7 @@ class SceneShadows {
     state.far = v.camera.maxZ;
     state.slots = v.locals.slots;
     state.slotCount = v.locals.slotCount;
+    state.froxels = froxels;
     return true;
   }
 
@@ -565,6 +563,7 @@ class SceneShadows {
     minSize: 0,
     slots: [] as ArrayLike<VsmViewSlot>,
     slotCount: 0,
+    froxels: null as VsmFroxels | null,
   };
 
   /** `v`'s camera packed as marking and the projection read it (`contactShadowMarch.ts`'s rays, ADR 0782 §2). */
@@ -720,6 +719,8 @@ export interface VirtualShadowViewInputs {
   readonly viewport?: ViewportScale;
   /** Which casters' instances cast through clusters (the frame's cascade expander, read each frame), or none. */
   readonly clusters?: () => VsmClusteredCasters | null;
+  /** ADR 0812: the camera's volumetric fog grid whose froxels mark the sun's pages (read each frame), or none. */
+  readonly froxels?: () => VsmFroxels | null;
 }
 
 /** @internal A view's virtual shadow task (see the head of this file). */
@@ -751,7 +752,7 @@ export class FrameGraphVirtualShadowTask extends FrameGraphTask {
     const { camera, depth, viewport } = this.inputs;
     const v = s.view(camera);
     const internal = this._frameGraph.textureManager.getTextureFromHandle(depth);
-    if (v && internal) s.encodeView(v, internal, viewport, requests.get(this.scene)!.sun);
+    if (v && internal) s.encodeView(v, internal, viewport, requests.get(this.scene)!.sun, this.inputs.froxels?.() ?? null);
   }
 
   /**
@@ -765,7 +766,7 @@ export class FrameGraphVirtualShadowTask extends FrameGraphTask {
     const { camera, depth, viewport } = this.inputs;
     const v = s.view(camera);
     const internal = this._frameGraph.textureManager.getTextureFromHandle(depth);
-    return v && internal ? s.pull(v, internal, viewport) : null;
+    return v && internal ? s.pull(v, internal, viewport, this.inputs.froxels?.() ?? null) : null;
   }
 
   /** The scene's maps with the frame's work recorded (once a frame, by whichever view asks first), or null without requests. */

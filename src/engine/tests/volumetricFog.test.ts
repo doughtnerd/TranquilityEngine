@@ -938,11 +938,12 @@ describe("the froxel passes' shaders (ADR 0675)", () => {
     // At most 16 textures a stage on WebGPU: the pass's own plus the sun's shadow map, or the virtual maps' two pools.
     expect(media.samplers.length + 2).toBeLessThanOrEqual(16);
     // ADR 0782 §5 (T17): under VOL_SUN_VSM (WebGPU only) the WGSL glue declares the virtual maps' resources and replaces
-    // the KSL's sun shadow with the lookup at the coarse level; GLSL has none of it.
+    // the KSL's sun shadow with the lookup at the froxel's width (ADR 0812: the pages its froxels marked); GLSL has none.
     const vsm = media.wgsl!.slice(media.wgsl!.indexOf("#ifdef VOL_SUN_VSM"));
     expect(vsm).toContain("var<storage, read> mycoVsmPageTable : array<vec2u>;");
     expect(vsm).toContain("var mycoVsmStaticPool: texture_depth_2d;");
-    expect(vsm).toContain("fn mycoVolSunShadow(p: vec3f) -> f32 {\n  return mycoVsmSun(p, vec3f(0.0), 0.0, uniforms.mycoVolVsm, uniforms.mycoVolVsmPools);");
+    expect(vsm).toContain("fn mycoVolSunShadow(p: vec3f) -> f32 {");
+    expect(vsm).toContain("let width = 2.0 * abs(w) / max(abs(uniforms.mycoVolProj.x) * uniforms.mycoVolGrid.x, 1e-6);\n  return mycoVsmSun(p, vec3f(0.0), width, uniforms.mycoVolVsm, uniforms.mycoVolVsmPools);");
     expect(wgsl).toMatch(/#ifndef VOL_SUN_VSM\s*\nfn mycoVolSunShadow\(/);
     expect(media.glsl).not.toContain("VOL_SUN_VSM");
     expect(media.glsl).not.toContain("mycoVsm");
@@ -1046,7 +1047,7 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     }
   });
 
-  it("binds the virtual shadow maps' resources and the coarse level's footprint to the media pass (ADR 0782 §5, T17)", async () => {
+  it("binds the virtual shadow maps' resources and the sun's level bias to the media pass, and hands its grid to their marking (ADR 0782 §5, T17; ADR 0812)", async () => {
     const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
     const { Scene } = await import("@babylonjs/core/scene.js");
     const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
@@ -1054,7 +1055,6 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     const { BabylonVolumetricView, setVolumetricFog } = await import("../render/babylon/volumetricFog");
     const { setVirtualShadowMaterials } = await import("../render/babylon/virtualShadowMaterial");
     const { setProbeVolumes } = await import("../render/babylon/probeVolumePlugin");
-    const { levelTexel } = await import("../render/vsm/pageMath");
     const engine = new NullEngine();
     const storage: Record<string, unknown> = {};
     (engine as unknown as { setStorageBuffer(n: string, b: unknown): void }).setStorageBuffer = (n, b) => void (storage[n] = b);
@@ -1062,7 +1062,7 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     const sunLight = {};
     const buffer = (label: string) => ({ getBuffer: () => ({ label }) });
     const pool = (label: string) => ({ label, getInternalTexture: () => null, isReady: () => true });
-    const state = { sun: sunLight, pageTable: buffer("pt"), maps: buffer("maps"), lists: buffer("lists"), items: buffer("items"), staticPool: pool("static"), compositePool: pool("composite"), levels: 12, staticColumns: 32, compositeColumns: 16, coarseLevel: 9 };
+    const state = { sun: sunLight, pageTable: buffer("pt"), maps: buffer("maps"), lists: buffer("lists"), items: buffer("items"), staticPool: pool("static"), compositePool: pool("composite"), levels: 12, staticColumns: 32, compositeColumns: 16, sunBias: 0.5 };
     const floats: Record<string, number[]> = {};
     const textures: Record<string, unknown> = {};
     vi.spyOn(Effect.prototype, "setFloat4").mockImplementation(function (this: unknown, n: string, x: number, y: number, z: number, w: number) {
@@ -1095,7 +1095,9 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
       await graph.buildAsync(false).catch(() => {}); // records the task; the GPU side of the build may fail on NullEngine
       const context = { applyFullScreenEffect: (_w: unknown, bind: () => void) => bind(), bindTextureHandle() {}, setTextureSamplingMode() {}, setViewport() {} };
       draws.get("volumetric0_media")!(context);
-      expect(floats.mycoVolVsm).toEqual([0, 1.5 * levelTexel(9), 0, 0]);
+      // The lookup's footprint is the froxel's width the shader works out (×1, +0), with the sun's level bias.
+      expect(floats.mycoVolVsm).toEqual([1, 0, 0.5, 0]);
+      expect(view.vsmFroxels).toMatchObject({ columns: 96, rows: 54, slices: 32 });
       expect(floats.mycoVolVsmPools).toEqual([0, 12, 32, 16]);
       expect(floats.mycoVolSunDir![3]).toBe(1);
       expect(textures.mycoVsmStaticPool).toBe(state.staticPool);
@@ -1126,7 +1128,7 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     expect(volumetricLayout(scene, [{ light: sunLight, cascaded: false }], sun, size)?.shadow).toBe("map");
     expect(volumetricLayout(scene, [{ light: other, cascaded: true }], sun, size)?.shadow).toBe("none");
     expect(volumetricLayout(scene, [{ light: sunLight, cascaded: true }], null, size)?.shadow).toBe("none");
-    // ADR 0782 §5 (T17): the sun on virtual shadow maps (its Babylon light has no shadow request) reads their coarse level;
+    // ADR 0782 §5 (T17): the sun on virtual shadow maps (its Babylon light has no shadow request) reads their pages;
     // a request still wins, and another light's virtual maps aren't this sun's.
     const { setVirtualShadowMaterials } = await import("../render/babylon/virtualShadowMaterial");
     setVirtualShadowMaterials(scene, { sun: sunLight } as never);

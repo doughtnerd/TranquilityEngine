@@ -677,7 +677,9 @@ export class BabylonFrame implements SceneFrame {
       contact = { pass, mask: null };
     }
     // ADR 0782: the sun's virtual shadow maps (WebGPU), marked from the same depth, drawn and projected before the render pass.
-    if (geometry) addVirtualShadowView(graph, scene, { index: i, camera, depth: geometry.geometryViewDepthTexture, casters: this.casterMeshes, viewport, clusters: this.expander });
+    // ADR 0812: and from the camera's volumetric fog froxels (its view is made below, before the graph runs).
+    const fog: { view: BabylonVolumetricView | null } = { view: null };
+    if (geometry) addVirtualShadowView(graph, scene, { index: i, camera, depth: geometry.geometryViewDepthTexture, casters: this.casterMeshes, viewport, clusters: this.expander, froxels: () => fog.view?.vsmFroxels ?? null });
 
     // ADR 0719: ambient occlusion from the finished scene depth and normals, before the render pass, whose lit materials
     // darken their ambient and environment light with it (behind the graph's back, so the render pass names it as a read).
@@ -700,6 +702,7 @@ export class BabylonFrame implements SceneFrame {
       const index = plan.volumetric.shadow === "none" ? -1 : this.buildShadows.findIndex((s) => s.light === sunLight);
       const shadowTask = index >= 0 ? (shadowGenerators[index] ?? null) : null;
       volumetric = new BabylonVolumetricView(graph, scene, camera, i, plan.volumetric, shadowTask);
+      fog.view = volumetric;
       graph.addTask(volumetric.task);
     }
 

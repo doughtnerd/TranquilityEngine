@@ -146,7 +146,15 @@ function areaShapeCode(wgsl: boolean, ubo: boolean): string {
   ].join("\n");
 }
 
-/** @internal Disc and tube area lights on one PBR material (ADR 0785 §3.2). */
+/**
+ * ADR 0811 §2: the area specular's Fresnel, F0·x + (F90 − F0)·y from LTC2's two terms, as Heitz's and three.js's rect
+ * lights and Babylon's OpenPBR area path. Babylon's PBR function weighs them by the light's colour instead of F0 (three.js's
+ * `material.specularColor` taken as the light's), then multiplies by that colour again: the specular grew with the square
+ * of the light's intensity, harmless near 1 and hundreds of times too bright for a light in nits. Same text in both languages.
+ */
+const AREA_SPECULAR_FRESNEL = "reflectance0*info.areaLightFresnel.x+(reflectance90-reflectance0)*info.areaLightFresnel.y";
+
+/** @internal Disc and tube area lights on one PBR material (ADR 0785 §3.2), and every area light's specular (ADR 0811 §2). */
 export class MycoAreaShapePlugin extends MycoMaterialPlugin {
   constructor(material: PBRMaterial) {
     super(material, "MycoAreaShapes", 237, new AreaShapeDefines());
@@ -174,7 +182,7 @@ export class MycoAreaShapePlugin extends MycoMaterialPlugin {
     const ubo = this._material.getScene().getEngine().supportsUniformBuffers;
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: `#ifdef MYCO_AREA_SHAPES\n${AREA_SHAPE_ENTRY.text(wgsl ? "wgsl" : "glsl")}\n#endif\n`,
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { areaLighting: areaShapeCode(wgsl, ubo) }),
+      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { areaLighting: areaShapeCode(wgsl, ubo), areaSpecularFresnel: AREA_SPECULAR_FRESNEL }),
     };
   }
 }

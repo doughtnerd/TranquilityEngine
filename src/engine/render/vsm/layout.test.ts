@@ -26,7 +26,9 @@ function structs(wgsl: string): Map<string, { offsets: Map<string, number>; size
     for (const line of m[2]!.split("\n")) {
       const f = /^\s*(\w+): (.+),$/.exec(line);
       if (!f) throw new Error(`unparsed field line: ${line}`);
-      const known = LAYOUT[f[2]!];
+      const array = /^array<(\w+), (\d+)>$/.exec(f[2]!);
+      const element = array ? LAYOUT[array[1]!] : undefined;
+      const known = element ? ([Math.ceil(element[0] / element[1]) * element[1] * Number(array![2]), element[1]] as const) : LAYOUT[f[2]!];
       if (!known) throw new Error(`unknown type ${f[2]}`);
       const [size, align] = known;
       const at = Math.ceil(end / align) * align;
@@ -175,6 +177,15 @@ const CONSTANTS: Record<string, { words: number; fields: Record<string, number> 
       pressureBias: PARAMS.PRESSURE_BIAS,
       movers: PARAMS.MOVERS,
       pad2: PARAMS.PAD2,
+      froxelColumns: PARAMS.FROXEL_COLUMNS,
+      froxelRows: PARAMS.FROXEL_ROWS,
+      froxelSlices: PARAMS.FROXEL_SLICES,
+      froxelStart: PARAMS.FROXEL_START,
+      froxelEnd: PARAMS.FROXEL_END,
+      froxelDistribution: PARAMS.FROXEL_DISTRIBUTION,
+      pad3: PARAMS.PAD3,
+      pad4: PARAMS.PAD4,
+      padRest: PARAMS.PAD_REST,
     },
   },
 };

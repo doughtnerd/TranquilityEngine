@@ -31,7 +31,8 @@
  * nothing. Every `set…` copies what it's given; callers may reuse their arrays and state objects.
  *
  * **A frame**, in the renderer's encoder: `setMaps` (the CPU's map rows), then `encodeFrame` once (uploads, the request
- * mask and counters cleared, invalidation, coarse pages), then per view after its geometry pass: `markView`, then
+ * mask and counters cleared, invalidation, coarse pages), then per view after its geometry pass: `markView` (its pixels,
+ * and its fog grid's froxels, ADR 0812), then
  * `encodeView` (allocation, render and compose lists, pairs, bins, arguments), then wave 2's raster and projection read
  * `buffers`. A later view's `encodeView` lists only pages no earlier view drew this frame.
  */
@@ -195,6 +196,27 @@ export interface VsmViewState {
   /** The view's local lights by slot (`slotCount` of them, ≤ 16). */
   readonly slots: ArrayLike<VsmViewSlot>;
   readonly slotCount: number;
+  /**
+   * ADR 0812: the view's volumetric fog grid, whose froxels mark the sun's pages as its pixels do (Unreal's froxel
+   * page marking), so the fog's shadow lookup reads pages as fine as its froxels; absent or null: no fog grid.
+   */
+  readonly froxels?: VsmFroxels | null;
+}
+
+/**
+ * A view's volumetric fog grid (ADR 0812), as `volumetricGrid.ts` lays it: `columns` × `rows` froxels across the internal
+ * viewport, `slices` deep from view depth `start` to `end` in Unreal's distribution with scale `distribution`
+ * (`sliceDepth`). Marking takes each froxel column in front of the view's depth, every slice's near and far depth,
+ * and requests the sun's page at the level of the froxel's width there (`vsmFroxelFootprint`); the fog's lookup asks
+ * for the same level.
+ */
+export interface VsmFroxels {
+  readonly columns: number;
+  readonly rows: number;
+  readonly slices: number;
+  readonly start: number;
+  readonly end: number;
+  readonly distribution: number;
 }
 
 /** The buffers wave 2's raster and projection bind (`layout.ts`'s records). */

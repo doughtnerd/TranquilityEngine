@@ -158,6 +158,9 @@ function keep(was: Kept, material: PBRBaseMaterial, mesh: Mesh, subMesh: SubMesh
   return true;
 }
 
+/** The material context the last full bind wrote to (`_mustRebind`'s skip is right only for that one). */
+let boundInto: MaterialContext | null = null;
+
 type Bind = (this: PBRBaseMaterial, world: Matrix, mesh: Mesh, subMesh: SubMesh) => void;
 const materials = PBRBaseMaterial.prototype as unknown as { bindForSubMesh: Bind & { steady?: boolean } };
 const bindInFull = materials.bindForSubMesh;
@@ -182,7 +185,13 @@ if (!bindInFull.steady) {
       // Kept values needn't be those of the shared block it was marked as having.
       if (k.uniforms) k.uniforms._slotGeneration[k.slot] = -1;
     }
+    // ADR 0811: Babylon skips the textures and values of a bind whose material and effect are those it bound last
+    // (`_mustRebind`), as if the draw's material context were the one that bind wrote to. On WebGPU each draw has its
+    // own, so a later draw of a shared material kept the textures of its first bind: after the sky was baked again,
+    // the old map, which then was destroyed. A full bind into another context than the last one writes everything.
+    if (own !== boundInto) subMesh._drawWrapper._forceRebindOnNextCall = true;
     bindInFull.call(this, world, mesh, subMesh);
+    boundInto = own;
     ownView(gpu);
     leadView(scene, mesh, effect, gpu, draw, own);
   };

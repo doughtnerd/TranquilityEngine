@@ -79,11 +79,6 @@ export interface VsmMaterialState {
   readonly sunBias: number;
   readonly normalBias: number;
   readonly lightBias: number;
-  /**
-   * The sun's coarse level this frame (`vsm/pageMath.ts`'s `coarseLevel`): its pages are always resident within
-   * `shadowDistance`, so volumetric fog reads it (ADR 0782 §5, wave 3 T17).
-   */
-  readonly coarseLevel: number;
   /** `camera`'s mask this frame, or null (it has no projection, or it hasn't run). */
   mask(camera: TargetCamera): VsmMaterialMask | null;
   /** `camera`'s footprint: metres a pixel spans per metre of distance, then at distance 0. */

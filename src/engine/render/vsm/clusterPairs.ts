@@ -35,7 +35,10 @@ import type { GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
 import { CLUSTER_FINISH_KERNEL, CLUSTER_PAIRS_KERNEL, CLUSTER_PREP_KERNEL, type VsmClusterPairKernel, type VsmClusterPairResource } from "./cull";
 import type { VirtualShadows } from "./index";
-import { CLUSTER_PAIR_PARAMS, CLUSTER_PAIRS, NONE, PAIR, PARAMS } from "./layout";
+import { CLUSTER_PAIR_PARAMS, CLUSTER_PAIRS, NONE, PAIR } from "./layout";
+
+/** A view's slot of the cluster pairs' parameters: the 256-byte dynamic-offset alignment. */
+const SLOT_BYTES = 256;
 import { LEVEL_TEXEL_SHIFT } from "./pageMath";
 import type { VsmRaster } from "./raster";
 
@@ -130,9 +133,9 @@ export class VsmClusterPairs {
     this.args = device.createBuffer({ label: "vsm cluster pair draws", size: 2 * 4 * 4, usage: BUFFER.STORAGE | INDIRECT });
     this.header = device.createBuffer({ label: "vsm cluster pair header", size: CLUSTER_PAIRS.WORDS * 4, usage: BUFFER.STORAGE });
     this.dispatch = device.createBuffer({ label: "vsm cluster pair dispatch", size: 4 * 4, usage: BUFFER.STORAGE | INDIRECT });
-    this.params = device.createBuffer({ label: "vsm cluster pair params", size: Math.max(1, options.views) * PARAMS.SLOT_BYTES, usage: BUFFER.UNIFORM | BUFFER.COPY_DST });
+    this.params = device.createBuffer({ label: "vsm cluster pair params", size: Math.max(1, options.views) * SLOT_BYTES, usage: BUFFER.UNIFORM | BUFFER.COPY_DST });
     this.written = new Uint32Array(Math.max(1, options.views) * CLUSTER_PAIR_PARAMS.WORDS).fill(NONE);
-    this.offsets = Array.from({ length: Math.max(1, options.views) }, (_, v) => [v * PARAMS.SLOT_BYTES]);
+    this.offsets = Array.from({ length: Math.max(1, options.views) }, (_, v) => [v * SLOT_BYTES]);
     this.words[CLUSTER_PAIR_PARAMS.CAPACITY] = capacity;
     this.source = { buffers: null as unknown as VsmClusterSource["buffers"], pairs: this.pairs, args: this.args, capacity };
     const errors: Promise<string[]>[] = [];
@@ -216,7 +219,7 @@ export class VsmClusterPairs {
     for (let i = 0; i < w.length; i++) if (this.written[at + i] !== w[i]) same = false;
     if (same) return;
     this.written.set(w, at);
-    this.device.queue.writeBuffer(this.params, slot * PARAMS.SLOT_BYTES, w.buffer, w.byteOffset, w.byteLength);
+    this.device.queue.writeBuffer(this.params, slot * SLOT_BYTES, w.buffer, w.byteOffset, w.byteLength);
   }
 
   /** Each kernel's bind group over `buffers` and the core's. */

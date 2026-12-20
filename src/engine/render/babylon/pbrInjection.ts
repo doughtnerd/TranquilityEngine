@@ -121,6 +121,13 @@ export const PBR_POINTS = {
    */
   areaLighting: "fragment",
   /**
+   * Fragment (ADR 0811 §2): the Fresnel of Babylon's area specular (`computeAreaSpecularLighting`'s `fresnel`, a vec3),
+   * which the function then multiplies by the light's specular colour (`specularColor`) and the GGX LTC's form factor.
+   * The code is a vec3 expression in its place; it may read the function's parameters `info` (`areaLightFresnel`: LTC2's
+   * two terms), `specularColor` (the light's), `reflectance0` and `reflectance90` (the material's F0 and F90).
+   */
+  areaSpecularFresnel: "fragment",
+  /**
    * Fragment, geometry configuration only (ADR 0785 §6.6): the alpha the geometry pass writes to its normal target, Babylon's
    * `writeGeometryInfo` (1 where the surface draws, 0 where a depth-prepass transparent is below its cutoff). The code is
    * the float expression in its place; it may read `writeGeometryInfo`. Both of Babylon's normal writes (view and world
@@ -324,6 +331,13 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     kind: "perLightAfter",
     wgsl: { match: "!(preInfo\\s*=\\s*computeAreaPreLightingInfo\\([^;]*?\\b(?:vLightData|light(?=\\d+\\.vLightData\\b))(\\d+)[^;]*;\\s*#endif)", restate: "$1", index: 2 },
     glsl: { match: "!(preInfo\\s*=\\s*computeAreaPreLightingInfo\\([^;]*?\\b(?:vLightData|light(?=\\d+\\.vLightData\\b))(\\d+)[^;]*;\\s*#endif)", restate: "$1", index: 2 },
+  },
+  // ADR 0811 §2: the declaration of the Fresnel in Babylon's `computeAreaSpecularLighting` (pbrDirectLightingFunctions),
+  // restated whole with its ";" (WGSL: `reflectance0*specularColor*…`; GLSL: `specularColor*…*reflectance0`).
+  areaSpecularFresnel: {
+    kind: "value",
+    wgsl: { match: "!var\\s+fresnel\\s*:\\s*vec3f\\s*=\\s*reflectance0\\s*\\*\\s*specularColor\\s*\\*\\s*info\\.areaLightFresnel\\.x\\s*\\+\\s*\\(\\s*vec3f\\(\\s*1\\.0\\s*\\)\\s*-\\s*specularColor\\s*\\)\\s*\\*\\s*info\\.areaLightFresnel\\.y\\s*\\*\\s*reflectance90\\s*;", restate: "", head: "var fresnel: vec3f=(", tail: ");" },
+    glsl: { match: "!vec3\\s+fresnel\\s*=\\s*specularColor\\s*\\*\\s*info\\.areaLightFresnel\\.x\\s*\\*\\s*reflectance0\\s*\\+\\s*\\(\\s*vec3\\(\\s*1\\.0\\s*\\)\\s*-\\s*specularColor\\s*\\)\\s*\\*\\s*info\\.areaLightFresnel\\.y\\s*\\*\\s*reflectance90\\s*;", restate: "", head: "vec3 fresnel=(", tail: ");" },
   },
   // ADR 0785 §6.6: Babylon's geometry-configuration normal writes, the whole statement (the replacement ends with ";", so
   // nothing is left behind it on its own line), the vector captured.
