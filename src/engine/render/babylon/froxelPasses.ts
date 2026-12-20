@@ -375,10 +375,10 @@ const MEDIA_SAMPLES = 4;
  * `mycoVolCookies`' row through `COOKIE_LOOKUP`, at the froxel's point, the level the froxel's footprint across the grid
  * spans on the cookie; kind 0 none). With the sun's shadow read (`VOL_SUN_CSM`,
  * `VOL_SUN_MAP`), `mycoVolShadowTap(uvz, layer)` is the language glue's (a depth-array or depth texture compared); without, it's lit. With the sun on virtual shadow maps
- * (`VOL_SUN_VSM`, WebGPU only: ADR 0782 §5, wave 3 T17) the WGSL glue replaces `mycoVolSunShadow` with a 2 × 2 compare at
- * the coarse level (`vsm/receiver.ts`'s lookup, its footprint fixed at that level's texel by `mycoVolVsm`, with
- * `mycoVolVsmPools` its levels and pool columns): the coarse pages are always resident within `shadowDistance`, as
- * Unreal's coarse pages for fog. GLSL never has the define. The ambient is `PROBE_AMBIENT`'s and
+ * (`VOL_SUN_VSM`, WebGPU only: ADR 0782 §5, wave 3 T17) the WGSL glue replaces `mycoVolSunShadow` with a 2 × 2 compare
+ * (`vsm/receiver.ts`'s lookup, with `mycoVolVsmPools` its levels and pool columns) at the level of the froxel's width,
+ * whose pages the froxels marked (ADR 0812, as Unreal's page marking from froxels); the coarse pages, always resident
+ * within `shadowDistance`, answer where a page wasn't marked. GLSL never has the define. The ambient is `PROBE_AMBIENT`'s and
  * the sun passes the clouds' shadow map (`CLOUD_SHADOW`), both per froxel (ADR 0728).
  */
 const MEDIA = shaderSource(/* KSL */ `
@@ -750,11 +750,17 @@ float mycoVolShadowTap(vec3 uvz, float layer) { return texture(volShadow, uvz); 
 `;
 
 /**
- * The froxel's sun visibility through the virtual shadow maps' coarse level (no normal: a point in the medium; no
- * darkness: VSM shadows are full, as the lit materials').
+ * The froxel's sun visibility through the virtual shadow maps (no normal: a point in the medium; no darkness: VSM
+ * shadows are full, as the lit materials'), at the level of the froxel's width at `p` (ADR 0812): its column's share of
+ * the view across at its depth, `2w / (P00 · columns)`, the width marking requested the froxel's pages at
+ * (`vsm/rules.ts`'s `vsmFroxelFootprint`); a page not marked reads coarser, down to the coarse pages.
+ * `mycoVolVsm` is (1, 0, the sun's level bias, 0), so the lookup's footprint is that width.
  */
 const VOLUMETRIC_VSM_SUN = /* wgsl */ `fn mycoVolSunShadow(p: vec3f) -> f32 {
-  return mycoVsmSun(p, vec3f(0.0), 0.0, uniforms.mycoVolVsm, uniforms.mycoVolVsmPools);
+  let forward = vec3f(uniforms.mycoVolInvView[0].z, uniforms.mycoVolInvView[1].z, uniforms.mycoVolInvView[2].z);
+  let w = uniforms.mycoVolProj2.z * dot(p - mycoFroxelEye(), forward) + uniforms.mycoVolProj2.w;
+  let width = 2.0 * abs(w) / max(abs(uniforms.mycoVolProj.x) * uniforms.mycoVolGrid.x, 1e-6);
+  return mycoVsmSun(p, vec3f(0.0), width, uniforms.mycoVolVsm, uniforms.mycoVolVsmPools);
 }`;
 
 const SHADOW_WGSL = `

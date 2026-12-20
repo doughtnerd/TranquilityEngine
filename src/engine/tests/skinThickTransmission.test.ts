@@ -79,7 +79,6 @@ function vsmState(mask: { width: number; height: number } | null, rowOf: (light:
     sunBias: 0.5,
     normalBias: 0.5,
     lightBias: 0.02,
-    coarseLevel: 10,
     mask: () => (mask ? { texture: texture("mask"), local: texture("local mask"), ...mask } : null),
     footprint: (_camera, out) => void ((out[0] = 0.0012), (out[1] = 0)),
     localSlot: () => 3,

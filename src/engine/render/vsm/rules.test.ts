@@ -8,6 +8,7 @@ import { CASTER_FLAGS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, NONE, 
 import { EVICT_FRAMES, LOCAL_ENTRIES, LOCAL_RANK_BASE, MIP_START, PAGES, slotPage } from "./pageMath";
 import { initialPages, initialPhysical, poolLayout } from "./pool";
 import { VSM_CACHE, VSM_RULES } from "./rules";
+import { DEPTH_DISTRIBUTION_SCALE, sliceDepth } from "../volumetricGrid";
 
 const ksl = VSM_RULES.js();
 const fn = (name: string) => ksl.fn(name) as (...a: unknown[]) => never;
@@ -53,6 +54,16 @@ describe("marking rules (ADR 0782 §2)", () => {
     expect(forward(10, 0.5, [0, 1, 0, 0])).toBe(5);
     expect(forward(10, 0.5, [0.2, 1, 0.5, 2])).toBe(10 * 0.7 + 0.5 + 1);
     expect(fn("vsmFootprint")(10, 0.002, 0.001)).toBeCloseTo(0.021, 9);
+  });
+
+  it("puts a froxel slice where volumetric fog's grid does, and spans a froxel's column at its depth (ADR 0812)", () => {
+    const slice = fn("vsmSliceDepth") as (w: number, slices: number, start: number, end: number, distribution: number) => number;
+    for (const w of [0, 0.5, 17, 64, 127.5, 128]) expect(slice(w, 128, 0.1, 180, DEPTH_DISTRIBUTION_SCALE)).toBeCloseTo(sliceDepth(w, 128, 0.1, 180), 4);
+    const froxel = fn("vsmFroxelFootprint") as (z: number, k: number[], columns: number) => number;
+    // A symmetric 90° perspective (x = z·n): 20 m across at depth 10, so 0.125 m a column of 160.
+    expect(froxel(10, [0, 1, 0, 0], 160)).toBeCloseTo(0.125, 9);
+    // An orthographic view 40 m across (x = 20 n), at any depth.
+    expect(froxel(10, [0, 0, 0, 20], 160)).toBeCloseTo(0.25, 9);
   });
 
   it("gives a tile a light when its rectangle and depth range meet the tile's", () => {

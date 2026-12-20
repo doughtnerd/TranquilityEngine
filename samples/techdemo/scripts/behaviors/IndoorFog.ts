@@ -1,12 +1,14 @@
-import { Camera, Fog, GameBehavior, GameObject, Vector3, behavior, field } from "myco";
+import { Camera, Fog, GameBehavior, GameObject, Graphics, Vector3, behavior, field } from "myco";
 
 /**
  * An interior that keeps the outdoor fog out (the tavern, station 7): while the main camera is inside this node's box
  * (`size` metres, centred on the node, axis-aligned), every Fog's distance and height fog thin to `factor` of what the
- * scene authored, faded over `fadeSeconds`. Analytic fog isn't shadowed, and in the `lit` colour mode it carries the
- * sun and sky's light, so a room fogged like the bay filled with bright murk. The room's own haze is a volumetric-only
- * FogVolume (ADR 0712), lit by the window lights where volumetric fog runs. HDRP does the same with a local volume
- * overriding the fog's attenuation indoors.
+ * scene authored, faded over `fadeSeconds`, where that fog is analytic: a Fog that isn't volumetric, or a tier without
+ * volumetric fog (Low). Analytic fog isn't shadowed, and in the `lit` colour mode it carries the sun and sky's light, so
+ * a room fogged like the bay fills with bright murk; HDRP does the same with a local volume overriding the fog's
+ * attenuation indoors. Volumetric fog needs nothing of it (ADR 0812, as Unreal): the walls and roof shadow the sun's
+ * in-scatter, so the room is dark but for the shafts through its windows. The room's own haze is a volumetric-only
+ * FogVolume (ADR 0712), lit by the window lights where volumetric fog runs.
  */
 @behavior("techdemo.IndoorFog")
 export class IndoorFog extends GameBehavior {
@@ -49,9 +51,10 @@ const authored = new Map<Fog, { density: number; height: number }>();
 function applyFog(): void {
   let thin = 1;
   for (const [zone, w] of weights) thin = Math.min(thin, 1 - w * (1 - Math.min(1, Math.max(0, zone.factor))));
+  const volumetricTier = Graphics.tier.volumetricFog !== "off";
   for (const fog of GameObject.findObjectsOfType(Fog)) {
     let a = authored.get(fog);
-    if (thin >= 1) {
+    if (thin >= 1 || (fog.volumetric && volumetricTier)) {
       if (a) {
         fog.density = a.density;
         fog.heightFogDensity = a.height;

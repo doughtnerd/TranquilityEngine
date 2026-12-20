@@ -12,9 +12,9 @@ import { LOCAL_ENTRIES } from "./pageMath";
 import { BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL, CULL_KERNEL, CULL_MOVERS_KERNEL } from "./cull";
 import { INVALIDATE_KERNEL } from "./invalidate";
 import * as manage from "./manage";
-import { COARSE_KERNEL, MARK_KERNEL } from "./marking";
+import { COARSE_KERNEL, MARK_FROXELS_KERNEL, MARK_KERNEL } from "./marking";
 
-const KERNELS = [...Object.values(manage), MARK_KERNEL, COARSE_KERNEL, INVALIDATE_KERNEL, CULL_KERNEL, CULL_MOVERS_KERNEL, BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL];
+const KERNELS = [...Object.values(manage), MARK_KERNEL, MARK_FROXELS_KERNEL, COARSE_KERNEL, INVALIDATE_KERNEL, CULL_KERNEL, CULL_MOVERS_KERNEL, BIN_PREFIX_KERNEL, BIN_SCATTER_KERNEL];
 
 interface FakeBuffer extends GpuBuffer {
   label: string;
@@ -134,7 +134,7 @@ function setup() {
 }
 
 describe("createVirtualShadows (ADR 0782)", () => {
-  it("makes every kernel once, binds each buffer by name, the depth only for marking, at most 8 storage buffers each", async () => {
+  it("makes every kernel once, binds each buffer by name, the depth only for marking (pixels and froxels), at most 8 storage buffers each", async () => {
     const { made, shadows, buffers, groups } = setup();
     expect(made.pipelines).toBe(KERNELS.length);
     expect(made.modules).toBe(KERNELS.length);
@@ -145,8 +145,9 @@ describe("createVirtualShadows (ADR 0782)", () => {
       expect(group.entries.map((e) => e.resource.buffer!.label), spec.label).toEqual(spec.bindings.map((b) => label(b.name)));
       expect(group.entries[0]!.resource.size).toBe(PARAMS.SLOT_BYTES);
       expect(spec.bindings.filter((b) => b.kind !== "uniform").length).toBeLessThanOrEqual(8);
-      expect(spec.depth, spec.label).toBe(spec === MARK_KERNEL);
-      expect(spec.code.includes("var depth: texture_2d<f32>"), spec.label).toBe(spec === MARK_KERNEL);
+      const marks = spec === MARK_KERNEL || spec === MARK_FROXELS_KERNEL;
+      expect(spec.depth, spec.label).toBe(marks);
+      expect(spec.code.includes("var depth: texture_2d<f32>"), spec.label).toBe(marks);
     }
     expect(buffers.find((b) => b.label === "vsm params")!.size).toBe((1 + CAPACITIES.views) * PARAMS.SLOT_BYTES);
     expect(shadows.buffers.items).toBe(buffers.find((b) => b.label === "vsm items"));
@@ -226,6 +227,27 @@ describe("createVirtualShadows (ADR 0782)", () => {
     expect(made.groups).toBe(groups);
     shadows.markView(enc, view, viewState({ depth: { label: "depth B" } }));
     expect(made.groups).toBe(groups + 1);
+  });
+
+  it("marks a view's fog froxels after its pixels: the grid in its slot, one workgroup an 8 × 8 block of froxel columns (ADR 0812)", () => {
+    const { shadows, enc, log, buffer } = setup();
+    const view = shadows.addView()!;
+    shadows.setMaps(maps);
+    shadows.encodeFrame(enc);
+    log.length = 0;
+    shadows.markView(enc, view, viewState({ froxels: { columns: 40, rows: 23, slices: 128, start: 0.1, end: 180, distribution: 32 } }));
+    const slot = (1 + view) * PARAMS.SLOT_BYTES;
+    expect(log).toEqual(["pass", `  vsm mark @${slot}`, "  depth vsm depth", "  vsm mark 40x30", `  vsm mark froxels @${slot}`, "  depth vsm depth", "  vsm mark froxels 5x3", ]);
+    const at = (1 + view) * PARAMS.WORDS;
+    const u = new Uint32Array(buffer("vsm params").bytes.buffer);
+    const f = new Float32Array(buffer("vsm params").bytes.buffer);
+    expect([u[at + PARAMS.FROXEL_COLUMNS], u[at + PARAMS.FROXEL_ROWS], u[at + PARAMS.FROXEL_SLICES]]).toEqual([40, 23, 128]);
+    expect([f[at + PARAMS.FROXEL_START], f[at + PARAMS.FROXEL_END], f[at + PARAMS.FROXEL_DISTRIBUTION]]).toEqual([Math.fround(0.1), 180, 32]);
+    // Without a grid: the pixels alone, and the slot says no froxels.
+    log.length = 0;
+    shadows.markView(enc, view, viewState());
+    expect(log.some((l) => l.includes("froxels"))).toBe(false);
+    expect(u[at + PARAMS.FROXEL_COLUMNS]).toBe(0);
   });
 
   it("writes the frame's local lights for forward lookups after the views' slots, view-independent (ADR 0782 §5)", () => {

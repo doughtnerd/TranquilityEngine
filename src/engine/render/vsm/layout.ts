@@ -260,10 +260,13 @@ export const COUNTERS = {
  *   (the update pass's 2D dispatch: entries a map row covers).
  * - `PRESSURE_BIAS` (f32): the pool-pressure offset already in `SUN_BIAS` and `LOCAL_BIAS` (ADR 0782 §3 step 4, T20);
  *   `FINISH` stores it in the counters' `LOD_BIAS`, so a frame's counters say what bias it ran with.
+ * - `FROXEL_COLUMNS`, `FROXEL_ROWS` (0: none), `FROXEL_SLICES`, `FROXEL_START`, `FROXEL_END`, `FROXEL_DISTRIBUTION`
+ *   (f32): the view's volumetric fog grid, whose froxels mark the sun's pages (ADR 0812, `VsmViewState.froxels`).
+ * - `PAD…`: the slot's rest (a slot is 512 bytes, a multiple of the 256-byte dynamic-offset alignment).
  */
 export const PARAMS = {
-  WORDS: 64,
-  SLOT_BYTES: 256,
+  WORDS: 128,
+  SLOT_BYTES: 512,
   TO_WORLD: 0,
   RAY_X: 16,
   RAY_Y: 20,
@@ -301,7 +304,20 @@ export const PARAMS = {
   PRESSURE_BIAS: 61,
   MOVERS: 62,
   PAD2: 63,
+  FROXEL_COLUMNS: 64,
+  FROXEL_ROWS: 65,
+  FROXEL_SLICES: 66,
+  FROXEL_START: 67,
+  FROXEL_END: 68,
+  FROXEL_DISTRIBUTION: 69,
+  PAD3: 70,
+  PAD4: 71,
+  /** The slot's padding after `PAD4`: 14 vec4s, words 72–127. */
+  PAD_REST: 72,
 } as const;
+
+/** The params slot's padding vec4s after `PAD4` (`PARAMS.PAD_REST`, four words each). */
+const PARAM_PADS = (PARAMS.WORDS - PARAMS.PAD_REST) / 4;
 
 /** "No index" in any record. */
 export const NONE = 0xffffffff;
@@ -486,6 +502,15 @@ export const RECORDS: readonly GpuRecord[] = [
       f32("pressureBias", PARAMS.PRESSURE_BIAS),
       u32("movers", PARAMS.MOVERS),
       u32("pad2", PARAMS.PAD2),
+      u32("froxelColumns", PARAMS.FROXEL_COLUMNS),
+      u32("froxelRows", PARAMS.FROXEL_ROWS),
+      u32("froxelSlices", PARAMS.FROXEL_SLICES),
+      f32("froxelStart", PARAMS.FROXEL_START),
+      f32("froxelEnd", PARAMS.FROXEL_END),
+      f32("froxelDistribution", PARAMS.FROXEL_DISTRIBUTION),
+      u32("pad3", PARAMS.PAD3),
+      u32("pad4", PARAMS.PAD4),
+      { name: "padRest", word: PARAMS.PAD_REST, type: `array<vec4u, ${PARAM_PADS}>` },
     ],
   },
 ];

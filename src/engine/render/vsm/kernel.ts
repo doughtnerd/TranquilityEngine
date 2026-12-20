@@ -4,7 +4,7 @@
  * `manage.ts`, `invalidate.ts`, `cull.ts`) holds its own WGSL entry points, which call the KSL rules of `rules.ts` (the
  * tests run them as JavaScript), and gets `vsmWgsl()` and `VSM_RULES` (`rules.ts`, the page math and every rule) first. Internal: not public API.
  *
- * **Bindings.** Group 0 binding 0 is `params` (a uniform with a dynamic offset: one 256-byte slot a view, then the
+ * **Bindings.** Group 0 binding 0 is `params` (a uniform with a dynamic offset: one 512-byte slot a view, then the
  * frame's), then the kernel's buffers in the order it lists them; group 1 binding 0 is the view's depth texture, for the
  * marking only. No kernel binds more than 8 storage buffers (WebGPU's guaranteed `maxStorageBuffersPerShaderStage`).
  * Read-write bindings use the records' `…Atomic` forms.

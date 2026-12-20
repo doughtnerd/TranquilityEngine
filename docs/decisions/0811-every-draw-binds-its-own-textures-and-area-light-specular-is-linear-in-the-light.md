@@ -80,6 +80,7 @@ Babylon's PBR area-specular Fresnel, replaced in every PBR material.
 - `IndoorFog` changes the scene Fog each time the camera enters or leaves the tavern, and each change rebakes the sky's
   lighting (0809). This is correct now, but it costs a rebake per crossing. Unreal and Unity keep the sky's capture fixed
   while local fog volumes change. An indoor zone could be a local fog volume, not a change to the global Fog.
+  *Answered for the volumetric tiers by [0812](0812-volumetric-fog-reads-virtual-shadow-pages-its-froxels-mark-and-casters-move-instance-by-instance.md): shadowed volumetric fog is dark indoors, so `IndoorFog` leaves the Fog alone there; Low still thins it.*
 
 ## References
 

@@ -1427,3 +1427,11 @@ After compression: models ≈ 15 MB (23 GLBs, LOD0 decimated: cliffs 120k triang
 ### Not done in M1
 - No colliders on the scans (the free-roam walker arrives in M3; a 120k-triangle `MeshCollider` per cliff would be costly; use the occluder/LOD level or simple shapes then).
 - The sea is one 2048 m surface with a 512² shore map (4 m texels): surf near the beach is coarse. M3 (surf, wakes) may want a finer bay surface.
+
+### Tavern fog on the virtual-shadow tiers (2026-12-20, ADR 0812)
+- **Bright murk in the tavern on Medium and above:** volumetric fog's sun in-scatter wasn't shadowed indoors on virtual
+  shadow maps (cascades were right). The tavern's batched walls and roof never drew into the static pages: their rows
+  were boxed by the batch's NaN bounds, and every member counted as moving whenever a rowing boat in another batch slot
+  moved. Fixed in the caster feed; fog now also marks and reads pages at its froxels' width, as UE 5.7.
+- **`IndoorFog`** now thins only analytic fog (Low): on volumetric tiers the walls shadow the fog, so the scene's Fog
+  stays as authored and the door no longer rebakes the sky. Checked at 138 s into the tour on every tier.

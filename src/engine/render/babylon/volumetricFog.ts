@@ -71,7 +71,9 @@ import type { IViewportLike } from "@babylonjs/core/Maths/math.like.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { VolumetricLayout } from "../passPlan";
+import type { VsmFroxels } from "../vsm/index";
 import {
+  DEPTH_DISTRIBUTION_SCALE,
   SphereList,
   TILE_TEXELS,
   binSpheres,
@@ -103,7 +105,6 @@ import type { FogMedia } from "./fogMedia";
 import type { VolumetricSampling } from "../components";
 import { FOG_VOLUME_MAX } from "../fogVolumes";
 import { VOLUMETRIC_VIEW_FLOATS, bindFogMedia, setVolumetricFogOn, setVolumetricView } from "./heightFog";
-import { levelTexel } from "../vsm/pageMath";
 import { VSM_RECEIVER_BINDINGS } from "../vsm/receiver";
 import { virtualShadowMaterialState } from "./virtualShadowMaterial";
 import type { ManyLightsVolume, ManyLightsVolumeGrid } from "../manyLights/index";
@@ -468,6 +469,17 @@ export class BabylonVolumetricView {
   /** The render origin last frame's view rows are in (ADR 0786 §3.2). */
   private readonly origin = new OriginFollower();
   readonly manyLightsGrid: { -readonly [K in keyof ManyLightsVolumeGrid]: ManyLightsVolumeGrid[K] } = { columns: 0, rows: 0, slices: 0, start: 0, end: 0, anisotropy: 0, frame: 0 };
+  /** ADR 0812: the grid as the virtual shadow maps' froxel marking takes it (one object, filled in place by `prepare`). */
+  private readonly froxelMarking: { -readonly [K in keyof VsmFroxels]: VsmFroxels[K] } = { columns: 0, rows: 0, slices: 0, start: 0, end: 0, distribution: DEPTH_DISTRIBUTION_SCALE };
+
+  /**
+   * ADR 0812: the grid whose froxels mark the sun's virtual shadow pages, when the media pass reads the sun's shadow
+   * there (`layout.shadow` "virtual"), else null. The view's virtual-shadow task reads it as it marks (it runs before
+   * this view's passes; the grid changes only with the layout, and its range with the camera's).
+   */
+  get vsmFroxels(): VsmFroxels | null {
+    return this.layout.shadow === "virtual" && !this.disposed ? this.froxelMarking : null;
+  }
 
   prepare(sun: VolumetricSun | null): void {
     const settings = settingsByScene.get(this.scene);
@@ -501,6 +513,12 @@ export class BabylonVolumetricView {
     matrixRows(scratchInverse.m, v.inverse, 0);
     this.froxelCamera.start = start;
     this.froxelCamera.end = end;
+    const fm = this.froxelMarking;
+    fm.columns = gx;
+    fm.rows = gy;
+    fm.slices = gz;
+    if (fm.start !== start) fm.start = start; // fractions stored only when changed (W1-A)
+    if (fm.end !== end) fm.end = end;
     slicePoints(settings.sampling, this.layout.temporal, this.frames, v.sampling);
     cellJitter(this.frames, this.layout.temporal, v.jitter);
     v.skyDepth = cam.maxZ > 0 ? cam.maxZ * 0.999 : 1e30;
@@ -927,10 +945,11 @@ class VolumetricFogTask extends FrameGraphTask {
 
   /**
    * ADR 0782 §5 (wave 3, T17): the virtual shadow maps' page table, maps, compose list and pools (`vsm/receiver.ts`'s
-   * resources, the ones the lit materials bind), and the lookup's footprint fixed at the coarse level's texel (×1.5, so
-   * the level rule's floor lands on it), no bias in level or along a normal; its 64 pages are always resident within
-   * `shadowDistance` (Unreal's coarse pages for fog). The virtual-shadow task ran before this pass (`frameGraph.ts`
-   * adds it first), so its state is this frame's. Returns 1 (shadowed) with the state, else 0.
+   * resources, the ones the lit materials bind), and the lookup's level: ADR 0812, the froxel's width (the shader's)
+   * with the sun's level bias, as the view's froxels marked their pages (`vsmFroxels`), no bias along a normal. A page
+   * not marked reads coarser, down to the coarse pages (always resident within `shadowDistance`). The virtual-shadow task
+   * ran before this pass (`frameGraph.ts` adds it first), so its state is this frame's. Returns 1 (shadowed) with the
+   * state, else 0.
    */
   private bindVirtualShadow(effect: Effect): number {
     const s = virtualShadowMaterialState(this._frameGraph.scene);
@@ -938,7 +957,7 @@ class VolumetricFogTask extends FrameGraphTask {
       effect.setFloat4("mycoVolVsmPools", 0, 0, 1, 1); // no levels: lit
       return 0;
     }
-    effect.setFloat4("mycoVolVsm", 0, 1.5 * levelTexel(s.coarseLevel), 0, 0);
+    effect.setFloat4("mycoVolVsm", 1, 0, s.sunBias, 0);
     effect.setFloat4("mycoVolVsmPools", 0, s.levels, s.staticColumns, s.compositeColumns);
     effect.setTexture(VSM_RECEIVER_BINDINGS.staticPool, s.staticPool);
     effect.setTexture(VSM_RECEIVER_BINDINGS.compositePool, s.compositePool);
