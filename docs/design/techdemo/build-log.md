@@ -1435,3 +1435,10 @@ After compression: models ≈ 15 MB (23 GLBs, LOD0 decimated: cliffs 120k triang
   moved. Fixed in the caster feed; fog now also marks and reads pages at its froxels' width, as UE 5.7.
 - **`IndoorFog`** now thins only analytic fog (Low): on volumetric tiers the walls shadow the fog, so the scene's Fog
   stays as authored and the door no longer rebakes the sky. Checked at 138 s into the tour on every tier.
+
+### The tavern's indoor fog is an engine component (2026-12-21, ADR 0814)
+- **`techdemo.IndoorFog` is gone.** The tavern's Room Haze node carries `engine.IndoorFog` (`size` 2 × 2 × 2 under the
+  node's scale: the same 13.2 × 3.6 × 11.2 m box, `factor` 0.05). It thins the fog as drawn for a camera inside, where
+  fog is analytic (Low), and leaves the scene's Fog as authored.
+- **No sky rebake at the door on Low.** The bake keeps the authored fog, so Low's indoor ambient light is now the
+  outdoor bake's. Not yet looked at on a GPU.

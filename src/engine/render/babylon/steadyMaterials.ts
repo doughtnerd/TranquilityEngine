@@ -158,8 +158,34 @@ function keep(was: Kept, material: PBRBaseMaterial, mesh: Mesh, subMesh: SubMesh
   return true;
 }
 
-/** The material context the last full bind wrote to (`_mustRebind`'s skip is right only for that one). */
-let boundInto: MaterialContext | null = null;
+/**
+ * The last full bind: what it bound, in which pass of which frame, and the material context it wrote to.
+ * `_mustRebind`'s skip is right for that context, and for one that holds what it holds.
+ */
+const last = { into: null as MaterialContext | null, material: null as PBRBaseMaterial | null, effect: null as Effect | null, frame: -1, render: -1, pass: -1 };
+
+/**
+ * Whether material context `own` already holds what a bind of everything would give it: the last full bind was of the
+ * same material and shader in this pass, and `own` has each texture and sampler the shader declares as that bind's
+ * context has it. A context that is behind (a new environment, a texture loaded since, a draw never bound) differs in
+ * one of them.
+ */
+function upToDate(own: MaterialContext, material: PBRBaseMaterial, effect: Effect, gpu: Gpu, render: number): boolean {
+  const lead = last.into;
+  if (!lead || last.material !== material || last.effect !== effect || last.frame !== gpu.frameId || last.render !== render || last.pass !== gpu.currentRenderPassId) return false;
+  const shader = (effect.getPipelineContext() as unknown as Pipeline | null)?.shaderProcessingContext;
+  if (!shader) return false;
+  const textures = shader.textureNames, samplers = shader.samplerNames;
+  for (let i = 0; i < textures.length; i++) {
+    const name = textures[i]!;
+    if ((own.textures[name]?.texture ?? null) !== (lead.textures[name]?.texture ?? null)) return false;
+  }
+  for (let i = 0; i < samplers.length; i++) {
+    const name = samplers[i]!;
+    if ((own.samplers[name]?.hashCode ?? 0) !== (lead.samplers[name]?.hashCode ?? 0)) return false;
+  }
+  return true;
+}
 
 type Bind = (this: PBRBaseMaterial, world: Matrix, mesh: Mesh, subMesh: SubMesh) => void;
 const materials = PBRBaseMaterial.prototype as unknown as { bindForSubMesh: Bind & { steady?: boolean } };
@@ -172,6 +198,7 @@ if (!bindInFull.steady) {
     const draw = gpu._currentDrawContext;
     const own = gpu._currentMaterialContext;
     if (!gpu.isWebGPU || !effect || !draw || !own || !subMesh.materialDefines) {
+      last.into = null;
       bindInFull.call(this, world, mesh, subMesh);
       return;
     }
@@ -188,10 +215,18 @@ if (!bindInFull.steady) {
     // ADR 0811: Babylon skips the textures and values of a bind whose material and effect are those it bound last
     // (`_mustRebind`), as if the draw's material context were the one that bind wrote to. On WebGPU each draw has its
     // own, so a later draw of a shared material kept the textures of its first bind: after the sky was baked again,
-    // the old map, which then was destroyed. A full bind into another context than the last one writes everything.
-    if (own !== boundInto) subMesh._drawWrapper._forceRebindOnNextCall = true;
+    // the old map, which then was destroyed. A full bind into another context than the last one writes everything,
+    // unless that context holds the same textures already (a run of draws with one material, each frame: Babylon's
+    // skip is then as right as it is with one shared context, and the run's later draws set no texture again).
+    const render = scene.getRenderId();
+    if (own !== last.into && !upToDate(own, this, effect, gpu, render)) subMesh._drawWrapper._forceRebindOnNextCall = true;
     bindInFull.call(this, world, mesh, subMesh);
-    boundInto = own;
+    last.into = own;
+    last.material = this;
+    last.effect = effect;
+    last.frame = gpu.frameId;
+    last.render = render;
+    last.pass = gpu.currentRenderPassId;
     ownView(gpu);
     leadView(scene, mesh, effect, gpu, draw, own);
   };

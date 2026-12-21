@@ -18,6 +18,18 @@ Every field can change each frame (`fog.far = lerp(...)` fades a storm in) witho
 
 A material opts out with `"fog": false` in its `.material.json` (glows, sun discs).
 
+### Indoor fog (0814)
+
+Fog that isn't volumetric has no shadows, so a room fogged like the land around it fills with haze lit by the sun and sky. Add an `IndoorFog` (Create > Effects > Indoor Fog) to the room: while the camera is inside its box, the scene's fog is drawn as if everything were `factor` times as far.
+
+| Field | Meaning |
+| --- | --- |
+| `size` | The box in metres (x, y, z), centred on the node; the node's rotation and scale shape it |
+| `factor` | How much of the scene's fog is left inside, 0 (none) to 1 (all of it) |
+| `blendDistance` | How far inside the box, in metres, the fog has thinned all the way; 0 thins at once on entering |
+
+It applies where fog is analytic: a `Fog` without `volumetric`, or a quality tier without volumetric fog. Volumetric fog is shadowed by the walls and roof, so it needs none of this and is left alone. The `Fog` component's own fields don't change, and neither does the sky's baked lighting, so walking through a door costs nothing. Fog volumes aren't thinned. Where zones overlap, the one that leaves the least fog wins.
+
 ### Fog volumes (0672)
 
 A `FogVolume` (Create > Effects > Fog Volume) is local fog: a mist bank, a cloud around a ghost ship, smoke filling a room. It's an ellipsoid of fog worked out exactly along each pixel's view ray, so it costs the same few operations a pixel however thick it is or wherever the camera is, unlike a pile of overlapping fog particles. It fogs everything distance and height fog do (lit and unlit materials, sprites, water, particles, the skybox), after them, and doesn't need a `Fog` component.

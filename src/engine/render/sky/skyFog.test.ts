@@ -32,6 +32,12 @@ describe("the sky's fog", () => {
     expect(skyFog(fog({ heightFog: false }), null, 12)!.height).toBeNull();
   });
 
+  it("thins its height fog by the share a view keeps (a camera in an IndoorFog, ADR 0814); a bake keeps it all", () => {
+    const outside = skyFog(fog(), null, 0)!, inside = skyFog(fog(), null, 0, 0.05)!;
+    expect(inside.height!.density).toBeCloseTo(outside.height!.density * 0.05, 12);
+    expect([inside.height!.falloff, inside.amount, inside.color]).toEqual([outside.height!.falloff, outside.amount, outside.color]);
+  });
+
   it("changes when any number moves by more than the tolerance, so the sky rebakes", () => {
     const a = skyFog(fog({ colorMode: "lit" }), [1000, 1000, 1000], 0);
     expect(skyFogChanged(a, skyFog(fog({ colorMode: "lit" }), [1005, 1000, 1000], 0))).toBe(false);

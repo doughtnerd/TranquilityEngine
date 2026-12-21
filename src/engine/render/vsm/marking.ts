@@ -15,8 +15,9 @@
  * **`MARK_FROXELS`** (per view with a volumetric fog grid, after `MARK`; ADR 0812, as Unreal's page marking from
  * froxels): one invocation a froxel column, 8 × 8 a workgroup. The column's furthest surface among its centre and
  * corners (or the grid's end where any of them sees no surface) bounds it; every slice in front of that, at its near and
- * far depth (`vsmSliceDepth`), requests the sun's page under the column's centre at the level of the froxel's width there
- * (`vsmFroxelFootprint`), skipping a request equal to the column's last. The fog's lookup asks for the same level, so it
+ * far depth (`vsmSliceAt`: each boundary between slices once, as one slice's far depth is the next's near), requests the
+ * sun's page under the column's centre at the level of the froxel's width there (`vsmFroxelFootprint`), skipping a
+ * request equal to the column's last. The fog's lookup asks for the same level, so it
  * reads pages as fine as its froxels instead of the coarse level's.
  *
  * **`COARSE`** (once a frame, before the views): a workgroup a map; the sun level `coarseLevel` requests its 8 × 8
@@ -212,20 +213,23 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (open) { bound = params.froxelEnd; }
   let nx = 2.0 * (f32(id.x) + 0.5) / columns - 1.0;
   let ny = 2.0 * (f32(id.y) + 0.5) / rows - 1.0;
-  let slices = f32(params.froxelSlices);
+  // Each slice's near and far depth is a boundary between slices, and a slice's far one is the next's near: the walk
+  // visits every boundary once (boundary b closes slice b − 1), with the grid's part of the depth worked out once.
+  let scale = vsmSliceScale(f32(params.froxelSlices), params.froxelStart, params.froxelEnd, params.froxelDistribution);
   var last = VSM_NONE;
-  for (var s = 0u; s < params.froxelSlices; s++) {
-    let near = vsmSliceDepth(f32(s), slices, params.froxelStart, params.froxelEnd, params.froxelDistribution);
+  var near = vsmSliceAt(0.0, params.froxelStart, params.froxelDistribution, scale);
+  var z = near;
+  for (var b = 0u; b <= params.froxelSlices; b++) {
+    // \`near\`: where the slice this boundary closes starts (the first boundary: the slice it opens).
     if (near > bound) { break; }
-    for (var e = 0u; e < 2u; e++) {
-      let z = vsmSliceDepth(f32(s + e), slices, params.froxelStart, params.froxelEnd, params.froxelDistribution);
-      let world = (params.toWorld * vec4f(vsmForward(z, nx, params.rayX), vsmForward(z, ny, params.rayY), z, 1.0)).xyz;
-      let entry = froxelSunEntry(world, vsmFroxelFootprint(z, params.rayX, columns));
-      if (entry != VSM_NONE && entry != last) {
-        vsmRequest(entry);
-        last = entry;
-      }
+    let world = (params.toWorld * vec4f(vsmForward(z, nx, params.rayX), vsmForward(z, ny, params.rayY), z, 1.0)).xyz;
+    let entry = froxelSunEntry(world, vsmFroxelFootprint(z, params.rayX, columns));
+    if (entry != VSM_NONE && entry != last) {
+      vsmRequest(entry);
+      last = entry;
     }
+    near = z;
+    z = vsmSliceAt(f32(b + 1u), params.froxelStart, params.froxelDistribution, scale);
   }
 }
 `,

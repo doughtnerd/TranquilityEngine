@@ -62,7 +62,7 @@ import { createVirtualShadows, type VirtualShadows, type VsmCounters, type VsmLo
 import { LOCAL_MAX_RANGE, VsmLocalLights, VsmLocalMaps, VsmViewLocals } from "../vsm/locals";
 import { OriginFollower } from "../renderOrigin";
 import { sceneOrigin } from "./sceneRenderSpace";
-import { LOCAL_POSE } from "../vsm/pageMath";
+import { coarseLevel, LOCAL_POSE } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster, type VsmRenderEncoder } from "../vsm/raster";
 import { VsmCasterFeed, type VsmClusteredCasters } from "./virtualShadowCasters";
@@ -265,7 +265,7 @@ class SceneShadows {
     this.shadows = createVirtualShadows(device, commands, { tier, capacities: { localLights: LOCAL_LIGHTS, casters: 65536, dirty: 4096, bins: 1024, views: VIEWS, tiles: 65536 }, renderOrigin: () => sceneOrigin(scene) });
     this.raster = new VsmRaster(device, this.shadows, { tier, bins: 1024, clipDistances: !!device.features?.has("clip-distances") });
     this.projection = new VsmProjection(device, this.shadows, this.raster, { tier, views: VIEWS });
-    this.feed = new VsmCasterFeed(this.shadows, this.raster, device);
+    this.feed = new VsmCasterFeed(this.shadows, this.raster, device, () => sceneOrigin(scene));
     this.sunState.bounds = this.feed.bounds;
     this.pages = new VsmPages(this.shadows, this.raster, (encoder, view) => this.encodeCasters(encoder, view));
     void Promise.all([this.shadows.compiled, this.raster.compiled, this.projection.compiled]).then((e) => {
@@ -295,6 +295,7 @@ class SceneShadows {
       sunBias: tier.lodBias,
       normalBias: VSM_NORMAL_BIAS,
       lightBias: 0,
+      coarseLevel: tier.lastLevel,
       mask: (camera) => views.get(camera)?.mask ?? null,
       footprint: (camera, out) => {
         const v = views.get(camera);
@@ -375,6 +376,8 @@ class SceneShadows {
     (this.material as { sunBias: number }).sunBias = this.tier.lodBias + this.shadows.lodBias;
     const localBias = this.tier.localLodBias + this.shadows.lodBias;
     if (this.material.localBias !== localBias) (this.material as { localBias: number }).localBias = localBias;
+    // Volumetric fog goes to the coarse level, the one marking keeps resident, where a froxel's page is missing.
+    (this.material as { coarseLevel: number }).coarseLevel = coarseLevel(r.shadowDistance, this.tier.firstLevel, this.tier.lastLevel);
   }
 
   private readonly lights = new VsmLocalLights();

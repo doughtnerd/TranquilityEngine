@@ -45,6 +45,8 @@ interface Draw {
 let engine: Engine;
 let scene: Scene;
 let binds: number;
+/** How many textures the shaders were given (`Effect.setTexture`). */
+let textureSets = 0;
 let uploaded: Map<unknown, Float32Array>;
 let frame: number;
 let viewBlock: Block;
@@ -59,7 +61,7 @@ function blockOf(label: string, values: Record<string, number>): Block {
 /** A compiled shader whose own block holds `values`, and which reads the fog's colour of the view, written by name as WebGPU's pipeline context does. */
 function shader(values: Record<string, number>, defines = "#define FOG", textureNames: string[] = []) {
   const block = blockOf("LeftOver", values);
-  const pipeline = { uniformBuffer: block, viewBuffer: viewBlock, shaderProcessingContext: { textureNames } };
+  const pipeline = { uniformBuffer: block, viewBuffer: viewBlock, shaderProcessingContext: { textureNames, samplerNames: [] } };
   const write = (name: string, v: number[]) => {
     if (name in values) block.updateUniform(name, v, values[name]!);
     else if (name in VIEW) viewBlock.updateUniform(name, v, VIEW[name]!);
@@ -77,6 +79,7 @@ function shader(values: Record<string, number>, defines = "#define FOG", texture
     setTexture: (n: string, t: unknown) => {
       const own = (engine as unknown as { _currentMaterialContext?: { textures: Record<string, unknown> } })._currentMaterialContext;
       if (own) own.textures[n] = { texture: t };
+      textureSets++;
     },
   };
   // Babylon sets many values a small shader doesn't have.
@@ -162,6 +165,17 @@ beforeEach(() => {
   viewBlock = blockOf("viewValues", VIEW);
 });
 afterEach(() => engine.dispose());
+
+/** A cube map for the scene's environment. */
+const environment = (name: string) => {
+  const t = new BaseTexture(scene);
+  t.name = name;
+  t.coordinatesMode = Texture.CUBIC_MODE;
+  return t;
+};
+
+/** The environment draw `t`'s own material context holds. */
+const bound = (t: Thing) => (t.own.textures as Record<string, { texture: unknown } | undefined>).reflectionSampler?.texture;
 
 /** Draws until every value is known to be steady. */
 const settle = (...things: Thing[]) => {
@@ -289,22 +303,52 @@ describe("kept materials (ADR 0735)", () => {
   it("binds a new environment into every draw's own textures, though the draws share their material", () => {
     // ADR 0811: a sky baked again (the fog thinning indoors) swapped the environment; only the first draw of each
     // material got the new map, the others kept drawing with the old one once it was destroyed.
-    const s = shader(VALUES);
+    const s = shader(VALUES, undefined, ["reflectionSampler"]);
     const a = thing(s, "a"), b = thing(s, "b"), c = thing(s, "c");
     share(a, b, c);
-    const environment = (name: string) => {
-      const t = new BaseTexture(scene);
-      t.name = name;
-      t.coordinatesMode = Texture.CUBIC_MODE;
-      return t;
-    };
     scene.environmentTexture = environment("first bake");
     settle(a, b, c);
     const next = (scene.environmentTexture = environment("second bake"));
     pass(a, b, c);
     pass(a, b, c);
-    const bound = (t: Thing) => (t.own.textures as Record<string, { texture: unknown } | undefined>).reflectionSampler?.texture;
     expect([bound(a), bound(b), bound(c)]).toEqual([next, next, next]);
+  });
+
+  it("sets a shared material's textures once a pass while its draws hold them, and into each draw again when one changes", () => {
+    // Draws that are bound every frame (their shader has a value nobody vouches for), one material between them.
+    const s = shader({ ...VALUES, somethingNew: 4 }, undefined, ["reflectionSampler"]);
+    const a = thing(s, "a"), b = thing(s, "b"), c = thing(s, "c");
+    share(a, b, c);
+    const first = (scene.environmentTexture = environment("first bake"));
+    settle(a, b, c);
+    const setsIn = (...things: Thing[]) => {
+      textureSets = 0;
+      const p = pass(...things);
+      return [p.binds, textureSets];
+    };
+    // Each is bound, but only the first writes the textures: the others' own contexts hold the same ones.
+    const [binds, lead] = setsIn(a, b, c);
+    expect(binds).toBe(3);
+    expect(lead).toBeGreaterThan(0);
+    expect(setsIn(a)).toEqual([1, lead]);
+    expect([bound(a), bound(b), bound(c)]).toEqual([first, first, first]);
+    // A new environment: every draw's context is behind the first one's, so each is written.
+    const next = (scene.environmentTexture = environment("second bake"));
+    expect(setsIn(a, b, c)).toEqual([3, 3 * lead]);
+    expect([bound(a), bound(b), bound(c)]).toEqual([next, next, next]);
+    expect(setsIn(a, b, c)).toEqual([3, lead]);
+    // A draw that joins holds nothing yet: it is written too.
+    const d = thing(s, "d");
+    share(a, d);
+    expect(setsIn(a, b, d, c)).toEqual([4, 2 * lead]);
+    expect(bound(d)).toBe(next);
+    // A material's own values still reach every draw's buffer (they aren't textures).
+    a.material.albedoColor = new Color3(0.2, 0.4, 0.6);
+    const p = pass(a, b, c);
+    expect([p.read(1, "vAlbedoColor"), p.read(2, "vAlbedoColor")]).toEqual([
+      [0.2, 0.4, 0.6],
+      [0.2, 0.4, 0.6],
+    ]);
   });
 
   it("uploads values that are those the pass's first draw has", () => {

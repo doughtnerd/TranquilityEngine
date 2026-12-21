@@ -7,7 +7,7 @@ import { Vector3 as BVector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { World } from "../core/World";
-import { Assets, Color, Engine, Fog, FogVolume, GameObject, Graphics, Light, ReflectionProbe, SceneManager, Vector3 } from "../index";
+import { Assets, Color, Engine, Fog, FogVolume, GameObject, Graphics, IndoorFog, Light, ReflectionProbe, SceneManager, Vector3 } from "../index";
 import { Tilemap } from "../../plugins/tilemaps/runtime/Tilemap";
 import { ParticleSystem } from "../render/components";
 import { WaterSurface } from "../render/water/WaterSurface";
@@ -163,6 +163,62 @@ describe("render feature adapters (ADR 0130)", () => {
     fog.dispose();
   });
 
+  it("fog thins for a camera inside an IndoorFog as if everything were that much nearer, and leaves the Fog as authored (ADR 0814)", async () => {
+    const { FreeCamera } = await import("@babylonjs/core/Cameras/freeCamera.js");
+    const { PBRMaterial } = await import("@babylonjs/core/Materials/PBR/pbrMaterial.js");
+    const fog = new FogFeature({ scene, lighting: { contribute: () => {} } });
+    const camera = new FreeCamera("eye", new BVector3(0, 1, 0), scene);
+    const view: FeatureSyncContext = { ...ctx, viewCamera: camera };
+    const f = GameObject.create("fog").addBehavior(Fog, { mode: "exponential", density: 0.1, heightFog: true, heightFogDensity: 0.02 });
+    const room = GameObject.create("room");
+    room.transform!.position = [20, 1, 0];
+    room.transform!.scale = [5, 2, 4]; // a 2 m cube scaled to 10 × 4 × 8
+    const zone = room.addBehavior(IndoorFog, { size: new Vector3(2, 2, 2), factor: 0.25 });
+    engine.step(1 / 60);
+    // The height fog's density as a material binds it.
+    const plugin = new PBRMaterial("m", scene).pluginManager!.getPlugin("MycoHeightFog") as unknown as { bindForSubMesh(ubo: unknown, s: unknown, engine: unknown, subMesh: unknown): void };
+    const drawn = { effect: { defines: "#define MYCO_HEIGHT_FOG" } };
+    const heightDensity = () => {
+      let density = -1;
+      plugin.bindForSubMesh({ updateFloat4: (n: string, x: number) => n === "mycoHeightFog" && (density = x), updateFloat3() {}, updateColor3() {}, updateFloatArray() {}, updateVector3() {}, updateFloat() {} }, scene, scene.getEngine(), drawn);
+      return density;
+    };
+    const at = (x: number) => {
+      camera.position.x = x;
+      fog.sync(World.require(), view);
+      return scene.fogDensity * Math.sqrt(2.2); // ADR 0708's power undone: the Fog's own density
+    };
+    expect(at(0)).toBeCloseTo(0.1, 9);
+    expect(heightDensity()).toBeCloseTo(0.02, 9);
+    expect(at(16)).toBeCloseTo(0.025, 9); // inside (x 15 … 25)
+    expect(heightDensity()).toBeCloseTo(0.005, 9);
+    expect([f.density, f.heightFogDensity]).toEqual([0.1, 0.02]);
+    expect(at(26)).toBeCloseTo(0.1, 9);
+    // Two metres of blend: half way in a metre from the wall.
+    zone.blendDistance = 2;
+    expect(at(16)).toBeCloseTo(0.1 * (1 - 0.5 * 0.75), 9);
+    zone.blendDistance = 0;
+    // Linear fog reaches that much further.
+    f.mode = "linear";
+    f.near = 10;
+    f.far = 100;
+    at(16);
+    expect([scene.fogStart, scene.fogEnd]).toEqual([40, 400]);
+    at(0);
+    expect([scene.fogStart, scene.fogEnd]).toEqual([10, 100]);
+    // No fog left inside: none drawn, and nothing divides by zero.
+    zone.factor = 0;
+    f.mode = "exponential";
+    expect(at(16)).toBe(0);
+    f.mode = "linear";
+    at(16);
+    expect(Number.isFinite(scene.fogStart) && scene.fogEnd > scene.fogStart).toBe(true);
+    zone.enabled = false;
+    at(16);
+    expect([scene.fogStart, scene.fogEnd]).toEqual([10, 100]);
+    fog.dispose();
+  });
+
   it("probes release frees a probe's capture now", () => {
     const probes = new BabylonProbes(scene);
     const feature = new ProbesFeature(probes, { reflecting: () => 3 });
@@ -206,7 +262,7 @@ describe("render feature adapters (ADR 0130)", () => {
 
   it("each spec declares its phase, types and loading", () => {
     expect(TILEMAPS_SPEC).toMatchObject({ name: "tilemaps", phase: "content", types: [Tilemap], lazy: false });
-    expect(FOG_SPEC).toMatchObject({ phase: "lighting", types: [Fog, FogVolume], lazy: false });
+    expect(FOG_SPEC).toMatchObject({ phase: "lighting", types: [Fog, FogVolume, IndoorFog], lazy: false });
     expect(PROBES_SPEC).toMatchObject({ phase: "capture", types: [ReflectionProbe], lazy: false });
     expect(WATER_SPEC).toMatchObject({ name: "water", phase: "surfaces", types: [WaterSurface], lazy: true });
     expect(PARTICLES_SPEC).toMatchObject({ name: "particles", phase: "effects", types: [ParticleSystem], lazy: true, holdsFirstFrame: false });

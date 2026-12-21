@@ -22,6 +22,7 @@ import { writeHlodProxyEntry } from "../../models/hlod/proxyFile";
 import { cellKey, cellKeyText } from "../../scene/partition/grid";
 import type { PartitionHlodSetup } from "../../scene/partition/ports";
 import { HlodProxyView } from "../hlod/proxies";
+import type { RenderOriginFrame } from "../renderOrigin";
 import { levelTexel } from "../vsm/pageMath";
 import { BabylonHlodProxies } from "./hlodProxies";
 
@@ -63,12 +64,12 @@ function fakeShadows() {
   return { shadows, rows, bins, sets: () => sets };
 }
 
-function setup() {
+function setup(renderOrigin?: () => RenderOriginFrame) {
   const engine = new BufferedNullEngine();
   const scene = new Scene(engine);
   const core = fakeShadows();
   const raster = new Map<number, VsmRasterBin>();
-  const feed0 = new VsmCasterFeed(core.shadows, { setBin: (bin, draw) => void (draw ? raster.set(bin, draw) : raster.delete(bin)) }, { createSampler: () => ({ label: "sampler" }) });
+  const feed0 = new VsmCasterFeed(core.shadows, { setBin: (bin, draw) => void (draw ? raster.set(bin, draw) : raster.delete(bin)) }, { createSampler: () => ({ label: "sampler" }) }, renderOrigin);
   // Each update is a frame: Babylon keeps a world matrix computed in the same render.
   const feed = {
     update: (meshes: readonly AbstractMesh[], eye?: Vector3, movesDistance?: number, clusters: VsmClusteredCasters | null = null) => (scene.incrementRenderId(), feed0.update(meshes, eye, movesDistance, clusters)),
@@ -294,6 +295,118 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
     markThinInstancesChanged(shell);
     for (let f = 0; f <= 2 * CASCADE_SETTLE_FRAMES; f++) feed.update([shell]);
     expect(pools()).toEqual(["0:false:static", "3:false:static", "6:false:static"]);
+  });
+
+  it("sets nothing while a caster whose vertices move stands still: it is a mover whatever its rows hold", () => {
+    const { engine, scene, feed, rows, sets } = setup();
+    const body = CreateBox("body", { size: 1 }, scene);
+    body.setVerticesBuffer(new VertexBuffer(engine, engine.createVertexBuffer(), VertexBuffer.PositionKind, { updatable: true, stride: 48, offset: 0, size: 3, type: VertexBuffer.FLOAT, useBytes: true }));
+    feed.update([body]);
+    const before = sets();
+    for (let f = 0; f < 3 * CASCADE_SETTLE_FRAMES; f++) feed.update([body]);
+    expect(sets()).toBe(before);
+    expect([...rows.values()][0]!.mover).toBe(true);
+    // It walks: its row follows it, still a mover.
+    body.position.x = 2;
+    feed.update([body]);
+    expect(sets()).toBe(before + 1);
+    expect([...rows.values()][0]!).toMatchObject({ mover: true });
+    expect([...rows.values()][0]!.world[12]).toBe(2);
+  });
+
+  it("sets only the instance that settles while it settles: once, when it is still again", () => {
+    const { scene, feed, rows, sets } = setup();
+    const shell = CreateBox("shell", { size: 1 }, scene);
+    const matrices = new Float32Array(16 * 64);
+    for (let i = 0; i < 64; i++) Matrix.Translation(i * 3, 0, 0).copyToArray(matrices, i * 16);
+    shell.thinInstanceSetBuffer("matrix", matrices, 16);
+    feed.update([shell]);
+    Matrix.Translation(3, 0.5, 0).copyToArray(matrices, 16);
+    shell.thinInstanceBufferUpdated("matrix");
+    markThinInstancesChanged(shell);
+    feed.update([shell]);
+    const moved = [...rows.values()].filter((r) => r.mover);
+    expect(moved.map((r) => r.world[12])).toEqual([3]);
+    const before = sets();
+    let frames = 0;
+    while ([...rows.values()].some((r) => r.mover) && frames < 10000) {
+      expect(sets()).toBe(before);
+      feed.update([shell]);
+      frames++;
+    }
+    expect(frames).toBe(2 * CASCADE_SETTLE_FRAMES);
+    expect(sets()).toBe(before + 1);
+    for (let f = 0; f < 5; f++) feed.update([shell]);
+    expect(sets()).toBe(before + 1);
+  });
+
+  it("moves its rows with the render origin: a caster the rebase moved with the space is no mover, one it left behind is (ADR 0786 §3.2)", () => {
+    const origin = { x: 0, y: 0, z: 0, rebased: false, dx: 0, dy: 0, dz: 0, epoch: 0 };
+    const { scene, feed, rows } = setup(() => origin);
+    const house = CreateBox("house", { size: 1 }, scene);
+    house.position.set(1000.3, 0, 7.7);
+    const fence = CreateBox("fence", { size: 1 }, scene);
+    const matrices = new Float32Array(32);
+    Matrix.Translation(1000.1, 0, 0).copyToArray(matrices, 0);
+    Matrix.Translation(1003.3, 0, 0).copyToArray(matrices, 16);
+    fence.thinInstanceSetBuffer("matrix", matrices, 16);
+    const stray = CreateBox("stray", { size: 1 }, scene);
+    stray.position.x = 5;
+    const meshes = [house, fence, stray];
+    feed.update(meshes);
+    // The origin moves 1,024 m along x: what the space carries is placed again 1,024 m back (rounded anew).
+    Object.assign(origin, { x: 1024, rebased: true, dx: 1024, epoch: 1 });
+    house.position.x = 1000.3 - 1024;
+    Matrix.Translation(1000.1 - 1024, 0, 0).copyToArray(matrices, 0);
+    Matrix.Translation(1003.3 - 1024, 0, 0).copyToArray(matrices, 16);
+    fence.thinInstanceBufferUpdated("matrix");
+    markThinInstancesChanged(fence);
+    feed.update(meshes);
+    const at = (x: number) => [...rows.values()].find((r) => Math.abs(r.world[12]! - x) < 0.01)!;
+    expect([at(1000.3 - 1024).mover, at(1000.1 - 1024).mover, at(1003.3 - 1024).mover]).toEqual([false, false, false]);
+    expect(at(1000.3 - 1024).world[12]).toBe(Math.fround(1000.3 - 1024));
+    expect(at(1000.3 - 1024).boxMin[0]).toBe(Math.fround(Math.fround(1000.3 - 1024) - 0.5));
+    // The stray kept its render-space place, so it moved 1,024 m in the world.
+    expect(at(5).mover).toBe(true);
+    expect(feed.bounds.slice(0, 1)[0]).toBeCloseTo(1000.1 - 1024 - 0.5, 3);
+    // And nothing moves after: the rows hold the new space's values.
+    Object.assign(origin, { rebased: false, dx: 0 });
+    feed.update(meshes);
+    expect([at(1000.3 - 1024).mover, at(1000.1 - 1024).mover]).toEqual([false, false]);
+  });
+
+  it("keeps the casters of the instances still there when a batch's count changes, wherever they now sit in the buffer", () => {
+    const { scene, feed, rows } = setup();
+    const shell = CreateBox("shell", { size: 1 }, scene);
+    const fill = (xs: readonly number[]): void => {
+      const matrices = new Float32Array(xs.length * 16);
+      for (let i = 0; i < xs.length; i++) Matrix.Translation(xs[i]!, 0, 0).copyToArray(matrices, i * 16);
+      shell.thinInstanceSetBuffer("matrix", matrices, 16);
+      markThinInstancesChanged(shell);
+    };
+    const ids = () => new Map([...rows].map(([id, r]) => [r.world[12], id]));
+    fill([0, 3, 6, 9]);
+    feed.update([shell]);
+    const first = ids();
+    expect([...first.keys()].sort((a, b) => a! - b!)).toEqual([0, 3, 6, 9]);
+    // The member at 3 leaves: the ones after it move up the buffer, and stay the casters they were.
+    fill([0, 6, 9]);
+    feed.update([shell]);
+    expect(ids()).toEqual(new Map([[0, first.get(0)], [6, first.get(6)], [9, first.get(9)]]));
+    expect([...rows.values()].map((r) => r.mover)).toEqual([false, false, false]);
+    // One joins in the middle and one at the end: new casters, a first sight each (no mover), the rest as they were.
+    fill([0, 4, 6, 9, 12]);
+    feed.update([shell]);
+    const last = ids();
+    expect([last.get(0), last.get(6), last.get(9)]).toEqual([first.get(0), first.get(6), first.get(9)]);
+    expect(new Set(last.values()).size).toBe(5);
+    expect([...rows.values()].map((r) => r.mover)).toEqual([false, false, false, false, false]);
+    expect(feed.binCount).toBe(1);
+    // Its casters and its bin go with it, however many times its count changed.
+    shell.dispose();
+    feed.update([]);
+    expect(rows.size).toBe(0);
+    expect(feed.binCount).toBe(0);
   });
 
   it("hides the rows of instances that cast through clusters while the cluster casters draw, and shows them again after (0781 §7, T25)", () => {

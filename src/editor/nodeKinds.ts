@@ -9,7 +9,7 @@ import { WATER_PRESET } from "../engine/render/water/gerstner";
 import { OTHER_CATEGORY } from "./menuCategories";
 
 /** The editor's own node kinds. */
-export type NewNodeKind = "empty" | "sprite" | "camera" | Shape3D | `${LightKind}-light` | "fog" | "fog-volume" | "reflection-probe" | "planar-reflection-probe" | "lens-flare" | "water" | "ui-view";
+export type NewNodeKind = "empty" | "sprite" | "camera" | Shape3D | `${LightKind}-light` | "fog" | "fog-volume" | "indoor-fog" | "reflection-probe" | "planar-reflection-probe" | "lens-flare" | "water" | "ui-view";
 /** A built-in node kind, or the id of a plugin's Hierarchy create entry (ADR 0146). */
 export type NodeKind = NewNodeKind | (string & {});
 type Shape3D = "cube" | "sphere" | "capsule" | "cylinder" | "plane";
@@ -45,6 +45,7 @@ const NEW_NODE_KINDS: readonly (CreatableKind & { kind: NewNodeKind })[] = [
   { kind: "area-light", label: "Area Light", name: "Area Light", category: "Light" }, // ADR 0688
   { kind: "fog", label: "Fog", name: "Fog", category: "Effects" },
   { kind: "fog-volume", label: "Fog Volume", name: "Fog Volume", category: "Effects" },
+  { kind: "indoor-fog", label: "Indoor Fog", name: "Indoor Fog", category: "Effects" },
   { kind: "reflection-probe", label: "Reflection Probe", name: "Reflection Probe", category: "Light" },
   { kind: "planar-reflection-probe", label: "Planar Reflection Probe", name: "Planar Reflection Probe", category: "Light" }, // ADR 0785 §1
   { kind: "lens-flare", label: "Lens Flare", name: "Lens Flare", category: "Light" }, // ADR 0785 §4.2
@@ -123,6 +124,8 @@ export function kindTemplate(kind: NodeKind, position: Vec3, topLevel: boolean, 
       return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.Fog", data: {} }] };
     case "fog-volume":
       return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.FogVolume", data: {} }] };
+    case "indoor-fog":
+      return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.IndoorFog", data: {} }] };
     case "reflection-probe":
       return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.ReflectionProbe", data: {} }] };
     case "planar-reflection-probe":

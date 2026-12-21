@@ -12,8 +12,9 @@ type SkyFogInput = Pick<Fog, "color" | "colorMode" | "affectsSkybox" | "skyboxFo
 /**
  * The sky's fog for `fog` (null: none), seen from `eyeHeight` metres (the World's y; null: the height fog's base).
  * `light` is the light reaching the fog (`fogLight`, linear rgb), which a lit Fog's colour tints; unused by a constant one.
+ * `share` is how much of the height fog's density the view keeps (ADR 0814: a camera in an IndoorFog), 1 for a bake.
  */
-export function skyFog(fog: SkyFogInput | null, light: ArrayLike<number> | null, eyeHeight: number | null): SkyFrame["fog"] {
+export function skyFog(fog: SkyFogInput | null, light: ArrayLike<number> | null, eyeHeight: number | null, share = 1): SkyFrame["fog"] {
   if (!fog) return null;
   const lit = fog.colorMode === "lit" && light ? light : null;
   const above = (eyeHeight ?? fog.heightFogBase) - fog.heightFogBase;
@@ -22,7 +23,7 @@ export function skyFog(fog: SkyFogInput | null, light: ArrayLike<number> | null,
     amount: fog.affectsSkybox ? Math.min(1, Math.max(0, fog.skyboxFog)) : 0,
     lit: !!lit,
     // ADR 0729: height fog fogs the sky by its optical depth from the eye.
-    height: fog.heightFog ? { density: Math.max(0, fog.heightFogDensity) * Math.exp(-Math.max(0, fog.heightFogFalloff) * above), falloff: fog.heightFogFalloff } : null,
+    height: fog.heightFog ? { density: Math.max(0, fog.heightFogDensity) * share * Math.exp(-Math.max(0, fog.heightFogFalloff) * above), falloff: fog.heightFogFalloff } : null,
   };
 }
 

@@ -15,13 +15,14 @@ import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { World } from "../../core/World";
 import { Graphics } from "../Graphics";
-import { Fog, FogVolume, Light } from "../components";
+import { Fog, FogVolume, IndoorFog, Light } from "../components";
 import { worldSun } from "../sunLight";
 import { froxelQuality } from "../volumetricGrid";
 import { FOG_VOLUME_MAX, fogVolumeLimit, fogVolumeShape, selectFogVolumes, type FogVolumeBounds } from "../fogVolumes";
 import type { RenderFeatureSpec } from "../renderFeatures";
 import type { BabylonFeature, FeatureSyncContext } from "./feature";
 import { fogLight, fogSunShare } from "./fogLight";
+import { indoorFogShareFor, volumetricFogRuns } from "./indoorFogShare";
 import { setFogVolumes, setHeightFog, type FogVolumeState } from "./heightFog";
 import type { LightingContributions } from "./lighting";
 import { hasSceneFrame } from "./sceneDepthRegistry";
@@ -48,8 +49,8 @@ export interface FogHost {
   readonly lighting: LightingContributions;
 }
 
-/** The fog's spec: core, eager, owns Fog and FogVolume. No `after`: it only contributes to the lighting rig (ADR 0252). */
-export const FOG_SPEC: RenderFeatureSpec = { name: "fog", phase: "lighting", types: [Fog, FogVolume], lazy: false };
+/** The fog's spec: core, eager, owns Fog, FogVolume and IndoorFog. No `after`: it only contributes to the lighting rig (ADR 0252). */
+export const FOG_SPEC: RenderFeatureSpec = { name: "fog", phase: "lighting", types: [Fog, FogVolume, IndoorFog], lazy: false };
 
 /** A FogVolume gathered this frame: its bounds for the choice, its shape and look for the shaders. */
 interface Gathered extends FogVolumeBounds, FogVolumeState {
@@ -122,8 +123,9 @@ export class FogFeature implements BabylonFeature {
     // ADR 0701: in the `lit` colour mode, analytic fog's colours tint the light reaching the fog.
     const light = fog?.colorMode === "lit" ? (fogLight(s, this.light), this.light) : null;
     // ADR 0712: volumes marked volumetric-only are left out unless volumetric fog runs this frame (as syncVolumetric decides).
-    const volumetric = !!fog?.volumetric && !!froxelQuality(Graphics.tier.volumetricFog ?? "off") && hasSceneFrame(s);
-    this.syncVolumes(world, ctx?.viewCamera ?? (s.activeCamera as TargetCamera | null), light, volumetric);
+    const volumetric = volumetricFogRuns(s, fog);
+    const camera = ctx?.viewCamera ?? (s.activeCamera as TargetCamera | null);
+    this.syncVolumes(world, camera, light, volumetric);
     if (!fog) {
       s.fogMode = BabylonScene.FOGMODE_NONE;
       this.skyFogState = null;
@@ -139,9 +141,13 @@ export class FogFeature implements BabylonFeature {
     // factor to the power 2.2 (gamma-era). Hand it the sRGB form of the linear colour, and an exponential-squared
     // density that undoes the power, so PBR surfaces fog to exactly the colour and amount the Fog asks for.
     linear.toGammaSpaceToRef(s.fogColor, s.getEngine().useExactSrgbConversions);
-    s.fogDensity = Math.max(0, fog.density) / (exp ? PBR_FOG_POWER_SQRT : 1);
-    s.fogStart = Math.max(0, fog.near);
-    s.fogEnd = Math.max(s.fogStart + 1e-3, fog.far);
+    // ADR 0814: a camera in an IndoorFog sees analytic fog as if everything were `share` times as far: that share of
+    // an exponential or height fog's density, and a linear fog's distances that much longer.
+    const share = volumetric ? 1 : indoorFogShareFor(world, s, fog, camera);
+    const reach = 1 / Math.max(share, 1e-6);
+    s.fogDensity = (Math.max(0, fog.density) * share) / (exp ? PBR_FOG_POWER_SQRT : 1);
+    s.fogStart = Math.max(0, fog.near) * reach;
+    s.fogEnd = Math.max(s.fogStart + 1e-3, fog.far * reach);
     const amount = fog.affectsSkybox ? Math.min(1, Math.max(0, fog.skyboxFog)) : 0;
     if (amount <= 0) this.skyFogState = null;
     else {
@@ -153,7 +159,7 @@ export class FogFeature implements BabylonFeature {
     // Height fog (ADR 0110): in the same linear colour as distance fog.
     const hf = HEIGHT_FOG_SCRATCH;
     hf.on = fog.heightFog;
-    hf.density = Math.max(0, fog.heightFogDensity);
+    hf.density = Math.max(0, fog.heightFogDensity) * share;
     hf.base = fog.heightFogBase;
     hf.falloff = Math.max(1e-4, fog.heightFogFalloff);
     hf.color[0] = linear.r;
@@ -172,7 +178,7 @@ export class FogFeature implements BabylonFeature {
       hf.anisotropy = fog.anisotropy;
     }
     setHeightFog(s, hf);
-    this.syncVolumetric(world, fog, ctx?.viewCamera ?? (s.activeCamera as TargetCamera | null));
+    this.syncVolumetric(world, fog, camera);
   }
 
   /**

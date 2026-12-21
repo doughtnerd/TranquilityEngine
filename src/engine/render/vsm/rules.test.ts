@@ -59,6 +59,10 @@ describe("marking rules (ADR 0782 §2)", () => {
   it("puts a froxel slice where volumetric fog's grid does, and spans a froxel's column at its depth (ADR 0812)", () => {
     const slice = fn("vsmSliceDepth") as (w: number, slices: number, start: number, end: number, distribution: number) => number;
     for (const w of [0, 0.5, 17, 64, 127.5, 128]) expect(slice(w, 128, 0.1, 180, DEPTH_DISTRIBUTION_SCALE)).toBeCloseTo(sliceDepth(w, 128, 0.1, 180), 4);
+    // The same depth from the grid's scale worked out once (a column's walk over its slices).
+    const scale = (fn("vsmSliceScale") as (slices: number, start: number, end: number, distribution: number) => number)(128, 0.1, 180, DEPTH_DISTRIBUTION_SCALE);
+    const at = fn("vsmSliceAt") as (w: number, start: number, distribution: number, scale: number) => number;
+    for (const w of [0, 0.5, 17, 64, 127.5, 128]) expect(at(w, 0.1, DEPTH_DISTRIBUTION_SCALE, scale)).toBe(slice(w, 128, 0.1, 180, DEPTH_DISTRIBUTION_SCALE));
     const froxel = fn("vsmFroxelFootprint") as (z: number, k: number[], columns: number) => number;
     // A symmetric 90° perspective (x = z·n): 20 m across at depth 10, so 0.125 m a column of 160.
     expect(froxel(10, [0, 1, 0, 0], 160)).toBeCloseTo(0.125, 9);

@@ -37,7 +37,7 @@ describe("the Hierarchy's Create menu (ADR 0146)", () => {
     // In the Create tree's submenus (ADR 0383): Tilemap under 2D, Particle System under Effects.
     const submenu = (name: string) => nodeCreateTree((_, label) => ({ label })).find((e) => e.label === name)?.submenu?.map((e) => e.label);
     expect(submenu("2D")).toEqual(["Sprite", "Tilemap"]);
-    expect(submenu("Effects")).toEqual(["Fog", "Fog Volume", "Particle System", "Water"]);
+    expect(submenu("Effects")).toEqual(["Fog", "Fog Volume", "Indoor Fog", "Particle System", "Water"]);
     halves.off();
     expect(labels).toHaveLength(newNodeKinds().length + 2); // the built-in kinds and the two plugins' ones
   });

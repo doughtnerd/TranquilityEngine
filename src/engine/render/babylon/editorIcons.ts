@@ -20,7 +20,7 @@ import { Vector3 as EngineVector3, perpendicular } from "../../core/math";
 import type { World } from "../../core/World";
 import type { GameObject } from "../../core/GameObject";
 import { frustumSegments } from "../cameraGizmo";
-import { Camera, FogVolume, Light, ParticleSystem } from "../components";
+import { Camera, FogVolume, IndoorFog, Light, ParticleSystem } from "../components";
 import type { EditorColors } from "../editorViewport";
 import { b8, g8, LineBatch, OVERLAY_GROUP, overlayMaterial, r8, type View } from "./editorBatches";
 import type { BabylonEditorContext } from "./editorContext";
@@ -154,6 +154,14 @@ function fogVolumeIconPixels(): Uint8Array {
   ]);
 }
 
+/** An indoor fog zone's icon (ADR 0814): a house, the fog kept out of it. */
+function indoorFogIconPixels(): Uint8Array {
+  return paintIcon([
+    { shape: roundBox(16, 30, 48, 52, 3), fill: FOG_FILL },
+    { shape: circle(32, 24, 13), fill: FOG_FILL },
+  ]);
+}
+
 /** A directional light's arrow, as fractions of the view's height: its shaft, its head, the ring of rays and their length. */
 const ARROW = { length: 0.2, head: 0.035, ring: 0.045, ray: 0.12 };
 
@@ -236,7 +244,7 @@ function emitLightSegments(
 
 // --- Icon kinds --------------------------------------------------------------------------------
 
-type IconComponent = Camera | Light | ParticleSystem | FogVolume;
+type IconComponent = Camera | Light | ParticleSystem | FogVolume | IndoorFog;
 type Emit = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => void;
 
 /** How a wireframe is drawn now. */
@@ -340,6 +348,37 @@ const FOG_VOLUME_ICONS: IconKind<FogVolume> = {
   },
 };
 
+/**
+ * Indoor fog zones (ADR 0814) draw nothing themselves, so the icon is how they're picked; the wireframe is the box the
+ * camera has to be in (the node's rotation and scale shape it, as they shape the zone).
+ */
+const INDOOR_FOG_ICONS: IconKind<IndoorFog> = {
+  type: IndoorFog,
+  mesh: "myco.editor.indoorFogGizmo",
+  size: 0.055,
+  look: () => "",
+  materialName: () => "myco.editor.indoorFogIcon",
+  pixels: indoorFogIconPixels,
+  wires: {
+    mesh: "myco.editor.indoorFogWires",
+    emit(v, m, o, _draw, emit) {
+      const hx = Math.max(0, v.size.x) / 2, hy = Math.max(0, v.size.y) / 2, hz = Math.max(0, v.size.z) / 2;
+      if (!(hx > 0 && hy > 0 && hz > 0)) return;
+      // The box's 12 edges: for each axis, the four edges along it.
+      for (let axis = 0; axis < 3; axis++)
+        for (let corner = 0; corner < 4; corner++) {
+          const a: [number, number, number] = [0, 0, 0], b: [number, number, number] = [0, 0, 0];
+          const h = [hx, hy, hz], u = (axis + 1) % 3, w = (axis + 2) % 3;
+          a[axis] = -h[axis]!;
+          b[axis] = h[axis]!;
+          a[u] = b[u] = corner & 1 ? h[u]! : -h[u]!;
+          a[w] = b[w] = corner & 2 ? h[w]! : -h[w]!;
+          emit(...transformPoint(m, o, ...a), ...transformPoint(m, o, ...b));
+        }
+    },
+  },
+};
+
 /** The point at angle `t` on the circle of radius `r` in the plane of local axes `a` and `b` (0 x, 1 y, 2 z). */
 function circlePoint(a: number, b: number, t: number, r: number): [number, number, number] {
   const p: [number, number, number] = [0, 0, 0];
@@ -349,7 +388,7 @@ function circlePoint(a: number, b: number, t: number, r: number): [number, numbe
 }
 
 /** Every kind, in picking order for icons equally near a click. */
-const ICON_KINDS: readonly IconKind<IconComponent>[] = [CAMERA_ICONS, LIGHT_ICONS, PARTICLE_ICONS, FOG_VOLUME_ICONS];
+const ICON_KINDS: readonly IconKind<IconComponent>[] = [CAMERA_ICONS, LIGHT_ICONS, PARTICLE_ICONS, FOG_VOLUME_ICONS, INDOOR_FOG_ICONS];
 
 /** One kind's icons in this scene: each component's icon, the wireframe batch, and one material per look. */
 interface IconSet {
