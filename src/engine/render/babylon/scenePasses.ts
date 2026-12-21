@@ -42,10 +42,14 @@ import type { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/T
 import type { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
 import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { ObjectRendererOptions } from "@babylonjs/core/Rendering/objectRenderer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import { onceWarner } from "../../core/onceWarnings";
 import { reclusterForNextCamera } from "./lighting";
 import { unmarked } from "./materialDirty";
 import { meshQueues, queueBit, sortByQueues } from "./queues";
+
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 /** The camera's render pass, which also declares the textures its objects sample behind the graph's back. */
 class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
@@ -55,6 +59,33 @@ class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
   diffuse: FrameGraphTextureHandle | null = null;
   /** With a diffuse target: the attachment layout binding the image alone (what every effect but PBR draws into). */
   private colorOnly: number[] | null = null;
+
+  constructor(name: string, graph: FrameGraph, scene: Scene, options?: ObjectRendererOptions) {
+    super(name, graph, scene, options);
+    this.objectRenderer.onInitRenderingObservable.add(() => this.dropLeftTargets());
+  }
+
+  /**
+   * Before each frame's draws: a pass without a diffuse target has no geometry-rendering configuration, so one on its
+   * render pass id is another pass's. Ids are reused (ADR 0716) and Babylon binds a draw's colour targets from the
+   * configuration of the id being drawn, so with one left there the pass's first lit draw would begin it with a second
+   * target the pass doesn't have, and every draw would be recorded for it (WebGPU: "Attachment state of
+   * renderBundles[0] … is not compatible", the frame's commands refused). It is dropped, with the draws compiled for
+   * it, and reported: nothing known leaves one.
+   */
+  private dropLeftTargets(): void {
+    if (this.diffuse !== null) return;
+    for (const id of this.objectRenderer.renderPassIds) {
+      const left = MaterialHelperGeometryRendering.GetConfiguration(id) as { defines: Record<string, number> } | undefined;
+      if (!left) continue;
+      MaterialHelperGeometryRendering.DeleteConfiguration(id);
+      MaterialHelperGeometryRendering.MarkAsDirty(id, this.objectList?.meshes ?? this._scene.meshes);
+      warnOnce(
+        `targets|${this.name}`,
+        `The "${this.name}" pass found colour targets another pass set up on its render pass id (${id}: ${Object.keys(left.defines).join(", ") || "none named"}) and dropped them (ADR 0716). Drawn with them, WebGPU would have refused the frame ("Attachment state of renderBundles[0] … is not compatible"). Please report this message.`,
+      );
+    }
+  }
 
   override record(skipCreationOfDisabledPasses?: boolean, additionalExecute?: (context: FrameGraphRenderContext) => void): FrameGraphRenderPass {
     if (this.diffuse !== null) this.registerDiffuseTarget();
