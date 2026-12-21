@@ -13,10 +13,19 @@
  * count. Each indirect draw has to be validated on the GPU, so only draws that ask for one, and those whose instances the
  * GPU culls (`indirectDraws`, ADR 0740), are indirect here; a new instance count records again.
  *
+ * Babylon begins a render target's pass at its first draw, and only then gives the pipeline state the pass's colour
+ * targets: between a bind and that draw it holds none, whatever the target has. So the pass is begun before comparing.
+ * Compared before, the first draw of a pass read the same nothing for every target, and a recording for an image and a
+ * second target was played into a pass with the image alone (WebGPU: "Attachment state of renderBundles[0] … is not
+ * compatible", and the frame's commands were refused).
+ *
  * Relies on Babylon internals (`WebGPUEngine._draw`, `WebGPUDrawContext.fastBundle`, `WebGPUCacheRenderPipeline`'s
  * state fields): re-check on each Babylon upgrade. Not public API (ADR 0010).
  */
 import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine.js";
+import { onceWarner } from "../../core/onceWarnings";
+
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 /** Draws whose instance count the GPU finds (ADR 0740): the arguments to draw with, by the buffer a mesh's `world0` comes from. */
 export interface IndirectDraw {
@@ -80,9 +89,14 @@ interface PipelineState {
 interface Internals {
   _draw(drawType: number, fillMode: number, start: number, count: number, instancesCount: number): void;
   applyStates(): void;
+  /** Begins the bound target's pass when it hasn't begun, as Babylon's own `_draw` does first. */
+  _getCurrentRenderPass(): unknown;
+  /** Null from a target's bind until its pass begins. */
+  _currentRenderPass: object | null;
+  getCurrentRenderPassName?(): string | undefined;
   _currentDrawContext: DrawContext;
   _currentMaterialContext: { uniqueId: number };
-  _currentEffect: { uniqueId: number; _pipelineContext: { shaderProcessingContext: { attributeNamesFromEffect: string[] } } };
+  _currentEffect: { uniqueId: number; name?: unknown; _pipelineContext: { shaderProcessingContext: { attributeNamesFromEffect: string[] } } };
   _cacheRenderPipeline: PipelineState;
   currentSampleCount: number;
 }
@@ -91,7 +105,14 @@ interface Internals {
 interface Recorded {
   numbers: number[];
   buffers: unknown[];
+  /** Whether its last draw began its pass. */
+  first: boolean;
 }
+
+/** What `changed` found: nothing, the pass's colour targets alone, or anything else. */
+const SAME = 0;
+const TARGETS = 1;
+const CHANGED = 2;
 
 const MAX_TARGETS = 8;
 
@@ -102,12 +123,13 @@ function put<T>(into: T[], at: number, value: T): boolean {
   return true;
 }
 
-/** Note in `was` what the draw about to run would record; returns whether any of it changed. */
-function changed(engine: Internals, was: Recorded, drawType: number, fillMode: number, start: number, count: number, instances: number, args: object | undefined, offset: number): boolean {
+/** Note in `was` what the draw about to run would record; returns what of it changed (`SAME`, `TARGETS`, `CHANGED`). */
+function changed(engine: Internals, was: Recorded, drawType: number, fillMode: number, start: number, count: number, instances: number, args: object | undefined, offset: number): number {
   const s = engine._cacheRenderPipeline;
   const n = was.numbers;
   let i = 0;
   let diff = false;
+  let targets = false;
   const number = (value: number): void => {
     if (put(n, i++, value)) diff = true;
   };
@@ -133,8 +155,9 @@ function changed(engine: Internals, was: Recorded, drawType: number, fillMode: n
   number(s._depthBiasSlopeScale);
   number(s._depthStencilFormat);
   number(s._colorFormat);
-  number(s._mrtAttachments);
-  number(s._mrtEnabledMask);
+  // The pass's colour targets (their formats, and which are written): set when the pass begins, not when it's bound.
+  if (put(n, i++, s._mrtAttachments)) targets = true;
+  if (put(n, i++, s._mrtEnabledMask)) targets = true;
   if (s._stencilEnabled) {
     number(1 + s._stencilFrontCompare + (s._stencilFrontDepthFailOp << 3) + (s._stencilFrontPassOp << 6) + (s._stencilFrontFailOp << 9) + (s._stencilBackCompare << 12) + (s._stencilBackDepthFailOp << 15) + (s._stencilBackPassOp << 18) + (s._stencilBackFailOp << 21));
     number(s._stencilReadMask);
@@ -169,7 +192,14 @@ function changed(engine: Internals, was: Recorded, drawType: number, fillMode: n
     b.length = at;
     diff = true;
   }
-  return diff;
+  return diff ? CHANGED : targets ? TARGETS : SAME;
+}
+
+/** A shader's name for a message. */
+function shaderName(effect: Internals["_currentEffect"]): string {
+  const name = effect.name as string | { fragment?: unknown; vertex?: unknown } | undefined;
+  const text = typeof name === "string" ? name : name?.fragment ?? name?.vertex;
+  return typeof text === "string" ? text.slice(0, 60) : "unnamed";
 }
 
 /** @internal Have `gpu` keep each draw's commands and play them back while the draw stays the same. */
@@ -180,16 +210,33 @@ export function keepDrawBundles(gpu: WebGPUEngine): void {
   gpu.compatibilityMode = false;
   engine._draw = function (drawType, fillMode, start, count, instancesCount) {
     const context = engine._currentDrawContext;
-    engine.applyStates(); // the state as the draw will have it: Babylon copies stencil and blending over only now
-    let was = recorded.get(context);
-    if (!was) recorded.set(context, (was = { numbers: [], buffers: [] }));
     const buffers = engine._cacheRenderPipeline;
     const world = buffers._overrideVertexBuffers?.world0 ?? buffers._vertexBuffers?.world0;
     const culled = world ? indirectDraws.get(world) : undefined;
     const offset = culled ? culled.offset(start, count) : 0;
     if (offset < 0) return;
+    // The state as the draw will have it: the pass's colour targets are known only once it has begun, and Babylon
+    // copies stencil and blending over only in `applyStates`.
+    const first = !engine._currentRenderPass;
+    engine._getCurrentRenderPass();
+    engine.applyStates();
+    let was = recorded.get(context);
+    if (!was) recorded.set(context, (was = { numbers: [], buffers: [], first: false }));
     const args = culled?.args();
-    if (changed(engine, was, drawType, fillMode, start, count, instancesCount, args, offset)) context.fastBundle = undefined;
+    const diff = changed(engine, was, drawType, fillMode, start, count, instancesCount, args, offset);
+    if (diff !== SAME) {
+      // What comparing before the pass began couldn't see: this draw and its last each began their pass, and only the
+      // targets differ. Reported, because nothing known should leave a recording on a draw whose pass was rebuilt.
+      if (diff === TARGETS && first && was.first && context.fastBundle) {
+        const pass = engine.getCurrentRenderPassName?.() ?? "unnamed";
+        warnOnce(
+          `targets|${pass}`,
+          `The first draw of the "${pass}" pass (shader "${shaderName(engine._currentEffect)}") still had commands recorded for other colour targets than the pass has now. They were recorded again (ADR 0734); played back, WebGPU would have refused the frame ("Attachment state of renderBundles[0] … is not compatible"). Please report this message.`,
+        );
+      }
+      context.fastBundle = undefined;
+    }
+    was.first = first;
     if (context._enableIndirectDrawInCompatMode || (!args && !context.indirectDrawBuffer)) {
       draw.call(engine, drawType, fillMode, start, count, instancesCount);
       return;

@@ -3,13 +3,18 @@
 // the members it reads, whose `_draw` keeps a bundle per draw context as Babylon 9.32's does: it records when the
 // context has none, and otherwise plays back what it recorded. `submitted` is what reached the GPU.
 import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine.js";
-import { describe, expect, it } from "vitest";
-import { keepDrawBundles } from "../render/babylon/drawBundles";
+import { describe, expect, it, vi } from "vitest";
+import { indirectDraws, keepDrawBundles } from "../render/babylon/drawBundles";
 
 const gpuBuffer = (name: string) => ({ underlyingResource: { name } });
 
 function context() {
   return { fastBundle: undefined as object | undefined, indirectDrawBuffer: undefined as object | undefined, _enableIndirectDrawInCompatMode: false };
+}
+
+/** A render target: its colour textures' formats, as Babylon's format indices. */
+interface Target {
+  formats: number[];
 }
 
 function fakes() {
@@ -52,6 +57,22 @@ function fakes() {
   const engine = {
     compatibilityMode: true,
     currentSampleCount: 1,
+    /** The pass being drawn into; null from a target's bind until its first draw, as Babylon begins passes. */
+    _currentRenderPass: {} as object | null,
+    _currentRenderTarget: null as Target | null,
+    passes: 0,
+    getCurrentRenderPassName: () => "render0",
+    /** As Babylon's `_startRenderTargetRenderPass`: only now does the pipeline state get the pass's colour targets. */
+    _getCurrentRenderPass() {
+      if (!this._currentRenderPass) {
+        const formats = this._currentRenderTarget?.formats ?? [];
+        state._mrtAttachments = formats.reduce((sum, f, i) => sum + f * 64 ** i, 0);
+        state._mrtEnabledMask = (1 << formats.length) - 1;
+        this._currentRenderPass = {};
+        this.passes++;
+      }
+      return this._currentRenderPass;
+    },
     /** Blending as the material asked for it; the pipeline state has it only once it's applied. */
     blending: false,
     applyStates() {
@@ -60,21 +81,30 @@ function fakes() {
     _cacheRenderPipeline: state,
     _currentDrawContext: context(),
     _currentMaterialContext: { uniqueId: 1 },
-    _currentEffect: { uniqueId: 1, _pipelineContext: { shaderProcessingContext: { attributeNamesFromEffect: ["position", "world", "color"] } } },
+    _currentEffect: { uniqueId: 1, name: "pbr", _pipelineContext: { shaderProcessingContext: { attributeNamesFromEffect: ["position", "world", "color"] } } },
     recordings: 0,
-    submitted: [] as { count: number; instances: number; indirect: boolean; buffers: unknown[] }[],
+    submitted: [] as { count: number; instances: number; indirect: boolean; targets: number; buffers: unknown[] }[],
     _draw(_type: number, _fill: number, _start: number, count: number, instances: number) {
+      this._getCurrentRenderPass();
       this.applyStates();
       const c = this._currentDrawContext;
       if (!c.fastBundle) {
         this.recordings++;
-        c.fastBundle = { count, instances, indirect: !!c.indirectDrawBuffer, buffers: [state.indexBuffer, position, state._overrideVertexBuffers?.world].map((b) => (b && "effectiveBuffer" in b ? b.effectiveBuffer : b)?.underlyingResource) };
+        c.fastBundle = { count, instances, indirect: !!c.indirectDrawBuffer, targets: this._currentRenderTarget?.formats.length ?? 1, buffers: [state.indexBuffer, position, state._overrideVertexBuffers?.world].map((b) => (b && "effectiveBuffer" in b ? b.effectiveBuffer : b)?.underlyingResource) };
       }
       this.submitted.push(c.fastBundle as never);
     },
   };
   keepDrawBundles(engine as unknown as WebGPUEngine);
-  return { engine, state, position, world, draw: (count = 36, instances = 2, start = 0, fill = 0) => engine._draw(0, fill, start, count, instances) };
+  /** As Babylon's `bindFramebuffer`: the pass before ends, the next begins at its first draw, and until then the pipeline state has no colour targets but the first one's format. */
+  const bind = (target: Target): void => {
+    engine._currentRenderTarget = target;
+    engine._currentRenderPass = null;
+    state._mrtAttachments = 0;
+    state._mrtEnabledMask = 0;
+    state._colorFormat = target.formats[0]!;
+  };
+  return { engine, state, position, world, bind, draw: (count = 36, instances = 2, start = 0, fill = 0) => engine._draw(0, fill, start, count, instances) };
 }
 
 describe("kept draw bundles (ADR 0734)", () => {
@@ -163,6 +193,61 @@ describe("kept draw bundles (ADR 0734)", () => {
     f.draw(36);
     expect(f.engine.recordings).toBe(2);
     expect(f.engine.submitted.map((s) => s.count)).toEqual([36, 72, 36]);
+  });
+
+  it("records a pass's first draw again when the pass has other colour targets", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const f = fakes();
+      const image = 5;
+      // The image and a second target, frame after frame: the draw begins the pass each time and stays recorded.
+      for (let frame = 0; frame < 3; frame++) {
+        f.bind({ formats: [image, image] });
+        f.draw();
+      }
+      expect(f.engine.recordings).toBe(1);
+      expect(warn).not.toHaveBeenCalled();
+      // The pass is rebuilt with the image alone (a tier without the second target). Nothing else about the draw changed.
+      f.bind({ formats: [image] });
+      f.draw();
+      expect(f.engine.recordings).toBe(2);
+      expect(f.engine.submitted.at(-1)!.targets).toBe(1);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]![0]).toMatch(/render0.*pbr/);
+      f.bind({ formats: [image] });
+      f.draw();
+      expect(f.engine.recordings).toBe(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps a draw's recording whether or not it is the first of its pass", () => {
+    const f = fakes();
+    const a = f.engine._currentDrawContext;
+    const b = context();
+    const target = { formats: [5, 5] };
+    f.bind(target);
+    f.draw(36); // a begins the pass
+    f.bind(target);
+    f.engine._currentDrawContext = b;
+    f.draw(72); // b does, the frame after
+    f.engine._currentDrawContext = a;
+    f.draw(36);
+    f.bind(target);
+    f.draw(36);
+    expect(f.engine.recordings).toBe(2);
+  });
+
+  it("begins no pass for a draw that has nothing to draw", () => {
+    const f = fakes();
+    f.state._overrideVertexBuffers = { world0: f.world }; // the buffer a GPU-culled mesh's instances come from
+    indirectDraws.set(f.world, { args: () => ({}), offset: () => -1 }); // none of them is visible
+    f.bind({ formats: [5] });
+    f.draw();
+    expect(f.engine.passes).toBe(0);
+    expect(f.engine.submitted).toHaveLength(0);
   });
 
   it("draws indirectly only where the caller asked for it", () => {
