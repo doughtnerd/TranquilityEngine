@@ -15,6 +15,8 @@ function context() {
 /** A render target: its colour textures' formats, as Babylon's format indices. */
 interface Target {
   formats: number[];
+  /** One texture bound alone (a cube face, a mip): Babylon gives the pipeline state nothing more when its pass begins. */
+  single?: boolean;
 }
 
 function fakes() {
@@ -65,9 +67,11 @@ function fakes() {
     /** As Babylon's `_startRenderTargetRenderPass`: only now does the pipeline state get the pass's colour targets. */
     _getCurrentRenderPass() {
       if (!this._currentRenderPass) {
-        const formats = this._currentRenderTarget?.formats ?? [];
-        state._mrtAttachments = formats.reduce((sum, f, i) => sum + f * 64 ** i, 0);
-        state._mrtEnabledMask = (1 << formats.length) - 1;
+        const target = this._currentRenderTarget;
+        if (target && !target.single) {
+          state._mrtAttachments = target.formats.reduce((sum, f, i) => sum + f * 64 ** i, 0);
+          state._mrtEnabledMask = (1 << target.formats.length) - 1;
+        }
         this._currentRenderPass = {};
         this.passes++;
       }
@@ -96,12 +100,18 @@ function fakes() {
     },
   };
   keepDrawBundles(engine as unknown as WebGPUEngine);
-  /** As Babylon's `bindFramebuffer`: the pass before ends, the next begins at its first draw, and until then the pipeline state has no colour targets but the first one's format. */
+  /**
+   * As Babylon's `bindFramebuffer`: the pass before ends, the next begins at its first draw, and until then the pipeline
+   * state has no colour targets but the first one's format. Unbinding the target before is what clears them, so the
+   * engine's first bind leaves the state as it was made (every target written).
+   */
   const bind = (target: Target): void => {
+    if (engine._currentRenderTarget) {
+      state._mrtAttachments = 0;
+      state._mrtEnabledMask = 0;
+    }
     engine._currentRenderTarget = target;
     engine._currentRenderPass = null;
-    state._mrtAttachments = 0;
-    state._mrtEnabledMask = 0;
     state._colorFormat = target.formats[0]!;
   };
   return { engine, state, position, world, bind, draw: (count = 36, instances = 2, start = 0, fill = 0) => engine._draw(0, fill, start, count, instances) };
@@ -218,6 +228,25 @@ describe("kept draw bundles (ADR 0734)", () => {
       f.draw();
       expect(f.engine.recordings).toBe(2);
       expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("reports nothing when the state the pass was bound with already differed", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const f = fakes();
+      // One effect drawn into a texture's faces, each bound alone (Babylon's environment prefilter): the engine's first
+      // bind has the state as it was made, the next ones cleared. Seen without beginning the pass, so nothing was missed.
+      const face = { formats: [5], single: true };
+      f.engine.getCurrentRenderPassName = () => "main"; // a pass nothing was reported for yet (once a pass)
+      for (let i = 0; i < 3; i++) {
+        f.bind(face);
+        f.draw();
+      }
+      expect(f.engine.recordings).toBe(2);
+      expect(warn).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();
     }

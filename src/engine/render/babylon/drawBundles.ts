@@ -105,8 +105,10 @@ interface Internals {
 interface Recorded {
   numbers: number[];
   buffers: unknown[];
-  /** Whether its last draw began its pass. */
+  /** Whether its last draw began its pass, and the colour targets the pipeline state held just before it did. */
   first: boolean;
+  attachments: number;
+  mask: number;
 }
 
 /** What `changed` found: nothing, the pass's colour targets alone, or anything else. */
@@ -218,16 +220,19 @@ export function keepDrawBundles(gpu: WebGPUEngine): void {
     // The state as the draw will have it: the pass's colour targets are known only once it has begun, and Babylon
     // copies stencil and blending over only in `applyStates`.
     const first = !engine._currentRenderPass;
+    const attachments = buffers._mrtAttachments;
+    const mask = buffers._mrtEnabledMask;
     engine._getCurrentRenderPass();
     engine.applyStates();
     let was = recorded.get(context);
-    if (!was) recorded.set(context, (was = { numbers: [], buffers: [], first: false }));
+    if (!was) recorded.set(context, (was = { numbers: [], buffers: [], first: false, attachments: 0, mask: 0 }));
     const args = culled?.args();
     const diff = changed(engine, was, drawType, fillMode, start, count, instancesCount, args, offset);
     if (diff !== SAME) {
-      // What comparing before the pass began couldn't see: this draw and its last each began their pass, and only the
-      // targets differ. Reported, because nothing known should leave a recording on a draw whose pass was rebuilt.
-      if (diff === TARGETS && first && was.first && context.fastBundle) {
+      // What comparing before the pass began couldn't see: this draw and its last each began their pass, from the same
+      // state, and only the targets the passes began with differ. Reported, because nothing known should leave a
+      // recording on a draw whose pass was rebuilt.
+      if (diff === TARGETS && first && was.first && was.attachments === attachments && was.mask === mask && context.fastBundle) {
         const pass = engine.getCurrentRenderPassName?.() ?? "unnamed";
         warnOnce(
           `targets|${pass}`,
@@ -237,6 +242,8 @@ export function keepDrawBundles(gpu: WebGPUEngine): void {
       context.fastBundle = undefined;
     }
     was.first = first;
+    was.attachments = attachments;
+    was.mask = mask;
     if (context._enableIndirectDrawInCompatMode || (!args && !context.indirectDrawBuffer)) {
       draw.call(engine, drawType, fillMode, start, count, instancesCount);
       return;
