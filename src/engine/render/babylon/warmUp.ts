@@ -599,15 +599,16 @@ export interface WarmRecordSink {
 
 /**
  * @internal Editor play mode (ADR 0080): logs, once each, the shader variants a mesh draws with that
- * weren't warmed up, naming the node and its prefab and what differs from a variant that was, so a
- * remaining hitch points at its fix. Quiet for a moment after a warm-up drains or the World starts,
+ * weren't warmed up, naming the node and its prefab and what differs from the nearest variant of its material that
+ * was (the one with the fewest other defines: the last one seen is usually another pass's), so a remaining hitch
+ * points at its fix. Quiet for a moment after a warm-up drains or the World starts,
  * while loaded content draws for the first time. Each miss's warm item also goes to the recorder
  * (ADR 0616 §3), a mesh marked blended when its material blended.
  */
 export class VariantReport {
   private readonly known = new WeakSet<Effect>();
-  /** A known effect's defines per material name, to say what a new variant changed. */
-  private readonly byMaterial = new Map<string, string>();
+  /** The known effects' defines per material name, to say what a new variant changed against the nearest of them. */
+  private readonly byMaterial = new Map<string, string[]>();
   private readonly warnOnce = onceWarner();
   private grew = false;
   private quietUntil = 0;
@@ -674,9 +675,13 @@ export class VariantReport {
   private check(effect: Effect, material: string, drawn: AbstractMesh, silent: boolean, drawnWith: BabylonMaterial | null): void {
     if (this.known.has(effect)) return;
     this.known.add(effect);
-    const prev = this.byMaterial.get(material);
-    this.byMaterial.set(material, effect.defines);
-    if (silent || drawn.name.startsWith(WARM_PREFIX)) return;
+    const seen = this.byMaterial.get(material);
+    // Worked out before this effect joins the known ones, and only for a draw that's reported.
+    const reported = !silent && !drawn.name.startsWith(WARM_PREFIX);
+    const change = !reported ? "" : seen ? definesChange(seen, effect.defines) : "not warmed up";
+    if (seen) seen.push(effect.defines);
+    else this.byMaterial.set(material, [effect.defines]);
+    if (!reported) return;
     const described = this.describe(drawn);
     if (!described) return; // not content (editor helpers)
     if (described.warm) {
@@ -685,7 +690,6 @@ export class VariantReport {
       const blended = !!drawnWith && drawBlends(drawn, drawnWith);
       this.recorder()?.miss("mesh" in w ? { mesh: { ...w.mesh, blended: w.mesh.blended || blended } } : w);
     }
-    const change = prev === undefined ? "not warmed up" : definesChange(prev, effect.defines);
     const key = `${material}|${change}`;
     this.warnOnce(key, variantWarning(described.what, material, change, described.prefab));
   }
@@ -713,13 +717,30 @@ function passEffects(sub: SubMesh): Effect[] {
   return out;
 }
 
-/** The defines `next` adds and removes against `prev`, briefly. */
-function definesChange(prev: string, next: string): string {
+/** The most defines a change lists of each kind (added, removed); the rest are counted. */
+const CHANGE_LIMIT = 8;
+
+/**
+ * The defines `next` adds and removes against the nearest of `known` (the one differing in the fewest defines; of
+ * equals, the one seen last), briefly.
+ */
+function definesChange(known: readonly string[], next: string): string {
   const lines = (s: string) => new Set(s.split("\n").map((l) => l.replace("#define ", "").trim()).filter(Boolean));
-  const a = lines(prev);
   const b = lines(next);
-  const added = [...b].filter((x) => !a.has(x)).slice(0, 6);
-  const removed = [...a].filter((x) => !b.has(x)).slice(0, 6);
-  const parts = [...added.map((x) => `+${x}`), ...removed.map((x) => `-${x}`)];
-  return parts.length ? parts.join(" ") : "same defines, new state";
+  let added: string[] = [];
+  let removed: string[] = [];
+  let fewest = Infinity;
+  for (const prev of known) {
+    const a = lines(prev);
+    const plus = [...b].filter((x) => !a.has(x));
+    const minus = [...a].filter((x) => !b.has(x));
+    if (plus.length + minus.length > fewest) continue;
+    fewest = plus.length + minus.length;
+    added = plus;
+    removed = minus;
+  }
+  if (!fewest) return "same defines, new state";
+  const parts = [...added.slice(0, CHANGE_LIMIT).map((x) => `+${x}`), ...removed.slice(0, CHANGE_LIMIT).map((x) => `-${x}`)];
+  const more = Math.max(0, added.length - CHANGE_LIMIT) + Math.max(0, removed.length - CHANGE_LIMIT);
+  return more ? `${parts.join(" ")} and ${more} more` : parts.join(" ");
 }
