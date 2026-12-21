@@ -17,6 +17,11 @@
  * at 0, sun level bias, normal bias in texels; `p1`: normal bias in metres, sun levels (the map table's first rows),
  * static and composite pool columns.
  *
+ * `mycoVsmSunOrCoarse(world, footprint, coarse, p0, p1)` (volumetric fog, ADR 0812): the same compare for a point in
+ * a medium whose pages may never be marked (a froxel behind a surface), `footprint` metres wide: the footprint's level,
+ * the next, then the levels from `coarse` on (`pageMath.ts`'s `coarseLevel`, always resident within `shadowDistance`),
+ * so a point without pages reads three levels at most, not every level between its own and the coarse one.
+ *
  * `mycoVsmSunDepths(world, distance, p0, p1)` (ADR 0785 §5.3, thick transmission): the sun's map at `world`, unbiased and
  * at the nearest texel of the first level with a page: x the pixel's depth, y the map's (both 0…1 over the level's
  * light-space z range), z that range in metres; z −1 where no level has a page. Thickness is (x − y) × z.
@@ -97,55 +102,85 @@ fn mycoVsmPoolDepth(composite: bool, at: vec2i) -> f32 {
   return textureLoad(${N.staticPool}, at, 0);
 }
 
+/** The first sun level (the map table's first row). */
+fn mycoVsmFirstLevel() -> i32 {
+  return i32(bitcast<u32>(${N.maps}[${MAP.LEVEL >> 2}u].${"xyzw"[MAP.LEVEL % 4]}));
+}
+
+/** Sun level \`k\`'s 2 × 2 compare at \`world\` (moved along unit normal \`n\` by the biases), or −1 where it has no valid page there. */
+fn mycoVsmSunAt(world: vec3f, n: vec3f, k: i32, first: i32, p0: vec4f, p1: vec4f) -> f32 {
+  let row = u32(k - first) * ${MAP_ROW}u;
+  let toLight = mat4x4f(${N.maps}[row], ${N.maps}[row + 1u], ${N.maps}[row + 2u], ${N.maps}[row + 3u]);
+  let origin = bitcast<vec4i>(${N.maps}[row + ${MAP.ORIGIN_X >> 2}u]);
+  let texel = vsmLevelTexel(k);
+  let p = toLight * vec4f(world + n * (p0.w * texel + p1.x), 1.0);
+  let width = vsmLevelPageWidth(k);
+  let x = i32(floor(p.x / width));
+  let y = i32(floor(p.y / width));
+  if (!vsmInWindow(x, origin.x) || !vsmInWindow(y, origin.y)) { return -1.0; }
+  let ints = bitcast<vec4u>(${N.maps}[row + ${MAP.KIND >> 2}u]);
+  let entry = ints.z + u32(vsmSunEntry(x, y));
+  let word = ${N.pageTable}[entry].x;
+  if ((word & ${hex(VALID)}) != ${hex(VALID)}) { return -1.0; }
+  let c = ${N.pageTable}[entry].y;
+  let composite = c != ${hex(NO_PAGE)} && c < ${N.lists}[${COMPOSE_COUNT}u] && ${N.items}[${N.lists}[${COMPOSE_FIRST}u] + c].x == entry;
+  var page = word & ${hex(PAGE_MASK)};
+  var columns = u32(p1.z);
+  if (composite) {
+    page = c;
+    columns = u32(p1.w);
+  }
+  let pageOrigin = vec2i(vec2u(page % columns, page / columns) * ${PAGE_TEXELS}u);
+  let uv = p.xy / width - vec2f(f32(x), f32(y));
+  let t = vec2f(uv.x, 1.0 - uv.y) * ${PAGE_TEXELS}.0 - 0.5;
+  let base = vec2i(floor(t));
+  let f = t - floor(t);
+  let depthRange = ${N.maps}[row + ${MAP.DEPTH_NEAR >> 2}u].xy;
+  let range = depthRange.y - depthRange.x;
+  let d = (p.z - depthRange.x) / range - texel / range;
+  let lo = vec2i(0);
+  let hi = vec2i(${PAGE_TEXELS - 1});
+  let s00 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base, lo, hi)));
+  let s10 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(1, 0), lo, hi)));
+  let s01 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(0, 1), lo, hi)));
+  let s11 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(1, 1), lo, hi)));
+  return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+}
+
 fn mycoVsmSun(world: vec3f, normal: vec3f, distance: f32, p0: vec4f, p1: vec4f) -> f32 {
   let levels = i32(p1.y);
   if (levels <= 0) { return 1.0; }
-  let first = i32(bitcast<u32>(${N.maps}[${MAP.LEVEL >> 2}u].${"xyzw"[MAP.LEVEL % 4]}));
+  let first = mycoVsmFirstLevel();
   let last = first + levels - 1;
   var n = vec3f(0.0);
   if (dot(normal, normal) > 0.0) { n = normalize(normal); }
   var k = vsmSunLevel(distance * p0.x + p0.y, first, last, p0.z);
   loop {
     if (k > last) { return 1.0; }
-    let row = u32(k - first) * ${MAP_ROW}u;
-    let toLight = mat4x4f(${N.maps}[row], ${N.maps}[row + 1u], ${N.maps}[row + 2u], ${N.maps}[row + 3u]);
-    let ints = bitcast<vec4u>(${N.maps}[row + ${MAP.KIND >> 2}u]);
-    let origin = bitcast<vec4i>(${N.maps}[row + ${MAP.ORIGIN_X >> 2}u]);
-    let depthRange = ${N.maps}[row + ${MAP.DEPTH_NEAR >> 2}u].xy;
-    let texel = vsmLevelTexel(k);
-    let p = toLight * vec4f(world + n * (p0.w * texel + p1.x), 1.0);
-    let width = vsmLevelPageWidth(k);
-    let x = i32(floor(p.x / width));
-    let y = i32(floor(p.y / width));
-    if (vsmInWindow(x, origin.x) && vsmInWindow(y, origin.y)) {
-      let entry = ints.z + u32(vsmSunEntry(x, y));
-      let word = ${N.pageTable}[entry].x;
-      if ((word & ${hex(VALID)}) == ${hex(VALID)}) {
-        let c = ${N.pageTable}[entry].y;
-        let composite = c != ${hex(NO_PAGE)} && c < ${N.lists}[${COMPOSE_COUNT}u] && ${N.items}[${N.lists}[${COMPOSE_FIRST}u] + c].x == entry;
-        var page = word & ${hex(PAGE_MASK)};
-        var columns = u32(p1.z);
-        if (composite) {
-          page = c;
-          columns = u32(p1.w);
-        }
-        let pageOrigin = vec2i(vec2u(page % columns, page / columns) * ${PAGE_TEXELS}u);
-        let uv = p.xy / width - vec2f(f32(x), f32(y));
-        let t = vec2f(uv.x, 1.0 - uv.y) * ${PAGE_TEXELS}.0 - 0.5;
-        let base = vec2i(floor(t));
-        let f = t - floor(t);
-        let range = depthRange.y - depthRange.x;
-        let d = (p.z - depthRange.x) / range - texel / range;
-        let lo = vec2i(0);
-        let hi = vec2i(${PAGE_TEXELS - 1});
-        let s00 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base, lo, hi)));
-        let s10 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(1, 0), lo, hi)));
-        let s01 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(0, 1), lo, hi)));
-        let s11 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(1, 1), lo, hi)));
-        return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
-      }
-    }
+    let v = mycoVsmSunAt(world, n, k, first, p0, p1);
+    if (v >= 0.0) { return v; }
     k += 1;
+  }
+  return 1.0;
+}
+
+/**
+ * \`mycoVsmSun\` for a reader whose own level may have no page for long (volumetric fog's froxels behind a surface, which
+ * mark nothing): the footprint's level, the one above it, then from \`coarse\` (the level marking keeps resident) on,
+ * so a miss costs three levels' reads at most within \`shadowDistance\`, not every level's between. No normal.
+ */
+fn mycoVsmSunOrCoarse(world: vec3f, footprint: f32, coarse: i32, p0: vec4f, p1: vec4f) -> f32 {
+  let levels = i32(p1.y);
+  if (levels <= 0) { return 1.0; }
+  let first = mycoVsmFirstLevel();
+  let last = first + levels - 1;
+  var k = vsmSunLevel(footprint * p0.x + p0.y, first, last, p0.z);
+  let direct = k + 1;
+  loop {
+    if (k > last) { return 1.0; }
+    let v = mycoVsmSunAt(world, vec3f(0.0), k, first, p0, p1);
+    if (v >= 0.0) { return v; }
+    k = select(k + 1, max(k + 1, coarse), k >= direct);
   }
   return 1.0;
 }

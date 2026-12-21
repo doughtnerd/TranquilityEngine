@@ -21,6 +21,11 @@ export class IndoorFog extends GameBehavior {
 
   /** How far inside the camera is, 0 (outside) … 1. */
   private weight = 0;
+  /** What the Fogs were last set for: this zone's weight, and whether the tier's fog is volumetric. */
+  private applied = 0;
+  private appliedVolumetric = false;
+  /** Seconds until the Fogs are looked at again while the camera is inside (one made or changed since is thinned too). */
+  private recheck = 0;
 
   update(): void {
     const camera = Camera.main;
@@ -33,25 +38,35 @@ export class IndoorFog extends GameBehavior {
     }
     const step = this.fadeSeconds > 0 ? this.time.deltaTime / this.fadeSeconds : 1;
     this.weight += Math.max(-step, Math.min(step, target - this.weight));
+    // The Fogs are set when this zone's thinning changes, not every frame: outside (the usual case) it does nothing.
+    const volumetric = Graphics.tier.volumetricFog !== "off";
+    this.recheck -= this.time.deltaTime;
+    if (this.weight === this.applied && volumetric === this.appliedVolumetric && (this.weight === 0 || this.recheck > 0)) return;
+    this.applied = this.weight;
+    this.appliedVolumetric = volumetric;
+    this.recheck = RECHECK_SECONDS;
     weights.set(this, this.weight);
-    applyFog();
+    applyFog(volumetric);
   }
 
   onDisable(): void {
     weights.delete(this);
-    applyFog();
+    this.applied = 0;
+    applyFog(Graphics.tier.volumetricFog !== "off");
   }
 }
+
+/** How often a zone the camera is in looks for Fogs made or changed since it last set them, in seconds. */
+const RECHECK_SECONDS = 0.5;
 
 /** Each zone's weight this frame: the fog thins by the strongest. */
 const weights = new Map<IndoorFog, number>();
 /** Each Fog's authored densities, kept while any zone has thinned it. */
 const authored = new Map<Fog, { density: number; height: number }>();
 
-function applyFog(): void {
+function applyFog(volumetricTier: boolean): void {
   let thin = 1;
   for (const [zone, w] of weights) thin = Math.min(thin, 1 - w * (1 - Math.min(1, Math.max(0, zone.factor))));
-  const volumetricTier = Graphics.tier.volumetricFog !== "off";
   for (const fog of GameObject.findObjectsOfType(Fog)) {
     let a = authored.get(fog);
     if (thin >= 1 || (fog.volumetric && volumetricTier)) {

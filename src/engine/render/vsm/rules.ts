@@ -111,10 +111,16 @@ FN(KF, vsmFootprint, KF z, KF footprint, KF base) {
 }
 // ADR 0812: volumetric fog's froxels. The view depth at slice coordinate w of a grid of \`slices\` from \`start\` to \`end\`
 // (\`volumetricGrid.ts\`'s \`sliceDepth\`, Unreal's distribution with scale \`distribution\`), and a froxel's width at
-// depth z: its column's share of the view across, from \`vsmForward\`'s x terms (\`k\`).
-FN(KF, vsmSliceDepth, KF w, KF slices, KF start, KF end, KF distribution) {
-  VAR(KF, scale) = (exp2(slices / distribution) - 1.0) / max(end - start, 1e-6);
+// depth z: its column's share of the view across, from \`vsmForward\`'s x terms (\`k\`). \`vsmSliceScale\` is the grid's
+// part of the depth, the same for every slice, so a walk down a column works it out once (\`vsmSliceAt\`).
+FN(KF, vsmSliceScale, KF slices, KF start, KF end, KF distribution) {
+  return (exp2(slices / distribution) - 1.0) / max(end - start, 1e-6);
+}
+FN(KF, vsmSliceAt, KF w, KF start, KF distribution, KF scale) {
   return start + (exp2(w / distribution) - 1.0) / scale;
+}
+FN(KF, vsmSliceDepth, KF w, KF slices, KF start, KF end, KF distribution) {
+  return vsmSliceAt(w, start, distribution, vsmSliceScale(slices, start, end, distribution));
 }
 FN(KF, vsmFroxelFootprint, KF z, KV4 k, KF columns) {
   return 2.0 * abs(z * k.y + k.w) / max(columns, 1.0);

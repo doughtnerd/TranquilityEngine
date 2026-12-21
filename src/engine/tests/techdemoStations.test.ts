@@ -256,6 +256,14 @@ describe("tech demo stations 9 and 12 (M7b)", () => {
     Graphics.quality = "High";
     await step(engine, 2);
     expect([fog.density, fog.heightFogDensity]).toEqual(outdoor);
+    // The zone sets the Fogs when its thinning changes, and looks again every half second while the camera is inside:
+    // a Fog that turns analytic then is thinned at the next look.
+    fog.volumetric = false;
+    await step(engine, 40);
+    expect(fog.density).toBeCloseTo(outdoor[0]! * 0.05, 6);
+    fog.volumetric = true;
+    await step(engine, 40);
+    expect([fog.density, fog.heightFogDensity]).toEqual(outdoor);
     Graphics.quality = "Low";
     await step(engine, 2);
     camera.node.transform!.position.set(room.x + 40, room.y, room.z);

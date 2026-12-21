@@ -18,7 +18,11 @@
  *   moved within its settle frames (doubled each time it moves again after settling). Motion is each caster's own (ADR
  *   0812, as Unreal invalidates instance by instance): a mesh's world matrix or thin-instance buffer changing only says
  *   to look, and a row moved when its world differs from the one it held, so one swaying instance of a caster batch
- *   doesn't send the batch's still instances (a building's walls and roof) to the composite pool.
+ *   doesn't send the batch's still instances (a building's walls and roof) to the composite pool. A thin-instance
+ *   count that changes (a member of a caster batch joins or leaves, as its caster LOD or the shadow distance has it)
+ *   keeps the row of every instance still in the buffer, wherever it now sits in it, and adds or removes the rest.
+ * - **The render origin** (ADR 0786 §3.2): a rebase moves every row by the origin's move, as the caster table moves
+ *   its own (`vsm/casters.ts`), so a row whose mesh the rebase moved with the space is the same place, not a mover.
  * - **Cutout:** a material that alpha-tests draws its albedo's (or opacity texture's) alpha against its cutoff; until
  *   the texture is on the GPU the caster is hidden.
  * - **Babylon-path casters** (wave 5, T26, `vsmBabylonPath`): a part whose material has its own shadow-depth shader
@@ -32,8 +36,10 @@
  * - **HLOD proxies** (ADR 0786 §2.4 "Shadows"): a proxy's casters draw into the sun levels whose texel is at least its
  *   layer's error or texel (`hlodCasterTexel`, `sunLevelForTexel`), the coarse levels only.
  * - **Change detection:** a caster's row is set only when something it holds changed (world, thin instances, mover,
- *   bin, hidden), so a still scene sets nothing. A steady frame allocates nothing: entries, rows and boxes are made when
- *   a mesh first appears, and the frame walks arrays by index.
+ *   bin, hidden), so a still scene sets nothing, and neither does a caster whose vertices alone move (a skinned mesh, a
+ *   wind material: a mover whatever its rows hold). While some rows settle after a move, only those are stepped, and
+ *   one is set again when it turns still. A steady frame allocates nothing: entries, rows and boxes are made when a
+ *   mesh first appears, and the frame walks arrays by index.
  *
  * Also the world bounds of the casters fed now, for the sun's depth range (ADR 0782 §1 "Depth range"): the union of
  * their boxes, made again on a frame a caster comes, goes or moves (a mover each frame), so it shrinks when casters go
@@ -50,7 +56,9 @@ import type { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { CascadeExpander } from "./shadowCulling";
-import { casterMotion, stepCasterMotion, type CasterMotion } from "../lights/casterMotion";
+import { FNV1A_OFFSET, fnv1aWord } from "../../core/hash";
+import { casterMotion, resetCasterMotion, stepCasterMotion, type CasterMotion } from "../lights/casterMotion";
+import { OriginFollower, type RenderOriginFrame } from "../renderOrigin";
 import type { GpuBuffer } from "../gpuKernels/webgpu";
 import { SKIN_STRIDE } from "../skinning/skinKernel";
 import type { VirtualShadows, VsmBinId, VsmCasterId, VsmCasterState } from "../vsm/index";
@@ -81,6 +89,8 @@ interface Row {
   minLevel: number;
   /** 0741's mover rule for this instance alone (ADR 0812): its own world decides whether it moved. */
   readonly motion: CasterMotion;
+  /** Whether `world` is where its instance was last seen (false until first written: a first sight isn't a move). */
+  placed: boolean;
 }
 
 /** A bin and how many casters draw with it. */
@@ -125,8 +135,13 @@ interface Entry {
   thin: number;
   /** Whether its vertices move whatever its matrices do (skinned, morphs, a moving material, a fade, the Babylon path). */
   always: boolean;
-  /** How many of its rows are movers (each row follows its own motion, ADR 0812). */
-  moving: number;
+  /**
+   * Its rows that are movers by their own motion alone (each row follows its own, ADR 0812), the first `settlingCount`
+   * of `settling`: the ones to step each frame until they are still. Rows of an entry that always moves aren't listed
+   * (nothing about them changes with time).
+   */
+  settling: Int32Array;
+  settlingCount: number;
   at: number;
   /** Where it was in the live list. */
   index: number;
@@ -189,12 +204,21 @@ export class VsmCasterFeed {
   private readonly eye = new Float64Array(3);
   private movesDistance = Infinity;
   private clusters: VsmClusteredCasters | null = null;
+  /** The render origin the rows' worlds and boxes are in, and whether this update moved them to a new one. */
+  private readonly origin = new OriginFollower();
+  private rebased = false;
+  /** Scratch for matching a mesh's instances when their count changes (`resize`), grown to the most needed. */
+  private slots = new Int32Array(0);
+  private matched = new Int32Array(0);
 
   constructor(
     private readonly shadows: VsmFeedShadows,
     private readonly raster: Pick<VsmRaster, "setBin">,
     device: { createSampler?(d: object): unknown },
+    /** The render origin the scene's meshes are placed in this frame (the world origin by default). */
+    private readonly renderOrigin: () => RenderOriginFrame = () => WORLD_ORIGIN,
   ) {
+    this.origin.follow(renderOrigin());
     this.sampler = device.createSampler?.({ label: "vsm alpha", magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" }) ?? null;
   }
 
@@ -216,12 +240,15 @@ export class VsmCasterFeed {
     this.eye[2] = eye ? eye.z : NaN;
     this.movesDistance = movesDistance;
     this.pageCasters.length = 0;
+    const o = this.origin;
+    this.rebased = o.follow(this.renderOrigin());
+    if (this.rebased) this.rebase(o.dx, o.dy, o.dz);
     for (let i = 0; i < meshes.length; i++) {
       const mesh = meshes[i];
       if (!mesh || !mesh.isEnabled() || !mesh.isVisible) continue;
       let e = this.entries.get(mesh);
       if (!e) {
-        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, always: false, moving: 0, at: frame, index: this.live.length, clustered: NO_CLUSTERS, box: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), page: null };
+        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, always: false, settling: NO_ROWS, settlingCount: 0, at: frame, index: this.live.length, clustered: NO_CLUSTERS, box: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), page: null };
         this.entries.set(mesh, e);
         this.live.push(e);
       }
@@ -244,6 +271,27 @@ export class VsmCasterFeed {
       this.boundsStale = true;
     }
     if (this.boundsStale) this.unionBounds();
+  }
+
+  /**
+   * The render origin moved by (`dx`, `dy`, `dz`) (new − old): every row's world and box, and every entry's box, move
+   * by the opposite, as the space did and as the caster table moves its rows (`VsmCasterTable.rebase`). `write` then
+   * finds a mesh the rebase moved with the space where its rows are (to f32 rounding, `SAME_PLACE`), so nothing turns
+   * mover and no page is drawn again for it.
+   */
+  private rebase(dx: number, dy: number, dz: number): void {
+    for (let i = 0; i < this.live.length; i++) {
+      const e = this.live[i]!;
+      for (let c = 0; c < e.rows.length; c++) {
+        const row = e.rows[c]!;
+        row.world[12]! -= dx; row.world[13]! -= dy; row.world[14]! -= dz;
+        row.boxMin[0]! -= dx; row.boxMin[1]! -= dy; row.boxMin[2]! -= dz;
+        row.boxMax[0]! -= dx; row.boxMax[1]! -= dy; row.boxMax[2]! -= dz;
+      }
+      e.box[0]! -= dx; e.box[1]! -= dy; e.box[2]! -= dz;
+      e.box[3]! -= dx; e.box[4]! -= dy; e.box[5]! -= dz;
+    }
+    this.boundsStale = true;
   }
 
   /** `bounds` as the union of the live casters' boxes. */
@@ -287,24 +335,24 @@ export class VsmCasterFeed {
     const materials = mesh.material;
     const thinStore = mesh._thinInstanceDataStorage;
     const instances = thinStore && thinStore.instancesCount > 0 && thinStore.matrixData ? thinStore.instancesCount : 1;
-    // Made again when what its casters come from changed (geometry, materials, submeshes, thin instance count).
-    if (e.geometry !== geometry || e.materials !== materials || e.instances !== instances || e.subMeshes !== (source.subMeshes?.length ?? 0)) {
+    // Made again when what its casters come from changed (geometry, materials, submeshes). A thin instance count that
+    // changed alone keeps the rows of the instances still there (`resize`).
+    const changed = e.geometry !== geometry || e.materials !== materials || e.subMeshes !== (source.subMeshes?.length ?? 0);
+    const remade = changed || e.instances !== instances;
+    if (remade && (changed || !this.resize(e, instances))) {
       this.release(e);
       e.geometry = geometry;
       e.materials = materials;
       e.instances = instances;
       e.subMeshes = source.subMeshes?.length ?? 0;
       this.build(e, source);
-      e.flag = -1;
     }
     const flag = mesh.getWorldMatrix().updateFlag, thin = thinInstancesVersion(mesh);
-    const moved = e.flag !== flag || e.thin !== thin;
-    // A first sight, or casters made again, isn't a move.
-    const known = e.flag !== -1;
-    if (moved) {
-      e.flag = flag;
-      e.thin = thin;
-    }
+    // Whether to look at each row's world: its matrices may have changed, its rows are new, or the space moved (a
+    // mesh the rebase didn't move with it has then moved in the new space).
+    const moved = remade || this.rebased || e.flag !== flag || e.thin !== thin;
+    e.flag = flag;
+    e.thin = thin;
     // T26: which parts the renderer draws into placed pages. Those are movers (their pages are composed each frame); a
     // moving graph material past `shadowMovesDistance` draws raw and rigid, in its rest pose.
     // Its rows' box (last written), or before any its mesh's world box.
@@ -333,9 +381,9 @@ export class VsmCasterFeed {
     const clustered = this.clusters ? this.clusters.clusterVersion(mesh) : NO_CLUSTERS;
     const reclustered = clustered !== e.clustered;
     e.clustered = clustered;
-    // A row still settling steps its motion every frame until it is still again.
-    if (!moved && !turned && e.moving === 0 && !reclustered && !this.pending(e)) return;
-    this.write(e, moved, known, frame);
+    if (moved || turned || reclustered || this.pending(e)) this.write(e, moved, frame);
+    // Rows still settling step their motion every frame until they are still again; the others hold what they held.
+    else if (e.settlingCount > 0) this.settle(e, frame);
   }
 
   /** `e`'s page draws' caster: its Babylon-path parts' submeshes and its box, while it has some (`babylon`). */
@@ -392,17 +440,118 @@ export class VsmCasterFeed {
       const id = this.shadows.addCaster();
       if (id === null) break;
       e.casters.push(id);
-      e.rows.push({ world: new Float32Array(16), boxMin: new Float32Array(3), boxMax: new Float32Array(3), bin: -1, casts: true, cutout: false, mover: false, mirrored: false, hidden: false, geometry: 0, material: 0, version: 0, minLevel: 0, motion: casterMotion(this.frame) });
+      e.rows.push(newRow(this.frame));
     }
+    e.settling = e.casters.length > 0 ? new Int32Array(e.casters.length) : NO_ROWS;
+    e.settlingCount = 0;
   }
 
   /**
-   * Writes `e`'s rows: worlds and boxes when its matrices may have changed (`moved`), bins and flags always. Each row
-   * is a mover by its own motion (ADR 0812): a row moved when its world differs from the one it held (`known`: it held
-   * one; a first sight isn't a move), so a buffer written again for one instance (a caster batch with a swaying member)
-   * leaves its still neighbours in the static pool.
+   * `e`'s casters for `instances` thin instances where it had another count, its geometry and materials the same: an
+   * instance whose world is one a row holds keeps that row's casters (their ids, motion and place in the pools),
+   * wherever it now is in the buffer (a batch lists its members in order, so one leaving moves every later one up);
+   * the others take the casters of instances that went, as first sights, or new ones, and casters left over go. So a
+   * batch of thousands that gains or loses a member dirties that member's pages, not every page under the batch
+   * (which, past the dirty capacity, invalidated every map). False when it can't (no rows yet, or the caster table
+   * is full): the caller makes them again.
    */
-  private write(e: Entry, moved: boolean, known: boolean, frame: number): void {
+  private resize(e: Entry, instances: number): boolean {
+    const parts = e.parts.length, had = e.instances;
+    if (parts === 0 || had === 0 || e.casters.length !== had * parts || !e.rows[0]!.placed) return false;
+    const mesh = e.mesh as AbstractMesh & BabylonInternals;
+    const store = mesh._thinInstanceDataStorage;
+    const thin = instances > 1 || (store?.instancesCount ?? 0) > 0 ? (store?.matrixData ?? null) : null;
+    const world = mesh.getWorldMatrix().m, next = SCRATCH_WORLD;
+    // Open addressing over the held instances' worlds (−1: free), twice their number of slots.
+    let size = 16;
+    while (size < had * 2) size *= 2;
+    if (this.slots.length < size) this.slots = new Int32Array(size);
+    if (this.matched.length < had + instances) this.matched = new Int32Array(Math.max(had + instances, this.matched.length * 2));
+    const slots = this.slots, matched = this.matched, mask = size - 1;
+    slots.fill(-1, 0, size);
+    for (let i = 0; i < had; i++) {
+      let s = hashWorld(e.rows[i * parts]!.world) & mask;
+      while (slots[s] !== -1) s = (s + 1) & mask;
+      slots[s] = i;
+      matched[i] = 0; // whether held instance i is taken
+    }
+    // `matched[had + j]`: the held instance that new instance j is, or −1.
+    for (let j = 0; j < instances; j++) {
+      if (thin) multiply(world, thin, j * 16, next);
+      else next.set(world);
+      let found = -1;
+      for (let s = hashWorld(next) & mask; slots[s] !== -1; s = (s + 1) & mask) {
+        const i = slots[s]!;
+        if (matched[i] === 0 && sameMatrix(e.rows[i * parts]!.world, next)) {
+          found = i;
+          matched[i] = 1;
+          break;
+        }
+      }
+      matched[had + j] = found;
+    }
+    // The casters more instances need, taken first: a table too full for them leaves `e` as it was.
+    const fresh: VsmCasterId[] = [];
+    for (let n = (instances - had) * parts; n > 0; n--) {
+      const id = this.shadows.addCaster();
+      if (id === null) {
+        for (let k = 0; k < fresh.length; k++) this.shadows.removeCaster(fresh[k]!);
+        return false;
+      }
+      fresh.push(id);
+    }
+    const rows: Row[] = [], casters: VsmCasterId[] = [];
+    let spare = 0; // the next held instance to look at for one that went
+    for (let j = 0; j < instances; j++) {
+      let from = matched[had + j]!;
+      const kept = from >= 0;
+      if (!kept) {
+        while (spare < had && matched[spare] !== 0) spare++;
+        if (spare < had) matched[(from = spare)] = 1;
+      }
+      for (let p = 0; p < parts; p++) {
+        let row: Row, id: VsmCasterId;
+        if (from >= 0) {
+          row = e.rows[from * parts + p]!;
+          id = e.casters[from * parts + p]!;
+          if (!kept) {
+            // Another instance now: a first sight where it stands (the table dirties the place it leaves and the new one).
+            row.placed = false;
+            resetCasterMotion(row.motion, this.frame);
+          }
+        } else {
+          id = fresh.pop()!;
+          row = newRow(this.frame);
+        }
+        rows.push(row);
+        casters.push(id);
+      }
+    }
+    for (let i = 0; i < had; i++) {
+      if (matched[i] !== 0) continue;
+      for (let p = 0; p < parts; p++) this.shadows.removeCaster(e.casters[i * parts + p]!);
+    }
+    for (let p = 0; p < parts; p++) {
+      const bins = e.parts[p]!.bins;
+      if (bins[0]) bins[0].users += instances - had;
+      if (bins[1]) bins[1].users += instances - had;
+    }
+    e.rows = rows;
+    e.casters = casters;
+    e.instances = instances;
+    e.settling = casters.length > 0 ? new Int32Array(casters.length) : NO_ROWS;
+    e.settlingCount = 0;
+    return true;
+  }
+
+  /**
+   * Writes `e`'s rows: worlds and boxes when its matrices may have changed (`look`), bins and flags always. Each row
+   * is a mover by its own motion (ADR 0812): a row moved when its world differs from the one it held (a first sight
+   * isn't a move), so a buffer written again for one instance (a caster batch with a swaying member) leaves its still
+   * neighbours in the static pool. On a rebase frame a row within `SAME_PLACE` of where the rebase put it hasn't
+   * moved: it takes the mesh's matrix in the new space (rounded anew), as the caster table takes it.
+   */
+  private write(e: Entry, look: boolean, frame: number): void {
     const mesh = e.mesh as AbstractMesh & BabylonInternals;
     const world = mesh.getWorldMatrix().m;
     const thin = e.instances > 1 || (mesh._thinInstanceDataStorage?.instancesCount ?? 0) > 0 ? mesh._thinInstanceDataStorage!.matrixData : null;
@@ -412,19 +561,18 @@ export class VsmCasterFeed {
     const local = extend ?? ((mesh.sourceMesh ?? mesh) as AbstractMesh).getBoundingInfo().boundingBox;
     const geometryId = (e.geometry as { uniqueId?: number } | null)?.uniqueId ?? 0;
     const minLevel = sunLevelForTexel(hlodCasterTexel(e.mesh));
-    if (moved) e.box.set(EMPTY_BOX);
-    const clusters = this.clusters, next = SCRATCH_WORLD;
-    let moving = 0;
+    if (look) e.box.set(EMPTY_BOX);
+    const next = SCRATCH_WORLD, rebased = this.rebased;
+    let settling = 0;
     for (let c = 0; c < e.casters.length; c++) {
-      const instance = (c / e.parts.length) | 0;
-      const part = e.parts[c % e.parts.length]!;
       const row = e.rows[c]!;
       let rowMoved = false;
-      if (moved) {
-        if (thin) multiply(world, thin, instance * 16, next);
+      if (look) {
+        if (thin) multiply(world, thin, ((c / e.parts.length) | 0) * 16, next);
         else next.set(world);
-        rowMoved = known && !sameMatrix(row.world, next);
-        if (rowMoved || !known) {
+        if (!row.placed || !sameMatrix(row.world, next)) {
+          rowMoved = row.placed && !(rebased && samePlace(row.world, next));
+          row.placed = true;
           row.world.set(next);
           transformBox(row.world, local.minimum, local.maximum, row.boxMin, row.boxMax);
           row.mirrored = determinant3(row.world) < 0;
@@ -436,21 +584,50 @@ export class VsmCasterFeed {
         }
       }
       const mover = !stepCasterMotion(row.motion, frame, rowMoved, e.always);
-      if (mover) moving++;
-      const bin = this.binOf(e, part, mover ? 1 : 0);
-      row.bin = bin ? bin.id : -1;
-      row.cutout = part.cutout;
-      row.mover = mover;
-      // A Babylon-path part's row stays (its box composes its pages) but draws nothing raw: the renderer draws it (T26).
-      // One whose instance casts through clusters is drawn by the cluster pairs (T25).
-      row.hidden = !bin || part.babylon || (part.cutout && !part.alpha) || (clusters !== null && clusters.castsThroughClusters(mesh, instance));
-      row.geometry = geometryId;
-      row.material = part.material?.uniqueId ?? 0;
-      row.version = part.alpha ? alphaVersion(part.alpha) : 0;
-      row.minLevel = minLevel;
-      this.shadows.setCaster(e.casters[c]!, row as VsmCasterState);
+      // One that always moves stays a mover whatever its motion: nothing to step until that changes (a write then).
+      if (mover && !e.always) e.settling[settling++] = c;
+      this.put(e, c, mover, geometryId, minLevel);
     }
-    e.moving = moving;
+    e.settlingCount = settling;
+  }
+
+  /**
+   * Steps the rows of `e` that are settling after a move, on a frame nothing else about it changed: one that is still
+   * now leaves the list and is set again (into the static pool); the rest stay movers, their rows as they are.
+   */
+  private settle(e: Entry, frame: number): void {
+    const list = e.settling;
+    let kept = 0, geometryId = -1, minLevel = 0;
+    for (let i = 0; i < e.settlingCount; i++) {
+      const c = list[i]!;
+      if (!stepCasterMotion(e.rows[c]!.motion, frame, false, false)) {
+        list[kept++] = c;
+        continue;
+      }
+      if (geometryId < 0) {
+        geometryId = (e.geometry as { uniqueId?: number } | null)?.uniqueId ?? 0;
+        minLevel = sunLevelForTexel(hlodCasterTexel(e.mesh));
+      }
+      this.put(e, c, false, geometryId, minLevel);
+    }
+    e.settlingCount = kept;
+  }
+
+  /** Caster `c` of `e` as a `mover` or not: its bin and flags, and its row given to the core. */
+  private put(e: Entry, c: number, mover: boolean, geometryId: number, minLevel: number): void {
+    const parts = e.parts.length, part = e.parts[c % parts]!, row = e.rows[c]!, clusters = this.clusters;
+    const bin = this.binOf(e, part, mover ? 1 : 0);
+    row.bin = bin ? bin.id : -1;
+    row.cutout = part.cutout;
+    row.mover = mover;
+    // A Babylon-path part's row stays (its box composes its pages) but draws nothing raw: the renderer draws it (T26).
+    // One whose instance casts through clusters is drawn by the cluster pairs (T25).
+    row.hidden = !bin || part.babylon || (part.cutout && !part.alpha) || (clusters !== null && clusters.castsThroughClusters(e.mesh, (c / parts) | 0));
+    row.geometry = geometryId;
+    row.material = part.material?.uniqueId ?? 0;
+    row.version = part.alpha ? alphaVersion(part.alpha) : 0;
+    row.minLevel = minLevel;
+    this.shadows.setCaster(e.casters[c]!, row as VsmCasterState);
   }
 
   /** `part`'s bin for `pool` (0 static, 1 composite), made the first time. */
@@ -519,6 +696,8 @@ export class VsmCasterFeed {
     for (const id of e.casters) this.shadows.removeCaster(id);
     e.casters = [];
     e.rows = [];
+    e.settling = NO_ROWS;
+    e.settlingCount = 0;
     for (const part of e.parts) {
       for (let pool = 0; pool < 2; pool++) {
         const bin = part.bins[pool];
@@ -552,6 +731,41 @@ function sameMatrix(a: Float32Array, b: Float32Array): boolean {
   for (let k = 0; k < 16; k++) if (a[k] !== b[k]) return false;
   return true;
 }
+
+/** How far (m) a row set again on a rebase frame may sit from where the rebase put it and still be the same place (`vsm/casters.ts`'s `SAME_BOX`). */
+const SAME_PLACE = 1e-3;
+
+/** Whether world `b` is `a` but for its translation, by at most `SAME_PLACE` (a rebase rounds a place anew). */
+function samePlace(a: Float32Array, b: Float32Array): boolean {
+  for (let k = 0; k < 16; k++) {
+    if (a[k] === b[k]) continue;
+    if (k < 12 || k > 14 || !(Math.abs(a[k]! - b[k]!) <= SAME_PLACE)) return false;
+  }
+  return true;
+}
+
+/** A hash of a world matrix's values (equal matrices hash alike; −0 as 0). */
+function hashWorld(m: Float32Array): number {
+  const f = HASH_FLOATS, w = HASH_WORDS;
+  let h = FNV1A_OFFSET;
+  for (let k = 0; k < 16; k++) {
+    f[0] = m[k]! + 0;
+    h = fnv1aWord(h, w[0]!);
+  }
+  return h >>> 0;
+}
+const HASH_FLOATS = new Float32Array(1);
+const HASH_WORDS = new Uint32Array(HASH_FLOATS.buffer);
+
+/** A caster's row before it is first written. */
+function newRow(frame: number): Row {
+  return { world: new Float32Array(16), boxMin: new Float32Array(3), boxMax: new Float32Array(3), bin: -1, casts: true, cutout: false, mover: false, mirrored: false, hidden: false, geometry: 0, material: 0, version: 0, minLevel: 0, motion: casterMotion(frame), placed: false };
+}
+
+/** An entry's settling list while it has no rows. */
+const NO_ROWS = new Int32Array(0);
+
+const WORLD_ORIGIN: RenderOriginFrame = { x: 0, y: 0, z: 0, rebased: false, dx: 0, dy: 0, dz: 0, epoch: 0 };
 
 /** The distance from `eye` (NaN: none, 0) to world box `b` (0 inside; an empty box: 0). */
 function boxDistance(b: Float32Array, eye: Float64Array): number {

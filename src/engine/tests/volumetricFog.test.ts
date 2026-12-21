@@ -943,7 +943,7 @@ describe("the froxel passes' shaders (ADR 0675)", () => {
     expect(vsm).toContain("var<storage, read> mycoVsmPageTable : array<vec2u>;");
     expect(vsm).toContain("var mycoVsmStaticPool: texture_depth_2d;");
     expect(vsm).toContain("fn mycoVolSunShadow(p: vec3f) -> f32 {");
-    expect(vsm).toContain("let width = 2.0 * abs(w) / max(abs(uniforms.mycoVolProj.x) * uniforms.mycoVolGrid.x, 1e-6);\n  return mycoVsmSun(p, vec3f(0.0), width, uniforms.mycoVolVsm, uniforms.mycoVolVsmPools);");
+    expect(vsm).toContain("let width = 2.0 * abs(w) / max(abs(uniforms.mycoVolProj.x) * uniforms.mycoVolGrid.x, 1e-6);\n  return mycoVsmSunOrCoarse(p, width, i32(uniforms.mycoVolVsm.w), vec4f(uniforms.mycoVolVsm.xyz, 0.0), uniforms.mycoVolVsmPools);");
     expect(wgsl).toMatch(/#ifndef VOL_SUN_VSM\s*\nfn mycoVolSunShadow\(/);
     expect(media.glsl).not.toContain("VOL_SUN_VSM");
     expect(media.glsl).not.toContain("mycoVsm");
@@ -1062,7 +1062,7 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     const sunLight = {};
     const buffer = (label: string) => ({ getBuffer: () => ({ label }) });
     const pool = (label: string) => ({ label, getInternalTexture: () => null, isReady: () => true });
-    const state = { sun: sunLight, pageTable: buffer("pt"), maps: buffer("maps"), lists: buffer("lists"), items: buffer("items"), staticPool: pool("static"), compositePool: pool("composite"), levels: 12, staticColumns: 32, compositeColumns: 16, sunBias: 0.5 };
+    const state = { sun: sunLight, pageTable: buffer("pt"), maps: buffer("maps"), lists: buffer("lists"), items: buffer("items"), staticPool: pool("static"), compositePool: pool("composite"), levels: 12, staticColumns: 32, compositeColumns: 16, sunBias: 0.5, coarseLevel: 9 };
     const floats: Record<string, number[]> = {};
     const textures: Record<string, unknown> = {};
     vi.spyOn(Effect.prototype, "setFloat4").mockImplementation(function (this: unknown, n: string, x: number, y: number, z: number, w: number) {
@@ -1095,8 +1095,16 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
       await graph.buildAsync(false).catch(() => {}); // records the task; the GPU side of the build may fail on NullEngine
       const context = { applyFullScreenEffect: (_w: unknown, bind: () => void) => bind(), bindTextureHandle() {}, setTextureSamplingMode() {}, setViewport() {} };
       draws.get("volumetric0_media")!(context);
-      // The lookup's footprint is the froxel's width the shader works out (×1, +0), with the sun's level bias.
-      expect(floats.mycoVolVsm).toEqual([1, 0, 0.5, 0]);
+      // The lookup's footprint is the froxel's width the shader works out (×1, +0), with the sun's level bias, and
+      // the coarse level a froxel whose pages aren't in yet falls back to.
+      expect(floats.mycoVolVsm).toEqual([1, 0, 0.5, 9]);
+      expect(view.vsmFroxels).toMatchObject({ columns: 96, rows: 54, slices: 32 });
+      // Fog the sun doesn't light reads no page, so its froxels mark none.
+      view.prepare({ direction: [0, 1, 0], color: [0, 0, 0], light: sunLight });
+      expect(view.vsmFroxels).toBeNull();
+      view.prepare(null);
+      expect(view.vsmFroxels).toBeNull();
+      view.prepare({ direction: [0, 1, 0], color: [1, 1, 1], light: sunLight });
       expect(view.vsmFroxels).toMatchObject({ columns: 96, rows: 54, slices: 32 });
       expect(floats.mycoVolVsmPools).toEqual([0, 12, 32, 16]);
       expect(floats.mycoVolSunDir![3]).toBe(1);

@@ -474,12 +474,16 @@ export class BabylonVolumetricView {
 
   /**
    * ADR 0812: the grid whose froxels mark the sun's virtual shadow pages, when the media pass reads the sun's shadow
-   * there (`layout.shadow` "virtual"), else null. The view's virtual-shadow task reads it as it marks (it runs before
-   * this view's passes; the grid changes only with the layout, and its range with the camera's).
+   * there (`layout.shadow` "virtual", and a sun the fog scatters: without one, or with `sunScale` 0 or a black sun, the
+   * media pass reads no shadow, and marking would have pages allocated and drawn for nothing), else null. The view's
+   * virtual-shadow task reads it as it marks (it runs before this view's passes, after `prepare`; the grid changes only
+   * with the layout, and its range with the camera's).
    */
   get vsmFroxels(): VsmFroxels | null {
-    return this.layout.shadow === "virtual" && !this.disposed ? this.froxelMarking : null;
+    return this.layout.shadow === "virtual" && this.sunLit && !this.disposed ? this.froxelMarking : null;
   }
+  /** Whether the sun `prepare` last took lights the fog (its colour times `sunScale` isn't black). */
+  private sunLit = false;
 
   prepare(sun: VolumetricSun | null): void {
     const settings = settingsByScene.get(this.scene);
@@ -544,6 +548,7 @@ export class BabylonVolumetricView {
       v.sun.set([sun.color[0]! * scale, sun.color[1]! * scale, sun.color[2]! * scale, 0]);
       v.sunDir.set([sun.direction[0]!, sun.direction[1]!, sun.direction[2]!, 0]);
     } else v.sun.fill(0);
+    this.sunLit = v.sun[0]! > 0 || v.sun[1]! > 0 || v.sun[2]! > 0;
     this.prepareCloudShadow(sun);
     v.lights.set(settings.lights.subarray(0, v.lights.length));
     v.lightInfo[0] = Math.min(VOLUMETRIC_LIGHT_MAX, settings.lightCount);
@@ -947,7 +952,7 @@ class VolumetricFogTask extends FrameGraphTask {
    * ADR 0782 §5 (wave 3, T17): the virtual shadow maps' page table, maps, compose list and pools (`vsm/receiver.ts`'s
    * resources, the ones the lit materials bind), and the lookup's level: ADR 0812, the froxel's width (the shader's)
    * with the sun's level bias, as the view's froxels marked their pages (`vsmFroxels`), no bias along a normal. A page
-   * not marked reads coarser, down to the coarse pages (always resident within `shadowDistance`). The virtual-shadow task
+   * not marked reads the level above, then the coarse level's (always resident within `shadowDistance`), given with it. The virtual-shadow task
    * ran before this pass (`frameGraph.ts` adds it first), so its state is this frame's. Returns 1 (shadowed) with the
    * state, else 0.
    */
@@ -957,7 +962,7 @@ class VolumetricFogTask extends FrameGraphTask {
       effect.setFloat4("mycoVolVsmPools", 0, 0, 1, 1); // no levels: lit
       return 0;
     }
-    effect.setFloat4("mycoVolVsm", 1, 0, s.sunBias, 0);
+    effect.setFloat4("mycoVolVsm", 1, 0, s.sunBias, s.coarseLevel);
     effect.setFloat4("mycoVolVsmPools", 0, s.levels, s.staticColumns, s.compositeColumns);
     effect.setTexture(VSM_RECEIVER_BINDINGS.staticPool, s.staticPool);
     effect.setTexture(VSM_RECEIVER_BINDINGS.compositePool, s.compositePool);

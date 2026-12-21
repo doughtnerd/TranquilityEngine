@@ -77,6 +77,7 @@ function vsmState(mask: { width: number; height: number } | null, rowOf: (light:
     staticColumns: 32,
     compositeColumns: 16,
     sunBias: 0.5,
+    coarseLevel: 13,
     normalBias: 0.5,
     lightBias: 0.02,
     mask: () => (mask ? { texture: texture("mask"), local: texture("local mask"), ...mask } : null),

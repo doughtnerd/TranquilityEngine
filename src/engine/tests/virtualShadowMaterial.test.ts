@@ -35,6 +35,7 @@ function vsmState(sun: unknown, mask: Mask | null, localSlot: (light: unknown) =
     staticColumns: 32,
     compositeColumns: 16,
     sunBias: 0.5,
+    coarseLevel: 13,
     normalBias: 0.5,
     lightBias: 0.02,
     mask: () => mask,

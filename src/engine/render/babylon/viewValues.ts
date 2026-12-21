@@ -60,7 +60,8 @@ export interface Pipeline {
   uniformBuffer?: Uniforms;
   /** The block of the view's, one object for every pipeline that declares the same ones (our patch). */
   viewBuffer?: Uniforms;
-  shaderProcessingContext: { textureNames: string[] };
+  /** The textures and samplers its shader declares, by the names a material context holds them under. */
+  shaderProcessingContext: { textureNames: string[]; samplerNames: string[] };
 }
 export interface DrawContext {
   buffers: Record<string, GpuBuffer | null>;
@@ -68,6 +69,7 @@ export interface DrawContext {
 }
 export interface MaterialContext {
   textures: Record<string, { texture: InternalTexture | null } | undefined>;
+  samplers: Record<string, { hashCode: number } | undefined>;
 }
 export interface Gpu {
   isWebGPU: boolean;
