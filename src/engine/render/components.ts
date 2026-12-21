@@ -708,6 +708,30 @@ export class FogVolume extends Component {
 }
 
 /**
+ * An interior that keeps the World's fog out (ADR 0814): a room, a cave, a ship's hold. While the camera is inside this
+ * node's box, the World's Fog is drawn as if everything were `factor` times as far, where that fog is analytic: a Fog
+ * that isn't `volumetric`, or a tier without volumetric fog. Analytic fog isn't shadowed, and a `lit` one carries the
+ * sun's and sky's light, so without this a room fogged like the land around it fills with bright murk. Volumetric fog
+ * needs none of it (ADR 0812): the walls and roof shadow it, so the room is dark but for the shafts through its
+ * windows. As an HDRP local Volume overriding the fog indoors, and what Unreal games do by hand with a trigger volume.
+ *
+ * It changes how the Fog is drawn for that camera, not the Fog: its fields stay as authored, and the sky's baked
+ * lighting (the fog outside is still there) doesn't follow the camera through the door. Fog volumes aren't thinned.
+ */
+@component("engine.IndoorFog")
+export class IndoorFog extends Component {
+  /** The interior's size in metres (x, y, z), centred on the node, before the node's scale; its rotation turns it. */
+  @field(Vector3, { description: "The interior's size in metres, centred on this node. The node's rotation and scale shape it." })
+  size = new Vector3(10, 4, 10);
+  /** How much of the World's fog is left inside, 0 (none) to 1 (all of it). */
+  @field(Number, { description: "How much of the scene's fog is left inside, 0 (none) to 1 (all of it)." })
+  factor = 0.05;
+  /** How far inside the box, in metres, the fog has thinned all the way; 0: at its faces (a doorway is a cut). */
+  @field(Number, { description: "How far inside the box, in metres, the fog has thinned all the way. 0: at once on entering." })
+  blendDistance = 0;
+}
+
+/**
  * A wind source (ADR 0761 §5, as Unity's WindZone): wind blowing along the node's forward (+Z), what sways the grass and
  * plants a terrain's layers grow. Directional: it blows the same everywhere. A scene uses one: the strongest when it
  * has several.

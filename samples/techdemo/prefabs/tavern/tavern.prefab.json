@@ -5746,15 +5746,15 @@
           }
         },
         {
-          "type": "techdemo.IndoorFog",
+          "type": "engine.IndoorFog",
           "data": {
             "size": [
-              13.2,
-              3.6,
-              11.2
+              2,
+              2,
+              2
             ],
             "factor": 0.05,
-            "fadeSeconds": 0
+            "blendDistance": 0
           }
         }
       ]

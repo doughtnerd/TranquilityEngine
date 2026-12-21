@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Assets, Camera, CameraShake, Engine, Fog, GameObject, Graphics, Input, Light, SceneManager, UIText, UIView } from "../../myco";
+import { Assets, Camera, CameraShake, Engine, Fog, GameObject, Graphics, IndoorFog, Input, Light, SceneManager, UIText, UIView } from "../../myco";
 import { serveSampleUI } from "./sampleUI";
 import { TourGame } from "../../../samples/techdemo/scripts/behaviors/TourGame";
 import { readProject } from "../../node/projectFolder";
@@ -24,7 +24,9 @@ import { HarbourBoard, REGATTA_LINKS } from "../../../samples/techdemo/scripts/b
 import { LighthouseLens } from "../../../samples/techdemo/scripts/behaviors/LighthouseLens";
 import { RegattaView } from "../../../samples/techdemo/scripts/behaviors/RegattaView";
 import { WindZone } from "../../../samples/techdemo/scripts/behaviors/WindZone";
-import { IndoorFog } from "../../../samples/techdemo/scripts/behaviors/IndoorFog";
+import { World } from "../core/World";
+import { indoorFogScale } from "../render/indoorFog";
+import { renderSpace } from "../render/renderOrigin";
 // The rest of the scene's behaviors, so it loads as in a build.
 import "../../../samples/techdemo/scripts/behaviors/FreeFlyCamera";
 import "../../../samples/techdemo/scripts/behaviors/PathSailer";
@@ -241,33 +243,27 @@ describe("tech demo stations 9 and 12 (M7b)", () => {
     await step(engine, 120);
     expect(shake.noise).toBe("none");
 
-    // Where the fog is analytic (Low: no volumetric fog), the tavern keeps the outdoor fog out while the camera is inside
-    // it, and gives it back outside. Where it's volumetric, the walls shadow it and the fog stays (ADR 0812).
+    // The tavern is an engine IndoorFog (ADR 0814): its box is the room (13.2 × 3.6 × 11.2 m around the node), and a
+    // camera inside keeps a twentieth of the scene's analytic fog. The Fog itself stays as authored on every tier, so
+    // the sky's baked lighting doesn't follow the camera through the door.
+    expect(one("prefabs/tavern/tavern.prefab.json", "engine.IndoorFog")).toEqual([{ size: [2, 2, 2], factor: 0.05, blendDistance: 0 }]);
     const fog = GameObject.findObjectOfType(Fog)!;
     expect(fog.volumetric).toBe(true);
     const outdoor = [fog.density, fog.heightFogDensity];
     const room = GameObject.findObjectOfType(IndoorFog)!.transform.worldPosition;
+    const world = World.require();
+    const share = (x: number, y: number, z: number) => {
+      const o = renderSpace(world).frame;
+      return indoorFogScale(world, x - o.x, y - o.y, z - o.z);
+    };
     const quality = Graphics.quality;
     Graphics.quality = "Low";
     camera.node.transform!.position.set(room.x, room.y, room.z);
     await step(engine, 2);
-    expect(fog.density).toBeCloseTo(outdoor[0]! * 0.05, 6);
-    expect(fog.heightFogDensity).toBeCloseTo(outdoor[1]! * 0.05, 6);
-    Graphics.quality = "High";
-    await step(engine, 2);
-    expect([fog.density, fog.heightFogDensity]).toEqual(outdoor);
-    // The zone sets the Fogs when its thinning changes, and looks again every half second while the camera is inside:
-    // a Fog that turns analytic then is thinned at the next look.
-    fog.volumetric = false;
-    await step(engine, 40);
-    expect(fog.density).toBeCloseTo(outdoor[0]! * 0.05, 6);
-    fog.volumetric = true;
-    await step(engine, 40);
-    expect([fog.density, fog.heightFogDensity]).toEqual(outdoor);
-    Graphics.quality = "Low";
-    await step(engine, 2);
-    camera.node.transform!.position.set(room.x + 40, room.y, room.z);
-    await step(engine, 2);
+    expect(share(room.x, room.y, room.z)).toBeCloseTo(0.05, 9);
+    expect(share(room.x, room.y + 1.7, room.z)).toBeCloseTo(0.05, 9);
+    expect(share(room.x, room.y + 1.9, room.z)).toBe(1);
+    expect(share(room.x + 40, room.y, room.z)).toBe(1);
     expect([fog.density, fog.heightFogDensity]).toEqual(outdoor);
     Graphics.quality = quality;
   }, 120_000);

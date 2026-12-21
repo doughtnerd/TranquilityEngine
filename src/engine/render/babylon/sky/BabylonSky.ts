@@ -55,6 +55,7 @@ import type { LightingContributions } from "../lighting";
 import { packSkyUniforms, SKY_QUALITY, type SkyFrame } from "../../sky/skyUniforms";
 import { unclampedDiffuse } from "../prefilterGuard";
 import { fogLight } from "../fogLight";
+import { indoorFogShareFor } from "../indoorFogShare";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { EVERY_LAYER } from "../layerMasks";
 import { stampDrawRole } from "../queues";
@@ -448,7 +449,10 @@ export class BabylonSky implements BabylonFeature {
     const bakeLight = lit ? (fogLight(this.scene, this.bakeFogLightScratch, false), this.bakeFogLightScratch) : null;
     // ADR 0729: the drawn sky's height fog is seen from the active camera; ADR 0809: the bake's from the Environment's
     // node, where Unreal's sky light captures, so the lighting doesn't hang on where a camera stood when it baked.
-    const fogFrame = skyFog(fog, light, this.scene.activeCamera?.globalPosition.y ?? null);
+    // ADR 0814: the drawn sky's height fog thins with the geometry's for a camera in an IndoorFog; the bake's doesn't
+    // (the fog outside is still there), so walking through a door doesn't bake the scene's lighting again.
+    const indoors = indoorFogShareFor(world, this.scene, fog, this.viewCamera ?? (this.scene.activeCamera as TargetCamera | null));
+    const fogFrame = skyFog(fog, light, this.scene.activeCamera?.globalPosition.y ?? null, indoors);
     const bakeFog = skyFog(fog, bakeLight, environmentHeight(world, env));
 
     this.drawable ??= new SkyDrawable(this.scene);

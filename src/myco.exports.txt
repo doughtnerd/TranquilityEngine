@@ -239,6 +239,7 @@ ISystem: type
 ImportPlatform: type
 ImportSettings: type
 IndirectLighting: type
+IndoorFog: value
 InitializationSystemGroup: value
 Input: value
 InputAccessibility: type

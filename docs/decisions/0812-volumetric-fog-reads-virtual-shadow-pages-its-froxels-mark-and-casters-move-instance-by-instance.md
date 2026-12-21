@@ -90,8 +90,11 @@ pages are still marked and kept resident within `shadowDistance`.
 
 ## Open questions
 
-- Low still thins the scene's Fog indoors, and so still rebakes the sky on each crossing. Unreal's sky capture ignores
-  height fog. Making the sky's bake ignore fog changes is a separate decision.
+- Low still thins the scene's Fog indoors, and so still rebakes the sky on each crossing. Making the sky's bake ignore
+  fog changes is a separate decision. (An earlier version of this line said Unreal's sky capture ignores height fog.
+  It doesn't: Epic's Sky Light page lists Exponential Height Fog among what Real Time Capture includes, and leaves
+  Volumetric Fog out.)
+  *Answered by [0814](0814-indoor-fog-is-an-engine-component-and-the-sky-bake-keeps-the-authored-fog.md): `IndoorFog` is an engine component that thins the fog as drawn, and the bake keeps the authored Fog.*
 
 ## References
 

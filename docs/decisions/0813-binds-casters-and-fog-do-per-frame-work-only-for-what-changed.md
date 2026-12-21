@@ -101,6 +101,7 @@ Nothing.
 - On Low, `IndoorFog` still thins the scene's Fog indoors, and the sky's lighting is still baked again on each crossing
   (0809, at most once per `rebakeInterval`). Removing it means the sky's bake stops following the zone, which changes
   Low's indoor ambient light. That stays the separate decision 0812 named.
+  *Answered by [0814](0814-indoor-fog-is-an-engine-component-and-the-sky-bake-keeps-the-authored-fog.md), which also replaces the sample script §6 changed with an engine component.*
 
 ## References
 
