@@ -17,9 +17,10 @@
  *   (`servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl:1614` albedo, `:1628`
  *   normal, `:1638-1640` ORM); here the mix runs once, in the resolve and the material, not per decal.
  *
- * The provider asks for the DBuffer while the scene has a DBuffer decal drawn, and for a short while after the last one
- * goes (so decals that come and go don't rebuild the graph every time). Without it no target is allocated and the
- * materials bind the neutral texel.
+ * The provider asks for the DBuffer while the scene has a DBuffer decal batch, whether one of its decals draws now or
+ * not (ADR 0815: the frame's passes and the geometry pass's targets follow the scene, not the view, as ADR 0699's
+ * variants do), and for a short while after the last batch goes (so spawned decals that come and go don't rebuild the
+ * graph every time). Without it no target is allocated and the materials bind the neutral texel.
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
@@ -49,7 +50,7 @@ import type { ViewportScale } from "./viewportScale";
 /** The layers a decal box draws for (Babylon's default mask): a camera seeing none of them draws no decals. */
 export const DECAL_LAYERS = 0x0fffffff;
 
-/** How many frames the DBuffer stays after the last DBuffer decal goes, so a decal that blinks doesn't rebuild the graph. */
+/** How many frames the DBuffer stays after the scene's last DBuffer decal batch goes, so decals that blink don't rebuild the graph. */
 const LINGER_FRAMES = 120;
 
 // --- What the decal plugin and the material plugin read ------------------------------------------------------------------
@@ -387,8 +388,8 @@ class DBufferResolveTask extends FrameGraphTask {
 export interface DBufferDecalSource {
   /** The alpha and multiply decal boxes (kept and changed in place: the draw reads it each frame). */
   readonly meshes: AbstractMesh[];
-  /** Whether any of them draws now. */
-  drawing(): boolean;
+  /** Whether the scene has an alpha or multiply decal batch, with decals to draw now or not (ADR 0815). */
+  present(): boolean;
   warnOnce(key: string, message: string): void;
 }
 
@@ -398,7 +399,7 @@ export interface DBufferDecalSource {
 export class DBufferDecals implements DBufferFramePasses {
   private readonly remove: () => void;
   private readonly kept: DBufferRequest;
-  /** The scene frame a DBuffer decal last drew in, or −∞. */
+  /** The scene frame the scene last had a DBuffer decal batch in, or −∞. */
   private lastSeen = -Infinity;
   private checked = -1;
 
@@ -415,7 +416,7 @@ export class DBufferDecals implements DBufferFramePasses {
     const frame = this.scene.getFrameId();
     if (this.checked !== frame) {
       this.checked = frame;
-      if (this.source.drawing()) this.lastSeen = frame;
+      if (this.source.present()) this.lastSeen = frame;
     }
     if (frame - this.lastSeen > LINGER_FRAMES) return null;
     if ((view.camera.layerMask & DECAL_LAYERS) === 0) return null;

@@ -134,6 +134,25 @@ describe("the DBuffer's passes (ADR 0785 §6.2–6.4)", () => {
     expect(draw.shadowGenerators).toEqual(s.named<Draw>("geometry0").shadowGenerators);
   });
 
+  it("stays while the scene has an alpha decal that isn't drawn (out of range), so no pass or target changes as decals come and go (ADR 0815)", async () => {
+    const s = setup(effects()); // nothing else reads normals: the DBuffer alone gives the geometry pass its normal target
+    const b = s.batch({ material: "", texture: "", blend: "alpha" });
+    await s.draw();
+    const normals = () => s.named<Draw>("geometry0").textureDescriptions.some((d) => d.type === Constants.PREPASS_NORMAL_TEXTURE_TYPE);
+    expect(normals()).toBe(true);
+    // Its decals fade out with distance: the batch stays, with nothing to draw.
+    b.setInstances(0, new Float32Array(0), new Float32Array(0), new Float32Array(0), new Float32Array(0));
+    for (let i = 0; i < 130; i++) await s.draw();
+    expect(s.names().filter((n) => n === "render0")).toHaveLength(1); // the graph was built once
+    expect(s.names().filter((n) => n === "dbuffer0")).toHaveLength(1);
+    // The last DBuffer decal is gone from the scene: the DBuffer goes a while after it.
+    b.dispose();
+    for (let i = 0; i < 130; i++) await s.draw();
+    const names = s.names();
+    expect(names.filter((n) => n === "render0")).toHaveLength(2);
+    expect(names.slice(names.lastIndexOf("clear0"))).not.toContain("dbuffer0");
+  });
+
   it("asks for nothing without an alpha or multiply decal: additive ones draw in the decal queue", async () => {
     const s = setup(effects());
     s.batch({ material: "", texture: "", blend: "additive" });
