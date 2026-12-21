@@ -1,6 +1,6 @@
 # 0785. The HDRP gaps: planar reflection probes render a mirrored view, cookies come from one atlas, area lights gain disc and tube shapes, lens flares, film grain and Panini run after the upscaler, subsurface materials reference diffusion profile assets, 3D decals modify the surface before lighting through a DBuffer, and transparent surfaces can draw back faces first
 
-- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; costs provisional until the wave-0 spikes)
+- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; costs provisional until the wave-0 spikes), amended by 0815 (the DBuffer follows the scene's decal batches, not the decals in view)
 - **Date:** 2026-12-16
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (amends 0395: alpha and multiply projectors stop drawing as lit, blended boxes and write a DBuffer

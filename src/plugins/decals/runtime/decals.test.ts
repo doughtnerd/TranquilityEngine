@@ -109,7 +109,7 @@ describe("decal drawing (ADR 0395)", () => {
     expect(Array.from(boxes[0]!.edges!).slice(6).map((v) => +v.toFixed(5))).toEqual([0.2, 0.3, 0]);
   });
 
-  it("fades a projector out over fadeRange before drawDistance, and drops its batch once nothing uses it", async () => {
+  it("fades a projector out over fadeRange before drawDistance; its batch stays, empty, while the projector is there (ADR 0815)", async () => {
     const engine = await headless();
     const eye = GameObject.create("eye").addComponent(Camera); // at the origin
     const { host, boxes } = fakeHosts(() => eye);
@@ -120,7 +120,16 @@ describe("decal drawing (ADR 0395)", () => {
     expect(boxes[0]!.colors[3]).toBeCloseTo(0.5);
     p.node.transform!.position.z = 200;
     decals.sync(engine.world);
-    expect(boxes[0]!.disposed).toBe(true);
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]!.disposed).toBe(false); // the scene still has the decal: what it draws in doesn't come and go with the view
+    expect(boxes[0]!.count).toBe(0);
+    p.node.transform!.position.z = 95;
+    decals.sync(engine.world);
+    expect(boxes).toHaveLength(1); // back in range: the same batch
+    expect(boxes[0]!.count).toBe(1);
+    p.enabled = false;
+    decals.sync(engine.world);
+    expect(boxes[0]!.disposed).toBe(true); // no projector uses the look any more
   });
 
   it("stamps a Decal2D as a layered quad sized from its sprite, clipped by its parent's sprite", async () => {

@@ -37,6 +37,22 @@ function sceneOf(language: "wgsl" | "glsl" = "glsl"): Scene {
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 describe("decal volumes on Babylon (ADR 0395)", () => {
+  it("finishes loading the look of a batch that has no decal to draw yet: every projector of its look is out of range (ADR 0815)", () => {
+    const scene = sceneOf();
+    const materials = new BabylonMaterialLibrary(scene);
+    const texture = vi.spyOn(materials, "loadedTexture").mockReturnValue(null); // still loading
+    const decals = new BabylonDecals({ scene, materials, warnOnce: () => {} });
+    const batch = decals.createBatch("b", { material: "", texture: "splat.png", blend: "alpha" });
+    const none = new Float32Array(0);
+    batch.setVisible(true);
+    batch.setInstances(0, none, none, none, none);
+    expect(batch.loaded()).toBe(false);
+    texture.mockReturnValue(RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene));
+    batch.setInstances(0, none, none, none, none); // the next sync, still with nothing in range
+    expect(batch.loaded()).toBe(true);
+    decals.dispose();
+  });
+
   it("draws a batch as thin instances of a box: back faces, no depth test or write, below every 2D layer", () => {
     const scene = sceneOf();
     const decals = new BabylonDecals({ scene, materials: new BabylonMaterialLibrary(scene), warnOnce: () => {} });

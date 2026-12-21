@@ -504,12 +504,8 @@ export class BabylonDecals implements DecalHost {
     readDecalsOn(deps.scene);
     this.dbuffer = new DBufferDecals(deps.scene, {
       meshes: this.dbufferMeshes,
-      // Asked once a frame: indexed, so nothing is allocated (a Set's iterator would be).
-      drawing: () => {
-        const list = this.dbufferBatches;
-        for (let i = 0; i < list.length; i++) if (list[i]!.drawsInDBuffer()) return true;
-        return false;
-      },
+      // ADR 0815: while the scene has such a batch, with decals to draw now or not.
+      present: () => this.dbufferBatches.length > 0,
       warnOnce: (key, message) => deps.warnOnce(key, message),
     });
   }
@@ -524,6 +520,7 @@ export class BabylonDecals implements DecalHost {
   createBatch(name: string, look: DecalLook): DecalBatch {
     const b = new BabylonDecalBatch(this, name, look);
     this.batches.add(b);
+    this.updateDepth();
     if (look.blend !== "additive") this.dbufferBatches.push(b);
     return b;
   }
@@ -533,10 +530,9 @@ export class BabylonDecals implements DecalHost {
     return this.deps.scene;
   }
 
-  /** @internal Keep the scene depth on while any batch draws decals. */
+  /** @internal Keep the scene depth on while the scene has a decal batch, with decals to draw now or not (ADR 0815). */
   updateDepth(): void {
-    let any = false;
-    for (const b of this.batches) if (b.count > 0) any = true;
+    const any = this.batches.size > 0;
     if (any && !this.releaseDepth) this.releaseDepth = requestSceneDepth(this.deps.scene, this);
     else if (!any && this.releaseDepth) {
       this.releaseDepth();
@@ -649,10 +645,11 @@ class BabylonDecalBatch implements DecalBatch {
       this.mesh = mesh;
     }
     const mesh = this.mesh;
+    // With or without a box: a batch whose decals are all out of range (ADR 0815) still finishes loading its look.
+    this.owner.refresh(this.key);
     if (mesh) {
       this.fill(mesh, count, [matrices, colors, uvs, angles, edges]);
       mesh.thinInstanceCount = count;
-      this.owner.refresh(this.key);
       if (this.shared.material && mesh.material !== this.shared.material) mesh.material = this.shared.material;
       mesh.setEnabled(this.visible && count > 0 && !!this.shared.material);
     }
@@ -758,11 +755,6 @@ class BabylonDecalBatch implements DecalBatch {
 
   loaded(): boolean {
     return this.shared.ready && !!this.shared.material;
-  }
-
-  /** @internal Whether it draws DBuffer decals now (ADR 0785 §6.2). */
-  drawsInDBuffer(): boolean {
-    return this.look.blend !== "additive" && this.visible && this.count > 0 && !!this.mesh && !!this.shared.material;
   }
 
   dispose(): void {

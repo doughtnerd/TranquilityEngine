@@ -117,8 +117,12 @@ export class DecalRenderer implements BabylonFeature {
       const alpha = p.color.a * clamp01(p.opacity) * fade;
       this.drawnNow.push({ component: p, kind: "box", matrix: Float32Array.from(box) });
       projectors++;
+      // ADR 0815: its batch stays while the projector is there, empty when it shows nothing (out of range, faded out),
+      // so the passes and targets its look needs follow the scene and not the view.
+      const look = projectorLook(p);
+      batchOf(instances, look, p.order);
       if (alpha <= 0) continue;
-      addInstance(instances, projectorLook(p), p.order, box, p.color, alpha, [p.uvScale.x, p.uvScale.y, p.uvOffset.x, p.uvOffset.y], [Math.cos(p.angleFade.x), Math.cos(p.angleFade.y)], [p.edgeFade.x, p.edgeFade.y, p.edgeFade.z]);
+      addInstance(instances, look, p.order, box, p.color, alpha, [p.uvScale.x, p.uvScale.y, p.uvOffset.x, p.uvOffset.y], [Math.cos(p.angleFade.x), Math.cos(p.angleFade.y)], [p.edgeFade.x, p.edgeFade.y, p.edgeFade.z]);
     }
     for (const d of pool?.decals3D ?? []) {
       if (!d.alive) continue;
@@ -426,6 +430,14 @@ function lookKey(look: DecalLook): string {
   return `${base}|${a.albedo ? "a" : ""}${a.normal ? "n" : ""}${a.mask ? "m" : ""}|${look.normalBlend ?? 1}|${look.normalMap ?? ""}|${look.maskMap ?? ""}|${look.roughness ?? 1}|${look.metallic ?? 0}`;
 }
 
+/** The instances of `look` at `order` gathered so far this sync, an empty set made on first ask (its batch is kept, ADR 0815). */
+function batchOf(map: Map<string, Instances>, look: DecalLook, order: number): Instances {
+  const key = `${lookKey(look)}|${order}`;
+  let inst = map.get(key);
+  if (!inst) map.set(key, (inst = { look, order, count: 0, matrices: [], colors: [], uvs: [], angles: [], edges: [] }));
+  return inst;
+}
+
 function addInstance(
   map: Map<string, Instances>,
   look: DecalLook,
@@ -439,9 +451,7 @@ function addInstance(
 ): void {
   // A flat box (a size or scale of 0, a zero rotation) has no inverse for the shader to project through: nothing to draw.
   if (!Mat4.invert(inv, 0, m, 0)) return;
-  const key = `${lookKey(look)}|${order}`;
-  let inst = map.get(key);
-  if (!inst) map.set(key, (inst = { look, order, count: 0, matrices: [], colors: [], uvs: [], angles: [], edges: [] }));
+  const inst = batchOf(map, look, order);
   for (let i = 0; i < 16; i++) inst.matrices.push(m[i]!);
   inst.colors.push(color.r, color.g, color.b, alpha);
   inst.uvs.push(uv[0]!, uv[1]!, uv[2]!, uv[3]!);

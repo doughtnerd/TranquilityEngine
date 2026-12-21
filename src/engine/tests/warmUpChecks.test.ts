@@ -70,6 +70,31 @@ describe("the variant report (ADR 0080)", () => {
     report.dispose();
   });
 
+  it("says what a new variant changed against the nearest variant of its material, not the one seen last", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const name = "material:materials/hull.material.json";
+    const plain = CreateBox("plain", {}, scene);
+    plain.material = new PBRMaterial(name, scene);
+    // Seen last during the load, and further from the variant drawn later than the plain one is.
+    const far = CreateBox("far", {}, scene);
+    const unlit = new PBRMaterial(name, scene);
+    unlit.unlit = true;
+    far.material = unlit;
+    const report = new VariantReport(engine, scene, (m) => ({ what: `"${m.name}"` }));
+    frame(report);
+    now = 5000;
+    const late = CreateBox("late", {}, scene);
+    const falloff = new PBRMaterial(name, scene);
+    falloff.usePhysicalLightFalloff = false;
+    late.material = falloff;
+    frame(report);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const message = String(warn.mock.calls[0]![0]);
+    expect(message).toMatch(/-USEPHYSICALLIGHTFALLOFF/);
+    expect(message).not.toMatch(/UNLIT/); // the unlit variant isn't what it's compared with
+    report.dispose();
+  });
+
   it("names the material asset to preload when the node has no prefab, and the prefab to find when there's neither", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const report = new VariantReport(engine, scene, (m) => ({ what: `"${m.name}"` }));
