@@ -17,6 +17,7 @@ describe("Graphics.frameStats", () => {
       gpuMs: Number.NaN,
       frameMs: 0,
       syncMs: 0,
+      syncParts: "",
       prepareMs: 0,
       passesMs: 0,
       submitMs: 0,

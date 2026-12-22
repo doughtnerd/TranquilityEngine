@@ -16,6 +16,11 @@ export interface FrameStats {
    * present (`submitMs`). A call that waits for the GPU process shows in the part that made it.
    */
   readonly syncMs: number;
+  /**
+   * The three longest parts of a sync of 8 ms or more, as "meshes 98 · lighting 6 · cameras 3" (ms): a render feature
+   * by its name, or one of the renderer's own steps. Empty for a quicker sync.
+   */
+  readonly syncParts: string;
   readonly prepareMs: number;
   readonly passesMs: number;
   readonly submitMs: number;
@@ -81,6 +86,7 @@ export function createFrameStats(): MutableFrameStats {
     gpuMs: Number.NaN,
     frameMs: 0,
     syncMs: 0,
+    syncParts: "",
     prepareMs: 0,
     passesMs: 0,
     submitMs: 0,
