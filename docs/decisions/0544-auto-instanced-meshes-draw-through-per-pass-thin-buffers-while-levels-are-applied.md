@@ -1,6 +1,6 @@
 # 0544. Auto-instanced meshes draw through per-pass thin buffers while levels are applied
 
-- **Status:** Accepted (owner, 2026-11-28)
+- **Status:** Accepted (owner, 2026-11-28); amended by 0816 (auto batches draw thin while the World runs the visibility stage, through frames with no view)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

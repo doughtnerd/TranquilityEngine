@@ -1,6 +1,6 @@
 # 0779. Every draw belongs to one render queue, and the queues' order and rules follow Godot 4's Forward+
 
-- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; building)
+- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; building); amended by 0816 (a split pass's lists are made when the view's cull has run, never on read)
 - **Date:** 2026-12-16
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

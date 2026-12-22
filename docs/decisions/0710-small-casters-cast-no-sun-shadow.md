@@ -1,6 +1,6 @@
 # 0710. A caster too small to see from the camera casts no sun shadow
 
-- **Status:** Proposed (built, as Unreal does it: awaiting acceptance)
+- **Status:** Proposed (built, as Unreal does it: awaiting acceptance); amended by 0816 (warm-up draws are never size-culled)
 - **Date:** 2026-12-09
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
