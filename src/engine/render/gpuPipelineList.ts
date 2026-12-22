@@ -63,6 +63,15 @@ export interface KeptText {
   set(key: string, entry: { vertexCode: string; fragmentCode: string; context: unknown }): void;
 }
 
+/** What the list did for one group (`GpuPipelineList.counts`). */
+export interface GroupCounts {
+  opened: boolean;
+  listed: number;
+  made: number;
+  dropped: number;
+  asked: number;
+}
+
 /** A group's list as kept: its run count, and for each pipeline the run that last asked for it. */
 interface GroupList {
   name: string;
@@ -117,6 +126,12 @@ export class GpuPipelineList {
   listed = 0;
   finished = 0;
   asked = 0;
+  /**
+   * The same for the group in use, from its `use`: whether its list was read yet (`opened`), how many it listed that
+   * this device hadn't made, how many of those were made, dropped (their kept description or code is gone, or they
+   * don't compile here now) and then drawn with.
+   */
+  counts: GroupCounts = { opened: false, listed: 0, made: 0, dropped: 0, asked: 0 };
 
   constructor(
     private readonly device: ListDevice,
@@ -190,6 +205,7 @@ export class GpuPipelineList {
     this.queue = [];
     this.groupName = group;
     this.group = null;
+    this.counts = { opened: false, listed: 0, made: 0, dropped: 0, asked: 0 };
     if (this.live) this.open(group);
   }
 
@@ -248,7 +264,10 @@ export class GpuPipelineList {
 
   /** The renderer asked for `name`: it is on the group's list as of this run. */
   private ask(name: string): void {
-    if (this.unasked.delete(name)) this.asked++;
+    if (this.unasked.delete(name)) {
+      this.asked++;
+      this.counts.asked++;
+    }
     const group = this.group;
     if (!group) {
       if (this.early.length < 100_000) this.early.push(name);
@@ -268,11 +287,13 @@ export class GpuPipelineList {
     const last: Record<string, number> = {};
     for (const [pipeline, at] of Object.entries(before?.last ?? {})) if (typeof at === "number" && run - at <= KEEP_RUNS) last[pipeline] = at;
     this.group = { name, run, last };
+    this.counts.opened = true;
     for (const pipeline of Object.keys(last)) {
       if (this.made.has(pipeline) || this.making.has(pipeline) || this.unasked.has(pipeline)) continue;
       this.unasked.add(pipeline);
       this.queue.push(pipeline);
       this.listed++;
+      this.counts.listed++;
     }
     for (const pipeline of this.early) last[pipeline] = run;
     this.early = [];
@@ -298,11 +319,15 @@ export class GpuPipelineList {
   // --- making the listed ---------------------------------------------------------------------------
 
   private pump(): void {
+    const counts = this.counts; // the group these were listed for: a compile can end after the next `use`
     while (!this.disposed && this.flying < WINDOW && this.queue.length) {
       const name = this.queue.shift()!;
       const descriptor = this.made.has(name) || this.making.has(name) ? null : this.descriptor(name);
       if (!descriptor) {
-        if (!this.made.has(name) && !this.making.has(name)) this.drop(name); // its description or code is gone
+        if (!this.made.has(name) && !this.making.has(name)) {
+          this.drop(name); // its description or code is gone
+          counts.dropped++;
+        } else counts.made++; // the renderer asked for it meanwhile
         this.finished++;
         continue;
       }
@@ -312,10 +337,17 @@ export class GpuPipelineList {
         this.finished++;
         this.pump();
       };
-      this.compile(name, descriptor).then(done, () => {
-        this.drop(name); // it doesn't compile on this device now
-        done();
-      });
+      this.compile(name, descriptor).then(
+        () => {
+          counts.made++;
+          done();
+        },
+        () => {
+          this.drop(name); // it doesn't compile on this device now
+          counts.dropped++;
+          done();
+        },
+      );
     }
     if (!this.flying && !this.queue.length) this.built = new Map();
   }

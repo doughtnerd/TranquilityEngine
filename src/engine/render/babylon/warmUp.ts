@@ -628,6 +628,8 @@ export class VariantReport {
   private readonly known = new WeakSet<Effect>();
   /** The known effects' defines per material name, to say what a new variant changed against the nearest of them. */
   private readonly byMaterial = new Map<string, Set<string>>();
+  /** Per material and defines, what else named the program it drew with (`effectInputs`). */
+  private readonly inputs = new Map<string, string[]>();
   private readonly warnOnce = onceWarner();
   private grew = false;
   private quietUntil = 0;
@@ -711,12 +713,18 @@ export class VariantReport {
       // Materials with the same switches share one effect: each of them has drawn with it, not only the first looked at.
       if (seen) seen.add(effect.defines);
       else this.byMaterial.set(material, new Set([effect.defines]));
+      if (!this.inputs.has(`${material}\n${effect.defines}`)) this.inputs.set(`${material}\n${effect.defines}`, effectInputs(effect));
       return;
     }
     this.known.add(effect);
     // Worked out before this effect joins the known ones, and only for a draw that's reported.
     const reported = !silent && !drawn.name.startsWith(WARM_PREFIX);
-    const change = !reported ? "" : seen ? definesChange(seen, effect.defines) : "not warmed up";
+    let change = !reported ? "" : seen ? definesChange(seen, effect.defines) : "not warmed up";
+    // The same defines and another program: what else names a program differs (its shader, attributes or textures).
+    const inputsKey = `${material}\n${effect.defines}`;
+    const inputs = effectInputs(effect);
+    if (change === SAME_DEFINES) change = inputsChange(this.inputs.get(inputsKey), inputs);
+    this.inputs.set(inputsKey, inputs);
     if (seen) seen.add(effect.defines);
     else this.byMaterial.set(material, new Set([effect.defines]));
     if (!reported && !(silent && this.counted && !drawn.name.startsWith(WARM_PREFIX))) return;
@@ -760,6 +768,25 @@ function passEffects(sub: SubMesh): Effect[] {
   return out;
 }
 
+const SAME_DEFINES = "same defines, new state";
+
+/** What names a program besides its defines: its shader, vertex attributes and textures. */
+function effectInputs(effect: Effect): string[] {
+  const e = effect as unknown as { name: unknown; getAttributesNames?(): string[]; getSamplers?(): string[] };
+  const name = typeof e.name === "string" ? e.name : JSON.stringify(e.name);
+  return [`shader ${name}`, ...(e.getAttributesNames?.() ?? []).map((a) => `attribute ${a}`), ...(e.getSamplers?.() ?? []).map((t) => `texture ${t}`)];
+}
+
+/** A program with the defines of one this material drew with: what it adds to and leaves out of that one's inputs. */
+function inputsChange(known: readonly string[] | undefined, next: readonly string[]): string {
+  if (!known) return SAME_DEFINES;
+  const added = next.filter((x) => !known.includes(x)).map((x) => `+${x}`);
+  const removed = known.filter((x) => !next.includes(x)).map((x) => `-${x}`);
+  const parts = [...added, ...removed];
+  if (!parts.length) return "same defines and inputs: its program was made again";
+  return `same defines, ${parts.slice(0, CHANGE_LIMIT).join(" ")}${parts.length > CHANGE_LIMIT ? ` and ${parts.length - CHANGE_LIMIT} more` : ""}`;
+}
+
 /** The most defines a change lists of each kind (added, removed); the rest are counted. */
 const CHANGE_LIMIT = 8;
 
@@ -782,7 +809,7 @@ function definesChange(known: Iterable<string>, next: string): string {
     added = plus;
     removed = minus;
   }
-  if (!fewest) return "same defines, new state";
+  if (!fewest) return SAME_DEFINES;
   const parts = [...added.slice(0, CHANGE_LIMIT).map((x) => `+${x}`), ...removed.slice(0, CHANGE_LIMIT).map((x) => `-${x}`)];
   const more = Math.max(0, added.length - CHANGE_LIMIT) + Math.max(0, removed.length - CHANGE_LIMIT);
   return more ? `${parts.join(" ")} and ${more} more` : parts.join(" ");

@@ -17,12 +17,31 @@ const READ_WAIT_MS = 1000;
  */
 export async function useKeptShaderCode(): Promise<void> {
   const store = keptShaderCode(SHADER_CONVERSION);
-  (_SetProcessedStore as (store: unknown) => void)(store);
+  // Counted on the way through, so a load can say how many of its shaders came from an earlier run (`keptShaderCounts`).
+  const counting = store && {
+    get: (key: string) => {
+      const kept = store.get(key);
+      if (kept) counts.taken++;
+      return kept;
+    },
+    set: (key: string, shader: Parameters<typeof store.set>[1]) => {
+      counts.converted++;
+      store.set(key, shader);
+    },
+  };
+  (_SetProcessedStore as (store: unknown) => void)(counting);
   if (!store) return;
   const lists = pipelineLists();
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([Promise.all([store.ready, lists?.code.ready, lists?.groups.ready]), new Promise<void>((resolve) => (timer = setTimeout(resolve, READ_WAIT_MS)))]);
   clearTimeout(timer);
+}
+
+const counts = { taken: 0, converted: 0 };
+
+/** Shaders this page took from the kept code so far, and those it converted and kept (every engine's). */
+export function keptShaderCounts(): { readonly taken: number; readonly converted: number } {
+  return counts;
 }
 
 /** ADR 0821 (gap 19): the process's kept pipeline lists for this conversion's renderer (`gpuPipelineList.ts`), or null. */

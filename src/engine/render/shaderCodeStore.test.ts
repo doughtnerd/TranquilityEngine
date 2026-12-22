@@ -108,14 +108,18 @@ describe("shader code kept between runs (ADR 0821)", () => {
     const one = shader(1, 1000);
     const size = new TextEncoder().encode(one.vertexCode + one.fragmentCode + JSON.stringify(one.context)).length;
     const budget = Math.floor(size * 2.5); // room for two
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const first = await session(storage, "t1", budget);
     first.set("old", shader(1, 1000));
     first.set("used", shader(2, 1000));
     await first.flush();
+    expect(info).not.toHaveBeenCalled();
     const second = await session(storage, "t1", budget);
     expect(second.get("used")).toBeDefined(); // used in this session; "old" wasn't
     second.set("new", shader(3, 1000));
     await second.flush();
+    // Said once, where a run's log shows it: a store too small for what a project makes converts it again each run.
+    expect(info.mock.calls.map((c) => String(c[0]))).toEqual(["[myco] the kept shader code is past its 0 MiB: 1 of 3 entries, those used longest ago, were left out."]);
     const third = await session(storage, "t1", budget);
     expect(third.get("old")).toBeUndefined();
     expect(third.get("used")).toStrictEqual(shader(2, 1000));
@@ -145,8 +149,8 @@ describe("shader code kept between runs (ADR 0821)", () => {
     expect(await storage.load("cache", "history-scene")).toEqual({ steps: 3 });
   });
 
-  it("is a store that holds nothing when its storage fails: no call throws, and one debug line says so", async () => {
-    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+  it("is a store that holds nothing when its storage fails: no call throws, and one warning says so", async () => {
+    const debug = vi.spyOn(console, "warn").mockImplementation(() => {});
     const closed = shaderCodeStore(() => Promise.reject(new Error("blocked")), "t1");
     await closed.ready;
     closed.set("a", shader(1));
@@ -169,7 +173,11 @@ describe("shader code kept between runs (ADR 0821)", () => {
     read.set("a", shader(1));
     await read.flush();
     expect((await session(damaged)).get("a")).toStrictEqual(shader(1)); // a damaged record is replaced
-    expect(debug.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(debug.mock.calls.map((c) => String(c[0]))).toEqual([
+      "[myco] the kept shader code has no storage, so shaders are converted again in each run: blocked",
+      "[myco] the kept shader code couldn't be written, so shaders are converted again in each run: full",
+      expect.stringMatching(/^\[myco\] the kept shader code couldn't be read, so shaders are converted again in each run: /),
+    ]);
   });
 
   it("misses until its table is read, and keeps what was made meanwhile", async () => {

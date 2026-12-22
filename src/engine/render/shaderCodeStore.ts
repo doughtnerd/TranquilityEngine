@@ -42,10 +42,13 @@ export interface ShaderCodeStore {
 }
 
 /**
- * The kept text's budget, uncompressed: 64 MiB. The tech demo's few hundred lit variants are about 55 to 100 kB each
- * (some 25 MiB), so this holds a couple of projects' worth and is what the store holds in memory.
+ * The kept text's budget, uncompressed: 256 MiB (about a tenth of that on disk), and the most the store holds in
+ * memory. It was 64 MiB, from a guess of a few hundred lit variants a project: the tech demo makes some 400 to 700
+ * shaders in one quality tier, at 55 to 100 kB each, so two tiers already passed it and each tier used pushed the
+ * other's code out (ADR 0821, gap 19: the owner's run converted a tier's shaders again that an earlier run had kept).
+ * A write that leaves entries out says so once (`console.info`).
  */
-export const SHADER_CODE_BUDGET = 64 * 1024 * 1024;
+export const SHADER_CODE_BUDGET = 256 * 1024 * 1024;
 
 const NAMESPACE = "cache";
 /** A record's name in the storage, and what its debug line calls it and its loss. */
@@ -193,7 +196,9 @@ export function shaderCodeStore(open: () => Promise<StorageBackend>, tag: string
   const note = (what: string, err: unknown) => {
     if (noted) return;
     noted = true;
-    console.debug(`[myco] ${kept.what} ${what}, so ${kept.lost}:`, err);
+    // A warning, not a debug line: without the store every load converts and compiles everything again, and nothing
+    // else would say why (the owner's runs showed neither the store's work nor its failure).
+    console.warn(`[myco] ${kept.what} ${what}, so ${kept.lost}: ${String((err as Error)?.message ?? err)}`);
   };
 
   let storage: StorageBackend | null = null;
@@ -237,6 +242,7 @@ export function shaderCodeStore(open: () => Promise<StorageBackend>, tag: string
   };
 
   let writing: Promise<void> | null = null;
+  let toldFull = false;
   const write = async (): Promise<void> => {
     await ready;
     if (!storage || !writable || fresh.size === 0) return;
@@ -256,6 +262,10 @@ export function shaderCodeStore(open: () => Promise<StorageBackend>, tag: string
     let total = 0;
     let count = 0;
     while (count < parts.length && total + parts[count]!.size <= budget) total += parts[count++]!.size;
+    if (count < parts.length && !toldFull) {
+      toldFull = true;
+      console.info(`[myco] ${kept.what} is past its ${Math.round(budget / (1024 * 1024))} MiB: ${parts.length - count} of ${parts.length} entries, those used longest ago, were left out.`);
+    }
     parts.length = count;
 
     const header: Header = { format: FORMAT, tag, clock, entries: parts.map((p) => [p.key, p.used, p.bytes[0]!.length, p.bytes[1]!.length, p.bytes[2]!.length]) };

@@ -343,7 +343,7 @@ describe("pipeline readiness (ADR 0080, 0120, 0240)", () => {
       frame();
       await readiness.ready({ what: "the load", deadlineAt: Date.now() - 1, lighting: true });
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0]![0]).toMatch(/still waiting on 1 warm-up draw\(s\) \(in [\d.]+ s so far: 1 frame\(s\) drawn, \d+ shader\(s\) made in \d+ ms, 0 pipeline\(s\) compiled\)/);
+      expect(warn.mock.calls[0]![0]).toMatch(/still waiting on 1 warm-up draw\(s\) \(in [\d.]+ s so far: 1 frame\(s\) drawn, \d+ shader\(s\) made in \d+ ms \(0 from code kept by an earlier run\), 0 pipeline\(s\) compiled\)/);
     } finally {
       warn.mockRestore();
     }
