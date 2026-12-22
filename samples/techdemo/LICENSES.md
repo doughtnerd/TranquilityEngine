@@ -434,6 +434,44 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `scenes/main.probes/tavern.env` | the editor's ReflectionProbe Bake, at 512 | the tavern's reflection probe: a prefiltered capture of the scene, lightmaps loaded |
 | `scenes/main.probes/curio_shop.env` | the editor's ReflectionProbe Bake, at 512 | the curio shop's bay-window reflection probe (station 11) |
 
+<!-- mesh-fields:begin -->
+### Mesh distance fields (written by `tools/build-mesh-fields.mjs`, the engine's mesh field builder, ADR 0784)
+
+| File | Made by | Notes |
+|---|---|---|
+| `models/Barrel_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/Barrel_01.glb` (ADR 0784 §1) |
+| `models/coast_land_rocks_02.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/coast_land_rocks_02.glb` (ADR 0784 §1) |
+| `models/coast_rocks_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/coast_rocks_01.glb` (ADR 0784 §1) |
+| `models/coast_rocks_02.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/coast_rocks_02.glb` (ADR 0784 §1) |
+| `models/coastal_cliff_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/coastal_cliff_01.glb` (ADR 0784 §1) |
+| `models/coastal_cliff_02.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/coastal_cliff_02.glb` (ADR 0784 §1) |
+| `models/dutch_ship_medium.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/dutch_ship_medium.glb` (ADR 0784 §1) |
+| `models/fern_02.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/fern_02.glb` (ADR 0784 §1) |
+| `models/fishermans_hat.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/fishermans_hat.glb` (ADR 0784 §1) |
+| `models/flower_gazania.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/flower_gazania.glb` (ADR 0784 §1) |
+| `models/food_apple_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/food_apple_01.glb` (ADR 0784 §1) |
+| `models/grass_medium_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/grass_medium_01.glb` (ADR 0784 §1) |
+| `models/island_tree_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/island_tree_01.glb` (ADR 0784 §1) |
+| `models/lateral_sea_marker.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/lateral_sea_marker.glb` (ADR 0784 §1) |
+| `models/lemon.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/lemon.glb` (ADR 0784 §1) |
+| `models/lifebuoy.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/lifebuoy.glb` (ADR 0784 §1) |
+| `models/makehuman_eyebrows.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/makehuman_eyebrows.glb` (ADR 0784 §1) |
+| `models/makehuman_eyelashes.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/makehuman_eyelashes.glb` (ADR 0784 §1) |
+| `models/makehuman_eyes.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/makehuman_eyes.glb` (ADR 0784 §1) |
+| `models/makehuman_hair.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/makehuman_hair.glb` (ADR 0784 §1) |
+| `models/makehuman_head.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/makehuman_head.glb` (ADR 0784 §1) |
+| `models/marble_bust_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/marble_bust_01.glb` (ADR 0784 §1) |
+| `models/modular_wooden_pier.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/modular_wooden_pier.glb` (ADR 0784 §1) |
+| `models/ocean_buoy.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/ocean_buoy.glb` (ADR 0784 §1) |
+| `models/sand_rocks_small_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/sand_rocks_small_01.glb` (ADR 0784 §1) |
+| `models/ship_pinnace.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/ship_pinnace.glb` (ADR 0784 §1) |
+| `models/shrub_03.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/shrub_03.glb` (ADR 0784 §1) |
+| `models/street_lamp_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/street_lamp_01.glb` (ADR 0784 §1) |
+| `models/wicker_basket_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/wicker_basket_01.glb` (ADR 0784 §1) |
+| `models/wooden_barrels_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/wooden_barrels_01.glb` (ADR 0784 §1) |
+| `models/wooden_crate_01.glb.sdf` | `tools/build-mesh-fields.mjs` | mesh distance fields of `models/wooden_crate_01.glb` (ADR 0784 §1) |
+<!-- mesh-fields:end -->
+
 ## Third-party art (written by `tools/prepare-assets.mjs`; don't edit by hand)
 
 Poly Haven models are decimated, compressed (meshopt) and re-encoded (WebP textures) from the sources named;
