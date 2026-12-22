@@ -276,6 +276,60 @@ describe("pipeline readiness (ADR 0080, 0120, 0240)", () => {
     expect(String(warn.mock.calls[0]![0])).toContain('"late"');
   });
 
+  it("counts what the scene draws late during play while the warm-up still draws, and says it in one line after (ADR 0820)", async () => {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    describeDraw = (name) => ({ what: `"${name}"` });
+    const frame = () => {
+      readiness.beforeFrame(camera, []);
+      readiness.drawFrame(true, () => (scene.render(), true), () => true);
+      readiness.afterFrame();
+    };
+    readiness.setVariantReport(true);
+    frame();
+    now = 5000;
+    void readiness.warm([CUBE]); // content added in play: no load is getting ready
+    await new Promise((r) => setTimeout(r, 0));
+    const box = CreateBox("early", {}, scene);
+    const m = new PBRMaterial("material:early", scene);
+    m.unlit = true;
+    box.material = m;
+    frame();
+    expect(info).not.toHaveBeenCalled();
+    for (let i = 0; i < 60; i++) {
+      now += 1000;
+      frame();
+    }
+    expect(warn).not.toHaveBeenCalled();
+    const said = info.mock.calls.map((c) => String(c[0])).filter((t) => t.includes("hadn't reached"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/drew 1 shader variant\(s\) the warm-up hadn't reached yet during play \(the first: "early"/);
+  });
+
+  it("says which passes changed when the mesh passes change during play, not during a load (ADR 0820)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const frame = () => {
+      readiness.beforeFrame(camera, []);
+      readiness.drawFrame(true, () => (scene.render(), true), () => true);
+      readiness.afterFrame();
+    };
+    readiness.meshPasses("geometry(depth) render");
+    frame();
+    readiness.meshPasses("geometry(depth,normals) dbuffer render");
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/mesh passes changed during play.*was: geometry\(depth\) render; now: geometry\(depth,normals\) dbuffer render/);
+    // The same change again says nothing more.
+    readiness.meshPasses("geometry(depth) render");
+    readiness.meshPasses("geometry(depth,normals) dbuffer render");
+    expect(warn).toHaveBeenCalledTimes(2);
+    // Behind a loading screen a feature arriving changes the passes as a matter of course.
+    void readiness.ready({ what: "test load", deadlineAt: Date.now() + 15_000, lighting: false });
+    readiness.meshPasses("geometry(depth,normals,velocity) render");
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
   it("says what the shaders phase got done when the load's deadline ends it: where the time went", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {

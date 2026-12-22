@@ -149,21 +149,46 @@ export function _setScriptAssetRefs(paths: readonly string[]): void {
 
 const has = (p: string) => Assets.has(p) || Assets.has(`asset:${p}`);
 
+/** A scene's bake as the warm set reads it: its variant, each atlas's scale and the renderers it lightmapped, by node key. */
+interface WarmBake {
+  variant: "flat" | "directional";
+  scales: number[];
+  renderers: Record<string, unknown>;
+}
+
 /**
- * The lightmapped variants renderers of the scene at `scene` draw (ADR 0690 §7), from its bake's `lightmaps.json`:
- * directional unless its settings say otherwise, at each of its atlases' scales (each scale is a shader variant);
- * undefined when the scene has no bake.
+ * The bake of the scene at `scene` (ADR 0690 §7), from its `lightmaps.json`: directional unless its settings say
+ * otherwise, with each atlas's scale (a scale is a shader variant); undefined when the scene has no bake.
  */
-function lightmapVariant(scene: string): { variant: "flat" | "directional"; scales: number[] } | undefined {
+function lightmapBake(scene: string): WarmBake | undefined {
   const file = `${lightmapsFolderOf(scene)}/lightmaps.json`;
   if (!has(file)) return undefined;
-  const raw = read(file) as { settings?: { directional?: unknown }; atlases?: unknown } | null;
-  const scales = new Set<number>();
-  for (const a of Array.isArray(raw?.atlases) ? raw.atlases : []) {
+  const raw = read(file) as { settings?: { directional?: unknown }; atlases?: unknown; renderers?: unknown } | null;
+  const scales = (Array.isArray(raw?.atlases) ? raw.atlases : []).map((a) => {
     const scale = (a as { scale?: unknown } | null)?.scale;
-    scales.add(typeof scale === "number" && Number.isFinite(scale) && scale > 0 ? scale : 1);
+    return typeof scale === "number" && Number.isFinite(scale) && scale > 0 ? scale : 1;
+  });
+  const renderers = raw?.renderers && typeof raw.renderers === "object" ? (raw.renderers as Record<string, unknown>) : {};
+  return { variant: raw?.settings?.directional === false ? "flat" : "directional", scales, renderers };
+}
+
+/**
+ * ADR 0820: what the renderer at node `key` draws under `bake`, as the World reads it (`worldLightmaps.ts`): the
+ * lightmapped variant at the scale of each atlas the bake placed it in, and `plain` when the bake left it out, or left
+ * out one of its model's meshes. A renderer added after the bake is such a one, whatever its `contributeGI` says.
+ */
+function bakedVariants(bake: WarmBake, key: string): { scales: Set<number>; plain: boolean } {
+  const scales = new Set<number>();
+  const entry = bake.renderers[key] as { meshes?: unknown } | null | undefined;
+  if (!entry || typeof entry !== "object") return { scales, plain: true };
+  let plain = false;
+  for (const p of Array.isArray(entry.meshes) ? entry.meshes : [entry]) {
+    const atlas = (p as { atlas?: unknown } | null)?.atlas;
+    const scale = typeof atlas === "number" ? bake.scales[atlas] : undefined;
+    if (scale === undefined) plain = true;
+    else scales.add(scale);
   }
-  return { variant: raw?.settings?.directional === false ? "flat" : "directional", scales: scales.size ? [...scales] : [1] };
+  return { scales, plain: plain || scales.size === 0 };
 }
 
 /** A project file's value, or undefined when it's missing or can't be read. */
@@ -226,11 +251,18 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
     for (const f of scene.files) if (isPrefabPath(f)) prefabs.add(normalizeAssetPath(f));
     const referenced: string[] = [];
     const scriptedIds = new Set<string>(); // nodes with a script on them or an ancestor (parents come first)
-    const lightmapped = lightmapVariant(p);
+    const bake = lightmapBake(p);
+    // ADR 0820: each node's key in the bake, as the World reads it (`lightmapNodeKey`): its own id under its parent's key.
+    const bakeKeys = new Map<string, string>();
     for (const node of scene.nodes) {
       const components = node.components;
       const scripted = (node.parent !== undefined && scriptedIds.has(node.parent)) || warmsBlended(components.map((c) => c.type));
       if (scripted) scriptedIds.add(node.id);
+      if (bake) {
+        const own = node.path[node.path.length - 1] ?? node.id;
+        const above = node.parent !== undefined ? bakeKeys.get(node.parent) : undefined;
+        bakeKeys.set(node.id, above !== undefined ? `${above}/${own}` : own);
+      }
       for (const c of components) {
         const data = (c.data ?? {}) as Record<string, unknown>;
         if (c.type === "engine.MeshRenderer") {
@@ -243,10 +275,11 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
             receiveShadows: data.receiveShadows !== false,
             blended: scripted,
           };
-          // ADR 0690 §7: a renderer the scene's bake can have lightmapped draws the lightmapped variant, at its atlas's scale.
-          if (lightmapped && data.contributeGI === true) {
-            for (const scale of lightmapped.scales) addMesh({ ...renderer, lightmapped: lightmapped.variant, ...(scale !== 1 ? { lightmapScale: scale } : {}) });
-          } else addMesh(renderer);
+          // ADR 0690 §7, 0820: a renderer the scene's bake lightmapped draws that variant, at its atlas's scale; one the
+          // bake left out draws the plain one.
+          const baked = bake && data.contributeGI === true ? bakedVariants(bake, bakeKeys.get(node.id)!) : null;
+          if (baked) for (const scale of baked.scales) addMesh({ ...renderer, lightmapped: bake!.variant, ...(scale !== 1 ? { lightmapScale: scale } : {}) });
+          if (!baked || baked.plain) addMesh(renderer);
         }
         else if (c.type === "engine.ParticleSystem") {
           if (typeof data.effect === "string" && data.effect) {

@@ -1,7 +1,7 @@
 # 0818. A World's first frame waits for the features its content needs
 
 - **Status:** Accepted (2026-12-22: under the owner's instruction in chat to follow Unreal's design here and build it;
-  found from the owner's Low-tier log of the build with 0817)
+  found from the owner's Low-tier log of the build with 0817); amended by 0820 (rule 2: in play the report counts instead of going silent)
 - **Date:** 2026-12-22
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (amends 0120: what a World's first frames do while a lazy feature loads; 0080: when the variant

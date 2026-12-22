@@ -186,7 +186,7 @@ describe("the warm set (ADR 0080)", () => {
     });
   });
 
-  it("warms a lightmapped renderer in its bake's variant at each atlas's scale, part of the shader (ADR 0690 §7)", () => {
+  it("warms a renderer its scene's bake lightmapped in that variant at its atlas's scale, and one the bake leaves out plain (ADR 0690 §7, 0820)", () => {
     Assets.addSource(
       Assets.fromObject({
         "scenes/lit.scene.json": {
@@ -194,6 +194,12 @@ describe("the warm set (ADR 0080)", () => {
           nodes: [
             { id: "a", name: "Wall", components: [renderer({ mesh: "builtin:cube", contributeGI: true })] },
             { id: "b", name: "Prop", components: [renderer({ mesh: "builtin:sphere" })] },
+            // Added after the bake (or it took no lightmap): it draws the plain variant, whatever `contributeGI` says.
+            { id: "c", name: "Stall", components: [renderer({ mesh: "builtin:cylinder", contributeGI: true })] },
+            // A node's key in the bake is its ids from the scene's top down, as the World reads it (`lightmapNodeKey`).
+            { id: "g", name: "Group", components: [] },
+            { id: "d", name: "Floor", parent: "g", components: [renderer({ mesh: "builtin:plane", contributeGI: true })] },
+            { id: "e", name: "Loose", components: [renderer({ mesh: "builtin:capsule", contributeGI: true })] },
           ],
         },
         "scenes/lit.lightmaps/lightmaps.json": {
@@ -203,15 +209,33 @@ describe("the warm set (ADR 0080)", () => {
             { width: 64, height: 64, light: "light-0.png", direction: "dir-0.png", scale: 64 },
             { width: 64, height: 64, light: "light-1.png", direction: "dir-1.png" },
           ],
-          renderers: {},
+          renderers: { a: { atlas: 0, scaleOffset: [1, 1, 0, 0] }, "g/d": { atlas: 1, scaleOffset: [1, 1, 0, 0] }, "g/e": { atlas: 1, scaleOffset: [1, 1, 0, 0] } },
         },
       }),
     );
     const meshes = warmSet("scenes/lit.scene.json").meshes;
-    const walls = meshes.filter((m) => m.mesh === "builtin:cube");
-    expect(walls.map((m) => [m.lightmapped, m.lightmapScale])).toEqual(expect.arrayContaining([["directional", 64], ["directional", undefined]]));
-    expect(walls).toHaveLength(2);
-    expect(meshes.find((m) => m.mesh === "builtin:sphere")).not.toHaveProperty("lightmapped");
+    const of = (mesh: string) => meshes.filter((m) => m.mesh === mesh).map((m) => [m.lightmapped, m.lightmapScale]);
+    expect(of("builtin:cube")).toEqual([["directional", 64]]);
+    expect(of("builtin:plane")).toEqual([["directional", undefined]]);
+    expect(of("builtin:cylinder")).toEqual([[undefined, undefined]]);
+    expect(of("builtin:capsule")).toEqual([[undefined, undefined]]); // the bake's `g/e` is another node
+    expect(of("builtin:sphere")).toEqual([[undefined, undefined]]);
+  });
+
+  it("warms a model whose bake lightmaps only some of its meshes both ways (ADR 0820)", () => {
+    Assets.addSource(
+      Assets.fromObject({
+        "scenes/part.scene.json": { format: "myco.scene@1", nodes: [{ id: "a", name: "Boat", components: [renderer({ mesh: "builtin:cube", contributeGI: true })] }] },
+        "scenes/part.lightmaps/lightmaps.json": {
+          format: "myco.lightmaps@1",
+          settings: { directional: false },
+          atlases: [{ width: 64, height: 64, light: "light-0.png" }],
+          renderers: { a: { meshes: [{ atlas: 0, scaleOffset: [1, 1, 0, 0] }, null] } },
+        },
+      }),
+    );
+    const meshes = warmSet("scenes/part.scene.json").meshes;
+    expect(meshes.map((m) => m.lightmapped).sort()).toEqual(["flat", undefined]);
   });
 
   it("warms files given at runtime (SceneManager.preload) without a scene", () => {

@@ -8,6 +8,7 @@
  * ADR 0616 §1: it also says when a load is ready (`ready`): the warm-up has drained, the lighting has settled and a
  * frame drew that compiled and skipped nothing, each phase with its units and deadlines (`core/phaseRun.ts`).
  */
+import { onceWarner } from "../../core/onceWarnings";
 import type { Camera as BabylonCamera } from "@babylonjs/core/Cameras/camera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
@@ -279,9 +280,15 @@ export class PipelineReadiness {
    */
   meshPasses(key: string): void {
     if (key === this.warmedPasses || !key) return;
-    const first = this.warmedPasses === null;
+    const was = this.warmedPasses;
     this.warmedPasses = key;
-    if (!first) void this.warmer.rewarm();
+    if (was === null) return;
+    // ADR 0820: in play this is a hitch somebody sees, and by ADR 0699 passes follow the scene and the tier: say which
+    // passes changed, so its cause can be found (once per change).
+    if (this.framesDrawn > 0 && this.held === 0 && !this.runs.active) {
+      this.warnOnce(`${was}>${key}`, `[myco] A camera's mesh passes changed during play, so materials compile new shaders or pipelines as they draw, and the warm-up draws its items again (was: ${was}; now: ${key}).`);
+    }
+    void this.warmer.rewarm();
   }
 
   /** Before the frame graph runs: a tier change warms everything again in the new passes; the warmer places this frame's batch. */
@@ -334,7 +341,10 @@ export class PipelineReadiness {
     this.warmer.afterRender();
     // Variants the background warm-up hasn't reached yet aren't misses (ADR 0698 §4); nor is what draws while a
     // warm-up waits for its features, has draws queued, or a load is getting ready behind its screen (ADR 0818).
-    if (this.warmer.variantsPending || this.warmer.busy || this.held > 0 || this.runs.active) this.report?.quiet();
+    // ADR 0820: the last two only behind a loading screen or a held frame. In play the scene is on screen, so what it
+    // draws with a new variant meanwhile is counted and said in one line after.
+    if (this.held > 0 || this.runs.active) this.report?.quiet();
+    else if (this.warmer.variantsPending || this.warmer.busy) this.report?.quiet(undefined, true);
     this.report?.afterRender();
     this.lastFrameAt = performance.now();
     this.framesDrawn++;
@@ -375,6 +385,7 @@ export class PipelineReadiness {
   private loadBase: { done: number; total: number } | null = null;
   /** When the first frame began to wait for lazy features (`drawFrame`), or −1. */
   private waitingSince = -1;
+  private readonly warnOnce = onceWarner();
   /** Warm-ups whose draws wait for lazy features to load (`queueSettled`). */
   private held = 0;
   /** The shaders phase's measures as a load's warm-up began (`shaderMark`); null outside one. */
