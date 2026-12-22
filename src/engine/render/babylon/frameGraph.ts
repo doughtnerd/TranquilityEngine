@@ -822,7 +822,7 @@ export class BabylonFrame implements SceneFrame {
       if (t.dynamic) this.dynamicMaxScale = Math.max(this.dynamicMaxScale, t.viewport.maxScale);
       if (i === 0 && t.screen.upscale) this.upscaledViewport = t.viewport;
       t.geometry.objects.meshes = (v.objects as AbstractMesh[] | undefined) ?? this.scene.meshes;
-      t.volumetric?.prepare(this.volumetricSun);
+      t.volumetric?.prepare(this.volumetricSun, !!v.cut);
       if (t.subsurface && this.subsurface) t.subsurface.prepare(this.subsurface.drawn ? this.subsurface.profiles : null);
       if (t.hairPrepass) t.hairPrepass.disabled = this.hairPrepass !== "run";
       if (v.overlay && this.overlayTask) this.overlayTask.view = v;

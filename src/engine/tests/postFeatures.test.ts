@@ -370,6 +370,25 @@ describe("the post chain's §4 passes (postChain.ts, through the frame graph)", 
     expect(flares.view?.count).toBe(2);
   });
 
+  it("takes a flare's occlusion from this frame alone on a camera cut, not blended with the last shot's (ADR 0821)", async () => {
+    const { LensFlareView } = await import("../render/babylon/lensFlarePass");
+    const { occlusionBlend } = await import("../render/babylon/lensFlareOcclusion");
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    try {
+      const camera = new TargetCamera("c", Vector3.Zero(), scene);
+      const occlusion = { data: new Float32Array(1024), blend: 0, upload: () => {} }; // the occlusion task as the layout uses it
+      const view = new LensFlareView(occlusion as never);
+      view.update(camera, [], 0, 1 / 60);
+      expect(occlusion.blend).toBeCloseTo(occlusionBlend(1 / 60), 6);
+      expect(occlusion.blend).toBeLessThan(1);
+      view.update(camera, [], 0, 1 / 60, true);
+      expect(occlusion.blend).toBe(1);
+    } finally {
+      engine.dispose();
+    }
+  });
+
   it("plans no SSLF without bloom, and binds a placeholder for its sampler", async () => {
     const s = frameSetup(effects({ sslf }), (scene) => new BabylonPostFeatures({ scene, materials: { texture: () => null } as never, warnOnce: () => {} }));
     await s.draw();

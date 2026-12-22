@@ -132,7 +132,7 @@ export class BabylonPostFeatures implements BabylonFeature, PostFramePasses {
     this.views[o.index] = { graph, view, occlusion: task.outputTexture };
     return {
       reads: [task.outputTexture],
-      update: (v: CameraView) => view.update(v.camera, this.sources, this.count, this.dt),
+      update: (v: CameraView) => view.update(v.camera, this.sources, this.count, this.dt, !!v.cut),
     };
   }
 

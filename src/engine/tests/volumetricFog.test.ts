@@ -1047,6 +1047,32 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     }
   });
 
+  it("leaves the temporal blend out on its first frame and on a camera cut's frame (ADR 0821)", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { FrameGraph } = await import("@babylonjs/core/FrameGraph/frameGraph.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { BabylonVolumetricView, setVolumetricFog } = await import("../render/babylon/volumetricFog");
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    try {
+      const camera = new TargetCamera("c", Vector3.Zero(), scene);
+      setVolumetricFog(scene, settings(true));
+      const view = new BabylonVolumetricView(new FrameGraph(scene), scene, camera, 0, { grid: [96, 54, 32], temporal: true, shadow: "none", media: "test" }, null);
+      view.prepare(null);
+      expect(view.frame.prevValid).toBe(false); // nothing to blend with yet
+      view.prepare(null);
+      expect(view.frame.prevValid).toBe(true);
+      view.prepare(null, true);
+      expect(view.frame.prevValid).toBe(false); // another shot's fog
+      view.prepare(null);
+      expect(view.frame.prevValid).toBe(true);
+      view.dispose();
+    } finally {
+      engine.dispose();
+    }
+  });
+
   it("binds the virtual shadow maps' resources and the sun's level bias to the media pass, and hands its grid to their marking (ADR 0782 §5, T17; ADR 0812)", async () => {
     const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
     const { Scene } = await import("@babylonjs/core/scene.js");

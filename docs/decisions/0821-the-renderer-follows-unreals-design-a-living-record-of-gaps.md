@@ -47,10 +47,10 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 10 | A cut to a camera with other post effects rebuilt the frame graph: blank frames, every history dropped | Post settings are per-view data; a cut changes no pass layout | Closed for the image-only passes, not run on a GPU; other differences open (13) |
 | 11 | The editor drew the empty World before its scene was in it, so the scene's content changed the passes after the first frames | A level opens loaded | Closed, not run in the editor |
 | 12 | A shader's converted code was made again in every run | Cooked shader code; a derived data cache per machine | Closed (the code is the same by test); not run in a browser or the desktop editor |
-| 13 | Cameras that differ in ambient occlusion, anti-aliasing mode, SSR, SSGI or Panini still rebuild at a cut, and any rebuild blanks its view until built | As 10 | Open |
+| 13 | Cameras that differed in ambient occlusion, SSR, SSGI or Panini rebuilt at a cut, and any rebuild blanked its view until built | As 10 | Closed but for anti-aliasing mode and multisampled tiers, where a cut still rebuilds (the picture is kept meanwhile); not run on a GPU |
 | 14 | After a cut GI's diffuse showed one frame's estimate with no screen-space filter | Lumen tracks each pixel's accumulated frames and filters harder while a history is new | Closed for GI's diffuse, not run on a GPU; no extra rays on a cut, and specular without traced reflections, still open |
 | 15 | GI's material colours decode every texture again at run time | Derived at import | Open: not measured |
-| 16 | A script has no way to say "this frame is a cut" (a teleport under 5 m) | `SetGameCameraCutThisFrame` | Open: public API |
+| 16 | A script had no way to say "this frame is a cut" (a teleport under 5 m) | `SetGameCameraCutThisFrame` | Closed: `Camera.markCut()`; not run on a GPU |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -135,6 +135,12 @@ history started again, and the many-lights view was made again.
   metering draw nothing, and the finish pass leaves them out as it does without them.
 - Cost: every canvas camera pays for the set (its targets, and one full-screen copy per switched-off copying pass).
 
+**Gap 11: the editor's open order.** The editor started its engine, then opened the main scene, awaiting the scene's
+saved history in between: the scene view drew the empty World, which used up the first-frame holds (0120, 0818). The
+scene's skin, hair and glass, and then its decals, each changed the passes after frames were drawn, and everything
+compiled again (the owner's log, 2026-12-22). The scene is now opened before the engine starts. The pass-change warning
+no longer says "during play".
+
 **Gap 12: converted code kept between runs.** After gap 6, what is left of a new shader on the page's thread is mostly
 its conversion (`#if` evaluation, the WGSL processor, inlining): about 4.5 ms of 6 ms headless. A web engine can't
 cook a machine's variants ahead, so this is Unreal's per-machine cache instead: what one run converted, the next takes.
@@ -156,7 +162,24 @@ cook a machine's variants ahead, so this is Unreal's per-machine cache instead: 
 - Costs: the record's text is held in memory for the session (the tech demo's variants: some 25 MiB); the write after a
   first run encodes that text on the page's thread once (tens of milliseconds, a few seconds after the load).
 
-**Gap 13: a rebuild keeps the picture.** A change of pass layout rebuilds the frame graph over some frames, and each of
+**Gap 13: the other effects at a cut.** Gap 10 held a view's image-only passes for the World's cameras. On a tier that
+isn't multisampled the same set (`PlannedPasses`) now holds ambient occlusion, SSGI and SSR, and on any tier Panini.
+Their quality comes from the tier, never a camera, so the plan, its key and the mesh passes are the same whichever
+camera draws, and `MYCO_SSAO` no longer recompiles lit materials at a cut.
+
+- A camera with one off has it off as data: ambient occlusion draws nothing and materials read the white texel they
+  bind for a camera without the pass; SSGI and SSR copy their source, and nothing is written back into the opaque image
+  when both are off; Panini is a copy.
+- Cost for a camera whose effect is off while another camera of the World has it on: the geometry pass's extra
+  attachments, the opaque and transparent passes drawn apart, and for SSGI or SSR two full-screen copies.
+- Still rebuilding at a cut: cameras whose anti-aliasing mode differs (an orthographic camera takes SMAA where the tier
+  says TAA, and the upscaler, dynamic GI and the many-lights pass go with TAA: another graph), and on a multisampled
+  tier cameras differing in ambient occlusion, SSGI or SSR (the first takes the render pass's samples away, the others
+  write a resolved image back over them). No default tier is multisampled.
+- The cut signal also reaches volumetric fog (no temporal blend on the frame) and the lens flares' occlusion (this
+  frame's share alone).
+
+**Gap 13, the rebuild itself: it keeps the picture.** A change of pass layout rebuilds the frame graph over some frames, and each of
 those frames cleared the canvas to the clear colour: the flash. Unreal blocks for such a change and the image stays.
 A frame of a rebuild now draws and clears nothing, and a canvas nothing touched keeps the image it shows (WebGPU: its
 texture isn't taken that frame; WebGL2: its drawing buffer isn't touched). It is cleared as before when nothing was
@@ -180,11 +203,9 @@ pixel, from the frames the temporal filter kept.
 - How Lumen filters a new diffuse history was not confirmed; the design follows the engine's two passes that already
   do this. Not run on a GPU: the kernels pass naga's validation, and the fade and kernel size are untuned.
 
-**Gap 11: the editor's open order.** The editor started its engine, then opened the main scene, awaiting the scene's
-saved history in between: the scene view drew the empty World, which used up the first-frame holds (0120, 0818). The
-scene's skin, hair and glass, and then its decals, each changed the passes after frames were drawn, and everything
-compiled again (the owner's log, 2026-12-22). The scene is now opened before the engine starts. The pass-change warning
-no longer says "during play".
+**Gap 16: a script's cut.** `Camera.markCut()` marks the camera's next drawn frame as a cut, for a teleport or a jump
+the pose can't show (under 5 m, or a turn). The mark stays on the component until the rig maps the camera's own view
+(the canvas or its render texture, not the editor's preview inset), joins `CameraView.cut`, and is cleared.
 
 ## Consequences
 
@@ -208,10 +229,9 @@ no longer says "during play".
 
 ## Open questions
 
-- Gaps 12 to 16, in the order the owner's measures suggest.
+- What gaps 13 to 15 leave open (their own paragraphs), in the order the owner's measures suggest.
 - Whether the browser editor computes the same mesh-field keys as the headless tool (the export already relies on it):
   opening the tech demo as a folder project and seeing no `.sdf` change answers it.
-- Volumetric fog's history and the lens flares' occlusion smoothing don't take the cut signal yet.
 - The night city's `.sdf` files: its size tripwire and its `LICENSES.md` generator first.
 
 ## References
@@ -222,7 +242,7 @@ no longer says "during play".
   `tests/manyLightsMaterial.test.ts`, `tests/babylonLighting.test.ts`.
 - Gap 6: `patches/@babylonjs+core+9.32.0.patch` (`materialPluginManager.pure.js`, `webgpuShaderProcessorsWGSL.pure.js`).
   Test: `tests/pluginInjectionCache.test.ts`.
-- Gaps 8 and 10: `src/engine/render/postEffects.ts` (`ImagePasses`), `passPlan.ts` (`planned`),
+- Gaps 8 and 10: `src/engine/render/postEffects.ts` (`PlannedPasses`), `passPlan.ts` (`planned`),
   `babylon/cameraRig.ts`, `cameraView.ts` (`planned`, `cut`), `postChain.ts`, `autoExposure.ts`, `bloomPass.ts`,
   `screenSpaceLensFlare.ts`, `screenSpacePasses.ts`, `gi/viewPass.ts`. Tests: `tests/cameraRig.test.ts`,
   `tests/framePasses.test.ts`, `tests/passPlan.test.ts`, `tests/postEffects.test.ts`, `render/gi/create.test.ts`.
@@ -235,4 +255,8 @@ no longer says "during play".
   `render/shaderCodeStore.test.ts`, `tests/keptShaderCode.test.ts`, `tests/shaderConversion.test.ts`.
 - Gap 14: `src/engine/render/gi/bilateral.ts`, `viewPass.ts` (`newFrames`), `viewKernels.ts`, `viewLayout.ts`,
   `reflectionDenoise.ts`. Tests: `render/gi/bilateral.test.ts`, `create.test.ts`, `viewCutFrame.test.ts`.
+- Gaps 13 and 16: `src/engine/render/postEffects.ts` (`PlannedPasses`), `passPlan.ts`, `babylon/ambientOcclusionPass.ts`,
+  `postChain.ts`, `screenSpacePasses.ts`, `postFeatures.ts`, `cameraRig.ts`, `volumetricFog.ts`, `lensFlarePass.ts`,
+  `render/camera.ts` (`markCut`). Tests: `tests/postEffects.test.ts`, `passPlan.test.ts`, `framePasses.test.ts`,
+  `postFeatures.test.ts`, `cameraRig.test.ts`, `volumetricFog.test.ts`.
 - Gap 13 (the picture kept): `src/engine/render/imageHold.ts`, `babylon/BabylonRenderer.ts`. Test: `tests/imageHold.test.ts`.

@@ -254,13 +254,14 @@ export class LensFlareView {
 
   /**
    * Lay out the first `count` of `sources` for `camera`: fill the occlusion task's data (and its blend after `dt`
-   * seconds) and the copies (rectilinear).
+   * seconds, or none on a `cut`) and the copies (rectilinear).
    */
-  update(camera: TargetCamera, sources: readonly FlareSource[], count: number, dt: number): void {
+  update(camera: TargetCamera, sources: readonly FlareSource[], count: number, dt: number, cut = false): void {
     const occ = this.occlusion;
     const data = occ?.data ?? null;
     if (data) data.fill(0);
-    if (occ) occ.blend = occlusionBlend(dt);
+    // ADR 0821: on a camera cut the share seen is this frame's alone; last frame's was another shot's.
+    if (occ) occ.blend = cut ? 1 : occlusionBlend(dt);
     this.count = 0;
     this.batchCount = 0;
     let images = 0;
