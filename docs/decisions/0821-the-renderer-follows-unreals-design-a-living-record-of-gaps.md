@@ -56,6 +56,7 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 19 | The warm-up finds pipelines by drawing, so it can't know their number ahead, nor compile what only a later moment of play asks for | The pipeline state cache: every pipeline a run creates is logged with its description, and a later run compiles the log behind the loading screen, by usage mask | Closed in part: listed and made ahead per machine, scene and tier (`gpuPipelineList.ts`); no list is shipped with a game, and compute pipelines aren't listed; not run on a GPU |
 | 20 | A frame that ran long couldn't be seen: Stats showed averages and the last frame, and the engine's own notes never reached the editor's log | `stat unit` splits a frame into its threads' times; `stat hitches` lists the frames that ran long | Closed: the renderer's frame is split into parts (`Graphics.frameStats`), Stats keeps the slowest step of the last 5 s with them, and the editor's log shows the engine's info lines |
 | 22 | A line or trail that moved built new arrays for its points, widths, colours and ribbon every frame, the dynamic mesh padded each into another new array, and the decals built new instance arrays, looks and keys for every projector every frame (302 typed arrays a frame on the tech demo's title) | Per-frame geometry is written into pooled dynamic buffers and arrays that keep their room (`FGlobalDynamicVertexBuffer`, `TArray::Reset`): a steady frame takes nothing from the heap | Closed for typed arrays: lines, trails and decals keep their arrays and write them in place. Measured on the owner's machine (the tech demo's title on Low, WebGPU): they made 280 typed arrays a frame and make 0.5; the page made 536 and makes 245, the rest in other systems. The 2D hosts' objects are read in the source, not measured |
+| 23 | A point or spot light's shadow map chooses and keys its casters by Babylon mesh, and a mesh batch is one mesh for every instance of a model in the scene: a spot light with a reach of 4 m draws 189 of the tech demo's 209 caster batches, whole, and every map is drawn again each frame because some batch somewhere has an instance that moved. On Low's title that is 911 of the frame's 1,479 draws and 5.0 of its 6.6 million triangles | A local light's shadow is set up per primitive within its bounds, a cached map is drawn again only for what moved within the light (`FProjectedShadowInfo`, the static and movable split of `FCachedShadowMapData`), and instanced meshes are culled per instance or cluster for each shadow view | Open: measured on the owner's machine and the cause found with a temporary probe; nothing built |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -439,8 +440,43 @@ them a frame as frames get longer). On Low the draw is still 17.5: two shadow pa
 7.0. One frame in six on Cinematic's title is long (58 ms against 27; one in eleven on the tour, 69 ms), and what
 it holds that the others don't is a world canvas's `createImageBitmap` inside the UI's sync (15 ms, 27 on the tour)
 and 6 to 9 ms more of draw:
-gap 21's finding, on a source without its fix. Not measured: how many draws a frame those times are spread over,
-the GPU's own time, the installed editor and an exported game.
+gap 21's finding, on a source without its fix. Not measured: the GPU's own time, the installed editor and an
+exported game.
+
+**Gap 23: what the draw time is spread over.** Counted on the owner's machine in the same set-up without the
+profiler, by wrapping the WebGPU calls in the page (12 s a reading; the time of a pass is from its begin to its end
+on the page's thread, counters included). Every draw the renderer makes is a render bundle holding one draw, and a
+pass executes its bundles one call each.
+
+| A frame | Cinematic, title | Cinematic, tour | Low, title | Low, tour |
+|---|---|---|---|---|
+| Render passes | 68 | 75 | 47 | 47 |
+| Bundles executed (the draws in them) | 730 (968) | 509 (755) | 1,479 (1,479) | 1,273 (1,273) |
+| Of those, in local lights' shadow maps | 0 | 0 | 911 | 926 |
+| Of those, in virtual shadow page draws | 128 | 103 | 0 | 0 |
+| Bundles encoded anew | 155 | 132 | 23 | 15 |
+| Triangles, millions | 10.0 | 7.2 | 6.6 | 6.4 |
+| Compute passes (dispatches) | 49 (115) | 53 (120) | 27 (30) | 29 (32) |
+| `writeBuffer` calls (megabytes) | 645 (1.0) | 591 (1.0) | 590 (0.5) | 614 (0.5) |
+| ms inside render passes, of the frame's median | 13.6 of 34.6 | 12.0 of 34.4 | 13.8 of 28.2 | 13.5 of 28.5 |
+
+A bundle costs 7 to 11 µs of the page's thread to execute on Low and 13 to 19 on Cinematic's opaque passes; a
+transparent one 22 to 36, and a virtual shadow page draw, encoded anew every frame, 33 to 36. The 40 or more
+full-screen passes a frame are 0.01 to 0.03 ms each. On Cinematic's title the passes are the virtual shadow page
+draws (128 bundles, 3.7 million triangles, 4.3 ms), the geometry pass (252, 3.8 ms), the scene (254, 3.2 ms) and
+the transparent pass (47, 1.3 ms). On Low's title five lights' shadow maps take 7.1 of the 13.8 ms: two spot
+lights of the stations and the two `Beam` spot lights draw 188 to 194 bundles and 1.1 million triangles each, and
+the firelight 150 in six faces, where the scene itself is 249 bundles and 0.6 million triangles.
+
+A temporary probe in `localShadowFrame` (`babylon/localShadows.ts`, not committed) says why ADR 0702's culling and
+caching don't hold there. The casters are mesh batches (`batch:cube:casters` and the like, 209 of them), and a
+caster's reach is tested with its Babylon mesh's bounding sphere, which for a batch covers every instance in the
+scene: the display light, with a reach of 4 m, reaches 189 of 209, and each light draws those batches whole. A map's
+key holds each caster's matrix flag and thin-instance version, and 15 batch names changed in every one of 240
+frames (the ships', and the cube, cylinder and sphere batches), so every map's key changed every frame with no light
+moved (the beams turn, and would draw anyway). The firelight's cube splits, and draws 24 batches as movers a face.
+Not looked at: whether the virtual shadow pages are drawn again each frame for the same reason, and why their
+bundles are encoded anew.
 
 **The owner's run of gaps 17 to 19** (2026-12-22, the Radeon 860M): the frame rate on Low is as unstable as before
 (13 frames a second on average, 5 at worst, started on Low or switched to it), and after a switch from Cinematic to
@@ -572,8 +608,13 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   shader code store holds in another form.
 - Which part of the renderer's sync takes 110 ms in one frame of five on the installed editor. In the dev build the
   long frames are a world canvas's `createImageBitmap` (gap 21) and not the garbage collector's (gap 22's profile).
-- Gap 22: how many draws a frame the 24 ms of draw on Cinematic (17 on Low) is spread over, and which of it is per
-  draw and which per pass; the lines renderer's sync is under 0.5 ms a frame in the profile.
+- Gap 23: what a local light's map should test and key its casters by (a batch's instances within the light's reach,
+  as ADR 0781's cluster casters are), and what the frame is worth on Low once it does: 7.1 ms inside those passes,
+  and the culling and binding before them, which the counter doesn't see.
+- Gap 23: whether Cinematic's 128 virtual shadow page draws a frame are the same cause (a batch that changed
+  anywhere marks pages everywhere), and why each is a bundle encoded anew.
+- Gap 23: the 20 ms of a Cinematic frame outside its render passes (sync 8.4 and systems 5.4 in the profile; 49
+  compute passes and 645 `writeBuffer` calls a frame aren't timed).
 - What makes the other 245 typed arrays a frame on the title, by the same counter (a frame each):
   `render/babylon/clusteredLightCulling.ts` `_updateLightData` 73; `input/actionPhases.ts` `newAccum` 19;
   `render/babylon/liveDraws.ts` `LiveDraw.apply` 19; the particles feature's `worldMatrix` 15;
