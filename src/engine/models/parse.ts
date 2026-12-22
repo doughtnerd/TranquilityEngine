@@ -16,7 +16,7 @@ import { lightmapUvSourceOf, meshWithLightmapUvs } from "./lightmapUv/meshUvs";
 import { decodeStoredLightmapUvs, encodeStoredLightmapUvs, type StoredLightmapUv } from "./lightmapUv/stored";
 import { bakeMeshes } from "./bake";
 import { withImpostor } from "./impostor";
-import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel } from "./bakedModel";
+import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel, storedColourImages } from "./bakedModel";
 import { CLUSTERS_SUFFIX } from "./clusters/clusterFile";
 import { httpByteSource, memoryByteSource, openClusterFile, type ByteSource } from "./clusters/pageSource";
 import { clusterHost, memoryClusterCache, withClusters, type ClusterHost } from "./meshClusters";
@@ -412,8 +412,13 @@ async function bakeClusterHost(): Promise<ClusterHost> {
  * distance fields (ADR 0784 §1: read from the model's `.sdf`, built only where it is stale; stored in the baked file) are generated
  * here when its sidecar asks for them, so the game only reads them. `carriesFields`: the game will never read the
  * model's `.sdf` (every mesh that takes a field has it in the baked file, or the setting is off).
+ *
+ * ADR 0821 gap 15: `mean` gives an image file's mean colour (linear red, green, blue and alpha; null when it has none).
+ * With it the baked file keeps the mean of each image it stores that a surface takes its colour or emission from, so
+ * the game's GI needn't decode those again. `colourTextures` lists the project files its surfaces take them from, by
+ * path, for the build's own table of means.
  */
-export async function bakeModelFile(ref: string): Promise<{ bytes: Uint8Array; dropped: string[]; clusters: Uint8Array | null; carriesFields: boolean }> {
+export async function bakeModelFile(ref: string, mean?: (bytes: Uint8Array) => Promise<ArrayLike<number> | null>): Promise<{ bytes: Uint8Array; dropped: string[]; clusters: Uint8Array | null; carriesFields: boolean; colourTextures: string[] }> {
   const path = splitSpriteRef(normalizeAssetPath(ref)).path;
   const settings = Assets.importSettings(path);
   const data = await parseModel(path, Assets.url(path), settings, false, settings.lod ? await bakeLodHost() : null, settings.lightmapUVs === "auto" ? bakeLightmapUvHost(path) : null, false, settings.clusters ? await bakeClusterHost() : null, settings.distanceField === "off" || !(BUILD_MESH_FIELDS || distanceFieldHost()) ? null : bakeDistanceFieldHost(path));
@@ -421,7 +426,8 @@ export async function bakeModelFile(ref: string): Promise<{ bytes: Uint8Array; d
     // ADR 0784 §1: a game reads the model's `.sdf` only for a mesh the baked file has no field for; with none such, the
     // export can leave it out.
     const carriesFields = settings.distanceField === "off" || data.meshes.every((m) => m.distanceField || fieldIneligibility(m) !== null);
-    return { ...encodeBakedModel(data, settings, { clusterFile: fileName(path) + CLUSTERS_SUFFIX }), carriesFields };
+    const colour = await storedColourImages(data, mean ?? null);
+    return { ...encodeBakedModel(data, settings, { clusterFile: fileName(path) + CLUSTERS_SUFFIX, imageMeans: colour.means }), carriesFields, colourTextures: colour.paths };
   } finally {
     disposeModel(data);
   }

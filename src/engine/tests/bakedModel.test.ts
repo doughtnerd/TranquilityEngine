@@ -62,6 +62,53 @@ describe("baked models (ADR 0090)", () => {
     expect(baked.meshes[0].surfaces[0].map).toMatchObject({ path: "models/textures/paint.png", src: "url:models/textures/paint.png" });
   });
 
+  it("keeps the mean of each colour image it stores when the bake is given one, and names the colour images kept by path (ADR 0821 gap 15)", async () => {
+    // One triangle whose material takes its colour from an image inside the file, its normals from another, and its
+    // emission from a project file.
+    const bin = new Uint8Array(36 + 24 + 8);
+    bin.set(new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer), 0);
+    bin.set(new Uint8Array(new Float32Array([0, 0, 1, 0, 0, 1]).buffer), 36);
+    bin.set(new Uint8Array(new Uint16Array([0, 1, 2, 0]).buffer), 60);
+    const NORMALS = Buffer.from([9, 8, 7, 6]).toString("base64");
+    const gltf = {
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "Tri", mesh: 0 }],
+      meshes: [{ name: "Tri", primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2, material: 0 }] }],
+      materials: [{ name: "Painted", pbrMetallicRoughness: { baseColorTexture: { index: 0 } }, normalTexture: { index: 1 }, emissiveTexture: { index: 2 }, emissiveFactor: [1, 1, 1] }],
+      textures: [{ source: 0 }, { source: 1 }, { source: 2 }],
+      images: [{ uri: `data:image/png;base64,${PNG}` }, { uri: `data:image/png;base64,${NORMALS}` }, { uri: "textures/glow.png" }],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
+        { bufferView: 1, componentType: 5126, count: 3, type: "VEC2" },
+        { bufferView: 2, componentType: 5123, count: 3, type: "SCALAR" },
+      ],
+      bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 24 }, { buffer: 0, byteOffset: 60, byteLength: 6 }],
+      buffers: [{ uri: dataUrl(bin), byteLength: bin.length }],
+    };
+    use({ "models/tri.gltf": dataUrl(Buffer.from(JSON.stringify(gltf))), "models/textures/glow.png": `data:image/png;base64,${PNG}` });
+    const asked: string[] = [];
+    const baked = await bakeModelFile("models/tri.gltf", async (image) => {
+      asked.push(Buffer.from(image).toString("base64"));
+      return Float32Array.of(0.25, 0.5, 0.75, 1);
+    });
+    expect(asked).toEqual([PNG]); // the stored colour image, once; not the normal map, not the project file
+    expect(baked.colourTextures).toEqual(["models/textures/glow.png"]);
+    const surface = decodeBakedModel(baked.bytes.buffer as ArrayBuffer, defaultImportSettings(), (p) => `url:${p}`)!.meshes[0].surfaces[0];
+    expect(Array.from(surface.map!.mean!)).toEqual([0.25, 0.5, 0.75, 1]);
+    expect(Buffer.from(surface.map!.bytes!).toString("base64")).toBe(PNG);
+    expect(surface.normalMap!.bytes).toBeDefined();
+    expect(surface.normalMap!.mean).toBeUndefined();
+    expect(surface.emissiveMap).toMatchObject({ path: "models/textures/glow.png" });
+    expect(surface.emissiveMap!.mean).toBeUndefined();
+    // Without a mean (or one that fails), the file is as before: the game works the image's mean out itself.
+    for (const mean of [undefined, async () => null, async () => Promise.reject(new Error("can't decode"))]) {
+      const plain = await bakeModelFile("models/tri.gltf", mean);
+      expect(decodeBakedModel(plain.bytes.buffer as ArrayBuffer, defaultImportSettings(), (p) => p)!.meshes[0].surfaces[0].map!.mean).toBeUndefined();
+    }
+  });
+
   it("is what loading uses when it's beside the model, unless it was baked with other import settings", async () => {
     use({ "models/lamp.glb": dataUrl(sample("models/lamp.glb")) });
     const { bytes } = await bakeModelFile("models/lamp.glb");

@@ -22,6 +22,7 @@ import { DECODER_WASM_URL, createAudioDecoder } from "./audioDecode";
 import { createNodeAudioEncoder } from "./audioEncoderNode";
 import type { ImportPlatform } from "../engine/scene/importSettings";
 import { sharpTranscoder } from "./imagesNode";
+import { nodeImageMean } from "./textureMeansNode";
 import { ExportError, isOutputInsideProject, planWebBuild, type WebBuildPlan } from "./webBuild";
 import { nodePartitionBuilder } from "./partitionNode";
 
@@ -131,6 +132,8 @@ export async function exportProject(options: ExportOptions): Promise<ExportResul
       platform,
       transcode: sharpTranscoder,
       bake: bakeModelFile,
+      // ADR 0821 gap 15: colour images' means, the editor's kept ones first (the project's .myco/texture-mean/).
+      mean: nodeImageMean(project.root),
       // ADR 0786 §1.3: partitioned scenes ship their build, from the editor's cache when it is current.
       partition: nodePartitionBuilder({ root: project.root, scripts: [...project.scripts.values()] }),
       log,

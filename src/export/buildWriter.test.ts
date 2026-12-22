@@ -236,3 +236,82 @@ describe("writeWebBuild", () => {
   });
 });
 
+describe("writeWebBuild's texture means (ADR 0821 gap 15)", () => {
+  const material = (o: object) => JSON.stringify({ format: "myco.material@1", shader: "lit", ...o });
+  const files: Record<string, string | Uint8Array> = {
+    "project.json": "{}",
+    "materials/wall.material.json": material({ texture: "asset:textures/wall.png", emissionMap: "textures/glow.png" }),
+    "materials/sign.material.json": material({ texture: "asset:textures/wall.png", normalMap: "textures/normal.png" }),
+    "materials/odd.material.json": material({ texture: "textures/missing.png", emissionMap: "textures/packed.ktx2" }),
+    "materials/torn.material.json": material({ texture: "textures/torn.png" }),
+    "materials/broken.material.json": "{ nope",
+    "textures/wall.png": new Uint8Array(400).fill(1),
+    "textures/wall.png.meta.json": sidecar({ maxSize: 50 }),
+    "textures/glow.png": new Uint8Array([2]),
+    "textures/normal.png": new Uint8Array([3]),
+    "textures/unused.png": new Uint8Array([4]),
+    "textures/torn.png": new Uint8Array([9]),
+    "textures/packed.ktx2": new Uint8Array([5]),
+  };
+  /** A mean that tells which image it was asked for (its first byte), in numbers no float holds exactly. */
+  function means() {
+    const asked: number[] = [];
+    const mean = async (bytes: Uint8Array) => {
+      asked.push(bytes[0]!);
+      if (bytes[0] === 9) throw new Error("not an image");
+      return Float32Array.of(bytes[0]! / 10, 1 / 3, 0.25, 1);
+    };
+    return { asked, mean };
+  }
+  const read = (text: unknown) => JSON.parse(text as string) as { textureMeans?: Record<string, number[]> };
+
+  it("writes the mean of each image a material colours with into game.json, from the image as the project has it", async () => {
+    const { options, file } = setup();
+    const { asked, mean } = means();
+    const written = await writeWebBuild(plan(Object.keys(files)), { ...options, project: source(files), mean });
+    const table = read(file("game.json")).textureMeans!;
+    expect(Object.keys(table)).toEqual(["textures/glow.png", "textures/wall.png"]);
+    // The numbers read back as the floats the mean gave.
+    expect(Float32Array.from(table["textures/wall.png"]!)).toEqual(Float32Array.of(0.1, 1 / 3, 0.25, 1));
+    expect(Float32Array.from(table["textures/glow.png"]!)).toEqual(Float32Array.of(0.2, 1 / 3, 0.25, 1));
+    expect(written.manifest.textureMeans).toEqual(table);
+    expect(read(file("game.json"))).toEqual(written.manifest);
+    // One image a line: the table stays small.
+    expect(file("game.json") as string).toMatch(/"textures\/glow\.png": \[[^\n\]]+\],?\n/);
+    // Each colour image once (the wall's source, though the build ships it processed); nothing else.
+    expect(asked.sort()).toEqual([1, 2, 9]);
+    expect(file("project/textures/wall.png")).toEqual(new Uint8Array(100));
+    expect(written.manifest.files).toEqual(plan(Object.keys(files)).manifest.files); // the table is no file of the build
+  });
+
+  it("writes no table without a mean, or when no material colours with an image", async () => {
+    const { options, file } = setup();
+    const written = await writeWebBuild(plan(Object.keys(files)), { ...options, project: source(files) });
+    expect(written.manifest.textureMeans).toBeUndefined();
+    expect(file("game.json")).toBe("{}\n"); // the plan's own
+    const { asked, mean } = means();
+    const plain = await writeWebBuild(plan(), { ...options, mean });
+    expect(plain.manifest.textureMeans).toBeUndefined();
+    expect(file("game.json")).toBe("{}\n");
+    expect(asked).toEqual([]);
+  });
+
+  it("gives the bake the mean for the images a model stores, and adds the project images its surfaces colour with", async () => {
+    const { options, file } = setup();
+    const { asked, mean } = means();
+    const models = { ...files, "models/crate.obj": "o crate\n" };
+    const stored: unknown[] = [];
+    const bake = async (_path: string, imageMean?: (bytes: Uint8Array) => Promise<ArrayLike<number> | null>) => {
+      stored.push(await imageMean?.(new Uint8Array([7])));
+      return { bytes: new Uint8Array([77]), dropped: [], colourTextures: ["textures/unused.png", "textures/gone.png"] };
+    };
+    await writeWebBuild(plan(Object.keys(models)), { ...options, project: source(models), bake, mean });
+    expect(stored).toEqual([Array.from(read(file("game.json")).textureMeans!["textures/unused.png"]!).map((v, i) => (i === 0 ? Number(Math.fround(0.7).toPrecision(9)) : v))]);
+    expect(Object.keys(read(file("game.json")).textureMeans!)).toEqual(["textures/glow.png", "textures/unused.png", "textures/wall.png"]);
+    expect(asked.sort()).toEqual([1, 2, 4, 7, 9]);
+    // Without a mean the bake gets none.
+    stored.length = 0;
+    await writeWebBuild(plan(Object.keys(models)), { ...options, project: source(models), bake });
+    expect(stored).toEqual([undefined]);
+  });
+});

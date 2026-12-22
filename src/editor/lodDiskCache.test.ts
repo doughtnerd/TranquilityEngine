@@ -11,6 +11,7 @@ import type { ClusterSettings } from "../engine/scene/clusters/types";
 import { loadMeshes } from "../engine/scene/models";
 import { fakeImages, imageUrl } from "../engine/render/gi/fakeImages.testSupport";
 import { setTextureMeanCache, textureMeans } from "../engine/render/gi/textureMeans";
+import { decodeTextureMean, keptTextureMeanFile } from "../engine/render/gi/textureMeanFile";
 import { decodeLightmapUvs, decodeLods, diskClusterCache, diskDistanceFieldCache, diskLightmapUvCache, diskLodCache, diskTextureMeanCache, encodeLightmapUvs, encodeLods, projectLodCache } from "./lodDiskCache";
 import { editorPlatform } from "./projectPlace";
 import { currentProject } from "./state";
@@ -336,6 +337,9 @@ describe("texture mean cache files (ADR 0821 gap 15)", () => {
     const names = [...fs.files.keys()].filter((k) => k.includes(".myco\\texture-mean\\"));
     expect(names).toHaveLength(1);
     expect(names[0]).not.toContain(":16");
+    // Where an export from the command line looks for it, in the bytes it reads.
+    expect(names[0]).toBe(`C:\\game\\.myco\\${keptTextureMeanFile(key).replace("/", "\\")}`);
+    expect(decodeTextureMean(fs.files.get(names[0]!) as Uint8Array)).toEqual(mean);
     expect(fs.files.get(names[0]!)).toHaveLength(16);
     const back = await diskTextureMeanCache(() => ({ fs, root: "C:\\game" })).get(key);
     expect(back).toEqual(mean);

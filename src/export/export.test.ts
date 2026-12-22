@@ -1,8 +1,11 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import sharp from "sharp";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { encodeTextureMean, keptTextureMeanFile } from "../engine/render/gi/textureMeanFile";
+import { textureMeanKey } from "../engine/render/gi/textureMeans";
 import { GAMEPAD_COMMANDS, GAMEPAD_DEPENDENCIES, desktopProjectFiles, slug } from "./desktop";
 import { modulePath, relativeSpecifier } from "../projectCode/buildLayout";
 import type { GameManifest } from "./format";
@@ -590,6 +593,30 @@ describe("exportProject (Node)", () => {
     await expect(exportProject({ projectDir: project, out, playerDir: broken })).rejects.toThrow(/game player .* is incomplete/);
     expect(readFileSync(join(out, "stale.txt"), "utf8")).toBe("old");
     expect(existsSync(join(out, "index.html"))).toBe(true);
+  });
+
+  it("writes the means of the images materials colour with into game.json: the editor's kept one, else sharp's (ADR 0821 gap 15)", async () => {
+    const project = temp();
+    for (const dir of ["scenes", "materials", "textures"]) mkdirSync(join(project, dir));
+    writeFileSync(join(project, "project.json"), '{ "name": "Tiny" }');
+    writeFileSync(join(project, "scenes", "main.scene.json"), "{}");
+    const image = async (r: number, g: number, b: number) => new Uint8Array(await sharp({ create: { width: 8, height: 8, channels: 3, background: { r, g, b } } }).png().toBuffer());
+    const wall = await image(255, 0, 0);
+    const seen = await image(0, 0, 255);
+    writeFileSync(join(project, "textures", "wall.png"), wall);
+    writeFileSync(join(project, "textures", "seen.png"), seen);
+    writeFileSync(join(project, "textures", "unused.png"), await image(0, 255, 0));
+    writeFileSync(join(project, "materials", "wall.material.json"), JSON.stringify({ format: "myco.material@1", shader: "lit", texture: "asset:textures/wall.png", emissionMap: "asset:textures/seen.png" }));
+    // The editor kept a mean for one image's bytes (its import cache, in the project's .myco/).
+    const kept = join(project, ".myco", keptTextureMeanFile(await textureMeanKey(seen)));
+    mkdirSync(dirname(kept), { recursive: true });
+    writeFileSync(kept, encodeTextureMean([0.25, 0.5, 0.75, 1]));
+    const out = join(temp(), "web");
+    const result = await exportProject({ projectDir: project, out, playerDir: fakePlayer() });
+    const manifest = JSON.parse(readFileSync(join(out, "game.json"), "utf8")) as GameManifest;
+    expect(manifest.textureMeans).toEqual({ "textures/seen.png": [0.25, 0.5, 0.75, 1], "textures/wall.png": [1, 0, 0, 1] });
+    expect(result.plan.manifest.textureMeans).toEqual(manifest.textureMeans);
+    expect(existsSync(join(out, "project", ".myco"))).toBe(false); // the cache itself doesn't ship
   });
 
   it("bakes the models of the 3D Playground beside them and lists them in the manifest (ADR 0090)", async () => {

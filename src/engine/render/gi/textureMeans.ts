@@ -18,7 +18,14 @@
  * - **Once per content, where a cache is installed** (`setTextureMeanCache`: the editor's import cache, in the project's
  *   `.myco/` or the editor's own storage). The image's bytes are read and hashed (SHA-256), and a kept mean is used
  *   without decoding; a miss decodes and keeps the mean. So a later session reads 16 bytes a texture instead of
- *   decoding it. A game installs no cache: it decodes each colour texture once a session, as before.
+ *   decoding it.
+ * - **Never, in a game build.** The export works the means out (`imageMean` here in the editor; the Node exporter's own
+ *   decoder over every texel, `export/textureMeansNode.ts`) and writes them into the build: `game.json`'s table for the
+ *   project's images, which the player installs before its first scene (`installTextureMeans`), and each baked model's
+ *   own images' means in its file (`TextureInfo.mean`). Those answer at once: nothing is read, hashed or decoded, and no
+ *   mean arrives later. An image the build has no mean for (a file only a script names, a language's variant, a model
+ *   that isn't baked) is worked out as above, once a session; so is every image of a game run from files without a
+ *   table.
  * - **Only what changed.** An asset change makes the images at that path be worked out again, their old mean standing
  *   in until the new one is known; every other mean stays.
  *
@@ -95,23 +102,40 @@ async function decodedMean(bytes: Uint8Array): Promise<Float32Array | null> {
 
 const usable = (mean: Float32Array | undefined): mean is Float32Array => !!mean && mean.length >= 4 && Number.isFinite(mean[0]! + mean[1]! + mean[2]! + mean[3]!);
 
-/** Work `entry`'s mean out from the image's bytes: a kept one where a cache has it, else decoded (and kept). */
+/** The key a cache keeps the mean of an image file's `bytes` under: their SHA-256 and how they are averaged. */
+export async function textureMeanKey(bytes: Uint8Array): Promise<string> {
+  return `${await sha256Hex(bytes)}:${MEAN_SIZE}:${MEAN_VERSION}`;
+}
+
+/**
+ * @internal The mean of an image file's `bytes`, as a texture of them gets it: the installed cache's where it keeps one,
+ * else decoded here (and kept). Null where it can't be worked out: bytes that don't decode, or nothing to decode with.
+ * What an export in the editor writes into a build.
+ */
+export async function imageMean(bytes: Uint8Array): Promise<Float32Array | null> {
+  try {
+    const cache = installed;
+    const key = cache ? await textureMeanKey(bytes) : "";
+    if (cache) {
+      const kept = await cache.get(key).catch(() => undefined);
+      if (usable(kept)) return kept;
+    }
+    if (!canDecode()) return null;
+    const mean = await decodedMean(bytes);
+    if (mean && cache) void cache.set(key, mean).catch(() => undefined);
+    return mean;
+  } catch {
+    return null;
+  }
+}
+
+/** Work `entry`'s mean out from the image's bytes (`imageMean`). */
 async function derive(entry: Entry, read: () => Promise<Uint8Array>): Promise<void> {
   let mean: Float32Array | null = null;
   try {
-    const bytes = await read();
-    const cache = installed;
-    const key = cache ? `${await sha256Hex(bytes)}:${MEAN_SIZE}:${MEAN_VERSION}` : "";
-    if (cache) {
-      const kept = await cache.get(key).catch(() => undefined);
-      if (usable(kept)) mean = kept;
-    }
-    if (!mean && canDecode()) {
-      mean = await decodedMean(bytes);
-      if (mean && cache) void cache.set(key, mean).catch(() => undefined);
-    }
+    mean = await imageMean(await read());
   } catch {
-    mean = null; // an image that can't be read or decoded counts as white
+    mean = null; // an image that can't be read counts as white, like one that can't be decoded
   }
   if (!mean && !entry.mean) return;
   entry.mean = mean; // a stand-in goes when the new image has no mean
@@ -131,6 +155,22 @@ function entryOfUrl(url: string, standIn: Float32Array | null = null): Entry {
   let entry = byUrl.get(url);
   if (!entry) byUrl.set(url, (entry = begin(() => fetchAssetBytes(url), standIn)));
   return entry;
+}
+
+/**
+ * @internal Installs a game build's table of means (`game.json`'s `textureMeans`: project path → linear red, green,
+ * blue and alpha), before the first scene loads. `url` gives the URL a project file of the build is served at, as the
+ * game's assets give it: a texture loaded from there has its mean at once, with nothing read or decoded. An entry that
+ * isn't four finite numbers is left out (that image is worked out as without a table); so is a `table` that isn't one.
+ */
+export function installTextureMeans(table: unknown, url: (path: string) => string): void {
+  if (typeof table !== "object" || table === null || Array.isArray(table)) return;
+  for (const [path, value] of Object.entries(table)) {
+    if (!Array.isArray(value) || value.length !== 4 || !value.every((v) => typeof v === "number")) continue;
+    const mean = Float32Array.from(value as number[]);
+    if (usable(mean)) byUrl.set(url(path), { mean });
+  }
+  version++;
 }
 
 /** A change reported for `changed`: the images at that path are worked out again when next asked for. */
@@ -190,6 +230,8 @@ export const textureMeans = {
   ofTexture(info: TextureInfo | null | undefined): ArrayLike<number> | null {
     // A compressed texture (KTX2) has no pixels to average here: white.
     if (!info || info.mimeType === "image/ktx2") return null;
+    // A baked model's file gives its own images' means (a game build): nothing to work out.
+    if (info.mean) return info.mean;
     if (info.path) return textureMeans.ofPath(info.path);
     let entry = byInfo.get(info);
     if (!entry) {
