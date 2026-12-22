@@ -18,6 +18,7 @@
     "server": "node src/server/cli.mjs",
     "export": "node src/export/cli.mjs",
     "partition": "node tools/partition.mjs",
+    "mesh-fields": "node tools/build-mesh-fields.mjs",
     "nav:bake": "node src/nav-cli/cli.mjs",
     "rewrite": "node src/rewrite-cli/cli.mjs",
     "audio:migrate": "node src/migrate-cli/cli.mjs",

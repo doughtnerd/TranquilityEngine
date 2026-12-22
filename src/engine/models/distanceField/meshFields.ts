@@ -88,6 +88,8 @@ export interface FieldStore {
  * (cached). The host's `store` (the editor's) then writes the file again when an entry was built or the file kept one
  * no mesh uses. Without a host (a game) a mesh without a current entry is left out of the field, and a stale file says
  * so once. `off` removes a stored file through the host. A mesh whose build fails is left out, with a warning.
+ * `parse.ts` doesn't call this for a load with no host and without the LOD levels its sidecar asks for: its meshes
+ * aren't LOD0, so no stored entry is theirs.
  */
 export async function withDistanceFields(data: ModelData, setting: DistanceFieldSetting, host: DistanceFieldHost | null, store: FieldStore): Promise<ModelData> {
   if (setting === "off") {

@@ -1,23 +1,28 @@
-// The editor's persistent import caches (ADR 0542 §1, "Disk cache"; ADR 0690 §2): generated LOD levels in `.myco/lod/`
-// and lightmap UVs in `.myco/lightmap-uv/` of a writable project folder, beside the thumbnail cache's
-// `.myco/thumbnails/` (ADR 0061), so reopening a project skips generation. A read-only project (the samples, a browser
-// without a writable folder) keeps them for the session only. The keys are `lodCacheKey`'s and `lightmapUvCacheKey`'s,
-// content hashes of the mesh and the settings, so a stale entry can never be hit and a cache file is never wrong, only
-// unused: nothing here needs invalidating.
+// The editor's persistent import caches (ADR 0542 §1, "Disk cache"; ADR 0690 §2): generated LOD levels in `.myco/lod/`,
+// lightmap UVs in `.myco/lightmap-uv/`, mesh distance fields in `.myco/distance-field/` (ADR 0784 §1) and cluster meshes
+// in `.myco/clusters/` (ADR 0781 §1) of a writable project folder, beside the thumbnail cache's `.myco/thumbnails/`
+// (ADR 0061), so reopening a project skips generation. A read-only project (the samples, a browser without a writable
+// folder) keeps them for the session only. The keys are `lodCacheKey`'s, `lightmapUvCacheKey`'s,
+// `distanceFieldCacheKey`'s and `clusterCacheKey`'s, content hashes of the mesh, the settings and the builder's version,
+// so a stale entry can never be hit and a cache file is never wrong, only unused: nothing here needs invalidating.
 import type { FileSystem } from "../engine/platform/FileSystem";
 import type { GeneratedLevel, GeneratedLods, LodGroup } from "../engine/models/lod/generate";
 import { memoryLodCache, type LodCache } from "../engine/models/lod/cache";
 import { memoryLightmapUvCache, type LightmapUvCache } from "../engine/models/lightmapUv/cache";
+import { memoryDistanceFieldCache, type DistanceFieldCache } from "../engine/models/distanceField/cache";
+import { decodeMeshFields, encodeMeshFields, type MeshField } from "../engine/models/distanceField/format";
+import { memoryClusterCache, type ClusterCache } from "../engine/models/meshClusters";
+import type { ClusterMesh } from "../engine/models/clusters/types";
 import type { LightmapUvResult } from "../engine/models/lightmapUv/layout";
 import type { MorphStreams, VertexStreams } from "../engine/models/lod/streams";
 import type { Bounds6 } from "../engine/scene/lod/types";
 import { joinPath } from "./projectPaths";
 import { currentProject } from "./state";
 
-type ArrayKind = "f32" | "u16" | "u32";
-type TypedArray = Float32Array | Uint16Array | Uint32Array;
-const CONSTRUCTORS = { f32: Float32Array, u16: Uint16Array, u32: Uint32Array } as const;
-const kindOf = (a: TypedArray): ArrayKind => (a instanceof Float32Array ? "f32" : a instanceof Uint16Array ? "u16" : "u32");
+type ArrayKind = "f32" | "u16" | "u32" | "u8";
+type TypedArray = Float32Array | Uint16Array | Uint32Array | Uint8Array;
+const CONSTRUCTORS = { f32: Float32Array, u16: Uint16Array, u32: Uint32Array, u8: Uint8Array } as const;
+const kindOf = (a: TypedArray): ArrayKind => (a instanceof Float32Array ? "f32" : a instanceof Uint16Array ? "u16" : a instanceof Uint8Array ? "u8" : "u32");
 
 /** The array table every blob's JSON carries: each array's kind, length and offset into the payload. */
 interface ArrayTable {
@@ -160,6 +165,67 @@ export function decodeLightmapUvs(bytes: Uint8Array): LightmapUvResult | null {
   }
 }
 
+// --- Mesh distance fields -----------------------------------------------------------------------------------------
+
+// A cached field is a `.sdf` file of one entry (`distanceField/format.ts`, the format of the companion beside a model):
+// its levels compressed, and its key in the file, so a file under another key's name is a miss.
+
+const encodeCachedField = (field: MeshField, key: string): Promise<Uint8Array> => encodeMeshFields([{ key, field }]);
+const decodeCachedField = async (bytes: Uint8Array, key: string): Promise<MeshField | null> => (await decodeMeshFields(bytes))?.get(key) ?? null;
+
+// --- Cluster meshes -----------------------------------------------------------------------------------------------
+
+const CLUSTER_MAGIC = 0x554c434d; // "MCLU" read little-endian
+const CLUSTER_VERSION = 1;
+const CLUSTER_TABLES = ["clusters", "groups", "bvh", "pages"] as const;
+
+/**
+ * A cluster mesh's four tables are a record count and typed arrays (`clusters/types.ts`), so each is written as its
+ * count and its arrays by field name, whatever fields the builder gave it: a file holds what its builder made, and
+ * `clusterCacheKey` has the builder's version, so a file from a builder with other fields is never asked for.
+ */
+interface ClusterMeta extends ArrayTable {
+  bounds: Bounds6;
+  surfaces: number;
+  levels: number;
+  sourceTriangles: number;
+  streams: number;
+  tables: Record<(typeof CLUSTER_TABLES)[number], { count: number; fields: Record<string, number> }>;
+  pageBytes: number;
+}
+
+/** A built cluster mesh (every page in memory) as one binary blob, laid out as `encodeLods`'s. */
+function encodeClusters(mesh: ClusterMesh): Uint8Array {
+  if (!mesh.pageBytes) throw new Error("a cluster mesh whose pages are read by range has no bytes to keep");
+  const arrays: TypedArray[] = [];
+  const tables = {} as ClusterMeta["tables"];
+  for (const name of CLUSTER_TABLES) {
+    const fields: Record<string, number> = {};
+    for (const [field, value] of Object.entries(mesh[name])) if (ArrayBuffer.isView(value)) fields[field] = arrays.push(value as TypedArray) - 1;
+    tables[name] = { count: mesh[name].count, fields };
+  }
+  const meta: ClusterMeta = { version: CLUSTER_VERSION, arrays: [], bounds: mesh.bounds, surfaces: mesh.surfaces, levels: mesh.levels, sourceTriangles: mesh.sourceTriangles, streams: mesh.streams, tables, pageBytes: arrays.push(mesh.pageBytes) - 1 };
+  return encodeBlob(CLUSTER_MAGIC, meta, arrays);
+}
+
+/** The cluster mesh `encodeClusters` wrote, or null for bytes that aren't a (current) cache file or are cut short. */
+function decodeClusters(bytes: Uint8Array): ClusterMesh | null {
+  try {
+    const blob = decodeBlob<ClusterMeta>(bytes, CLUSTER_MAGIC, CLUSTER_VERSION);
+    if (!blob) return null;
+    const { meta, need } = blob;
+    const table = (name: (typeof CLUSTER_TABLES)[number]) => {
+      const out: Record<string, unknown> = { count: meta.tables[name].count };
+      for (const [field, index] of Object.entries(meta.tables[name].fields)) out[field] = need(index);
+      return out;
+    };
+    const [clusters, groups, bvh, pages] = CLUSTER_TABLES.map(table);
+    return { bounds: meta.bounds, surfaces: meta.surfaces, levels: meta.levels, sourceTriangles: meta.sourceTriangles, streams: meta.streams, clusters, groups, bvh, pages, pageBytes: need<Uint8Array>(meta.pageBytes) } as unknown as ClusterMesh;
+  } catch {
+    return null;
+  }
+}
+
 // --- On disk ------------------------------------------------------------------------------------------------------
 
 /** Where a project keeps its caches: its writable folder, or null (read-only). */
@@ -171,14 +237,14 @@ export interface LodCacheFolder {
 /** A key as a file name (the key has a `:`, which Windows file names can't). */
 const fileName = (key: string, ext: string): string => `${key.replace(/[^0-9a-zA-Z_-]/g, "-")}.${ext}`;
 
-/** One kind of cache file: its folder, extension and codec. */
+/** One kind of cache file: its folder, extension and codec (which is given the entry's key, for a file that names it). */
 interface CacheKind<T> {
   readonly folder: string;
   readonly ext: string;
   readonly what: string;
   readonly memory: () => { get(key: string): Promise<T | undefined>; set(key: string, value: T): Promise<void> };
-  readonly encode: (value: T) => Uint8Array;
-  readonly decode: (bytes: Uint8Array) => T | null;
+  readonly encode: (value: T, key: string) => Uint8Array | Promise<Uint8Array>;
+  readonly decode: (bytes: Uint8Array, key: string) => T | null | Promise<T | null>;
 }
 
 /**
@@ -203,7 +269,7 @@ function diskCache<T>(folder: () => LodCacheFolder | null, kind: CacheKind<T>): 
       try {
         const path = joinPath(where.root, `${kind.folder}/${fileName(key, kind.ext)}`);
         if (!(await where.fs.exists(path))) return undefined;
-        const decoded = kind.decode(await where.fs.readBinary(path));
+        const decoded = await kind.decode(await where.fs.readBinary(path), key);
         if (decoded) await memory.set(key, decoded);
         return decoded ?? undefined;
       } catch (err) {
@@ -221,7 +287,7 @@ function diskCache<T>(folder: () => LodCacheFolder | null, kind: CacheKind<T>): 
           await where.fs.mkdir(dir);
           made = dir;
         }
-        await where.fs.writeBinary(joinPath(dir, fileName(key, kind.ext)), kind.encode(value));
+        await where.fs.writeBinary(joinPath(dir, fileName(key, kind.ext)), await kind.encode(value, key));
       } catch (err) {
         warn("write", err);
       }
@@ -231,12 +297,20 @@ function diskCache<T>(folder: () => LodCacheFolder | null, kind: CacheKind<T>): 
 
 const LOD_KIND: CacheKind<GeneratedLods> = { folder: ".myco/lod", ext: "lod", what: "LOD", memory: memoryLodCache, encode: encodeLods, decode: decodeLods };
 const LIGHTMAP_KIND: CacheKind<LightmapUvResult> = { folder: ".myco/lightmap-uv", ext: "luv", what: "lightmap UV", memory: memoryLightmapUvCache, encode: encodeLightmapUvs, decode: decodeLightmapUvs };
+const DISTANCE_FIELD_KIND: CacheKind<MeshField> = { folder: ".myco/distance-field", ext: "sdf", what: "mesh distance field", memory: memoryDistanceFieldCache, encode: encodeCachedField, decode: decodeCachedField };
+const CLUSTER_KIND: CacheKind<ClusterMesh> = { folder: ".myco/clusters", ext: "clusters", what: "cluster mesh", memory: memoryClusterCache, encode: encodeClusters, decode: decodeClusters };
 
 /** Generated levels in `.myco/lod/` of `folder()`, and in memory. */
 export const diskLodCache = (folder: () => LodCacheFolder | null): LodCache => diskCache(folder, LOD_KIND);
 
 /** Lightmap UV results in `.myco/lightmap-uv/` of `folder()`, and in memory. */
 export const diskLightmapUvCache = (folder: () => LodCacheFolder | null): LightmapUvCache => diskCache(folder, LIGHTMAP_KIND);
+
+/** Mesh distance fields in `.myco/distance-field/` of `folder()`, and in memory. */
+export const diskDistanceFieldCache = (folder: () => LodCacheFolder | null): DistanceFieldCache => diskCache(folder, DISTANCE_FIELD_KIND);
+
+/** Built cluster meshes in `.myco/clusters/` of `folder()`, and in memory. */
+export const diskClusterCache = (folder: () => LodCacheFolder | null): ClusterCache => diskCache(folder, CLUSTER_KIND);
 
 /** The open project's writable folder, or null. */
 function projectFolder(): LodCacheFolder | null {
@@ -249,3 +323,13 @@ export const projectLodCache = (): LodCache => diskLodCache(projectFolder);
 
 /** The editor's lightmap UV cache: `.myco/lightmap-uv/` of the open project when it can be saved, memory otherwise. */
 export const projectLightmapUvCache = (): LightmapUvCache => diskLightmapUvCache(projectFolder);
+
+/**
+ * The editor's mesh distance field cache: `.myco/distance-field/` of the open project when it can be saved, memory
+ * otherwise. Beside it the model's own `<model>.sdf` (`lightmapUvStore.ts`) is what loading reads first; this spares the
+ * build when that file is missing or out of date but the mesh was built under this setting before.
+ */
+export const projectDistanceFieldCache = (): DistanceFieldCache => diskDistanceFieldCache(projectFolder);
+
+/** The editor's cluster mesh cache: `.myco/clusters/` of the open project when it can be saved, memory otherwise. */
+export const projectClusterCache = (): ClusterCache => diskClusterCache(projectFolder);

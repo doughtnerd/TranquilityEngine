@@ -10,6 +10,9 @@ import { memoryDistanceFieldCache, setDistanceFieldHost } from "../models/distan
 import { buildMeshField } from "../models/distanceField/build";
 import { fieldIneligibility, fieldSourceOf } from "../models/distanceField/meshFields";
 import { DISTANCE_FIELD_SUFFIX } from "../scene/distanceField/types";
+import { DEFAULT_LOD_SETTINGS } from "../scene/lod/types";
+import { memoryLodCache, setLodHost } from "../models/lod/cache";
+import { generateLods } from "../models/lod/generate";
 
 const dataUrl = (bytes: Uint8Array | Buffer) => `data:application/octet-stream;base64,${Buffer.from(bytes).toString("base64")}`;
 const CUBE = "o Cube\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\nf 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 4 8 7 3\nf 1 5 8 4\nf 2 3 7 6\n";
@@ -29,6 +32,7 @@ const at = (mesh: ModelMesh, x: number, y: number, z: number): number => {
 describe("mesh distance fields at import (ADR 0784 §1)", () => {
   afterEach(() => {
     setDistanceFieldHost(null);
+    setLodHost(null);
     Assets.clearSources();
     vi.restoreAllMocks();
   });
@@ -100,6 +104,41 @@ describe("mesh distance fields at import (ADR 0784 §1)", () => {
     const [stale] = await loadMeshes(`asset:${PATH}`);
     expect(stale.distanceField).toBeUndefined();
     expect(warn.mock.calls.flat().join("\n")).toMatch(/cube\.obj\.sdf is out of date for Cube/);
+  });
+
+  it("a load without the LOD levels the sidecar asks for leaves the stored fields unread, since they were built from LOD0", async () => {
+    // The editor: levels first, then each field from LOD0 (the welded mesh), stored beside the model.
+    const path = "models/lod-cube.obj";
+    const sidecar = () => ({ format: "myco.import@1", lod: DEFAULT_LOD_SETTINGS });
+    const stores: [string, Uint8Array | null][] = [];
+    setLodHost({ generate: generateLods, cache: memoryLodCache() });
+    setDistanceFieldHost({ generate: buildMeshField, cache: memoryDistanceFieldCache(), store: async (p, b) => void stores.push([p, b]) });
+    use({ [path]: dataUrl(Buffer.from(CUBE)), [`${path}.meta.json`]: sidecar() });
+    const [built] = await loadMeshes(`asset:${path}`);
+    expect(built.distanceField).toBeDefined();
+    const sdf = stores[0][1]!;
+
+    // The same editor on a later start finds the stored entry: nothing is built or written.
+    let builds = 0;
+    setDistanceFieldHost({ generate: (s, setting) => (builds++, buildMeshField(s, setting)), cache: memoryDistanceFieldCache(), store: async (p, b) => void stores.push([p, b]) });
+    use({ [path]: dataUrl(Buffer.from(CUBE)), [`${path}.meta.json`]: sidecar(), [path + DISTANCE_FIELD_SUFFIX]: dataUrl(sdf) });
+    const [again] = await loadMeshes(`asset:${path}`);
+    expect(again.distanceField!.key).toBe(built.distanceField!.key);
+    expect(builds).toBe(0);
+    expect(stores).toHaveLength(1);
+
+    // A headless world or a game run from the project's files: no hosts, so no levels, so not the mesh the fields were
+    // built from. It says the levels are missing, and doesn't call the stored file out of date.
+    setLodHost(null);
+    setDistanceFieldHost(null);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    use({ [path]: dataUrl(Buffer.from(CUBE)), [`${path}.meta.json`]: sidecar(), [path + DISTANCE_FIELD_SUFFIX]: dataUrl(sdf) });
+    const [game] = await loadMeshes(`asset:${path}`);
+    expect(game.lods).toBeUndefined();
+    expect(game.distanceField).toBeUndefined();
+    const said = warn.mock.calls.map((c) => c.join(" "));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/lod-cube\.obj asks for LOD levels/);
   });
 
   it("leaves out deforming meshes, and builds only from what is drawn opaque", () => {

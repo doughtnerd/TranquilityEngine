@@ -1,8 +1,9 @@
 /**
  * The global distance field's feed (ADR 0784 §2, T18): the world's mesh renderers as rows of the field's instance
- * table, each frame. Built-in meshes are analytic shapes; model meshes with a mesh field (an `.sdf` companion or a baked
- * v8 model; builds at import stay gated off, D47) read it from the atlas; meshes without one are rows that merge
- * nothing (`INSTANCE_SOURCE.INDEX_MASK` as their mesh), counted, and shown red by the `fieldMeshes` view.
+ * table, each frame. Built-in meshes are analytic shapes; model meshes with a mesh field (an `.sdf` companion, a baked
+ * v8 model, or the editor's build at import, on since M6 wave 3: `BUILD_MESH_FIELDS`) read it from the atlas; meshes
+ * without one are rows that merge nothing (`INSTANCE_SOURCE.INDEX_MASK` as their mesh), counted, and shown red by the
+ * `fieldMeshes` view.
  * Terrain comes in through `setTerrain`, which `distanceFieldTask.ts` calls with the terrains the scene's terrain drawings
  * hand it (`setSceneFieldTerrain`, from `terrain/terrainDrawing.ts`). No Babylon: it reads
  * the scene through the same module interfaces the mesh sync does (`meshesIfLoaded`, the world's matrices and
