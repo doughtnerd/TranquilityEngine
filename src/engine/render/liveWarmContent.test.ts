@@ -6,6 +6,7 @@ import { component } from "../core/registry";
 import { Engine, GameObject } from "../index";
 import { MeshRenderer, PlanarReflectionProbe } from "./components";
 import { liveWarmContent } from "./liveWarmContent";
+import { SkinnedMeshRenderer } from "../../plugins/animation/runtime";
 
 @component("test.LiveWarmFader")
 class Fader extends Component {}
@@ -50,6 +51,25 @@ describe("liveWarmContent", () => {
     const meshes = liveWarmContent(engine.world).meshes;
     expect(meshes).toHaveLength(1);
     expect(meshes[0].blended).toBe(true);
+  });
+
+  it("takes the enabled SkinnedMeshRenderers a script made as skinned items, once per distinct draw (ADR 0816 §4)", async () => {
+    const engine = await Engine.create({ headless: true });
+    engines.push(engine);
+    expect(liveWarmContent(engine.world).skinned).toBeUndefined();
+    const BODY = "asset:models/folk.glb#Body";
+    const RED = "asset:materials/red.material.json";
+    GameObject.create("anna").addComponent(SkinnedMeshRenderer, { mesh: BODY, material: RED });
+    GameObject.create("ben").addComponent(SkinnedMeshRenderer, { mesh: BODY, material: RED });
+    GameObject.create("ghost").addComponent(SkinnedMeshRenderer, { mesh: BODY, materials: ["", RED], castShadows: false, receiveShadows: false });
+    GameObject.create("hidden").addComponent(SkinnedMeshRenderer, { mesh: "asset:models/other.glb" }).enabled = false;
+    GameObject.create("empty").addComponent(SkinnedMeshRenderer); // no mesh: it draws nothing
+    const content = liveWarmContent(engine.world);
+    expect(content.skinned).toEqual([
+      { mesh: BODY, material: RED, castShadows: true, receiveShadows: true },
+      { mesh: BODY, material: "", materials: ["", RED], castShadows: false, receiveShadows: false },
+    ]);
+    expect(content.meshes).toEqual([]); // not as a MeshRenderer draws them
   });
 
   it("says whether an enabled planar probe is there, for its receivers' variant (ADR 0785 §1.3)", async () => {

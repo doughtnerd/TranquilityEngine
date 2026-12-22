@@ -3,8 +3,9 @@
  * (nodes, nested prefab instances, prefabs its component data references), the prefabs and materials
  * the project's scripts name in string literals, the scene's own `settings.preload` list and its recorded warm file
  * (`<scene>.warm.json`, ADR 0616 §3), as the meshes the render backend draws once, hidden, so their shader pipelines exist before the game needs them,
- * with the particle effects its ParticleSystems play, whether it has world-space UI, the decals its DecalProjectors draw
- * and whether it has planar reflection probes (ADR 0698, 0785).
+ * with the particle effects its ParticleSystems play, whether it has world-space UI, the decals its DecalProjectors draw,
+ * the skinned meshes its SkinnedMeshRenderers draw (ADR 0816 §4: every kind of renderer contributes warm items from its
+ * saved data) and whether it has planar reflection probes (ADR 0698, 0785).
  */
 import { Assets } from "./Assets";
 import { resolveScene } from "./resolvedScene";
@@ -66,6 +67,44 @@ export type WarmEffect = string | Record<string, unknown>;
  */
 export type WarmDecal = Readonly<Record<string, unknown>>;
 
+/**
+ * ADR 0816 §4: one skinned mesh to warm, what a SkinnedMeshRenderer (`engine.SkinnedMeshRenderer`, the Animation plugin's
+ * component) with this data draws. Only the plugin's skinning render feature draws it, as play does: the kernel's
+ * skinned vertex buffers on a plain mesh (ADR 0370, 0806), which is another vertex layout, so another pipeline, than a
+ * MeshRenderer's draw of the same model and material. Bones are not part of the shader (the kernel skins before the
+ * draw), so the mesh, its materials and the shadow flags are all that tell its pipelines apart.
+ */
+export type WarmSkinnedMesh = Pick<WarmMesh, "mesh" | "material" | "materials" | "castShadows" | "receiveShadows">;
+
+/** The type id of the Component a skinned warm item is read from (the Animation plugin registers it). */
+export const SKINNED_RENDERER_ID = "engine.SkinnedMeshRenderer";
+
+/** A SkinnedMeshRenderer's fields a skinned warm item is made of, under the names they are saved by. */
+export interface SkinnedRendererFields {
+  readonly mesh?: unknown;
+  readonly material?: unknown;
+  readonly materials?: unknown;
+  readonly castShadows?: unknown;
+  readonly receiveShadows?: unknown;
+}
+
+/**
+ * The skinned warm item of a SkinnedMeshRenderer's fields, read by name from its saved data (a scene or prefab file,
+ * overrides applied) or from the live Component (`liveWarmContent`, the skinning feature's `describe`): one reader for
+ * all three. Null without a mesh (it draws nothing).
+ */
+export function warmSkinnedOf(fields: SkinnedRendererFields): WarmSkinnedMesh | null {
+  if (typeof fields.mesh !== "string" || !fields.mesh) return null;
+  const slots = Array.isArray(fields.materials) ? fields.materials.map((x) => (typeof x === "string" ? x : "")) : [];
+  return {
+    mesh: fields.mesh,
+    material: typeof fields.material === "string" ? fields.material : "",
+    ...(slots.some(Boolean) ? { materials: slots } : {}),
+    castShadows: fields.castShadows !== false,
+    receiveShadows: fields.receiveShadows !== false,
+  };
+}
+
 /** The meshes a scene's load warms, and the prefab files they came from (whose textures and models load first). */
 export interface WarmSet {
   meshes: WarmMesh[];
@@ -76,6 +115,8 @@ export interface WarmSet {
   worldUI: boolean;
   /** ADR 0785 §6: its DecalProjectors' data, one per distinct data (the Decals plugin warms their looks). Absent: none. */
   decals?: WarmDecal[];
+  /** ADR 0816 §4: the skinned meshes its SkinnedMeshRenderers draw, one per distinct draw (`warmMeshKey`). Absent: none. */
+  skinned?: WarmSkinnedMesh[];
   /**
    * ADR 0785 §1.3: whether it has a planar reflection probe, so the renderer warms its receivers' variant (every lit
    * material reading the planar atlas). Absent: false.
@@ -89,11 +130,11 @@ export interface WarmSet {
 }
 
 /** What a render surface draws to warm a set up (`RenderSurface.warmUp`). */
-export type WarmContent = Pick<WarmSet, "meshes" | "effects" | "worldUI" | "decals" | "planar">;
+export type WarmContent = Pick<WarmSet, "meshes" | "effects" | "worldUI" | "decals" | "skinned" | "planar">;
 
 /** Whether a warm set has anything to draw. */
 export function warmSetEmpty(set: WarmContent): boolean {
-  return !set.meshes.length && !set.effects.length && !set.worldUI && !set.decals?.length && !set.planar;
+  return !set.meshes.length && !set.effects.length && !set.worldUI && !set.decals?.length && !set.skinned?.length && !set.planar;
 }
 
 /** The files a warm set can be asked for by path (a preload list, scripts, `SceneManager.preload`): prefabs, materials and particle effects, endings in any case. */
@@ -146,6 +187,10 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
   const effects = new Map<unknown, WarmEffect>();
   let worldUI = false;
   const decals = new Map<string, WarmDecal>();
+  const skinned = new Map<string, WarmSkinnedMesh>();
+  const addSkinned = (m: WarmSkinnedMesh | null) => {
+    if (m && !skinned.has(warmMeshKey(m))) skinned.set(warmMeshKey(m), m);
+  };
   let planar = false;
   const seen = new Set<string>();
   const addMesh = (m: WarmMesh) => {
@@ -210,6 +255,7 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
           } else if (data.embeddedEffect && typeof data.embeddedEffect === "object") effects.set(data.embeddedEffect, data.embeddedEffect as Record<string, unknown>);
         } else if (c.type === "engine.UICanvas" && data.mode === "world") worldUI = true;
         else if (c.type === "engine.DecalProjector") decals.set(JSON.stringify(data), data);
+        else if (c.type === SKINNED_RENDERER_ID) addSkinned(warmSkinnedOf(data));
         else if (c.type === "engine.PlanarReflectionProbe") planar = true;
         walkData(data, referenced);
       }
@@ -231,6 +277,7 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
   if (recorded) {
     const present = (ref: string) => !ref || ref.startsWith("builtin:") || has(normalizeAssetPath(ref).replace(/#.*$/, ""));
     for (const m of recorded.meshes) if ([m.mesh, m.material, ...(m.materials ?? [])].every(present)) addMesh(m);
+    for (const m of recorded.skinned ?? []) if ([m.mesh, m.material, ...(m.materials ?? [])].every(present)) addSkinned(m);
     for (const e of recorded.effects.map(normalizeAssetPath)) if (has(e)) effects.set(e, e);
     worldUI ||= recorded.worldUI;
   }
@@ -240,6 +287,7 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
     effects: [...effects.values()],
     worldUI,
     ...(decals.size ? { decals: [...decals.values()] } : {}),
+    ...(skinned.size ? { skinned: [...skinned.values()] } : {}),
     ...(planar ? { planar } : {}),
     ...(recorded?.phases ? { phases: recorded.phases } : {}),
   };

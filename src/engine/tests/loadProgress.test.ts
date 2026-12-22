@@ -7,6 +7,7 @@ import type { LoadPhase, LoadProgress } from "../core/loadProgress";
 import { World, type WorldSurface } from "../core/World";
 import { Assets, Engine, SceneManager } from "../index";
 import type { ReadinessReport } from "../render/RenderSurface";
+import { meshesIfLoaded } from "../scene/models";
 
 const obj = `data:text/plain;base64,${Buffer.from("o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").toString("base64")}`;
 const renderer = (mesh: string) => ({ type: "engine.MeshRenderer", data: { mesh } });
@@ -119,6 +120,32 @@ describe("scene load progress (ADR 0616 §1)", () => {
     expect(details.some((d) => d.phase === "assets" && d.done === 5)).toBe(false);
     expect(details.map((d) => d.phase).filter((p, i, all) => p !== all[i - 1])).toEqual(["assets", "shaders", "lighting", "frame"]);
     expectInOrder(details);
+  });
+
+  it("loads the models of the warm set's skinned meshes before the warm-up draws them (ADR 0816 §4)", async () => {
+    // A skinned mesh the scene file doesn't name (a script made it; play recorded it in the scene's warm file).
+    Assets.addSource(
+      Assets.fromObject({
+        "models/body.obj": obj,
+        "scenes/cube.warm.json": { format: "myco.warm@1", meshes: [], effects: [], worldUI: false, skinned: [{ mesh: "asset:models/body.obj", material: "", castShadows: true, receiveShadows: true }] },
+      }),
+    );
+    const world = World.require();
+    const stand = standInSurface();
+    const loadedAtWarmUp: boolean[] = [];
+    const warmUp = stand.surface.warmUp!.bind(stand.surface);
+    stand.surface.warmUp = (set, onProgress) => {
+      loadedAtWarmUp.push(meshesIfLoaded("asset:models/body.obj") !== null);
+      return warmUp(set, onProgress);
+    };
+    world.render = stand.surface;
+    const details: LoadProgress[] = [];
+    await SceneManager.load("scenes/cube.scene.json", { onProgress: (_p, d) => details.push(d) });
+    expect(stand.warmed).toEqual([expect.objectContaining({ skinned: [expect.objectContaining({ mesh: "asset:models/body.obj" })] })]);
+    expect(loadedAtWarmUp).toEqual([true]);
+    expect(details).toContainEqual(expect.objectContaining({ phase: "assets", done: 1, total: 1 })); // the model is a unit of the assets phase
+    stand.loadReady.resolve();
+    await SceneManager.whenReady();
   });
 
   it("an additive load beside a replacing one doesn't take over the World's progress: it never goes back or ends early", async () => {

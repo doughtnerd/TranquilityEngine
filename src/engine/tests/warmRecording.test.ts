@@ -98,6 +98,15 @@ describe("recording what the warm-up missed (ADR 0616 §3)", () => {
     expect(_takeWarmRecords(world)).toEqual([]); // taken
   });
 
+  it("records a missed skinned mesh's warm item under the scene, once per distinct draw (ADR 0816 §4)", () => {
+    const body = { mesh: "asset:models/flag.obj#Buoy", material: RED, castShadows: true, receiveShadows: true };
+    const recorder = _warmRecorder(world)!;
+    recorder.miss({ skinned: body });
+    recorder.miss({ skinned: { ...body } });
+    recorder.miss({ skinned: { ...body, castShadows: false } });
+    expect(_takeWarmRecords(world)).toEqual([{ scene: SCENE, record: { meshes: [], effects: [], worldUI: false, skinned: [body, { ...body, castShadows: false }] } }]);
+  });
+
   it("records the last load's phase times with its scene", async () => {
     const recorder = _warmRecorder(world)!;
     const loading = SceneManager.load(SCENE);
@@ -173,6 +182,30 @@ describe("the warm file (ADR 0616 §3)", () => {
     });
     expect(readWarmFile(JSON.parse(JSON.stringify(merged)))).toEqual(merged);
     expect(readWarmFile({ format: "something@1" })).toBeNull();
+  });
+
+  it("keeps skinned meshes as items of their own: merged, deduped, read back, dropped when their files are gone (ADR 0816 §4)", () => {
+    const body = { mesh: "asset:models/flag.obj#Buoy", material: RED, castShadows: true, receiveShadows: true };
+    const present = new Set(["materials/red.material.json", "models/flag.obj"]);
+    const previous: WarmFile = { format: WARM_FILE_FORMAT, meshes: [], effects: [], worldUI: false, skinned: [body, { ...body, mesh: "asset:models/gone.glb#Body" }] };
+    const merged = mergeWarmFile(previous, { meshes: [], effects: [], worldUI: false, skinned: [{ ...body }, { ...body, materials: ["", RED] }] }, (f) => present.has(f));
+    expect(merged).toEqual({ format: WARM_FILE_FORMAT, meshes: [], effects: [], worldUI: false, skinned: [body, { ...body, materials: ["", RED] }] });
+    expect(readWarmFile(JSON.parse(JSON.stringify(merged)))).toEqual(merged);
+    // Entries that aren't skinned meshes are dropped; a file without any has no list.
+    expect(readWarmFile({ format: WARM_FILE_FORMAT, skinned: [{ material: RED }, 3, { mesh: "asset:models/flag.obj#Buoy", castShadows: false }] })!.skinned).toEqual([{ mesh: "asset:models/flag.obj#Buoy", material: "", castShadows: false, receiveShadows: true }]);
+    expect(readWarmFile({ format: WARM_FILE_FORMAT })).toEqual({ format: WARM_FILE_FORMAT, meshes: [], effects: [], worldUI: false });
+  });
+
+  it("has warmSet warm a file's skinned meshes with the scene's own, skipping those whose files are missing (ADR 0816 §4)", () => {
+    const body = { mesh: "asset:models/flag.obj#Buoy", material: RED, castShadows: true, receiveShadows: true };
+    Assets.clearSources();
+    Assets.addSource(
+      files({
+        [SCENE]: { format: "myco.scene@1", nodes: [{ id: "a", name: "A", components: [{ type: "engine.SkinnedMeshRenderer", data: { mesh: body.mesh, material: RED } }] }] },
+        "scenes/bay.warm.json": { format: WARM_FILE_FORMAT, meshes: [], effects: [], worldUI: false, skinned: [body, { ...body, receiveShadows: false }, { ...body, material: "asset:materials/gone.material.json" }] },
+      }),
+    );
+    expect(warmSet(SCENE).skinned).toEqual([body, { ...body, receiveShadows: false }]);
   });
 
   it("is warmed by warmSet like settings.preload, skipping items whose files are missing", () => {
