@@ -42,7 +42,7 @@ import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import type { CameraView } from "./cameraView";
 import { provideFramePasses, type FramePassContext, type FramePassTasks, type GiFramePasses } from "./framePasses";
 import type { GeometryHandles } from "./geometryPasses";
-import { setGiView } from "./giMaterial";
+import { giView, setGiView } from "./giMaterial";
 import { sceneGiInUse } from "./giWorldTask";
 import { cameraJitter } from "./taaJitter";
 import type { ViewportScale } from "./viewportScale";
@@ -249,7 +249,8 @@ class GiTask extends FrameGraphTask {
     this.debugImage = used.gi.debugImage(record.id);
     const scene = host.scene;
     const outputs = used.gi.outputs(record.id);
-    if (outputs && outputs.version !== this.outputsVersion) {
+    // Also when the camera's outputs were swept meanwhile (it skipped a frame): its draws read black without them.
+    if (outputs && (outputs.version !== this.outputsVersion || giView(scene, this.forCamera) === null)) {
       this.outputsVersion = outputs.version;
       setGiView(scene, this.forCamera, { diffuse: outputs.diffuse as BaseTexture, specular: outputs.specular as BaseTexture });
     }

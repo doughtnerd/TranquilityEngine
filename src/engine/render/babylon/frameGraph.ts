@@ -69,6 +69,8 @@
  * (`canvasLayerTasks.ts`). What render code asks of the frame by scene is in `sceneDepthRegistry.ts`; a camera's input,
  * `CameraView`, in `cameraView.ts`.
  */
+import { setGiPlanned } from "./giMaterial";
+import { setManyLightsPlanned } from "./manyLightsMaterial";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Observer } from "@babylonjs/core/Misc/observable.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
@@ -504,6 +506,7 @@ export class BabylonFrame implements SceneFrame {
     // ADR 0785: what each camera asks of the feature slots (planar views, the DBuffer, the post features).
     const providers = (this.providers = framePassProviders(this.scene));
     const plans = views.map((v, i) => planCameraPasses(v.effects, depth, layout, lowRes, volumetric(v, i), this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0), !v.overdraw && this.hairPrepass !== "none", decals, transmissive && !v.overdraw, requests[i], featuresOf(providers, v, i, this.features)));
+    this.planLighting(views, plans);
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
@@ -828,8 +831,35 @@ export class BabylonFrame implements SceneFrame {
     });
   }
 
+  /**
+   * ADR 0821: tell the materials which cameras' plans have dynamic GI's gather and the many-lights pass, each frame
+   * before anything draws. A camera's lit materials compile them in by its plan from its first frame (reading black
+   * until a pass's first output), so the variant a load warms is the one the scene draws. A camera that left the views
+   * is taken out. Allocates nothing while the views stay.
+   */
+  private planLighting(views: readonly CameraView[], plans: readonly CameraPassPlan[]): void {
+    const scene = this.scene, kept = this.litCameras;
+    for (let i = kept.length - 1; i >= 0; i--) {
+      const camera = kept[i]!;
+      let still = false;
+      for (let j = 0; j < views.length; j++) if (views[j]!.camera === camera) still = true;
+      if (still) continue;
+      setGiPlanned(scene, camera, false);
+      setManyLightsPlanned(scene, camera, false);
+      kept[i] = kept[kept.length - 1]!;
+      kept.pop();
+    }
+    for (let i = 0; i < views.length; i++) {
+      const camera = views[i]!.camera, plan = plans[i]!;
+      setGiPlanned(scene, camera, !!plan.gi);
+      setManyLightsPlanned(scene, camera, !!plan.manyLights);
+      if ((plan.gi || plan.manyLights) && !kept.includes(camera)) kept.push(camera);
+    }
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.planLighting([], []);
     this.scene.getEngine().onContextRestoredObservable.remove(this.onRestored);
     this.luts.dispose();
     this.scene.frameGraph = null;
@@ -837,6 +867,9 @@ export class BabylonFrame implements SceneFrame {
     this.graph = null;
     this.disposeExposures();
   }
+
+  /** The cameras the materials were last told are planned for GI or the many-lights pass (`planLighting`). */
+  private readonly litCameras: TargetCamera[] = [];
 
   private disposeExposures(): void {
     for (const x of this.exposures) x.dispose();

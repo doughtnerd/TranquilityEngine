@@ -88,6 +88,8 @@ export interface ManyLightsFroxels {
 
 interface SceneState {
   readonly cameras: Map<Camera, ManyLightsViewTextures>;
+  /** ADR 0821: the cameras whose plan has the pass (`setManyLightsPlanned`). */
+  readonly planned: Set<Camera>;
   readonly froxels: Map<Camera, ManyLightsFroxels>;
   placeholder: RawTexture | null;
   /** The rig feeds the pass every lit area light (`setManyLightsAreas`). */
@@ -100,20 +102,51 @@ const states = new WeakMap<Scene, SceneState>();
 
 function stateOf(scene: Scene): SceneState {
   let s = states.get(scene);
-  if (!s) states.set(scene, (s = { cameras: new Map(), froxels: new Map(), placeholder: null, areas: false, fed: new Set() }));
+  if (!s) states.set(scene, (s = { cameras: new Map(), planned: new Set(), froxels: new Map(), placeholder: null, areas: false, fed: new Set() }));
   return s;
 }
 
 /**
- * @internal The pass's task: `camera`'s draws read `textures` from now on (null: the camera has the pass no longer).
- * A camera gaining or losing the pass, or new textures, marks the scene's materials dirty so they compile it in or out.
+ * @internal The pass's task: `camera`'s draws read `textures` from now on (null: the camera has no output any more).
+ * They are bound at every draw, so this changes no material: whether a draw compiles the pass in follows the camera's
+ * plan (`setManyLightsPlanned`, ADR 0821).
  */
 export function setManyLightsView(scene: Scene, camera: Camera, textures: ManyLightsViewTextures | null): void {
+  if (!textures && !states.has(scene)) return;
   const s = stateOf(scene);
-  const was = s.cameras.get(camera);
   if (textures) s.cameras.set(camera, textures);
   else s.cameras.delete(camera);
-  if (!!was !== !!textures) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+}
+
+/**
+ * @internal The frame graph, each frame (ADR 0821): whether `camera`'s pass plan has the pass. Its draws compile the
+ * pass in from then on, by the plan and not by whether the pass has produced anything yet: until its first output they
+ * read black with a ratio of 1 (`placeholder`). So a material has one variant for the camera from the first frame. A
+ * change marks the scene's materials dirty.
+ */
+export function setManyLightsPlanned(scene: Scene, camera: Camera, planned: boolean): void {
+  if (!planned && !states.has(scene)) return;
+  const s = stateOf(scene);
+  if (s.planned.has(camera) === planned) return;
+  if (planned) s.planned.add(camera);
+  else s.planned.delete(camera);
+  scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+}
+
+/**
+ * @internal How many cameras planned for the pass have no output from it yet (ADR 0821): a load's lighting phase waits
+ * for them, since their surfaces get no light from it meanwhile. Not a per-frame call.
+ */
+export function manyLightsOutputsPending(scene: Scene): number {
+  const s = states.get(scene);
+  let n = 0;
+  if (s) for (const camera of s.planned) if (!s.cameras.has(camera)) n++;
+  return n;
+}
+
+/** @internal Whether `camera`'s plan has the pass (`setManyLightsPlanned`). */
+export function manyLightsPlanned(scene: Scene, camera: Camera | null): boolean {
+  return !!camera && (states.get(scene)?.planned.has(camera) ?? false);
 }
 
 /**
@@ -168,7 +201,7 @@ export function manyLightsView(scene: Scene, camera: Camera | null): ManyLightsV
  * shadow-casting lights only then, and gives them shadow maps otherwise (`lighting.ts`).
  */
 export function anyManyLightsView(scene: Scene): boolean {
-  return (states.get(scene)?.cameras.size ?? 0) > 0;
+  return (states.get(scene)?.planned.size ?? 0) > 0;
 }
 
 /**
@@ -362,14 +395,15 @@ export class MycoManyLightsPlugin extends MycoMaterialPlugin {
   override keptValues(): void {}
 
   override prepareDefines(defines: ManyLightsDefines, scene: Scene, mesh: AbstractMesh): void {
-    const pass = !drawsGeometryOnly(scene) && manyLightsView(scene, scene.activeCamera) !== null && drawTakesPart(mesh, this._material, "contactShadows");
+    // ADR 0821: by the camera's plan, not by whether the pass has an output yet.
+    const pass = !drawsGeometryOnly(scene) && manyLightsPlanned(scene, scene.activeCamera) && drawTakesPart(mesh, this._material, "contactShadows");
     const lobes = pass && extraLobes(this._material, defines);
     defines.MYCO_MANY_LIGHTS = pass && !lobes;
     defines.MYCO_MANY_LIGHTS_RATIO = lobes;
     defines.MYCO_MANY_LIGHTS_AREAS = pass && (states.get(scene)?.areas ?? false);
     // T29: a draw that doesn't read the textures, by a camera with the pass and a froxel volume.
     const camera = scene.activeCamera;
-    defines.MYCO_MANY_LIGHTS_FROXEL = !pass && !drawsGeometryOnly(scene) && !!camera && manyLightsView(scene, camera) !== null && !!states.get(scene)?.froxels.has(camera) && !drawTakesPart(mesh, this._material, "contactShadows");
+    defines.MYCO_MANY_LIGHTS_FROXEL = !pass && !drawsGeometryOnly(scene) && manyLightsPlanned(scene, camera) && !!states.get(scene)?.froxels.has(camera!) && !drawTakesPart(mesh, this._material, "contactShadows");
     // ADR 0785 T20: the mesh's fed scene lights, by their index in its light list (Babylon's `{X}`): compiled out under
     // the pass, shadowed by the ratio with extra lobes or by the froxel ratio when blended, as the container's light is.
     const fed = states.get(scene)?.fed;

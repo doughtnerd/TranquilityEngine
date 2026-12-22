@@ -8,11 +8,11 @@ import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 // The contact-shadow plugin owns the `lightShadow` point and carries the ratio's per-light statement (as in the engine).
 import "../render/babylon/contactShadowMaterial";
 import type { ManyLightsVolume } from "../render/manyLights/index";
-import { manyLightsView, setManyLightsAreas, setManyLightsFed, setManyLightsFroxels, setManyLightsView } from "../render/babylon/manyLightsMaterial";
+import { manyLightsOutputsPending, manyLightsView, setManyLightsAreas, setManyLightsFed, setManyLightsFroxels, setManyLightsPlanned, setManyLightsView } from "../render/babylon/manyLightsMaterial";
 import { DEFAULT_EYE_PARAMS, setEye } from "../render/babylon/eyeMaterial";
 import { setHair } from "../render/babylon/hairMaterial";
 import { DEFAULT_SKIN_PARAMS, setSkin } from "../render/babylon/skinMaterial";
@@ -40,7 +40,16 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
 
         const diffuse = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
         const specular = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        // ADR 0821: the camera's plan has the pass: its draws compile it in before the pass's first output exists (they
+        // read black until then), and the output arriving changes no material.
+        setManyLightsPlanned(scene, camera, true);
+        expect((await shaderText(new PBRMaterial("planned", scene), box)).defines).toMatch(/^#define MYCO_MANY_LIGHTS\b/m);
+        expect(manyLightsOutputsPending(scene)).toBe(1); // what a load's lighting phase waits for
+        const dirtied = vi.spyOn(scene, "markAllMaterialsAsDirty");
         setManyLightsView(scene, camera, { diffuse, specular });
+        expect(manyLightsOutputsPending(scene)).toBe(0);
+        expect(dirtied).not.toHaveBeenCalled();
+        dirtied.mockRestore();
         expect(manyLightsView(scene, camera)?.diffuse).toBe(diffuse);
         expect(manyLightsView(scene, probe)).toBeNull();
         const on = await shaderText(new PBRMaterial("on", scene), box);
@@ -106,6 +115,7 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         scene.activeCamera = camera;
 
         // The camera losing the pass compiles it out again.
+        setManyLightsPlanned(scene, camera, false);
         setManyLightsView(scene, camera, null);
         expect(manyLightsView(scene, camera)).toBeNull();
         expect((await shaderText(new PBRMaterial("after", scene), box)).defines).not.toContain("MYCO_MANY_LIGHTS");
@@ -126,6 +136,7 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         new PointLight("b", new Vector3(2, 0, 0), scene);
         const box = CreateBox("box", { size: 1 }, scene);
         const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        setManyLightsPlanned(scene, camera, true);
         setManyLightsView(scene, camera, { diffuse: t, specular: t });
         const shaders: [string, (m: PBRMaterial) => void][] = [
           ["hair", (m) => setHair(m, { primaryShift: -0.1, secondaryShift: 0.1, primaryRoughness: 0.3, secondaryRoughness: 0.5, transmission: 0.5, alphaCutoff: 0.5, rimTint: [1, 1, 1] })],
@@ -162,6 +173,7 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         new PointLight("b", new Vector3(2, 0, 0), scene);
         const box = CreateBox("box", { size: 1 }, scene);
         const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        setManyLightsPlanned(scene, camera, true);
         setManyLightsView(scene, camera, { diffuse: t, specular: t });
         const blended = (name: string): PBRMaterial => {
           const m = new PBRMaterial(name, scene);
@@ -210,6 +222,7 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         new PointLight("a", new Vector3(0, 2, 0), scene);
         const box = CreateBox("box", { size: 1 }, scene);
         const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        setManyLightsPlanned(scene, camera, true);
         setManyLightsView(scene, camera, { diffuse: t, specular: t });
         // Not fed (a lit area light has a cookie, or the pass isn't running): area lights stay Babylon's.
         expect((await shaderText(new PBRMaterial("forward areas", scene), box)).defines).not.toContain("MYCO_MANY_LIGHTS_AREAS");
@@ -228,6 +241,7 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         expect(c.defines).toContain("#define MYCO_MANY_LIGHTS_AREAS");
         expect(c.fragment).toMatch(/#if defined\(MYCO_MANY_LIGHTS_RATIO\) && defined\(AREALIGHT0\) && defined\(MYCO_MANY_LIGHTS_AREAS\)\nshadow \*= mycoManyRatio;\n#endif/);
         // Without the pass the setting changes nothing.
+        setManyLightsPlanned(scene, camera, false);
         setManyLightsView(scene, camera, null);
         expect((await shaderText(new PBRMaterial("no pass", scene), box)).defines).not.toContain("MYCO_MANY_LIGHTS");
         setManyLightsAreas(scene, false);
@@ -247,6 +261,7 @@ describe("the many-lights pass in lit materials (ADR 0783 §1)", () => {
         const cookieLight = new PointLight("cookie", new Vector3(2, 0, 0), scene);
         const box = CreateBox("box", { size: 1 }, scene);
         const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        setManyLightsPlanned(scene, camera, true);
         setManyLightsView(scene, camera, { diffuse: t, specular: t });
         expect((await shaderText(new PBRMaterial("none fed", scene), box)).defines).not.toContain("MYCO_ML_FED");
         setManyLightsFed(scene, [cookieLight]);

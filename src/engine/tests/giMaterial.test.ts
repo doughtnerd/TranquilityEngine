@@ -9,8 +9,8 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { describe, expect, it } from "vitest";
-import { giView, setGiView } from "../render/babylon/giMaterial";
+import { describe, expect, it, vi } from "vitest";
+import { giLightsAnyCamera, giOutputsPending, giView, setGiPlanned, setGiView } from "../render/babylon/giMaterial";
 import "../render/babylon/planarReceiver";
 import { setProbeVolumes } from "../render/babylon/probeVolumePlugin";
 import { nullEngine, shaderText } from "./pbrShaderSource";
@@ -31,7 +31,17 @@ describe("dynamic GI in lit materials (ADR 0784 §6)", () => {
 
         const diffuse = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
         const specular = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        // ADR 0821: the camera's plan has the gather: its draws compile it in before the gather's first output exists
+        // (they read black until then), and the output arriving changes no material.
+        setGiPlanned(scene, camera, true);
+        expect((await shaderText(new PBRMaterial("planned", scene), box)).defines).toMatch(/^#define MYCO_GI\b/m);
+        expect(giLightsAnyCamera(scene)).toBe(true);
+        expect(giOutputsPending(scene)).toBe(1); // what a load's lighting phase waits for
+        const dirtied = vi.spyOn(scene, "markAllMaterialsAsDirty");
         setGiView(scene, camera, { diffuse, specular });
+        expect(dirtied).not.toHaveBeenCalled();
+        dirtied.mockRestore();
+        expect(giOutputsPending(scene)).toBe(0);
         expect(giView(scene, camera)?.specular).toBe(specular);
         expect(giView(scene, probe)).toBeNull();
         const on = await shaderText(new PBRMaterial("on", scene), box);
@@ -74,6 +84,7 @@ describe("dynamic GI in lit materials (ADR 0784 §6)", () => {
         expect((await shaderText(blended, box)).defines).not.toContain("MYCO_GI");
 
         // The camera losing the gather compiles it out again.
+        setGiPlanned(scene, camera, false);
         setGiView(scene, camera, null);
         expect(giView(scene, camera)).toBeNull();
         expect((await shaderText(new PBRMaterial("after", scene), box)).defines).not.toContain("MYCO_GI");
@@ -90,6 +101,7 @@ describe("dynamic GI in lit materials (ADR 0784 §6)", () => {
         const camera = new TargetCamera("main", new Vector3(0, 0, -5), scene);
         scene.activeCamera = camera;
         const t = () => RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        setGiPlanned(scene, camera, true);
         setGiView(scene, camera, { diffuse: t(), specular: t() });
         const m = new PBRMaterial("coated", scene);
         m.clearCoat.isEnabled = true;

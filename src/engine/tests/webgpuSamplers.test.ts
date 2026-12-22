@@ -17,7 +17,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { setManyLightsView } from "../render/babylon/manyLightsMaterial";
+import { setManyLightsPlanned, setManyLightsView } from "../render/babylon/manyLightsMaterial";
 
 interface ProcessingContext {
   bindGroupLayoutEntries: { sampler?: unknown; texture?: unknown }[][];
@@ -78,6 +78,7 @@ describe("a lit material's WebGPU samplers", () => {
 
   it("declares no sampler the code never reads: textures read at the pixel bind without one", async () => {
     new PointLight("lamp", new Vector3(0, 2, 0), scene);
+    setManyLightsPlanned(scene, scene.activeCamera!, true);
     setManyLightsView(scene, scene.activeCamera!, { diffuse: texel(), specular: texel() });
     const m = new PBRMaterial("lit", scene);
     m.albedoTexture = texel();

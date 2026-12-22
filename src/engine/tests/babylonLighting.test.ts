@@ -24,7 +24,7 @@ import { CubeTexture } from "@babylonjs/core/Materials/Textures/cubeTexture.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import type { ShadowRequest } from "../render/babylon/shadowPasses";
 import { BabylonLighting, reclusterForNextCamera } from "../render/babylon/lighting";
-import { setManyLightsView } from "../render/babylon/manyLightsMaterial";
+import { setManyLightsPlanned } from "../render/babylon/manyLightsMaterial";
 import { manyLightsFeed } from "../render/babylon/manyLightsFeed";
 import { resolveObjectURL } from "node:buffer";
 import { studioHdrUrl } from "../render/babylon/studioEnvironment";
@@ -856,14 +856,14 @@ describe("clustered point and spot lights (ADR 0079)", () => {
     expect(lit()).toEqual(expect.arrayContaining(["light:torch", "light:beam"]));
     expect(inContainer("light:lantern")).toBe(true);
     // A camera's draws read the pass: the pass traces them, so they join the container with no shadow map.
-    const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
-    setManyLightsView(scene, camera, { diffuse: t, specular: t });
+    // ADR 0821: from the frame the camera's plan has the pass, not from the pass's first output.
+    setManyLightsPlanned(scene, camera, true);
     sync();
     expect(inContainer("light:torch")).toBe(true);
     expect(inContainer("light:beam")).toBe(true);
     expect(lit()).not.toContain("light:torch"); // its old light parked, dark, for the next one (no shader change)
     // The camera loses the pass (an orthographic switch, the tier turned down): their shadow maps come back.
-    setManyLightsView(scene, camera, null);
+    setManyLightsPlanned(scene, camera, false);
     sync();
     expect(inContainer("light:torch")).toBe(false);
     expect(lit()).toEqual(expect.arrayContaining(["light:torch", "light:beam"]));

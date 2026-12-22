@@ -53,6 +53,8 @@ export interface GiViewTextures {
 
 interface SceneState {
   readonly cameras: Map<Camera, GiViewTextures>;
+  /** ADR 0821: the cameras whose plan has the gather (`setGiPlanned`). */
+  readonly planned: Set<Camera>;
   placeholder: RawTexture | null;
 }
 
@@ -60,13 +62,14 @@ const states = new WeakMap<Scene, SceneState>();
 
 function stateOf(scene: Scene): SceneState {
   let s = states.get(scene);
-  if (!s) states.set(scene, (s = { cameras: new Map(), placeholder: null }));
+  if (!s) states.set(scene, (s = { cameras: new Map(), planned: new Set(), placeholder: null }));
   return s;
 }
 
 /**
- * @internal The gather's task (ADR 0784 T40): `camera`'s outputs this frame, or null (it has none any more). Gaining or
- * losing them marks the scene's materials dirty; new textures for a camera that had some don't (they're bound per draw).
+ * @internal The gather's task (ADR 0784 T40): `camera`'s outputs this frame, or null (it has none any more). They are
+ * bound at every draw, so this changes no material: whether a draw compiles the gather in follows the camera's plan
+ * (`setGiPlanned`, ADR 0821).
  */
 export function setGiView(scene: Scene, camera: Camera, textures: GiViewTextures | null): void {
   if (!textures && !states.has(scene)) return;
@@ -76,7 +79,37 @@ export function setGiView(scene: Scene, camera: Camera, textures: GiViewTextures
     if (had && had.diffuse === textures.diffuse && had.specular === textures.specular) return;
     s.cameras.set(camera, textures);
   } else s.cameras.delete(camera);
-  if (!had !== !textures) scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+}
+
+/**
+ * @internal The frame graph, each frame (ADR 0821): whether `camera`'s pass plan has the gather. Its draws compile the
+ * gather in from then on, by the plan and not by whether the gather has produced anything yet: until its first output
+ * they read black (`placeholder`). So a material has one variant for the camera from the first frame, as a surface's
+ * shader under Unreal's Lumen doesn't depend on whether its data is ready. A change marks the scene's materials dirty.
+ */
+export function setGiPlanned(scene: Scene, camera: Camera, planned: boolean): void {
+  if (!planned && !states.has(scene)) return;
+  const s = stateOf(scene);
+  if (s.planned.has(camera) === planned) return;
+  if (planned) s.planned.add(camera);
+  else s.planned.delete(camera);
+  scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+}
+
+/**
+ * @internal How many cameras planned for the gather have no output from it yet (ADR 0821): a load's lighting phase
+ * waits for them, as it waits for a probe's capture, since their surfaces read black meanwhile. Not a per-frame call.
+ */
+export function giOutputsPending(scene: Scene): number {
+  const s = states.get(scene);
+  let n = 0;
+  if (s) for (const camera of s.planned) if (!s.cameras.has(camera)) n++;
+  return n;
+}
+
+/** @internal Whether `camera`'s plan has the gather (`setGiPlanned`). */
+export function giPlanned(scene: Scene, camera: Camera | null): boolean {
+  return !!camera && (states.get(scene)?.planned.has(camera) ?? false);
 }
 
 /**
@@ -84,7 +117,7 @@ export function setGiView(scene: Scene, camera: Camera, textures: GiViewTextures
  * light from it, not from a reflection probe's map (`GI_RADIANCE_WGSL` replaces the probe's radiance).
  */
 export function giLightsAnyCamera(scene: Scene): boolean {
-  return (states.get(scene)?.cameras.size ?? 0) > 0;
+  return (states.get(scene)?.planned.size ?? 0) > 0;
 }
 
 /** @internal `camera`'s gather outputs, or null. */
@@ -164,7 +197,8 @@ export class MycoGiPlugin extends MycoMaterialPlugin {
   override keptValues(): void {}
 
   override prepareDefines(defines: GiDefines, scene: Scene, mesh: AbstractMesh): void {
-    defines.MYCO_GI = !drawsGeometryOnly(scene) && giView(scene, scene.activeCamera) !== null && drawTakesPart(mesh, this._material, "contactShadows");
+    // ADR 0821: by the camera's plan, not by whether the gather has an output yet.
+    defines.MYCO_GI = !drawsGeometryOnly(scene) && giPlanned(scene, scene.activeCamera) && drawTakesPart(mesh, this._material, "contactShadows");
   }
 
   override fragmentTextures(defines: MaterialDefines): number {

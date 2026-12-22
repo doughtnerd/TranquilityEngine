@@ -52,7 +52,7 @@ import type { CameraView } from "./cameraView";
 import { provideFramePasses, type FramePassContext, type FramePassTasks, type ManyLightsFramePasses } from "./framePasses";
 import type { GeometryHandles } from "./geometryPasses";
 import { sceneDistanceField } from "./distanceFieldTask";
-import { setManyLightsView } from "./manyLightsMaterial";
+import { manyLightsView, setManyLightsView } from "./manyLightsMaterial";
 import { manyLightsFeed } from "./manyLightsFeed";
 import { cookieTable } from "./cookieLights";
 import { cameraJitter } from "./taaJitter";
@@ -427,7 +427,8 @@ class ManyLightsTask extends FrameGraphTask {
     this.debugImage = module.debugImage(id);
     const outputs = module.outputs(id);
     const scene = host.scene;
-    if (outputs.version !== this.outputsVersion) {
+    // Also when the camera's outputs were swept meanwhile (it skipped a frame): its draws read black without them.
+    if (outputs.version !== this.outputsVersion || manyLightsView(scene, this.camera) === null) {
       this.outputsVersion = outputs.version;
       setManyLightsView(scene, this.camera, { diffuse: outputs.diffuse as BaseTexture, specular: outputs.specular as BaseTexture });
     }
