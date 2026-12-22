@@ -1,10 +1,13 @@
 // The editor's persistent import caches (ADR 0542 §1, "Disk cache"; ADR 0690 §2): generated LOD levels in `.myco/lod/`,
 // lightmap UVs in `.myco/lightmap-uv/`, mesh distance fields in `.myco/distance-field/` (ADR 0784 §1) and cluster meshes
 // in `.myco/clusters/` (ADR 0781 §1) of a writable project folder, beside the thumbnail cache's `.myco/thumbnails/`
-// (ADR 0061), so reopening a project skips generation. A read-only project (the samples, a browser without a writable
-// folder) keeps them for the session only. The keys are `lodCacheKey`'s, `lightmapUvCacheKey`'s,
-// `distanceFieldCacheKey`'s and `clusterCacheKey`'s, content hashes of the mesh, the settings and the builder's version,
-// so a stale entry can never be hit and a cache file is never wrong, only unused: nothing here needs invalidating.
+// (ADR 0061), so reopening a project skips generation. A project without a folder to write (the samples shipped beside
+// the editor, a browser without a writable folder) keeps the same files, under the same names, in the editor's own
+// per-user storage instead (`importCacheStore.ts`: under the app data folder in the desktop editor, IndexedDB in a
+// browser), shared by every such project and held under a size budget; a project with a folder never reads or writes
+// that store. The keys are `lodCacheKey`'s, `lightmapUvCacheKey`'s, `distanceFieldCacheKey`'s and `clusterCacheKey`'s,
+// content hashes of the mesh, the settings and the builder's version, so a stale entry can never be hit and a cache file
+// is never wrong, only unused: nothing here needs invalidating, in a project's folder or in the shared store.
 import type { FileSystem } from "../engine/platform/FileSystem";
 import type { GeneratedLevel, GeneratedLods, LodGroup } from "../engine/models/lod/generate";
 import { memoryLodCache, type LodCache } from "../engine/models/lod/cache";
@@ -16,6 +19,7 @@ import type { ClusterMesh } from "../engine/models/clusters/types";
 import type { LightmapUvResult } from "../engine/models/lightmapUv/layout";
 import type { MorphStreams, VertexStreams } from "../engine/models/lod/streams";
 import type { Bounds6 } from "../engine/scene/lod/types";
+import { editorImportCache, type ByteCacheStore } from "./importCacheStore";
 import { joinPath } from "./projectPaths";
 import { currentProject } from "./state";
 
@@ -237,7 +241,7 @@ export interface LodCacheFolder {
 /** A key as a file name (the key has a `:`, which Windows file names can't). */
 const fileName = (key: string, ext: string): string => `${key.replace(/[^0-9a-zA-Z_-]/g, "-")}.${ext}`;
 
-/** One kind of cache file: its folder, extension and codec (which is given the entry's key, for a file that names it). */
+/** One kind of cache file: its folder under `.myco/`, extension and codec (which is given the entry's key, for a file that names it). */
 interface CacheKind<T> {
   readonly folder: string;
   readonly ext: string;
@@ -250,9 +254,12 @@ interface CacheKind<T> {
 /**
  * A cache that remembers in memory and, where `folder()` gives a writable project folder, on disk. `folder` is asked on
  * every call, so it follows the open project. A file that can't be read or written is a miss (and a warning, once).
+ * Where there is no folder the same file goes to `app` (the editor's app-level store), when one is given.
  */
-function diskCache<T>(folder: () => LodCacheFolder | null, kind: CacheKind<T>): { get(key: string): Promise<T | undefined>; set(key: string, value: T): Promise<void> } {
+function diskCache<T>(folder: () => LodCacheFolder | null, kind: CacheKind<T>, app: ByteCacheStore | null): { get(key: string): Promise<T | undefined>; set(key: string, value: T): Promise<void> } {
   const memory = kind.memory();
+  /** The file's name in the app-level store: as in the project's `.myco/`. */
+  const appName = (key: string): string => `${kind.folder}/${fileName(key, kind.ext)}`;
   let made: string | null = null;
   let warned = false;
   const warn = (what: string, err: unknown) => {
@@ -265,9 +272,15 @@ function diskCache<T>(folder: () => LodCacheFolder | null, kind: CacheKind<T>): 
       const hit = await memory.get(key);
       if (hit) return hit;
       const where = folder();
-      if (!where) return undefined;
+      if (!where) {
+        // The store never rejects; bytes that aren't this kind's file (damaged, or of another version) are a miss.
+        const bytes = await app?.get(appName(key));
+        const decoded = bytes ? await Promise.resolve(kind.decode(bytes, key)).catch(() => null) : null;
+        if (decoded) await memory.set(key, decoded);
+        return decoded ?? undefined;
+      }
       try {
-        const path = joinPath(where.root, `${kind.folder}/${fileName(key, kind.ext)}`);
+        const path = joinPath(where.root, `.myco/${kind.folder}/${fileName(key, kind.ext)}`);
         if (!(await where.fs.exists(path))) return undefined;
         const decoded = await kind.decode(await where.fs.readBinary(path), key);
         if (decoded) await memory.set(key, decoded);
@@ -280,9 +293,17 @@ function diskCache<T>(folder: () => LodCacheFolder | null, kind: CacheKind<T>): 
     async set(key, value) {
       await memory.set(key, value);
       const where = folder();
-      if (!where) return;
+      if (!where) {
+        if (!app) return;
+        try {
+          await app.set(appName(key), await kind.encode(value, key));
+        } catch (err) {
+          warn("write", err); // the encoding's: the store never rejects
+        }
+        return;
+      }
       try {
-        const dir = joinPath(where.root, kind.folder);
+        const dir = joinPath(where.root, `.myco/${kind.folder}`);
         if (made !== dir) {
           await where.fs.mkdir(dir);
           made = dir;
@@ -295,22 +316,25 @@ function diskCache<T>(folder: () => LodCacheFolder | null, kind: CacheKind<T>): 
   };
 }
 
-const LOD_KIND: CacheKind<GeneratedLods> = { folder: ".myco/lod", ext: "lod", what: "LOD", memory: memoryLodCache, encode: encodeLods, decode: decodeLods };
-const LIGHTMAP_KIND: CacheKind<LightmapUvResult> = { folder: ".myco/lightmap-uv", ext: "luv", what: "lightmap UV", memory: memoryLightmapUvCache, encode: encodeLightmapUvs, decode: decodeLightmapUvs };
-const DISTANCE_FIELD_KIND: CacheKind<MeshField> = { folder: ".myco/distance-field", ext: "sdf", what: "mesh distance field", memory: memoryDistanceFieldCache, encode: encodeCachedField, decode: decodeCachedField };
-const CLUSTER_KIND: CacheKind<ClusterMesh> = { folder: ".myco/clusters", ext: "clusters", what: "cluster mesh", memory: memoryClusterCache, encode: encodeClusters, decode: decodeClusters };
+const LOD_KIND: CacheKind<GeneratedLods> = { folder: "lod", ext: "lod", what: "LOD", memory: memoryLodCache, encode: encodeLods, decode: decodeLods };
+const LIGHTMAP_KIND: CacheKind<LightmapUvResult> = { folder: "lightmap-uv", ext: "luv", what: "lightmap UV", memory: memoryLightmapUvCache, encode: encodeLightmapUvs, decode: decodeLightmapUvs };
+const DISTANCE_FIELD_KIND: CacheKind<MeshField> = { folder: "distance-field", ext: "sdf", what: "mesh distance field", memory: memoryDistanceFieldCache, encode: encodeCachedField, decode: decodeCachedField };
+const CLUSTER_KIND: CacheKind<ClusterMesh> = { folder: "clusters", ext: "clusters", what: "cluster mesh", memory: memoryClusterCache, encode: encodeClusters, decode: decodeClusters };
 
-/** Generated levels in `.myco/lod/` of `folder()`, and in memory. */
-export const diskLodCache = (folder: () => LodCacheFolder | null): LodCache => diskCache(folder, LOD_KIND);
+// Each cache below keeps its files in `folder()`'s `.myco/` and in memory; while there is no folder, in `app` when one
+// is given (the editor's app-level store), else in memory only.
 
-/** Lightmap UV results in `.myco/lightmap-uv/` of `folder()`, and in memory. */
-export const diskLightmapUvCache = (folder: () => LodCacheFolder | null): LightmapUvCache => diskCache(folder, LIGHTMAP_KIND);
+/** Generated levels, in `.myco/lod/`. */
+export const diskLodCache = (folder: () => LodCacheFolder | null, app: ByteCacheStore | null = null): LodCache => diskCache(folder, LOD_KIND, app);
 
-/** Mesh distance fields in `.myco/distance-field/` of `folder()`, and in memory. */
-export const diskDistanceFieldCache = (folder: () => LodCacheFolder | null): DistanceFieldCache => diskCache(folder, DISTANCE_FIELD_KIND);
+/** Lightmap UV results, in `.myco/lightmap-uv/`. */
+export const diskLightmapUvCache = (folder: () => LodCacheFolder | null, app: ByteCacheStore | null = null): LightmapUvCache => diskCache(folder, LIGHTMAP_KIND, app);
 
-/** Built cluster meshes in `.myco/clusters/` of `folder()`, and in memory. */
-export const diskClusterCache = (folder: () => LodCacheFolder | null): ClusterCache => diskCache(folder, CLUSTER_KIND);
+/** Mesh distance fields, in `.myco/distance-field/`. */
+export const diskDistanceFieldCache = (folder: () => LodCacheFolder | null, app: ByteCacheStore | null = null): DistanceFieldCache => diskCache(folder, DISTANCE_FIELD_KIND, app);
+
+/** Built cluster meshes, in `.myco/clusters/`. */
+export const diskClusterCache = (folder: () => LodCacheFolder | null, app: ByteCacheStore | null = null): ClusterCache => diskCache(folder, CLUSTER_KIND, app);
 
 /** The open project's writable folder, or null. */
 function projectFolder(): LodCacheFolder | null {
@@ -318,18 +342,20 @@ function projectFolder(): LodCacheFolder | null {
   return p?.canSave && p.root && p.fileSystem ? { fs: p.fileSystem, root: p.root } : null;
 }
 
-/** The editor's LOD cache: `.myco/lod/` of the open project when it can be saved, memory otherwise. */
-export const projectLodCache = (): LodCache => diskLodCache(projectFolder);
+// The editor's caches: the open project's `.myco/` when it can be saved, the editor's app-level store otherwise.
 
-/** The editor's lightmap UV cache: `.myco/lightmap-uv/` of the open project when it can be saved, memory otherwise. */
-export const projectLightmapUvCache = (): LightmapUvCache => diskLightmapUvCache(projectFolder);
+/** The editor's LOD cache (`.myco/lod/`). */
+export const projectLodCache = (): LodCache => diskLodCache(projectFolder, editorImportCache());
+
+/** The editor's lightmap UV cache (`.myco/lightmap-uv/`). */
+export const projectLightmapUvCache = (): LightmapUvCache => diskLightmapUvCache(projectFolder, editorImportCache());
 
 /**
- * The editor's mesh distance field cache: `.myco/distance-field/` of the open project when it can be saved, memory
- * otherwise. Beside it the model's own `<model>.sdf` (`lightmapUvStore.ts`) is what loading reads first; this spares the
- * build when that file is missing or out of date but the mesh was built under this setting before.
+ * The editor's mesh distance field cache (`.myco/distance-field/`). Beside it the model's own `<model>.sdf`
+ * (`lightmapUvStore.ts`) is what loading reads first; this spares the build when that file is missing or out of date but
+ * the mesh was built under this setting before, and in a sample, which can't store that file.
  */
-export const projectDistanceFieldCache = (): DistanceFieldCache => diskDistanceFieldCache(projectFolder);
+export const projectDistanceFieldCache = (): DistanceFieldCache => diskDistanceFieldCache(projectFolder, editorImportCache());
 
-/** The editor's cluster mesh cache: `.myco/clusters/` of the open project when it can be saved, memory otherwise. */
-export const projectClusterCache = (): ClusterCache => diskClusterCache(projectFolder);
+/** The editor's cluster mesh cache (`.myco/clusters/`). */
+export const projectClusterCache = (): ClusterCache => diskClusterCache(projectFolder, editorImportCache());

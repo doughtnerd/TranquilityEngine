@@ -9,9 +9,14 @@ import { setClusterHost } from "../engine/models/meshClusters";
 import { Assets } from "../engine/scene/Assets";
 import type { ClusterSettings } from "../engine/scene/clusters/types";
 import { loadMeshes } from "../engine/scene/models";
-import { decodeLightmapUvs, decodeLods, diskClusterCache, diskDistanceFieldCache, diskLightmapUvCache, diskLodCache, encodeLightmapUvs, encodeLods } from "./lodDiskCache";
+import { decodeLightmapUvs, decodeLods, diskClusterCache, diskDistanceFieldCache, diskLightmapUvCache, diskLodCache, encodeLightmapUvs, encodeLods, projectLodCache } from "./lodDiskCache";
+import { editorPlatform } from "./projectPlace";
+import { currentProject } from "./state";
+import { closeTestProject, openTestProject, sampleProject } from "./testing";
 import type { LightmapUvResult } from "../engine/models/lightmapUv/layout";
 import { MemoryFileSystem } from "./memoryFs";
+import { MemoryStorage } from "../engine/platform/Storage";
+import { boundedCacheStore } from "./importCacheStore";
 
 /** A small skinned, morphed mesh with two levels and an occluder, with odd array lengths to test alignment. */
 function sample(): GeneratedLods {
@@ -233,25 +238,25 @@ describe("mesh distance field cache files (ADR 0784 §1)", () => {
   });
 });
 
+/** A bumpy 24 × 24 grid of quads with normals and UVs (1,152 triangles): several clusters, groups and DAG levels. */
+function grid(n = 24): LodSource {
+  const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
+  for (let z = 0; z <= n; z++) for (let x = 0; x <= n; x++) positions.push(x / n, 0.05 * Math.sin(x) * Math.cos(z), z / n), normals.push(0, 1, 0), uvs.push(x / n, z / n);
+  for (let z = 0; z < n; z++) {
+    for (let x = 0; x < n; x++) {
+      const a = z * (n + 1) + x;
+      indices.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
+    }
+  }
+  return {
+    streams: { positions: new Float32Array(positions), normals: new Float32Array(normals), uvs: new Float32Array(uvs), uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] },
+    indices: new Uint32Array(indices),
+    groups: [],
+  };
+}
+
 describe("cluster mesh cache files (ADR 0781 §1)", () => {
   const SETTINGS: ClusterSettings = { maxError: 0, attributes: true, minTriangles: 1 };
-
-  /** A bumpy 24 × 24 grid of quads with normals and UVs (1,152 triangles): several clusters, groups and DAG levels. */
-  function grid(n = 24): LodSource {
-    const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
-    for (let z = 0; z <= n; z++) for (let x = 0; x <= n; x++) positions.push(x / n, 0.05 * Math.sin(x) * Math.cos(z), z / n), normals.push(0, 1, 0), uvs.push(x / n, z / n);
-    for (let z = 0; z < n; z++) {
-      for (let x = 0; x < n; x++) {
-        const a = z * (n + 1) + x;
-        indices.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
-      }
-    }
-    return {
-      streams: { positions: new Float32Array(positions), normals: new Float32Array(normals), uvs: new Float32Array(uvs), uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] },
-      indices: new Uint32Array(indices),
-      groups: [],
-    };
-  }
 
   afterEach(() => {
     setClusterHost(null);
@@ -307,5 +312,105 @@ describe("cluster mesh cache files (ADR 0781 §1)", () => {
     expect(await diskClusterCache(folder).get(key)).toBeUndefined();
     fs.files.set(path, new Uint8Array([1, 2, 3]));
     expect(await diskClusterCache(folder).get(key)).toBeUndefined();
+  });
+});
+
+describe("the import caches of a project without a folder (a sample)", () => {
+  /** The editor's app-level store as a new session opens it, over `storage`. */
+  const appStore = (storage: MemoryStorage) => boundedCacheStore(async () => storage);
+  const generated: LightmapUvResult = { kind: "generated", uvs: new Float32Array([0, 0, 0.5, 0, 0.5, 0.5]), source: new Uint32Array([0, 1, 2]), indices: new Uint32Array([0, 1, 2]) };
+  const field: MeshField = { dims: [3, 3, 1], mipDims: [2, 2, 1], min: [-1, 0, 0.5], voxel: 0.25, flags: 1, triangles: 12, voxels: Uint8Array.from({ length: 9 }, (_, i) => i * 25), mip: Uint8Array.of(7, 200, 0, 255) };
+  const key = "0123456789abcdef:5:9";
+
+  afterEach(() => {
+    setDistanceFieldHost(null);
+    Assets.clearSources();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps each kind in the editor's app-level store, so a new session finds it", async () => {
+    const storage = new MemoryStorage();
+    await diskLodCache(() => null, appStore(storage)).set(key, sample());
+    await diskLightmapUvCache(() => null, appStore(storage)).set(key, generated);
+    await diskDistanceFieldCache(() => null, appStore(storage)).set(key, field);
+    const clusters = (await buildClusterMesh(grid(), { maxError: 0, attributes: true, minTriangles: 1 }))!;
+    await diskClusterCache(() => null, appStore(storage)).set(key, clusters);
+    // The next session: nothing in memory, the same storage. One store serves the four caches, as in the editor.
+    const app = appStore(storage);
+    expect(await diskLodCache(() => null, app).get(key)).toEqual(sample());
+    expect(await diskLightmapUvCache(() => null, app).get(key)).toEqual(generated);
+    expect(await diskDistanceFieldCache(() => null, app).get(key)).toEqual(field);
+    expect(await diskClusterCache(() => null, app).get(key)).toEqual(clusters);
+    expect(await diskLodCache(() => null, app).get("fedcba9876543210:5:9")).toBeUndefined();
+  });
+
+  it("a field built in one session of a sample is found by the next session's host and not built again", async () => {
+    const storage = new MemoryStorage();
+    let builds = 0;
+    const generate: DistanceFieldGenerator = (source, setting) => (builds++, buildMeshField(source, setting));
+    setDistanceFieldHost({ generate, cache: diskDistanceFieldCache(() => null, appStore(storage)) });
+    use({ "models/cube.obj": cubeUrl("the first session") });
+    const [built] = await loadMeshes("asset:models/cube.obj");
+    expect(builds).toBe(1);
+    setDistanceFieldHost({ generate, cache: diskDistanceFieldCache(() => null, appStore(storage)) });
+    use({ "models/cube.obj": cubeUrl("the second session") });
+    const [again] = await loadMeshes("asset:models/cube.obj");
+    expect(again).not.toBe(built);
+    expect(builds).toBe(1);
+    expect(again.distanceField).toEqual(built.distanceField);
+  });
+
+  it("a project with a folder keeps its caches there and leaves the app-level store alone", async () => {
+    const storage = new MemoryStorage();
+    const touched = [vi.spyOn(storage, "save"), vi.spyOn(storage, "load"), vi.spyOn(storage, "list"), vi.spyOn(storage, "delete")];
+    const fs = new MemoryFileSystem();
+    const folder = () => ({ fs, root: "C:\\game" });
+    await diskLodCache(folder, appStore(storage)).set(key, sample());
+    expect(await diskLodCache(folder, appStore(storage)).get(key)).toEqual(sample());
+    expect(await diskLodCache(folder, appStore(storage)).get("fedcba9876543210:5:9")).toBeUndefined();
+    expect([...fs.files.keys()].filter((k) => k.includes(".myco\\lod\\"))).toHaveLength(1);
+    for (const spy of touched) expect(spy).not.toHaveBeenCalled();
+    // And what a sample kept isn't read by a project that has a folder.
+    await diskLodCache(() => null, appStore(storage)).set("fedcba9876543210:5:9", sample());
+    expect(await diskLodCache(folder, appStore(storage)).get("fedcba9876543210:5:9")).toBeUndefined();
+  });
+
+  it("the editor's caches use the open project's folder when it can be saved, and the editor's own storage for a sample", async () => {
+    const storage = (await editorPlatform()).userStorage;
+    const inStorage = async () => (await storage.list("cache")).filter((k) => k.startsWith("import/"));
+    const inFolder = (fs: MemoryFileSystem) => [...fs.files.keys()].filter((k) => k.includes(".myco\\lod\\"));
+    try {
+      const { fs } = await openTestProject();
+      await projectLodCache().set(key, sample());
+      expect(inFolder(fs)).toHaveLength(1);
+      expect(await inStorage()).toEqual([]);
+      // A sample is open instead: no folder, so the editor's storage. Each `projectLodCache()` starts with nothing in memory.
+      currentProject.value = sampleProject();
+      const other = "fedcba9876543210:5:9";
+      expect(await projectLodCache().get(key)).toBeUndefined();
+      await projectLodCache().set(other, sample());
+      expect(await inStorage()).toHaveLength(1);
+      expect(await projectLodCache().get(other)).toEqual(sample());
+      expect(inFolder(fs)).toHaveLength(1);
+    } finally {
+      closeTestProject();
+    }
+  });
+
+  it("keeps levels for the session when the app-level store fails, without failing the load", async () => {
+    vi.spyOn(console, "debug").mockImplementation(() => {});
+    const blocked = () =>
+      boundedCacheStore(async () => {
+        throw new Error("storage is blocked");
+      });
+    const cache = diskLodCache(() => null, blocked());
+    await expect(cache.set(key, sample())).resolves.toBeUndefined();
+    expect(await cache.get(key)).toEqual(sample());
+    expect(await diskLodCache(() => null, blocked()).get(key)).toBeUndefined();
+    // A damaged record is a miss.
+    const storage = new MemoryStorage();
+    await diskLodCache(() => null, appStore(storage)).set(key, sample());
+    for (const k of await storage.list("cache")) if (k.includes(".lod")) await storage.save("cache", k, new Uint8Array((await storage.load("cache", k)) as ArrayBuffer).subarray(0, 20));
+    expect(await diskLodCache(() => null, appStore(storage)).get(key)).toBeUndefined();
   });
 });
