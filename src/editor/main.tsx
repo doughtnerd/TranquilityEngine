@@ -42,7 +42,7 @@ registerCoreViewportTools();
 // Generated LOD levels (ADR 0542) and lightmap UVs (ADR 0690 §2): the editor generates them in one worker; lightmap UVs
 // are also stored beside each model as `<model>.lightmapuv` (ADR 0695), which games, the export and tools read. Games
 // never generate either. Cluster meshes (ADR 0781 §1) are built in the same worker. Each has a cache in the project's
-// `.myco/` (`lodDiskCache.ts`), which a project that can't be saved (a sample) keeps for the session only.
+// `.myco/` (`lodDiskCache.ts`); a project that can't be saved (a sample) keeps its in the editor's own storage instead.
 const importGenerators = workerImportGenerators();
 setLodHost({ generate: importGenerators.lods, cache: projectLodCache() });
 setLightmapUvHost({ generate: importGenerators.lightmapUvs, cache: projectLightmapUvCache(), store: projectLightmapUvStore() });
