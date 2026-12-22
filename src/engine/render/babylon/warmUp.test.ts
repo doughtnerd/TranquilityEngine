@@ -5,10 +5,10 @@ import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Material } from "@babylonjs/core/Materials/material.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { Vector3, type Vector4 } from "@babylonjs/core/Maths/math.vector.js";
+import { Matrix, Vector3, type Vector4 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
-import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { Mesh as BabylonMesh, type Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Assets, Engine, Graphics, SceneManager } from "../../index";
@@ -21,7 +21,9 @@ import type { WarmMesh } from "../../scene/warmUp";
 import { onDefaultLayer } from "./layerMasks";
 import { LOD_FADE_ATTRIBUTE } from "./lodFade";
 import { LIGHTMAP_ST_ATTRIBUTE, lightmapAtlasOf, WARM_LIGHTMAP_ATLASES } from "./lightmapPlugin";
-import { PipelineWarmer, WARM_PREFIX, type WarmMaterials } from "./warmUp";
+import { cascadeCasterList } from "./shadowCulling";
+import { isWarmDraw } from "./warmDraws";
+import { PipelineWarmer, WARM_PREFIX, type WarmMaterials, type WarmParts } from "./warmUp";
 
 /** A latitude-longitude sphere as an OBJ, enough triangles for levels. */
 function sphereObj(rows = 16, columns = 24): string {
@@ -246,5 +248,40 @@ describe("pipeline warm-up of the crossfade variant (ADR 0080, 0542 §4)", () =>
     mode = "auto";
     const { plain } = batch(warm("builtin:cube"), { ...warm("builtin:cube"), lightmapped: "flat" });
     expect(plain.map((p) => lightmapAtlasOf(p))).toEqual(expect.arrayContaining([null, WARM_LIGHTMAP_ATLASES.flat]));
+  });
+
+  // ADR 0816 §3: a warm-up draw is drawn by every pass that could draw its renderer; no visibility rule applies to it.
+  it("marks what it draws as warm-up draws, however the scene draws it, so a shadow map's culling lists its casters", () => {
+    // A cascade nowhere near the camera, and a caster-size threshold a mesh scaled to nothing never meets (ADR 0710).
+    const cascade = Matrix.LookAtLH(new Vector3(5000, 60, 0), new Vector3(5000, 0, 0), new Vector3(0, 0, 1)).multiply(Matrix.OrthoOffCenterLH(-10, 10, -10, 10, 10, 50));
+    const eye = { x: camera.position.x, y: camera.position.y, z: camera.position.z, threshold: 0.01 };
+    const list = cascadeCasterList(() => cascade, () => null, () => eye);
+    for (const m of ["auto", "thin", "off"] as const) {
+      mode = m;
+      const { plain, casters } = batch(warm("builtin:cube"));
+      expect(casters).toHaveLength(1);
+      for (const mesh of [...plain, ...plain.flatMap((p) => p.instances), ...casters]) expect(isWarmDraw(mesh)).toBe(true);
+      expect(list(0, casters, casters.length)).toEqual(casters);
+      warmer.dispose();
+      expect(isWarmDraw(casters[0])).toBe(false);
+    }
+  });
+
+  it("marks a custom item's meshes and casters as warm-up draws", () => {
+    let parts: WarmParts | null = null;
+    void warmer.add([
+      {
+        key: "custom",
+        build: () => {
+          const drawn = new BabylonMesh(`${WARM_PREFIX}custom`, scene);
+          const caster = new BabylonMesh(`${WARM_PREFIX}custom:caster`, scene);
+          return (parts = { meshes: [drawn], casters: [caster], ready: () => true, dispose: () => (drawn.dispose(), caster.dispose()) });
+        },
+      },
+    ]);
+    const casters: AbstractMesh[] = [];
+    warmer.beforeRender(camera, casters);
+    expect(casters).toEqual(parts!.casters);
+    expect([...parts!.meshes, ...parts!.casters!].map((m) => isWarmDraw(m))).toEqual([true, true]);
   });
 });

@@ -8,6 +8,7 @@ import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cascadeCasterList } from "../render/babylon/shadowCulling";
+import { isWarmDraw, markWarmDraw } from "../render/babylon/warmDraws";
 
 describe("Babylon cascade caster culling", () => {
   let engine: NullEngine;
@@ -102,5 +103,28 @@ describe("Babylon cascade caster culling", () => {
     expect(camera.getTransformationMatrix().asArray()).toEqual(projected.asArray()); // the view keeps its own
     view = null; // something else reads the map too: every caster in the box
     expect(list(0, all, 4)?.map((m) => m.name)).toEqual(["seen", "overhead", "behind", "below"]);
+  });
+
+  // ADR 0816 §3: a warm-up draw is drawn by every pass that could draw its renderer; no visibility rule applies to it.
+  it("lists a warm-up draw whatever the cascade's box, its size or the view, and culls the scene's casters as ever", () => {
+    const camera = new FreeCamera("eye", new Vector3(0, 20, 0), scene);
+    camera.setTarget(new Vector3(10, 20, 0));
+    camera.getProjectionMatrix();
+    const view = { camera, direction: new Vector3(-1, 0, 0) }; // light from ahead: what's outside the view is left out
+    const eye = { x: 0, y: 20, z: 0, threshold: 0.2 };
+    const list = cascadeCasterList(() => cascade(), () => null, () => eye, () => view);
+    // Each fails one test: outside the cascade's sides, past its far side, too small from the eye, shadowing outside the view.
+    const places = { outside: [30, 20, 0], pastFar: [0, 2, 0], small: [9, 20, 0], unseen: [-8, 20, 0] } as const;
+    const real = Object.entries(places).map(([name, [x, y, z]]) => box(name, x, y, z));
+    const warm = Object.entries(places).map(([name, [x, y, z]]) => box(`warm:${name}`, x, y, z));
+    for (const m of warm) markWarmDraw(m);
+    const seen = box("seen", 2, 20, 0);
+    const all = [...real, seen, ...warm];
+    expect(list(0, all, all.length)?.map((m) => m.name)).toEqual(["seen", "warm:outside", "warm:pastFar", "warm:small", "warm:unseen"]);
+    // Disposed, a mesh is no warm-up draw.
+    warm[0]!.dispose();
+    expect(isWarmDraw(warm[0]!)).toBe(false);
+    expect(isWarmDraw(warm[1]!)).toBe(true);
+    expect(isWarmDraw(seen)).toBe(false);
   });
 });

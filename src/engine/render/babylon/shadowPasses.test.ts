@@ -10,12 +10,14 @@ import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import type { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
 import { PointLight } from "@babylonjs/core/Lights/pointLight.js";
+import { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { allocationsIn } from "../../tests/allocationProfile";
 import { addShadowTask, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
+import { markWarmDraw } from "./warmDraws";
 
 describe("the shadow maps' per-frame update (CPU pass 3, zero allocation)", () => {
   let engine: NullEngine, scene: Scene;
@@ -69,5 +71,53 @@ describe("the shadow maps' per-frame update (CPU pass 3, zero allocation)", () =
     if (found.length) found = await measure();
     expect(found).toEqual([]);
     expect(tasks.map((t) => t.shadowGenerator?.getShadowMap()?.getCustomRenderList)).toEqual(lists);
+  });
+});
+
+// ADR 0816 §3: a warm-up draw is drawn by every pass that could draw its renderer; no visibility rule applies to it.
+describe("the shadow maps while the warm-up draws (ADR 0699 §3, 0816 §3)", () => {
+  let engine: NullEngine, scene: Scene;
+  beforeEach(() => {
+    engine = new NullEngine();
+    scene = new Scene(engine);
+    (engine as unknown as { _features: { supportCSM: boolean } })._features.supportCSM = true;
+    Object.assign(engine, { createDepthStencilTexture: () => ({ dispose: () => {}, incrementReferences: () => {} }) });
+  });
+  afterEach(() => engine.dispose());
+
+  it("list a warm-up draw in every light's map, on or off: too small for the sun's (ADR 0710), out of a point or spot light's reach", () => {
+    const camera = new FreeCamera("camera", new Vector3(0, 5, -10), scene);
+    // As the warmer places its meshes: scaled to nothing, just in front of the camera. A scene's caster as small beside it.
+    const tiny = (name: string) => {
+      const m = CreateBox(name, { size: 1e-5 }, scene);
+      m.position.set(0, 5, -9.6);
+      m.computeWorldMatrix(true);
+      return m;
+    };
+    const warm = tiny("warm"), speck = tiny("speck");
+    markWarmDraw(warm);
+    const meshes = [speck, warm];
+    const casters = { meshes, particleSystems: [] } as unknown as FrameGraphObjectList;
+    const sun = new DirectionalLight("sun", new Vector3(-1, -2, 1), scene);
+    const moon = new DirectionalLight("moon", new Vector3(1, -2, 1), scene);
+    const lamp = new PointLight("lamp", new Vector3(900, 3, 0), scene);
+    lamp.range = 5;
+    const beam = new SpotLight("beam", new Vector3(0, 3, 900), new Vector3(0, -1, 0), 0.5, 2, scene);
+    beam.range = 5;
+    const request = (light: ShadowRequest["light"], cascaded: boolean, drawn: boolean): ShadowRequest => ({
+      light, drawn, cascaded, mapSize: 256, numCascades: 2, shadowMaxZ: 100, filter: "pcf", kernel: "medium",
+      bias: 0.001, normalBias: 0.02, lightSizeUV: 0, casterThreshold: 0.01,
+    });
+    const shadows = [request(sun, true, true), request(moon, false, true), request(lamp, false, true), request(beam, false, false)];
+    const graph = new FrameGraph(scene);
+    const tasks = shadows.map((s, i) => addShadowTask(graph, s, i, camera, casters));
+    updateShadowTasks(tasks, shadows, () => null, true, true);
+    const listed = (task: number, layer: number) =>
+      tasks[task]!.shadowGenerator!.getShadowMap()!.getCustomRenderList!(layer, meshes, meshes.length)!.map((m) => m.name);
+    expect(tasks.map((t) => t.disabled)).toEqual([false, false, false, false]);
+    for (const layer of [0, 1]) expect(listed(0, layer)).toEqual(["warm"]); // each cascade
+    expect(listed(1, 0)).toEqual(["warm"]); // the plain directional map
+    for (let face = 0; face < 6; face++) expect(listed(2, face)).toEqual(["warm"]);
+    expect(listed(3, 0)).toEqual(["warm"]); // a Light that's off
   });
 });

@@ -15,6 +15,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalCasters, localShadowFrame, markThinInstancesChanged, type LocalShadowClusters } from "../render/babylon/localShadows";
 import type { CascadeExpander } from "../render/babylon/shadowCulling";
+import { markWarmDraw } from "../render/babylon/warmDraws";
 import { allocationsIn } from "./allocationProfile";
 
 describe("point and spot shadow maps drawn on change", () => {
@@ -223,6 +224,95 @@ describe("point and spot shadow maps drawn on change", () => {
     expect(frame(generator, light, casters)).toBe(true);
     camera.maxZ = 100;
     expect(frame(generator, light, casters)).toBe(false);
+  });
+
+  // ADR 0816 §3: a warm-up draw is drawn by every pass that could draw its renderer; no visibility rule applies to it.
+  describe("warm-up draws", () => {
+    /** Each face's list as Babylon asks for it before drawing the face, and whether the face was then cleared. */
+    function drawn(generator: ShadowGenerator, count: number) {
+      const map = generator.getShadowMap()!;
+      const cleared: boolean[] = [];
+      const lists: string[][] = [];
+      for (let f = 0; f < count; f++) {
+        lists.push(map.getCustomRenderList!(f, [], 0)!.map((m) => m.name));
+        let did = false;
+        const clear = vi.spyOn(engine, "clear").mockImplementation(() => void (did = true));
+        map.onClearObservable.notifyObservers(engine);
+        clear.mockRestore();
+        cleared.push(did);
+      }
+      return { lists, cleared };
+    }
+    function warmBox(name: string, x: number, y = 0, z = 0) {
+      const m = box(name, x, y, z);
+      markWarmDraw(m);
+      return m;
+    }
+
+    it("are listed in every face of a point light's map whatever the light reaches, while the scene's casters keep its tests", () => {
+      const { light, generator } = point();
+      const casters = [box("east", 4), box("far", 30), warmBox("warm", 500)];
+      expect(frame(generator, light, casters, true)).toBe(true);
+      const { lists } = drawn(generator, 6);
+      for (const list of lists) expect(list).toContain("warm");
+      expect(lists.flat()).not.toContain("far");
+      expect(lists.filter((list) => list.includes("east"))).toHaveLength(1);
+    });
+
+    it("are listed in a spot light's map outside its cone and past its range", () => {
+      const light = new SpotLight("beam", Vector3.Zero(), new Vector3(0, 0, 1), (7 * Math.PI) / 180, 2, scene);
+      light.range = 50;
+      const generator = new ShadowGenerator(64, light);
+      const casters = [box("ahead", 0, 0, 20), box("aside", 20, 0, 20), box("behind", 0, 0, -20), warmBox("warm:aside", 20, 0, 20), warmBox("warm:behind", 0, 0, -20), warmBox("warm:far", 0, 0, 400)];
+      expect(frame(generator, light, casters, true)).toBe(true);
+      expect(drawn(generator, 1).lists[0]).toEqual(["ahead", "warm:aside", "warm:behind", "warm:far"]);
+    });
+
+    it("are drawn over a map that keeps what it drew: its faces list only them and aren't cleared, and nothing is drawn again once they've gone", () => {
+      const { light, generator } = point();
+      const east = box("east", 4);
+      frame(generator, light, [east]);
+      expect(frame(generator, light, [east])).toBe(false);
+      // A background batch's draw (ADR 0698 §4), out of the light's reach: the map is drawn for it, every face kept.
+      const warm = warmBox("warm", 500);
+      for (let i = 0; i < 2; i++) {
+        expect(frame(generator, light, [east, warm])).toBe(true);
+        const { lists, cleared } = drawn(generator, 6);
+        expect(lists).toEqual([["warm"], ["warm"], ["warm"], ["warm"], ["warm"], ["warm"]]);
+        expect(cleared).toEqual([false, false, false, false, false, false]);
+      }
+      // It was no part of what the faces keep.
+      expect(frame(generator, light, [east])).toBe(false);
+      expect(drawn(generator, 6).lists).toEqual([[], [], [], [], [], []]);
+    });
+
+    it("within a light's reach count as any caster there: the faces they reach are drawn with them, and again without them", () => {
+      const { light, generator } = point();
+      const east = box("east", 4);
+      frame(generator, light, [east]);
+      const warm = warmBox("warm", 3); // in the east face: it may cover a texel there
+      expect(frame(generator, light, [east, warm])).toBe(true);
+      const first = drawn(generator, 6);
+      expect(first.cleared.filter((c) => c)).toHaveLength(1);
+      expect(first.lists[first.cleared.indexOf(true)]).toEqual(["east", "warm"]);
+      expect(first.lists.filter((list) => list.length === 1 && list[0] === "warm")).toHaveLength(5);
+      // Gone: its face is drawn again without it.
+      expect(frame(generator, light, [east])).toBe(true);
+      const after = drawn(generator, 6);
+      expect(after.cleared).toEqual(first.cleared);
+      expect(after.lists.flat()).toEqual(["east"]);
+    });
+
+    it("out of a light's reach redraw no face, animated or not", () => {
+      const { light, generator } = point();
+      const east = box("east", 4);
+      const warm = warmBox("warm", 500);
+      (warm as unknown as { skeleton: object }).skeleton = {};
+      frame(generator, light, [east, warm]);
+      // Out of reach it redraws no face, animated or not.
+      frame(generator, light, [east, warm]);
+      expect(drawn(generator, 6).cleared).toEqual([false, false, false, false, false, false]);
+    });
   });
 
   it("allocates nothing in a steady frame, a caster moving within reach of a point and a spot light (W1-A)", async () => {
