@@ -95,6 +95,28 @@ describe("the variant report (ADR 0080)", () => {
     report.dispose();
   });
 
+  it("compares with what its own material drew before, even where another material drew the same shader first", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // Two materials with the same switches share one shader: the first one looked at is not the only one that has it.
+    const first = CreateBox("first", {}, scene);
+    first.material = new PBRMaterial("material:materials/hull.material.json", scene);
+    const second = CreateBox("second", {}, scene);
+    second.material = new PBRMaterial("material:materials/deck.material.json", scene);
+    const report = new VariantReport(engine, scene, (m) => ({ what: `"${m.name}"` }));
+    frame(report);
+    now = 5000;
+    const late = CreateBox("late", {}, scene);
+    const falloff = new PBRMaterial("material:materials/deck.material.json", scene);
+    falloff.usePhysicalLightFalloff = false;
+    late.material = falloff;
+    frame(report);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const message = String(warn.mock.calls[0]![0]);
+    expect(message).toMatch(/deck\.material\.json: -USEPHYSICALLIGHTFALLOFF\)/);
+    expect(message).not.toMatch(/not warmed up/);
+    report.dispose();
+  });
+
   it("names the material asset to preload when the node has no prefab, and the prefab to find when there's neither", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const report = new VariantReport(engine, scene, (m) => ({ what: `"${m.name}"` }));
