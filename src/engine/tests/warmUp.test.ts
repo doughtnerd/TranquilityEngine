@@ -359,9 +359,9 @@ describe("the Babylon warmer (ADR 0080)", () => {
     expect(scene.materials.some((m) => m.name.endsWith(":blend"))).toBe(false); // the copy went too
   });
 
-  it("leaves the extra variants while a load waits or pipelines still compile, as Unreal's loading screens and background mode do (ADR 0698 §4)", async () => {
+  it("draws the extra variants during a load's wait, and in play only while no pipeline compiles (ADR 0821, gap 18; ADR 0698 §4)", async () => {
     let loading = true;
-    let pending = 0;
+    let pending = 2; // pipelines compiling: a load's wait draws on all the same
     const shared = scene.materials.find((m) => m.name === "material:materials/splash.material.json") as PBRMaterial;
     const loadWarmer = new PipelineWarmer({
       scene,
@@ -369,20 +369,31 @@ describe("the Babylon warmer (ADR 0080)", () => {
       loading: () => loading,
       pendingCompiles: () => pending,
     });
+    const blended = { mesh: "builtin:sphere", material: "asset:materials/splash.material.json", castShadows: false, receiveShadows: true, blended: true } as const;
+    const copies = () => warmMeshes().map((m) => m.material?.name);
     try {
-      let resolved = false;
-      void loadWarmer.add([{ mesh: "builtin:sphere", material: "asset:materials/splash.material.json", castShadows: false, receiveShadows: true, blended: true }]).then(() => (resolved = true));
+      void loadWarmer.add([blended]);
       await placeVariants(loadWarmer, scene, camera);
-      await Promise.resolve();
-      expect(resolved).toBe(true); // the load had only to draw it as the scene does
-      expect(warmMeshes()).toHaveLength(0); // its blended copy waits for the load to end
+      expect(loadWarmer.busy).toBe(false);
+      expect(loadWarmer.variantsPending).toBe(true); // readiness waits for these too
+      loadWarmer.beforeRender(camera, []);
+      expect(copies()).toContain(`${WARM_PREFIX}${shared.name}:blend`); // drawn behind the loading screen
+      for (let i = 0; i < 300 && loadWarmer.variantsPending; i++) {
+        scene.render();
+        loadWarmer.afterRender();
+        await new Promise((r) => setTimeout(r, 2));
+      }
+      expect(loadWarmer.variantsPending).toBe(false);
+
+      // In play (content a script made): a few at a time, and not while the last ones' pipelines compile.
       loading = false;
-      pending = 2; // the last batch's pipelines (or the frame's) are still compiling
+      void loadWarmer.rewarm();
+      await placeVariants(loadWarmer, scene, camera);
       loadWarmer.beforeRender(camera, []);
       expect(warmMeshes()).toHaveLength(0);
       pending = 0;
       loadWarmer.beforeRender(camera, []);
-      expect(warmMeshes().map((m) => m.material?.name)).toContain(`${WARM_PREFIX}${shared.name}:blend`);
+      expect(copies()).toContain(`${WARM_PREFIX}${shared.name}:blend`);
     } finally {
       loadWarmer.dispose();
     }

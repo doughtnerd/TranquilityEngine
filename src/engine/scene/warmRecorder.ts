@@ -115,6 +115,17 @@ const recorders = new WeakMap<World, WarmRecorder>();
 let observing = false;
 
 /**
+ * @internal The scene `world` shows or is about to: its newest replacing load in flight (its content is what is being
+ * made ready), else the scene it last loaded; null for a World built in code. A name that is the same in the next run.
+ */
+export function _sceneShown(world: World): string | null {
+  const loads = world._lifecycle.loads;
+  for (let i = loads.length - 1; i >= 0; i--) if (!loads[i]!.additive) return normalizeAssetPath(loads[i]!.path);
+  const source = world.activeScene?.getBehavior(SceneInstance)?.source;
+  return source ? normalizeAssetPath(source) : null;
+}
+
+/**
  * @internal The World's recorder, made on first use; null when the project's `render.recordWarmUp` is false.
  * The first one starts following Worlds' loading flags, so a load's start and end are timed between frames too.
  */

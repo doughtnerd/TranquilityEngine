@@ -48,7 +48,13 @@ export interface ShaderCodeStore {
 export const SHADER_CODE_BUDGET = 64 * 1024 * 1024;
 
 const NAMESPACE = "cache";
-const RECORD = "shader-code";
+/** A record's name in the storage, and what its debug line calls it and its loss. */
+interface KeptRecord {
+  readonly record: string;
+  readonly what: string;
+  readonly lost: string;
+}
+const SHADER_CODE: KeptRecord = { record: "shader-code", what: "the kept shader code", lost: "shaders are converted again in each run" };
 const FORMAT = "myco.shaderCode@1";
 /** Quiet time after the last new entry before the record is written, and the longest a new entry waits. */
 const QUIET_MS = 5000;
@@ -181,12 +187,13 @@ function readRecord(bytes: Uint8Array, tag: string): { table: Map<string, Kept>;
  * A store in the `cache` namespace of the storage `open` gives (asked once, now), for shaders converted by `tag`, of
  * at most `budget` bytes of text.
  */
-export function shaderCodeStore(open: () => Promise<StorageBackend>, tag: string, budget = SHADER_CODE_BUDGET): ShaderCodeStore {
+export function shaderCodeStore(open: () => Promise<StorageBackend>, tag: string, budget = SHADER_CODE_BUDGET, kept: KeptRecord = SHADER_CODE): ShaderCodeStore {
+  const RECORD = kept.record;
   let noted = false;
   const note = (what: string, err: unknown) => {
     if (noted) return;
     noted = true;
-    console.debug(`[myco] the kept shader code ${what}, so shaders are converted again in each run:`, err);
+    console.debug(`[myco] ${kept.what} ${what}, so ${kept.lost}:`, err);
   };
 
   let storage: StorageBackend | null = null;
@@ -339,6 +346,27 @@ let shared: { tag: string; store: ShaderCodeStore } | null = null;
  */
 export function keepShaderCodeIn(open: () => Promise<StorageBackend>): void {
   source ??= open;
+}
+
+let lists: { tag: string; code: ShaderCodeStore; groups: ShaderCodeStore } | null = null;
+
+/**
+ * @internal ADR 0821 (gap 19): the process's two records of the render pipelines `tag`'s renderer made, in the same
+ * storage, as keyed text like the shader code: `code` holds each pipeline's description and its shaders' code (large,
+ * written when a run made something new), `groups` which pipelines each scene and tier asked for (small, written in
+ * every run). Null while no storage was named.
+ */
+export function keptPipelineLists(tag: string): { code: ShaderCodeStore; groups: ShaderCodeStore } | null {
+  if (!source) return null;
+  if (!lists || lists.tag !== tag) {
+    const lost = "pipelines are found by drawing again in each run";
+    lists = {
+      tag,
+      code: shaderCodeStore(source, tag, SHADER_CODE_BUDGET, { record: "pipeline-code", what: "the kept pipeline list's code", lost }),
+      groups: shaderCodeStore(source, tag, SHADER_CODE_BUDGET, { record: "pipeline-groups", what: "the kept pipeline list", lost }),
+    };
+  }
+  return lists;
 }
 
 /** @internal The process's store for shaders converted by `tag`, or null while no storage was named. */

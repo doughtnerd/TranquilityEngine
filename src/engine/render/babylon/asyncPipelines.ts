@@ -87,6 +87,7 @@ export class AsyncPipelines {
     engine: WebGPUInternals,
     active: () => boolean,
     shown: () => boolean,
+    made: ((descriptor: GPURenderPipelineDescriptor) => GPURenderPipeline | null) | null,
   ) {
     const lookupOriginal = cache.getRenderPipeline;
     const drawOriginal = engine._draw!;
@@ -111,6 +112,14 @@ export class AsyncPipelines {
         // Built now, while the cache holds this draw's state.
         const descriptor = cache._buildRenderPipelineDescriptor(effect, cache.constructor._GetTopology(fillMode), samples);
         const param = { token, pipeline: null as GPURenderPipeline | null };
+        // ADR 0821 (gap 19): a pipeline the device already made for this description (made ahead from the kept list):
+        // the draw goes on with it, nothing compiles and nothing is skipped.
+        const have = made?.(descriptor) ?? null;
+        if (have) {
+          param.pipeline = have;
+          cache._setRenderPipeline(param);
+          return have;
+        }
         this.started++;
         const done = device
           .createRenderPipelineAsync(descriptor)
@@ -153,12 +162,18 @@ export class AsyncPipelines {
   }
 
   /** Hook `engine`'s pipeline cache; null where it can't be (the warmer then compiles as Babylon does, stalling). */
-  static install(engine: AbstractEngine, active: () => boolean, shown: () => boolean = () => false): AsyncPipelines | null {
+  static install(
+    engine: AbstractEngine,
+    active: () => boolean,
+    shown: () => boolean = () => false,
+    /** The pipeline the device already made for a descriptor, if any (`GpuPipelineList.ready`). */
+    made: ((descriptor: object) => object | null) | null = null,
+  ): AsyncPipelines | null {
     const e = engine as unknown as WebGPUInternals;
     const cache = e._cacheRenderPipeline;
     if (!engine.isWebGPU || !cache || !e._device || typeof e._draw !== "function") return null;
     if (typeof cache._lookupRenderPipeline !== "function" || typeof cache._buildRenderPipelineDescriptor !== "function" || typeof cache._setRenderPipeline !== "function") return null;
-    const hook = new AsyncPipelines(engine, cache, e._device, e, active, shown);
+    const hook = new AsyncPipelines(engine, cache, e._device, e, active, shown, made);
     installed.set(engine, hook);
     return hook;
   }

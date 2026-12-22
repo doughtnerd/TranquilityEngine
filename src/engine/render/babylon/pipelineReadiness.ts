@@ -49,6 +49,20 @@ export interface ReadinessDeps {
   lighting?(): LightingReadiness;
   /** Where the variant report records what the warm-up missed (ADR 0616 §3), or null. */
   recorder?(): WarmRecordSink | null;
+  /** ADR 0821 (gap 19): the device's listed pipelines, made ahead of their draws; absent where there is no list. */
+  readonly listed?: ListedPipelines | null;
+  /** What names the scene on screen for the list, the same in the next run (the tier is added here); null: no list is used. */
+  sceneKey?(): string | null;
+}
+
+/** @internal What readiness asks of the device's pipeline list (`GpuPipelineList`). */
+export interface ListedPipelines {
+  use(group: string): void;
+  ready(descriptor: object): object | null;
+  readonly listed: number;
+  readonly finished: number;
+  readonly asked: number;
+  readonly pending: number;
 }
 
 /** @internal How a load or an activation waits for readiness (`PipelineReadiness.ready`). */
@@ -81,6 +95,9 @@ interface ShaderMark {
   readonly shaders: number;
   readonly shaderMs: number;
   readonly pipelines: number;
+  /** Listed pipelines made ahead, and those of them drawn with. */
+  readonly listed: number;
+  readonly asked: number;
 }
 
 /** @internal ADR 0080 and 0120 for one World's renderer (ADR 0240), and ADR 0616's readiness. */
@@ -103,6 +120,8 @@ export class PipelineReadiness {
   private tierVersion = Graphics._version;
   /** A tier change began warming everything again and nobody has waited for it yet (`settingsReadiness`). */
   private tierUnwaited = false;
+  /** The group the pipeline list was last told (`followGroup`); null: none (a World built in code); undefined: not asked yet. */
+  private listGroup: string | null | undefined;
   /** How many probes had captured when the warm-up last covered their copies. */
   private warmedProbes = 0;
   /** The tier (`pipelineTierKey`) whose pipelines were last warmed again with the planar receivers on (ADR 0785 §1.3). */
@@ -142,7 +161,8 @@ export class PipelineReadiness {
     // hasn't reached yet stalled too. Only the frame's draws, which run again next frame: a draw made once outside it
     // (Babylon's environment and BRDF lookup textures, a filter pass) skipped would stay missing, and lit surfaces drew
     // black. Captures that must be complete draw `AsyncPipelines.blocking`. The warmer's own skipped draws aren't "shown".
-    this.asyncPipelines = AsyncPipelines.install(engine, () => this.frameDrawing || (this.warmer?.drawing ?? false), () => !(this.warmer?.drawing ?? false));
+    const listed = deps.listed ?? null;
+    this.asyncPipelines = AsyncPipelines.install(engine, () => this.frameDrawing || (this.warmer?.drawing ?? false), () => !(this.warmer?.drawing ?? false), listed ? (d) => listed.ready(d) : null);
     this.effects = effectClock(engine);
     const pipelines = this.asyncPipelines;
     this.warmer = new PipelineWarmer({
@@ -165,6 +185,7 @@ export class PipelineReadiness {
    * pipeline compiles) after each drawn frame until they've drawn (ADR 0616's shaders phase).
    */
   warm(items: readonly WarmItem[], later: readonly Promise<readonly WarmItem[] | null>[] = [], onProgress?: (done: number, total: number) => void): Promise<void> {
+    if (onProgress) this.followGroup(); // a load's content: its listed pipelines are made from now, and count
     const base = this.shaderUnits();
     // A load's warm-up: its readiness (`ready`) goes on counting from here, so the shaders phase's units carry across the swap.
     if (onProgress) {
@@ -221,6 +242,7 @@ export class PipelineReadiness {
    */
   ready(options: ReadyOptions): Promise<void> {
     if (this.disposed) return Promise.resolve();
+    this.followGroup();
     // After a load's warm-up, count from where it began (one shaders phase across the swap); else from now.
     const settings = !!options.settings;
     const fromLoad = options.lighting && !settings;
@@ -256,7 +278,9 @@ export class PipelineReadiness {
     return this.runs.start(run).then(() => {
       // Ready behind the screen (ADR 0616 §2): its first frames have nothing left to hide when it's shown.
       if (!this.disposed && options.hidden?.()) this.firstFrames.finish();
-      if (settings && !this.disposed) console.info(`[myco] ${options.what} was ready ${this.shadersDone(mark0).replace(" so far", "")}.`);
+      // A quality change says how long it took; so does anything the list made pipelines ahead for (a run's log then
+      // shows what the list did).
+      if (!this.disposed && (settings || this.shaderMark().listed > mark0.listed)) console.info(`[myco] ${options.what} was ready ${this.shadersDone(mark0).replace(" so far", "")}.`);
     });
   }
 
@@ -312,6 +336,7 @@ export class PipelineReadiness {
   /** Before the frame graph runs: a tier change warms everything again in the new passes; the warmer places this frame's batch. */
   beforeFrame(camera: BabylonCamera | null, casters: AbstractMesh[]): void {
     this.followTier();
+    if (this.listGroup === undefined) this.followGroup(); // a first frame nobody waited for
     this.warmer.beforeRender(camera, casters);
   }
 
@@ -324,7 +349,22 @@ export class PipelineReadiness {
     this.warmedTier = key;
     this.warmedPasses = null; // the tier's passes are warmed by this
     this.tierUnwaited = this.framesDrawn > 0; // before the first frame nothing was made for the old tier
+    this.followGroup();
     void this.warmer.rewarm();
+  }
+
+  /**
+   * ADR 0821 (gap 19): tell the pipeline list what is on screen now, the scene in the tier whose pipelines are warmed
+   * (`warmedTier`). It makes the pipelines an earlier run listed under that, and lists what is asked for from now on.
+   */
+  private followGroup(): void {
+    const list = this.deps.listed;
+    if (!list || this.disposed) return;
+    const scene = this.deps.sceneKey?.() ?? null;
+    const group = scene === null ? null : `${scene}|${this.warmedTier}`;
+    if (group === this.listGroup) return;
+    this.listGroup = group;
+    if (group !== null) list.use(group);
   }
 
   /**
@@ -445,12 +485,13 @@ export class PipelineReadiness {
   private shaderUnits(): { done: number; total: number } {
     const w = this.warmer.units;
     const p = this.asyncPipelines;
-    return { done: w.done + (p?.finished ?? 0), total: w.total + (p?.started ?? 0) };
+    const l = this.deps.listed;
+    return { done: w.done + (p?.finished ?? 0) + (l?.finished ?? 0), total: w.total + (p?.started ?? 0) + (l?.listed ?? 0) };
   }
 
   /** Where the shaders phase's measures stand: a mark to count from (`shadersDone`). */
   private shaderMark(): ShaderMark {
-    return { at: performance.now(), frames: this.framesDrawn, shaders: this.effects.created(), shaderMs: this.effects.ms(), pipelines: this.asyncPipelines?.finished ?? 0 };
+    return { at: performance.now(), frames: this.framesDrawn, shaders: this.effects.created(), shaderMs: this.effects.ms(), pipelines: this.asyncPipelines?.finished ?? 0, listed: this.deps.listed?.finished ?? 0, asked: this.deps.listed?.asked ?? 0 };
   }
 
   /**
@@ -459,11 +500,12 @@ export class PipelineReadiness {
    */
   private shadersDone(mark: ShaderMark): string {
     const now = this.shaderMark();
-    return `in ${((now.at - mark.at) / 1000).toFixed(1)} s so far: ${now.frames - mark.frames} frame(s) drawn, ${now.shaders - mark.shaders} shader(s) made in ${Math.round(now.shaderMs - mark.shaderMs)} ms, ${now.pipelines - mark.pipelines} pipeline(s) compiled`;
+    return `in ${((now.at - mark.at) / 1000).toFixed(1)} s so far: ${now.frames - mark.frames} frame(s) drawn, ${now.shaders - mark.shaders} shader(s) made in ${Math.round(now.shaderMs - mark.shaderMs)} ms, ${now.pipelines - mark.pipelines} pipeline(s) compiled${now.listed > mark.listed ? `, ${now.listed - mark.listed} listed pipeline(s) made ahead (${now.asked - mark.asked} drawn with)` : ""}`;
   }
 
+  /** ADR 0821 (gap 18): the materials' extra variants count: a wait that left them to play left their compiles to it. */
   private shadersBusy(): boolean {
-    return this.held > 0 || this.warmer.busy || (this.asyncPipelines?.compiling ?? 0) > 0;
+    return this.held > 0 || this.warmer.busy || this.warmer.variantsPending || (this.asyncPipelines?.compiling ?? 0) > 0 || (this.deps.listed?.pending ?? 0) > 0;
   }
 
   private shadersWaitingOn(): string {
@@ -471,8 +513,11 @@ export class PipelineReadiness {
     const parts: string[] = [];
     if (this.held) parts.push("render features still loading");
     if (this.warmer.busy) parts.push(`${Math.max(1, w.total - w.done)} warm-up draw(s)`);
+    else if (this.warmer.variantsPending) parts.push("the materials' extra variants to draw");
     const compiling = this.asyncPipelines?.compiling ?? 0;
     if (compiling) parts.push(`${compiling} pipeline compile(s)`);
+    const listed = this.deps.listed?.pending ?? 0;
+    if (listed) parts.push(`${listed} listed pipeline(s) to make`);
     return parts.join(" and ");
   }
 

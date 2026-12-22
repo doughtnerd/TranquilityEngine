@@ -87,7 +87,7 @@ import { PipelineReadiness, type LightingReadiness } from "./pipelineReadiness";
 import type { ReadinessReport } from "../RenderSurface";
 import { liveWarmContent } from "../liveWarmContent";
 import type { WarmContent } from "../../scene/warmUp";
-import { _warmRecorder } from "../../scene/warmRecorder";
+import { _sceneShown, _warmRecorder } from "../../scene/warmRecorder";
 import { BabylonCameras } from "./cameraRig";
 import { DefaultLayerSweep } from "./layerMasks";
 import { setOverdrawView } from "./overdrawView";
@@ -110,7 +110,8 @@ import { DynamicResolutionFeed } from "../dynamicResolution";
 import { renderSpace } from "../renderOrigin";
 import { setSceneRenderSpace } from "./sceneRenderSpace";
 import { giLightsAnyCamera, giOutputsPending } from "./giMaterial";
-import { useKeptShaderCode } from "./keptShaderCode";
+import { pipelineLists, useKeptShaderCode } from "./keptShaderCode";
+import { gpuPipelineList, type GpuPipelineList } from "../gpuPipelineList";
 import { manyLightsOutputsPending } from "./manyLightsMaterial";
 import { queueOfMaterial } from "./queues";
 import { isBlendedQueue } from "../renderQueue";
@@ -221,6 +222,8 @@ export class BabylonRenderer {
   private settling = 0;
   /** Gap 17: the canvas's kept picture, shown while frames are drawn off it; null until a game's frame needs one, and where the engine can't. */
   private cover: CanvasCover | null | undefined;
+  /** ADR 0821 (gap 19): the device's render pipelines, listed by scene and tier and made ahead; null without WebGPU or a storage, and for thumbnails. */
+  private readonly listed: GpuPipelineList | null;
   private frameBegan = -1;
   private lastFrameBegan = -1;
   /** Editor helpers (stage 8), loaded on first use; an editor World loads them at once. */
@@ -249,6 +252,8 @@ export class BabylonRenderer {
     // A thumbnail renderer shares its engine with every other thumbnail and never draws through `render`: wrapping the
     // engine's draw calls once per thumbnail would stack a wrapper for each, kept after it is disposed.
     if (!thumbnail) this.draws.attach(engine);
+    // ADR 0821 (gap 19): on the device before anything is made on it, so every pipeline's shaders and layouts are known.
+    this.listed = thumbnail || !engine.isWebGPU ? null : gpuPipelineList((engine as { _device?: unknown })._device, pipelineLists());
     const scene = new Scene(engine);
     scene.autoClear = true;
     this.clearColor = clearColorOf(settings.display.backgroundColor);
@@ -328,6 +333,9 @@ export class BabylonRenderer {
           describe: (m) => this.features.describe(m),
           lighting: () => this.lightingReadiness(),
           recorder: () => (this.owner ? _warmRecorder(this.owner) : null), // ADR 0616 §3: misses go under its World's scene
+          listed: this.listed,
+          // The project, the kind of World (an editor view draws gizmos and overlays a game never does) and the scene.
+          sceneKey: () => (this.owner ? `${settings.name}|${this.owner.kind}|${_sceneShown(this.owner) ?? ""}` : null),
         });
   }
 
@@ -882,6 +890,7 @@ export class BabylonRenderer {
     this.disposed = true;
     if (Graphics._resolution === this.resolution) Graphics._resolution = null;
     this.readiness?.dispose();
+    this.listed?.dispose();
     this.cover?.dispose();
     this.clusterDebug?.dispose();
     this.fieldDebug?.dispose();
