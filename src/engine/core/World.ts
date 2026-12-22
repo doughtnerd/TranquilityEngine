@@ -727,9 +727,10 @@ export class World {
   /**
    * @internal ADR 0615: an Engine frame for a World that doesn't step (held, activating, paused). Observers pump its
    * network; an activating World runs a slice of its deferred `start()` calls within its budget; a held or activating
-   * World with a surface is drawn without stepping (readiness frames). Game time stays frozen.
+   * World with a surface is drawn without stepping (readiness frames), and so is any World while `draw` says its
+   * surface is getting ready for changed graphics settings (ADR 0821, gap 17). Game time stays frozen.
    */
-  _idleFrame(dt: number, surface: WorldSurface | null): void {
+  _idleFrame(dt: number, surface: WorldSurface | null, draw = false): void {
     const life = this._lifecycle;
     if (this._owner?._realtime !== undefined) this.time.realtimeSinceStartup = this._owner._realtime;
     this.time.deltaTime = this.time.unscaledDeltaTime = 0;
@@ -748,7 +749,7 @@ export class World {
       });
       const activating = life.state === "activating";
       const startsDone = activating ? this.lifecycle.runPendingStarts(performance.now() + life.activationBudgetMs) : false;
-      if (activating || life.state === "held") {
+      if (activating || life.state === "held" || draw) {
         this.propagateTransforms();
         this.runAfterPropagation();
         if (surface) {

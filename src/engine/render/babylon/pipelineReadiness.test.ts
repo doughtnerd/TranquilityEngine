@@ -8,8 +8,10 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultGraphics } from "../../core/graphics";
 import type { LoadPhase } from "../../core/loadProgress";
 import { LOAD_DEADLINE_MS, PHASE_STALL_MS } from "../../core/phaseRun";
+import { Graphics } from "../Graphics";
 import { PipelineReadiness, type LightingReadiness } from "./pipelineReadiness";
 import type { WarmMaterials } from "./warmUp";
 
@@ -127,5 +129,127 @@ describe("load readiness on Babylon (ADR 0616 §1)", () => {
     readiness.dispose();
     await settle();
     expect(state.ready).toBe(true);
+  });
+});
+
+// ADR 0821 (gap 17): a quality tier chosen after frames were drawn is waited for like a load.
+describe("a quality change's readiness on Babylon (ADR 0821, gap 17)", () => {
+  let engine: NullEngine;
+  let scene: Scene;
+  let lighting: { done: number; total: number; captured: number; waitingOn: string };
+  let readiness: PipelineReadiness;
+
+  const make = () =>
+    new PipelineReadiness(engine, scene, {
+      materials: { loading: () => false } as unknown as WarmMaterials,
+      probeVariants: () => [],
+      describe: () => null,
+      lighting: (): LightingReadiness => lighting,
+    });
+  /** The two tiers of the default settings whose pipelines differ most: the lowest and the highest. */
+  const tiers = () => [Graphics.tiers[0]!, Graphics.tiers.at(-1)!] as const;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    Graphics._configure(defaultGraphics());
+    Graphics._apply(tiers()[1]);
+    engine = new NullEngine();
+    scene = new Scene(engine);
+    const camera = new FreeCamera("camera", new Vector3(0, 0, -5), scene);
+    lighting = { done: 1, total: 1, captured: 0, waitingOn: "" };
+    readiness = make();
+    frame = () => {
+      readiness.beforeFrame(camera, []);
+      readiness.drawFrame(true, () => (scene.render(), true), () => true);
+      readiness.afterFrame();
+    };
+  });
+  afterEach(() => {
+    readiness.dispose();
+    scene.dispose();
+    engine.dispose();
+    Graphics._configure(defaultGraphics());
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** A frame as the renderer draws it. */
+  let frame: () => void;
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+  const ask = () => readiness.settingsReadiness("test quality change", Date.now() + LOAD_DEADLINE_MS);
+
+  it("has nothing to wait for while the tier stays, or before a frame was drawn", () => {
+    expect(ask()).toBeNull();
+    Graphics._apply(tiers()[0]); // the first frames are made in this tier: no other was shown
+    expect(ask()).toBeNull();
+    frame();
+    expect(ask()).toBeNull();
+  });
+
+  it("waits for a tier chosen between frames until a frame drew clean, once", async () => {
+    frame();
+    frame();
+    Graphics._apply(tiers()[0]);
+    const run = ask();
+    expect(run).not.toBeNull();
+    expect(ask()).toBeNull(); // the same change: one wait
+    let done = false;
+    void run!.then(() => (done = true));
+    await settle();
+    expect(done).toBe(false);
+    frame(); // the lighting phase sees a frame drawn; the frame phase starts with the next
+    await settle();
+    expect(done).toBe(false);
+    frame();
+    await settle();
+    expect(done).toBe(true);
+  });
+
+  it("waits for a tier a frame already drew in, when asked after", async () => {
+    frame();
+    Graphics._apply(tiers()[0]);
+    frame(); // the renderer's frame follows the tier first (set by a script in the step before it)
+    const run = ask();
+    expect(run).not.toBeNull();
+    let done = false;
+    void run!.then(() => (done = true));
+    frame();
+    frame();
+    await settle();
+    expect(done).toBe(true);
+    expect(ask()).toBeNull();
+  });
+
+  it("says before a frame that it is the first under another tier's pipelines", () => {
+    expect(readiness.tierChanging).toBe(false);
+    Graphics._apply(tiers()[0]);
+    expect(readiness.tierChanging).toBe(false); // nothing drawn yet: no picture of another tier to keep
+    frame();
+    Graphics._apply(tiers()[1]);
+    expect(readiness.tierChanging).toBe(true);
+    frame();
+    expect(readiness.tierChanging).toBe(false);
+    Graphics.upscaling = "quality"; // a setting outside the tier's pipelines
+    expect(readiness.tierChanging).toBe(false);
+    Graphics.upscaling = null;
+  });
+
+  it("waits for the new tier's lighting", async () => {
+    frame();
+    Graphics._apply(tiers()[0]);
+    lighting.done = 0;
+    lighting.waitingOn = "2 reflection probes to capture";
+    let done = false;
+    void ask()!.then(() => (done = true));
+    frame();
+    frame();
+    frame();
+    await settle();
+    expect(done).toBe(false);
+    lighting.done = 1;
+    frame();
+    frame();
+    await settle();
+    expect(done).toBe(true);
   });
 });

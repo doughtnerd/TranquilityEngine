@@ -63,6 +63,8 @@ export interface ReadyOptions {
   readonly lighting: boolean;
   /** Whether nobody sees the World's frames: once it's ready, ADR 0120's first-frame hold has nothing left to hide. */
   readonly hidden?: () => boolean;
+  /** Count the shaders phase from now, whatever a load's warm-up began (a quality change, which is no load). */
+  readonly sinceNow?: boolean;
 }
 
 /** The longest a World's first frame waits for lazy features to load before it's drawn without them (ADR 0818). */
@@ -93,6 +95,10 @@ export class PipelineReadiness {
   private report: VariantReport | null = null;
   /** The tier settings the warmed pipelines were made for (`pipelineTierKey`). */
   private warmedTier = pipelineTierKey(Graphics.tier);
+  /** The graphics settings' version `followTier` last looked at: the tier's key is only worked out when it changed. */
+  private tierVersion = Graphics._version;
+  /** A tier change began warming everything again and nobody has waited for it yet (`settingsReadiness`). */
+  private tierUnwaited = false;
   /** How many probes had captured when the warm-up last covered their copies. */
   private warmedProbes = 0;
   /** The tier (`pipelineTierKey`) whose pipelines were last warmed again with the planar receivers on (ADR 0785 §1.3). */
@@ -210,10 +216,10 @@ export class PipelineReadiness {
   ready(options: ReadyOptions): Promise<void> {
     if (this.disposed) return Promise.resolve();
     // After a load's warm-up, count from where it began (one shaders phase across the swap); else from now.
-    const base = (options.lighting && this.loadBase) || this.shaderUnits();
-    this.loadBase = null;
-    const mark0 = (options.lighting && this.loadMark) || this.shaderMark();
-    this.loadMark = null;
+    const fromLoad = options.lighting && !options.sinceNow;
+    const base = (fromLoad && this.loadBase) || this.shaderUnits();
+    const mark0 = (fromLoad && this.loadMark) || this.shaderMark();
+    if (!options.sinceNow) this.loadBase = this.loadMark = null;
     const start = this.framesDrawn;
     const steps: PhaseStep[] = [
       {
@@ -293,13 +299,45 @@ export class PipelineReadiness {
 
   /** Before the frame graph runs: a tier change warms everything again in the new passes; the warmer places this frame's batch. */
   beforeFrame(camera: BabylonCamera | null, casters: AbstractMesh[]): void {
-    const key = pipelineTierKey(Graphics.tier);
-    if (key !== this.warmedTier) {
-      this.warmedTier = key;
-      this.warmedPasses = null; // the tier's passes are warmed by this
-      void this.warmer.rewarm();
-    }
+    this.followTier();
     this.warmer.beforeRender(camera, casters);
+  }
+
+  /** A tier whose pipelines differ from the warmed ones: everything warmed so far is warmed again in its passes. */
+  private followTier(): void {
+    if (Graphics._version === this.tierVersion) return;
+    this.tierVersion = Graphics._version;
+    const key = pipelineTierKey(Graphics.tier);
+    if (key === this.warmedTier) return;
+    this.warmedTier = key;
+    this.warmedPasses = null; // the tier's passes are warmed by this
+    this.tierUnwaited = this.framesDrawn > 0; // before the first frame nothing was made for the old tier
+    void this.warmer.rewarm();
+  }
+
+  /**
+   * ADR 0821 (gap 17): before a frame, whether it is the first under a tier with other pipelines than the warmed ones
+   * (set by a script in the step before it). Its draws would be skipped while those compile, so the renderer keeps it
+   * off the canvas: whoever waits for the change (`settingsReadiness`) asks before the next frame, and the picture
+   * kept meanwhile is the last whole one.
+   */
+  get tierChanging(): boolean {
+    return this.framesDrawn > 0 && Graphics._version !== this.tierVersion && pipelineTierKey(Graphics.tier) !== this.warmedTier;
+  }
+
+  /**
+   * ADR 0821 (gap 17): a quality tier changed after frames were drawn, so its shaders and pipelines are made now, as a
+   * load makes them: resolves once the warm-up has drawn everything again under the new tier, its lighting has
+   * settled and a frame drew that compiled and skipped nothing, with a load's deadlines (`ready`). Null when no tier
+   * change is waiting, or this one was already asked for: the caller holds the World's step (and the renderer the
+   * picture) only while there is work.
+   */
+  settingsReadiness(what: string, deadlineAt: number): Promise<void> | null {
+    if (this.disposed) return null;
+    this.followTier(); // a tier set between frames
+    if (!this.tierUnwaited) return null;
+    this.tierUnwaited = false;
+    return this.ready({ what, deadlineAt, lighting: true, sinceNow: true });
   }
 
   /**
