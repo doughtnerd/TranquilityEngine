@@ -22,8 +22,9 @@ import { workerImportGenerators } from "../engine/models/lod/workerGenerator";
 import { setLightmapUvHost } from "../engine/models/lightmapUv/cache";
 import { setClusterHost } from "../engine/models/meshClusters";
 import { BUILD_MESH_FIELDS, setDistanceFieldHost } from "../engine/models/distanceField/cache";
+import { setTextureMeanCache } from "../engine/render/gi/textureMeans";
 import { prefetchWhenIdle } from "./prefetch";
-import { projectClusterCache, projectDistanceFieldCache, projectLightmapUvCache, projectLodCache } from "./lodDiskCache";
+import { projectClusterCache, projectDistanceFieldCache, projectLightmapUvCache, projectLodCache, projectTextureMeanCache } from "./lodDiskCache";
 import { projectDistanceFieldStore, projectLightmapUvStore } from "./lightmapUvStore";
 import { findSample } from "./samples";
 import { setStartActions, type StartActions } from "./startActions";
@@ -51,6 +52,9 @@ setLightmapUvHost({ generate: importGenerators.lightmapUvs, cache: projectLightm
 setClusterHost({ generate: importGenerators.clusters, cache: projectClusterCache() });
 // Mesh distance fields (ADR 0784 §1): built in the same worker, stored beside each model as `<model>.sdf`.
 if (BUILD_MESH_FIELDS) setDistanceFieldHost({ generate: importGenerators.distanceField, cache: projectDistanceFieldCache(), store: projectDistanceFieldStore() });
+// Colour textures' means for dynamic GI's material rows (ADR 0821 gap 15): kept by each image's content, so only the
+// first session that draws a texture with GI decodes it a second time.
+setTextureMeanCache(projectTextureMeanCache());
 
 // Converted shader code (ADR 0821 gap 12) is kept between sessions in the editor's own storage, whatever project is
 // open (the code is keyed by content): named before any World draws, so a Play World's boot doesn't name the project's.

@@ -29,7 +29,7 @@ export interface ByteCacheStore {
 }
 
 /**
- * The budget for all four caches together: 512 MiB. The tech demo's 33 models make about 42 MiB of LOD files (their
+ * The budget for all the caches together: 512 MiB. The tech demo's 33 models make about 42 MiB of LOD files (their
  * mesh fields ship with the sample) and the night city's 93 about 3 MiB, so this holds some ten samples of the tech
  * demo's weight, or a few with cluster meshes (uncompressed pages), and stays small beside a disk and under what a
  * browser grants an origin.
@@ -202,5 +202,5 @@ export function boundedCacheStore(open: () => Promise<StorageBackend>, budget = 
 
 let shared: ByteCacheStore | null = null;
 
-/** The editor's store, in its per-user storage: one for the session, shared by the four import caches (one budget). */
+/** The editor's store, in its per-user storage: one for the session, shared by the import caches (one budget). */
 export const editorImportCache = (): ByteCacheStore => (shared ??= boundedCacheStore(async () => (await editorPlatform()).userStorage));
