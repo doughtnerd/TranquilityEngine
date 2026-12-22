@@ -411,6 +411,37 @@ It made two `LocalToWorld` snapshots (a 16-float array each) and two vectors a f
 (`transform.transformPoint(point, out)`, reading the node's live matrix), and the script now writes straight into
 its line's two points: 0 bytes a call in the same kind of probe.
 
+**Where a frame's time goes, profiled after gap 22** (the owner's machine, master at `eb6df6a45`: the dev server in
+Edge, WebGPU, the tech demo played in the editor, a 20 s CPU profile a reading sampled every 200 µs, frames counted
+as the play canvas's presents; the profiler slows the frames it measures, 28 a second without it on Cinematic's
+title and 22 with). The page's thread is busy for the whole frame on every tier, so the frame rate is this thread's
+script time, and the garbage collector is under 1 % of it: the typed arrays gap 22 removed weren't what made frames
+slow.
+
+| Self time, ms a frame | Cinematic, title | Cinematic, tour | Low, title | Low, tour |
+|---|---|---|---|---|
+| Babylon's script | 13.8 | 11.9 | 10.8 | 10.2 |
+| The engine's renderer (`src/engine/render`) | 13.1 | 13.5 | 9.4 | 8.3 |
+| The browser outside script | 4.5 | 3.7 | 2.7 | 2.5 |
+| WebGPU calls | 3.3 | 3.1 | 1.5 | 1.5 |
+| `createImageBitmap` (a world canvas's levels, gap 21) | 2.8 | 3.3 | 0.2 | 0.2 |
+| The rest of the engine | 2.9 | 3.0 | 2.0 | 2.0 |
+| Plugins (physics, buoyancy, particles, UI) | 2.5 | 2.6 | 1.7 | 1.7 |
+| The garbage collector | 0.27 | 0.37 | 0.11 | 0.19 |
+| Idle | 0.10 | 0.39 | 0.03 | 0.29 |
+| A frame, median (and 95th percentile) | 38.8 (62.8) | 37.7 (72.8) | 26.5 (32.2) | 24.5 (33.6) |
+
+By what calls what, on Cinematic's title (ms a frame, inclusive): the frame graph's draw 23.6, of which the scene's
+object passes 13.2 (the replayed draw lists 11.9: reading draw stamps, binding materials, Babylon's `Mesh.render`),
+the virtual shadow pages 4.6 inside the many-lights task's 5.3, and the distance field's encode 0.9 (3.4 on the
+tour); the renderer's sync 8.4 (the UI 3.7, meshes 1.3, particles 1.1); the systems 5.4 (fixed steps 3.3, more of
+them a frame as frames get longer). On Low the draw is still 17.5: two shadow passes 6.4 and the scene's passes
+7.0. One frame in six on Cinematic's title is long (58 ms against 27; one in eleven on the tour, 69 ms), and what
+it holds that the others don't is a world canvas's `createImageBitmap` inside the UI's sync (15 ms, 27 on the tour)
+and 6 to 9 ms more of draw:
+gap 21's finding, on a source without its fix. Not measured: how many draws a frame those times are spread over,
+the GPU's own time, the installed editor and an exported game.
+
 **The owner's run of gaps 17 to 19** (2026-12-22, the Radeon 860M): the frame rate on Low is as unstable as before
 (13 frames a second on average, 5 at worst, started on Low or switched to it), and after a switch from Cinematic to
 Low during the tour the interiors' materials compiled their probe copies as each came into view. Neither is
@@ -539,10 +570,10 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   load's last line says they gave it.
 - The stores hold their whole text in memory, up to 256 MiB each, and the list's code is a second copy of what the
   shader code store holds in another form.
-- Which part of the renderer's sync takes 110 ms in one frame of five (the next reading names it), and whether those
-  frames are the garbage collector's.
-- Gap 22: the lines' share of a sync's time now, on the owner's machine (the typed arrays are measured above; the
-  time isn't).
+- Which part of the renderer's sync takes 110 ms in one frame of five on the installed editor. In the dev build the
+  long frames are a world canvas's `createImageBitmap` (gap 21) and not the garbage collector's (gap 22's profile).
+- Gap 22: how many draws a frame the 24 ms of draw on Cinematic (17 on Low) is spread over, and which of it is per
+  draw and which per pass; the lines renderer's sync is under 0.5 ms a frame in the profile.
 - What makes the other 245 typed arrays a frame on the title, by the same counter (a frame each):
   `render/babylon/clusteredLightCulling.ts` `_updateLightData` 73; `input/actionPhases.ts` `newAccum` 19;
   `render/babylon/liveDraws.ts` `LiveDraw.apply` 19; the particles feature's `worldMatrix` 15;
