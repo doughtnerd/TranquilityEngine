@@ -12,7 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, Graphics, SceneManager } from "../index";
 import { AsyncPipelines } from "../render/babylon/asyncPipelines";
 import { PipelineReadiness } from "../render/babylon/pipelineReadiness";
-import { WARM_PREFIX, type WarmMaterials } from "../render/babylon/warmUp";
+import { WARM_PREFIX, type DescribedDraw, type WarmMaterials } from "../render/babylon/warmUp";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import type { WarmMesh } from "../scene/warmUp";
 
 const CUBE: WarmMesh = { mesh: "builtin:cube", material: "", castShadows: false, receiveShadows: true, blended: false };
@@ -24,6 +25,8 @@ describe("pipeline readiness (ADR 0080, 0120, 0240)", () => {
   let readiness: PipelineReadiness;
   const createEffect = () => babylon.createEffect;
   let original: NullEngine["createEffect"];
+  /** What the variant report is told a drawn mesh is; null (not content) unless a test says. */
+  let describeDraw: (name: string) => DescribedDraw | null = () => null;
   const warmMeshes = () => scene.meshes.filter((m) => m.name.startsWith(WARM_PREFIX));
 
   beforeEach(async () => {
@@ -48,9 +51,11 @@ describe("pipeline readiness (ADR 0080, 0120, 0240)", () => {
       instancing: () => "off",
       warmVariants: () => [],
     };
-    readiness = new PipelineReadiness(babylon, scene, { materials, probeVariants: () => [], describe: () => null });
+    readiness = new PipelineReadiness(babylon, scene, { materials, probeVariants: () => [], describe: (m) => describeDraw(m.name) });
   });
   afterEach(() => {
+    describeDraw = () => null;
+    vi.restoreAllMocks();
     readiness.dispose();
     Graphics.quality = Graphics.defaultQuality;
     scene.dispose();
@@ -195,6 +200,80 @@ describe("pipeline readiness (ADR 0080, 0120, 0240)", () => {
       frame();
     }
     expect(builds).toBe(2);
+  });
+
+  it("doesn't run the graph before the first drawn frame while a feature the World needs is loading (ADR 0818)", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    let drew = 0;
+    let loading = true;
+    const frame = () => {
+      readiness.beforeFrame(camera, []);
+      const held = readiness.drawFrame(true, () => (drew++, scene.render(), true), () => true, () => loading);
+      if (drew) readiness.afterFrame();
+      return held;
+    };
+    expect(frame()).toBe(true); // covered: nothing is drawn under passes the feature may change
+    expect(drew).toBe(0);
+    loading = false;
+    expect(frame()).toBe(false);
+    expect(drew).toBe(1);
+    loading = true; // a feature first needed mid-play: there's a picture on screen to keep
+    expect(frame()).toBe(false);
+    expect(drew).toBe(2);
+  });
+
+  it("stops waiting for a feature that doesn't load: the frame is drawn after 3 s (ADR 0818)", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    let drew = 0;
+    const frame = () => readiness.drawFrame(true, () => (drew++, true), () => true, () => true);
+    frame();
+    now += 2900;
+    frame();
+    expect(drew).toBe(0);
+    now += 200;
+    frame();
+    expect(drew).toBe(1);
+  });
+
+  it("keeps the variant report quiet while a warm-up waits for its features: their draws aren't misses (ADR 0818)", async () => {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    describeDraw = (name) => ({ what: `"${name}"` });
+    const frame = () => {
+      readiness.beforeFrame(camera, []);
+      readiness.drawFrame(true, () => (scene.render(), true), () => true);
+      readiness.afterFrame();
+    };
+    const variant = (name: string, change: (m: PBRMaterial) => void) => {
+      const box = CreateBox(name, {}, scene);
+      const m = new PBRMaterial(`material:${name}`, scene);
+      change(m);
+      box.material = m;
+    };
+    readiness.setVariantReport(true);
+    frame();
+    now = 5000; // past the report's own first moment
+    let give!: (items: null) => void;
+    const later = new Promise<null>((r) => (give = r));
+    void readiness.warm([], [later]); // held: a lazy feature is loading
+    variant("early", (m) => (m.unlit = true));
+    frame();
+    now = 10_000;
+    frame();
+    expect(warn).not.toHaveBeenCalled();
+    give(null);
+    await later;
+    await new Promise((r) => setTimeout(r, 0));
+    now = 20_000;
+    frame();
+    now = 30_000;
+    variant("late", (m) => (m.disableLighting = true));
+    frame();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toContain('"late"');
   });
 
   it("says what the shaders phase got done when the load's deadline ends it: where the time went", async () => {

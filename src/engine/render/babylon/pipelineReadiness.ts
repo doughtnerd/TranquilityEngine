@@ -64,6 +64,9 @@ export interface ReadyOptions {
   readonly hidden?: () => boolean;
 }
 
+/** The longest a World's first frame waits for lazy features to load before it's drawn without them (ADR 0818). */
+const FEATURE_WAIT_MS = 3000;
+
 /** The shaders phase's running measures at one moment. */
 interface ShaderMark {
   readonly at: number;
@@ -298,8 +301,19 @@ export class PipelineReadiness {
    * World's textures, models and UI have loaded. Returns whether to cover the frame with the clear colour:
    * a World's first frames (ADR 0120) are held while a draw that would show was skipped or content loads.
    * Where pipelines can't compile asynchronously (WebGL2) nothing is ever held.
+   *
+   * ADR 0818: before the first drawn frame the graph isn't run at all (covered, `draw` not called) while
+   * `featuresLoading` says a lazy feature the World's content needs is loading, for `FEATURE_WAIT_MS` at most. A
+   * feature brings passes with it (the decals feature, the decal buffer and the geometry pass's normal target): run
+   * before it, the frame compiles every material it draws for passes the scene never has. Once a frame has drawn
+   * there's a picture on screen to keep, and nothing waits.
    */
-  drawFrame(graphReady: boolean, draw: () => boolean, loaded: () => boolean): boolean {
+  drawFrame(graphReady: boolean, draw: () => boolean, loaded: () => boolean, featuresLoading: () => boolean = () => false): boolean {
+    if (this.framesDrawn === 0 && featuresLoading()) {
+      const now = performance.now();
+      if (this.waitingSince < 0) this.waitingSince = now;
+      if (now - this.waitingSince < FEATURE_WAIT_MS) return true;
+    }
     const pipelines = this.asyncPipelines;
     const first = !!pipelines && this.firstFrames.begin(graphReady, performance.now());
     const skipped = pipelines?.skippedShown ?? 0;
@@ -318,8 +332,9 @@ export class PipelineReadiness {
   /** After a frame the graph drew: the warmer's batch and the report move on, and readiness looks at the frame. */
   afterFrame(): void {
     this.warmer.afterRender();
-    // Variants the background warm-up hasn't reached yet aren't misses (ADR 0698 §4).
-    if (this.warmer.variantsPending) this.report?.quiet();
+    // Variants the background warm-up hasn't reached yet aren't misses (ADR 0698 §4); nor is what draws while a
+    // warm-up waits for its features, has draws queued, or a load is getting ready behind its screen (ADR 0818).
+    if (this.warmer.variantsPending || this.warmer.busy || this.held > 0 || this.runs.active) this.report?.quiet();
     this.report?.afterRender();
     this.lastFrameAt = performance.now();
     this.framesDrawn++;
@@ -358,6 +373,8 @@ export class PipelineReadiness {
   /** The warm-up's units so far: its items, and on WebGPU its asynchronous pipeline compiles. */
   /** The shader units when the current load's warm-up began (`warm` with progress), for its readiness to count on from. */
   private loadBase: { done: number; total: number } | null = null;
+  /** When the first frame began to wait for lazy features (`drawFrame`), or −1. */
+  private waitingSince = -1;
   /** Warm-ups whose draws wait for lazy features to load (`queueSettled`). */
   private held = 0;
   /** The shaders phase's measures as a load's warm-up began (`shaderMark`); null outside one. */

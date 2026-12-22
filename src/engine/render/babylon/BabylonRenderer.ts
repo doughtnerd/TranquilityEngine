@@ -737,7 +737,8 @@ export class BabylonRenderer {
       };
       // A World's first frames (ADR 0120): held on the clear colour while a draw is missing or content loads.
       // A layout change rebuilds the graph instead of running it: that frame shows the clear colour and doesn't count.
-      held = readiness ? readiness.drawFrame(this.frame.ready, draw, () => this.contentLoaded && !this.features.holdingFirstFrame()) : (draw(), false);
+      // ADR 0818: before the first drawn frame the graph waits for the lazy features the World's content needs.
+      held = readiness ? readiness.drawFrame(this.frame.ready, draw, () => this.contentLoaded && !this.features.holdingFirstFrame(), () => this.features.loading()) : (draw(), false);
       if (held) engine.restoreDefaultFramebuffer();
       else if (clusterView && clusterDebug && this.frame.ready && plan[0]!.output.kind === "canvas") clusterDebug.draw(first!.camera, plan[0]!.output.rect, clusterView);
       else if (fieldDebug && this.frame.ready && plan[0]!.output.kind === "canvas") fieldDebug.draw(first!.camera, plan[0]!.output.rect, fieldView);
