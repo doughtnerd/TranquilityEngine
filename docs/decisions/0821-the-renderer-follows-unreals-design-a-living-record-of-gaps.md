@@ -46,7 +46,7 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 9 | Mesh distance fields, LOD levels and cluster meshes were rebuilt every session for a project that can't save (the samples) | Built at cook time; a derived data cache per machine | Closed: the tech demo ships its fields, and every project keeps its derived model data between sessions (the per-machine store not run in an editor) |
 | 10 | A cut to a camera with other post effects rebuilt the frame graph: blank frames, every history dropped | Post settings are per-view data; a cut changes no pass layout | Closed for the image-only passes, not run on a GPU; other differences open (13) |
 | 11 | The editor drew the empty World before its scene was in it, so the scene's content changed the passes after the first frames | A level opens loaded | Closed, not run in the editor |
-| 12 | A shader's converted code is made again in every run | Cooked shader code | Open: about 4.5 ms of a 6 ms miss, headless |
+| 12 | A shader's converted code was made again in every run | Cooked shader code; a derived data cache per machine | Closed (the code is the same by test); not run in a browser or the desktop editor |
 | 13 | Cameras that differ in ambient occlusion, anti-aliasing mode, SSR, SSGI or Panini still rebuild at a cut, and any rebuild blanks its view until built | As 10 | Open |
 | 14 | After a cut the passes show one frame's estimate: no extra rays or samples, and GI's diffuse has no spatial filter on that frame | Lumen and its denoisers widen their filters on a reset | Open |
 | 15 | GI's material colours decode every texture again at run time | Derived at import | Open: not measured |
@@ -135,6 +135,34 @@ history started again, and the many-lights view was made again.
   metering draw nothing, and the finish pass leaves them out as it does without them.
 - Cost: every canvas camera pays for the set (its targets, and one full-screen copy per switched-off copying pass).
 
+**Gap 12: converted code kept between runs.** After gap 6, what is left of a new shader on the page's thread is mostly
+its conversion (`#if` evaluation, the WGSL processor, inlining): about 4.5 ms of 6 ms headless. A web engine can't
+cook a machine's variants ahead, so this is Unreal's per-machine cache instead: what one run converted, the next takes.
+
+- The patch's remembered processed code (0698) asks a store when no engine of the page has processed an effect, and
+  gives it what it converts (`_SetProcessedStore`). The key is 0698's (every engine setting the conversion reads, the
+  defines) with each stage's code named by a hash of its text in place of a number of the session: two independent
+  53-bit hashes and the length, worked out once per distinct code.
+- The engine's store (`shaderCodeStore.ts`) is one record in the `cache` namespace of the storage a host names: a
+  game's own storage (its boot names it), the editor's per-user storage (so the samples and every project share it).
+  Every entry's text end to end, gzip where the platform has it; read once before a renderer's first shader (the start
+  waits at most a second for it); an entry is decoded when used. It is written a few seconds after a run's last new
+  shader, within 64 MiB of text, what was used longest ago left out.
+- **Staleness.** An entry is a pure function of its key and of what converts: Babylon and our patch. The record carries
+  a tag of both (`SHADER_CONVERSION`: Babylon's version and the patch file's hash), and a record with another tag is
+  dropped whole. A guard test works the tag out again, so a changed patch fails the suite until the tag follows.
+- **By test**, with Babylon's WGSL processor headless: a second run over the same storage converts nothing, and each
+  effect's code and processing context are identical to the first run's and to a run without the store.
+- Costs: the record's text is held in memory for the session (the tech demo's variants: some 25 MiB); the write after a
+  first run encodes that text on the page's thread once (tens of milliseconds, a few seconds after the load).
+
+**Gap 13: a rebuild keeps the picture.** A change of pass layout rebuilds the frame graph over some frames, and each of
+those frames cleared the canvas to the clear colour: the flash. Unreal blocks for such a change and the image stays.
+A frame of a rebuild now draws and clears nothing, and a canvas nothing touched keeps the image it shows (WebGPU: its
+texture isn't taken that frame; WebGL2: its drawing buffer isn't touched). It is cleared as before when nothing was
+drawn yet (the first frames' hold, 0120), at another drawing-buffer size (the browser cleared it), and past three
+seconds (a build that long is failing, and the clear colour shows it). `render/imageHold.ts` is the rule.
+
 **Gap 11: the editor's open order.** The editor started its engine, then opened the main scene, awaiting the scene's
 saved history in between: the scene view drew the empty World, which used up the first-frame holds (0120, 0818). The
 scene's skin, hair and glass, and then its decals, each changed the passes after frames were drawn, and everything
@@ -185,3 +213,7 @@ no longer says "during play".
   `tools/build-mesh-fields.mjs`, `samples/techdemo/models/*.sdf`. Tests: `src/editor/lodDiskCache.test.ts`, `src/editor/importCacheStore.test.ts`,
   `tests/modelDistanceFields.test.ts`, `tests/techdemoMeshFields.test.ts`.
 - Gap 11: `src/editor/session.ts` (`loadProject`), `babylon/pipelineReadiness.ts` (`meshPasses`).
+- Gap 12: `patches/@babylonjs+core+9.32.0.patch` (`effect.functions.js`), `src/engine/render/shaderCodeStore.ts`,
+  `babylon/keptShaderCode.ts`, `babylon/shaderConversion.ts`, `boot/projectBoot.ts`, `src/editor/main.tsx`. Tests:
+  `render/shaderCodeStore.test.ts`, `tests/keptShaderCode.test.ts`, `tests/shaderConversion.test.ts`.
+- Gap 13 (the picture kept): `src/engine/render/imageHold.ts`, `babylon/BabylonRenderer.ts`. Test: `tests/imageHold.test.ts`.
