@@ -107,8 +107,15 @@ export async function loadProject(project: EditorProject): Promise<{ problem: bo
   };
   currentProject.value = project;
   void startProjectWatch(project, () => reloadScripts()); // share the folder with the Audio Studio and other apps: the lock, outside changes, pending moves (ADR 0341)
-  engine.start();
-  if (project.mainScene) await tabs.open(project.mainScene);
+  // ADR 0821 (gap 10): the scene goes into the World before the engine draws. Started first, the scene view drew the
+  // empty World while the scene's saved history loaded: those frames used up the first-frame holds (ADR 0120, 0818), so
+  // the scene's skin, hair and glass, and then its decals, each changed the passes after frames were drawn and
+  // everything compiled again. Opening only reads files and builds nodes; nothing in it waits for a frame.
+  try {
+    if (project.mainScene) await tabs.open(project.mainScene);
+  } finally {
+    engine.start();
+  }
   const sceneFailed = project.mainScene !== null && openScene.peek()?.path !== project.mainScene; // the tab put why in the status line
   preloadCodeEditor(project); // so the first file opens without the wait
   syncPackageTypes(project);

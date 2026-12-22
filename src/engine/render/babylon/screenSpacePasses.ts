@@ -243,6 +243,7 @@ export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, eng
     const c = v.camera;
     const viewMatrix = c.getViewMatrix().m;
     const pos = c.globalPosition;
+    if (v.cut) p.cut.forget(); // ADR 0821: another camera draws the view, wherever it stands
     const cut = p.cut.step(pos.x, pos.y, pos.z, viewMatrix, c.getProjectionMatrix().m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE, sceneOrigin(c.getScene())); // ADR 0786 §3.2: a rebase isn't a cut
     p.taa?.prepare(cut);
     p.taa?.writeJitter(jitter);

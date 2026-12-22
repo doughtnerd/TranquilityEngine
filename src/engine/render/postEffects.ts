@@ -209,6 +209,57 @@ type PostFeatureField =
   | "sslfStreakThreshold"
   | "sslfChromaticAberration";
 
+/**
+ * ADR 0821 (a camera cut changes no pass): the image-only post passes, the ones that only read a camera's finished image
+ * and per-view data: depth of field, motion blur, bloom (and the screen-space lens flare inside it), chromatic
+ * aberration and automatic exposure's metering. A frame graph can hold one for a view and skip it, as data, in the
+ * frames whose camera has it off, so which of them a view's graph has follows every camera that could draw the view
+ * (`addImagePasses` over their settings; `passPlan.ts`'s `planned`), not the one drawing.
+ */
+export interface ImagePasses {
+  depthOfField: boolean;
+  motionBlur: boolean;
+  bloom: boolean;
+  /** Only with `bloom`. */
+  sslf: boolean;
+  chromaticAberration: boolean;
+  autoExposure: boolean;
+}
+
+/** A set with every image-only pass off. */
+export function noImagePasses(): ImagePasses {
+  return { depthOfField: false, motionBlur: false, bloom: false, sslf: false, chromaticAberration: false, autoExposure: false };
+}
+
+/** Turns every pass of `set` off. */
+export function clearImagePasses(set: ImagePasses): void {
+  set.depthOfField = set.motionBlur = set.bloom = set.sslf = set.chromaticAberration = set.autoExposure = false;
+}
+
+/**
+ * Turns on, in `set`, each image-only pass these settings run on this tier (`resolvePostEffects`' own rules; null or a
+ * component switched off: none). It never turns one off, so a set gathers several cameras' settings. Allocates nothing.
+ */
+export function addImagePasses(set: ImagePasses, s: PostSettings | null, tier: QualityTier): void {
+  if (!s?.enabled) return;
+  if (runsDepthOfField(s, tier)) set.depthOfField = true;
+  if (runsMotionBlur(s, tier)) set.motionBlur = true;
+  if (runsBloom(s, tier)) set.bloom = true;
+  if (runsSslf(s, tier)) set.sslf = true;
+  if (runsChromaticAberration(s, tier)) set.chromaticAberration = true;
+  if (runsAutoExposure(s)) set.autoExposure = true;
+}
+
+// Whether an enabled component's settings run each image-only pass on a tier: one rule each, for `resolvePostEffects`
+// (the camera's values) and `addImagePasses` (which passes a view's graph has).
+const runsAutoExposure = (s: PostSettings): boolean => s.exposureMode === "automatic";
+const runsBloom = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.bloom && s.bloom;
+const runsDepthOfField = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.depthOfField && s.depthOfField;
+const runsChromaticAberration = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && s.chromaticAberration;
+const runsMotionBlur = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.motionBlur && s.motionBlur && s.motionBlurIntensity > 0;
+/** ADR 0785 §4.3: written into bloom, so only where bloom runs and the tier allows it; asked with an intensity above 0. */
+const runsSslf = (s: PostSettings, tier: QualityTier): boolean => runsBloom(s, tier) && tier.screenSpaceLensFlare && !!s.screenSpaceLensFlare && multiplier(s.sslfIntensity, 1) > 0;
+
 export interface ResolvedPost {
   /** The composer's effects, or null to render directly (no composer). Automatic exposure always has them (ADR 0686). */
   composer: PostEffects | null;
@@ -228,7 +279,7 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, or
   const on = !!s?.enabled;
   const toneMapping: ToneMappingName = on ? s!.toneMapping : "none";
   const mode = on ? (s!.exposureMode ?? "manual") : "manual";
-  const autoExposure = mode === "automatic" ? autoExposureOf(s!) : null;
+  const autoExposure = on && runsAutoExposure(s!) ? autoExposureOf(s!) : null;
   const exposure = on ? exposureOf(s!, mode) : 1;
   const post = on && tier.postProcessing;
   const temperature = finiteOr(s?.temperature, 0), tint = finiteOr(s?.tint, 0);
@@ -238,14 +289,14 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, or
     exposure,
     autoExposure,
     antialias: orthographic && tier.antialias === "taa" ? "smaa" : tier.antialias,
-    bloom: post && tier.bloom && s!.bloom ? { intensity: s!.bloomIntensity, threshold: s!.bloomThreshold, radius: s!.bloomRadius } : null,
+    bloom: on && runsBloom(s!, tier) ? { intensity: s!.bloomIntensity, threshold: s!.bloomThreshold, radius: s!.bloomRadius } : null,
     ambientOcclusion: post && tier.ambientOcclusion !== "off" && s!.ambientOcclusion ? { intensity: s!.aoIntensity, radius: s!.aoRadius, quality: tier.ambientOcclusion } : null,
     colorGrading: grading ? { brightness: s!.brightness, contrast: s!.contrast, saturation: s!.saturation, hue: s!.hue, temperature, tint } : null,
     lut: post && s!.lut && s!.lutIntensity > 0 ? { path: s!.lut, intensity: Math.min(1, s!.lutIntensity) } : null,
     vignette: post && s!.vignette ? { darkness: s!.vignetteDarkness, offset: s!.vignetteOffset } : null,
-    depthOfField: post && tier.depthOfField && s!.depthOfField ? { focusDistance: s!.focusDistance, focusRange: s!.focusRange, bokehScale: s!.bokehScale } : null,
-    chromaticAberration: post && s!.chromaticAberration ? { amount: s!.chromaticAberrationAmount } : null,
-    motionBlur: post && tier.motionBlur && s!.motionBlur && s!.motionBlurIntensity > 0 ? { intensity: Math.min(1, s!.motionBlurIntensity), samples: motionBlurSamples(s!.motionBlurSamples) } : null,
+    depthOfField: on && runsDepthOfField(s!, tier) ? { focusDistance: s!.focusDistance, focusRange: s!.focusRange, bokehScale: s!.bokehScale } : null,
+    chromaticAberration: on && runsChromaticAberration(s!, tier) ? { amount: s!.chromaticAberrationAmount } : null,
+    motionBlur: on && runsMotionBlur(s!, tier) ? { intensity: Math.min(1, s!.motionBlurIntensity), samples: motionBlurSamples(s!.motionBlurSamples) } : null,
     ssr: post && tier.ssr !== "off" && s!.screenSpaceReflections && s!.ssrIntensity > 0 ? { intensity: s!.ssrIntensity, maxDistance: positive(s!.ssrMaxDistance, 50), thickness: positive(s!.ssrThickness, 0.5), quality: tier.ssr } : null,
     ssgi: post && tier.ssgi !== "off" && s!.screenSpaceGI && s!.ssgiIntensity > 0 ? { intensity: s!.ssgiIntensity, radius: positive(s!.ssgiRadius, 5), quality: tier.ssgi } : null,
     sharpening: on ? Math.min(1, Math.max(0, finiteOr(s!.sharpening, DEFAULT_SHARPENING))) : DEFAULT_SHARPENING,
@@ -253,8 +304,7 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, or
     filmGrain: post ? filmGrainOf(s!) : null,
     sslf: null,
   };
-  // ADR 0785 §4.3: written into bloom, so only where bloom runs and the tier allows it.
-  effects.sslf = post && effects.bloom && tier.screenSpaceLensFlare ? sslfOf(s!) : null;
+  effects.sslf = on && runsSslf(s!, tier) ? sslfOf(s!) : null;
   const anyEffect = !!(effects.bloom || effects.ambientOcclusion || effects.colorGrading || effects.lut || effects.vignette || effects.depthOfField || effects.chromaticAberration || effects.motionBlur || effects.ssr || effects.ssgi || effects.panini || effects.filmGrain);
   const needsComposer = (post && anyEffect) || !!autoExposure || effects.antialias === "smaa" || effects.antialias === "fxaa" || effects.antialias === "taa";
   return { composer: needsComposer ? effects : null, toneMapping, exposure };

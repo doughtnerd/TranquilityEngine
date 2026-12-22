@@ -19,10 +19,10 @@ import { installMessageLog } from "./messages";
 import { setLodHost } from "../engine/models/lod/cache";
 import { workerImportGenerators } from "../engine/models/lod/workerGenerator";
 import { setLightmapUvHost } from "../engine/models/lightmapUv/cache";
-import { memoryClusterCache, setClusterHost } from "../engine/models/meshClusters";
-import { BUILD_MESH_FIELDS, memoryDistanceFieldCache, setDistanceFieldHost } from "../engine/models/distanceField/cache";
+import { setClusterHost } from "../engine/models/meshClusters";
+import { BUILD_MESH_FIELDS, setDistanceFieldHost } from "../engine/models/distanceField/cache";
 import { prefetchWhenIdle } from "./prefetch";
-import { projectLightmapUvCache, projectLodCache } from "./lodDiskCache";
+import { projectClusterCache, projectDistanceFieldCache, projectLightmapUvCache, projectLodCache } from "./lodDiskCache";
 import { projectDistanceFieldStore, projectLightmapUvStore } from "./lightmapUvStore";
 import { findSample } from "./samples";
 import { setStartActions, type StartActions } from "./startActions";
@@ -41,13 +41,14 @@ registerCoreAssetKinds();
 registerCoreViewportTools();
 // Generated LOD levels (ADR 0542) and lightmap UVs (ADR 0690 §2): the editor generates them in one worker; lightmap UVs
 // are also stored beside each model as `<model>.lightmapuv` (ADR 0695), which games, the export and tools read. Games
-// never generate either. Cluster meshes (ADR 0781 §1) are built in the same worker and kept for the session.
+// never generate either. Cluster meshes (ADR 0781 §1) are built in the same worker. Each has a cache in the project's
+// `.myco/` (`lodDiskCache.ts`); a project that can't be saved (a sample) keeps its in the editor's own storage instead.
 const importGenerators = workerImportGenerators();
 setLodHost({ generate: importGenerators.lods, cache: projectLodCache() });
 setLightmapUvHost({ generate: importGenerators.lightmapUvs, cache: projectLightmapUvCache(), store: projectLightmapUvStore() });
-setClusterHost({ generate: importGenerators.clusters, cache: memoryClusterCache() });
+setClusterHost({ generate: importGenerators.clusters, cache: projectClusterCache() });
 // Mesh distance fields (ADR 0784 §1): built in the same worker, stored beside each model as `<model>.sdf`.
-if (BUILD_MESH_FIELDS) setDistanceFieldHost({ generate: importGenerators.distanceField, cache: memoryDistanceFieldCache(), store: projectDistanceFieldStore() });
+if (BUILD_MESH_FIELDS) setDistanceFieldHost({ generate: importGenerators.distanceField, cache: projectDistanceFieldCache(), store: projectDistanceFieldStore() });
 
 const session = () => import("./session");
 const opening = () => import("./editorOpening");

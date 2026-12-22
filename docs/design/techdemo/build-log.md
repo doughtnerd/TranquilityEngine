@@ -1442,3 +1442,13 @@ After compression: models ≈ 15 MB (23 GLBs, LOD0 decimated: cliffs 120k triang
   fog is analytic (Low), and leaves the scene's Fog as authored.
 - **No sky rebake at the door on Low.** The bake keeps the authored fog, so Low's indoor ambient light is now the
   outdoor bake's. Not yet looked at on a GPU.
+
+### The models' mesh distance fields ship with the sample (2026-12-22)
+- **`models/*.glb.sdf` (31 files, 1.07 MiB; the folder is 71.6 MiB against the 75 MB tripwire).** The editor opens a
+  sample read-only, so it could not store the fields it built at import (ADR 0784 §1): every start built each mesh's
+  field again in the import worker while the scene loaded, about 80 s of builds for these 33 models when timed in Node.
+  `tools/build-mesh-fields.mjs` (`npm run mesh-fields -- samples/techdemo`) builds them headless with the engine's own
+  loader, builder and writer and lists them in LICENSES.md; `--check` loads every model with a builder that refuses and
+  exits 1 when a file is missing or out of date. Run it again after changing a model, its import settings, its stored
+  lightmap UVs or the LOD pipeline. `RiggedFigure.glb` (skinned) and `Lantern_01.glb` (both surfaces transmissive or
+  blended) take no field. Not yet opened in the editor on a GPU.

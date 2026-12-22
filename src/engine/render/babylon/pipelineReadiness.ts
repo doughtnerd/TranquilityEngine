@@ -286,7 +286,7 @@ export class PipelineReadiness {
     // ADR 0820: in play this is a hitch somebody sees, and by ADR 0699 passes follow the scene and the tier: say which
     // passes changed, so its cause can be found (once per change).
     if (this.framesDrawn > 0 && this.held === 0 && !this.runs.active) {
-      this.warnOnce(`${was}>${key}`, `[myco] A camera's mesh passes changed during play, so materials compile new shaders or pipelines as they draw, and the warm-up draws its items again (was: ${was}; now: ${key}).`);
+      this.warnOnce(`${was}>${key}`, `[myco] A camera's mesh passes changed after its first frames, so materials compile new shaders or pipelines as they draw, and the warm-up draws its items again (was: ${was}; now: ${key}).`);
     }
     void this.warmer.rewarm();
   }

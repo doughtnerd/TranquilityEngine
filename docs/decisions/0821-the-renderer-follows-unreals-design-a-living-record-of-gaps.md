@@ -39,60 +39,149 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 2 | A load's warm-up drew before the passes were settled, and twice | PSO precaching from data, once | Closed: 0817, 0818 |
 | 3 | A load counted as ready at 15 s with shaders still compiling | The loading screen waits for precompilation | Closed: 0819, 0820 rule 3 |
 | 4 | Renderers the bake left out were warmed lightmapped; play compiled silently | Precache what is drawn; report hitches | Closed: 0820 rules 1, 4, 5 |
-| 5 | **GI and the many-lights pass were compiled into a material only once the pass had its first output for that camera** | Lumen is a setting; a surface's shader doesn't depend on its data being ready | **Closed here, not run on a GPU** |
-| 6 | Shaders are preprocessed at every load (about 30 ms each on the measured machine) | Compiled at cook time, cached on disk | Open |
-| 7 | A shadow map's light type is three shader variants per caster layout | Light type is data in the depth pass | Open |
-| 8 | A camera that joins the views draws its first frame of GI and many lights from black | History is reprojected or the cut is hidden | Open |
-| 9 | Lumen's scene data (distance fields) is built at load | Mesh distance fields are built at cook time | Open: not measured |
+| 5 | GI and the many-lights pass were compiled into a material only once the pass had its first output for that camera | Lumen is a setting; a surface's shader doesn't depend on its data being ready | Closed, not run on a GPU |
+| 6 | Making a material's shader redid every plugin's code injection, for every shader | Shaders are compiled at cook time | Closed for the injection (measured headless); keeping converted code between runs is open (12) |
+| 7 | ~~A shadow map's light type is three shader variants~~ | Unreal's shadow depth pass also has a shader per projection kind | **Withdrawn: not a gap** (see below) |
+| 8 | A camera cut was guessed from the pose, and GI's screen trace read the last shot | A cut is a signal (`bCameraCut`) that resets every history | Closed, not run on a GPU (restated, see below) |
+| 9 | Mesh distance fields, LOD levels and cluster meshes were rebuilt every session for a project that can't save (the samples) | Built at cook time; a derived data cache per machine | Closed: the tech demo ships its fields, and every project keeps its derived model data between sessions (the per-machine store not run in an editor) |
+| 10 | A cut to a camera with other post effects rebuilt the frame graph: blank frames, every history dropped | Post settings are per-view data; a cut changes no pass layout | Closed for the image-only passes, not run on a GPU; other differences open (13) |
+| 11 | The editor drew the empty World before its scene was in it, so the scene's content changed the passes after the first frames | A level opens loaded | Closed, not run in the editor |
+| 12 | A shader's converted code is made again in every run | Cooked shader code | Open: about 4.5 ms of a 6 ms miss, headless |
+| 13 | Cameras that differ in ambient occlusion, anti-aliasing mode, SSR, SSGI or Panini still rebuild at a cut, and any rebuild blanks its view until built | As 10 | Open |
+| 14 | After a cut the passes show one frame's estimate: no extra rays or samples, and GI's diffuse has no spatial filter on that frame | Lumen and its denoisers widen their filters on a reset | Open |
+| 15 | GI's material colours decode every texture again at run time | Derived at import | Open: not measured |
+| 16 | A script has no way to say "this frame is a cut" (a teleport under 5 m) | `SetGameCameraCutThisFrame` | Open: public API |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
 first *output*. `MYCO_GI` and `MYCO_MANY_LIGHTS` were compiled into a material only while the drawing camera had
-output textures from the pass (`giView`, `manyLightsView`), and a pass has none until its compute kernels have
-compiled, which queue behind the load's several hundred pipelines. So the load warmed every lit material without the
-passes, and when the outputs arrived every lit material compiled again as it was drawn: at once for what was in view,
-and at each camera change for the rest. Shadow-casting point and spot lights changed with it (forward lights with
-shadow maps first, traced by the pass after).
+output textures from the pass (`giView`, `manyLightsView`): the many-lights pass has none until its kernels are
+checked, and both lose them when the frame graph is rebuilt or the camera skips frames. So a load could warm lit
+materials without the passes, and they compiled again when the outputs arrived or came back. Shadow-casting point and
+spot lights changed with it (forward lights with shadow maps first, traced by the pass after).
 
 - **The variant follows the camera's plan.** The frame graph tells the materials each frame which cameras' pass plans
   have the gather and the many-lights pass (`setGiPlanned`, `setManyLightsPlanned`, from `planCameraPasses`). A draw
   compiles a pass in when its camera is planned for it. Until the pass's first output the draw reads black (the
   placeholder the plugins already bound for a camera that had lost a pass).
 - **A pass's output arriving or going changes no material.** `setGiView` and `setManyLightsView` only keep the
-  textures, which are bound at every draw.
+  textures, which are bound at every draw; the GI task hands its outputs over every frame it has them.
 - **What follows "a camera reads the pass" follows the plan too**: the lighting rig traces shadow-casting local lights
   from the first frame, and reflection probes' copies are left out for opaque materials from the first frame.
 - **A load's lighting phase waits for each planned camera's first output**, as it waits for a probe's capture, so the
   loading screen covers the frames lit from black. 0616's stall rule bounds it if a pass never produces one.
-- A pass's task sets its camera's outputs again when they were swept (the camera skipped a frame), not only when the
-  pass made new textures: without them the camera's surfaces would stay black.
+
+**Gap 6: where a shader's time went.** The load line "N shader(s) made in M ms" showed 30 to 40 ms a shader. Timed
+headless with Babylon's WGSL processor and 14 of the engine's 41 material plugins, about 80% of making a lit
+material's shader was Babylon's plugin code injection: it asked every active plugin for its code once per injection
+point (a plugin builds all its points' code at each call), for both stages of every effect, and it ran even when 0698's
+remembered processed code was used.
+
+- The patch (`materialPluginManager.pure.js`) asks each plugin once a stage and remembers a stage with its plugins'
+  code injected by its inputs (the stage's code, the stage, each point's code in order): a pure function of them.
+- The WGSL processor remembers a source without its comments.
+- Headless, a new variant went from about 17 ms to 6 ms and a remembered one from about 16 ms to 1 to 2 ms. The numbers
+  are this container's CPU with a third of the plugins; the owner's load line is the measure that counts. Module and
+  pipeline creation on the GPU process are not in them.
+- Not built: keeping converted code between runs (gap 12). What is left of a miss is mostly the conversion (`#if`
+  evaluation, the line processors, inlining), which a store keyed by the prepared code's content could skip.
+
+**Gap 7: withdrawn.** The row said Unreal makes light type data in the depth pass. It doesn't: its shadow depth pass
+has vertex and pixel shader modes per projection kind (perspective-correct, output-depth, one-pass point light,
+virtual shadow map). Ours differ for the same reasons (a cascade writes its clamped depth, a point light writes
+distance to a colour target), and on the tiers with virtual shadow maps one program already serves every light with
+its kind as data (`vsm/raster.ts`). Babylon's `SM_LIGHTTYPE_*` define is read by no shader, but no two of the engine's
+maps differ by it alone. Nothing was changed.
+
+**Gap 8: restated.** The row said a camera that joins draws its first frames of GI and many lights from black. Reading
+the code showed otherwise: canvas cameras draw through one Babylon camera per view slot (0717), so a cut gives the
+passes no new camera, and both passes run before the camera's render pass in the same frame. What was wrong:
+
+- **A cut was only guessed from the pose** (a move over 5 m, or another projection). A cut to a camera nearby, or one
+  that only turns, blended the last shot into the new one in TAA, the upscaler, SSGI, the gather, the many-lights pass
+  and automatic exposure. Now the rig marks the frame a different camera draws a slot (`CameraView.cut`), and every one
+  of those forgets its last pose first, so its own detector calls the frame a cut. Automatic exposure jumps to the new
+  shot's metered value, and motion blur skips the frame (its vectors hold the jump between the cameras).
+- **GI's screen trace read the last shot's colour** at the new shot's pixels on the frame of a cut. On a reset frame it
+  now takes no screen steps, as with no colour history.
+
+**Gap 9: what was built at load.** Mesh distance fields had a build-ahead path (0784 §1: `<model>.sdf` beside the
+model, inside `.mycomesh` at export), but no sample had the files, and a project that can't save keeps nothing: the
+editor built every model's field, LOD levels and cluster meshes in its import worker at each open.
+
+- The tech demo ships its fields: 31 files, 1.07 MiB, made by `npm run mesh-fields -- <project>`
+  (`tools/build-mesh-fields.mjs`, the editor's own loader and writer run headless; `--check` fails if the editor would
+  build or write anything). The night city's are not shipped: they fit (1.73 MiB) but its generator rewrites
+  `LICENSES.md` and the sample would sit at its size tripwire.
+- Mesh fields and cluster meshes have project disk caches like LOD levels and lightmap UVs (`.myco/distance-field/`,
+  `.myco/clusters/`, keyed by content and builder version).
+- A load without the LOD levels its sidecar asks for and without a field builder (a headless World, a game run from
+  files) leaves the `.sdf` unread: its fields are keyed to the welded LOD0 that load doesn't have, and it used to say
+  the file was out of date.
+- A project that can't save (the installed editor's samples) keeps the four caches in the editor's own per-user
+  storage, under the same keys and bytes, within 512 MiB, least recently used out first (`importCacheStore.ts`). A
+  failing store degrades to the session's memory. Not run in a desktop or browser editor.
+
+**Gap 10: a cut is not a new layout.** A camera's plan held its own post effects, so a cut between the tech demo's
+cameras (two have depth of field) rebuilt the frame graph: the view was cleared until the new graph was ready, every
+history started again, and the many-lights view was made again.
+
+- A canvas view's plan has the image-only passes (depth of field, motion blur, bloom and its lens flare, chromatic
+  aberration, automatic exposure) when any camera of the World that could draw on the canvas has them, enabled or not
+  (`CameraView.planned`, gathered by the rig). The geometry pass, its blur velocity and the upscaler's guides follow
+  the same set, so the mesh passes don't change at a cut either.
+- The pass the drawing camera has off is switched off for the frame as data: depth of field, motion blur and
+  chromatic aberration copy their source through (Babylon's disabled pass); bloom, the lens flare and exposure's
+  metering draw nothing, and the finish pass leaves them out as it does without them.
+- Cost: every canvas camera pays for the set (its targets, and one full-screen copy per switched-off copying pass).
+
+**Gap 11: the editor's open order.** The editor started its engine, then opened the main scene, awaiting the scene's
+saved history in between: the scene view drew the empty World, which used up the first-frame holds (0120, 0818). The
+scene's skin, hair and glass, and then its decals, each changed the passes after frames were drawn, and everything
+compiled again (the owner's log, 2026-12-22). The scene is now opened before the engine starts. The pass-change warning
+no longer says "during play".
 
 ## Consequences
 
 **Positive**
 - On a tier with dynamic GI or many lights, the load warms the variants the scene draws, and the passes' first output
-  compiles nothing. Camera changes on such a tier compile nothing for these passes.
-- 0820 rule 2 (the passes in the mesh passes' key) now changes only when the plan does: a tier change, or a camera
-  that can't run the passes.
+  compiles nothing.
+- A cut between cameras that differ only in image-only effects rebuilds nothing, and every temporal pass knows it is a
+  cut.
+- A lit material's shader costs a fraction of the page-thread time it did, in the editor and in games.
+- The tech demo's models load without building fields; a saveable project builds fields and cluster meshes once.
 
 **Negative / costs**
-- **Not run on a GPU.** The binding of the placeholder with the passes compiled in was already used for one frame
-  when a camera lost a pass; it is now used for every frame until the first output.
+- **None of gaps 5, 8, 10 and 11 was run on a GPU or in the editor.** The riskiest part is gap 10's switched-off
+  passes: Babylon checks at build that a task's disabled pass has the same target (read, not run: a headless engine
+  can't allocate a graph's textures), the copies are assumed exact, and idle bloom and flare targets are assumed
+  harmless under Babylon's texture reuse.
 - Until a pass's first output, its camera's surfaces have no indirect light, or no local lights, from it. Behind a
-  loading screen that is covered. In editor play mode after the load's deadline, and for a camera that joins the views
-  in play (gap 8), it shows for the frames the pass needs.
+  loading screen that is covered; in editor play mode after the load's deadline it shows for the frames the pass needs.
 - A load on a tier with these passes waits for their kernels.
+- The remembered injected stages and stripped sources hold up to 64 stages' text each.
 
 ## Open questions
 
-- Gaps 6 to 9. For 6 and 9 the owner's measures from the tech demo decide the order.
-- Whether a camera's sweep (`sweepStale`) should keep its outputs for a few frames, so a cut back to it reads its last
-  lighting instead of black for a frame.
+- Gaps 12 to 16, in the order the owner's measures suggest.
+- Whether the browser editor computes the same mesh-field keys as the headless tool (the export already relies on it):
+  opening the tech demo as a folder project and seeing no `.sdf` change answers it.
+- Volumetric fog's history and the lens flares' occlusion smoothing don't take the cut signal yet.
+- The night city's `.sdf` files: its size tripwire and its `LICENSES.md` generator first.
 
 ## References
 
-- Code: `src/engine/render/babylon/giMaterial.ts` (`setGiPlanned`, `giOutputsPending`),
-  `src/engine/render/babylon/manyLightsMaterial.ts` (`setManyLightsPlanned`, `manyLightsOutputsPending`),
-  `src/engine/render/babylon/frameGraph.ts` (`planLighting`), `src/engine/render/babylon/giTask.ts`,
-  `src/engine/render/babylon/manyLightsTask.ts`, `src/engine/render/babylon/BabylonRenderer.ts` (`lightingReadiness`).
-- Tests: `src/engine/tests/giMaterial.test.ts`, `manyLightsMaterial.test.ts`, `babylonLighting.test.ts`.
+- Gap 5: `src/engine/render/babylon/giMaterial.ts` (`setGiPlanned`, `giOutputsPending`), `manyLightsMaterial.ts`
+  (`setManyLightsPlanned`, `manyLightsOutputsPending`), `frameGraph.ts` (`planLighting`), `giTask.ts`,
+  `manyLightsTask.ts`, `BabylonRenderer.ts` (`lightingReadiness`). Tests: `tests/giMaterial.test.ts`,
+  `tests/manyLightsMaterial.test.ts`, `tests/babylonLighting.test.ts`.
+- Gap 6: `patches/@babylonjs+core+9.32.0.patch` (`materialPluginManager.pure.js`, `webgpuShaderProcessorsWGSL.pure.js`).
+  Test: `tests/pluginInjectionCache.test.ts`.
+- Gaps 8 and 10: `src/engine/render/postEffects.ts` (`ImagePasses`), `passPlan.ts` (`planned`),
+  `babylon/cameraRig.ts`, `cameraView.ts` (`planned`, `cut`), `postChain.ts`, `autoExposure.ts`, `bloomPass.ts`,
+  `screenSpaceLensFlare.ts`, `screenSpacePasses.ts`, `gi/viewPass.ts`. Tests: `tests/cameraRig.test.ts`,
+  `tests/framePasses.test.ts`, `tests/passPlan.test.ts`, `tests/postEffects.test.ts`, `render/gi/create.test.ts`.
+- Gap 9: `src/editor/lodDiskCache.ts`, `src/editor/importCacheStore.ts`, `src/editor/main.tsx`, `src/engine/models/parse.ts`,
+  `tools/build-mesh-fields.mjs`, `samples/techdemo/models/*.sdf`. Tests: `src/editor/lodDiskCache.test.ts`, `src/editor/importCacheStore.test.ts`,
+  `tests/modelDistanceFields.test.ts`, `tests/techdemoMeshFields.test.ts`.
+- Gap 11: `src/editor/session.ts` (`loadProject`), `babylon/pipelineReadiness.ts` (`meshPasses`).

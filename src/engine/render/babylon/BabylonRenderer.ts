@@ -257,7 +257,7 @@ export class BabylonRenderer {
     };
     this.probes = new BabylonProbes(scene);
     this.renderTextures = new BabylonRenderTextures(scene);
-    this.cameras = new BabylonCameras({ scene, renderTextures: this.renderTextures, pixelGrid: () => this.pixelGrid(), sceneLayers: () => this.policy.sceneLayers });
+    this.cameras = new BabylonCameras({ scene, renderTextures: this.renderTextures, pixelGrid: () => this.pixelGrid(), sceneLayers: () => this.policy.sceneLayers, tier: () => Graphics.tier });
     this.materials = new BabylonMaterialLibrary(scene, {
       shared: this.graphShared,
       renderTexture: (path) => this.renderTextures.texture(path),
@@ -686,7 +686,7 @@ export class BabylonRenderer {
     // inset and probe captures draw as they always do), without its effects: the finish pass shows the count.
     const overdraw = this.policy.sceneView && this.policy.debugView === "overdraw" && first ? first : null;
     if (overdraw) {
-      views[0] = { ...overdraw, effects: null, overdraw: true };
+      views[0] = { ...overdraw, effects: null, planned: undefined, overdraw: true };
       // The grid and axes are Babylon line meshes, which can't write the view's encoding: left out (the next frame's view resets it).
       overdraw.camera.layerMask &= ~EDITOR_LAYER_MASK;
     }

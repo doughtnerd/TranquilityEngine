@@ -42,7 +42,7 @@ import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import type { CameraView } from "./cameraView";
 import { provideFramePasses, type FramePassContext, type FramePassTasks, type GiFramePasses } from "./framePasses";
 import type { GeometryHandles } from "./geometryPasses";
-import { giView, setGiView } from "./giMaterial";
+import { setGiView, type GiViewTextures } from "./giMaterial";
 import { sceneGiInUse } from "./giWorldTask";
 import { cameraJitter } from "./taaJitter";
 import type { ViewportScale } from "./viewportScale";
@@ -131,7 +131,11 @@ class GiTask extends FrameGraphTask {
   private readonly cuts = new CameraCutDetector();
   private readonly handles: readonly FrameGraphTextureHandle[];
   private readonly sources: (GpuTextureLike | null)[] = [null, null, null, null];
-  private outputsVersion = -1;
+  /**
+   * The gather's outputs as handed to the materials (`setGiView`), kept so a frame allocates nothing: the pass writes
+   * two pairs in turn (each the next frame's history), and makes new ones only for another size.
+   */
+  private readonly shown: GiViewTextures[] = [];
   private updated = false;
   private cut = true;
 
@@ -185,6 +189,7 @@ class GiTask extends FrameGraphTask {
     const projection = c.getProjectionMatrix();
     const p = c.globalPosition;
     const cuts = this.cuts;
+    if (v.cut) cuts.forget(); // ADR 0821: another camera draws the view, wherever it stands
     this.cut = cuts.step(p.x, p.y, p.z, view.m, projection.m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE, sceneOrigin(c.getScene())) || !this.updated;
     // ADR 0786 §3.2: last frame's view-projection in this frame's render space on a rebase frame (no reset).
     rebaseTransform(this.clip, 0, cuts.origin.dx, cuts.origin.dy, cuts.origin.dz);
@@ -249,13 +254,21 @@ class GiTask extends FrameGraphTask {
     this.debugImage = used.gi.debugImage(record.id);
     const scene = host.scene;
     const outputs = used.gi.outputs(record.id);
-    // Also when the camera's outputs were swept meanwhile (it skipped a frame): its draws read black without them.
-    if (outputs && (outputs.version !== this.outputsVersion || giView(scene, this.forCamera) === null)) {
-      this.outputsVersion = outputs.version;
-      setGiView(scene, this.forCamera, { diffuse: outputs.diffuse as BaseTexture, specular: outputs.specular as BaseTexture });
-    }
+    // Every frame the pass has outputs, whatever was handed over before (`setGiView` keeps what it already has): the
+    // camera's entry may have been swept meanwhile (it skipped a frame), and its draws read black without it.
+    if (outputs) setGiView(scene, this.forCamera, this.texturesOf(outputs.diffuse as BaseTexture, outputs.specular as BaseTexture));
     this.ranFrame = scene.getFrameId();
     record.ran = this.ranFrame;
+  }
+
+  /** The kept pair for these outputs. */
+  private texturesOf(diffuse: BaseTexture, specular: BaseTexture): GiViewTextures {
+    const shown = this.shown;
+    for (let i = 0; i < shown.length; i++) if (shown[i]!.diffuse === diffuse && shown[i]!.specular === specular) return shown[i]!;
+    if (shown.length >= 2) shown.length = 0; // other textures (another size): the old pairs are gone
+    const pair = { diffuse, specular };
+    shown.push(pair);
+    return pair;
   }
 
   /** The camera the task lights. */

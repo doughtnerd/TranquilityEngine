@@ -350,6 +350,7 @@ class ManyLightsTask extends FrameGraphTask {
     const s = this.state;
     const p = c.globalPosition;
     const cuts = this.cuts;
+    if (v.cut) cuts.forget(); // ADR 0821: another camera draws the view, wherever it stands
     s.cut = cuts.step(p.x, p.y, p.z, view.m, projection.m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE, sceneOrigin(c.getScene())) || !this.updated;
     // ADR 0786 §3.2: last frame's view-projection in this frame's render space on a rebase frame (no reset).
     rebaseTransform(this.clip, 0, cuts.origin.dx, cuts.origin.dy, cuts.origin.dz);

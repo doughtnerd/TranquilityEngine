@@ -157,6 +157,7 @@ export class BabylonScreenSpaceLensFlare {
   private readonly shape: [number, number, number, number] = [SSLF_DEFAULTS.startingPosition, SSLF_DEFAULTS.scale, 1, SSLF_DEFAULTS.vignette];
   private readonly tint: [number, number, number, number] = [1, 1, 1, 1];
   private auto = false;
+  private readonly task: FrameGraphExposedPostProcessTask;
 
   constructor(graph: FrameGraph, scene: Scene, o: ScreenSpaceLensFlareOptions) {
     const engine = scene.getEngine();
@@ -179,6 +180,8 @@ export class BabylonScreenSpaceLensFlare {
     task.sourceTexture = o.source;
     task.sourceSamplingMode = Constants.TEXTURE_BILINEAR_SAMPLINGMODE;
     task.targetTexture = target;
+    task.idleWhenDisabled = true; // the finish pass doesn't read the flare while it is off (`sslfMix.x`)
+    this.task = task;
     if (o.exposure) o.exposure.bindTo(task, SSLF_SHADER.samplers[0]);
     else task.onApplyObservable.add((effect: Effect) => effect.setTexture(SSLF_SHADER.samplers[0]!, o.placeholder()));
     task.onApplyObservable.add((effect: Effect) => {
@@ -190,6 +193,14 @@ export class BabylonScreenSpaceLensFlare {
     });
     graph.addTask(task);
     this.output = task.outputTexture;
+  }
+
+  /**
+   * ADR 0821: whether the pass runs this frame; off for a camera without the flare (or without bloom) whose view has the
+   * pass for another camera's sake, when the finish pass mustn't add it (`sslfMix.x` 0). Allocates nothing.
+   */
+  run(on: boolean): void {
+    this.task.disabled = !on;
   }
 
   /**

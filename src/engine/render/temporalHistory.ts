@@ -63,7 +63,10 @@ export class CameraCutDetector {
     rebaseTransform(this.view, 0, dx, dy, dz);
   }
 
-  /** Forget the last pose: the next `step` is a cut (the history was rebuilt). */
+  /**
+   * Forget the last pose: the next `step` is a cut. For a history that was rebuilt, and for a cut the pose can't show:
+   * another camera drawing the view (ADR 0821, `CameraView.cut`), which may stand where the last one did.
+   */
   forget(): void {
     this.seen = false;
   }

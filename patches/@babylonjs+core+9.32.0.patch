@@ -537,7 +537,7 @@ index cc6717c..45aa57c 100644
      // GLSL types
      bool: 1,
 diff --git a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
-index 53b08a8..cfb5b05 100644
+index 53b08a8..d1bceb9 100644
 --- a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
 +++ b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
 @@ -6,6 +6,7 @@ import { RemoveComments, InjectStartingAndEndingCode } from "../../Misc/codeStri
@@ -548,7 +548,7 @@ index 53b08a8..cfb5b05 100644
  const internalsVarName = "internals";
  const gpuTextureViewDimensionByWebGPUTextureFunction = {
      texture_1d: "1d" /* WebGPUConstants.TextureViewDimension.E1d */,
-@@ -26,6 +27,56 @@ const gpuTextureViewDimensionByWebGPUTextureFunction = {
+@@ -26,7 +27,61 @@ const gpuTextureViewDimensionByWebGPUTextureFunction = {
      texture_storage_3d: "3d" /* WebGPUConstants.TextureViewDimension.E3d */,
      texture_external: null,
  };
@@ -603,9 +603,14 @@ index 53b08a8..cfb5b05 100644
 +    return unused.size === 0 ? code : code.replace(declaration, (all, name) => (unused.has(name) ? "" : all));
 +}
  /** @internal */
++// Myco patch (ADR 0821): see `preProcessShaderCode`.
++const PreProcessed = new Map();
++const PreProcessedPure = new Map();
++const PreProcessedSize = 64;
  export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
      constructor() {
-@@ -65,6 +116,8 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+         super(...arguments);
+@@ -65,14 +120,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          this._varyingsWGSL = [];
          this._varyingNamesWGSL = [];
          this._stridedUniformArrays = [];
@@ -614,7 +619,28 @@ index 53b08a8..cfb5b05 100644
      }
      preProcessShaderCode(code) {
          // Same check as in webgpuShaderProcessorsGLSL to avoid same ubDelcaration to be injected twice.
-@@ -110,6 +163,32 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+         const ubDeclaration = this.pureMode
+             ? ""
+             : `struct ${WebGPUShaderProcessor.InternalsUBOName} {\n  yFactor_: f32,\n  textureOutputHeight_: f32,\n};\nvar<uniform> ${internalsVarName} : ${WebGPUShaderProcessor.InternalsUBOName};\n`;
++        // Myco patch (ADR 0821): a stage's source without its comments is remembered by the source (one string object
++        // in the shader store, hashed once): every effect of a shader stripped the same text again.
++        const memo = this.pureMode ? PreProcessedPure : PreProcessed;
++        const hit = memo.get(code);
++        if (hit !== undefined) {
++            return hit;
++        }
+         const alreadyInjected = code.indexOf(ubDeclaration) !== -1;
+-        return alreadyInjected ? code : ubDeclaration + RemoveComments(code);
++        const result = alreadyInjected ? code : ubDeclaration + RemoveComments(code);
++        memo.set(code, result);
++        if (memo.size > PreProcessedSize) {
++            memo.delete(memo.keys().next().value);
++        }
++        return result;
+     }
+     varyingCheck(varying) {
+         const regex = /(flat|linear|perspective)?\s*(center|centroid|sample)?\s*\bvarying\b/;
+@@ -110,6 +179,32 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          if (match !== null) {
              const attributeType = match[2];
              const name = match[1];
@@ -647,7 +673,7 @@ index 53b08a8..cfb5b05 100644
              const location = this._webgpuProcessingContext.getAttributeNextLocation(attributeType, this._getArraySize(name, attributeType, preProcessors)[2]);
              this._webgpuProcessingContext.availableAttributes[name] = location;
              this._webgpuProcessingContext.orderedAttributes[location] = name;
-@@ -298,9 +377,38 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -298,9 +393,38 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          vertexCode = this._processCustomBuffers(vertexCode, true);
          fragmentCode = this._processCustomBuffers(fragmentCode, false);
          // Builds the leftover UBOs.
@@ -686,7 +712,7 @@ index 53b08a8..cfb5b05 100644
          // Vertex code
          vertexCode = vertexCode.replace(/#define /g, "//#define ");
          vertexCode = this._processStridedUniformArrays(vertexCode);
-@@ -477,10 +585,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -477,10 +601,28 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          this._webgpuProcessingContext.vertexBufferKindToNumberOfComponents = {};
          return { vertexCode, fragmentCode };
      }
@@ -717,7 +743,7 @@ index 53b08a8..cfb5b05 100644
              const type = leftOverUniform.type.replace(/^(.*?)(<.*>)?$/, "$1");
              const size = WebGPUShaderProcessor.UniformSizes[type];
              if (leftOverUniform.length > 0) {
-@@ -503,10 +629,11 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -503,10 +645,11 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          }
          ubo += "};\n";
          ubo = `${stridedArrays}\n${ubo}`;
@@ -730,7 +756,7 @@ index 53b08a8..cfb5b05 100644
          const samplerRegexp = /var\s+(\w+Sampler)\s*:\s*(sampler|sampler_comparison)\s*;/gm;
          // eslint-disable-next-line no-constant-condition
          while (true) {
-@@ -596,4 +723,16 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
+@@ -596,4 +739,16 @@ export class WebGPUShaderProcessorWGSL extends WebGPUShaderProcessor {
          return code;
      }
  }
@@ -1083,6 +1109,104 @@ index 81218c3..b305e74 100644
  }
  /**
   * Prepares the uniforms and samplers list to be used in the effect (for a specific light)
+diff --git a/node_modules/@babylonjs/core/Materials/materialPluginManager.pure.js b/node_modules/@babylonjs/core/Materials/materialPluginManager.pure.js
+index 8fa3dcf..2bae464 100644
+--- a/node_modules/@babylonjs/core/Materials/materialPluginManager.pure.js
++++ b/node_modules/@babylonjs/core/Materials/materialPluginManager.pure.js
+@@ -285,12 +285,22 @@ export class MaterialPluginManager {
+             if (!points) {
+                 return code;
+             }
++            // Myco patch (ADR 0821): each plugin's code is asked for once a stage, not once a point (a plugin builds
++            // all its points' code at each call, and there are dozens of points and plugins), and the stage with the
++            // code injected is remembered by its inputs (see `InjectCache`).
++            const shaderLanguage = this._material.shaderLanguage;
++            const customCodes = [];
++            for (const plugin of this._activePlugins) {
++                customCodes.push(plugin.getCustomCode(shaderType, shaderLanguage));
++            }
++            const source = code;
++            const injections = [];
+             let processorOptions = null;
+-            for (let pointName in points) {
++            for (const pointName in points) {
+                 let injectedCode = "";
+-                for (const plugin of this._activePlugins) {
+-                    const shaderLanguage = this._material.shaderLanguage;
+-                    let customCode = plugin.getCustomCode(shaderType, shaderLanguage)?.[pointName];
++                for (let p = 0; p < this._activePlugins.length; p++) {
++                    const plugin = this._activePlugins[p];
++                    let customCode = customCodes[p]?.[pointName];
+                     if (!customCode) {
+                         continue;
+                     }
+@@ -319,6 +329,20 @@ export class MaterialPluginManager {
+                     injectedCode += customCode + "\n";
+                 }
+                 if (injectedCode.length > 0) {
++                    injections.push(pointName, injectedCode);
++                }
++            }
++            const injectKey = InjectKey(shaderType, source, injections);
++            const remembered = InjectCache.get(injectKey);
++            if (remembered !== undefined) {
++                InjectCache.delete(injectKey); // most recently used last
++                InjectCache.set(injectKey, remembered);
++                return remembered;
++            }
++            for (let i = 0; i < injections.length; i += 2) {
++                let pointName = injections[i];
++                const injectedCode = injections[i + 1];
++                {
+                     if (pointName.charAt(0) === "!") {
+                         // pointName is a regular expression
+                         pointName = pointName.substring(1);
+@@ -356,10 +380,45 @@ export class MaterialPluginManager {
+                     }
+                 }
+             }
++            InjectCache.set(injectKey, code);
++            if (InjectCache.size > InjectCacheSize) {
++                InjectCache.delete(InjectCache.keys().next().value);
++            }
+             return code;
+         };
+     }
+ }
++// Myco patch (ADR 0821): remember each stage's code with its plugins' code injected. The result depends only on the
++// stage's code (after the declarations above), the stage, and each point's injected code in order, yet every effect
++// redid it: with the engine's plugins, most of the time of creating a lit material's effect. A material's variants
++// share their code and their plugins' code and differ by defines, so there are few distinct inputs. The stage's code
++// is in the key as a number (`InjectSourceId`: V8 hashes a string once, and an include expansion is one string object).
++const InjectCache = new Map();
++const InjectCacheSize = 64;
++const InjectSources = new Map();
++let NextInjectSource = 0;
++function InjectSourceId(code) {
++    let id = InjectSources.get(code);
++    if (id === undefined) {
++        id = NextInjectSource++;
++        if (InjectSources.size >= InjectCacheSize) {
++            InjectSources.delete(InjectSources.keys().next().value);
++        }
++    }
++    else {
++        InjectSources.delete(code); // most recently used last
++    }
++    InjectSources.set(code, id);
++    return id;
++}
++function InjectKey(shaderType, code, injections) {
++    return shaderType + "\u0000" + InjectSourceId(code) + "\u0000" + injections.join("\u0000");
++}
++/** @internal Myco patch (ADR 0821): tests forget the remembered injected stages. */
++export function _ClearInjectCache() {
++    InjectCache.clear();
++    InjectSources.clear();
++}
+ /** Map a plugin class name to a #define name (used in the vertex/fragment shaders as a marker of the plugin usage) */
+ MaterialPluginManager._MaterialPluginClassToMainDefine = {};
+ MaterialPluginManager._MaterialPluginCounter = 0;
 diff --git a/node_modules/@babylonjs/core/Meshes/geometry.js b/node_modules/@babylonjs/core/Meshes/geometry.js
 index 89ded61..4c803fe 100644
 --- a/node_modules/@babylonjs/core/Meshes/geometry.js

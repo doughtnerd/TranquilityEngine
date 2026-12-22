@@ -242,8 +242,10 @@ export async function parseModel(path: string, url: string, settings: ImportSett
  */
 async function generated(path: string, data: ModelData, settings: ImportSettings, lods: LodHost | null, lightmapUvs: LightmapUvHost | null, generateUvs: boolean, clusters: ClusterHost | null, fields: DistanceFieldHost | null): Promise<ModelData> {
   const withLevels = await withLods(path, await withLightmapUvs(path, data, settings, lightmapUvs, generateUvs), settings, lods);
-  // ADR 0784 §1: from LOD0, as the export's bake and a game key them.
-  const withFields = await withDistanceFields(withLevels, settings.distanceField, fields, fieldStore(path));
+  // ADR 0784 §1: from LOD0, as the export's bake and a game key them. A load that has neither the levels its sidecar
+  // asks for nor a host to build fields (a headless world, a game run from its project's files) holds other vertices than
+  // the stored fields were built from: it leaves the file unread, and `withLods` has said that the levels are missing.
+  const withFields = settings.lod && !lods && !fields ? withLevels : await withDistanceFields(withLevels, settings.distanceField, fields, fieldStore(path));
   const withClusterMeshes = await withClusters(path, withFields, settings.clusters, clusters, warnOnce);
   return withImpostor(path, withClusterMeshes, settings, warnOnce); // ADR 0770: after the mesh levels, the last level
 }
