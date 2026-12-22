@@ -153,6 +153,13 @@ export class RenderFeatureSet {
     return this.slots.every((slot) => !slot.loading && (slot.feature?.settled?.() ?? true));
   }
 
+  /** Whether a lazy feature is loading: one a World's content needs, or one asked for (ADR 0818: the first frame waits for it). */
+  loading(): boolean {
+    const slots = this.slots;
+    for (let i = 0; i < slots.length; i++) if (slots[i]!.loading) return true;
+    return false;
+  }
+
   /** Whether a feature that holds a World's first frames (ADR 0120) is still loading. */
   holdingFirstFrame(): boolean {
     return this.slots.some((f) => f.loading && f.spec.holdsFirstFrame);

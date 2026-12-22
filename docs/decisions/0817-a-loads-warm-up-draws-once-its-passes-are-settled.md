@@ -1,7 +1,7 @@
 # 0817. A load's warm-up draws once its passes are settled
 
 - **Status:** Accepted (2026-12-22: under the owner's instruction in chat to follow Unreal's design here and build it,
-  and then to look into what 0816 left open)
+  and then to look into what 0816 left open); amended by 0818 (the World's first frame waits too, and the variant report is quiet during a load)
 - **Date:** 2026-12-22
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (amends 0080 and 0816 §6: when a load's warm-up starts to draw, and in what order)
