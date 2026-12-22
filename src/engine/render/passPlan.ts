@@ -6,7 +6,7 @@
  * (tone mapping, exposure, grading, the vignette, the LUT, each effect's strength) is a uniform or a
  * task property, updated each frame without a rebuild.
  */
-import { AO_SETTINGS, type PostEffects } from "./postEffects";
+import { AO_SETTINGS, type ImagePasses, type PostEffects } from "./postEffects";
 import { SSGI_SETTINGS } from "./ssgi";
 import { SSR_SETTINGS } from "./ssr";
 import { upscaleScale, type UpscaleMode } from "./upscaling";
@@ -376,6 +376,15 @@ export interface VolumetricLayout {
  * - `lensFlareOcclusion` runs after the half-res composite at internal resolution (it reads the geometry pass's depth,
  *   which it forces), `panini` and then `lensFlare` after motion blur, `sslf` right after `bloom` (only with bloom).
  * Without `features` nothing changes.
+ *
+ * ADR 0821 (a camera cut changes no pass): with `planned`, the image-only post passes (`ImagePasses`: `dof`,
+ * `motionBlur`, `bloom` and `sslf`, `ca`, `exposure`) are in the plan when the set has them or the camera does. The set
+ * is the view slot's: what any camera that could draw the view has on, so a cut between two of them keeps the plan, and
+ * with it everything those passes decide for the mesh passes (depth of field and motion blur force the geometry pass,
+ * motion blur its encoded motion target, either the upscaler's guides). The drawing camera's `effects` give the
+ * values, and a pass it has off is switched off for the frame as data (`babylon/postChain.ts`). None of these passes
+ * has a setting in the key, so the key is the same whichever camera draws. Without `planned` nothing changes. The other
+ * passes (ambient occlusion, the anti-aliasing mode, SSR, SSGI, Panini) are still the drawing camera's alone.
  */
 export function planCameraPasses(
   effects: PostEffects | null,
@@ -390,12 +399,19 @@ export function planCameraPasses(
   transmissive = false,
   upscale: UpscaleRequest | null = null,
   features: FeatureRequest | null = null,
+  planned: Readonly<ImagePasses> | null = null,
 ): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
   const taa = effects?.antialias === "taa";
   const upscaling = taa && upscale !== null;
   const velocity = needsVelocity(effects);
-  const motionBlur = !!effects?.motionBlur;
+  // ADR 0821: the image-only post passes, the slot's or the camera's own.
+  const depthOfField = !!effects?.depthOfField || !!planned?.depthOfField;
+  const motionBlur = !!effects?.motionBlur || !!planned?.motionBlur;
+  const bloom = !!effects?.bloom || !!planned?.bloom;
+  const sslf = bloom && (!!features?.sslf || !!planned?.sslf); // ADR 0785 §4.3: from bloom's mip
+  const chromaticAberration = !!effects?.chromaticAberration || !!planned?.chromaticAberration;
+  const autoExposure = !!effects?.autoExposure || !!planned?.autoExposure;
   const contact = Math.max(0, Math.floor(contactShadows));
   // ADR 0784 §8: dynamic GI's gather takes SSGI's job, and its traced reflections SSR's.
   const gi: GiPassPlan | null = taa && features?.gi ? { gather: features.gi.gather, reflections: features.gi.reflections } : null;
@@ -407,7 +423,7 @@ export function planCameraPasses(
   const dbuffer = features?.dbuffer ? { tint: features.dbuffer.tint } : null;
   const flares = !!features?.lensFlares;
   const manyLights: ManyLightsPlan | null = taa && features?.manyLights ? { quality: features.manyLights.quality, rg11b10: features.manyLights.rg11b10 } : null;
-  const geometry = !!manyLights || !!gi || sss > 0 || depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0 || !!dbuffer || flares;
+  const geometry = !!manyLights || !!gi || sss > 0 || depth || !!ao || depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0 || !!dbuffer || flares;
   const fxaa = effects?.antialias === "fxaa" || effects?.antialias === "smaa";
   const passes: PassKind[] = ["clear"];
   if (geometry) passes.push("geometry");
@@ -436,15 +452,15 @@ export function planCameraPasses(
   if (flares) passes.push("lensFlareOcclusion"); // ADR 0785 §4.2: the geometry pass's depth at internal resolution
   if (upscaling) passes.push("reactive", "upscale");
   else if (taa) passes.push("taa");
-  if (effects?.autoExposure) passes.push("exposure"); // ADR 0686: metered on the anti-aliased image, before the effects
+  if (autoExposure) passes.push("exposure"); // ADR 0686: metered on the anti-aliased image, before the effects
   if (ao) passes.push("ao");
-  if (effects?.depthOfField) passes.push("dof");
+  if (depthOfField) passes.push("dof");
   if (motionBlur) passes.push("motionBlur");
   if (features?.panini) passes.push("panini"); // ADR 0785 §4.1: after the passes that read rectilinear motion and depth
   if (flares) passes.push("lensFlare"); // after Panini, whose forward map moves them; before bloom, so they bloom
-  if (effects?.bloom) passes.push("bloom");
-  if (effects?.bloom && features?.sslf) passes.push("sslf"); // ADR 0785 §4.3: from bloom's mip, written for the finish pass
-  if (effects?.chromaticAberration) passes.push("ca");
+  if (bloom) passes.push("bloom");
+  if (sslf) passes.push("sslf"); // written for the finish pass
+  if (chromaticAberration) passes.push("ca");
   passes.push("finish");
   if (fxaa) passes.push("fxaa");
   const plan = {
@@ -460,7 +476,7 @@ export function planCameraPasses(
     contactShadows: contact,
     subsurface: sss,
     hairPrepass,
-    upscale: upscaling ? { mode: upscale.mode, maxScale: upscaleScale(upscale.mode), dynamic: upscale.dynamic, guides: !!effects?.depthOfField || motionBlur } : null,
+    upscale: upscaling ? { mode: upscale.mode, maxScale: upscaleScale(upscale.mode), dynamic: upscale.dynamic, guides: depthOfField || motionBlur } : null,
     split,
     decals: split && decals,
     transmissive,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultGraphics } from "../core/graphics";
-import { DEFAULT_SHARPENING, resolvePostEffects, resolveUpscale, type PostSettings } from "../render/postEffects";
+import { addImagePasses, clearImagePasses, DEFAULT_SHARPENING, noImagePasses, resolvePostEffects, resolveUpscale, type PostSettings } from "../render/postEffects";
 
 // Which post-processing runs for a camera (ADR 0051): the PostProcessing component's values filtered
 // by the active quality tier.
@@ -339,5 +339,58 @@ describe("temporal upscaling's request and sharpening (ADR 0780 §1.7)", () => {
     expect(resolvePostEffects(settings({ sharpening: 3 }), high!).composer?.sharpening).toBe(1);
     expect(resolvePostEffects(settings({ sharpening: -1 }), high!).composer?.sharpening).toBe(0);
     expect(resolvePostEffects(settings({ sharpening: NaN }), high!).composer?.sharpening).toBe(0.25);
+  });
+});
+
+describe("the image-only post passes a camera's settings turn on (ADR 0821)", () => {
+  const all = { bloom: true, depthOfField: true, motionBlur: true, chromaticAberration: true, exposureMode: "automatic" as const, screenSpaceLensFlare: true, sslfIntensity: 1 };
+  const [, , , ultra] = defaultGraphics().tiers;
+  const of = (s: PostSettings | null, tier: typeof high) => {
+    const set = noImagePasses();
+    addImagePasses(set, s, tier);
+    return set;
+  };
+
+  it("are the ones resolvePostEffects runs, for every setting and tier", () => {
+    const cases: PostSettings[] = [
+      settings(),
+      settings(all),
+      settings({ ...all, enabled: false }),
+      settings({ bloom: true }),
+      settings({ depthOfField: true }),
+      settings({ motionBlur: true }),
+      settings({ motionBlur: true, motionBlurIntensity: 0 }),
+      settings({ chromaticAberration: true }),
+      settings({ exposureMode: "automatic" }),
+      settings({ exposureMode: "physical" }),
+      settings({ screenSpaceLensFlare: true }), // no bloom: no flare
+      settings({ bloom: true, screenSpaceLensFlare: true, sslfIntensity: 0 }),
+      settings({ bloom: true, screenSpaceLensFlare: true }),
+    ];
+    for (const tier of [low!, medium!, high!, ultra!, highMsaa]) {
+      for (const s of cases) {
+        const e = resolvePostEffects(s, tier).composer;
+        expect(of(s, tier)).toEqual({
+          depthOfField: !!e?.depthOfField,
+          motionBlur: !!e?.motionBlur,
+          bloom: !!e?.bloom,
+          sslf: !!e?.sslf,
+          chromaticAberration: !!e?.chromaticAberration,
+          autoExposure: !!e?.autoExposure,
+        });
+      }
+    }
+    expect(of(settings(all), ultra!)).toEqual({ depthOfField: true, motionBlur: true, bloom: true, sslf: true, chromaticAberration: true, autoExposure: true });
+  });
+
+  it("are none without a component, and add up over several cameras' settings until cleared", () => {
+    expect(of(null, high!)).toEqual(noImagePasses());
+    const set = noImagePasses();
+    addImagePasses(set, settings({ bloom: true }), high!);
+    addImagePasses(set, settings({ depthOfField: true }), high!);
+    addImagePasses(set, null, high!);
+    expect(set).toEqual({ ...noImagePasses(), bloom: true, depthOfField: true });
+    clearImagePasses(set);
+    expect(set).toEqual(noImagePasses());
   });
 });

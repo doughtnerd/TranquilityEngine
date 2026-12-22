@@ -289,8 +289,10 @@ export class GiViewPass {
     u[GI_VIEW.FLAGS] = flags;
     const g = this.rules.gather, r = this.rules.reflections;
     u[GI_VIEW.PROBE_RAYS] = g ? Math.round(64 * g.directionShare) : 0;
-    // No colour history yet: no screen trace (the field answers from the probe).
-    u[GI_VIEW.SCREEN_STEPS] = g && v.sceneColorHistory ? g.screenSteps : 0;
+    // No screen trace (the field answers from the probe) without a colour history, and on a reset frame: the history
+    // then holds another view's image (a camera cut, ADR 0821) or the view at another size, and last frame's world to
+    // clip, which finds a hit in it, isn't that image's.
+    u[GI_VIEW.SCREEN_STEPS] = g && v.sceneColorHistory && !reset ? g.screenSteps : 0;
     f[GI_VIEW.PROBE_TRACE_DISTANCE] = g ? g.probeTraceDistance : 0;
     // Without traced reflections nothing is traced at any roughness: the gather's texel lobe answers every pixel.
     f[GI_VIEW.MAX_ROUGHNESS] = r ? r.maxRoughnessToTrace : 0.4;

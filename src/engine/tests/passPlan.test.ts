@@ -2,7 +2,7 @@
 // only from those passes, so a value that is a uniform never rebuilds the frame graph.
 import { describe, expect, it } from "vitest";
 import { meshPassesKey, needsVelocity, planCameraPasses, planPlanarView, type FeatureRequest } from "../render/passPlan";
-import type { PostEffects } from "../render/postEffects";
+import { noImagePasses, type ImagePasses, type PostEffects } from "../render/postEffects";
 
 const effects = (over: Partial<PostEffects> = {}): PostEffects => ({
   toneMapping: "agx",
@@ -610,5 +610,64 @@ describe("dynamic GI's passes (ADR 0784 §8, T40)", () => {
     ]);
     expect(keys.size).toBe(5);
     expect(plan(taa, { gather: "adaptiveProbes", reflections: "quarter" }).key).toContain("gi(adaptiveProbes) giReflections(quarter)");
+  });
+});
+
+describe("a view slot's image-only post passes (ADR 0821: a camera cut changes no pass)", () => {
+  const blur = { intensity: 0.5, samples: 16 };
+  const auto = { minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1, metering: "centerWeighted" as const };
+  const set = (over: Partial<ImagePasses> = {}): ImagePasses => ({ ...noImagePasses(), ...over });
+  const slot = (e: PostEffects | null, planned: ImagePasses | null, o: { upscale?: boolean; features?: FeatureRequest | null } = {}) =>
+    planCameraPasses(e, false, null, false, null, 0, 0, false, false, false, o.upscale ? { mode: "quality", dynamic: false } : null, o.features ?? null, planned);
+
+  it("are in the plan when any camera of the slot has them, whichever camera draws: a cut keeps the key and the mesh passes", () => {
+    const shots = set({ depthOfField: true, bloom: true, autoExposure: true });
+    const wide = slot(effects({ antialias: "taa" }), shots); // the camera without them
+    const close = slot(effects({ antialias: "taa", depthOfField: dof, bloom, autoExposure: auto }), shots);
+    expect(wide.passes).toEqual(["clear", "geometry", "render", "taa", "exposure", "dof", "bloom", "finish"]);
+    expect(wide.passes).toEqual(close.passes);
+    expect(wide.key).toBe(close.key);
+    expect(meshPassesKey(wide)).toBe(meshPassesKey(close));
+    // A camera with no effects at all (no composer) in the same slot.
+    const msaa = set({ depthOfField: true, chromaticAberration: true });
+    expect(slot(null, msaa).key).toBe(slot(effects({ depthOfField: dof, chromaticAberration: { amount: 0.002 } }), msaa).key);
+    expect(slot(null, msaa).passes).toEqual(["clear", "geometry", "render", "dof", "ca", "finish"]);
+  });
+
+  it("decide what the mesh passes write with them: the geometry pass, the blur's motion target, the upscaler's guides", () => {
+    const shots = set({ motionBlur: true });
+    const still = slot(effects({ antialias: "taa" }), shots, { upscale: true });
+    const moving = slot(effects({ antialias: "taa", motionBlur: blur }), shots, { upscale: true });
+    expect(still.geometry).toEqual(moving.geometry);
+    expect(still.geometry?.blurVelocity).toBe(true);
+    expect(still.upscale?.guides).toBe(true);
+    expect(still.key).toBe(moving.key);
+    expect(meshPassesKey(still)).toBe(meshPassesKey(moving));
+    // Depth of field alone forces the geometry pass and the guides for a camera without it.
+    const focus = slot(effects({ antialias: "taa" }), set({ depthOfField: true }), { upscale: true });
+    expect(focus.upscale?.guides).toBe(true);
+    expect(slot(null, set({ depthOfField: true })).geometry).not.toBeNull();
+  });
+
+  it("plan the screen-space lens flare with the slot's bloom", () => {
+    const shots = set({ bloom: true, sslf: true });
+    const without = slot(effects(), shots);
+    expect(without.passes).toEqual(["clear", "render", "bloom", "sslf", "finish"]);
+    expect(without.key).toBe(slot(effects({ bloom }), shots, { features: { sslf: true } }).key);
+    expect(slot(effects(), set({ sslf: true })).passes).not.toContain("sslf"); // never without bloom
+  });
+
+  it("never lack a pass the drawing camera has, and without a set are the camera's own (as before)", () => {
+    expect(slot(effects({ bloom, depthOfField: dof }), set({ bloom: true })).passes).toEqual(["clear", "geometry", "render", "dof", "bloom", "finish"]);
+    for (const e of [null, effects(), effects({ antialias: "taa", bloom, depthOfField: dof, motionBlur: blur, chromaticAberration: { amount: 0.002 }, autoExposure: auto })]) {
+      expect(slot(e, null).key).toBe(planCameraPasses(e).key);
+      expect(slot(e, set()).key).toBe(planCameraPasses(e).key);
+    }
+  });
+
+  it("leave the passes outside the set to the camera: ambient occlusion and screen-space reflections still change the key", () => {
+    const shots = set({ bloom: true });
+    expect(slot(effects({ ambientOcclusion: ao() }), shots).key).not.toBe(slot(effects(), shots).key);
+    expect(slot(effects({ ssr: { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" } }), shots).key).not.toBe(slot(effects(), shots).key);
   });
 });
