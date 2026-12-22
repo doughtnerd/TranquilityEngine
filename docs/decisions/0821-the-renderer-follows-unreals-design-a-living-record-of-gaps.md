@@ -379,6 +379,17 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   second session compiles them all again, so nothing below the page keeps them either. The list decides when a
   pipeline is asked for, not how long it takes: it stays, for the count it gives a loading screen and for pipelines a
   warm-up can't find, and the time has to come out of the compiles themselves.
+- *What keeps compiled pipelines below the page* (Chromium and Dawn sources, read 2026-12-22; Edge's WebView2 is
+  taken to match). Dawn keeps a blob cache on disk (`DawnWebGPUCache` in the WebView's profile folder), on by default
+  on Windows: each shader module's parse result, each stage's compiled bytecode and each D3D12 pipeline's cached blob,
+  keyed by Dawn's version, the adapter and the page's origin. Its limit is 6 MiB, on disk and in the GPU process's
+  memory, from the same default as the GL program cache. A tier of the tech demo makes some 400 pipelines from
+  shaders of 55 to 100 kB, which can't fit, so a second session compiles what the first did. The switch
+  `--gpu-disk-cache-size-kb` raises the disk limit; whether it reaches the GPU process's own limit wasn't found in
+  the source and isn't tested. Asynchronous pipeline compiles run on worker threads; making a shader module (parse,
+  validate, reflect) runs on the GPU process's one command thread, which fits pipelines finishing one after another.
+  Not changed here: the switch is a WebView2 argument Microsoft doesn't support for production, every window of an
+  app must pass the same arguments, and the owner can try it with an environment variable before it is built in.
 - *The townsperson's program* is its shadow map's: it was drawn once with Babylon's `shadowMap` shader and later with
   ours (`mycoShadowMap`, `lodFadeShadows.ts`), so some shadow generator draws casters before or without the fade's
   variant, and each caster's shadow program can be made twice.
@@ -446,6 +457,10 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   shader code store holds in another form.
 - Which part of the renderer's sync takes 110 ms in one frame of five (the next reading names it), and whether those
   frames are the garbage collector's.
+- Whether a larger Dawn blob cache (`--gpu-disk-cache-size-kb`, tried through `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`)
+  makes a second session's waits short, and if so, building it into the editor's and an exported game's windows.
+- Whether the list's own shader modules (made from kept code for the pipelines it makes ahead) are parsed a second
+  time when the renderer makes the same modules: the change to Low took longer with the list than before it.
 - Which shadow generator draws casters with Babylon's `shadowMap` where the others use `mycoShadowMap`.
 - Why a tier change during the tour leaves the interiors' probe copies unwarmed (`…:probe` variants compiled at the
   harbour master's, the tavern, the shop and the gallery), where a run started on Low warms them.
