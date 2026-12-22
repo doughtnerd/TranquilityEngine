@@ -6,4 +6,4 @@
  *
  * `tests/shaderConversion.test.ts` works both out again and fails with the value to put here when either changed.
  */
-export const SHADER_CONVERSION = "9.32.0+3275fe0bb29b";
+export const SHADER_CONVERSION = "9.32.0+9a358b8ea917";

@@ -788,7 +788,7 @@ index ec0fd88..7910a7d 100644
   * Method called to create the default rescale post process on each engine.
   */
 diff --git a/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js b/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
-index 8a06451..dd0e4f9 100644
+index 8a06451..2446586 100644
 --- a/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
 +++ b/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
 @@ -1425,7 +1425,9 @@ export class WebGPUEngine extends ThinWebGPUEngine {
@@ -802,43 +802,20 @@ index 8a06451..dd0e4f9 100644
          return dataBuffer;
      }
      /**
-@@ -2580,7 +2582,34 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+@@ -2580,7 +2582,11 @@ export class WebGPUEngine extends ThinWebGPUEngine {
                  ? "clear" /* WebGPUConstants.LoadOp.Clear */
                  : "load" /* WebGPUConstants.LoadOp.Load */;
          this._mainRenderPassWrapper.renderPassDescriptor.occlusionQuerySet = this._occlusionQuery?.hasQueries ? this._occlusionQuery.querySet : undefined;
 -        const swapChainTexture = this._context.getCurrentTexture();
-+        // Myco patch (ADR 0821, gap 17): while `_mycoOffCanvas` is set, the main pass draws into a texture like the
-+        // canvas's (format, size, usage) in its place. The canvas's own texture isn't taken, so the canvas keeps the
-+        // image it shows while whole frames are drawn (the frames that compile a new quality tier's pipelines).
-+        let swapChainTexture;
-+        if (this._mycoOffCanvas) {
-+            const extent = this._mainTextureExtends;
-+            let standIn = this._mycoOffCanvasTexture;
-+            if (!standIn || standIn.width !== extent.width || standIn.height !== extent.height || standIn.format !== this._options.swapChainFormat) {
-+                standIn?.destroy();
-+                standIn = this._mycoOffCanvasTexture = this._device.createTexture({
-+                    label: `Texture_MainColor_${extent.width}x${extent.height}_offCanvas`,
-+                    size: { width: extent.width, height: extent.height, depthOrArrayLayers: 1 },
-+                    mipLevelCount: 1,
-+                    sampleCount: 1,
-+                    dimension: "2d" /* WebGPUConstants.TextureDimension.E2d */,
-+                    format: this._options.swapChainFormat,
-+                    usage: 16 /* WebGPUConstants.TextureUsage.RenderAttachment */ | 1 /* WebGPUConstants.TextureUsage.CopySrc */,
-+                });
-+            }
-+            swapChainTexture = standIn;
-+        }
-+        else {
-+            if (this._mycoOffCanvasTexture) {
-+                this._mycoOffCanvasTexture.destroy(); // the frames that drew into it were submitted when they ended
-+                this._mycoOffCanvasTexture = null;
-+            }
-+            swapChainTexture = this._context.getCurrentTexture();
-+        }
++        // Myco patch (ADR 0821, gap 17): while `_mycoMainTarget` holds a texture (the canvas's format and size), the
++        // main pass draws into it in the canvas's place, and the canvas's own texture isn't taken. `_mycoMainDrawn`
++        // says what the frame's main pass drew into, for the renderer's copy of the shown picture (`canvasCover.ts`).
++        const swapChainTexture = this._mycoMainTarget ?? this._context.getCurrentTexture();
++        this._mycoMainDrawn = swapChainTexture;
          this._mainRenderPassWrapper.colorAttachmentGPUTextures[0].set(swapChainTexture);
          // Resolve in case of MSAA
          if (this._options.antialias) {
-@@ -2890,6 +2919,22 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+@@ -2890,6 +2896,22 @@ export class WebGPUEngine extends ThinWebGPUEngine {
              }
              this.bindUniformBufferBase(webgpuPipelineContext.uniformBuffer.getBuffer(), 0, WebGPUShaderProcessor.LeftOvertUBOName);
          }
@@ -861,7 +838,7 @@ index 8a06451..dd0e4f9 100644
          if (this._snapshotRendering.play) {
              this._reportDrawCall();
              return;
-@@ -2952,7 +2997,8 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+@@ -2952,7 +2974,8 @@ export class WebGPUEngine extends ThinWebGPUEngine {
              const vertexBuffer = vertexBuffers[index];
              const buffer = vertexBuffer.effectiveBuffer;
              if (buffer) {
@@ -871,7 +848,7 @@ index 8a06451..dd0e4f9 100644
              }
          }
          // bind bind groups
-@@ -2964,10 +3010,10 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+@@ -2964,10 +2987,10 @@ export class WebGPUEngine extends ThinWebGPUEngine {
          if ((nonCompatMode || this._currentDrawContext._enableIndirectDrawInCompatMode) && this._currentDrawContext.indirectDrawBuffer) {
              this._currentDrawContext.setIndirectData(count, instancesCount || 1, start);
              if (drawType === 0) {
@@ -884,14 +861,6 @@ index 8a06451..dd0e4f9 100644
              }
          }
          else if (drawType === 0) {
-@@ -3093,6 +3139,7 @@ export class WebGPUEngine extends ThinWebGPUEngine {
-         this.hideLoadingUI?.();
-         this._timestampQuery.dispose();
-         this._mainTexture?.destroy();
-+        this._mycoOffCanvasTexture?.destroy(); // Myco patch (ADR 0821, gap 17)
-         this._depthTexture?.destroy();
-         this._textureHelper.destroyDeferredTextures();
-         this._bufferManager.destroyDeferredBuffers();
 diff --git a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js b/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js
 index 4e54dfc..54c66d4 100644
 --- a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js

@@ -234,6 +234,26 @@ describe("a quality change's readiness on Babylon (ADR 0821, gap 17)", () => {
     Graphics.upscaling = null;
   });
 
+  it("waits for the frame graph to be built in the new tier's passes, and says how long the change took", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    frame();
+    Graphics._apply(tiers()[0]);
+    let done = false;
+    void ask()!.then(() => (done = true));
+    const building = () => readiness.drawFrame(true, () => false, () => true); // a rebuild's frame: the graph didn't run
+    for (let i = 0; i < 4; i++) {
+      building();
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(done).toBe(false);
+    frame();
+    frame();
+    frame();
+    await settle();
+    expect(done).toBe(true);
+    expect(info).toHaveBeenCalledWith(expect.stringMatching(/test quality change was ready in \d+\.\d s: \d+ frame\(s\) drawn/));
+  });
+
   it("waits for the new tier's lighting", async () => {
     frame();
     Graphics._apply(tiers()[0]);
