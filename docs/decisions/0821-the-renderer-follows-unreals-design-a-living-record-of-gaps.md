@@ -392,7 +392,7 @@ aren't the same count, so each row below is against the same counter.
 | Gap 22 as first built | 294 | 40 | 7,200 to 8,300 |
 | With the two changes below | 245 | 0.5 | not comparable (a shader store was writing) |
 
-The 40 were trails whose point count changes every frame (three in the title): ten new views of kept room a sync
+The 40 were trails whose point count changes every frame (about three a frame, going by the counts): ten new views of kept room a sync
 each, a new padded index array, and Babylon's copy of it. Two changes took them out:
 
 - *A count that comes back finds its array.* `ReusedFloats.sized` keeps the arrays of the last four lengths asked
