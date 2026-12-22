@@ -608,7 +608,7 @@ export interface WarmRecordSink {
 export class VariantReport {
   private readonly known = new WeakSet<Effect>();
   /** The known effects' defines per material name, to say what a new variant changed against the nearest of them. */
-  private readonly byMaterial = new Map<string, string[]>();
+  private readonly byMaterial = new Map<string, Set<string>>();
   private readonly warnOnce = onceWarner();
   private grew = false;
   private quietUntil = 0;
@@ -673,14 +673,19 @@ export class VariantReport {
   }
 
   private check(effect: Effect, material: string, drawn: AbstractMesh, silent: boolean, drawnWith: BabylonMaterial | null): void {
-    if (this.known.has(effect)) return;
-    this.known.add(effect);
     const seen = this.byMaterial.get(material);
+    if (this.known.has(effect)) {
+      // Materials with the same switches share one effect: each of them has drawn with it, not only the first looked at.
+      if (seen) seen.add(effect.defines);
+      else this.byMaterial.set(material, new Set([effect.defines]));
+      return;
+    }
+    this.known.add(effect);
     // Worked out before this effect joins the known ones, and only for a draw that's reported.
     const reported = !silent && !drawn.name.startsWith(WARM_PREFIX);
     const change = !reported ? "" : seen ? definesChange(seen, effect.defines) : "not warmed up";
-    if (seen) seen.push(effect.defines);
-    else this.byMaterial.set(material, [effect.defines]);
+    if (seen) seen.add(effect.defines);
+    else this.byMaterial.set(material, new Set([effect.defines]));
     if (!reported) return;
     const described = this.describe(drawn);
     if (!described) return; // not content (editor helpers)
@@ -724,7 +729,7 @@ const CHANGE_LIMIT = 8;
  * The defines `next` adds and removes against the nearest of `known` (the one differing in the fewest defines; of
  * equals, the one seen last), briefly.
  */
-function definesChange(known: readonly string[], next: string): string {
+function definesChange(known: Iterable<string>, next: string): string {
   const lines = (s: string) => new Set(s.split("\n").map((l) => l.replace("#define ", "").trim()).filter(Boolean));
   const b = lines(next);
   let added: string[] = [];
