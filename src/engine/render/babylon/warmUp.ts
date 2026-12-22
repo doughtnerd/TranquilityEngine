@@ -110,7 +110,8 @@ export interface WarmCustom {
 /** A queued warm item. */
 export type WarmItem = WarmMesh | WarmCustom;
 
-const isCustom = (w: WarmItem): w is WarmCustom => typeof (w as WarmCustom).build === "function";
+/** @internal Whether `w` is an item a feature builds itself (a decal batch, a particle draw, a skinned mesh), not a mesh the warmer makes. */
+export const isCustom = (w: WarmItem): w is WarmCustom => typeof (w as WarmCustom).build === "function";
 
 /** What a warm item draws, so warming it again (another load, `rewarm`) is recognised: a custom item's key, a mesh's layout. */
 const warmKey = (w: WarmItem): string => (isCustom(w) ? w.key : `mesh|${w.mesh}|${w.material}|${w.materials?.join(",") ?? ""}|${w.castShadows}|${w.receiveShadows}|${w.lightmapped ?? ""}|${w.lightmapScale ?? ""}`);
@@ -232,6 +233,8 @@ interface Batch {
   readyFrames: number;
   /** Queued items it took (its meshes and parts may be more): units of ADR 0616's shaders phase. */
   items: number;
+  /** The queued items it took: `rewarm` leaves them out while the batch hasn't drawn (ADR 0817). */
+  sources: WarmItem[];
   /** Whether it draws the extra variants of items drawn before (ADR 0698 §4), which nothing waits for. */
   background: boolean;
   /** `effectMs()` when the batch was built, and how many meshes it was meant to take. */
@@ -325,7 +328,9 @@ export class PipelineWarmer {
    * so far again, so the new variants compile now rather than as each mesh comes into view (ADR 0080).
    */
   rewarm(): Promise<void> {
-    const all = [...this.history.values()].filter((m) => !this.queue.includes(m));
+    // ADR 0817: a batch placed and not yet drawn was never drawn under the old passes: it draws once, under the new.
+    const undrawn = this.batch && !this.batch.background && this.batch.frames === 0 ? this.batch.sources : null;
+    const all = [...this.history.values()].filter((m) => !this.queue.includes(m) && !undrawn?.includes(m));
     return all.length ? this.add(all) : Promise.resolve();
   }
 
@@ -419,7 +424,7 @@ export class PipelineWarmer {
 
   /** A batch from the queue, or (`background`) from the meshes waiting for their extra variants. */
   private build(camera: Camera, background: boolean): Batch {
-    const b: Batch = { meshes: [], parts: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, items: 0, background, effectStart: this.deps.effectMs?.() ?? 0, size: background ? Math.min(this.size, BACKGROUND_BATCH) : this.loadBatches ? LOAD_BATCH : this.size };
+    const b: Batch = { meshes: [], parts: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, items: 0, sources: [], background, effectStart: this.deps.effectMs?.() ?? 0, size: background ? Math.min(this.size, BACKGROUND_BATCH) : this.loadBatches ? LOAD_BATCH : this.size };
     const from: WarmItem[] = background ? this.background : this.queue;
     const forward = camera.getDirection(Vector3.Forward(this.deps.scene.useRightHandedSystem));
     const at = camera.globalPosition.add(forward.scale(Math.max(camera.minZ, 0.01) * 4));
@@ -446,6 +451,7 @@ export class PipelineWarmer {
         }
         this.retries.delete(w);
         b.items++;
+        b.sources.push(w);
         for (const m of parts.meshes) {
           this.own(m, "_draw");
           markWarmDraw(m);
@@ -465,6 +471,7 @@ export class PipelineWarmer {
       }
       this.retries.delete(w);
       b.items++;
+      b.sources.push(w);
       if (!background) this.background.push(w); // its extra variants, later
       const mats = this.deps.materials;
       const base = w.material ? mats.material(w.material) : null;

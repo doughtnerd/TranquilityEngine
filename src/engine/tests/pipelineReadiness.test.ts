@@ -8,7 +8,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, Graphics, SceneManager } from "../index";
 import { AsyncPipelines } from "../render/babylon/asyncPipelines";
 import { PipelineReadiness } from "../render/babylon/pipelineReadiness";
@@ -90,7 +90,7 @@ describe("pipeline readiness (ADR 0080, 0120, 0240)", () => {
     const done = readiness.warm([], [later]).then(() => (resolved = true));
     give([CUBE]); // a lazy feature's items, once it loaded
     await later;
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0)); // queued once every feature has loaded
     readiness.beforeFrame(camera, []);
     expect(warmMeshes()).toHaveLength(1);
     expect(resolved).toBe(false);
@@ -133,6 +133,87 @@ describe("pipeline readiness (ADR 0080, 0120, 0240)", () => {
     readiness.meshPasses("geometry(depth,normals,velocity) render");
     readiness.beforeFrame(camera, []);
     expect(warmMeshes()).toHaveLength(0);
+  });
+
+  it("holds a warm-up's draws until its lazy features have loaded, and stays busy meanwhile: the passes are settled before the first draw (ADR 0817)", async () => {
+    await drawUntilWarmed(1); // a frame was drawn
+    let give!: (items: WarmMesh[] | null) => void;
+    const later = new Promise<WarmMesh[] | null>((r) => (give = r));
+    void readiness.warm([CUBE], [later]);
+    readiness.beforeFrame(camera, []);
+    expect(warmMeshes()).toHaveLength(0); // nothing drawn under passes a feature may still change
+    let ready = false;
+    void readiness.ready({ what: "the load", deadlineAt: Date.now() + 60_000, lighting: false }).then(() => (ready = true));
+    readiness.drawFrame(true, () => (scene.render(), true), () => true);
+    readiness.afterFrame();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(ready).toBe(false); // the shaders phase isn't over before its draws were queued
+    give(null); // the feature loaded with nothing to warm
+    await later;
+    await new Promise((r) => setTimeout(r, 0));
+    readiness.beforeFrame(camera, []);
+    expect(warmMeshes()).toHaveLength(1);
+    await drawUntilWarmed();
+    for (let i = 0; i < 20 && !ready; i++) {
+      readiness.beforeFrame(camera, []);
+      readiness.drawFrame(true, () => (scene.render(), true), () => true);
+      readiness.afterFrame();
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    expect(ready).toBe(true);
+  });
+
+  it("builds features' items before meshes: what can change the passes is in the first batch (ADR 0817)", async () => {
+    await drawUntilWarmed(1);
+    const built: string[] = [];
+    const custom = { key: "feature-item", build: () => (built.push("feature"), { meshes: [], ready: () => true, dispose: () => {} }) };
+    const many = Array.from({ length: 40 }, (_, i): WarmMesh => ({ ...CUBE, material: `m${i}.material.json` }));
+    void readiness.warm([...many, custom]);
+    readiness.beforeFrame(camera, []);
+    expect(built).toEqual(["feature"]); // in the first batch, though queued after more meshes than a batch takes
+  });
+
+  it("doesn't draw a batch twice when the passes change before it first drew (ADR 0817)", async () => {
+    let builds = 0;
+    const item = { key: "item", build: () => (builds++, { meshes: [], ready: () => true, dispose: () => {} }) };
+    const frame = () => {
+      readiness.drawFrame(true, () => (scene.render(), true), () => true);
+      readiness.afterFrame();
+    };
+    readiness.meshPasses("geometry(depth) render");
+    void readiness.warm([item]);
+    readiness.beforeFrame(camera, []); // the batch is placed; this frame rebuilds the graph instead of drawing it
+    readiness.meshPasses("geometry(depth,normals) dbuffer render");
+    for (let i = 0; i < 6; i++) {
+      readiness.beforeFrame(camera, []);
+      frame();
+    }
+    expect(builds).toBe(1); // drawn once, under the new passes
+    readiness.meshPasses("geometry(depth) render"); // after it drew: again
+    for (let i = 0; i < 6; i++) {
+      readiness.beforeFrame(camera, []);
+      frame();
+    }
+    expect(builds).toBe(2);
+  });
+
+  it("says what the shaders phase got done when the load's deadline ends it: where the time went", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const frame = () => {
+        readiness.beforeFrame(camera, []);
+        readiness.drawFrame(true, () => (scene.render(), true), () => true);
+        readiness.afterFrame();
+      };
+      frame(); // frames are being drawn
+      void readiness.warm([CUBE], [], () => {}); // a load's warm-up: the phase is measured from here
+      frame();
+      await readiness.ready({ what: "the load", deadlineAt: Date.now() - 1, lighting: true });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]![0]).toMatch(/still waiting on 1 warm-up draw\(s\) \(in [\d.]+ s so far: 1 frame\(s\) drawn, \d+ shader\(s\) made in \d+ ms, 0 pipeline\(s\) compiled\)/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("warms again when more probes have captured, not for the same count", async () => {
