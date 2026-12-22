@@ -1,6 +1,6 @@
 // ADR 0396: ribbon geometry is pure, so it's tested on plain arrays.
 import { describe, expect, it } from "vitest";
-import { buildRibbon } from "./ribbon";
+import { buildRibbon, RibbonBuffers, type RibbonInput, type RibbonMesh } from "./ribbon";
 
 const pts = (...p: number[][]) => p.flat();
 const widths = (n: number, hw = 0.5) => new Float32Array(n).fill(hw);
@@ -82,5 +82,45 @@ describe("ribbon geometry (ADR 0396)", () => {
     expect(Array.from(a.colors!)).toEqual([1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0.5, 0, 0, 1, 0.5]);
     const b = buildRibbon({ points: pts([5, 5, 5], [6, 6, 6]), halfWidths: widths(2), colors: null })!;
     expect(b.indices).toBe(a.indices);
+  });
+});
+
+describe("a ribbon built into kept buffers (ADR 0821 gap 22)", () => {
+  /** The ribbon's numbers, copied out (the next build into the same buffers writes over them). */
+  const numbers = (r: RibbonMesh) => ({
+    positions: Array.from(r.positions),
+    uvs: Array.from(r.uvs),
+    colors: r.colors && Array.from(r.colors),
+    indices: Array.from(r.indices),
+    normals: r.normals && Array.from(r.normals),
+    tangents: r.ribbon && Array.from(r.ribbon.tangents),
+    extents: r.ribbon && Array.from(r.ribbon.extents),
+    vertexCount: r.vertexCount,
+  });
+  const shapes: RibbonInput[] = [
+    { points: pts([0, 0, 0], [1, 0, 0], [1, 2, 0]), halfWidths: widths(3), colors: new Float32Array(12).fill(0.5) },
+    { points: pts([0, 0, 0], [1, 1, 0], [3, 2, 1]), halfWidths: widths(3, 0.25), colors: new Float32Array(12).fill(0.25) }, // the same count, moved
+    { points: pts([0, 0, 0], [1, 0, 0], [1, 2, 0], [0, 2, 0]), closed: true, halfWidths: widths(4), colors: null, cornerVertices: 3, textureMode: "tile" },
+    { points: pts([0, 0, 0], [4, 0, 0]), halfWidths: widths(2), colors: null, capVertices: 2, normal: [0, 0, 1] }, // fewer vertices, flat
+    { points: pts([0, 0, 0], [1, 0, 0], [1, 2, 0]), halfWidths: widths(3), colors: new Float32Array(12).fill(0.5) },
+  ];
+
+  it("gives the same ribbon as a build into new arrays, whatever was built into the buffers before", () => {
+    const buffers = new RibbonBuffers();
+    for (const shape of shapes) expect(numbers(buildRibbon(shape, buffers)!)).toEqual(numbers(buildRibbon(shape)!));
+  });
+
+  it("returns the same mesh and arrays while the vertex count and the kinds of data hold, and new ones when they change", () => {
+    const buffers = new RibbonBuffers();
+    const first = buildRibbon(shapes[0]!, buffers)!;
+    const arrays = [first.positions, first.uvs, first.colors, first.indices, first.ribbon!.tangents, first.ribbon!.extents];
+    const moved = buildRibbon(shapes[1]!, buffers)!;
+    expect(moved).toBe(first);
+    expect([moved.positions, moved.uvs, moved.colors, moved.indices, moved.ribbon!.tangents, moved.ribbon!.extents].every((a, i) => a === arrays[i])).toBe(true);
+    expect(Array.from(moved.positions.subarray(12))).toEqual([3, 2, 1, 3, 2, 1]);
+    const other = buildRibbon(shapes[3]!, buffers)!;
+    expect(other).not.toBe(first);
+    expect(other.positions.length).toBe(other.vertexCount * 3);
+    expect(buildRibbon({ points: pts([0, 0, 0]), halfWidths: widths(1), colors: null }, buffers)).toBeNull();
   });
 });

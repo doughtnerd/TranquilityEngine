@@ -10,6 +10,7 @@ import { Decal2D, DecalProjector } from "./components";
 import { DecalRenderer } from "./decalRenderer";
 import { Decals } from "./Decals";
 import type { WarmCustom } from "../../../engine/render/babylon/warmUp";
+import type { DrawnNode, DrawnShape } from "../../../engine/render/babylon/feature";
 import { _registeredRenderFeatures } from "../../../engine/render/renderFeatures";
 
 type FakeDecalBatch = DecalBatch & { look: DecalLook; count: number; matrices: Float32Array; colors: Float32Array; uvs: Float32Array; angles: Float32Array; edges: Float32Array | undefined; order: number; disposed: boolean };
@@ -107,6 +108,53 @@ describe("decal drawing (ADR 0395)", () => {
     Decals.project({ position: [0, 0, 0], texture: "leak.png", blend: "multiply", edgeFade: [0.2, 0.3, 0] });
     decals.sync(engine.world);
     expect(Array.from(boxes[0]!.edges!).slice(6).map((v) => +v.toFixed(5))).toEqual([0.2, 0.3, 0]);
+  });
+
+  it("hands a batch the same arrays again while its decals are the same number, written with what they are now (ADR 0821 gap 22)", async () => {
+    const engine = await headless();
+    const { host, boxes } = fakeHosts();
+    const decals = new DecalRenderer(host);
+    const node = GameObject.create("scorch");
+    const p = node.addBehavior(DecalProjector, { texture: "scorch.png" });
+    GameObject.create("other").addBehavior(DecalProjector, { texture: "scorch.png" });
+    decals.sync(engine.world);
+    expect(boxes).toHaveLength(1);
+    const b = boxes[0]!;
+    const arrays = [b.matrices, b.colors, b.uvs, b.angles, b.edges];
+    expect(arrays.map((a) => a!.length)).toEqual([2 * 16, 2 * 4, 2 * 4, 2 * 2, 2 * 3]);
+    const boxOf = (d: DrawnNode) => (d.shape as Extract<DrawnShape, { kind: "box" }>).matrix;
+    const reported = [...decals.drawn()].map(boxOf);
+    for (let frame = 1; frame <= 3; frame++) {
+      node.transform!.position.x = frame;
+      p.opacity = 1 / frame;
+      decals.sync(engine.world);
+      expect(boxes).toHaveLength(1);
+      expect([b.matrices, b.colors, b.uvs, b.angles, b.edges].every((a, i) => a === arrays[i])).toBe(true);
+      expect(b.matrices[12]).toBe(frame);
+      expect(b.colors[3]).toBeCloseTo(1 / frame);
+      const now = [...decals.drawn()].map(boxOf);
+      expect(now.every((m, i) => m === reported[i])).toBe(true);
+      expect(now[0]![12]).toBe(frame);
+    }
+    // One projector fewer: arrays of the new length, holding the one that is left.
+    p.enabled = false;
+    decals.sync(engine.world);
+    expect([b.count, b.matrices.length, b.colors.length]).toEqual([1, 16, 4]);
+    expect(b.matrices[12]).toBe(0);
+    // A look of its own: a second batch, and the first keeps its arrays.
+    p.enabled = true;
+    p.texture = "burn.png";
+    const kept = b.matrices;
+    decals.sync(engine.world);
+    expect(boxes).toHaveLength(2);
+    expect(b.matrices).toBe(kept);
+    expect(boxes[1]!.look.texture).toBe("burn.png");
+    expect(boxes[1]!.matrices[12]).toBe(3);
+    p.order = 2; // and an order of its own: the batch of the old order goes
+    decals.sync(engine.world);
+    expect(boxes).toHaveLength(3);
+    expect(boxes[1]!.disposed).toBe(true);
+    expect(boxes[2]!.order).toBe(2);
   });
 
   it("fades a projector out over fadeRange before drawDistance; its batch stays, empty, while the projector is there (ADR 0815)", async () => {

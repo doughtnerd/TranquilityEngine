@@ -13,12 +13,13 @@ const ribbon = (d: DrawnNode) => d.shape as Extract<DrawnShape, { kind: "polylin
 import { TrailRenderer } from "./TrailRenderer";
 
 function fakeHosts() {
-  const meshes: (DynamicMesh & { geometry: DynamicGeometry | null; look: [string, string]; matrix: number[]; visible: boolean; disposed: boolean; shadows: [boolean, boolean] })[] = [];
+  /** `geometry` is the last one handed over (as passed, not copied) and `uploads` how many were. */
+  const meshes: (DynamicMesh & { geometry: DynamicGeometry | null; uploads: number; look: [string, string]; matrix: number[]; visible: boolean; disposed: boolean; shadows: [boolean, boolean] })[] = [];
   const dynamicMeshes: DynamicMeshHost = {
     createMesh() {
       const m: (typeof meshes)[number] = {
-        geometry: null, look: ["", ""], matrix: [], visible: false, disposed: false, shadows: [false, true],
-        setGeometry(g) { m.geometry = g; },
+        geometry: null, uploads: 0, look: ["", ""], matrix: [], visible: false, disposed: false, shadows: [false, true],
+        setGeometry(g) { m.geometry = g; m.uploads++; },
         setLook(a, b) { m.look = [a, b]; },
         setMatrix(x, o = 0) { m.matrix = Array.from(x).slice(o, o + 16); },
         setShadows(c, r) { m.shadows = [c, r]; },
@@ -84,18 +85,103 @@ describe("line and trail drawing (ADR 0396)", () => {
     const { host, meshes } = fakeHosts();
     const lines = new LinesRenderer(host);
     const line = GameObject.create("rope").addBehavior(LineRenderer, { positions: [new Vector3(0, 0, 0), new Vector3(0, 0, 4)] });
-    const given = () => {
+    const uploads = () => {
       lines.sync(engine.world);
-      return meshes[0]!.geometry;
+      return meshes[0]!.uploads;
     };
-    const first = given();
-    expect(given()).toBe(first);
+    expect(uploads()).toBe(1);
+    expect(uploads()).toBe(1);
     line.positions[1]!.z = 5; // the same points, moved in place
-    const moved = given();
-    expect(moved).not.toBe(first);
-    expect(moved!.positions[8]).toBe(5);
+    expect(uploads()).toBe(2);
+    expect(meshes[0]!.geometry!.positions[8]).toBe(5);
+    expect(uploads()).toBe(2);
     line.width = 2;
-    expect(given()).not.toBe(moved);
+    expect(uploads()).toBe(3);
+    expect(meshes[0]!.geometry!.ribbon!.extents[0]).toBe(1);
+    line.textureMode = "tile";
+    expect(uploads()).toBe(4);
+    line.loop = true; // two points can't close: the same ribbon, built and handed over again all the same
+    expect(uploads()).toBe(5);
+    expect(uploads()).toBe(5);
+  });
+
+  it("hands a line that moves every frame the same arrays again, and reports its points in the same one (ADR 0821 gap 22)", async () => {
+    const engine = await headless();
+    const { host, meshes } = fakeHosts();
+    const lines = new LinesRenderer(host);
+    // A rope: two points set anew each frame, as a script's `lateUpdate` does.
+    const rope = GameObject.create("rope").addBehavior(LineRenderer, { positions: [new Vector3(0, 0, 0), new Vector3(0, 0, 4)] });
+    rope.colorGradient = { colors: [[0, "#ff0000"], [1, "#0000ff"]], alphas: [[0, 1], [1, 1]] };
+    lines.sync(engine.world);
+    const first = meshes[0]!.geometry!;
+    const arrays = [first.positions, first.uvs, first.colors, first.indices, first.ribbon!.tangents, first.ribbon!.extents];
+    const reported = ribbon([...lines.drawn()][0]!).points;
+    for (let frame = 1; frame <= 5; frame++) {
+      rope.positions = [new Vector3(0, frame, 0), new Vector3(0, 0, 4 + frame)];
+      lines.sync(engine.world);
+      const g = meshes[0]!.geometry!;
+      expect(meshes[0]!.uploads).toBe(1 + frame);
+      expect([g.positions, g.uvs, g.colors, g.indices, g.ribbon!.tangents, g.ribbon!.extents].every((a, i) => a === arrays[i])).toBe(true);
+      expect(Array.from(g.positions)).toEqual([0, frame, 0, 0, frame, 0, 0, 0, 4 + frame, 0, 0, 4 + frame]);
+      const points = ribbon([...lines.drawn()][0]!).points;
+      expect(points).toBe(reported);
+      expect(Array.from(points)).toEqual([0, frame, 0, 0, 0, 4 + frame]);
+    }
+    // A third point is a new vertex count: new arrays of the new length, with the line's new shape.
+    rope.positions = [new Vector3(0, 0, 0), new Vector3(0, 0, 4), new Vector3(3, 0, 4)];
+    lines.sync(engine.world);
+    const longer = meshes[0]!.geometry!;
+    expect(longer.positions).not.toBe(arrays[0]);
+    expect(longer.positions.length).toBe(3 * 2 * 3);
+    expect(Array.from(longer.positions.subarray(12))).toEqual([3, 0, 4, 3, 0, 4]);
+    expect(ribbon([...lines.drawn()][0]!).points.length).toBe(9);
+    // Back to two points: the right length again, never the longer array's leftovers.
+    rope.positions = [new Vector3(1, 0, 0), new Vector3(2, 0, 0)];
+    lines.sync(engine.world);
+    expect(Array.from(meshes[0]!.geometry!.positions)).toEqual([1, 0, 0, 1, 0, 0, 2, 0, 0, 2, 0, 0]);
+    expect(Array.from(ribbon([...lines.drawn()][0]!).points)).toEqual([1, 0, 0, 2, 0, 0]);
+  });
+
+  it("hands a trail the same arrays while its point count holds, and a 2D line its triangles only when they change (ADR 0821 gap 22)", async () => {
+    const engine = await headless();
+    const { host, meshes, batches } = fakeHosts();
+    const lines = new LinesRenderer(host);
+    const trail = GameObject.create("t").addBehavior(TrailRenderer, { lifetime: 1 });
+    trail.addPosition([0, 0, 0]);
+    trail.addPosition([5, 0, 0]);
+    lines.sync(engine.world);
+    const first = meshes[0]!.geometry!;
+    lines.sync(engine.world);
+    expect(meshes[0]!.uploads).toBe(1); // it stood still
+    trail.addPosition([5, 5, 0]);
+    lines.sync(engine.world);
+    const three = meshes[0]!.geometry!;
+    expect(meshes[0]!.uploads).toBe(2);
+    expect(three.positions.length).toBe(3 * 2 * 3);
+    expect(Array.from(three.positions.subarray(0, 3))).toEqual([5, 5, 0]); // the newest point first
+    trail.clear();
+    trail.addPosition([1, 0, 0]);
+    trail.addPosition([2, 0, 0]);
+    lines.sync(engine.world);
+    expect(meshes[0]!.geometry!.positions.length).toBe(first.positions.length);
+    expect(Array.from(meshes[0]!.geometry!.positions)).toEqual([2, 0, 0, 2, 0, 0, 1, 0, 0, 1, 0, 0]);
+
+    const path = GameObject.create("path").addBehavior(LineRenderer, { mode: "2d", texture: "dash.png", positions: [new Vector3(0, 0, 0), new Vector3(2, 0, 0)] });
+    lines.sync(engine.world);
+    const b = batches[0]!;
+    const positions = b.positions;
+    expect(b.sets).toBe(1);
+    lines.sync(engine.world);
+    expect(b.sets).toBe(1);
+    path.positions[1]!.x = 3;
+    lines.sync(engine.world);
+    expect(b.sets).toBe(2);
+    expect(b.positions).toBe(positions); // the same array, moved
+    expect(b.positions![6]).toBe(3);
+    path.texture = "dots.png";
+    lines.sync(engine.world);
+    expect(b.sets).toBe(3);
+    expect(b.texture).toBe("dots.png");
   });
 
   it("puts a node-space line under its node's matrix and reports its points in world space", async () => {

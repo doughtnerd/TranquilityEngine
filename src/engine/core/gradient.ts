@@ -34,6 +34,11 @@ function rgbOf(hex: string): readonly [number, number, number] {
   return c;
 }
 
+// One function per channel, made once: a function written where `evaluateGradient` calls would be made again per call.
+const redOf = (hex: string): number => rgbOf(hex)[0];
+const greenOf = (hex: string): number => rgbOf(hex)[1];
+const blueOf = (hex: string): number => rgbOf(hex)[2];
+
 /** `keys` in `t` order: the list itself when it already is (the usual case, checked without allocating), else a stably sorted copy. */
 function inOrder<K extends readonly [number, unknown]>(keys: readonly K[]): readonly K[] {
   for (let i = 1; i < keys.length; i++) if (keys[i]![0] < keys[i - 1]![0]) return [...keys].sort((a, b) => a[0] - b[0]);
@@ -62,9 +67,9 @@ function channel<T>(keys: readonly (readonly [number, T])[], t: number, value: (
  */
 export function evaluateGradient(g: Gradient, t: number, out: number[] | Float32Array = [0, 0, 0, 0]): number[] | Float32Array {
   const colors = inOrder(g.colors);
-  out[0] = channel(colors, t, (h) => rgbOf(h)[0], 1);
-  out[1] = channel(colors, t, (h) => rgbOf(h)[1], 1);
-  out[2] = channel(colors, t, (h) => rgbOf(h)[2], 1);
+  out[0] = channel(colors, t, redOf, 1);
+  out[1] = channel(colors, t, greenOf, 1);
+  out[2] = channel(colors, t, blueOf, 1);
   out[3] = g.alphas.length ? evalCurve(inOrder(g.alphas) as unknown as CurveKey[], t) : 1;
   return out;
 }

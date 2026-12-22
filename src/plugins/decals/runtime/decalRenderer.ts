@@ -8,6 +8,7 @@
  */
 import type { Component } from "../../../engine/core/Component";
 import { Mat4 } from "../../../engine/core/math";
+import { ReusedFloats } from "../../../engine/core/reusedFloats";
 import type { World } from "../../../engine/core/World";
 import type { BabylonFeature, BabylonFeatureFactory, DrawnNode, FeatureSyncContext } from "../../../engine/render/babylon/feature";
 import type { WarmItem, WarmParts } from "../../../engine/render/babylon/warmUp";
@@ -39,18 +40,38 @@ type DrawnDecal =
   | { readonly component: DecalProjector; readonly kind: "box"; readonly matrix: Float32Array }
   | { readonly component: Decal2D; readonly kind: "quads"; readonly batch: QuadBatch };
 
-interface Instances {
-  look: DecalLook;
+/**
+ * The decals of one look and order: a batch and its instances, kept between syncs and filled from the start in each
+ * (ADR 0821 gap 22). The arrays handed to the batch are the same ones while its decal count holds.
+ */
+interface Boxes {
+  readonly batch: DecalBatch;
   order: number;
+  /** The sync that last had a decal (or a projector, ADR 0815) of it. */
+  seen: number;
   count: number;
-  matrices: number[];
-  colors: number[];
-  uvs: number[];
-  angles: number[];
-  edges: number[];
+  readonly matrices: ReusedFloats;
+  readonly colors: ReusedFloats;
+  readonly uvs: ReusedFloats;
+  readonly angles: ReusedFloats;
+  readonly edges: ReusedFloats;
 }
 
+/** What is kept for a placed projector: its look and batch key (made again when a field of them changes) and what `drawn` reports. */
+interface Placed {
+  seen: number;
+  /** The projector's look fields and order when `look` and `key` were made. */
+  readonly from: { -readonly [K in keyof LookFields]: LookFields[K] };
+  order: number;
+  look: DecalLook;
+  key: string;
+  readonly drawn: { readonly component: DecalProjector; readonly kind: "box"; readonly matrix: Float32Array };
+}
+
+/** The 2D decals of one batch, kept between syncs and filled from the start in each. */
 interface Quads {
+  batch: QuadBatch | null;
+  seen: number;
   texture: string;
   sortingLayer: string;
   orderInLayer: number;
@@ -59,11 +80,14 @@ interface Quads {
   /** Its 2D material asset (ADR 0399: "" the default, Sprite Lit). */
   material: string;
   mask: QuadMask | null;
-  positions: number[];
-  uvs: number[];
-  colors: number[];
-  /** The Decal2D Components it holds (for `drawn`). */
-  owners: Decal2D[];
+  /** How many quads it holds this sync. */
+  count: number;
+  readonly positions: ReusedFloats;
+  readonly uvs: ReusedFloats;
+  readonly colors: ReusedFloats;
+  /** The Decal2D Components it holds (for `drawn`), and what `drawn` reports for each. */
+  readonly owners: Decal2D[];
+  readonly drawn: Extract<DrawnDecal, { kind: "quads" }>[];
 }
 
 const quadIndexCache = new Map<number, Uint32Array>();
@@ -80,119 +104,219 @@ function quadIndices(quads: number): Uint32Array {
 const box = new Float64Array(16);
 const tmp = new Float64Array(16);
 const inv = new Float64Array(16);
+// A projector's pivot and size, and the eye, for one sync.
+const pivot = [0, 0, 0];
+const size = [0, 0, 0];
+const NO_ROTATION = [0, 0, 0, 1];
+const eyeAt: [number, number, number] = [0, 0, 0];
+const SORT = { y: 0 };
+/**
+ * One decal's numbers on their way into a batch (`addInstance`): its alpha, UV scale and offset, angle fade cosines
+ * and edge fade. Written and read within one step of a sync: a number passed as an argument is made on the heap.
+ */
+const one = new Float64Array(10);
+const ALPHA = 0, UV = 1, ANGLES = 5, EDGES = 7;
 
 /** @internal Decals: the Decals plugin's render feature. Syncs in `effects`, after the content and the lighting rig. */
 export class DecalRenderer implements BabylonFeature {
-  private readonly boxes = new Map<string, DecalBatch>();
-  private readonly quads = new Map<string, QuadBatch>();
-  private drawnNow: DrawnDecal[] = [];
+  private readonly boxes = new Map<string, Boxes>();
+  private readonly quads = new Map<string, Quads>();
+  private readonly placed = new Map<DecalProjector, Placed>();
+  /** A spawned 3D decal's look and batch key, by the look object it was spawned with (which never changes). */
+  private readonly spawned = new WeakMap<PooledDecal["look"], { readonly look: DecalLook; readonly key: string }>();
+  private readonly drawnNow: DrawnDecal[] = [];
   private ready = true;
-  private counts = { projectors: 0, decals2D: 0, pooled: 0, batches: 0 };
+  private readonly counts = { projectors: 0, decals2D: 0, pooled: 0, batches: 0 };
+  /** Counts the syncs: what this one didn't find is dropped at its end. */
+  private pass = 0;
 
   constructor(private readonly host: DecalsHost) {}
 
   /** Draw the World's decals as seen from the main view camera (distance fades), or without fades when there's none. */
   sync(world: World, ctx?: FeatureSyncContext): void {
+    this.pass++;
     const view = ctx?.view ?? this.host.viewCamera();
-    let eye: [number, number, number] | null = null;
+    let eye: readonly [number, number, number] | null = null;
     if (view?.node.transform) {
       const m = renderSpace(world).matrix(world, view.node.entity), o = view.node.entity * 16;
-      eye = [m[o + 12]!, m[o + 13]!, m[o + 14]!];
+      eyeAt[0] = m[o + 12]!;
+      eyeAt[1] = m[o + 13]!;
+      eyeAt[2] = m[o + 14]!;
+      eye = eyeAt;
     }
     this.ready = true;
-    this.drawnNow = [];
-    const instances = new Map<string, Instances>();
-    const quads = new Map<string, Quads>();
+    this.drawnNow.length = 0;
     const pool = decalPoolOf(world, false);
     let projectors = 0, decals2D = 0;
 
     // --- 3D -----------------------------------------------------------------------------------------
-    for (const p of world._componentsOfType(DecalProjector)) {
+    const placed = world._componentsOfType(DecalProjector);
+    for (let i = 0; i < placed.length; i++) {
+      const p = placed[i]!;
       if (!p.isActiveAndEnabled || !p.node.transform) continue;
       const e = p.node.entity, m = renderSpace(world).matrix(world, e);
-      const sx = p.size.x, sy = p.size.y, sz = p.size.z;
-      Mat4.compose(tmp, 0, [p.pivot.x, p.pivot.y, p.pivot.z], 0, [0, 0, 0, 1], 0, [sx, sy, sz], 0);
+      pivot[0] = p.pivot.x;
+      pivot[1] = p.pivot.y;
+      pivot[2] = p.pivot.z;
+      size[0] = p.size.x;
+      size[1] = p.size.y;
+      size[2] = p.size.z;
+      Mat4.compose(tmp, 0, pivot, 0, NO_ROTATION, 0, size, 0);
       Mat4.multiply(box, 0, m as unknown as Float64Array, e * 16, tmp, 0);
-      const fade = distanceFade(box, eye, p.drawDistance, p.fadeRange);
+      const fade = distanceFade(box, eye, p);
       const alpha = p.color.a * clamp01(p.opacity) * fade;
-      this.drawnNow.push({ component: p, kind: "box", matrix: Float32Array.from(box) });
+      const kept = this.placedOf(p);
+      kept.drawn.matrix.set(box);
+      this.drawnNow.push(kept.drawn);
       projectors++;
       // ADR 0815: its batch stays while the projector is there, empty when it shows nothing (out of range, faded out),
       // so the passes and targets its look needs follow the scene and not the view.
-      const look = projectorLook(p);
-      batchOf(instances, look, p.order);
+      const boxes = this.boxesOf(kept.key, kept.look, kept.order);
       if (alpha <= 0) continue;
-      addInstance(instances, look, p.order, box, p.color, alpha, [p.uvScale.x, p.uvScale.y, p.uvOffset.x, p.uvOffset.y], [Math.cos(p.angleFade.x), Math.cos(p.angleFade.y)], [p.edgeFade.x, p.edgeFade.y, p.edgeFade.z]);
+      one[ALPHA] = alpha;
+      one[UV] = p.uvScale.x;
+      one[UV + 1] = p.uvScale.y;
+      one[UV + 2] = p.uvOffset.x;
+      one[UV + 3] = p.uvOffset.y;
+      one[ANGLES] = Math.cos(p.angleFade.x);
+      one[ANGLES + 1] = Math.cos(p.angleFade.y);
+      one[EDGES] = p.edgeFade.x;
+      one[EDGES + 1] = p.edgeFade.y;
+      one[EDGES + 2] = p.edgeFade.z;
+      addInstance(boxes, box, p.color);
     }
-    for (const d of pool?.decals3D ?? []) {
+    const decals3D = pool?.decals3D;
+    for (let i = 0; decals3D && i < decals3D.length; i++) {
+      const d = decals3D[i]!;
       if (!d.alive) continue;
       if (!placeOf(world, d, box)) continue;
       const alpha = d.color.a * clamp01(d.opacity) * d.fade();
       if (alpha <= 0) continue;
-      addInstance(instances, { material: d.look.material, texture: d.look.texture, blend: d.look.blend }, d.look.order, box, d.color, alpha, d.uv, d.angles, d.edges);
+      // A flat box (a scale of 0) has no inverse for the shader to project through: nothing to draw, and no batch for it.
+      if (!Mat4.invert(inv, 0, box, 0)) continue;
+      let look = this.spawned.get(d.look);
+      if (!look) {
+        const made: DecalLook = { material: d.look.material, texture: d.look.texture, blend: d.look.blend };
+        this.spawned.set(d.look, (look = { look: made, key: `${lookKey(made)}|${d.look.order}` }));
+      }
+      one[ALPHA] = alpha;
+      one.set(d.uv, UV);
+      one.set(d.angles, ANGLES);
+      one.set(d.edges, EDGES);
+      addInstance(this.boxesOf(look.key, look.look, d.look.order), box, d.color);
     }
 
     // --- 2D -----------------------------------------------------------------------------------------
-    for (const c of world._componentsOfType(Decal2D)) {
+    const stamps = world._componentsOfType(Decal2D);
+    for (let i = 0; i < stamps.length; i++) {
+      const c = stamps[i]!;
       if (!c.isActiveAndEnabled || !c.node.transform) continue;
       const e = c.node.entity, m = renderSpace(world).matrix(world, e);
       const receiver = c.clip === "parentSprite" ? c.node.parent : null;
-      const placed = this.addQuad(quads, `c${e}`, c.sprite, c.sortingLayer, c.orderInLayer, m, e * 16, c.size ? [c.size.x, c.size.y] : null, c.color, clamp01(c.opacity), receiver, c.material);
-      if (placed) {
-        placed.owners.push(c);
+      const quads = this.addQuad(`c${e}`, c.sprite, c.sortingLayer, c.orderInLayer, m, e * 16, c.size ? [c.size.x, c.size.y] : null, c.color, clamp01(c.opacity), receiver, c.material);
+      if (quads) {
+        quads.owners.push(c);
         decals2D++;
       }
     }
-    for (const d of pool?.decals2D ?? []) {
+    const decals2 = pool?.decals2D;
+    for (let i = 0; decals2 && i < decals2.length; i++) {
+      const d = decals2[i]!;
       if (!d.alive || d.anchorGone()) continue; // its clip node was destroyed since the pool last aged it
       Mat4.copy(box, 0, d.matrix, 0);
-      this.addQuad(quads, null, d.look.sprite, d.look.sortingLayer, d.look.orderInLayer, box, 0, d.size2D, d.color, clamp01(d.opacity) * d.fade(), d.clip);
+      this.addQuad(null, d.look.sprite, d.look.sortingLayer, d.look.orderInLayer, box, 0, d.size2D, d.color, clamp01(d.opacity) * d.fade(), d.clip);
     }
 
     // --- hand the batches over ----------------------------------------------------------------------
-    const usedBoxes = new Set<string>();
-    for (const [key, inst] of instances) {
-      usedBoxes.add(key);
-      let batch = this.boxes.get(key);
-      if (!batch) this.boxes.set(key, (batch = this.host.decals.createBatch(key, inst.look)));
-      batch.setOrder(inst.order);
-      batch.setInstances(inst.count, new Float32Array(inst.matrices), new Float32Array(inst.colors), new Float32Array(inst.uvs), new Float32Array(inst.angles), new Float32Array(inst.edges));
-      batch.setVisible(true);
-      if (!batch.loaded()) this.ready = false;
-    }
-    for (const [key, batch] of this.boxes) {
-      if (usedBoxes.has(key)) continue;
-      batch.dispose();
-      this.boxes.delete(key);
-    }
-    const usedQuads = new Set<string>();
-    for (const [key, q] of quads) {
-      usedQuads.add(key);
-      let batch = this.quads.get(key);
-      if (!batch) this.quads.set(key, (batch = this.host.quads.createBatch(`decal2d:${key}`)));
-      batch.setOrder(q.sortingLayer, q.orderInLayer, { y: q.y });
-      batch.setMaterial(q.material);
-      batch.setTriangles(q.texture, new Float32Array(q.positions), new Float32Array(q.uvs), quadIndices(q.positions.length / 12), new Float32Array(q.colors));
-      batch.setTint("#ffffff", 1);
-      batch.setMask(q.mask);
-      batch.setMatrix(IDENTITY);
-      batch.setVisible(true);
-      for (const owner of q.owners) this.drawnNow.push({ component: owner, kind: "quads", batch });
-    }
-    for (const [key, batch] of this.quads) {
-      if (usedQuads.has(key)) continue;
-      batch.dispose();
-      this.quads.delete(key);
-    }
-    this.counts = { projectors, decals2D, pooled: pool?.count ?? 0, batches: instances.size + quads.size };
+    this.boxes.forEach(this.handBoxes);
+    this.quads.forEach(this.handQuads);
+    this.placed.forEach(this.dropUnseen);
+    const counts = this.counts;
+    counts.projectors = projectors;
+    counts.decals2D = decals2D;
+    counts.pooled = pool?.count ?? 0;
+    counts.batches = this.boxes.size + this.quads.size;
   }
+
+  /** What is kept for projector `p`, its look and batch key made again when a field of them changed. */
+  private placedOf(p: DecalProjector): Placed {
+    let kept = this.placed.get(p);
+    if (!kept) {
+      const look = projectorLook(p);
+      const from = {} as Placed["from"];
+      copyLookFields(from, p);
+      this.placed.set(p, (kept = { seen: 0, from, order: p.order, look, key: `${lookKey(look)}|${p.order}`, drawn: { component: p, kind: "box", matrix: new Float32Array(16) } }));
+    } else if (kept.order !== p.order || !sameLookFields(kept.from, p)) {
+      copyLookFields(kept.from, p);
+      kept.order = p.order;
+      kept.look = projectorLook(p);
+      kept.key = `${lookKey(kept.look)}|${p.order}`;
+    }
+    kept.seen = this.pass;
+    return kept;
+  }
+
+  /** The decals of `look` at `order` (batch key `key`) gathered so far this sync: empty on the first ask of a sync, their batch made on the first ask of all (it is kept while asked for, ADR 0815). */
+  private boxesOf(key: string, look: DecalLook, order: number): Boxes {
+    let b = this.boxes.get(key);
+    if (!b) {
+      b = { batch: this.host.decals.createBatch(key, look), order, seen: 0, count: 0, matrices: new ReusedFloats(), colors: new ReusedFloats(), uvs: new ReusedFloats(), angles: new ReusedFloats(), edges: new ReusedFloats() };
+      this.boxes.set(key, b);
+    }
+    if (b.seen !== this.pass) {
+      b.seen = this.pass;
+      b.count = 0;
+      b.order = order;
+    }
+    return b;
+  }
+
+  private readonly handBoxes = (b: Boxes, key: string): void => {
+    if (b.seen !== this.pass) {
+      b.batch.dispose();
+      this.boxes.delete(key);
+      return;
+    }
+    const n = b.count;
+    b.batch.setOrder(b.order);
+    b.batch.setInstances(n, b.matrices.sized(n * 16), b.colors.sized(n * 4), b.uvs.sized(n * 4), b.angles.sized(n * 2), b.edges.sized(n * 3));
+    b.batch.setVisible(true);
+    if (!b.batch.loaded()) this.ready = false;
+  };
+
+  private readonly handQuads = (q: Quads, key: string): void => {
+    if (q.seen !== this.pass) {
+      q.batch?.dispose();
+      this.quads.delete(key);
+      return;
+    }
+    const batch = (q.batch ??= this.host.quads.createBatch(`decal2d:${key}`));
+    SORT.y = q.y;
+    batch.setOrder(q.sortingLayer, q.orderInLayer, SORT);
+    batch.setMaterial(q.material);
+    batch.setTriangles(q.texture, q.positions.sized(q.count * 12), q.uvs.sized(q.count * 8), quadIndices(q.count), q.colors.sized(q.count * 16));
+    batch.setTint("#ffffff", 1);
+    batch.setMask(q.mask);
+    batch.setMatrix(IDENTITY);
+    batch.setVisible(true);
+    q.drawn.length = Math.min(q.drawn.length, q.owners.length);
+    for (let i = 0; i < q.owners.length; i++) {
+      const owner = q.owners[i]!;
+      let drawn = q.drawn[i];
+      if (!drawn || drawn.component !== owner || drawn.batch !== batch) q.drawn[i] = drawn = { component: owner, kind: "quads", batch };
+      this.drawnNow.push(drawn);
+    }
+  };
+
+  private readonly dropUnseen = (kept: Placed, p: DecalProjector): void => {
+    if (kept.seen !== this.pass) this.placed.delete(p);
+  };
 
   /**
    * Add a 2D decal's quad (its pivot frame `m` at `mo`, column-major) to the batch it belongs to: its own (`own` key, a
    * placed Decal2D), else the one for its texture, draw order and receiver. Null while its texture loads.
    */
   private addQuad(
-    quads: Map<string, Quads>,
     own: string | null,
     sprite: string,
     layer: string,
@@ -227,19 +351,39 @@ export class DecalRenderer implements BabylonFeature {
     if (receiver && mask === undefined) return null; // the receiver's texture is loading
     // A placed Decal2D draws in a batch of its own (picked and framed by itself); spawned ones share by texture, order and receiver.
     const key = own ?? (mask && receiver ? `${image}|${sortKey}|r${receiver.entity}` : `${image}|${sortKey}`) + (material ? `|${material}` : "");
-    let q = quads.get(key);
-    if (!q) quads.set(key, (q = { texture: image, sortingLayer: layer, orderInLayer: order, y, material, mask: mask ?? null, positions: [], uvs: [], colors: [], owners: [] }));
-    const corners: [number, number, number, number][] = [
-      [-pvx * w, -pvy * h, u0, v0],
-      [(1 - pvx) * w, -pvy * h, u1, v0],
-      [(1 - pvx) * w, (1 - pvy) * h, u1, v1],
-      [-pvx * w, (1 - pvy) * h, u0, v1],
-    ];
+    let q = this.quads.get(key);
+    if (!q) {
+      q = { batch: null, seen: 0, texture: image, sortingLayer: layer, orderInLayer: order, y, material, mask: null, count: 0, positions: new ReusedFloats(), uvs: new ReusedFloats(), colors: new ReusedFloats(), owners: [], drawn: [] };
+      this.quads.set(key, q);
+    }
+    if (q.seen !== this.pass) {
+      // The first quad of this sync decides what the batch is drawn with.
+      q.seen = this.pass;
+      q.count = 0;
+      q.owners.length = 0;
+      q.texture = image;
+      q.sortingLayer = layer;
+      q.orderInLayer = order;
+      q.y = y;
+      q.material = material;
+      q.mask = mask ?? null;
+    }
+    const at = q.count++;
+    const positions = q.positions.room(q.count * 12), uvs = q.uvs.room(q.count * 8), colors = q.colors.room(q.count * 16);
     const a = color.a * opacity;
-    for (const [x, y, u, v] of corners) {
-      q.positions.push(m[mo]! * x + m[mo + 4]! * y + m[mo + 12]!, m[mo + 1]! * x + m[mo + 5]! * y + m[mo + 13]!, m[mo + 2]! * x + m[mo + 6]! * y + m[mo + 14]!);
-      q.uvs.push(u, v);
-      q.colors.push(color.r, color.g, color.b, a);
+    for (let corner = 0; corner < 4; corner++) {
+      const right = corner === 1 || corner === 2, top = corner >= 2;
+      const lx = (right ? 1 - pvx : -pvx) * w, ly = (top ? 1 - pvy : -pvy) * h;
+      const v = at * 4 + corner;
+      positions[v * 3] = m[mo]! * lx + m[mo + 4]! * ly + m[mo + 12]!;
+      positions[v * 3 + 1] = m[mo + 1]! * lx + m[mo + 5]! * ly + m[mo + 13]!;
+      positions[v * 3 + 2] = m[mo + 2]! * lx + m[mo + 6]! * ly + m[mo + 14]!;
+      uvs[v * 2] = right ? u1 : u0;
+      uvs[v * 2 + 1] = top ? v1 : v0;
+      colors[v * 4] = color.r;
+      colors[v * 4 + 1] = color.g;
+      colors[v * 4 + 2] = color.b;
+      colors[v * 4 + 3] = a;
     }
     return q;
   }
@@ -328,18 +472,21 @@ export class DecalRenderer implements BabylonFeature {
   }
 
   diagnostics(): { projectors: number; decals2D: number; pooled: number; batches: number } {
-    return this.counts;
+    return { ...this.counts };
   }
 
-  /** A placed decal went: nothing is kept per Component (batches are per look), so the next sync drops it. */
-  release(_c: Component): void {}
+  /** A placed decal went: what is kept for a projector goes now; batches are per look, so the next sync drops it from them. */
+  release(c: Component): void {
+    this.placed.delete(c as DecalProjector);
+  }
 
   dispose(): void {
-    for (const b of this.boxes.values()) b.dispose();
-    for (const b of this.quads.values()) b.dispose();
+    for (const b of this.boxes.values()) b.batch.dispose();
+    for (const q of this.quads.values()) q.batch?.dispose();
     this.boxes.clear();
     this.quads.clear();
-    this.drawnNow = [];
+    this.placed.clear();
+    this.drawnNow.length = 0;
   }
 }
 
@@ -375,10 +522,12 @@ function placeOf(world: World, d: PooledDecal, out: Float64Array): boolean {
   return true;
 }
 
-/** How much a box shows from `eye`: 1 near, fading over `range` metres before `far`, 0 beyond. 1 without an eye. */
-function distanceFade(m: Float64Array, eye: readonly [number, number, number] | null, far: number, range: number): number {
+/** How much a projector's box shows from `eye`: 1 near, fading over its `fadeRange` metres before its `drawDistance`, 0 beyond. 1 without an eye. */
+function distanceFade(m: Float64Array, eye: readonly [number, number, number] | null, p: DecalProjector): number {
   if (!eye) return 1;
-  const d = Math.hypot(m[12]! - eye[0], m[13]! - eye[1], m[14]! - eye[2]);
+  const far = p.drawDistance, range = p.fadeRange;
+  const x = m[12]! - eye[0], y = m[13]! - eye[1], z = m[14]! - eye[2];
+  const d = Math.sqrt(x * x + y * y + z * z); // not `Math.hypot`, which allocates
   if (d >= far) return 0;
   return range > 0 ? Math.min(1, (far - d) / range) : 1;
 }
@@ -391,6 +540,16 @@ type LookFields = Pick<
 const LOOK_FIELDS: readonly (keyof LookFields)[] = ["material", "texture", "blend", "affectsAlbedo", "affectsNormal", "affectsMask", "normalBlend", "normalMap", "maskMap", "roughness", "metallic"];
 const BLENDS: readonly string[] = ["alpha", "multiply", "additive"];
 let defaults: DecalProjector | null = null;
+
+function sameLookFields(a: LookFields, b: LookFields): boolean {
+  for (let i = 0; i < LOOK_FIELDS.length; i++) if (a[LOOK_FIELDS[i]!] !== b[LOOK_FIELDS[i]!]) return false;
+  return true;
+}
+
+function copyLookFields(into: { -readonly [K in keyof LookFields]: LookFields[K] }, from: LookFields): void {
+  const out = into as Record<string, unknown>;
+  for (let i = 0; i < LOOK_FIELDS.length; i++) out[LOOK_FIELDS[i]!] = from[LOOK_FIELDS[i]!];
+}
 
 /** The look a projector with this saved data draws (a warm set's `WarmDecal`): a field missing or of another type has its default. */
 function savedLook(data: WarmDecal): DecalLook {
@@ -430,33 +589,26 @@ function lookKey(look: DecalLook): string {
   return `${base}|${a.albedo ? "a" : ""}${a.normal ? "n" : ""}${a.mask ? "m" : ""}|${look.normalBlend ?? 1}|${look.normalMap ?? ""}|${look.maskMap ?? ""}|${look.roughness ?? 1}|${look.metallic ?? 0}`;
 }
 
-/** The instances of `look` at `order` gathered so far this sync, an empty set made on first ask (its batch is kept, ADR 0815). */
-function batchOf(map: Map<string, Instances>, look: DecalLook, order: number): Instances {
-  const key = `${lookKey(look)}|${order}`;
-  let inst = map.get(key);
-  if (!inst) map.set(key, (inst = { look, order, count: 0, matrices: [], colors: [], uvs: [], angles: [], edges: [] }));
-  return inst;
-}
-
-function addInstance(
-  map: Map<string, Instances>,
-  look: DecalLook,
-  order: number,
-  m: Float64Array,
-  color: { r: number; g: number; b: number },
-  alpha: number,
-  uv: readonly number[],
-  angles: readonly number[],
-  edges: readonly number[],
-): void {
+/** Add a decal to `into`: its box `m`, its colour, and the numbers in `one`. */
+function addInstance(into: Boxes, m: Float64Array, color: { r: number; g: number; b: number }): void {
   // A flat box (a size or scale of 0, a zero rotation) has no inverse for the shader to project through: nothing to draw.
   if (!Mat4.invert(inv, 0, m, 0)) return;
-  const inst = batchOf(map, look, order);
-  for (let i = 0; i < 16; i++) inst.matrices.push(m[i]!);
-  inst.colors.push(color.r, color.g, color.b, alpha);
-  inst.uvs.push(uv[0]!, uv[1]!, uv[2]!, uv[3]!);
-  inst.angles.push(angles[0]!, angles[1]!);
+  const i = into.count++;
+  const matrices = into.matrices.room(into.count * 16), colors = into.colors.room(into.count * 4), uvs = into.uvs.room(into.count * 4);
+  const angles = into.angles.room(into.count * 2), edges = into.edges.room(into.count * 3);
+  for (let k = 0; k < 16; k++) matrices[i * 16 + k] = m[k]!;
+  colors[i * 4] = color.r;
+  colors[i * 4 + 1] = color.g;
+  colors[i * 4 + 2] = color.b;
+  colors[i * 4 + 3] = one[ALPHA]!;
+  uvs[i * 4] = one[UV]!;
+  uvs[i * 4 + 1] = one[UV + 1]!;
+  uvs[i * 4 + 2] = one[UV + 2]!;
+  uvs[i * 4 + 3] = one[UV + 3]!;
+  angles[i * 2] = one[ANGLES]!;
+  angles[i * 2 + 1] = one[ANGLES + 1]!;
   // The edge fade (ADR 0775): a side's band is at most half the width, the bottom's and top's at most the height.
-  inst.edges.push(Math.min(0.5, Math.max(0, edges[0]!)), clamp01(edges[1]!), clamp01(edges[2]!));
-  inst.count++;
+  edges[i * 3] = Math.min(0.5, Math.max(0, one[EDGES]!));
+  edges[i * 3 + 1] = clamp01(one[EDGES + 1]!);
+  edges[i * 3 + 2] = clamp01(one[EDGES + 2]!);
 }

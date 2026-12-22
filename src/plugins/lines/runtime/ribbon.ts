@@ -15,6 +15,7 @@
  *   `centre + across × halfWidth × side + tangent × halfWidth × along` with `across = normal × tangent`, and the normal
  *   per vertex.
  */
+import { ReusedFloats } from "../../../engine/core/reusedFloats";
 import type { RibbonData } from "../../../engine/render/dynamicMeshes";
 import type { RibbonTextureMode } from "./RibbonRenderer";
 
@@ -53,22 +54,43 @@ export interface RibbonMesh {
   readonly vertexCount: number;
 }
 
+/**
+ * A ribbon's arrays, kept between builds (ADR 0821 gap 22): `buildRibbon(input, buffers)` writes the ribbon into them
+ * and returns the mesh they hold. While the vertex count and the kinds of data (colours; flat or camera-facing) stay
+ * the same, that is the same mesh with the same arrays, so a line that moves every frame allocates nothing; a new
+ * count gives new views of the same room, which only grows. The mesh is good until the next build into these buffers.
+ */
+export class RibbonBuffers {
+  private readonly positions = new ReusedFloats();
+  private readonly uvs = new ReusedFloats();
+  private readonly colors = new ReusedFloats();
+  private readonly normals = new ReusedFloats();
+  private readonly tangents = new ReusedFloats();
+  private readonly extents = new ReusedFloats();
+  private held: RibbonMesh | null = null;
+
+  /** The mesh for a ribbon of `rings` rings, its arrays ready to be written: the one last held when it has that shape. */
+  mesh(rings: number, colored: boolean, flat: boolean): RibbonMesh {
+    const count = rings * 2;
+    const h = this.held;
+    if (h && h.vertexCount === count && !!h.colors === colored && !!h.normals === flat) return h;
+    this.held = {
+      positions: this.positions.sized(count * 3),
+      uvs: this.uvs.sized(count * 2),
+      colors: colored ? this.colors.sized(count * 4) : null,
+      indices: stripIndices(rings),
+      normals: flat ? this.normals.sized(count * 3) : null,
+      ribbon: flat ? null : { tangents: this.tangents.sized(count * 4), extents: this.extents.sized(count * 2) },
+      vertexCount: count,
+    };
+    return this.held;
+  }
+}
+
 /** How far a mitred join may reach, in half widths, before it is cut back. */
 const MITER_LIMIT = 4;
 /** Joins and caps are capped at this many extra rings each. */
 const MAX_ROUND = 16;
-
-interface Ring {
-  /** The point it belongs to (its centre, width and colour). */
-  p: number;
-  tx: number;
-  ty: number;
-  tz: number;
-  side: number;
-  along: number;
-  /** The texture's u. */
-  u: number;
-}
 
 const indexCache = new Map<number, Uint32Array>();
 
@@ -89,136 +111,180 @@ function stripIndices(rings: number): Uint32Array {
 /** A vector's length: `Math.hypot` allocates, and this runs for every point of every line that moves. */
 const length = (x: number, y: number, z: number): number => Math.sqrt(x * x + y * y + z * z);
 
-function normalize(x: number, y: number, z: number): [number, number, number] {
+// The builder's working lists, kept between builds and grown when a ribbon needs more (a build allocates nothing):
+// the points kept, each segment's direction (xyz) and the distance along the line at each point, and the rings.
+let keep = new Int32Array(64);
+let dirs = new Float64Array(64 * 3);
+let dist = new Float64Array(65);
+/** Per ring: the point it belongs to (its centre, width and colour), its tangent (xyz), its side, its along-offset and the texture's u. */
+const RING = 7;
+let rings = new Float64Array(64 * RING);
+let ringCount = 0;
+/** A unit vector worked out for one ring (a turned direction, a mitre's bisector, a flat ribbon's across). */
+const unit = new Float64Array(3);
+
+function normalizeInto(out: Float64Array, at: number, x: number, y: number, z: number): void {
   const l = length(x, y, z);
-  return l > 1e-12 ? [x / l, y / l, z / l] : [0, 0, 0];
+  const ok = l > 1e-12;
+  out[at] = ok ? x / l : 0;
+  out[at + 1] = ok ? y / l : 0;
+  out[at + 2] = ok ? z / l : 0;
 }
 
-/** `a` turned towards `b` by `t` (0..1), unit length (spherical, so a sharp turn rounds evenly). */
-function turn(a: readonly number[], b: readonly number[], t: number): [number, number, number] {
-  const dot = Math.max(-1, Math.min(1, a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!));
+/** Into `unit`: direction `a` of `dirs` turned towards direction `b` by `t` (0..1), unit length (spherical, so a sharp turn rounds evenly). */
+function turn(a: number, b: number, t: number): void {
+  const ax = dirs[a]!, ay = dirs[a + 1]!, az = dirs[a + 2]!;
+  const bx = dirs[b]!, by = dirs[b + 1]!, bz = dirs[b + 2]!;
+  const dot = Math.max(-1, Math.min(1, ax * bx + ay * by + az * bz));
   const angle = Math.acos(dot);
-  if (angle < 1e-5) return [a[0]!, a[1]!, a[2]!];
+  if (angle < 1e-5) {
+    unit[0] = ax;
+    unit[1] = ay;
+    unit[2] = az;
+    return;
+  }
   const s = Math.sin(angle);
   const wa = Math.sin((1 - t) * angle) / s, wb = Math.sin(t * angle) / s;
-  return normalize(a[0]! * wa + b[0]! * wb, a[1]! * wa + b[1]! * wb, a[2]! * wa + b[2]! * wb);
+  normalizeInto(unit, 0, ax * wa + bx * wb, ay * wa + by * wb, az * wa + bz * wb);
 }
 
-/** Build a ribbon, or null with fewer than two distinct points. */
-export function buildRibbon(input: RibbonInput): RibbonMesh | null {
+function ring(p: number, tx: number, ty: number, tz: number, side: number, along: number, u: number): void {
+  if ((ringCount + 1) * RING > rings.length) {
+    const grown = new Float64Array(rings.length * 2);
+    grown.set(rings);
+    rings = grown;
+  }
+  const o = ringCount++ * RING;
+  rings[o] = p;
+  rings[o + 1] = tx;
+  rings[o + 2] = ty;
+  rings[o + 3] = tz;
+  rings[o + 4] = side;
+  rings[o + 5] = along;
+  rings[o + 6] = u;
+}
+
+/** A ring with direction `d` of `dirs`. */
+function ringAlong(p: number, d: number, side: number, along: number, u: number): void {
+  ring(p, dirs[d]!, dirs[d + 1]!, dirs[d + 2]!, side, along, u);
+}
+
+/**
+ * Build a ribbon, or null with fewer than two distinct points. With `buffers` it is written into their arrays (see
+ * `RibbonBuffers`); without, into new ones.
+ */
+export function buildRibbon(input: RibbonInput, buffers: RibbonBuffers = new RibbonBuffers()): RibbonMesh | null {
   // Distinct points only (a zero-length segment has no direction), keeping each kept point's width and colour.
   const src = input.points;
-  const keep: number[] = [];
+  if (keep.length * 3 < src.length) keep = new Int32Array(Math.max(keep.length * 2, Math.ceil(src.length / 3)));
+  let n = 0;
   for (let i = 0; i * 3 + 2 < src.length; i++) {
-    const last = keep[keep.length - 1];
-    if (last !== undefined && length(src[i * 3]! - src[last * 3]!, src[i * 3 + 1]! - src[last * 3 + 1]!, src[i * 3 + 2]! - src[last * 3 + 2]!) < 1e-6) continue;
-    keep.push(i);
+    if (n > 0) {
+      const last = keep[n - 1]!;
+      if (length(src[i * 3]! - src[last * 3]!, src[i * 3 + 1]! - src[last * 3 + 1]!, src[i * 3 + 2]! - src[last * 3 + 2]!) < 1e-6) continue;
+    }
+    keep[n++] = i;
   }
   let closed = !!input.closed;
-  if (closed && keep.length > 2) {
-    const a = keep[0]!, b = keep[keep.length - 1]!;
-    if (length(src[a * 3]! - src[b * 3]!, src[a * 3 + 1]! - src[b * 3 + 1]!, src[a * 3 + 2]! - src[b * 3 + 2]!) < 1e-6) keep.pop();
+  if (closed && n > 2) {
+    const a = keep[0]!, b = keep[n - 1]!;
+    if (length(src[a * 3]! - src[b * 3]!, src[a * 3 + 1]! - src[b * 3 + 1]!, src[a * 3 + 2]! - src[b * 3 + 2]!) < 1e-6) n--;
   }
-  const n = keep.length;
   if (n < 2) return null;
   if (n < 3) closed = false;
-  const px = (k: number, c: number): number => src[keep[k]! * 3 + c]!;
 
   // Segment directions and distances along the line.
   const segments = closed ? n : n - 1;
-  const dirs: [number, number, number][] = [];
-  const dist = new Float64Array(n + 1);
+  if (dirs.length < segments * 3) dirs = new Float64Array(Math.max(dirs.length * 2, segments * 3));
+  if (dist.length < n + 1) dist = new Float64Array(Math.max(dist.length * 2, n + 1));
+  dist[0] = 0;
   for (let s = 0; s < segments; s++) {
-    const a = s, b = (s + 1) % n;
-    const dx = px(b, 0) - px(a, 0), dy = px(b, 1) - px(a, 1), dz = px(b, 2) - px(a, 2);
-    dirs.push(normalize(dx, dy, dz));
+    const a = keep[s]! * 3, b = keep[(s + 1) % n]! * 3;
+    const dx = src[b]! - src[a]!, dy = src[b + 1]! - src[a + 1]!, dz = src[b + 2]! - src[a + 2]!;
+    normalizeInto(dirs, s * 3, dx, dy, dz);
     dist[s + 1] = dist[s]! + length(dx, dy, dz);
   }
   const total = dist[segments]!;
 
   const mode = input.textureMode ?? "stretch";
-  const [scaleU, scaleV] = input.textureScale ?? [1, 1];
-  const texU = (k: number): number => {
-    switch (mode) {
-      case "tile":
-        return dist[k]! * scaleU;
-      case "distributePerSegment":
-        return (k / segments) * scaleU;
-      case "repeatPerSegment":
-        return k * scaleU;
-      default:
-        return total > 0 ? (dist[k]! / total) * scaleU : 0;
-    }
-  };
+  const scale = input.textureScale;
+  const scaleU = scale ? scale[0] : 1, scaleV = scale ? scale[1] : 1;
 
   const corners = Math.max(0, Math.min(MAX_ROUND, Math.floor(input.cornerVertices ?? 0)));
   const caps = closed ? 0 : Math.max(0, Math.min(MAX_ROUND, Math.floor(input.capVertices ?? 0)));
-  const rings: Ring[] = [];
-  const ring = (p: number, t: readonly number[], side: number, along: number, u: number): void => {
-    rings.push({ p, tx: t[0]!, ty: t[1]!, tz: t[2]!, side, along, u });
-  };
+  ringCount = 0;
 
   // `k` runs over the points in order; a closed line visits point 0 again at the end (k = n), so its texture wraps.
   const last = closed ? n : n - 1;
   for (let k = 0; k <= last; k++) {
     const p = k % n;
-    const u = texU(k);
+    const u =
+      mode === "tile" ? dist[k]! * scaleU
+      : mode === "distributePerSegment" ? (k / segments) * scaleU
+      : mode === "repeatPerSegment" ? k * scaleU
+      : total > 0 ? (dist[k]! / total) * scaleU : 0;
     if (!closed && k === 0) {
-      const t = dirs[0]!;
       for (let j = 0; j < caps; j++) {
         const a = (j / caps) * (Math.PI / 2);
-        ring(p, t, Math.sin(a), -Math.cos(a), u);
+        ringAlong(p, 0, Math.sin(a), -Math.cos(a), u);
       }
-      ring(p, t, 1, 0, u);
+      ringAlong(p, 0, 1, 0, u);
       continue;
     }
     if (!closed && k === last) {
-      const t = dirs[segments - 1]!;
-      ring(p, t, 1, 0, u);
+      const t = (segments - 1) * 3;
+      ringAlong(p, t, 1, 0, u);
       for (let j = caps - 1; j >= 0; j--) {
         const a = (j / caps) * (Math.PI / 2);
-        ring(p, t, Math.sin(a), Math.cos(a), u);
+        ringAlong(p, t, Math.sin(a), Math.cos(a), u);
       }
       continue;
     }
-    const tin = dirs[(k - 1 + segments) % segments]!, tout = dirs[k % segments]!;
+    const tin = ((k - 1 + segments) % segments) * 3, tout = (k % segments) * 3;
     if (corners > 0) {
-      ring(p, tin, 1, 0, u);
-      for (let j = 1; j <= corners; j++) ring(p, turn(tin, tout, j / (corners + 1)), 1, 0, u);
-      ring(p, tout, 1, 0, u);
+      ringAlong(p, tin, 1, 0, u);
+      for (let j = 1; j <= corners; j++) {
+        turn(tin, tout, j / (corners + 1));
+        ring(p, unit[0]!, unit[1]!, unit[2]!, 1, 0, u);
+      }
+      ringAlong(p, tout, 1, 0, u);
       continue;
     }
     // Mitred: across the bisector, widened so the edges meet (cut back past the limit).
-    let t = normalize(tin[0] + tout[0], tin[1] + tout[1], tin[2] + tout[2]);
-    if (t[0] === 0 && t[1] === 0 && t[2] === 0) t = tout; // it turns straight back
-    const cos = t[0] * tin[0] + t[1] * tin[1] + t[2] * tin[2];
-    ring(p, t, Math.min(MITER_LIMIT, 1 / Math.max(cos, 1 / MITER_LIMIT)), 0, u);
+    normalizeInto(unit, 0, dirs[tin]! + dirs[tout]!, dirs[tin + 1]! + dirs[tout + 1]!, dirs[tin + 2]! + dirs[tout + 2]!);
+    let tx = unit[0]!, ty = unit[1]!, tz = unit[2]!;
+    if (tx === 0 && ty === 0 && tz === 0) {
+      // it turns straight back
+      tx = dirs[tout]!;
+      ty = dirs[tout + 1]!;
+      tz = dirs[tout + 2]!;
+    }
+    const cos = tx * dirs[tin]! + ty * dirs[tin + 1]! + tz * dirs[tin + 2]!;
+    ring(p, tx, ty, tz, Math.min(MITER_LIMIT, 1 / Math.max(cos, 1 / MITER_LIMIT)), 0, u);
   }
 
-  const count = rings.length * 2;
-  const positions = new Float32Array(count * 3);
-  const uvs = new Float32Array(count * 2);
-  const colors = input.colors ? new Float32Array(count * 4) : null;
   const flat = input.normal ?? null;
-  const normals = flat ? new Float32Array(count * 3) : null;
-  const tangents = flat ? null : new Float32Array(count * 4);
-  const extents = flat ? null : new Float32Array(count * 2);
-  for (let r = 0; r < rings.length; r++) {
-    const g = rings[r]!;
-    const cx = px(g.p, 0), cy = px(g.p, 1), cz = px(g.p, 2);
-    const hw = input.halfWidths[keep[g.p]!] ?? 0;
+  const mesh = buffers.mesh(ringCount, !!input.colors, !!flat);
+  const { positions, uvs, colors, normals } = mesh;
+  const tangents = mesh.ribbon?.tangents ?? null, extents = mesh.ribbon?.extents ?? null;
+  for (let r = 0; r < ringCount; r++) {
+    const o = r * RING;
+    const point = keep[rings[o]!]!;
+    const gx = rings[o + 1]!, gy = rings[o + 2]!, gz = rings[o + 3]!, gside = rings[o + 4]!, galong = rings[o + 5]!, gu = rings[o + 6]!;
+    const cx = src[point * 3]!, cy = src[point * 3 + 1]!, cz = src[point * 3 + 2]!;
+    const hw = input.halfWidths[point] ?? 0;
+    // across = normal × tangent
+    if (flat) normalizeInto(unit, 0, flat[1] * gz - flat[2] * gy, flat[2] * gx - flat[0] * gz, flat[0] * gy - flat[1] * gx);
     for (let s = 0; s < 2; s++) {
       const v = r * 2 + s;
-      const side = s === 0 ? -g.side : g.side;
-      uvs[v * 2] = g.u;
+      const side = s === 0 ? -gside : gside;
+      uvs[v * 2] = gu;
       uvs[v * 2 + 1] = s === 0 ? 0 : scaleV;
-      if (colors) for (let c = 0; c < 4; c++) colors[v * 4 + c] = input.colors![keep[g.p]! * 4 + c] ?? 1;
+      if (colors) for (let c = 0; c < 4; c++) colors[v * 4 + c] = input.colors![point * 4 + c] ?? 1;
       if (flat) {
-        // across = normal × tangent
-        const [ax, ay, az] = normalize(flat[1] * g.tz - flat[2] * g.ty, flat[2] * g.tx - flat[0] * g.tz, flat[0] * g.ty - flat[1] * g.tx);
-        positions[v * 3] = cx + (ax * side + g.tx * g.along) * hw;
-        positions[v * 3 + 1] = cy + (ay * side + g.ty * g.along) * hw;
-        positions[v * 3 + 2] = cz + (az * side + g.tz * g.along) * hw;
+        positions[v * 3] = cx + (unit[0]! * side + gx * galong) * hw;
+        positions[v * 3 + 1] = cy + (unit[1]! * side + gy * galong) * hw;
+        positions[v * 3 + 2] = cz + (unit[2]! * side + gz * galong) * hw;
         normals![v * 3] = flat[0];
         normals![v * 3 + 1] = flat[1];
         normals![v * 3 + 2] = flat[2];
@@ -226,14 +292,14 @@ export function buildRibbon(input: RibbonInput): RibbonMesh | null {
         positions[v * 3] = cx;
         positions[v * 3 + 1] = cy;
         positions[v * 3 + 2] = cz;
-        tangents![v * 4] = g.tx;
-        tangents![v * 4 + 1] = g.ty;
-        tangents![v * 4 + 2] = g.tz;
+        tangents![v * 4] = gx;
+        tangents![v * 4 + 1] = gy;
+        tangents![v * 4 + 2] = gz;
         tangents![v * 4 + 3] = side;
         extents![v * 2] = hw;
-        extents![v * 2 + 1] = g.along;
+        extents![v * 2 + 1] = galong;
       }
     }
   }
-  return { positions, uvs, colors, indices: stripIndices(rings.length), normals, ribbon: tangents && extents ? { tangents, extents } : null, vertexCount: count };
+  return mesh;
 }

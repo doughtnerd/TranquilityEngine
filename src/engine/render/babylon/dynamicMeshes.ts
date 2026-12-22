@@ -8,7 +8,7 @@
  */
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
+import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Sink } from "./refill";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -112,13 +112,36 @@ function capacity(n: number): number {
   return Math.max(16, 2 ** Math.ceil(Math.log2(Math.max(1, n))));
 }
 
-/** `data` (`size` floats a vertex, `vertices` of them) padded to `room` vertices with copies of its first vertex. */
-function padded(data: Float32Array, size: number, vertices: number, room: number): Float32Array {
-  if (vertices === room) return data;
-  const out = new Float32Array(room * size);
-  out.set(data.subarray(0, vertices * size));
-  for (let v = vertices; v < room; v++) for (let k = 0; k < size; k++) out[v * size + k] = data[k] ?? 0;
-  return out;
+/**
+ * `data` (`size` floats a vertex, `vertices` of them) into `out`, which has room for more: the room past them is filled
+ * with copies of the first vertex.
+ */
+function fill(out: Float32Array, data: Float32Array, size: number, vertices: number): void {
+  const used = vertices * size;
+  if (data.length === used) out.set(data);
+  else for (let i = 0; i < used; i++) out[i] = data[i] ?? 0;
+  padFrom(out, size, vertices);
+}
+
+/** `out`'s room past its first `vertices` vertices (`size` floats each) filled with copies of its first vertex. */
+function padFrom(out: Float32Array, size: number, vertices: number): void {
+  for (let i = vertices * size; i < out.length; i += size) for (let k = 0; k < size; k++) out[i + k] = out[k]!;
+}
+
+/**
+ * A mesh's vertex data as its buffers hold it: room for `shape.vertices` vertices each, written in place at every
+ * `setGeometry` that fits (ADR 0821 gap 22: a line that moves every frame makes no arrays here).
+ */
+interface Buffers {
+  readonly positions: Float32Array;
+  readonly uvs: Float32Array;
+  readonly normals: Float32Array;
+  /** Whether `normals` holds +Z for every vertex (geometry that gave none: a ribbon's are set in the shader). */
+  facingZ: boolean;
+  /** Linear RGB and alpha. */
+  readonly colors: Float32Array | null;
+  readonly tangents: Float32Array | null;
+  readonly extents: Float32Array | null;
 }
 
 /** `indices` padded to `room` with zeros (degenerate triangles at the first vertex). */
@@ -146,6 +169,7 @@ class BabylonDynamicMesh implements DynamicMesh {
   private ribbon = false;
   /** What the buffers were made for: room for vertices and indices (`capacity`), and which kinds of data. */
   private shape: { vertices: number; indices: number; colors: boolean; ribbon: boolean } | null = null;
+  private buffers: Buffers | null = null;
   /** The indices last drawn, unpadded. */
   private indices: Uint32Array = new Uint32Array(0);
   private readonly matrix = Matrix.Identity();
@@ -165,23 +189,15 @@ class BabylonDynamicMesh implements DynamicMesh {
     const ribbon = !!g.ribbon;
     const colors = !!g.colors;
     const s = this.shape;
-    const data = (room: number) => ({
-      positions: padded(g.positions, 3, vertices, room),
-      uvs: padded(g.uvs, 2, vertices, room),
-      normals: padded(g.normals ?? flatNormals(vertices), 3, vertices, room),
-      colors: g.colors ? padded(linearRgba(g.colors), 4, vertices, room) : null,
-      tangents: g.ribbon ? padded(g.ribbon.tangents, 4, vertices, room) : null,
-      extents: g.ribbon ? padded(g.ribbon.extents, 2, vertices, room) : null,
-    });
-    if (this.mesh && s && vertices <= s.vertices && g.indices.length <= s.indices && s.colors === colors && s.ribbon === ribbon && g.indices.length >= 3) {
-      const mesh = this.mesh;
-      const d = data(s.vertices);
-      mesh.updateVerticesData(VertexBuffer.PositionKind, d.positions);
-      mesh.updateVerticesData(VertexBuffer.UVKind, d.uvs);
-      mesh.updateVerticesData(VertexBuffer.NormalKind, d.normals);
-      if (d.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, d.colors);
-      if (d.tangents) mesh.updateVerticesData(RIBBON_TANGENT, d.tangents);
-      if (d.extents) mesh.updateVerticesData(RIBBON_EXTENT, d.extents);
+    if (this.mesh && s && this.buffers && vertices <= s.vertices && g.indices.length <= s.indices && s.colors === colors && s.ribbon === ribbon && g.indices.length >= 3) {
+      const mesh = this.mesh, b = this.buffers;
+      const normals = this.write(b, g, vertices);
+      mesh.updateVerticesData(VertexBuffer.PositionKind, b.positions);
+      mesh.updateVerticesData(VertexBuffer.UVKind, b.uvs);
+      if (normals) mesh.updateVerticesData(VertexBuffer.NormalKind, b.normals);
+      if (b.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, b.colors);
+      if (b.tangents) mesh.updateVerticesData(RIBBON_TANGENT, b.tangents);
+      if (b.extents) mesh.updateVerticesData(RIBBON_EXTENT, b.extents);
       if (!sameIndices(this.indices, g.indices)) {
         mesh.updateIndices(paddedIndices(g.indices, s.indices));
         this.indices = g.indices;
@@ -193,21 +209,31 @@ class BabylonDynamicMesh implements DynamicMesh {
     this.mesh?.dispose(false, false);
     this.mesh = null;
     this.shape = null;
+    this.buffers = null;
     if (g.indices.length < 3) return;
     const room = capacity(vertices);
     const indexRoom = capacity(g.indices.length);
-    const d = data(room);
+    const b: Buffers = {
+      positions: new Float32Array(room * 3),
+      uvs: new Float32Array(room * 2),
+      normals: new Float32Array(room * 3),
+      facingZ: false,
+      colors: colors ? new Float32Array(room * 4) : null,
+      tangents: ribbon ? new Float32Array(room * 4) : null,
+      extents: ribbon ? new Float32Array(room * 2) : null,
+    };
+    this.write(b, g, vertices);
     const mesh = new Mesh(this.name, this.owner.scene);
-    mesh.setVerticesData(VertexBuffer.PositionKind, d.positions, true, 3);
-    mesh.setVerticesData(VertexBuffer.UVKind, d.uvs, true, 2);
-    mesh.setVerticesData(VertexBuffer.NormalKind, d.normals, true, 3);
-    if (d.colors) {
-      mesh.setVerticesData(VertexBuffer.ColorKind, d.colors, true, 4);
+    mesh.setVerticesData(VertexBuffer.PositionKind, b.positions, true, 3);
+    mesh.setVerticesData(VertexBuffer.UVKind, b.uvs, true, 2);
+    mesh.setVerticesData(VertexBuffer.NormalKind, b.normals, true, 3);
+    if (b.colors) {
+      mesh.setVerticesData(VertexBuffer.ColorKind, b.colors, true, 4);
       mesh.hasVertexAlpha = true;
     }
-    if (d.tangents && d.extents) {
-      mesh.setVerticesData(RIBBON_TANGENT, d.tangents, true, 4);
-      mesh.setVerticesData(RIBBON_EXTENT, d.extents, true, 2);
+    if (b.tangents && b.extents) {
+      mesh.setVerticesData(RIBBON_TANGENT, b.tangents, true, 4);
+      mesh.setVerticesData(RIBBON_EXTENT, b.extents, true, 2);
     }
     mesh.setIndices(paddedIndices(g.indices, indexRoom), null, true);
     mesh.freezeWorldMatrix(this.matrix);
@@ -215,6 +241,7 @@ class BabylonDynamicMesh implements DynamicMesh {
     mesh.setEnabled(this.visible);
     this.mesh = mesh;
     this.shape = { vertices: room, indices: indexRoom, colors, ribbon };
+    this.buffers = b;
     this.indices = g.indices;
     this.refreshBounds(g);
     if (ribbon !== this.ribbon) {
@@ -224,18 +251,53 @@ class BabylonDynamicMesh implements DynamicMesh {
     this.applyLook();
   }
 
+  /** Write `g`'s `vertices` vertices into the buffers, padded to their room. Whether the normals changed. */
+  private write(b: Buffers, g: DynamicGeometry, vertices: number): boolean {
+    fill(b.positions, g.positions, 3, vertices);
+    fill(b.uvs, g.uvs, 2, vertices);
+    if (b.colors && g.colors) {
+      linearRgba(g.colors, b.colors, vertices);
+      padFrom(b.colors, 4, vertices);
+    }
+    if (b.tangents && b.extents && g.ribbon) {
+      fill(b.tangents, g.ribbon.tangents, 4, vertices);
+      fill(b.extents, g.ribbon.extents, 2, vertices);
+    }
+    if (g.normals) {
+      fill(b.normals, g.normals, 3, vertices);
+      b.facingZ = false;
+      return true;
+    }
+    if (b.facingZ) return false;
+    // Normals for geometry that gave none: +Z (a ribbon's are set in the shader).
+    b.normals.fill(0);
+    for (let i = 2; i < b.normals.length; i += 3) b.normals[i] = 1;
+    b.facingZ = true;
+    return true;
+  }
+
   /** Bounds around the centre line, grown by the widest half width (a camera-facing ribbon's vertices move by up to it). */
   private refreshBounds(g: DynamicGeometry): void {
     const mesh = this.mesh!;
     let grow = 0;
     if (g.ribbon) for (let i = 0; i < g.ribbon.extents.length; i += 2) grow = Math.max(grow, Math.abs(g.ribbon.extents[i]!) * (1 + Math.abs(g.ribbon.extents[i + 1]!)));
-    mesh.refreshBoundingInfo({ updatePositionsArray: false });
-    if (grow > 0) {
-      const box = mesh.getBoundingInfo().boundingBox;
-      const min = box.minimum.clone().subtractFromFloats(grow, grow, grow);
-      const max = box.maximum.clone().addInPlaceFromFloats(grow, grow, grow);
-      mesh.getBoundingInfo().reConstruct(min, max, mesh.getWorldMatrix());
+    // From the geometry's own vertices (the buffers' room past them repeats the first), without Babylon's
+    // `refreshBoundingInfo`, which makes a new set of vectors each call.
+    const p = g.positions;
+    let minX = Number.MAX_VALUE, minY = Number.MAX_VALUE, minZ = Number.MAX_VALUE;
+    let maxX = -Number.MAX_VALUE, maxY = -Number.MAX_VALUE, maxZ = -Number.MAX_VALUE;
+    for (let i = 0; i + 2 < p.length; i += 3) {
+      const x = p[i]!, y = p[i + 1]!, z = p[i + 2]!;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
     }
+    boundsMin.set(minX - grow, minY - grow, minZ - grow);
+    boundsMax.set(maxX + grow, maxY + grow, maxZ + grow);
+    mesh.getBoundingInfo().reConstruct(boundsMin, boundsMax, mesh.getWorldMatrix());
   }
 
   setLook(material: string, texture: string): void {
@@ -306,10 +368,5 @@ class BabylonDynamicMesh implements DynamicMesh {
 }
 
 const tmp = new Matrix();
-
-/** Normals for geometry that gave none: +Z (a ribbon's are set in the shader). */
-function flatNormals(vertices: number): Float32Array {
-  const n = new Float32Array(vertices * 3);
-  for (let i = 2; i < n.length; i += 3) n[i] = 1;
-  return n;
-}
+const boundsMin = new Vector3();
+const boundsMax = new Vector3();
