@@ -10,7 +10,7 @@ import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_EYE_PARAMS, setEye } from "../render/babylon/eyeMaterial";
-import { setGiView } from "../render/babylon/giMaterial";
+import { setGiPlanned, setGiView } from "../render/babylon/giMaterial";
 import { setHair } from "../render/babylon/hairMaterial";
 import { DEFAULT_SKIN_PARAMS, setSkin } from "../render/babylon/skinMaterial";
 import { nullEngine, shaderText, type ShaderText } from "./pbrShaderSource";
@@ -23,6 +23,7 @@ async function underGi(language: "wgsl" | "glsl", setup: (m: PBRMaterial) => voi
     const camera = new TargetCamera("main", new Vector3(0, 0, -5), scene);
     scene.activeCamera = camera;
     const t = () => RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+    setGiPlanned(scene, camera, true);
     setGiView(scene, camera, { diffuse: t(), specular: t() });
     const m = new PBRMaterial("character", scene);
     setup(m);

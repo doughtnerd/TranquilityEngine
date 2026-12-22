@@ -107,7 +107,8 @@ import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameSta
 import { DynamicResolutionFeed } from "../dynamicResolution";
 import { renderSpace } from "../renderOrigin";
 import { setSceneRenderSpace } from "./sceneRenderSpace";
-import { giLightsAnyCamera } from "./giMaterial";
+import { giLightsAnyCamera, giOutputsPending } from "./giMaterial";
+import { manyLightsOutputsPending } from "./manyLightsMaterial";
 import { queueOfMaterial } from "./queues";
 import { isBlendedQueue } from "../renderQueue";
 
@@ -356,13 +357,20 @@ export class BabylonRenderer {
     const p = this.probes.readiness();
     const waiting: string[] = [];
     let done = Math.min(p.captured, p.probes);
-    const total = p.probes + p.readingBack + 2;
+    const total = p.probes + p.readingBack + 4;
     if (p.captured < p.probes) waiting.push(`${p.probes - p.captured} reflection probe capture(s)`);
     if (p.readingBack) waiting.push(`${p.readingBack} probe diffuse light readback(s)`);
     if (this.lighting.settled()) done++;
     else waiting.push(`the environment map "${this.lighting.state().environment}"`);
     if (this.features.settled()) done++;
     else waiting.push("render features to settle (a sky's bake and its diffuse light)");
+    // ADR 0821: surfaces compile dynamic GI and the many-lights pass in from the first frame and read black until
+    // each has an output (their kernels compile first), so the load waits for those as it does for a probe's capture.
+    const gi = giOutputsPending(this.scene), many = manyLightsOutputsPending(this.scene);
+    if (!gi) done++;
+    else waiting.push(`dynamic GI's first output for ${gi} camera(s)`);
+    if (!many) done++;
+    else waiting.push(`the many-lights pass's first output for ${many} camera(s)`);
     return { done, total, captured: this.probes.state(0).captured, waitingOn: waiting.join(", ") };
   }
 

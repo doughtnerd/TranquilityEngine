@@ -1,7 +1,7 @@
 # 0820. The warm-up follows the bake and GI's arrival, and play reports what it compiled
 
 - **Status:** Accepted (2026-12-22: under the owner's instruction in chat to follow Unreal's design here and build it;
-  found from the owner's Cinematic-tier log of the build with 0819)
+  found from the owner's Cinematic-tier log of the build with 0819); amended by 0821 (its context is corrected: GI starts on the first frame, and what came late was each pass's first output)
 - **Date:** 2026-12-22
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (amends 0690 §7: which renderers warm lightmapped; 0816 §6: what the mesh passes' key holds;

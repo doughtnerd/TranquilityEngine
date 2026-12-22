@@ -16,7 +16,7 @@ import { COOKIE_KINDS, COOKIE_ROW_FLOATS, cookieOf, cookieTable } from "../rende
 import { setGiLights, type GiSun } from "../render/babylon/giLightFeed";
 import { BabylonLighting } from "../render/babylon/lighting";
 import { manyLightsFeed } from "../render/babylon/manyLightsFeed";
-import { setManyLightsView } from "../render/babylon/manyLightsMaterial";
+import { setManyLightsPlanned, setManyLightsView } from "../render/babylon/manyLightsMaterial";
 import { GI_LIGHT, GI_LIGHT_KIND, GiLightTable } from "../render/gi/lights";
 import type { CookieImage } from "../render/lights/cookieTexels";
 
@@ -213,6 +213,7 @@ describe("light cookies and area shapes in the lighting rig (ADR 0785 §2.4, §3
     const camera = new TargetCamera("view", new Vector3(0, 0, -5), scene);
     camera.computeWorldMatrix();
     const t = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+    setManyLightsPlanned(scene, camera, true);
     setManyLightsView(scene, camera, { diffuse: t, specular: t });
     await settle(camera);
     const feed = manyLightsFeed(scene);
