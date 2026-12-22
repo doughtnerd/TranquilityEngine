@@ -2,7 +2,7 @@
 // the whole run ends by its deadline), on fake timers.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoadPhase } from "./loadProgress";
-import { LOAD_DEADLINE_MS, PHASE_STALL_MS, PhaseRun, phaseOf } from "./phaseRun";
+import { LOAD_DEADLINE_MS, LOAD_LIMIT_MS, PHASE_STALL_MS, PhaseRun, phaseOf } from "./phaseRun";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -89,19 +89,77 @@ describe("PhaseRun (ADR 0616 §1)", () => {
     expect(run.done).toBe(false);
   });
 
-  it("ends the whole run by its deadline, whatever its phases do", async () => {
+  it("ends the run at its deadline when its phase isn't getting work done", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const s = { done: 0, total: 1_000_000, complete: false };
+    const s = { done: 0, total: 10, complete: false };
     const run = new PhaseRun([step("shaders", s), step("frame", { done: 0, total: 1, complete: false })], { what: "test", deadlineAt: Date.now() + LOAD_DEADLINE_MS });
     run.tick();
-    // Progress every 4 s keeps the stall clock from firing; the deadline still ends it.
+    // The total changing keeps the stall clock from firing, but no unit gets done: the deadline ends it.
     for (let t = 0; t < LOAD_DEADLINE_MS; t += 4000) {
       vi.advanceTimersByTime(4000);
-      s.done++;
+      s.total++;
       run.tick();
     }
     expect(run.done).toBe(true);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("reached its 15 s deadline in the shaders phase"));
+  });
+
+  it("goes on past its deadline while its phase gets work done, says so once, and says when it was ready (ADR 0819)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const s = { done: 0, total: 100, complete: false, waitingOn: "90 pipeline compile(s)" };
+    const run = new PhaseRun([step("shaders", s)], { what: "test", deadlineAt: Date.now() + LOAD_DEADLINE_MS });
+    run.tick();
+    for (let t = 0; t < LOAD_DEADLINE_MS + 20_000; t += 4000) {
+      vi.advanceTimersByTime(4000);
+      s.done++;
+      run.tick();
+    }
+    expect(run.done).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledWith(expect.stringMatching(/test is past its 15 s deadline in the shaders phase and goes on while it gets work done \(waiting on 90 pipeline compile\(s\)\)/));
+    s.complete = true;
+    run.tick();
+    await Promise.resolve();
+    expect(run.done).toBe(true);
+    expect(info).toHaveBeenLastCalledWith(expect.stringMatching(/test was ready [\d.]+ s past its 15 s deadline/));
+  });
+
+  it("ends a run past its deadline once its phase stops getting work done, by its own timer (ADR 0819)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const s = { done: 0, total: 100, complete: false };
+    const run = new PhaseRun([step("shaders", s)], { what: "test", deadlineAt: Date.now() + LOAD_DEADLINE_MS, stall: false });
+    run.tick();
+    for (let t = 0; t < LOAD_DEADLINE_MS + 8000; t += 4000) {
+      vi.advanceTimersByTime(4000);
+      s.done++;
+      run.tick();
+    }
+    expect(run.done).toBe(false);
+    vi.advanceTimersByTime(PHASE_STALL_MS + 10); // nothing more gets done, and nobody ticks it
+    expect(run.done).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/reached its 15 s deadline in the shaders phase and stopped getting work done [\d.]+ s later/));
+  });
+
+  it("ends a run that still gets work done at its limit, 120 s (ADR 0819)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const s = { done: 0, total: 1_000_000, complete: false };
+    const run = new PhaseRun([step("shaders", s)], { what: "test", deadlineAt: Date.now() + LOAD_DEADLINE_MS });
+    run.tick();
+    for (let t = 0; t < LOAD_LIMIT_MS - 4000; t += 4000) {
+      vi.advanceTimersByTime(4000);
+      s.done++;
+      run.tick();
+    }
+    expect(run.done).toBe(false);
+    vi.advanceTimersByTime(4000);
+    s.done++;
+    run.tick();
+    expect(run.done).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("reached its 120 s limit in the shaders phase"));
   });
 
   it("runs a promise as a phase: complete when it settles, and rethrows its failure", async () => {
