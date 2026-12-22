@@ -319,7 +319,7 @@ describe("pipeline readiness (ADR 0080, 0120, 0240)", () => {
     frame();
     readiness.meshPasses("geometry(depth,normals) dbuffer render");
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0]![0])).toMatch(/mesh passes changed during play.*was: geometry\(depth\) render; now: geometry\(depth,normals\) dbuffer render/);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/mesh passes changed after its first frames.*was: geometry\(depth\) render; now: geometry\(depth,normals\) dbuffer render/);
     // The same change again says nothing more.
     readiness.meshPasses("geometry(depth) render");
     readiness.meshPasses("geometry(depth,normals) dbuffer render");
