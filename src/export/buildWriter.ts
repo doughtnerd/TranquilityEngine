@@ -20,7 +20,8 @@ import type { AudioEncoder } from "./audioEncoder";
 import { withAudioEffects } from "./audioEffects";
 import { processImages, type ImageTranscoder } from "./images";
 import { withRenderedSamples } from "./sampleRenders";
-import { ExportError, copiedPath, shipsPlayerFile, withBakedModels, type BakeModel, type WebBuildPlan } from "./webBuild";
+import { storedMean, withTextureMeans } from "./textureMeans";
+import { ExportError, copiedPath, shipsPlayerFile, withBakedModels, type BakeModel, type ImageMean, type WebBuildPlan } from "./webBuild";
 import { withCompiledClips } from "./animationClips";
 import { withMeteredAnimationNodes } from "./animationNodes";
 import { withPartitions, type BuildPartition } from "./partition";
@@ -65,6 +66,12 @@ export interface WriteBuildOptions {
   /** Baking one model (ADR 0090). */
   readonly bake: BakeModel;
   /**
+   * ADR 0821 gap 15: an image file's mean colour, which the build keeps for the images materials and baked models
+   * colour with (`textureMeans.ts`), so the game's GI has them without decoding those images again. Absent: the build
+   * holds no means and the game works them out, as one run from the project's files does.
+   */
+  readonly mean?: ImageMean;
+  /**
    * ADR 0786 §1.3 (T33): a partitioned scene's build, shipped as `project/<scene>.partition/` (`partition.ts`). Absent:
    * partitioned scenes ship without one and load whole, as the player warns.
    */
@@ -96,7 +103,7 @@ const join = (dir: string, path: string) => (dir ? `${dir}/${path}` : path);
  * Write the web build `plan` into `options.folder`, which must be empty, missing, or hold an
  * earlier build (replaced, but for `keep`). Throws an `ExportError`, before anything in the folder
  * is touched, when the player isn't a built one or the folder holds something else. Resolves with
- * the plan as written: models baked and images processed.
+ * the plan as written: models baked, images processed and the colour images' means in its manifest.
  */
 export async function writeWebBuild(plan: WebBuildPlan, options: WriteBuildOptions): Promise<WebBuildPlan> {
   const { folder, project } = options;
@@ -113,7 +120,7 @@ export async function writeWebBuild(plan: WebBuildPlan, options: WriteBuildOptio
   }
 
   if (options.partition) plan = await withPartitions(plan, (path) => project.read(path), options.partition, log);
-  plan = await withBakedModels(plan, options.bake, log);
+  plan = await withBakedModels(plan, options.bake, log, options.mean && storedMean(options.mean));
   // ADR 0371 (T19): every referenced clip compiled to *.anim.bin, and model skeletons to *.skel.bin, for the platform.
   plan = await withCompiledClips(plan, { platform: options.platform, read: (path) => project.read(path), compiler: loadAnimationCompiler, log });
   // ADR 0370 (T45t): the plugins' animation node modules metered, since games can't meter.
@@ -132,6 +139,11 @@ export async function writeWebBuild(plan: WebBuildPlan, options: WriteBuildOptio
   if (options.audio) {
     const audio = await processAudio(plan, { platform: options.platform, read: (path) => project.read(path), encoder: options.audio.encoder, decode: options.audio.decode, cache: options.audio.cache, languages: plan.languages, log });
     plan = audio.report ? { ...audio.plan, audioReport: audio.report } : audio.plan;
+  }
+  // ADR 0821 gap 15: the colour images' means into game.json. Last of the steps that write the manifest: it lays the
+  // table out a line an image.
+  if (options.mean) {
+    plan = await withTextureMeans(plan, { readText: (path) => project.read(path).then(textOf, () => undefined), readBytes: async (path) => bytesOf(await project.read(path)), mean: options.mean });
   }
   if (options.notices !== undefined) plan = { ...plan, generated: new Map([...plan.generated, [NOTICES_FILE, options.notices]]) };
   const generated = plan.generated;

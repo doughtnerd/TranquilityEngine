@@ -114,6 +114,11 @@ export interface WebBuildPlan {
   /** Binary files written, by build path: models baked for the build (ADR 0090). */
   readonly binaries?: ReadonlyMap<string, Uint8Array>;
   /**
+   * ADR 0821 gap 15: project images the build's baked models take a surface's colour or emission from, by project path
+   * (`withBakedModels`), which the texture means step averages with the materials' (`textureMeans.ts`). Absent: none.
+   */
+  readonly colourTextures?: readonly string[];
+  /**
    * ADR 0351 §5 step 7: project files in `copies` that aren't written (packaged sounds: their bytes are in a package),
    * by project path. They stay in the manifest's `files`, so the game still knows them by path.
    */
@@ -328,23 +333,33 @@ const FIELDS_SUFFIX = ".sdf";
  * couldn't be kept, and `carriesFields`, true when the game will never read the model's `.sdf` (ADR 0784 §1: the baked
  * file holds every field it needs).
  */
-export type BakeModel = (path: string) => Promise<{ bytes: Uint8Array; dropped: readonly string[]; clusters?: Uint8Array | null; carriesFields?: boolean }>;
+export type BakeModel = (path: string, mean?: ImageMean) => Promise<{ bytes: Uint8Array; dropped: readonly string[]; clusters?: Uint8Array | null; carriesFields?: boolean; colourTextures?: readonly string[] }>;
+
+/**
+ * An image file's mean colour, from its bytes (ADR 0821 gap 15): linear red, green, blue and alpha, as dynamic GI's
+ * material colours average a texture; null (or a rejection) when it has none here. The editor's is the engine's own
+ * (`imageMean`); the command line's decodes with sharp (`textureMeansNode.ts`).
+ */
+export type ImageMean = (bytes: Uint8Array) => Promise<ArrayLike<number> | null>;
 
 /**
  * Add baked copies of the plan's models (ADR 0090): `<model>.mycomesh` beside each model in
  * `project/`, and `<model>.mycoclusters` beside it when the model has cluster meshes (ADR 0781 §2), listed in the
  * manifest, which the player loads instead of parsing the model. A model whose baked file carries its distance fields
  * ships without its `<model>.sdf` (ADR 0784 §1). A model that fails to bake is left to load from its file (said through
- * `log`).
+ * `log`). With `mean` (ADR 0821 gap 15) a baked file keeps its own colour images' means, and the plan lists the project
+ * images the models colour their surfaces with (`colourTextures`).
  */
-export async function withBakedModels(plan: WebBuildPlan, bake: BakeModel, log: (line: string) => void = () => {}): Promise<WebBuildPlan> {
+export async function withBakedModels(plan: WebBuildPlan, bake: BakeModel, log: (line: string) => void = () => {}, mean?: ImageMean): Promise<WebBuildPlan> {
   const binaries = new Map(plan.binaries ?? []);
   const baked: string[] = [];
   const unread = new Set<string>();
+  const colour = new Set(plan.colourTextures ?? []);
   for (const path of plan.copies) {
     if (!MODEL_FILE.test(path) || plan.copies.includes(path + BAKED_SUFFIX)) continue;
     try {
-      const { bytes, dropped, clusters, carriesFields } = await bake(path);
+      const { bytes, dropped, clusters, carriesFields, colourTextures } = await bake(path, mean);
+      for (const texture of colourTextures ?? []) colour.add(texture);
       if (carriesFields) unread.add(path + FIELDS_SUFFIX);
       binaries.set(copiedPath(path + BAKED_SUFFIX), bytes);
       baked.push(path + BAKED_SUFFIX);
@@ -361,7 +376,7 @@ export async function withBakedModels(plan: WebBuildPlan, bake: BakeModel, log: 
   const manifest: GameManifest = { ...plan.manifest, files: [...plan.manifest.files.filter((f) => !unread.has(f)), ...baked].sort() };
   const generated = new Map(plan.generated);
   generated.set(MANIFEST_FILE, formatJson(manifest));
-  return { ...plan, manifest, copies: plan.copies.filter((f) => !unread.has(f)), generated, binaries };
+  return { ...plan, manifest, copies: plan.copies.filter((f) => !unread.has(f)), generated, binaries, ...(colour.size > 0 && { colourTextures: [...colour].sort() }) };
 }
 
 /** A project file's path in the build. */

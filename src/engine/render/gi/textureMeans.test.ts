@@ -6,7 +6,7 @@ import { Assets } from "../../scene/Assets";
 import type { TextureInfo } from "../../scene/models";
 import { fakeImages, imageUrl, type FakeImages } from "./fakeImages.testSupport";
 import { textureMean } from "./materialColors";
-import { memoryTextureMeanCache, setTextureMeanCache, textureMeans, type TextureMeanCache } from "./textureMeans";
+import { imageMean, installTextureMeans, memoryTextureMeanCache, setTextureMeanCache, textureMeanKey, textureMeans, type TextureMeanCache } from "./textureMeans";
 
 // Half red, half black: the mean in linear light is 0.5 (the mean of the sRGB bytes would decode to 0.214).
 const RED_BLACK = [255, 0, 0, 255, 0, 0, 0, 255];
@@ -208,6 +208,97 @@ describe("texture means for GI's material rows (ADR 0784 §4)", () => {
       setTextureMeanCache({ get: () => Promise.reject(new Error("unreadable")), set: () => Promise.reject(new Error("full")) });
       use({ "paint.png": imageUrl(RED_BLACK) });
       expect((await known("paint.png"))[0]).toBeCloseTo(0.5, 6);
+    });
+  });
+
+  describe("an image file's mean, for an export (ADR 0821 gap 15)", () => {
+    it("is the mean a texture of those bytes gets: the cache's where it keeps one, else decoded and kept", async () => {
+      const kept = new Map<string, Float32Array>();
+      setTextureMeanCache({ get: async (key) => kept.get(key), set: async (key, mean) => void kept.set(key, mean) });
+      const mean = await imageMean(new Uint8Array(RED_BLACK));
+      expect(mean![0]).toBeCloseTo(0.5, 6);
+      expect(images.decodes).toBe(1);
+      await idle(); // the cache's write
+      expect([...kept.keys()]).toEqual([await textureMeanKey(new Uint8Array(RED_BLACK))]);
+      // The same bytes again, and a texture of them, are read from the cache.
+      expect(Array.from((await imageMean(new Uint8Array(RED_BLACK)))!)).toEqual(Array.from(mean!));
+      use({ "paint.png": imageUrl(RED_BLACK) });
+      expect(await known("paint.png")).toEqual(Array.from(mean!));
+      expect(images.attempts).toBe(1);
+    });
+
+    it("is null for bytes that don't decode, and where there is nothing to decode with", async () => {
+      expect(await imageMean(new Uint8Array([1, 2, 3]))).toBeNull();
+      vi.unstubAllGlobals();
+      expect(await imageMean(new Uint8Array(RED_BLACK))).toBeNull();
+    });
+  });
+
+  describe("in a game build (ADR 0821 gap 15)", () => {
+    let build = 0;
+    /** The URL a file of this test's build is served at. */
+    const at = (path: string) => `https://game.test/build-${build}/project/${path}`;
+    /** The requests made from here on. */
+    function requests(): string[] {
+      const made: string[] = [];
+      const real = globalThis.fetch;
+      vi.stubGlobal("fetch", (input: string, init?: RequestInit) => (made.push(String(input)), real(input, init)));
+      return made;
+    }
+    beforeEach(() => void build++);
+
+    it("has the mean of an image in the build's table at once, by its path or a model's reference, reading and decoding nothing", async () => {
+      use({ "textures/paint.png": at("textures/paint.png"), "textures/glow.png": at("textures/glow.png") });
+      const made = requests();
+      const before = textureMeans.version;
+      installTextureMeans({ "textures/paint.png": [0.25, 0.5, 0.75, 1], "textures/glow.png": [1, 0.5, 0, 0.5] }, at);
+      expect(textureMeans.version).toBeGreaterThan(before);
+      const version = textureMeans.version;
+      expect(Array.from(textureMeans.ofPath("asset:textures/paint.png")!)).toEqual([0.25, 0.5, 0.75, 1]);
+      expect(Array.from(textureMeans.ofPath("textures/glow.png")!)).toEqual([1, 0.5, 0, 0.5]);
+      // A baked model's texture kept by path, and one that only has the file's URL.
+      expect(Array.from(textureMeans.ofTexture({ image: null, src: at("textures/paint.png"), path: "textures/paint.png" })!)).toEqual([0.25, 0.5, 0.75, 1]);
+      expect(Array.from(textureMeans.ofTexture({ image: null, src: at("textures/glow.png") })!)).toEqual([1, 0.5, 0, 0.5]);
+      await idle();
+      expect(made).toEqual([]);
+      expect(images.attempts).toBe(0);
+      expect(textureMeans.version).toBe(version); // nothing arrives later
+    });
+
+    it("works out an image the table lacks as without one, and an entry that isn't four finite numbers", async () => {
+      const files = { "listed.png": at("listed.png"), "new.png": imageUrl(RED_BLACK), "short.png": imageUrl([0, 255, 0, 255]), "text.png": imageUrl([0, 0, 255, 255]), "huge.png": imageUrl([255, 255, 255, 255]) };
+      use(files);
+      const made = requests();
+      installTextureMeans({ "listed.png": [0.25, 0.5, 0.75, 1], "short.png": [1, 1, 1], "text.png": [1, "1", 1, 1], "huge.png": [1e999, 1, 1, 1] }, (path) => String(files[path as keyof typeof files]));
+      expect(textureMeans.ofPath("new.png")).toBeNull();
+      expect((await known("new.png"))[0]).toBeCloseTo(0.5, 6);
+      expect(await known("short.png")).toEqual([0, 1, 0, 1]);
+      expect(await known("text.png")).toEqual([0, 0, 1, 1]);
+      expect(await known("huge.png")).toEqual([1, 1, 1, 1]);
+      expect(images.decodes).toBe(4);
+      expect(made).toEqual([files["new.png"], files["short.png"], files["text.png"], files["huge.png"]]);
+      expect(Array.from(textureMeans.ofPath("listed.png")!)).toEqual([0.25, 0.5, 0.75, 1]);
+    });
+
+    it("installs nothing from a table that isn't one", async () => {
+      for (const table of [undefined, null, "means", 4, [[1, 1, 1, 1]]]) expect(() => installTextureMeans(table, at)).not.toThrow();
+      use({ "paint.png": imageUrl(RED_BLACK) });
+      expect(textureMeans.ofPath("paint.png")).toBeNull();
+      expect((await known("paint.png"))[0]).toBeCloseTo(0.5, 6);
+    });
+
+    it("has the mean a baked model's file gives its own image, reading and decoding nothing", async () => {
+      const stored: TextureInfo = { image: null, src: null, bytes: new Uint8Array(RED_BLACK), mean: [0.25, 0.5, 0.75, 1] };
+      const version = textureMeans.version;
+      expect(Array.from(textureMeans.ofTexture(stored)!)).toEqual([0.25, 0.5, 0.75, 1]);
+      await idle();
+      expect(images.attempts).toBe(0);
+      expect(textureMeans.version).toBe(version);
+      // The same image without a mean (a model loaded from its file) is decoded, as before.
+      const plain: TextureInfo = { image: null, src: null, bytes: new Uint8Array(RED_BLACK) };
+      expect(textureMeans.ofTexture(plain)).toBeNull();
+      await vi.waitFor(() => expect(textureMeans.ofTexture(plain)).not.toBeNull());
+      expect(images.decodes).toBe(1);
     });
   });
 });

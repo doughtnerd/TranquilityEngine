@@ -66,6 +66,12 @@ export interface TextureInfo {
   readonly mimeType?: string | null;
   /** Which UV set it reads: 0 (`uvs`) or 1 (`uvs2`). */
   readonly uvSet?: number;
+  /**
+   * The image's mean colour (linear red, green, blue and alpha), when the file the texture came from holds it: a baked
+   * model's own colour images in a game build (ADR 0821 gap 15), which dynamic GI's material colours then needn't
+   * decode the image for.
+   */
+  readonly mean?: ArrayLike<number> | null;
 }
 
 /** @internal How a surface's alpha is used (glTF's alpha modes; its MASK is `cutout`, ADR 0779). */

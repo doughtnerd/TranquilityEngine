@@ -19,6 +19,7 @@ import { decodeMeshFields, encodeMeshFields, type MeshField } from "../engine/mo
 import { memoryClusterCache, type ClusterCache } from "../engine/models/meshClusters";
 import type { ClusterMesh } from "../engine/models/clusters/types";
 import { memoryTextureMeanCache, type TextureMeanCache } from "../engine/render/gi/textureMeans";
+import { decodeTextureMean, encodeTextureMean } from "../engine/render/gi/textureMeanFile";
 import type { LightmapUvResult } from "../engine/models/lightmapUv/layout";
 import type { MorphStreams, VertexStreams } from "../engine/models/lod/streams";
 import type { Bounds6 } from "../engine/scene/lod/types";
@@ -231,28 +232,6 @@ function decodeClusters(bytes: Uint8Array): ClusterMesh | null {
   } catch {
     return null;
   }
-}
-
-// --- Texture means ------------------------------------------------------------------------------------------------
-
-/** A texture mean's file: its four numbers (linear red, green, blue and alpha) as little-endian floats, 16 bytes. */
-function encodeTextureMean(mean: Float32Array): Uint8Array {
-  const out = new Uint8Array(16);
-  const view = new DataView(out.buffer);
-  for (let i = 0; i < 4; i++) view.setFloat32(i * 4, mean[i] ?? 1, true);
-  return out;
-}
-
-/** The mean `encodeTextureMean` wrote, or null for bytes that aren't four finite numbers. */
-function decodeTextureMean(bytes: Uint8Array): Float32Array | null {
-  if (bytes.length !== 16) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, 16);
-  const mean = new Float32Array(4);
-  for (let i = 0; i < 4; i++) {
-    mean[i] = view.getFloat32(i * 4, true);
-    if (!Number.isFinite(mean[i])) return null;
-  }
-  return mean;
 }
 
 // --- On disk ------------------------------------------------------------------------------------------------------

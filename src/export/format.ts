@@ -4,7 +4,7 @@
 //   index.html     the player page (player.html of the prebuilt player in dist/player/)
 //   assets/        the player's bundle
 //   myco.js        the engine as an ES module: the player and the compiled scripts both import it (ENGINE_FILE)
-//   game.json      the manifest (GameManifest)
+//   game.json      the manifest (GameManifest), with the colour images' means for GI (`textureMeans`, ADR 0821 gap 15)
 //   project/       the project's files as they are (project.json, scenes, prefabs, images, audio…)
 //   code/          the project's scripts compiled to JavaScript (scripts/Foo.ts → code/scripts/Foo.js),
 //                  and a module per JSON file a script imports (data/x.json → code/data/x.json.js)
@@ -71,6 +71,14 @@ export interface GameManifest {
    * `Assets`. Omitted when nothing was converted or packaged (every sound ships loose, as before).
    */
   readonly audio?: AudioManifest;
+  /**
+   * ADR 0821 gap 15: the mean colour of each project image a material file or a baked model takes a surface's colour or
+   * emission from, by project path: linear red, green, blue and alpha, as dynamic GI's material colours average a
+   * texture. The player installs it before the first scene loads, so the game decodes none of those images a second
+   * time and its GI has their colours on its first frame. An image it lacks is worked out by the game. Omitted when
+   * the build has none (or was written without means).
+   */
+  readonly textureMeans?: Readonly<Record<string, readonly number[]>>;
   /**
    * ADR 0352 §8: the enabled plugins' audio effect modules, one entry per module, which the player registers before
    * `Engine.create` (so the first scene's chains find them). Omitted when no enabled plugin has an `audio` section.
