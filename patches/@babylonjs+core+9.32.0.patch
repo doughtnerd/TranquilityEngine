@@ -890,7 +890,7 @@ index a614bf7..12c8558 100644
                      // will get different values (see PrepareDefinesForMergedUV), meaning we should regenerate the effect accordingly
                      scene.markAllMaterialsAsDirty(1, (mat) => {
 diff --git a/node_modules/@babylonjs/core/Materials/effect.functions.js b/node_modules/@babylonjs/core/Materials/effect.functions.js
-index da5d78d..410a25e 100644
+index da5d78d..c7e02d0 100644
 --- a/node_modules/@babylonjs/core/Materials/effect.functions.js
 +++ b/node_modules/@babylonjs/core/Materials/effect.functions.js
 @@ -2,7 +2,7 @@ import { GetDOMTextContent, IsWindowObjectExist } from "../Misc/domManagement.js
@@ -902,7 +902,7 @@ index da5d78d..410a25e 100644
  import { _LoadFile } from "../Engines/abstractEngine.functions.js";
  /**
   * Get a cached pipeline context
-@@ -72,27 +72,46 @@ export function _ProcessShaderCode(processorOptions, baseName, processFinalCode,
+@@ -72,27 +72,59 @@ export function _ProcessShaderCode(processorOptions, baseName, processFinalCode,
          if (shaderCodes[0] && shaderCodes[1]) {
              const [vertexCode, fragmentCode] = shaderCodes;
              Initialize(processorOptions);
@@ -925,8 +925,18 @@ index da5d78d..410a25e 100644
 +                        effectContext._vertexSourceCodeBeforeMigration = vertexWithIncludes;
 +                        effectContext._fragmentSourceCodeBeforeMigration = fragmentWithIncludes;
                      }
-+                    const key = processFinalCode ? null : ProcessedKey(processorOptions, engine, shaderLanguage, vertexWithIncludes, fragmentWithIncludes);
-+                    const hit = key === null ? undefined : ProcessedCache.get(key);
++                    const inputs = processFinalCode ? null : ProcessedKey(processorOptions, engine, shaderLanguage, vertexWithIncludes, fragmentWithIncludes);
++                    const key = inputs === null ? null : inputs + CodeId(vertexWithIncludes) + "," + CodeId(fragmentWithIncludes);
++                    let hit = key === null ? undefined : ProcessedCache.get(key);
++                    // Myco patch (ADR 0821): what an earlier run kept for the same inputs, taken as this page's own.
++                    const storeKey = key !== null && ProcessedStore ? inputs + CodeHash(vertexWithIncludes) + "," + CodeHash(fragmentWithIncludes) : null;
++                    if (!hit && storeKey !== null) {
++                        const kept = ProcessedStore.get(storeKey);
++                        if (kept) {
++                            ProcessedCache.set(key, (hit = { vertexCode: kept.vertexCode, fragmentCode: kept.fragmentCode, context: kept.context ?? null, bytes: kept.vertexCode.length + kept.fragmentCode.length + key.length }));
++                            ProcessedBytes += hit.bytes;
++                        }
++                    }
 +                    if (hit) {
 +                        ProcessedCache.delete(key); // most recently used last
 +                        ProcessedCache.set(key, hit);
@@ -948,7 +958,10 @@ index da5d78d..410a25e 100644
                      }
                      const finalShaders = Finalize(migratedVertexCode, migratedFragmentCode, processorOptions);
 +                    if (key !== null) {
-+                        RememberProcessed(key, finalShaders.vertexCode, finalShaders.fragmentCode, processorOptions.processingContext);
++                        const remembered = RememberProcessed(key, finalShaders.vertexCode, finalShaders.fragmentCode, processorOptions.processingContext);
++                        if (remembered && storeKey !== null) {
++                            ProcessedStore.set(storeKey, { vertexCode: remembered.vertexCode, fragmentCode: remembered.fragmentCode, context: remembered.context });
++                        }
 +                    }
                      processorOptions = null;
                      const finalCode = UseFinalCode(finalShaders.vertexCode, finalShaders.fragmentCode, baseName, shaderLanguage);
@@ -960,7 +973,7 @@ index da5d78d..410a25e 100644
          }
      };
      LoadShader(vertexSource, "Vertex", "", (vertexCode) => {
-@@ -110,6 +129,88 @@ export function _ProcessShaderCode(processorOptions, baseName, processFinalCode,
+@@ -110,6 +142,126 @@ export function _ProcessShaderCode(processorOptions, baseName, processFinalCode,
          shadersLoaded();
      }, shaderLanguage);
  }
@@ -1008,7 +1021,44 @@ index da5d78d..410a25e 100644
 +        engine?._features?.needShaderCodeInlining ? 1 : 0,
 +        options.processingContext ? 1 : 0,
 +    ].join(",");
-+    return settings + "\u0000" + options.defines.join("\n") + "\u0000" + CodeId(vertexCode) + "," + CodeId(fragmentCode);
++    return settings + "\u0000" + options.defines.join("\n") + "\u0000";
++}
++// Myco patch (ADR 0821): a store that keeps processed code between runs (`_SetProcessedStore`), asked when no engine of
++// this page has processed an effect yet. Its key is the same inputs with each stage's code as a hash of its text, not a
++// number of this session: two independent 53-bit hashes and the length, worked out once per distinct code (a
++// material's variants share theirs). The store answers for what converts the code (Babylon and this patch): it is the
++// store's to drop what another version made.
++let ProcessedStore = null;
++const CodeHashes = new Map();
++function Hash53(text, seed) {
++    let h1 = 0xdeadbeef ^ seed;
++    let h2 = 0x41c6ce57 ^ seed;
++    for (let i = 0; i < text.length; i++) {
++        const c = text.charCodeAt(i);
++        h1 = Math.imul(h1 ^ c, 2654435761);
++        h2 = Math.imul(h2 ^ c, 1597334677);
++    }
++    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
++    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
++    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
++}
++function CodeHash(code) {
++    let hash = CodeHashes.get(code);
++    if (hash === undefined) {
++        hash = code.length.toString(36) + "." + Hash53(code, 0) + "." + Hash53(code, 0x9e3779b9);
++        if (CodeHashes.size >= CodeIdsSize) {
++            CodeHashes.delete(CodeHashes.keys().next().value);
++        }
++        CodeHashes.set(code, hash);
++    }
++    return hash;
++}
++/**
++ * @internal Myco patch (ADR 0821): `store.get(key)` gives `{ vertexCode, fragmentCode, context }` or undefined, at
++ * once; `store.set(key, entry)` keeps one (its `context` is plain data, or null). Null for no store.
++ */
++export function _SetProcessedStore(store) {
++    ProcessedStore = store;
 +}
 +function RememberProcessed(key, vertexCode, fragmentCode, context) {
 +    let saved = null;
@@ -1016,7 +1066,7 @@ index da5d78d..410a25e 100644
 +        saved = context ? structuredClone({ ...context }) : null;
 +    }
 +    catch {
-+        return; // something in it isn't plain data: not remembered
++        return null; // something in it isn't plain data: not remembered
 +    }
 +    const entry = { vertexCode, fragmentCode, context: saved, bytes: vertexCode.length + fragmentCode.length + key.length };
 +    const old = ProcessedCache.get(key);
@@ -1031,6 +1081,7 @@ index da5d78d..410a25e 100644
 +        ProcessedCache.delete(oldest);
 +        ProcessedBytes -= value.bytes;
 +    }
++    return entry;
 +}
 +function RestoreContext(context, saved) {
 +    if (!context || !saved) {

@@ -109,6 +109,7 @@ import { DynamicResolutionFeed } from "../dynamicResolution";
 import { renderSpace } from "../renderOrigin";
 import { setSceneRenderSpace } from "./sceneRenderSpace";
 import { giLightsAnyCamera, giOutputsPending } from "./giMaterial";
+import { useKeptShaderCode } from "./keptShaderCode";
 import { manyLightsOutputsPending } from "./manyLightsMaterial";
 import { queueOfMaterial } from "./queues";
 import { isBlendedQueue } from "../renderQueue";
@@ -229,6 +230,7 @@ export class BabylonRenderer {
   /** Creates the engine (the engine factory: WebGPU, else, or when it can't start, WebGL2; ADR 0244) and the scene. */
   static async create(canvas: HTMLCanvasElement, settings: ProjectSettings): Promise<BabylonRenderer> {
     const engine = await createEngine(canvas);
+    await useKeptShaderCode(); // ADR 0821 (gap 12): converted shader code from earlier runs, before the first shader
     return new BabylonRenderer(engine, settings, await loadPluginFeatures());
   }
 

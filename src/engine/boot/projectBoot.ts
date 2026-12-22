@@ -4,6 +4,7 @@ import { MemoryStorage, type StorageBackend } from "../platform/Storage";
 import { openStorage } from "../platform/storageScope";
 import { AUTO_QUALITY_KEY, startAutoQuality, type AutoQuality } from "../render/autoQuality";
 import { QUALITY_KEY, UPSCALING_KEY } from "../render/Graphics";
+import { keepShaderCodeIn } from "../render/shaderCodeStore";
 import type { AssetSource } from "../scene/Assets";
 import { acquireProjectContext, type ProjectContext } from "./projectContext";
 import { settingsIssues, type ProjectSettings, type ProjectSettingsInput } from "../core/settings";
@@ -36,6 +37,9 @@ export interface BootedProject {
 export async function bootProject(settings: ProjectSettings, options: ProjectBootOptions): Promise<BootedProject> {
   // Storage for this game (ADR 0317): a host that knows better (the editor's Play: the project's own) passes it.
   const storage = options.storage ?? (options.draws ? await openStorage({ kind: "game", name: settings.name }) : new MemoryStorage());
+  // ADR 0821 (gap 12): a runtime that draws keeps its converted shader code in the game's storage between runs. The
+  // editor names its own per-user storage first, which then holds for its Play Worlds too.
+  if (options.draws) keepShaderCodeIn(() => Promise.resolve(storage));
   // One rule for every runtime section (ADR 0272): each problem and warning its parse reports. A bad value was
   // replaced by its default in `settings`, and the problem says so.
   const issues = settingsIssues(options.project);

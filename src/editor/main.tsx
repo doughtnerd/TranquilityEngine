@@ -13,6 +13,7 @@ import { registerCoreAssetKinds } from "./assetKinds.builtin";
 import { registerCoreViewportTools } from "./viewportTools.builtin";
 import { render } from "preact";
 import { isTauri } from "../engine/platform/FileSystem";
+import { keepShaderCodeIn } from "../engine/render/shaderCodeStore";
 import { installCloseGuard } from "./dialogs";
 import { layout } from "./layout/store";
 import { installMessageLog } from "./messages";
@@ -26,6 +27,7 @@ import { projectClusterCache, projectDistanceFieldCache, projectLightmapUvCache,
 import { projectDistanceFieldStore, projectLightmapUvStore } from "./lightmapUvStore";
 import { findSample } from "./samples";
 import { setStartActions, type StartActions } from "./startActions";
+import { editorPlatform } from "./projectPlace";
 import { installProjectTheme } from "./projectTheme";
 import { installTheme } from "./theme";
 import { AboutDialog } from "./ui/AboutDialog";
@@ -49,6 +51,10 @@ setLightmapUvHost({ generate: importGenerators.lightmapUvs, cache: projectLightm
 setClusterHost({ generate: importGenerators.clusters, cache: projectClusterCache() });
 // Mesh distance fields (ADR 0784 §1): built in the same worker, stored beside each model as `<model>.sdf`.
 if (BUILD_MESH_FIELDS) setDistanceFieldHost({ generate: importGenerators.distanceField, cache: projectDistanceFieldCache(), store: projectDistanceFieldStore() });
+
+// Converted shader code (ADR 0821 gap 12) is kept between sessions in the editor's own storage, whatever project is
+// open (the code is keyed by content): named before any World draws, so a Play World's boot doesn't name the project's.
+keepShaderCodeIn(async () => (await editorPlatform()).userStorage);
 
 const session = () => import("./session");
 const opening = () => import("./editorOpening");
