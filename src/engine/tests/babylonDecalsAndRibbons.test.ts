@@ -276,6 +276,46 @@ describe("dynamic meshes on Babylon (ADR 0396)", () => {
     host.dispose();
   });
 
+  it("copies the geometry into buffers of its own, written in place: the caller's arrays can be written again (ADR 0821 gap 22)", () => {
+    const scene = sceneOf();
+    const host = new BabylonDynamicMeshes({ scene, materials: new BabylonMaterialLibrary(scene), warnOnce: () => {} });
+    const mesh = host.createMesh("rope");
+    const g = geometry(4, true);
+    mesh.setGeometry(g);
+    const drawn = host.meshOf(mesh)!;
+    const kinds = [VertexBuffer.PositionKind, VertexBuffer.UVKind, VertexBuffer.NormalKind, VertexBuffer.ColorKind, "mycoRibbonT", "mycoRibbonE"];
+    const held = kinds.map((kind) => drawn.getVerticesData(kind)!);
+    expect(held.map((a) => a.length)).toEqual([16 * 3, 16 * 2, 16 * 3, 16 * 4, 16 * 4, 16 * 2]);
+    // A line renderer writes its ribbon's arrays again each frame and hands the same ones over.
+    for (let frame = 1; frame <= 3; frame++) {
+      g.positions.fill(frame);
+      g.colors.fill(1 / frame);
+      g.ribbon!.extents.fill(frame);
+      expect(drawn.getVerticesData(VertexBuffer.PositionKind)![0]).toBe(frame - 1 || 0); // not the caller's array: unchanged until handed over
+      mesh.setGeometry(g);
+      expect(host.meshOf(mesh)).toBe(drawn);
+      expect(kinds.map((kind) => drawn.getVerticesData(kind)).every((a, i) => a === held[i])).toBe(true);
+      const positions = drawn.getVerticesData(VertexBuffer.PositionKind)!;
+      expect(Array.from(positions).slice(0, 12)).toEqual(new Array(12).fill(frame));
+      expect(Array.from(positions).slice(12, 18)).toEqual(new Array(6).fill(frame)); // the room past them repeats the first vertex
+      expect(drawn.getVerticesData(VertexBuffer.ColorKind)![0]).toBeCloseTo(Math.pow(1 / frame, 2.2)); // linear
+      expect(drawn.getVerticesData(VertexBuffer.ColorKind)![3]).toBeCloseTo(1 / frame); // alpha as it is
+      expect(drawn.getVerticesData(VertexBuffer.NormalKind)![2]).toBe(1); // +Z for geometry without normals
+      // Bounds around the vertices, grown by the ribbon's half width times one and its along-offset.
+      const box = drawn.getBoundingInfo().boundingBox;
+      expect([box.minimumWorld.x, box.maximumWorld.x]).toEqual([frame - frame * (1 + frame), frame + frame * (1 + frame)]);
+    }
+    // Normals given, then not: the buffer follows.
+    const flat = { ...geometry(4, false), normals: new Float32Array(12).map((_, i) => (i % 3 === 0 ? 1 : 0)) };
+    mesh.setGeometry(flat);
+    const flatMesh = host.meshOf(mesh)!;
+    expect(Array.from(flatMesh.getVerticesData(VertexBuffer.NormalKind)!).slice(0, 3)).toEqual([1, 0, 0]);
+    mesh.setGeometry(geometry(4, false));
+    expect(host.meshOf(mesh)).toBe(flatMesh);
+    expect(Array.from(flatMesh.getVerticesData(VertexBuffer.NormalKind)!).slice(0, 3)).toEqual([0, 0, 1]);
+    host.dispose();
+  });
+
   it("gives every mesh on a shared look its material once the material asset arrives (the market's bunting lines)", async () => {
     const scene = sceneOf();
     let asset: unknown = undefined; // still loading

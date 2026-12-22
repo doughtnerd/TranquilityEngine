@@ -103,6 +103,38 @@ describe("Babylon quad batches drawing triangles (ADR 0370, 0371: skinned sprite
   });
 });
 
+describe("Babylon quad batches' vertex colours (ADR 0821 gap 22)", () => {
+  it("keeps one colour array while the vertex count holds, linear with its alpha as given, and drops the colours when none are given", () => {
+    const scene = new Scene(new NullEngine());
+    const tex = { getBaseSize: () => ({ width: 8, height: 8 }), hasAlpha: false } as unknown as Texture;
+    const quads = new BabylonQuadBatches({ scene, materials2D: new BabylonMaterials2D({ scene, library: { texture: () => tex } }), texture: () => tex, sortSettings: () => ({ sortingLayers: ["Default"] }), unknownLayer: () => {} });
+    const batch = quads.createBatch("ribbon");
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const uvs = new Float32Array(6);
+    const indices = new Uint32Array([0, 1, 2]);
+    const colors = new Float32Array(12).fill(0.5);
+    batch.setTriangles("t.png", positions, uvs, indices, colors);
+    const mesh = quads.meshOf(batch)!;
+    const held = mesh.getVerticesData("color")!;
+    expect(held).not.toBe(colors); // its own array: the caller's is sRGB, and the caller's to write again
+    expect(held[0]).toBeCloseTo(Math.pow(0.5, 2.2));
+    expect(held[3]).toBe(0.5);
+    for (const value of [0.25, 1]) {
+      colors.fill(value);
+      batch.setTriangles("t.png", positions, uvs, indices, colors);
+      expect(quads.meshOf(batch)).toBe(mesh);
+      expect(mesh.getVerticesData("color")).toBe(held);
+      expect(held[0]).toBeCloseTo(Math.pow(value, 2.2));
+      expect(held[11]).toBe(value);
+    }
+    batch.setTriangles("t.png", positions, uvs, indices);
+    expect(mesh.isVerticesDataPresent("color")).toBe(false);
+    batch.setTriangles("t.png", positions, uvs, indices, colors);
+    expect(mesh.getVerticesData("color")![3]).toBe(1);
+    quads.dispose();
+  });
+});
+
 describe("Babylon quad batches updated in place (ADR 0437: animated tiles)", () => {
   it("takes setQuads with the same texture, vertex count and indices array as a vertex update, not a new mesh", () => {
     const scene = new Scene(new NullEngine());

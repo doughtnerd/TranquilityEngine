@@ -182,6 +182,8 @@ class BabylonQuadBatch implements QuadBatch {
   private sortingLayer = "";
   /** Its material (ADR 0418) while it has a mesh. */
   private look: Material2D | null = null;
+  /** The vertex colours as the mesh holds them (linear), reused while the vertex count holds. */
+  private linear: Float32Array | null = null;
   /** The per-vertex tangents the mesh has, reused while the vertex count holds; null: none (the matrix turns the normal map). */
   private tangents: Float32Array | null = null;
   private readonly matrix = Matrix.Identity();
@@ -276,7 +278,8 @@ class BabylonQuadBatch implements QuadBatch {
       }
       return;
     }
-    const linear = linearRgba(rgba);
+    // Written over the last one while the vertex count holds (ADR 0821 gap 22): a batch whose colours change every frame makes no array.
+    const linear = this.linear?.length === rgba.length ? linearRgba(rgba, this.linear) : (this.linear = linearRgba(rgba));
     if (has) mesh.updateVerticesData(VertexBuffer.ColorKind, linear);
     else mesh.setVerticesData(VertexBuffer.ColorKind, linear, true, 4);
     mesh.hasVertexAlpha = true;

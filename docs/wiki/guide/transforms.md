@@ -12,7 +12,7 @@ Every node with a Transform has a position, a rotation and a scale relative to i
 ## Position, rotation, scale
 
 - `position` (`Vector3`), `rotation` (`Quaternion`) and `scale` (`Vector3`) are **local** and **live**: `transform.position.x += 1` moves the node; `.clone()` keeps a copy (ADR 0019).
-- World space: `worldPosition`, `worldRotation`, `worldScale` (assignable, apart from scale), and `localToWorld` (below).
+- World space: `worldPosition`, `worldRotation`, `worldScale` (assignable, apart from scale), `transformPoint` and its siblings, and `localToWorld` (both below).
 - 2D: `position2D`, `rotation2D` (radians), `worldRotation2D`, `rotate2D(angle)` turn about Z.
 
 ## Rotations are quaternions
@@ -68,6 +68,32 @@ l2w.value;                                     // the matrix, 16 numbers, column
 
 It doesn't follow later moves; read it again after moving the node.
 
+## Converting points every frame
+
+To follow a point on a node (a rope's end on a hook, a muzzle, a hand), convert through the Transform itself. These read the node's matrix where it is now and take no snapshot:
+
+```ts
+this.transform.transformPoint(localPoint);            // a point in this node's space, in world space
+this.transform.inverseTransformPoint(worldPoint);     // and back
+this.transform.transformDirection(localDirection);    // rotation and scale, no translation
+this.transform.inverseTransformDirection(worldDirection);
+```
+
+Each returns a new `Vector3`. Hand one over as the last argument and it is filled and returned instead, so a call every frame makes no garbage:
+
+```ts
+private readonly tip = new Vector3();
+
+lateUpdate(): void {
+  this.hook.transform.transformPoint(this.offset, this.tip);   // this.tip is the world point
+  this.hook.transform.transformPoint(this.offset, line.positions[0]);   // or straight into a line's point
+}
+```
+
+- The vector handed over may be the one converted (`t.transformPoint(p, p)` converts `p` in place).
+- It may be a live vector: handing over another node's `transform.position` moves that node.
+- `localToWorld`'s methods take the same last argument. Use the snapshot to hold a pose, or for `right`, `up` and `forward`; use the Transform's methods for a point a frame.
+
 ## Coming from Unity
 
 | Unity | Myco |
@@ -75,6 +101,8 @@ It doesn't follow later moves; read it again after moving the node.
 | `LocalTransform.Position / Rotation / Scale` | `transform.position / rotation / scale` (scale is a vector) |
 | `LocalTransform.RotateY(angle)` | `transform.rotateY(angle)` |
 | `LocalToWorld.Position / Forward / Up / Right` | `transform.localToWorld.position / forward / up / right` |
+| `Transform.TransformPoint / InverseTransformPoint` | `transform.transformPoint / inverseTransformPoint` |
+| `Transform.TransformVector / InverseTransformVector` | `transform.transformDirection / inverseTransformDirection` (they keep scale) |
 | `quaternion.Euler(xyz)` | `Quaternion.euler(x, y, z)` (radians, ZXY) |
 | `quaternion.AxisAngle`, `RotateX`, `LookRotation` | `Quaternion.axisAngle`, `rotateX`, `lookRotation` |
 | `math.mul(a, b)`, `math.slerp` | `Quaternion.mul(a, b)`, `Quaternion.slerp` |

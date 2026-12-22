@@ -50,6 +50,7 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import { ReusedFloats } from "../../core/reusedFloats";
 import { DECAL_AFFECTS_ALL, type DecalAffects, type DecalBatch, type DecalBlend, type DecalHost, type DecalLook } from "../decals";
 import { DBufferDecals, dbufferDrawing } from "./decalBuffer";
 import { readDecalsOn, stopReadingDecalsOn } from "./decalSurface";
@@ -590,7 +591,19 @@ export class BabylonDecals implements DecalHost {
   }
 }
 
-const same = (a: Float32Array, b: Float32Array | undefined): boolean => a.length === b?.length && a.every((v, i) => v === b[i]);
+/** Whether `kept` holds a copy of `given`: the same length and floats. */
+function holds(kept: Float32Array, given: Float32Array): boolean {
+  if (kept.length !== given.length) return false;
+  for (let i = 0; i < given.length; i++) if (kept[i] !== given[i]) return false;
+  return true;
+}
+
+/** A copy of `given` in `store`: written over the last one while the length is the same (ADR 0821 gap 22). */
+function keep(store: ReusedFloats, given: Float32Array): Float32Array {
+  const kept = store.sized(given.length);
+  kept.set(given);
+  return kept;
+}
 
 class BabylonDecalBatch implements DecalBatch {
   private mesh: Mesh | null = null;
@@ -598,8 +611,9 @@ class BabylonDecalBatch implements DecalBatch {
   private readonly shared: SharedLook;
   private capacity = 0;
   count = 0;
-  /** What its buffers hold, as it was given: decals are handed over every frame, and seldom change. */
-  private given: Float32Array[] = [];
+  /** What its buffers hold, as it was given (matrices, colours, UVs, angles, edges): decals are handed over every frame, and seldom change. */
+  private readonly stores = [new ReusedFloats(), new ReusedFloats(), new ReusedFloats(), new ReusedFloats(), new ReusedFloats()] as const;
+  private given: [Float32Array, Float32Array, Float32Array, Float32Array, Float32Array] | null = null;
   private filled = 0;
   private buffers: { matrix: Float32Array; color: Float32Array; extra: Float32Array } | null = null;
   /** The GPU buffer of `buffers.extra` (the five attributes interleaved, `EXTRA`). */
@@ -648,7 +662,7 @@ class BabylonDecalBatch implements DecalBatch {
     // With or without a box: a batch whose decals are all out of range (ADR 0815) still finishes loading its look.
     this.owner.refresh(this.key);
     if (mesh) {
-      this.fill(mesh, count, [matrices, colors, uvs, angles, edges]);
+      this.fill(mesh, count, matrices, colors, uvs, angles, edges);
       mesh.thinInstanceCount = count;
       if (this.shared.material && mesh.material !== this.shared.material) mesh.material = this.shared.material;
       mesh.setEnabled(this.visible && count > 0 && !!this.shared.material);
@@ -693,11 +707,19 @@ class BabylonDecalBatch implements DecalBatch {
   }
 
   /** Writes the decals to the GPU, unless it has them. */
-  private fill(mesh: Mesh, count: number, given: [matrices: Float32Array, colors: Float32Array, uvs: Float32Array, angles: Float32Array, edges: Float32Array]): void {
-    if (count === 0 || (count <= this.filled && given.every((values, i) => same(values, this.given[i])))) return;
+  private fill(mesh: Mesh, count: number, matrices: Float32Array, colors: Float32Array, uvs: Float32Array, angles: Float32Array, edges: Float32Array): void {
+    if (count === 0) return;
+    const g = this.given;
+    if (g && count <= this.filled && holds(g[0], matrices) && holds(g[1], colors) && holds(g[2], uvs) && holds(g[3], angles) && holds(g[4], edges)) return;
     this.filled = count;
-    this.given = given.map((values) => values.slice());
-    const [matrices, colors, uvs, angles, edges] = given;
+    const st = this.stores;
+    if (g) {
+      g[0] = keep(st[0], matrices);
+      g[1] = keep(st[1], colors);
+      g[2] = keep(st[2], uvs);
+      g[3] = keep(st[3], angles);
+      g[4] = keep(st[4], edges);
+    } else this.given = [keep(st[0], matrices), keep(st[1], colors), keep(st[2], uvs), keep(st[3], angles), keep(st[4], edges)];
     if (count > this.capacity) {
       this.capacity = Math.max(8, count * 2);
       const n = this.capacity;

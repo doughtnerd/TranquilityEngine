@@ -9,12 +9,13 @@
 import type { Component } from "../../../engine/core/Component";
 import { evalCurve, type Curve } from "../../../engine/core/curve";
 import { evaluateGradient, isGradient, type Gradient } from "../../../engine/core/gradient";
+import { ReusedFloats } from "../../../engine/core/reusedFloats";
 import type { World } from "../../../engine/core/World";
 import { PICK_ORDER, type BabylonFeature, type BabylonFeatureFactory, type DrawnNode } from "../../../engine/render/babylon/feature";
 import type { DynamicMesh, DynamicMeshHost } from "../../../engine/render/dynamicMeshes";
 import type { QuadBatch, QuadBatchHost } from "../../../engine/render/quadBatches";
 import { LineRenderer } from "./LineRenderer";
-import { buildRibbon, type RibbonInput, type RibbonMesh } from "./ribbon";
+import { buildRibbon, RibbonBuffers, type RibbonInput, type RibbonMesh } from "./ribbon";
 import type { RibbonRenderer } from "./RibbonRenderer";
 import { TrailRenderer } from "./TrailRenderer";
 import { renderSpace } from "../../../engine/render/renderOrigin";
@@ -25,73 +26,121 @@ export interface LinesHost {
   readonly quads: QuadBatchHost;
 }
 
-/** A ribbon drawn now (ADR 0276): its Component, its centre line in world space, its widest half width, and how it's picked. */
-interface DrawnRibbon {
-  readonly component: RibbonRenderer;
-  /** xyz per point, world space. */
-  readonly points: Float32Array;
-  readonly halfWidth: number;
-  readonly closed: boolean;
-  /** 2D: its draw order (layered); 3D: null (depth-tested). */
-  readonly order: number | null;
-}
+/** What a ribbon is built from, written in place each sync. */
+type Source = { -readonly [K in keyof RibbonInput]-?: RibbonInput[K] };
 
+/**
+ * One line or trail. Everything it is drawn from and with is kept between syncs and written in place (ADR 0821 gap 22):
+ * its arrays are made again only when its point count changes, so one that moves every frame allocates nothing.
+ */
 interface Entry {
   mesh: DynamicMesh | null;
   batch: QuadBatch | null;
-  /** The last ribbon built and what from: one that stands still isn't built and uploaded again (ADR 0746). */
-  built: { from: RibbonInput; ribbon: RibbonMesh | null } | null;
-  /** The ribbon `mesh` holds. */
-  held: RibbonMesh | null;
-  drawn: DrawnRibbon | null;
+  /** The sync that last found its Component. */
+  seen: number;
+  /** Its points (xyz, in the points' space), half widths and colours: what `from` holds. */
+  readonly points: ReusedFloats;
+  readonly halfWidths: ReusedFloats;
+  readonly colors: ReusedFloats;
+  /** What `ribbon` was built from: a sync that writes the same values builds and uploads nothing (ADR 0746). */
+  readonly from: Source;
+  /** `from.textureScale`, and `from.normal` while the ribbon is flat. */
+  readonly scale: [number, number];
+  readonly normal: [number, number, number];
+  /** Something `from` holds changed since `ribbon` was built. */
+  stale: boolean;
+  readonly buffers: RibbonBuffers;
+  ribbon: RibbonMesh | null;
+  /** Counts the builds of `ribbon`; `held` is the one `mesh` or `batch` was last handed (-1: none), with `heldTexture`. */
+  built: number;
+  held: number;
+  heldTexture: string;
+  /** A ribbon drawn now (ADR 0276) while `shown`: its centre line in world space, its widest half width, and how it's picked. */
+  shown: boolean;
+  readonly world: ReusedFloats;
+  /** xyz per point, world space. */
+  drawnPoints: Float32Array;
+  halfWidth: number;
+  closed: boolean;
+  /** 2D: its draw order (layered); 3D: null (depth-tested). */
+  order: number | null;
 }
 
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+const NO_FLOATS = new Float32Array(0);
 const WHITE: Gradient = { colors: [[0, "#ffffff"]], alphas: [[0, 1]] };
-
-const sameList = (a: ArrayLike<number> | null | undefined, b: ArrayLike<number> | null | undefined): boolean => {
-  if (!a || !b) return !a && !b;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
-};
-const sameInput = (a: RibbonInput, b: RibbonInput): boolean =>
-  a.closed === b.closed && a.cornerVertices === b.cornerVertices && a.capVertices === b.capVertices && a.textureMode === b.textureMode &&
-  sameList(a.points, b.points) && sameList(a.halfWidths, b.halfWidths) && sameList(a.colors, b.colors) && sameList(a.textureScale, b.textureScale) && sameList(a.normal, b.normal);
+const FLAT: Curve = [[0, 1]];
+const NO_POSITIONS: readonly { x: number; y: number; z: number }[] = [];
+/** A gradient's colour at one point, and a 2D ribbon's sort point: written and read within one sync. */
+const RGBA = [0, 0, 0, 0];
+const SORT = { y: 0 };
+/** Each point's parameter (0..1 along the line, or a trail point's age over its lifetime), for the sync of one ribbon. */
+let params = new Float32Array(64);
 
 /** A curve field as scenes and scripts hold it, or a flat 1 when it isn't one. */
-const curveOf = (v: unknown): Curve => (Array.isArray(v) && v.length > 0 ? (v as Curve) : [[0, 1]]);
+const curveOf = (v: unknown): Curve => (Array.isArray(v) && v.length > 0 ? (v as Curve) : FLAT);
+
+/** Write `v` at `a[i]`; whether that changed what it held (as stored: a float). */
+function put(a: Float32Array, i: number, v: number): boolean {
+  const was = a[i]!;
+  a[i] = v;
+  return a[i] !== was;
+}
+
+const newEntry = (): Entry => ({
+  mesh: null,
+  batch: null,
+  seen: 0,
+  points: new ReusedFloats(),
+  halfWidths: new ReusedFloats(),
+  colors: new ReusedFloats(),
+  from: { points: NO_FLOATS, closed: false, halfWidths: NO_FLOATS, colors: NO_FLOATS, cornerVertices: 0, capVertices: 0, textureMode: "stretch", textureScale: [1, 1], normal: null },
+  scale: [1, 1],
+  normal: [0, 0, 1],
+  stale: true,
+  buffers: new RibbonBuffers(),
+  ribbon: null,
+  built: 0,
+  held: -1,
+  heldTexture: "",
+  shown: false,
+  world: new ReusedFloats(),
+  drawnPoints: NO_FLOATS,
+  halfWidth: 0,
+  closed: false,
+  order: null,
+});
 
 /** @internal Lines and trails: the Lines plugin's render feature. Syncs in `content`, after the meshes (`after` constraint, ADR 0135). */
 export class LinesRenderer implements BabylonFeature {
   private readonly entries = new Map<RibbonRenderer, Entry>();
+  /** Counts the syncs: an entry not found in this one has lost its Component. */
+  private pass = 0;
+  private readonly dropUnseen = (e: Entry, c: RibbonRenderer): void => {
+    if (e.seen !== this.pass) this.release(c);
+  };
 
   constructor(private readonly host: LinesHost) {}
 
   sync(world: World): void {
-    const seen = new Set<RibbonRenderer>();
-    for (const c of world._componentsOfType(LineRenderer)) {
-      seen.add(c);
-      this.syncOne(world, c);
-    }
-    for (const c of world._componentsOfType(TrailRenderer)) {
-      seen.add(c);
-      this.syncOne(world, c);
-    }
-    for (const c of [...this.entries.keys()]) if (!seen.has(c)) this.release(c);
+    this.pass++;
+    const lines = world._componentsOfType(LineRenderer);
+    for (let i = 0; i < lines.length; i++) this.syncOne(world, lines[i]!);
+    const trails = world._componentsOfType(TrailRenderer);
+    for (let i = 0; i < trails.length; i++) this.syncOne(world, trails[i]!);
+    this.entries.forEach(this.dropUnseen);
   }
 
   /** ADR 0276: each visible ribbon as a polyline (its camera-facing triangles have no CPU shape): 2D ones at their draw order, 3D ones depth-tested. */
   *drawn(): Iterable<DrawnNode> {
-    for (const e of this.entries.values()) {
-      const r = e.drawn;
-      if (r) yield { component: r.component, shape: { kind: "polyline", points: r.points, halfWidth: r.halfWidth, closed: r.closed }, order: r.order ?? PICK_ORDER.depthTested };
+    for (const [c, e] of this.entries) {
+      if (e.shown) yield { component: c, shape: { kind: "polyline", points: e.drawnPoints, halfWidth: e.halfWidth, closed: e.closed }, order: e.order ?? PICK_ORDER.depthTested };
     }
   }
 
   /** Whether every 3D ribbon's material and texture have loaded. */
   loaded(): boolean {
-    for (const e of this.entries.values()) if (e.mesh && e.drawn && !e.mesh.loaded()) return false;
+    for (const e of this.entries.values()) if (e.mesh && e.shown && !e.mesh.loaded()) return false;
     return true;
   }
 
@@ -99,10 +148,10 @@ export class LinesRenderer implements BabylonFeature {
   diagnostics(): { lines: number; trails: number; points: number; meshes: number } {
     let lines = 0, trails = 0, points = 0, meshes = 0;
     for (const [c, e] of this.entries) {
-      if (!e.drawn) continue;
+      if (!e.shown) continue;
       if (c instanceof TrailRenderer) trails++;
       else lines++;
-      points += e.drawn.points.length / 3;
+      points += e.drawnPoints.length / 3;
       meshes++;
     }
     return { lines, trails, points, meshes };
@@ -120,103 +169,143 @@ export class LinesRenderer implements BabylonFeature {
     for (const c of [...this.entries.keys()]) this.release(c);
   }
 
+  private hide(e: Entry): void {
+    e.mesh?.setVisible(false);
+    e.batch?.setVisible(false);
+    e.shown = false;
+  }
+
   private syncOne(world: World, c: RibbonRenderer): void {
     let e = this.entries.get(c);
-    if (!e) this.entries.set(c, (e = { mesh: null, batch: null, built: null, held: null, drawn: null }));
-    const hide = (): void => {
-      e.mesh?.setVisible(false);
-      e.batch?.setVisible(false);
-      e.drawn = null;
-    };
-    if (!c.isActiveAndEnabled || !c.node.transform) return hide();
+    if (!e) this.entries.set(c, (e = newEntry()));
+    e.seen = this.pass;
+    if (!c.isActiveAndEnabled || !c.node.transform) return this.hide(e);
 
     const space = renderSpace(world);
     const node = space.matrix(world, c.node.entity), at = c.node.entity * 16;
     const local = c instanceof LineRenderer && !c.useWorldSpace;
     // ADR 0786 §3.2: world-space points (world-space lines, trails) draw through `translate(−O)` into render space.
-    const matrix = local ? node.subarray(at, at + 16) : space.atWorldOrigin ? IDENTITY : space.fromWorld;
-    const { points, params, closed } = c instanceof LineRenderer ? lineSource(c) : trailSource(c as TrailRenderer);
-    if (points.length < 6) return hide();
+    const matrix = local ? node : space.atWorldOrigin ? IDENTITY : space.fromWorld;
+    const offset = local ? at : 0;
+    const from = e.from;
+    let changed = c instanceof LineRenderer ? linePoints(c, e) : trailPoints(c as TrailRenderer, e);
+    const points = e.from.points as Float32Array;
+    const n = points.length / 3;
+    if (n < 2) {
+      e.stale = true; // its points are written and its ribbon isn't built from them
+      return this.hide(e);
+    }
 
     // Width and colour per point, from the curve and gradient at the point's parameter.
-    const n = points.length / 3;
-    const halfWidths = new Float32Array(n);
-    const colors = new Float32Array(n * 4);
+    const halfWidths = e.halfWidths.sized(n);
+    const colors = e.colors.sized(n * 4);
+    if (halfWidths !== from.halfWidths || colors !== from.colors) changed = true;
+    from.halfWidths = halfWidths;
+    from.colors = colors;
     const curve = curveOf(c.widthCurve);
     const gradient = isGradient(c.colorGradient) ? c.colorGradient : WHITE;
-    const rgba = [0, 0, 0, 0];
     const tint = c.color;
+    let widest = 0;
     for (let i = 0; i < n; i++) {
       const u = params[i]!;
-      halfWidths[i] = Math.max(0, (c.width * evalCurve(curve, u)) / 2);
-      evaluateGradient(gradient, u, rgba);
-      colors[i * 4] = rgba[0]! * tint.r;
-      colors[i * 4 + 1] = rgba[1]! * tint.g;
-      colors[i * 4 + 2] = rgba[2]! * tint.b;
-      colors[i * 4 + 3] = rgba[3]! * tint.a;
+      if (put(halfWidths, i, Math.max(0, (c.width * evalCurve(curve, u)) / 2))) changed = true;
+      widest = Math.max(widest, halfWidths[i]!);
+      evaluateGradient(gradient, u, RGBA);
+      if (put(colors, i * 4, RGBA[0]! * tint.r)) changed = true;
+      if (put(colors, i * 4 + 1, RGBA[1]! * tint.g)) changed = true;
+      if (put(colors, i * 4 + 2, RGBA[2]! * tint.b)) changed = true;
+      if (put(colors, i * 4 + 3, RGBA[3]! * tint.a)) changed = true;
     }
 
     const twoD = c.mode === "2d";
     // A flat ribbon's face normal in the points' space: 2D lies in the XY plane; transformZ faces the node's +Z.
-    let normal: [number, number, number] | null = null;
-    if (twoD || c.alignment === "transformZ") {
-      if (local || twoD) normal = [0, 0, 1];
-      else {
-        const l = Math.hypot(node[at + 8]!, node[at + 9]!, node[at + 10]!) || 1;
-        normal = [node[at + 8]! / l, node[at + 9]! / l, node[at + 10]! / l];
-      }
+    const flat = twoD || c.alignment === "transformZ";
+    let nx = 0, ny = 0, nz = 1;
+    if (flat && !local && !twoD) {
+      const x = node[at + 8]!, y = node[at + 9]!, z = node[at + 10]!;
+      const l = Math.sqrt(x * x + y * y + z * z) || 1;
+      nx = x / l;
+      ny = y / l;
+      nz = z / l;
     }
-    const from: RibbonInput = {
-      points,
-      closed,
-      halfWidths,
-      colors,
-      cornerVertices: c.cornerVertices,
-      capVertices: c.capVertices,
-      textureMode: c.textureMode,
-      textureScale: [c.textureScale.x, c.textureScale.y],
-      normal,
-    };
-    if (!e.built || !sameInput(e.built.from, from)) e.built = { from, ribbon: buildRibbon(from) };
-    const mesh = e.built.ribbon;
-    if (!mesh) return hide();
+    const normal = e.normal, scale = e.scale;
+    if (flat !== (from.normal !== null) || (flat && (normal[0] !== nx || normal[1] !== ny || normal[2] !== nz))) changed = true;
+    if (flat) {
+      normal[0] = nx;
+      normal[1] = ny;
+      normal[2] = nz;
+    }
+    from.normal = flat ? normal : null;
+    const closed = from.closed;
+    if (scale[0] !== c.textureScale.x || scale[1] !== c.textureScale.y || from.cornerVertices !== c.cornerVertices || from.capVertices !== c.capVertices || from.textureMode !== c.textureMode) changed = true;
+    scale[0] = c.textureScale.x;
+    scale[1] = c.textureScale.y;
+    from.textureScale = scale;
+    from.cornerVertices = c.cornerVertices;
+    from.capVertices = c.capVertices;
+    from.textureMode = c.textureMode;
 
-    let order: number | null = null;
-    if (twoD) {
-      e.mesh?.dispose();
-      e.mesh = e.held = null;
-      // In a y-sorted layer its sort point is its node's world position (ADR 0440).
-      const y = node[at + 13]!;
-      order = this.draw2D(e, c, mesh, matrix, y);
-    } else {
-      e.batch?.dispose();
-      e.batch = null;
-      this.draw3D(e, c, mesh, matrix);
+    if (changed || e.stale) {
+      e.ribbon = buildRibbon(from, e.buffers);
+      e.stale = false;
+      e.built++;
     }
-    let widest = 0;
-    for (let i = 0; i < n; i++) widest = Math.max(widest, halfWidths[i]!);
-    e.drawn = { component: c, points: local || matrix !== IDENTITY ? transformed(points, matrix) : Float32Array.from(points), halfWidth: widest, closed, order };
+    const mesh = e.ribbon;
+    if (!mesh) return this.hide(e);
+
+    if (twoD) {
+      if (e.mesh) {
+        e.mesh.dispose();
+        e.mesh = null;
+      }
+      // In a y-sorted layer its sort point is its node's world position (ADR 0440).
+      e.order = this.draw2D(e, c, mesh, matrix, offset, node[at + 13]!);
+    } else {
+      if (e.batch) {
+        e.batch.dispose();
+        e.batch = null;
+      }
+      this.draw3D(e, c, mesh, matrix, offset);
+      e.order = null;
+    }
+    const world3 = e.world.sized(n * 3);
+    if (local || matrix !== IDENTITY) transform(points, matrix, offset, world3);
+    else world3.set(points);
+    e.drawnPoints = world3;
+    e.halfWidth = widest;
+    e.closed = closed;
+    e.shown = true;
   }
 
-  private draw3D(e: Entry, c: RibbonRenderer, mesh: RibbonMesh, matrix: ArrayLike<number>): void {
-    if (!e.mesh) e.mesh = this.host.dynamicMeshes.createMesh(`${c instanceof TrailRenderer ? "trail" : "line"}:${c.node.name}`);
-    if (e.held !== mesh) e.mesh.setGeometry({ positions: mesh.positions, uvs: mesh.uvs, colors: mesh.colors, indices: mesh.indices, normals: mesh.normals, ribbon: mesh.ribbon });
-    e.held = mesh;
+  private draw3D(e: Entry, c: RibbonRenderer, mesh: RibbonMesh, matrix: ArrayLike<number>, offset: number): void {
+    if (!e.mesh) {
+      e.mesh = this.host.dynamicMeshes.createMesh(`${c instanceof TrailRenderer ? "trail" : "line"}:${c.node.name}`);
+      e.held = -1;
+    }
+    // The ribbon is the geometry: the same arrays again while its vertex count holds, so the host updates in place.
+    if (e.held !== e.built) e.mesh.setGeometry(mesh);
+    e.held = e.built;
     e.mesh.setLook(c.material, c.texture);
     e.mesh.setShadows(c.castShadows, c.receiveShadows);
-    e.mesh.setMatrix(matrix);
+    e.mesh.setMatrix(matrix, offset);
     e.mesh.setVisible(true);
   }
 
   /** Draw a 2D ribbon as its quad batch, sorted by height `y` in a y-sorted layer; its place (what it picks at, ADR 0445). */
-  private draw2D(e: Entry, c: RibbonRenderer, mesh: RibbonMesh, matrix: ArrayLike<number>, y: number): number {
-    if (!e.batch) e.batch = this.host.quads.createBatch(`${c instanceof TrailRenderer ? "trail" : "line"}2d:${c.node.name}`);
+  private draw2D(e: Entry, c: RibbonRenderer, mesh: RibbonMesh, matrix: ArrayLike<number>, offset: number, y: number): number {
+    if (!e.batch) {
+      e.batch = this.host.quads.createBatch(`${c instanceof TrailRenderer ? "trail" : "line"}2d:${c.node.name}`);
+      e.held = -1;
+    }
     // ADR 0399: lit by 2D lights unless its material is Sprite Unlit; normal maps follow the line (its U runs along it).
-    e.batch.setOrder(c.sortingLayer, c.orderInLayer, { y });
+    SORT.y = y;
+    e.batch.setOrder(c.sortingLayer, c.orderInLayer, SORT);
     e.batch.setMaterial(c.material);
-    e.batch.setTriangles(c.texture, mesh.positions, mesh.uvs, mesh.indices, mesh.colors);
+    if (e.held !== e.built || e.heldTexture !== c.texture) e.batch.setTriangles(c.texture, mesh.positions, mesh.uvs, mesh.indices, mesh.colors);
+    e.held = e.built;
+    e.heldTexture = c.texture;
     e.batch.setTint("#ffffff", 1);
-    e.batch.setMatrix(matrix);
+    e.batch.setMatrix(matrix, offset);
     e.batch.setLayer(c.node.layer); // ADR 0696
     e.batch.setVisible(true);
     return e.batch.place;
@@ -233,52 +322,76 @@ declare module "../../../engine/render/RenderSurface" {
 /** @internal Builds the feature from the renderer's shared services: the dynamic meshes and the quad batches. */
 export const createLinesFeature: BabylonFeatureFactory = (host) => new LinesRenderer({ dynamicMeshes: host.dynamicMeshes, quads: host.quads });
 
-/** A line's points (in its own space) and each point's parameter: its distance along the line over the line's length. */
-function lineSource(c: LineRenderer): { points: Float32Array; params: Float32Array; closed: boolean } {
-  const list = Array.isArray(c.positions) ? c.positions : [];
-  const points = new Float32Array(list.length * 3);
-  list.forEach((p, i) => points.set([p?.x ?? 0, p?.y ?? 0, p?.z ?? 0], i * 3));
+/** Room in `params` for `n` points. */
+function paramsFor(n: number): Float32Array {
+  if (params.length < n) params = new Float32Array(Math.max(params.length * 2, n));
+  return params;
+}
+
+/**
+ * Write a line's points (in its own space) into its entry and each point's parameter into `params`: its distance along
+ * the line over the line's length. Whether the points changed.
+ */
+function linePoints(c: LineRenderer, e: Entry): boolean {
+  const list = Array.isArray(c.positions) ? c.positions : NO_POSITIONS;
   const n = list.length;
-  const params = new Float32Array(n);
+  const points = e.points.sized(n * 3);
+  let changed = points !== e.from.points || e.from.closed !== c.loop;
+  e.from.points = points;
+  e.from.closed = c.loop;
+  const params = paramsFor(n);
   let total = 0;
-  for (let i = 1; i < n; i++) {
-    total += Math.hypot(points[i * 3]! - points[i * 3 - 3]!, points[i * 3 + 1]! - points[i * 3 - 2]!, points[i * 3 + 2]! - points[i * 3 - 1]!);
+  for (let i = 0; i < n; i++) {
+    const p = list[i];
+    if (put(points, i * 3, p?.x ?? 0)) changed = true;
+    if (put(points, i * 3 + 1, p?.y ?? 0)) changed = true;
+    if (put(points, i * 3 + 2, p?.z ?? 0)) changed = true;
+    if (i > 0) {
+      const dx = points[i * 3]! - points[i * 3 - 3]!, dy = points[i * 3 + 1]! - points[i * 3 - 2]!, dz = points[i * 3 + 2]! - points[i * 3 - 1]!;
+      total += Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
     params[i] = total;
   }
   for (let i = 0; i < n; i++) params[i] = total > 0 ? params[i]! / total : n > 1 ? i / (n - 1) : 0;
-  return { points, params, closed: c.loop };
+  return changed;
 }
 
-/** A trail's points, newest (the head) first, in world space, and each one's parameter: its age over the trail's lifetime. */
-function trailSource(c: TrailRenderer): { points: Float32Array; params: Float32Array; closed: boolean } {
+/**
+ * Write a trail's points, newest (the head) first, in world space, into its entry, and each one's parameter into
+ * `params`: its age over the trail's lifetime. Whether the points changed.
+ */
+function trailPoints(c: TrailRenderer, e: Entry): boolean {
   const fixed = c._ages.length;
   const n = fixed + (c._head ? 1 : 0);
-  const points = new Float32Array(n * 3);
-  const params = new Float32Array(n);
+  const points = e.points.sized(n * 3);
+  let changed = points !== e.from.points || e.from.closed;
+  e.from.points = points;
+  e.from.closed = false;
+  const params = paramsFor(n);
   const life = c.lifetime > 0 ? c.lifetime : 1;
   let k = 0;
   if (c._head) {
-    points.set(c._head, 0);
+    if (put(points, 0, c._head[0])) changed = true;
+    if (put(points, 1, c._head[1])) changed = true;
+    if (put(points, 2, c._head[2])) changed = true;
     params[0] = 0;
     k = 1;
   }
   for (let i = fixed - 1; i >= 0; i--, k++) {
-    points[k * 3] = c._points[i * 3]!;
-    points[k * 3 + 1] = c._points[i * 3 + 1]!;
-    points[k * 3 + 2] = c._points[i * 3 + 2]!;
+    if (put(points, k * 3, c._points[i * 3]!)) changed = true;
+    if (put(points, k * 3 + 1, c._points[i * 3 + 1]!)) changed = true;
+    if (put(points, k * 3 + 2, c._points[i * 3 + 2]!)) changed = true;
     params[k] = Math.min(1, c._ages[i]! / life);
   }
-  return { points, params, closed: false };
+  return changed;
 }
 
-/** Points under a column-major matrix. */
-function transformed(points: Float32Array, m: ArrayLike<number>): Float32Array {
-  const out = new Float32Array(points.length);
+/** `points` under the column-major matrix at `m[o]`, into `out`. */
+function transform(points: Float32Array, m: ArrayLike<number>, o: number, out: Float32Array): void {
   for (let i = 0; i < points.length; i += 3) {
     const x = points[i]!, y = points[i + 1]!, z = points[i + 2]!;
-    out[i] = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!;
-    out[i + 1] = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!;
-    out[i + 2] = m[2]! * x + m[6]! * y + m[10]! * z + m[14]!;
+    out[i] = m[o]! * x + m[o + 4]! * y + m[o + 8]! * z + m[o + 12]!;
+    out[i + 1] = m[o + 1]! * x + m[o + 5]! * y + m[o + 9]! * z + m[o + 13]!;
+    out[i + 2] = m[o + 2]! * x + m[o + 6]! * y + m[o + 10]! * z + m[o + 14]!;
   }
-  return out;
 }

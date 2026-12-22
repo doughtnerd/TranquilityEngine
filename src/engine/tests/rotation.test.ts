@@ -170,6 +170,73 @@ describe("Transform turns (ADR 0163)", () => {
     expectVec(l2w.inverseTransformDirection([2, 0, 0]), 0, 0, 1);
     expect(l2w.value).toHaveLength(16);
   });
+
+  it("converts points and directions through the node's matrix as it is now, as its snapshot does (ADR 0822)", async () => {
+    await Engine.create({ headless: true });
+    const parent = GameObject.create("parent");
+    parent.transform!.position = [10, -3, 0.5];
+    parent.transform!.rotation = Quaternion.euler(0.3, 1.1, -0.4);
+    parent.transform!.scale = [2, 1, 0.5];
+    const child = GameObject.create("child");
+    child.setParent(parent, { keepWorldTransform: false });
+    child.transform!.position = [1, 2, 3];
+    child.transform!.rotation = Quaternion.rotateX(0.7);
+    const t = child.transform!, held = t.localToWorld;
+    const same = (a: Vector3, b: Vector3) => expect([a.x, a.y, a.z]).toEqual([b.x, b.y, b.z]);
+    for (const given of [[0.5, -2, 4], { x: 0.5, y: -2, z: 4 }, new Vector3(0.5, -2, 4)]) {
+      same(t.transformPoint(given), held.transformPoint(given));
+      same(t.transformDirection(given), held.transformDirection(given));
+      same(t.inverseTransformPoint(given), held.inverseTransformPoint(given));
+      same(t.inverseTransformDirection(given), held.inverseTransformDirection(given));
+    }
+    expectVec(t.inverseTransformPoint(t.transformPoint([0.5, -2, 4])), 0.5, -2, 4);
+    expectVec(t.transformDirection([0, 0, 0]), 0, 0, 0);
+    expectVec(t.transformPoint([0, 0, 0]), t.worldPosition.x, t.worldPosition.y, t.worldPosition.z);
+    expectVec(t.transformPoint([1, 2] as unknown as number[]), held.transformPoint([1, 2, 0]).x, held.transformPoint([1, 2, 0]).y, held.transformPoint([1, 2, 0]).z);
+    // The node moves: its methods follow it, the snapshot held from before doesn't.
+    parent.transform!.position.x += 5;
+    expect(t.transformPoint([0, 0, 0]).x).toBeCloseTo(held.transformPoint([0, 0, 0]).x + 5, 9);
+    same(t.transformPoint([1, 1, 1]), t.localToWorld.transformPoint([1, 1, 1]));
+  });
+
+  it("fills the vector it is handed and returns it, which may be the one converted or a live one (ADR 0822)", async () => {
+    await Engine.create({ headless: true });
+    const node = GameObject.create("node");
+    node.transform!.position = [1, 2, 3];
+    node.transform!.rotation = Quaternion.rotateY(Math.PI / 2);
+    node.transform!.scale = [2, 2, 2];
+    const t = node.transform!, held = t.localToWorld, kept = new Vector3(9, 9, 9);
+    const calls = [
+      [(v: Vector3, out?: Vector3) => t.transformPoint(v, out), (v: Vector3, out?: Vector3) => held.transformPoint(v, out)],
+      [(v: Vector3, out?: Vector3) => t.transformDirection(v, out), (v: Vector3, out?: Vector3) => held.transformDirection(v, out)],
+      [(v: Vector3, out?: Vector3) => t.inverseTransformPoint(v, out), (v: Vector3, out?: Vector3) => held.inverseTransformPoint(v, out)],
+      [(v: Vector3, out?: Vector3) => t.inverseTransformDirection(v, out), (v: Vector3, out?: Vector3) => held.inverseTransformDirection(v, out)],
+    ] as const;
+    for (const pair of calls) {
+      const want = pair[0](new Vector3(0.5, -2, 4));
+      for (const call of pair) {
+        const given = new Vector3(0.5, -2, 4);
+        expect(call(given, kept)).toBe(kept);
+        expect([kept.x, kept.y, kept.z]).toEqual([want.x, want.y, want.z]);
+        expect([given.x, given.y, given.z]).toEqual([0.5, -2, 4]); // what was converted is left alone
+        expect(call(given)).not.toBe(given); // a new vector when none is handed over
+        expect(call(given, given)).toBe(given); // converted in place
+        expect([given.x, given.y, given.z]).toEqual([want.x, want.y, want.z]);
+      }
+    }
+    // A live vector: another node's position, which moves that node.
+    const other = GameObject.create("other");
+    expect(t.transformPoint([0, 0, 1], other.transform!.position)).toBe(other.transform!.position);
+    expectVec(other.transform!.worldPosition, 3, 2, 3);
+    expectVec(other.transform!.localToWorld.position, 3, 2, 3);
+    // The node's own position: worked out from where it was, then moved there.
+    t.transformPoint([0, 0, 1], t.position);
+    expectVec(t.worldPosition, 3, 2, 3);
+    // A node squashed flat has no inverse: zero, as before.
+    node.transform!.scale = [1, 0, 1];
+    expectVec(t.inverseTransformPoint([5, 5, 5]), 0, 0, 0);
+    expectVec(t.localToWorld.inverseTransformDirection([5, 5, 5], kept), 0, 0, 0);
+  });
 });
 
 describe("world rotation under a parent without a Transform (B6)", () => {
