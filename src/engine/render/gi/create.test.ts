@@ -18,12 +18,12 @@ import type { GiDebugMode } from "./debugKernel";
 import type { GiRules } from "./giRules";
 import type { GiView, GiViewTexture } from "./index";
 import { GI_VIEW_ENTRY_BINDINGS, type GiViewEntry } from "./viewKernels";
-import { GI_VIEW_BINDINGS, GI_VIEW_GROUP } from "./viewLayout";
+import { GI_VIEW, GI_VIEW_BINDINGS, GI_VIEW_FLAGS, GI_VIEW_GROUP } from "./viewLayout";
 
 const buffer = (label: string) => ({ label, destroy() {} }) as unknown as GpuBuffer;
 
 function fakeDevice() {
-  const made = { calls: [] as string[], groups: [] as { label: string; entries: { binding: number; resource: unknown }[] }[], writes: [] as { label: string; offset: number }[], pipelines: [] as { entryPoint: string; layout: unknown }[], params: new Float32Array(0) };
+  const made = { calls: [] as string[], groups: [] as { label: string; entries: { binding: number; resource: unknown }[] }[], writes: [] as { label: string; offset: number }[], pipelines: [] as { entryPoint: string; layout: unknown }[], params: new Float32Array(0), view: new Uint32Array(0) };
   const device: GiDevice = {
     createBuffer(d) {
       made.calls.push("createBuffer");
@@ -59,6 +59,8 @@ function fakeDevice() {
         const label = (b as unknown as { label: string }).label;
         made.writes.push({ label, offset });
         if (label === "gi.params" && ArrayBuffer.isView(data)) made.params = new Float32Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+        // Camera 0's view uniform (`GI_VIEW`), as last written.
+        if (label === "gi.view0" && ArrayBuffer.isView(data)) made.view = Uint32Array.from(new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4));
       },
       submit() {},
     },
@@ -419,6 +421,26 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
     gi.encodeView(encoder().e, cameraView({ width: 640, height: 360 }));
     expect(textures.filter((t) => t.startsWith("destroy")).length).toBeGreaterThan(0);
     expect(textures.at(-1)).toMatch(/640x360$/);
+  });
+
+  it("traces no screen steps on a frame whose history starts again (a first frame, a cut, a resize): last frame's colour isn't this view's", () => {
+    const { gi, made, step } = running(tiers.medium);
+    step(1);
+    const drawn = (v: ReturnType<typeof cameraView>) => {
+      gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
+      gi.encodeView(encoder().e, v);
+      return { reset: (made.view[GI_VIEW.FLAGS]! & GI_VIEW_FLAGS.RESET) !== 0, screenSteps: made.view[GI_VIEW.SCREEN_STEPS] };
+    };
+    const steps = tiers.medium.gather!.screenSteps;
+    expect(steps).toBeGreaterThan(0);
+    expect(drawn(cameraView())).toEqual({ reset: true, screenSteps: 0 }); // the view's first frame
+    expect(drawn(cameraView())).toEqual({ reset: false, screenSteps: steps });
+    expect(drawn(cameraView({ reset: true }))).toEqual({ reset: true, screenSteps: 0 }); // a camera cut
+    expect(drawn(cameraView())).toEqual({ reset: false, screenSteps: steps });
+    expect(drawn(cameraView({ width: 640, height: 360 }))).toEqual({ reset: true, screenSteps: 0 }); // other textures
+    expect(drawn(cameraView({ width: 640, height: 360 }))).toEqual({ reset: false, screenSteps: steps });
+    // And as before without a colour history at all.
+    expect(drawn({ ...cameraView({ width: 640, height: 360 }), sceneColorHistory: null })).toEqual({ reset: false, screenSteps: 0 });
   });
 
   it("at low draws only the world's debug views (giScene, giWorldProbes), into a debug image, and gathers nothing", () => {
