@@ -205,6 +205,63 @@ describe("decal drawing (ADR 0395)", () => {
   });
 });
 
+describe("2D decals that stand still (ADR 0821 gap 22)", () => {
+  it("hands a batch its triangles and mask again only when they change, in the same arrays while the number of decals holds", async () => {
+    const engine = await headless();
+    const { host, quads } = fakeHosts();
+    const decals = new DecalRenderer(host);
+    const crate = GameObject.create("crate");
+    crate.addBehavior(SpriteRenderer, { sprite: "crate.png" });
+    const splat = GameObject.create("splat", { parent: crate }).addBehavior(Decal2D, { sprite: "splat.png" });
+    Decals.stamp({ position: new Vector2(0, 2), sprite: "splat.png" });
+    Decals.stamp({ position: new Vector2(1, 2), sprite: "splat.png" });
+    decals.sync(engine.world);
+    expect(quads).toHaveLength(2);
+    const [placed, spawned] = quads as [MemoryQuadBatch, MemoryQuadBatch];
+    const arrays = [placed.positions, placed.uvs, placed.colors, spawned.positions, spawned.uvs, spawned.colors];
+    const mask = placed.mask;
+    expect(spawned.positions.length).toBe(2 * 12);
+    for (let i = 0; i < 3; i++) decals.sync(engine.world);
+    expect([placed.sets, spawned.sets]).toEqual([1, 1]);
+    expect(placed.mask).toBe(mask);
+    // The placed one moves: its triangles again, in the same arrays; the spawned ones aren't touched.
+    splat.node.transform!.position.x = 0.25;
+    decals.sync(engine.world);
+    expect([placed.sets, spawned.sets]).toEqual([2, 1]);
+    expect([placed.positions, placed.uvs, placed.colors, spawned.positions, spawned.uvs, spawned.colors].every((a, i) => a === arrays[i])).toBe(true);
+    expect(placed.positions[0]).toBeCloseTo(0.25 - 0.5);
+    expect(placed.mask).toBe(mask); // the crate didn't move
+    // Its colour, its size and its sprite each reach the batch.
+    splat.color = new Color(1, 0, 0, 1);
+    decals.sync(engine.world);
+    expect(placed.sets).toBe(3);
+    expect(Array.from(placed.colors!.subarray(0, 4))).toEqual([1, 0, 0, 1]);
+    splat.size = new Vector2(4, 2);
+    decals.sync(engine.world);
+    expect(placed.sets).toBe(4);
+    expect(placed.positions[0]).toBeCloseTo(0.25 - 2);
+    splat.sprite = "crate.png";
+    decals.sync(engine.world);
+    expect(placed.sets).toBe(5);
+    expect(placed.texture).toBe("crate.png");
+    // The crate moves: a new mask for the same triangles (the decal follows its parent, so they move too).
+    crate.transform!.position.x = 1;
+    decals.sync(engine.world);
+    expect(placed.mask).not.toBe(mask);
+    expect(placed.mask!.uv[2]).not.toBe(mask!.uv[2]);
+    const moved = placed.mask;
+    decals.sync(engine.world);
+    expect(placed.mask).toBe(moved);
+    // A third spawned decal: arrays of the new length, and the first two where they were.
+    Decals.stamp({ position: new Vector2(2, 2), sprite: "splat.png" });
+    decals.sync(engine.world);
+    expect(spawned.sets).toBe(2);
+    expect(spawned.positions.length).toBe(3 * 12);
+    expect(Array.from(spawned.positions.subarray(0, 3))).toEqual(Array.from(arrays[3]!.subarray(0, 3)));
+    expect(spawned.positions[24]).toBeCloseTo(2 - 0.5);
+  });
+});
+
 describe("degenerate decal boxes", () => {
   it("draws nothing for a projector or spawned decal whose box is flat (a size of 0), but still reports the projector's box", async () => {
     const engine = await headless();

@@ -15,11 +15,11 @@ import type { WarmItem, WarmParts } from "../../../engine/render/babylon/warmUp"
 import { type Camera, SpriteRenderer } from "../../../engine/render/components";
 import { DECAL_AFFECTS_ALL, type DecalBatch, type DecalHost, type DecalLook } from "../../../engine/render/decals";
 import type { QuadBatch, QuadBatchHost, QuadMask } from "../../../engine/render/quadBatches";
-import { spriteFrame, type SpriteFrame } from "../../../engine/render/spriteFrame";
+import { spriteFrame } from "../../../engine/render/spriteFrame";
 import { Assets } from "../../../engine/scene/Assets";
 import type { WarmContent, WarmDecal } from "../../../engine/scene/warmUp";
 import type { GameObject } from "../../../engine/core/GameObject";
-import { splitSpriteRef } from "../../../engine/scene/importSettings";
+import { splitSpriteRef, type ImportSettings } from "../../../engine/scene/importSettings";
 import { wholeOrder } from "../../../engine/core/wholeOrder";
 import { Decal2D, DecalProjector } from "./components";
 import { decalPoolOf, type PooledDecal } from "./Decals";
@@ -82,12 +82,124 @@ interface Quads {
   mask: QuadMask | null;
   /** How many quads it holds this sync. */
   count: number;
+  /** A vertex written this sync differs from what was there; with `handedCount` and `handedTexture`, whether the batch is handed its triangles again. */
+  changed: boolean;
+  handedCount: number;
+  handedTexture: string;
   readonly positions: ReusedFloats;
   readonly uvs: ReusedFloats;
   readonly colors: ReusedFloats;
   /** The Decal2D Components it holds (for `drawn`), and what `drawn` reports for each. */
   readonly owners: Decal2D[];
   readonly drawn: Extract<DrawnDecal, { kind: "quads" }>[];
+}
+
+/** A size as a Decal2D holds it (a Vector2) or a spawned decal's, kept in this shape. */
+interface Size2 {
+  readonly x: number;
+  readonly y: number;
+}
+
+/**
+ * A sprite's frame as a decal draws it (its size, pivot and UVs), worked out again only when what it comes from
+ * changes (ADR 0821 gap 22): the sprite, the image's import settings and pixel size, the pixels per unit, a size.
+ */
+class KeptFrame {
+  private parts: object | null = null;
+  private settings: ImportSettings | null = null;
+  private pixelsWide = -1;
+  private pixelsHigh = -1;
+  private componentPpu = -1;
+  private projectPpu = -1;
+  private sized = false;
+  private sizeX = 0;
+  private sizeY = 0;
+  w = 1;
+  h = 1;
+  pivotX = 0.5;
+  pivotY = 0.5;
+  u0 = 0;
+  v0 = 0;
+  u1 = 1;
+  v1 = 1;
+
+  /** The frame of sprite `parts` (a `splitSpriteRef`) of an image `pixelsWide` × `pixelsHigh` with `settings`; `size`, when given, replaces its size. */
+  of(parts: { readonly slice: string | null }, settings: ImportSettings, pixelsWide: number, pixelsHigh: number, componentPpu: number, projectPpu: number, size: Size2 | null): void {
+    const sized = size !== null, sizeX = size ? size.x : 0, sizeY = size ? size.y : 0;
+    if (
+      this.parts === parts && this.settings === settings && this.pixelsWide === pixelsWide && this.pixelsHigh === pixelsHigh &&
+      this.componentPpu === componentPpu && this.projectPpu === projectPpu && this.sized === sized && this.sizeX === sizeX && this.sizeY === sizeY
+    ) return;
+    this.parts = parts;
+    this.settings = settings;
+    this.pixelsWide = pixelsWide;
+    this.pixelsHigh = pixelsHigh;
+    this.componentPpu = componentPpu;
+    this.projectPpu = projectPpu;
+    this.sized = sized;
+    this.sizeX = sizeX;
+    this.sizeY = sizeY;
+    const frame = spriteFrame(settings, parts.slice, pixelsWide, pixelsHigh, { component: componentPpu, project: projectPpu }, size);
+    this.w = frame.size[0];
+    this.h = frame.size[1];
+    this.pivotX = frame.pivot[0];
+    this.pivotY = frame.pivot[1];
+    this.u0 = frame.uv ? frame.uv[0] : 0;
+    this.v0 = frame.uv ? frame.uv[1] : 0;
+    this.u1 = frame.uv ? frame.uv[2] : 1;
+    this.v1 = frame.uv ? frame.uv[3] : 1;
+  }
+
+  /** No image: `size` or a unit square, about its centre, with the whole texture's UVs. */
+  plain(size: Size2 | null): void {
+    this.parts = null;
+    this.w = size ? size.x : 1;
+    this.h = size ? size.y : 1;
+    this.pivotX = this.pivotY = 0.5;
+    this.u0 = this.v0 = 0;
+    this.u1 = this.v1 = 1;
+  }
+}
+
+/**
+ * What is kept for one 2D decal, placed or spawned (ADR 0821 gap 22): its frame, its batch key with what the key was
+ * made from, and its mask, each made again only when it would differ.
+ */
+interface Stamp {
+  seen: number;
+  /** A placed Decal2D's own batch key (`c` and its node's entity); null for a spawned decal, which shares batches. */
+  readonly own: string | null;
+  readonly entity: number;
+  /** A spawned decal's explicit size. */
+  readonly size: Size2 | null;
+  readonly frame: KeptFrame;
+  /** Its receiver's sprite's frame, once it has been clipped by one. */
+  clipFrame: KeptFrame | null;
+  mask: QuadMask | null;
+  key: string;
+  keyImage: string;
+  keyLayer: string;
+  keyOrder: number;
+  keyY: number;
+  keyYSorted: boolean;
+  /** The entity of the receiver that masks it, or -1. */
+  keyReceiver: number;
+  keyMaterial: string;
+}
+
+const newStamp = (own: string | null, entity: number, size: Size2 | null): Stamp => ({
+  seen: 0, own, entity, size, frame: new KeptFrame(), clipFrame: null, mask: null,
+  key: "", keyImage: "", keyLayer: "", keyOrder: 0, keyY: 0, keyYSorted: false, keyReceiver: -1, keyMaterial: "",
+});
+
+/** Passed where a host wants to be told of a texture's arrival and the decals ask again each sync anyway. */
+const NOTHING = (): void => {};
+
+/** Write `v` at `a[i]`; whether that changed what it held (as stored: a float). */
+function put(a: Float32Array, i: number, v: number): boolean {
+  const was = a[i]!;
+  a[i] = v;
+  return a[i] !== was;
 }
 
 const quadIndexCache = new Map<number, Uint32Array>();
@@ -122,6 +234,8 @@ export class DecalRenderer implements BabylonFeature {
   private readonly boxes = new Map<string, Boxes>();
   private readonly quads = new Map<string, Quads>();
   private readonly placed = new Map<DecalProjector, Placed>();
+  private readonly stamps = new Map<Decal2D, Stamp>();
+  private readonly spawnedStamps = new WeakMap<PooledDecal, Stamp>();
   /** A spawned 3D decal's look and batch key, by the look object it was spawned with (which never changes). */
   private readonly spawned = new WeakMap<PooledDecal["look"], { readonly look: DecalLook; readonly key: string }>();
   private readonly drawnNow: DrawnDecal[] = [];
@@ -213,7 +327,11 @@ export class DecalRenderer implements BabylonFeature {
       if (!c.isActiveAndEnabled || !c.node.transform) continue;
       const e = c.node.entity, m = renderSpace(world).matrix(world, e);
       const receiver = c.clip === "parentSprite" ? c.node.parent : null;
-      const quads = this.addQuad(`c${e}`, c.sprite, c.sortingLayer, c.orderInLayer, m, e * 16, c.size ? [c.size.x, c.size.y] : null, c.color, clamp01(c.opacity), receiver, c.material);
+      let stamp = this.stamps.get(c);
+      if (!stamp || stamp.entity !== e) this.stamps.set(c, (stamp = newStamp(`c${e}`, e, null)));
+      stamp.seen = this.pass;
+      one[ALPHA] = clamp01(c.opacity);
+      const quads = this.addQuad(stamp, c.sprite, c.sortingLayer, c.orderInLayer, m, e * 16, c.size || null, c.color, receiver, c.material);
       if (quads) {
         quads.owners.push(c);
         decals2D++;
@@ -224,13 +342,17 @@ export class DecalRenderer implements BabylonFeature {
       const d = decals2[i]!;
       if (!d.alive || d.anchorGone()) continue; // its clip node was destroyed since the pool last aged it
       Mat4.copy(box, 0, d.matrix, 0);
-      this.addQuad(null, d.look.sprite, d.look.sortingLayer, d.look.orderInLayer, box, 0, d.size2D, d.color, clamp01(d.opacity) * d.fade(), d.clip);
+      let stamp = this.spawnedStamps.get(d);
+      if (!stamp) this.spawnedStamps.set(d, (stamp = newStamp(null, -1, d.size2D ? { x: d.size2D[0], y: d.size2D[1] } : null)));
+      one[ALPHA] = clamp01(d.opacity) * d.fade();
+      this.addQuad(stamp, d.look.sprite, d.look.sortingLayer, d.look.orderInLayer, box, 0, stamp.size, d.color, d.clip);
     }
 
     // --- hand the batches over ----------------------------------------------------------------------
     this.boxes.forEach(this.handBoxes);
     this.quads.forEach(this.handQuads);
     this.placed.forEach(this.dropUnseen);
+    this.stamps.forEach(this.dropUnseenStamp);
     const counts = this.counts;
     counts.projectors = projectors;
     counts.decals2D = decals2D;
@@ -290,11 +412,21 @@ export class DecalRenderer implements BabylonFeature {
       this.quads.delete(key);
       return;
     }
-    const batch = (q.batch ??= this.host.quads.createBatch(`decal2d:${key}`));
+    let batch = q.batch;
+    if (!batch) {
+      q.batch = batch = this.host.quads.createBatch(`decal2d:${key}`);
+      q.changed = true;
+    }
     SORT.y = q.y;
     batch.setOrder(q.sortingLayer, q.orderInLayer, SORT);
     batch.setMaterial(q.material);
-    batch.setTriangles(q.texture, q.positions.sized(q.count * 12), q.uvs.sized(q.count * 8), quadIndices(q.count), q.colors.sized(q.count * 16));
+    // Its triangles only when a vertex, their number or the texture changed: the arrays are the same ones while the number holds.
+    if (q.changed || q.count !== q.handedCount || q.texture !== q.handedTexture) {
+      batch.setTriangles(q.texture, q.positions.sized(q.count * 12), q.uvs.sized(q.count * 8), quadIndices(q.count), q.colors.sized(q.count * 16));
+      q.changed = false;
+      q.handedCount = q.count;
+      q.handedTexture = q.texture;
+    }
     batch.setTint("#ffffff", 1);
     batch.setMask(q.mask);
     batch.setMatrix(IDENTITY);
@@ -312,48 +444,76 @@ export class DecalRenderer implements BabylonFeature {
     if (kept.seen !== this.pass) this.placed.delete(p);
   };
 
+  private readonly dropUnseenStamp = (stamp: Stamp, c: Decal2D): void => {
+    if (stamp.seen !== this.pass) this.stamps.delete(c);
+  };
+
   /**
-   * Add a 2D decal's quad (its pivot frame `m` at `mo`, column-major) to the batch it belongs to: its own (`own` key, a
-   * placed Decal2D), else the one for its texture, draw order and receiver. Null while its texture loads.
+   * Add a 2D decal's quad (its pivot frame `m` at `mo`, column-major; its opacity in `one`) to the batch it belongs to:
+   * its own (a placed Decal2D's `stamp.own`), else the one for its texture, draw order and receiver. Null while its
+   * texture loads.
    */
   private addQuad(
-    own: string | null,
+    stamp: Stamp,
     sprite: string,
     layer: string,
     orderInLayer: number,
     m: ArrayLike<number>,
     mo: number,
-    size: readonly [number, number] | null,
+    size: Size2 | null,
     color: { r: number; g: number; b: number; a: number },
-    opacity: number,
     receiver: GameObject | null,
     material = "",
   ): Quads | null {
-    const { path: image, slice } = splitSpriteRef(sprite);
-    let frame: SpriteFrame | null = null;
+    const parts = splitSpriteRef(sprite);
+    const image = parts.path;
+    const frame = stamp.frame;
     if (image) {
-      const px = this.host.quads.textureSize(image, () => {});
+      const px = this.host.quads.textureSize(image, NOTHING);
       if (!px) {
         this.ready = false;
         return null;
       }
-      frame = spriteFrame(Assets.importSettings(image), slice, px[0], px[1], { component: 0, project: this.host.pixelsPerUnit() }, size ? { x: size[0], y: size[1] } : null);
-    }
-    const [w, h] = frame?.size ?? size ?? [1, 1];
-    const [pvx, pvy] = frame?.pivot ?? [0.5, 0.5];
-    const [u0, v0, u1, v1] = frame?.uv ?? [0, 0, 1, 1];
+      frame.of(parts, Assets.importSettings(image), px[0], px[1], 0, this.host.pixelsPerUnit(), size);
+    } else frame.plain(size);
+    const w = frame.w, h = frame.h, pvx = frame.pivotX, pvy = frame.pivotY;
     // In a y-sorted layer (ADR 0440) its sort point is its pivot's world height, so only decals at one height share a batch.
     const y = m[mo + 13]!;
     // Keyed by the whole order it draws at (ADR 0657, 0662): orders 1.2 and 1.4 draw at one place, so they share a batch.
     const order = wholeOrder(orderInLayer);
-    const sortKey = `${layer}|${order}` + (this.host.quads.ySorted(layer) ? `|y${y}` : "");
-    const mask = receiver ? this.maskOf(receiver, m[mo + 14]!) : null;
-    if (receiver && mask === undefined) return null; // the receiver's texture is loading
+    let mask: QuadMask | null = null;
+    if (receiver) {
+      const given = this.maskOf(stamp, receiver, m[mo + 14]!);
+      if (given === undefined) return null; // the receiver's texture is loading
+      mask = given;
+    }
     // A placed Decal2D draws in a batch of its own (picked and framed by itself); spawned ones share by texture, order and receiver.
-    const key = own ?? (mask && receiver ? `${image}|${sortKey}|r${receiver.entity}` : `${image}|${sortKey}`) + (material ? `|${material}` : "");
+    let key = stamp.own;
+    if (key === null) {
+      const ySorted = this.host.quads.ySorted(layer);
+      const masker = mask && receiver ? receiver.entity : -1;
+      if (
+        stamp.key === "" || stamp.keyImage !== image || stamp.keyLayer !== layer || stamp.keyOrder !== order || stamp.keyYSorted !== ySorted ||
+        (ySorted && stamp.keyY !== y) || stamp.keyReceiver !== masker || stamp.keyMaterial !== material
+      ) {
+        const sortKey = `${layer}|${order}` + (ySorted ? `|y${y}` : "");
+        stamp.key = (masker >= 0 ? `${image}|${sortKey}|r${masker}` : `${image}|${sortKey}`) + (material ? `|${material}` : "");
+        stamp.keyImage = image;
+        stamp.keyLayer = layer;
+        stamp.keyOrder = order;
+        stamp.keyYSorted = ySorted;
+        stamp.keyY = y;
+        stamp.keyReceiver = masker;
+        stamp.keyMaterial = material;
+      }
+      key = stamp.key;
+    }
     let q = this.quads.get(key);
     if (!q) {
-      q = { batch: null, seen: 0, texture: image, sortingLayer: layer, orderInLayer: order, y, material, mask: null, count: 0, positions: new ReusedFloats(), uvs: new ReusedFloats(), colors: new ReusedFloats(), owners: [], drawn: [] };
+      q = {
+        batch: null, seen: 0, texture: image, sortingLayer: layer, orderInLayer: order, y, material, mask: null, count: 0, changed: true, handedCount: -1, handedTexture: "",
+        positions: new ReusedFloats(), uvs: new ReusedFloats(), colors: new ReusedFloats(), owners: [], drawn: [],
+      };
       this.quads.set(key, q);
     }
     if (q.seen !== this.pass) {
@@ -366,54 +526,62 @@ export class DecalRenderer implements BabylonFeature {
       q.orderInLayer = order;
       q.y = y;
       q.material = material;
-      q.mask = mask ?? null;
+      q.mask = mask;
     }
     const at = q.count++;
     const positions = q.positions.room(q.count * 12), uvs = q.uvs.room(q.count * 8), colors = q.colors.room(q.count * 16);
-    const a = color.a * opacity;
+    const a = color.a * one[ALPHA]!;
+    let changed = false;
     for (let corner = 0; corner < 4; corner++) {
       const right = corner === 1 || corner === 2, top = corner >= 2;
       const lx = (right ? 1 - pvx : -pvx) * w, ly = (top ? 1 - pvy : -pvy) * h;
       const v = at * 4 + corner;
-      positions[v * 3] = m[mo]! * lx + m[mo + 4]! * ly + m[mo + 12]!;
-      positions[v * 3 + 1] = m[mo + 1]! * lx + m[mo + 5]! * ly + m[mo + 13]!;
-      positions[v * 3 + 2] = m[mo + 2]! * lx + m[mo + 6]! * ly + m[mo + 14]!;
-      uvs[v * 2] = right ? u1 : u0;
-      uvs[v * 2 + 1] = top ? v1 : v0;
-      colors[v * 4] = color.r;
-      colors[v * 4 + 1] = color.g;
-      colors[v * 4 + 2] = color.b;
-      colors[v * 4 + 3] = a;
+      if (put(positions, v * 3, m[mo]! * lx + m[mo + 4]! * ly + m[mo + 12]!)) changed = true;
+      if (put(positions, v * 3 + 1, m[mo + 1]! * lx + m[mo + 5]! * ly + m[mo + 13]!)) changed = true;
+      if (put(positions, v * 3 + 2, m[mo + 2]! * lx + m[mo + 6]! * ly + m[mo + 14]!)) changed = true;
+      if (put(uvs, v * 2, right ? frame.u1 : frame.u0)) changed = true;
+      if (put(uvs, v * 2 + 1, top ? frame.v1 : frame.v0)) changed = true;
+      if (put(colors, v * 4, color.r)) changed = true;
+      if (put(colors, v * 4 + 1, color.g)) changed = true;
+      if (put(colors, v * 4 + 2, color.b)) changed = true;
+      if (put(colors, v * 4 + 3, a)) changed = true;
     }
+    if (changed) q.changed = true;
     return q;
   }
 
   /**
    * The mask a receiver node's sprite gives (ADR 0395): its texture, and the map from world XY (at height `z`) to its
    * UV, through the node's inverse world matrix and the sprite's size, pivot, flips and slice. Null when the node has
-   * no sprite (the decal draws unclipped); undefined while the sprite's texture loads.
+   * no sprite (the decal draws unclipped); undefined while the sprite's texture loads. The decal's last mask again
+   * while it would be the same.
    */
-  private maskOf(node: GameObject, z: number): QuadMask | null | undefined {
+  private maskOf(stamp: Stamp, node: GameObject, z: number): QuadMask | null | undefined {
     const s = node.getComponent(SpriteRenderer);
     if (!s || !s.isActiveAndEnabled || !s.sprite || !node.transform) return null;
-    const { path: image, slice } = splitSpriteRef(s.sprite);
+    const parts = splitSpriteRef(s.sprite);
+    const image = parts.path;
     if (!image) return null;
-    const px = this.host.quads.textureSize(image, () => {});
+    const px = this.host.quads.textureSize(image, NOTHING);
     if (!px) {
       this.ready = false;
       return undefined;
     }
-    const frame = spriteFrame(Assets.importSettings(image), slice, px[0], px[1], { component: s.pixelsPerUnit, project: this.host.pixelsPerUnit() }, s.size);
+    const frame = (stamp.clipFrame ??= new KeptFrame());
+    frame.of(parts, Assets.importSettings(image), px[0], px[1], s.pixelsPerUnit, this.host.pixelsPerUnit(), s.size);
     const world = node.world, e = node.entity;
     if (!Mat4.invert(inv, 0, renderSpace(world).matrix(world, e) as unknown as Float64Array, e * 16)) return null;
-    const W = (s.flipX ? -1 : 1) * frame.size[0], H = (s.flipY ? -1 : 1) * frame.size[1];
-    const [u0, v0, u1, v1] = frame.uv ?? [0, 0, 1, 1];
-    const du = u1 - u0, dv = v1 - v0;
+    const W = (s.flipX ? -1 : 1) * frame.w, H = (s.flipY ? -1 : 1) * frame.h;
+    const du = frame.u1 - frame.u0, dv = frame.v1 - frame.v0;
     const cx = inv[8]! * z + inv[12]!, cy = inv[9]! * z + inv[13]!;
-    return {
-      texture: image,
-      uv: [(du * inv[0]!) / W, (du * inv[4]!) / W, du * (cx / W + frame.pivot[0]) + u0, (dv * inv[1]!) / H, (dv * inv[5]!) / H, dv * (cy / H + frame.pivot[1]) + v0],
-    };
+    const u0 = (du * inv[0]!) / W, u1 = (du * inv[4]!) / W, u2 = du * (cx / W + frame.pivotX) + frame.u0;
+    const v0 = (dv * inv[1]!) / H, v1 = (dv * inv[5]!) / H, v2 = dv * (cy / H + frame.pivotY) + frame.v0;
+    const kept = stamp.mask;
+    if (kept && kept.texture === image) {
+      const uv = kept.uv;
+      if (uv[0] === u0 && uv[1] === u1 && uv[2] === u2 && uv[3] === v0 && uv[4] === v1 && uv[5] === v2) return kept;
+    }
+    return (stamp.mask = { texture: image, uv: [u0, u1, u2, v0, v1, v2] });
   }
 
   /**
@@ -478,6 +646,7 @@ export class DecalRenderer implements BabylonFeature {
   /** A placed decal went: what is kept for a projector goes now; batches are per look, so the next sync drops it from them. */
   release(c: Component): void {
     this.placed.delete(c as DecalProjector);
+    this.stamps.delete(c as Decal2D);
   }
 
   dispose(): void {
@@ -486,6 +655,7 @@ export class DecalRenderer implements BabylonFeature {
     this.boxes.clear();
     this.quads.clear();
     this.placed.clear();
+    this.stamps.clear();
     this.drawnNow.length = 0;
   }
 }

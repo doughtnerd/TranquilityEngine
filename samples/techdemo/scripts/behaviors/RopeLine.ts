@@ -18,6 +18,12 @@ export class RopeLine extends GameBehavior {
     const line = this.node.getComponent(LineRenderer);
     const from = this.from?.transform;
     if (!line || !from) return;
-    line.positions = [from.localToWorld.transformPoint(this.fromOffset), this.transform.localToWorld.transformPoint(this.toOffset)];
+    const start = from.localToWorld.transformPoint(this.fromOffset), end = this.transform.localToWorld.transformPoint(this.toOffset);
+    // The line's own two points, moved: the renderer sees a point that moved in place, and no array is made each frame.
+    const points = line.positions;
+    if (points.length === 2 && points[0] && points[1]) {
+      points[0].copy(start);
+      points[1].copy(end);
+    } else line.positions = [start, end];
   }
 }
