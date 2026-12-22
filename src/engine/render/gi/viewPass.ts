@@ -6,11 +6,17 @@
  *
  * Per view (`viewLayout.ts`): the probe records and maps, the adaptive buffer, and `rgba16float` textures through the
  * caller's `viewTexture`: the gather's two, two pairs of outputs (this frame's are next frame's history), the
- * reflection hits, rays and resolve, the bilateral's result (the view's specular while reflections are traced), and the
- * debug image when one is asked. Two sets of view bind groups, one a parity.
+ * reflection hits, rays and resolve, the bilateral's result (the view's specular while reflections are traced), the
+ * outputs the materials read (one texture each across frames) and the debug image when one is asked. Two sets of view
+ * bind groups, one a parity.
+ *
+ * The diffuse's output is this frame's history copied, or, while the view's history is new (the frames after a reset,
+ * `newFrames`), the diffuse's bilateral's result (`bilateral.ts`, ADR 0821 gap 14): that pass is recorded on those
+ * frames only, and never writes a history.
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, type GpuBuffer } from "../gpuKernels/webgpu";
+import { GI_BILATERAL_FRAMES } from "./bilateral";
 import type { GiDevice } from "./create";
 import { GI_DEBUG_MODE, GI_WORLD_DEBUG_MODES } from "./debugKernel";
 import type { GiRules } from "./giRules";
@@ -53,6 +59,9 @@ class ViewState {
   frame = 0;
   parity = 0;
   hadFrame = false;
+  /** Frames left, this one included, on which a pixel that kept its history since the last reset is still new to the
+   * bilateral (`giFreshAmount` over 0): `GI_BILATERAL_FRAMES − 1` on the reset's frame, 0 once settled. */
+  newFrames = 0;
   records: GpuBuffer | null = null;
   maps: GpuBuffer | null = null;
   adaptive: GpuBuffer | null = null;
@@ -145,6 +154,10 @@ export class GiViewPass {
     s.parity ^= 1;
     s.frame++;
     const reset = v.reset || resized || !s.hadFrame;
+    if (reset) s.newFrames = GI_BILATERAL_FRAMES - 1;
+    // The diffuse's bilateral: only while the history is new, and not in reference mode (its filters are off).
+    const bilateral = this.gathers && s.newFrames > 0 && !v.reference;
+    if (s.newFrames > 0) s.newFrames--;
     this.writeUniform(s, v, reset, frame);
     if (this.world.version !== this.worldVersion) this.makeWorldGroups();
     if (this.inputsChanged(s, v) || s.boundWorld !== this.worldVersion) this.makeViewGroups(s, v);
@@ -164,6 +177,7 @@ export class GiViewPass {
         this.run(pass, s, p, "reflectionResolve", px, py);
       }
       this.run(pass, s, p, "gatherHistory", px, py);
+      if (bilateral) this.run(pass, s, p, "diffuseBilateral", px, py);
       if (this.reflections !== "off") this.run(pass, s, p, "reflectionBilateral", px, py);
       s.hadFrame = true;
     }
@@ -176,7 +190,8 @@ export class GiViewPass {
       const diffuse = (p ? t.diffuse1 : t.diffuse0)!;
       // The bilateral's result while reflections are traced; the history keeps the unfiltered accumulation.
       const specular = this.reflections !== "off" ? t.filtered! : (p ? t.specular1 : t.specular0)!;
-      s.outputs.diffuse = this.stable(encoder, s, diffuse, t.diffuseOut);
+      // While the history is new the diffuse's bilateral wrote the output texture: nothing to copy over it.
+      s.outputs.diffuse = bilateral ? t.diffuseOut!.handle : this.stable(encoder, s, diffuse, t.diffuseOut);
       s.outputs.specular = this.reflections !== "off" ? specular.handle : this.stable(encoder, s, specular, t.specularOut);
       s.outputs.version++;
     }
@@ -360,6 +375,8 @@ export class GiViewPass {
         [V.DEBUG_OUT, view(s.debug ?? undefined)],
         [V.SPECULAR_CURRENT, specularOut],
         [V.FILTERED_OUT, view(t.filtered)],
+        [V.DIFFUSE_CURRENT, diffuseOut],
+        [V.DIFFUSE_FILTERED_OUT, view(t.diffuseOut)],
       ]);
       for (const [entry, pipeline] of this.pipelines) {
         if ((entry === "giDebugWorld" || entry === "giDebugView") && !s.debug) continue;

@@ -17,6 +17,7 @@ import { GI_BINDINGS, GI_ENTRY, GI_ENTRY_BINDINGS, GI_PARAMS } from "./worldKern
 import type { GiDebugMode } from "./debugKernel";
 import type { GiRules } from "./giRules";
 import type { GiView, GiViewTexture } from "./index";
+import { GI_BILATERAL_FRAMES } from "./bilateral";
 import { GI_VIEW_ENTRY_BINDINGS, type GiViewEntry } from "./viewKernels";
 import { GI_VIEW, GI_VIEW_BINDINGS, GI_VIEW_FLAGS, GI_VIEW_GROUP } from "./viewLayout";
 
@@ -285,12 +286,13 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
     expect(gi.outputs(0)).toBeNull();
     const { e, log, bound } = encoder();
     gi.encodeView(e, cameraView());
-    expect(viewEntries(log)).toEqual(["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.gatherHistory"]);
+    // A view's first frame: its history is new, so the diffuse's bilateral runs too (ADR 0821 gap 14).
+    expect(viewEntries(log)).toEqual(["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.gatherHistory", "gi.diffuseBilateral"]);
     // 320 x 180: 20 x 12 grid probes (16 px cells), 8 x 8 workgroups of cells and pixels.
     expect(log[log.indexOf("gi.screenProbePlace") + 1]).toBe("dispatch 3");
     expect(log[log.indexOf("gi.screenProbeTrace") + 1]).toBe("dispatch 240");
     expect(log[log.indexOf("gi.gatherIntegrate") + 1]).toBe("dispatch 40");
-    for (const entry of ["screenProbePlace", "screenProbeTrace", "screenProbeFilter", "gatherIntegrate", "gatherHistory"] as GiViewEntry[]) {
+    for (const entry of ["screenProbePlace", "screenProbeTrace", "screenProbeFilter", "gatherIntegrate", "gatherHistory", "diffuseBilateral"] as GiViewEntry[]) {
       const spec = GI_VIEW_ENTRY_BINDINGS[entry];
       const group = made.groups.find((g) => g.label === `gi.${entry}.view`)!;
       expect(group.entries.map((x) => x.binding)).toEqual([...spec.view]);
@@ -306,8 +308,8 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
 
   it("adds adaptive probes at high, and traced reflections when they're on", () => {
     for (const [tier, expected] of [
-      [tiers.high, ["gi.screenProbePlace", "gi.screenProbeAdaptive", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory", "gi.reflectionBilateral"]],
-      [tiers.mediumReflections, ["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory", "gi.reflectionBilateral"]],
+      [tiers.high, ["gi.screenProbePlace", "gi.screenProbeAdaptive", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory", "gi.diffuseBilateral", "gi.reflectionBilateral"]],
+      [tiers.mediumReflections, ["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.reflectionTrace", "gi.reflectionResolve", "gi.gatherHistory", "gi.diffuseBilateral", "gi.reflectionBilateral"]],
     ] as const) {
       const { gi, step } = running(tier);
       step(1);
@@ -320,12 +322,21 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
     }
   });
 
-  it("hands out this frame's outputs, the other pair the next frame (each is the next frame's history)", () => {
+  it("hands out this frame's outputs, the other pair the next frame (each is the next frame's history), once the history is no longer new", () => {
     const { gi, step, textures } = running(tiers.medium);
     step(1);
     gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
     gi.encodeView(encoder().e, cameraView());
     expect(textures.filter((t) => !t.startsWith("destroy")).sort()).toEqual(["gi.diffuse00 320x180", "gi.diffuse10 320x180", "gi.diffuseOut0 320x180", "gi.gatherDiffuse0 320x180", "gi.gatherSpecular0 320x180", "gi.specular00 320x180", "gi.specular10 320x180", "gi.specularOut0 320x180"]);
+    // While the history is new the diffuse is the bilateral's result, one texture (ADR 0821 gap 14).
+    expect(gi.outputs(0)!.diffuse).toBe("gi.diffuseOut0.handle");
+    for (let f = 2; f < GI_BILATERAL_FRAMES; f++) {
+      gi.encodeFrame(encoder().e, frame([0, 1, 0]));
+      gi.encodeView(encoder().e, cameraView());
+      expect(gi.outputs(0)!.diffuse).toBe("gi.diffuseOut0.handle");
+    }
+    gi.encodeFrame(encoder().e, frame([0, 1, 0]));
+    gi.encodeView(encoder().e, cameraView());
     const first = { ...gi.outputs(0)! };
     gi.encodeFrame(encoder().e, frame([0, 1, 0]));
     gi.encodeView(encoder().e, cameraView());
@@ -350,13 +361,27 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
     const first = { ...gi.outputs(0)! };
     gi.encodeFrame(copying(), frame([0, 1, 0]));
     gi.encodeView(copying(), cameraView());
-    const second = gi.outputs(0)!;
+    const second = { ...gi.outputs(0)! };
     // Materials bind one texture each from frame to frame (a texture that changed each frame rebuilt their bind groups).
     expect([first.diffuse, first.specular]).toEqual(["gi.diffuseOut0.handle", "gi.specularOut0.handle"]);
     expect([second.diffuse, second.specular]).toEqual([first.diffuse, first.specular]);
     expect(second.version).toBeGreaterThan(first.version);
-    // Each frame's history pair, in turn, is what was copied in.
-    expect(copies).toEqual(["gi.diffuse10 > gi.diffuseOut0", "gi.specular10 > gi.specularOut0", "gi.diffuse00 > gi.diffuseOut0", "gi.specular00 > gi.specularOut0"]);
+    // Each frame's history pair, in turn, is what was copied in; the diffuse's only once its history is no longer new
+    // (until then the bilateral writes the texture, ADR 0821 gap 14).
+    expect(copies).toEqual(["gi.specular10 > gi.specularOut0", "gi.specular00 > gi.specularOut0"]);
+    for (let f = 3; f < GI_BILATERAL_FRAMES; f++) {
+      gi.encodeFrame(copying(), frame([0, 1, 0]));
+      gi.encodeView(copying(), cameraView());
+    }
+    copies.length = 0;
+    const parity = (GI_BILATERAL_FRAMES - 1) & 1; // the last new frame's: a frame's parity is its number's
+    for (let f = 0; f < 2; f++) {
+      gi.encodeFrame(copying(), frame([0, 1, 0]));
+      gi.encodeView(copying(), cameraView());
+      expect([gi.outputs(0)!.diffuse, gi.outputs(0)!.specular]).toEqual([first.diffuse, first.specular]);
+    }
+    const pair = (p: number) => [`gi.diffuse${p}0 > gi.diffuseOut0`, `gi.specular${p}0 > gi.specularOut0`];
+    expect(copies).toEqual([...pair(parity ^ 1), ...pair(parity)]);
   });
 
   it("hands out the bilateral's result as the specular while reflections are traced, filtering this frame's history output (T45)", () => {
@@ -370,7 +395,6 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
     gi.encodeView(encoder().e, cameraView());
     const second = gi.outputs(0)!;
     expect([first.specular, second.specular]).toEqual(["gi.filtered0.handle", "gi.filtered0.handle"]);
-    expect(second.diffuse).not.toBe(first.diffuse);
     // Per parity, the bilateral reads the specular the history pass writes that frame, and writes the filtered texture.
     const of = (entry: string) => made.groups.filter((g) => g.label === `gi.${entry}.view`).map((g) => new Map(g.entries.map((x) => [x.binding, x.resource])));
     const history = of("gatherHistory"), bilateral = of("reflectionBilateral");
@@ -379,6 +403,112 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
       expect(bilateral[parity]!.get(GI_VIEW_BINDINGS.SPECULAR_CURRENT)).toBe(history[parity]!.get(GI_VIEW_BINDINGS.SPECULAR_OUT));
       expect(bilateral[parity]!.get(GI_VIEW_BINDINGS.FILTERED_OUT)).toBe("gi.filtered0.view");
     }
+  });
+
+  describe("the diffuse's bilateral while a history is new (ADR 0821 gap 14)", () => {
+    /** A view drawn frame after frame on a device whose textures copy: per frame, what was recorded and handed out. */
+    const drawing = (tier: GiRules = tiers.medium) => {
+      const { gi, made, step, textures } = running(tier, true);
+      step(1);
+      gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
+      const draw = (v: GiView) => {
+        const { e, log } = encoder();
+        const copies: string[] = [];
+        e.copyTextureToTexture = (from: unknown, into: unknown) => void copies.push(`${(from as { texture: { label: string } }).texture.label} > ${(into as { texture: { label: string } }).texture.label}`);
+        gi.encodeFrame(e, frame([0, 1, 0]));
+        gi.encodeView(e, v);
+        const entries = viewEntries(log);
+        const at = log.indexOf("gi.diffuseBilateral");
+        return { entries, filtered: at >= 0, dispatch: at >= 0 ? log[at + 1] : null, copied: copies.some((c) => c.endsWith("> gi.diffuseOut0")), diffuse: gi.outputs(0)!.diffuse, specular: gi.outputs(0)!.specular, version: gi.outputs(0)!.version };
+      };
+      return { gi, made, textures, draw };
+    };
+    /** Frames drawn until the bilateral is no longer recorded (at most 32). */
+    const filteredFrames = (draw: (v: GiView) => { filtered: boolean }, first: GiView, rest: GiView): number => {
+      let n = 0;
+      for (let v = first; n < 32 && draw(v).filtered; v = rest) n++;
+      return n;
+    };
+
+    it("is recorded on the frames after a reset, after the temporal filter, and not at all on a settled frame", () => {
+      const { made, draw } = drawing();
+      const v = cameraView();
+      // Frames 1 to GI_BILATERAL_FRAMES - 1 of a history: the frames a pixel that kept its history takes any of it.
+      for (let f = 1; f < GI_BILATERAL_FRAMES; f++) {
+        const drawn = draw(v);
+        expect(drawn.entries.slice(-2)).toEqual(["gi.gatherHistory", "gi.diffuseBilateral"]);
+        expect(drawn.dispatch).toBe("dispatch 40"); // every pixel: 320 px in 8 x 8 workgroups
+        expect(drawn.copied).toBe(false); // the bilateral writes the output: nothing is copied over it
+      }
+      // Settled: no dispatch (not one with nothing to do), and the temporal filter's output is copied as it was.
+      for (let f = 0; f < 8; f++) {
+        const drawn = draw(v);
+        expect(drawn.entries).toEqual(["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.gatherHistory"]);
+        expect(drawn.copied).toBe(true);
+      }
+      // Per parity it reads the diffuse the temporal filter wrote that frame, and the frames it kept (the specular's
+      // alpha), and writes the texture the materials read; the histories themselves are never written by it.
+      const of = (entry: string) => made.groups.filter((g) => g.label === `gi.${entry}.view`).map((g) => new Map(g.entries.map((x) => [x.binding, x.resource])));
+      const history = of("gatherHistory"), bilateral = of("diffuseBilateral");
+      expect(bilateral).toHaveLength(2);
+      for (let parity = 0; parity < 2; parity++) {
+        expect(bilateral[parity]!.get(GI_VIEW_BINDINGS.DIFFUSE_CURRENT)).toBe(history[parity]!.get(GI_VIEW_BINDINGS.DIFFUSE_OUT));
+        expect(bilateral[parity]!.get(GI_VIEW_BINDINGS.SPECULAR_CURRENT)).toBe(history[parity]!.get(GI_VIEW_BINDINGS.SPECULAR_OUT));
+        expect(bilateral[parity]!.get(GI_VIEW_BINDINGS.DIFFUSE_FILTERED_OUT)).toBe("gi.diffuseOut0.view");
+        expect([history[parity]!.get(GI_VIEW_BINDINGS.HISTORY_DIFFUSE), history[parity]!.get(GI_VIEW_BINDINGS.DIFFUSE_OUT)]).not.toContain("gi.diffuseOut0.view");
+      }
+    });
+
+    it("hands out the same textures through new and settled frames, a new version each frame", () => {
+      const { draw } = drawing();
+      const v = cameraView();
+      const first = draw(v);
+      expect([first.diffuse, first.specular]).toEqual(["gi.diffuseOut0.handle", "gi.specularOut0.handle"]);
+      let version = first.version;
+      for (let f = 0; f < GI_BILATERAL_FRAMES + 4; f++) {
+        const drawn = draw(v);
+        expect([drawn.diffuse, drawn.specular]).toEqual([first.diffuse, first.specular]);
+        expect(drawn.version).toBeGreaterThan(version);
+        version = drawn.version;
+      }
+    });
+
+    it("starts again at a cut and at a resize, from the frame of the latest one", () => {
+      const { textures, draw } = drawing();
+      const v = cameraView(), cut = cameraView({ reset: true });
+      const young = GI_BILATERAL_FRAMES - 1;
+      expect(filteredFrames(draw, v, v)).toBe(young); // the view's first frames
+      expect(draw(v).filtered).toBe(false);
+      expect(filteredFrames(draw, cut, v)).toBe(young); // a camera cut
+      expect(draw(v).filtered).toBe(false);
+      // A cut one frame into another's: the count starts over.
+      expect(draw(cut).filtered).toBe(true);
+      expect(filteredFrames(draw, cut, v)).toBe(young);
+      // A resize: new textures, a new history.
+      const wide = cameraView({ width: 640, height: 360 });
+      const resized = draw(wide);
+      expect(textures.at(-1)).toMatch(/640x360$/);
+      expect([resized.filtered, resized.dispatch, resized.diffuse]).toEqual([true, "dispatch 80", "gi.diffuseOut0.handle"]);
+      expect(filteredFrames(draw, wide, wide)).toBe(young - 1);
+      expect(draw(wide).copied).toBe(true);
+    });
+
+    it("runs with traced reflections too, before their bilateral, and never in reference mode (its filters are off)", () => {
+      const reflections = drawing(tiers.mediumReflections);
+      const v = cameraView();
+      expect(reflections.draw(v).entries.slice(-3)).toEqual(["gi.gatherHistory", "gi.diffuseBilateral", "gi.reflectionBilateral"]);
+      for (let f = 2; f < GI_BILATERAL_FRAMES; f++) reflections.draw(v);
+      // The reflections' own bilateral still runs every frame: it also answers a noisy neighbourhood, and writes the
+      // one texture the view's specular is.
+      expect(reflections.draw(v).entries.slice(-2)).toEqual(["gi.gatherHistory", "gi.reflectionBilateral"]);
+      const reference = drawing();
+      const exact = { ...cameraView(), reference: true };
+      for (let f = 0; f < GI_BILATERAL_FRAMES + 2; f++) {
+        const drawn = reference.draw(exact);
+        expect(drawn.filtered).toBe(false);
+        expect(drawn.copied).toBe(true);
+      }
+    });
   });
 
   it("makes nothing on a steady frame of a view, and its buffers and textures again only when it's resized", () => {

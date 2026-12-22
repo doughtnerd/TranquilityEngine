@@ -7,12 +7,13 @@
  *
  * A view's frame, in order (`create.ts`' `encodeView`): `screenProbePlace`, `screenProbeAdaptive` (adaptive only),
  * `screenProbeTrace`, `screenProbeFilter`, `gatherIntegrate`, `reflectionTrace` and `reflectionResolve` (traced
- * reflections only), `gatherHistory`, `reflectionBilateral` (traced reflections only), and a debug view's entry while
- * one is shown. At `low` only `giDebugWorld` runs.
+ * reflections only), `gatherHistory`, `diffuseBilateral` (only while the view's history is new, ADR 0821 gap 14),
+ * `reflectionBilateral` (traced reflections only), and a debug view's entry while one is shown. At `low` only
+ * `giDebugWorld` runs.
  */
 import { GEOMETRY_FLAG_RULES } from "../geometryFlags";
 import { GI_BINDINGS, giWorldKernelWgsl } from "./worldKernels";
-import { BILATERAL_RULES } from "./bilateral";
+import { BILATERAL_RULES, BILATERAL_WGSL, DIFFUSE_BILATERAL_WGSL } from "./bilateral";
 import { GI_DEBUG_WGSL } from "./debugKernel";
 import { GATHER_RULES, GATHER_WGSL } from "./gather";
 import { GATHER_HISTORY_RULES, GATHER_HISTORY_WGSL } from "./gatherHistory";
@@ -35,6 +36,7 @@ export const GI_VIEW_ENTRY = [
   "reflectionTrace",
   "reflectionResolve",
   "gatherHistory",
+  "diffuseBilateral",
   "reflectionBilateral",
   "giDebugWorld",
   "giDebugView",
@@ -69,6 +71,7 @@ export const GI_VIEW_ENTRY_BINDINGS: Readonly<Record<GiViewEntry, GiViewEntryBin
     traces: false,
     view: [V.VIEW, V.VELOCITY, V.GATHER_DIFFUSE, V.GATHER_SPECULAR, V.HISTORY_DIFFUSE, V.HISTORY_SPECULAR, V.DIFFUSE_OUT, V.SPECULAR_OUT, V.RESOLVED],
   },
+  diffuseBilateral: { group0: [], traces: false, view: [V.VIEW, V.DEPTH, V.NORMALS, V.SPECULAR_CURRENT, V.DIFFUSE_CURRENT, V.DIFFUSE_FILTERED_OUT] },
   reflectionBilateral: { group0: [], traces: false, view: [V.VIEW, V.DEPTH, V.NORMALS, V.REFLECTIVITY, V.SPECULAR_CURRENT, V.FILTERED_OUT] },
   giDebugWorld: { group0: [W.PARAMS, W.MATERIALS, W.SURFACE, W.RADIANCE, W.PROBES, W.SKY, W.SKY_SAMPLER, W.STAMPS], traces: true, view: [V.VIEW, V.DEBUG_OUT] },
   giDebugView: {
@@ -107,6 +110,8 @@ const DECLARATIONS = /* wgsl */ `
 @group(${g}) @binding(${V.REFLECTION_RAY}) var reflectionRayTex: texture_2d<f32>;
 @group(${g}) @binding(${V.SPECULAR_CURRENT}) var specularCurrentTex: texture_2d<f32>;
 @group(${g}) @binding(${V.FILTERED_OUT}) var filteredOut: texture_storage_2d<rgba16float, write>;
+@group(${g}) @binding(${V.DIFFUSE_CURRENT}) var diffuseCurrentTex: texture_2d<f32>;
+@group(${g}) @binding(${V.DIFFUSE_FILTERED_OUT}) var diffuseFilteredOut: texture_storage_2d<rgba16float, write>;
 `;
 
 let code: string | null = null;
@@ -137,6 +142,8 @@ export function giViewKernelWgsl(): string {
     REFLECTIONS_WGSL,
     REFLECTION_DENOISE_WGSL,
     GATHER_HISTORY_WGSL,
+    BILATERAL_WGSL,
+    DIFFUSE_BILATERAL_WGSL,
     REFLECTION_BILATERAL_WGSL,
     GI_DEBUG_WGSL,
   ].join("\n\n");

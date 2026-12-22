@@ -12,11 +12,14 @@
  *   is new (fewer than `GI_BILATERAL_FRAMES` frames) or whose 3 × 3 neighbourhood is noisy (luminance deviation over
  *   mean past `GI_BILATERAL_DEVIATION`) is blended, by how new or noisy (`giBilateralAmount`), toward a 5 × 5 average
  *   weighted by distance, depth, normal and luminance likeness (`giBilateralWeight`). Its result is the view's
- *   specular; the history keeps the unfiltered accumulation, so the filter never feeds back into itself.
+ *   specular; the history keeps the unfiltered accumulation, so the filter never feeds back into itself. It runs
+ *   every frame: a noisy neighbourhood is filtered however old its history, and its result is the one texture the
+ *   view's specular is. The filter itself is `bilateral.ts`', which the gather's diffuse uses too.
  *
  * KSL rules: the reuse weight (`REFLECTION_DENOISE_RULES`); the bilateral's amount and weight are `bilateral.ts`'.
  */
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
+import { bilateralAverageWgsl } from "./bilateral";
 
 export const REFLECTION_DENOISE_RULES: ShaderSource = shaderSource(/* KSL */ `
 // A neighbour's ray's weight at this pixel: this pixel's GGX lobe at the ray's half vector (cos nh), over the ray's pdf,
@@ -31,9 +34,7 @@ FN(KF, giReuseWeight, KF alpha, KF nh, KF pdf, KF depthGap, KF normalCos) {
 `);
 
 export const REFLECTION_BILATERAL_WGSL = /* wgsl */ `
-fn giLuma(c: vec3f) -> f32 {
-  return dot(c, vec3f(0.2126, 0.7152, 0.0722));
-}
+${bilateralAverageWgsl("giSpecularBilateralAverage", "specularCurrentTex", true)}
 
 @compute @workgroup_size(8, 8)
 fn reflectionBilateral(@builtin(global_invocation_id) id: vec3u) {
@@ -66,26 +67,8 @@ fn reflectionBilateral(@builtin(global_invocation_id) id: vec3u) {
     textureStore(filteredOut, px, centre);
     return;
   }
-  let luma = giLuma(centre.rgb);
-  var sum = centre.rgb;
-  var weight = 1.0;
-  for (var j = -2; j <= 2; j++) {
-    for (var i = -2; i <= 2; i++) {
-      let q = px + vec2i(i, j);
-      if ((i == 0 && j == 0) || any(q < vec2i(0)) || any(q >= vec2i(size))) {
-        continue;
-      }
-      let c = textureLoad(specularCurrentTex, q, 0).rgb;
-      let otherDepth = textureLoad(depthTex, q, 0).r;
-      let otherNormal = giNormalToWorld(textureLoad(normalTex, q, 0).xyz);
-      let gap = abs(otherDepth - s.depth) / max(s.depth, 1e-4);
-      let lumaGap = abs(giLuma(c) - luma) / max(luma, 1e-4);
-      let w = giBilateralWeight(f32(i * i + j * j), gap, dot(otherNormal, s.normal), lumaGap);
-      sum += c * w;
-      weight += w;
-    }
-  }
-  textureStore(filteredOut, px, vec4f(mix(centre.rgb, sum / weight, amount), centre.a));
+  let average = giSpecularBilateralAverage(px, size, centre.rgb, s.depth, s.normal);
+  textureStore(filteredOut, px, vec4f(mix(centre.rgb, average, amount), centre.a));
 }
 `;
 
