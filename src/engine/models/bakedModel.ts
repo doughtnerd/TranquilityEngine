@@ -16,7 +16,7 @@
  *                "pose": { … }, "variantSurfaces": { "Red": [2, 1] } }],          // pose, variants: ADR 0118
  *   "surfaces": [{ …SurfaceInfo, textures as { "path": "textures/a.png" } or { "image": 0 } }],
  *   "nodes": [{ …ModelNode }], "variants": ["Red", "Blue"],                     // ADR 0118
- *   "images": [{ "offset": 0, "length": 1234, "mimeType": "image/png" }],
+ *   "images": [{ "offset": 0, "length": 1234, "mimeType": "image/png", "mean": [0.2, 0.1, 0.05, 1] }],  // mean: ADR 0821 gap 15
  *   // ADR 0371: per mesh "skin": { "influences", "joints": [offset, count] (u16), "weights", "inverseBinds"? },
  *   // "morphTargets": [{ "name", "positions", "normals", "tangents" }], "tangents", "hidden"; and the model's
  *   "animation": { "skeleton": { "bones": […], "inverseBinds": [offset, count], "roles", "profile" },
@@ -54,6 +54,12 @@
  * it is (not meshoptimizer-coded as in `.sdf`: the file's arrays are views, and a build is served compressed). A version
  * 7 file still loads as it is, whatever the setting: its meshes' fields are read from the model's `.sdf`, when the game
  * has one. A version 8 file baked with another setting is refused like any file baked with other settings.
+ *
+ * An image's `mean` (ADR 0821 gap 15; no new version: a file without it loads as before, and a reader that doesn't know
+ * it ignores it) is the mean colour of a stored image a surface takes its colour or emission from: linear red, green,
+ * blue and alpha, as dynamic GI's material colours average a texture (`render/gi/textureMeans.ts`). The export works it
+ * out, so a game doesn't decode the image a second time for it. It sits beside the bytes it describes, in one file
+ * written whole, so it can't be of another image.
  */
 import type { ImportSettings } from "../scene/importSettings";
 import { LAYER_MAP_KEYS, type MeshData, type ModelData, type ModelMesh, type ModelNode, type NodePose, type SurfaceInfo, type TextureInfo } from "../scene/models";
@@ -114,7 +120,7 @@ interface BakedJson {
     distanceField?: { key: string; dims: [number, number, number]; mipDims: [number, number, number]; min: [number, number, number]; voxel: number; flags: number; triangles: number; voxels: Range; mip: Range };
   }[];
   surfaces: Record<string, unknown>[];
-  images: { offset: number; length: number; mimeType: string | null }[];
+  images: { offset: number; length: number; mimeType: string | null; mean?: number[] }[];
   nodes?: ModelNode[];
   variants?: string[];
   animation?: {
@@ -143,6 +149,8 @@ const fieldKey = (s: BakeSettings): string => JSON.stringify(s.distanceField ===
 export interface BakedModelOptions {
   /** The cluster file's name beside the baked model (`robot.fbx.mycoclusters`); without it no cluster file is made. */
   readonly clusterFile?: string;
+  /** The means of the model's stored colour images (`storedColourImages`), which the file keeps with them (ADR 0821 gap 15). */
+  readonly imageMeans?: ReadonlyMap<Uint8Array | string, readonly number[]>;
 }
 
 /** @internal How `decodeBakedModel` reads the cluster file the baked model names. */
@@ -200,7 +208,8 @@ export function encodeBakedModel(data: ModelData, settings: BakeSettings, option
       let i = imageIndex.get(key);
       if (i === undefined) {
         imageIndex.set(key, (i = images.length));
-        images.push({ offset: put(bytes), length: bytes.byteLength, mimeType: t.mimeType ?? null });
+        const mean = options.imageMeans?.get(key);
+        images.push({ offset: put(bytes), length: bytes.byteLength, mimeType: t.mimeType ?? null, ...(mean && { mean: [...mean] }) });
       }
       return { image: i, ...extra };
     }
@@ -300,6 +309,41 @@ export function encodeBakedModel(data: ModelData, settings: BakeSettings, option
 }
 
 /** A base64 `data:` URI's bytes, or null for any other URL. */
+/** True for a stored mean: four finite numbers. */
+const isMean = (m: unknown): m is number[] => Array.isArray(m) && m.length === 4 && m.every((v) => typeof v === "number" && Number.isFinite(v));
+
+/**
+ * @internal The images `data`'s surfaces take their colour or emission from (variants' surfaces included), as a game
+ * build keeps them (ADR 0821 gap 15): `paths`, the project files among them, and `means`, the mean `mean` gives each
+ * image the baked file stores itself, by the key `encodeBakedModel` stores it under (its `imageMeans`). A compressed
+ * (KTX2) image has no mean; nor has one `mean` fails for or answers null for.
+ */
+export async function storedColourImages(data: ModelData, mean: ((bytes: Uint8Array) => Promise<ArrayLike<number> | null>) | null): Promise<{ paths: string[]; means: Map<Uint8Array | string, number[]> }> {
+  const paths = new Set<string>();
+  const means = new Map<Uint8Array | string, number[]>();
+  const seen = new Set<Uint8Array | string>();
+  const surfaces = data.meshes.flatMap((m) => [...m.surfaces, ...Object.values(m.variantSurfaces ?? {}).flat()]);
+  for (const surface of new Set(surfaces)) {
+    for (const t of [surface.map, surface.emissiveMap]) {
+      if (!t || t.mimeType === "image/ktx2") continue;
+      if (t.path) {
+        paths.add(t.path);
+        continue;
+      }
+      const key = t.bytes ?? t.src;
+      if (!mean || !key || seen.has(key)) continue;
+      seen.add(key);
+      const bytes = t.bytes ?? dataUriBytes(t.src!);
+      const m = bytes ? await mean(bytes).catch(() => null) : null;
+      if (m && m.length >= 4) {
+        const stored = [m[0]!, m[1]!, m[2]!, m[3]!];
+        if (isMean(stored)) means.set(key, stored);
+      }
+    }
+  }
+  return { paths: [...paths].sort(), means };
+}
+
 function dataUriBytes(uri: string): Uint8Array | null {
   const m = /^data:[^,]*;base64,(.*)$/s.exec(uri);
   if (!m) return null;
@@ -347,7 +391,8 @@ export function decodeBakedModel(bytes: ArrayBuffer, settings: BakeSettings, url
       }
       return { image: null, src, path: t.path, ...extra };
     }
-    return { image: null, src: null, bytes: images[t.image], ...extra };
+    const mean = json.images[t.image]?.mean;
+    return { image: null, src: null, bytes: images[t.image], ...extra, ...(isMean(mean) && { mean }) };
   };
   const surfaces = json.surfaces.map((raw): SurfaceInfo => {
     const s = { ...raw } as Record<string, unknown>;

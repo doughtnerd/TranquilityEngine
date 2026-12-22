@@ -46,11 +46,11 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 9 | Mesh distance fields, LOD levels and cluster meshes were rebuilt every session for a project that can't save (the samples) | Built at cook time; a derived data cache per machine | Closed: the tech demo ships its fields, and every project keeps its derived model data between sessions (the per-machine store not run in an editor) |
 | 10 | A cut to a camera with other post effects rebuilt the frame graph: blank frames, every history dropped | Post settings are per-view data; a cut changes no pass layout | Closed for the image-only passes, not run on a GPU; other differences open (13) |
 | 11 | The editor drew the empty World before its scene was in it, so the scene's content changed the passes after the first frames | A level opens loaded | Closed, not run in the editor |
-| 12 | A shader's converted code is made again in every run | Cooked shader code | Open: about 4.5 ms of a 6 ms miss, headless |
-| 13 | Cameras that differ in ambient occlusion, anti-aliasing mode, SSR, SSGI or Panini still rebuild at a cut, and any rebuild blanks its view until built | As 10 | Open |
-| 14 | After a cut the passes show one frame's estimate: no extra rays or samples, and GI's diffuse has no spatial filter on that frame | Lumen and its denoisers widen their filters on a reset | Open |
-| 15 | GI's material colours decode every texture again at run time | Derived at import | Open: not measured |
-| 16 | A script has no way to say "this frame is a cut" (a teleport under 5 m) | `SetGameCameraCutThisFrame` | Open: public API |
+| 12 | A shader's converted code was made again in every run | Cooked shader code; a derived data cache per machine | Closed (the code is the same by test); not run in a browser or the desktop editor |
+| 13 | Cameras that differed in ambient occlusion, SSR, SSGI or Panini rebuilt at a cut, and any rebuild blanked its view until built | As 10 | Closed but for anti-aliasing mode and multisampled tiers, where a cut still rebuilds (the picture is kept meanwhile); not run on a GPU |
+| 14 | After a cut GI's diffuse showed one frame's estimate with no screen-space filter | Lumen tracks each pixel's accumulated frames and filters harder while a history is new | Closed for GI's diffuse, not run on a GPU; no extra rays on a cut, and specular without traced reflections, still open |
+| 15 | GI's material colours decoded every colour texture a second time, in every World and after every save | Derived at import and kept with the asset or in the derived data cache | Closed for a session, between editor sessions and in an exported game; open: an editor's first session per image, compressed textures. Not run in a browser, an export or a game |
+| 16 | A script had no way to say "this frame is a cut" (a teleport under 5 m) | `SetGameCameraCutThisFrame` | Closed: `Camera.markCut()`; not run on a GPU |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -141,32 +141,125 @@ scene's skin, hair and glass, and then its decals, each changed the passes after
 compiled again (the owner's log, 2026-12-22). The scene is now opened before the engine starts. The pass-change warning
 no longer says "during play".
 
+**Gap 12: converted code kept between runs.** After gap 6, what is left of a new shader on the page's thread is mostly
+its conversion (`#if` evaluation, the WGSL processor, inlining): about 4.5 ms of 6 ms headless. A web engine can't
+cook a machine's variants ahead, so this is Unreal's per-machine cache instead: what one run converted, the next takes.
+
+- The patch's remembered processed code (0698) asks a store when no engine of the page has processed an effect, and
+  gives it what it converts (`_SetProcessedStore`). The key is 0698's (every engine setting the conversion reads, the
+  defines) with each stage's code named by a hash of its text in place of a number of the session: two independent
+  53-bit hashes and the length, worked out once per distinct code.
+- The engine's store (`shaderCodeStore.ts`) is one record in the `cache` namespace of the storage a host names: a
+  game's own storage (its boot names it), the editor's per-user storage (so the samples and every project share it).
+  Every entry's text end to end, gzip where the platform has it; read once before a renderer's first shader (the start
+  waits at most a second for it); an entry is decoded when used. It is written a few seconds after a run's last new
+  shader, within 64 MiB of text, what was used longest ago left out.
+- **Staleness.** An entry is a pure function of its key and of what converts: Babylon and our patch. The record carries
+  a tag of both (`SHADER_CONVERSION`: Babylon's version and the patch file's hash), and a record with another tag is
+  dropped whole. A guard test works the tag out again, so a changed patch fails the suite until the tag follows.
+- **By test**, with Babylon's WGSL processor headless: a second run over the same storage converts nothing, and each
+  effect's code and processing context are identical to the first run's and to a run without the store.
+- Costs: the record's text is held in memory for the session (the tech demo's variants: some 25 MiB); the write after a
+  first run encodes that text on the page's thread once (tens of milliseconds, a few seconds after the load).
+
+**Gap 13: the other effects at a cut.** Gap 10 held a view's image-only passes for the World's cameras. On a tier that
+isn't multisampled the same set (`PlannedPasses`) now holds ambient occlusion, SSGI and SSR, and on any tier Panini.
+Their quality comes from the tier, never a camera, so the plan, its key and the mesh passes are the same whichever
+camera draws, and `MYCO_SSAO` no longer recompiles lit materials at a cut.
+
+- A camera with one off has it off as data: ambient occlusion draws nothing and materials read the white texel they
+  bind for a camera without the pass; SSGI and SSR copy their source, and nothing is written back into the opaque image
+  when both are off; Panini is a copy.
+- Cost for a camera whose effect is off while another camera of the World has it on: the geometry pass's extra
+  attachments, the opaque and transparent passes drawn apart, and for SSGI or SSR two full-screen copies.
+- Still rebuilding at a cut: cameras whose anti-aliasing mode differs (an orthographic camera takes SMAA where the tier
+  says TAA, and the upscaler, dynamic GI and the many-lights pass go with TAA: another graph), and on a multisampled
+  tier cameras differing in ambient occlusion, SSGI or SSR (the first takes the render pass's samples away, the others
+  write a resolved image back over them). No default tier is multisampled.
+- The cut signal also reaches volumetric fog (no temporal blend on the frame) and the lens flares' occlusion (this
+  frame's share alone).
+
+**Gap 13, the rebuild itself: it keeps the picture.** A change of pass layout rebuilds the frame graph over some frames, and each of
+those frames cleared the canvas to the clear colour: the flash. Unreal blocks for such a change and the image stays.
+A frame of a rebuild now draws and clears nothing, and a canvas nothing touched keeps the image it shows (WebGPU: its
+texture isn't taken that frame; WebGL2: its drawing buffer isn't touched). It is cleared as before when nothing was
+drawn yet (the first frames' hold, 0120), at another drawing-buffer size (the browser cleared it), and past three
+seconds (a build that long is failing, and the clear colour shows it). `render/imageHold.ts` is the rule.
+
+**Gap 14: GI's diffuse after a reset.** The gather's diffuse showed one frame's estimate after a cut: the temporal
+filter starts at one frame and nothing filtered the diffuse in screen space after it. Traced reflections already had a
+bilateral pass for a new history, and the many-lights pass widens its filter while a history is under four frames; the
+diffuse now uses the reflections' filter (`gi/bilateral.ts`): a 5 × 5 average with depth and normal edge stops, taken
+whole on a history's first frame, 2/3 on the second, 1/3 on the third and not at all from the fourth. The amount is per
+pixel, from the frames the temporal filter kept.
+
+- A view records the pass only on a reset's frame and the two after it, writing the texture the materials read in
+  place of that frame's copy. On every other frame nothing is dispatched. It never writes a history, so the history
+  converges as before. Reference mode never runs it.
+- Limits: a pixel disoccluded while the view is settled gets no filter (the view can't know of it without reading the
+  GPU back); the reflections' bilateral still runs every frame (it also answers noisy neighbourhoods); specular without
+  traced reflections has no such filter; a cut traces no extra rays; a 5 × 5 kernel doesn't remove variation at the
+  probes' 16-pixel spacing.
+- How Lumen filters a new diffuse history was not confirmed; the design follows the engine's two passes that already
+  do this. Not run on a GPU: the kernels pass naga's validation, and the fade and kernel size are untuned.
+
+**Gap 15: what was decoded twice.** Dynamic GI lights a surface with its material's colour times its colour texture's
+mean. Each World's material feed fetched and decoded every such texture a second time, rows were white until each mean
+arrived, and any asset change (a save) forgot every mean. The renderer's texture loader decodes inside its own load and
+hands the image to the GPU, so the mean can't be taken there without the engine taking over that decode.
+
+- **The means are the session's** (`render/gi/textureMeans.ts`): a playtest, a scene loaded again or a second view
+  starts with them and decodes nothing. An asset's change works out only that image again, the old mean standing in.
+- **The editor keeps a mean by the image bytes' SHA-256** in its import caches (`.myco/texture-mean/`, or its own
+  storage for a sample): a later session reads 16 bytes a texture instead of decoding it.
+- **A game build holds the means** (the cook): the build writer puts `textureMeans` in `game.json` for the project
+  images that material files and baked models colour with, each baked model keeps its own colour images' means in its
+  `.mycomesh`, and the player installs the table before its first scene. The game fetches and decodes none of those a
+  second time and has their colours on its first frame. A mean is the editor's kept one where the project has it, else
+  worked out at export: the engine's canvas calculation in the editor; on the command line every texel through the
+  same averaging, decoded by sharp. The tech demo's table is 20 entries, under 2 kB; its 43 colour images inside models
+  get theirs in the baked files.
+- Open: in the editor, the first session that draws an image's content with GI still decodes it a second time (the
+  engine decoding once for both the GPU and the mean replaces every material texture's load, and needs a GPU run). In
+  a game, an image the build has no mean for is still decoded twice (one only a script or a renderer's override names,
+  a language's variant, a model that didn't bake). A compressed (KTX2) texture stays white and is no longer fetched for
+  a mean: the export has no source image for one. The command line's mean and the editor's differ by the canvas's
+  sampling error, not measured. Terrain already averages the texels its own layer load decodes.
+
+**Gap 16: a script's cut.** `Camera.markCut()` marks the camera's next drawn frame as a cut, for a teleport or a jump
+the pose can't show (under 5 m, or a turn). The mark stays on the component until the rig maps the camera's own view
+(the canvas or its render texture, not the editor's preview inset), joins `CameraView.cut`, and is cleared.
+
 ## Consequences
 
 **Positive**
 - On a tier with dynamic GI or many lights, the load warms the variants the scene draws, and the passes' first output
   compiles nothing.
-- A cut between cameras that differ only in image-only effects rebuilds nothing, and every temporal pass knows it is a
-  cut.
-- A lit material's shader costs a fraction of the page-thread time it did, in the editor and in games.
-- The tech demo's models load without building fields; a saveable project builds fields and cluster meshes once.
+- A cut between cameras rebuilds nothing unless their anti-aliasing mode differs, every temporal pass knows it is a
+  cut, and a rebuild that does happen keeps the picture.
+- A lit material's shader costs a fraction of the page-thread time it did, and a later run converts none it has seen.
+- Models load without building fields, LOD levels or cluster meshes a second time, in every kind of project; a game
+  has its GI colours from the first frame.
 
 **Negative / costs**
-- **None of gaps 5, 8, 10 and 11 was run on a GPU or in the editor.** The riskiest part is gap 10's switched-off
-  passes: Babylon checks at build that a task's disabled pass has the same target (read, not run: a headless engine
-  can't allocate a graph's textures), the copies are assumed exact, and idle bloom and flare targets are assumed
-  harmless under Babylon's texture reuse.
+- **Gaps 5, 8 and 10 to 16 were not run on a GPU, in the editor, in an export or in a game.** The riskiest parts are
+  the switched-off passes (gaps 10, 13): Babylon checks at build that a task's disabled pass has the same target (read,
+  not run: a headless engine can't allocate a graph's textures), the copies are assumed exact, idle targets are assumed
+  harmless under Babylon's texture reuse, and drawing the opaque and transparent passes apart is assumed to give the
+  same image as drawing them together. Next is the canvas left untouched during a rebuild (gap 13), which rests on what
+  WebGPU and WebGL2 show for a canvas no one drew to.
+- A canvas camera pays for every effect another camera of its World has on (targets, attachments, full-screen copies).
 - Until a pass's first output, its camera's surfaces have no indirect light, or no local lights, from it. Behind a
   loading screen that is covered; in editor play mode after the load's deadline it shows for the frames the pass needs.
 - A load on a tier with these passes waits for their kernels.
-- The remembered injected stages and stripped sources hold up to 64 stages' text each.
+- Memory: up to 64 stages' injected text and stripped sources; the kept shader code's text for the session (some
+  25 MiB for the tech demo).
 
 ## Open questions
 
-- Gaps 12 to 16, in the order the owner's measures suggest.
+- What gaps 13 to 15 leave open (their own paragraphs), in the order the owner's measures suggest.
 - Whether the browser editor computes the same mesh-field keys as the headless tool (the export already relies on it):
   opening the tech demo as a folder project and seeing no `.sdf` change answers it.
-- Volumetric fog's history and the lens flares' occlusion smoothing don't take the cut signal yet.
 - The night city's `.sdf` files: its size tripwire and its `LICENSES.md` generator first.
 
 ## References
@@ -177,7 +270,7 @@ no longer says "during play".
   `tests/manyLightsMaterial.test.ts`, `tests/babylonLighting.test.ts`.
 - Gap 6: `patches/@babylonjs+core+9.32.0.patch` (`materialPluginManager.pure.js`, `webgpuShaderProcessorsWGSL.pure.js`).
   Test: `tests/pluginInjectionCache.test.ts`.
-- Gaps 8 and 10: `src/engine/render/postEffects.ts` (`ImagePasses`), `passPlan.ts` (`planned`),
+- Gaps 8 and 10: `src/engine/render/postEffects.ts` (`PlannedPasses`), `passPlan.ts` (`planned`),
   `babylon/cameraRig.ts`, `cameraView.ts` (`planned`, `cut`), `postChain.ts`, `autoExposure.ts`, `bloomPass.ts`,
   `screenSpaceLensFlare.ts`, `screenSpacePasses.ts`, `gi/viewPass.ts`. Tests: `tests/cameraRig.test.ts`,
   `tests/framePasses.test.ts`, `tests/passPlan.test.ts`, `tests/postEffects.test.ts`, `render/gi/create.test.ts`.
@@ -185,3 +278,17 @@ no longer says "during play".
   `tools/build-mesh-fields.mjs`, `samples/techdemo/models/*.sdf`. Tests: `src/editor/lodDiskCache.test.ts`, `src/editor/importCacheStore.test.ts`,
   `tests/modelDistanceFields.test.ts`, `tests/techdemoMeshFields.test.ts`.
 - Gap 11: `src/editor/session.ts` (`loadProject`), `babylon/pipelineReadiness.ts` (`meshPasses`).
+- Gap 12: `patches/@babylonjs+core+9.32.0.patch` (`effect.functions.js`), `src/engine/render/shaderCodeStore.ts`,
+  `babylon/keptShaderCode.ts`, `babylon/shaderConversion.ts`, `boot/projectBoot.ts`, `src/editor/main.tsx`. Tests:
+  `render/shaderCodeStore.test.ts`, `tests/keptShaderCode.test.ts`, `tests/shaderConversion.test.ts`.
+- Gap 14: `src/engine/render/gi/bilateral.ts`, `viewPass.ts` (`newFrames`), `viewKernels.ts`, `viewLayout.ts`,
+  `reflectionDenoise.ts`. Tests: `render/gi/bilateral.test.ts`, `create.test.ts`, `viewCutFrame.test.ts`.
+- Gap 15: `src/engine/render/gi/textureMeans.ts`, `textureMeanFile.ts`, `babylon/giMaterialFeed.ts`,
+  `src/editor/lodDiskCache.ts`, `src/export/textureMeans.ts`, `textureMeansNode.ts`, `buildWriter.ts`,
+  `src/engine/models/bakedModel.ts`, `src/player/main.ts`. Tests: `render/gi/textureMeans.test.ts`,
+  `babylon/giMaterialFeed.test.ts`, `src/export/textureMeansNode.test.ts`, `buildWriter.test.ts`, `export.test.ts`.
+- Gaps 13 and 16: `src/engine/render/postEffects.ts` (`PlannedPasses`), `passPlan.ts`, `babylon/ambientOcclusionPass.ts`,
+  `postChain.ts`, `screenSpacePasses.ts`, `postFeatures.ts`, `cameraRig.ts`, `volumetricFog.ts`, `lensFlarePass.ts`,
+  `render/camera.ts` (`markCut`). Tests: `tests/postEffects.test.ts`, `passPlan.test.ts`, `framePasses.test.ts`,
+  `postFeatures.test.ts`, `cameraRig.test.ts`, `volumetricFog.test.ts`.
+- Gap 13 (the picture kept): `src/engine/render/imageHold.ts`, `babylon/BabylonRenderer.ts`. Test: `tests/imageHold.test.ts`.

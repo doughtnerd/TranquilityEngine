@@ -1,8 +1,8 @@
 /**
  * A camera's view in GI's gather and reflections (ADR 0784 §6–§7, waves 4–5): the per-view uniform block, the view
  * group's bindings, and where each probe's words sit in the view's buffers. Shared by the view kernels
- * (`screenProbes.ts`, `probeTrace.ts`, `probeFilter.ts`, `gather.ts`, `gatherHistory.ts`, `reflections.ts`,
- * `reflectionDenoise.ts`, `debugKernel.ts`) and the device side (`viewResources.ts`). Renderer-neutral, no Babylon.
+ * (`screenProbes.ts`, `probeTrace.ts`, `probeFilter.ts`, `gather.ts`, `gatherHistory.ts`, `bilateral.ts`,
+ * `reflections.ts`, `reflectionDenoise.ts`, `debugKernel.ts`) and the device side (`viewResources.ts`). Renderer-neutral, no Babylon.
  * Internal: not public API.
  *
  * Pixels follow 0783's convention (`manyLights/gridMath.ts`): the geometry pass's view space, +z forward, view depth
@@ -140,6 +140,10 @@ export const GI_VIEW_BINDINGS = {
   /** This frame's specular output read back (the bilateral's input) and the bilateral's result, the view's specular. */
   SPECULAR_CURRENT: 25,
   FILTERED_OUT: 26,
+  /** This frame's diffuse output read back (the diffuse's bilateral's input, `bilateral.ts`) and its result, the
+   * texture the materials read: written by the bilateral while the history is new, copied into on other frames. */
+  DIFFUSE_CURRENT: 27,
+  DIFFUSE_FILTERED_OUT: 28,
 } as const;
 
 /** A probe's place in its buffers. */

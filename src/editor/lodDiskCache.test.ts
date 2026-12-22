@@ -9,7 +9,10 @@ import { setClusterHost } from "../engine/models/meshClusters";
 import { Assets } from "../engine/scene/Assets";
 import type { ClusterSettings } from "../engine/scene/clusters/types";
 import { loadMeshes } from "../engine/scene/models";
-import { decodeLightmapUvs, decodeLods, diskClusterCache, diskDistanceFieldCache, diskLightmapUvCache, diskLodCache, encodeLightmapUvs, encodeLods, projectLodCache } from "./lodDiskCache";
+import { fakeImages, imageUrl } from "../engine/render/gi/fakeImages.testSupport";
+import { setTextureMeanCache, textureMeans } from "../engine/render/gi/textureMeans";
+import { decodeTextureMean, keptTextureMeanFile } from "../engine/render/gi/textureMeanFile";
+import { decodeLightmapUvs, decodeLods, diskClusterCache, diskDistanceFieldCache, diskLightmapUvCache, diskLodCache, diskTextureMeanCache, encodeLightmapUvs, encodeLods, projectLodCache } from "./lodDiskCache";
 import { editorPlatform } from "./projectPlace";
 import { currentProject } from "./state";
 import { closeTestProject, openTestProject, sampleProject } from "./testing";
@@ -312,6 +315,76 @@ describe("cluster mesh cache files (ADR 0781 §1)", () => {
     expect(await diskClusterCache(folder).get(key)).toBeUndefined();
     fs.files.set(path, new Uint8Array([1, 2, 3]));
     expect(await diskClusterCache(folder).get(key)).toBeUndefined();
+  });
+});
+
+describe("texture mean cache files (ADR 0821 gap 15)", () => {
+  const key = `${"0123456789abcdef".repeat(4)}:16:1`;
+  const mean = Float32Array.of(0.5, 0.25, 0.125, 1);
+  const appStore = (storage: MemoryStorage) => boundedCacheStore(async () => storage);
+
+  afterEach(() => {
+    setTextureMeanCache(null);
+    Assets.clearSources();
+    vi.unstubAllGlobals();
+  });
+
+  it("keep a mean in the project's .myco/texture-mean/, so a new session finds it", async () => {
+    const fs = new MemoryFileSystem();
+    const first = diskTextureMeanCache(() => ({ fs, root: "C:\\game" }));
+    expect(await first.get(key)).toBeUndefined();
+    await first.set(key, mean);
+    const names = [...fs.files.keys()].filter((k) => k.includes(".myco\\texture-mean\\"));
+    expect(names).toHaveLength(1);
+    expect(names[0]).not.toContain(":16");
+    // Where an export from the command line looks for it, in the bytes it reads.
+    expect(names[0]).toBe(`C:\\game\\.myco\\${keptTextureMeanFile(key).replace("/", "\\")}`);
+    expect(decodeTextureMean(fs.files.get(names[0]!) as Uint8Array)).toEqual(mean);
+    expect(fs.files.get(names[0]!)).toHaveLength(16);
+    const back = await diskTextureMeanCache(() => ({ fs, root: "C:\\game" })).get(key);
+    expect(back).toEqual(mean);
+    expect(back).toBeInstanceOf(Float32Array);
+    expect(await diskTextureMeanCache(() => ({ fs, root: "C:\\game" })).get(key.replace("0", "f"))).toBeUndefined();
+  });
+
+  it("reads a file that isn't four numbers as a miss", async () => {
+    const fs = new MemoryFileSystem();
+    const folder = () => ({ fs, root: "C:\\game" });
+    await diskTextureMeanCache(folder).set(key, mean);
+    const [name] = [...fs.files.keys()].filter((k) => k.includes(".myco\\texture-mean\\"));
+    fs.files.set(name!, new Uint8Array(15));
+    expect(await diskTextureMeanCache(folder).get(key)).toBeUndefined();
+    fs.files.set(name!, new Uint8Array(new Float32Array([0.5, Number.NaN, 0.5, 1]).buffer));
+    expect(await diskTextureMeanCache(folder).get(key)).toBeUndefined();
+  });
+
+  it("keeps a sample's means in the editor's app-level store", async () => {
+    const storage = new MemoryStorage();
+    await diskTextureMeanCache(() => null, appStore(storage)).set(key, mean);
+    expect(await diskTextureMeanCache(() => null, appStore(storage)).get(key)).toEqual(mean);
+    expect(await diskTextureMeanCache(() => null).get(key)).toBeUndefined(); // without a store: the session's memory only
+  });
+
+  it("a texture averaged in one session isn't decoded in the next: its mean is read by the image's content", async () => {
+    const images = fakeImages();
+    const fs = new MemoryFileSystem();
+    const folder = () => ({ fs, root: "C:\\game" });
+    const known = async (path: string) => {
+      textureMeans.ofPath(path);
+      await vi.waitFor(() => expect(textureMeans.ofPath(path)).not.toBeNull());
+      return Array.from(textureMeans.ofPath(path)!);
+    };
+    const texels = [255, 0, 0, 255, 0, 0, 0, 255];
+    setTextureMeanCache(diskTextureMeanCache(folder));
+    use({ "textures/paint.png": imageUrl(texels) });
+    const first = await known("textures/paint.png");
+    expect(images.decodes).toBe(1);
+    await vi.waitFor(() => expect([...fs.files.keys()].filter((k) => k.includes(".myco\\texture-mean\\"))).toHaveLength(1));
+    // The next session: the project's files are served at new URLs, and the cache starts with nothing in memory.
+    setTextureMeanCache(diskTextureMeanCache(folder));
+    use({ "textures/paint.png": imageUrl(texels) });
+    expect(await known("textures/paint.png")).toEqual(first);
+    expect(images.attempts).toBe(1);
   });
 });
 

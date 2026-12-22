@@ -56,6 +56,7 @@ import { authoredTextureSize } from "./authoredTextureSize";
 import type { PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
 import { Graphics } from "../Graphics";
 import { planFrame, type PlannedView } from "../framePlan";
+import { ImageHold } from "../imageHold";
 import { GAME_POLICY, isPlanarDebugView, type PreviewInset, type RenderPolicy } from "../renderPolicy";
 import type { PostEffects, ToneMappingName } from "../postEffects";
 import type { CameraView } from "./cameraView";
@@ -108,6 +109,7 @@ import { DynamicResolutionFeed } from "../dynamicResolution";
 import { renderSpace } from "../renderOrigin";
 import { setSceneRenderSpace } from "./sceneRenderSpace";
 import { giLightsAnyCamera, giOutputsPending } from "./giMaterial";
+import { useKeptShaderCode } from "./keptShaderCode";
 import { manyLightsOutputsPending } from "./manyLightsMaterial";
 import { queueOfMaterial } from "./queues";
 import { isBlendedQueue } from "../renderQueue";
@@ -212,6 +214,8 @@ export class BabylonRenderer {
   /** ADR 0780 §2.3: dynamic resolution, fed after each of the game's frames; its scale goes to the next frame's cameras. */
   private readonly resolution = new DynamicResolutionFeed();
   /** When this frame's renderer work began (its sync), and when the previous frame's did; -1 for none (ms). */
+  /** ADR 0821 (gap 13): the canvas keeps its last image while the frame graph is rebuilt. */
+  private readonly shown = new ImageHold();
   private frameBegan = -1;
   private lastFrameBegan = -1;
   /** Editor helpers (stage 8), loaded on first use; an editor World loads them at once. */
@@ -226,6 +230,7 @@ export class BabylonRenderer {
   /** Creates the engine (the engine factory: WebGPU, else, or when it can't start, WebGL2; ADR 0244) and the scene. */
   static async create(canvas: HTMLCanvasElement, settings: ProjectSettings): Promise<BabylonRenderer> {
     const engine = await createEngine(canvas);
+    await useKeptShaderCode(); // ADR 0821 (gap 12): converted shader code from earlier runs, before the first shader
     return new BabylonRenderer(engine, settings, await loadPluginFeatures());
   }
 
@@ -744,7 +749,7 @@ export class BabylonRenderer {
         return this.frame.ready;
       };
       // A World's first frames (ADR 0120): held on the clear colour while a draw is missing or content loads.
-      // A layout change rebuilds the graph instead of running it: that frame shows the clear colour and doesn't count.
+      // A layout change rebuilds the graph instead of running it: that frame keeps the last image (`shown`) and doesn't count.
       // ADR 0818: before the first drawn frame the graph waits for the lazy features the World's content needs.
       held = readiness ? readiness.drawFrame(this.frame.ready, draw, () => this.contentLoaded && !this.features.holdingFirstFrame(), () => this.features.loading()) : (draw(), false);
       if (held) engine.restoreDefaultFramebuffer();
@@ -755,7 +760,15 @@ export class BabylonRenderer {
       else if (giDebug && this.frame.ready && plan[0]!.output.kind === "canvas") giDebug.draw(first!.camera, plan[0]!.output.rect, this.policy.debugView);
       else if (planarDebug && this.frame.ready && plan[0]!.output.kind === "canvas") planarDebug.draw(first!.camera, plan[0]!.output.rect, this.policy.debugView);
     }
-    if (!views.length || !this.frame.ready || held) engine.clear(this.clearColor, true, true, true);
+    // ADR 0821 (gap 13): a frame of a graph rebuild leaves the canvas alone, so it keeps the image it shows (Unreal
+    // blocks for a layout change; the picture stays). Nothing else draws to the canvas in such a frame.
+    const width = engine.getRenderWidth(true);
+    const height = engine.getRenderHeight(true);
+    if (views.length && this.frame.ready && !held) this.shown.drew(width, height);
+    else if (!views.length || held || !this.shown.keep(width, height, performance.now())) {
+      engine.clear(this.clearColor, true, true, true);
+      this.shown.cleared();
+    }
     engine.endFrame();
     if (views.length && this.frame.ready) readiness?.afterFrame();
     if (!this.policy.sceneView) this.writeFrameStats(views.length > 0 && this.frame.ready && !held);

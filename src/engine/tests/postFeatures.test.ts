@@ -25,7 +25,7 @@ import { BabylonPostFeatures, POST_FEATURES_SPEC } from "../render/babylon/postF
 import "../render/babylon/viewValues";
 import { LensFlare } from "../render/components";
 import { grainSeed, grainSize, grainTextureOffset } from "../render/filmGrain";
-import { resolvePostEffects, SSLF_DEFAULTS, type PostEffects, type PostSettings } from "../render/postEffects";
+import { noPlannedPasses, resolvePostEffects, SSLF_DEFAULTS, type PostEffects, type PostSettings } from "../render/postEffects";
 import type { FeatureSyncContext } from "../render/babylon/feature";
 
 const [low, , high, ultra] = defaultGraphics().tiers;
@@ -330,6 +330,23 @@ describe("the post chain's §4 passes (postChain.ts, through the frame graph)", 
     expect(p.disabled).toBe(false);
   });
 
+  it("holds Panini for the view's slot (ADR 0821): a camera without it draws a copy, and the cut to one with it builds nothing", async () => {
+    const s = frameSetup(effects(), (scene) => new BabylonPostFeatures({ scene, materials: { texture: () => null } as never, warnOnce: () => {} }));
+    s.view.planned = { ...noPlannedPasses(), panini: true };
+    await s.draw();
+    const p = s.named<FrameGraphExposedPostProcessTask>("panini0");
+    const tasks = s.names().length;
+    await s.draw();
+    expect(p.disabled).toBe(true);
+    s.view.effects = effects({ panini });
+    await s.draw();
+    expect(p.disabled).toBe(false);
+    s.view.effects = effects();
+    await s.draw();
+    expect(p.disabled).toBe(true);
+    expect(s.names().length).toBe(tasks);
+  });
+
   it("draws the flares into their own copy without Panini; skips Panini (a copy) when the camera is too narrow", async () => {
     const s = frameSetup(effects({ panini }), withFlare);
     await s.draw();
@@ -351,6 +368,25 @@ describe("the post chain's §4 passes (postChain.ts, through the frame graph)", 
     await t.draw();
     // Each flare's circle (two nodes now: one per setup), laid out by the occlusion slot's update from the camera as it is.
     expect(flares.view?.count).toBe(2);
+  });
+
+  it("takes a flare's occlusion from this frame alone on a camera cut, not blended with the last shot's (ADR 0821)", async () => {
+    const { LensFlareView } = await import("../render/babylon/lensFlarePass");
+    const { occlusionBlend } = await import("../render/babylon/lensFlareOcclusion");
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    try {
+      const camera = new TargetCamera("c", Vector3.Zero(), scene);
+      const occlusion = { data: new Float32Array(1024), blend: 0, upload: () => {} }; // the occlusion task as the layout uses it
+      const view = new LensFlareView(occlusion as never);
+      view.update(camera, [], 0, 1 / 60);
+      expect(occlusion.blend).toBeCloseTo(occlusionBlend(1 / 60), 6);
+      expect(occlusion.blend).toBeLessThan(1);
+      view.update(camera, [], 0, 1 / 60, true);
+      expect(occlusion.blend).toBe(1);
+    } finally {
+      engine.dispose();
+    }
   });
 
   it("plans no SSLF without bloom, and binds a placeholder for its sampler", async () => {

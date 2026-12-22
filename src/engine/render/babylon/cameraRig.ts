@@ -12,8 +12,8 @@
  * **A view slot's post passes (ADR 0821).** The passes of a view's graph follow its plan, and a plan made from the
  * drawing camera's effects alone changed at a cut between cameras whose PostProcessing differs (one shot with depth of
  * field, the next without), rebuilding the graph after all. In Unreal post-process settings are per-view data and a cut
- * changes no pass. So each canvas view also carries the image-only post passes any camera that could draw it has on
- * (`planned`, `ImagePasses`): the plan is made with those, and the drawing camera only says which of them run.
+ * changes no pass. So each canvas view also carries the passes any camera that could draw it has on, of those a graph can
+ * hold and switch off as data (`planned`, `PlannedPasses`: the image-only post passes, ambient occlusion, SSGI, SSR): the plan is made with those, and the drawing camera only says which of them run.
  */
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { Camera as BabylonCamera } from "@babylonjs/core/Cameras/camera.js";
@@ -28,7 +28,7 @@ import { CameraViewOffset } from "../cameraViewOffset";
 import { Camera, PostProcessing } from "../components";
 import { canvasCameras, type FrameCamera, type PlannedView, type Rgb, type ViewRect } from "../framePlan";
 import { snapToGrid } from "../pixelPerfect";
-import { addImagePasses, clearImagePasses, noImagePasses, type ImagePasses } from "../postEffects";
+import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PlannedPasses } from "../postEffects";
 import type { PixelGrid } from "../RenderSurface";
 import { viewportRect } from "../viewportRect";
 import type { CameraView } from "./cameraView";
@@ -145,16 +145,16 @@ export class BabylonCameras {
   /** The camera each view slot draws this frame. */
   private readonly slotOf = new Map<Camera, TargetCamera>();
   /**
-   * ADR 0821: the image-only post passes of the canvas view slots, refilled each sync: those any camera that could draw
+   * ADR 0821: the planned passes (`PlannedPasses`) of the canvas view slots, refilled each sync: those any camera that could draw
    * on the canvas has on. The rule, which a cut doesn't change:
    * - a camera counts when it draws on the canvas (no render texture) and its node isn't in the editor's edit mode (ADR
    *   0026: such a camera never draws there), whether or not it or its node is enabled now: a shot camera waits
    *   switched off until its cut;
-   * - its PostProcessing component counts while the component's own `enabled` is on, on this tier (`addImagePasses`).
+   * - its PostProcessing component counts while the component's own `enabled` is on, on this tier (`addPlannedPasses`).
    * One set serves every slot: which slot a camera draws in follows which cameras are enabled, so a set per slot would
    * change at the cuts it is there to outlast. A script that turns an effect on in play still rebuilds, once.
    */
-  private readonly planned: ImagePasses = noImagePasses();
+  private readonly planned: PlannedPasses = noPlannedPasses();
   /**
    * ADR 0821: the camera that drew each view slot the last frame the slot was drawn (`view`): undefined before its first
    * frame, null once that camera is gone. Another camera drawing the slot is a cut (`CameraView.cut`).
@@ -176,10 +176,10 @@ export class BabylonCameras {
   /** Copy every camera of `world` to its Babylon camera (made on first sight), then the canvas cameras to their views'. */
   syncAll(world: World): void {
     const tier = this.deps.tier();
-    clearImagePasses(this.planned);
+    clearPlannedPasses(this.planned);
     for (const c of world._componentsOfType(Camera)) {
       this.sync(world, c);
-      if (c.targetTexture === "" && !world.inEditMode(c.node.entity)) addImagePasses(this.planned, c.node.getComponent(PostProcessing), tier);
+      if (c.targetTexture === "" && !world.inEditMode(c.node.entity)) addPlannedPasses(this.planned, c.node.getComponent(PostProcessing), tier);
     }
     this.slotOf.clear();
     const canvas = this.viewCameras(world);
@@ -230,7 +230,8 @@ export class BabylonCameras {
 
   /**
    * A planned view as a frame-graph camera view (ADR 0129), or null when its camera isn't synced or its render texture
-   * isn't ready. Once for each view of a frame that is drawn: a canvas view's `cut` compares with the call before.
+   * isn't ready. Once for each view of a frame that is drawn: a canvas view's `cut` compares with the call before, and
+   * a camera's own view takes the cut its script asked for (`Camera.markCut`).
    */
   view(v: PlannedView): CameraView | null {
     const camera = this.babylon(v.camera);
@@ -264,6 +265,9 @@ export class BabylonCameras {
         setOrthoSize(camera, v.camera._effectiveOrthographicSize(Math.round(out.rect.height * grid.height * grid.pixelRatio)), out.aspect);
       }
     }
+    // ADR 0821: a cut a script asked for (`Camera.markCut`), on the frame the camera draws its own view: the canvas's or
+    // its render texture's. The editor's preview inset, which shows a camera that isn't drawing, leaves it for that view.
+    if (out.kind !== "preview" && v.camera._takeCut()) cut = true;
     return {
       camera,
       viewport,

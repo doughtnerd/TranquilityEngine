@@ -21,6 +21,7 @@ import { LEGACY_AUDIO_MESSAGE, projectWithAudio } from "../engine/audio/project/
 import { AUDIO_PROJECT_FILE } from "../engine/audio/project/types";
 import { installAudioMedia } from "../plugins/audio/runtime/media/mediaTable";
 import { installBuildStrings } from "../engine/localisation/runtime/boot";
+import { installTextureMeans } from "../engine/render/gi/textureMeans";
 import { setBenchLightsReference } from "../engine/render/lights/manyLightsBench";
 import type { NetworkInterfaceAddress } from "../engine/debugLink/pairing/address";
 
@@ -68,6 +69,9 @@ async function boot(): Promise<void> {
       return res?.ok ? new Uint8Array(await res.arrayBuffer()) : null;
     }, effectPluginEnginesOf(settings.plugins));
   }
+  // ADR 0821 gap 15: the build's colour images' means, before any scene: dynamic GI's material colours have them at once,
+  // by the URL each image is served at (the same as its asset value above), and decode none of those images again.
+  installTextureMeans(manifest.textureMeans, (path) => urlOf(`${PROJECT_DIR}/${path}`));
   const thirdParty: RuntimePlugin[] = [];
   const moduleOf = (path: string) => manifest.scripts.find((s) => s.source === path.replace(/^\.?\//, ""))?.module;
   document.body.style.background = settings.display?.backgroundColor ?? "#000";

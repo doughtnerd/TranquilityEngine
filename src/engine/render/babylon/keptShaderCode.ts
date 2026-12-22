@@ -1,0 +1,25 @@
+/**
+ * ADR 0821 (gap 12): gives Babylon's effect processing (our patch, `effect.functions.js`) the process's kept shader
+ * code (`shaderCodeStore.ts`), so an effect no engine of this page has processed takes its converted code from an
+ * earlier run. One hook for the page: every engine's effects go through it.
+ */
+// @ts-expect-error `_SetProcessedStore` is our patch's, not in Babylon's types
+import { _SetProcessedStore } from "@babylonjs/core/Materials/effect.functions.js";
+import { keptShaderCode } from "../shaderCodeStore";
+import { SHADER_CONVERSION } from "./shaderConversion";
+
+/** The longest a renderer's start waits for the kept table (one record read and unpacked): past it, shaders convert as without it. */
+const READ_WAIT_MS = 1000;
+
+/**
+ * Before a renderer makes its first shader: the store named for this process, if any, with its table read (or
+ * `READ_WAIT_MS` gone). Never rejects.
+ */
+export async function useKeptShaderCode(): Promise<void> {
+  const store = keptShaderCode(SHADER_CONVERSION);
+  (_SetProcessedStore as (store: unknown) => void)(store);
+  if (!store) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([store.ready, new Promise<void>((resolve) => (timer = setTimeout(resolve, READ_WAIT_MS)))]);
+  clearTimeout(timer);
+}

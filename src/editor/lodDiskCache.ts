@@ -1,13 +1,15 @@
 // The editor's persistent import caches (ADR 0542 §1, "Disk cache"; ADR 0690 §2): generated LOD levels in `.myco/lod/`,
-// lightmap UVs in `.myco/lightmap-uv/`, mesh distance fields in `.myco/distance-field/` (ADR 0784 §1) and cluster meshes
-// in `.myco/clusters/` (ADR 0781 §1) of a writable project folder, beside the thumbnail cache's `.myco/thumbnails/`
-// (ADR 0061), so reopening a project skips generation. A project without a folder to write (the samples shipped beside
-// the editor, a browser without a writable folder) keeps the same files, under the same names, in the editor's own
+// lightmap UVs in `.myco/lightmap-uv/`, mesh distance fields in `.myco/distance-field/` (ADR 0784 §1), cluster meshes
+// in `.myco/clusters/` (ADR 0781 §1) and colour textures' means for GI in `.myco/texture-mean/` (ADR 0821 gap 15) of a
+// writable project folder, beside the thumbnail cache's `.myco/thumbnails/` (ADR 0061), so reopening a project skips
+// generation. A project without a folder to write (the samples shipped beside the editor, a browser without a
+// writable folder) keeps the same files, under the same names, in the editor's own
 // per-user storage instead (`importCacheStore.ts`: under the app data folder in the desktop editor, IndexedDB in a
 // browser), shared by every such project and held under a size budget; a project with a folder never reads or writes
 // that store. The keys are `lodCacheKey`'s, `lightmapUvCacheKey`'s, `distanceFieldCacheKey`'s and `clusterCacheKey`'s,
-// content hashes of the mesh, the settings and the builder's version, so a stale entry can never be hit and a cache file
-// is never wrong, only unused: nothing here needs invalidating, in a project's folder or in the shared store.
+// content hashes of the mesh, the settings and the builder's version (a texture mean's is its image bytes' hash and how
+// it was averaged, `render/gi/textureMeans.ts`), so a stale entry can never be hit and a cache file is never wrong, only
+// unused: nothing here needs invalidating, in a project's folder or in the shared store.
 import type { FileSystem } from "../engine/platform/FileSystem";
 import type { GeneratedLevel, GeneratedLods, LodGroup } from "../engine/models/lod/generate";
 import { memoryLodCache, type LodCache } from "../engine/models/lod/cache";
@@ -16,6 +18,8 @@ import { memoryDistanceFieldCache, type DistanceFieldCache } from "../engine/mod
 import { decodeMeshFields, encodeMeshFields, type MeshField } from "../engine/models/distanceField/format";
 import { memoryClusterCache, type ClusterCache } from "../engine/models/meshClusters";
 import type { ClusterMesh } from "../engine/models/clusters/types";
+import { memoryTextureMeanCache, type TextureMeanCache } from "../engine/render/gi/textureMeans";
+import { decodeTextureMean, encodeTextureMean } from "../engine/render/gi/textureMeanFile";
 import type { LightmapUvResult } from "../engine/models/lightmapUv/layout";
 import type { MorphStreams, VertexStreams } from "../engine/models/lod/streams";
 import type { Bounds6 } from "../engine/scene/lod/types";
@@ -320,6 +324,7 @@ const LOD_KIND: CacheKind<GeneratedLods> = { folder: "lod", ext: "lod", what: "L
 const LIGHTMAP_KIND: CacheKind<LightmapUvResult> = { folder: "lightmap-uv", ext: "luv", what: "lightmap UV", memory: memoryLightmapUvCache, encode: encodeLightmapUvs, decode: decodeLightmapUvs };
 const DISTANCE_FIELD_KIND: CacheKind<MeshField> = { folder: "distance-field", ext: "sdf", what: "mesh distance field", memory: memoryDistanceFieldCache, encode: encodeCachedField, decode: decodeCachedField };
 const CLUSTER_KIND: CacheKind<ClusterMesh> = { folder: "clusters", ext: "clusters", what: "cluster mesh", memory: memoryClusterCache, encode: encodeClusters, decode: decodeClusters };
+const TEXTURE_MEAN_KIND: CacheKind<Float32Array> = { folder: "texture-mean", ext: "mean", what: "texture mean", memory: memoryTextureMeanCache, encode: encodeTextureMean, decode: decodeTextureMean };
 
 // Each cache below keeps its files in `folder()`'s `.myco/` and in memory; while there is no folder, in `app` when one
 // is given (the editor's app-level store), else in memory only.
@@ -335,6 +340,9 @@ export const diskDistanceFieldCache = (folder: () => LodCacheFolder | null, app:
 
 /** Built cluster meshes, in `.myco/clusters/`. */
 export const diskClusterCache = (folder: () => LodCacheFolder | null, app: ByteCacheStore | null = null): ClusterCache => diskCache(folder, CLUSTER_KIND, app);
+
+/** Colour textures' means for GI's material rows, in `.myco/texture-mean/`: 16 bytes an image. */
+export const diskTextureMeanCache = (folder: () => LodCacheFolder | null, app: ByteCacheStore | null = null): TextureMeanCache => diskCache(folder, TEXTURE_MEAN_KIND, app);
 
 /** The open project's writable folder, or null. */
 function projectFolder(): LodCacheFolder | null {
@@ -359,3 +367,9 @@ export const projectDistanceFieldCache = (): DistanceFieldCache => diskDistanceF
 
 /** The editor's cluster mesh cache (`.myco/clusters/`). */
 export const projectClusterCache = (): ClusterCache => diskClusterCache(projectFolder, editorImportCache());
+
+/**
+ * The editor's texture mean cache (`.myco/texture-mean/`): the mean colour GI's material rows multiply a material by,
+ * kept by the image's content, so a session after the first reads it instead of decoding the image a second time.
+ */
+export const projectTextureMeanCache = (): TextureMeanCache => diskTextureMeanCache(projectFolder, editorImportCache());

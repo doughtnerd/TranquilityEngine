@@ -485,14 +485,18 @@ export class BabylonVolumetricView {
   /** Whether the sun `prepare` last took lights the fog (its colour times `sunScale` isn't black). */
   private sunLit = false;
 
-  prepare(sun: VolumetricSun | null): void {
+  /**
+   * This frame's values. `cut` (ADR 0821: another camera draws the view, `CameraView.cut`) leaves the temporal blend
+   * out for the frame, as on the first one: the history is another shot's fog.
+   */
+  prepare(sun: VolumetricSun | null, cut = false): void {
     const settings = settingsByScene.get(this.scene);
     if (!settings || this.disposed) return;
     const v = this.values;
     const cam = this.camera;
     const [gx, gy, gz] = this.layout.grid;
     v.prev.set(v.lookup);
-    v.prevValid = this.layout.temporal && this.frames > 0;
+    v.prevValid = this.layout.temporal && this.frames > 0 && !cut;
     // ADR 0786 §3.2: on a rebase, last frame's view rows take this frame's render space (view × translate(move)).
     const o = this.origin;
     if (o.follow(sceneOrigin(this.scene))) {

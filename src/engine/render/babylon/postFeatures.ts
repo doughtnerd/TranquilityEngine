@@ -119,7 +119,8 @@ export class BabylonPostFeatures implements BabylonFeature, PostFramePasses {
 
   request(view: CameraView, _index: number): PostFeatureRequest | null {
     const e = view.effects;
-    const bits = (this.count > 0 ? 1 : 0) | (e?.sslf && e.bloom ? 2 : 0) | (e?.panini ? 4 : 0);
+    // ADR 0821: Panini also for the view's slot (a camera that could draw the view has it on): off, as data, for this one.
+    const bits = (this.count > 0 ? 1 : 0) | (e?.sslf && e.bloom ? 2 : 0) | (e?.panini || view.planned?.panini ? 4 : 0);
     return bits === 0 ? null : REQUESTS[bits]!;
   }
 
@@ -131,7 +132,7 @@ export class BabylonPostFeatures implements BabylonFeature, PostFramePasses {
     this.views[o.index] = { graph, view, occlusion: task.outputTexture };
     return {
       reads: [task.outputTexture],
-      update: (v: CameraView) => view.update(v.camera, this.sources, this.count, this.dt),
+      update: (v: CameraView) => view.update(v.camera, this.sources, this.count, this.dt, !!v.cut),
     };
   }
 

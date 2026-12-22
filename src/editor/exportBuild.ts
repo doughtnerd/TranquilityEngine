@@ -12,6 +12,7 @@ import { joinPath } from "./projectPaths";
 import { projectAudioCache } from "./projectAudioCache";
 import NOTICES from "../../THIRD_PARTY_NOTICES.md?raw";
 import { bakeModelFile } from "../engine/models";
+import { imageMean } from "../engine/render/gi/textureMeans";
 import { editorUIRuntimeSource, packageSourceFor } from "./projectPackages";
 import { ExportError, isOutputInsideProject, planWebBuild, type BuildOptions, type WebBuildPlan } from "../export/webBuild";
 import { jsonFiles, uiFiles, type EditorProject } from "./projects";
@@ -163,6 +164,8 @@ async function writeBuild(project: EditorProject, fs: FileSystem, out: string, t
     platform: target,
     transcode: browserTranscoder,
     bake: bakeModelFile,
+    // ADR 0821 gap 15: colour images' means as the editor works them out (kept in the project's import cache).
+    mean: imageMean,
     // ADR 0786 §1.3: partitioned scenes ship their build (this session's or the cache's when current, else built now).
     partition: editorPartitionBuilder(project),
     // ADR 0351: audio converted in Web Workers (at most two at once, ADR 0359 §3), cached in the project's .myco/cache/audio/ when it is a folder.
