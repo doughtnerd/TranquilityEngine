@@ -55,7 +55,7 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 18 | A load's wait left each material's extra variants (blend, keyword and probe copies) to be compiled during play, a few at a time | A loading screen compiles the bundled cache's pipelines for what it shows; background precompile is for what is not on screen | Closed: the variants are drawn during the wait and it waits for them; not run on a GPU |
 | 19 | The warm-up finds pipelines by drawing, so it can't know their number ahead, nor compile what only a later moment of play asks for | The pipeline state cache: every pipeline a run creates is logged with its description, and a later run compiles the log behind the loading screen, by usage mask | Closed in part: listed and made ahead per machine, scene and tier (`gpuPipelineList.ts`); no list is shipped with a game, and compute pipelines aren't listed; not run on a GPU |
 | 20 | A frame that ran long couldn't be seen: Stats showed averages and the last frame, and the engine's own notes never reached the editor's log | `stat unit` splits a frame into its threads' times; `stat hitches` lists the frames that ran long | Closed: the renderer's frame is split into parts (`Graphics.frameStats`), Stats keeps the slowest step of the last 5 s with them, and the editor's log shows the engine's info lines |
-| 22 | A line or trail that moved built new arrays for its points, widths, colours and ribbon every frame, the dynamic mesh padded each into another new array, and the decals built new instance arrays, looks and keys for every projector every frame (302 typed arrays a frame on the tech demo's title) | Per-frame geometry is written into pooled dynamic buffers and arrays that keep their room (`FGlobalDynamicVertexBuffer`, `TArray::Reset`): a steady frame takes nothing from the heap | Closed in part: lines, trails and 3D decals keep their arrays and write them in place (no typed array made while a count holds, measured headless); 2D decals still build text and frames per decal; not measured on a GPU |
+| 22 | A line or trail that moved built new arrays for its points, widths, colours and ribbon every frame, the dynamic mesh padded each into another new array, and the decals built new instance arrays, looks and keys for every projector every frame (302 typed arrays a frame on the tech demo's title) | Per-frame geometry is written into pooled dynamic buffers and arrays that keep their room (`FGlobalDynamicVertexBuffer`, `TArray::Reset`): a steady frame takes nothing from the heap | Closed in part: lines, trails and decals keep their arrays and write them in place (no typed array made while a count holds, and a few bytes of heap a sync, measured headless); the 2D hosts and the rope script's own calls still allocate; not measured on a GPU |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -353,9 +353,20 @@ ropes' two points are set by a script every frame) and 2,000 a second in the dec
   reference, without a copy.
 - *Decals* (`plugins/decals/runtime/decalRenderer.ts`). A batch's instance arrays are kept and filled from the start
   each sync; the batch is handed the same five arrays while its decal count holds. What is kept for a projector (its
-  look, its batch key, the box `drawn` reports) is made again only when a look field or its order changes. 2D decals'
-  vertex arrays are kept the same way. The Babylon batch (`render/babylon/decals.ts`) compared what it was given
-  through a new array and five closures a call, and now compares in place.
+  look, its batch key, the box `drawn` reports) is made again only when a look field or its order changes. The
+  Babylon batch (`render/babylon/decals.ts`) compared what it was given through a new array and five closures a call,
+  and now compares in place.
+- *2D decals.* A decal's sprite frame (`KeptFrame`), its batch key and its mask are kept and made again only when
+  what they come from changes: the sprite, the image's import settings (by identity, as `Assets.importSettings`
+  keeps them) and pixel size, the pixels per unit, a size; the layer, order, height and receiver; the receiver's
+  sprite and matrix. A batch's vertex arrays are kept, and it is handed its triangles only when a vertex, their
+  number or the texture changed (it was handed them every sync, an upload each). Its order, material, tint, mask
+  and matrix are still set every sync, since the host reads edited materials through them.
+- *Quad batches on Babylon* (`render/babylon/quadBatches.ts`) write their linear vertex colours over the last array
+  while the vertex count holds: a new array per update before, for sprites, tiles, 2D lines and decals alike.
+- *Lists.* `list.length = 0` gives up the array's room, and the next push makes it again (178 bytes a placed 2D
+  decal a sync in the probe). The decals' lists are filled from the start by a count and trimmed only when they
+  shrink.
 - *Smaller*: `evaluateGradient` made three functions a call (once per point of every line and trail); a decal's
   numbers reach `addInstance` through a scratch array, since a number passed as an argument is made on the heap
   where the call isn't inlined; `Math.hypot`, which allocates, is `Math.sqrt` in these paths (a length can differ in
@@ -364,8 +375,14 @@ ropes' two points are set by a script every frame) and 2,000 a second in the dec
 A headless probe (Node, fake hosts, not kept in the repo: it patched the typed array constructors): 11 lines moved
 every frame, a trail and 20 projectors, over 37,200 syncs. Before, 1,655,400 typed arrays and 66 kB of heap a decal
 sync (the lines' couldn't be read: the collector ran inside the measure). After, 8 arrays (the views of two changes
-of vertex count), 0.13 kB a sync of the moving lines and 0.15 to 0.5 kB a decal sync. A trail whose point count
-changes makes new views of the same room (some 10 small objects), not new buffers.
+of vertex count), 0.1 to 0.15 kB a sync of the lines (which includes the probe moving them) and 1 to 3 bytes a decal
+sync. A trail whose point count changes, or a batch whose decal count does, makes new views of the same room (some
+10 small objects), not new buffers. 2D decals, 40 of them standing still (placed, clipped by a parent's sprite, and
+spawned) against a host that does nothing: 28 kB a sync before, 2 bytes after.
+
+The tech demo's `RopeLine` script moves its line's two points in place, which saves the array it made each frame.
+It still makes two `LocalToWorld` snapshots (a 16-float array each) and two vectors a frame: `Transform.localToWorld`
+and `transformPoint` have no form that writes into something kept, and adding one is a public API change.
 
 **The owner's run of gaps 17 to 19** (2026-12-22, the Radeon 860M): the frame rate on Low is as unstable as before
 (13 frames a second on average, 5 at worst, started on Low or switched to it), and after a switch from Cinematic to
@@ -497,10 +514,14 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
 - Which part of the renderer's sync takes 110 ms in one frame of five (the next reading names it), and whether those
   frames are the garbage collector's.
 - Gap 22: what the title's typed arrays a frame and the lines' share of a sync are now, on the owner's machine.
-- Gap 22, left allocating: a 2D decal's sprite reference, frame, batch key and mask are built per decal per sync; a
-  quad batch converts its vertex colours into a new array at each update (`quadBatches.ts` `applyColors`: sprites,
-  tiles, 2D lines and decals); the tech demo's `RopeLine` script makes two vectors and an array a frame; `drawn()`
-  (the editor's picking and outlines) makes an object per ribbon and per decal a call.
+- Gap 22: a way for a script to turn a local point to world space without allocating (`transformPoint` with an
+  `out`, or a transform method that reads the live matrix, as Unity's `Transform.TransformPoint` does). The rope
+  script's two snapshots and two vectors a frame wait on it; it is a public API addition, so the owner's call.
+- Gap 22, left allocating in the 2D hosts, read in the source and not measured: a quad batch builds a material
+  request object at every `setMaterial` and `setMask` (`quadBatches.ts` `request`, asked again each sync so an edited
+  material takes effect); `textureSize` returns a new pair a call; a quad batch's position update has Babylon work
+  out its extents with new vectors. `drawn()` (the editor's picking and outlines) makes an object per ribbon and per
+  decal a call.
 - Whether a larger Dawn blob cache (`--gpu-disk-cache-size-kb`, tried through `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`)
   makes a second session's waits short, and if so, building it into the editor's and an exported game's windows.
 - Whether the list's own shader modules (made from kept code for the pipelines it makes ahead) are parsed a second
@@ -550,6 +571,7 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   `postFeatures.test.ts`, `cameraRig.test.ts`, `volumetricFog.test.ts`.
 - Gap 13 (the picture kept): `src/engine/render/imageHold.ts`, `babylon/BabylonRenderer.ts`. Test: `tests/imageHold.test.ts`.
 - Gap 22: `src/engine/core/reusedFloats.ts`, `gradient.ts`, `src/plugins/lines/runtime/linesRenderer.ts`, `ribbon.ts`,
-  `src/plugins/decals/runtime/decalRenderer.ts`, `src/engine/render/babylon/dynamicMeshes.ts`, `decals.ts`. Tests:
-  `core/reusedFloats.test.ts`, `plugins/lines/runtime/linesRenderer.test.ts`, `ribbon.test.ts`,
-  `plugins/decals/runtime/decals.test.ts`, `tests/babylonDecalsAndRibbons.test.ts`.
+  `src/plugins/decals/runtime/decalRenderer.ts`, `src/engine/render/babylon/dynamicMeshes.ts`, `decals.ts`,
+  `quadBatches.ts`, `samples/techdemo/scripts/behaviors/RopeLine.ts`. Tests: `core/reusedFloats.test.ts`,
+  `plugins/lines/runtime/linesRenderer.test.ts`, `ribbon.test.ts`, `plugins/decals/runtime/decals.test.ts`,
+  `tests/babylonDecalsAndRibbons.test.ts`, `tests/babylonQuadBatches.test.ts`.

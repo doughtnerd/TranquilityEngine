@@ -89,7 +89,8 @@ interface Quads {
   readonly positions: ReusedFloats;
   readonly uvs: ReusedFloats;
   readonly colors: ReusedFloats;
-  /** The Decal2D Components it holds (for `drawn`), and what `drawn` reports for each. */
+  /** The Decal2D Components it holds this sync (for `drawn`), `ownerCount` of them, and what `drawn` reports for each. */
+  ownerCount: number;
   readonly owners: Decal2D[];
   readonly drawn: Extract<DrawnDecal, { kind: "quads" }>[];
 }
@@ -238,7 +239,12 @@ export class DecalRenderer implements BabylonFeature {
   private readonly spawnedStamps = new WeakMap<PooledDecal, Stamp>();
   /** A spawned 3D decal's look and batch key, by the look object it was spawned with (which never changes). */
   private readonly spawned = new WeakMap<PooledDecal["look"], { readonly look: DecalLook; readonly key: string }>();
+  /**
+   * What `drawn` reports, filled from the start each sync to `drawnCount`. Neither this list nor a batch's owners is
+   * emptied first: an array set to no length gives up its room, and the next push makes it again.
+   */
   private readonly drawnNow: DrawnDecal[] = [];
+  private drawnCount = 0;
   private ready = true;
   private readonly counts = { projectors: 0, decals2D: 0, pooled: 0, batches: 0 };
   /** Counts the syncs: what this one didn't find is dropped at its end. */
@@ -259,7 +265,7 @@ export class DecalRenderer implements BabylonFeature {
       eye = eyeAt;
     }
     this.ready = true;
-    this.drawnNow.length = 0;
+    this.drawnCount = 0;
     const pool = decalPoolOf(world, false);
     let projectors = 0, decals2D = 0;
 
@@ -281,7 +287,7 @@ export class DecalRenderer implements BabylonFeature {
       const alpha = p.color.a * clamp01(p.opacity) * fade;
       const kept = this.placedOf(p);
       kept.drawn.matrix.set(box);
-      this.drawnNow.push(kept.drawn);
+      this.drawnNow[this.drawnCount++] = kept.drawn;
       projectors++;
       // ADR 0815: its batch stays while the projector is there, empty when it shows nothing (out of range, faded out),
       // so the passes and targets its look needs follow the scene and not the view.
@@ -333,7 +339,7 @@ export class DecalRenderer implements BabylonFeature {
       one[ALPHA] = clamp01(c.opacity);
       const quads = this.addQuad(stamp, c.sprite, c.sortingLayer, c.orderInLayer, m, e * 16, c.size || null, c.color, receiver, c.material);
       if (quads) {
-        quads.owners.push(c);
+        quads.owners[quads.ownerCount++] = c;
         decals2D++;
       }
     }
@@ -353,6 +359,7 @@ export class DecalRenderer implements BabylonFeature {
     this.quads.forEach(this.handQuads);
     this.placed.forEach(this.dropUnseen);
     this.stamps.forEach(this.dropUnseenStamp);
+    if (this.drawnNow.length > this.drawnCount) this.drawnNow.length = this.drawnCount;
     const counts = this.counts;
     counts.projectors = projectors;
     counts.decals2D = decals2D;
@@ -431,12 +438,13 @@ export class DecalRenderer implements BabylonFeature {
     batch.setMask(q.mask);
     batch.setMatrix(IDENTITY);
     batch.setVisible(true);
-    q.drawn.length = Math.min(q.drawn.length, q.owners.length);
-    for (let i = 0; i < q.owners.length; i++) {
+    if (q.owners.length > q.ownerCount) q.owners.length = q.ownerCount;
+    if (q.drawn.length > q.ownerCount) q.drawn.length = q.ownerCount;
+    for (let i = 0; i < q.ownerCount; i++) {
       const owner = q.owners[i]!;
       let drawn = q.drawn[i];
       if (!drawn || drawn.component !== owner || drawn.batch !== batch) q.drawn[i] = drawn = { component: owner, kind: "quads", batch };
-      this.drawnNow.push(drawn);
+      this.drawnNow[this.drawnCount++] = drawn;
     }
   };
 
@@ -512,7 +520,7 @@ export class DecalRenderer implements BabylonFeature {
     if (!q) {
       q = {
         batch: null, seen: 0, texture: image, sortingLayer: layer, orderInLayer: order, y, material, mask: null, count: 0, changed: true, handedCount: -1, handedTexture: "",
-        positions: new ReusedFloats(), uvs: new ReusedFloats(), colors: new ReusedFloats(), owners: [], drawn: [],
+        positions: new ReusedFloats(), uvs: new ReusedFloats(), colors: new ReusedFloats(), ownerCount: 0, owners: [], drawn: [],
       };
       this.quads.set(key, q);
     }
@@ -520,7 +528,7 @@ export class DecalRenderer implements BabylonFeature {
       // The first quad of this sync decides what the batch is drawn with.
       q.seen = this.pass;
       q.count = 0;
-      q.owners.length = 0;
+      q.ownerCount = 0;
       q.texture = image;
       q.sortingLayer = layer;
       q.orderInLayer = order;
@@ -589,7 +597,8 @@ export class DecalRenderer implements BabylonFeature {
    * as its quad batch, picked at the place it reports (ADR 0445). Spawned decals have no node and aren't reported.
    */
   *drawn(): Iterable<DrawnNode> {
-    for (const d of this.drawnNow) {
+    for (let i = 0; i < this.drawnCount; i++) {
+      const d = this.drawnNow[i]!;
       if (d.kind === "box") yield { component: d.component, shape: { kind: "box", matrix: d.matrix }, order: 0, pickable: false };
       else yield { component: d.component, shape: { kind: "quads", batches: [d.batch] } };
     }
@@ -656,7 +665,7 @@ export class DecalRenderer implements BabylonFeature {
     this.quads.clear();
     this.placed.clear();
     this.stamps.clear();
-    this.drawnNow.length = 0;
+    this.drawnNow.length = this.drawnCount = 0;
   }
 }
 
