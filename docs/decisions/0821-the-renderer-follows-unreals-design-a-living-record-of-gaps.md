@@ -48,7 +48,7 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 11 | The editor drew the empty World before its scene was in it, so the scene's content changed the passes after the first frames | A level opens loaded | Closed, not run in the editor |
 | 12 | A shader's converted code was made again in every run | Cooked shader code; a derived data cache per machine | Closed (the code is the same by test); not run in a browser or the desktop editor |
 | 13 | Cameras that differ in ambient occlusion, anti-aliasing mode, SSR, SSGI or Panini still rebuild at a cut, and any rebuild blanks its view until built | As 10 | Open |
-| 14 | After a cut the passes show one frame's estimate: no extra rays or samples, and GI's diffuse has no spatial filter on that frame | Lumen and its denoisers widen their filters on a reset | Open |
+| 14 | After a cut GI's diffuse showed one frame's estimate with no screen-space filter | Lumen tracks each pixel's accumulated frames and filters harder while a history is new | Closed for GI's diffuse, not run on a GPU; no extra rays on a cut, and specular without traced reflections, still open |
 | 15 | GI's material colours decode every texture again at run time | Derived at import | Open: not measured |
 | 16 | A script has no way to say "this frame is a cut" (a teleport under 5 m) | `SetGameCameraCutThisFrame` | Open: public API |
 
@@ -163,6 +163,23 @@ texture isn't taken that frame; WebGL2: its drawing buffer isn't touched). It is
 drawn yet (the first frames' hold, 0120), at another drawing-buffer size (the browser cleared it), and past three
 seconds (a build that long is failing, and the clear colour shows it). `render/imageHold.ts` is the rule.
 
+**Gap 14: GI's diffuse after a reset.** The gather's diffuse showed one frame's estimate after a cut: the temporal
+filter starts at one frame and nothing filtered the diffuse in screen space after it. Traced reflections already had a
+bilateral pass for a new history, and the many-lights pass widens its filter while a history is under four frames; the
+diffuse now uses the reflections' filter (`gi/bilateral.ts`): a 5 × 5 average with depth and normal edge stops, taken
+whole on a history's first frame, 2/3 on the second, 1/3 on the third and not at all from the fourth. The amount is per
+pixel, from the frames the temporal filter kept.
+
+- A view records the pass only on a reset's frame and the two after it, writing the texture the materials read in
+  place of that frame's copy. On every other frame nothing is dispatched. It never writes a history, so the history
+  converges as before. Reference mode never runs it.
+- Limits: a pixel disoccluded while the view is settled gets no filter (the view can't know of it without reading the
+  GPU back); the reflections' bilateral still runs every frame (it also answers noisy neighbourhoods); specular without
+  traced reflections has no such filter; a cut traces no extra rays; a 5 × 5 kernel doesn't remove variation at the
+  probes' 16-pixel spacing.
+- How Lumen filters a new diffuse history was not confirmed; the design follows the engine's two passes that already
+  do this. Not run on a GPU: the kernels pass naga's validation, and the fade and kernel size are untuned.
+
 **Gap 11: the editor's open order.** The editor started its engine, then opened the main scene, awaiting the scene's
 saved history in between: the scene view drew the empty World, which used up the first-frame holds (0120, 0818). The
 scene's skin, hair and glass, and then its decals, each changed the passes after frames were drawn, and everything
@@ -216,4 +233,6 @@ no longer says "during play".
 - Gap 12: `patches/@babylonjs+core+9.32.0.patch` (`effect.functions.js`), `src/engine/render/shaderCodeStore.ts`,
   `babylon/keptShaderCode.ts`, `babylon/shaderConversion.ts`, `boot/projectBoot.ts`, `src/editor/main.tsx`. Tests:
   `render/shaderCodeStore.test.ts`, `tests/keptShaderCode.test.ts`, `tests/shaderConversion.test.ts`.
+- Gap 14: `src/engine/render/gi/bilateral.ts`, `viewPass.ts` (`newFrames`), `viewKernels.ts`, `viewLayout.ts`,
+  `reflectionDenoise.ts`. Tests: `render/gi/bilateral.test.ts`, `create.test.ts`, `viewCutFrame.test.ts`.
 - Gap 13 (the picture kept): `src/engine/render/imageHold.ts`, `babylon/BabylonRenderer.ts`. Test: `tests/imageHold.test.ts`.
