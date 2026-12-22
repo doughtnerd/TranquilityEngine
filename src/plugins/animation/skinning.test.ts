@@ -260,4 +260,12 @@ describe("the skinning render feature", () => {
     expect(reg.spec.types).toEqual([SkinnedMeshRenderer]);
     expect(typeof (await reg.load())).toBe("function");
   });
+
+  it("has warm items for content with skinned meshes, so a warm-up loads it before a SkinnedMeshRenderer exists (ADR 0816 §4)", () => {
+    const { spec } = _registeredRenderFeatures().find((f) => f.spec.name === "skinning")!;
+    const none = { meshes: [], effects: [], worldUI: false };
+    expect(spec.warms?.(none)).toBe(false);
+    expect(spec.warms?.({ ...none, skinned: [] })).toBe(false);
+    expect(spec.warms?.({ ...none, skinned: [{ mesh: "asset:hero.glb#Body", material: "", castShadows: true, receiveShadows: true }] })).toBe(true);
+  });
 });

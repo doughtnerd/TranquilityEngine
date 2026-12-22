@@ -508,48 +508,66 @@ export function planPlanarView(o: { msaa: boolean }): CameraPassPlan {
 
 /** Each pass with the texture choices it was built with: the multisample count itself is the frame's, not the camera's. */
 function layoutKey(p: Omit<CameraPassPlan, "key">): string {
-  return p.passes
-    .map((pass) => {
-      switch (pass) {
-        case "geometry": {
-          const g = p.geometry!;
-          return `geometry(depth${g.normals ? ",normals" : ""}${g.velocity ? (g.reactive ? ",velocity+reactive" : ",velocity") : ""}${g.blurVelocity ? ",blurVelocity" : ""}${g.reflectivity ? ",reflectivity" : ""}${g.albedo ? ",albedo" : ""})`;
-        }
-        case "planar":
-          // ADR 0785 §8: the views' count and size (and MSAA), never which probes.
-          return `planar(${p.planar!.views}@${p.planar!.scale}${p.planar!.view.multisample ? ",msaa" : ""})`;
-        case "dbuffer":
-          return p.dbuffer!.tint ? "dbuffer(tint)" : "dbuffer";
-        case "manyLights":
-          return `manyLights(${p.manyLights!.quality}${p.manyLights!.rg11b10 ? ",rg11b10" : ""})`;
-        case "gi":
-          return `gi(${p.gi!.gather})`;
-        case "giReflections":
-          return `giReflections(${p.gi!.reflections})`;
-        case "render":
-          return p.multisample ? "render(msaa)" : "render";
-        case "ao":
-          return `ao@${p.aoRatio}`;
-        case "ssr":
-          return `ssr@${p.ssrRatio}`;
-        case "ssgi":
-          return `ssgi@${p.ssgi!.ratio}x${p.ssgi!.rays}`;
-        case "lights2d":
-          return `lights2d(${p.lights2D!.batches.map((b) => `${b.styles}${b.directional ? "d" : ""}`).join(",")}@${p.lights2D!.scale}${p.lights2D!.lowPrecision ? "/8" : ""}+${p.lights2D!.shadowTextures}s)`;
-        case "volumetric":
-          return `volumetric(${p.volumetric!.grid.join("x")},${p.volumetric!.temporal ? "t" : "-"},${p.volumetric!.shadow},${p.volumetric!.media})`;
-        case "contactShadows":
-          return `contactShadows(${p.contactShadows})`;
-        case "subsurface":
-          return `subsurface(${p.subsurface})`;
-        case "finish":
-          return p.finishToLdr ? "finish>ldr" : "finish";
-        case "upscale":
-          // ADR 0780 §1.8: the allocation (maxScale) and the guides; never the mode's name or the current scale.
-          return `upscale@${p.upscale!.maxScale}${p.upscale!.guides ? "+guides" : ""}`;
-        default:
-          return pass;
-      }
-    })
-    .join(" ");
+  return p.passes.map((pass) => passKey(p, pass)).join(" ");
+}
+
+/** The passes that draw the scene's meshes. */
+const MESH_PASSES: ReadonlySet<PassKind> = new Set<PassKind>(["planar", "geometry", "dbuffer", "hairPrepass", "render", "decals", "decalEmissive"]);
+
+/**
+ * ADR 0816 §6: what of a camera's plan decides the pipelines a mesh draws with: the passes that draw meshes and the
+ * targets they draw into (the geometry pass's textures, MSAA, the DBuffer, hair's prepass, the render pass's second
+ * target under subsurface scattering, the blended passes split from it). Equal keys mean a mesh warmed under one plan
+ * needs nothing more under the other; a post effect that only reads the image changes nothing here.
+ */
+export function meshPassesKey(p: CameraPassPlan): string {
+  const parts: string[] = [];
+  for (const pass of p.passes) if (MESH_PASSES.has(pass)) parts.push(passKey(p, pass));
+  if (p.subsurface > 0) parts.push("subsurface");
+  if (p.split) parts.push("split");
+  if (p.transmissive) parts.push("transmissive");
+  return parts.join(" ");
+}
+
+function passKey(p: Omit<CameraPassPlan, "key">, pass: PassKind): string {
+  switch (pass) {
+    case "geometry": {
+      const g = p.geometry!;
+      return `geometry(depth${g.normals ? ",normals" : ""}${g.velocity ? (g.reactive ? ",velocity+reactive" : ",velocity") : ""}${g.blurVelocity ? ",blurVelocity" : ""}${g.reflectivity ? ",reflectivity" : ""}${g.albedo ? ",albedo" : ""})`;
+    }
+    case "planar":
+      // ADR 0785 §8: the views' count and size (and MSAA), never which probes.
+      return `planar(${p.planar!.views}@${p.planar!.scale}${p.planar!.view.multisample ? ",msaa" : ""})`;
+    case "dbuffer":
+      return p.dbuffer!.tint ? "dbuffer(tint)" : "dbuffer";
+    case "manyLights":
+      return `manyLights(${p.manyLights!.quality}${p.manyLights!.rg11b10 ? ",rg11b10" : ""})`;
+    case "gi":
+      return `gi(${p.gi!.gather})`;
+    case "giReflections":
+      return `giReflections(${p.gi!.reflections})`;
+    case "render":
+      return p.multisample ? "render(msaa)" : "render";
+    case "ao":
+      return `ao@${p.aoRatio}`;
+    case "ssr":
+      return `ssr@${p.ssrRatio}`;
+    case "ssgi":
+      return `ssgi@${p.ssgi!.ratio}x${p.ssgi!.rays}`;
+    case "lights2d":
+      return `lights2d(${p.lights2D!.batches.map((b) => `${b.styles}${b.directional ? "d" : ""}`).join(",")}@${p.lights2D!.scale}${p.lights2D!.lowPrecision ? "/8" : ""}+${p.lights2D!.shadowTextures}s)`;
+    case "volumetric":
+      return `volumetric(${p.volumetric!.grid.join("x")},${p.volumetric!.temporal ? "t" : "-"},${p.volumetric!.shadow},${p.volumetric!.media})`;
+    case "contactShadows":
+      return `contactShadows(${p.contactShadows})`;
+    case "subsurface":
+      return `subsurface(${p.subsurface})`;
+    case "finish":
+      return p.finishToLdr ? "finish>ldr" : "finish";
+    case "upscale":
+      // ADR 0780 §1.8: the allocation (maxScale) and the guides; never the mode's name or the current scale.
+      return `upscale@${p.upscale!.maxScale}${p.upscale!.guides ? "+guides" : ""}`;
+    default:
+      return pass;
+  }
 }

@@ -8,14 +8,24 @@
 // (each model mesh draws min(level, its last level)), as meshes that share the draw's skinned vertex buffer and
 // skeleton. Hidden and LOD-culled renderers are left out of that view's list; casters follow the main view's
 // `casterLevels`. Without the stage the feature draws level 0 as it always did.
+//
+// Warm-up (ADR 0816 §4, ADR 0080): `warm` gives one item per distinct skinned draw of the content (a scene's saved
+// SkinnedMeshRenderers, a World's live ones), built by the same backend play's draws are (`SkinnedDraws.create`), so the
+// vertex layout, the materials and the shadow flags, which is what a pipeline is keyed on, are play's by construction.
+// `describe` names the item that would have warmed a drawn mesh, so editor play records a miss (ADR 0616 §3).
 import type { Component } from "../../../../../engine/core/Component";
 import type { World } from "../../../../../engine/core/World";
 import { PICK_ORDER, type BabylonFeature, type BabylonFeatureFactory, type DrawnDescription, type DrawnNode, type FeatureView, type ViewDrawing } from "../../../../../engine/render/babylon/feature";
 import { BabylonSkinnedMeshes, type BabylonSkinnedMesh } from "../../../../../engine/render/babylon/skinnedMeshes";
+import { WARM_PREFIX, type WarmItem, type WarmParts } from "../../../../../engine/render/babylon/warmUp";
+import type { Box6 } from "../../../../../engine/render/skinning/skinBounds";
+import type { SkinnedDraws } from "../../../../../engine/render/skinning/skinnedDraws";
 import { visibilityService } from "../../../../../engine/render/visibility/service";
 import { LOD_CULLED, type VisibilityResult } from "../../../../../engine/render/visibility/types";
+import { warmMeshKey } from "../../../../../engine/scene/warmRecording";
+import { warmSkinnedOf, type WarmContent, type WarmSkinnedMesh } from "../../../../../engine/scene/warmUp";
 import { SkinnedMeshRenderer } from "../../components/SkinnedMeshRenderer";
-import { SkinningSync } from "./sync";
+import { skinnedSourcesOf, SkinningSync } from "./sync";
 
 /** A drawn Babylon mesh, as the feature interface names it (Babylon is imported only inside the backend, ADR 0075). */
 type AbstractMesh = Parameters<Parameters<NonNullable<BabylonFeature["casters"]>>[0]["push"]>[0];
@@ -53,7 +63,11 @@ class SkinningFeature implements BabylonFeature {
   private shownStamp = 0;
   private readonly drawing: ViewDrawing;
 
-  constructor(private readonly skinning: SkinningSync<BabylonSkinnedMesh>) {
+  constructor(
+    private readonly skinning: SkinningSync<BabylonSkinnedMesh>,
+    /** The backend `skinning` draws with: a warm-up's draws are made by it too, so they are play's draws. */
+    private readonly draws: SkinnedDraws<BabylonSkinnedMesh>,
+  ) {
     this.drawing = {
       owns: (mesh) => this.skinning.owns(mesh as BabylonSkinnedMesh),
       meshes: (i, out) => {
@@ -201,7 +215,55 @@ class SkinningFeature implements BabylonFeature {
 
   describe(drawn: object): DrawnDescription | null {
     const r = this.skinning.rendererOf(drawn as BabylonSkinnedMesh);
-    return r ? { node: r.node, what: `"${r.node.name}" (skinned)` } : null;
+    if (!r) return null;
+    const skinned = warmSkinnedOf(r);
+    return { node: r.node, what: `"${r.node.name}" (skinned)`, ...(skinned ? { warm: { skinned } } : {}) };
+  }
+
+  /**
+   * ADR 0816 §4, ADR 0080: one warm item per distinct skinned draw of the content (`warmMeshKey`: materials that differ
+   * only in their values share shaders, but each material asset is drawn, as a MeshRenderer's warm mesh is).
+   */
+  warm(content: WarmContent): WarmItem[] {
+    const items: WarmItem[] = [];
+    const keys = new Set<string>();
+    for (const skinned of content.skinned ?? []) {
+      const key = `skinned|${warmMeshKey(skinned)}`;
+      if (keys.has(key)) continue;
+      keys.add(key);
+      items.push({ key, build: (at) => this.warmDraws(skinned, at.m) });
+    }
+    return items;
+  }
+
+  /**
+   * What a renderer with `item`'s data draws, made as its draws are (one per model mesh, level 0: a level's mesh shares
+   * the vertex buffers and materials, so its pipelines), placed by `matrix`. No palette and no dispatch: a pipeline
+   * doesn't depend on where the vertices are, and the draw's bounds are placed with it, in view. Null while its model
+   * loads (asked again later).
+   */
+  private warmDraws(item: WarmSkinnedMesh, matrix: ArrayLike<number>): WarmParts | null {
+    const sources = skinnedSourcesOf(item.mesh);
+    if (!sources) return null;
+    const draws = sources.map((s) => this.draws.create(s, `${WARM_PREFIX}skinned:${s.model.name}`));
+    const request = { mesh: item.mesh, material: item.material, materials: item.materials };
+    for (const d of draws) {
+      d.setEnabled(true);
+      d.setShadows(item.castShadows, item.receiveShadows);
+      d.setLayer(0);
+      d.setMaterials(request);
+      d.setWorldMatrix(matrix, 0);
+      d.setBounds(WARM_BOUNDS);
+    }
+    const meshes = draws.map((d) => d.mesh);
+    return {
+      meshes,
+      ...(item.castShadows ? { casters: meshes } : {}),
+      ready: () => meshes.every((m) => m.isReady(true)),
+      dispose: () => {
+        for (const d of draws) d.dispose();
+      },
+    };
   }
 
   loaded(): boolean {
@@ -213,6 +275,9 @@ class SkinningFeature implements BabylonFeature {
   }
 }
 
+/** A warm draw's bounds, in its own space (the warm-up's matrix shrinks them to a point in front of the camera). */
+const WARM_BOUNDS: Box6 = [-1, -1, -1, 1, 1, 1];
+
 /** Whether any view has a visibility result. */
 function anyResult(views: readonly FeatureView[]): boolean {
   for (let k = 0; k < views.length; k++) if (views[k]!.result) return true;
@@ -220,4 +285,7 @@ function anyResult(views: readonly FeatureView[]): boolean {
 }
 
 /** @internal Builds the feature from the renderer's shared services: matrices from the skeleton instances, meshes from the models. */
-export const createSkinningFeature: BabylonFeatureFactory = (host) => new SkinningFeature(new SkinningSync(new BabylonSkinnedMeshes({ scene: host.scene, materials: host.materials })));
+export const createSkinningFeature: BabylonFeatureFactory = (host) => {
+  const draws = new BabylonSkinnedMeshes({ scene: host.scene, materials: host.materials });
+  return new SkinningFeature(new SkinningSync(draws), draws);
+};

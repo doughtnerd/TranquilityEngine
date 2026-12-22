@@ -1,6 +1,6 @@
 # 0698. Shader warm-up has a loading speed and a background speed, a frame's draws wait for their pipelines, and shader preparation is shared across engines
 
-- **Status:** Accepted, amended by 0700 (a mesh's own LOD fade warms with the load; WebGL2 already skips a draw while its program links)
+- **Status:** Accepted, amended by 0700 (a mesh's own LOD fade warms with the load; WebGL2 already skips a draw while its program links) and 0816 (the warm-up draws again when the passes that draw meshes change)
 - **Date:** 2026-12-07
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

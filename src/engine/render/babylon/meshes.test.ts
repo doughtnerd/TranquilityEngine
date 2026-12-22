@@ -271,6 +271,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
   });
 
   it("gives each view the drawable of the level its result chose, and nothing hidden or LOD-culled", async () => {
+    picking = true; // an instance per renderer, which the editor's tools see (a game's thin batches: the ADR 0544 tests below)
     const camera = eye();
     const { renderer } = group("rock", 4);
     const s = await service();
@@ -443,6 +444,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
   });
 
   it("splits batches per level, every level's source on the model mesh's shared vertex buffers", async () => {
+    picking = true; // instances, whose sources are compared
     const camera = eye();
     group("a", 4);
     group("b", 2);
@@ -485,6 +487,24 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
         expect(m).not.toBeInstanceOf(InstancedMesh);
         return [drawnTriangles([m])[0], (m as Mesh).thinInstanceCount] as const;
       }).sort((a, b) => b[0] - a[0]);
+
+    it("is thin from the World's first sync with the stage and through a frame with no view: the mode doesn't follow the views (ADR 0816)", async () => {
+      const camera = eye();
+      group("a", 4);
+      group("b", 4);
+      const s = await service();
+      const instances = () => scene.meshes.filter((m) => m instanceof InstancedMesh).length;
+      const prepare = () => feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
+      frame(); // the first sync with the stage running: no view has been prepared yet
+      expect(instances()).toBe(0);
+      const first = passes(listOf(prepare(), 0));
+      frame();
+      // A frame with no camera (a cut between two): nothing draws, and nothing changes how the renderers will.
+      feature.prepareViews([], s.main);
+      frame();
+      expect(instances()).toBe(0);
+      expect(passes(listOf(prepare(), 0))).toEqual(first);
+    });
 
     it("has no Babylon object per renderer once levels apply, and a level switch makes none", async () => {
       const camera = eye();

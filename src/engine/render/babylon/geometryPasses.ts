@@ -98,7 +98,9 @@ export function addViewTargets(graph: FrameGraph, o: { index: number; size: Size
 export interface GeometryPasses {
   /** The object list its cull task reads (ADR 0542 §3): the scene's meshes, or the view's own, set each frame. */
   objects: FrameGraphObjectList;
-  /** What the cull task leaves: what every pass of the camera draws. */
+  /** The camera's cull task (ADR 0816 §5): what it leaves each time it runs is what every pass of the camera draws that frame. */
+  cull: FrameGraphCullObjectsTask;
+  /** What the cull task leaves (`cull.outputObjectList`), read by a pass when it runs, after the cull. */
   culled: FrameGraphObjectList;
   /** The geometry pass, or null when the plan has none. */
   geometry: FrameGraphGeometryRendererTask | null;
@@ -282,7 +284,7 @@ export function addGeometryPasses(
         geometryVelocityTexture: geometry.geometryVelocityTexture,
       }
     : null;
-  return { objects, culled: cull.outputObjectList, geometry, behind, depthDrawn, surface };
+  return { objects, cull, culled: cull.outputObjectList, geometry, behind, depthDrawn, surface };
 }
 
 /**

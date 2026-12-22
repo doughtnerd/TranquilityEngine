@@ -14,6 +14,9 @@
  * ADR 0733: a caster whose shadow can't fall in the camera's view is left out too, as Unreal culls whole-scene shadow
  * casters by the view frustum drawn out towards the light. A cascade's box holds a ball around its part of the view, so most
  * of it is beside or behind the camera.
+ *
+ * ADR 0816 §3: none of these applies to a warm-up draw (`warmDraws.ts`): every cascade lists it, so its shadow-depth
+ * pipeline is made with the rest, wherever the camera stood and however small it's drawn.
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { Frustum } from "@babylonjs/core/Maths/math.frustum.js";
@@ -22,6 +25,7 @@ import type { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { CasterSize } from "../visibility/casterCulling";
 import type { Sink } from "./refill";
+import { isWarmDraw } from "./warmDraws";
 
 export type { CasterSize } from "../visibility/casterCulling";
 
@@ -130,7 +134,8 @@ export function casterListId(): number {
  * call; null: more than one camera reads the map). `split` (ADR 0741) says which casters the list is for, which meshes
  * move, and where the boxes of the moving ones it lists go. `clustered` (read each call; ADR 0781 §7) says whether the
  * scene's cluster casters are drawn into this map, whose instances' classic casters the expander then leaves out: only
- * a cascaded map's, never a plain directional one's.
+ * a cascaded map's, never a plain directional one's. A warm-up draw is listed whatever the box, `size` and `view`
+ * (ADR 0816 §3).
  */
 export function cascadeCasterList(transformOf: (layer: number) => Matrix | null, expander: () => CascadeExpander | null = () => null, size: () => CasterSize | null = () => null, view: () => ShadowedView | null = () => null, split: CasterSplit | null = null, clustered: (() => boolean) | null = null): CustomRenderList {
   const id = casterListId();
@@ -164,7 +169,8 @@ export function cascadeCasterList(transformOf: (layer: number) => Matrix | null,
       const b = mesh.getBoundingInfo().boundingBox;
       const lo = b.minimumWorld, hi = b.maximumWorld;
       box[0] = lo.x; box[1] = lo.y; box[2] = lo.z; box[3] = hi.x; box[4] = hi.y; box[5] = hi.z;
-      if (!aabbInPlanes(box, tested) || (small && !bigEnough(box, small))) continue;
+      // Asked last, of a caster the tests leave out: one comparison while no warm-up draw exists.
+      if ((!aabbInPlanes(box, tested) || (small && !bigEnough(box, small))) && !isWarmDraw(mesh)) continue;
       casters.push(mesh);
       boxes?.push(...box);
     }

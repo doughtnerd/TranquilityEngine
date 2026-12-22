@@ -112,6 +112,29 @@ describe("pipeline readiness (ADR 0080, 0120, 0240)", () => {
     expect(warmMeshes()).toHaveLength(0); // once per change
   });
 
+  it("warms everything again when the passes that draw meshes change, once, and not for the first ones (ADR 0816 §6)", async () => {
+    readiness.meshPasses("geometry(depth) render"); // the first frame's: nothing was drawn under others
+    void readiness.warm([CUBE]);
+    await drawUntilWarmed();
+    readiness.meshPasses("geometry(depth) render");
+    readiness.beforeFrame(camera, []);
+    expect(warmMeshes()).toHaveLength(0);
+    readiness.meshPasses("geometry(depth,normals) dbuffer render"); // the scene's first decal: the geometry pass gains a target
+    readiness.beforeFrame(camera, []);
+    expect(warmMeshes()).toHaveLength(1);
+    await drawUntilWarmed();
+    readiness.meshPasses("geometry(depth,normals) dbuffer render");
+    readiness.beforeFrame(camera, []);
+    expect(warmMeshes()).toHaveLength(0);
+    // A tier change warms everything again by itself: its passes aren't a second reason.
+    Graphics.quality = "High";
+    readiness.beforeFrame(camera, []);
+    await drawUntilWarmed();
+    readiness.meshPasses("geometry(depth,normals,velocity) render");
+    readiness.beforeFrame(camera, []);
+    expect(warmMeshes()).toHaveLength(0);
+  });
+
   it("warms again when more probes have captured, not for the same count", async () => {
     void readiness.warm([CUBE]);
     await drawUntilWarmed();

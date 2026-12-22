@@ -36,7 +36,7 @@ function byScene(records: readonly SceneWarmRecord[]): Map<string, WarmRecord> {
   return out;
 }
 
-const hasItems = (r: WarmRecord) => r.meshes.length > 0 || r.effects.length > 0 || r.worldUI;
+const hasItems = (r: WarmRecord) => r.meshes.length > 0 || r.effects.length > 0 || r.worldUI || !!r.skinned?.length;
 
 /**
  * Merge what play recorded into each played scene's warm file (deduped, items whose files are gone dropped) and write

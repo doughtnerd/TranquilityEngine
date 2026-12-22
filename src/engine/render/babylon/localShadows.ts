@@ -28,6 +28,13 @@
  * sources without them, ADR 0542 §3). Where still cluster casters came or went, and where moving ones stand, count as
  * the classic casters' changes and movers do. A frame that can't have a culling view for every face it draws draws the
  * map classic.
+ *
+ * ADR 0816 §3: a warm-up draw (`warmDraws.ts`) is drawn into every face of every map, whatever the light reaches, so its
+ * shadow-depth pipeline for each kind of light is made while the warm-up runs and not when a caster first comes within
+ * reach. Where the light's own tests leave it out it can't cover a texel, so it is no part of what a face keeps: a
+ * face drawn this frame lists it with its casters, and a face that keeps what it drew lists the frame's warm-up draws
+ * alone and isn't cleared. Where the tests pass it counts as any caster (the face is drawn again when it goes). It is
+ * never a mover.
  */
 import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -42,6 +49,7 @@ import type { EventState } from "@babylonjs/core/Misc/observable.js";
 import { CubeFaceCopy } from "./cubeFaceCopy";
 import { Refill } from "./refill";
 import { casterListId, type CascadeExpander } from "./shadowCulling";
+import { isWarmDraw } from "./warmDraws";
 
 /** Each mesh's thin-instance version: bumped whenever its instance buffers are rewritten. */
 const thinVersions = new WeakMap<AbstractMesh, number>();
@@ -180,12 +188,17 @@ class MapState {
   readonly reach = new Float64Array(11);
   /** What the expander hands for one caster, after a first slot that stays (see its use). */
   readonly substitute: (AbstractMesh | null)[] = [null];
+  /** The frame's warm-up draws (ADR 0816 §3): what a face that keeps what it drew still lists, over it. */
+  readonly warm = new Refill<AbstractMesh>();
 
-  /** The map's `getCustomRenderList`: what the face draws in this render, else nothing. */
+  /**
+   * The map's `getCustomRenderList`: what the face draws in this render. A face that keeps what it drew lists nothing
+   * but the frame's warm-up draws (with its static casters' render; none on most frames).
+   */
   readonly list = (face: number): AbstractMesh[] => {
     this.face = face;
     if (this.mode === Mode.Movers) return this.drawMovers[face] ? this.movers[face]!.items : KEEP;
-    return this.drawStatic[face] ? this.statics[face]!.items : KEEP;
+    return this.drawStatic[face] ? this.statics[face]!.items : this.warm.items;
   };
 
   /**
@@ -273,10 +286,11 @@ class MapState {
       return;
     }
     const scene = this.map!.getScene()!;
-    if (this.anyStatic) {
+    // Warm-up draws go with the static casters' render (no blend: the pipeline a face's first whole draw needs).
+    if (this.anyStatic || this.warm.count > 0) {
       this.mode = Mode.Static;
       render(...args);
-      this.fillCache();
+      if (this.anyStatic) this.fillCache();
       scene.incrementRenderId();
       scene.resetCachedMaterial();
     }
@@ -340,7 +354,10 @@ const states = new WeakMap<ShadowGenerator, MapState>();
  */
 export class LocalCasters {
   readonly meshes: AbstractMesh[] = [];
-  /** Per mesh: its sphere's centre and radius, its id, matrix flag and instance version, and whether it is animated. */
+  /**
+   * Per mesh: its sphere's centre and radius, its id, matrix flag and instance version, whether it is animated, and
+   * whether it is a warm-up draw (ADR 0816 §3: asked once a frame here, not once a light).
+   */
   numbers = new Float64Array(CASTER_NUMBERS * 64);
 
   /**
@@ -366,6 +383,7 @@ export class LocalCasters {
       n[o + 5] = mesh.getWorldMatrix().updateFlag;
       n[o + 6] = thinInstancesVersion(mesh);
       n[o + 7] = mesh.skeleton || mesh.morphTargetManager ? 1 : 0;
+      n[o + 8] = isWarmDraw(mesh) ? 1 : 0;
       o += CASTER_NUMBERS;
       if (kept < meshes.length) meshes[kept] = mesh;
       else meshes.push(mesh);
@@ -375,7 +393,7 @@ export class LocalCasters {
     return this;
   }
 }
-const CASTER_NUMBERS = 8;
+const CASTER_NUMBERS = 9;
 
 /**
  * This frame's casters for a point or spot light's map, and whether it must be drawn: false when every face would draw
@@ -383,7 +401,8 @@ const CASTER_NUMBERS = 8;
  * face can see, and nothing for a face that keeps what it drew (ADR 0711), which isn't cleared either. `drawAll` draws
  * every face (the warm-up compiles the shadow-depth variants of every caster). `clusters` (ADR 0781 wave 5): the scene's
  * cluster casters, drawn into the map when they can be, the casters that `expander` stands for then without the
- * instances that cast through them.
+ * instances that cast through them. Warm-up draws among `casters` are listed in every face whatever the light reaches
+ * (ADR 0816 §3), and the map is drawn while there are any.
  */
 export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight, casters: LocalCasters, drawAll = false, clusters: LocalShadowClusters | null = null, expander: CascadeExpander | null = null): boolean {
   // A directional light's map follows the camera: it's drawn every frame, its casters as Babylon chooses.
@@ -471,6 +490,7 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
       state.drawStatic[f] = refill || (clustered && (missed & (1 << f)) !== 0);
       state.drawMovers[f] = false;
     }
+    state.warm.begin();
     // The casters the expander stands for, without the instances drawn through clusters (one list for every light).
     if (clustered && expander) expander.begin(listId, 0, "all", NO_PLANES, null, null, true);
 
@@ -480,18 +500,28 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
       const reachR = range + r;
       const dx = numbers[o]! - p.x, dy = numbers[o + 1]! - p.y, dz = numbers[o + 2]! - p.z;
       const d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 > reachR * reachR) continue;
+      // ADR 0816 §3: a warm-up draw goes on where the light's tests leave it out (`reached` false), into every face.
+      const warm = numbers[o + 8] === 1;
+      let reached = true;
+      if (d2 > reachR * reachR) {
+        if (!warm) continue;
+        reached = false;
+      }
       // Fractional numbers handed to a call V8 doesn't inline are boxed (W1-A): the cone and face tests are written out here.
-      if (cosHalf > -1) {
+      if (reached && cosHalf > -1) {
         // Whether the sphere reaches into the cone along unit axis `a` with half angle θ (its sine and cosine): the
         // sphere's centre is within θ plus its angular radius, or the apex is inside it.
         const dist = Math.sqrt(d2);
         const along = dx * ax + dy * ay + dz * az; // distance along the axis
         const across = Math.sqrt(Math.max(0, dist * dist - along * along)); // distance from the axis
         // Rotate the centre by -θ in the (along, across) plane: its distance outside the cone's side, as a signed distance.
-        if (dist > r && across * cosHalf - along * sinHalf > r) continue;
+        if (dist > r && across * cosHalf - along * sinHalf > r) {
+          if (!warm) continue;
+          reached = false;
+        }
       }
       const mesh = casters.meshes[i]!;
+      if (warm) state.warm.push(mesh);
       const id = numbers[o + 4]!, flag = numbers[o + 5]!, thin = numbers[o + 6]!, animated = numbers[o + 7] === 1;
       // Drawn as itself, or (its instances casting through clusters left out) as the expander's source for it, or not at all.
       let drawn: AbstractMesh | null = mesh;
@@ -504,7 +534,8 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
         version = expander.clusterVersion(mesh);
       }
       let mover = false;
-      if (splittable) {
+      // A warm-up draw is no mover: gone in a few frames, it mustn't make a map keep a cache of its static casters.
+      if (splittable && !warm) {
         let motion = state.motion.get(mesh);
         // Never moved: as long ago as settling takes (a small integer; a -Infinity field was loaded boxed while unoptimised).
         if (!motion) state.motion.set(mesh, (motion = { flag, thin, frame: state.frame - SETTLE_FRAMES }));
@@ -518,13 +549,20 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
         mover = split && moving;
       }
       for (let f = 0; f < faces; f++) {
-        if (cube) {
+        let inFace = reached;
+        if (inFace && cube) {
           // Whether the sphere reaches into the face looking along axis `k` with `sign`, whose frustum's sides are
           // `faceHalf` from its axis: it is within `r` of the inner side of each of the face's four side planes.
           const k = state.axis[f]!;
           const along = state.sign[f]! * (k === 0 ? dx : k === 1 ? dy : dz);
           const u = Math.abs(k === 0 ? dy : dx), v = Math.abs(k === 2 ? dy : dz);
-          if (u * faceCos - along * faceSin > r || v * faceCos - along * faceSin > r) continue;
+          inFace = !(u * faceCos - along * faceSin > r || v * faceCos - along * faceSin > r);
+        }
+        if (!inFace) {
+          // Only a warm-up draw gets this far: drawn with the face when the face draws, never one of its keys (it covers
+          // no texel here, so the face is the same with it and without).
+          if (warm) state.statics[f]!.push(mesh);
+          continue;
         }
         if (mover) {
           if (drawn) state.movers[f]!.push(drawn);
@@ -568,8 +606,9 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
       // A face that doesn't split draws its cluster movers with the rest, and once more after they left.
       if (!split && clustered && (clusterMoved || state.hadClusterMovers[f]!)) state.drawStatic[f] = true;
     }
-    // Blurred exponential maps blur the whole cube after it draws, so a face kept as it was would be blurred again.
-    let anyStatic = false;
+    // Blurred exponential maps blur the whole cube after it draws, so a face kept as it was would be blurred again
+    // (the map draws for the frame's warm-up draws too).
+    let anyStatic = state.warm.count > 0;
     for (let f = 0; f < faces; f++) anyStatic ||= state.drawStatic[f]!;
     if (anyStatic && (generator.useBlurExponentialShadowMap || generator.useBlurCloseExponentialShadowMap)) state.drawStatic.fill(true);
     if (!clustered) break;
@@ -589,12 +628,14 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
     anyStatic ||= state.drawStatic[f]!;
     anyMovers ||= state.drawMovers[f]!;
   }
+  state.warm.end();
   state.clusters = clustered ? clusters : null;
   state.anyStatic = anyStatic;
   state.anyMovers = anyMovers;
   state.next = state.keys;
   state.keys = next;
-  return anyStatic || anyMovers;
+  // Warm-up draws are drawn over a map that keeps every face.
+  return anyStatic || anyMovers || state.warm.count > 0;
 }
 
 /** Planes for the expander's local list: none, every caster reaches it (the light's own tests choose). */

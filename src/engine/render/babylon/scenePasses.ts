@@ -137,13 +137,25 @@ export interface ScenePasses {
   prepass: FrameGraphObjectRendererTask | null;
 }
 
+/**
+ * A view's cull task as its passes take it (Babylon's `FrameGraphCullObjectsTask`, or a view's own): the list it leaves
+ * each time it runs, and the task itself, which says when it has run.
+ */
+export type ViewCullTask = FrameGraphTask & {
+  /** What it left the last time it ran. Until it first runs, what Babylon's `record()` put there: the list it culls. */
+  readonly outputObjectList: FrameGraphObjectList;
+};
+
 export interface ScenePassOptions {
   index: number;
   camera: TargetCamera;
   /** The camera's colour and depth targets, cleared. */
   clear: FrameGraphClearTextureTask;
-  /** What the camera's cull task leaves. */
-  objects: FrameGraphObjectList;
+  /**
+   * The camera's cull task (ADR 0816 §5): every pass here draws from what it leaves this frame, the render pass from the
+   * list itself and the later passes of a split one from lists made of it each time it has run.
+   */
+  cull: ViewCullTask;
   shadowGenerators: FrameGraphShadowGeneratorTask[];
   /** The depth buffer the passes test and write: `clear`'s own, or the geometry pass's, already drawn (ADR 0743); null: none. */
   depth: FrameGraphTextureHandle | null;
@@ -207,7 +219,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   render.targetTexture = before ? before.outputTexture : clear.outputTexture;
   if (o.depth !== null) render.depthTexture = before ? before.outputDepthTexture : o.depth;
   render.camera = camera;
-  render.objectList = o.objects;
+  render.objectList = o.cull.outputObjectList;
   render.shadowGenerators = o.shadowGenerators;
   render.isMainObjectRenderer = i === 0;
   render.forceLayerMaskCheck = true; // editor-only meshes (EDITOR_LAYER_MASK) show to editor cameras only
@@ -228,7 +240,7 @@ export function addScenePasses(graph: FrameGraph, scene: Scene, o: ScenePassOpti
   render.renderTransparentMeshes = false;
   render.renderParticles = false;
   releaseUndrawn(render);
-  const lists = new QueueLists(scene, o.objects);
+  const lists = new QueueLists(scene, o.cull);
   const decals = o.decals ? addDecalPass(graph, scene, o, render, lists) : null;
   o.splitTransparent?.(render.outputTexture, render);
   const sceneColor = o.transmissive || o.copyEveryFrame ? addSceneColorCopy(graph, i, render, lists, !!o.copyEveryFrame, !!o.transmissive) : null;
@@ -363,14 +375,21 @@ const BLENDED_BITS = queueBit("transmissive") | queueBit("transparent");
 const TRANSMISSIVE_BIT = queueBit("transmissive");
 
 /**
- * ADR 0732, 0779 §2: what a split render pass's later passes draw from the camera's culled list (`source`): the meshes
- * with a decal draw (the decal pass) and those with a blended draw (the transparent pass; Babylon readies and sorts every
- * mesh of a pass's list before it skips the opaque ones: in the tech demo over a thousand, for fifty draws), and whether
- * a transmissive draw is in view (the scene colour copy). Filled once a frame, when the first of them is read, into
- * arrays kept from frame to frame: nothing allocated per frame.
+ * ADR 0732, 0779 §2: what a split render pass's later passes draw from the camera's culled list: the meshes with a decal
+ * draw (the decal pass) and those with a blended draw (the transparent pass; Babylon readies and sorts every mesh of a
+ * pass's list before it skips the opaque ones: in the tech demo over a thousand, for fifty draws), and whether a
+ * transmissive draw is in view (the scene colour copy).
+ *
+ * ADR 0816 §5: made each time the camera's cull task has run, from what it left, so a pass that runs after the cull
+ * draws from the cull of its own frame. Reading a list makes nothing: Babylon reads every object renderer's list at the
+ * top of `scene.render()`, before the graph runs (`FrameGraph.findMainObjectRenderer`, looking for the main camera).
+ * Made on a read, the lists came from the cull of the frame before, and in a new graph's first frame from the whole
+ * scene (what the cull task holds until it first runs): a second camera waking drew, and compiled for its projection,
+ * every blended mesh of the scene. Before the cull first runs the lists are empty and nothing is transmissive.
+ *
+ * The arrays are kept from frame to frame: nothing allocated per frame.
  */
 class QueueLists {
-  private frame = -1;
   private readonly blendedMeshes: AbstractMesh[] = [];
   private readonly decalMeshes: AbstractMesh[] = [];
   private transmits = false;
@@ -379,14 +398,11 @@ class QueueLists {
 
   constructor(
     private readonly scene: Scene,
-    private readonly source: FrameGraphObjectList,
+    cull: ViewCullTask,
   ) {
-    const lists = this;
+    const source = cull.outputObjectList;
     this.blended = {
-      get meshes() {
-        lists.fill();
-        return lists.blendedMeshes;
-      },
+      meshes: this.blendedMeshes,
       get particleSystems() {
         return source.particleSystems;
       },
@@ -394,32 +410,24 @@ class QueueLists {
         return source.spriteManagers;
       },
     } as FrameGraphObjectList;
-    this.decals = {
-      get meshes() {
-        lists.fill();
-        return lists.decalMeshes;
-      },
-      particleSystems: null,
-    } as unknown as FrameGraphObjectList;
+    this.decals = { meshes: this.decalMeshes, particleSystems: null } as unknown as FrameGraphObjectList;
+    cull.onAfterTaskExecute.add(() => this.fill(source.meshes));
   }
 
-  /** Whether a transmissive draw is in view this frame. */
+  /** Whether a transmissive draw was in view when the camera's cull last ran. */
   get transmissive(): boolean {
-    this.fill();
     return this.transmits;
   }
 
-  private fill(): void {
-    const frame = this.scene.getFrameId();
-    if (frame === this.frame) return;
-    this.frame = frame;
+  /** From `culled`, what the cull task left (null, Babylon's "no list": it culled nothing out of the scene's meshes). */
+  private fill(culled: AbstractMesh[] | null): void {
     // Written by index, never `push`: the passes' object renderers watch these lists (Babylon's `_ObserveArray`), and a
     // `push` into an empty one marks every submesh of the scene light-dirty, so every draw worked out its defines again.
     const blended = this.blendedMeshes;
     const decals = this.decalMeshes;
     let b = 0, d = 0;
     this.transmits = false;
-    const meshes = this.source.meshes ?? this.scene.meshes;
+    const meshes = culled ?? this.scene.meshes;
     for (let k = 0; k < meshes.length; k++) {
       const mesh = meshes[k]!;
       const bits = meshQueues(mesh);

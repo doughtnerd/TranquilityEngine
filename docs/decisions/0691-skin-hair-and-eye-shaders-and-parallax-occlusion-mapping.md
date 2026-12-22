@@ -1,6 +1,6 @@
 # 0691. Materials get skin (screen-space subsurface scattering), hair and eye shaders, and parallax occlusion mapping
 
-- **Status:** Accepted, amended by 0699 (§2: the subsurface targets while the scene has skin; the blur while it's in view) and 0767 (skin's translucency adds only light from behind; hair's prepass turns depth writes off on the engine, not the material)
+- **Status:** Accepted, amended by 0699 (§2: the subsurface targets while the scene has skin; the blur while it's in view) and 0767 (skin's translucency adds only light from behind; hair's prepass turns depth writes off on the engine, not the material) and 0816 (the subsurface and hair prepass warm-up calls became one rule: the mesh passes changed)
 - **Date:** 2026-12-07
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

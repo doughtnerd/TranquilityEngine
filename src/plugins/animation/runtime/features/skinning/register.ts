@@ -7,8 +7,18 @@ import type { RuntimePluginContext } from "../../../../runtimeContext";
 import { SkinnedMeshRenderer } from "../../components/SkinnedMeshRenderer";
 import type { AnimationIntegrations } from "../../registration";
 
-/** @internal Content phase, after the meshes (a frame's casters include both). */
-export const SKINNING_SPEC: RenderFeatureSpec = { name: "skinning", phase: "content", types: [SkinnedMeshRenderer], lazy: true, after: ["meshes"] };
+/**
+ * @internal Content phase, after the meshes (a frame's casters include both). ADR 0816 §4: a warm-up of content with
+ * skinned meshes loads the feature, which draws them as play does (`renderFeature.ts` `warm`).
+ */
+export const SKINNING_SPEC: RenderFeatureSpec = {
+  name: "skinning",
+  phase: "content",
+  types: [SkinnedMeshRenderer],
+  lazy: true,
+  after: ["meshes"],
+  warms: (content) => !!content.skinned?.length,
+};
 
 /** @internal */
 export function registerSkinning(context: RuntimePluginContext, _on: AnimationIntegrations): void {

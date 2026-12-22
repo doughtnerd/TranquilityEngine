@@ -1,6 +1,6 @@
 # 0542. Meshes get LOD levels generated at import, chosen per camera by an `LODGroup`, with dithered crossfade
 
-- **Status:** Accepted (owner, 2026-11-28, after the RFC round); amended by 0544 (auto batches draw through per-pass thin buffers while levels are applied), 0776 (a node-space mesh's levels, bounds and errors move into node space with it), 0770 (a baked octahedral impostor is the level after the last mesh level)
+- **Status:** Accepted (owner, 2026-11-28, after the RFC round); amended by 0544 (auto batches draw through per-pass thin buffers while levels are applied), 0776 (a node-space mesh's levels, bounds and errors move into node space with it), 0770 (a baked octahedral impostor is the level after the last mesh level) and 0816 (renderers batch per view while the World runs the visibility stage, not while a view was prepared)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

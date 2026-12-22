@@ -281,7 +281,7 @@ async function prepareAssets(world: World, files: readonly string[], warm: WarmS
   const all = new Set<string>();
   for (const f of files) for (const r of collectAssetRefs(f)) all.add(splitSpriteRef(r).path);
   // As `collectAssetRefs` gives them: without `asset:`.
-  for (const m of warm.meshes) {
+  for (const m of [...warm.meshes, ...(warm.skinned ?? [])]) {
     if (m.mesh) all.add(splitSpriteRef(normalizeAssetPath(m.mesh)).path);
     if (m.material) all.add(splitSpriteRef(normalizeAssetPath(m.material)).path);
     for (const slot of m.materials ?? []) if (slot) all.add(splitSpriteRef(normalizeAssetPath(slot)).path);

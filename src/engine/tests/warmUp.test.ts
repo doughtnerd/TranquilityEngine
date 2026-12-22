@@ -17,7 +17,7 @@ import { Assets } from "../index";
 import { effectClock, PipelineWarmer, WARM_PREFIX } from "../render/babylon/warmUp";
 import { nextBatchSize } from "../render/batchSize";
 import { projectScriptAssetRefs, scriptAssetRefs } from "../scene/scriptAssetRefs";
-import { _setScriptAssetRefs, warmSet } from "../scene/warmUp";
+import { _setScriptAssetRefs, warmSet, warmSetEmpty } from "../scene/warmUp";
 import { loadMeshes, materialSlots } from "../scene/models";
 import { modelBaseMaterial } from "../render/babylon/modelMaterials";
 import { modelSubMeshes } from "../render/babylon/modelVertices";
@@ -121,6 +121,69 @@ describe("the warm set (ADR 0080)", () => {
     expect(lamps).toHaveLength(2); // the slot material makes it another mesh to warm
     expect(lamps.find((m) => m.materials)!.materials).toEqual(["", "asset:materials/rock.material.json"]);
     expect(lamps.filter((m) => !m.materials)).toHaveLength(1); // empty slots follow `material`
+  });
+
+  describe("skinned meshes and instance overrides (ADR 0816 §4)", () => {
+    const skinned = (data: Record<string, unknown>) => ({ type: "engine.SkinnedMeshRenderer", data });
+    const BODY = "asset:models/folk.glb#Body";
+    beforeEach(() => {
+      Assets.addSource(
+        Assets.fromObject({
+          "scenes/town.scene.json": {
+            format: "myco.scene@1",
+            nodes: [
+              {
+                id: "tobias",
+                name: "Tobias",
+                prefab: "prefabs/folk.prefab.json",
+                overrides: [
+                  { target: ["body"], component: "engine.SkinnedMeshRenderer", field: "material", value: "asset:materials/glow.material.json" },
+                  { target: ["hat"], component: "engine.MeshRenderer", field: "material", value: "asset:materials/splash.material.json" },
+                ],
+              },
+              { id: "anna", name: "Anna", prefab: "prefabs/folk.prefab.json" },
+              { id: "ben", name: "Ben", prefab: "prefabs/folk.prefab.json" },
+              { id: "ghost", name: "Ghost", components: [skinned({ mesh: BODY, materials: ["", "asset:materials/rock.material.json"], castShadows: false, receiveShadows: false })] },
+              { id: "empty", name: "No mesh yet", components: [skinned({})] },
+            ],
+          },
+          "prefabs/folk.prefab.json": {
+            format: "myco.scene@1",
+            nodes: [
+              { id: "figure", name: "Folk", components: [{ type: "engine.Skeleton", data: { skeleton: "asset:models/folk.glb#Skeleton" } }] },
+              { id: "body", name: "Body", parent: "figure", components: [skinned({ mesh: BODY, material: "asset:materials/rock.material.json" })] },
+              { id: "hat", name: "Hat", parent: "figure", components: [renderer({ mesh: "builtin:cone", material: "asset:materials/rock.material.json" })] },
+            ],
+          },
+        }),
+      );
+    });
+
+    it("warms a MeshRenderer with the material a prefab instance's override sets, beside the prefab's own", () => {
+      const hats = warmSet("scenes/town.scene.json").meshes.filter((m) => m.mesh === "builtin:cone");
+      expect(hats.map((m) => m.material).sort()).toEqual(["asset:materials/rock.material.json", "asset:materials/splash.material.json"]);
+    });
+
+    it("takes each SkinnedMeshRenderer's saved data, once per distinct draw, with the material an instance's override sets", () => {
+      const set = warmSet("scenes/town.scene.json");
+      expect(set.skinned).toEqual([
+        { mesh: BODY, material: "asset:materials/glow.material.json", castShadows: true, receiveShadows: true }, // Tobias: the override's material
+        { mesh: BODY, material: "asset:materials/rock.material.json", castShadows: true, receiveShadows: true }, // Anna and Ben: the prefab's, once
+        { mesh: BODY, material: "", materials: ["", "asset:materials/rock.material.json"], castShadows: false, receiveShadows: false },
+      ]);
+      expect(set.meshes.some((m) => m.mesh === BODY)).toBe(false); // not drawn as a MeshRenderer draws it: another vertex layout
+    });
+
+    it("warms a prefab's skinned meshes when the prefab is preloaded, and has nothing skinned without any", () => {
+      expect(warmSet(null, ["prefabs/folk.prefab.json"]).skinned).toEqual([{ mesh: BODY, material: "asset:materials/rock.material.json", castShadows: true, receiveShadows: true }]);
+      expect(warmSet("scenes/main.scene.json").skinned).toBeUndefined();
+    });
+
+    it("counts a set with only skinned meshes as something to draw", () => {
+      const only = { meshes: [], effects: [], worldUI: false };
+      expect(warmSetEmpty(only)).toBe(true);
+      expect(warmSetEmpty({ ...only, skinned: [{ mesh: BODY, material: "", castShadows: true, receiveShadows: true }] })).toBe(false);
+    });
   });
 
   it("warms a lightmapped renderer in its bake's variant at each atlas's scale, part of the shader (ADR 0690 §7)", () => {

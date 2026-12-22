@@ -8,7 +8,8 @@
  * target formats and sample count, blend, depth and cull (`webgpuCacheRenderPipeline.js`). Compiling an
  * effect alone (`forceCompilationAsync`) doesn't make the pipeline. So each warm mesh is drawn for real,
  * in the frame graph's own passes (main, geometry, shadows when it casts them), scaled to nothing just in
- * front of the view camera: it passes culling and is drawn, but covers no pixel.
+ * front of the view camera: it passes culling and is drawn, but covers no pixel. Each is marked a warm-up draw
+ * (`warmDraws.ts`, ADR 0816 §3): a pass that culls by more than the view (a shadow map's casters) draws it anyway.
  *
  * Besides MeshRenderers' meshes it draws what the renderer builds for other content (`WarmCustom`):
  * a particle effect's draws holding one particle each, a world-space UI canvas's plane, a terrain detail kind's meshes
@@ -51,6 +52,7 @@ import { onDefaultLayer } from "./layerMasks";
 import { impostorMaterial } from "./impostorMaterial";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 import { drawBlends } from "./queues";
+import { markWarmDraw } from "./warmDraws";
 import type { MaterialInstancing } from "../../scene/material";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
 import { normalizeAssetPath } from "../../scene/assetPath";
@@ -444,8 +446,14 @@ export class PipelineWarmer {
         }
         this.retries.delete(w);
         b.items++;
-        for (const m of parts.meshes) this.own(m, "_draw");
-        if (parts.casters) b.casters.push(...parts.casters);
+        for (const m of parts.meshes) {
+          this.own(m, "_draw");
+          markWarmDraw(m);
+        }
+        if (parts.casters) {
+          for (const c of parts.casters) markWarmDraw(c);
+          b.casters.push(...parts.casters);
+        }
         b.parts.push(parts);
         taken += Math.max(1, parts.meshes.length);
         continue;
@@ -483,6 +491,7 @@ export class PipelineWarmer {
         const lightmap = w.lightmapped && !card && canLightmap(material) ? warmLightmapAtlas(w.lightmapped, w.lightmapScale) : null;
         // Instances and thin instances draw through their source's `_draw` too.
         this.own(mesh, "_draw");
+        markWarmDraw(mesh);
         b.meshes.push(mesh);
         taken++; // counted in Babylon meshes: a model of many parts, or a blend copy, is several draws and effects
         // Drawn as the scene draws it (ADR 0108): an instance of a hidden source, a thin instance, or plain.
@@ -492,6 +501,7 @@ export class PipelineWarmer {
           if (lightmap) markLightmapSource(mesh, lightmap);
           const instance = mesh.createInstance(`${mesh.name}:instance`);
           instance.isPickable = false;
+          markWarmDraw(instance);
           onDefaultLayer(instance);
           instance.freezeWorldMatrix(this.matrix.clone());
           if (lightmap) setLightmapST(instance, [1, 1, 0, 0]);

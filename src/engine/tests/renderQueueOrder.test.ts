@@ -9,7 +9,7 @@
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
-import { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
+import { FrameGraphCullObjectsTask } from "@babylonjs/core/FrameGraph/Tasks/Misc/cullObjectsTask.js";
 import type { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
@@ -42,13 +42,14 @@ function setup(options: Partial<ScenePassOptions> = {}) {
     added.push(task.name);
     addTask(task);
   };
-  const objects = new FrameGraphObjectList();
+  const cull = new FrameGraphCullObjectsTask("cull", graph, scene);
+  const objects = cull.outputObjectList; // what the cull leaves: every mesh (its pass can't run here)
   objects.meshes = scene.meshes;
   objects.particleSystems = [];
   const plan = planCameraPasses(null);
   const { clear } = addViewTargets(graph, { index: 0, size: { width: 4, height: 4 }, plan, samples: 1, depth: true, overdraw: false });
   added.length = 0;
-  const passes = addScenePasses(graph, scene, { index: 0, camera, clear, depth: clear.outputDepthTexture, objects, shadowGenerators: [], reads: [], beforeDraw: () => {}, splitTransparent: null, diffuse: null, prepass: null, ...options });
+  const passes = addScenePasses(graph, scene, { index: 0, camera, clear, depth: clear.outputDepthTexture, cull, shadowGenerators: [], reads: [], beforeDraw: () => {}, splitTransparent: null, diffuse: null, prepass: null, ...options });
   const drawn: AbstractMesh[] = [];
   const watched = new Set<AbstractMesh>();
   const watch = (mesh: Mesh): void => {
@@ -73,6 +74,7 @@ function setup(options: Partial<ScenePassOptions> = {}) {
     for (let tries = 0; tries < 200; tries++) {
       drawn.length = 0;
       engine.beginFrame();
+      cull.onAfterTaskExecute.notifyObservers(cull); // the camera's cull has run: a split pass's queue lists are made from what it left
       run(renderer, meshes());
       engine.endFrame();
       if (drawn.length >= expected) return drawn.map((m) => m.name);

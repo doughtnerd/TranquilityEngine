@@ -36,6 +36,13 @@ describe("saving play's warm-up records (ADR 0616 §3)", () => {
     expect(await saveWarmRecords(project, [{ scene: SCENE, record: { meshes: [cube], effects: [], worldUI: false } }])).toEqual([]);
   });
 
+  it("writes a file for a scene whose only missed items are skinned meshes (ADR 0816 §4)", async () => {
+    const { project, fs } = await openTestProject(baseFiles);
+    const body = { mesh: "asset:models/flag.obj#Buoy", material: "asset:materials/red.material.json", castShadows: true, receiveShadows: true };
+    expect(await saveWarmRecords(project, [{ scene: SCENE, record: { meshes: [], effects: [], worldUI: false, skinned: [body] } }, { scene: SCENE, record: { meshes: [], effects: [], worldUI: false, skinned: [{ ...body }] } }])).toEqual([WARM]);
+    expect(JSON.parse(fs.files.get(joinPath(ROOT, WARM)) as string)).toEqual({ format: "myco.warm@1", meshes: [], effects: [], worldUI: false, skinned: [body] });
+  });
+
   it("makes no file for a scene that only has phase times, or in a project that can't save", async () => {
     const { project } = await openTestProject(baseFiles);
     expect(await saveWarmRecords(project, [{ scene: SCENE, record: { meshes: [], effects: [], worldUI: false, phases: { assets: 10 } } }])).toEqual([]);

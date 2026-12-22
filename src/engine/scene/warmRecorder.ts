@@ -13,10 +13,11 @@ import { _observeWorldLifecycle, type LoadTicket } from "../core/worldLifecycle"
 import { normalizeAssetPath } from "./assetPath";
 import { SceneInstance } from "./SceneLoader";
 import { warmMeshKey, type WarmMiss, type WarmPhases, type WarmRecord } from "./warmRecording";
-import type { WarmMesh } from "./warmUp";
+import type { WarmMesh, WarmSkinnedMesh } from "./warmUp";
 
 interface SceneItems {
   meshes: Map<string, WarmMesh>;
+  skinned: Map<string, WarmSkinnedMesh>;
   effects: Set<string>;
   worldUI: boolean;
   phases?: WarmPhases;
@@ -46,6 +47,9 @@ export class WarmRecorder {
       const key = warmMeshKey(item.mesh);
       const had = items.meshes.get(key);
       if (!had || (item.mesh.blended && !had.blended)) items.meshes.set(key, { ...item.mesh });
+    } else if ("skinned" in item) {
+      const key = warmMeshKey(item.skinned);
+      if (!items.skinned.has(key)) items.skinned.set(key, { ...item.skinned });
     } else if ("effect" in item) items.effects.add(normalizeAssetPath(item.effect));
     else items.worldUI = true;
   }
@@ -82,7 +86,7 @@ export class WarmRecorder {
   take(): SceneWarmRecord[] {
     const out: SceneWarmRecord[] = [];
     for (const [scene, items] of this.scenes) {
-      out.push({ scene, record: { meshes: [...items.meshes.values()], effects: [...items.effects], worldUI: items.worldUI, ...(items.phases ? { phases: items.phases } : {}) } });
+      out.push({ scene, record: { meshes: [...items.meshes.values()], effects: [...items.effects], worldUI: items.worldUI, ...(items.skinned.size ? { skinned: [...items.skinned.values()] } : {}), ...(items.phases ? { phases: items.phases } : {}) } });
     }
     this.scenes.clear();
     return out;
@@ -96,7 +100,7 @@ export class WarmRecorder {
 
   private itemsOf(scene: string): SceneItems {
     let items = this.scenes.get(scene);
-    if (!items) this.scenes.set(scene, (items = { meshes: new Map(), effects: new Set(), worldUI: false }));
+    if (!items) this.scenes.set(scene, (items = { meshes: new Map(), skinned: new Map(), effects: new Set(), worldUI: false }));
     return items;
   }
 }
