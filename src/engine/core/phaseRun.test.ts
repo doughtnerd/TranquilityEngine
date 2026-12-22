@@ -10,7 +10,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const step = (phase: LoadPhase, state: { done: number; total: number; complete: boolean; waitingOn?: string }) => ({ phase, check: () => ({ waitingOn: "", ...state }) });
+const step = (phase: LoadPhase, state: { done: number; total: number; complete: boolean; waitingOn?: string; work?: number }) => ({ phase, check: () => ({ waitingOn: "", ...state }) });
 
 describe("PhaseRun (ADR 0616 §1)", () => {
   it("reports each phase as it begins and progresses, in order, and finishes when the last is complete", async () => {
@@ -87,6 +87,38 @@ describe("PhaseRun (ADR 0616 §1)", () => {
     }
     expect(warn).not.toHaveBeenCalled();
     expect(run.done).toBe(false);
+  });
+
+  it("counts work a phase's units don't show as progress: no stall while it rises, a stall once it stops (ADR 0821, gap 17)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const s = { done: 0, total: 10, complete: false, work: 0, waitingOn: "40 warm-up draw(s)" };
+    const run = new PhaseRun([step("shaders", s), step("frame", { done: 0, total: 1, complete: false })], { what: "test", deadlineAt: Date.now() + LOAD_DEADLINE_MS });
+    run.tick();
+    for (let i = 1; i <= 2; i++) {
+      vi.advanceTimersByTime(PHASE_STALL_MS - 100);
+      s.work += 7; // shaders made, no batch finished
+      run.tick();
+    }
+    expect(warn).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(PHASE_STALL_MS);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenLastCalledWith(expect.stringContaining("the shaders phase made no progress"));
+  });
+
+  it("goes on past its deadline while a phase's work count rises (ADR 0821, gap 17)", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const s = { done: 0, total: 10, complete: false, work: 0 };
+    const run = new PhaseRun([step("shaders", s)], { what: "test", deadlineAt: Date.now() + LOAD_DEADLINE_MS });
+    run.tick();
+    for (let t = 0; t < LOAD_DEADLINE_MS + 3 * PHASE_STALL_MS; t += 1000) {
+      vi.advanceTimersByTime(1000);
+      s.work++;
+      run.tick();
+    }
+    expect(run.done).toBe(false);
+    vi.advanceTimersByTime(PHASE_STALL_MS);
+    expect(run.done).toBe(true);
   });
 
   it("ends the run at its deadline when its phase isn't getting work done", async () => {

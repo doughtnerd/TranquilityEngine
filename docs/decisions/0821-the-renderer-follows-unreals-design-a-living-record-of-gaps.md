@@ -51,7 +51,7 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 14 | After a cut GI's diffuse showed one frame's estimate with no screen-space filter | Lumen tracks each pixel's accumulated frames and filters harder while a history is new | Closed for GI's diffuse, not run on a GPU; no extra rays on a cut, and specular without traced reflections, still open |
 | 15 | GI's material colours decoded every colour texture a second time, in every World and after every save | Derived at import and kept with the asset or in the derived data cache | Closed for a session, between editor sessions and in an exported game; open: an editor's first session per image, compressed textures. Not run in a browser, an export or a game |
 | 16 | A script had no way to say "this frame is a cut" (a teleport under 5 m) | `SetGameCameraCutThisFrame` | Closed: `Camera.markCut()`; not run on a GPU |
-| 17 | A quality tier chosen in play compiled its shaders during the frames of play: seconds of stutter (5 to 25 frames a second for most of the tech demo's tour after Cinematic → Low) | Applying a quality setting blocks until it is applied; the last image stays on screen | Closed: the World's step waits and the picture is kept until the tier is ready; not run on a GPU |
+| 17 | A quality tier chosen in play compiled its shaders during the frames of play: seconds of stutter | Applying a quality setting blocks until it is applied; the last image stays on screen | Built twice. The first build failed on the owner's GPU (the view cleared, the wait cut after 10 s); the second (a kept picture drawn back, a wait that counts shaders made) is not run on a GPU |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -251,12 +251,28 @@ frames that have everything. Built the same way, from the parts a scene load alr
   frames that draw without stepping (ADR 0615's readiness frames): game time stands still, the network pump runs,
   sound plays on. Only Worlds of a game (`kind: "runtime"`); the editor's own World keeps answering the mouse, and
   its view fills in as it did. Automatic quality doesn't measure those frames.
-- **The cover** (`babylon/offCanvas.ts`, a patch of Babylon's `_startMainRenderPass`): on WebGPU the frames of the
+- **The cover** (`babylon/canvasCover.ts`, a patch of Babylon's `_startMainRenderPass`): on WebGPU the frames of the
   wait are drawn into a texture like the canvas's in its place (same format, size and sample counts, so the pipelines
-  made are the ones the shown frame uses). The canvas's texture isn't taken, so it keeps the last picture of the old
-  tier, as during a graph rebuild (gap 13). Not when the canvas was resized meanwhile (the browser has cleared it):
-  then the frames are shown as they come. On WebGL2 pipelines compile inside their draw, nothing is skipped, and the
-  frames are shown: a still scene in the new tier, with hitches.
+  made are the ones the shown frame uses), and the canvas shows the last whole frame of the old tier. That frame is
+  kept as a texture: every frame a game draws onto its canvas is copied into it (one texture copy a frame, only where
+  the project has more than one tier), and each frame of the wait draws it back, stretched to the canvas's size now.
+  So is the first frame under the new tier, before anybody could ask to wait. On WebGL2 pipelines compile inside
+  their draw, nothing is skipped, and the frames are shown: a still scene in the new tier, with hitches.
+
+**What the first build got wrong** (the owner's run, Cinematic → Low on the Radeon 860M: the clear colour for 5 s,
+black for 5 s, then the menu with 20 to 30 s of compiling in play):
+
+- **It left the canvas alone to keep its picture.** Low's render scale is 0.75 where Cinematic's is 1, so the switch
+  resizes the drawing buffer and the browser clears the canvas. Hence the kept texture.
+- **The frame graph's build was not waited for.** A tier switch builds the graph again, and its shadow maps wait for
+  every caster's depth shader at once: over 10 s on that GPU, during which no frame draws and so nothing warms. The
+  build gave up at 10 s (`PASSES_READY_MS`) and was tried again. Now it goes on while shaders get ready, and the
+  wait's shaders phase isn't complete before the graph has run.
+- **The wait was cut by the stall rule.** A phase whose units stand still for 5 s counts as done (ADR 0616), and no
+  unit finishes while the graph builds, so the shaders and lighting phases were cut one after the other and play went
+  on with everything still to compile. A phase can now count work its units don't show (`PhaseState.work`: shaders
+  made), which is progress for the stall rule and work done for the deadline's; a load's shaders phase counts it too.
+- When the wait ends it says in one line how long it took and what was made, so a run's log shows it.
 
 A game's screen UI is drawn by its World, so it stands still with the picture: the menu the tier was chosen in
 doesn't answer until the wait ends. A game that wants to say so shows its notice in the frame before it sets the tier,
@@ -275,10 +291,15 @@ as an Unreal game does before it applies settings; that frame is the picture kep
   has its GI colours from the first frame.
 
 **Negative / costs**
-- **Gap 17 was not run on a GPU.** The patch that draws off the canvas was read against Babylon's source, not run:
-  a wrong assumption there shows as WebGPU validation errors or a blank view during the wait. The wait is as long as
-  the tier's shaders take on the machine (the tech demo's load took the Radeon 860M past 15 s), with nothing on
-  screen saying so.
+- **Gap 17's second build was not run on a GPU.** Drawing off the canvas, the copy of each shown frame and the pass
+  that draws the picture back are WebGPU calls written against Babylon's source and the specification, not run: a
+  wrong assumption shows as validation errors, or a blank or wrong view during the wait. The wait is as long as the
+  tier's shaders take on the machine, with nothing on screen saying so.
+- Gap 17: a game with more than one tier pays one copy of its canvas a frame for a picture it needs only when the
+  tier changes.
+- Gap 17: whether Low after a switch costs what Low from the start does isn't known. The owner's readings after a
+  switch show 38 ms of GPU time against 20 ms from the start, on different views; the wait ending early left that
+  unanswerable.
 - **Gaps 5, 8 and 10 to 16 were built without a GPU, an editor, an export or a game to run them in.** The owner's
   run of the Windows editor on 2026-12-22 (WebView2, Radeon 860M, the tech demo's tour): no renderer warnings, the
   flash at a cut is gone, and the render-bundle validation error on a live tier switch didn't appear. Nothing else

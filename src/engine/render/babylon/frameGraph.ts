@@ -882,8 +882,21 @@ export class BabylonFrame implements SceneFrame {
   }
 }
 
-/** How long a build waits for its passes' own shaders, as Babylon's `whenReadyAsync` does for everything. */
+/**
+ * How long a build waits for its passes' own shaders without any shader getting ready, as Babylon's `whenReadyAsync`
+ * waits for everything. While shaders get ready it goes on waiting (ADR 0821, gap 17): a tier switch's shadow maps need
+ * every caster's depth shader at once, which took the owner's integrated GPU past 10 s, and the build failed and was
+ * tried again while the view stayed undrawn.
+ */
 const PASSES_READY_MS = 10_000;
+
+/** The shader programs `engine` holds that are ready to draw with, counted without a list. */
+function programCount(engine: object): number {
+  const effects = (engine as { _compiledEffects?: Record<string, { isReady(): boolean }> })._compiledEffects;
+  let n = 0;
+  if (effects) for (const name in effects) if (effects[name]!.isReady()) n++;
+  return n;
+}
 
 /**
  * Tasks whose readiness is their meshes' materials, which skip a mesh until it's ready, so running early is safe: the
@@ -905,11 +918,17 @@ async function buildWithoutMeshes(graph: FrameGraph, cancelled: () => boolean): 
   await graph.buildAsync(false);
   const context = (graph as unknown as { _renderContext: { _isReady(): boolean } })._renderContext;
   const ready = () => context._isReady() && graph.tasks.every((t) => drawsMeshes(t) || t.isReady());
-  const start = performance.now();
+  const engine = graph.scene.getEngine();
+  let since = performance.now();
+  let programs = programCount(engine);
   while (!cancelled() && !ready()) {
-    if (performance.now() - start > PASSES_READY_MS) {
+    const made = programCount(engine);
+    if (made !== programs) {
+      programs = made;
+      since = performance.now();
+    } else if (performance.now() - since > PASSES_READY_MS) {
       const waiting = graph.tasks.find((t) => !drawsMeshes(t) && !t.isReady());
-      throw new Error(`the frame graph's passes weren't ready in ${PASSES_READY_MS / 1000} s${waiting ? ` (first: ${waiting.name})` : ""}`);
+      throw new Error(`the frame graph's passes weren't ready after ${PASSES_READY_MS / 1000} s without a shader getting ready${waiting ? ` (first: ${waiting.name})` : ""}`);
     }
     await new Promise((r) => setTimeout(r, 16));
   }

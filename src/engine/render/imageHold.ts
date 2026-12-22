@@ -25,11 +25,6 @@ export class ImageHold {
     this.since = -1;
   }
 
-  /** Whether the canvas shows a frame drawn at this drawing-buffer size (the browser clears it on a resize). */
-  shows(width: number, height: number): boolean {
-    return this.width !== 0 && width === this.width && height === this.height;
-  }
-
   /** The canvas was cleared, or shows nothing worth keeping (no camera, a held first frame). */
   cleared(): void {
     this.width = this.height = 0;

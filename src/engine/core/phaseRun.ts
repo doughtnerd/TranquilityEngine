@@ -3,8 +3,8 @@
  * whether it's complete when asked (`check`); the run asks after each frame its owner draws (`tick`) and when a deadline
  * falls due (its own timer), so a World that stops drawing still gets ready.
  *
- * - A phase that makes no progress (its `done` and `total` stay the same) for `PHASE_STALL_MS` counts as done, with a
- *   console warning naming what it was waiting on.
+ * - A phase that makes no progress (its `done` and `total` stay the same, and so does the `work` it counts, if any)
+ *   for `PHASE_STALL_MS` counts as done, with a console warning naming what it was waiting on.
  * - Time the page's thread was held (one frame that makes shaders for seconds) counts against neither rule (ADR 0820):
  *   the run's own timer coming over a second late shows it.
  * - The whole run ends at `deadlineAt` (a `Date.now()` time), with a warning, unless its phase is getting work done
@@ -41,6 +41,11 @@ export interface PhaseState {
   readonly complete: boolean;
   /** What it's waiting on, for the warning when a deadline ends it. */
   readonly waitingOn: string;
+  /**
+   * A count that rises as the phase gets work done its units don't show yet (shaders made while the batch that needs
+   * them is still drawing). A rise is progress, and work done, for the stall and deadline rules; it isn't reported.
+   */
+  readonly work?: number;
 }
 
 /** One phase of a run. `check` is first called as the phase begins. */
@@ -68,6 +73,8 @@ export class PhaseRun {
   private index = 0;
   private lastDone = NaN;
   private lastTotal = NaN;
+  /** The phase's `work` count at the last look; -1 before its first. */
+  private lastWork = -1;
   private progressAt = Date.now();
   /** When a unit was last done, or a phase completed; −∞ until then (a run that has done nothing isn't working). */
   private doneAt = -Infinity;
@@ -108,6 +115,10 @@ export class PhaseRun {
         this.lastTotal = s.total;
         this.progressAt = now;
         report?.(step.phase, s.done, s.total);
+      }
+      if (s.work !== undefined && s.work !== this.lastWork) {
+        if (this.lastWork >= 0) this.progressAt = this.doneAt = now; // not the phase's first look
+        this.lastWork = s.work;
       }
       if (s.complete) {
         this.next(now);
@@ -166,6 +177,7 @@ export class PhaseRun {
   private next(now: number): void {
     this.index++;
     this.lastDone = this.lastTotal = NaN;
+    this.lastWork = -1;
     this.progressAt = now;
     this.doneAt = now; // a phase completed: the next gets a stall's time to show work, past the deadline too
   }

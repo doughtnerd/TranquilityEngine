@@ -63,8 +63,12 @@ export interface ReadyOptions {
   readonly lighting: boolean;
   /** Whether nobody sees the World's frames: once it's ready, ADR 0120's first-frame hold has nothing left to hide. */
   readonly hidden?: () => boolean;
-  /** Count the shaders phase from now, whatever a load's warm-up began (a quality change, which is no load). */
-  readonly sinceNow?: boolean;
+  /**
+   * A quality change, which is no load (ADR 0821, gap 17): the shaders phase counts from now, whatever a load's
+   * warm-up began, and also waits for the frame graph to be built in the new tier's passes (nothing draws, so nothing
+   * warms, before it is); how long it took is said once it's ready.
+   */
+  readonly settings?: boolean;
 }
 
 /** The longest a World's first frame waits for lazy features to load before it's drawn without them (ADR 0818). */
@@ -119,6 +123,8 @@ export class PipelineReadiness {
   private dirty = "a frame to draw";
   /** The effect, blocking-pipeline and skipped-draw counts after the last drawn frame. */
   private counts = { effects: 0, blocking: 0, skipped: 0 };
+  /** Whether the frame graph ran in the last frame (`drawFrame`): false while it's built again for another layout. */
+  private graphBuilt = true;
   /** Whether the last frame's content had loaded and whether it was held (`drawFrame`). */
   private lastLoaded = true;
   private lastHeld = false;
@@ -216,18 +222,23 @@ export class PipelineReadiness {
   ready(options: ReadyOptions): Promise<void> {
     if (this.disposed) return Promise.resolve();
     // After a load's warm-up, count from where it began (one shaders phase across the swap); else from now.
-    const fromLoad = options.lighting && !options.sinceNow;
+    const settings = !!options.settings;
+    const fromLoad = options.lighting && !settings;
     const base = (fromLoad && this.loadBase) || this.shaderUnits();
     const mark0 = (fromLoad && this.loadMark) || this.shaderMark();
-    if (!options.sinceNow) this.loadBase = this.loadMark = null;
+    if (!settings) this.loadBase = this.loadMark = null;
     const start = this.framesDrawn;
     const steps: PhaseStep[] = [
       {
         phase: "shaders",
         check: () => {
           const u = unitsSince(this.shaderUnits(), base);
-          const busy = this.shadersBusy();
-          return { done: u.done, total: u.total, complete: !busy, waitingOn: busy ? `${this.shadersWaitingOn()} (${this.shadersDone(mark0)})` : "" };
+          const building = settings && !this.graphBuilt;
+          const busy = this.shadersBusy() || building;
+          const waitingOn = busy ? `${[building ? "the frame graph's build in the new tier's passes" : "", this.shadersWaitingOn()].filter(Boolean).join(" and ")} (${this.shadersDone(mark0)})` : "";
+          // Shaders made count as work whether or not a unit finished: a graph's build, or one batch, can make them
+          // for longer than a stall's time on a slow machine (the owner's run: the wait was cut twice at 5 s).
+          return { done: u.done, total: u.total, complete: !busy, waitingOn, work: this.effects.created() + u.done };
         },
       },
     ];
@@ -245,6 +256,7 @@ export class PipelineReadiness {
     return this.runs.start(run).then(() => {
       // Ready behind the screen (ADR 0616 §2): its first frames have nothing left to hide when it's shown.
       if (!this.disposed && options.hidden?.()) this.firstFrames.finish();
+      if (settings && !this.disposed) console.info(`[myco] ${options.what} was ready ${this.shadersDone(mark0).replace(" so far", "")}.`);
     });
   }
 
@@ -337,7 +349,7 @@ export class PipelineReadiness {
     this.followTier(); // a tier set between frames
     if (!this.tierUnwaited) return null;
     this.tierUnwaited = false;
-    return this.ready({ what, deadlineAt, lighting: true, sinceNow: true });
+    return this.ready({ what, deadlineAt, lighting: true, settings: true });
   }
 
   /**
@@ -369,6 +381,7 @@ export class PipelineReadiness {
     } finally {
       this.frameDrawing = false;
     }
+    this.graphBuilt = ready;
     this.lastLoaded = loaded();
     this.lastHeld = first && ready ? this.firstFrames.end(pipelines!.skippedShown > skipped, this.lastLoaded, performance.now()) : false;
     return this.lastHeld;

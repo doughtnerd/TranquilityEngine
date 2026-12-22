@@ -57,7 +57,7 @@ import type { PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../
 import { Graphics } from "../Graphics";
 import { planFrame, type PlannedView } from "../framePlan";
 import { ImageHold } from "../imageHold";
-import { drawOffCanvas } from "./offCanvas";
+import { canvasCover, type CanvasCover } from "./canvasCover";
 import { GAME_POLICY, isPlanarDebugView, type PreviewInset, type RenderPolicy } from "../renderPolicy";
 import type { PostEffects, ToneMappingName } from "../postEffects";
 import type { CameraView } from "./cameraView";
@@ -219,6 +219,8 @@ export class BabylonRenderer {
   private readonly shown = new ImageHold();
   /** ADR 0821 (gap 17): the readiness runs of a quality change somebody waits for; frames are drawn off the canvas meanwhile. */
   private settling = 0;
+  /** Gap 17: the canvas's kept picture, shown while frames are drawn off it; null until a game's frame needs one, and where the engine can't. */
+  private cover: CanvasCover | null | undefined;
   private frameBegan = -1;
   private lastFrameBegan = -1;
   /** Editor helpers (stage 8), loaded on first use; an editor World loads them at once. */
@@ -669,11 +671,12 @@ export class BabylonRenderer {
     // Babylon resets its draw-call counter only while scene instrumentation is on: start each frame's count here.
     engine._drawCalls?.fetchNewFrame();
     // ADR 0821 (gap 17): while a quality change gets ready behind a held World, its frames are drawn off the canvas,
-    // which keeps the last picture of the old tier (Unreal blocks while it applies one). So is the first frame under
-    // the new tier, before anybody could ask to wait: its draws are skipped while their pipelines compile. Only while
-    // the canvas shows a frame of this size: resized, the browser has cleared it, and the frames are shown as they come.
-    const settling = this.settling > 0 || (this.readiness?.tierChanging ?? false);
-    const offCanvas = drawOffCanvas(engine, settling && this.shown.shows(engine.getRenderWidth(true), engine.getRenderHeight(true)));
+    // which shows the last whole picture of the old tier (Unreal blocks while it applies one). So is the first frame
+    // under the new tier, before anybody could ask to wait: its draws are skipped while their pipelines compile.
+    // A game's views only, and only where the player can choose a tier: the picture costs a texture copy a frame.
+    if (this.cover === undefined && !this.policy.sceneView && Graphics.tiers.length > 1) this.cover = canvasCover(engine);
+    const cover = this.cover ?? null;
+    const covered = !!cover && cover.cover(this.settling > 0 || (this.readiness?.tierChanging ?? false), engine.getRenderWidth(true), engine.getRenderHeight(true));
     engine.beginFrame();
     this.draws.beginFrame();
     // ADR 0129: the frame plan decides the views; this only maps them to Babylon cameras and passes.
@@ -786,10 +789,14 @@ export class BabylonRenderer {
     // blocks for a layout change; the picture stays). Nothing else draws to the canvas in such a frame.
     const width = engine.getRenderWidth(true);
     const height = engine.getRenderHeight(true);
-    if (offCanvas) {
-      // Gap 17: nothing of this frame reaches the canvas, which still shows the frame `shown` knows.
-    } else if (views.length && this.frame.ready && !held) this.shown.drew(width, height);
-    else if (!views.length || held || !this.shown.keep(width, height, performance.now())) {
+    if (covered) {
+      // Gap 17: nothing of this frame reached the canvas. It shows the kept picture, at the size it has now.
+      cover!.show();
+      this.shown.drew(width, height);
+    } else if (views.length && this.frame.ready && !held) {
+      this.shown.drew(width, height);
+      cover?.keep();
+    } else if (!views.length || held || !this.shown.keep(width, height, performance.now())) {
       engine.clear(this.clearColor, true, true, true);
       this.shown.cleared();
     }
@@ -875,6 +882,7 @@ export class BabylonRenderer {
     this.disposed = true;
     if (Graphics._resolution === this.resolution) Graphics._resolution = null;
     this.readiness?.dispose();
+    this.cover?.dispose();
     this.clusterDebug?.dispose();
     this.fieldDebug?.dispose();
     this.giDebug?.dispose();
