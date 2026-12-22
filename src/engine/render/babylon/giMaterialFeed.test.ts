@@ -1,9 +1,10 @@
 // ADR 0784 §4 (T24): each field instance row gets the colours its renderer draws: a material asset's colour and
 // emission, a script's Material values and property overrides over them, terrain rows their layers' colour; a steady frame
 // changes nothing, and a script changing a colour changes the row the next frame.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets, Color, Engine, GameObject, Material } from "../../index";
 import type { DistanceField } from "../distanceField";
+import { fakeImages, imageUrl } from "../gi/fakeImages.testSupport";
 import { GI_MATERIAL } from "../gi/layout";
 import { MeshRenderer } from "../components";
 import { DistanceFieldFeed } from "./distanceFieldFeed";
@@ -16,6 +17,7 @@ afterEach(() => {
   for (const f of feeds.splice(0)) f.dispose();
   Material._resetShared();
   Assets.clearSources();
+  vi.unstubAllGlobals();
 });
 
 const silentField = { setInstances() {}, setMeshField() {}, setHeightmap() {} } as unknown as DistanceField;
@@ -131,6 +133,53 @@ describe("GI's material feed (ADR 0784 §4, T24)", () => {
     gi.table.takeChanges();
     frame();
     expect(gi.table.changedCount).toBe(0);
+  });
+
+  describe("a material's texture (ADR 0821 gap 15)", () => {
+    // Half red, half black: its mean in linear light is half red.
+    const painted = () => ({ "paint.png": imageUrl([255, 0, 0, 255, 0, 0, 0, 255]), "painted.material.json": { format: "myco.material@1", color: "#ffffff", texture: "paint.png" } });
+
+    it("multiplies the row's colour by its mean once that is known, and a World made later has it on its first frame", async () => {
+      const images = fakeImages();
+      const { gi, frame } = await setup();
+      Assets.addSource(Assets.fromObject(painted()));
+      cube("painted.material.json");
+      frame();
+      expect(albedo(gi, 0)).toEqual([1, 1, 1]); // white until the mean is known
+      await vi.waitFor(() => {
+        frame();
+        expect(albedo(gi, 0)).toEqual([0.5, 0, 0]);
+      });
+      expect(images.decodes).toBe(1);
+
+      // Another World drawing the same project (a playtest, a scene loaded again): its rows start with the mean.
+      const later = new GiMaterialFeed();
+      feeds.push(later);
+      const rows = new DistanceFieldFeed(silentField, 64);
+      rows.update(engines[0]!.world);
+      later.update(rows);
+      expect(albedo(later, 0)).toEqual([0.5, 0, 0]);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(images.decodes).toBe(1);
+    });
+
+    it("keeps its mean when another asset changes: the row doesn't go back to white", async () => {
+      const images = fakeImages();
+      const { gi, frame } = await setup();
+      Assets.addSource(Assets.fromObject(painted()));
+      cube("painted.material.json");
+      await vi.waitFor(() => {
+        frame();
+        expect(albedo(gi, 0)).toEqual([0.5, 0, 0]);
+      });
+      Assets.notifyChanged("scenes/main.scene.json");
+      frame();
+      expect(albedo(gi, 0)).toEqual([0.5, 0, 0]);
+      await new Promise((r) => setTimeout(r, 20));
+      frame();
+      expect(albedo(gi, 0)).toEqual([0.5, 0, 0]);
+      expect(images.decodes).toBe(1);
+    });
   });
 
   it("gives a terrain's row its layers' colour, and follows it when the colour changes", async () => {

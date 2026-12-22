@@ -18,25 +18,25 @@
  * in which a script made an asset's shared Material (rows drawing the asset then follow it) looks at every row. A steady
  * frame looks at nothing and allocates nothing; a change shows the same frame.
  *
- * **Texture means** are worked out once per texture, off the frame: the image is decoded and drawn at 16 × 16 into a
- * canvas, and its texels averaged in linear light (`textureMean`). Until a mean arrives (and where images can't be
- * decoded: tests, workers without `createImageBitmap`) the texture counts as white.
+ * **Texture means** are the session's (`gi/textureMeans.ts`): worked out once per image, off the frame, and kept by the
+ * image's content where a cache is installed, so a World made later, and a later session of the editor, starts with
+ * them. Until a mean arrives (and where there is none: an image that doesn't decode, a compressed texture, tests) the
+ * texture counts as white. An asset's change works out again only that image's mean, the old one standing in meanwhile.
  */
 import { MeshRenderer } from "../meshRenderer";
 import { Material } from "../Material";
-import { GiColorMix, materialColors, surfaceColors, textureMean, type GiAlphaUse, type MaterialColors } from "../gi/materialColors";
+import { GiColorMix, materialColors, surfaceColors, type GiAlphaUse, type MaterialColors } from "../gi/materialColors";
 import { GiMaterialTable } from "../gi/materials";
+import { textureMeans } from "../gi/textureMeans";
 import { Assets } from "../../scene/Assets";
 import { normalizeAssetPath } from "../../scene/assetPath";
 import { parseMaterial, type MaterialSettings } from "../../scene/material";
-import { beginMeshLookups, DEFAULT_SLOT, endMeshLookups, meshesIfLoaded, type ModelMesh, type SurfaceInfo, type TextureInfo } from "../../scene/models";
+import { beginMeshLookups, DEFAULT_SLOT, endMeshLookups, meshesIfLoaded, type ModelMesh, type SurfaceInfo } from "../../scene/models";
 import { Color } from "../../core/color";
 import { srgbToLinear } from "../../core/colorSpace";
 
 /** A free row's albedo (linear), and a terrain's until its layers' colour is known: a mid-dark ground. */
 export const TERRAIN_ALBEDO = 0.25;
-/** The side images are drawn at to average them. */
-const MEAN_SIZE = 16;
 
 /** What the feed reads from the distance field's feed: each row's renderer and mesh, and when rows changed. */
 export interface GiRowSource {
@@ -80,61 +80,6 @@ interface Watch {
   readonly states: RendererState[];
 }
 
-/** Means of textures, worked out once each, off the frame. */
-class TextureMeans {
-  /** Bumped when a mean arrives. */
-  version = 0;
-  private readonly means = new Map<unknown, Float32Array | null>();
-  private readonly scratch: [number, number, number, number] = [1, 1, 1, 1];
-
-  /** The mean of an asset image (null while it loads, or without one). */
-  ofPath(path: string, srgb: boolean): ArrayLike<number> | null {
-    if (!path) return null;
-    const key = `${srgb ? "s" : "l"}:${path}`;
-    if (this.means.has(key)) return this.means.get(key)!;
-    this.means.set(key, null);
-    const p = normalizeAssetPath(path);
-    if (!Assets.has(p) || !canDecode()) return null;
-    void Assets.bytes(p).then((bytes) => this.decode(key, new Blob([bytes as Uint8Array<ArrayBuffer>]), srgb), () => undefined);
-    return null;
-  }
-
-  /** The mean of a model's texture (null while it loads, or without one). */
-  ofTexture(info: TextureInfo | null | undefined, srgb: boolean): ArrayLike<number> | null {
-    if (!info) return null;
-    if (info.path) return this.ofPath(info.path, srgb);
-    if (this.means.has(info)) return this.means.get(info)!;
-    this.means.set(info, null);
-    if (!canDecode()) return null;
-    if (info.bytes) void this.decode(info, new Blob([info.bytes as Uint8Array<ArrayBuffer>]), srgb);
-    else if (info.src) void fetch(info.src).then((r) => r.blob()).then((b) => this.decode(info, b, srgb), () => undefined);
-    return null;
-  }
-
-  /** Forget asset images' means (an asset changed). */
-  forgetPaths(): void {
-    for (const key of [...this.means.keys()]) if (typeof key === "string") this.means.delete(key);
-  }
-
-  private async decode(key: unknown, blob: Blob, srgb: boolean): Promise<void> {
-    try {
-      const image = await createImageBitmap(blob);
-      const canvas = new OffscreenCanvas(MEAN_SIZE, MEAN_SIZE);
-      const context = canvas.getContext("2d");
-      if (!context) return;
-      context.drawImage(image, 0, 0, MEAN_SIZE, MEAN_SIZE);
-      image.close();
-      const mean = textureMean(context.getImageData(0, 0, MEAN_SIZE, MEAN_SIZE).data, srgb, this.scratch);
-      this.means.set(key, Float32Array.from(mean));
-      this.version++;
-    } catch {
-      // An image that can't be decoded counts as white.
-    }
-  }
-}
-
-const canDecode = (): boolean => typeof createImageBitmap === "function" && typeof OffscreenCanvas === "function";
-
 /** The feed of a world's materials into GI's material table. */
 export class GiMaterialFeed {
   /** The table GI reads (`GlobalIllumination.setMaterials`). */
@@ -159,7 +104,6 @@ export class GiMaterialFeed {
   /** The script Materials rows draw, by Material and in a list. */
   private readonly watches = new Map<Material, Watch>();
   private readonly watchList: Watch[] = [];
-  private readonly means = new TextureMeans();
   private readonly settings = new Map<string, MaterialSettings | null>();
   private readonly mix = new GiColorMix();
   private readonly colors = { albedo: [1, 1, 1, 1] as [number, number, number, number], emission: [0, 0, 0] as [number, number, number] };
@@ -168,7 +112,6 @@ export class GiMaterialFeed {
   constructor() {
     this.unsubscribe = Assets.onChanged(() => {
       this.settings.clear();
-      this.means.forgetPaths();
       this.assetsVersion++;
     });
   }
@@ -176,8 +119,8 @@ export class GiMaterialFeed {
   /** The frame's rows from `rows` (call after the distance field's feed updated, before GI's frame). */
   update(rows: GiRowSource): void {
     this.frame++;
-    const all = this.meansSeen !== this.means.version || this.assetsSeen !== this.assetsVersion;
-    this.meansSeen = this.means.version;
+    const all = this.meansSeen !== textureMeans.version || this.assetsSeen !== this.assetsVersion;
+    this.meansSeen = textureMeans.version;
     this.assetsSeen = this.assetsVersion;
     const rowsChanged = rows.rowsVersion !== this.rowsVersion;
     this.rowsVersion = rows.rowsVersion;
@@ -394,7 +337,7 @@ export class GiMaterialFeed {
     if (!settings) {
       const own = surfaceColors(surface);
       const alpha: GiAlphaUse = surface.alphaMode === "cutout" || surface.alphaMode === "blend" || (surface.alphaMode === undefined && surface.transparent) ? "coverage" : "opaque";
-      this.mix.add(own, this.means.ofTexture(surface.map, true), this.means.ofTexture(surface.emissiveMap, true), surface.unlit === true, alpha, area);
+      this.mix.add(own, textureMeans.ofTexture(surface.map), textureMeans.ofTexture(surface.emissiveMap), surface.unlit === true, alpha, area);
       return;
     }
     const c = this.colorsOf(settings, drawn, r._materialProperties, r._slotMaterialProperties.get(slot));
@@ -402,7 +345,7 @@ export class GiMaterialFeed {
     const emissionMap = (drawn?.getTexture("emissionMap") ?? settings.emissionMap) || "";
     const unlit = settings.shader === "unlit" || settings.shader === "sprite-unlit";
     const alpha: GiAlphaUse = settings.alphaMode === "cutout" || settings.alphaMode === "blend" || (settings.alphaMode === "auto" && c.albedo[3] < 1) ? "coverage" : "opaque";
-    this.mix.add(c, this.means.ofPath(texture, true), this.means.ofPath(emissionMap, true), unlit, alpha, area);
+    this.mix.add(c, textureMeans.ofPath(texture), textureMeans.ofPath(emissionMap), unlit, alpha, area);
   }
 
   /** A material asset's colours with a script's `color`, `emission` and `emissionIntensity` over them. */
