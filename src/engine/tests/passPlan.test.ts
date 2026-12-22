@@ -576,6 +576,12 @@ describe("dynamic GI's passes (ADR 0784 §8, T40)", () => {
     const r = plan(taa, { gather: "adaptiveProbes", reflections: "quarter" });
     expect(r.passes.slice(0, 5)).toEqual(["clear", "geometry", "gi", "giReflections", "render"]);
   });
+  it("changes what meshes draw with when it starts: its arrival is a change of the mesh passes (ADR 0820)", () => {
+    // The same camera and effects, before and after the scene's GI came up: every lit material compiles it in then, and
+    // the scene's lightmaps turn off, though the geometry pass's targets are the same (SSGI and SSR asked for them).
+    const e = effects({ antialias: "taa", ssgi: { intensity: 1, radius: 5, quality: "low" }, ssr: { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" } });
+    expect(meshPassesKey(plan(e, { gather: "screenProbes", reflections: "off" }))).not.toBe(meshPassesKey(plan(e, null)));
+  });
   it("takes SSGI's place, and SSR's with traced reflections", () => {
     const e = effects({ antialias: "taa", ssgi: { intensity: 1, radius: 5, quality: "low" }, ssr: { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" } });
     const gather = plan(e, { gather: "screenProbes", reflections: "off" });

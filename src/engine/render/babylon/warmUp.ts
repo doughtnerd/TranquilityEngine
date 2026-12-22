@@ -629,6 +629,10 @@ export class VariantReport {
   private readonly warnOnce = onceWarner();
   private grew = false;
   private quietUntil = 0;
+  /** The quiet now is one in play (`quiet`): the scene's new variants are counted (`late`, the first as `firstLate`). */
+  private counted = false;
+  private late = 0;
+  private firstLate = "";
   private readonly restore: () => void;
 
   constructor(
@@ -662,17 +666,27 @@ export class VariantReport {
     this.scan(true);
   }
 
-  /** Keep quiet for a moment: content that just loaded draws for the first time. */
-  quiet(ms = 1500): void {
+  /**
+   * Keep quiet for a moment: content that just loaded draws for the first time. `counted` (ADR 0820): the scene is
+   * on screen meanwhile, so what it draws with a new variant is counted and said in one line once the quiet ends.
+   */
+  quiet(ms = 1500, counted = false): void {
     this.quietUntil = Math.max(this.quietUntil, performance.now() + ms);
+    this.counted = counted;
   }
 
   /** After a frame: look for meshes drawing with an effect compiled since the last look. */
   afterRender(): void {
     this.recorder()?.frame();
-    if (!this.grew) return;
-    this.grew = false;
-    this.scan(performance.now() < this.quietUntil);
+    const silent = performance.now() < this.quietUntil;
+    if (this.grew) {
+      this.grew = false;
+      this.scan(silent);
+    }
+    if (silent || !this.late) return;
+    console.info(`[myco] The scene drew ${this.late} shader variant(s) the warm-up hadn't reached yet during play (the first: ${this.firstLate}), so they drew late while they compiled.`);
+    this.late = 0;
+    this.firstLate = "";
   }
 
   dispose(): void {
@@ -703,9 +717,14 @@ export class VariantReport {
     const change = !reported ? "" : seen ? definesChange(seen, effect.defines) : "not warmed up";
     if (seen) seen.add(effect.defines);
     else this.byMaterial.set(material, new Set([effect.defines]));
-    if (!reported) return;
+    if (!reported && !(silent && this.counted && !drawn.name.startsWith(WARM_PREFIX))) return;
     const described = this.describe(drawn);
     if (!described) return; // not content (editor helpers)
+    if (!reported) {
+      // ADR 0820: quiet, but on screen: counted for the one line after.
+      if (!this.late++) this.firstLate = `${described.what} with ${material.replace(/^material:/, "")}`;
+      return;
+    }
     if (described.warm) {
       const w = described.warm;
       // A script fading the renderer blends its material: warm the blended variant too.

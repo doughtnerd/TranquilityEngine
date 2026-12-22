@@ -526,6 +526,10 @@ export function meshPassesKey(p: CameraPassPlan): string {
   if (p.subsurface > 0) parts.push("subsurface");
   if (p.split) parts.push("split");
   if (p.transmissive) parts.push("transmissive");
+  // ADR 0820: dynamic GI and the many-lights pass compile themselves into every lit material when they start (and GI
+  // turns the scene's lightmaps off), so their arrival is a change of what meshes draw with.
+  if (p.gi) parts.push("gi");
+  if (p.manyLights) parts.push("manyLights");
   return parts.join(" ");
 }
 

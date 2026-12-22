@@ -1,6 +1,6 @@
 # 0819. A load goes on past its deadline while its phase gets work done
 
-- **Status:** Accepted (2026-12-22: the owner chose it in chat, from the three options 0818 left open)
+- **Status:** Accepted (2026-12-22: the owner chose it in chat, from the three options 0818 left open); amended by 0820 (time the page's thread was held isn't a phase standing still)
 - **Date:** 2026-12-22
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (amends 0616 §1: the load's deadline)

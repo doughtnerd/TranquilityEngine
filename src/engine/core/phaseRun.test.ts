@@ -143,6 +143,23 @@ describe("PhaseRun (ADR 0616 §1)", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/reached its 15 s deadline in the shaders phase and stopped getting work done [\d.]+ s later/));
   });
 
+  it("doesn't count time the page's thread was held against a phase: a frame longer than the deadline isn't a load that stopped (ADR 0820)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const s = { done: 0, total: 300, complete: false };
+    const run = new PhaseRun([step("shaders", s)], { what: "test", deadlineAt: Date.now() + LOAD_DEADLINE_MS });
+    run.tick();
+    // One frame makes shaders for 17.5 s: no timer runs meanwhile, and the run is looked at only after it.
+    vi.setSystemTime(Date.now() + 17_500);
+    run.tick();
+    expect(run.done).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("is past its 15 s deadline in the shaders phase"));
+    // From there the rule is the usual one: nothing done for 5 s ends it.
+    vi.advanceTimersByTime(PHASE_STALL_MS + 10);
+    expect(run.done).toBe(true);
+  });
+
   it("ends a run that still gets work done at its limit, 120 s (ADR 0819)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "info").mockImplementation(() => {});

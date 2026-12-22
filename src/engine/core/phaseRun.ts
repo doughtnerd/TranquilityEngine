@@ -5,6 +5,8 @@
  *
  * - A phase that makes no progress (its `done` and `total` stay the same) for `PHASE_STALL_MS` counts as done, with a
  *   console warning naming what it was waiting on.
+ * - Time the page's thread was held (one frame that makes shaders for seconds) counts against neither rule (ADR 0820):
+ *   the run's own timer coming over a second late shows it.
  * - The whole run ends at `deadlineAt` (a `Date.now()` time), with a warning, unless its phase is getting work done
  *   then (a unit was done in the last `PHASE_STALL_MS`): it goes on while that holds (ADR 0819), as a loading screen
  *   waits for shaders that are still compiling, and ends at the latest `LOAD_LIMIT_MS - LOAD_DEADLINE_MS` after the
@@ -23,6 +25,9 @@ export const LOAD_DEADLINE_MS = 15000;
  * (ADR 0819). A guard against a phase whose work never ends, not a budget: a load that needs it says so in the log.
  */
 export const LOAD_LIMIT_MS = 120000;
+
+/** A run's timer this late means the page's thread was held (ADR 0820): no timer runs during a long frame. */
+const HELD_MS = 1000;
 
 /** How long past its deadline a run may go on while its phase gets work done. */
 const OVERTIME_MS = LOAD_LIMIT_MS - LOAD_DEADLINE_MS;
@@ -66,6 +71,8 @@ export class PhaseRun {
   private progressAt = Date.now();
   /** When a unit was last done, or a phase completed; −∞ until then (a run that has done nothing isn't working). */
   private doneAt = -Infinity;
+  /** When the run's timer is due (`Date.now()` time), or −1 with none set. */
+  private timerDue = -1;
   /** The run went on past its deadline (said once). */
   private overtime = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -88,6 +95,10 @@ export class PhaseRun {
     if (this.over) return;
     const now = Date.now();
     const { what, deadlineAt, report } = this.options;
+    // ADR 0820: a timer over a second late means the page's thread was held meanwhile (a frame that made shaders).
+    // That time isn't the phase standing still: nothing could be done or reported in it.
+    if (this.timerDue >= 0 && now - this.timerDue >= HELD_MS) this.progressAt = this.doneAt = now;
+    this.timerDue = -1;
     while (this.index < this.steps.length) {
       const step = this.steps[this.index];
       const s = step.check();
@@ -140,6 +151,7 @@ export class PhaseRun {
     const deadlineDue = now < deadlineAt ? deadlineAt : Math.min(this.doneAt + PHASE_STALL_MS, deadlineAt + OVERTIME_MS);
     const due = Math.min(this.options.stall !== false ? this.progressAt + PHASE_STALL_MS : Infinity, deadlineDue);
     if (!Number.isFinite(due)) return; // nothing falls due: the work's own progress ticks it
+    this.timerDue = Math.max(due, now);
     this.timer = setTimeout(() => {
       this.timer = null;
       this.tick();
