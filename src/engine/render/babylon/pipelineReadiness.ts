@@ -18,7 +18,7 @@ import { Graphics } from "../Graphics";
 import { PhaseRun, PhaseRuns, type PhaseState, type PhaseStep } from "../../core/phaseRun";
 import type { ReadinessReport } from "../RenderSurface";
 import { AsyncPipelines, FirstFrames } from "./asyncPipelines";
-import { effectClock, PipelineWarmer, VariantReport, type DescribedDraw, type EffectClock, type WarmItem, type WarmMaterials, type WarmRecordSink } from "./warmUp";
+import { effectClock, isCustom, PipelineWarmer, VariantReport, type DescribedDraw, type EffectClock, type WarmItem, type WarmMaterials, type WarmRecordSink } from "./warmUp";
 
 /** A warm-up only waits for its draws while frames are being drawn (one within this long). */
 const DRAWING_MS = 500;
@@ -62,6 +62,15 @@ export interface ReadyOptions {
   readonly lighting: boolean;
   /** Whether nobody sees the World's frames: once it's ready, ADR 0120's first-frame hold has nothing left to hide. */
   readonly hidden?: () => boolean;
+}
+
+/** The shaders phase's running measures at one moment. */
+interface ShaderMark {
+  readonly at: number;
+  readonly frames: number;
+  readonly shaders: number;
+  readonly shaderMs: number;
+  readonly pipelines: number;
 }
 
 /** @internal ADR 0080 and 0120 for one World's renderer (ADR 0240), and ADR 0616's readiness. */
@@ -142,8 +151,11 @@ export class PipelineReadiness {
   warm(items: readonly WarmItem[], later: readonly Promise<readonly WarmItem[] | null>[] = [], onProgress?: (done: number, total: number) => void): Promise<void> {
     const base = this.shaderUnits();
     // A load's warm-up: its readiness (`ready`) goes on counting from here, so the shaders phase's units carry across the swap.
-    if (onProgress) this.loadBase = base;
-    const done = Promise.all([this.warmer.add(items), ...later.map((p) => p.then((more) => (more && !this.disposed ? this.warmer.add(more) : undefined)))]).then(() => undefined);
+    if (onProgress) {
+      this.loadBase = base;
+      this.loadMark = this.shaderMark();
+    }
+    const done = this.queueSettled(items, later);
     if (onProgress) {
       const tell = () => {
         const u = unitsSince(this.shaderUnits(), base);
@@ -157,6 +169,24 @@ export class PipelineReadiness {
       });
     }
     return performance.now() - this.lastFrameAt < DRAWING_MS ? done : Promise.resolve();
+  }
+
+  /**
+   * ADR 0817: queue `items` with what `later` gives, once every lazy feature has loaded, features' own items first.
+   * A feature that loads brings passes with it (the decals feature, the decal buffer and the geometry pass's normal
+   * target), and its items can too (a warm decal batch): drawn before that, a mesh compiles for passes the scene never
+   * has, and again for the ones it has. Held, the warm-up counts as busy (`shadersBusy`).
+   */
+  private queueSettled(items: readonly WarmItem[], later: readonly Promise<readonly WarmItem[] | null>[]): Promise<void> {
+    const queue = (all: readonly WarmItem[]) => this.warmer.add([...all.filter(isCustom), ...all.filter((w) => !isCustom(w))]);
+    if (!later.length) return queue(items);
+    this.held++;
+    // A feature that failed to load gives nothing: the rest is drawn all the same.
+    return Promise.all(later.map((p) => p.catch(() => null))).then((more) => {
+      this.held--;
+      if (this.disposed) return;
+      return queue([...items, ...more.flatMap((m) => m ?? [])]);
+    });
   }
 
   /**
@@ -178,6 +208,8 @@ export class PipelineReadiness {
     // After a load's warm-up, count from where it began (one shaders phase across the swap); else from now.
     const base = (options.lighting && this.loadBase) || this.shaderUnits();
     this.loadBase = null;
+    const mark0 = (options.lighting && this.loadMark) || this.shaderMark();
+    this.loadMark = null;
     const start = this.framesDrawn;
     const steps: PhaseStep[] = [
       {
@@ -185,7 +217,7 @@ export class PipelineReadiness {
         check: () => {
           const u = unitsSince(this.shaderUnits(), base);
           const busy = this.shadersBusy();
-          return { done: u.done, total: u.total, complete: !busy, waitingOn: busy ? this.shadersWaitingOn() : "" };
+          return { done: u.done, total: u.total, complete: !busy, waitingOn: busy ? `${this.shadersWaitingOn()} (${this.shadersDone(mark0)})` : "" };
         },
       },
     ];
@@ -326,6 +358,10 @@ export class PipelineReadiness {
   /** The warm-up's units so far: its items, and on WebGPU its asynchronous pipeline compiles. */
   /** The shader units when the current load's warm-up began (`warm` with progress), for its readiness to count on from. */
   private loadBase: { done: number; total: number } | null = null;
+  /** Warm-ups whose draws wait for lazy features to load (`queueSettled`). */
+  private held = 0;
+  /** The shaders phase's measures as a load's warm-up began (`shaderMark`); null outside one. */
+  private loadMark: ShaderMark | null = null;
 
   private shaderUnits(): { done: number; total: number } {
     const w = this.warmer.units;
@@ -333,13 +369,28 @@ export class PipelineReadiness {
     return { done: w.done + (p?.finished ?? 0), total: w.total + (p?.started ?? 0) };
   }
 
+  /** Where the shaders phase's measures stand: a mark to count from (`shadersDone`). */
+  private shaderMark(): ShaderMark {
+    return { at: performance.now(), frames: this.framesDrawn, shaders: this.effects.created(), shaderMs: this.effects.ms(), pipelines: this.asyncPipelines?.finished ?? 0 };
+  }
+
+  /**
+   * What the shaders phase got done since `mark`, for the warning when a deadline ends it: which of its costs took the
+   * time (frames drawn, Babylon's shader preprocessing on this thread, the GPU process's pipeline compiles).
+   */
+  private shadersDone(mark: ShaderMark): string {
+    const now = this.shaderMark();
+    return `in ${((now.at - mark.at) / 1000).toFixed(1)} s so far: ${now.frames - mark.frames} frame(s) drawn, ${now.shaders - mark.shaders} shader(s) made in ${Math.round(now.shaderMs - mark.shaderMs)} ms, ${now.pipelines - mark.pipelines} pipeline(s) compiled`;
+  }
+
   private shadersBusy(): boolean {
-    return this.warmer.busy || (this.asyncPipelines?.compiling ?? 0) > 0;
+    return this.held > 0 || this.warmer.busy || (this.asyncPipelines?.compiling ?? 0) > 0;
   }
 
   private shadersWaitingOn(): string {
     const w = this.warmer.units;
     const parts: string[] = [];
+    if (this.held) parts.push("render features still loading");
     if (this.warmer.busy) parts.push(`${Math.max(1, w.total - w.done)} warm-up draw(s)`);
     const compiling = this.asyncPipelines?.compiling ?? 0;
     if (compiling) parts.push(`${compiling} pipeline compile(s)`);

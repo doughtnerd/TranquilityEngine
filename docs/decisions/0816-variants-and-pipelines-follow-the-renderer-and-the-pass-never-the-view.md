@@ -1,7 +1,7 @@
 # 0816. Variants and pipelines follow the renderer and the pass, never the view; the warm-up asks every pass
 
 - **Status:** Accepted (2026-12-22: the owner asked in chat for the engine to follow Unreal's design here, to build it,
-  and to patch Babylon where it works against that)
+  and to patch Babylon where it works against that); amended by 0817 (a load's warm-up draws once its passes are settled)
 - **Date:** 2026-12-22
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (amends 0080 and 0698: what the warm-up draws and when it draws again; 0542 §3 and 0544: when

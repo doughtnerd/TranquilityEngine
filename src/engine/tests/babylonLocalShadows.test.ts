@@ -1,6 +1,7 @@
 // ADR 0702: a point or spot light's shadow map draws only its casters within reach, and only when one of them or the
 // light changed (Unreal's cached shadow maps for movable lights; Unity HDRP's on-demand shadows).
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
 import { PointLight } from "@babylonjs/core/Lights/pointLight.js";
@@ -8,6 +9,7 @@ import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent.js";
 import { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
@@ -17,6 +19,7 @@ import { LocalCasters, localShadowFrame, markThinInstancesChanged, type LocalSha
 import type { CascadeExpander } from "../render/babylon/shadowCulling";
 import { markWarmDraw } from "../render/babylon/warmDraws";
 import { allocationsIn } from "./allocationProfile";
+import { framesUntil, halfFloatCubeMaps, inEveryFace, mapDraws } from "./splitShadowMaps";
 
 describe("point and spot shadow maps drawn on change", () => {
   let engine: NullEngine;
@@ -312,6 +315,150 @@ describe("point and spot shadow maps drawn on change", () => {
       // Out of reach it redraws no face, animated or not.
       frame(generator, light, [east, warm]);
       expect(drawn(generator, 6).cleared).toEqual([false, false, false, false, false, false]);
+    });
+  });
+
+  // ADR 0711 §2: a point light's map that can keep its static casters draws its movers over them blended by the minimum,
+  // which on WebGPU is another pipeline for each caster (the blend is part of its key). ADR 0816 §3: the warm-up's draws
+  // go through that state too. Drawn by Babylon here, to see what the map draws and with which blend.
+  describe("a point light's map that can keep its static casters", () => {
+    beforeEach(() => halfFloatCubeMaps(engine));
+
+    /** A point light whose map Babylon draws (`mapDraws`). */
+    function drawnPoint() {
+      const p = point();
+      const material = new StandardMaterial("solid", scene);
+      const map = p.generator.getShadowMap()!;
+      const render = mapDraws(engine, p.generator);
+      /** A caster Babylon can draw (a draw needs a material). */
+      const solid = <T extends AbstractMesh>(mesh: T): T => {
+        mesh.material = material;
+        return mesh;
+      };
+      /** Whether the map keeps a cache of its static casters. */
+      const cached = () => scene.textures.some((t) => t.name === `${map.name}_static`);
+      /** One frame, drawn when the map says so. */
+      const drawFrame = (casters: readonly AbstractMesh[], drawAll?: boolean): string[] => (frame(p.generator, p.light, casters, drawAll) ? render() : []);
+      const faceOf = (x: number, y: number, z: number) => [0, 1, 2, 3, 4, 5].find((f) => p.light.getShadowDirection(f).equals(new Vector3(x, y, z)))!;
+      return { solid, cached, drawFrame, faceOf };
+    }
+
+    it("draws a caster that moves over its face's kept static casters, blended by the minimum", async () => {
+      const { solid, cached, drawFrame, faceOf } = drawnPoint();
+      const east = solid(box("east", 4)), walker = solid(box("walker", -4));
+      const casters = [east, walker];
+      let last: string[] = [];
+      const walk = () => {
+        walker.position.z += 0.001;
+        last = drawFrame(casters);
+      };
+      await framesUntil(walk, () => cached() && last.length === 1);
+      expect(last).toEqual([`walker ${faceOf(-1, 0, 0)} min`]);
+    });
+
+    it("draws a warm-up draw in every face once more as a mover is drawn, without keeping a cache or clearing a face", async () => {
+      const { solid, cached, drawFrame } = drawnPoint();
+      const east = solid(box("east", 4));
+      let first: string[] = [];
+      await framesUntil(() => void (first = drawFrame([east], true)), () => first.length > 0);
+      expect(drawFrame([east])).toEqual([]); // kept
+      // A background batch's draw (ADR 0698 §4), out of the light's reach, while nothing here moves.
+      const warm = solid(box("warm", 500));
+      markWarmDraw(warm);
+      const clear = vi.spyOn(engine, "clear");
+      for (let i = 0; i < 3; i++) {
+        expect(drawFrame([east, warm])).toEqual([...inEveryFace("warm"), ...inEveryFace("warm", " min")]);
+        expect(engine.getAlphaMode()).toBe(Constants.ALPHA_DISABLE);
+      }
+      expect(clear).not.toHaveBeenCalled();
+      clear.mockRestore();
+      expect(cached()).toBe(false);
+      warm.dispose();
+      expect(drawFrame([east])).toEqual([]);
+    });
+
+    it("doesn't start keeping its static casters for a warm-up draw that moves within reach", async () => {
+      const { solid, cached, drawFrame, faceOf } = drawnPoint();
+      const east = solid(box("east", 4));
+      let first: string[] = [];
+      await framesUntil(() => void (first = drawFrame([east], true)), () => first.length > 0);
+      const warm = solid(box("warm", 3));
+      markWarmDraw(warm);
+      const e = faceOf(1, 0, 0);
+      // Long enough for the cache copy's shader to arrive, were one wanted.
+      let frames = 0;
+      await framesUntil(() => {
+        warm.position.z += 0.001;
+        const draws = drawFrame([east, warm]);
+        // Its face drawn again with it (it may cover a texel there), then every face once more in a mover's state.
+        expect(draws).toEqual([...inEveryFace("warm").flatMap((d) => (d === `warm ${e}` ? [`east ${e}`, d] : [d])), ...inEveryFace("warm", " min")]);
+        frames++;
+      }, () => frames === 12);
+      expect(cached()).toBe(false);
+      warm.dispose();
+      expect(drawFrame([east])).toEqual([`east ${e}`]); // its face without it
+      expect(drawFrame([east])).toEqual([]);
+      expect(cached()).toBe(false);
+    });
+
+    it("draws warm-up draws in every face in both states over a map that keeps its static casters, its movers once", async () => {
+      const { solid, cached, drawFrame, faceOf } = drawnPoint();
+      const east = solid(box("east", 4)), walker = solid(box("walker", -4));
+      let last: string[] = [];
+      const walk = (casters: AbstractMesh[]) => {
+        walker.position.z += 0.001;
+        last = drawFrame(casters);
+      };
+      await framesUntil(() => walk([east, walker]), () => cached() && last.length === 1);
+      const warm = solid(box("warm", 500));
+      markWarmDraw(warm);
+      const clear = vi.spyOn(engine, "clear");
+      walk([east, walker, warm]);
+      // With the static casters' render (no face of theirs drawn again), the movers over their face, then as movers.
+      expect(last).toEqual([...inEveryFace("warm"), `walker ${faceOf(-1, 0, 0)} min`, ...inEveryFace("warm", " min")]);
+      expect(clear).toHaveBeenCalledTimes(1); // the mover's face, restored from the cache
+      clear.mockRestore();
+      warm.dispose();
+      walk([east, walker]);
+      expect(last).toEqual([`walker ${faceOf(-1, 0, 0)} min`]);
+      expect(cached()).toBe(true);
+    });
+
+    it("allocates nothing in a steady frame of a map that keeps its static casters, a caster moving within reach", async () => {
+      // The null engine's own cube maps never split, so this path went unmeasured: asking for the engine's cache copier
+      // allocated a context (40 bytes) a map a frame, after the tests above had run.
+      const { solid, cached, drawFrame } = drawnPoint();
+      const { light, generator } = point();
+      light.position.set(0.3, 0.7, 0.1);
+      const meshes = Array.from({ length: 30 }, (_, i) => solid(box(`b${i}`, (i % 6) * 1.5 - 4, 0.25 * (i % 3), Math.floor(i / 6) * 1.5 - 3)));
+      // The first light's map drawn until it keeps its static casters: the cache copy's shader has arrived for both.
+      let t = 0;
+      await framesUntil(() => {
+        meshes[0]!.position.x = Math.sin(++t * 0.01) * 2;
+        drawFrame(meshes);
+      }, cached);
+      const casters = new LocalCasters();
+      const map = generator.getShadowMap()!;
+      const run = (frames: number): void => {
+        for (let i = 0; i < frames; i++) {
+          meshes[0]!.position.x = Math.sin(++t * 0.01) * 2; // one keeps moving across faces
+          scene.incrementRenderId();
+          casters.read(meshes);
+          localShadowFrame(generator, light, casters);
+        }
+      };
+      run(40); // the second map splits, and is drawn once so its cache holds every face's static casters
+      map.render();
+      expect(scene.textures.some((x) => x.name === `${map.name}_static`)).toBe(true);
+      run(20000);
+      const measure = () => allocationsIn(/render\/babylon\/localShadows\.ts/, () => run(400));
+      let found = await measure();
+      for (let i = 0; i < 4 && found.length; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        run(2000);
+        found = await measure();
+      }
+      expect(found).toEqual([]);
     });
   });
 
