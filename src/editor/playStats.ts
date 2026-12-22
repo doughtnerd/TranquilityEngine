@@ -7,6 +7,7 @@ import type { Engine } from "../engine";
 import type { World } from "../engine/core/World";
 import { type EngineTiming, engineWorld, nodeCount, renderDiagnostics, type RenderStats } from "../engine/editor";
 import { FrameWindow, type FrameSummary } from "./frameWindow";
+import type { GcWatch } from "./gcWatch";
 import { playStatsCounters, playStatsTables, type PlayStatsRow } from "./contributions";
 
 /** One World's phase times (ms), averaged over the frames since the last read. */
@@ -37,11 +38,16 @@ export interface RendererParts {
   readonly prepareMs: number;
   readonly passesMs: number;
   readonly submitMs: number;
+  /** The longest parts of a long sync, by render feature or renderer step ("" for a quick one). */
+  readonly syncParts: string;
   readonly shadersMade: number;
   readonly pipelinesMade: number;
   readonly drawCalls: number;
   readonly triangles: number;
 }
+
+/** A step this long (ms) counts as a long one (`StatsCollector.longSteps`): several frames' worth at any frame rate a game aims for. */
+export const LONG_STEP_MS = 100;
 
 /** How long a slow step stays the one shown, unless a slower one comes. */
 export const SLOW_STEP_MS = 5000;
@@ -58,12 +64,16 @@ export class StatsCollector implements EngineTiming {
   /** The time between frames the Engine's step doesn't account for (the frame's time less the step before it), at its longest in the window. */
   private lastStep = -1;
   private idle: { at: number; ms: number } | null = null;
+  /** When each long step of the window ran. */
+  private readonly long: number[] = [];
 
   /** `renderer`: the game renderer's account of the frame just drawn, read when a step is the slowest so far. */
   constructor(
     private readonly clock: () => number = () => performance.now(),
     windowMs = 1000,
     private readonly renderer: () => RendererParts | null = () => null,
+    /** Counts the page's full garbage collections, ticked once a frame; absent: not counted. */
+    private readonly gc: GcWatch | null = null,
   ) {
     this.frames = new FrameWindow(windowMs);
   }
@@ -78,6 +88,8 @@ export class StatsCollector implements EngineTiming {
     this.frames.push(dtMs, now);
     this.stepSum += stepMs;
     this.stepCount++;
+    this.gc?.tick();
+    if (stepMs >= LONG_STEP_MS) this.long.push(now);
     const worlds = this.stepWorlds;
     this.stepWorlds = [];
     if (!this.slow || stepMs >= this.slow.stepMs || now - this.slow.at > SLOW_STEP_MS) {
@@ -96,6 +108,16 @@ export class StatsCollector implements EngineTiming {
   slowest(): SlowStep | null {
     const s = this.slow;
     return s ? { stepMs: s.stepMs, agoMs: Math.max(0, this.clock() - s.at), worlds: s.worlds, renderer: s.renderer } : null;
+  }
+
+  /**
+   * Steps of `LONG_STEP_MS` or more in the last `SLOW_STEP_MS`, and the page's full garbage collections noticed in
+   * that time (null where the page can't tell): long steps that come as often as collections are the collector's.
+   */
+  longSteps(): { readonly steps: number; readonly fullGcs: number | null } {
+    const from = this.clock() - SLOW_STEP_MS;
+    while (this.long.length && this.long[0]! < from) this.long.shift();
+    return { steps: this.long.length, fullGcs: this.gc ? this.gc.count(SLOW_STEP_MS) : null };
   }
 
   /** The longest time between two frames that no step accounts for, in the last `SLOW_STEP_MS` (ms); null before two frames. */
@@ -149,6 +171,8 @@ export interface StatsSnapshot {
   /** The slowest step of the last few seconds, and the longest time between frames outside any step (ms); null before any. */
   readonly slowest: SlowStep | null;
   readonly outsideMs: number | null;
+  /** Long steps and full garbage collections in the last few seconds (`StatsCollector.longSteps`). */
+  readonly long: { readonly steps: number; readonly fullGcs: number | null };
 }
 
 /** The JS heap from `performance.memory` (Chromium only). */
@@ -186,7 +210,7 @@ export function takeSnapshot(engine: Engine, collector: StatsCollector): StatsSn
     if (!world) continue;
     worlds.push({ name: h.name, paused: h.paused, phases: phases.get(h.name) ?? null, render: renderDiagnostics(world)?.stats ?? null, nodes: nodeCount(world), counters: counters(world), tables: tables(world) });
   }
-  return { frame: collector.frames.summary(collector.now()), stepMs: step, heap: jsHeap(), worlds, slowest: collector.slowest(), outsideMs: collector.longestOutside() };
+  return { frame: collector.frames.summary(collector.now()), stepMs: step, heap: jsHeap(), worlds, slowest: collector.slowest(), outsideMs: collector.longestOutside(), long: collector.longSteps() };
 }
 
 

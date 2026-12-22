@@ -106,6 +106,7 @@ import { benchLightsReference } from "../lights/manyLightsBench";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameStats";
+import { PartTimes } from "../partTimes";
 import { DynamicResolutionFeed } from "../dynamicResolution";
 import { renderSpace } from "../renderOrigin";
 import { setSceneRenderSpace } from "./sceneRenderSpace";
@@ -120,6 +121,11 @@ import { isBlendedQueue } from "../renderQueue";
  * How long GPU timing keeps running after the last read of `Graphics.frameStats.gpuMs` (ms): longer than the Stats view's
  * refresh (250 ms), so a reader that looks a few times a second keeps it on.
  */
+/** ADR 0821, gap 20: a sync this long (ms) names its longest parts in the frame stats. */
+const SYNC_PARTS_MS = 8;
+/** The renderer's own step after each sync phase (`afterPhase`), as the frame stats name it. */
+const AFTER_PHASE: Record<SyncPhase, string> = { content: "cameras and shadow casters", lighting: "lighting", effects: "layers", capture: "probe copies", surfaces: "after surfaces", overlay: "after overlay" };
+
 const GPU_TIMING_LINGER_MS = 1000;
 
 /** How many shader effects `engine` has compiled and holds (Babylon keeps them by key). */
@@ -225,6 +231,7 @@ export class BabylonRenderer {
   /** ADR 0821 (gap 19): the device's render pipelines, listed by scene and tier and made ahead; null without WebGPU or a storage, and for thumbnails. */
   private readonly listed: GpuPipelineList | null;
   private frameBegan = -1;
+  private readonly syncParts = new PartTimes();
   /** Gap 20: this frame's marks (ms): its render began, its passes began, they ended; and the made counts at the last frame's end. */
   private readonly marks = { render: 0, passes: 0, passed: 0, shaders: 0, pipelines: 0 };
   private lastFrameBegan = -1;
@@ -550,19 +557,25 @@ export class BabylonRenderer {
     ctx.ready = false;
     // The main view before the content phase too: the terrain chooses its patches and grows its details from it there,
     // and without it drew only its coarsest patch and no details outside the editor (whose view is set otherwise).
+    const parts = this.syncParts; // ADR 0821, gap 20: which part of a long sync took the time
+    parts.begin();
     this.resolveView(world, ctx);
     // ADR 0786 §3.2: the frame's render origin, from the main view's camera, before anything is gathered; on a rebase the
     // cameras are placed again in the new render space.
     if (this.beginRenderSpace(world, ctx)) this.resolveView(world, ctx);
+    parts.lap("cameras");
     this.reflecting = 0; // the mesh feature counts this frame's meshes drawn with a probe as it syncs
     // 2D lights first (ADR 0399): a new layout of layer batches refreshes the 2D materials (ADR 0418) before the content draws.
     this.lights2D.enabled = this.policy.lighting2D !== false;
     this.lights2D.sync(world, LIGHTS_2D_QUALITY[Graphics.tier.lights2D] ?? LIGHTS_2D_QUALITY.high);
+    parts.lap("2D lights");
     for (const phase of SYNC_PHASES) {
-      this.features.syncPhase(phase, world, ctx);
+      this.features.syncPhase(phase, world, ctx, parts);
       this.afterPhase(phase, world, ctx);
+      parts.lap(AFTER_PHASE[phase]);
     }
     this.tools?.sync(world);
+    parts.lap("editor tools");
   }
 
   /**
@@ -851,6 +864,7 @@ export class BabylonRenderer {
     // Gap 20: where the frame's time went, and what it had to make.
     const m = this.marks;
     s.syncMs = Math.max(0, m.render - began);
+    s.syncParts = s.syncMs >= SYNC_PARTS_MS ? this.syncParts.top(3) : "";
     s.prepareMs = Math.max(0, m.passes - m.render);
     s.passesMs = Math.max(0, m.passed - m.passes);
     s.submitMs = Math.max(0, now - m.passed);

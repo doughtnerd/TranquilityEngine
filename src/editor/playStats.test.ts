@@ -4,7 +4,8 @@ import { Engine } from "../engine";
 import { addEditorOverlay } from "../engine/editor";
 import { FakeRenderSurface } from "../engine/render/fakeViewport";
 import { FrameWindow } from "./frameWindow";
-import { StatsCollector, clusterStatsRow, fieldStatsRow, lightRaysRow, sampledLightsRow, shadowPagesRow, takeSnapshot } from "./playStats";
+import { GcWatch } from "./gcWatch";
+import { LONG_STEP_MS, SLOW_STEP_MS, StatsCollector, clusterStatsRow, fieldStatsRow, lightRaysRow, sampledLightsRow, shadowPagesRow, takeSnapshot } from "./playStats";
 import { playStatsTables } from "./contributions";
 import { cleanPlayGizmos, installPlayGizmos, outlineShown, playGizmos, updatePlayGizmos } from "./playGizmos";
 import type { PlaySession } from "./playMode";
@@ -69,7 +70,7 @@ describe("play stats: the collector (the Engine's timing hook)", () => {
 
   it("keeps the slowest step of the last seconds, with its Worlds' phases and the renderer's account of that frame (ADR 0821, gap 20)", () => {
     let now = 0;
-    const parts = { cpuMs: 0, syncMs: 0, prepareMs: 0, passesMs: 0, submitMs: 0, shadersMade: 0, pipelinesMade: 0, drawCalls: 0, triangles: 0 };
+    const parts = { cpuMs: 0, syncMs: 0, syncParts: "", prepareMs: 0, passesMs: 0, submitMs: 0, shadersMade: 0, pipelinesMade: 0, drawCalls: 0, triangles: 0 };
     const c = new StatsCollector(() => now, 1000, () => parts);
     expect(c.slowest()).toBeNull();
     /** A frame as the Engine reports it: each World's phases, then the step. */
@@ -90,6 +91,32 @@ describe("play stats: the collector (the Engine's timing hook)", () => {
     expect(c.slowest()!.stepMs).toBe(203);
     frame(1500, 28, 20);
     expect(c.slowest()!.stepMs).toBe(31);
+  });
+
+  it("counts the long steps of the last seconds beside the page's full garbage collections (ADR 0821, gap 20)", () => {
+    let now = 0;
+    let collected: () => void = () => {};
+    const gc = new GcWatch(
+      () => now,
+      (c) => {
+        collected = c;
+        return { register: () => {} };
+      },
+    );
+    const c = new StatsCollector(() => now, 1000, () => null, gc);
+    expect(new StatsCollector(() => now).longSteps()).toEqual({ steps: 0, fullGcs: null }); // no watch: not counted
+    const frame = (dt: number, step: number) => {
+      now += dt;
+      c.frame(dt, step);
+    };
+    frame(33, 30);
+    frame(33, 147);
+    collected(); // the page says it collected, a little after the long step
+    frame(150, 30);
+    frame(33, LONG_STEP_MS);
+    expect(c.longSteps()).toEqual({ steps: 2, fullGcs: 1 });
+    frame(SLOW_STEP_MS + 1, 30);
+    expect(c.longSteps()).toEqual({ steps: 0, fullGcs: 0 });
   });
 
   it("measures the longest time between frames that no step accounts for (ADR 0821, gap 20)", () => {

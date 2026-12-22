@@ -358,6 +358,42 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   wrong: Babylon names a program by its shader and defines alone, so it means a program with the same name was made
   a second time. The report now says what differs (shader, attributes, textures), or that the program was made again.
 
+**The owner's third run** (2026-12-22, the second session with 256 MiB stores):
+
+- *The slow frames are in the renderer's sync.* On the menu on Low the slowest step of 5 s was 147 ms: sync 111,
+  prepare 1, passes 29, submit 0, no shader or pipeline made, 1,447 draws; the longest wait outside a step was 20 ms.
+  A usual frame's passes take the same 29 ms, so about one frame in five spends some 110 ms mirroring the World, and
+  nothing in the GPU's work differs. Which part of the sync isn't known. The sync now times each render feature and
+  each of the renderer's own steps (`partTimes.ts`), and a sync of 8 ms or more names its three longest
+  (`Graphics.frameStats.syncParts`). A pause of the page's garbage collector would land there too (the JS heap is
+  1.3 GB), so Stats also counts the steps of 100 ms or more and the full collections of the last 5 s (`gcWatch.ts`:
+  an estimate from finalizers of objects old enough that only a full collection clears them).
+- *The kept shader code works.* 367 of the 388 shaders of a change to Low came from kept code, and 183 of 278 in
+  Cinematic's load. The time the line gives beside them (12.7 s for the change) is all the time spent asking for
+  effects, the ones Babylon already had included: every material asks again each frame it isn't ready. It isn't a
+  cost per shader, and at most 12.7 of the change's 32 s.
+- *The list works, and doesn't shorten a wait.* 426 of 426 listed pipelines were made ahead and 392 drawn with, and
+  the change to Low took 32.3 s against 26.4 s before the list. The waits follow the number of pipelines, at some 60
+  to 80 ms each whoever asks for them and whenever: Cinematic's load made 297 in 36 s (some 12 s of that before its
+  second frame), Low's 392 in 24 s, the change 426 in 32 s. The GPU process compiles them one after another, and a
+  second session compiles them all again, so nothing below the page keeps them either. The list decides when a
+  pipeline is asked for, not how long it takes: it stays, for the count it gives a loading screen and for pipelines a
+  warm-up can't find, and the time has to come out of the compiles themselves.
+- *What keeps compiled pipelines below the page* (Chromium and Dawn sources, read 2026-12-22; Edge's WebView2 is
+  taken to match). Dawn keeps a blob cache on disk (`DawnWebGPUCache` in the WebView's profile folder), on by default
+  on Windows: each shader module's parse result, each stage's compiled bytecode and each D3D12 pipeline's cached blob,
+  keyed by Dawn's version, the adapter and the page's origin. Its limit is 6 MiB, on disk and in the GPU process's
+  memory, from the same default as the GL program cache. A tier of the tech demo makes some 400 pipelines from
+  shaders of 55 to 100 kB, which can't fit, so a second session compiles what the first did. The switch
+  `--gpu-disk-cache-size-kb` raises the disk limit; whether it reaches the GPU process's own limit wasn't found in
+  the source and isn't tested. Asynchronous pipeline compiles run on worker threads; making a shader module (parse,
+  validate, reflect) runs on the GPU process's one command thread, which fits pipelines finishing one after another.
+  Not changed here: the switch is a WebView2 argument Microsoft doesn't support for production, every window of an
+  app must pass the same arguments, and the owner can try it with an environment variable before it is built in.
+- *The townsperson's program* is its shadow map's: it was drawn once with Babylon's `shadowMap` shader and later with
+  ours (`mycoShadowMap`, `lodFadeShadows.ts`), so some shadow generator draws casters before or without the fade's
+  variant, and each caster's shadow program can be made twice.
+
 ## Consequences
 
 **Positive**
@@ -419,7 +455,13 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   load's last line says they gave it.
 - The stores hold their whole text in memory, up to 256 MiB each, and the list's code is a second copy of what the
   shader code store holds in another form.
-- Why a townsperson's program is made a second time during the tour.
+- Which part of the renderer's sync takes 110 ms in one frame of five (the next reading names it), and whether those
+  frames are the garbage collector's.
+- Whether a larger Dawn blob cache (`--gpu-disk-cache-size-kb`, tried through `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`)
+  makes a second session's waits short, and if so, building it into the editor's and an exported game's windows.
+- Whether the list's own shader modules (made from kept code for the pipelines it makes ahead) are parsed a second
+  time when the renderer makes the same modules: the change to Low took longer with the list than before it.
+- Which shadow generator draws casters with Babylon's `shadowMap` where the others use `mycoShadowMap`.
 - Why a tier change during the tour leaves the interiors' probe copies unwarmed (`…:probe` variants compiled at the
   harbour master's, the tavern, the shop and the gallery), where a run started on Low warms them.
 - Gap 19: shipping a list with an exported game (Unreal's bundled cache): recorded in the editor's play mode, saved

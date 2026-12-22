@@ -12,6 +12,7 @@ import type { GameObject } from "../../core/GameObject";
 import type { World } from "../../core/World";
 import type { WarmContent } from "../../scene/warmUp";
 import type { UIViewportQueries } from "../../ui/draw/contract";
+import type { PartTimes } from "../partTimes";
 import type { QuadBatch } from "../quadBatches";
 import type { DrawnMaterial, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
 import { _registeredRenderFeatures, byPhase, ownerOf, specNeeded, type RenderFeatureRegistration, type RenderFeatureSpec, type SyncPhase } from "../renderFeatures";
@@ -87,8 +88,11 @@ export class RenderFeatureSet {
   }
 
   /** Sync the features of `phase` (a lazy one starts loading when `world` needs it). */
-  syncPhase(phase: SyncPhase, world: World, ctx: FeatureSyncContext): void {
-    for (const slot of this.phases.get(phase) ?? []) slot.ensure(world)?.sync(world, ctx);
+  syncPhase(phase: SyncPhase, world: World, ctx: FeatureSyncContext, parts?: PartTimes): void {
+    for (const slot of this.phases.get(phase) ?? []) {
+      slot.ensure(world)?.sync(world, ctx);
+      parts?.lap(slot.spec.name); // ADR 0821, gap 20: which feature a long sync was in
+    }
   }
 
   /**

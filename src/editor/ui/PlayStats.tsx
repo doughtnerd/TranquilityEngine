@@ -10,6 +10,7 @@ import { formatBytes } from "../../engine/core/byteSize";
 import { Graphics } from "../../engine/render/Graphics";
 import type { FrameStats } from "../../engine/render/frameStats";
 import { StatsCollector, clusterStatsRow, fieldStatsRow, lightRaysRow, sampledLightsRow, shadowPagesRow, takeSnapshot, type SlowStep, type StatsSnapshot, type WorldStats } from "../playStats";
+import { GcWatch } from "../gcWatch";
 import { persisted } from "../preferences";
 import { InputOverlay } from "./InputOverlay";
 import { usePopover } from "../widgets/popover";
@@ -99,7 +100,7 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
     if (!shown) return;
     const engine = props.session.engine;
     // The renderer's account of a frame is read inside the Engine's own frame, when its step is the slowest so far.
-    const collector = new StatsCollector(undefined, undefined, () => (Graphics.frameStats.backend === "none" ? null : Graphics.frameStats));
+    const collector = new StatsCollector(undefined, undefined, () => (Graphics.frameStats.backend === "none" ? null : Graphics.frameStats), new GcWatch());
     setEngineTiming(engine, collector);
     const tick = () => {
       try {
@@ -144,7 +145,7 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
             <td colSpan={2} data-stat="heap">{snapshot?.heap ? `${formatBytes(snapshot.heap.used)} / ${formatBytes(snapshot.heap.limit)}` : "n/a"}</td>
           </tr>
           {frame && <RendererRows s={frame} />}
-          {snapshot?.slowest && <SlowStepRows s={snapshot.slowest} outsideMs={snapshot.outsideMs} />}
+          {snapshot?.slowest && <SlowStepRows s={snapshot.slowest} outsideMs={snapshot.outsideMs} long={snapshot.long} />}
         </tbody>
         {snapshot?.worlds.map((w) => <WorldRows key={w.name} w={w} ms={ms} />)}
       </table>
@@ -183,8 +184,8 @@ function RendererRows(props: { s: FrameStats }) {
  * The slowest step of the last few seconds (ADR 0821, gap 20): its time, each World's render phase in it, and where the
  * renderer's frame went. Shown beside the averages because the panel refreshes between frames, after a quick one.
  */
-function SlowStepRows(props: { s: SlowStep; outsideMs: number | null }) {
-  const { s, outsideMs } = props;
+function SlowStepRows(props: { s: SlowStep; outsideMs: number | null; long: StatsSnapshot["long"] }) {
+  const { s, outsideMs, long } = props;
   const r = s.renderer;
   const n = (v: number) => v.toFixed(0);
   const worlds = s.worlds.filter((w) => w.renderMs + w.updateMs + w.fixedMs >= 1).map((w) => `${w.name} update ${n(w.updateMs)} · fixed ${n(w.fixedMs)} · render ${n(w.renderMs)}`);
@@ -201,7 +202,8 @@ function SlowStepRows(props: { s: SlowStep; outsideMs: number | null }) {
         <tr>
           <th />
           <td colSpan={2} class="sub" data-stat="slowest-renderer" title="That frame's renderer work: mirroring the World, preparing the frame, its passes, and its submit; what it had to make; what it drew">
-            sync {n(r.syncMs)} · prepare {n(r.prepareMs)} · passes {n(r.passesMs)} · submit {n(r.submitMs)} ms · made {r.shadersMade} shaders, {r.pipelinesMade} pipelines · {r.drawCalls.toLocaleString()} draws,{" "}
+            sync {n(r.syncMs)}
+            {r.syncParts ? ` (${r.syncParts})` : ""} · prepare {n(r.prepareMs)} · passes {n(r.passesMs)} · submit {n(r.submitMs)} ms · made {r.shadersMade} shaders, {r.pipelinesMade} pipelines · {r.drawCalls.toLocaleString()} draws,{" "}
             {r.triangles.toLocaleString()} tris
           </td>
         </tr>
@@ -214,6 +216,12 @@ function SlowStepRows(props: { s: SlowStep; outsideMs: number | null }) {
           </td>
         </tr>
       )}
+      <tr>
+        <th />
+        <td colSpan={2} class="sub" data-stat="long-steps" title="Steps of 100 ms or more in the last 5 seconds, and the page's full garbage collections noticed in that time (an estimate): long steps that come as often as collections are the collector's pauses">
+          {long.steps} steps of 100 ms or more{long.fullGcs === null ? "" : ` · ${long.fullGcs} full garbage collections`} in the last 5 s
+        </td>
+      </tr>
     </>
   );
 }
