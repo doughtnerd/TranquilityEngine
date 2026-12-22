@@ -14,7 +14,7 @@ import { PostProcessing } from "../render/components";
 import { planFrame } from "../render/framePlan";
 import { Graphics } from "../render/Graphics";
 import { planCameraPasses } from "../render/passPlan";
-import { noImagePasses } from "../render/postEffects";
+import { noPlannedPasses } from "../render/postEffects";
 
 describe("a canvas view's slot on the Babylon camera rig (ADR 0821)", () => {
   let engine: Engine;
@@ -55,13 +55,13 @@ describe("a canvas view's slot on the Babylon camera rig (ADR 0821)", () => {
   };
   const key = (v: CameraView) => planCameraPasses(v.effects, false, null, false, null, 0, 0, false, false, false, null, null, v.planned ?? null).key;
 
-  it("has the image-only passes any canvas camera of the World has, drawing or not: a cut between them keeps the pass plan", () => {
+  it("has the passes any canvas camera of the World has, drawing or not: a cut between them keeps the pass plan", () => {
     const a = shot("wide", { bloom: true });
     const b = shot("close", { depthOfField: true, exposureMode: "automatic" });
     b.node.setActive(false); // a shot camera waiting for its cut: its node is off, its component's own switch on
     const wide = frame();
     expect(wide).toHaveLength(1);
-    expect(wide[0]!.planned).toEqual({ ...noImagePasses(), bloom: true, depthOfField: true, autoExposure: true });
+    expect(wide[0]!.planned).toEqual({ ...noPlannedPasses(), bloom: true, depthOfField: true, autoExposure: true });
     expect(wide[0]!.effects?.depthOfField).toBeNull(); // the drawing camera's own values
     const before = key(wide[0]!);
 
@@ -70,8 +70,32 @@ describe("a canvas view's slot on the Babylon camera rig (ADR 0821)", () => {
     const close = frame();
     expect(close[0]!.camera).toBe(wide[0]!.camera); // ADR 0717: the slot's Babylon camera
     expect(close[0]!.effects?.depthOfField).not.toBeNull();
-    expect(close[0]!.planned).toEqual({ ...noImagePasses(), bloom: true, depthOfField: true, autoExposure: true });
+    expect(close[0]!.planned).toEqual({ ...noPlannedPasses(), bloom: true, depthOfField: true, autoExposure: true });
     expect(key(close[0]!)).toBe(before);
+  });
+
+  it("has the lighting passes and Panini of any canvas camera too, at the tier's quality; another anti-aliasing mode is still another plan", () => {
+    const a = shot("plain", { bloom: true });
+    const b = shot("lit", { ambientOcclusion: true, screenSpaceReflections: true, screenSpaceGI: true, panini: true });
+    b.node.setActive(false);
+    const tier = Graphics.tier;
+    const set = { ...noPlannedPasses(), bloom: true, panini: true, ambientOcclusion: tier.ambientOcclusion, ssr: tier.ssr, ssgi: tier.ssgi };
+    const plain = frame();
+    expect(plain[0]!.planned).toEqual(set);
+    expect(plain[0]!.effects?.ambientOcclusion).toBeNull(); // the drawing camera's own values
+    const before = key(plain[0]!);
+    a.node.setActive(false); // the cut
+    b.node.setActive(true);
+    const lit = frame();
+    expect(lit[0]!.effects?.ambientOcclusion).not.toBeNull();
+    expect(lit[0]!.planned).toEqual(set);
+    expect(key(lit[0]!)).toBe(before);
+
+    // An orthographic camera takes SMAA where the tier says TAA: its plan is its own, whatever the slot holds.
+    b.camera.projection = "orthographic";
+    const flat = frame();
+    expect(flat[0]!.planned).toEqual(set);
+    expect(key(flat[0]!)).not.toBe(before);
   });
 
   it("counts only what could draw in the slot: not a render-texture camera's passes, a switched-off component's, or what the tier doesn't run", () => {
@@ -81,11 +105,11 @@ describe("a canvas view's slot on the Babylon camera rig (ADR 0821)", () => {
     off.post!.enabled = false;
     off.camera.enabled = false;
     const planned = () => frame().find((v) => !v.target)!.planned;
-    expect(planned()).toEqual({ ...noImagePasses(), bloom: true });
+    expect(planned()).toEqual({ ...noPlannedPasses(), bloom: true });
     off.post!.enabled = true; // its camera still off: it could draw the slot later
-    expect(planned()).toEqual({ ...noImagePasses(), bloom: true, depthOfField: true, motionBlur: true });
+    expect(planned()).toEqual({ ...noPlannedPasses(), bloom: true, depthOfField: true, motionBlur: true });
     Graphics._apply("Medium"); // bloom only: no depth of field or motion blur
-    expect(planned()).toEqual({ ...noImagePasses(), bloom: true });
+    expect(planned()).toEqual({ ...noPlannedPasses(), bloom: true });
   });
 
   it("marks the frame a slot's drawing camera changes as a cut: that frame only, and not while one camera keeps drawing", () => {

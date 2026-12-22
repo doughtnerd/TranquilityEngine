@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultGraphics } from "../core/graphics";
-import { addImagePasses, clearImagePasses, DEFAULT_SHARPENING, noImagePasses, resolvePostEffects, resolveUpscale, type PostSettings } from "../render/postEffects";
+import { addPlannedPasses, clearPlannedPasses, DEFAULT_SHARPENING, noPlannedPasses, resolvePostEffects, resolveUpscale, type PostSettings } from "../render/postEffects";
 
 // Which post-processing runs for a camera (ADR 0051): the PostProcessing component's values filtered
 // by the active quality tier.
@@ -342,12 +342,13 @@ describe("temporal upscaling's request and sharpening (ADR 0780 §1.7)", () => {
   });
 });
 
-describe("the image-only post passes a camera's settings turn on (ADR 0821)", () => {
-  const all = { bloom: true, depthOfField: true, motionBlur: true, chromaticAberration: true, exposureMode: "automatic" as const, screenSpaceLensFlare: true, sslfIntensity: 1 };
+describe("the passes a camera's settings turn on in its view's graph (ADR 0821)", () => {
+  const image = { bloom: true, depthOfField: true, motionBlur: true, chromaticAberration: true, exposureMode: "automatic" as const, screenSpaceLensFlare: true, sslfIntensity: 1 };
+  const all = { ...image, ambientOcclusion: true, screenSpaceReflections: true, screenSpaceGI: true, panini: true };
   const [, , , ultra] = defaultGraphics().tiers;
   const of = (s: PostSettings | null, tier: typeof high) => {
-    const set = noImagePasses();
-    addImagePasses(set, s, tier);
+    const set = noPlannedPasses();
+    addPlannedPasses(set, s, tier);
     return set;
   };
 
@@ -366,11 +367,23 @@ describe("the image-only post passes a camera's settings turn on (ADR 0821)", ()
       settings({ screenSpaceLensFlare: true }), // no bloom: no flare
       settings({ bloom: true, screenSpaceLensFlare: true, sslfIntensity: 0 }),
       settings({ bloom: true, screenSpaceLensFlare: true }),
+      settings({ ambientOcclusion: true }),
+      settings({ screenSpaceReflections: true }),
+      settings({ screenSpaceReflections: true, ssrIntensity: 0 }),
+      settings({ screenSpaceGI: true }),
+      settings({ screenSpaceGI: true, ssgiIntensity: 0 }),
+      settings({ panini: true }),
+      settings({ panini: true, paniniDistance: 0 }),
     ];
     for (const tier of [low!, medium!, high!, ultra!, highMsaa]) {
+      const lighting = tier.antialias !== "msaa"; // the next test
       for (const s of cases) {
         const e = resolvePostEffects(s, tier).composer;
         expect(of(s, tier)).toEqual({
+          ambientOcclusion: (lighting && e?.ambientOcclusion?.quality) || null,
+          ssr: (lighting && e?.ssr?.quality) || null,
+          ssgi: (lighting && e?.ssgi?.quality) || null,
+          panini: !!e?.panini,
           depthOfField: !!e?.depthOfField,
           motionBlur: !!e?.motionBlur,
           bloom: !!e?.bloom,
@@ -380,17 +393,25 @@ describe("the image-only post passes a camera's settings turn on (ADR 0821)", ()
         });
       }
     }
-    expect(of(settings(all), ultra!)).toEqual({ depthOfField: true, motionBlur: true, bloom: true, sslf: true, chromaticAberration: true, autoExposure: true });
+    expect(of(settings(all), ultra!)).toEqual({ depthOfField: true, motionBlur: true, bloom: true, sslf: true, chromaticAberration: true, autoExposure: true, ambientOcclusion: ultra!.ambientOcclusion, ssr: ultra!.ssr, ssgi: ultra!.ssgi, panini: true });
+  });
+
+  it("leave ambient occlusion, SSR and SSGI to each camera on a multisampled tier, where having one changes what the others draw into", () => {
+    // Ambient occlusion takes the render pass's MSAA away, and SSR and SSGI write the resolved image back over the
+    // samples: a camera without them would draw another image, so there the set never holds them.
+    const e = resolvePostEffects(settings(all), highMsaa).composer!;
+    expect(e.ambientOcclusion && e.ssr && e.ssgi).toBeTruthy();
+    expect(of(settings(all), highMsaa)).toEqual({ ...of(settings(all), high!), ambientOcclusion: null, ssr: null, ssgi: null });
   });
 
   it("are none without a component, and add up over several cameras' settings until cleared", () => {
-    expect(of(null, high!)).toEqual(noImagePasses());
-    const set = noImagePasses();
-    addImagePasses(set, settings({ bloom: true }), high!);
-    addImagePasses(set, settings({ depthOfField: true }), high!);
-    addImagePasses(set, null, high!);
-    expect(set).toEqual({ ...noImagePasses(), bloom: true, depthOfField: true });
-    clearImagePasses(set);
-    expect(set).toEqual(noImagePasses());
+    expect(of(null, high!)).toEqual(noPlannedPasses());
+    const set = noPlannedPasses();
+    addPlannedPasses(set, settings({ bloom: true }), high!);
+    addPlannedPasses(set, settings({ depthOfField: true }), high!);
+    addPlannedPasses(set, null, high!);
+    expect(set).toEqual({ ...noPlannedPasses(), bloom: true, depthOfField: true });
+    clearPlannedPasses(set);
+    expect(set).toEqual(noPlannedPasses());
   });
 });

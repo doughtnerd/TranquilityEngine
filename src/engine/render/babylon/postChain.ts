@@ -272,6 +272,7 @@ export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEng
     // Only on a change: the sample count is a shader define, so setting it recompiles.
     if (blur.motionBlurSamples !== e.motionBlur.samples) blur.motionBlurSamples = e.motionBlur.samples;
   }
+  if (t.ao) t.ao.disabled = !e?.ambientOcclusion; // ADR 0821: the slot's, off for this camera: nothing drawn, nothing read
   if (t.ao && e?.ambientOcclusion) {
     t.ao.ssao.totalStrength = e.ambientOcclusion.intensity * 0.5;
     t.ao.ssao.radius = e.ambientOcclusion.radius;

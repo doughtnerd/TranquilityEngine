@@ -423,7 +423,8 @@ export class BabylonFrame implements SceneFrame {
     let t: ViewTasks | undefined;
     for (let k = 0; k < views.length; k++) if (views[k].camera === camera) t = views[k];
     const a = t?.ao;
-    if (!a) return null;
+    // ADR 0821: off for this frame's camera (the view's slot holds the pass for another): no occlusion to read.
+    if (!a || a.task.disabled) return null;
     if (!a.mask) {
       const internal = this.graph.textureManager.getTextureFromHandle(a.task.outputTexture);
       if (!internal) return null;
@@ -769,7 +770,7 @@ export class BabylonFrame implements SceneFrame {
               // Back into the opaque target, which the transparent pass draws into (with its depth; multisampled or not):
               // the fog's apply writes it there, reading the lit image; without fog a copy does.
               if (volumetric) volumetric.addApply(opaque, geometry.geometryViewDepthTexture, size, lit, complete, viewport);
-              else if (lit !== opaque) addLitCopyBack(graph, i, lit, opaque, complete);
+              else if (lighting) addLitCopyBack(graph, i, lighting, opaque, complete);
             }
           : null,
       diffuse,

@@ -210,13 +210,20 @@ type PostFeatureField =
   | "sslfChromaticAberration";
 
 /**
- * ADR 0821 (a camera cut changes no pass): the image-only post passes, the ones that only read a camera's finished image
- * and per-view data: depth of field, motion blur, bloom (and the screen-space lens flare inside it), chromatic
- * aberration and automatic exposure's metering. A frame graph can hold one for a view and skip it, as data, in the
- * frames whose camera has it off, so which of them a view's graph has follows every camera that could draw the view
- * (`addImagePasses` over their settings; `passPlan.ts`'s `planned`), not the one drawing.
+ * ADR 0821 (a camera cut changes no pass): the passes a frame graph can hold for a view and switch off, as data, in the
+ * frames whose camera has them off, with the image the camera would draw without them. Which of them a view's graph has
+ * follows every camera that could draw the view (`addPlannedPasses` over their settings; `passPlan.ts`'s `planned`), not
+ * the one drawing:
+ * - the image-only post passes, which only read a camera's finished image and per-view data: depth of field, motion
+ *   blur, bloom (and the screen-space lens flare inside it), chromatic aberration, automatic exposure's metering and the
+ *   Panini projection;
+ * - the passes that light the opaque image: ambient occlusion, screen-space GI and screen-space reflections, each at the
+ *   tier's quality (the same for every camera, so a cut changes no target's size). Off, lit materials read "no
+ *   occlusion" and nothing is written over the opaque image. They are held only on a tier that isn't multisampled: with
+ *   MSAA, ambient occlusion takes the render pass's samples away and the other two write the resolved image back over
+ *   them, so a camera without them would draw another image; there they stay each camera's own.
  */
-export interface ImagePasses {
+export interface PlannedPasses {
   depthOfField: boolean;
   motionBlur: boolean;
   bloom: boolean;
@@ -224,23 +231,29 @@ export interface ImagePasses {
   sslf: boolean;
   chromaticAberration: boolean;
   autoExposure: boolean;
+  panini: boolean;
+  /** The tier's quality, or null: no camera has it on (or the tier is multisampled). */
+  ambientOcclusion: AOQuality | null;
+  ssr: SSRQuality | null;
+  ssgi: SSGIQuality | null;
 }
 
-/** A set with every image-only pass off. */
-export function noImagePasses(): ImagePasses {
-  return { depthOfField: false, motionBlur: false, bloom: false, sslf: false, chromaticAberration: false, autoExposure: false };
+/** A set with every pass off. */
+export function noPlannedPasses(): PlannedPasses {
+  return { depthOfField: false, motionBlur: false, bloom: false, sslf: false, chromaticAberration: false, autoExposure: false, panini: false, ambientOcclusion: null, ssr: null, ssgi: null };
 }
 
 /** Turns every pass of `set` off. */
-export function clearImagePasses(set: ImagePasses): void {
-  set.depthOfField = set.motionBlur = set.bloom = set.sslf = set.chromaticAberration = set.autoExposure = false;
+export function clearPlannedPasses(set: PlannedPasses): void {
+  set.depthOfField = set.motionBlur = set.bloom = set.sslf = set.chromaticAberration = set.autoExposure = set.panini = false;
+  set.ambientOcclusion = set.ssr = set.ssgi = null;
 }
 
 /**
- * Turns on, in `set`, each image-only pass these settings run on this tier (`resolvePostEffects`' own rules; null or a
- * component switched off: none). It never turns one off, so a set gathers several cameras' settings. Allocates nothing.
+ * Turns on, in `set`, each pass these settings run on this tier (`resolvePostEffects`' own rules; null or a component
+ * switched off: none). It never turns one off, so a set gathers several cameras' settings. Allocates nothing.
  */
-export function addImagePasses(set: ImagePasses, s: PostSettings | null, tier: QualityTier): void {
+export function addPlannedPasses(set: PlannedPasses, s: PostSettings | null, tier: QualityTier): void {
   if (!s?.enabled) return;
   if (runsDepthOfField(s, tier)) set.depthOfField = true;
   if (runsMotionBlur(s, tier)) set.motionBlur = true;
@@ -248,15 +261,25 @@ export function addImagePasses(set: ImagePasses, s: PostSettings | null, tier: Q
   if (runsSslf(s, tier)) set.sslf = true;
   if (runsChromaticAberration(s, tier)) set.chromaticAberration = true;
   if (runsAutoExposure(s)) set.autoExposure = true;
+  if (tier.postProcessing && runsPanini(s)) set.panini = true;
+  if (tier.antialias === "msaa") return;
+  if (runsAmbientOcclusion(s, tier)) set.ambientOcclusion = tier.ambientOcclusion as AOQuality;
+  if (runsSsr(s, tier)) set.ssr = tier.ssr as SSRQuality;
+  if (runsSsgi(s, tier)) set.ssgi = tier.ssgi as SSGIQuality;
 }
 
-// Whether an enabled component's settings run each image-only pass on a tier: one rule each, for `resolvePostEffects`
-// (the camera's values) and `addImagePasses` (which passes a view's graph has).
+// Whether an enabled component's settings run each of those passes on a tier: one rule each, for `resolvePostEffects`
+// (the camera's values) and `addPlannedPasses` (which passes a view's graph has).
 const runsAutoExposure = (s: PostSettings): boolean => s.exposureMode === "automatic";
 const runsBloom = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.bloom && s.bloom;
 const runsDepthOfField = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.depthOfField && s.depthOfField;
 const runsChromaticAberration = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && s.chromaticAberration;
 const runsMotionBlur = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.motionBlur && s.motionBlur && s.motionBlurIntensity > 0;
+const runsAmbientOcclusion = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.ambientOcclusion !== "off" && s.ambientOcclusion;
+const runsSsr = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.ssr !== "off" && s.screenSpaceReflections && s.ssrIntensity > 0;
+const runsSsgi = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.ssgi !== "off" && s.screenSpaceGI && s.ssgiIntensity > 0;
+/** ADR 0785 §4.4: Panini when asked with a distance above 0 (where the tier allows post-processing). */
+const runsPanini = (s: PostSettings): boolean => !!s.panini && unit(s.paniniDistance, 1) > 0;
 /** ADR 0785 §4.3: written into bloom, so only where bloom runs and the tier allows it; asked with an intensity above 0. */
 const runsSslf = (s: PostSettings, tier: QualityTier): boolean => runsBloom(s, tier) && tier.screenSpaceLensFlare && !!s.screenSpaceLensFlare && multiplier(s.sslfIntensity, 1) > 0;
 
@@ -290,15 +313,15 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, or
     autoExposure,
     antialias: orthographic && tier.antialias === "taa" ? "smaa" : tier.antialias,
     bloom: on && runsBloom(s!, tier) ? { intensity: s!.bloomIntensity, threshold: s!.bloomThreshold, radius: s!.bloomRadius } : null,
-    ambientOcclusion: post && tier.ambientOcclusion !== "off" && s!.ambientOcclusion ? { intensity: s!.aoIntensity, radius: s!.aoRadius, quality: tier.ambientOcclusion } : null,
+    ambientOcclusion: on && runsAmbientOcclusion(s!, tier) ? { intensity: s!.aoIntensity, radius: s!.aoRadius, quality: tier.ambientOcclusion as AOQuality } : null,
     colorGrading: grading ? { brightness: s!.brightness, contrast: s!.contrast, saturation: s!.saturation, hue: s!.hue, temperature, tint } : null,
     lut: post && s!.lut && s!.lutIntensity > 0 ? { path: s!.lut, intensity: Math.min(1, s!.lutIntensity) } : null,
     vignette: post && s!.vignette ? { darkness: s!.vignetteDarkness, offset: s!.vignetteOffset } : null,
     depthOfField: on && runsDepthOfField(s!, tier) ? { focusDistance: s!.focusDistance, focusRange: s!.focusRange, bokehScale: s!.bokehScale } : null,
     chromaticAberration: on && runsChromaticAberration(s!, tier) ? { amount: s!.chromaticAberrationAmount } : null,
     motionBlur: on && runsMotionBlur(s!, tier) ? { intensity: Math.min(1, s!.motionBlurIntensity), samples: motionBlurSamples(s!.motionBlurSamples) } : null,
-    ssr: post && tier.ssr !== "off" && s!.screenSpaceReflections && s!.ssrIntensity > 0 ? { intensity: s!.ssrIntensity, maxDistance: positive(s!.ssrMaxDistance, 50), thickness: positive(s!.ssrThickness, 0.5), quality: tier.ssr } : null,
-    ssgi: post && tier.ssgi !== "off" && s!.screenSpaceGI && s!.ssgiIntensity > 0 ? { intensity: s!.ssgiIntensity, radius: positive(s!.ssgiRadius, 5), quality: tier.ssgi } : null,
+    ssr: on && runsSsr(s!, tier) ? { intensity: s!.ssrIntensity, maxDistance: positive(s!.ssrMaxDistance, 50), thickness: positive(s!.ssrThickness, 0.5), quality: tier.ssr as SSRQuality } : null,
+    ssgi: on && runsSsgi(s!, tier) ? { intensity: s!.ssgiIntensity, radius: positive(s!.ssgiRadius, 5), quality: tier.ssgi as SSGIQuality } : null,
     sharpening: on ? Math.min(1, Math.max(0, finiteOr(s!.sharpening, DEFAULT_SHARPENING))) : DEFAULT_SHARPENING,
     panini: post ? paniniOf(s!) : null,
     filmGrain: post ? filmGrainOf(s!) : null,
@@ -353,9 +376,7 @@ function multiplier(n: number | undefined, fallback: number): number {
 
 /** ADR 0785 §4.4: Panini when asked, with a strength above 0 (HDRP's Distance; 0 is no change). */
 function paniniOf(s: PostSettings): PostEffects["panini"] {
-  if (!s.panini) return null;
-  const distance = unit(s.paniniDistance, 1);
-  return distance > 0 ? { distance, cropToFit: unit(s.paniniCropToFit, 1) } : null;
+  return runsPanini(s) ? { distance: unit(s.paniniDistance, 1), cropToFit: unit(s.paniniCropToFit, 1) } : null;
 }
 
 /** ADR 0785 §4.5: grain when a type is picked with an intensity above 0; `custom` also needs its texture. */
