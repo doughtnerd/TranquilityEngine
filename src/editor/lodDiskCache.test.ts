@@ -1,6 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
-import type { GeneratedLods } from "../engine/models/lod/generate";
-import { decodeLightmapUvs, decodeLods, diskLightmapUvCache, diskLodCache, encodeLightmapUvs, encodeLods } from "./lodDiskCache";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import "../engine/models/install";
+import { buildClusterMesh } from "../engine/models/clusters/index";
+import { buildMeshField } from "../engine/models/distanceField/build";
+import { setDistanceFieldHost, type DistanceFieldGenerator } from "../engine/models/distanceField/cache";
+import type { MeshField } from "../engine/models/distanceField/format";
+import type { GeneratedLods, LodSource } from "../engine/models/lod/generate";
+import { setClusterHost } from "../engine/models/meshClusters";
+import { Assets } from "../engine/scene/Assets";
+import type { ClusterSettings } from "../engine/scene/clusters/types";
+import { loadMeshes } from "../engine/scene/models";
+import { decodeLightmapUvs, decodeLods, diskClusterCache, diskDistanceFieldCache, diskLightmapUvCache, diskLodCache, encodeLightmapUvs, encodeLods } from "./lodDiskCache";
 import type { LightmapUvResult } from "../engine/models/lightmapUv/layout";
 import { MemoryFileSystem } from "./memoryFs";
 
@@ -145,5 +154,158 @@ describe("lightmap UV cache files (ADR 0690 §2)", () => {
     expect([...fs.files.keys()].filter((k) => k.includes(".myco\\lightmap-uv\\"))).toHaveLength(1);
     expect(await diskLightmapUvCache(() => ({ fs, root: "C:\\game" })).get(key)).toEqual(generated);
     expect(await diskLodCache(() => ({ fs, root: "C:\\game" })).get(key)).toBeUndefined();
+  });
+});
+
+const CUBE = "o Cube\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\nf 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 4 8 7 3\nf 1 5 8 4\nf 2 3 7 6\n";
+/** The cube as a model file's URL; `note` is a comment in it, so the same mesh is another file to the model cache (a reopened project's). */
+const cubeUrl = (note: string) => `data:text/plain;base64,${Buffer.from(`# ${note}\n${CUBE}`).toString("base64")}`;
+
+function use(files: Record<string, unknown>): void {
+  Assets.clearSources();
+  Assets.addSource(Assets.fromObject(files));
+}
+
+describe("mesh distance field cache files (ADR 0784 §1)", () => {
+  const key = "0123456789abcdef:8:36";
+  /** A small field with odd voxel counts, so its levels don't fill whole 4-byte elements. */
+  const field = (): MeshField => ({ dims: [3, 3, 1], mipDims: [2, 2, 1], min: [-1, 0, 0.5], voxel: 0.25, flags: 1, triangles: 12, voxels: Uint8Array.from({ length: 9 }, (_, i) => i * 25), mip: Uint8Array.of(7, 200, 0, 255) });
+
+  afterEach(() => {
+    setDistanceFieldHost(null);
+    Assets.clearSources();
+  });
+
+  it("keep fields in the project's .myco/distance-field/, so a new session finds them", async () => {
+    const fs = new MemoryFileSystem();
+    const first = diskDistanceFieldCache(() => ({ fs, root: "C:\\game" }));
+    expect(await first.get(key)).toBeUndefined();
+    await first.set(key, field());
+    const names = [...fs.files.keys()].filter((k) => k.includes(".myco\\distance-field\\"));
+    expect(names).toHaveLength(1);
+    expect(names[0]).not.toContain(":8");
+    const back = await diskDistanceFieldCache(() => ({ fs, root: "C:\\game" })).get(key);
+    expect(back).toEqual(field());
+    expect(back!.voxels).toBeInstanceOf(Uint8Array);
+    // Neither of the other caches reads it as theirs.
+    expect(await diskLodCache(() => ({ fs, root: "C:\\game" })).get(key)).toBeUndefined();
+  });
+
+  it("a field built in one session is found by the next session's host and not built again", async () => {
+    const fs = new MemoryFileSystem();
+    const folder = () => ({ fs, root: "C:\\game" });
+    let builds = 0;
+    const generate: DistanceFieldGenerator = (source, setting) => (builds++, buildMeshField(source, setting));
+    setDistanceFieldHost({ generate, cache: diskDistanceFieldCache(folder) });
+    use({ "models/cube.obj": cubeUrl("the first session") });
+    const [built] = await loadMeshes("asset:models/cube.obj");
+    expect(builds).toBe(1);
+    expect(built.distanceField).toBeDefined();
+    // The project opened again: a new host with nothing in memory over the same folder. The model has no `.sdf` (this
+    // host has no store), so only the cache can spare the build.
+    setDistanceFieldHost({ generate, cache: diskDistanceFieldCache(folder) });
+    use({ "models/cube.obj": cubeUrl("the second session") });
+    const [again] = await loadMeshes("asset:models/cube.obj");
+    expect(again).not.toBe(built);
+    expect(builds).toBe(1);
+    expect(again.distanceField).toEqual(built.distanceField);
+  });
+
+  it("keeps fields for the session only in a read-only project", async () => {
+    const cache = diskDistanceFieldCache(() => null);
+    await cache.set(key, field());
+    expect(await cache.get(key)).toEqual(field());
+    expect(await diskDistanceFieldCache(() => null).get(key)).toBeUndefined();
+  });
+
+  it("reads a damaged file, and a file that holds another key's field, as a miss", async () => {
+    const fs = new MemoryFileSystem();
+    const folder = () => ({ fs, root: "C:\\game" });
+    await diskDistanceFieldCache(folder).set(key, field());
+    const path = [...fs.files.keys()].find((k) => k.includes(".myco\\distance-field\\"))!;
+    const bytes = fs.files.get(path) as Uint8Array;
+    // The file under another key's name (copied by hand, say): its entry isn't that key's.
+    const other = "fedcba9876543210:8:36";
+    fs.files.set(path.replace("0123456789abcdef", "fedcba9876543210"), bytes);
+    expect(await diskDistanceFieldCache(folder).get(other)).toBeUndefined();
+    fs.files.set(path, bytes.subarray(0, bytes.length - 3));
+    expect(await diskDistanceFieldCache(folder).get(key)).toBeUndefined();
+  });
+});
+
+describe("cluster mesh cache files (ADR 0781 §1)", () => {
+  const SETTINGS: ClusterSettings = { maxError: 0, attributes: true, minTriangles: 1 };
+
+  /** A bumpy 24 × 24 grid of quads with normals and UVs (1,152 triangles): several clusters, groups and DAG levels. */
+  function grid(n = 24): LodSource {
+    const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
+    for (let z = 0; z <= n; z++) for (let x = 0; x <= n; x++) positions.push(x / n, 0.05 * Math.sin(x) * Math.cos(z), z / n), normals.push(0, 1, 0), uvs.push(x / n, z / n);
+    for (let z = 0; z < n; z++) {
+      for (let x = 0; x < n; x++) {
+        const a = z * (n + 1) + x;
+        indices.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
+      }
+    }
+    return {
+      streams: { positions: new Float32Array(positions), normals: new Float32Array(normals), uvs: new Float32Array(uvs), uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] },
+      indices: new Uint32Array(indices),
+      groups: [],
+    };
+  }
+
+  afterEach(() => {
+    setClusterHost(null);
+    Assets.clearSources();
+  });
+
+  it("keep a built cluster mesh in the project's .myco/clusters/, whole, so a new session finds it", async () => {
+    const built = (await buildClusterMesh(grid(), SETTINGS))!;
+    expect(built.clusters.count).toBeGreaterThan(1);
+    const fs = new MemoryFileSystem();
+    const key = "0123456789abcdef:625:3456";
+    await diskClusterCache(() => ({ fs, root: "C:\\game" })).set(key, built);
+    expect([...fs.files.keys()].filter((k) => k.includes(".myco\\clusters\\"))).toHaveLength(1);
+    const back = (await diskClusterCache(() => ({ fs, root: "C:\\game" })).get(key))!;
+    expect(back).not.toBe(built);
+    expect(back).toEqual(built);
+    // Each array comes back as its own type (a page's bytes and the byte tables are not widened).
+    expect(back.pageBytes).toBeInstanceOf(Uint8Array);
+    expect(back.clusters.vertexCount).toBeInstanceOf(Uint8Array);
+    expect(back.clusters.surface).toBeInstanceOf(Uint16Array);
+    expect(back.bvh.children).toBeInstanceOf(Uint32Array);
+    expect(back.groups.boxes).toBeInstanceOf(Float32Array);
+    expect(await diskClusterCache(() => null).get(key)).toBeUndefined();
+  });
+
+  it("a cluster mesh built in one session is found by the next session's host and not built again", async () => {
+    const fs = new MemoryFileSystem();
+    const folder = () => ({ fs, root: "C:\\game" });
+    let builds = 0;
+    const generate = (source: LodSource, settings: ClusterSettings) => (builds++, buildClusterMesh(source, settings));
+    const sidecar = { format: "myco.import@1", lod: null, distanceField: "off", clusters: SETTINGS };
+    setClusterHost({ generate, cache: diskClusterCache(folder) });
+    use({ "models/cube.obj": cubeUrl("the first session"), "models/cube.obj.meta.json": sidecar });
+    const [built] = await loadMeshes("asset:models/cube.obj");
+    expect(builds).toBe(1);
+    setClusterHost({ generate, cache: diskClusterCache(folder) });
+    use({ "models/cube.obj": cubeUrl("the second session"), "models/cube.obj.meta.json": sidecar });
+    const [again] = await loadMeshes("asset:models/cube.obj");
+    expect(again).not.toBe(built);
+    expect(builds).toBe(1);
+    expect(again.lods!.clusters!.key).toBe(built.lods!.clusters!.key);
+    expect(again.lods!.clusters!.mesh).toEqual(built.lods!.clusters!.mesh);
+  });
+
+  it("reads a damaged file as a miss", async () => {
+    const fs = new MemoryFileSystem();
+    const folder = () => ({ fs, root: "C:\\game" });
+    const key = "0123456789abcdef:625:3456";
+    await diskClusterCache(folder).set(key, (await buildClusterMesh(grid(), SETTINGS))!);
+    const path = [...fs.files.keys()].find((k) => k.includes(".myco\\clusters\\"))!;
+    const bytes = fs.files.get(path) as Uint8Array;
+    fs.files.set(path, bytes.subarray(0, bytes.length - 8));
+    expect(await diskClusterCache(folder).get(key)).toBeUndefined();
+    fs.files.set(path, new Uint8Array([1, 2, 3]));
+    expect(await diskClusterCache(folder).get(key)).toBeUndefined();
   });
 });
