@@ -15,6 +15,7 @@
  * | `materials.ts`, `voxelSurface.ts`, `voxelLighting.ts`, `hitLighting.ts`, `worldLightGrid.ts`, `worldProbes.ts` | wave 3 | The world's lighting |
  * | `screenProbes.ts`, `probeRays.ts`, `probeTrace.ts`, `probeFilter.ts`, `gather.ts`, `gatherHistory.ts` | wave 4 | The gather |
  * | `reflectionRays.ts`, `reflections.ts`, `reflectionDenoise.ts` | wave 5 | Reflections |
+ * | `bilateral.ts` | ADR 0821 gap 14 | The screen-space filter of a new history: reflections', and the gather's diffuse after a reset |
  *
  * Guards (`engine/tests/babylonImports.test.ts`): nothing here imports Babylon; this folder may import
  * `render/distanceField/` (never the reverse).
@@ -163,7 +164,7 @@ export interface GiView {
  */
 export interface GiOutputs {
   /** Irradiance over π (the environment irradiance's quantity), no albedo, linear and not pre-exposed (0707: the scene
-   * colour isn't either); alpha the view depth. */
+   * colour isn't either); alpha the view depth. On the frames after a reset, filtered in screen space (`bilateral.ts`). */
   readonly diffuse: unknown;
   /** Incoming radiance for the pixel's lobe, no BRDF. */
   readonly specular: unknown;
