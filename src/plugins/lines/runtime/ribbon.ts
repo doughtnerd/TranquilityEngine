@@ -58,7 +58,9 @@ export interface RibbonMesh {
  * A ribbon's arrays, kept between builds (ADR 0821 gap 22): `buildRibbon(input, buffers)` writes the ribbon into them
  * and returns the mesh they hold. While the vertex count and the kinds of data (colours; flat or camera-facing) stay
  * the same, that is the same mesh with the same arrays, so a line that moves every frame allocates nothing; a new
- * count gives new views of the same room, which only grows. The mesh is good until the next build into these buffers.
+ * count gives new views of the same room, which only grows. The meshes of the last few counts are kept, so a trail
+ * whose point count goes between two or three values as it moves makes nothing either. The mesh is good until the
+ * next build into these buffers.
  */
 export class RibbonBuffers {
   private readonly positions = new ReusedFloats();
@@ -67,25 +69,48 @@ export class RibbonBuffers {
   private readonly normals = new ReusedFloats();
   private readonly tangents = new ReusedFloats();
   private readonly extents = new ReusedFloats();
-  private held: RibbonMesh | null = null;
+  /** The meshes last held, the latest first: each still made of the arrays the buffers give for its count. */
+  private readonly held: RibbonMesh[] = [];
 
-  /** The mesh for a ribbon of `rings` rings, its arrays ready to be written: the one last held when it has that shape. */
+  /** The mesh for a ribbon of `rings` rings, its arrays ready to be written: one held before when it has that shape. */
   mesh(rings: number, colored: boolean, flat: boolean): RibbonMesh {
     const count = rings * 2;
-    const h = this.held;
-    if (h && h.vertexCount === count && !!h.colors === colored && !!h.normals === flat) return h;
-    this.held = {
-      positions: this.positions.sized(count * 3),
-      uvs: this.uvs.sized(count * 2),
-      colors: colored ? this.colors.sized(count * 4) : null,
+    const held = this.held;
+    const last = held[0];
+    if (last && last.vertexCount === count && !!last.colors === colored && !!last.normals === flat) return last;
+    const positions = this.positions.sized(count * 3);
+    const uvs = this.uvs.sized(count * 2);
+    const colors = colored ? this.colors.sized(count * 4) : null;
+    const normals = flat ? this.normals.sized(count * 3) : null;
+    const tangents = flat ? null : this.tangents.sized(count * 4);
+    const extents = flat ? null : this.extents.sized(count * 2);
+    // One held before is the same mesh only while every array is the one the buffers give now (their rooms grow apart).
+    let found: RibbonMesh | null = null, at = 1;
+    for (; at < held.length; at++) {
+      const h = held[at]!;
+      if (h.positions !== positions || h.uvs !== uvs || h.colors !== colors || h.normals !== normals) continue;
+      if (h.ribbon ? h.ribbon.tangents !== tangents || h.ribbon.extents !== extents : !flat) continue;
+      found = h;
+      break;
+    }
+    const mesh: RibbonMesh = found ?? {
+      positions,
+      uvs,
+      colors,
       indices: stripIndices(rings),
-      normals: flat ? this.normals.sized(count * 3) : null,
-      ribbon: flat ? null : { tangents: this.tangents.sized(count * 4), extents: this.extents.sized(count * 2) },
+      normals,
+      ribbon: tangents && extents ? { tangents, extents } : null,
       vertexCount: count,
     };
-    return this.held;
+    if (!found && held.length < MESHES_KEPT) held.push(mesh);
+    for (let k = Math.min(at, held.length - 1); k > 0; k--) held[k] = held[k - 1]!;
+    held[0] = mesh;
+    return mesh;
   }
 }
+
+/** How many counts' meshes a `RibbonBuffers` keeps (as many as its buffers keep arrays). */
+const MESHES_KEPT = 4;
 
 /** How far a mitred join may reach, in half widths, before it is cut back. */
 const MITER_LIMIT = 4;

@@ -24,6 +24,32 @@ describe("floats kept between frames (ADR 0821 gap 22)", () => {
     expect(floats.sized(0).length).toBe(0);
   });
 
+  it("gives the array it gave before for a length that comes back, while it is one of the last few", () => {
+    const floats = new ReusedFloats();
+    floats.room(64);
+    const six = floats.sized(6), nine = floats.sized(9);
+    // A count going back and forth (a trail's, as it moves) makes no array.
+    for (let i = 0; i < 5; i++) {
+      expect(floats.sized(6)).toBe(six);
+      expect(floats.sized(9)).toBe(nine);
+    }
+    const twelve = floats.sized(12), fifteen = floats.sized(15);
+    expect([floats.sized(6), floats.sized(9), floats.sized(12), floats.sized(15)]).toEqual([six, nine, twelve, fifteen]);
+    expect(floats.sized(6)).toBe(six);
+    // A fifth length takes the place of the one asked for longest ago.
+    floats.sized(18);
+    expect(floats.sized(6)).toBe(six);
+    const again = floats.sized(9);
+    expect(again).not.toBe(nine);
+    expect(again.length).toBe(9);
+    // More room: every array is of the new room.
+    const grown = floats.room(100);
+    const now = floats.sized(6);
+    expect(now).not.toBe(six);
+    now[0] = 4;
+    expect(grown[0]).toBe(4);
+  });
+
   it("grows its room by doubling, keeping what it held, and only when more is asked for than it has", () => {
     const floats = new ReusedFloats();
     const room = floats.room(10);

@@ -144,20 +144,24 @@ interface Buffers {
   readonly extents: Float32Array | null;
 }
 
-/** `indices` padded to `room` with zeros (degenerate triangles at the first vertex). */
-function paddedIndices(indices: Uint32Array, room: number): Uint32Array {
-  if (indices.length === room) return indices;
-  const out = new Uint32Array(room);
-  out.set(indices);
-  return out;
-}
-
-/** Whether two index arrays hold the same indices. */
-function sameIndices(a: Uint32Array, b: Uint32Array): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
+/**
+ * Write `indices` into `drawn`, the mesh's own index array, which held `count` of them: the room past them is zeros
+ * (degenerate triangles at the first vertex). Whether anything changed. The array is the mesh's own because Babylon
+ * keeps the one it is given, and a feature's is shared between its meshes or written again by its next sync.
+ */
+function writeIndices(drawn: Uint32Array, count: number, indices: Uint32Array): boolean {
+  let changed = false;
+  for (let i = 0; i < indices.length; i++) {
+    if (drawn[i] === indices[i]) continue;
+    drawn[i] = indices[i]!;
+    changed = true;
+  }
+  for (let i = indices.length; i < count; i++) {
+    if (drawn[i] === 0) continue;
+    drawn[i] = 0;
+    changed = true;
+  }
+  return changed;
 }
 
 class BabylonDynamicMesh implements DynamicMesh {
@@ -170,8 +174,9 @@ class BabylonDynamicMesh implements DynamicMesh {
   /** What the buffers were made for: room for vertices and indices (`capacity`), and which kinds of data. */
   private shape: { vertices: number; indices: number; colors: boolean; ribbon: boolean } | null = null;
   private buffers: Buffers | null = null;
-  /** The indices last drawn, unpadded. */
-  private indices: Uint32Array = new Uint32Array(0);
+  /** The mesh's index array, with room for `shape.indices`, and how many of them are the geometry's (the rest are zeros). */
+  private drawn: Uint32Array = new Uint32Array(0);
+  private indexCount = 0;
   private readonly matrix = Matrix.Identity();
   private castShadows = false;
   private receiveShadows = true;
@@ -198,10 +203,10 @@ class BabylonDynamicMesh implements DynamicMesh {
       if (b.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, b.colors);
       if (b.tangents) mesh.updateVerticesData(RIBBON_TANGENT, b.tangents);
       if (b.extents) mesh.updateVerticesData(RIBBON_EXTENT, b.extents);
-      if (!sameIndices(this.indices, g.indices)) {
-        mesh.updateIndices(paddedIndices(g.indices, s.indices));
-        this.indices = g.indices;
-      }
+      // Written into the array the mesh already holds, and only its GPU copy sent: a trail whose point count changes
+      // every frame makes no index array (Babylon copies the one it is given otherwise).
+      if (writeIndices(this.drawn, this.indexCount, g.indices)) mesh.updateIndices(this.drawn, 0, true);
+      this.indexCount = g.indices.length;
       this.refreshBounds(g);
       markThinInstancesChanged(mesh); // shadow maps that keep what they drew draw it again
       return;
@@ -235,14 +240,16 @@ class BabylonDynamicMesh implements DynamicMesh {
       mesh.setVerticesData(RIBBON_TANGENT, b.tangents, true, 4);
       mesh.setVerticesData(RIBBON_EXTENT, b.extents, true, 2);
     }
-    mesh.setIndices(paddedIndices(g.indices, indexRoom), null, true);
+    this.drawn = new Uint32Array(indexRoom);
+    this.drawn.set(g.indices);
+    this.indexCount = g.indices.length;
+    mesh.setIndices(this.drawn, null, true);
     mesh.freezeWorldMatrix(this.matrix);
     mesh.receiveShadows = this.receiveShadows;
     mesh.setEnabled(this.visible);
     this.mesh = mesh;
     this.shape = { vertices: room, indices: indexRoom, colors, ribbon };
     this.buffers = b;
-    this.indices = g.indices;
     this.refreshBounds(g);
     if (ribbon !== this.ribbon) {
       this.ribbon = ribbon;
