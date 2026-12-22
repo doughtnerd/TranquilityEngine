@@ -14,15 +14,17 @@ import { Color4 } from "@babylonjs/core/Maths/math.color.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
+import { InternalTexture, InternalTextureSource } from "@babylonjs/core/Materials/Textures/internalTexture.js";
 import type { CameraView } from "../render/babylon/cameraView";
 import { BabylonFrame } from "../render/babylon/frameGraph";
 import { provideFramePasses, type DBufferFramePasses, type PlanarFramePasses, type PostFramePasses } from "../render/babylon/framePasses";
 import type { FrameGraphReactiveMaskTask } from "../render/babylon/reactiveMask";
+import { ambientOcclusionMask } from "../render/babylon/sceneDepthRegistry";
 import { sceneJitter } from "../render/babylon/taaJitter";
 import "../render/babylon/viewValues";
 import { Graphics } from "../render/Graphics";
 import type { DBufferRequest, PlanarRequest } from "../render/passPlan";
-import { noImagePasses, type PostEffects } from "../render/postEffects";
+import { noPlannedPasses, type PostEffects } from "../render/postEffects";
 import type { FrameGraphSSGITask } from "../render/babylon/ssgiPasses";
 import type { FrameGraphMycoTAATask } from "../render/babylon/temporalAA";
 import type { FrameGraphMycoUpscaleTask } from "../render/babylon/upscaler";
@@ -336,7 +338,7 @@ describe("a camera cut in a canvas view (ADR 0821)", () => {
     const close = effects({ depthOfField: dof, motionBlur: blur, bloom, chromaticAberration: { amount: 0.002 }, autoExposure: auto, exposure: 2 });
     const wide = effects({ exposure: 0.5 });
     const s = setup(close);
-    s.view.planned = { ...noImagePasses(), depthOfField: true, motionBlur: true, bloom: true, chromaticAberration: true, autoExposure: true };
+    s.view.planned = { ...noPlannedPasses(), depthOfField: true, motionBlur: true, bloom: true, chromaticAberration: true, autoExposure: true };
     await s.draw();
     await s.draw();
     const built = s.added.mock.calls.length;
@@ -366,7 +368,7 @@ describe("a camera cut in a canvas view (ADR 0821)", () => {
 
   it("builds a camera's passes for its slot's set from the start, also for a camera without effects", async () => {
     const s = setup(effects());
-    s.view.planned = { ...noImagePasses(), depthOfField: true, bloom: true, sslf: true };
+    s.view.planned = { ...noPlannedPasses(), depthOfField: true, bloom: true, sslf: true };
     await s.draw();
     expect(s.names()).toEqual(expect.arrayContaining(["geometry0", "dof0", "bloomPrefilter0", "sslf0"]));
     await s.draw();
@@ -376,7 +378,7 @@ describe("a camera cut in a canvas view (ADR 0821)", () => {
 
   it("meters from the new shot at once when automatic exposure comes back on", async () => {
     const s = setup(effects({ autoExposure: auto }));
-    s.view.planned = { ...noImagePasses(), autoExposure: true };
+    s.view.planned = { ...noPlannedPasses(), autoExposure: true };
     await s.draw();
     const fresh = () => applied(s.named("exposureAdapt0")).exposureAdapt![3];
     await s.draw();
@@ -390,6 +392,83 @@ describe("a camera cut in a canvas view (ADR 0821)", () => {
     expect(fresh()).toBe(1);
     await s.draw();
     expect(fresh()).toBe(0);
+  });
+});
+
+describe("a camera cut between cameras whose lighting passes differ (ADR 0821)", () => {
+  const gi = { intensity: 1, radius: 5, quality: "low" as const };
+
+  it("keeps ambient occlusion's pass and switches it off for the camera without it, which then reads no occlusion", async () => {
+    const s = setup(effects({ ambientOcclusion: ao }));
+    s.view.planned = { ...noPlannedPasses(), ambientOcclusion: "medium" };
+    await s.draw();
+    const task = s.named<FrameGraphAmbientOcclusionTask>("ao0");
+    // The occlusion's texture, which a NullEngine's graph never allocates.
+    const texture = new InternalTexture(s.engine, InternalTextureSource.Unknown);
+    vi.spyOn(s.graph().textureManager, "getTextureFromHandle").mockReturnValue(texture);
+    await s.draw();
+    const built = s.added.mock.calls.length;
+    expect(task.disabled).toBe(false);
+    expect(ambientOcclusionMask(s.scene, s.camera)).not.toBeNull();
+
+    s.view.effects = effects(); // the cut to the camera without it
+    await s.draw();
+    expect(s.added.mock.calls.length).toBe(built);
+    expect(task.disabled).toBe(true);
+    expect(ambientOcclusionMask(s.scene, s.camera)).toBeNull(); // lit materials bind their white texel
+
+    s.view.effects = effects({ ambientOcclusion: ao });
+    await s.draw();
+    expect(s.added.mock.calls.length).toBe(built);
+    expect(task.disabled).toBe(false);
+    expect(ambientOcclusionMask(s.scene, s.camera)).not.toBeNull();
+  });
+
+  it("builds the slot's ambient occlusion for a camera without it, off from its first frame", async () => {
+    const s = setup(effects());
+    s.view.planned = { ...noPlannedPasses(), ambientOcclusion: "medium" };
+    await s.draw();
+    expect(s.names()).toEqual(expect.arrayContaining(["geometry0", "ao0"]));
+    await s.draw();
+    expect(s.named("ao0").disabled).toBe(true);
+  });
+
+  it("keeps screen-space GI and reflections and switches each off for the camera without it; with both off nothing is written back", async () => {
+    const lit = effects({ ssr, ssgi: gi });
+    const s = setup(lit);
+    s.view.planned = { ...noPlannedPasses(), ssr: "medium", ssgi: "low" };
+    await s.draw();
+    await s.draw();
+    const built = s.added.mock.calls.length;
+    const tasks = { ssgi: s.named<FrameGraphSSGITask>("ssgi0"), ssr: s.named("ssr0") };
+    const back = s.named("litOpaque0"); // the copy back into the opaque image
+    expect([tasks.ssgi.disabled, tasks.ssr.disabled, back.disabled]).toEqual([false, false, false]);
+
+    s.view.effects = effects(); // the cut to a camera with neither
+    await s.draw();
+    expect(s.added.mock.calls.length).toBe(built);
+    expect([tasks.ssgi.disabled, tasks.ssr.disabled, back.disabled]).toEqual([true, true, true]); // the opaque image stays as the render pass drew it
+
+    s.view.effects = effects({ ssr }); // reflections only: GI's pass copies, the reflections are written back
+    await s.draw();
+    expect(s.added.mock.calls.length).toBe(built);
+    expect([tasks.ssgi.disabled, tasks.ssr.disabled, back.disabled]).toEqual([true, false, false]);
+  });
+
+  it("starts screen-space GI's history again when it comes back on, cut or not", async () => {
+    const s = setup(effects({ ssgi: gi }));
+    s.view.planned = { ...noPlannedPasses(), ssgi: "low" };
+    await s.draw();
+    const prepare = vi.spyOn(s.named<FrameGraphSSGITask>("ssgi0"), "prepare");
+    await s.draw(); // the graph's first frame is a cut
+    await s.draw();
+    s.view.effects = effects();
+    await s.draw();
+    await s.draw();
+    s.view.effects = effects({ ssgi: gi }); // the same camera turned it back on: no cut
+    await s.draw();
+    await s.draw();
+    expect(prepare.mock.calls.map(([, cut]) => cut)).toEqual([true, false, true, false]);
   });
 });
 

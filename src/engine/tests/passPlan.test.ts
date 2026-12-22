@@ -2,7 +2,7 @@
 // only from those passes, so a value that is a uniform never rebuilds the frame graph.
 import { describe, expect, it } from "vitest";
 import { meshPassesKey, needsVelocity, planCameraPasses, planPlanarView, type FeatureRequest } from "../render/passPlan";
-import { noImagePasses, type ImagePasses, type PostEffects } from "../render/postEffects";
+import { noPlannedPasses, type PlannedPasses, type PostEffects } from "../render/postEffects";
 
 const effects = (over: Partial<PostEffects> = {}): PostEffects => ({
   toneMapping: "agx",
@@ -613,11 +613,11 @@ describe("dynamic GI's passes (ADR 0784 §8, T40)", () => {
   });
 });
 
-describe("a view slot's image-only post passes (ADR 0821: a camera cut changes no pass)", () => {
+describe("a view slot's planned passes (ADR 0821: a camera cut changes no pass)", () => {
   const blur = { intensity: 0.5, samples: 16 };
   const auto = { minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1, metering: "centerWeighted" as const };
-  const set = (over: Partial<ImagePasses> = {}): ImagePasses => ({ ...noImagePasses(), ...over });
-  const slot = (e: PostEffects | null, planned: ImagePasses | null, o: { upscale?: boolean; features?: FeatureRequest | null } = {}) =>
+  const set = (over: Partial<PlannedPasses> = {}): PlannedPasses => ({ ...noPlannedPasses(), ...over });
+  const slot = (e: PostEffects | null, planned: PlannedPasses | null, o: { upscale?: boolean; features?: FeatureRequest | null } = {}) =>
     planCameraPasses(e, false, null, false, null, 0, 0, false, false, false, o.upscale ? { mode: "quality", dynamic: false } : null, o.features ?? null, planned);
 
   it("are in the plan when any camera of the slot has them, whichever camera draws: a cut keeps the key and the mesh passes", () => {
@@ -665,9 +665,53 @@ describe("a view slot's image-only post passes (ADR 0821: a camera cut changes n
     }
   });
 
-  it("leave the passes outside the set to the camera: ambient occlusion and screen-space reflections still change the key", () => {
-    const shots = set({ bloom: true });
-    expect(slot(effects({ ambientOcclusion: ao() }), shots).key).not.toBe(slot(effects(), shots).key);
-    expect(slot(effects({ ssr: { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" } }), shots).key).not.toBe(slot(effects(), shots).key);
+  it("hold ambient occlusion for a camera without it: the same key, normals and render target, at the tier's quality", () => {
+    const shots = set({ ambientOcclusion: "medium" });
+    const plain = slot(effects(), shots);
+    const occluded = slot(effects({ ambientOcclusion: ao("medium") }), shots);
+    expect(plain.passes).toEqual(["clear", "geometry", "render", "ao", "finish"]);
+    expect(plain.key).toBe(occluded.key);
+    expect(meshPassesKey(plain)).toBe(meshPassesKey(occluded));
+    expect(plain.geometry).toEqual(occluded.geometry);
+    expect(plain.geometry?.normals).toBe(true);
+    expect(plain.aoRatio).toBe(0.5);
+    expect(plain.multisample).toBe(false); // as the camera with it draws: never another sample count at a cut
+    expect(slot(null, shots).key).toBe(plain.key); // a camera with no effects at all
+  });
+
+  it("hold screen-space GI and reflections for a camera without them: split, with the geometry targets they read", () => {
+    const reflections = { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" as const };
+    const bounce = { intensity: 1, radius: 5, quality: "low" as const };
+    const shots = set({ ssr: "medium", ssgi: "low" });
+    const plain = slot(effects(), shots);
+    const lit = slot(effects({ ssr: reflections, ssgi: bounce }), shots);
+    expect(plain.passes).toEqual(["clear", "geometry", "render", "ssgi", "ssr", "finish"]);
+    expect(plain.key).toBe(lit.key);
+    expect(meshPassesKey(plain)).toBe(meshPassesKey(lit));
+    expect(plain.split).toBe(true);
+    expect(plain.geometry).toEqual(lit.geometry);
+    expect(plain.geometry).toMatchObject({ normals: true, velocity: true, reflectivity: true, albedo: true });
+    expect(plain.ssrRatio).toBe(lit.ssrRatio);
+    expect(plain.ssgi).toEqual(lit.ssgi);
+    // One of the two only: reflections read normals and reflectivity, GI normals, albedo and motion.
+    expect(slot(effects(), set({ ssr: "medium" })).geometry).toMatchObject({ normals: true, velocity: false, reflectivity: true, albedo: false });
+    expect(slot(effects(), set({ ssgi: "low" })).geometry).toMatchObject({ normals: true, velocity: true, reflectivity: false, albedo: true });
+    expect(slot(effects({ ssr: reflections }), shots).key).toBe(lit.key);
+  });
+
+  it("leave them out where dynamic GI replaces them, as for a camera of its own", () => {
+    const shots = set({ ssr: "medium", ssgi: "low" });
+    const traced = slot(effects({ antialias: "taa" }), shots, { features: { gi: { gather: "adaptiveProbes", reflections: "quarter" } } });
+    expect(traced.passes).not.toContain("ssgi");
+    expect(traced.passes).not.toContain("ssr");
+    const gathered = slot(effects({ antialias: "taa" }), shots, { features: { gi: { gather: "adaptiveProbes", reflections: "off" } } });
+    expect(gathered.passes).not.toContain("ssgi");
+    expect(gathered.passes).toContain("ssr"); // GI's gather without traced reflections keeps screen-space reflections
+  });
+
+  it("leave the anti-aliasing mode to the camera: another mode is another graph", () => {
+    const shots = set({ bloom: true, ambientOcclusion: "medium", ssr: "medium" });
+    expect(slot(effects({ antialias: "taa" }), shots).key).not.toBe(slot(effects({ antialias: "smaa" }), shots).key);
+    expect(slot(effects({ antialias: "off" }), shots).key).not.toBe(slot(effects({ antialias: "smaa" }), shots).key);
   });
 });

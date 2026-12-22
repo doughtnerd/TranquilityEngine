@@ -176,6 +176,14 @@ export class FrameGraphAmbientOcclusionTask extends FrameGraphTask {
     this.blurY.targetTexture = blurred;
     this.blurY.record(true);
     tm.resolveDanglingHandle(this.outputTexture, blurred);
+    // ADR 0821: `disabled` for a frame (its camera has ambient occlusion off, the view's slot holds the pass for
+    // another), nothing is drawn: lit materials then read "no occlusion" (`BabylonFrame.ambientOcclusionMask`), not this
+    // target. The same target and reads as the passes above, so the graph keeps the same textures either way.
+    const idle = this._frameGraph.addRenderPass(`${this.name}_disabled`, true);
+    idle.addDependencies(depth);
+    idle.addDependencies(normal);
+    idle.setRenderTarget(blurred);
+    idle.setExecuteFunc(() => {});
   }
 
   override dispose(): void {

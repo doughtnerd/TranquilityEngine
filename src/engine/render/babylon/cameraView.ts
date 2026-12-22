@@ -6,7 +6,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Color4 } from "@babylonjs/core/Maths/math.color.js";
-import type { ImagePasses, PostEffects, ToneMappingName } from "../postEffects";
+import type { PlannedPasses, PostEffects, ToneMappingName } from "../postEffects";
 import type { RenderTarget } from "./renderTextures";
 
 /** One camera's part of the frame. */
@@ -19,15 +19,16 @@ export interface CameraView {
   /** Its effects on this tier, or null for none. */
   effects: PostEffects | null;
   /**
-   * ADR 0821, a canvas view only: the image-only post passes of the view's slot, the ones any camera that could draw it
+   * ADR 0821, a canvas view only: the planned passes (`PlannedPasses`) of the view's slot, the ones any camera that could draw it
    * has on (`cameraRig.ts`). The frame graph plans the view's passes with them (`planCameraPasses`' `planned`), so a cut
    * between those cameras rebuilds nothing; `effects`, the drawing camera's, says which of them run this frame. Absent:
    * the passes are the camera's own.
    */
-  planned?: Readonly<ImagePasses>;
+  planned?: Readonly<PlannedPasses>;
   /**
-   * ADR 0821, a canvas view only: this frame is a camera cut, drawn by another camera than the one that drew the view
-   * the last frame it was drawn (`cameraRig.ts`). Everything of the view that reads its last frames starts again this
+   * ADR 0821: this frame is a camera cut. A canvas view's, when another camera draws it than the one that drew it the
+   * last frame it was drawn; a canvas or render-texture view's, when a script said so (`Camera.markCut`, taken once).
+   * Set by `cameraRig.ts`. Everything of the view that reads its last frames starts again this
    * frame, whatever its own detector says (`CameraCutDetector` only sees a jump: two shots may stand side by side): TAA,
    * the upscaler, SSGI, dynamic GI's gather, the many-lights pass's denoiser, automatic exposure's adaptation, and motion
    * blur, whose motion this frame is the cut's. Not set on a view's first frame: its histories are new then.

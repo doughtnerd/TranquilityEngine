@@ -44,12 +44,20 @@ export interface ScreenSpaceLighting {
   ssr: FrameGraphSSRRenderingPipelineTask | null;
   /** The opaque image with them (the source when the plan has neither): a texture of its own, not the source. */
   output: FrameGraphTextureHandle;
+  /**
+   * The copy of `output` back into the opaque target (`addLitCopyBack`), or null: none added (the fog's apply writes it
+   * back). ADR 0821: it is off in a frame neither pass runs (`updateScreenSpacePasses`), when `output` is the opaque
+   * image as it is.
+   */
+  copyBack: FrameGraphTask | null;
 }
 
 /** A camera's screen-space GI, reflections and TAA or the upscaler, each null without it. */
 export interface ScreenSpacePasses {
   ssgi: FrameGraphSSGITask | null;
   ssr: FrameGraphSSRRenderingPipelineTask | null;
+  /** The two above as the frame added them over the opaque image (`addScreenSpaceLighting`), or null without either. */
+  lighting: ScreenSpaceLighting | null;
   taa: FrameGraphMycoTAATask | null;
   /** ADR 0780: the reactive mask and the upscaler, when the plan has `upscale`. */
   reactive: FrameGraphReactiveMaskTask | null;
@@ -118,7 +126,7 @@ export function addScreenSpaceLighting(graph: FrameGraph, o: { index: number; ca
     graph.addTask(ssr);
     source = ssr.outputTexture;
   }
-  return { ssgi, ssr, output: source };
+  return { ssgi, ssr, output: source, copyBack: null };
 }
 
 /** Copies a texture into another in the frames its `complete` says so. */
@@ -153,15 +161,16 @@ class FrameGraphWriteBackTask extends FrameGraphTask {
 }
 
 /**
- * Copies the lit opaque image (`lit`, `addScreenSpaceLighting`'s output) back into the camera's opaque target (`opaque`),
+ * Copies the lit opaque image (`lighting.output`, `addScreenSpaceLighting`'s) back into the camera's opaque target (`opaque`),
  * which the transparent pass then draws into with its depth buffer (multisampled or not). Without volumetric fog, whose
  * apply pass writes it back itself. Only in frames `complete` says every pass that made `lit` drew: one skipped while its
  * pipeline compiled (ADR 0698 §5) left its target as it was, an older frame, which the transparent surfaces then drew
  * over (ADR 0762). The opaque image then stays as the render pass drew it, unlit, for that frame.
  */
-export function addLitCopyBack(graph: FrameGraph, index: number, lit: FrameGraphTextureHandle, opaque: FrameGraphTextureHandle, complete: () => boolean): FrameGraphTask {
-  const task = new FrameGraphWriteBackTask(`litOpaque${index}`, graph, lit, opaque, complete);
+export function addLitCopyBack(graph: FrameGraph, index: number, lighting: ScreenSpaceLighting, opaque: FrameGraphTextureHandle, complete: () => boolean): FrameGraphTask {
+  const task = new FrameGraphWriteBackTask(`litOpaque${index}`, graph, lighting.output, opaque, complete);
   graph.addTask(task);
+  lighting.copyBack = task;
   return task;
 }
 
@@ -213,7 +222,7 @@ export function addScreenSpacePasses(
     source = taa.outputTexture;
   }
   // A new detector: the graph's first frame is a cut, so every history it keeps starts clean (ADR 0762).
-  return { ssgi: o.lighting?.ssgi ?? null, ssr: o.lighting?.ssr ?? null, taa, reactive, upscale, viewport: upscale ? up!.viewport : null, cut: new CameraCutDetector(), output: source };
+  return { ssgi: o.lighting?.ssgi ?? null, ssr: o.lighting?.ssr ?? null, lighting: o.lighting, taa, reactive, upscale, viewport: upscale ? up!.viewport : null, cut: new CameraCutDetector(), output: source };
 }
 
 /**
@@ -258,9 +267,16 @@ export function updateScreenSpacePasses(p: ScreenSpacePasses, v: CameraView, eng
     // ADR 0687: the SSGI accumulation starts again on a cut too; ADR 0762: what it gathers is held under the exposure.
     if (p.ssgi && e?.ssgi) {
       p.ssgi.setExposure(v.exposure, !!e.autoExposure);
-      p.ssgi.prepare(e.ssgi, cut);
+      // ADR 0821: back on after frames it was off for (below): what it accumulated is from before them.
+      p.ssgi.prepare(e.ssgi, cut || p.ssgi.disabled);
     }
   }
+  // ADR 0821: a pass the view's slot holds for another camera is off, as data, in the frames this camera has it off: it
+  // copies its source (Babylon's rule for a disabled task and `ssgiPasses.ts`'s), and with both off nothing is written
+  // back over the opaque image, which stays as the render pass drew it.
+  if (p.ssgi) p.ssgi.disabled = !e?.ssgi;
+  if (p.ssr) p.ssr.disabled = !e?.ssr;
+  if (p.lighting?.copyBack) p.lighting.copyBack.disabled = !(p.ssgi && e?.ssgi) && !(p.ssr && e?.ssr);
   if (p.ssr && e?.ssr) {
     const r = p.ssr.ssr;
     r.strength = e.ssr.intensity;

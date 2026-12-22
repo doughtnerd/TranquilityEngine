@@ -81,6 +81,8 @@ export class Camera extends Component {
    */
   @field(Number, { integer: true, layerMask: true, animatable: false, description: "The layers this camera draws. Objects on other layers are left out of its view (their shadows still fall)." })
   cullingMask = EVERYTHING;
+  /** `markCut` was called and no drawn frame has taken it yet. */
+  private cutAsked = false;
 
   /** The enabled camera with the lowest depth in the current World (ADR 0032). */
   static get main(): Camera | null {
@@ -257,6 +259,32 @@ export class Camera extends Component {
     }
     const r = this.pixelRect();
     return new Vector3(r.x + (nx * 0.5 + 0.5) * r.width, r.y + (0.5 - ny * 0.5) * r.height, depth);
+  }
+
+  /**
+   * Says the next frame this camera draws is a camera cut (ADR 0821; Unreal's `SetGameCameraCutThisFrame`): its image
+   * has nothing to do with the frame before. Call it when a script jumps the camera within the scene: a teleport, a
+   * whip turn to another subject, a new shot from the same camera. On that frame everything that reads the camera's
+   * earlier frames starts again instead of smearing the old shot into the new one: temporal anti-aliasing and the
+   * upscaler, screen-space and dynamic global illumination, the many-lights pass's denoiser; motion blur is skipped for
+   * the frame, and automatic exposure jumps to the new image's exposure instead of adapting towards it.
+   *
+   * The renderer finds two cuts by itself, which need no call: another camera taking over the view, and a camera that
+   * moves more than 5 metres in one frame. A shorter jump, or a camera that only turns, it can't tell from fast motion.
+   *
+   * The cut is kept until the camera draws a frame (a camera that is switched off takes it on the first frame it is
+   * back on) and then cleared; calling it several times before that frame is one cut. A camera drawing into a render
+   * texture takes it for that texture's view.
+   */
+  markCut(): void {
+    this.cutAsked = true;
+  }
+
+  /** @internal The renderer, as it makes the frame's view this camera draws: whether `markCut` asked for a cut; asking clears it. */
+  _takeCut(): boolean {
+    const asked = this.cutAsked;
+    this.cutAsked = false;
+    return asked;
   }
 
   override _onDetach(): void {

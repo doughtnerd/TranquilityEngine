@@ -6,7 +6,7 @@
  * (tone mapping, exposure, grading, the vignette, the LUT, each effect's strength) is a uniform or a
  * task property, updated each frame without a rebuild.
  */
-import { AO_SETTINGS, type ImagePasses, type PostEffects } from "./postEffects";
+import { AO_SETTINGS, type PlannedPasses, type PostEffects } from "./postEffects";
 import { SSGI_SETTINGS } from "./ssgi";
 import { SSR_SETTINGS } from "./ssr";
 import { upscaleScale, type UpscaleMode } from "./upscaling";
@@ -377,14 +377,18 @@ export interface VolumetricLayout {
  *   which it forces), `panini` and then `lensFlare` after motion blur, `sslf` right after `bloom` (only with bloom).
  * Without `features` nothing changes.
  *
- * ADR 0821 (a camera cut changes no pass): with `planned`, the image-only post passes (`ImagePasses`: `dof`,
- * `motionBlur`, `bloom` and `sslf`, `ca`, `exposure`) are in the plan when the set has them or the camera does. The set
+ * ADR 0821 (a camera cut changes no pass): with `planned`, the passes of `PlannedPasses` (`dof`, `motionBlur`, `bloom`
+ * and `sslf`, `ca`, `exposure`; `ao`, `ssgi`, `ssr`) are in the plan when the set has them or the camera does. The set
  * is the view slot's: what any camera that could draw the view has on, so a cut between two of them keeps the plan, and
- * with it everything those passes decide for the mesh passes (depth of field and motion blur force the geometry pass,
- * motion blur its encoded motion target, either the upscaler's guides). The drawing camera's `effects` give the
- * values, and a pass it has off is switched off for the frame as data (`babylon/postChain.ts`). None of these passes
- * has a setting in the key, so the key is the same whichever camera draws. Without `planned` nothing changes. The other
- * passes (ambient occlusion, the anti-aliasing mode, SSR, SSGI, Panini) are still the drawing camera's alone.
+ * with it everything those passes decide for the mesh passes: depth of field and motion blur force the geometry pass,
+ * motion blur its encoded motion target, either the upscaler's guides; ambient occlusion, SSGI and SSR the geometry
+ * pass's normals (SSGI its albedo and linear motion, SSR its reflectivity), ambient occlusion a single-sample render
+ * pass, SSGI and SSR the split of the transparent pass. The drawing camera's `effects` give the values, and a pass it
+ * has off is switched off for the frame as data (`babylon/postChain.ts`, `babylon/screenSpacePasses.ts`). The key holds
+ * no camera's setting of them: the ratios and rays in it are the tier's quality, which the set carries, so the key is
+ * the same whichever camera draws. Without `planned` nothing changes. `panini` follows the set through its provider's
+ * request (`features.panini`). The anti-aliasing mode is still the drawing camera's alone: an orthographic camera
+ * takes SMAA where a perspective one takes TAA, and those are two graphs.
  */
 export function planCameraPasses(
   effects: PostEffects | null,
@@ -399,12 +403,13 @@ export function planCameraPasses(
   transmissive = false,
   upscale: UpscaleRequest | null = null,
   features: FeatureRequest | null = null,
-  planned: Readonly<ImagePasses> | null = null,
+  planned: Readonly<PlannedPasses> | null = null,
 ): CameraPassPlan {
-  const ao = effects?.ambientOcclusion ?? null;
+  // ADR 0821: the passes that light the opaque image, the slot's or the camera's own (one quality a tier, so either's).
+  const ao = effects?.ambientOcclusion?.quality ?? planned?.ambientOcclusion ?? null;
   const taa = effects?.antialias === "taa";
   const upscaling = taa && upscale !== null;
-  const velocity = needsVelocity(effects);
+  const velocity = needsVelocity(effects) || !!planned?.ssgi;
   // ADR 0821: the image-only post passes, the slot's or the camera's own.
   const depthOfField = !!effects?.depthOfField || !!planned?.depthOfField;
   const motionBlur = !!effects?.motionBlur || !!planned?.motionBlur;
@@ -415,8 +420,8 @@ export function planCameraPasses(
   const contact = Math.max(0, Math.floor(contactShadows));
   // ADR 0784 §8: dynamic GI's gather takes SSGI's job, and its traced reflections SSR's.
   const gi: GiPassPlan | null = taa && features?.gi ? { gather: features.gi.gather, reflections: features.gi.reflections } : null;
-  const ssr = gi && gi.reflections !== "off" ? null : (effects?.ssr ?? null);
-  const ssgi = gi ? null : (effects?.ssgi ?? null);
+  const ssr = gi && gi.reflections !== "off" ? null : (effects?.ssr?.quality ?? planned?.ssr ?? null);
+  const ssgi = gi ? null : (effects?.ssgi?.quality ?? planned?.ssgi ?? null);
   const sss = Math.max(0, Math.floor(subsurface));
   const planarViews = Math.max(0, Math.floor(features?.planar?.views ?? 0));
   const planar: PlanarPlan | null = planarViews > 0 ? { views: planarViews, scale: features!.planar!.scale, view: planPlanarView({ msaa: features!.planar!.msaa }) } : null;
@@ -467,9 +472,9 @@ export function planCameraPasses(
     passes,
     geometry: geometry ? { normals: !!ao || !!ssr || !!ssgi || !!dbuffer || !!manyLights || !!gi, velocity, blurVelocity: motionBlur, reflectivity: !!ssr || !!manyLights || !!gi, albedo: !!ssgi || sss > 0, reactive: upscaling && velocity } : null,
     multisample: !ao && !taa && sss === 0,
-    aoRatio: ao ? AO_SETTINGS[ao.quality].ratio : null,
-    ssrRatio: ssr ? SSR_SETTINGS[ssr.quality].ratio : null,
-    ssgi: ssgi ? { ratio: SSGI_SETTINGS[ssgi.quality].ratio, rays: SSGI_SETTINGS[ssgi.quality].rays } : null,
+    aoRatio: ao ? AO_SETTINGS[ao].ratio : null,
+    ssrRatio: ssr ? SSR_SETTINGS[ssr].ratio : null,
+    ssgi: ssgi ? { ratio: SSGI_SETTINGS[ssgi].ratio, rays: SSGI_SETTINGS[ssgi].rays } : null,
     finishToLdr: fxaa,
     lights2D: lit,
     volumetric,

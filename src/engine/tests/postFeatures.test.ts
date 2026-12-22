@@ -25,7 +25,7 @@ import { BabylonPostFeatures, POST_FEATURES_SPEC } from "../render/babylon/postF
 import "../render/babylon/viewValues";
 import { LensFlare } from "../render/components";
 import { grainSeed, grainSize, grainTextureOffset } from "../render/filmGrain";
-import { resolvePostEffects, SSLF_DEFAULTS, type PostEffects, type PostSettings } from "../render/postEffects";
+import { noPlannedPasses, resolvePostEffects, SSLF_DEFAULTS, type PostEffects, type PostSettings } from "../render/postEffects";
 import type { FeatureSyncContext } from "../render/babylon/feature";
 
 const [low, , high, ultra] = defaultGraphics().tiers;
@@ -328,6 +328,23 @@ describe("the post chain's §4 passes (postChain.ts, through the frame graph)", 
     await s.draw();
     expect(s.finish().values.sslfMix![0]).toBe(1);
     expect(p.disabled).toBe(false);
+  });
+
+  it("holds Panini for the view's slot (ADR 0821): a camera without it draws a copy, and the cut to one with it builds nothing", async () => {
+    const s = frameSetup(effects(), (scene) => new BabylonPostFeatures({ scene, materials: { texture: () => null } as never, warnOnce: () => {} }));
+    s.view.planned = { ...noPlannedPasses(), panini: true };
+    await s.draw();
+    const p = s.named<FrameGraphExposedPostProcessTask>("panini0");
+    const tasks = s.names().length;
+    await s.draw();
+    expect(p.disabled).toBe(true);
+    s.view.effects = effects({ panini });
+    await s.draw();
+    expect(p.disabled).toBe(false);
+    s.view.effects = effects();
+    await s.draw();
+    expect(p.disabled).toBe(true);
+    expect(s.names().length).toBe(tasks);
   });
 
   it("draws the flares into their own copy without Panini; skips Panini (a copy) when the camera is too narrow", async () => {
