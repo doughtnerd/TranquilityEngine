@@ -99,6 +99,7 @@ describe("the device's pipeline list (ADR 0821, gap 19)", () => {
     second.list.use("level|low");
     expect(second.list.listed).toBe(2);
     expect(second.list.pending).toBe(2);
+    expect(second.list.counts).toEqual({ opened: true, listed: 2, made: 0, dropped: 0, asked: 0 });
     expect(second.d.modules.sort()).toEqual(["fragment rock", "fragment water", "vertex rock", "vertex water"]);
     expect(second.d.compiled.map((c) => (c.primitive as { cullMode: string }).cullMode).sort()).toEqual(["back", "none"]);
     expect(second.d.compiled[0]).toMatchObject({ label: "RenderPipeline", vertex: { entryPoint: "main", buffers: [{ arrayStride: 12 }] }, fragment: { targets: [{ format: "bgra8unorm" }] }, multisample: { count: 1 } });
@@ -107,6 +108,11 @@ describe("the device's pipeline list (ADR 0821, gap 19)", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(second.list.finished).toBe(2);
     expect(second.list.pending).toBe(0);
+    // What it did for this group, for the load's line in the log: made both, and the scene then drew with one.
+    second.device.createRenderPipeline(describe_(second.device, "rock"));
+    expect(second.list.counts).toEqual({ opened: true, listed: 2, made: 2, dropped: 0, asked: 1 });
+    second.list.use("level|high");
+    expect(second.list.counts).toEqual({ opened: true, listed: 0, made: 0, dropped: 0, asked: 0 });
   });
 
   it("hands a pipeline it made to the request for the same description, with no compile", async () => {
@@ -225,6 +231,7 @@ describe("the device's pipeline list (ADR 0821, gap 19)", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(second.list.finished).toBe(2);
     expect(second.list.pending).toBe(0);
+    expect(second.list.counts).toMatchObject({ listed: 2, made: 1, dropped: 1 });
     await second.end();
 
     const third = await run();

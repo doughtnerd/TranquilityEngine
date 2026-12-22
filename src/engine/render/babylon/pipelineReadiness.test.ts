@@ -123,10 +123,12 @@ describe("load readiness on Babylon (ADR 0616 §1)", () => {
       finished: 0,
       asked: 0,
       pending: 0,
+      counts: { opened: false, listed: 0, made: 0, dropped: 0, asked: 0 },
       ready: () => null,
       use(group: string) {
         list.groups.push(group);
         list.listed = list.pending = 3; // three pipelines an earlier run listed
+        list.counts = { opened: true, listed: 3, made: 0, dropped: 0, asked: 0 };
       },
     };
     readiness.dispose();
@@ -153,13 +155,14 @@ describe("load readiness on Babylon (ADR 0616 §1)", () => {
     list.finished = 3;
     list.pending = 0;
     list.asked = 3;
+    list.counts = { opened: true, listed: 3, made: 2, dropped: 1, asked: 2 };
     for (let i = 0; i < 4; i++) {
       frame();
       await settle();
     }
     expect(state.ready).toBe(true);
     expect(list.groups).toHaveLength(1); // told once
-    expect(info).toHaveBeenCalledWith(expect.stringMatching(/test load was ready in .*3 listed pipeline\(s\) made ahead \(3 drawn with\)/));
+    expect(info).toHaveBeenCalledWith(expect.stringMatching(/test load was ready in \d+\.\d s: .*shader\(s\) made in \d+ ms \(0 from code kept by an earlier run\).*; 2 of 3 listed pipeline\(s\) made ahead \(2 drawn with, 1 dropped: /));
   });
 
   it("gets ready even when no frame is ever drawn", async () => {

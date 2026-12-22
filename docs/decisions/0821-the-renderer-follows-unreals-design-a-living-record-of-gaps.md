@@ -157,7 +157,7 @@ cook a machine's variants ahead, so this is Unreal's per-machine cache instead: 
   game's own storage (its boot names it), the editor's per-user storage (so the samples and every project share it).
   Every entry's text end to end, gzip where the platform has it; read once before a renderer's first shader (the start
   waits at most a second for it); an entry is decoded when used. It is written a few seconds after a run's last new
-  shader, within 64 MiB of text, what was used longest ago left out.
+  shader, within 64 MiB of text (256 MiB since the second run below), what was used longest ago left out.
 - **Staleness.** An entry is a pure function of its key and of what converts: Babylon and our patch. The record carries
   a tag of both (`SHADER_CONVERSION`: Babylon's version and the patch file's hash), and a record with another tag is
   dropped whole. A guard test works the tag out again, so a changed patch fails the suite until the tag follows.
@@ -337,6 +337,27 @@ long frames (some 140 to 170 ms, several a second) were never shown.
 Low during the tour the interiors' materials compiled their probe copies as each came into view. Neither is
 explained. Whether the wait ran, and what the pipeline list did, wasn't visible: the lines that say so are info lines.
 
+**The owner's second run** (2026-12-22, with the info lines in the log): Cinematic's load took 34 s and a change to
+Low 26.4 s, in which 388 shaders took 15.9 s to make (41 ms each) and 392 pipelines compiled. Low had been run in the
+session before, so its shaders should have come from the kept code and its pipelines from the list: neither line
+shows either. The log can't say which of two causes it is, so both are dealt with:
+
+- *The stores may not be kept at all on that machine.* A store that couldn't be opened, read or written said so in a
+  debug line, which no log shows. It is a warning now.
+- *The budget was too small.* 64 MiB of text came from a guess of a few hundred variants a project. A tier of the
+  tech demo makes 400 to 700 shaders at 55 to 100 kB, so two tiers pass it, and whichever was used last pushes the
+  other's code out; the list's code store, which holds each shader module once more, is the same size. Raised to
+  256 MiB each (a tenth of that on disk, and the most each holds in memory). A write that leaves entries out says so.
+- A load and a quality change now end with one line: how long, the frames drawn, the shaders made and how many of
+  them came from kept code, the pipelines compiled, and what the list did for the scene and tier (listed, made
+  ahead, dropped, drawn with, or that nothing was listed). A list that made nothing and a list never read were the
+  same silence before.
+- The switch was made on the menu this time, and the tour then drew no probe copy late: gap 18's wait covers them
+  there. The switch during the tour wasn't run again.
+- One warning was left, a townsperson's skinned body drawn with "the same defines, new state". That wording was
+  wrong: Babylon names a program by its shader and defines alone, so it means a program with the same name was made
+  a second time. The report now says what differs (shader, attributes, textures), or that the program was made again.
+
 ## Consequences
 
 **Positive**
@@ -393,6 +414,12 @@ explained. Whether the wait ran, and what the pipeline list did, wasn't visible:
   play.
 - Where the long frames on Low spend their time: the slowest step's parts, read on the owner's machine, say which
   of sync, prepare, passes or submit it is, and whether the frame made shaders or pipelines or drew more than others.
+- Whether the kept shader code and the pipeline list are kept at all on the owner's machine (the files
+  `shader-code.bin`, `pipeline-code.bin` and `pipeline-groups.bin` under the editor's `cache` folder), and what a
+  load's last line says they gave it.
+- The stores hold their whole text in memory, up to 256 MiB each, and the list's code is a second copy of what the
+  shader code store holds in another form.
+- Why a townsperson's program is made a second time during the tour.
 - Why a tier change during the tour leaves the interiors' probe copies unwarmed (`…:probe` variants compiled at the
   harbour master's, the tavern, the shop and the gallery), where a run started on Low warms them.
 - Gap 19: shipping a list with an exported game (Unreal's bundled cache): recorded in the editor's play mode, saved

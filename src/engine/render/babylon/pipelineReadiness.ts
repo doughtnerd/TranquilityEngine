@@ -19,6 +19,7 @@ import { Graphics } from "../Graphics";
 import { PhaseRun, PhaseRuns, type PhaseState, type PhaseStep } from "../../core/phaseRun";
 import type { ReadinessReport } from "../RenderSurface";
 import { AsyncPipelines, FirstFrames } from "./asyncPipelines";
+import { keptShaderCounts } from "./keptShaderCode";
 import { effectClock, isCustom, PipelineWarmer, VariantReport, type DescribedDraw, type EffectClock, type WarmItem, type WarmMaterials, type WarmRecordSink } from "./warmUp";
 
 /** A warm-up only waits for its draws while frames are being drawn (one within this long). */
@@ -63,6 +64,8 @@ export interface ListedPipelines {
   readonly finished: number;
   readonly asked: number;
   readonly pending: number;
+  /** What the list did for the group in use (`GpuPipelineList.counts`). */
+  readonly counts: { readonly opened: boolean; readonly listed: number; readonly made: number; readonly dropped: number; readonly asked: number };
 }
 
 /** @internal How a load or an activation waits for readiness (`PipelineReadiness.ready`). */
@@ -95,6 +98,8 @@ interface ShaderMark {
   readonly shaders: number;
   readonly shaderMs: number;
   readonly pipelines: number;
+  /** Shaders taken from the kept shader code (gap 12), on this page. */
+  readonly kept: number;
   /** Listed pipelines made ahead, and those of them drawn with. */
   readonly listed: number;
   readonly asked: number;
@@ -278,9 +283,10 @@ export class PipelineReadiness {
     return this.runs.start(run).then(() => {
       // Ready behind the screen (ADR 0616 §2): its first frames have nothing left to hide when it's shown.
       if (!this.disposed && options.hidden?.()) this.firstFrames.finish();
-      // A quality change says how long it took; so does anything the list made pipelines ahead for (a run's log then
-      // shows what the list did).
-      if (!this.disposed && (settings || this.shaderMark().listed > mark0.listed)) console.info(`[myco] ${options.what} was ready ${this.shadersDone(mark0).replace(" so far", "")}.`);
+      // A load and a quality change say how long they took and what the kept shader code and the pipeline list gave
+      // them (Unreal logs a level's load time and its PSO precompile counts): a run's log then shows whether an
+      // earlier run's work was used. The owner's runs of gap 19 couldn't tell a list that made nothing from one never read.
+      if (!this.disposed && (settings || fromLoad)) console.info(`[myco] ${options.what} was ready ${this.shadersDone(mark0, true)}.`);
     });
   }
 
@@ -496,16 +502,27 @@ export class PipelineReadiness {
 
   /** Where the shaders phase's measures stand: a mark to count from (`shadersDone`). */
   private shaderMark(): ShaderMark {
-    return { at: performance.now(), frames: this.framesDrawn, shaders: this.effects.created(), shaderMs: this.effects.ms(), pipelines: this.asyncPipelines?.finished ?? 0, listed: this.deps.listed?.finished ?? 0, asked: this.deps.listed?.asked ?? 0 };
+    return { at: performance.now(), frames: this.framesDrawn, shaders: this.effects.created(), shaderMs: this.effects.ms(), pipelines: this.asyncPipelines?.finished ?? 0, kept: keptShaderCounts().taken, listed: this.deps.listed?.finished ?? 0, asked: this.deps.listed?.asked ?? 0 };
   }
 
   /**
    * What the shaders phase got done since `mark`, for the warning when a deadline ends it: which of its costs took the
    * time (frames drawn, Babylon's shader preprocessing on this thread, the GPU process's pipeline compiles).
    */
-  private shadersDone(mark: ShaderMark): string {
+  private shadersDone(mark: ShaderMark, final = false): string {
     const now = this.shaderMark();
-    return `in ${((now.at - mark.at) / 1000).toFixed(1)} s so far: ${now.frames - mark.frames} frame(s) drawn, ${now.shaders - mark.shaders} shader(s) made in ${Math.round(now.shaderMs - mark.shaderMs)} ms, ${now.pipelines - mark.pipelines} pipeline(s) compiled${now.listed > mark.listed ? `, ${now.listed - mark.listed} listed pipeline(s) made ahead (${now.asked - mark.asked} drawn with)` : ""}`;
+    const made = `${now.shaders - mark.shaders} shader(s) made in ${Math.round(now.shaderMs - mark.shaderMs)} ms (${now.kept - mark.kept} from code kept by an earlier run)`;
+    const listed = final ? this.listNote() : now.listed > mark.listed ? `, ${now.listed - mark.listed} listed pipeline(s) made ahead (${now.asked - mark.asked} drawn with)` : "";
+    return `in ${((now.at - mark.at) / 1000).toFixed(1)} s${final ? "" : " so far"}: ${now.frames - mark.frames} frame(s) drawn, ${made}, ${now.pipelines - mark.pipelines} pipeline(s) compiled${listed}`;
+  }
+
+  /** What the pipeline list did for the scene and tier on screen (gap 19), for a wait's last line. */
+  private listNote(): string {
+    const c = this.deps.listed?.counts;
+    if (!c || this.listGroup == null) return "";
+    if (!c.opened) return "; the pipeline list wasn't read yet";
+    if (!c.listed) return "; no pipelines were listed for this scene and quality by an earlier run";
+    return `; ${c.made} of ${c.listed} listed pipeline(s) made ahead (${c.asked} drawn with${c.dropped ? `, ${c.dropped} dropped: their kept code is gone or they didn't compile` : ""})`;
   }
 
   /** ADR 0821 (gap 18): the materials' extra variants count: a wait that left them to play left their compiles to it. */

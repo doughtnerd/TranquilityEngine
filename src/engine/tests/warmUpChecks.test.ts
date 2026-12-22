@@ -70,6 +70,26 @@ describe("the variant report (ADR 0080)", () => {
     report.dispose();
   });
 
+  it("says so when a program is made again with the defines and inputs of one the material drew with", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const name = "material:asset:materials/coat.material.json";
+    const first = CreateBox("first", {}, scene);
+    first.material = new PBRMaterial(name, scene);
+    const report = new VariantReport(engine, scene, (m) => ({ what: `"${m.name}"` }));
+    frame(report);
+    now = 5000;
+    // The program is released (a material disposed with its effect), and the next object with the material needs it again.
+    const effect = first.subMeshes[0]!.effect!;
+    first.dispose();
+    engine._releaseEffect(effect);
+    const second = CreateBox("second", {}, scene);
+    second.material = new PBRMaterial(name, scene);
+    frame(report);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toContain("(asset:materials/coat.material.json: same defines and inputs: its program was made again)");
+    report.dispose();
+  });
+
   it("says what a new variant changed against the nearest variant of its material, not the one seen last", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const name = "material:materials/hull.material.json";
