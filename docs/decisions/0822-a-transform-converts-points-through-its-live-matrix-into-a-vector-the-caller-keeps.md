@@ -1,10 +1,10 @@
 # 0822. A Transform converts points through its live matrix, into a vector the caller keeps
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0010, 0019, 0163 (amended on acceptance: point conversion is on `Transform` again, beside the snapshot), 0164, 0821 (gap 22)
+- **Related:** 0010, 0019, 0163 (amended: point conversion is on `Transform` again, beside the snapshot), 0164, 0821 (gap 22)
 
 ## Context
 
@@ -75,7 +75,7 @@ the snapshot once and pays 232 bytes for the lot.
 **`localToWorld` stays a snapshot** (ADR 0163): what it promises a script that holds one doesn't change.
 
 **What moves to the new methods.** `samples/techdemo/scripts/behaviors/RopeLine.ts` (straight into its line's two
-points). `plugins/tilemaps/runtime/Tilemap.ts` `worldToCell` and `cellToWorld` may, with the same results. The
+points), and `plugins/tilemaps/runtime/Tilemap.ts` `worldToCell` and `cellToWorld`, with the same results. The
 guide (`docs/wiki/guide/transforms.md`) gains the methods and says when to use which: the methods for a point a
 frame, the snapshot to hold a pose or to read `right`, `up`, `forward`.
 
@@ -103,8 +103,11 @@ asserted: a test can't read it without a hook, and the measure above is noisy be
 ## Consequences
 
 **Positive**
-- A script can follow a point on a node with no garbage: 600 bytes and about 370 ns a call become none and a few
-  nanoseconds (the arithmetic measured inline; the method adds a call and reading its input).
+- A script can follow a point on a node with no garbage. Measured on the built methods (the same probe):
+  `transform.transformPoint(v, out)` 0 bytes and 17 ns a call, `transformDirection` 15 ns, the two inverses 0 bytes
+  and about 42 ns, against the empty loop's 8 ns.
+- `transform.localToWorld.transformPoint(v)` itself fell from 600 to 240 bytes a call (the snapshot is what is
+  left), and a held snapshot's `transformPoint(v, out)` makes nothing.
 - The inverse conversions stop making a 16-number matrix a call.
 - Unity users find `transformPoint` where Unity has it.
 
@@ -114,7 +117,7 @@ asserted: a test can't read it without a hook, and the measure above is noisy be
 - Eight public signatures grow (four new methods, four gain a parameter), to be kept in step with each other.
 - An output parameter is a second convention beside live views and returned copies. Passing a node's own
   `transform.position` as `out` moves the node: defined (the result is worked out first), and surprising.
-- Not measured on the built methods (they aren't built), nor in a browser.
+- Measured headless in Node only, not in a browser.
 
 ## Deprecates
 
@@ -131,9 +134,10 @@ Nothing. `transform.localToWorld` and its methods stay, with the same results.
 
 ## References
 
-- `src/engine/core/Transform.ts`, `src/engine/core/LocalToWorld.ts`, `src/engine/core/vector.ts`,
-  `src/engine/core/mat4.ts` (`Mat4.transformPoint` returns an array), `src/engine/input/actions.ts`
-  (`ActionReader`).
+- `src/engine/core/Transform.ts`, `src/engine/core/LocalToWorld.ts` (the four conversions over a matrix where it
+  is, which both classes call), `src/engine/core/vector.ts`, `src/engine/core/mat4.ts` (`Mat4.transformPoint`
+  returns an array), `src/engine/input/actions.ts` (`ActionReader`).
+- Tests: `src/engine/tests/rotation.test.ts` ("Transform turns": the two ADR 0822 tests).
 - `samples/techdemo/scripts/behaviors/RopeLine.ts`; ADR 0821, gap 22 and its open question.
 - Unity `Transform.TransformPoint`, `InverseTransformPoint`, `TransformDirection`, `TransformVector`; Unity
   Entities `LocalToWorld`.

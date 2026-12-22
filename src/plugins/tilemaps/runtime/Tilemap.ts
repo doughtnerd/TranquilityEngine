@@ -528,7 +528,7 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
   /** The cell holding a world point. With `layer`, the cell of that layer drawn there, under its offset (ADR 0441). */
   worldToCell(p: Vec2Like | Vec3Like, layer?: number | string): Vector2 {
     const t = this.node.transform;
-    const local = t ? t.localToWorld.inverseTransformPoint({ x: p.x, y: p.y, z: (p as Vec3Like).z ?? 0 }) : p;
+    const local = t ? t.inverseTransformPoint({ x: p.x, y: p.y, z: (p as Vec3Like).z ?? 0 }) : p;
     return this.localToCell(local, layer);
   }
 
@@ -536,7 +536,7 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
   cellToWorld(x: number, y: number): Vector3 {
     const l = this.cellToLocal(x, y);
     const t = this.node.transform;
-    return t ? t.localToWorld.transformPoint({ x: l.x, y: l.y, z: 0 }) : new Vector3(l.x, l.y, 0);
+    return t ? t.transformPoint({ x: l.x, y: l.y, z: 0 }) : new Vector3(l.x, l.y, 0);
   }
 
   override _onDetach(): void {

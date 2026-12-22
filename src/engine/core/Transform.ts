@@ -1,7 +1,7 @@
 import { Mat4, Quaternion, Vector2, Vector3, type Vec3Input, type Vec3Like } from "./math";
 import type { World } from "./World";
 import type { GameObject } from "./GameObject";
-import { LocalToWorld } from "./LocalToWorld";
+import { directionBack, directionThrough, LocalToWorld, pointBack, pointThrough } from "./LocalToWorld";
 import { frame2DFromMatrix, localAngle2D } from "./frame2d";
 
 const tmpA = new Float64Array(16);
@@ -16,7 +16,8 @@ const tmpS = new Float32Array(3);
  * of Unity ECS's `LocalTransform`, and are live views (ADR 0019): `transform.position.x += 1` moves the
  * node. Use `.clone()` to keep a snapshot. Turn with `rotate`, `rotateX/Y/Z` rather than by editing
  * Euler angles. World space: `localToWorld` (as Unity ECS's `LocalToWorld`), `worldPosition`,
- * `worldRotation`, `worldRotation2D` and `worldScale`.
+ * `worldRotation`, `worldRotation2D` and `worldScale`; `transformPoint`, `transformDirection` and their inverses
+ * convert between the node's space and the world's where the node is now (ADR 0822).
  *
  * Transform data lives in the World's typed arrays; this class is a facade over it.
  */
@@ -169,10 +170,35 @@ export class Transform {
   /**
    * A snapshot of the node's local-to-world matrix (as Unity ECS's `LocalToWorld`): `value`, `position`,
    * `rotation`, `right`, `up`, `forward`, and `transformPoint` / `inverseTransformPoint` to convert
-   * points between this node's space and world space.
+   * points between this node's space and world space. To convert a point each frame, use the methods below: they
+   * make no snapshot.
    */
   get localToWorld(): LocalToWorld {
     return new LocalToWorld(this.world.worldMatrix64(this.e), this.e * 16);
+  }
+
+  /**
+   * A point in the node's local space, in world space, where the node is now (as Unity's `Transform.TransformPoint`,
+   * ADR 0822). With `out`, that vector is filled and returned and nothing is made: `out` may be `point`, or a live
+   * vector such as a line's point, which then moves.
+   */
+  transformPoint(point: Vec3Input, out?: Vector3): Vector3 {
+    return pointThrough(this.world.worldMatrix64(this.e), this.e * 16, point, out);
+  }
+
+  /** A direction in the node's local space, in world space: rotation and scale, no translation (Unity's `TransformVector`). `out` as `transformPoint`'s. */
+  transformDirection(direction: Vec3Input, out?: Vector3): Vector3 {
+    return directionThrough(this.world.worldMatrix64(this.e), this.e * 16, direction, out);
+  }
+
+  /** A world-space point, in the node's local space. `out` as `transformPoint`'s. */
+  inverseTransformPoint(point: Vec3Input, out?: Vector3): Vector3 {
+    return pointBack(this.world.worldMatrix64(this.e), this.e * 16, point, out);
+  }
+
+  /** A world-space direction, in the node's local space. `out` as `transformPoint`'s. */
+  inverseTransformDirection(direction: Vec3Input, out?: Vector3): Vector3 {
+    return directionBack(this.world.worldMatrix64(this.e), this.e * 16, direction, out);
   }
 
   /** @internal Set world x/y and the 2D frame's angle in one go, keeping the node's mirroring (physics write-back, ADR 0301). */

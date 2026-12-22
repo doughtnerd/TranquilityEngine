@@ -381,8 +381,11 @@ sync. A trail whose point count changes, or a batch whose decal count does, make
 spawned) against a host that does nothing: 28 kB a sync before, 2 bytes after.
 
 The tech demo's `RopeLine` script moves its line's two points in place, which saves the array it made each frame.
-It still makes two `LocalToWorld` snapshots (a 16-float array each) and two vectors a frame: `Transform.localToWorld`
-and `transformPoint` have no form that writes into something kept, and adding one is a public API change.
+It made two `LocalToWorld` snapshots (a 16-float array each) and two vectors a frame, 600 bytes a call, since
+`Transform.localToWorld` and `transformPoint` had no form that writes into something kept.
+[ADR 0822](0822-a-transform-converts-points-through-its-live-matrix-into-a-vector-the-caller-keeps.md) added one
+(`transform.transformPoint(point, out)`, reading the node's live matrix), and the script now writes straight into
+its line's two points: 0 bytes a call in the same kind of probe.
 
 **The owner's run of gaps 17 to 19** (2026-12-22, the Radeon 860M): the frame rate on Low is as unstable as before
 (13 frames a second on average, 5 at worst, started on Low or switched to it), and after a switch from Cinematic to
@@ -514,11 +517,6 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
 - Which part of the renderer's sync takes 110 ms in one frame of five (the next reading names it), and whether those
   frames are the garbage collector's.
 - Gap 22: what the title's typed arrays a frame and the lines' share of a sync are now, on the owner's machine.
-- Gap 22: a way for a script to turn a local point to world space without allocating (`transformPoint` with an
-  `out`, or a transform method that reads the live matrix, as Unity's `Transform.TransformPoint` does). The rope
-  script's two snapshots and two vectors a frame wait on it; it is a public API addition, so the owner's call.
-  Proposed in [0822](0822-a-transform-converts-points-through-its-live-matrix-into-a-vector-the-caller-keeps.md)
-  (600 bytes a call measured), not accepted or built.
 - Gap 22, left allocating in the 2D hosts, read in the source and not measured: a quad batch builds a material
   request object at every `setMaterial` and `setMask` (`quadBatches.ts` `request`, asked again each sync so an edited
   material takes effect); `textureSize` returns a new pair a call; a quad batch's position update has Babylon work
