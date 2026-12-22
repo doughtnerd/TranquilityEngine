@@ -1,0 +1,99 @@
+// ADR 0821 (camera cuts): what the Babylon camera rig tells the frame graph about a canvas view beside its camera. The
+// image-only post passes of the view's slot are those any canvas camera of the World has on, whichever one draws.
+// Headless, on Babylon's NullEngine.
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { Scene } from "@babylonjs/core/scene.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ComponentInit } from "../core/GameObject";
+import { World } from "../core/World";
+import { Assets, Camera, Engine, GameObject, SceneManager } from "../index";
+import { BabylonCameras } from "../render/babylon/cameraRig";
+import type { CameraView } from "../render/babylon/cameraView";
+import { BabylonRenderTextures } from "../render/babylon/renderTextures";
+import { PostProcessing } from "../render/components";
+import { planFrame } from "../render/framePlan";
+import { Graphics } from "../render/Graphics";
+import { planCameraPasses } from "../render/passPlan";
+import { noImagePasses } from "../render/postEffects";
+
+describe("a canvas view's slot on the Babylon camera rig (ADR 0821)", () => {
+  let engine: Engine;
+  let babylon: NullEngine;
+  let scene: Scene;
+  let rig: BabylonCameras;
+  let quality: string;
+
+  beforeEach(async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "tv.rendertexture.json": { width: 300, height: 100 } }));
+    engine = await Engine.create({ headless: true });
+    await SceneManager.load("s.json");
+    quality = Graphics.quality;
+    Graphics._apply("Ultra");
+    babylon = new NullEngine();
+    scene = new Scene(babylon);
+    rig = new BabylonCameras({ scene, renderTextures: new BabylonRenderTextures(scene), pixelGrid: () => ({ width: 640, height: 360, pixelRatio: 1 }), sceneLayers: () => -1, tier: () => Graphics.tier });
+  });
+  afterEach(() => {
+    Graphics._apply(quality);
+    scene.dispose();
+    babylon.dispose();
+    engine.dispose();
+  });
+
+  /** One frame as the renderer makes it: the cameras synced, the frame planned, each planned view mapped. */
+  const frame = (): CameraView[] => {
+    const world = World.require();
+    rig.syncAll(world);
+    const plan = planFrame({ cameras: rig.frameCameras(world), clearColor: [0, 0, 0], skyFog: null, tier: Graphics.tier, sceneView: false, overlay: false, preview: null });
+    return plan.map((v) => rig.view(v)).filter((v): v is CameraView => v !== null);
+  };
+  const shot = (name: string, post: ComponentInit<PostProcessing> | null, camera: ComponentInit<Camera> = {}) => {
+    const c = GameObject.create(name).addBehavior(Camera, { projection: "perspective", ...camera });
+    const p = post ? c.node.addBehavior(PostProcessing, post) : null;
+    return { camera: c, post: p, node: c.node };
+  };
+  const key = (v: CameraView) => planCameraPasses(v.effects, false, null, false, null, 0, 0, false, false, false, null, null, v.planned ?? null).key;
+
+  it("has the image-only passes any canvas camera of the World has, drawing or not: a cut between them keeps the pass plan", () => {
+    const a = shot("wide", { bloom: true });
+    const b = shot("close", { depthOfField: true, exposureMode: "automatic" });
+    b.node.setActive(false); // a shot camera waiting for its cut: its node is off, its component's own switch on
+    const wide = frame();
+    expect(wide).toHaveLength(1);
+    expect(wide[0]!.planned).toEqual({ ...noImagePasses(), bloom: true, depthOfField: true, autoExposure: true });
+    expect(wide[0]!.effects?.depthOfField).toBeNull(); // the drawing camera's own values
+    const before = key(wide[0]!);
+
+    a.node.setActive(false); // the cut
+    b.node.setActive(true);
+    const close = frame();
+    expect(close[0]!.camera).toBe(wide[0]!.camera); // ADR 0717: the slot's Babylon camera
+    expect(close[0]!.effects?.depthOfField).not.toBeNull();
+    expect(close[0]!.planned).toEqual({ ...noImagePasses(), bloom: true, depthOfField: true, autoExposure: true });
+    expect(key(close[0]!)).toBe(before);
+  });
+
+  it("counts only what could draw in the slot: not a render-texture camera's passes, a switched-off component's, or what the tier doesn't run", () => {
+    shot("main", { bloom: true });
+    shot("tv", { chromaticAberration: true }, { targetTexture: "tv.rendertexture.json" });
+    const off = shot("off", { depthOfField: true, motionBlur: true });
+    off.post!.enabled = false;
+    off.camera.enabled = false;
+    const planned = () => frame().find((v) => !v.target)!.planned;
+    expect(planned()).toEqual({ ...noImagePasses(), bloom: true });
+    off.post!.enabled = true; // its camera still off: it could draw the slot later
+    expect(planned()).toEqual({ ...noImagePasses(), bloom: true, depthOfField: true, motionBlur: true });
+    Graphics._apply("Medium"); // bloom only: no depth of field or motion blur
+    expect(planned()).toEqual({ ...noImagePasses(), bloom: true });
+  });
+
+  it("leaves a view that isn't a canvas slot as it was (the camera preview's inset): no slot set", () => {
+    shot("main", { bloom: true });
+    const inset = shot("inset", { depthOfField: true });
+    inset.camera.enabled = false;
+    rig.syncAll(World.require());
+    const view = rig.view({ camera: inset.camera, output: { kind: "preview", rect: { x: 0, y: 0, width: 0.25, height: 0.25 }, aspect: 1 }, clear: [0, 0, 0], backdrop: null, post: { composer: null, toneMapping: "none", exposure: 1 }, ui: null, overlay: false, editorContent: false })!;
+    expect(view.planned).toBeUndefined();
+  });
+});

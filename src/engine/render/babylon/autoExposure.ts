@@ -19,6 +19,7 @@ import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import type { FrameGraphRenderContext } from "@babylonjs/core/FrameGraph/frameGraphRenderContext.js";
+import type { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
 import type { FrameGraphRenderPass } from "@babylonjs/core/FrameGraph/Passes/renderPass.js";
 import { FrameGraphComputeShaderTask } from "@babylonjs/core/FrameGraph/Tasks/Misc/computeShaderTask.js";
@@ -62,17 +63,22 @@ function registerKernels(): void {
  * A custom post-process that also samples other frame-graph textures (`handles`, declared as reads so the graph keeps
  * them until it runs; with `sampling`, sampled with that filter) and plain textures (`textures`), bound before its own
  * `onApplyObservable`.
+ *
+ * ADR 0821: a frame the task is `disabled` copies its source into its target (Babylon's rule: the next pass reads the
+ * image unchanged), or with `idleWhenDisabled` (set before the graph is built) draws nothing, for a pass whose output no
+ * one reads while it is off (bloom's mips, exposure's metering): its target keeps what it held.
  */
 export class FrameGraphExposedPostProcessTask extends FrameGraphCustomPostProcessTask {
   readonly handles: { name: string; handle: FrameGraphTextureHandle; sampling?: number }[] = [];
   readonly textures: { name: string; texture: BaseTexture }[] = [];
+  idleWhenDisabled = false;
 
   override getClassName(): string {
     return "FrameGraphExposedPostProcessTask";
   }
 
   override record(skipCreationOfDisabledPasses?: boolean, additionalExecute?: (context: FrameGraphRenderContext) => void): FrameGraphRenderPass {
-    const pass = super.record(skipCreationOfDisabledPasses, additionalExecute, (context) => {
+    const pass = super.record(skipCreationOfDisabledPasses || this.idleWhenDisabled, additionalExecute, (context) => {
       const effect = this._postProcessDrawWrapper.effect!;
       for (const h of this.handles) {
         if (h.sampling !== undefined) context.setTextureSamplingMode(h.handle, h.sampling);
@@ -81,6 +87,15 @@ export class FrameGraphExposedPostProcessTask extends FrameGraphCustomPostProces
       for (const t of this.textures) effect.setTexture(t.name, t.texture);
     });
     for (const h of this.handles) pass.addDependencies(h.handle);
+    if (this.idleWhenDisabled && !skipCreationOfDisabledPasses) {
+      // The same target and reads as the pass, so the graph keeps the same textures either way; nothing is bound or drawn.
+      const idle = this._frameGraph.addRenderPass(this.name + "_disabled", true);
+      idle.addDependencies(this.sourceTexture);
+      for (const h of this.handles) idle.addDependencies(h.handle);
+      idle.setRenderTarget(this.outputTexture);
+      idle.setRenderTargetDepth(this.depthAttachmentTexture);
+      idle.setExecuteFunc(() => {});
+    }
     return pass;
   }
 }
@@ -113,6 +128,9 @@ export class BabylonAutoExposure {
   /** ADR 0718: the adapted EV100 as last read back from `result` (a frame or two late), null before the first read. */
   private metered: number | null = null;
   private reading = false;
+  /** ADR 0821: the passes, which rest in the frames the drawing camera has automatic exposure off (`rest`). */
+  private readonly tasks: FrameGraphTask[] = [];
+  private resting = false;
 
   /** `metered`: the metered image's size in pixels (its aspect shapes centre-weighted metering, ADR 0722). */
   constructor(graph: FrameGraph, scene: Scene, index: number, source: FrameGraphTextureHandle, metered: { width: number; height: number }) {
@@ -138,6 +156,8 @@ export class BabylonAutoExposure {
       });
       task.sourceTexture = src;
       task.targetTexture = out;
+      task.idleWhenDisabled = true; // nothing reads the metered or adapted EV while the camera's exposure is fixed
+      this.tasks.push(task);
       task.onApplyObservable.add((effect: Effect) => {
         effect.setFloat4("exposureRange", this.range[0], this.range[1], this.range[2], this.range[3]);
         effect.setFloat4("exposureStep", texel, texel, 0, 0);
@@ -170,6 +190,7 @@ export class BabylonAutoExposure {
         if (texture) histogram.setInternalTexture("evTexture", texture);
       };
       graph.addTask(histogram);
+      this.tasks.push(histogram);
 
       const adapt = new FrameGraphComputeShaderTask(`exposureAdapt${index}`, graph, { computeSource: EXPOSURE_ADAPT_WGSL }, {
         bindingsMapping: { bins: { group: 0, binding: 0 }, state: { group: 0, binding: 1 }, params: { group: 0, binding: 2 }, exposureOut: { group: 0, binding: 3 } },
@@ -180,6 +201,7 @@ export class BabylonAutoExposure {
       adapt.setStorageTexture("exposureOut", this.result);
       adapt.dispatchSize.set(1, 1, 1);
       graph.addTask(adapt);
+      this.tasks.push(adapt);
       return;
     }
 
@@ -196,8 +218,15 @@ export class BabylonAutoExposure {
     adapt.handles.push({ name: EXPOSURE_KERNELS.adapt.samplers[0]!, handle: history });
   }
 
-  /** This frame's settings, time step (seconds) and camera position (a jump is a cut; render space, of `origin`). No allocation. */
+  /**
+   * This frame's settings, time step (seconds) and camera position (a jump is a cut; render space, of `origin`): the
+   * passes run this frame. No allocation.
+   */
   prepare(a: AutoExposure, dt: number, x: number, y: number, z: number, origin?: RenderOriginFrame): void {
+    if (this.resting) {
+      this.resting = false;
+      for (let i = 0; i < this.tasks.length; i++) this.tasks[i]!.disabled = false;
+    }
     if (this.cuts.step(x, y, z, NO_MATRIX, NO_MATRIX, TAA_RESET_DISTANCE, origin)) this.fresh = true; // ADR 0786 §3.2: a rebase isn't a jump
     this.range[0] = a.minEv;
     this.range[1] = a.maxEv;
@@ -217,6 +246,19 @@ export class BabylonAutoExposure {
       p.updateFloat4("percent", this.percent[0], this.percent[1], 0, 0);
       p.update();
     }
+  }
+
+  /**
+   * ADR 0821: a frame whose camera has automatic exposure off (another camera of its view has it on, so the passes are
+   * in the graph): nothing is metered or adapted, and the frame they next run jumps to the metered EV as the first one
+   * does, since what was adapted is another shot's by then. No allocation.
+   */
+  rest(): void {
+    this.fresh = true;
+    this.metered = null;
+    if (this.resting) return;
+    this.resting = true;
+    for (let i = 0; i < this.tasks.length; i++) this.tasks[i]!.disabled = true;
   }
 
   /**

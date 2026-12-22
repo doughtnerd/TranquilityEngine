@@ -6,7 +6,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Color4 } from "@babylonjs/core/Maths/math.color.js";
-import type { PostEffects, ToneMappingName } from "../postEffects";
+import type { ImagePasses, PostEffects, ToneMappingName } from "../postEffects";
 import type { RenderTarget } from "./renderTextures";
 
 /** One camera's part of the frame. */
@@ -18,6 +18,13 @@ export interface CameraView {
   clear: Color4 | null;
   /** Its effects on this tier, or null for none. */
   effects: PostEffects | null;
+  /**
+   * ADR 0821, a canvas view only: the image-only post passes of the view's slot, the ones any camera that could draw it
+   * has on (`cameraRig.ts`). The frame graph plans the view's passes with them (`planCameraPasses`' `planned`), so a cut
+   * between those cameras rebuilds nothing; `effects`, the drawing camera's, says which of them run this frame. Absent:
+   * the passes are the camera's own.
+   */
+  planned?: Readonly<ImagePasses>;
   toneMapping: ToneMappingName;
   exposure: number;
   /** Draw the editor's overlay right after this camera (at most one). */

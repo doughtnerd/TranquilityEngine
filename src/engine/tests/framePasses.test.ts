@@ -22,7 +22,7 @@ import { sceneJitter } from "../render/babylon/taaJitter";
 import "../render/babylon/viewValues";
 import { Graphics } from "../render/Graphics";
 import type { DBufferRequest, PlanarRequest } from "../render/passPlan";
-import type { PostEffects } from "../render/postEffects";
+import { noImagePasses, type PostEffects } from "../render/postEffects";
 
 const effects = (over: Partial<PostEffects> = {}): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null, ...over });
 const ssr = { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" as const };
@@ -311,5 +311,80 @@ describe("the reactive mask's composition channel (ADR 0780 §1.4)", () => {
     expect(s.names()).toContain("taa0");
     const linear = s.named<FrameGraphGeometryRendererTask>("geometry0").textureDescriptions.find((d) => d.type === Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE);
     expect(linear?.textureFormat).toBe(Constants.TEXTUREFORMAT_RG);
+  });
+});
+
+describe("a camera cut in a canvas view (ADR 0821)", () => {
+  const dof = { focusDistance: 10, focusRange: 5, bokehScale: 2 };
+  const bloom = { intensity: 1, threshold: 0.9, radius: 0.85 };
+  const blur = { intensity: 0.5, samples: 16 };
+  const auto = { minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1, metering: "centerWeighted" as const };
+  /** The vec4s a post-process task sets when it binds (its `onApplyObservable`). */
+  const applied = (task: FrameGraphTask): Record<string, number[]> => {
+    const values: Record<string, number[]> = {};
+    const effect = { setTexture: () => {}, setFloat4: (name: string, x: number, y: number, z: number, w: number) => void (values[name] = [x, y, z, w]) };
+    (task as unknown as { onApplyObservable: { notifyObservers(e: unknown): void } }).onApplyObservable.notifyObservers(effect);
+    return values;
+  };
+  const IMAGE_TASKS = ["dof0", "motionBlur0", "ca0", "bloomPrefilter0", "bloomDown0_1", "bloomUp0_0", "exposureLuminance0", "exposureAdapt0"];
+
+  it("keeps the graph between cameras whose image-only passes differ: the passes the drawing camera lacks are switched off", async () => {
+    const close = effects({ depthOfField: dof, motionBlur: blur, bloom, chromaticAberration: { amount: 0.002 }, autoExposure: auto, exposure: 2 });
+    const wide = effects({ exposure: 0.5 });
+    const s = setup(close);
+    s.view.planned = { ...noImagePasses(), depthOfField: true, motionBlur: true, bloom: true, chromaticAberration: true, autoExposure: true };
+    await s.draw();
+    await s.draw();
+    const built = s.added.mock.calls.length;
+    for (const name of IMAGE_TASKS) expect(s.named(name).disabled, name).toBe(false);
+    const finish = () => applied(s.named("finish0"));
+    expect(finish().autoExposure![0]).toBe(1);
+    expect(finish().bloomMix![2]).toBe(1);
+
+    // The cut to the camera without them: nothing is built, each pass is off, and the finish pass is the camera's own.
+    s.view.effects = wide;
+    s.view.exposure = 0.5;
+    await s.draw();
+    expect(s.added.mock.calls.length).toBe(built);
+    for (const name of IMAGE_TASKS) expect(s.named(name).disabled, name).toBe(true);
+    expect(finish().autoExposure![0]).toBe(0); // the camera's fixed exposure, not the metered one
+    expect(finish().tone![0]).toBe(0.5);
+    expect(finish().bloomMix).toEqual([0, 0, 0, 0]);
+
+    // And back.
+    s.view.effects = close;
+    s.view.exposure = 2;
+    await s.draw();
+    expect(s.added.mock.calls.length).toBe(built);
+    for (const name of IMAGE_TASKS) expect(s.named(name).disabled, name).toBe(false);
+    expect(finish().autoExposure![0]).toBe(1);
+  });
+
+  it("builds a camera's passes for its slot's set from the start, also for a camera without effects", async () => {
+    const s = setup(effects());
+    s.view.planned = { ...noImagePasses(), depthOfField: true, bloom: true, sslf: true };
+    await s.draw();
+    expect(s.names()).toEqual(expect.arrayContaining(["geometry0", "dof0", "bloomPrefilter0", "sslf0"]));
+    await s.draw();
+    for (const name of ["dof0", "bloomPrefilter0", "sslf0"]) expect(s.named(name).disabled, name).toBe(true);
+    expect(applied(s.named("finish0")).sslfMix![0]).toBe(0);
+  });
+
+  it("meters from the new shot at once when automatic exposure comes back on", async () => {
+    const s = setup(effects({ autoExposure: auto }));
+    s.view.planned = { ...noImagePasses(), autoExposure: true };
+    await s.draw();
+    const fresh = () => applied(s.named("exposureAdapt0")).exposureAdapt![3];
+    await s.draw();
+    expect(fresh()).toBe(1); // the graph's first frame
+    await s.draw();
+    expect(fresh()).toBe(0);
+    s.view.effects = effects();
+    await s.draw();
+    s.view.effects = effects({ autoExposure: auto });
+    await s.draw();
+    expect(fresh()).toBe(1);
+    await s.draw();
+    expect(fresh()).toBe(0);
   });
 });

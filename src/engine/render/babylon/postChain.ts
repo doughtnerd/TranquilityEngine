@@ -249,9 +249,20 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
   return chain;
 }
 
-/** Each frame: the effects' settings and the finish pass's values from the view's effects, exposure and tone mapping. */
+/**
+ * Each frame: the effects' settings and the finish pass's values from the view's effects, exposure and tone mapping.
+ *
+ * ADR 0821: the chain may hold image-only passes the drawing camera has off (another camera of its view slot has them,
+ * `CameraView.planned`). Each is switched off for the frame as data, to the image a chain without it draws: depth of
+ * field, motion blur and chromatic aberration copy their source through (Babylon's disabled pass, at the same size and
+ * format); bloom, the screen-space lens flare and automatic exposure's metering draw nothing, and the finish pass leaves
+ * them out as it does without them (`bloomMix.z`, `sslfMix.x`, `autoExposure.x` 0: the camera's fixed exposure).
+ */
 export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEngine): void {
   const e = v.effects;
+  if (t.dof) t.dof.disabled = !e?.depthOfField;
+  if (t.motionBlur) t.motionBlur.disabled = !e?.motionBlur;
+  if (t.ca) t.ca.disabled = !e?.chromaticAberration;
   if (t.motionBlur && e?.motionBlur) {
     const blur = t.motionBlur.postProcess;
     blur.motionStrength = e.motionBlur.intensity;
@@ -295,15 +306,17 @@ export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEng
   if (t.exposure && e?.autoExposure) {
     const pos = v.camera.globalPosition;
     t.exposure.prepare(e.autoExposure, engine.getDeltaTime() / 1000, pos.x, pos.y, pos.z, sceneOrigin(v.camera.getScene()));
-  }
+  } else t.exposure?.rest();
   const auto = !!(t.exposure && e?.autoExposure);
   f.autoExposure = [auto ? 1 : 0, 0, 0, 0];
   // ADR 0722: bloom's threshold is on the exposed image, so its prefilter applies the exposure the finish pass does.
+  t.bloom?.run(!!e?.bloom);
   if (t.bloom && e?.bloom) t.bloom.update(e.bloom.threshold, e.bloom.radius, v.exposure, auto);
   f.bloomMix = t.bloom && e?.bloom ? [bloomWeight(e.bloom.intensity), Math.max(0, Number.isFinite(e.bloom.threshold) ? e.bloom.threshold : 0.9), 1, 0] : [0, 0, 0, 0];
   // ADR 0785 §4.3: the screen-space lens flare, from bloom's mips.
   const sslf = t.bloom?.sslf ?? null;
   const sslfOn = !!(sslf && e?.bloom && e.sslf);
+  sslf?.run(sslfOn);
   if (sslfOn) sslf!.update(e!.sslf!, v.exposure, auto);
   f.sslfMix![0] = sslfOn ? 1 : 0;
   updateGrain(t, v, engine);

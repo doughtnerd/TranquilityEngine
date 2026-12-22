@@ -57,6 +57,9 @@ export class BabylonBloom {
   /** The prefilter's `bloomShape` (threshold, exposure, automatic exposure on) and the upsamples' scatter. */
   private readonly shape: [number, number, number, number] = [0.9, 1, 0, 0];
   private scatter = bloomScatter(0.85);
+  /** ADR 0821: the chain's passes, which rest while the drawing camera has no bloom (`run`). */
+  private readonly tasks: FrameGraphExposedPostProcessTask[] = [];
+  private running = true;
 
   constructor(graph: FrameGraph, scene: Scene, o: BloomPassOptions) {
     registerKernels();
@@ -82,6 +85,8 @@ export class BabylonBloom {
       task.sourceTexture = src;
       task.sourceSamplingMode = Constants.TEXTURE_BILINEAR_SAMPLINGMODE;
       task.targetTexture = out;
+      task.idleWhenDisabled = true; // the finish pass doesn't read the bloom while it is off (`bloomMix.z`)
+      this.tasks.push(task);
       const texel = [1 / Math.max(1, srcSize.width), 1 / Math.max(1, srcSize.height)] as const;
       task.onApplyObservable.add((effect: Effect) => {
         effect.setFloat4("bloomStep", texel[0], texel[1], this.scatter, 0);
@@ -111,6 +116,18 @@ export class BabylonBloom {
       up = task.outputTexture;
     }
     this.output = up;
+  }
+
+  /**
+   * ADR 0821: whether the passes run this frame. Off for a camera without bloom whose view has the passes for another
+   * camera's sake: nothing is drawn, and the finish pass mustn't add the bloom (`bloomMix.z` 0). The screen-space lens
+   * flare rests with it. Allocates nothing.
+   */
+  run(on: boolean): void {
+    if (!on) this.sslf?.run(false);
+    if (this.running === on) return;
+    this.running = on;
+    for (let k = 0; k < this.tasks.length; k++) this.tasks[k]!.disabled = !on;
   }
 
   /**

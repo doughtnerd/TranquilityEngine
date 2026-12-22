@@ -62,6 +62,10 @@
  * when its layout changes (cameras, their sizes and pass plan keys, shadow lights, MSAA); every value,
  * the finish pass's uniforms included, is updated in place each frame.
  *
+ * ADR 0821: a canvas view's plan has the image-only post passes (depth of field, motion blur, bloom, chromatic
+ * aberration, automatic exposure) of every camera that could draw the view (`CameraView.planned`), so a cut between
+ * them changes no key: the passes the drawing camera has off are switched off for the frame (`postChain.ts`).
+ *
  * ADR 0693: this module orchestrates; each group of passes is built (and updated each frame) by its own module, handed
  * what it needs: shadow maps (`shadowPasses.ts`), a camera's targets, culling, geometry pass and depth write-back
  * (`geometryPasses.ts`), 2D lights (`lights2DPass.ts`), the render pass (`scenePasses.ts`), screen-space GI, reflections
@@ -505,7 +509,7 @@ export class BabylonFrame implements SceneFrame {
     const transmissive = sceneHasQueue(this.scene, "transmissive");
     // ADR 0785: what each camera asks of the feature slots (planar views, the DBuffer, the post features).
     const providers = (this.providers = framePassProviders(this.scene));
-    const plans = views.map((v, i) => planCameraPasses(v.effects, depth, layout, lowRes, volumetric(v, i), this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0), !v.overdraw && this.hairPrepass !== "none", decals, transmissive && !v.overdraw, requests[i], featuresOf(providers, v, i, this.features)));
+    const plans = views.map((v, i) => planCameraPasses(v.effects, depth, layout, lowRes, volumetric(v, i), this.contactShadows?.count ?? 0, v.overdraw ? 0 : (this.subsurface?.samples ?? 0), !v.overdraw && this.hairPrepass !== "none", decals, transmissive && !v.overdraw, requests[i], featuresOf(providers, v, i, this.features), v.planned ?? null));
     this.planLighting(views, plans);
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
