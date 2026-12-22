@@ -20,10 +20,11 @@
  * lightmapped renderer (ADR 0690 §7, `WarmMesh.lightmapped`) is drawn as a lightmapped batch draws it, with a placeholder
  * atlas at its atlas's scale (`WarmMesh.lightmapScale`).
  *
- * Two speeds, as Unreal's PSO precaching (ADR 0698 §4): a mesh is first drawn with the materials the scene draws it with
- * (what a load waits for, `busy` and `units`; with a mesh with levels, its fade too, ADR 0700 §1), and queued again for its
- * extra variants (blend, keyword, probe copies and their fades), which are drawn later in the background and which
- * nothing waits for. A draw needing one of those before it's
+ * Two passes over a mesh (ADR 0698 §4): it is first drawn with the materials the scene draws it with (`busy` and
+ * `units`; with a mesh with levels, its fade too, ADR 0700 §1), and queued again for its extra variants (blend, keyword,
+ * probe copies and their fades). A load or a quality change waits for both (`variantsPending`; ADR 0821, gap 18: left
+ * to play, the variants compiled for tens of seconds of it); for content a script makes in play the variants are drawn
+ * a few at a time in the background, which nothing waits for. A draw needing one of those before it's
  * warm waits for its pipeline instead of stalling the frame (`asyncPipelines.ts` on WebGPU; on WebGL2 Babylon links
  * programs with `KHR_parallel_shader_compile` and skips a mesh until its program has linked, ADR 0700 §2).
  */
@@ -166,8 +167,8 @@ export interface WarmDeps {
   /** Asynchronous pipeline compiles still running: a background batch waits until none is, as Unreal's background mode. */
   pendingCompiles?(): number;
   /**
-   * Whether the World waits for readiness behind its loading screen now (ADR 0616): batches are `LOAD_BATCH` then, and
-   * the background variants wait (ADR 0698 §4).
+   * Whether the World waits for readiness behind its loading screen now (ADR 0616): batches are `LOAD_BATCH` then, the
+   * extra variants' too (ADR 0821, gap 18).
    */
   loading?(): boolean;
 }
@@ -235,7 +236,7 @@ interface Batch {
   items: number;
   /** The queued items it took: `rewarm` leaves them out while the batch hasn't drawn (ADR 0817). */
   sources: WarmItem[];
-  /** Whether it draws the extra variants of items drawn before (ADR 0698 §4), which nothing waits for. */
+  /** Whether it draws the extra variants of items drawn before (ADR 0698 §4). */
   background: boolean;
   /** `effectMs()` when the batch was built, and how many meshes it was meant to take. */
   effectStart: number;
@@ -336,11 +337,12 @@ export class PipelineWarmer {
 
   /** Before the frame graph runs: place this frame's batch in front of `camera`, its shadow casters onto `casters`. */
   beforeRender(camera: Camera | null, casters: AbstractMesh[]): void {
-    // The background variants wait while a load or activation waits for readiness: it waits only for the rest, as
-    // Unreal's loading screens precache what's needed and leave the rest to gameplay (ADR 0698 §4).
-    // A few at a time, and only once the last ones' pipelines are made: the GPU process compiles them on its main thread,
-    // and the page's calls wait for it meanwhile (ADR 0698 §4).
-    const background = !this.queue.length && this.background.length > 0 && !this.deps.loading?.() && !(this.deps.pendingCompiles?.() ?? 0);
+    // The extra variants follow the queue. Behind a loading screen they are drawn at the load's speed and readiness
+    // waits for them too (ADR 0821, gap 18: left to gameplay as Unreal's background mode does, they compiled for 20 to
+    // 30 s of play on the owner's integrated GPU, with frames stalled behind them). In play (content a script made)
+    // a few at a time, and only once the last ones' pipelines are made: the GPU process compiles them on its main
+    // thread, and the page's calls wait for it meanwhile (ADR 0698 §4).
+    const background = !this.queue.length && this.background.length > 0 && (!!this.deps.loading?.() || !(this.deps.pendingCompiles?.() ?? 0));
     if (!this.batch && (this.queue.length || background) && camera) {
       const b = this.build(camera, !this.queue.length);
       // Everything taken is still loading (put back): nothing to draw this frame.
@@ -424,7 +426,7 @@ export class PipelineWarmer {
 
   /** A batch from the queue, or (`background`) from the meshes waiting for their extra variants. */
   private build(camera: Camera, background: boolean): Batch {
-    const b: Batch = { meshes: [], parts: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, items: 0, sources: [], background, effectStart: this.deps.effectMs?.() ?? 0, size: background ? Math.min(this.size, BACKGROUND_BATCH) : this.loadBatches ? LOAD_BATCH : this.size };
+    const b: Batch = { meshes: [], parts: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, items: 0, sources: [], background, effectStart: this.deps.effectMs?.() ?? 0, size: this.loadBatches ? LOAD_BATCH : background && !this.deps.loading?.() ? Math.min(this.size, BACKGROUND_BATCH) : this.size };
     const from: WarmItem[] = background ? this.background : this.queue;
     const forward = camera.getDirection(Vector3.Forward(this.deps.scene.useRightHandedSystem));
     const at = camera.globalPosition.add(forward.scale(Math.max(camera.minZ, 0.01) * 4));

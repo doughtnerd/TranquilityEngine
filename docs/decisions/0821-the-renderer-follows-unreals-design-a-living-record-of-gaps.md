@@ -52,6 +52,8 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 15 | GI's material colours decoded every colour texture a second time, in every World and after every save | Derived at import and kept with the asset or in the derived data cache | Closed for a session, between editor sessions and in an exported game; open: an editor's first session per image, compressed textures. Not run in a browser, an export or a game |
 | 16 | A script had no way to say "this frame is a cut" (a teleport under 5 m) | `SetGameCameraCutThisFrame` | Closed: `Camera.markCut()`; not run on a GPU |
 | 17 | A quality tier chosen in play compiled its shaders during the frames of play: seconds of stutter | Applying a quality setting blocks until it is applied; the last image stays on screen | Built twice. The first build failed on the owner's GPU (the view cleared, the wait cut after 10 s); the second (a kept picture drawn back, a wait that counts shaders made) is not run on a GPU |
+| 18 | A load's wait left each material's extra variants (blend, keyword and probe copies) to be compiled during play, a few at a time | A loading screen compiles the bundled cache's pipelines for what it shows; background precompile is for what is not on screen | Closed: the variants are drawn during the wait and it waits for them; not run on a GPU |
+| 19 | The warm-up finds pipelines by drawing, so it can't know their number ahead, nor compile what only a later moment of play asks for | The pipeline state cache: every pipeline a run creates is logged with its description, and a later run compiles the log behind the loading screen, by usage mask | Closed in part: listed and made ahead per machine, scene and tier (`gpuPipelineList.ts`); no list is shipped with a game, and compute pipelines aren't listed; not run on a GPU |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -278,6 +280,40 @@ A game's screen UI is drawn by its World, so it stands still with the picture: t
 doesn't answer until the wait ends. A game that wants to say so shows its notice in the frame before it sets the tier,
 as an Unreal game does before it applies settings; that frame is the picture kept.
 
+**Gap 18: the extra variants are part of the wait.** ADR 0698 §4 drew each material's extra variants after the load,
+a few a frame, as Unreal's background mode precompiles what isn't needed yet. They are needed: a blended copy or a
+probe copy is drawn as soon as its object fades or a probe covers it, and on the owner's integrated GPU their compiles
+ran for 20 to 30 s of play after a tier change, with frames stalled behind the GPU process. Now a wait draws them at
+the load's batch size once the queue is empty, and its shaders phase isn't complete while any is left
+(`PipelineWarmer.variantsPending`). In play (content a script made) they are still drawn a few at a time, between
+compiles. The wait is longer by what they take.
+
+**Gap 19: the pipelines a run made are listed, and made ahead in the next.** The warm-up finds a scene's pipelines by
+drawing its content once. That can't see what only a later moment asks for (the owner's runs: programs compiled at
+camera cuts of the tour), and it has no total until it has drawn. Unreal logs every pipeline state object a run
+creates, with its whole description, and compiles that list behind the loading screen, filtered by a usage mask (the
+level and the quality level).
+
+- **Where:** on the GPU device (`render/gpuPipelineList.ts`), not in Babylon: the device is where a pipeline's
+  description is complete (two shader modules' code, the bind group layouts' entries, the state). Its calls that make
+  modules, layouts and render pipelines are replaced on the device object, as `asyncPipelines.ts` already replaces
+  one. No Babylon patch.
+- **Listed:** each render pipeline asked for is written as plain data, named by a hash of it, and kept with its
+  shaders' code in the process's storage (`pipeline-code`, beside the shader code of gap 12, same store, same budget).
+  The name goes on the list of the group in use (`pipeline-groups`): project, kind of World, scene and the tier's
+  pipeline key, which is the usage mask.
+- **Made ahead:** when a load's warm-up begins, readiness is asked or the tier changes, readiness names the group
+  (`PipelineReadiness.followGroup`) and the list compiles what this device hasn't made, 32 at a time. The shaders
+  phase counts them (`listed`, `finished`) and waits for them, so a load's progress has a total before a frame draws.
+- **Handed over:** Babylon's request for a pipeline whose description reads the same gets the one made ahead: at once
+  in a draw (`AsyncPipelines`' `made`), so nothing compiles and no draw is skipped. A pipeline made from a kept
+  description with an equal layout takes the renderer's bind groups, by WebGPU's rules for layouts.
+- **Pruned:** a pipeline nothing asked for in a group's last eight runs leaves its list; one that fails to compile
+  leaves at once. A change of Babylon or of our patch drops both records (their tag is `SHADER_CONVERSION`).
+- **The first run** of a scene in a tier on a machine has no list: the warm-up finds its pipelines as before, inside
+  the wait. A list is complete for what its runs drew; a moment no run reached still compiles in play, once.
+- The wait's end is logged for a load too when the list made pipelines, with how many were then drawn with.
+
 ## Consequences
 
 **Positive**
@@ -295,6 +331,14 @@ as an Unreal game does before it applies settings; that frame is the picture kep
   that draws the picture back are WebGPU calls written against Babylon's source and the specification, not run: a
   wrong assumption shows as validation errors, or a blank or wrong view during the wait. The wait is as long as the
   tier's shaders take on the machine, with nothing on screen saying so.
+- **Gaps 18 and 19 were not run on a GPU.** The list's device calls are tested on a stand-in. What a run on a GPU has
+  to show: that Babylon's descriptions read the same from run to run (the wait's log line says how many listed
+  pipelines were then drawn with; far fewer than were made means they don't), and no validation error from a pipeline
+  made ahead.
+- Gap 19: the kept pipeline code is a second copy of each shader's final code (the tech demo: some 25 MiB in memory,
+  a tenth of that stored), and a run that made a new pipeline writes the record again.
+- Gap 19: a list made in the editor's storage stays on that machine. A player's first run of an exported game finds
+  its pipelines by drawing, as before.
 - Gap 17: a game with more than one tier pays one copy of its canvas a frame for a picture it needs only when the
   tier changes.
 - Gap 17: whether Low after a switch costs what Low from the start does isn't known. The owner's readings after a
@@ -323,6 +367,12 @@ as an Unreal game does before it applies settings; that frame is the picture kep
   tech demo's settings menu shows no notice yet.
 - Gap 17: other settings that change passes outside the tier's key (a project's upscaling mode) still compile in
   play.
+- Gap 19: shipping a list with an exported game (Unreal's bundled cache): recorded in the editor's play mode, saved
+  with the project, read by the player when the machine has none. Descriptions differ between machines only where
+  formats or features do; a pipeline that doesn't match is made and never used.
+- Gap 19: compute pipelines (GI, many lights, volumetrics) aren't listed.
+- Gap 19: the Stats panel shows programs, not pipelines made or waiting; the owner asked what is still compiling
+  after a tier change and the panel can't say.
 - What gaps 13 to 15 leave open (their own paragraphs), in the order the owner's measures suggest.
 - Whether the browser editor computes the same mesh-field keys as the headless tool (the export already relies on it):
   opening the tech demo as a folder project and seeing no `.sdf` change answers it.

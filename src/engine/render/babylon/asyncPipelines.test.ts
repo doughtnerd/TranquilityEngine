@@ -44,6 +44,18 @@ describe("async pipeline compiles (ADR 0698 §5)", () => {
     expect(hook.started).toBe(1);
   });
 
+  it("draws at once with a pipeline the device already made for the description: no compile, no skip (ADR 0821, gap 19)", () => {
+    const f = fakeEngine(async () => ({}) as object);
+    const made = {};
+    hook = AsyncPipelines.install(f.engine as unknown as AbstractEngine, () => true, () => true, () => made)!;
+    f.draw();
+    f.draw();
+    expect(f.drawn).toEqual([1, 1]);
+    expect(f.engine._cacheRenderPipeline.built).toBe(made); // in Babylon's cache from now on
+    expect(f.engine._device.createRenderPipelineAsync).not.toHaveBeenCalled();
+    expect(hook.skipped).toBe(0);
+  });
+
   it("doesn't compile a rejected pipeline again, keeps its draws skipped and warns once", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const f = fakeEngine(() => Promise.reject(new Error("The number of samplers (17) exceeds the limit (16).\nmore")));

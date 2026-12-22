@@ -5,7 +5,7 @@
  */
 // @ts-expect-error `_SetProcessedStore` is our patch's, not in Babylon's types
 import { _SetProcessedStore } from "@babylonjs/core/Materials/effect.functions.js";
-import { keptShaderCode } from "../shaderCodeStore";
+import { keptPipelineLists, keptShaderCode } from "../shaderCodeStore";
 import { SHADER_CONVERSION } from "./shaderConversion";
 
 /** The longest a renderer's start waits for the kept table (one record read and unpacked): past it, shaders convert as without it. */
@@ -13,13 +13,19 @@ const READ_WAIT_MS = 1000;
 
 /**
  * Before a renderer makes its first shader: the store named for this process, if any, with its table read (or
- * `READ_WAIT_MS` gone). Never rejects.
+ * `READ_WAIT_MS` gone), and the kept pipeline lists read with it (ADR 0821, gap 19: `pipelineLists`). Never rejects.
  */
 export async function useKeptShaderCode(): Promise<void> {
   const store = keptShaderCode(SHADER_CONVERSION);
   (_SetProcessedStore as (store: unknown) => void)(store);
   if (!store) return;
+  const lists = pipelineLists();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([store.ready, new Promise<void>((resolve) => (timer = setTimeout(resolve, READ_WAIT_MS)))]);
+  await Promise.race([Promise.all([store.ready, lists?.code.ready, lists?.groups.ready]), new Promise<void>((resolve) => (timer = setTimeout(resolve, READ_WAIT_MS)))]);
   clearTimeout(timer);
+}
+
+/** ADR 0821 (gap 19): the process's kept pipeline lists for this conversion's renderer (`gpuPipelineList.ts`), or null. */
+export function pipelineLists(): ReturnType<typeof keptPipelineLists> {
+  return keptPipelineLists(SHADER_CONVERSION);
 }

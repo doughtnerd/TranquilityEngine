@@ -8,7 +8,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defaultGraphics } from "../../core/graphics";
+import { defaultGraphics, pipelineTierKey } from "../../core/graphics";
 import type { LoadPhase } from "../../core/loadProgress";
 import { LOAD_DEADLINE_MS, PHASE_STALL_MS } from "../../core/phaseRun";
 import { Graphics } from "../Graphics";
@@ -113,6 +113,53 @@ describe("load readiness on Babylon (ADR 0616 §1)", () => {
     frame();
     await settle();
     expect(state.ready).toBe(true);
+  });
+
+  it("makes the pipelines listed for the scene and tier part of the shaders phase: a number known before a frame draws (ADR 0821, gap 19)", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const list = {
+      groups: [] as string[],
+      listed: 0,
+      finished: 0,
+      asked: 0,
+      pending: 0,
+      ready: () => null,
+      use(group: string) {
+        list.groups.push(group);
+        list.listed = list.pending = 3; // three pipelines an earlier run listed
+      },
+    };
+    readiness.dispose();
+    readiness = new PipelineReadiness(engine, scene, {
+      materials: { loading: () => false } as unknown as WarmMaterials,
+      probeVariants: () => [],
+      describe: () => null,
+      lighting: (): LightingReadiness => ({ done: 1, total: 1, captured: 0, waitingOn: "" }),
+      listed: list,
+      sceneKey: () => "demo|runtime|scenes/harbor.scene.json",
+    });
+    const state = ready();
+    await settle();
+    expect(list.groups).toEqual([`demo|runtime|scenes/harbor.scene.json|${pipelineTierKey(Graphics.tier)}`]);
+    expect(reports).toEqual(["shaders 0/3"]);
+    for (let i = 0; i < 4; i++) frame();
+    await settle();
+    expect(state.ready).toBe(false); // frames draw clean, and the list still compiles
+    list.finished = 2;
+    list.pending = 1;
+    frame();
+    await settle();
+    expect(reports.at(-1)).toBe("shaders 2/3");
+    list.finished = 3;
+    list.pending = 0;
+    list.asked = 3;
+    for (let i = 0; i < 4; i++) {
+      frame();
+      await settle();
+    }
+    expect(state.ready).toBe(true);
+    expect(list.groups).toHaveLength(1); // told once
+    expect(info).toHaveBeenCalledWith(expect.stringMatching(/test load was ready in .*3 listed pipeline\(s\) made ahead \(3 drawn with\)/));
   });
 
   it("gets ready even when no frame is ever drawn", async () => {
