@@ -12,6 +12,7 @@
  */
 import { GEOMETRY_FLAG_RULES } from "../geometryFlags";
 import { GI_BINDINGS, giWorldKernelWgsl } from "./worldKernels";
+import { BILATERAL_RULES } from "./bilateral";
 import { GI_DEBUG_WGSL } from "./debugKernel";
 import { GATHER_RULES, GATHER_WGSL } from "./gather";
 import { GATHER_HISTORY_RULES, GATHER_HISTORY_WGSL } from "./gatherHistory";
@@ -125,6 +126,7 @@ export function giViewKernelWgsl(): string {
     GEOMETRY_FLAG_RULES.text("wgsl"),
     REFLECTION_RAY_RULES.text("wgsl"),
     REFLECTION_DENOISE_RULES.text("wgsl"),
+    BILATERAL_RULES.text("wgsl"),
     SCREEN_PROBES_WGSL,
     WORLD_PROBE_RADIANCE_WGSL,
     SCREEN_TRACE_WGSL,
