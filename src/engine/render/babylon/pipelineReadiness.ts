@@ -82,12 +82,10 @@ export class PipelineReadiness {
   private warmedTier = pipelineTierKey(Graphics.tier);
   /** How many probes had captured when the warm-up last covered their copies. */
   private warmedProbes = 0;
-  /** The tier (`pipelineTierKey`) whose pipelines were last warmed again for the subsurface pass's render pass (ADR 0691). */
-  private warmedSubsurface: string | null = null;
-  /** The tier (`pipelineTierKey`) whose pipelines were last warmed again for hair's depth prepass (ADR 0691 §3). */
-  private warmedHairPrepass: string | null = null;
   /** The tier (`pipelineTierKey`) whose pipelines were last warmed again with the planar receivers on (ADR 0785 §1.3). */
   private warmedPlanar: string | null = null;
+  /** The passes that draw meshes (`meshPassesKey`) the warmed pipelines were made under; null until a frame says (ADR 0816 §6). */
+  private warmedPasses: string | null = null;
   /** When a frame was last drawn. */
   private lastFrameAt = -Infinity;
   private disposed = false;
@@ -227,29 +225,6 @@ export class PipelineReadiness {
   }
 
   /**
-   * ADR 0691 §2: the frame runs the subsurface pass, whose render pass draws opaque surfaces into two targets (another
-   * variant of every PBR material). The first time per tier, everything warmed so far is warmed again under it; the
-   * renderer keeps the pass on while the warm-up draws and the scene has skin, so those draws compile that variant.
-   */
-  subsurfaceRuns(): void {
-    if (this.warmedSubsurface === this.warmedTier) return;
-    this.warmedSubsurface = this.warmedTier;
-    void this.warmer.rewarm();
-  }
-
-  /**
-   * ADR 0691 §3: the frame runs hair's depth prepass, which draws hair materials as Babylon's depth-only variant and then
-   * draws them in the render pass without writing depth (another pipeline state). The first time per tier, everything
-   * warmed so far is warmed again; the renderer runs the prepass while the warm-up draws and the scene has hair, so
-   * those draws compile both.
-   */
-  hairPrepassRuns(): void {
-    if (this.warmedHairPrepass === this.warmedTier) return;
-    this.warmedHairPrepass = this.warmedTier;
-    void this.warmer.rewarm();
-  }
-
-  /**
    * ADR 0785 §1.3, ADR 0698: the planar receivers are on (every lit material's `MYCO_PLANAR` variant). The first time per
    * tier, everything warmed so far is warmed again; the renderer keeps the receivers on while the warm-up draws content
    * with a planar probe, so those draws compile the variant before the probe's first frame needs it.
@@ -260,11 +235,26 @@ export class PipelineReadiness {
     void this.warmer.rewarm();
   }
 
+  /**
+   * ADR 0816 §6: the passes that draw meshes, with their targets, as the frame is built now (`meshPassesKey` of its
+   * first view). When they change (the decal buffer's first decal gives the geometry pass a normal target, a subsurface
+   * surface gives the render pass a second one), everything warmed so far is warmed again under them: one rule for every
+   * pass, where each feature used to need a call of its own. The first key and a tier's first are only kept: nothing
+   * was drawn under other passes yet, or the tier's change is already warming everything again.
+   */
+  meshPasses(key: string): void {
+    if (key === this.warmedPasses || !key) return;
+    const first = this.warmedPasses === null;
+    this.warmedPasses = key;
+    if (!first) void this.warmer.rewarm();
+  }
+
   /** Before the frame graph runs: a tier change warms everything again in the new passes; the warmer places this frame's batch. */
   beforeFrame(camera: BabylonCamera | null, casters: AbstractMesh[]): void {
     const key = pipelineTierKey(Graphics.tier);
     if (key !== this.warmedTier) {
       this.warmedTier = key;
+      this.warmedPasses = null; // the tier's passes are warmed by this
       void this.warmer.rewarm();
     }
     this.warmer.beforeRender(camera, casters);

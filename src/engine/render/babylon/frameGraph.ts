@@ -90,7 +90,7 @@ import { FrameBackoff } from "../../core/frameBackoff";
 import { onceWarner } from "../../core/onceWarnings";
 import { refillIfChanged } from "../changeDetection";
 import { Graphics } from "../Graphics";
-import { planCameraPasses, type CameraPassPlan, type FeatureRequest, type UpscaleRequest } from "../passPlan";
+import { meshPassesKey, planCameraPasses, type CameraPassPlan, type FeatureRequest, type UpscaleRequest } from "../passPlan";
 import { framePassProviders, type FramePassProviders, type FramePassTasks } from "./framePasses";
 import { provideManyLights } from "./manyLightsTask";
 import { registerGeometryFlags } from "./geometryFlags";
@@ -285,6 +285,11 @@ export class BabylonFrame implements SceneFrame {
    * while the shadow maps draw.
    */
   cascades: CascadeExpander | null = null;
+  /**
+   * ADR 0816 §6: the first view's passes that draw meshes, with their targets (`meshPassesKey`), as of the graph built
+   * last; "" before the first. The warm-up draws again when it changes.
+   */
+  meshPasses = "";
   /** The meshes that cast shadows, refilled each frame. */
   private readonly casterList = new FrameGraphObjectList();
   private readonly casterMeshes: AbstractMesh[] = [];
@@ -523,6 +528,7 @@ export class BabylonFrame implements SceneFrame {
 
   private rebuild(key: string, views: CameraView[], plans: CameraPassPlan[], writeBacks: boolean[], shadows: ShadowRequest[], samples: number): void {
     this.key = key;
+    if (plans.length) this.meshPasses = meshPassesKey(plans[0]!);
     this.scene.frameGraph = null;
     if (this.graph) disposeGraph(this.graph);
     this.graph = null;

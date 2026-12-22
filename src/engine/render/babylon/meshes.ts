@@ -445,10 +445,12 @@ export class BabylonMeshes implements BabylonFeature {
   private lastRealtime = -1;
   /** The sync `expire` last swept at. */
   private expiredAt = -Infinity;
-  /** Syncs so far, and the sync count when `prepareViews` last ran (levels per view while it ran since the last sync). */
+  /** Syncs so far. */
   private syncs = 0;
-  private preparedAt = -1;
-  /** Levels per view this frame (`prepareViews` ran since the previous sync). */
+  /**
+   * Levels per view: while the World runs the visibility stage, from its first sync and through frames that draw no
+   * view (ADR 0816 §2: how a renderer batches is its own, never whether a camera drew last frame).
+   */
   private perView = false;
   /** What each view drew at the last `prepareViews`, and the casters. */
   private readonly viewLists: Refill<AbstractMesh>[] = [];
@@ -565,7 +567,7 @@ export class BabylonMeshes implements BabylonFeature {
     this.lastRealtime = real;
     this.now += delta > 0 ? delta : 1 / 60;
     this.batches.setTime(this.now);
-    this.perView = this.preparedAt === this.syncs;
+    this.perView = !!visibilityService(world);
     this.syncs++;
     this.batches.setPassMode(this.perView);
     if (!this.perView) {
@@ -640,7 +642,6 @@ export class BabylonMeshes implements BabylonFeature {
     if (!service || !anyResult(views)) return null;
     const frame = this.syncs;
     this.listFrame = frame;
-    this.preparedAt = frame;
     this.perView = true;
     this.batches.setPassMode(true);
     const lists = this.viewLists;

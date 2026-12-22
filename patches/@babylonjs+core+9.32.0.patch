@@ -537,7 +537,7 @@ index cc6717c..45aa57c 100644
      // GLSL types
      bool: 1,
 diff --git a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
-index 14056db..a7f80bf 100644
+index 53b08a8..cfb5b05 100644
 --- a/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
 +++ b/node_modules/@babylonjs/core/Engines/WebGPU/webgpuShaderProcessorsWGSL.pure.js
 @@ -6,6 +6,7 @@ import { RemoveComments, InjectStartingAndEndingCode } from "../../Misc/codeStri
@@ -1045,7 +1045,7 @@ index 04f90c6..ff3caef 100644
                  for (const mesh of meshes) {
                      if (!mesh.subMeshes) {
 diff --git a/node_modules/@babylonjs/core/Materials/materialHelper.functions.js b/node_modules/@babylonjs/core/Materials/materialHelper.functions.js
-index 81218c3..6150006 100644
+index 81218c3..b305e74 100644
 --- a/node_modules/@babylonjs/core/Materials/materialHelper.functions.js
 +++ b/node_modules/@babylonjs/core/Materials/materialHelper.functions.js
 @@ -515,7 +515,9 @@ export function PrepareAttributesForBones(attribs, mesh, defines, fallbacks) {
@@ -1059,6 +1059,30 @@ index 81218c3..6150006 100644
      }
      if (defines.INSTANCESCOLOR) {
          attribs.push(`instanceColor`);
+@@ -1259,19 +1261,10 @@ export function PrepareDefinesForPrePass(scene, defines, canRenderToMRT) {
+  * @returns true if the defines have been updated, else false
+  */
+ export function PrepareDefinesForCamera(scene, defines) {
+-    let changed = false;
+-    if (scene.activeCamera) {
+-        const wasOrtho = defines["CAMERA_ORTHOGRAPHIC"] ? 1 : 0;
+-        const wasPersp = defines["CAMERA_PERSPECTIVE"] ? 1 : 0;
+-        const isOrtho = scene.activeCamera.mode === 1 ? 1 : 0;
+-        const isPersp = scene.activeCamera.mode === 0 ? 1 : 0;
+-        if (wasOrtho ^ isOrtho || wasPersp ^ isPersp) {
+-            defines["CAMERA_ORTHOGRAPHIC"] = isOrtho === 1;
+-            defines["CAMERA_PERSPECTIVE"] = isPersp === 1;
+-            changed = true;
+-        }
+-    }
+-    return changed;
++    // Myco patch (ADR 0816): a camera's projection is view data, never a shader variant. Babylon set CAMERA_ORTHOGRAPHIC
++    // or CAMERA_PERSPECTIVE from the active camera on every material, though none of its shaders reads either, so each
++    // material an orthographic camera drew compiled again. Both stay unset.
++    return false;
+ }
+ /**
+  * Prepares the uniforms and samplers list to be used in the effect (for a specific light)
 diff --git a/node_modules/@babylonjs/core/Meshes/geometry.js b/node_modules/@babylonjs/core/Meshes/geometry.js
 index 89ded61..4c803fe 100644
 --- a/node_modules/@babylonjs/core/Meshes/geometry.js

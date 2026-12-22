@@ -724,16 +724,15 @@ export class BabylonRenderer {
         this.frame.contactShadows = this.lighting.contactShadows; // ADR 0688
         // ADR 0691 §2, ADR 0699: the subsurface targets while the scene has skin; its blur while skin drew last frame.
         this.frame.subsurface = subsurfaceFrame(this.scene, Graphics.tier.subsurface, readiness?.warming ?? false);
-        if (this.frame.subsurface) readiness?.subsurfaceRuns();
         // ADR 0691 §3: hair's depth prepass while hair drew last frame (or the warm-up draws a scene with hair).
         this.frame.hairPrepass = hairPrepassFrame(this.scene, Graphics.tier.hairQuality, readiness?.warming ?? false);
-        if (this.frame.hairPrepass === "run") readiness?.hairPrepassRuns();
         this.frame.drawUndrawnShadows = readiness?.warming ?? false; // ADR 0699
         // ADR 0785 §1.3, ADR 0698: the planar receivers' variant while the warm-up draws content with a planar probe.
         const planarWarm = this.warmsPlanar && (readiness?.warming ?? false);
         warmPlanarReceivers(this.scene, planarWarm);
         if (planarWarm) readiness?.planarReceiversRun();
         this.frame.render(views, this.lighting.shadows(), this.casters.items, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
+        readiness?.meshPasses(this.frame.meshPasses); // ADR 0816 §6: other passes or targets for meshes: warmed again
         return this.frame.ready;
       };
       // A World's first frames (ADR 0120): held on the clear colour while a draw is missing or content loads.

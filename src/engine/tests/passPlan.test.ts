@@ -1,7 +1,7 @@
 // A camera's pass plan (ADR 0274): its passes in order, the textures they need, and a layout key built
 // only from those passes, so a value that is a uniform never rebuilds the frame graph.
 import { describe, expect, it } from "vitest";
-import { needsVelocity, planCameraPasses, planPlanarView, type FeatureRequest } from "../render/passPlan";
+import { meshPassesKey, needsVelocity, planCameraPasses, planPlanarView, type FeatureRequest } from "../render/passPlan";
 import type { PostEffects } from "../render/postEffects";
 
 const effects = (over: Partial<PostEffects> = {}): PostEffects => ({
@@ -456,6 +456,20 @@ describe("the HDRP-gap passes' slots (ADR 0785 §8)", () => {
     expect(planPlanarView({ msaa: true }).multisample).toBe(true);
     expect(v.key.startsWith("mirror:")).toBe(true);
     expect(v.key).not.toBe(planCameraPasses(null).key);
+  });
+
+  it("name the passes that draw meshes and their targets apart from the rest: what the warm-up follows (ADR 0816 §6)", () => {
+    const plain = meshPassesKey(withFeatures(null, null));
+    // Post effects that draw no mesh and need no target from one change nothing a mesh compiles for.
+    expect(meshPassesKey(withFeatures(effects({ bloom, vignette: { darkness: 0.4, offset: 0.5 } }), null))).toBe(plain);
+    // The DBuffer's geometry pass with normals, the DBuffer's own draws, and a subsurface render pass with two targets do.
+    const decals = meshPassesKey(withFeatures(null, { dbuffer: { tint: false } }));
+    expect(decals).not.toBe(plain);
+    expect(decals).toContain("geometry(depth,normals)");
+    expect(meshPassesKey(withFeatures(effects({ ambientOcclusion: ao() }), { dbuffer: { tint: false } }))).not.toBe(decals); // no MSAA with AO
+    const skin = planCameraPasses(null, false, null, false, null, 0, 8);
+    expect(meshPassesKey(skin)).not.toBe(plain);
+    expect(meshPassesKey(planCameraPasses(null, false, null, false, null, 0, 16))).toBe(meshPassesKey(skin)); // a sample count is the blur's
   });
 
   it("put the DBuffer and its resolve right after the geometry pass, which it forces with normals (the flags' alpha)", () => {
