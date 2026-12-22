@@ -136,9 +136,9 @@ export class SceneManager {
     const life = world._lifecycle;
     // ADR 0615: the World's lifecycle tracks every load (a replacing load replaces the one before; unloading cancels).
     const ticket = life.beginLoad(path, options);
-    // ADR 0616 §1: progress over the phases up to readiness, reported to the lifecycle and the caller; ready by 15 s at most.
+    // ADR 0616 §1: progress over the phases up to readiness, reported to the lifecycle and the caller; ready by 15 s, or later while a phase still gets work done (ADR 0819).
     // Until the assets are in there's no deadline (a slow download must not swap the scene in without them); from then on
-    // the load is ready within LOAD_DEADLINE_MS (`prepareAssets` gives the time).
+    // the load is ready within LOAD_DEADLINE_MS unless a phase is still getting work done then (`prepareAssets` gives the time).
     let deadlineAt = Date.now() + LOAD_DEADLINE_MS;
     const send = (detail: LoadProgress) => {
       life.progress(ticket, detail);
@@ -338,7 +338,8 @@ async function prepareAssets(world: World, files: readonly string[], warm: WarmS
     // The assets phase waits for every asset, as loads always did: no stall or overall deadline cuts it.
     await phaseOf("assets", work, state, { ...phases, deadlineAt: Infinity, stall: false }, (tick) => (changed = tick));
   }
-  // From here the load is ready within LOAD_DEADLINE_MS, whatever its shaders, lighting and frame phases do.
+  // From here the load is ready within LOAD_DEADLINE_MS, or while its shaders, lighting or frame phase still gets work
+  // done, within LOAD_LIMIT_MS (ADR 0819).
   const deadlineAt = Date.now() + LOAD_DEADLINE_MS;
   if (phases) phases = { ...phases, deadlineAt };
   if (!render || warmSetEmpty(warm)) return deadlineAt;
