@@ -34,7 +34,15 @@
  * reach. Where the light's own tests leave it out it can't cover a texel, so it is no part of what a face keeps: a
  * face drawn this frame lists it with its casters, and a face that keeps what it drew lists the frame's warm-up draws
  * alone and isn't cleared. Where the tests pass it counts as any caster (the face is drawn again when it goes). It is
- * never a mover.
+ * never a mover: gone in a few frames, it starts no split and keeps no cache.
+ *
+ * A caster drawn as a mover is drawn with another pipeline than as a static caster (on WebGPU the blend is part of a
+ * pipeline's key, `webgpuCacheRenderPipeline.js`), so a map of the kind that splits (`couldSplit`) draws the frame's
+ * warm-up draws once more in a mover's state, whether it has split or not: every face lists them alone, isn't cleared and
+ * blends by the minimum. Nothing is restored first, so the map needs no cache for it: a pipeline follows the target's
+ * formats and sample count (the map's own, which the movers are drawn into), the blend and depth state and the
+ * caster's shader and vertex layout, not what the face holds. To a face the draw can do no more than the static casters'
+ * render does with the same draws: where one covers a texel, the nearer distance stays.
  */
 import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -101,11 +109,15 @@ const KEEP: AbstractMesh[] = [];
 /** How many frames a caster stays a mover after it last moved (half a second at 60 fps). */
 export const SETTLE_FRAMES = 30;
 
-/** What the map's render is drawing: everything (no split), a split map's static casters, or its movers. */
+/**
+ * What the map's render is drawing: everything (no split), a split map's static casters, its movers, or the frame's
+ * warm-up draws in a mover's state (ADR 0816 §3).
+ */
 const enum Mode {
   All,
   Static,
   Movers,
+  WarmMovers,
 }
 
 /** When a caster last moved, for one map: its matrix flag and instance version, and the map's frame it last changed. */
@@ -119,11 +131,17 @@ interface Motion {
 const copiers = new WeakMap<AbstractEngine, CubeFaceCopy>();
 
 function copierFor(engine: AbstractEngine): CubeFaceCopy {
-  let copier = copiers.get(engine);
-  if (!copier) {
-    copiers.set(engine, (copier = new CubeFaceCopy(engine)));
-    engine.onDisposeObservable.addOnce(() => copier!.dispose());
-  }
+  return copiers.get(engine) ?? makeCopier(engine);
+}
+
+/**
+ * Its own function: asked every frame by every map of the kind that splits, `copierFor` allocated a context (40 bytes) on
+ * each call while it held the closure below, wherever V8 didn't inline it.
+ */
+function makeCopier(engine: AbstractEngine): CubeFaceCopy {
+  const copier = new CubeFaceCopy(engine);
+  copiers.set(engine, copier);
+  engine.onDisposeObservable.addOnce(() => copier.dispose());
   return copier;
 }
 
@@ -190,13 +208,17 @@ class MapState {
   readonly substitute: (AbstractMesh | null)[] = [null];
   /** The frame's warm-up draws (ADR 0816 §3): what a face that keeps what it drew still lists, over it. */
   readonly warm = new Refill<AbstractMesh>();
+  /** The frame's warm-up draws are drawn once more in a mover's state: the map is of the kind that splits. */
+  warmMovers = false;
 
   /**
    * The map's `getCustomRenderList`: what the face draws in this render. A face that keeps what it drew lists nothing
-   * but the frame's warm-up draws (with its static casters' render; none on most frames).
+   * but the frame's warm-up draws (with its static casters' render; none on most frames). In a mover's state every face
+   * lists them alone.
    */
   readonly list = (face: number): AbstractMesh[] => {
     this.face = face;
+    if (this.mode === Mode.WarmMovers) return this.warm.items;
     if (this.mode === Mode.Movers) return this.drawMovers[face] ? this.movers[face]!.items : KEEP;
     return this.drawStatic[face] ? this.statics[face]!.items : this.warm.items;
   };
@@ -204,20 +226,27 @@ class MapState {
   /**
    * First of the map's clear observers. A face that keeps what it drew isn't cleared (the generator's clear is
    * skipped). A face drawing its movers is restored from the cache instead, and its movers then blend by the minimum.
+   * The warm-up's draws in a mover's state blend the same way over the face as it is: nothing is cleared or restored.
    */
   readonly clear = (_engine: unknown, event: EventState): void => {
     const f = this.face;
-    if (this.mode !== Mode.Movers) {
+    if (this.mode === Mode.All || this.mode === Mode.Static) {
       if (!this.drawStatic[f]) event.skipNextObservers = true;
       return;
     }
     event.skipNextObservers = true;
-    if (!this.drawMovers[f] || !this.map || !this.cache) return;
+    if (!this.map) return;
     const scene = this.map.getScene()!;
     const engine = scene.getEngine();
-    engine.clear(null, false, true, false);
-    scene.getTransformMatrix().invertToRef(this.inverse); // the face's own view-projection, just set by the generator
-    copierFor(engine).draw(this.cache, this.inverse);
+    if (this.mode === Mode.Movers) {
+      if (!this.drawMovers[f] || !this.cache) return;
+      engine.clear(null, false, true, false);
+      scene.getTransformMatrix().invertToRef(this.inverse); // the face's own view-projection, just set by the generator
+      copierFor(engine).draw(this.cache, this.inverse);
+    } else {
+      // No copy: the one state it leaves that the casters' draws don't set again, so the pipeline is the movers'.
+      engine.stencilState.stencilTest = false;
+    }
     engine.setDepthBuffer(true);
     engine.setDepthWrite(true);
     engine.setAlphaMode(Constants.ALPHA_MIN, true);
@@ -233,11 +262,12 @@ class MapState {
   /** After a face: its cluster casters of the casters drawn, then blending off again. */
   readonly afterFace = (face: number): void => {
     if (this.rendering && this.clusters && this.drawsFace(face)) this.clusters.afterFace(this.generator!, face, this.mode === Mode.All ? "all" : this.mode === Mode.Static ? "still" : "moving");
-    if (this.mode === Mode.Movers && this.map) this.map.getScene()!.getEngine().setAlphaMode(Constants.ALPHA_DISABLE, true);
+    if ((this.mode === Mode.Movers || this.mode === Mode.WarmMovers) && this.map) this.map.getScene()!.getEngine().setAlphaMode(Constants.ALPHA_DISABLE, true);
   };
 
-  /** Whether face `face` is drawn in this render (its casters, or its movers over the cache). */
+  /** Whether face `face` is drawn in this render (its casters, or its movers over the cache): never for warm-up draws alone. */
   private drawsFace(face: number): boolean {
+    if (this.mode === Mode.WarmMovers) return false;
     return this.mode === Mode.Movers ? this.drawMovers[face]! : this.drawStatic[face]!;
   }
 
@@ -278,24 +308,33 @@ class MapState {
     };
   }
 
-  /** The map's render: a split map draws its static casters, fills the cache, then its movers. */
+  /**
+   * The map's render: a split map draws its static casters, fills the cache, then its movers. A map of the kind that
+   * splits then draws the frame's warm-up draws in a mover's state (ADR 0816 §3).
+   */
   private renderSplit(render: (...args: Parameters<RenderTargetTexture["render"]>) => void, args: Parameters<RenderTargetTexture["render"]>): void {
+    const scene = this.map!.getScene()!;
     if (!this.split) {
       this.mode = Mode.All;
       render(...args);
-      return;
+    } else {
+      // Warm-up draws go with the static casters' render (no blend: the pipeline a face's first whole draw needs).
+      if (this.anyStatic || this.warm.count > 0) {
+        this.mode = Mode.Static;
+        render(...args);
+        if (this.anyStatic) this.fillCache();
+        scene.incrementRenderId();
+        scene.resetCachedMaterial();
+      }
+      if (this.anyMovers) {
+        this.mode = Mode.Movers;
+        render(...args);
+      }
     }
-    const scene = this.map!.getScene()!;
-    // Warm-up draws go with the static casters' render (no blend: the pipeline a face's first whole draw needs).
-    if (this.anyStatic || this.warm.count > 0) {
-      this.mode = Mode.Static;
-      render(...args);
-      if (this.anyStatic) this.fillCache();
-      scene.incrementRenderId();
+    if (this.warmMovers) {
+      scene.incrementRenderId(); // a submesh is drawn once a render id
       scene.resetCachedMaterial();
-    }
-    if (this.anyMovers) {
-      this.mode = Mode.Movers;
+      this.mode = Mode.WarmMovers;
       render(...args);
     }
     this.mode = Mode.All;
@@ -334,16 +373,15 @@ class MapState {
 }
 
 /**
- * Whether a map can keep its static casters in a cache: a point light's cube that holds distances (Poisson or
- * unfiltered; exponential maps don't blend by the minimum) in half float (blendable everywhere; 32-bit float blending
- * is an extension), once the copy's shader is ready.
+ * Whether a map is of the kind that keeps its static casters in a cache: a point light's cube that holds distances
+ * (Poisson or unfiltered; exponential maps don't blend by the minimum) in half float (blendable everywhere; 32-bit
+ * float blending is an extension). Such a map draws its movers with a pipeline of their own.
  */
-function canSplit(generator: ShadowGenerator, map: RenderTargetTexture | null, cube: boolean): boolean {
+function couldSplit(generator: ShadowGenerator, map: RenderTargetTexture | null, cube: boolean): boolean {
   if (!cube || !map) return false;
   const filter = generator.filter;
   if (filter !== ShadowGenerator.FILTER_POISSONSAMPLING && filter !== ShadowGenerator.FILTER_NONE) return false;
-  if (map.getInternalTexture()?.type !== Constants.TEXTURETYPE_HALF_FLOAT) return false;
-  return copierFor(map.getScene()!.getEngine()).isReady();
+  return map.getInternalTexture()?.type === Constants.TEXTURETYPE_HALF_FLOAT;
 }
 
 const states = new WeakMap<ShadowGenerator, MapState>();
@@ -402,7 +440,8 @@ const CASTER_NUMBERS = 9;
  * every face (the warm-up compiles the shadow-depth variants of every caster). `clusters` (ADR 0781 wave 5): the scene's
  * cluster casters, drawn into the map when they can be, the casters that `expander` stands for then without the
  * instances that cast through them. Warm-up draws among `casters` are listed in every face whatever the light reaches
- * (ADR 0816 §3), and the map is drawn while there are any.
+ * (ADR 0816 §3), and the map is drawn while there are any: with its casters, and where it is of the kind that splits once
+ * more in a mover's state.
  */
 export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight, casters: LocalCasters, drawAll = false, clusters: LocalShadowClusters | null = null, expander: CascadeExpander | null = null): boolean {
   // A directional light's map follows the camera: it's drawn every frame, its casters as Babylon chooses.
@@ -430,8 +469,10 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
     fresh = true;
   }
   state.frame++;
-  // A map splits once a mover has been in reach (a light with only static casters in reach keeps no cache).
-  const splittable = canSplit(generator, map, cube);
+  // A map of the kind that splits can once the copy's shader is ready, and does once a mover has been in reach (a light
+  // with only static casters in reach keeps no cache).
+  const splits = couldSplit(generator, map, cube);
+  const splittable = splits && copierFor(map!.getScene()!.getEngine()).isReady();
   const split = splittable && state.sawMovers;
   if (split !== state.split) state.cacheValid = false;
   state.split = split;
@@ -629,6 +670,8 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
     anyMovers ||= state.drawMovers[f]!;
   }
   state.warm.end();
+  // ADR 0816 §3: a mover's pipeline for each warm-up draw, whether the map has split or not (and before it can).
+  state.warmMovers = splits && state.warm.count > 0;
   state.clusters = clustered ? clusters : null;
   state.anyStatic = anyStatic;
   state.anyMovers = anyMovers;

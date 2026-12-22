@@ -11,11 +11,14 @@ import type { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraph
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
 import { PointLight } from "@babylonjs/core/Lights/pointLight.js";
 import { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
+import type { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { allocationsIn } from "../../tests/allocationProfile";
+import { framesUntil, halfFloatCubeMaps, inEveryFace, mapDraws } from "../../tests/splitShadowMaps";
 import { addShadowTask, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
 import { markWarmDraw } from "./warmDraws";
 
@@ -119,5 +122,44 @@ describe("the shadow maps while the warm-up draws (ADR 0699 §3, 0816 §3)", () 
     expect(listed(1, 0)).toEqual(["warm"]); // the plain directional map
     for (let face = 0; face < 6; face++) expect(listed(2, face)).toEqual(["warm"]);
     expect(listed(3, 0)).toEqual(["warm"]); // a Light that's off
+  });
+
+  // ADR 0711 §2: a point light's map that keeps its static casters draws a mover with another pipeline (blended by the
+  // minimum), which no caster needs until one first moves within reach of the light.
+  it("draw a warm-up draw as a mover too in every face of a point light's map, the light on or off", async () => {
+    halfFloatCubeMaps(engine);
+    const camera = new FreeCamera("camera", new Vector3(0, 5, -10), scene);
+    const warm = CreateBox("warm", { size: 1e-5 }, scene);
+    warm.position.set(0, 5, -9.6);
+    warm.material = new StandardMaterial("solid", scene);
+    warm.computeWorldMatrix(true);
+    markWarmDraw(warm);
+    const casters = { meshes: [warm], particleSystems: [] } as unknown as FrameGraphObjectList;
+    const lamp = new PointLight("lamp", new Vector3(900, 3, 0), scene);
+    lamp.range = 5;
+    const dark = new PointLight("dark", new Vector3(0, 3, 900), scene);
+    dark.range = 5;
+    const request = (light: ShadowRequest["light"], drawn: boolean): ShadowRequest => ({
+      light, drawn, cascaded: false, mapSize: 256, numCascades: 2, shadowMaxZ: 100, filter: "pcf", kernel: "medium",
+      bias: 0.001, normalBias: 0.02, lightSizeUV: 0, casterThreshold: 0,
+    });
+    const shadows = [request(lamp, true), request(dark, false)];
+    const graph = new FrameGraph(scene);
+    const tasks = shadows.map((s, i) => addShadowTask(graph, s, i, camera, casters));
+    const renders = tasks.map((t) => mapDraws(engine, t.shadowGenerator as ShadowGenerator));
+    // A frame as the graph runs it: the tasks decided, then each map whose task is on drawn.
+    let drawn: string[][] = [];
+    const frame = (warming: boolean): void => {
+      scene.incrementRenderId();
+      updateShadowTasks(tasks, shadows, () => null, warming, true);
+      drawn = tasks.map((t, i) => (t.disabled ? [] : renders[i]!()));
+    };
+    const both = [...inEveryFace("warm"), ...inEveryFace("warm", " min")];
+    // While the load's warm-up draws (ADR 0699 §3): the map of the Light that's off too.
+    await framesUntil(() => frame(true), () => (drawn[0]?.length ?? 0) > 0);
+    expect(drawn).toEqual([both, both]);
+    // A background batch's draw (ADR 0698 §4): over the map the lit light keeps.
+    frame(false);
+    expect(drawn[0]).toEqual(both);
   });
 });
