@@ -43,7 +43,7 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 6 | Making a material's shader redid every plugin's code injection, for every shader | Shaders are compiled at cook time | Closed for the injection (measured headless); keeping converted code between runs is open (12) |
 | 7 | ~~A shadow map's light type is three shader variants~~ | Unreal's shadow depth pass also has a shader per projection kind | **Withdrawn: not a gap** (see below) |
 | 8 | A camera cut was guessed from the pose, and GI's screen trace read the last shot | A cut is a signal (`bCameraCut`) that resets every history | Closed, not run on a GPU (restated, see below) |
-| 9 | Mesh distance fields, LOD levels and cluster meshes were rebuilt every session for a project that can't save (the samples) | Built at cook time; a derived data cache per machine | Closed for the tech demo's fields and for saveable projects; the per-machine cache is below |
+| 9 | Mesh distance fields, LOD levels and cluster meshes were rebuilt every session for a project that can't save (the samples) | Built at cook time; a derived data cache per machine | Closed: the tech demo ships its fields, and every project keeps its derived model data between sessions (the per-machine store not run in an editor) |
 | 10 | A cut to a camera with other post effects rebuilt the frame graph: blank frames, every history dropped | Post settings are per-view data; a cut changes no pass layout | Closed for the image-only passes, not run on a GPU; other differences open (13) |
 | 11 | The editor drew the empty World before its scene was in it, so the scene's content changed the passes after the first frames | A level opens loaded | Closed, not run in the editor |
 | 12 | A shader's converted code is made again in every run | Cooked shader code | Open: about 4.5 ms of a 6 ms miss, headless |
@@ -118,7 +118,9 @@ editor built every model's field, LOD levels and cluster meshes in its import wo
 - A load without the LOD levels its sidecar asks for and without a field builder (a headless World, a game run from
   files) leaves the `.sdf` unread: its fields are keyed to the welded LOD0 that load doesn't have, and it used to say
   the file was out of date.
-- A project that can't save keeps the four caches in the editor's own storage (see References), with the same keys.
+- A project that can't save (the installed editor's samples) keeps the four caches in the editor's own per-user
+  storage, under the same keys and bytes, within 512 MiB, least recently used out first (`importCacheStore.ts`). A
+  failing store degrades to the session's memory. Not run in a desktop or browser editor.
 
 **Gap 10: a cut is not a new layout.** A camera's plan held its own post effects, so a cut between the tech demo's
 cameras (two have depth of field) rebuilt the frame graph: the view was cleared until the new graph was ready, every
@@ -179,7 +181,7 @@ no longer says "during play".
   `babylon/cameraRig.ts`, `cameraView.ts` (`planned`, `cut`), `postChain.ts`, `autoExposure.ts`, `bloomPass.ts`,
   `screenSpaceLensFlare.ts`, `screenSpacePasses.ts`, `gi/viewPass.ts`. Tests: `tests/cameraRig.test.ts`,
   `tests/framePasses.test.ts`, `tests/passPlan.test.ts`, `tests/postEffects.test.ts`, `render/gi/create.test.ts`.
-- Gap 9: `src/editor/lodDiskCache.ts`, `src/editor/main.tsx`, `src/engine/models/parse.ts`,
-  `tools/build-mesh-fields.mjs`, `samples/techdemo/models/*.sdf`. Tests: `src/editor/lodDiskCache.test.ts`,
+- Gap 9: `src/editor/lodDiskCache.ts`, `src/editor/importCacheStore.ts`, `src/editor/main.tsx`, `src/engine/models/parse.ts`,
+  `tools/build-mesh-fields.mjs`, `samples/techdemo/models/*.sdf`. Tests: `src/editor/lodDiskCache.test.ts`, `src/editor/importCacheStore.test.ts`,
   `tests/modelDistanceFields.test.ts`, `tests/techdemoMeshFields.test.ts`.
 - Gap 11: `src/editor/session.ts` (`loadProject`), `babylon/pipelineReadiness.ts` (`meshPasses`).
