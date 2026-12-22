@@ -316,6 +316,39 @@ describe("dynamic meshes on Babylon (ADR 0396)", () => {
     host.dispose();
   });
 
+  it("keeps one index array of its own while the geometry fits it: a trail whose point count changes makes none (ADR 0821 gap 22)", () => {
+    const scene = sceneOf();
+    const host = new BabylonDynamicMeshes({ scene, materials: new BabylonMaterialLibrary(scene), warnOnce: () => {} });
+    const mesh = host.createMesh("trail");
+    const strip = (rings: number) => new Uint32Array((rings - 1) * 6).map((_, i) => [0, 1, 2, 1, 3, 2][i % 6]! + Math.floor(i / 6) * 2);
+    const of = (rings: number) => ({ ...geometry(rings * 2, true), indices: strip(rings) });
+    const five = of(5);
+    mesh.setGeometry(five);
+    const drawn = host.meshOf(mesh)!;
+    const held = drawn.getIndices()!;
+    expect(held).not.toBe(five.indices); // a feature shares its index arrays between meshes, or writes them again
+    expect(held.length).toBe(32);
+    expect(Array.from(held).slice(0, 24)).toEqual(Array.from(five.indices));
+    expect(Array.from(held).slice(24)).toEqual(new Array(8).fill(0));
+    // Fewer points, more, and back: the same mesh and array, holding the new indices and zeros past them.
+    for (const rings of [3, 6, 4, 5, 2]) {
+      const g = of(rings);
+      mesh.setGeometry(g);
+      expect(host.meshOf(mesh)).toBe(drawn);
+      expect(drawn.getIndices()).toBe(held);
+      expect(Array.from(held).slice(0, g.indices.length)).toEqual(Array.from(g.indices));
+      expect(Array.from(held).slice(g.indices.length).every((i) => i === 0)).toBe(true);
+      expect(drawn.getTotalIndices()).toBe(32);
+    }
+    // The caller's array written again and handed over: its new contents are drawn.
+    const g = of(4);
+    mesh.setGeometry(g);
+    g.indices.set([2, 1, 0]);
+    mesh.setGeometry(g);
+    expect(Array.from(held).slice(0, 6)).toEqual([2, 1, 0, 1, 3, 2]);
+    host.dispose();
+  });
+
   it("gives every mesh on a shared look its material once the material asset arrives (the market's bunting lines)", async () => {
     const scene = sceneOf();
     let asset: unknown = undefined; // still loading

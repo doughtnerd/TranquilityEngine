@@ -123,4 +123,38 @@ describe("a ribbon built into kept buffers (ADR 0821 gap 22)", () => {
     expect(other.positions.length).toBe(other.vertexCount * 3);
     expect(buildRibbon({ points: pts([0, 0, 0]), halfWidths: widths(1), colors: null }, buffers)).toBeNull();
   });
+
+  it("returns the mesh it held before for a count that comes back, with the ribbon as built now (a trail's count going back and forth)", () => {
+    const buffers = new RibbonBuffers();
+    const trail = (points: number, x = 0): RibbonInput => ({
+      points: Array.from({ length: points }, (_, i) => [i + x, 0, 0]).flat(),
+      halfWidths: widths(points),
+      colors: new Float32Array(points * 4).fill(0.5),
+    });
+    buildRibbon(trail(40), buffers); // room for all of them, so the arrays below stay
+    const seven = buildRibbon(trail(7), buffers)!, eight = buildRibbon(trail(8), buffers)!;
+    expect(eight).not.toBe(seven);
+    const arrays = (m: RibbonMesh) => [m.positions, m.uvs, m.colors, m.indices, m.ribbon!.tangents, m.ribbon!.extents];
+    const sevens = arrays(seven), eights = arrays(eight);
+    for (let frame = 1; frame <= 4; frame++) {
+      const a = buildRibbon(trail(7, frame), buffers)!;
+      expect(a).toBe(seven);
+      expect(arrays(a).every((x, i) => x === sevens[i])).toBe(true);
+      expect(numbers(a)).toEqual(numbers(buildRibbon(trail(7, frame))!));
+      const b = buildRibbon(trail(8, frame), buffers)!;
+      expect(b).toBe(eight);
+      expect(arrays(b).every((x, i) => x === eights[i])).toBe(true);
+      expect(numbers(b)).toEqual(numbers(buildRibbon(trail(8, frame))!));
+    }
+    // More points than there was room for: the arrays are of new room, so the mesh for 7 is a new one, and right.
+    buildRibbon(trail(200), buffers);
+    const again = buildRibbon(trail(7, 9), buffers)!;
+    expect(again).not.toBe(seven);
+    expect(numbers(again)).toEqual(numbers(buildRibbon(trail(7, 9))!));
+    // Without colours, then with: a mesh of the same count and other kinds is another mesh.
+    const plain = buildRibbon({ ...trail(7), colors: null }, buffers)!;
+    expect(plain.colors).toBeNull();
+    expect(buildRibbon(trail(7, 9), buffers)).toBe(again);
+    expect(numbers(buildRibbon({ ...trail(7), normal: [0, 0, 1] }, buffers)!)).toEqual(numbers(buildRibbon({ ...trail(7), normal: [0, 0, 1] })!));
+  });
 });
