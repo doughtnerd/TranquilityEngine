@@ -225,6 +225,8 @@ export class BabylonRenderer {
   /** ADR 0821 (gap 19): the device's render pipelines, listed by scene and tier and made ahead; null without WebGPU or a storage, and for thumbnails. */
   private readonly listed: GpuPipelineList | null;
   private frameBegan = -1;
+  /** Gap 20: this frame's marks (ms): its render began, its passes began, they ended; and the made counts at the last frame's end. */
+  private readonly marks = { render: 0, passes: 0, passed: 0, shaders: 0, pipelines: 0 };
   private lastFrameBegan = -1;
   /** Editor helpers (stage 8), loaded on first use; an editor World loads them at once. */
   private tools: BabylonEditorViewport | null = null;
@@ -687,6 +689,7 @@ export class BabylonRenderer {
     const covered = !!cover && cover.cover(this.settling > 0 || (this.readiness?.tierChanging ?? false), engine.getRenderWidth(true), engine.getRenderHeight(true));
     engine.beginFrame();
     this.draws.beginFrame();
+    this.marks.render = performance.now();
     // ADR 0129: the frame plan decides the views; this only maps them to Babylon cameras and passes.
     const cc = this.clearColor;
     const skyFog = this.fog.skyFog();
@@ -764,6 +767,7 @@ export class BabylonRenderer {
     const readiness = this.readiness;
     readiness?.beforeFrame(views[0]?.camera ?? null, this.casters.items);
     let held = false;
+    this.marks.passes = performance.now();
     if (views.length) {
       const draw = (): boolean => {
         this.frame.volumetricSun = this.lighting.volumetricSun; // ADR 0675
@@ -793,6 +797,7 @@ export class BabylonRenderer {
       else if (giDebug && this.frame.ready && plan[0]!.output.kind === "canvas") giDebug.draw(first!.camera, plan[0]!.output.rect, this.policy.debugView);
       else if (planarDebug && this.frame.ready && plan[0]!.output.kind === "canvas") planarDebug.draw(first!.camera, plan[0]!.output.rect, this.policy.debugView);
     }
+    this.marks.passed = performance.now();
     // ADR 0821 (gap 13): a frame of a graph rebuild leaves the canvas alone, so it keeps the image it shows (Unreal
     // blocks for a layout change; the picture stays). Nothing else draws to the canvas in such a frame.
     const width = engine.getRenderWidth(true);
@@ -843,6 +848,16 @@ export class BabylonRenderer {
     s.cpuMs = cpuMs;
     s.gpuMs = gpuMs;
     s.frameMs = frameMs;
+    // Gap 20: where the frame's time went, and what it had to make.
+    const m = this.marks;
+    s.syncMs = Math.max(0, m.render - began);
+    s.prepareMs = Math.max(0, m.passes - m.render);
+    s.passesMs = Math.max(0, m.passed - m.passes);
+    s.submitMs = Math.max(0, now - m.passed);
+    const made = this.readiness?.made;
+    s.shadersMade = made ? made.shaders - m.shaders : 0;
+    s.pipelinesMade = made ? made.pipelines - m.pipelines : 0;
+    if (made) [m.shaders, m.pipelines] = [made.shaders, made.pipelines];
     s.drawCalls = engine._drawCalls?.current ?? 0;
     s.triangles = this.draws.frameTriangles;
     // ADR 0780: the first camera's internal and output sizes when it upscales; else the drawing buffer's, both.

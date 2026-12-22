@@ -54,6 +54,7 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 17 | A quality tier chosen in play compiled its shaders during the frames of play: seconds of stutter | Applying a quality setting blocks until it is applied; the last image stays on screen | Built twice. The first build failed on the owner's GPU (the view cleared, the wait cut after 10 s); the second (a kept picture drawn back, a wait that counts shaders made) is not run on a GPU |
 | 18 | A load's wait left each material's extra variants (blend, keyword and probe copies) to be compiled during play, a few at a time | A loading screen compiles the bundled cache's pipelines for what it shows; background precompile is for what is not on screen | Closed: the variants are drawn during the wait and it waits for them; not run on a GPU |
 | 19 | The warm-up finds pipelines by drawing, so it can't know their number ahead, nor compile what only a later moment of play asks for | The pipeline state cache: every pipeline a run creates is logged with its description, and a later run compiles the log behind the loading screen, by usage mask | Closed in part: listed and made ahead per machine, scene and tier (`gpuPipelineList.ts`); no list is shipped with a game, and compute pipelines aren't listed; not run on a GPU |
+| 20 | A frame that ran long couldn't be seen: Stats showed averages and the last frame, and the engine's own notes never reached the editor's log | `stat unit` splits a frame into its threads' times; `stat hitches` lists the frames that ran long | Closed: the renderer's frame is split into parts (`Graphics.frameStats`), Stats keeps the slowest step of the last 5 s with them, and the editor's log shows the engine's info lines |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -314,6 +315,28 @@ level and the quality level).
   the wait. A list is complete for what its runs drew; a moment no run reached still compiles in play, once.
 - The wait's end is logged for a load too when the list made pipelines, with how many were then drawn with.
 
+**Gap 20: seeing a slow frame.** The owner's readings on Low showed a step averaging 73 ms beside a renderer frame of
+28 ms, on four screenshots out of four, and I read that as time spent outside the engine. It isn't: both numbers
+cover the same work (the World's render phase is the renderer's sync and frame), one averaged over the last quarter
+second, the other of the last frame. The panel refreshes on a timer, which runs in the idle time after a quick frame;
+after a frame that ran long the next frame starts at once. So "the last frame" is nearly always a quick one, and the
+long frames (some 140 to 170 ms, several a second) were never shown.
+
+- `Graphics.frameStats` splits `cpuMs` into `syncMs`, `prepareMs`, `passesMs` and `submitMs`, and counts the shader
+  programs created and the pipelines made in a draw during the frame (`shadersMade`, `pipelinesMade`). Four clock
+  reads a frame.
+- The Stats collector keeps the slowest Engine step of the last 5 s, read inside the Engine's own frame: its time,
+  each World's phases in it, the renderer's parts and what it drew; and the longest time between two frames that no
+  step accounts for (the browser, the GPU process or a garbage collection holding the page).
+- The editor's Messages log takes the engine's `console.info` lines (those that begin `[myco]`) as info entries. It
+  took only warnings and errors, so how long a load or a quality change took, the list's numbers of gap 19 and an
+  automatic quality step were written where the owner never saw them.
+
+**The owner's run of gaps 17 to 19** (2026-12-22, the Radeon 860M): the frame rate on Low is as unstable as before
+(13 frames a second on average, 5 at worst, started on Low or switched to it), and after a switch from Cinematic to
+Low during the tour the interiors' materials compiled their probe copies as each came into view. Neither is
+explained. Whether the wait ran, and what the pipeline list did, wasn't visible: the lines that say so are info lines.
+
 ## Consequences
 
 **Positive**
@@ -331,6 +354,7 @@ level and the quality level).
   that draws the picture back are WebGPU calls written against Babylon's source and the specification, not run: a
   wrong assumption shows as validation errors, or a blank or wrong view during the wait. The wait is as long as the
   tier's shaders take on the machine, with nothing on screen saying so.
+- Gap 20: `Graphics.frameStats` has six more fields, a public addition.
 - **Gaps 18 and 19 were not run on a GPU.** The list's device calls are tested on a stand-in. What a run on a GPU has
   to show: that Babylon's descriptions read the same from run to run (the wait's log line says how many listed
   pipelines were then drawn with; far fewer than were made means they don't), and no validation error from a pipeline
@@ -367,6 +391,10 @@ level and the quality level).
   tech demo's settings menu shows no notice yet.
 - Gap 17: other settings that change passes outside the tier's key (a project's upscaling mode) still compile in
   play.
+- Where the long frames on Low spend their time: the slowest step's parts, read on the owner's machine, say which
+  of sync, prepare, passes or submit it is, and whether the frame made shaders or pipelines or drew more than others.
+- Why a tier change during the tour leaves the interiors' probe copies unwarmed (`…:probe` variants compiled at the
+  harbour master's, the tavern, the shop and the gallery), where a run started on Low warms them.
 - Gap 19: shipping a list with an exported game (Unreal's bundled cache): recorded in the editor's play mode, saved
   with the project, read by the player when the machine has none. Descriptions differ between machines only where
   formats or features do; a pipeline that doesn't match is made and never used.

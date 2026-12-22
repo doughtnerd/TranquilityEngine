@@ -66,6 +66,47 @@ describe("play stats: the collector (the Engine's timing hook)", () => {
     expect(second.step).toBeNull();
     expect(second.worlds.size).toBe(0);
   });
+
+  it("keeps the slowest step of the last seconds, with its Worlds' phases and the renderer's account of that frame (ADR 0821, gap 20)", () => {
+    let now = 0;
+    const parts = { cpuMs: 0, syncMs: 0, prepareMs: 0, passesMs: 0, submitMs: 0, shadersMade: 0, pipelinesMade: 0, drawCalls: 0, triangles: 0 };
+    const c = new StatsCollector(() => now, 1000, () => parts);
+    expect(c.slowest()).toBeNull();
+    /** A frame as the Engine reports it: each World's phases, then the step. */
+    const frame = (dt: number, render: number, passes: number) => {
+      now += dt;
+      Object.assign(parts, { cpuMs: render, passesMs: passes, drawCalls: 1400 });
+      c.world("Main", 1, 2, render);
+      c.frame(dt, render + 3);
+    };
+    frame(33, 28, 20);
+    frame(33, 140, 120); // the long one: the next frame is the last one when the panel reads
+    frame(145, 28, 20);
+    expect(c.slowest()).toEqual({ stepMs: 143, agoMs: 145, worlds: [{ name: "Main", fixedMs: 1, updateMs: 2, renderMs: 140 }], renderer: { ...parts, cpuMs: 140, passesMs: 120 } });
+    // A slower one replaces it at once; a quicker one only once it is older than the window.
+    frame(33, 200, 180);
+    expect(c.slowest()!.stepMs).toBe(203);
+    for (let i = 0; i < 4; i++) frame(1000, 28, 20);
+    expect(c.slowest()!.stepMs).toBe(203);
+    frame(1500, 28, 20);
+    expect(c.slowest()!.stepMs).toBe(31);
+  });
+
+  it("measures the longest time between frames that no step accounts for (ADR 0821, gap 20)", () => {
+    let now = 0;
+    const c = new StatsCollector(() => now);
+    expect(c.longestOutside()).toBeNull();
+    const frame = (dt: number, step: number) => {
+      now += dt;
+      c.frame(dt, step);
+    };
+    frame(16, 10);
+    expect(c.longestOutside()).toBeNull(); // nothing to compare the first frame with
+    frame(16, 10); // 16 ms since a 10 ms step began: 6 outside
+    frame(120, 10); // 120 ms since a 10 ms step began: the page was held for 110
+    frame(16, 10);
+    expect(c.longestOutside()).toBe(110);
+  });
 });
 
 describe("play view gizmos settings", () => {
