@@ -379,7 +379,7 @@ describe("a frame graph build while shaders compile (ADR 0697 §3)", () => {
 });
 
 describe("rebuilding the frame graph (ADR 0274)", () => {
-  // A rebuilding frame shows the clear colour, so a change the finish pass's uniforms carry must not rebuild.
+  // A rebuilding frame draws nothing (the canvas keeps its last image, ADR 0821), so a change the finish pass's uniforms carry must not rebuild.
   it("rebuilds when a camera's pass plan changes, not when only finish-pass values do", async () => {
     const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
     const { Scene } = await import("@babylonjs/core/scene.js");
