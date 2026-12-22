@@ -151,3 +151,89 @@ describe("a canvas view's slot on the Babylon camera rig (ADR 0821)", () => {
     expect(view.cut).toBeUndefined();
   });
 });
+describe("a cut a script asks for: `Camera.markCut` (ADR 0821)", () => {
+  let engine: Engine;
+  let babylon: NullEngine;
+  let scene: Scene;
+  let rig: BabylonCameras;
+
+  beforeEach(async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "tv.rendertexture.json": { width: 300, height: 100 } }));
+    engine = await Engine.create({ headless: true });
+    await SceneManager.load("s.json");
+    babylon = new NullEngine();
+    scene = new Scene(babylon);
+    rig = new BabylonCameras({ scene, renderTextures: new BabylonRenderTextures(scene), pixelGrid: () => ({ width: 640, height: 360, pixelRatio: 1 }), sceneLayers: () => -1, tier: () => Graphics.tier });
+  });
+  afterEach(() => {
+    scene.dispose();
+    babylon.dispose();
+    engine.dispose();
+  });
+
+  /** One frame's views, as the renderer maps them. */
+  const frame = (): CameraView[] => {
+    const world = World.require();
+    rig.syncAll(world);
+    const plan = planFrame({ cameras: rig.frameCameras(world), clearColor: [0, 0, 0], skyFog: null, tier: Graphics.tier, sceneView: false, overlay: false, preview: null });
+    return plan.map((v) => rig.view(v)).filter((v): v is CameraView => v !== null);
+  };
+  const cuts = () => frame().map((v) => !!v.cut);
+  const camera = (name: string, init: ComponentInit<Camera> = {}) => GameObject.create(name).addBehavior(Camera, { projection: "perspective", ...init });
+
+  it("marks the camera's next drawn frame, that frame only", () => {
+    const main = camera("main");
+    expect(cuts()).toEqual([false]);
+    main.markCut(); // a teleport of a metre, a whip turn: nothing the histories' own detectors see
+    expect(cuts()).toEqual([true]);
+    expect(cuts()).toEqual([false]);
+    main.markCut();
+    main.markCut(); // asked twice before a frame: still one cut
+    expect(cuts()).toEqual([true]);
+    expect(cuts()).toEqual([false]);
+  });
+
+  it("waits for the frame that draws the camera when it isn't drawn the frame it is asked", () => {
+    const main = camera("main");
+    const other = camera("other", { depth: 1 });
+    expect(cuts()).toEqual([false, false]);
+    other.enabled = false;
+    other.markCut();
+    expect(cuts()).toEqual([false]); // the other camera's frames aren't its cut
+    expect(cuts()).toEqual([false]);
+    other.enabled = true;
+    expect(cuts()).toEqual([false, true]);
+    expect(cuts()).toEqual([false, false]);
+    expect(main.enabled).toBe(true);
+  });
+
+  it("reaches a render-texture camera's own view, and adds to the rig's own cut between two cameras", () => {
+    const main = camera("main");
+    const tv = camera("tv", { targetTexture: "tv.rendertexture.json" });
+    const of = (views: CameraView[]) => ({ canvas: !!views.find((v) => !v.target)!.cut, texture: !!views.find((v) => v.target)!.cut });
+    expect(of(frame())).toEqual({ canvas: false, texture: false });
+    tv.markCut();
+    expect(of(frame())).toEqual({ canvas: false, texture: true });
+    expect(of(frame())).toEqual({ canvas: false, texture: false });
+    // Another camera takes the canvas and asks too: one cut.
+    const next = camera("next");
+    main.enabled = false;
+    next.markCut();
+    expect(of(frame())).toEqual({ canvas: true, texture: false });
+    expect(of(frame())).toEqual({ canvas: false, texture: false });
+  });
+
+  it("isn't taken by the editor's preview inset: it waits for the camera's own view", () => {
+    camera("main");
+    const shown = camera("shown", { depth: 1 });
+    shown.enabled = false;
+    expect(cuts()).toEqual([false]);
+    shown.markCut();
+    const inset = rig.view({ camera: shown, output: { kind: "preview", rect: { x: 0, y: 0, width: 0.25, height: 0.25 }, aspect: 1 }, clear: [0, 0, 0], backdrop: null, post: { composer: null, toneMapping: "none", exposure: 1 }, ui: null, overlay: false, editorContent: false })!;
+    expect(inset.cut).toBeUndefined();
+    shown.enabled = true; // its own view's first frame
+    expect(cuts()).toEqual([false, true]);
+    expect(cuts()).toEqual([false, false]);
+  });
+});

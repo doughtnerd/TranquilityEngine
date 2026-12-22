@@ -71,6 +71,18 @@ const label = cam.worldToScreenPoint(ship.worldPosition); // x, y in pixels; z =
 
 `viewportPointToRay` takes 0 to 1 coordinates with the origin bottom-left. `aspect` is the camera's viewport width over height. Orthographic cameras give parallel rays starting on the camera's plane. Without a render backend (tests), the project's reference resolution is the canvas size.
 
+## Camera cuts (0821)
+
+Temporal anti-aliasing, upscaling, global illumination, motion blur and automatic exposure all read the camera's earlier frames. When the picture changes completely from one frame to the next, tell the camera, so they start again instead of smearing the old shot into the new one:
+
+```ts
+const cam = Camera.main!;
+cam.node.transform!.position.set(0, 2, -6); // a teleport
+cam.markCut();                              // the next frame this camera draws is a cut
+```
+
+Two cuts need no call: another camera taking over the view (a shot change between two cameras), and a camera that moves more than 5 metres in one frame. Call `markCut()` for the ones the renderer can't tell from fast motion: a shorter teleport, a whip turn to another subject, a new shot from the same camera. The cut is kept until the camera draws a frame, then cleared, so it is safe to call on a camera that is switched off and about to come back on. On that frame the histories restart, motion blur is skipped and automatic exposure jumps to the new image's exposure.
+
 ## Spatial audio (0074)
 
 Add an `AudioListener` to the node that hears (usually the camera or the player). Without one, the main camera is the listener. On an `AudioSource`, turn on `spatial` and set `minDistance` (full volume inside), `maxDistance` and `rolloff` (`linear`, `inverse`, `exponential`). `pitch` is the playback rate for every source. Spatial sources follow their node while playing.

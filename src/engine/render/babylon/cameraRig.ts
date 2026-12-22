@@ -230,7 +230,8 @@ export class BabylonCameras {
 
   /**
    * A planned view as a frame-graph camera view (ADR 0129), or null when its camera isn't synced or its render texture
-   * isn't ready. Once for each view of a frame that is drawn: a canvas view's `cut` compares with the call before.
+   * isn't ready. Once for each view of a frame that is drawn: a canvas view's `cut` compares with the call before, and
+   * a camera's own view takes the cut its script asked for (`Camera.markCut`).
    */
   view(v: PlannedView): CameraView | null {
     const camera = this.babylon(v.camera);
@@ -264,6 +265,9 @@ export class BabylonCameras {
         setOrthoSize(camera, v.camera._effectiveOrthographicSize(Math.round(out.rect.height * grid.height * grid.pixelRatio)), out.aspect);
       }
     }
+    // ADR 0821: a cut a script asked for (`Camera.markCut`), on the frame the camera draws its own view: the canvas's or
+    // its render texture's. The editor's preview inset, which shows a camera that isn't drawing, leaves it for that view.
+    if (out.kind !== "preview" && v.camera._takeCut()) cut = true;
     return {
       camera,
       viewport,

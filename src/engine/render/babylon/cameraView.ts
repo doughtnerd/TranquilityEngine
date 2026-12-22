@@ -26,8 +26,9 @@ export interface CameraView {
    */
   planned?: Readonly<PlannedPasses>;
   /**
-   * ADR 0821, a canvas view only: this frame is a camera cut, drawn by another camera than the one that drew the view
-   * the last frame it was drawn (`cameraRig.ts`). Everything of the view that reads its last frames starts again this
+   * ADR 0821: this frame is a camera cut. A canvas view's, when another camera draws it than the one that drew it the
+   * last frame it was drawn; a canvas or render-texture view's, when a script said so (`Camera.markCut`, taken once).
+   * Set by `cameraRig.ts`. Everything of the view that reads its last frames starts again this
    * frame, whatever its own detector says (`CameraCutDetector` only sees a jump: two shots may stand side by side): TAA,
    * the upscaler, SSGI, dynamic GI's gather, the many-lights pass's denoiser, automatic exposure's adaptation, and motion
    * blur, whose motion this frame is the cut's. Not set on a view's first frame: its histories are new then.
