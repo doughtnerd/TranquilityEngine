@@ -25,6 +25,14 @@ export interface CameraView {
    * the passes are the camera's own.
    */
   planned?: Readonly<ImagePasses>;
+  /**
+   * ADR 0821, a canvas view only: this frame is a camera cut, drawn by another camera than the one that drew the view
+   * the last frame it was drawn (`cameraRig.ts`). Everything of the view that reads its last frames starts again this
+   * frame, whatever its own detector says (`CameraCutDetector` only sees a jump: two shots may stand side by side): TAA,
+   * the upscaler, SSGI, dynamic GI's gather, the many-lights pass's denoiser, automatic exposure's adaptation, and motion
+   * blur, whose motion this frame is the cut's. Not set on a view's first frame: its histories are new then.
+   */
+  cut?: boolean;
   toneMapping: ToneMappingName;
   exposure: number;
   /** Draw the editor's overlay right after this camera (at most one). */

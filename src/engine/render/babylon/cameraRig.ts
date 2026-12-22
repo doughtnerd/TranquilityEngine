@@ -155,6 +155,11 @@ export class BabylonCameras {
    * change at the cuts it is there to outlast. A script that turns an effect on in play still rebuilds, once.
    */
   private readonly planned: ImagePasses = noImagePasses();
+  /**
+   * ADR 0821: the camera that drew each view slot the last frame the slot was drawn (`view`): undefined before its first
+   * frame, null once that camera is gone. Another camera drawing the slot is a cut (`CameraView.cut`).
+   */
+  private readonly drew: (Camera | null | undefined)[] = [];
 
   constructor(private readonly deps: CameraRigDeps) {}
 
@@ -191,6 +196,7 @@ export class BabylonCameras {
     this.cameras.get(c)?.camera.dispose();
     this.cameras.delete(c);
     this.slotOf.delete(c);
+    for (let i = 0; i < this.drew.length; i++) if (this.drew[i] === c) this.drew[i] = null; // whoever draws the slot next cuts
   }
 
   /**
@@ -222,12 +228,22 @@ export class BabylonCameras {
     return canvasCameras(this.frameCameras(world, false)).map((f) => f.camera);
   }
 
-  /** A planned view as a frame-graph camera view (ADR 0129), or null when its camera isn't synced or its render texture isn't ready. */
+  /**
+   * A planned view as a frame-graph camera view (ADR 0129), or null when its camera isn't synced or its render texture
+   * isn't ready. Once for each view of a frame that is drawn: a canvas view's `cut` compares with the call before.
+   */
   view(v: PlannedView): CameraView | null {
     const camera = this.babylon(v.camera);
     if (!camera) return null;
     // ADR 0717: a canvas view draws through its slot's camera; ADR 0821: with the slots' post passes.
     const slot = v.output.kind === "canvas" && this.slotOf.get(v.camera) === camera;
+    let cut: boolean | undefined;
+    if (slot) {
+      const index = this.viewSlots.indexOf(camera);
+      const last = this.drew[index];
+      cut = last !== undefined && last !== v.camera;
+      this.drew[index] = v.camera;
+    }
     // ADR 0696: the camera's culling mask; the scene view adds the editor-only meshes' bit (the grid) and hides the
     // layers its Layers menu hides.
     camera.layerMask = cameraLayerMask(v.camera.cullingMask, v.editorContent, this.deps.sceneLayers());
@@ -255,6 +271,7 @@ export class BabylonCameras {
       backdrop: v.backdrop ? color4(v.backdrop) : undefined,
       effects: v.post.composer,
       planned: slot ? this.planned : undefined,
+      cut,
       toneMapping: v.post.toneMapping,
       exposure: v.post.exposure,
       ui: v.ui === "screen",

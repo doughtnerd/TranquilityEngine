@@ -257,11 +257,14 @@ export function addPostChain(graph: FrameGraph, scene: Scene, o: PostChainOption
  * field, motion blur and chromatic aberration copy their source through (Babylon's disabled pass, at the same size and
  * format); bloom, the screen-space lens flare and automatic exposure's metering draw nothing, and the finish pass leaves
  * them out as it does without them (`bloomMix.z`, `sslfMix.x`, `autoExposure.x` 0: the camera's fixed exposure).
+ * On a camera cut (`CameraView.cut`) automatic exposure jumps to the new shot's metered EV and motion blur is skipped.
  */
 export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEngine): void {
   const e = v.effects;
   if (t.dof) t.dof.disabled = !e?.depthOfField;
-  if (t.motionBlur) t.motionBlur.disabled = !e?.motionBlur;
+  // A cut's frame has no motion to blur: the motion vectors hold the jump from the last shot's camera to this one's
+  // (Unreal draws no motion blur on a camera cut either).
+  if (t.motionBlur) t.motionBlur.disabled = !e?.motionBlur || !!v.cut;
   if (t.ca) t.ca.disabled = !e?.chromaticAberration;
   if (t.motionBlur && e?.motionBlur) {
     const blur = t.motionBlur.postProcess;
@@ -303,6 +306,7 @@ export function updatePostChain(t: PostChain, v: CameraView, engine: AbstractEng
   f.tone = [v.exposure, v.target?.hdr ? -1 : TONE_MAPPING_CODE[v.toneMapping], e?.vignette ? 1 : 0, v.overdraw ? 1 : 0];
   f.vignetteShape = [e?.vignette?.darkness ?? 0, e?.vignette?.offset ?? 0, 0, 0];
   // ADR 0686: with automatic exposure, `tone.x` is its compensation on top of the adapted EV.
+  if (v.cut) t.exposure?.cut();
   if (t.exposure && e?.autoExposure) {
     const pos = v.camera.globalPosition;
     t.exposure.prepare(e.autoExposure, engine.getDeltaTime() / 1000, pos.x, pos.y, pos.z, sceneOrigin(v.camera.getScene()));

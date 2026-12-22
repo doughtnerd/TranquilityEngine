@@ -1,6 +1,6 @@
 // ADR 0821 (camera cuts): what the Babylon camera rig tells the frame graph about a canvas view beside its camera. The
-// image-only post passes of the view's slot are those any canvas camera of the World has on, whichever one draws.
-// Headless, on Babylon's NullEngine.
+// image-only post passes of the view's slot are those any canvas camera of the World has on, whichever one draws; and a
+// frame whose drawing camera isn't the one that drew the slot last is a cut. Headless, on Babylon's NullEngine.
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -88,12 +88,42 @@ describe("a canvas view's slot on the Babylon camera rig (ADR 0821)", () => {
     expect(planned()).toEqual({ ...noImagePasses(), bloom: true });
   });
 
-  it("leaves a view that isn't a canvas slot as it was (the camera preview's inset): no slot set", () => {
+  it("marks the frame a slot's drawing camera changes as a cut: that frame only, and not while one camera keeps drawing", () => {
+    const a = shot("a", null);
+    const b = shot("b", null);
+    b.camera.enabled = false;
+    const cuts = () => frame().map((v) => !!v.cut);
+    expect(cuts()).toEqual([false]); // the slot's first frame: its histories start clean anyway
+    expect(cuts()).toEqual([false]);
+    a.camera.enabled = false;
+    b.camera.enabled = true;
+    expect(cuts()).toEqual([true]);
+    expect(cuts()).toEqual([false]);
+    b.node.transform!.position.set(50, 0, 0); // a move isn't the rig's cut (the histories' own detectors see a jump)
+    expect(cuts()).toEqual([false]);
+    a.camera.enabled = true; // both draw: a (first in the World) takes the first slot back, b the second for its first time
+    b.camera.depth = 1;
+    expect(cuts()).toEqual([true, false]);
+    expect(cuts()).toEqual([false, false]);
+  });
+
+  it("cuts when the camera that drew a slot was destroyed and another draws it", () => {
+    const a = shot("a", null);
+    expect(frame().map((v) => !!v.cut)).toEqual([false]);
+    const b = shot("b", null);
+    World.require()._removeComponentImmediate(a.camera);
+    rig.release(a.camera); // as the renderer does for a removed component
+    expect(b.camera.isActiveAndEnabled).toBe(true);
+    expect(frame().map((v) => !!v.cut)).toEqual([true]);
+  });
+
+  it("leaves a view that isn't a canvas slot as it was (the camera preview's inset): no slot set, never a cut", () => {
     shot("main", { bloom: true });
     const inset = shot("inset", { depthOfField: true });
     inset.camera.enabled = false;
     rig.syncAll(World.require());
     const view = rig.view({ camera: inset.camera, output: { kind: "preview", rect: { x: 0, y: 0, width: 0.25, height: 0.25 }, aspect: 1 }, clear: [0, 0, 0], backdrop: null, post: { composer: null, toneMapping: "none", exposure: 1 }, ui: null, overlay: false, editorContent: false })!;
     expect(view.planned).toBeUndefined();
+    expect(view.cut).toBeUndefined();
   });
 });

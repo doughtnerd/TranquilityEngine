@@ -249,12 +249,20 @@ export class BabylonAutoExposure {
   }
 
   /**
+   * ADR 0821: another camera draws the view this frame (`CameraView.cut`), wherever it stands: the frame jumps to its
+   * metered EV, as after a jump of one camera. Before `prepare`.
+   */
+  cut(): void {
+    this.cuts.forget();
+  }
+
+  /**
    * ADR 0821: a frame whose camera has automatic exposure off (another camera of its view has it on, so the passes are
    * in the graph): nothing is metered or adapted, and the frame they next run jumps to the metered EV as the first one
    * does, since what was adapted is another shot's by then. No allocation.
    */
   rest(): void {
-    this.fresh = true;
+    this.cuts.forget();
     this.metered = null;
     if (this.resting) return;
     this.resting = true;
