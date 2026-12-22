@@ -43,6 +43,13 @@ const sources = new WeakMap<ModelMesh, SkinnedMeshSource>();
 /** The model meshes a renderer's sources were last made from, and those sources (asked once a frame per renderer). */
 const resolved = new WeakMap<SkinnedMeshRenderer, { meshes: readonly ModelMesh[]; sources: readonly SkinnedMeshSource[] }>();
 
+/** A model mesh's skinned source: one per model mesh, so every draw of it (a renderer's, a warm-up's) shares its tables. */
+function sourceOf(m: ModelMesh): SkinnedMeshSource {
+  let s = sources.get(m);
+  if (!s) sources.set(m, (s = skinnedSourceOf(m)));
+  return s;
+}
+
 /**
  * @internal A renderer's model meshes (`meshesIfLoaded`) with the skin fields their importer filled. The same array
  * while the renderer resolves to the same model meshes (render sync asks every frame).
@@ -52,14 +59,18 @@ export const modelSkinnedMeshes: SkinnedMeshResolver = (r) => {
   if (!meshes) return null;
   const last = resolved.get(r);
   if (last && sameMeshes(last.meshes, meshes)) return last.sources;
-  const made = meshes.map((m) => {
-    let s = sources.get(m);
-    if (!s) sources.set(m, (s = skinnedSourceOf(m)));
-    return s;
-  });
+  const made = meshes.map(sourceOf);
   resolved.set(r, { meshes, sources: made });
   return made;
 };
+
+/**
+ * @internal The skinned sources of the model meshes a mesh reference names (what a renderer with that `mesh` draws), or
+ * null while its model loads: for a warm-up, which has saved data and no renderer (ADR 0816 §4).
+ */
+export function skinnedSourcesOf(mesh: string): readonly SkinnedMeshSource[] | null {
+  return meshesIfLoaded(mesh)?.map(sourceOf) ?? null;
+}
 
 function sameMeshes(a: readonly ModelMesh[], b: readonly ModelMesh[]): boolean {
   if (a === b) return true;

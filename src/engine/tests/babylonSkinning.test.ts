@@ -21,6 +21,11 @@ import { memoryLodCache, setLodHost } from "../models/lod/cache";
 import { generateLods } from "../models/lod/generate";
 import { DEFAULT_LOD_SETTINGS } from "../scene/lod/types";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import { Matrix, Vector3 as BVector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import { PipelineWarmer, WARM_PREFIX, type WarmCustom } from "../render/babylon/warmUp";
+import type { WarmContent, WarmSkinnedMesh } from "../scene/warmUp";
 
 const engines: Engine[] = [];
 afterEach(() => {
@@ -203,5 +208,174 @@ describe("skinned LOD levels per view (ADR 0542 §6)", () => {
     expect(feature.prepareViews!([{ camera: null, visibility: view, result: null }], null)).toBeNull();
     const meshes = [...feature.drawn!()].flatMap((d) => (d.shape?.kind === "meshes" ? d.shape.meshes : []));
     expect(triangles(meshes as AbstractMesh[])).toEqual([tris(0)]);
+  });
+});
+
+describe("warming skinned meshes (ADR 0816 §4)", () => {
+  const ROCK = "asset:models/warmrock.obj";
+  const RED = "asset:materials/red.material.json";
+  const content = (...skinned: WarmSkinnedMesh[]): WarmContent => ({ meshes: [], effects: [], worldUI: false, skinned });
+  let engine: Engine;
+  let world: World;
+  let nullEngine: NullEngine;
+  let scene: Scene;
+  let camera: TargetCamera;
+  let feature: BabylonFeature;
+  let factory: (host: BabylonFeatureHost) => BabylonFeature;
+  /** The slot requests the feature's draws asked the material library for. */
+  let requests: { mesh: string; material: string; materials?: readonly string[] }[];
+
+  beforeEach(async () => {
+    Assets.clearSources();
+    Assets.addSource(
+      Assets.fromObject({
+        "s.json": { format: "myco.scene@1", nodes: [] },
+        "models/warmrock.obj": `data:text/plain;base64,${Buffer.from(bumpyObj(6, 8)).toString("base64")}`,
+        "models/late.obj": `data:text/plain;base64,${Buffer.from(bumpyObj(4, 6)).toString("base64")}`,
+      }),
+    );
+    engine = await Engine.create({ headless: true });
+    engines.push(engine);
+    await SceneManager.load("s.json");
+    world = engine.world as unknown as World;
+    await loadMeshes(ROCK);
+    nullEngine = new NullEngine();
+    scene = new Scene(nullEngine);
+    camera = new TargetCamera("view", new BVector3(0, 0, -5), scene);
+    requests = [];
+    const reg = _registeredRenderFeatures().find((f) => f.spec.name === "skinning")!;
+    factory = (await reg.load()) as unknown as (host: BabylonFeatureHost) => BabylonFeature;
+    const slotMaterials = (request: { mesh: string; material: string; materials?: readonly string[] }) => {
+      requests.push({ mesh: request.mesh, material: request.material, ...(request.materials?.length ? { materials: [...request.materials] } : {}) });
+      return () => null;
+    };
+    feature = factory({ scene, materials: { slotMaterials } } as unknown as BabylonFeatureHost);
+  });
+  afterEach(() => {
+    feature.dispose();
+    scene.dispose();
+    nullEngine.dispose();
+    Assets.clearSources();
+  });
+
+  const at = () => Matrix.Compose(new BVector3(1e-5, 1e-5, 1e-5), camera.absoluteRotation, new BVector3(0, 0, -4));
+  const build = (item: unknown) => (item as WarmCustom).build(at(), new BVector3(0, 0, -4), camera);
+  /** A mesh's vertex layout: each attribute's kind, floats, stride and offset in its buffer. */
+  const layout = (m: AbstractMesh) =>
+    (m as Mesh)
+      .getVerticesDataKinds()
+      .sort()
+      .map((kind) => {
+        const b = (m as Mesh).getVertexBuffer(kind)!;
+        return [kind, b.getSize(), b.byteStride, b.byteOffset];
+      });
+
+  it("has one item per distinct skinned draw of the content, and none for content without skinned meshes", () => {
+    const body = { mesh: ROCK, material: RED, castShadows: true, receiveShadows: true };
+    expect(feature.warm!(content())).toEqual([]);
+    expect(feature.warm!({ meshes: [], effects: [], worldUI: false })).toEqual([]);
+    const items = feature.warm!(content(body, { ...body }, { ...body, castShadows: false }, { ...body, materials: ["", RED] })) as WarmCustom[];
+    expect(items).toHaveLength(3);
+    expect(new Set(items.map((i) => i.key)).size).toBe(3);
+    // The same draw again (another load, an activation) has the same key: the warmer draws it once.
+    expect((feature.warm!(content(body)) as WarmCustom[])[0]!.key).toBe(items[0]!.key);
+  });
+
+  it("draws a skinned mesh as play draws it: the same vertex layout, materials and shadow flags, where the warm-up puts it", () => {
+    // What play draws for a renderer with this data.
+    const live = GameObject.create("Hero").addComponent(SkinnedMeshRenderer, { mesh: ROCK, material: RED, materials: ["", RED], receiveShadows: false });
+    feature.sync(world, { view: null, viewCamera: null, ready: true, probeMeshes: () => [] });
+    const played: AbstractMesh[] = [];
+    feature.casters!(played);
+    expect(played).toHaveLength(1);
+    const asked = requests.splice(0);
+
+    const [item] = feature.warm!(content({ mesh: ROCK, material: RED, materials: ["", RED], castShadows: true, receiveShadows: false }));
+    const parts = build(item)!;
+    expect(parts.meshes).toHaveLength(1);
+    const warm = parts.meshes[0]!;
+    expect(warm).not.toBe(played[0]);
+    expect(scene.meshes).toContain(warm);
+    expect(warm.name.startsWith(WARM_PREFIX)).toBe(true); // the variant report and the editor's overlays skip it
+    expect(layout(warm)).toEqual(layout(played[0]!));
+    expect(warm.getTotalIndices()).toBe((played[0] as Mesh).getTotalIndices());
+    expect(requests).toEqual(asked); // the material library was asked for the same slots
+    expect([warm.receiveShadows, warm.layerMask, warm.isEnabled()]).toEqual([false, played[0]!.layerMask, true]);
+    expect(parts.casters).toEqual([warm]); // drawn into the shadow maps too
+    expect(Array.from(warm.getWorldMatrix().m)).toEqual(Array.from(at().m));
+    expect(typeof parts.ready()).toBe("boolean");
+
+    // It isn't content: not a caster of the feature's own, not drawn for a node, not described.
+    const casters: AbstractMesh[] = [];
+    feature.casters!(casters);
+    expect(casters).toEqual(played);
+    expect([...feature.drawn!()].map((d) => d.component)).toEqual([live]);
+    expect(feature.describe!(warm)).toBeNull();
+
+    parts.dispose();
+    expect(scene.meshes).not.toContain(warm);
+    expect(scene.meshes).toContain(played[0]);
+  });
+
+  it("leaves a mesh that doesn't cast out of the shadow maps", () => {
+    const [item] = feature.warm!(content({ mesh: ROCK, material: "", castShadows: false, receiveShadows: true }));
+    const parts = build(item)!;
+    expect(parts.meshes).toHaveLength(1);
+    expect(parts.casters ?? []).toEqual([]);
+    expect(parts.meshes[0]!.receiveShadows).toBe(true);
+    parts.dispose();
+  });
+
+  it("is asked again while its model loads", async () => {
+    const LATE = "asset:models/late.obj";
+    const [item] = feature.warm!(content({ mesh: LATE, material: "", castShadows: true, receiveShadows: true }));
+    expect(build(item)).toBeNull();
+    await loadMeshes(LATE);
+    const parts = build(item)!;
+    expect(parts.meshes).toHaveLength(1);
+    parts.dispose();
+  });
+
+  it("is drawn by the renderer's warm-up in front of the camera and into the shadow maps, then removed", async () => {
+    const material = new PBRMaterial("material:red", scene);
+    const withMaterial = factory({ scene, materials: { slotMaterials: () => () => material } } as unknown as BabylonFeatureHost);
+    const warmer = new PipelineWarmer({
+      scene,
+      materials: { material: () => material, slotMaterials: () => () => material, isGraph: () => false, fogless: () => false, loading: () => false, instancing: () => "off", warmVariants: () => [] },
+    });
+    const warmMeshes = () => scene.meshes.filter((m) => m.name.startsWith(WARM_PREFIX));
+    let resolved = false;
+    const done = warmer.add(withMaterial.warm!(content({ mesh: ROCK, material: RED, castShadows: true, receiveShadows: true }))).then(() => (resolved = true));
+    expect(warmer.units).toEqual({ done: 0, total: 1 });
+    const casters: AbstractMesh[] = [];
+    warmer.beforeRender(camera, casters);
+    expect(warmMeshes()).toHaveLength(1);
+    expect(casters).toEqual(warmMeshes());
+    expect(warmMeshes()[0]!.material).toBe(material);
+    const placed = warmMeshes()[0]!.getWorldMatrix();
+    expect(BVector3.Distance(placed.getTranslation(), camera.position)).toBeLessThan(camera.minZ * 5);
+    expect(placed.m[0]).toBeLessThan(1e-4); // too small to cover a pixel
+    scene.activeCamera = camera;
+    let frames = 0;
+    while (!resolved && frames < 300) {
+      scene.render();
+      warmer.afterRender();
+      frames++;
+      await new Promise((r) => setTimeout(r, 2)); // Babylon finishes a compile on a timer
+    }
+    expect(frames).toBeLessThan(100); // done once drawn ready, not given up on
+    await done;
+    expect(warmMeshes()).toHaveLength(0);
+    expect(warmer.units).toEqual({ done: 1, total: 1 });
+    warmer.dispose();
+    withMaterial.dispose();
+  });
+
+  it("describes a drawn skinned mesh with the warm item that would have warmed it, so play records a miss", () => {
+    const r = GameObject.create("Hero").addComponent(SkinnedMeshRenderer, { mesh: ROCK, material: RED, castShadows: true, receiveShadows: false });
+    feature.sync(world, { view: null, viewCamera: null, ready: true, probeMeshes: () => [] });
+    const casters: AbstractMesh[] = [];
+    feature.casters!(casters);
+    expect(feature.describe!(casters[0]!)).toMatchObject({ node: r.node, warm: { skinned: { mesh: ROCK, material: RED, castShadows: true, receiveShadows: false } } });
   });
 });
