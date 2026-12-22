@@ -5,7 +5,7 @@
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
-import { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
+import { FrameGraphCullObjectsTask } from "@babylonjs/core/FrameGraph/Tasks/Misc/cullObjectsTask.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder.js";
@@ -44,7 +44,8 @@ function setup() {
   wall.position.z = 1;
   wall.material = new PBRMaterial("wall", scene);
   const graph = new FrameGraph(scene, false);
-  const objects = new FrameGraphObjectList();
+  const cull = new FrameGraphCullObjectsTask("cull", graph, scene);
+  const objects = cull.outputObjectList; // what the cull leaves: every mesh (its pass can't run here)
   objects.meshes = scene.meshes;
   objects.particleSystems = [];
 
@@ -57,7 +58,7 @@ function setup() {
       camera,
       clear,
       depth: clear.outputDepthTexture,
-      objects,
+      cull,
       shadowGenerators: [],
       reads: [],
       beforeDraw: () => {},

@@ -740,7 +740,7 @@ export class BabylonFrame implements SceneFrame {
       camera,
       clear,
       depth,
-      objects: passes.culled,
+      cull: passes.cull,
       shadowGenerators,
       reads,
       beforeDraw: () => this.beforeView?.(camera, this.current[i]),

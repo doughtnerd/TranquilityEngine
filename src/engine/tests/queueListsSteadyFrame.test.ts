@@ -1,14 +1,14 @@
-// ADR 0732, 0779 §2: a split render pass's later passes draw from lists refilled once a frame (the blended meshes, the
-// decals). Their object renderers watch the lists Babylon's way (`_ObserveArray`): a `push` into a list that was empty
+// ADR 0732, 0779 §2: a split render pass's later passes draw from lists refilled once a frame, when the camera's cull
+// has run (the blended meshes, the decals; ADR 0816 §5). Their object renderers watch the lists Babylon's way (`_ObserveArray`): a `push` into a list that was empty
 // marks every submesh of the scene light-dirty, so refilling them with `push` every frame made every draw of every pass
 // work out its defines again (the night city: about a quarter of the main thread). A steady frame marks nothing.
 //
 // A frame graph can't build on a NullEngine, so, as renderQueueOrder.test.ts, this drives the passes' object renderers
-// as the frame graph's render context does.
+// as the frame graph's render context does, and says when the cull task has run (it keeps every mesh).
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
-import { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
+import { FrameGraphCullObjectsTask } from "@babylonjs/core/FrameGraph/Tasks/Misc/cullObjectsTask.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder.js";
@@ -39,11 +39,12 @@ describe("a split render pass's queue lists on a steady frame", () => {
       scene.dispose();
       engine.dispose();
     };
-    const objects = new FrameGraphObjectList();
+    const cull = new FrameGraphCullObjectsTask("cull", graph, scene);
+    const objects = cull.outputObjectList; // what the cull leaves: every mesh (its pass can't run here)
     objects.meshes = scene.meshes;
     objects.particleSystems = [];
     const { clear } = addViewTargets(graph, { index: 0, size: { width: 4, height: 4 }, plan: planCameraPasses(null), samples: 1, depth: true, overdraw: false });
-    const passes = addScenePasses(graph, scene, { index: 0, camera, clear, depth: clear.outputDepthTexture, objects, shadowGenerators: [], reads: [], beforeDraw: () => {}, splitTransparent: () => {}, diffuse: null, prepass: null, decals: true, transmissive: true });
+    const passes = addScenePasses(graph, scene, { index: 0, camera, clear, depth: clear.outputDepthTexture, cull, shadowGenerators: [], reads: [], beforeDraw: () => {}, splitTransparent: () => {}, diffuse: null, prepass: null, decals: true, transmissive: true });
     const plane = (name: string, z: number, material: PBRMaterial): Mesh => {
       const m = CreatePlane(name, { size: 1 }, scene);
       m.position.z = z;
@@ -64,7 +65,8 @@ describe("a split render pass's queue lists on a steady frame", () => {
     const transparent = passes.transparent!.objectRenderer;
     const decals = passes.decals!.objectRenderer;
     for (let frame = 0; frame < 3; frame++) {
-      scene.render(false); // a new frame: the lists are filled again the first time they're read in it
+      scene.render(false); // a new frame
+      cull.onAfterTaskExecute.notifyObservers(cull); // its cull has run: the lists are filled again from what it left
       transparent.renderList = passes.transparent!.objectList.meshes;
       decals.renderList = passes.decals!.objectList.meshes;
       expect(transparent.renderList!.map((m) => m.name)).toEqual(["glass"]);
@@ -75,6 +77,7 @@ describe("a split render pass's queue lists on a steady frame", () => {
     glassMaterial.dispose();
     scene.getMeshByName("glass")!.dispose();
     scene.render(false);
+    cull.onAfterTaskExecute.notifyObservers(cull);
     expect(passes.transparent!.objectList.meshes!.length).toBe(0);
   });
 });

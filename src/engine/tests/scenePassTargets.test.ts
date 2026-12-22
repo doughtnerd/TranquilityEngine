@@ -6,8 +6,8 @@
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
-import { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
 import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
+import { FrameGraphCullObjectsTask } from "@babylonjs/core/FrameGraph/Tasks/Misc/cullObjectsTask.js";
 import { MaterialHelperGeometryRendering } from "@babylonjs/core/Materials/materialHelper.geometryrendering.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { ObjectRenderer } from "@babylonjs/core/Rendering/objectRenderer.js";
@@ -23,12 +23,13 @@ function setup(name: number, diffuse: FrameGraphTextureHandle | null) {
   const scene = new Scene(engine);
   const camera = new FreeCamera("view", new Vector3(0, 0, -5), scene);
   const graph = new FrameGraph(scene, false);
-  const objects = new FrameGraphObjectList();
+  const cull = new FrameGraphCullObjectsTask("cull", graph, scene);
+  const objects = cull.outputObjectList; // what the cull leaves: every mesh (its pass can't run here)
   objects.meshes = scene.meshes;
   objects.particleSystems = [];
   const plan = planCameraPasses(null, false, null, false, null, 0, 0, false);
   const { clear } = addViewTargets(graph, { index: name, size: { width: 4, height: 4 }, plan, samples: 1, depth: true, overdraw: false });
-  const { render } = addScenePasses(graph, scene, { index: name, camera, clear, depth: clear.outputDepthTexture, objects, shadowGenerators: [], reads: [], beforeDraw: () => {}, splitTransparent: null, diffuse, prepass: null });
+  const { render } = addScenePasses(graph, scene, { index: name, camera, clear, depth: clear.outputDepthTexture, cull, shadowGenerators: [], reads: [], beforeDraw: () => {}, splitTransparent: null, diffuse, prepass: null });
   const renderer: ObjectRenderer = render.objectRenderer;
   /** Begins and ends the pass's drawing, as the frame graph's render context does each frame. */
   const run = (): void => {

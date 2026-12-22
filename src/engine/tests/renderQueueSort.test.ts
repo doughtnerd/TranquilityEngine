@@ -7,7 +7,7 @@
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
-import { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
+import { FrameGraphCullObjectsTask } from "@babylonjs/core/FrameGraph/Tasks/Misc/cullObjectsTask.js";
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
@@ -38,11 +38,12 @@ function setup() {
   const camera = new FreeCamera("view", Vector3.Zero(), scene);
   camera.setTarget(new Vector3(0, 0, 1));
   const graph = new FrameGraph(scene, false);
-  const objects = new FrameGraphObjectList();
+  const cull = new FrameGraphCullObjectsTask("cull", graph, scene);
+  const objects = cull.outputObjectList; // what the cull leaves: every mesh (its pass can't run here)
   objects.particleSystems = [];
   const plan = planCameraPasses(null);
   const { clear } = addViewTargets(graph, { index: 0, size: { width: 4, height: 4 }, plan, samples: 1, depth: true, overdraw: false });
-  const passes = addScenePasses(graph, scene, { index: 0, camera, clear, depth: clear.outputDepthTexture, objects, shadowGenerators: [], reads: [], beforeDraw: () => {}, splitTransparent: null, diffuse: null, prepass: null });
+  const passes = addScenePasses(graph, scene, { index: 0, camera, clear, depth: clear.outputDepthTexture, cull, shadowGenerators: [], reads: [], beforeDraw: () => {}, splitTransparent: null, diffuse: null, prepass: null });
   const drawn: AbstractMesh[] = [];
   const watched = new Set<AbstractMesh>();
   /** Record `mesh`'s draws. */

@@ -713,7 +713,7 @@ export class PlanarReflectionsFeature implements BabylonFeature, PlanarFramePass
         index: VIEW_INDEX_BASE + o.index * PLANAR_MAX_VIEWS + k,
         camera: slot.camera,
         clear,
-        objects: cull.outputObjectList,
+        cull,
         shadowGenerators: [...o.shadowGenerators],
         depth: clear.outputDepthTexture,
         reads: [],
