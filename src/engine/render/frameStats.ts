@@ -9,6 +9,19 @@ export interface FrameStats {
   readonly gpuMs: number;
   /** Time since the previous frame (ms). */
   readonly frameMs: number;
+  /**
+   * Where `cpuMs` went (ms; ADR 0821, gap 20, as Unreal's `stat unit` splits a frame): mirroring the World into the
+   * renderer (`syncMs`); planning the frame, each view's visibility, probe captures and the warm-up's batch
+   * (`prepareMs`); the frame's passes, encoding every draw (`passesMs`); and the end of the frame, its submit and
+   * present (`submitMs`). A call that waits for the GPU process shows in the part that made it.
+   */
+  readonly syncMs: number;
+  readonly prepareMs: number;
+  readonly passesMs: number;
+  readonly submitMs: number;
+  /** Shader programs created during the frame, and pipelines made in a draw that waited for them (each stalls the frame). */
+  readonly shadersMade: number;
+  readonly pipelinesMade: number;
   /** Draw calls in every pass this frame. */
   readonly drawCalls: number;
   /** Triangles in every pass this frame. */
@@ -67,6 +80,12 @@ export function createFrameStats(): MutableFrameStats {
     cpuMs: 0,
     gpuMs: Number.NaN,
     frameMs: 0,
+    syncMs: 0,
+    prepareMs: 0,
+    passesMs: 0,
+    submitMs: 0,
+    shadersMade: 0,
+    pipelinesMade: 0,
     drawCalls: 0,
     triangles: 0,
     internalWidth: 0,

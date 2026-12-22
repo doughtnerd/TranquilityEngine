@@ -9,7 +9,7 @@ import type { PlaySession } from "../playMode";
 import { formatBytes } from "../../engine/core/byteSize";
 import { Graphics } from "../../engine/render/Graphics";
 import type { FrameStats } from "../../engine/render/frameStats";
-import { StatsCollector, clusterStatsRow, fieldStatsRow, lightRaysRow, sampledLightsRow, shadowPagesRow, takeSnapshot, type StatsSnapshot, type WorldStats } from "../playStats";
+import { StatsCollector, clusterStatsRow, fieldStatsRow, lightRaysRow, sampledLightsRow, shadowPagesRow, takeSnapshot, type SlowStep, type StatsSnapshot, type WorldStats } from "../playStats";
 import { persisted } from "../preferences";
 import { InputOverlay } from "./InputOverlay";
 import { usePopover } from "../widgets/popover";
@@ -98,7 +98,8 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
   useEffect(() => {
     if (!shown) return;
     const engine = props.session.engine;
-    const collector = new StatsCollector();
+    // The renderer's account of a frame is read inside the Engine's own frame, when its step is the slowest so far.
+    const collector = new StatsCollector(undefined, undefined, () => (Graphics.frameStats.backend === "none" ? null : Graphics.frameStats));
     setEngineTiming(engine, collector);
     const tick = () => {
       try {
@@ -143,6 +144,7 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
             <td colSpan={2} data-stat="heap">{snapshot?.heap ? `${formatBytes(snapshot.heap.used)} / ${formatBytes(snapshot.heap.limit)}` : "n/a"}</td>
           </tr>
           {frame && <RendererRows s={frame} />}
+          {snapshot?.slowest && <SlowStepRows s={snapshot.slowest} outsideMs={snapshot.outsideMs} />}
         </tbody>
         {snapshot?.worlds.map((w) => <WorldRows key={w.name} w={w} ms={ms} />)}
       </table>
@@ -173,6 +175,45 @@ function RendererRows(props: { s: FrameStats }) {
           {scaled ? ` → ${s.outputWidth}×${s.outputHeight} (${Math.round(s.scale * 100)}%)` : ""}
         </td>
       </tr>
+    </>
+  );
+}
+
+/**
+ * The slowest step of the last few seconds (ADR 0821, gap 20): its time, each World's render phase in it, and where the
+ * renderer's frame went. Shown beside the averages because the panel refreshes between frames, after a quick one.
+ */
+function SlowStepRows(props: { s: SlowStep; outsideMs: number | null }) {
+  const { s, outsideMs } = props;
+  const r = s.renderer;
+  const n = (v: number) => v.toFixed(0);
+  const worlds = s.worlds.filter((w) => w.renderMs + w.updateMs + w.fixedMs >= 1).map((w) => `${w.name} update ${n(w.updateMs)} · fixed ${n(w.fixedMs)} · render ${n(w.renderMs)}`);
+  return (
+    <>
+      <tr>
+        <th title="The slowest Engine step of the last 5 seconds">Slowest</th>
+        <td data-stat="slowest-step">{s.stepMs.toFixed(1)} ms</td>
+        <td class="sub" data-stat="slowest-worlds">
+          {worlds.join(" · ") || "–"}
+        </td>
+      </tr>
+      {r && (
+        <tr>
+          <th />
+          <td colSpan={2} class="sub" data-stat="slowest-renderer" title="That frame's renderer work: mirroring the World, preparing the frame, its passes, and its submit; what it had to make; what it drew">
+            sync {n(r.syncMs)} · prepare {n(r.prepareMs)} · passes {n(r.passesMs)} · submit {n(r.submitMs)} ms · made {r.shadersMade} shaders, {r.pipelinesMade} pipelines · {r.drawCalls.toLocaleString()} draws,{" "}
+            {r.triangles.toLocaleString()} tris
+          </td>
+        </tr>
+      )}
+      {outsideMs !== null && (
+        <tr>
+          <th />
+          <td colSpan={2} class="sub" data-stat="outside-step" title="The longest time between two frames that no Engine step accounts for, in the last 5 seconds: the browser, the GPU process or a garbage collection held the page">
+            longest wait outside the step {outsideMs.toFixed(1)} ms
+          </td>
+        </tr>
+      )}
     </>
   );
 }

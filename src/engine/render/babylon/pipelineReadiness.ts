@@ -297,6 +297,11 @@ export class PipelineReadiness {
     this.warmedProbes = count;
   }
 
+  /** Shader programs created and pipelines made blocking so far (ADR 0821, gap 20: the frame stats count each frame's). */
+  get made(): { shaders: number; pipelines: number } {
+    return { shaders: this.effects.created(), pipelines: this.asyncPipelines?.blocking ?? 0 };
+  }
+
   /** Whether the warm-up has meshes queued or drawing. */
   get warming(): boolean {
     return this.warmer.busy;

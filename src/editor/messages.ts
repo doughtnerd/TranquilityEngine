@@ -117,8 +117,8 @@ export function installMessageLog(target: Window = window): () => void {
   target.addEventListener("error", onError);
   target.addEventListener("unhandledrejection", onRejection);
 
-  const original = { error: console.error, warn: console.warn };
-  const capture = (kind: "error" | "warning", args: unknown[]) => {
+  const original = { error: console.error, warn: console.warn, info: console.info };
+  const capture = (kind: LogEntry["kind"], args: unknown[]) => {
     const err = args.find((a) => a instanceof Error) as Error | undefined;
     const text = args.map((a) => (a instanceof Error ? a.message : typeof a === "string" ? a : describeError(a).message)).join(" ");
     // Logged just after, never inside the caller: a library can log from inside its own signal
@@ -134,6 +134,12 @@ export function installMessageLog(target: Window = window): () => void {
     original.warn.apply(console, args);
     capture("warning", args);
   };
+  // The engine's own notes (how long a load or a quality change took and what it made): `console.info` lines it
+  // marks as its own. Other code's info lines stay in the browser's console.
+  console.info = (...args: unknown[]) => {
+    original.info.apply(console, args);
+    if (typeof args[0] === "string" && args[0].startsWith("[myco]")) capture("info", args);
+  };
 
   return () => {
     stopStatus();
@@ -141,5 +147,6 @@ export function installMessageLog(target: Window = window): () => void {
     target.removeEventListener("unhandledrejection", onRejection);
     console.error = original.error;
     console.warn = original.warn;
+    console.info = original.info;
   };
 }

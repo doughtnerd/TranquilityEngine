@@ -16,14 +16,55 @@ export interface PhaseTimes {
   readonly renderMs: number;
 }
 
+/**
+ * The slowest Engine step of the last few seconds (ADR 0821, gap 20, as Unreal's `stat hitches`): the panel refreshes
+ * between frames, where a frame that ran long is rarely the last one, so an average and "the last frame" both hide it.
+ */
+export interface SlowStep {
+  /** The step's time, and how long ago it ran (ms). */
+  readonly stepMs: number;
+  readonly agoMs: number;
+  /** Each World's phases in that step. */
+  readonly worlds: readonly ({ readonly name: string } & PhaseTimes)[];
+  /** The game renderer's own account of that frame (`Graphics.frameStats`), or null when it didn't draw. */
+  readonly renderer: RendererParts | null;
+}
+
+/** The parts of `Graphics.frameStats` a slow step keeps. */
+export interface RendererParts {
+  readonly cpuMs: number;
+  readonly syncMs: number;
+  readonly prepareMs: number;
+  readonly passesMs: number;
+  readonly submitMs: number;
+  readonly shadersMade: number;
+  readonly pipelinesMade: number;
+  readonly drawCalls: number;
+  readonly triangles: number;
+}
+
+/** How long a slow step stays the one shown, unless a slower one comes. */
+export const SLOW_STEP_MS = 5000;
+
 /** The Engine timing hook behind the Stats panel: frame times into a window, World phase times averaged per read. */
 export class StatsCollector implements EngineTiming {
   readonly frames: FrameWindow;
   private stepSum = 0;
   private stepCount = 0;
   private readonly sums = new Map<string, { fixed: number; update: number; render: number; n: number }>();
+  /** The Worlds' phases of the step in progress, and the slowest step kept with when it ran. */
+  private stepWorlds: ({ name: string } & PhaseTimes)[] = [];
+  private slow: { at: number; stepMs: number; worlds: readonly ({ name: string } & PhaseTimes)[]; renderer: RendererParts | null } | null = null;
+  /** The time between frames the Engine's step doesn't account for (the frame's time less the step before it), at its longest in the window. */
+  private lastStep = -1;
+  private idle: { at: number; ms: number } | null = null;
 
-  constructor(private readonly clock: () => number = () => performance.now(), windowMs = 1000) {
+  /** `renderer`: the game renderer's account of the frame just drawn, read when a step is the slowest so far. */
+  constructor(
+    private readonly clock: () => number = () => performance.now(),
+    windowMs = 1000,
+    private readonly renderer: () => RendererParts | null = () => null,
+  ) {
     this.frames = new FrameWindow(windowMs);
   }
 
@@ -33,9 +74,33 @@ export class StatsCollector implements EngineTiming {
   }
 
   frame(dtMs: number, stepMs: number): void {
-    this.frames.push(dtMs, this.clock());
+    const now = this.clock();
+    this.frames.push(dtMs, now);
     this.stepSum += stepMs;
     this.stepCount++;
+    const worlds = this.stepWorlds;
+    this.stepWorlds = [];
+    if (!this.slow || stepMs >= this.slow.stepMs || now - this.slow.at > SLOW_STEP_MS) {
+      const r = this.renderer();
+      this.slow = { at: now, stepMs, worlds, renderer: r ? { ...r } : null };
+    }
+    // The frame's time is from the last step's start to this one's: what the last step didn't use was spent outside it.
+    if (this.lastStep >= 0 && dtMs > 0) {
+      const outside = Math.max(0, dtMs - this.lastStep);
+      if (!this.idle || outside >= this.idle.ms || now - this.idle.at > SLOW_STEP_MS) this.idle = { at: now, ms: outside };
+    }
+    this.lastStep = stepMs;
+  }
+
+  /** The slowest step of the last `SLOW_STEP_MS`, or null before any. */
+  slowest(): SlowStep | null {
+    const s = this.slow;
+    return s ? { stepMs: s.stepMs, agoMs: Math.max(0, this.clock() - s.at), worlds: s.worlds, renderer: s.renderer } : null;
+  }
+
+  /** The longest time between two frames that no step accounts for, in the last `SLOW_STEP_MS` (ms); null before two frames. */
+  longestOutside(): number | null {
+    return this.idle ? this.idle.ms : null;
   }
 
   world(name: string, fixedMs: number, updateMs: number, renderMs: number): void {
@@ -45,6 +110,7 @@ export class StatsCollector implements EngineTiming {
     s.update += updateMs;
     s.render += renderMs;
     s.n++;
+    this.stepWorlds.push({ name, fixedMs, updateMs, renderMs });
   }
 
   /** Each World's average phase times since the last call, and the Engine step's (null: no frame since). Starts the next period. */
@@ -80,6 +146,9 @@ export interface StatsSnapshot {
   /** JS heap used and limit, bytes; null where the browser doesn't say (WebKit, Firefox). */
   readonly heap: { used: number; limit: number } | null;
   readonly worlds: readonly WorldStats[];
+  /** The slowest step of the last few seconds, and the longest time between frames outside any step (ms); null before any. */
+  readonly slowest: SlowStep | null;
+  readonly outsideMs: number | null;
 }
 
 /** The JS heap from `performance.memory` (Chromium only). */
@@ -117,7 +186,7 @@ export function takeSnapshot(engine: Engine, collector: StatsCollector): StatsSn
     if (!world) continue;
     worlds.push({ name: h.name, paused: h.paused, phases: phases.get(h.name) ?? null, render: renderDiagnostics(world)?.stats ?? null, nodes: nodeCount(world), counters: counters(world), tables: tables(world) });
   }
-  return { frame: collector.frames.summary(collector.now()), stepMs: step, heap: jsHeap(), worlds };
+  return { frame: collector.frames.summary(collector.now()), stepMs: step, heap: jsHeap(), worlds, slowest: collector.slowest(), outsideMs: collector.longestOutside() };
 }
 
 
