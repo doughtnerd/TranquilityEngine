@@ -46,4 +46,16 @@ describe("the image a canvas keeps while its renderer can't draw (ADR 0821)", ()
     hold.cleared();
     expect(hold.keep(800, 600, 10)).toBe(false);
   });
+
+  it("says whether the canvas shows a frame of a size (gap 17: frames drawn off it keep that frame)", () => {
+    const hold = new ImageHold();
+    expect(hold.shows(800, 600)).toBe(false); // nothing drawn yet
+    hold.drew(800, 600);
+    expect(hold.shows(800, 600)).toBe(true);
+    expect(hold.shows(1024, 600)).toBe(false); // resized: the browser cleared it
+    expect(hold.keep(800, 600, 0)).toBe(true);
+    expect(hold.shows(800, 600)).toBe(true); // however long the frames off the canvas go on
+    hold.cleared();
+    expect(hold.shows(800, 600)).toBe(false);
+  });
 });

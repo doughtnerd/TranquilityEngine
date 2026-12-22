@@ -204,6 +204,10 @@ export class BabylonSurface implements RenderSurface {
     await this.renderer?.activationReadiness(world, deadlineAt);
   }
 
+  settingsReadiness(world: World, deadlineAt: number): Promise<void> | null {
+    return this.renderer?.settingsReadiness(world, deadlineAt) ?? null; // not started: its first frames are made in the tier
+  }
+
   _setVariantReport(on: boolean): void {
     this.variantReport = on;
     this.renderer?.setVariantReport(on);

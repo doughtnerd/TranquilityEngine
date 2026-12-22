@@ -57,6 +57,7 @@ import type { PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../
 import { Graphics } from "../Graphics";
 import { planFrame, type PlannedView } from "../framePlan";
 import { ImageHold } from "../imageHold";
+import { drawOffCanvas } from "./offCanvas";
 import { GAME_POLICY, isPlanarDebugView, type PreviewInset, type RenderPolicy } from "../renderPolicy";
 import type { PostEffects, ToneMappingName } from "../postEffects";
 import type { CameraView } from "./cameraView";
@@ -216,6 +217,8 @@ export class BabylonRenderer {
   /** When this frame's renderer work began (its sync), and when the previous frame's did; -1 for none (ms). */
   /** ADR 0821 (gap 13): the canvas keeps its last image while the frame graph is rebuilt. */
   private readonly shown = new ImageHold();
+  /** ADR 0821 (gap 17): the readiness runs of a quality change somebody waits for; frames are drawn off the canvas meanwhile. */
+  private settling = 0;
   private frameBegan = -1;
   private lastFrameBegan = -1;
   /** Editor helpers (stage 8), loaded on first use; an editor World loads them at once. */
@@ -355,6 +358,19 @@ export class BabylonRenderer {
     this.warmsPlanar ||= !!content.planar;
     void readiness.warmUnwarmed([...content.meshes, ...items], later);
     return readiness.ready({ what: `World "${world.name}"'s activation`, deadlineAt, lighting: false, hidden: () => world._surfaceHidden });
+  }
+
+  /**
+   * ADR 0821 (gap 17): after a quality tier changed, resolves once its shaders and pipelines are made and a frame drew
+   * clean (`RenderSurface.settingsReadiness`). Until then the canvas keeps the picture it shows.
+   */
+  settingsReadiness(world: World, deadlineAt: number): Promise<void> | null {
+    const run = this.readiness?.settingsReadiness(`World "${world.name}"'s graphics quality change`, deadlineAt);
+    if (!run) return null;
+    this.settling++;
+    return run.then(() => {
+      this.settling--;
+    });
   }
 
   /** ADR 0616's lighting phase, as of the last sync: probe captures and readbacks, the environment map, the features' settling. */
@@ -652,6 +668,12 @@ export class BabylonRenderer {
     const engine = this.engine;
     // Babylon resets its draw-call counter only while scene instrumentation is on: start each frame's count here.
     engine._drawCalls?.fetchNewFrame();
+    // ADR 0821 (gap 17): while a quality change gets ready behind a held World, its frames are drawn off the canvas,
+    // which keeps the last picture of the old tier (Unreal blocks while it applies one). So is the first frame under
+    // the new tier, before anybody could ask to wait: its draws are skipped while their pipelines compile. Only while
+    // the canvas shows a frame of this size: resized, the browser has cleared it, and the frames are shown as they come.
+    const settling = this.settling > 0 || (this.readiness?.tierChanging ?? false);
+    const offCanvas = drawOffCanvas(engine, settling && this.shown.shows(engine.getRenderWidth(true), engine.getRenderHeight(true)));
     engine.beginFrame();
     this.draws.beginFrame();
     // ADR 0129: the frame plan decides the views; this only maps them to Babylon cameras and passes.
@@ -764,7 +786,9 @@ export class BabylonRenderer {
     // blocks for a layout change; the picture stays). Nothing else draws to the canvas in such a frame.
     const width = engine.getRenderWidth(true);
     const height = engine.getRenderHeight(true);
-    if (views.length && this.frame.ready && !held) this.shown.drew(width, height);
+    if (offCanvas) {
+      // Gap 17: nothing of this frame reaches the canvas, which still shows the frame `shown` knows.
+    } else if (views.length && this.frame.ready && !held) this.shown.drew(width, height);
     else if (!views.length || held || !this.shown.keep(width, height, performance.now())) {
       engine.clear(this.clearColor, true, true, true);
       this.shown.cleared();

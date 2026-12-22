@@ -122,7 +122,12 @@ export class Graphics {
     return platform;
   }
 
-  /** The active tier's name. Setting it applies that tier now and saves it as the player's choice; an unknown name is ignored with a warning. */
+  /**
+   * The active tier's name. Setting it applies that tier now and saves it as the player's choice; an unknown name is
+   * ignored with a warning. Set while a game plays, a tier with other shaders is waited for like a load (ADR 0821,
+   * gap 17): from the next frame the Worlds shown stand still on their last picture, UI included, until the tier's
+   * shaders are made, then play goes on. A notice for the player goes on screen the frame before the tier is set.
+   */
   static get quality(): string {
     return current.name;
   }

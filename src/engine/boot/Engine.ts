@@ -15,6 +15,8 @@ import { LinkApplier, type LinkedWorldAction } from "./linkApplier";
 import { bootProject } from "./projectBoot";
 import type { ProjectContext } from "./projectContext";
 import { ViewAllocator } from "./viewAllocator";
+import { SettingsHold } from "./settingsHold";
+import { Graphics } from "../render/Graphics";
 import { listSystemCatalog } from "../core/systems";
 import { onceWarner } from "../core/onceWarnings";
 import { World, type WorldKind } from "../core/World";
@@ -121,6 +123,8 @@ export class Engine implements BootstrapEngine, WorldOwner {
   private rafId = 0;
   /** Automatic quality (ADR 0055, 0322): watches the first seconds of play and steps the tier down if they're slow. */
   private autoQuality: AutoQuality | null = null;
+  /** ADR 0821 (gap 17): Worlds in play whose step waits while their surface makes a new quality tier's shaders. */
+  private readonly settling = new SettingsHold<World>();
   /** The process globals this Engine registered (ADR 0319), released by `dispose`. */
   private context: ProjectContext | null = null;
   private lastTime = 0;
@@ -479,7 +483,8 @@ export class Engine implements BootstrapEngine, WorldOwner {
   step(dt: number): void {
     const timing = this.timing;
     const begun = timing ? performance.now() : 0;
-    if (this.autoQuality && !this.autoQuality.frame(dt)) this.autoQuality = null;
+    // Not while a quality change gets ready (gap 17): those frames compile, and aren't the tier's frame rate.
+    if (this.autoQuality && !this.settling.active && !this.autoQuality.frame(dt)) this.autoQuality = null;
     this.links.beginFrame();
     // 2. Input snapshot: once per Engine frame, shared by the Worlds that take input
     Input.beginFrame();
@@ -488,8 +493,13 @@ export class Engine implements BootstrapEngine, WorldOwner {
     for (const world of [...this.list]) {
       if (world._frozen || !this.handles.has(world)) continue; // the editor's freeze, or destroyed earlier this frame
       const life = world._lifecycle;
-      if (life.steps) this.stepWorld(world, dt);
-      else if (life.alive) world._idleFrame(dt, this.views.surfaceOf(world)); // ADR 0615: held, activating, paused
+      const surface = this.views.surfaceOf(world);
+      // ADR 0821 (gap 17): a game's World waits, drawn without stepping, while its surface gets ready for a quality
+      // tier chosen in play, as it waits for a load. The editor's own World keeps answering the mouse instead.
+      const settling = life.alive && world.kind === "runtime" && this.settling.holds(world, surface, Graphics._version, Date.now());
+      if (settling) world._idleFrame(dt, surface, true);
+      else if (life.steps) this.stepWorld(world, dt);
+      else if (life.alive) world._idleFrame(dt, surface); // ADR 0615: held, activating, paused
     }
     if (this.defaultWorld) World.active = this.defaultWorld;
     for (const hook of [...this.frameHooks]) if (this.frameHooks.includes(hook)) hook.end?.(dt);

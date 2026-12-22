@@ -245,6 +245,15 @@ export interface RenderSurface {
    * drawn frame that compiled nothing, with the same deadlines. Absent: at once.
    */
   activationReadiness?(world: World, deadlineAt: number): Promise<void>;
+  /**
+   * ADR 0821 (gap 17): asked by the Engine when the graphics settings changed, before a frame of a World in play. A
+   * promise when the change needs shaders or pipelines this surface hasn't made (another quality tier, after frames
+   * were drawn): it resolves once they're made and a frame drew that compiled and skipped nothing, with a load's
+   * deadlines (`deadlineAt`, a `Date.now()` time), and never rejects. The World doesn't step until then, and the
+   * surface keeps showing its last picture where it can. Null: nothing to wait for (also on a second ask for the same
+   * change). Absent: the surface never has.
+   */
+  settingsReadiness?(world: World, deadlineAt: number): Promise<void> | null;
   /** @internal Editor play mode: log shader variants compiled after loading, naming their prefab (ADR 0080). */
   _setVariantReport?(on: boolean): void;
   /** The renderer's state now, as engine facts (tests, play mode's Stats). */
