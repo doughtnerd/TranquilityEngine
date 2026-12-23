@@ -111,6 +111,48 @@ describe("GpuPassTimer", () => {
     expect(t.ms).toBeCloseTo(10.5, 6);
   });
 
+  it("names each pass by the frame graph task it ran in and its label, and sums passes of one name", async () => {
+    const { engine, device, gpuNs, map } = webgpu();
+    const groups: string[] = [];
+    // Babylon's debug groups, which the frame graph opens around each task.
+    const tracing = engine as { _debugPushGroup?: (n: string) => void; _debugPopGroup?: () => void };
+    tracing._debugPushGroup = (n) => void groups.push(n);
+    tracing._debugPopGroup = () => void groups.pop();
+    const t = new GpuPassTimer();
+    t.attach(engine);
+    expect(t.passMs).toBeNull();
+    t.active = true;
+    t.endFrame();
+    const enc = device.createCommandEncoder();
+    tracing._debugPushGroup("FrameGraphObjectRendererTask (colour)");
+    tracing._debugPushGroup("inner group"); // nested: the task still names the pass
+    enc.beginRenderPass({});
+    tracing._debugPopGroup();
+    tracing._debugPopGroup();
+    tracing._debugPushGroup("GiTask (gi)");
+    enc.beginComputePass({ label: "gi.trace" } as Desc);
+    enc.beginComputePass({ label: "gi.trace" } as Desc);
+    enc.beginComputePass({ label: "gi.blur" } as Desc);
+    tracing._debugPopGroup();
+    enc.beginComputePass({ label: "culling" } as Desc); // outside any task
+    gpuNs.push(5_000_000, 1_000_000, 2_000_000, 3_000_000, 4_000_000);
+    t.endFrame();
+    expect(t.passMs).toBeNull(); // not back yet
+    await map();
+    expect(t.passMs).toEqual({ colour: 5, "gi / gi.trace": 3, "gi / gi.blur": 3, culling: 4 });
+    expect(groups).toEqual([]); // the engine's own functions still ran
+    // The next frame writes the same record in place; a pass that didn't run reads 0.
+    const record = t.passMs;
+    device.createCommandEncoder().beginComputePass({ label: "culling" } as Desc);
+    gpuNs.push(1_500_000);
+    t.endFrame();
+    await map();
+    expect(t.passMs).toBe(record);
+    expect(t.passMs).toEqual({ colour: 0, "gi / gi.trace": 0, "gi / gi.blur": 0, culling: 1.5 });
+    t.active = false;
+    expect(t.passMs).toBeNull();
+  });
+
   it("leaves a pass with its own timestamp writes alone", () => {
     const { engine, device, passes } = webgpu();
     const t = new GpuPassTimer();
@@ -173,6 +215,7 @@ describe("GpuPassTimer", () => {
     device.createCommandEncoder().beginComputePass();
     expect(passes[0]!.writes).toBeUndefined();
     expect(t.ms).toBeNaN();
+    expect(t.passMs).toBeNull();
   });
 
   it("reads WebGL2's whole-frame timer query where the browser exposes it, NaN until it has a result", () => {
@@ -188,6 +231,7 @@ describe("GpuPassTimer", () => {
     counter.count = 1;
     counter.current = 2_500_000;
     expect(t.ms).toBeCloseTo(2.5, 6);
+    expect(t.passMs).toBeNull(); // only the whole frame is timed
     // Off: no capture, NaN; on again: NaN until a sample of the new run.
     t.active = false;
     expect(capturing).toBe(false);

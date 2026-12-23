@@ -15,6 +15,7 @@ describe("Graphics.frameStats", () => {
     expect(stats).toEqual({
       cpuMs: 0,
       gpuMs: Number.NaN,
+      passMs: null,
       frameMs: 0,
       syncMs: 0,
       syncParts: "",
@@ -56,6 +57,18 @@ describe("Graphics.frameStats", () => {
     expect(takeGpuMsRead(stats)).toBe(false); // asked: cleared
     void { ...stats }; // a copy (the editor's Stats view) reads it too
     expect(takeGpuMsRead(stats)).toBe(true);
+  });
+
+  // ADR 0825: the passes are timed with the GPU, so reading them asks for the timing too, and they keep what the renderer wrote.
+  it("notes reads of passMs as reads of the GPU timing, and hands back the record the renderer wrote", () => {
+    const stats = createFrameStats();
+    expect(takeGpuMsRead(stats)).toBe(false);
+    expect(stats.passMs).toBeNull();
+    expect(takeGpuMsRead(stats)).toBe(true);
+    const record = { "gi / gi.trace": 2.5 };
+    stats.passMs = record;
+    expect(stats.passMs).toBe(record);
+    expect(JSON.parse(JSON.stringify(stats)).passMs).toEqual(record);
   });
 
   // ADR 0783 §11: the many-lights pass measures its lighting's energy only while someone reads it.

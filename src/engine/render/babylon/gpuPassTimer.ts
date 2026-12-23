@@ -8,9 +8,13 @@
 // render passes (the compute work, two thirds of an Ultra frame in the Night City bench, read as nothing) and reads each
 // pass back with its own command encoder, submit and buffer map (50 extra submits a frame there).
 // WebGL2: Babylon's whole-frame timer query where the browser exposes it. Else NaN.
+// Each pass is also named (ADR 0825, `passMs`): by the frame graph task it ran in, which Babylon announces as a debug
+// group around the task's execution (`_debugPushGroup`, which the timer listens to), and by the pass's own label (the
+// engine's kernels label theirs). Naming and summing live in `../passTimes.ts`, which any renderer shares.
 // Timing runs only while the renderer sets the timer `active` (someone reads `Graphics.frameStats.gpuMs`, or dynamic
 // resolution is on).
 import "@babylonjs/core/Engines/AbstractEngine/abstractEngine.timeQuery.js"; // getGPUFrameTimeCounter (WebGL2's timer query)
+import { PassTimes, type PassMs } from "../passTimes";
 
 /** The timestamp writes of a pass (WebGPU's `TimestampWrites`, as compute passes take them too). */
 export interface TimestampWrites {
@@ -21,6 +25,7 @@ export interface TimestampWrites {
 
 /** A render or compute pass's descriptor, as far as the timer touches it. */
 interface PassDescriptor {
+  label?: string;
   timestampWrites?: TimestampWrites;
 }
 
@@ -59,6 +64,9 @@ export interface TimedEngine {
   /** WebGL2: Babylon's whole-frame timer query. */
   captureGPUFrameTime?(on: boolean): void;
   getGPUFrameTimeCounter?(): PerfCounterLike;
+  /** WebGPU: Babylon's debug groups, which the frame graph opens around each task (named `Kind (name)`). */
+  _debugPushGroup?(name: string, target?: unknown): void;
+  _debugPopGroup?(target?: unknown): void;
 }
 
 /** A Babylon performance counter, as the engine's WebGL2 GPU frame time keeps it (nanoseconds). */
@@ -83,6 +91,9 @@ interface Slot {
   readonly read: TimedBuffer;
   /** The `timestampWrites` of each pass index, made once. */
   readonly writes: TimestampWrites[];
+  /** The frame graph task and the label of each pass index (what `PassTimes` names it by). */
+  readonly tasks: (string | null)[];
+  readonly labels: (string | null)[];
   busy: boolean;
 }
 
@@ -127,6 +138,12 @@ export class GpuPassTimer {
   private run = 0;
   /** The last frame read back (ns), or NaN before one has. */
   private lastNs = Number.NaN;
+  /** WebGPU: the last frame's passes by name, and whether one has been read back this run. */
+  private readonly times = new PassTimes();
+  private haveTimes = false;
+  /** WebGPU: the frame graph task being executed (the outermost debug group open), and how many groups are open. */
+  private task: string | null = null;
+  private groups = 0;
   /** Scratch: the descriptor of a compute pass begun without one, and the submit's list. */
   private readonly bare: PassDescriptor = {};
   private readonly submitList: unknown[] = [];
@@ -148,6 +165,7 @@ export class GpuPassTimer {
         encoder[TIMED] = this;
         return encoder;
       };
+      this.watchTasks(engine);
       this.source = "passes";
       this.engine = engine;
       this.device = device;
@@ -178,6 +196,15 @@ export class GpuPassTimer {
     }
     this.on = on;
     this.lastNs = Number.NaN;
+    this.haveTimes = false;
+  }
+
+  /**
+   * The GPU time of each pass of the latest frame measured, by name (see `passMs` of `FrameStats`), or null while none
+   * has been, while inactive, and where only the whole frame is timed (WebGL2). One record, rewritten in place.
+   */
+  get passMs(): PassMs | null {
+    return this.on && this.source === "passes" && this.haveTimes ? this.times.record : null;
   }
 
   /** The GPU time of the latest frame measured (a few frames back), in ms; NaN while none has been, or while inactive. */
@@ -214,6 +241,8 @@ export class GpuPassTimer {
     }
     if (!this.slot) this.slot = this.freeSlot();
     this.passes = 0;
+    this.task = null; // a group left open (an error mid-task) mustn't name the next frame's passes
+    this.groups = 0;
   }
 
   /** Begin a pass on a timed encoder, with the frame's next pair of timestamp writes when it has none of its own. */
@@ -221,6 +250,8 @@ export class GpuPassTimer {
     const slot = this.slot;
     if (!slot || this.passes >= MAX_PASSES || (descriptor && descriptor.timestampWrites)) return begin.call(encoder, descriptor!);
     const d = descriptor ?? this.bare;
+    slot.tasks[this.passes] = this.task;
+    slot.labels[this.passes] = descriptor?.label ?? null;
     d.timestampWrites = slot.writes[this.passes++]!;
     try {
       return begin.call(encoder, d);
@@ -241,6 +272,8 @@ export class GpuPassTimer {
       resolve: device.createBuffer({ label: "gpuPassTimer.resolve", size: MAX_PASSES * 16, usage: QUERY_RESOLVE | COPY_SRC }),
       read: device.createBuffer({ label: "gpuPassTimer.read", size: MAX_PASSES * 16, usage: MAP_READ | COPY_DST }),
       writes,
+      tasks: new Array<string | null>(MAX_PASSES).fill(null),
+      labels: new Array<string | null>(MAX_PASSES).fill(null),
       busy: false,
     };
     this.slots.push(slot);
@@ -251,13 +284,34 @@ export class GpuPassTimer {
   private readBack(slot: Slot, count: number, run: number): void {
     const words = new Uint32Array(slot.read.getMappedRange(0, count * 16));
     let ns = 0;
+    const times = this.times;
+    times.begin();
     for (let i = 0; i < count; i++) {
       const b = words[i * 4]! + words[i * 4 + 1]! * 4294967296;
       const e = words[i * 4 + 2]! + words[i * 4 + 3]! * 4294967296;
-      if (b > 0 && e > b) ns += e - b;
+      if (b > 0 && e > b) {
+        ns += e - b;
+        times.add(slot.tasks[i]!, slot.labels[i]!, (e - b) / 1e6);
+      }
     }
     slot.read.unmap();
     slot.busy = false;
-    if (run === this.run && this.on) this.lastNs = ns;
+    if (run === this.run && this.on) {
+      this.lastNs = ns;
+      this.haveTimes = true;
+    }
+  }
+
+  /** Follow the engine's debug groups: the frame graph opens one around each task, so the outermost names its passes. */
+  private watchTasks(engine: TimedEngine): void {
+    const push = engine._debugPushGroup, pop = engine._debugPopGroup;
+    engine._debugPushGroup = (name: string, target?: unknown) => {
+      if (this.on && this.groups++ === 0) this.task = name;
+      push?.call(engine, name, target);
+    };
+    engine._debugPopGroup = (target?: unknown) => {
+      if (this.on && this.groups > 0 && --this.groups === 0) this.task = null;
+      pop?.call(engine, target);
+    };
   }
 }
