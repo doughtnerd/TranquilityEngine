@@ -55,6 +55,23 @@ export function froxelGridFor(size: { readonly width: number; readonly height: n
   }
 }
 
+/**
+ * This frame's grid within `resource`, the grid the textures were sized for (ADR 0821 gap 34; Unreal's view grid within
+ * its resource grid): a column per `pixels` × `pixels` of the `size` the view draws at this frame (rounded up), never
+ * more columns or rows than `resource`, and its slices. Dynamic resolution draws a view smaller than its targets
+ * (ADR 0780 §2.3); the fog then has the froxels those pixels make, laid out from each texture's first texel as a grid
+ * of that size is (`froxelAtlas`, `gpuCellsSize`, the sphere tiles), so the passes cost what the frame's size asks.
+ * Written into `out` (no allocation: it runs every frame) and returned.
+ */
+export function froxelViewGrid(resource: FroxelGrid, size: { readonly width: number; readonly height: number }, froxels: FroxelQuality, out: [number, number, number]): FroxelGrid {
+  const px = Math.max(1, Math.round(froxels.pixels));
+  const width = Math.max(1, Math.round(size.width)), height = Math.max(1, Math.round(size.height));
+  out[0] = Math.max(1, Math.min(resource[0], Math.ceil(width / px)));
+  out[1] = Math.max(1, Math.min(resource[1], Math.ceil(height / px)));
+  out[2] = resource[2];
+  return out;
+}
+
 /** Whether every texture a grid sizes fits within `limit` texels a side. */
 function froxelTexturesFit(grid: FroxelGrid, limit: number): boolean {
   const atlas = froxelAtlas(grid);

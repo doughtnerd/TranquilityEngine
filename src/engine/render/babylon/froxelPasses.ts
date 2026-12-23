@@ -268,10 +268,10 @@ FN(KV4, mycoVolGpuParticles${k}, KV3 p, KV4 f) {
   VAR(KV4, info) = UNI(mycoVolGpuInfo)[${k * 2 + 1}];
   VAR(KV4, n) = mycoVolCellCounts();
   VAR(KF, first) = floor(f.x / ${TILE_FROXELS}.0) * ${CELL_TEXELS}.0;
-  VAR(KF, row) = ((${k}.0 * n.z + floor(f.z / ${CELL_SLICES}.0)) * n.y + floor(f.y / ${TILE_FROXELS}.0) + 0.5) / (n.y * n.z * ${VOLUMETRIC_GPU_SYSTEMS}.0);
+  VAR(KF, row) = ((${k}.0 * n.z + floor(f.z / ${CELL_SLICES}.0)) * n.y + floor(f.y / ${TILE_FROXELS}.0) + 0.5) / max(UNI(mycoVolAtlas).w, 1.0);
   for (VAR(KI, t) = 0; t < ${CELL_TEXELS}; t++) {
     if (KF(t * ${CELL_TEXEL_SLOTS}) >= info.x) { break; }
-    VAR(KV4, texel) = floor(KTEX(mycoVolGpuCells, KV2((first + KF(t) + 0.5) / (n.x * ${CELL_TEXELS}.0), row)) * 255.0 + 0.5);
+    VAR(KV4, texel) = floor(KTEX(mycoVolGpuCells, KV2((first + KF(t) + 0.5) / max(UNI(mycoVolAtlas).z, 1.0), row)) * 255.0 + 0.5);
     if (texel.x + texel.y + texel.z + texel.w > 0.0) {
       for (VAR(KI, c) = 0; c < 4; c++) {
         VAR(KF, bits) = mycoVolPick(texel, c);
@@ -596,6 +596,7 @@ ${Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `    if (gpu > ${k}.5
 /** Pass 2: the temporal blend with the reprojected history. */
 const TEMPORAL = shaderSource(/* KSL */ `
 UNIFORM(KV4, mycoVolPrevInfo);
+UNIFORM(KV4, mycoVolPrevGrid);
 UNIFORM(KV4[3], mycoVolPrevView);
 UNIFORM(KV4, mycoVolPrevProj);
 UNIFORM(KV4, mycoVolPrevProj2);
@@ -606,7 +607,7 @@ FN(KV4, mycoVolTemporalAt, KV2 uv) {
   VAR(KF, n) = UNI(mycoVolInfo).y;
   if (f.z >= n) { return KV4(0.0, 0.0, 0.0, 0.0); }
   VAR(KV2, suv) = mycoFroxelScreen(f);
-  VAR(KV4, cur) = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(suv, f.z, UNI(mycoVolGrid)));
+  VAR(KV4, cur) = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(suv, f.z, UNI(mycoVolGrid), UNI(mycoVolAtlas)));
   if (UNI(mycoVolPrevInfo).x < 0.5) { return cur; }
   VAR(KV3, p) = mycoFroxelWorld(suv, mycoFroxelDepth(f.z + 0.5, UNI(mycoVolInfo)));
   VAR(KV3, v) = mycoFroxelToView(p, UNI(mycoVolPrevView)[0], UNI(mycoVolPrevView)[1], UNI(mycoVolPrevView)[2]);
@@ -616,8 +617,8 @@ FN(KV4, mycoVolTemporalAt, KV2 uv) {
   if (puv.x < 0.0 || puv.x > 1.0 || puv.y < 0.0 || puv.y > 1.0 || w < 0.0 || w > n) { return cur; }
   VAR(KF, s) = clamp(w - 0.5, 0.0, n - 1.0);
   VAR(KF, k0) = floor(s);
-  VAR(KV4, h0) = KTEX(mycoVolHistory, mycoFroxelAtlasUv(puv, k0, UNI(mycoVolGrid)));
-  VAR(KV4, h1) = KTEX(mycoVolHistory, mycoFroxelAtlasUv(puv, min(k0 + 1.0, n - 1.0), UNI(mycoVolGrid)));
+  VAR(KV4, h0) = KTEX(mycoVolHistory, mycoFroxelAtlasUv(puv, k0, UNI(mycoVolPrevGrid), UNI(mycoVolAtlas)));
+  VAR(KV4, h1) = KTEX(mycoVolHistory, mycoFroxelAtlasUv(puv, min(k0 + 1.0, n - 1.0), UNI(mycoVolPrevGrid), UNI(mycoVolAtlas)));
   VAR(KV4, h) = max(mix(h0, h1, s - k0), KV4(0.0, 0.0, 0.0, 0.0));
   // The history, clamped to what this frame has around the froxel (its six neighbours and itself). Reprojection holds
   // only for still fog; fog that moves (a graph's noise drifting with the wind) left its last frames behind as fading
@@ -625,22 +626,22 @@ FN(KV4, mycoVolTemporalAt, KV2 uv) {
   VAR(KV2, d) = KV2(1.0 / UNI(mycoVolGrid).x, 1.0 / UNI(mycoVolGrid).y);
   VAR(KV4, lo) = cur;
   VAR(KV4, hi) = cur;
-  VAR(KV4, nb) = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x - d.x, suv.y), f.z, UNI(mycoVolGrid)));
+  VAR(KV4, nb) = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x - d.x, suv.y), f.z, UNI(mycoVolGrid), UNI(mycoVolAtlas)));
   lo = min(lo, nb);
   hi = max(hi, nb);
-  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x + d.x, suv.y), f.z, UNI(mycoVolGrid)));
+  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x + d.x, suv.y), f.z, UNI(mycoVolGrid), UNI(mycoVolAtlas)));
   lo = min(lo, nb);
   hi = max(hi, nb);
-  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x, suv.y - d.y), f.z, UNI(mycoVolGrid)));
+  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x, suv.y - d.y), f.z, UNI(mycoVolGrid), UNI(mycoVolAtlas)));
   lo = min(lo, nb);
   hi = max(hi, nb);
-  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x, suv.y + d.y), f.z, UNI(mycoVolGrid)));
+  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x, suv.y + d.y), f.z, UNI(mycoVolGrid), UNI(mycoVolAtlas)));
   lo = min(lo, nb);
   hi = max(hi, nb);
-  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(suv, max(f.z - 1.0, 0.0), UNI(mycoVolGrid)));
+  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(suv, max(f.z - 1.0, 0.0), UNI(mycoVolGrid), UNI(mycoVolAtlas)));
   lo = min(lo, nb);
   hi = max(hi, nb);
-  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(suv, min(f.z + 1.0, n - 1.0), UNI(mycoVolGrid)));
+  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(suv, min(f.z + 1.0, n - 1.0), UNI(mycoVolGrid), UNI(mycoVolAtlas)));
   lo = min(lo, nb);
   hi = max(hi, nb);
   return mix(cur, min(max(h, lo), hi), 0.9);
@@ -652,7 +653,7 @@ const SCAN = shaderSource(/* KSL */ `
 UNIFORM(KV4, mycoVolScan);
 TEXTURE2D(mycoVolScanIn);
 FN(KV4, mycoVolScanSegment, KV2 suv, KF k) {
-  VAR(KV4, v) = KTEX(mycoVolScanIn, mycoFroxelAtlasUv(suv, k, UNI(mycoVolGrid)));
+  VAR(KV4, v) = KTEX(mycoVolScanIn, mycoFroxelAtlasUv(suv, k, UNI(mycoVolGrid), UNI(mycoVolAtlas)));
   if (UNI(mycoVolScan).y < 0.5) { return v; }
   VAR(KF, len) = (mycoFroxelDepth(k + 1.0, UNI(mycoVolInfo)) - mycoFroxelDepth(k, UNI(mycoVolInfo))) * mycoFroxelRayScale(suv, UNI(mycoVolProj), UNI(mycoVolProj2));
   return mycoFroxelSegment(v, len);
@@ -835,7 +836,7 @@ export const VOLUMETRIC_PASSES: Readonly<Record<"cells" | "temporal" | "scan" | 
     name: "mycoVolTemporal",
     source: shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, TEMPORAL),
     entry: "mycoVolTemporalAt",
-    uniforms: [...CAMERA_UNIFORMS, "mycoVolPrevInfo", "mycoVolPrevView", "mycoVolPrevProj", "mycoVolPrevProj2"],
+    uniforms: [...CAMERA_UNIFORMS, "mycoVolPrevInfo", "mycoVolPrevGrid", "mycoVolPrevView", "mycoVolPrevProj", "mycoVolPrevProj2"],
     samplers: ["mycoVolCurrent", "mycoVolHistory"],
   },
   scan: {

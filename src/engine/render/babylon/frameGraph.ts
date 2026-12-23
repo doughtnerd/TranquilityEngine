@@ -822,15 +822,16 @@ export class BabylonFrame implements SceneFrame {
       if (t.dynamic) this.dynamicMaxScale = Math.max(this.dynamicMaxScale, t.viewport.maxScale);
       if (i === 0 && t.screen.upscale) this.upscaledViewport = t.viewport;
       t.geometry.objects.meshes = (v.objects as AbstractMesh[] | undefined) ?? this.scene.meshes;
-      t.volumetric?.prepare(this.volumetricSun, !!v.cut);
+      // ADR 0780 §2.1: this frame's internal scale (dynamic resolution's, within the max; else the max), no rebuild.
+      t.viewport.setScale(t.dynamic && v.upscaleScale !== undefined ? v.upscaleScale : t.viewport.maxScale);
+      // ADR 0821 gap 34: the fog's grid follows the size the frame draws at.
+      t.volumetric?.prepare(this.volumetricSun, !!v.cut, t.viewport);
       if (t.subsurface && this.subsurface) t.subsurface.prepare(this.subsurface.drawn ? this.subsurface.profiles : null);
       if (t.hairPrepass) t.hairPrepass.disabled = this.hairPrepass !== "run";
       if (v.overlay && this.overlayTask) this.overlayTask.view = v;
       for (let k = 0; k < t.features.length; k++) t.features[k].update?.(v); // ADR 0785: the feature slots' tasks
       const transparent = { r: 0, g: 0, b: 0, a: 0 };
       t.clear.color.copyFrom(v.backdrop ? (transparent as Color4) : (v.clear ?? (transparent as Color4)));
-      // ADR 0780 §2.1: this frame's internal scale (dynamic resolution's, within the max; else the max), no rebuild.
-      t.viewport.setScale(t.dynamic && v.upscaleScale !== undefined ? v.upscaleScale : t.viewport.maxScale);
       updateScreenSpacePasses(t.screen, v, engine, this.textureMipBias);
       updatePostChain(t.post, v, engine);
     });

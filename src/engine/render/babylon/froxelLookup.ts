@@ -6,7 +6,9 @@
  * Uniforms (vec4s):
  * - `mycoVolInfo`: x 1 while the camera drawing has a grid (0: fall back to analytic fog), y slices Z, z the slices'
  *   start and w their end (view depth, metres);
- * - `mycoVolGrid`: columns X, rows Y, atlas tiles across, tiles down;
+ * - `mycoVolGrid`: this frame's columns X, rows Y, atlas tiles across, tiles down;
+ * - `mycoVolAtlas`: the atlas's allocated width and height in texels (ADR 0821 gap 34: the textures are sized for the
+ *   largest grid, and a frame's smaller grid is laid out from their first texel), and the GPU cell texture's;
  * - `mycoVolView[3]`: the world-to-view matrix's rows; `mycoVolProj` `[P0, P5, P8, P9]`, `mycoVolProj2` `[P12, P13, P11, P15]`.
  *
  * `mycoVolumetricFog` is the integrated atlas: froxel (i, j, k) holds the light scattered toward the camera (rgb) and the
@@ -17,7 +19,7 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { DEPTH_DISTRIBUTION_SCALE } from "../volumetricGrid";
 
 /** The uniforms the lookup declares, in the order `FROXEL_LOOKUP_VEC4S` packs them. */
-export const FROXEL_LOOKUP_UNIFORMS = ["mycoVolInfo", "mycoVolGrid", "mycoVolView", "mycoVolProj", "mycoVolProj2"] as const;
+export const FROXEL_LOOKUP_UNIFORMS = ["mycoVolInfo", "mycoVolGrid", "mycoVolView", "mycoVolProj", "mycoVolProj2", "mycoVolAtlas"] as const;
 /** The integrated atlas's sampler name. */
 export const FROXEL_ATLAS = "mycoVolumetricFog";
 
@@ -48,12 +50,12 @@ FN(KV2, mycoFroxelUv, KV3 v, KV4 proj, KV4 proj2) {
   VAR(KF, y) = (proj.y * v.y + proj.w * v.z + proj2.y) / w;
   return KV2(x * 0.5 + 0.5, y * 0.5 + 0.5);
 }
-FN(KV2, mycoFroxelAtlasUv, KV2 uv, KF k, KV4 grid) {
+FN(KV2, mycoFroxelAtlasUv, KV2 uv, KF k, KV4 grid, KV4 atlas) {
   VAR(KF, ty) = floor((k + 0.5) / grid.z);
   VAR(KF, tx) = k - grid.z * ty;
   VAR(KF, x) = tx * grid.x + clamp(uv.x * grid.x, 0.5, grid.x - 0.5);
   VAR(KF, y) = ty * grid.y + clamp(uv.y * grid.y, 0.5, grid.y - 0.5);
-  return KV2(x / (grid.x * grid.z), y / (grid.y * grid.w));
+  return KV2(x / max(atlas.x, 1.0), y / max(atlas.y, 1.0));
 }
 `);
 
@@ -64,6 +66,7 @@ UNIFORM(KV4, mycoVolGrid);
 UNIFORM(KV4[3], mycoVolView);
 UNIFORM(KV4, mycoVolProj);
 UNIFORM(KV4, mycoVolProj2);
+UNIFORM(KV4, mycoVolAtlas);
 `);
 
 /** The lookup: the integrated (S, T) at a screen position and view depth, and where a ray leaves the grid. */
@@ -73,7 +76,7 @@ export const FROXEL_LOOKUP = shaderSource(
   /* KSL */ `
 TEXTURE2D(mycoVolumetricFog);
 FN(KV4, mycoFroxelTap, KV2 uv, KF k) {
-  return KTEX(mycoVolumetricFog, mycoFroxelAtlasUv(uv, k, UNI(mycoVolGrid)));
+  return KTEX(mycoVolumetricFog, mycoFroxelAtlasUv(uv, k, UNI(mycoVolGrid), UNI(mycoVolAtlas)));
 }
 FN(KV4, mycoFroxelIntegrated, KV2 uv, KF z) {
   VAR(KF, n) = UNI(mycoVolInfo).y;

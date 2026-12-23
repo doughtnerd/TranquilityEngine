@@ -354,6 +354,7 @@ const VOLUMETRIC_UBO = [
   { name: "mycoVolView", size: 4, type: "vec4", arraySize: 3 },
   { name: "mycoVolProj", size: 4, type: "vec4" },
   { name: "mycoVolProj2", size: 4, type: "vec4" },
+  { name: "mycoVolAtlas", size: 4, type: "vec4" },
 ];
 
 class HeightFogDefines extends MaterialDefines {
@@ -462,6 +463,7 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
       ubo.updateFloatArray("mycoVolView", d.subarray(8, 20));
       ubo.updateFloat4("mycoVolProj", d[20]!, d[21]!, d[22]!, d[23]!);
       ubo.updateFloat4("mycoVolProj2", d[24]!, d[25]!, d[26]!, d[27]!);
+      ubo.updateFloat4("mycoVolAtlas", d[28]!, d[29]!, d[30]!, d[31]!);
     }
   }
 
@@ -513,8 +515,8 @@ EngineStore.OnEnginesDisposedObservable.add(registerHeightFog);
 
 // --- volumetric fog's lookup state (ADR 0675) -------------------------------------------------------------------
 
-/** Floats in a camera's packed lookup uniforms: info, grid, three view rows, the two projection vec4s. */
-export const VOLUMETRIC_VIEW_FLOATS = 28;
+/** Floats in a camera's packed lookup uniforms: info, grid, three view rows, the two projection vec4s, the textures' sizes. */
+export const VOLUMETRIC_VIEW_FLOATS = 32;
 
 /** @internal A camera's volumetric lookup this frame: its integrated atlas and packed uniforms (`FROXEL_LOOKUP_UNIFORMS` in order). */
 export interface VolumetricViewState {
@@ -525,6 +527,7 @@ export interface VolumetricViewState {
 /** No grid: the lookup falls back to analytic fog. */
 const VOLUMETRIC_OFF = new Float32Array(VOLUMETRIC_VIEW_FLOATS);
 VOLUMETRIC_OFF.set([0, 1, 0.1, 1, 1, 1, 1, 1]);
+VOLUMETRIC_OFF.set([1, 1, 1, 1], 28);
 
 const volumetricScenes = new WeakMap<Scene, { on: boolean; views: Map<Camera, VolumetricViewState>; placeholder: RawTexture | null }>();
 
@@ -697,6 +700,7 @@ export function useHeightFog(material: ShaderMaterial, scene: Scene): () => void
       effect.setFloatArray4("mycoVolView", d.subarray(8, 20));
       effect.setFloat4("mycoVolProj", d[20]!, d[21]!, d[22]!, d[23]!);
       effect.setFloat4("mycoVolProj2", d[24]!, d[25]!, d[26]!, d[27]!);
+      effect.setFloat4("mycoVolAtlas", d[28]!, d[29]!, d[30]!, d[31]!);
       effect.setTexture(FROXEL_ATLAS, view?.texture ?? volumetricPlaceholder(scene));
     }
   });
