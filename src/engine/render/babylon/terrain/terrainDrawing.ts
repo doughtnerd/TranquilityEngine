@@ -8,6 +8,9 @@
  *   instance matrix places and sizes the patch, `terrainMaterial.ts`). So a terrain is at most 16 draws. Patches are
  *   chosen once a frame (thin-instance buffers are GPU buffers written before the frame is submitted, so one set
  *   serves every view of the frame). Each mesh's bounds are the terrain's box, so shadow and view culling keep it.
+ * - **Shadows**: Babylon's shadow maps draw the lifted surface through a shadow-depth wrapper. Each mesh is also
+ *   marked as a heightfield caster (`heightfieldCasters.ts`, ADR 0823) with its patches' height ranges, so the virtual
+ *   shadow maps lift and cache it themselves.
  * - **Textures**: the heightmap as an RG8 texture (high and low byte, unfiltered), the splat maps as RGBA8 (a black
  *   1 × 1 stand-in for a missing second map), the layers' albedo (mask in alpha) and normal maps as two texture arrays
  *   of `LAYER_TEXTURE_SIZE`² decoded from their image files (1 × 1 stand-ins, tint only, until they load).
@@ -33,6 +36,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { shadowRemappedVariables, shareShadowEffects } from "../graphMaterial";
 import { TERRAIN_SHADER_LAYERS, TerrainMaterialPlugin, type TerrainShaderState } from "./terrainMaterial";
 import { setThinInstanceMatrices } from "../thinInstanceMatrices";
+import { markHeightfieldCaster } from "../heightfieldCasters";
 import type { FieldHeightmap } from "../../distanceField";
 import { setSceneFieldTerrain } from "../distanceFieldTask";
 import { terrainAlbedo, type TerrainAlbedoSplat } from "../../gi/terrainAlbedo";
@@ -58,6 +62,9 @@ export interface TerrainDrawPatches {
   readonly ix: ArrayLike<number>;
   readonly iz: ArrayLike<number>;
   readonly stitch: ArrayLike<number>;
+  /** Its lowest and highest sample, 0–1 of the height range. */
+  readonly low: ArrayLike<number>;
+  readonly high: ArrayLike<number>;
 }
 
 /** The patch geometry every terrain shares (`patchIndices.ts`): positions, and an index buffer per stitch mask. */
@@ -108,6 +115,10 @@ export class BabylonTerrainDrawing {
   private readonly meshes: (Mesh | null)[] = new Array(16).fill(null);
   private readonly buffers: (Float32Array | null)[] = new Array(16).fill(null);
   private readonly counts = new Int32Array(16);
+  /** Per mask: each instance's lowest and highest height (m), two an instance, as `buffers` holds its matrix. */
+  private readonly ranges: (Float32Array | null)[] = new Array(16).fill(null);
+  /** Counts up when the heights or the shape change (`HeightfieldCaster.version`). */
+  private readonly surface = { version: 0 };
   private readonly matrix = Matrix.Identity();
   private heightTexture: RawTexture | null = null;
   private heightBytes: Uint8Array | null = null;
@@ -172,6 +183,7 @@ export class BabylonTerrainDrawing {
     s[2] = height;
     b.minY = minY;
     b.maxY = maxY;
+    this.surface.version++;
     this.fieldMap = null;
     this.refreshBounds();
   }
@@ -198,6 +210,7 @@ export class BabylonTerrainDrawing {
     }
     this.state.size[3] = n;
     this.state.heights = this.heightTexture;
+    this.surface.version++;
     this.fieldSource = data;
     this.fieldResolution = n;
     this.fieldMap = null;
@@ -334,15 +347,18 @@ export class BabylonTerrainDrawing {
       if (need * 16 > (buf?.length ?? 0)) {
         buf = new Float32Array(Math.max(16, need * 2) * 16);
         this.buffers[mask] = buf;
+        this.ranges[mask] = new Float32Array((buf.length / 16) * 2);
         setThinInstanceMatrices(mesh, buf);
       }
     }
-    const cellX = this.state.size[0] / cells, cellZ = this.state.size[1] / cells;
+    const cellX = this.state.size[0] / cells, cellZ = this.state.size[1] / cells, height = this.state.size[2];
     counts.fill(0);
     for (let p = 0; p < patches.count; p++) {
       const mask = patches.stitch[p]! & 15, level = patches.level[p]!;
       const span = cells >> level;
-      const buf = this.buffers[mask]!, o = counts[mask]! * 16;
+      const buf = this.buffers[mask]!, o = counts[mask]! * 16, range = this.ranges[mask]!;
+      range[counts[mask]! * 2] = patches.low[p]! * height;
+      range[counts[mask]! * 2 + 1] = patches.high[p]! * height;
       counts[mask]!++;
       buf.fill(0, o, o + 16);
       buf[o] = span * cellX;
@@ -376,6 +392,22 @@ export class BabylonTerrainDrawing {
     mesh.doNotSerialize = true;
     mesh.freezeWorldMatrix(this.matrix);
     markTerrainLightmapSource(mesh, this.lightmap?.atlas ?? null, this.lightmap?.scaleOffset ?? null);
+    // ADR 0823: how its vertices are lifted, for a shadow path that draws casters with its own vertex stage.
+    const state = this.state, ranges = this.ranges, surface = this.surface;
+    markHeightfieldCaster(mesh, {
+      get heights() {
+        return state.heights;
+      },
+      size: state.size,
+      get version() {
+        return surface.version;
+      },
+      range(instance, out) {
+        const r = ranges[mask]!;
+        out[0] = r[instance * 2]!;
+        out[1] = r[instance * 2 + 1]!;
+      },
+    });
     this.meshes[mask] = mesh;
     this.refreshBounds();
     return mesh;

@@ -94,6 +94,13 @@ function setup(tier: VirtualShadowTier = VIRTUAL_SHADOW_TIERS.high, clipDistance
   return { ...fake, shadows, raster, before };
 }
 
+/** WGSL's reserved words (the specification's list, "Reserved Words"): none may be declared as a name. */
+const WGSL_RESERVED = new Set(
+  "NULL Self abstract active alignas alignof as asm asm_fragment async attribute auto await become cast catch class co_await co_return co_yield coherent column_major common compile compile_fragment concept const_cast consteval constexpr constinit crate debugger decltype delete demote demote_to_helper do dynamic_cast enum explicit export extends extern external fallthrough filter final finally friend from fxgroup get goto groupshared highp impl implements import inline instanceof interface layout lowp macro macro_rules match mediump meta mod module move mut mutable namespace new nil noexcept noinline nointerpolation non_coherent noncopyable noperspective null nullptr of operator package packoffset partition pass patch pixelfragment precise precision premerge priv protected pub public readonly ref regardless register reinterpret_cast require resource restrict self set shared sizeof smooth snorm static static_assert static_cast std subroutine super target template this thread_local throw trait try type typedef typeid typename typeof union unless unorm unsafe unsized use using varying virtual volatile wgsl where with writeonly yield".split(
+    " ",
+  ),
+);
+
 const buffer = (label: string) => ({ label }) as unknown as GpuBuffer;
 const stream = (label: string, stride: number, offset = 0, format: "float32x3" | "float32x2" = "float32x3") => ({ buffer: buffer(label), stride, offset, format });
 const opaque = (pool: "static" | "composite", label = "box", stride = 12): VsmRasterBin => ({ pool, kind: "opaque", position: stream(label, stride), index: { buffer: buffer(`${label} indices`), format: "uint16" } });
@@ -246,12 +253,54 @@ describe("VsmRaster (ADR 0782 §4)", () => {
     expect(bundles[3]!.some((l) => l.includes("drawIndexedIndirect"))).toBe(false);
   });
 
-  it("makes its device objects once: two pools, two uniform buffers, six modules (the cluster casters' and the page merge's among them), and no compute work", () => {
+  it("lifts a heightfield bin's vertices to its heights before the caster's world places them (ADR 0823)", () => {
+    const { raster, shadows, modules, pipelines, buffers, bundles } = setup();
+    const toField = Array.from({ length: 16 }, (_, k) => k + 1);
+    const terrain: VsmRasterBin = { pool: "static", kind: "heightfield", position: stream("patch", 12), index: { buffer: buffer("patch indices"), format: "uint16" }, field: { view: { label: "heights" }, size: [1024, 512, 200, 1025], toField } };
+    raster.setBin(0, opaque("static"));
+    raster.setBin(3, terrain);
+    // Its own program over the same vertex layout as an opaque caster: another pipeline, with the heights as group 2,
+    // read in the vertex stage.
+    expect(raster.pipelineCount).toBe(2);
+    const pipeline = pipelines.find((p) => p.label.startsWith("heightfield|"));
+    expect(pipeline.vertex.buffers).toHaveLength(1);
+    expect(pipeline.layout.bindGroupLayouts).toHaveLength(3);
+    expect(pipeline.layout.bindGroupLayouts[2].entries).toEqual([{ binding: 0, visibility: 0x1, texture: { sampleType: "float" } }]);
+    expect([pipeline.primitive.cullMode, pipeline.depthStencil.depthCompare]).toEqual(["none", "less"]);
+    // The field's size and the world-to-field matrix follow the uniform every bin has; an opaque bin's are zero.
+    const draws = buffers.find((b) => b.label === "vsm raster draws")!;
+    expect([...new Float32Array(draws.bytes.buffer, 3 * 256 + 32, 20)]).toEqual([1024, 512, 200, 1025, ...toField]);
+    expect([...new Float32Array(draws.bytes.buffer, 32, 20)]).toEqual(new Array(20).fill(0));
+    // The program: the sample nearest the vertex in the field, loaded unfiltered and clamped to the field; a skirt
+    // vertex hangs the patch's y scale below it; the caster's world places the lifted vertex.
+    const code = modules.find((m) => m.label === "vsm heightfield")!.code;
+    expect(code).toContain("let inField = draw.toField * world;");
+    expect(code).toContain("textureLoad(fieldHeights, vec2i(clamp(g, vec2f(0.0), vec2f(draw.field.w - 1.0))), 0)");
+    expect(code).toContain("(t.r * 65280.0 + t.g * 255.0) / 65535.0 * draw.field.z");
+    expect(code).toContain("select(0.0, 1.0, position.y < -0.5)");
+    expect(code).toContain("world * vsmFieldLift(position, world)");
+    expect(modules.find((m) => m.label === "vsm opaque")!.code).not.toContain("fieldHeights");
+    // Drawn with the static pool's other bins, over the arguments the culling writes.
+    raster.encode(renderEncoder().encoder);
+    expect(bundles[0]!.slice(-5)).toEqual(["group 1 vsm raster draw @768", "group 2 vsm heights", "vertex 0 patch +0", "index patch indices uint16", `heightfield|false|12|float32x3| drawIndexedIndirect vsm draw args +${shadows.argsOffset(3)}`]);
+  });
+
+  it("declares no name that WGSL reserves (a browser rejects the module; the fake device compiles anything)", () => {
+    const { modules } = setup();
+    const { modules: clipped } = setup(VIRTUAL_SHADOW_TIERS.high, true);
+    const declared = /\b(?:let|var(?:<[^>]*>)?|const|fn|struct|alias)\s+([A-Za-z_]\w*)/g;
+    const found: string[] = [];
+    for (const m of [...modules, ...clipped]) for (const match of m.code.matchAll(declared)) if (WGSL_RESERVED.has(match[1]!)) found.push(`${m.label}: ${match[1]}`);
+    expect(found).toEqual([]);
+    expect(modules.length).toBeGreaterThan(5);
+  });
+
+  it("makes its device objects once: two pools, two uniform buffers, seven modules (the heightfield casters', the cluster casters' and the page merge's among them), and no compute work", () => {
     const { made, before } = setup();
     expect(made.textures - before.textures).toBe(2);
     expect(made.buffers - before.buffers).toBe(2);
     expect(made.renderPipelines - before.renderPipelines).toBe(2);
-    expect(made.modules - before.modules).toBe(6);
+    expect(made.modules - before.modules).toBe(7);
   });
 
   it("merges the page draws' slots last in the composite pool, over the compose list's quads (T26); none once taken away", () => {

@@ -1,6 +1,6 @@
 # 0782. On WebGPU, the sun and shadowed local lights cast through virtual shadow maps: 16k clipmap levels and mip-mapped local maps, paged into one cached depth pool, marked from the depth buffer and drawn only where dirty; cascades and plain maps stay on WebGL2
 
-- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; budgets are provisional until the wave-0 spikes)
+- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; budgets are provisional until the wave-0 spikes), amended by 0823 (a heightfield, the terrain, is lifted and drawn by the raster and no longer takes §4's Babylon path)
 - **Date:** 2026-12-16
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (on WebGPU with the tier's `virtualShadows` on, it replaces 0741's cascade cache and 0702/0711's local
