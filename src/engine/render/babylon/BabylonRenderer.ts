@@ -860,6 +860,7 @@ export class BabylonRenderer {
     this.gpuTime.active = now < this.gpuWantedUntil || resolution.active;
     s.cpuMs = cpuMs;
     s.gpuMs = gpuMs;
+    s.passMs = this.gpuTime.passMs; // ADR 0825: each pass's share of it
     s.frameMs = frameMs;
     // Gap 20: where the frame's time went, and what it had to make.
     const m = this.marks;

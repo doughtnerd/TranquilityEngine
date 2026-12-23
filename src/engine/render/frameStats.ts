@@ -1,3 +1,5 @@
+import type { PassMs } from "./passTimes";
+
 /**
  * Frame statistics (ADR 0780 §3.3): one public, read-only object the renderer refreshes each frame, read as
  * `Graphics.frameStats` by games, the editor's Stats readout and the night-city benchmark. Reused, never reallocated.
@@ -7,6 +9,14 @@ export interface FrameStats {
   readonly cpuMs: number;
   /** GPU time (WebGPU timestamps or a WebGL timer query), or NaN when unavailable (ms). */
   readonly gpuMs: number;
+  /**
+   * The GPU time of each render and compute pass of a frame, by name, in ms (ADR 0825; Unreal's `stat gpu`): a frame
+   * graph task's name, with a kernel's or pass's own label after it (`giTrace / gi.trace`), passes of one name summed,
+   * a compute pass one entry per kernel. Null where `gpuMs` is NaN: no timestamp queries (WebGL2, an adapter without
+   * `timestamp-query`), or no frame measured yet. Like `gpuMs` it is read a few frames late and times the GPU only
+   * while it is read; the record is reused (a name keeps its key, at 0 when its pass didn't run), so copy what you keep.
+   */
+  readonly passMs: PassMs | null;
   /** Time since the previous frame (ms). */
   readonly frameMs: number;
   /**
@@ -73,7 +83,7 @@ export interface FrameStats {
 /** The writable form the renderer fills; everyone else sees `FrameStats`. */
 export type MutableFrameStats = { -readonly [K in keyof FrameStats]: FrameStats[K] };
 
-/** Per stats object: whether its `gpuMs` and its `lightEnergy` were read since the renderer last asked. */
+/** Per stats object: whether its `gpuMs` (or `passMs`) and its `lightEnergy` were read since the renderer last asked. */
 const gpuReads = new WeakMap<FrameStats, { read: boolean; energyRead: boolean }>();
 
 /**
@@ -84,6 +94,7 @@ export function createFrameStats(): MutableFrameStats {
   const stats: MutableFrameStats = {
     cpuMs: 0,
     gpuMs: Number.NaN,
+    passMs: null,
     frameMs: 0,
     syncMs: 0,
     syncParts: "",
@@ -122,6 +133,17 @@ export function createFrameStats(): MutableFrameStats {
       gpuMs = ms;
     },
   });
+  let passMs: PassMs | null = null;
+  Object.defineProperty(stats, "passMs", {
+    enumerable: true,
+    get: () => {
+      state.read = true; // the passes are timed with the GPU: reading them is reading `gpuMs`
+      return passMs;
+    },
+    set: (v: PassMs | null) => {
+      passMs = v;
+    },
+  });
   let lightEnergy = 0;
   Object.defineProperty(stats, "lightEnergy", {
     enumerable: true,
@@ -145,7 +167,7 @@ export function takeLightEnergyRead(stats: FrameStats): boolean {
   return true;
 }
 
-/** Whether `stats.gpuMs` was read since the last call (the renderer's question each frame); clears it. Allocates nothing. */
+/** Whether `stats.gpuMs` or `stats.passMs` was read since the last call (the renderer's question each frame); clears it. Allocates nothing. */
 export function takeGpuMsRead(stats: FrameStats): boolean {
   const state = gpuReads.get(stats);
   if (!state?.read) return false;

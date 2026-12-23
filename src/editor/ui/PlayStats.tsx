@@ -9,6 +9,7 @@ import type { PlaySession } from "../playMode";
 import { formatBytes } from "../../engine/core/byteSize";
 import { Graphics } from "../../engine/render/Graphics";
 import type { FrameStats } from "../../engine/render/frameStats";
+import { passList, type PassList } from "../passStats";
 import { StatsCollector, clusterStatsRow, fieldStatsRow, lightRaysRow, sampledLightsRow, shadowPagesRow, takeSnapshot, type SlowStep, type StatsSnapshot, type WorldStats } from "../playStats";
 import { GcWatch } from "../gcWatch";
 import { persisted } from "../preferences";
@@ -96,6 +97,8 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
   const [snapshot, setSnapshot] = useState<StatsSnapshot | null>(null);
   // ADR 0780 §3.3: the game renderer's last frame, copied at each refresh (the engine's object changes in place).
   const [frame, setFrame] = useState<FrameStats | null>(null);
+  // ADR 0825: each pass's GPU time, ordered at each refresh (the renderer's record changes in place).
+  const [passes, setPasses] = useState<PassList | null>(null);
   useEffect(() => {
     if (!shown) return;
     const engine = props.session.engine;
@@ -107,6 +110,7 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
         setSnapshot(takeSnapshot(engine, collector));
         const stats = Graphics.frameStats;
         setFrame(stats.backend === "none" ? null : { ...stats });
+        setPasses(stats.backend === "none" ? null : passList(stats.passMs));
       } catch (err) {
         console.warn("[myco] Couldn't read the play stats:", err); // a World torn down meanwhile
       }
@@ -118,6 +122,7 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
       setEngineTiming(engine, null);
       setSnapshot(null);
       setFrame(null);
+      setPasses(null);
     };
   }, [shown, props.session]);
   if (!shown) return null;
@@ -144,7 +149,7 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
             <th>JS heap</th>
             <td colSpan={2} data-stat="heap">{snapshot?.heap ? `${formatBytes(snapshot.heap.used)} / ${formatBytes(snapshot.heap.limit)}` : "n/a"}</td>
           </tr>
-          {frame && <RendererRows s={frame} />}
+          {frame && <RendererRows s={frame} passes={passes} />}
           {snapshot?.slowest && <SlowStepRows s={snapshot.slowest} outsideMs={snapshot.outsideMs} long={snapshot.long} />}
         </tbody>
         {snapshot?.worlds.map((w) => <WorldRows key={w.name} w={w} ms={ms} />)}
@@ -154,8 +159,8 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
 }
 
 /** The game renderer's last frame (`Graphics.frameStats`, ADR 0780 §3.3): its CPU and GPU time and the sizes it drew at. */
-function RendererRows(props: { s: FrameStats }) {
-  const { s } = props;
+function RendererRows(props: { s: FrameStats; passes: PassList | null }) {
+  const { s, passes } = props;
   const backend = s.backend === "webgpu" ? "WebGPU" : "WebGL2";
   const scaled = s.internalWidth !== s.outputWidth || s.internalHeight !== s.outputHeight;
   return (
@@ -169,6 +174,7 @@ function RendererRows(props: { s: FrameStats }) {
           GPU {Number.isFinite(s.gpuMs) ? `${s.gpuMs.toFixed(2)} ms` : "n/a"} · {backend}
         </td>
       </tr>
+      {passes && <PassRows list={passes} />}
       <tr>
         <th>Resolution</th>
         <td colSpan={2} data-stat="resolution">
@@ -176,6 +182,31 @@ function RendererRows(props: { s: FrameStats }) {
           {scaled ? ` → ${s.outputWidth}×${s.outputHeight} (${Math.round(s.scale * 100)}%)` : ""}
         </td>
       </tr>
+    </>
+  );
+}
+
+/** Each GPU pass's time, largest first (ADR 0825, as Unreal's `stat gpu`): the passes of the latest frame timed, a few frames late. */
+function PassRows(props: { list: PassList }) {
+  const { list } = props;
+  return (
+    <>
+      {list.rows.map((p, i) => (
+        <tr key={p.name} class="gpu-pass" data-stat="gpu-pass">
+          <th title="GPU passes, largest first (a frame graph task's name, then the pass's or kernel's own)">{i === 0 ? "GPU passes" : ""}</th>
+          <td class="gpu-pass-ms">{p.ms.toFixed(2)} ms</td>
+          <td class="sub gpu-pass-name" title={p.name}>
+            {p.name}
+          </td>
+        </tr>
+      ))}
+      {list.more && (
+        <tr class="gpu-pass" data-stat="gpu-pass-more">
+          <th />
+          <td class="gpu-pass-ms">{list.more.ms.toFixed(2)} ms</td>
+          <td class="sub">{list.more.count} more</td>
+        </tr>
+      )}
     </>
   );
 }
