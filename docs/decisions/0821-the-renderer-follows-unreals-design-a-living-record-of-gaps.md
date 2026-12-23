@@ -67,7 +67,7 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 31 | The colour pass costs the most where the tier is lowest: 12.7 ms on Medium and 8.2 ms on Low (at 1440×810), against 7.1 ms on Ultra, where local lights are shaded in a compute pass. It is two thirds of Low's GPU frame and 40 % of Medium's | The base pass writes surface properties only; lights are shaded in screen passes, clustered | Open: which part of the forward shader costs isn't measured |
 | 32 | Passes that have nothing to do still draw: a switched-off effect copies its input (`dof0_disabled`, 0.33 ms at 1080p), and Babylon's own canvas pass runs 4 times a frame into a multisampled target (0.9 ms) though the frame graph draws everything off screen | A pass nothing reads is culled from the frame's graph; a disabled feature adds no pass | Open |
 | 33 | Where the GPU's time goes can't be seen. `Graphics.frameStats.gpuMs` is one sum of every pass (`gpuPassTimer.ts`); the numbers of gaps 28 to 32 came from a script outside the engine that adds timestamp queries to every pass | `stat gpu` and `ProfileGPU` list each pass's time | Open |
-| 34 | Volumetric fog's froxel grid is a number of pixels a cell (`VOLUMETRIC_FOG_FROXELS`) of the size the upscaling mode draws at, not of what dynamic resolution draws at this frame. When dynamic resolution takes Ultra from 1080p to 960×540, the lit volume stays a 2880×1485 atlas (240×135 cells, 132 slices) and the fog's passes still cost 4.9 ms of a 38 ms frame, as at 1080p | The grid is a number of view pixels a cell (`r.VolumetricFog.GridPixelSize`), so it shrinks with the internal resolution | Open |
+| 34 | Volumetric fog's froxel grid was a number of pixels a cell (`VOLUMETRIC_FOG_FROXELS`) of the size the upscaling mode draws at, not of what dynamic resolution draws at this frame. When dynamic resolution took Ultra from 1080p to 960×540, the lit volume stayed a 2880×1485 atlas (240×135 cells, 132 slices) and the fog's passes still cost 4.9 ms of a 38 ms frame, as at 1080p | The grid is a number of view pixels a cell (`r.VolumetricFog.GridPixelSize`), so it shrinks with the internal resolution: the textures are allocated for the largest size (the resource grid) and each frame uses a grid of the view's size within them (the view grid) | Closed (2026-12-23): the textures stay sized for the largest grid, and each frame's grid is laid out from their first texel |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -735,6 +735,38 @@ resolution held by dynamic resolution (gap 29), or both. What the table did show
 - **Gaps 32 and 33** are small in milliseconds (about 1.5 on Ultra) and in code; 33 is what would have found the rest
   without a script.
 
+**Gap 34: built.** The fog's textures (the lit and history atlases, the integrated atlas, the GPU particles' cell
+texture, the sphere tile list) stay sized for the grid of the largest size the camera draws at, as before: that is
+the layout's grid, and a change of it still rebuilds the frame graph. Each frame the view takes a grid of the size
+it draws at (`froxelViewGrid` in `render/volumetricGrid.ts`: a column per froxel of pixels, never more than the
+textures hold), and everything is laid out for that grid from each texture's first texel, the way a grid of that
+size always was:
+
+- *The passes draw a part.* The cell, media, temporal and scan passes draw into the sub-rectangle the frame's grid
+  covers (a viewport; `atlasRegion` and `cellsRegion` of `BabylonVolumetricView`); the compute integration
+  dispatches the frame's columns. Nothing is cleared: texels outside the part are never read.
+- *Readers divide by the allocated size.* A new uniform, `mycoVolAtlas`, holds the atlas's and the cell texture's
+  allocated sizes; `mycoVolGrid` holds the frame's columns and rows. `mycoFroxelAtlasUv` places a tap in the
+  frame's tile and divides by the atlas's size, so the apply pass and the transparent materials' lookup
+  (`heightFog.ts`) read the same texels the passes wrote. One more vec4 in the materials' fog block.
+- *The history is read where it was written.* The temporal pass reads last frame's atlas with last frame's grid
+  (`mycoVolPrevGrid`), so a change of size keeps the history: the reprojected position is a screen position, and
+  only the tile it lands in differs. Nothing restarts when dynamic resolution moves.
+- *What takes the grid follows.* The virtual shadow maps' froxel marking and the many-lights froxel volume (which
+  already kept a texture that only grows and read it by its allocated size) take the frame's grid; fog particles
+  are binned into the frame's tiles.
+- The frame graph sets a view's scale before it prepares the fog (`frameGraph.ts`), so the grid is this frame's.
+
+Measured on the title, Ultra, a 1920×1080 canvas, dynamic resolution at its floor (960×540), in Edge on the Radeon
+860M, by pass: media 3.67 → 1.05 ms, the temporal blend 1.25 → 0.35, the column integration 0.77 → 0.21, the cell
+pass 0.19 → 0.07, the many-lights froxel volume 0.34 → 0.15: 6.2 → 1.8 ms together. The frame rate over 20 s:
+22.5 → 25.7 frames a second (median 33.3 ms, 95th percentile 133.5 → 116.8, the share of time in frames over 90 ms
+39 % → 25 %), still drawn at the floor and short of 30. High's didn't change (30.9 frames a second before and
+after, median 33.3 ms, drawn at 960×540): its fog was under 1 ms of a 37 ms frame before (a 1070×600 atlas at its
+720p). The title's picture on Ultra was compared by eye with the full grid's (dynamic resolution off, so 1080p and
+240×135 columns and rows): the same haze over the sea and the headland, no tiles or bands. Fog in motion wasn't
+watched while the scale changed.
+
 **The owner's run of gaps 17 to 19** (2026-12-22, the Radeon 860M): the frame rate on Low is as unstable as before
 (13 frames a second on average, 5 at worst, started on Low or switched to it), and after a switch from Cinematic to
 Low during the tour the interiors' materials compiled their probe copies as each came into view. Neither is
@@ -890,8 +922,11 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
 - Gap 29: Low and Medium have no upscaler, so no resolution holds their targets; Medium runs at half of its 60.
   Whether Medium should upscale (`taa`) is a question of its look as much as its cost. Cinematic has no target and
   draws every pixel. The dynamic-resolution runs lasted 20 s each on the title; the scale wasn't watched over a tour.
-- Gap 34: a grid that follows the frame's scale changes the atlas's layout frame by frame; the fog's passes would
-  draw into part of an atlas sized for the mode's grid, and the history would be read across two layouts.
+- Gap 34: the scan path (WebGL2, no compute) draws its passes into the same part but wasn't run. The history
+  read across two grids is covered by a test of the shader run as JavaScript, not looked at on screen while the
+  scale moves. The grid changes whenever the frame's size crosses a froxel's width; whether that shows as a
+  flicker in thick fog isn't known. Unreal's resource and view grids are from the engine's source as
+  remembered, not quoted.
 - Gap 30: whether WebView2 and Chromium block the page the same way, and what a held frame does to input latency.
 - Gap 31: the colour pass's cost by part (lights, shadow lookups, image-based light, fog, the material's own code),
   and why it isn't in step with the pixel count (5.4 ms at 720p, 7.1 ms at 1080p on tiers with the same lighting).
@@ -998,6 +1033,10 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
 - Gap 13 (the picture kept): `src/engine/render/imageHold.ts`, `babylon/BabylonRenderer.ts`. Test: `tests/imageHold.test.ts`.
 - Gap 28: `src/engine/render/vsm/rules.ts` (`vsmRayProbes`, `vsmRayOrder`, `vsmRaysSettled`), `vsm/project.ts`
   (`vsmSmrt`, `vsmLocalSmrt`). Tests: `vsm/rules.test.ts`, `vsm/project.test.ts`.
+- Gap 34: `src/engine/render/volumetricGrid.ts` (`froxelViewGrid`), `babylon/volumetricFog.ts` (`prepare`'s size,
+  `grid`, `atlasRegion`, `cellsRegion`), `froxelLookup.ts` (`mycoVolAtlas`, `mycoFroxelAtlasUv`), `froxelPasses.ts`
+  (`mycoVolPrevGrid`, the cell texture's reads), `heightFog.ts` (`VOLUMETRIC_VIEW_FLOATS`), `frameGraph.ts`. Tests:
+  `tests/volumetricGrid.test.ts`, `tests/volumetricFog.test.ts`, `tests/heightFog.test.ts`.
 - Gap 22: `src/engine/core/reusedFloats.ts`, `gradient.ts`, `src/plugins/lines/runtime/linesRenderer.ts`, `ribbon.ts`,
   `src/plugins/decals/runtime/decalRenderer.ts`, `src/engine/render/babylon/dynamicMeshes.ts`, `decals.ts`,
   `quadBatches.ts`, `samples/techdemo/scripts/behaviors/RopeLine.ts`. Tests: `core/reusedFloats.test.ts`,

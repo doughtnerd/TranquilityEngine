@@ -75,11 +75,13 @@ import type { VsmFroxels } from "../vsm/index";
 import {
   DEPTH_DISTRIBUTION_SCALE,
   SphereList,
+  TILE_FROXELS,
   TILE_TEXELS,
   binSpheres,
   cellJitter,
   froxelAtlas,
   froxelGridFor,
+  froxelViewGrid,
   matrixRows,
   projectionTerms,
   scanPasses,
@@ -89,6 +91,7 @@ import {
   tileCounts,
   SPHERE_TEXTURE,
   type FroxelAtlas,
+  type FroxelGrid,
   type FroxelCamera,
   type FroxelQuality,
   type SphereBins,
@@ -220,7 +223,9 @@ export interface VolumetricSun {
  * tier's froxels over that size, its textures within `maxTexture` texels a side), temporal, and how the sun's shadow is
  * read (its shadow request among `shadows`: cascades, a plain map; else its virtual shadow maps' coarse level when the
  * scene's virtual shadows are this sun's (ADR 0782 §5, WebGPU); or none). A new size is a new grid, so a new layout:
- * the frame graph rebuilds and the history starts again.
+ * the frame graph rebuilds and the history starts again. `size` is the largest the camera draws at (its allocated
+ * internal size): the grid the textures are sized for. A frame drawn smaller (dynamic resolution) has a smaller grid
+ * within it, with no rebuild (`BabylonVolumetricView.prepare`, ADR 0821 gap 34).
  */
 export function volumetricLayout(scene: Scene, shadows: readonly { light: unknown; cascaded: boolean }[], sun: VolumetricSun | null, size: { width: number; height: number }, maxTexture?: number): VolumetricLayout | null {
   const s = settingsByScene.get(scene);
@@ -304,7 +309,20 @@ interface FrameValues {
  * has the `volumetric` pass; freed with the graph.
  */
 export class BabylonVolumetricView {
+  /** The atlas of `layout.grid`: the size the atlas textures are allocated at. */
   readonly atlas: FroxelAtlas;
+  /**
+   * ADR 0821 gap 34: this frame's grid (`prepare`), within `layout.grid` (the one the textures are sized for, as
+   * Unreal's view grid within its resource grid): the froxels the size the camera draws at this frame makes, so every
+   * pass costs what that size asks. Its froxels are laid out from each texture's first texel.
+   */
+  private readonly viewGrid: [number, number, number];
+  /** The GPU cell texture's allocated size (`layout.grid`'s). */
+  private readonly cellsSize: { width: number; height: number };
+  /** The share of the atlases this frame's grid covers, from their first texel: the sub-rectangle the passes draw. */
+  readonly atlasRegion: IViewportLike = { x: 0, y: 0, width: 1, height: 1 };
+  /** The same of the GPU cell texture. */
+  readonly cellsRegion: IViewportLike = { x: 0, y: 0, width: 1, height: 1 };
   /** The integrated atlas the render pass's transparent materials and the apply pass read. */
   readonly integrated: FrameGraphTextureHandle;
   /** ADR 0792: the storage texture behind `integrated` on WebGPU (the compute integration writes it); null with the scan. */
@@ -335,6 +353,8 @@ export class BabylonVolumetricView {
     private readonly shadowTask: (FrameGraphTask & { outputTexture: FrameGraphTextureHandle }) | null,
   ) {
     this.atlas = froxelAtlas(layout.grid);
+    this.viewGrid = [layout.grid[0], layout.grid[1], layout.grid[2]];
+    this.cellsSize = gpuCellsSize(layout.grid);
     const [tilesX, tilesY] = tileCounts(layout.grid);
     this.values = {
       lookup: new Float32Array(VOLUMETRIC_VIEW_FLOATS),
@@ -382,7 +402,7 @@ export class BabylonVolumetricView {
         options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [`${name}${index}`] },
       });
     const cells = tm.createRenderTargetTexture(`volumetricCells${index}`, {
-      size: gpuCellsSize(layout.grid),
+      size: this.cellsSize,
       sizeIsPercentage: false,
       options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_UNSIGNED_BYTE], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [`volumetricCells${index}`] },
     });
@@ -403,6 +423,11 @@ export class BabylonVolumetricView {
     const passes = scanPasses(layout.grid[2]);
     this.integrated = scan[(passes - 1) % 2]!;
     this.task = new VolumetricFogTask(`volumetric${index}`, graph, this, { cells, lit, temporal, scan, passes, integrate: null });
+  }
+
+  /** This frame's grid (ADR 0821 gap 34): `layout.grid`, or the smaller one of a frame drawn below its largest size. */
+  get grid(): FroxelGrid {
+    return this.viewGrid;
   }
 
   /** The values passes read this frame (the tasks bind them). */
@@ -476,8 +501,8 @@ export class BabylonVolumetricView {
    * ADR 0812: the grid whose froxels mark the sun's virtual shadow pages, when the media pass reads the sun's shadow
    * there (`layout.shadow` "virtual", and a sun the fog scatters: without one, or with `sunScale` 0 or a black sun, the
    * media pass reads no shadow, and marking would have pages allocated and drawn for nothing), else null. The view's
-   * virtual-shadow task reads it as it marks (it runs before this view's passes, after `prepare`; the grid changes only
-   * with the layout, and its range with the camera's).
+   * virtual-shadow task reads it as it marks (it runs before this view's passes, after `prepare`; the grid changes with
+   * the layout and with the size the frame draws at, and its range with the camera's).
    */
   get vsmFroxels(): VsmFroxels | null {
     return this.layout.shadow === "virtual" && this.sunLit && !this.disposed ? this.froxelMarking : null;
@@ -487,14 +512,31 @@ export class BabylonVolumetricView {
 
   /**
    * This frame's values. `cut` (ADR 0821: another camera draws the view, `CameraView.cut`) leaves the temporal blend
-   * out for the frame, as on the first one: the history is another shot's fog.
+   * out for the frame, as on the first one: the history is another shot's fog. `size` is what the camera draws at this
+   * frame (its internal viewport, ADR 0780 §2.3); the grid follows it (ADR 0821 gap 34), and without one is the
+   * layout's. The history is read where last frame's grid laid it, so a change of size keeps it.
    */
-  prepare(sun: VolumetricSun | null, cut = false): void {
+  prepare(sun: VolumetricSun | null, cut = false, size?: { readonly width: number; readonly height: number }): void {
     const settings = settingsByScene.get(this.scene);
     if (!settings || this.disposed) return;
     const v = this.values;
     const cam = this.camera;
-    const [gx, gy, gz] = this.layout.grid;
+    const resource = this.layout.grid;
+    if (size) froxelViewGrid(resource, size, settings.froxels, this.viewGrid);
+    else {
+      this.viewGrid[0] = resource[0];
+      this.viewGrid[1] = resource[1];
+    }
+    const gx = this.viewGrid[0], gy = this.viewGrid[1], gz = this.viewGrid[2];
+    // The sub-rectangles this frame's grid covers: of the atlases (their tiles are the grid's size), and of the cell
+    // texture and the sphere tile list (a row of tiles is as long as the grid has tiles across).
+    const tilesX = Math.ceil(gx / TILE_FROXELS), tilesY = Math.ceil(gy / TILE_FROXELS);
+    const allX = Math.ceil(resource[0] / TILE_FROXELS), allY = Math.ceil(resource[1] / TILE_FROXELS);
+    this.atlasRegion.width = regionShare(gx * this.atlas.tilesX, this.atlas.width);
+    this.atlasRegion.height = regionShare(gy * this.atlas.tilesY, this.atlas.height);
+    this.cellsRegion.width = regionShare((this.cellsSize.width / allX) * tilesX, this.cellsSize.width);
+    this.cellsRegion.height = regionShare((this.cellsSize.height / allY) * tilesY, this.cellsSize.height);
+    v.lightInfo[1] = tilesX;
     v.prev.set(v.lookup);
     v.prevValid = this.layout.temporal && this.frames > 0 && !cut;
     // ADR 0786 §3.2: on a rebase, last frame's view rows take this frame's render space (view × translate(move)).
@@ -515,6 +557,10 @@ export class BabylonVolumetricView {
     L[5] = gy;
     L[6] = this.atlas.tilesX;
     L[7] = this.atlas.tilesY;
+    L[28] = this.atlas.width;
+    L[29] = this.atlas.height;
+    L[30] = this.cellsSize.width;
+    L[31] = this.cellsSize.height;
     matrixRows(view.m, L, 8);
     projectionTerms(proj.m, L, L, 20, 24);
     view.invertToRef(scratchInverse);
@@ -611,7 +657,7 @@ export class BabylonVolumetricView {
       source.spheres(list, this.camera);
       source.gpuSystems?.(systems, this.camera);
     }
-    const kept = binSpheres(list, this.froxelCamera as FroxelCamera, this.layout.grid, this.bins);
+    const kept = binSpheres(list, this.froxelCamera as FroxelCamera, this.viewGrid, this.bins);
     if (kept > 0 || this.uploadedSpheres !== 0) {
       this.sphereTexture.update(this.bins.spheres);
       this.tileTexture.update(this.bins.tiles);
@@ -659,6 +705,14 @@ function bindCookies(effect: Effect, fs: VolumetricFogSettings | undefined, none
 /** Every fog light without a cookie (kind 0). */
 const NO_COOKIES = new Float32Array(VOLUMETRIC_LIGHT_MAX * COOKIE_ROW_FLOATS);
 
+/**
+ * The share of a texture `allocated` texels long that its first `texels` are, as a relative viewport: half a texel over
+ * when it's a part, since Babylon floors a viewport's pixels and the share times the size may fall just below a whole.
+ */
+function regionShare(texels: number, allocated: number): number {
+  return texels >= allocated ? 1 : (texels + 0.5) / allocated;
+}
+
 /** Bind the camera and grid uniforms every pass reads. */
 function bindCamera(effect: Effect, v: Readonly<FrameValues>): void {
   const L = v.lookup;
@@ -667,14 +721,16 @@ function bindCamera(effect: Effect, v: Readonly<FrameValues>): void {
   effect.setFloatArray4("mycoVolView", L.subarray(8, 20));
   effect.setFloat4("mycoVolProj", L[20]!, L[21]!, L[22]!, L[23]!);
   effect.setFloat4("mycoVolProj2", L[24]!, L[25]!, L[26]!, L[27]!);
+  effect.setFloat4("mycoVolAtlas", L[28]!, L[29]!, L[30]!, L[31]!);
   effect.setFloatArray4("mycoVolInvView", v.inverse);
 }
 
 /**
  * Draw a full-screen pass into `target`, reading `inputs`, binding with `bind`, in the frames `wanted` says; with
- * `viewport`, into the sub-rectangle of `target` it covers this frame (ADR 0780 §2.2), its helpers' uniforms bound.
+ * `viewport`, into the sub-rectangle of `target` it covers this frame (ADR 0780 §2.2), its helpers' uniforms bound;
+ * with `region` (a relative viewport its owner updates each frame), into that sub-rectangle and nothing else of it.
  */
-function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextureHandle, inputs: FrameGraphTextureHandle[], wrapper: EffectWrapper, bind: (context: FrameGraphRenderContext, effect: Effect) => void, wanted: () => boolean = () => true, viewport: ViewportScale | null = null): void {
+function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextureHandle, inputs: FrameGraphTextureHandle[], wrapper: EffectWrapper, bind: (context: FrameGraphRenderContext, effect: Effect) => void, wanted: () => boolean = () => true, viewport: ViewportScale | null = null, region: IViewportLike | null = null): void {
   const pass = graph.addRenderPass(name);
   pass.setRenderTarget(target);
   if (inputs.length) pass.addDependencies(inputs);
@@ -686,7 +742,7 @@ function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextu
       rect.width = viewport.viewportWidth;
       rect.height = viewport.viewportHeight;
       context.setViewport(rect);
-    }
+    } else if (region) context.setViewport(region);
     context.applyFullScreenEffect(
       wrapper.drawWrapper,
       () => {
@@ -698,7 +754,7 @@ function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextu
       false,
       false,
       false,
-      !!viewport, // the viewport set above
+      !!viewport || !!region, // the viewport set above
     );
   });
 }
@@ -791,7 +847,7 @@ class VolumetricFogTask extends FrameGraphTask {
     fullScreenPass(g, `${this.name}_cells`, cells, [], this.cells, (_context, effect) => {
       bindCamera(effect, view.frame);
       bindSystems(effect);
-    }, () => view.frame.gpu.length > 0);
+    }, () => view.frame.gpu.length > 0, null, view.cellsRegion);
     // ADR 0783 T28: the many-lights froxel volume, recorded before the media pass reads it (outside any render pass).
     if (this.manyLights) {
       const pass = g.addPass(`${this.name}_manyLights`);
@@ -847,7 +903,7 @@ class VolumetricFogTask extends FrameGraphTask {
       effect.setTexture("mycoVolTiles", t.tiles);
       VOLUMETRIC_PROBE_SAMPLERS.forEach((name, i) => effect.setTexture(name, v.probeTextures[i] ?? view.noProbeVolume));
       effect.setTexture("mycoVolCloud", v.cloudTexture ?? t.none);
-    });
+    }, undefined, null, view.atlasRegion);
     // Pass 2: the temporal blend, drawn straight into the history texture. Babylon binds a history texture's read side
     // (last frame's) only to a pass rendering into it; any other pass gets this frame's write side. Blending into a
     // separate texture and copying it into the history read the write side, two frames old: even frames blended with
@@ -860,13 +916,14 @@ class VolumetricFogTask extends FrameGraphTask {
         bindCamera(effect, v);
         const P = v.prev;
         effect.setFloat4("mycoVolPrevInfo", v.prevValid ? 1 : 0, P[1]!, P[2]!, P[3]!);
+        effect.setFloat4("mycoVolPrevGrid", P[4]!, P[5]!, P[6]!, P[7]!); // the history lies as last frame's grid laid it
         effect.setFloatArray4("mycoVolPrevView", P.subarray(8, 20));
         effect.setFloat4("mycoVolPrevProj", P[20]!, P[21]!, P[22]!, P[23]!);
         effect.setFloat4("mycoVolPrevProj2", P[24]!, P[25]!, P[26]!, P[27]!);
         context.setTextureSamplingMode(temporal, Constants.TEXTURE_BILINEAR_SAMPLINGMODE); // the read side
         context.bindTextureHandle(effect, "mycoVolCurrent", lit);
         context.bindTextureHandle(effect, "mycoVolHistory", temporal);
-      });
+      }, undefined, null, view.atlasRegion);
       input = temporal;
     }
     // Pass 3 (ADR 0792, WebGPU): one compute invocation per column, front to back. Its input lives to the task's end
@@ -887,7 +944,7 @@ class VolumetricFogTask extends FrameGraphTask {
         p.updateFloat4("proj2", L[24]!, L[25]!, L[26]!, L[27]!);
         p.update();
         integrate.shader.setInternalTexture("scanIn", source);
-        const [x, y] = view.layout.grid;
+        const [x, y] = view.grid; // this frame's columns (ADR 0821 gap 34)
         integrate.shader.dispatch(Math.ceil(x / 8), Math.ceil(y / 8), 1);
       });
       return;
@@ -904,7 +961,7 @@ class VolumetricFogTask extends FrameGraphTask {
         effect.setFloat4("mycoVolScan", offset, s === 0 ? 1 : 0, 0, 0);
         context.bindTextureHandle(effect, "mycoVolScanIn", source);
         if (last) context.setTextureSamplingMode(target, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
-      });
+      }, undefined, null, view.atlasRegion);
     }
   }
 

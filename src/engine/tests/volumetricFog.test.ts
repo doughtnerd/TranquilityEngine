@@ -39,6 +39,7 @@ const GRID: FroxelGrid = [4, 2, 8];
 const [X, Y, Z] = GRID;
 const ATLAS = froxelAtlas(GRID);
 const [TILES_X, TILES_Y] = tileCounts(GRID);
+const CELLS = gpuCellsSize(GRID);
 
 /** A camera at `eye` looking along `forward`, packed as `BabylonVolumetricView.prepare` packs it, plus its matrices. */
 function camera(eye: V = [1, 2, 3], forward: V = [0, 0, 1], distance = 40) {
@@ -56,6 +57,7 @@ function camera(eye: V = [1, 2, 3], forward: V = [0, 0, 1], distance = 40) {
     mycoVolView: split(rows),
     mycoVolProj: p,
     mycoVolProj2: q,
+    mycoVolAtlas: [ATLAS.width, ATLAS.height, CELLS.width, CELLS.height], // the textures, sized for this grid
     mycoVolInvView: split(inv),
   };
   return { eye, view, proj, start, end, uniforms, p, q };
@@ -591,7 +593,7 @@ describe("the GPU systems' cells (ADR 0750)", () => {
     gpuInfo[2] = [0, 0, 0, 1e9]; // the second system
     gpuInfo[3] = [slots, slots, 0, 0];
     const size = gpuCellsSize(grid);
-    const uniforms = { ...cam.uniforms, mycoVolInfo: [1, grid[2], cam.start, cam.end], mycoVolGrid: [grid[0], grid[1], 8, 4], mycoVolGpuInfo: gpuInfo };
+    const uniforms = { ...cam.uniforms, mycoVolInfo: [1, grid[2], cam.start, cam.end], mycoVolGrid: [grid[0], grid[1], 8, 4], mycoVolAtlas: [grid[0] * 8, grid[1] * 4, size.width, size.height], mycoVolGpuInfo: gpuInfo };
     const at = VOLUMETRIC_PASSES.cells.source.js({ uniforms, textures: { mycoVolGpu0: ZERO, mycoVolGpu1: texture.sample, mycoVolGpu2: ZERO, mycoVolGpu3: ZERO } }).fn("mycoVolCellsAt");
     const [tilesX, tilesY] = tileCounts(grid);
     // ADR 0771: a tile's texels side by side across, a row per tile row, depth cell and system down.
@@ -643,6 +645,7 @@ describe("the temporal blend (ADR 0675)", () => {
       uniforms: {
         ...cam.uniforms,
         mycoVolPrevInfo: p ? [1, Z, p.mycoVolInfo[2]!, p.mycoVolInfo[3]!] : [0, Z, 0.1, 40],
+        mycoVolPrevGrid: cam.uniforms.mycoVolGrid,
         mycoVolPrevView: p ? p.mycoVolView : cam.uniforms.mycoVolView,
         mycoVolPrevProj: p ? p.mycoVolProj : cam.uniforms.mycoVolProj,
         mycoVolPrevProj2: p ? p.mycoVolProj2 : cam.uniforms.mycoVolProj2,
@@ -683,13 +686,30 @@ describe("the temporal blend (ADR 0675)", () => {
     for (let k = 0; k < Z; k++) for (let i = 0; i < X; i++) for (let j = 0; j < Y; j++) atlas.put(i, j, k, [k, 0, 0, 0]);
     const p = prev.uniforms;
     const out = VOLUMETRIC_PASSES.temporal.source.js({
-      uniforms: { ...cam.uniforms, mycoVolPrevInfo: [1, Z, p.mycoVolInfo[2]!, p.mycoVolInfo[3]!], mycoVolPrevView: p.mycoVolView, mycoVolPrevProj: p.mycoVolProj, mycoVolPrevProj2: p.mycoVolProj2 },
+      uniforms: { ...cam.uniforms, mycoVolPrevInfo: [1, Z, p.mycoVolInfo[2]!, p.mycoVolInfo[3]!], mycoVolPrevGrid: p.mycoVolGrid, mycoVolPrevView: p.mycoVolView, mycoVolPrevProj: p.mycoVolProj, mycoVolPrevProj2: p.mycoVolProj2 },
       textures: { mycoVolCurrent: current([0, 0, 0, 0], 1, 1, 4, [0, 0, 0, 0], [Z, 0, 0, 0]), mycoVolHistory: atlas.sample },
     }).fn("mycoVolTemporalAt")(atlas.uv(1, 1, 4)) as V;
     // The froxel centre's depth from the previous eye, as a slice coordinate, less half a slice (texel centres).
     const w = sliceOf(sliceDepth(4.5, Z, cam.start, cam.end) + 2, Z, prev.start, prev.end) - 0.5;
     expect(out[0]! / 0.9).toBeCloseTo(w, 1);
     expect(out[0]! / 0.9).toBeGreaterThan(4);
+  });
+
+  it("reads the history where last frame's grid laid it, when that frame drew at another size (ADR 0821 gap 34)", () => {
+    const cam = camera();
+    // Last frame drew at half the size: half the columns and rows, laid out from the atlas's first texel. Each of its
+    // slices holds its index; the rest of the atlas, which that frame never wrote, holds 99.
+    const [px, py] = [X / 2, Y / 2];
+    const history = new Texels(ATLAS.width, ATLAS.height);
+    for (let y = 0; y < ATLAS.height; y++) for (let x = 0; x < ATLAS.width; x++) history.set(x, y, [99, 0, 0, 0]);
+    for (let k = 0; k < Z; k++) for (let j = 0; j < py; j++) for (let i = 0; i < px; i++) history.set((k % ATLAS.tilesX) * px + i, Math.floor(k / ATLAS.tilesX) * py + j, [k, 0, 0, 0]);
+    const u = cam.uniforms;
+    const out = VOLUMETRIC_PASSES.temporal.source.js({
+      uniforms: { ...u, mycoVolPrevInfo: u.mycoVolInfo, mycoVolPrevGrid: [px, py, ATLAS.tilesX, ATLAS.tilesY], mycoVolPrevView: u.mycoVolView, mycoVolPrevProj: u.mycoVolProj, mycoVolPrevProj2: u.mycoVolProj2 },
+      textures: { mycoVolCurrent: current([0, 0, 0, 0], 1, 1, 4, [0, 0, 0, 0], [Z, 0, 0, 0]), mycoVolHistory: history.sample },
+    }).fn("mycoVolTemporalAt")(new Atlas().uv(1, 1, 4)) as V;
+    // A still camera: the froxel's own slice, found in last frame's smaller tiles.
+    expect(out[0]! / 0.9).toBeCloseTo(4, 3);
   });
 });
 
@@ -792,13 +812,35 @@ describe("the integrated lookup (ADR 0675)", () => {
   it("finds a slice's tile when the division by the tiles across rounds just below a whole number", () => {
     const tiles = { x: 12, y: 11 };
     const grid = [10, 6, tiles.x, tiles.y];
-    const atlasUv = FROXEL_LOOKUP.js({ uniforms: { ...cam.uniforms, mycoVolGrid: grid } }).fn("mycoFroxelAtlasUv") as (uv: V, k: number, g: V) => V;
+    const atlasUv = FROXEL_LOOKUP.js({ uniforms: { ...cam.uniforms, mycoVolGrid: grid } }).fn("mycoFroxelAtlasUv") as (uv: V, k: number, g: V, atlas: V) => V;
+    const atlas = [grid[0]! * tiles.x, grid[1]! * tiles.y, 1, 1];
     for (let k = 0; k < 128; k++) {
       for (const slice of [k, k * (1 - 1e-7)]) {
-        const [u, v] = atlasUv([0.5, 0.5], slice, grid);
+        const [u, v] = atlasUv([0.5, 0.5], slice, grid, atlas);
         expect([Math.floor(u! * tiles.x), Math.floor(v! * tiles.y)], `slice ${slice}`).toEqual([k % tiles.x, Math.floor(k / tiles.x)]);
       }
     }
+  });
+
+  it("finds a frame's smaller grid from the first texels of an atlas sized for a larger one (ADR 0821 gap 34)", () => {
+    // The textures are sized for 240 × 135 columns and rows (1080p, High); dynamic resolution draws this frame at half.
+    const tiles = { x: 12, y: 11 };
+    const atlas = [240 * tiles.x, 135 * tiles.y, 1, 1];
+    const grid = [120, 68, tiles.x, tiles.y];
+    const atlasUv = FROXEL_LOOKUP.js({ uniforms: { ...cam.uniforms, mycoVolGrid: grid } }).fn("mycoFroxelAtlasUv") as (uv: V, k: number, g: V, atlas: V) => V;
+    for (const k of [0, 5, 12, 77, 127]) {
+      const [u, v] = atlasUv([0.25, 0.75], k, grid, atlas);
+      // Slice k's tile is the frame's grid in size, and the screen position lies within it as in a full grid.
+      expect(u! * atlas[0]!).toBeCloseTo((k % tiles.x) * 120 + 0.25 * 120, 6);
+      expect(v! * atlas[1]!).toBeCloseTo(Math.floor(k / tiles.x) * 68 + 0.75 * 68, 6);
+    }
+    // Taps stay half a texel inside the tile, so the bilinear filter never reads a neighbour's froxels.
+    const [u0, v0] = atlasUv([0, 0], 13, grid, atlas);
+    expect(u0! * atlas[0]!).toBeCloseTo(120 + 0.5, 6);
+    expect(v0! * atlas[1]!).toBeCloseTo(68 + 0.5, 6);
+    const [u1, v1] = atlasUv([1, 1], 13, grid, atlas);
+    expect(u1! * atlas[0]!).toBeCloseTo(2 * 120 - 0.5, 6);
+    expect(v1! * atlas[1]!).toBeCloseTo(2 * 68 - 0.5, 6);
   });
 });
 
@@ -1043,6 +1085,57 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     } finally {
       setVolumetricFog(scene, null);
       scene.dispose();
+      engine.dispose();
+    }
+  });
+
+  it("gives a frame drawn smaller its own grid within the textures, and the history last frame's (ADR 0821 gap 34)", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { FrameGraph } = await import("@babylonjs/core/FrameGraph/frameGraph.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { BabylonVolumetricView, setVolumetricFog } = await import("../render/babylon/volumetricFog");
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    try {
+      const camera = new TargetCamera("c", Vector3.Zero(), scene);
+      setVolumetricFog(scene, settings(true)); // 16 pixels a froxel
+      // The textures are sized for 1536 × 864: 96 × 54 columns and rows, 32 slices in 6 × 6 tiles.
+      const view = new BabylonVolumetricView(new FrameGraph(scene), scene, camera, 0, { grid: [96, 54, 32], temporal: true, shadow: "none", media: "test" }, null);
+      const grid = () => Array.from(view.frame.lookup.subarray(4, 8));
+      const sizes = () => Array.from(view.frame.lookup.subarray(28, 32));
+      const cells = gpuCellsSize([96, 54, 32]);
+      view.prepare(null, false, { width: 1536, height: 864 });
+      expect(grid()).toEqual([96, 54, 6, 6]);
+      expect(sizes()).toEqual([96 * 6, 54 * 6, cells.width, cells.height]);
+      expect([view.atlasRegion.width, view.atlasRegion.height, view.cellsRegion.width, view.cellsRegion.height]).toEqual([1, 1, 1, 1]);
+      // Dynamic resolution draws the next frame at half: a quarter of the froxels, in the textures' first texels.
+      view.prepare(null, false, { width: 768, height: 432 });
+      expect([...view.grid]).toEqual([48, 27, 32]);
+      expect(grid()).toEqual([48, 27, 6, 6]);
+      expect(sizes()).toEqual([96 * 6, 54 * 6, cells.width, cells.height]); // the textures don't change
+      // The passes draw that part alone (a share Babylon floors to its whole texels).
+      expect(Math.floor(view.atlasRegion.width * 96 * 6)).toBe(48 * 6);
+      expect(Math.floor(view.atlasRegion.height * 54 * 6)).toBe(27 * 6);
+      const part = gpuCellsSize([48, 27, 32]);
+      expect(Math.floor(view.cellsRegion.width * cells.width)).toBe(part.width);
+      expect(Math.floor(view.cellsRegion.height * cells.height)).toBe(part.height);
+      // The sphere tiles are indexed by the frame's tiles across; the many-lights volume takes the frame's grid.
+      expect(view.frame.lightInfo[1]).toBe(Math.ceil(48 / 8));
+      expect([view.manyLightsGrid.columns, view.manyLightsGrid.rows, view.manyLightsGrid.slices]).toEqual([48, 27, 32]);
+      // The history was laid out by the frame before: the temporal pass reads it with that grid, and still blends.
+      expect(Array.from(view.frame.prev.subarray(4, 8))).toEqual([96, 54, 6, 6]);
+      expect(view.frame.prevValid).toBe(true);
+      // Back up, and never past what the textures hold; without a size, the layout's grid.
+      view.prepare(null, false, { width: 4000, height: 3000 });
+      expect(grid()).toEqual([96, 54, 6, 6]);
+      expect(Array.from(view.frame.prev.subarray(4, 8))).toEqual([48, 27, 6, 6]);
+      view.prepare(null, false, { width: 768, height: 432 });
+      view.prepare(null);
+      expect(grid()).toEqual([96, 54, 6, 6]);
+      expect(view.atlasRegion.width).toBe(1);
+      view.dispose();
+    } finally {
       engine.dispose();
     }
   });

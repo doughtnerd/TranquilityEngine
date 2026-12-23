@@ -18,6 +18,7 @@ import {
   cellJitter,
   froxelAtlas,
   froxelGridFor,
+  froxelViewGrid,
   froxelQuality,
   gpuCellsSize,
   halton,
@@ -70,6 +71,34 @@ describe("the froxel grid (ADR 0675)", () => {
     expect(froxelAtlas(grid(2560, 1440, "medium"))).toEqual({ tilesX: 10, tilesY: 10, width: 2140, height: 1200 });
     // A tiny or empty view still has a froxel.
     expect(froxelGridFor({ width: 0, height: 0 }, { pixels: 8, slices: 16 })).toEqual([1, 1, 16]);
+  });
+
+  it("gives a frame drawn smaller than its targets the froxels its pixels make, within the grid the textures are sized for (ADR 0821 gap 34)", () => {
+    const high = froxelQuality("high")!;
+    const resource = froxelGridFor({ width: 1920, height: 1080 }, high);
+    const out: [number, number, number] = [0, 0, 0];
+    // At the size the textures were made for: the same grid.
+    expect(froxelViewGrid(resource, { width: 1920, height: 1080 }, high, out)).toEqual([240, 135, 128]);
+    // Dynamic resolution at half: a quarter of the columns × rows, every slice.
+    expect(froxelViewGrid(resource, { width: 960, height: 540 }, high, out)).toEqual([120, 68, 128]);
+    expect(froxelViewGrid(resource, { width: 1344, height: 756 }, high, out)).toEqual([168, 95, 128]);
+    // Written into the array handed over (it runs every frame).
+    expect(froxelViewGrid(resource, { width: 960, height: 540 }, high, out)).toBe(out);
+    // Never more than the textures hold, whatever the size; never less than a froxel.
+    expect(froxelViewGrid(resource, { width: 3840, height: 2160 }, high, out)).toEqual([240, 135, 128]);
+    expect(froxelViewGrid(resource, { width: 0, height: 0 }, high, out)).toEqual([1, 1, 128]);
+    // A grid whose froxels grew to fit its textures: a smaller frame's froxels are the quality's again, up to that grid.
+    const tight = froxelGridFor({ width: 7680, height: 4320 }, high);
+    expect(froxelViewGrid(tight, { width: 7680, height: 4320 }, high, out)).toEqual([...tight]);
+    expect(froxelViewGrid(tight, { width: 1920, height: 1080 }, high, out)).toEqual([240, 135, 128]);
+    // Every texture a smaller grid sizes fits within the larger one's.
+    for (const [w, h] of [[960, 540], [1344, 756], [1919, 1079], [8, 8]]) {
+      const g = froxelViewGrid(resource, { width: w!, height: h! }, high, [0, 0, 0]);
+      expect(froxelAtlas(g).width).toBeLessThanOrEqual(froxelAtlas(resource).width);
+      expect(froxelAtlas(g).height).toBeLessThanOrEqual(froxelAtlas(resource).height);
+      expect(gpuCellsSize(g).width).toBeLessThanOrEqual(gpuCellsSize(resource).width);
+      expect(gpuCellsSize(g).height).toBeLessThanOrEqual(gpuCellsSize(resource).height);
+    }
   });
 
   it("grows the froxels until every texture the grid sizes fits the GPU's limit (ADR 0771)", () => {

@@ -92,7 +92,7 @@ describe("height fog (ADR 0110)", () => {
     expect(source.text("glsl")).toContain("uniform vec4 mycoHeightFogColor;");
     expect(source.text("glsl")).toContain("vec3 mycoApplyHeightFog(vec3 c, vec3 p, vec3 eye) {");
     // With the fog volumes (ADR 0672) and volumetric fog's lookup (ADR 0675).
-    expect(uniforms).toEqual(["mycoHeightFog", "mycoHeightFogColor", "mycoHeightFogSun", "mycoHeightFogSunDir", "mycoFogVolumeInfo", "mycoFogVolumes", "mycoVolInfo", "mycoVolGrid", "mycoVolView", "mycoVolProj", "mycoVolProj2"]);
+    expect(uniforms).toEqual(["mycoHeightFog", "mycoHeightFogColor", "mycoHeightFogSun", "mycoHeightFogSunDir", "mycoFogVolumeInfo", "mycoFogVolumes", "mycoVolInfo", "mycoVolGrid", "mycoVolView", "mycoVolProj", "mycoVolProj2", "mycoVolAtlas"]);
   });
 
   it("compiles in only where the scene has it and the mesh takes fog", async () => {
