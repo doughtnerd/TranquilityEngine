@@ -20,6 +20,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultGraphics } from "../core/graphics";
 import { Graphics } from "../render/Graphics";
 import { cutoutPlugin, setCutout } from "../render/babylon/cutout";
+import { createGraphMaterial, type GraphShared } from "../render/babylon/graphMaterial";
+import { hairPlugin, setHair } from "../render/babylon/hairMaterial";
+import { MycoImpostorPlugin } from "../render/babylon/impostorMaterial";
+import { DEFAULT_SKIN_PARAMS, setSkin, subsurfaceFrame } from "../render/babylon/skinMaterial";
+import type { CompiledShaderGraph } from "../render/shaderGraph/compile";
+import type { ModelImpostor } from "../scene/lod/types";
 import { pbr } from "../render/babylon/enginePbr";
 import { lightmapTextures, markTerrainLightmapSource, WARM_LIGHTMAP_ATLASES } from "../render/babylon/lightmapPlugin";
 import { MycoMaterialPlugin } from "../render/babylon/mycoMaterialPlugin";
@@ -77,6 +83,8 @@ function shader(values: Record<string, number>, defines = "#define FOG", texture
     setColor3: (n: string, c: Color3) => write(n, [c.r, c.g, c.b]),
     setColor4: (n: string, c: Color3, a: number) => write(n, [c.r, c.g, c.b, a]),
     setFloat4: (n: string, ...v: number[]) => write(n, v),
+    setFloat3: (n: string, ...v: number[]) => write(n, v),
+    setFloat2: (n: string, ...v: number[]) => write(n, v),
     setFloat: (n: string, v: number) => write(n, [v]),
     setMatrix: (n: string, m: Matrix) => write(n, [...m.asArray()]),
     // What WebGPU's does: the texture goes to the material context of the draw being bound.
@@ -469,6 +477,145 @@ describe("kept materials (ADR 0735)", () => {
     expect(q.binds).toBe(2);
     expect(q.read(1, "mycoLightmapTerrainST", 4)).toEqual([0.5, 0.5, 0.5, 0]);
     expect([q.read(1, "vAlbedoColor"), q.read(2, "vAlbedoColor"), q.read(2, "mycoLightmapTerrainST", 4)]).toEqual([[0, 1, 0], [0, 0, 1], st[2]]);
+  });
+
+  /** Runs `test` with the view's block also holding `values`, as a shader that declares them has it. */
+  const withView = (values: Record<string, number>, test: (next: (...things: Thing[]) => ReturnType<typeof pass>) => void) => {
+    Graphics._apply("High"); // TAA: hashed alpha tests
+    Object.assign(VIEW, values);
+    try {
+      viewBlock = blockOf("viewValues", VIEW);
+      // A frame of the scene between passes, as `Scene.render` counts them.
+      const frames = scene as unknown as { _frameId: number };
+      test((...things) => {
+        frames._frameId++;
+        return pass(...things);
+      });
+    } finally {
+      for (const name of Object.keys(values)) delete VIEW[name];
+      Graphics._configure(defaultGraphics());
+      Graphics._apply("High");
+    }
+  };
+  const isViewValue = (name: string) => (WebGPUShaderProcessor as unknown as { MycoIsViewValue: (name: string) => boolean }).MycoIsViewValue(name);
+
+  /** A hand-made compiled graph with a colour, a number and a texture slot, named as a shader asset names them. */
+  const graph = (): CompiledShaderGraph =>
+    ({
+      language: "wgsl",
+      target: "lit",
+      surface: "opaque",
+      doubleSided: false,
+      vertex: { declarations: "", body: "", offset: null, varyings: "" },
+      fragment: { declarations: "var Screen: texture_2d<f32>;\nvar ScreenSampler: sampler;", body: "", baseColor: "uniforms.Tint.rgb", alpha: "1.0", metalness: "0.0", roughness: "0.5", emission: "vec3f(0.0)", normal: null, physical: null, alphaClip: null },
+      uniforms: [
+        { name: "Tint", type: "vec4", property: "Tint", propertyType: "color", value: "#ff0000" },
+        { name: "Speed", type: "float", property: "Speed", propertyType: "float", value: 2 },
+        { name: "Screen", type: "sampler2D", value: "" },
+      ],
+      problems: [],
+      nodeProblems: {},
+      portTypes: {},
+      dynamicTypes: {},
+      dependencies: [],
+      usesShaderLevel: false,
+      key: "kept",
+    }) as unknown as CompiledShaderGraph;
+
+  it("keeps a graph material's draws: its properties are the material's by its plugin's word, and the time is the view's (ADR 0821, gap 27)", () => {
+    expect(["uMycoTime", "uMycoResolution", "uMycoMainLightDir", "uMycoMainLightColor"].map(isViewValue)).toEqual([true, true, true, true]);
+    withView({ uMycoTime: 1, uMycoResolution: 2, uMycoMainLightDir: 3, uMycoMainLightColor: 3 }, (next) => {
+      const shared: GraphShared = { time: 1, resolution: [640, 360] };
+      const s = shader({ ...VALUES, Tint: 4, Speed: 1 }, "#define FOG\n#define MYCO_GRAPH_kept", ["Screen"]);
+      const made = (name: string, speed: number) => {
+        const t = thing(s, name);
+        const g = createGraphMaterial(scene, name, graph(), { Speed: speed }, shared, () => Promise.reject(new Error("no textures in tests")));
+        t.mesh.material = g.material;
+        t.material = g.material;
+        t.mesh.subMeshes[0]!.setEffect(s.effect, { METALLICWORKFLOW: true } as unknown as MaterialDefines);
+        return { ...t, graph: g };
+      };
+      const a = made("a", 2), b = made("b", 3), c = made("c", 4);
+      for (let i = 0; i < 4; i++) next(a, b, c);
+      shared.time = 5;
+      const p = next(a, b, c);
+      expect(p.binds).toBe(1);
+      expect([p.read(0, "Speed", 1), p.read(1, "Speed", 1), p.read(2, "Speed", 1)]).toEqual([[2], [3], [4]]);
+      // The time moved on: the view's first draw wrote it, and the draws that kept their values read it.
+      expect([p.read(0, "uMycoTime", 1), p.read(1, "uMycoTime", 1), p.read(2, "uMycoTime", 1)]).toEqual([[5], [5], [5]]);
+      expect(p.read(2, "uMycoResolution", 2)).toEqual([640, 360]);
+      // A property of one material changes: that draw is bound again, with the view's first.
+      b.graph.setProperties({ Speed: 7 });
+      const q = next(a, b, c);
+      expect(q.binds).toBe(2);
+      expect([q.read(0, "Speed", 1), q.read(1, "Speed", 1), q.read(2, "Speed", 1)]).toEqual([[2], [7], [4]]);
+      expect(next(a, b, c).binds).toBe(1);
+    });
+  });
+
+  it("keeps hair draws under TAA: the hashed test's salt is the view's, and a hair setting is the material's (ADR 0821, gap 27)", () => {
+    expect(isViewValue("mycoHairTick")).toBe(true);
+    withView({ mycoHairTick: 4 }, (next) => {
+      const s = shader({ ...VALUES, mycoHairLobes: 4, mycoHairParams: 4, mycoHairRim: 4 });
+      const a = thing(s), b = thing(s), c = thing(s);
+      const params = { primaryShift: -0.1, secondaryShift: 0.1, primaryRoughness: 0.3, secondaryRoughness: 0.5, transmission: 0.5, alphaCutoff: 0.5, rimTint: [1, 1, 1] as [number, number, number] };
+      for (const t of [a, b, c]) {
+        setHair(t.material, params);
+        hairPlugin(t.material)!.prepareDefines({} as never); // what compiling the shader does: the plugin notes its alpha test
+      }
+      for (let i = 0; i < 4; i++) next(a, b, c);
+      const p = next(a, b, c);
+      expect(p.binds).toBe(1);
+      const salt = scene.getFrameId() % 256;
+      expect([p.read(0, "mycoHairTick", 1), p.read(1, "mycoHairTick", 1), p.read(2, "mycoHairTick", 1)]).toEqual([[salt], [salt], [salt]]);
+      expect(p.read(2, "mycoHairParams", 4)).toEqual([0.5, 0.5, 0, 0]); // nothing of the frame among the material's values
+      setHair(c.material, { ...params, transmission: 0.25 });
+      const q = next(a, b, c);
+      expect(q.binds).toBe(2);
+      expect(q.read(2, "mycoHairParams", 4)).toEqual([0.25, 0.5, 0, 0]);
+      expect(q.read(1, "mycoHairTick", 1)).toEqual([(salt + 1) % 256]);
+    });
+  });
+
+  it("keeps impostor draws: the dither's index is the view's (ADR 0821, gap 27)", () => {
+    expect(isViewValue("mycoImpostorTick")).toBe(true);
+    withView({ mycoImpostorTick: 4 }, (next) => {
+      const s = shader({ ...VALUES, mycoImpostorA: 4, mycoImpostorB: 4 }, "#define FOG", ["mycoImpostorColor", "mycoImpostorNormal"]);
+      const a = thing(s), b = thing(s);
+      const atlas = (name: string) => {
+        const t = new BaseTexture(scene);
+        t.name = name;
+        return t;
+      };
+      const impostor = (radius: number) => ({ center: [0, 1, 0], radius, frames: 8, resolution: 1024, layout: "hemisphere" }) as unknown as ModelImpostor;
+      new MycoImpostorPlugin(a.material, impostor(2), atlas("a colour"), atlas("a normal"));
+      new MycoImpostorPlugin(b.material, impostor(3), atlas("b colour"), atlas("b normal"));
+      for (let i = 0; i < 4; i++) next(a, b);
+      const p = next(a, b);
+      expect(p.binds).toBe(1);
+      const index = scene.getFrameId() % 64;
+      expect([p.read(0, "mycoImpostorTick", 1), p.read(1, "mycoImpostorTick", 1)]).toEqual([[index], [index]]);
+      expect([p.read(0, "mycoImpostorA", 4), p.read(1, "mycoImpostorA", 4)]).toEqual([[0, 1, 0, 2], [0, 1, 0, 3]]);
+      expect(p.read(1, "mycoImpostorB", 4)).toEqual([8, 128, 1, 0]);
+    });
+  });
+
+  it("keeps a skin draw in a plain material's view, and tells the subsurface pass that skin drew (ADR 0821, gap 27)", () => {
+    // Skin's shader: its defines are the material's alone, so a wall's draw leads the view for it.
+    const skin = shader({ ...VALUES, mycoSkinScatter: 4, mycoSkinLobes: 4, mycoSssParams: 4 }, "#define FOG\n#define MYCO_SKIN\n#define MYCO_SKIN_DUAL\n#define MYCO_SSS_POWER\n#define MYCO_SSS_THICK");
+    const wall = thing(shader(VALUES)), face = thing(skin);
+    setSkin(face.material, { ...DEFAULT_SKIN_PARAMS, scatteringColor: [...DEFAULT_SKIN_PARAMS.scatteringColor] });
+    const frames = scene as unknown as { _frameId: number };
+    const next = () => {
+      frames._frameId++;
+      return pass(wall, face);
+    };
+    for (let i = 0; i < 4; i++) next();
+    // The wall leads the view and is bound; the face keeps its values, and the pass still hears of it.
+    expect(next().binds).toBe(1);
+    expect(subsurfaceFrame(scene, "high")?.drawn).toBe(true);
+    frames._frameId++; // a frame nothing of skin drew in
+    expect(subsurfaceFrame(scene, "high")?.drawn).toBe(false);
   });
 
   it("always binds a shader with a value it doesn't know", () => {

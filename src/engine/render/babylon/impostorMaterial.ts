@@ -183,7 +183,7 @@ function fragmentBegin(language: "wgsl" | "glsl"): string {
     // Coverage dithered against interleaved gradient noise that moves each frame, as Unreal's impostors mask with
     // DitherTemporalAA: a canopy covering 60 % of a texel draws 60 % of its pixels, which TAA blends, where a fixed
     // half cutoff would draw all or none and a far canopy would close up.
-    `if (mycoCol.a <= fract(52.9829189 * fract(dot(${g.fragCoord} + 5.588238 * ${B}.w, ${g.v2}(0.06711056, 0.00583715))))) { discard; }`,
+    `if (mycoCol.a <= fract(52.9829189 * fract(dot(${g.fragCoord} + 5.588238 * ${g.uni("mycoImpostorTick")}.x, ${g.v2}(0.06711056, 0.00583715))))) { discard; }`,
     // The colour atlas holds sRGB: linear for lighting.
     `mycoImpAlbedo = pow(max(mycoCol.rgb / mycoCol.a, ${g.v3}(0.0)), ${g.v3}(2.2));`,
     `mycoImpNormalW = normalize(${g.in("vImpX")} * mycoNrm.x + ${g.in("vImpY")} * mycoNrm.y + ${g.in("vImpZ")} * mycoNrm.z + ${g.v3}(1e-6));`,
@@ -250,6 +250,8 @@ export class MycoImpostorPlugin extends MycoMaterialPlugin {
       ubo: [
         { name: "mycoImpostorA", size: 4, type: "vec4" },
         { name: "mycoImpostorB", size: 4, type: "vec4" },
+        // The dither's index, new each frame: a value of the view, not of the material (`viewValues.ts`).
+        { name: "mycoImpostorTick", size: 4, type: "vec4" },
       ],
       vertex: "",
       fragment: "",
@@ -258,9 +260,23 @@ export class MycoImpostorPlugin extends MycoMaterialPlugin {
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine): void {
     const i = this.impostor;
     ubo.updateFloat4("mycoImpostorA", i.center[0], i.center[1], i.center[2], i.radius);
-    ubo.updateFloat4("mycoImpostorB", i.frames, Math.floor(i.resolution / i.frames), i.layout === "hemisphere" ? 1 : 0, scene.getFrameId() % 64);
+    ubo.updateFloat4("mycoImpostorB", i.frames, Math.floor(i.resolution / i.frames), i.layout === "hemisphere" ? 1 : 0, 0);
+    ubo.updateFloat4("mycoImpostorTick", scene.getFrameId() % 64, 0, 0, 0);
     ubo.setTexture(COLOR, this.color);
     ubo.setTexture(NORMAL, this.normal);
+  }
+  /** ADR 0735: what a bind reads of the impostor. The dither's index isn't here: it is the view's, new each frame. */
+  override keptValues(put: (value: unknown) => void): void {
+    const i = this.impostor;
+    put(i.center[0]);
+    put(i.center[1]);
+    put(i.center[2]);
+    put(i.radius);
+    put(i.frames);
+    put(i.resolution);
+    put(i.layout);
+    put(this.color._texture);
+    put(this.normal._texture);
   }
   override getActiveTextures(active: BaseTexture[]): void {
     active.push(this.color, this.normal);

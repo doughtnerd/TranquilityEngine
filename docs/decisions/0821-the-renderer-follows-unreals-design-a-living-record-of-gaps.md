@@ -60,6 +60,7 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 24 | The terrain casts into the virtual shadow maps through page draws (ADR 0782 §4's Babylon path, as its surface is lifted in the vertex shader), which draw every such caster again every frame under a cap of 128 draws. Its patches need many times that, so a frame draws the cap's worth in turn and a page holds the terrain's shadow on some frames only: on Cinematic's title all of the frame's page draws are the terrain's, 122 a frame, 9.2 million triangles and 4.8 ms of the page's thread | A virtual shadow map page keeps what was drawn into it. Still geometry, the landscape included, is drawn into a page when the page is made and again only when something in it changes; only what moves, or a material that offsets its vertices with time within its offset distance, is drawn each frame (cached pages, the static and dynamic pools) | Closed (ADR 0823): a terrain's meshes are marked as a heightfield's and the virtual shadow raster lifts their vertices itself, so its patches are still casters kept in the static pool, each boxed by its own height range. Measured on the owner's machine: Cinematic's title 122 → 0 page draws a frame, 15.5 → 6.3 million triangles the CPU asks for, frame median 35 → 30 ms. Seen in Edge: the title view's hill casts its shadow across the plain, which the page draws never showed |
 | 25 | A draw that is last frame's is played back without Babylon's bind (ADR 0735, 0737), but two kinds never were. A cut-out material's edge reads `mycoCutoutParams` (the hashed edge's per-frame salt, and whether alpha covers), which the code that shares a view's values didn't know, so on every tier each cut-out draw (grass, leaves, sails, lines) was bound in full in every pass of every frame; under TAA the salt was also one of each mesh's stamped values, new each frame. The terrain's lightmap scale-offset wasn't known either, and its drawing uploaded every mesh's patches every frame whether or not the selection had changed, which told every draw of it that its instances were new. On Cinematic's title 76 of about 580 draws a frame were bound again for no change, 44 of 540 on Low | A mesh draw command is built once and cached; it is built again when the primitive, its material or its pass changes. What changes every frame for every draw (time, the temporal sample's index a dithered mask reads) is in the view's uniform buffer, written once a view; a landscape's components are cached draws like any mesh's | Closed: the cut-out edge's values are the view's (written by the view's first draw, read by the rest), the terrain's scale-offset is one of the draw's own kept values, and the terrain uploads a mesh's patches, and tells its draws and the shadow maps, only when they changed. Measured on the owner's machine: Cinematic's title 443 → 515 of about 580 draws played back, 9.9 → 7.6 ms a frame inside render passes, 394 → 239 `writeBuffer` calls; Low stays at the display's rate, 5.1 → 4.6 ms |
 | 26 | The distance field's merge plans each frame's work on the CPU, and its last step lists, for each brick merged this frame, the instances near it (ADR 0784 §2). It walked, for every instance and clipmap, every brick cell the instance's box covers inside the box the frame's bricks span, twice: once to count and once to fill. A terrain or a sea covers every cell of every clipmap (4 × 32³ at Cinematic's 256³ field), and the frame's bricks, wherever something moved or the view scrolled, span most of a clipmap: 2.6 ms a frame on Cinematic's tour and 0.6 on its title, to list a few hundred bricks | The global distance field culls objects to each clipmap's update bounds, and to a grid inside them, in compute passes: the cost follows what is updated this frame, not what exists | Closed on the CPU: one pass over the instances, each taking whichever is fewer in a clipmap, the cells its box covers or the clipmap's bricks of the frame; the pairs found are then listed by brick. The lists are the same, value for value. Measured on the owner's machine: the cull 2.6 → 0.7 ms a frame on Cinematic's tour, the plan 3.4 → 1.5, the tour's median frame 31.6 → 29.3 ms under the profiler |
+| 27 | Draws of hair, skin, eye, impostor and shader graph materials were never played back (ADR 0735, 0737). Their plugins didn't say which values a bind reads, so the materials counted as ones nothing is known about; three of them wrote a number that is new each frame into the material's own values (hair's hashed alpha salt, the impostor's dither index, a graph's time, resolution and main light); and two do something at a draw besides writing values (hair notes that its prepass drew and puts depth writes off after it, skin tells the subsurface pass that skin drew). On Cinematic's title 17 draws a frame were bound in full for that, and in any game every draw of every shader graph material | A material's uniform expressions are evaluated into its own uniform buffer when the material changes, not at a draw. Time, the frame's index and the view's size are in the view's uniform buffer, written once a view. A draw's depth-stencil state is part of its cached mesh draw command for a pass, so a pass that needs another state holds another command | Closed for all but water: each plugin states its values (`keptValues`), the per-frame numbers are the view's (`mycoHairTick`, `mycoImpostorTick`, `uMycoTime` and the rest: written by a view's first draw, read by the others), a graph plugin says which of its shader's names are its own (`owns`), and a plugin says what a draw does besides write values (`keptDraw`), which a kept draw calls and a played-back draw is checked against. Measured on the owner's machine: of those 17 draws 10 are played back and 7 are the first of a view of their own; Cinematic's title 514 → 526 of about 580 draws played back, full binds of lit materials 36 → 25 a frame |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -627,6 +628,59 @@ and the draws Babylon still makes 4.9, on the title 515 draws and 64; the distan
 0.7; post-processing 0.6), the renderer's sync 8.8 (the game's UI texture 3.2, redrawn and uploaded every frame: gap
 21; meshes 1.3; particles 1.2; water 0.9) and the game's systems 5.3.
 
+**Gap 27: the rest of gap 25's list.** After gap 25 the draws Babylon still bound in full on Cinematic's title were
+particles (about 28), each view's first draw (16) and 19 whose material has a plugin that didn't state its values:
+hair 9, skin and eyes 4, a shader graph 2, an impostor 2, water 2. A material's plugin states its values with
+`keptValues` (ADR 0735); one that doesn't makes the material one nothing is known about, bound at every draw. Three
+things stood between these plugins and that contract, each closed its own way:
+
+- **A number that is new each frame, among the material's values.** Hair's hashed alpha test, the impostor's dither
+  and a graph's time, resolution and main light were written into the material's block at every bind. They are the
+  same for every draw of a pass, so they are the view's now: `mycoHairTick`, `mycoImpostorTick` and the four `uMyco…`
+  names are in `VIEW_VALUES` (`viewValues.ts`), the patched shader processor moves them into the view's block, the
+  view's first draw writes them and the rest read them. The shaders read the tick from its own uniform
+  (`mycoHairParams.z` and `mycoImpostorB.w` are 0).
+- **Names that aren't fixed.** A graph's uniforms are named after its properties (a shader asset's are the names the
+  author gave them), so no list in `viewValues.ts` can hold them. A plugin may answer `owns(name)`: the graph plugin
+  says yes for its compiled graph's uniforms and textures, and states each one's numbers and texture in `keptValues`.
+- **A draw that does more than write values.** Hair's hard bind notes that the material drew, marks the prepass's
+  draw, and after the prepass puts depth writes off for the render pass's draw of the same mesh (ADR 0691 §3); skin's
+  notes the frame for the subsurface pass (ADR 0699). A plugin states that part as `keptDraw(subMesh, scene, engine,
+  playedBack)`, which returns the kind of draw it is in the pass being drawn. A draw that keeps its values calls it
+  (`steadyMaterials.ts`), as its hard bind does. A recorded draw holds the kind it was recorded as, and is played
+  back only while the plugin still answers that kind (`replayedDraws.ts`): the frame the prepass skips, hair's draw
+  in the render pass is the kind that writes depth again, so Babylon draws it and records it anew.
+
+Skin's thick transmission reads its mesh's lights and their shadow slots: those are among its stated values, so a
+light that comes into reach binds the draw again. Skin's `MYCO_SSS…` defines are counted as the material's own, so
+a skin draw reads a plain material's view. Eyes state their shape and maps. Water is left as it is: its waves and
+foam are new every frame and it is two draws.
+
+| Draws a frame, all passes, Cinematic's title, one session | Before | After |
+|---|---|---|
+| Played back | 514 | 526 |
+| Hair (9): played back / first of its view | 0 / 0 | 6 / 3 |
+| Skin and eyes (4): played back | 0 | 4 |
+| A shader graph (2), an impostor (2): played back / first of its view | 0 / 0 | 0 / 4 |
+| Bound in full, lit materials: no stated values / first of a view / water | 17 / 17 / 2 | 0 / 23 / 2 |
+| Particles' shader materials and the sky (they vary with the bursts on screen) | 36 | 26 |
+
+Seven of the 17 are still bound: a view is the draws of a pass whose shaders declare the same view values, and its
+first draw writes them. A hair shader declares one more than a plain material's (its tick), an impostor's another,
+a graph's four, so each is a view of its own with a first draw of its own: one hair draw in each of three passes,
+and the graph's and the impostor's only draw in each of two. Unreal's view buffer has one layout that every shader
+declares and the renderer fills once; here the layout is what each shader happens to read, and a draw fills it.
+That is the gap to take next (open questions).
+
+In CPU profiles of the title (20 s each; the one before is the profile taken after gap 26, another session of the
+same day, so the two differ by more than the fix), Babylon's `PBRBaseMaterial.bindForSubMesh` takes 2.30 → 1.88 ms a
+frame and the scene's object passes 8.62 → 8.16. Tests: a graph material's draws keep their values while the time
+moves on and one property of one material changes; hair's salt and the impostor's index reach every draw of a view
+from its first; a skin draw kept in a wall's view still tells the subsurface pass; a kept and a played-back hair draw
+get the prepass's depth state, and the frame the prepass skips the draw isn't the recorded kind; a recorded draw
+whose plugin answers another kind goes through Babylon once and is played back again. Each fails without its part
+of the change. The demo on Cinematic and Low in Edge logs no new warning or error.
+
 **The owner's run of gaps 17 to 19** (2026-12-22, the Radeon 860M): the frame rate on Low is as unstable as before
 (13 frames a second on average, 5 at worst, started on Low or switched to it), and after a switch from Cinematic to
 Low during the tour the interiors' materials compiled their probe copies as each came into view. Neither is
@@ -714,6 +768,11 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
 - Gap 25: a moving eye that changes the terrain's patches now has point and spot lights' kept faces with the
   terrain in reach drawn again (13 more draws a frame on Low's tour). A cut-out shader's view values differ from
   other shaders', so each pass has one more first draw bound in full for them.
+- Gap 27: a material plugin's contract has two more optional members (`owns`, `keptDraw`), and a plugin whose draw
+  sets engine state must state it there as well as in its hard bind, or a kept draw goes without it. Hair,
+  impostor and graph shaders each have view values of their own, so each kind adds a first draw to every pass it
+  is in. The four `uMyco…` names are view values in every WGSL shader that declares them, the sprite, particle and
+  full-screen graph materials included; those aren't lit materials and write them each draw as before.
 - Gap 20: `Graphics.frameStats` has six more fields, a public addition.
 - **Gap 22 was measured in the editor's dev build**, in the desktop app's browser pane, not in the installed editor
   or an exported game, and for typed arrays only: objects and strings weren't counted. The arrays a host is handed
@@ -765,13 +824,23 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   shader code store holds in another form.
 - Which part of the renderer's sync takes 110 ms in one frame of five on the installed editor. In the dev build the
   long frames are a world canvas's `createImageBitmap` (gap 21) and not the garbage collector's (gap 22's profile).
+- Gap 27: the first draw of each view is bound in full by Babylon to write the view's values: 23 draws a frame on
+  Cinematic's title, more with each kind of shader that reads a view value of its own (cut-out, hair, impostor,
+  graph). One layout of view values that every lit shader declares, written once a pass by the renderer and not by a
+  draw, as Unreal's view uniform buffer is, would leave none; it needs every such value declared by one plugin every
+  lit material has, and the lights', shadows' and fog's values written without a mesh.
+- Gap 27: water's draws (2) are still bound every frame, and particles' (about 28: shader materials, which the
+  replay doesn't know). A skinned or morphed mesh is never kept, whatever its material (`stampDraw`): the title's
+  characters stand still; a walking character's hair and skin are bound every frame as before. The plugins of 2D
+  and baking materials (`kernel`, `layeredQuads`, `lights2D`, `softParticles`, the impostor baker) state no values
+  and weren't looked at. Not looked at by eye side by side with the build before; not run on WebGL's GLSL.
 - Gap 26: the cull still visits every instance for every clipmap that merges a brick, with no spatial index, and
   the step before it walks every cell a moving instance covers (0.7 ms a frame on the tour); neither is on the GPU as
   Unreal's is. The 64 draws a frame Babylon still draws cost more than the 515 played back (gap 25's list).
-- Gap 25: what is still bound in full every frame on Cinematic's title: particles' shader materials (about 28 draws,
-  new values each frame; the replay knows PBR materials only), the hair, skin, water, impostor and graph plugins,
-  which don't state their values (19), and each view's first draw of a pass (16). Every draw of a shader graph
-  material is among them: the graph's time, resolution and main light are per-frame values in the material's block.
+- Gap 25: what was still bound in full every frame on Cinematic's title: particles' shader materials (about 28
+  draws, new values each frame; the replay knows PBR materials only), the hair, skin, water, impostor and graph
+  plugins, which didn't state their values (19: gap 27 closes all but water's 2), and each view's first draw of a
+  pass (16).
 - Gap 25: not tallied on Low after the fix; the MSAA edge (alpha to coverage, a per-pass value of the view now) isn't
   run in a browser, as no default tier has MSAA; a replayed draw's own cost (2.6 ms for 420 draws on Cinematic's
   title, most of it reading stamps) isn't looked into.

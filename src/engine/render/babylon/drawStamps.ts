@@ -93,7 +93,7 @@ interface Geometry {
 /** Whether light passes through `material`. */
 const beneath = (material: PBRBaseMaterial): boolean => material.subSurface.isRefractionEnabled || material.subSurface.isTranslucencyEnabled;
 
-type Plugin = Pick<MycoMaterialPlugin, "name" | "keptValues" | "bindKept">;
+export type Plugin = Pick<MycoMaterialPlugin, "name" | "keptValues" | "bindKept" | "owns" | "keptDraw">;
 /** The plugins a material draws with. */
 export const activePlugins = (material: PBRBaseMaterial): readonly Plugin[] | undefined => (material.pluginManager as unknown as { _activePlugins: Plugin[] } | undefined)?._activePlugins;
 

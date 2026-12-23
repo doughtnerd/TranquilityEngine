@@ -320,6 +320,24 @@ export class MycoEyePlugin extends MycoMaterialPlugin {
     if (this.sclera) ubo.setTexture(SCLERA_SAMPLER, this.sclera);
   }
 
+  /** ADR 0735: what a bind reads of the material. */
+  override keptValues(put: (value: unknown) => void): void {
+    const p = this.params;
+    put(this.on);
+    put(p.irisRadius);
+    put(p.irisDepth);
+    put(p.pupilScale);
+    put(p.corneaIOR);
+    put(p.limbalRingColor[0]);
+    put(p.limbalRingColor[1]);
+    put(p.limbalRingColor[2]);
+    put(p.limbalRingWidth);
+    put(this.iris);
+    put(this.iris?._texture);
+    put(this.sclera);
+    put(this.sclera?._texture);
+  }
+
   override getActiveTextures(active: BaseTexture[]): void {
     if (this.iris) active.push(this.iris);
     if (this.sclera) active.push(this.sclera);

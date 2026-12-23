@@ -29,7 +29,8 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { RenderingGroup } from "@babylonjs/core/Rendering/renderingGroup.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import { type DrawStamp, type DrawStamps, restamp, stampsOf } from "./drawStamps";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import { activePlugins, type DrawStamp, type DrawStamps, type Plugin, restamp, stampsOf } from "./drawStamps";
 import { follow, type Kept, keptDraw, useOwnValues } from "./steadyMaterials";
 import { feedInstances, readyWith, stillReady, thinVersion } from "./steadyDraws";
 import { blendedDepthPrepass } from "./queues";
@@ -144,8 +145,22 @@ interface Recorded {
   /** Each vertex buffer it reads that isn't its geometry's (a stamp covers those), and the GPU buffer it was. */
   buffers: VertexBuffer[];
   gpu: unknown[];
+  /**
+   * The material's plugins whose draws do more than write values (`keptDraw`: a note that the material drew, engine
+   * state for the draw), and the kind of draw each said this was when recorded. Null for a material with none.
+   */
+  notes: Plugin[] | null;
+  kinds: number[] | null;
 }
 const recorded = new WeakMap<object, Recorded>();
+
+/** The plugins of `material` that are told of a draw that isn't bound. */
+function notesOf(material: PBRBaseMaterial): Plugin[] | null {
+  const plugins = activePlugins(material);
+  let notes: Plugin[] | null = null;
+  if (plugins) for (let i = 0; i < plugins.length; i++) if (plugins[i]!.keptDraw) (notes ??= []).push(plugins[i]!);
+  return notes;
+}
 /** Each thin draw's `thinVersion` when last drawn: the frame after a change still writes last frame's matrices. */
 const thinDrawn = new WeakMap<object, number>();
 
@@ -240,6 +255,10 @@ function replay(subMesh: SubMesh, scene: Scene, engine: Engine): boolean {
     }
   }
 
+  // Last, since it tells the plugins the material drew: the draw must still be the kind its commands were recorded as.
+  const notes = r.notes;
+  if (notes) for (let i = 0; i < notes.length; i++) if (notes[i]!.keptDraw!(subMesh, scene, engine as unknown as AbstractEngine, true) !== r.kinds![i]) return false;
+
   const flags = r.flags;
   if (flags._isActiveIntermediate) flags._isActiveIntermediate = false;
   else flags._isActive = false;
@@ -273,6 +292,7 @@ function record(subMesh: SubMesh, engine: Engine, calls: number): void {
     const buffer = state._overrideVertexBuffers?.[name] ?? state._vertexBuffers?.[name];
     if (buffer && buffer !== geometry?._vertexBuffers[name]) buffers.push(buffer);
   }
+  const notes = notesOf(material);
   recorded.set(context, {
     bundle: context.fastBundle,
     wrapper,
@@ -292,6 +312,9 @@ function record(subMesh: SubMesh, engine: Engine, calls: number): void {
     instanced: instanced(mesh),
     buffers,
     gpu: buffers.map((b) => b.effectiveBuffer?.underlyingResource),
+    notes,
+    // Read in the pass it just drew in, where each plugin says again what its hard bind decided for that draw.
+    kinds: notes && notes.map((p) => p.keptDraw!(subMesh, material.getScene(), engine as unknown as AbstractEngine, true)),
   });
 }
 

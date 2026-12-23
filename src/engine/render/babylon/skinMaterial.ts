@@ -358,6 +358,18 @@ function bindThickRecords(ubo: UniformBuffer, scene: Scene, subMesh: SubMesh): v
   ubo.updateFloat4("mycoThickRecords1", thickRecords[4]!, thickRecords[5]!, thickRecords[6]!, thickRecords[7]!);
 }
 
+/** What `bindThickRecords` reads for `subMesh`, one `put` each (ADR 0735). */
+function thickRecordValues(put: (value: unknown) => void, subMesh: SubMesh): void {
+  const mesh = subMesh.getMesh();
+  const vsm = virtualShadowMaterialState(mesh.getScene());
+  put(!!vsm);
+  if (!vsm) return;
+  const sources = mesh.lightSources;
+  const n = Math.min(sources.length, THICK_RECORD_LIGHTS);
+  put(n);
+  for (let i = 0; i < n; i++) put(sources[i] !== vsm.sun ? vsm.forwardLight(sources[i]) : -1);
+}
+
 /** The mesh's lights with a virtual-map record uniform for thick transmission (as the virtual shadows' slots, eight). */
 const THICK_RECORD_LIGHTS = 8;
 const thickRecords = new Float32Array(THICK_RECORD_LIGHTS);
@@ -922,6 +934,39 @@ export class MycoSkinPlugin extends MycoMaterialPlugin implements SubsurfaceMemb
 
   override hardBindForSubMesh(_ubo: UniformBuffer, scene: Scene): void {
     if (this.joined) this.skin.drawnFrame = scene.getFrameId();
+  }
+
+  /** A draw that isn't bound still tells the subsurface pass that skin drew this frame (ADR 0821, gap 27). */
+  override keptDraw(_subMesh: SubMesh, scene: Scene): number {
+    if (this.joined) this.skin.drawnFrame = scene.getFrameId();
+    return 0;
+  }
+
+  /**
+   * ADR 0735: what a bind reads of the material and the mesh. Whether the tier runs the subsurface pass is here because
+   * a bind is where a change of it is noticed.
+   */
+  override keptValues(put: (value: unknown) => void, subMesh: SubMesh): void {
+    const p = this.params, row = this.row;
+    put(this.on);
+    put(this.joined);
+    put(this.compiledScattered);
+    put(this.on && this.scatters && scattered());
+    put(row[0]);
+    put(row[1]);
+    put(row[2]);
+    put(this.profileId);
+    put(p.secondaryRoughness);
+    put(p.lobeMix);
+    put(p.subsurface ? p.subsurface.mask : 1);
+    put(this.profile.diffuseShadingPower);
+    put(this.spec);
+    put(this.spec?._texture);
+    put(this.curv);
+    put(this.curv?._texture);
+    put(this.mask);
+    put(this.mask?._texture);
+    if (this.profile.transmission === "thick") thickRecordValues(put, subMesh);
   }
 
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh?: SubMesh): void {

@@ -26,11 +26,11 @@ import type { Scene } from "@babylonjs/core/scene.js";
  * itself (the virtual shadow maps', many lights' and GI's view values and textures were missing, and every draw of every
  * pass wrote its own copy each frame).
  */
-const VIEW_VALUES = /^(cameraInfo|vFog(Infos|Color)|previousViewProjection|taa_jitter|lightMatrix\d+|viewFrustumZ\d+|frustumLengths\d+|cascadeBlendFactor\d+|lightSizeUVCorrection\d+|depthCorrection\d+|penumbraDarkness\d+|myco(HeightFog|FogVolume|Vol|Cloud|ContactLights|SSAOInfo|ProbeVolumes|Overdraw|Decal|Wind|MipBias|Planar|Cookie|Vsm|ManyFroxel|SceneColorInfo|Cutout)\w*)$/;
+const VIEW_VALUES = /^(cameraInfo|vFog(Infos|Color)|previousViewProjection|taa_jitter|lightMatrix\d+|viewFrustumZ\d+|frustumLengths\d+|cascadeBlendFactor\d+|lightSizeUVCorrection\d+|depthCorrection\d+|penumbraDarkness\d+|myco(HeightFog|FogVolume|Vol|Cloud|ContactLights|SSAOInfo|ProbeVolumes|Overdraw|Decal|Wind|MipBias|Planar|Cookie|Vsm|ManyFroxel|SceneColorInfo|Cutout|HairTick|ImpostorTick)\w*|uMyco(Time|Resolution|MainLightDir|MainLightColor))$/;
 const VIEW_TEXTURES = /^(shadowTexture\d+|depthTexture\d+|areaLights\w+|lightDataTexture\d*|tileMaskTexture\d*|iesLightTexture\d*|projectionLightTexture\d*|myco(Vol|Cloud|Contact|SSAO|Froxel|PV\d|Decal|Planar|ManyLights|ManyFroxel|Cookie|Vsm|Gi|SceneColor)\w*)$/;
 /** Values and textures of the material and the mesh (`drawStamps.ts` covers them), and those of layers a steady material has off. */
-const OWN_VALUES = /^(v(Albedo|BaseWeight|BaseDiffuseRoughness|Ambient|Opacity|Emissive|Lightmap|Reflectivity|MicroSurface|Bump|Metallic|Reflectance|Reflection|Spherical|TangentSpace|Lighting|Debug|ClearCoat|Iridescence|Anisotropy|Sheen|Refraction|Thickness|Tint|Translucency|SubSurface|Diffusion|Detail|TextureRepetition)\w*|(albedo|baseWeight|baseDiffuseRoughness|ambient|opacity|emissive|lightmap|reflectivity|microSurfaceSampler|metallicReflectance|reflectance|bump|reflection|clearCoat\w*|iridescence\w*|anisotropy|sheen\w*|refraction\w*|thickness|translucency\w*|detail)Matrix|baseWeight|baseDiffuseRoughness|pointSize|clearCoatColorAtDistance|scatteringDiffusionProfile|dispersion|previousWorld|mycoTerrain[AB]|mycoLayer\d+|mycoDetail\w+|mycoGeometryTags|mycoRefraction|mycoBlend\w*|mycoLightmapTerrainST)$/;
-const OWN_TEXTURES = /^(albedo|baseWeight|baseDiffuseRoughness|ambient|opacity|emissive|lightmap|reflectivity|metallicReflectance|reflectance|microSurface|bump|reflection|reflectionLow|reflectionHigh|environmentBrdf|irradiance|clearCoat\w*|sheen\w*|iridescence\w*|anisotropy|refraction\w*|thickness|translucency\w*)?Sampler(Low|High)?$|^myco(Lightmap(Dir)?|Height|Splat\d|Albedo|Normal|BlendSampler)$/;
+const OWN_VALUES = /^(v(Albedo|BaseWeight|BaseDiffuseRoughness|Ambient|Opacity|Emissive|Lightmap|Reflectivity|MicroSurface|Bump|Metallic|Reflectance|Reflection|Spherical|TangentSpace|Lighting|Debug|ClearCoat|Iridescence|Anisotropy|Sheen|Refraction|Thickness|Tint|Translucency|SubSurface|Diffusion|Detail|TextureRepetition)\w*|(albedo|baseWeight|baseDiffuseRoughness|ambient|opacity|emissive|lightmap|reflectivity|microSurfaceSampler|metallicReflectance|reflectance|bump|reflection|clearCoat\w*|iridescence\w*|anisotropy|sheen\w*|refraction\w*|thickness|translucency\w*|detail)Matrix|baseWeight|baseDiffuseRoughness|pointSize|clearCoatColorAtDistance|scatteringDiffusionProfile|dispersion|previousWorld|mycoTerrain[AB]|mycoLayer\d+|mycoDetail\w+|mycoGeometryTags|mycoRefraction|mycoBlend\w*|mycoLightmapTerrainST|mycoHair(Lobes|Params|Rim)|mycoSkin(Scatter|Lobes)|mycoSssParams|mycoThickRecords\d|mycoImpostor[AB]|mycoEye(Shape|Limbus))$/;
+const OWN_TEXTURES = /^(albedo|baseWeight|baseDiffuseRoughness|ambient|opacity|emissive|lightmap|reflectivity|metallicReflectance|reflectance|microSurface|bump|reflection|reflectionLow|reflectionHigh|environmentBrdf|irradiance|clearCoat\w*|sheen\w*|iridescence\w*|anisotropy|refraction\w*|thickness|translucency\w*)?Sampler(Low|High)?$|^myco(Lightmap(Dir)?|Height|Splat\d|Albedo|Normal|BlendSampler|HairFlow|Skin(Lut|Specular|Curvature)|SssMaskMap|Impostor(Color|Normal)|Eye(Iris|Sclera)Map)$/;
 
 /** The view's block in a shader, and in a draw's buffers. */
 const VIEW_BLOCK = "ViewValues";
@@ -94,15 +94,26 @@ interface Plan {
 const plans = new WeakMap<Pipeline, Plan | null>();
 
 /** Defines of the material and the mesh alone. */
-const OWN_DEFINES = /^#define (MATERIALPLUGIN_|MAINUV|UV\d|SS_|SUBSURFACE|ALBEDO|GAMMA|AMBIENT|ALPHA|EMISSIVE|REFLECTIVITY|METALL|ROUGHNESS|BUMP|PARALLAX|INSTANCES|THIN_INSTANCES|TWOSIDED|VERTEX|CLEARCOAT|SHEEN|IRIDESCENCE|ANISOTROPIC|USESPHERICAL|USE_LOCAL_REFLECTIONMAP|USEGLTFLIGHTFALLOFF|USEPHYSICALLIGHTFALLOFF|SPECULARAA|MYCO_(PARALLAX|LIGHTMAP|RIBBON|LOD_FADE|SKIN|EYE|TERRAIN|SUBSURFACE|GRAPH|HAIR|WATER))/;
+const OWN_DEFINES = /^#define (MATERIALPLUGIN_|MAINUV|UV\d|SS_|SUBSURFACE|ALBEDO|GAMMA|AMBIENT|ALPHA|EMISSIVE|REFLECTIVITY|METALL|ROUGHNESS|BUMP|PARALLAX|INSTANCES|THIN_INSTANCES|TWOSIDED|VERTEX|CLEARCOAT|SHEEN|IRIDESCENCE|ANISOTROPIC|USESPHERICAL|USE_LOCAL_REFLECTIONMAP|USEGLTFLIGHTFALLOFF|USEPHYSICALLIGHTFALLOFF|SPECULARAA|MYCO_(PARALLAX|LIGHTMAP|RIBBON|LOD_FADE|SKIN|SSS|EYE|TERRAIN|SUBSURFACE|GRAPH|HAIR|WATER))/;
+
+/**
+ * The plugins of the material being bound: one whose names aren't fixed says which of the shader's are its own (`owns`:
+ * a graph's properties). A shader is its plugins' code, so every material with it gives the same answer.
+ */
+export type NamesOwned = readonly { owns?(name: string): boolean }[] | undefined;
+
+function owned(plugins: NamesOwned, name: string): boolean {
+  if (plugins) for (let i = 0; i < plugins.length; i++) if (plugins[i]!.owns?.(name)) return true;
+  return false;
+}
 
 /** The shader's plan, or null when something it binds has no known owner. */
-function planOf(effect: Effect, pipeline: Pipeline): Plan | null {
+function planOf(effect: Effect, pipeline: Pipeline, plugins: NamesOwned): Plan | null {
   const known = plans.get(pipeline);
   if (known !== undefined) return known;
   let plan: Plan | null = null;
-  const textures = pipeline.shaderProcessingContext.textureNames.filter((name) => !OWN_TEXTURES.test(name));
-  if (Object.keys(pipeline.uniformBuffer?._uniformLocations ?? {}).every((name) => OWN_VALUES.test(name)) && textures.every((name) => VIEW_TEXTURES.test(name))) {
+  const textures = pipeline.shaderProcessingContext.textureNames.filter((name) => !OWN_TEXTURES.test(name) && !owned(plugins, name));
+  if (Object.keys(pipeline.uniformBuffer?._uniformLocations ?? {}).every((name) => OWN_VALUES.test(name) || owned(plugins, name)) && textures.every((name) => VIEW_TEXTURES.test(name))) {
     const view = effect.defines
       .split("\n")
       .filter((d) => d.startsWith("#define") && !OWN_DEFINES.test(d))
@@ -177,9 +188,9 @@ function reads(gpu: Gpu, context: DrawContext, effect: Effect, owner: object | n
  * Give the draw being bound what its view's lead holds. Returns the view, or null when the draw has to be bound in full
  * (it leads, or its shader reads something of no known owner).
  */
-export function takeView(scene: Scene, mesh: Mesh, effect: Effect, gpu: Gpu, draw: DrawContext, own: MaterialContext): View | null {
+export function takeView(scene: Scene, mesh: Mesh, effect: Effect, gpu: Gpu, draw: DrawContext, own: MaterialContext, plugins?: NamesOwned): View | null {
   const pipeline = effect.getPipelineContext() as unknown as Pipeline | null;
-  const plan = pipeline && planOf(effect, pipeline);
+  const plan = pipeline && planOf(effect, pipeline, plugins);
   if (!plan) return null;
   const v = find(scene, mesh, gpu, plan, pipeline);
   if (!v || !viewHolds(v, scene, mesh, gpu)) return null;
@@ -218,9 +229,9 @@ function dropUnused(passes: Map<number, Shared[]>, frame: number): void {
 }
 
 /** The draw just bound in full has its view's values: it leads the view, unless another draw of the pass does already. */
-export function leadView(scene: Scene, mesh: Mesh, effect: Effect, gpu: Gpu, draw: DrawContext, own: MaterialContext): void {
+export function leadView(scene: Scene, mesh: Mesh, effect: Effect, gpu: Gpu, draw: DrawContext, own: MaterialContext, plugins?: NamesOwned): void {
   const pipeline = effect.getPipelineContext() as unknown as Pipeline | null;
-  const plan = pipeline && planOf(effect, pipeline);
+  const plan = pipeline && planOf(effect, pipeline, plugins);
   if (!plan) return;
   let v = find(scene, mesh, gpu, plan, pipeline);
   if (!v) {

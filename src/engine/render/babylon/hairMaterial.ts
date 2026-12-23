@@ -135,7 +135,7 @@ const mainBegin = (language: PbrLanguage): string => {
     "#ifdef ALPHATEST",
     "mycoHairCut = ALPHATESTVALUE;",
     "#if defined(MYCO_HAIR) && defined(MYCO_HAIR_HASHED)",
-    `{\n${decl} = ${g.position};\nmycoHairCut = mycoHashedCut(mycoHashedThreshold(hairP, ${g.derivative("hairP")}, ${g.uniform("mycoHairParams")}.z), ALPHATESTVALUE);\n}`,
+    `{\n${decl} = ${g.position};\nmycoHairCut = mycoHashedCut(mycoHashedThreshold(hairP, ${g.derivative("hairP")}, ${g.uniform("mycoHairTick")}.x), ALPHATESTVALUE);\n}`,
     "#endif",
     "#endif",
   ].join("\n");
@@ -406,6 +406,8 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
         { name: "mycoHairLobes", size: 4, type: "vec4" },
         { name: "mycoHairParams", size: 4, type: "vec4" },
         { name: "mycoHairRim", size: 4, type: "vec4" },
+        // The hashed test's salt, new each frame: a value of the view, not of the material (`viewValues.ts`).
+        { name: "mycoHairTick", size: 4, type: "vec4" },
       ],
       fragment: "",
     };
@@ -423,18 +425,29 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
    * out of the next frame's geometry pass, so volumetric fog, reading its depth, fogged the hair as sky.
    */
   override hardBindForSubMesh(_ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void {
-    if (!this.on) return;
+    this.keptDraw(subMesh, scene, engine, false);
+  }
+
+  /**
+   * The hard bind's work, also for a draw that isn't bound (ADR 0821, gap 27): a draw that keeps its values has depth
+   * writes put off here as a bound one has; one played back holds the state it was recorded with, so it is played back
+   * only while it is the same kind, 1 for a draw after the prepass drew its submesh, without depth writes.
+   */
+  override keptDraw(subMesh: SubMesh, scene: Scene, engine: AbstractEngine, playedBack: boolean): number {
+    if (!this.on) return 0;
     const h = this.hairs;
     h.drawnFrame = scene.getFrameId();
     const pass = engine.currentRenderPassId;
     if (pass === h.prepassId) {
       h.drawn.set(subMesh, h.run);
-      return;
+      return 0;
     }
-    if (pass === h.colourPass && h.prepassFrame === engine.frameId && h.drawn.get(subMesh) === h.run && this.heldDepthWrite === null) {
+    if (pass !== h.colourPass || h.prepassFrame !== engine.frameId || h.drawn.get(subMesh) !== h.run) return 0;
+    if (!playedBack && this.heldDepthWrite === null) {
       this.heldDepthWrite = engine.getDepthWrite();
       engine.setDepthWrite(false);
     }
+    return 1;
   }
 
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine): void {
@@ -442,9 +455,31 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
     if (this.compiledHashed !== null && this.compiledHashed !== (this.on && hashedAlpha())) this.markAllDefinesAsDirty();
     const p = this.params;
     ubo.updateFloat4("mycoHairLobes", p.primaryShift, p.secondaryShift, p.primaryRoughness, p.secondaryRoughness);
-    ubo.updateFloat4("mycoHairParams", p.transmission, p.alphaCutoff, scene.getFrameId() % 256, 0);
+    ubo.updateFloat4("mycoHairParams", p.transmission, p.alphaCutoff, 0, 0);
     ubo.updateFloat4("mycoHairRim", p.rimTint[0], p.rimTint[1], p.rimTint[2], 0);
+    ubo.updateFloat4("mycoHairTick", scene.getFrameId() % 256, 0, 0, 0);
     if (this.flow) ubo.setTexture(FLOW_SAMPLER, this.flow);
+  }
+
+  /**
+   * ADR 0735: what a bind reads of the material. The tier's anti-aliasing is here because a bind is where a change of
+   * it is noticed; the salt isn't, being the view's.
+   */
+  override keptValues(put: (value: unknown) => void): void {
+    const p = this.params;
+    put(this.on);
+    put(hashedAlpha());
+    put(p.primaryShift);
+    put(p.secondaryShift);
+    put(p.primaryRoughness);
+    put(p.secondaryRoughness);
+    put(p.transmission);
+    put(p.alphaCutoff);
+    put(p.rimTint[0]);
+    put(p.rimTint[1]);
+    put(p.rimTint[2]);
+    put(this.flow);
+    put(this.flow?._texture);
   }
 
   override getActiveTextures(active: BaseTexture[]): void {
