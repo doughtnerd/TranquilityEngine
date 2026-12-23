@@ -20,6 +20,8 @@ renderer is to be replaced by an engine-owned core (wgpu), so the shape must not
   kernel run for several views is one entry. Null wherever `gpuMs` is NaN (WebGL2, no `timestamp-query`, no frame back yet).
 - **Names**: the frame graph task's own name, then the pass's label when it has one, as `task / label` (`colour`,
   `gi / gi.trace`, `culling`). A pass outside a task is its label; with neither, `unnamed`. Past 256 names the rest add to `other`.
+  A label that changes every frame is not a name: Babylon's own render passes (`[frame|count] - target - RenderPass`) are
+  named by their task alone, and its pass to the canvas is `main render pass`.
 - **Cost rule**: nothing is timed unless someone reads. Reading `passMs` counts as reading `gpuMs` (same linger). The
   record is reused and a name keeps its key (0 when its pass didn't run); steady state allocates nothing.
 - **Split**: naming and summing are renderer-neutral (`render/passTimes.ts`); only the timestamp queries and the task
