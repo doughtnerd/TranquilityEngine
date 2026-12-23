@@ -414,6 +414,10 @@ describe("sky uniforms and cubemaps", async () => {
     expect(at(on, "cloudBDrift")[3]).toBe(0); // the flat layer
     expect(at(on, "cloudVol")[0]).toBe(1);
     expect(at(on, "cloudVP2")).toEqual([8, 9, 10, 11]);
+    expect(at(on, "cloudView")).toEqual([1, 1, 1, 1]); // rows of the view-projection alone: the whole target
+    // ADR 0821 gap 38: the march covers a part of its targets (shares, then the farthest read): the sky reads only that part.
+    const part = packSkyUniforms(frame({ settings: s, cloudQuality: "medium", clouds: { rows: [...rows, 0.5, 0.25, 0.375, 0.125] } }));
+    expect(at(part, "cloudView")).toEqual([0.5, 0.25, 0.375, 0.125]);
     // Not marched yet: the volumetric layer still draws flat where the march doesn't reach, so it stays marked.
     expect(at(packSkyUniforms(frame({ settings: s, cloudQuality: "medium", clouds: null })), "cloudVol")[0]).toBe(0);
   });

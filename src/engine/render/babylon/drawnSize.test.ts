@@ -5,7 +5,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { drawnHeight, drawnWidth, recordDrawnView } from "./drawnSize";
+import { drawnHeight, drawnViewport, recordDrawnView } from "./drawnSize";
 import { terrainCameraInfo, type TerrainCameraInfo } from "./terrain/terrainDrawing";
 import { ViewportScale } from "./viewportScale";
 
@@ -29,7 +29,7 @@ describe("the size a view draws at (ADR 0821 gaps 35, 38)", () => {
     expect(terrainCameraInfo(camera, out)).toBe(true);
     expect(out.heightPx).toBe(engine.getRenderHeight());
     expect(drawnHeight(camera, 7)).toBe(7);
-    expect(drawnWidth(null, 9)).toBe(9);
+    expect(drawnViewport(null)).toBeNull();
   });
 
   it("is the view's internal size, and moves with dynamic resolution", () => {
@@ -42,7 +42,8 @@ describe("the size a view draws at (ADR 0821 gaps 35, 38)", () => {
     viewport.setScale(0.5);
     terrainCameraInfo(camera, out);
     expect(out.heightPx).toBe(540);
-    expect(drawnWidth(camera, 0)).toBe(960);
+    expect(drawnViewport(camera)?.width).toBe(960);
+    expect(drawnViewport(camera)?.allocatedWidth).toBe(1920);
   });
 
   it("is the upscaler's size, not the canvas's, when the targets are allocated larger than the output's share", () => {

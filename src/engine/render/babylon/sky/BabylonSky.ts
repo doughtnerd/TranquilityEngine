@@ -96,7 +96,7 @@ class SkyDrawable {
   private msTable: MultipleScatteringTable | null = null;
   /** What the last `update` bound as `msLut`. */
   private msBound: BaseTexture | null = null;
-  private readonly cloudRows = [0, 1, 2, 3].map((r) => SKY_UNIFORMS.indexOf(`cloudVP${r}` as (typeof SKY_UNIFORMS)[number]));
+  private readonly cloudRows = [0, 1, 2, 3, 4].map((r) => SKY_UNIFORMS.indexOf((r < 4 ? `cloudVP${r}` : "cloudView") as (typeof SKY_UNIFORMS)[number]));
 
   constructor(private readonly scene: Scene) {
     this.mesh = CreateBox("myco.sky", { size: 1 }, scene);
@@ -204,7 +204,7 @@ class SkyDrawable {
     this.material.setTexture("cloudTex", texture ?? this.placeholder);
     this.cloudNoise = noise;
     if (!rows) return;
-    for (let r = 0; r < 4; r++) {
+    for (let r = 0; r < (rows.length >= 20 ? 5 : 4); r++) { // the fifth is the part of the texture the march covers (ADR 0821 gap 38)
       const i = this.cloudRows[r]!;
       this.vectors[i]!.set(rows[r * 4]!, rows[r * 4 + 1]!, rows[r * 4 + 2]!, rows[r * 4 + 3]!);
       this.packed.set(rows.subarray(r * 4, r * 4 + 4), i * 4);

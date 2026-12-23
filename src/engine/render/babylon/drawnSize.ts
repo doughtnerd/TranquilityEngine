@@ -25,8 +25,10 @@ export function drawnHeight(camera: Camera | null | undefined, fallback: number)
   return viewport ? viewport.height : fallback;
 }
 
-/** As `drawnHeight`, the width. */
-export function drawnWidth(camera: Camera | null | undefined, fallback: number): number {
-  const viewport = camera ? views.get(camera) : undefined;
-  return viewport ? viewport.width : fallback;
+/**
+ * The internal viewport `camera`'s view draws into (its allocated size, the largest it draws at, and this frame's), or
+ * null for a camera no frame draws. For what allocates by the largest size and draws a part of it (ADR 0821 gap 38).
+ */
+export function drawnViewport(camera: Camera | null | undefined): ViewportScale | null {
+  return (camera ? views.get(camera) : undefined) ?? null;
 }
