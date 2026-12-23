@@ -11,7 +11,8 @@
  *   uploads nothing. When only the mesh's place changed, its matrix is uploaded, and last frame's where the pass draws motion.
  *
  * Draws this can't vouch for bind as before: a shader with a uniform or texture whose owner isn't known, a material with a
- * plugin that doesn't state its values (water, skin, graphs), deformed meshes, and other lights than the lead's.
+ * plugin that doesn't state its values (water, whose values are new each frame), deformed meshes, and other lights than
+ * the lead's.
  *
  * Relies on Babylon internals (`PBRBaseMaterial.bindForSubMesh`, `UniformBuffer`'s slots, the WebGPU contexts): re-check
  * on each Babylon upgrade. Imported for its effect by `enginePbr.ts`. Not public API (ADR 0010).
@@ -123,7 +124,8 @@ export function useOwnValues(uniforms: Uniforms, slot: number): boolean {
 /** Give the current draw its kept values and the view's; false when it has to be bound. */
 function keep(was: Kept, material: PBRBaseMaterial, mesh: Mesh, subMesh: SubMesh, effect: Effect, gpu: Gpu, draw: DrawContext, own: MaterialContext): boolean {
   const scene = material.getScene();
-  const view = takeView(scene, mesh, effect, gpu, draw, own);
+  const plugins = activePlugins(material);
+  const view = takeView(scene, mesh, effect, gpu, draw, own, plugins);
   if (!view) return false;
   const uniforms = (effect.getPipelineContext() as unknown as Pipeline).uniformBuffer;
   const slot = uniforms?._slotByOwner?.get(draw) ?? -1;
@@ -131,18 +133,20 @@ function keep(was: Kept, material: PBRBaseMaterial, mesh: Mesh, subMesh: SubMesh
     if (!useOwnValues(uniforms, slot)) return false;
     uniforms._slotGeneration[slot] = uniforms._dataGeneration; // the slot is up to date: nothing to flush at the draw
   }
-  const plugins = activePlugins(material);
+  const engine = scene.getEngine();
   if (plugins)
-    for (const plugin of plugins)
+    for (const plugin of plugins) {
       if (plugin.bindKept) {
         const ubo = (material as unknown as { _uniformBuffer: UniformBuffer })._uniformBuffer;
         ubo.bindToEffect(effect, "Material");
-        plugin.bindKept(ubo, scene, scene.getEngine(), subMesh);
+        plugin.bindKept(ubo, scene, engine, subMesh);
       }
+      // What its hard bind does besides writing values: Babylon draws this draw, so engine state it needs is set.
+      plugin.keptDraw?.(subMesh, scene, engine, false);
+    }
   // What `Material._afterBind` sets and `unbind` puts back.
   const m = material as unknown as { _activeEffect: Effect; _cachedDepthWriteState: boolean; _cachedDepthFunctionState: number };
   m._activeEffect = effect;
-  const engine = scene.getEngine();
   if (material.disableDepthWrite) {
     m._cachedDepthWriteState = engine.getDepthWrite();
     engine.setDepthWrite(false);
@@ -228,7 +232,7 @@ if (!bindInFull.steady) {
     last.render = render;
     last.pass = gpu.currentRenderPassId;
     ownView(gpu);
-    leadView(scene, mesh, effect, gpu, draw, own);
+    leadView(scene, mesh, effect, gpu, draw, own, activePlugins(this));
   };
   bind.steady = true;
   materials.bindForSubMesh = bind;

@@ -62,6 +62,23 @@ export abstract class MycoMaterialPlugin extends MaterialPluginBase {
   bindKept?(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void;
 
   /**
+   * ADR 0821 (gap 27): whether the uniform or texture `name` of the material's shader is this plugin's own, one that
+   * `keptValues` states. For a plugin whose names aren't fixed (a graph's properties); fixed names are in
+   * `viewValues.ts`' lists.
+   */
+  owns?(name: string): boolean;
+
+  /**
+   * ADR 0821 (gap 27): what a draw of the material does besides writing values (the part of `hardBindForSubMesh` that
+   * notes the material drew, or sets engine state for the draw), for a draw that isn't bound. `playedBack`: the draw's
+   * recorded commands are played back (`replayedDraws.ts`) and hold the state they were recorded with, so none is set
+   * here; otherwise the draw keeps its values and Babylon draws it (`steadyMaterials.ts`), and state set here is put
+   * back as after a bind (the material's unbind). Returns which kind of draw this is in the current pass, 0 where
+   * there is one kind: a recorded draw is played back only as the kind it was recorded as.
+   */
+  keptDraw?(subMesh: SubMesh, scene: Scene, engine: AbstractEngine, playedBack: boolean): number;
+
+  /**
    * Puts this plugin's twin on `material`, a copy of its own (`cloneMaterial`). Babylon re-creates a clone's plugins by
    * class name with the material alone (`RegisterClass`, then `copyTo`), which a plugin whose constructor takes more
    * than the material can't be; such a plugin says here how a copy keeps it. Without it (and without a registered

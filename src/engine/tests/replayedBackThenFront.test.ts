@@ -36,6 +36,7 @@ vi.mock("../render/babylon/steadyDraws", () => ({
 }));
 vi.mock("../render/babylon/viewValues", () => ({ viewHolds: () => true }));
 vi.mock("../render/babylon/drawStamps", () => ({
+  activePlugins: (material: { pluginManager?: { _activePlugins: unknown[] } }) => material.pluginManager?._activePlugins,
   stampsOf: () => ({}),
   restamp: (out: { material: number; shape: number; mesh: number; scene: number; world: number }) => {
     out.material = out.shape = out.mesh = out.scene = out.world = 1;

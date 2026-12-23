@@ -18,6 +18,7 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import { RenderingGroup } from "@babylonjs/core/Rendering/renderingGroup.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MycoMaterialPlugin } from "../render/babylon/mycoMaterialPlugin";
 
 /** Each draw context's kept record. */
 const kept = new Map<object, object>();
@@ -36,6 +37,7 @@ vi.mock("../render/babylon/viewValues", () => ({ viewHolds: () => true }));
 /** The versions every draw's stamps read now. */
 const versions = { material: 1, shape: 1, mesh: 1, scene: 1, world: 1 };
 vi.mock("../render/babylon/drawStamps", () => ({
+  activePlugins: (material: { pluginManager?: { _activePlugins: unknown[] } }) => material.pluginManager?._activePlugins,
   stampsOf: () => ({}),
   restamp: (out: typeof versions) => {
     Object.assign(out, versions);
@@ -162,6 +164,48 @@ describe("played-back draws whose material's values changed (ADR 0737)", () => {
     versions.material++;
     expect(frame([sign])).toBe(0);
     expect(sign.state.issued).toBe(issued + 1);
+  });
+});
+
+/** A plugin whose draws do more than write values: it counts the draws it is told of and says which kind each is. */
+class Noting extends MycoMaterialPlugin {
+  kind = 0;
+  told: boolean[] = [];
+  constructor(material: PBRMaterial) {
+    super(material, "Noting", 300, {});
+    this.register();
+  }
+  override getClassName(): string {
+    return "Noting";
+  }
+  override keptDraw(_subMesh: SubMesh, _scene: Scene, _engine: unknown, playedBack: boolean): number {
+    this.told.push(playedBack);
+    return this.kind;
+  }
+}
+
+describe("a material's plugins that note their draws (ADR 0821, gap 27)", () => {
+  it("are told of each played-back draw, which is played back only as the kind it was recorded as", () => {
+    const hair = box("hair");
+    const plugin = new Noting(hair.subMesh.getMaterial() as PBRMaterial);
+    settle(hair);
+    const issued = hair.state.issued;
+    plugin.told.length = 0;
+    expect(frame([hair])).toBe(1);
+    expect(plugin.told).toEqual([true]); // told, as a draw whose commands are recorded ones
+    expect(hair.state.issued).toBe(issued);
+
+    plugin.kind = 1; // the prepass didn't run this frame: the draw writes depth again
+    expect(frame([hair])).toBe(0);
+    expect(hair.state.issued).toBe(issued + 1); // Babylon draws it, with the state it needs now
+    expect(frame([hair])).toBe(1); // and that draw is the one played back from then on
+    expect(hair.state.issued).toBe(issued + 1);
+  });
+
+  it("leaves a material without such a plugin as it was", () => {
+    const wall = box("wall");
+    settle(wall);
+    expect(frame([wall])).toBe(1);
   });
 });
 

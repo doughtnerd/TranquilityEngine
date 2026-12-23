@@ -627,6 +627,39 @@ class MycoGraphPlugin extends MycoMaterialPlugin {
     for (const u of this.compiled.uniforms) if (u.type === "sampler2D") samplers.push(u.name);
   }
 
+  /** The graph's uniforms and textures by name: a shader asset's are its properties' names, which no fixed list holds. */
+  private names: Set<string> | undefined;
+
+  /**
+   * ADR 0821 (gap 27): the graph's own uniforms and textures are the material's values (`keptValues` states them).
+   * The time, the resolution and the main light aren't: they are the view's, the same for every draw of a pass
+   * (`viewValues.ts`), so a graph that animates writes them once a pass and its draws keep the rest.
+   */
+  override owns(name: string): boolean {
+    return (this.names ??= new Set(this.compiled.uniforms.map((u) => u.name))).has(name);
+  }
+
+  /** ADR 0735: what a bind reads of the material: each property's numbers and each texture slot's texture. */
+  override keptValues(put: (value: unknown) => void): void {
+    const uniforms = this.compiled.uniforms;
+    for (let i = 0; i < uniforms.length; i++) {
+      const u = uniforms[i]!;
+      if (u.type === "sampler2D") {
+        const t = this.state.textures.get(u.name);
+        put(t);
+        put(t?._texture);
+        continue;
+      }
+      const n = this.state.numbers.get(u.name);
+      put(n?.[0]);
+      if (u.type === "float") continue;
+      put(n?.[1]);
+      if (u.type === "vec2") continue;
+      put(n?.[2]);
+      if (u.type !== "vec3") put(n?.[3]);
+    }
+  }
+
   override bindForSubMesh(ubo: UniformBuffer, _scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
     ubo.updateFloat(SHARED_UNIFORMS.time, this.shared.time);
     ubo.updateFloat2(SHARED_UNIFORMS.resolution, this.shared.resolution[0], this.shared.resolution[1]);

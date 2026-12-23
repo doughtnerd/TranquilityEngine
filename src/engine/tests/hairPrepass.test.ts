@@ -15,7 +15,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { describe, expect, it } from "vitest";
 import { addViewTargets } from "../render/babylon/geometryPasses";
 import { addHairPrepass, type FrameGraphHairPrepassTask } from "../render/babylon/hairPrepass";
-import { setHair, type HairParams } from "../render/babylon/hairMaterial";
+import { hairPlugin, setHair, type HairParams } from "../render/babylon/hairMaterial";
 import { addScenePasses, type ScenePasses } from "../render/babylon/scenePasses";
 import { planCameraPasses } from "../render/passPlan";
 
@@ -106,7 +106,7 @@ function setup() {
     scene.dispose();
     engine.dispose();
   };
-  return { engine, scene, camera: camera_, frame, dispose, hairMaterial };
+  return { engine, scene, camera: camera_, frame, dispose, hairMaterial, hair };
 }
 
 describe("hair's depth prepass (ADR 0691 §3)", () => {
@@ -167,6 +167,48 @@ describe("hair's depth prepass (ADR 0691 §3)", () => {
       expect(draws.find((d) => d.mesh === "hair" && d.pass === main)?.depthWrite).toBe(false);
       draws = await s.frame([render.render.objectRenderer], 2); // the next frame, the task disabled: last frame's marks don't count
       expect(draws.find((d) => d.mesh === "hair")?.depthWrite).toBe(true);
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it("does the same for a hair draw that isn't bound: depth writes off after the prepass, and a played-back draw is that kind there alone (ADR 0821, gap 27)", async () => {
+    const s = setup();
+    try {
+      const first = s.camera(0, true);
+      const second = s.camera(1, false);
+      const pre = first.prepass!.objectRenderer.renderPassId;
+      const main = first.render.render.objectRenderer.renderPassId;
+      const other = second.render.render.objectRenderer.renderPassId;
+      const plugin = hairPlugin(s.hairMaterial)!;
+      const subMesh = s.hair.subMeshes[0]!;
+      // Asked in each pass, where a played-back draw is: which kind of draw the hair is there.
+      const kinds: [number, number][] = [];
+      s.hair.onBeforeDrawObservable.add(() => kinds.push([s.engine.currentRenderPassId, plugin.keptDraw(subMesh, s.scene, s.engine, true)]));
+      // A draw that keeps its values, in the render pass after the prepass: what the hard bind does, and its unbind.
+      let kept: [number, boolean, boolean] | null = null;
+      const keptDraw = () => {
+        const pass = s.engine.currentRenderPassId;
+        s.engine.currentRenderPassId = main;
+        const kind = plugin.keptDraw(subMesh, s.scene, s.engine, false);
+        const during = s.engine.getDepthWrite();
+        s.hairMaterial.unbind();
+        kept = [kind, during, s.engine.getDepthWrite()];
+        s.engine.currentRenderPassId = pass;
+      };
+      await s.frame([first.prepass!.objectRenderer, first.render.render.objectRenderer, keptDraw, second.render.render.objectRenderer], 5);
+      expect(kinds).toEqual([
+        [pre, 0],
+        [main, 1],
+        [other, 0],
+      ]);
+      expect(kept).toEqual([1, false, true]);
+      // Asking as a played-back draw set no state.
+      expect(s.engine.getDepthWrite()).toBe(true);
+      // The next frame, the prepass skipped: the same draw is the kind that writes depth, so it isn't played back.
+      kinds.length = 0;
+      await s.frame([first.render.render.objectRenderer], 2);
+      expect(kinds).toEqual([[main, 0]]);
     } finally {
       s.dispose();
     }
