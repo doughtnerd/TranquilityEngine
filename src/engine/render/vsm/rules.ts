@@ -7,7 +7,8 @@
  * (wave 3, T16, ADR 0782 §5): the per-pixel noise that turns each frame (Jimenez's interleaved gradient noise, as
  * 0688's contact shadows), whether a pixel traces, where a ray meets the sun's disc (a golden-angle spiral), how far a
  * ray goes and where its steps fall (geometric spacing), when a step is blocked, how far the rays reach in texels, when
- * the min/max blocks show every ray lit, and the visibility; and what the projection writes for the debug views (T18):
+ * the min/max blocks show every ray lit, which rays are shot first and when they settle the pixel without the rest
+ * (ADR 0821 gap 28), and the visibility; and what the projection writes for the debug views (T18):
  * the page's cache state and a hash of its physical page in one byte. `PAGE_MATH` comes first.
  * The kernels' WGSL (`marking.ts`, `manage.ts`, `invalidate.ts`, `cull.ts`) holds the plumbing (bindings, atomics,
  * loops over buffers) and calls these for every rule. Renderer-neutral. Internal: not public API.
@@ -295,6 +296,24 @@ FN(KB, vsmRaysClear, KF receiver, KF nearest) {
 }
 FN(KF, vsmRaysLit, KU blocked, KU rays) {
   return 1.0 - KF(blocked) / KF(max(rays, 1u));
+}
+// Adaptive ray count (ADR 0821 gap 28): the rays shot first; the rest follow only where these disagree.
+FN(KU, vsmRayProbes, KU rays) {
+  if (rays >= 8u) {
+    return 3u;
+  }
+  if (rays >= 4u) {
+    return 2u;
+  }
+  return rays;
+}
+// The k-th ray shot is the spiral's ray from the rim inward, so the probes lie on the disc's edge.
+FN(KU, vsmRayOrder, KU k, KU rays) {
+  return rays - min(k, rays - 1u) - 1u;
+}
+// Whether the rays shot so far (the probes, all lit or all blocked) settle the pixel without the rest.
+FN(KB, vsmRaysSettled, KU shot, KU blocked, KU rays) {
+  return shot == vsmRayProbes(rays) && shot < rays && (blocked == 0u || blocked == shot);
 }
 FN(KF, vsmLocalTanHalf, KF radius, KF distance, KF widest) {
   if (radius <= 0.0 || distance <= 0.0) {

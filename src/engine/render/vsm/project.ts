@@ -31,7 +31,9 @@
  * casters' nearest depth (`MAP.CASTERS_NEAR`), jittered per ray. A step reads one texel at the receiver's level, or
  * the first coarser level with a page, and blocks the ray where it is behind the stored depth by more than one texel.
  * Visibility is the share of rays not blocked. Pixels whose rays' reach lies in their page over blocks wholly behind
- * them skip the rays (lit). Every decision is a KSL rule in `rules.ts` (`vsmNoise`, `vsmRayOffset`, `vsmRayStep`,
+ * them skip the rays (lit). The count is adaptive (ADR 0821 gap 28, Unreal's adaptive ray count): the rays on the
+ * disc's rim go first (3 of 8, 2 of 4; `vsmRayProbes`), and the rest are shot only where those disagree, so only
+ * penumbrae pay for every ray; the local lights' rays likewise. Every decision is a KSL rule in `rules.ts` (`vsmNoise`, `vsmRayOffset`, `vsmRayStep`,
  * `vsmRayBlocked`, …), tested as JavaScript. The ray and step counts are ADR 0782 §9's defaults: G0's spike S3 never
  * ran, so they are to be tuned on a GPU.
  *
@@ -431,8 +433,10 @@ fn vsmPcf(o: VsmLookup) -> f32 {
  * disc, each marched in \`params.steps\` steps from two texels above the receiver to the casters' nearest depth, spaced
  * geometrically and jittered; a ray is blocked where a step is behind the stored depth (by more than the one texel of
  * \`depth\`'s bias). Each step reads the receiver's level, or the first coarser level with a page. Skipped (lit, no rays)
- * where the 4 × 4 blocks under the rays' reach in the receiver's page are all behind the receiver. Returns the
- * visibility and the rays that ran.
+ * where the 4 × 4 blocks under the rays' reach in the receiver's page are all behind the receiver. The rays on the
+ * disc's rim go first (\`vsmRayProbes\`); where they are all lit or all blocked the rest aren't shot (ADR 0821 gap 28:
+ * Unreal's adaptive ray count), so only penumbrae pay for every ray. Returns the visibility and the share of the rays
+ * that ran.
  */
 fn vsmSmrt(o: VsmLookup, biased: vec3f, px: f32, py: f32) -> vec2f {
   let m = o.map;
@@ -452,7 +456,9 @@ fn vsmSmrt(o: VsmLookup, biased: vec3f, px: f32, py: f32) -> vec2f {
   let noise = vsmNoise(px, py, params.frame);
   let jitter = vsmNoise(py, px, params.frame + 17u);
   var blocked = 0u;
-  for (var r = 0u; r < params.rays; r++) {
+  var shot = 0u;
+  for (var k = 0u; k < params.rays; k++) {
+    let r = vsmRayOrder(k, params.rays);
     let offset = vsmRayOffset(r, params.rays, noise, params.tanHalf);
     let direction = toWorld * vec3f(offset.x, offset.y, -1.0);
     let j = fract(jitter + f32(r) * 0.618034);
@@ -464,8 +470,10 @@ fn vsmSmrt(o: VsmLookup, biased: vec3f, px: f32, py: f32) -> vec2f {
         break;
       }
     }
+    shot += 1u;
+    if (vsmRaysSettled(shot, blocked, params.rays)) { break; }
   }
-  return vec2f(vsmRaysLit(blocked, params.rays), 1.0);
+  return vec2f(vsmRaysLit(blocked, shot), f32(shot) / f32(max(params.rays, 1u)));
 }
 
 
@@ -522,7 +530,9 @@ fn vsmLocalSmrt(light: VsmLight, mip: i32, start: vec3f, dir: vec3f, distance: f
   let noise = vsmNoise(px, py, params.frame);
   let jitter = vsmNoise(py, px, params.frame + 17u);
   var blocked = 0u;
-  for (var r = 0u; r < params.localRays; r++) {
+  var shot = 0u;
+  for (var k = 0u; k < params.localRays; k++) {
+    let r = vsmRayOrder(k, params.localRays);
     let offset = vsmRayOffset(r, params.localRays, noise, tanHalf);
     let direction = dir + t * offset.x + b * offset.y;
     let j = fract(jitter + f32(r) * 0.618034);
@@ -534,8 +544,10 @@ fn vsmLocalSmrt(light: VsmLight, mip: i32, start: vec3f, dir: vec3f, distance: f
         break;
       }
     }
+    shot += 1u;
+    if (vsmRaysSettled(shot, blocked, params.localRays)) { break; }
   }
-  return vsmRaysLit(blocked, params.localRays);
+  return vsmRaysLit(blocked, shot);
 }
 
 /**

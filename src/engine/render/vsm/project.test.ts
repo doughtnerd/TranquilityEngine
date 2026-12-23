@@ -280,6 +280,17 @@ describe("VsmProjection (ADR 0782 §5)", () => {
     expect(code).toMatch(/textureStore\(mask, [^;]*vec4f\(sun, ran, level, code\)\)/);
   });
 
+  it("stops the sun's and the local lights' rays where the first agree, and reports the share shot (ADR 0821 gap 28)", () => {
+    const { modules } = setup();
+    const code = modules.find((m) => m.label === "vsm project")!.code;
+    expect(code).toContain("if (vsmRaysSettled(shot, blocked, params.rays)) { break; }");
+    expect(code).toContain("if (vsmRaysSettled(shot, blocked, params.localRays)) { break; }");
+    expect(code).toContain("vsmRayOrder(k, params.rays)");
+    expect(code).toContain("vsmRayOrder(k, params.localRays)");
+    expect(code).toContain("return vec2f(vsmRaysLit(blocked, shot), f32(shot) / f32(max(params.rays, 1u)));");
+    expect(code).toContain("return vsmRaysLit(blocked, shot);");
+  });
+
   it("writes the level read and the page's cache state and hash for the debug views (T18)", () => {
     const { modules } = setup();
     const code = modules.find((m) => m.label === "vsm project")!.code;

@@ -348,6 +348,32 @@ describe("SMRT rules (ADR 0782 §5, wave 3 T16)", () => {
     expect(lit(4, 4)).toBe(0);
     expect(lit(0, 0)).toBe(1);
   });
+
+  it("shoots the rim's rays first and the rest only where they disagree (ADR 0821 gap 28)", () => {
+    const probes = fn("vsmRayProbes") as (rays: number) => number;
+    expect([1, 2, 4, 8].map((n) => probes(n))).toEqual([1, 2, 2, 3]);
+    // The order runs from the spiral's last ray (the rim) inward, each ray once.
+    const order = fn("vsmRayOrder") as (k: number, rays: number) => number;
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map((k) => order(k, 8))).toEqual([7, 6, 5, 4, 3, 2, 1, 0]);
+    const offset = fn("vsmRayOffset") as (ray: number, rays: number, noise: number, tanHalf: number) => number[];
+    const radius = (k: number) => Math.hypot(...(offset(order(k, 8), 8, 0, 1) as [number, number]));
+    expect(radius(0)).toBeGreaterThan(radius(1));
+    expect(radius(2)).toBeGreaterThan(0.8);
+    // Settled: the probes are shot and all agree. Not before the last probe, not in a penumbra, not without spare rays.
+    const settled = fn("vsmRaysSettled") as (shot: number, blocked: number, rays: number) => boolean;
+    expect(settled(3, 0, 8)).toBe(true);
+    expect(settled(3, 3, 8)).toBe(true);
+    expect(settled(2, 0, 8)).toBe(false);
+    expect(settled(3, 1, 8)).toBe(false);
+    expect(settled(5, 1, 8)).toBe(false);
+    expect(settled(2, 2, 4)).toBe(true);
+    expect(settled(2, 0, 2)).toBe(false);
+    expect(settled(1, 0, 1)).toBe(false);
+    // A settled pixel's visibility is that of the rays shot: 1 or 0.
+    const lit = fn("vsmRaysLit") as (blocked: number, rays: number) => number;
+    expect(lit(0, 3)).toBe(1);
+    expect(lit(3, 3)).toBe(0);
+  });
 });
 
 describe("debug view rules (ADR 0782, wave 3 T18)", () => {
