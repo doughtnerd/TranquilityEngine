@@ -153,6 +153,29 @@ describe("GpuPassTimer", () => {
     expect(t.passMs).toBeNull();
   });
 
+  it("names Babylon's own render passes by their task: their labels count the frame and the pass, so they never repeat", async () => {
+    const { engine, device, gpuNs, map } = webgpu();
+    const tracing = engine as { _debugPushGroup?: (n: string) => void; _debugPopGroup?: () => void };
+    tracing._debugPushGroup = () => {};
+    tracing._debugPopGroup = () => {};
+    const t = new GpuPassTimer();
+    t.attach(engine);
+    t.active = true;
+    t.endFrame();
+    for (let frame = 0; frame < 3; frame++) {
+      const enc = device.createCommandEncoder();
+      tracing._debugPushGroup("FrameGraphPostProcessTask (upscale0)");
+      enc.beginRenderPass({ label: `[${frame}|${frame * 3}] - upscale0_prepare - RenderPass` } as Desc);
+      enc.beginRenderPass({ label: `[${frame}|${frame * 3 + 1}] - upscale0_sharpen - RenderPass` } as Desc);
+      tracing._debugPopGroup();
+      enc.beginRenderPass({ label: `[${frame}|${frame * 3 + 2}] - MainRenderPass` } as Desc); // outside any task
+      gpuNs.push(1_000_000, 2_000_000, 4_000_000);
+      t.endFrame();
+      await map();
+      expect(t.passMs).toEqual({ upscale0: 3, "main render pass": 4 });
+    }
+  });
+
   it("leaves a pass with its own timestamp writes alone", () => {
     const { engine, device, passes } = webgpu();
     const t = new GpuPassTimer();

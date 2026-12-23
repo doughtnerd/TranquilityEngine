@@ -23,6 +23,20 @@ export interface TimestampWrites {
   endOfPassWriteIndex: number;
 }
 
+/** The name of Babylon's pass to the canvas, which runs outside the frame graph's tasks. */
+const MAIN_PASS = "main render pass";
+
+/**
+ * A pass's label as `PassTimes` can key it. Babylon labels its own render passes `[frame|count] - target - RenderPass`
+ * (and `[frame|count] - MainRenderPass`), a new string every pass: one of those is named by its task alone, so the
+ * names stay a fixed set and nothing is made per pass. The engine's kernels label theirs with a constant.
+ */
+function stableLabel(label: string | undefined): string | null {
+  if (!label) return null;
+  if (label.charCodeAt(0) !== 91 /* "[" */) return label;
+  return label.endsWith("MainRenderPass") ? MAIN_PASS : null;
+}
+
 /** A render or compute pass's descriptor, as far as the timer touches it. */
 interface PassDescriptor {
   label?: string;
@@ -251,7 +265,7 @@ export class GpuPassTimer {
     if (!slot || this.passes >= MAX_PASSES || (descriptor && descriptor.timestampWrites)) return begin.call(encoder, descriptor!);
     const d = descriptor ?? this.bare;
     slot.tasks[this.passes] = this.task;
-    slot.labels[this.passes] = descriptor?.label ?? null;
+    slot.labels[this.passes] = stableLabel(descriptor?.label);
     d.timestampWrites = slot.writes[this.passes++]!;
     try {
       return begin.call(encoder, d);
