@@ -61,6 +61,12 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 25 | A draw that is last frame's is played back without Babylon's bind (ADR 0735, 0737), but two kinds never were. A cut-out material's edge reads `mycoCutoutParams` (the hashed edge's per-frame salt, and whether alpha covers), which the code that shares a view's values didn't know, so on every tier each cut-out draw (grass, leaves, sails, lines) was bound in full in every pass of every frame; under TAA the salt was also one of each mesh's stamped values, new each frame. The terrain's lightmap scale-offset wasn't known either, and its drawing uploaded every mesh's patches every frame whether or not the selection had changed, which told every draw of it that its instances were new. On Cinematic's title 76 of about 580 draws a frame were bound again for no change, 44 of 540 on Low | A mesh draw command is built once and cached; it is built again when the primitive, its material or its pass changes. What changes every frame for every draw (time, the temporal sample's index a dithered mask reads) is in the view's uniform buffer, written once a view; a landscape's components are cached draws like any mesh's | Closed: the cut-out edge's values are the view's (written by the view's first draw, read by the rest), the terrain's scale-offset is one of the draw's own kept values, and the terrain uploads a mesh's patches, and tells its draws and the shadow maps, only when they changed. Measured on the owner's machine: Cinematic's title 443 → 515 of about 580 draws played back, 9.9 → 7.6 ms a frame inside render passes, 394 → 239 `writeBuffer` calls; Low stays at the display's rate, 5.1 → 4.6 ms |
 | 26 | The distance field's merge plans each frame's work on the CPU, and its last step lists, for each brick merged this frame, the instances near it (ADR 0784 §2). It walked, for every instance and clipmap, every brick cell the instance's box covers inside the box the frame's bricks span, twice: once to count and once to fill. A terrain or a sea covers every cell of every clipmap (4 × 32³ at Cinematic's 256³ field), and the frame's bricks, wherever something moved or the view scrolled, span most of a clipmap: 2.6 ms a frame on Cinematic's tour and 0.6 on its title, to list a few hundred bricks | The global distance field culls objects to each clipmap's update bounds, and to a grid inside them, in compute passes: the cost follows what is updated this frame, not what exists | Closed on the CPU: one pass over the instances, each taking whichever is fewer in a clipmap, the cells its box covers or the clipmap's bricks of the frame; the pairs found are then listed by brick. The lists are the same, value for value. Measured on the owner's machine: the cull 2.6 → 0.7 ms a frame on Cinematic's tour, the plan 3.4 → 1.5, the tour's median frame 31.6 → 29.3 ms under the profiler |
 | 27 | Draws of hair, skin, eye, impostor and shader graph materials were never played back (ADR 0735, 0737). Their plugins didn't say which values a bind reads, so the materials counted as ones nothing is known about; three of them wrote a number that is new each frame into the material's own values (hair's hashed alpha salt, the impostor's dither index, a graph's time, resolution and main light); and two do something at a draw besides writing values (hair notes that its prepass drew and puts depth writes off after it, skin tells the subsurface pass that skin drew). On Cinematic's title 17 draws a frame were bound in full for that, and in any game every draw of every shader graph material | A material's uniform expressions are evaluated into its own uniform buffer when the material changes, not at a draw. Time, the frame's index and the view's size are in the view's uniform buffer, written once a view. A draw's depth-stencil state is part of its cached mesh draw command for a pass, so a pass that needs another state holds another command | Closed for all but water: each plugin states its values (`keptValues`), the per-frame numbers are the view's (`mycoHairTick`, `mycoImpostorTick`, `uMycoTime` and the rest: written by a view's first draw, read by the others), a graph plugin says which of its shader's names are its own (`owns`), and a plugin says what a draw does besides write values (`keptDraw`), which a kept draw calls and a played-back draw is checked against. Measured on the owner's machine: of those 17 draws 10 are played back and 7 are the first of a view of their own; Cinematic's title 514 → 526 of about 580 draws played back, full binds of lit materials 36 → 25 a frame |
+| 28 | A soft shadow's rays (SMRT, ADR 0782 §5) were all shot at every pixel a light reaches: 8 rays of 8 steps for the sun on Ultra, 4 of 6 for each local light, whether the pixel is in a penumbra or not. The projection was the largest single item of Ultra's frame on the GPU: 14.8 ms of 81 at 1080p on the Radeon 860M | Adaptive ray count (`r.Shadow.Virtual.SMRT.AdaptiveRayCount`): fewer rays where a pixel is fully lit or fully shadowed, all of them in penumbrae | Closed: the rays on the disc's rim go first (3 of 8, 2 of 4; `vsmRayProbes`, `vsmRayOrder`, `vsmRaysSettled` in `vsm/rules.ts`), and the rest are shot only where those disagree. Ultra's projection 14.8 → 7.0 ms a frame, its GPU frame 81 → 70 ms, 11.6 → 13.6 frames a second; High's 38.4 → 36.6 ms; Medium has 2 rays and is unchanged |
+| 29 | No tier above Low holds a frame rate at a 1080p canvas on the Radeon 860M, and nothing lowers the resolution to hold one: every tier of the tech demo has `dynamicResolution` off, and Medium, Ultra and Cinematic draw every pass at the full 1080p (`nativeAA`). The frame rate is the sum of the GPU's pass times: Ultra 81 ms, High 38 ms (at 720p, upscaled), Medium 32 ms, Low 12.5 ms | A frame-time budget per quality level, held by dynamic resolution between 50 % and 100 % and upsampled by TSR | Open: ADR 0824 (proposed) decides the targets and the reference machine; nothing of it is built |
+| 30 | Frames aren't paced to the GPU. When the GPU takes longer than the page, the page keeps submitting frames at its own rate until the browser stops it: High shows frames of 17 to 33 ms and then one of 100 to 180 ms, about twice a second. Frames over 90 ms hold 33 % of High's time, 52 % of Ultra's, 18 % of Medium's, none of Low's | The game thread waits for the render thread at each frame's end and the present blocks while the GPU is behind, so a GPU-bound game runs at even, GPU-long frames | Open |
+| 31 | The colour pass costs the most where the tier is lowest: 12.7 ms on Medium and 8.2 ms on Low (at 1440×810), against 7.1 ms on Ultra, where local lights are shaded in a compute pass. It is two thirds of Low's GPU frame and 40 % of Medium's | The base pass writes surface properties only; lights are shaded in screen passes, clustered | Open: which part of the forward shader costs isn't measured |
+| 32 | Passes that have nothing to do still draw: a switched-off effect copies its input (`dof0_disabled`, 0.33 ms at 1080p), and Babylon's own canvas pass runs 4 times a frame into a multisampled target (0.9 ms) though the frame graph draws everything off screen | A pass nothing reads is culled from the frame's graph; a disabled feature adds no pass | Open |
+| 33 | Where the GPU's time goes can't be seen. `Graphics.frameStats.gpuMs` is one sum of every pass (`gpuPassTimer.ts`); the numbers of gaps 28 to 32 came from a script outside the engine that adds timestamp queries to every pass | `stat gpu` and `ProfileGPU` list each pass's time | Open |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -681,6 +687,48 @@ get the prepass's depth state, and the frame the prepass skips the draw isn't th
 whose plugin answers another kind goes through Babylon once and is played back again. Each fails without its part
 of the change. The demo on Cinematic and Low in Edge logs no new warning or error.
 
+**Gaps 28 to 33: where the GPU's time goes at 1080p.** After ADR 0824 set targets at a 1080p internal resolution the
+tiers were measured at a 1920 × 1080 canvas (the title, Edge, the dev build, the Radeon 860M): Low 54.7 frames a
+second, Medium 28.9, High 22.9, Ultra 10.9, Cinematic 11.0. The page's thread isn't what limits them. A script outside
+the engine added a timestamp query to every render and compute pass of one frame in six (one pass per compute kernel),
+and the sum of the passes is the frame: 81 ms on Ultra against a frame of 83 to 86 ms.
+
+| GPU ms a frame | Ultra | High (720p, upscaled) | Medium | Low (1440×810) |
+|---|---|---|---|---|
+| Virtual shadow maps | 17.1 | 4.5 | 3.7 | – |
+| Dynamic GI and reflections | 15.7 | 7.1 | 1.4 | – |
+| Many lights | 12.8 | 5.7 | – | – |
+| Volumetric fog and clouds | 8.3 | 2.1 | 2.1 | – |
+| Colour pass | 7.6 | 5.6 | 12.8 | 8.6 |
+| Geometry pass | 6.1 | 5.3 | 3.3 | 1.8 |
+| Upscaler | 4.5 | 3.6 | – | – |
+| Contact shadows and AO | 3.9 | 1.4 | 1.9 | – |
+| Everything else | 5.3 | 3.0 | 6.2 | 2.1 |
+| **Sum** | **81.3** | **38.4** | **31.5** | **12.5** |
+
+No one system is the frame. Ultra is 2.4 times its 33 ms budget on this GPU and Medium nearly twice its 16.7 ms, so
+no single fix reaches a target here: the targets need the reference machine ADR 0824 leaves open, a lower internal
+resolution held by dynamic resolution (gap 29), or both. What the table did show:
+
+- **Gap 28, closed.** One kernel, the shadow projection, was 14.8 ms of Ultra's frame: every pixel shot 8 rays of 8
+  steps at the sun and 4 of 6 at each local light of its tile, and a lit ray runs every step. Unreal shoots fewer
+  where a pixel is fully lit or fully shadowed. The projection now shoots the spiral's rays from the rim inward; when
+  the first 3 of 8 (2 of 4) are all lit or all blocked it stops, and visibility is the share of the rays shot. Rim
+  rays are the probes because a caster's edge crosses the disc's rim before its centre. Measured before and after in
+  the same session: the projection 14.8 → 7.0 ms on Ultra, the frame's passes 81.3 → 69.8 ms, 11.6 → 13.6 frames a
+  second; High's shadow pass 3.2 → 2.1 ms. The title's picture on Ultra looks the same before and after (the houses'
+  shadows and their soft edges); a penumbra wasn't looked at up close.
+- **Gap 29** is ADR 0824's subject and waits on it.
+- **Gap 30.** The long frames gap 20's panel shows on High and Ultra aren't a system's work: they come at an even
+  beat (High: about every 13th frame) and vanish on Low, where the GPU keeps up. The page isn't held to the GPU's
+  pace, so frames queue until the browser blocks one. Holding a frame until the one before last is done on the GPU
+  (`queue.onSubmittedWorkDone`) would trade the stall for even frames at the GPU's rate; the average wouldn't rise.
+- **Gap 31.** High and Ultra move local lights' shading to compute; Medium and Low shade everything in the colour
+  pass, which then costs more than on Ultra. The colour pass already shares the geometry pass's depth (ADR 0743), so
+  it isn't shading hidden surfaces.
+- **Gaps 32 and 33** are small in milliseconds (about 1.5 on Ultra) and in code; 33 is what would have found the rest
+  without a script.
+
 **The owner's run of gaps 17 to 19** (2026-12-22, the Radeon 860M): the frame rate on Low is as unstable as before
 (13 frames a second on average, 5 at worst, started on Low or switched to it), and after a switch from Cinematic to
 Low during the tour the interiors' materials compiled their probe copies as each came into view. Neither is
@@ -768,6 +816,10 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
 - Gap 25: a moving eye that changes the terrain's patches now has point and spot lights' kept faces with the
   terrain in reach drawn again (13 more draws a frame on Low's tour). A cut-out shader's view values differ from
   other shaders', so each pass has one more first draw bound in full for them.
+- Gap 28: a pixel whose three rim rays (two of four) agree is taken as wholly lit or wholly shadowed, so a caster
+  narrower than the light's disc at that pixel, one that blocks only rays nearer the disc's centre, can go unseen in
+  a frame; the noise turns the rays each frame and the upscaler's accumulation averages it. The "Shadow rays" debug
+  view's value is the share of the rays shot (3 of 8 where the probes settled the pixel), no longer 1 wherever any ran.
 - Gap 27: a material plugin's contract has two more optional members (`owns`, `keptDraw`), and a plugin whose draw
   sets engine state must state it there as well as in its hard bind, or a kept draw goes without it. Hair,
   impostor and graph shaders each have view values of their own, so each kind adds a first draw to every pass it
@@ -824,6 +876,21 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   shader code store holds in another form.
 - Which part of the renderer's sync takes 110 ms in one frame of five on the installed editor. In the dev build the
   long frames are a world canvas's `createImageBitmap` (gap 21) and not the garbage collector's (gap 22's profile).
+- Gap 28: what remains of the projection (7.0 ms on Ultra) isn't split further: the pixels in penumbrae, the local
+  lights' rays, or the page-table lookup each step makes. A surface that faces away from the light still traces,
+  though a lit material shades it dark whatever the answer (not skipped: foliage and other two-sided materials light
+  their far side). Unreal's page for virtual shadow maps couldn't be read (it returned no text), so the console
+  variable's meaning is from the engine's source as remembered, not quoted.
+- Gap 29: whether Ultra and Cinematic should draw below 1080p and upscale by default, as High does, or keep `nativeAA`
+  and leave it to dynamic resolution (ADR 0824's open questions).
+- Gap 30: whether WebView2 and Chromium block the page the same way, and what a held frame does to input latency.
+- Gap 31: the colour pass's cost by part (lights, shadow lookups, image-based light, fog, the material's own code),
+  and why it isn't in step with the pixel count (5.4 ms at 720p, 7.1 ms at 1080p on tiers with the same lighting).
+- Gap 32: which draws need the canvas's own multisampling (the editor's gizmos and the game's UI layers draw after the
+  graph), before it can be turned off.
+- Gaps 28 to 33 were measured on the title only, in Edge on the dev build, on one integrated GPU. Cinematic wasn't
+  timed by pass; the tour, where other systems wake, wasn't either. The timer script and its results are in the
+  shared notes folder, not in the repo.
 - Gap 27: the first draw of each view is bound in full by Babylon to write the view's values: 23 draws a frame on
   Cinematic's title, more with each kind of shader that reads a view value of its own (cut-out, hair, impostor,
   graph). One layout of view values that every lit shader declares, written once a pass by the renderer and not by a
@@ -920,6 +987,8 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   `render/camera.ts` (`markCut`). Tests: `tests/postEffects.test.ts`, `passPlan.test.ts`, `framePasses.test.ts`,
   `postFeatures.test.ts`, `cameraRig.test.ts`, `volumetricFog.test.ts`.
 - Gap 13 (the picture kept): `src/engine/render/imageHold.ts`, `babylon/BabylonRenderer.ts`. Test: `tests/imageHold.test.ts`.
+- Gap 28: `src/engine/render/vsm/rules.ts` (`vsmRayProbes`, `vsmRayOrder`, `vsmRaysSettled`), `vsm/project.ts`
+  (`vsmSmrt`, `vsmLocalSmrt`). Tests: `vsm/rules.test.ts`, `vsm/project.test.ts`.
 - Gap 22: `src/engine/core/reusedFloats.ts`, `gradient.ts`, `src/plugins/lines/runtime/linesRenderer.ts`, `ribbon.ts`,
   `src/plugins/decals/runtime/decalRenderer.ts`, `src/engine/render/babylon/dynamicMeshes.ts`, `decals.ts`,
   `quadBatches.ts`, `samples/techdemo/scripts/behaviors/RopeLine.ts`. Tests: `core/reusedFloats.test.ts`,
