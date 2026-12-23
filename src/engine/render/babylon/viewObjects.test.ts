@@ -81,7 +81,7 @@ describe("per-view object lists (ADR 0542 §3)", () => {
 
   it("combines cascade expanders: the first that claims a caster expands it", () => {
     const a = new Mesh("a", scene), b = new Mesh("b", scene), out = new Mesh("out", scene);
-    const claim = (mine: AbstractMesh): CascadeExpander => ({ begin: () => {}, expand: (m, o) => (m === mine ? (o.push(out), true) : false), claims: (m) => m === mine, changes: (o) => o.push(1), clusterVersion: (m) => (m === mine ? 5 : 0), castsThroughClusters: (m, i) => m === mine && i === 1 });
+    const claim = (mine: AbstractMesh): CascadeExpander => ({ begin: () => {}, beginReach: () => {}, expand: (m, o) => (m === mine ? (o.push(out), true) : false), claims: (m) => m === mine, changes: (o) => o.push(1), movingBoxes: (o) => o.push(2), clusterVersion: (m) => (m === mine ? 5 : 0), castsThroughClusters: (m, i) => m === mine && i === 1 });
     const union = new CascadeUnion();
     expect(union.of([drawing([], [])])).toBeNull();
     const one = claim(a);
@@ -95,6 +95,9 @@ describe("per-view object lists (ADR 0542 §3)", () => {
     const changed: number[] = [];
     both.changes(changed);
     expect(changed).toEqual([1, 1]);
+    const moving: number[] = [];
+    both.movingBoxes(moving);
+    expect(moving).toEqual([2, 2]);
     // 0782 T25: an instance casts through clusters if its expander says so; the version changes with any expander's.
     expect([both.castsThroughClusters(b, 1), both.castsThroughClusters(b, 0), both.castsThroughClusters(out, 1)]).toEqual([true, false, false]);
     expect(both.clusterVersion(a)).not.toBe(both.clusterVersion(out));

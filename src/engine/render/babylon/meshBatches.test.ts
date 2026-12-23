@@ -9,6 +9,12 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Scene } from "@babylonjs/core/scene.js";
+import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
+import { PointLight } from "@babylonjs/core/Lights/pointLight.js";
+import { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
+import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent.js";
+import { LocalCasters, localShadowFrame } from "./localShadows";
 import { CASCADE_REFRESH_FRAMES, CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
 import type { Casters } from "./shadowCulling";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -256,6 +262,71 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     expect(source.isDisposed()).toBe(true);
   });
 
+  // ADR 0821 gap 23: a batch's casters source is one mesh for every instance in the scene, so a point or spot light's
+  // map (`localShadows.ts`) asks for the instances within each face's reach and hears of them by where they are.
+  it("gives a point or spot light's map the instances within its reach, and its changes and movers by their boxes", () => {
+    const src = sphereWithLevel();
+    const xs = [-40, -6, 6, 40].map((x) => {
+      const d = batches.acquire(key(src, "thin"), `at ${x}`);
+      at(d, x, 0, 0);
+      return d;
+    });
+    batches.setPassMode(true);
+    const pass = () => {
+      batches.beginPasses();
+      for (const d of xs) batches.add(d, CASTERS_PASS, []);
+      batches.endPasses();
+    };
+    pass();
+    const casters: AbstractMesh[] = [];
+    batches.passMeshes(CASTERS_PASS, casters);
+    expect(casters).toHaveLength(1);
+    const news = { expander: batches, changes: [] as number[], movers: [] as number[], serial: -1 };
+    const step = (generator: ShadowGenerator, light: IShadowLight): boolean => {
+      scene.incrementRenderId();
+      return localShadowFrame(generator, light, new LocalCasters().read(casters), false, null, news);
+    };
+    /** One frame of the batches and of every map. */
+    const frame = (): boolean[] => {
+      pass();
+      news.serial++;
+      news.changes.length = news.movers.length = 0;
+      batches.changes(news.changes);
+      batches.movingBoxes(news.movers);
+      return [step(spotMap, spot), step(pointMap, point)];
+    };
+    const sources = (generator: ShadowGenerator, face: number) => generator.getShadowMap()!.getCustomRenderList!(face, [], 0) as Mesh[];
+    /** How many instances each mesh a face lists draws. */
+    const counts = (generator: ShadowGenerator, face: number): number[] => sources(generator, face).map((m) => m.thinInstanceCount);
+    /** Where they stand (x). Asked once a mesh: Babylon keeps `thinInstanceGetWorldMatrices`' answer past an update. */
+    const listed = (generator: ShadowGenerator, face: number): number[][] => sources(generator, face).map((m) => m.thinInstanceGetWorldMatrices().slice(0, m.thinInstanceCount).map((w) => w.m[12]!));
+    // A spot at x = -20 looking along +x, 30 m: the instances at -6 and 6 are in its cone and range.
+    const spot = new SpotLight("spot", new Vector3(-20, 0, 0), new Vector3(1, 0, 0), 0.6, 2, scene);
+    spot.range = 30;
+    const spotMap = new ShadowGenerator(64, spot);
+    // A point light at the origin, 10 m: -6 in the face looking along -x, 6 in the one along +x.
+    const point = new PointLight("point", Vector3.Zero(), scene);
+    point.range = 10;
+    const pointMap = new ShadowGenerator(64, point);
+    const faceOf = (x: number) => [0, 1, 2, 3, 4, 5].find((f) => point.getShadowDirection(f).equals(new Vector3(x, 0, 0)))!;
+    expect(frame()).toEqual([true, true]);
+    expect(counts(spotMap, 0)).toEqual([2]);
+    expect([0, 1, 2, 3, 4, 5].map((f) => counts(pointMap, f))).toEqual([0, 1, 2, 3, 4, 5].map((f) => (f === faceOf(1) || f === faceOf(-1) ? [1] : [])));
+    expect(listed(pointMap, faceOf(-1))).toEqual([[-6]]);
+    // Until they have stood still a while they are movers, drawn each frame; then both maps keep what they drew.
+    let last = [true, true];
+    for (let i = 0; i < 4 * CASCADE_SETTLE_FRAMES && (last[0] || last[1]); i++) last = frame();
+    expect(last).toEqual([false, false]);
+    // One moving far from both lights: neither map is drawn, though the batch's one mesh changed.
+    at(xs[3]!, 41, 0, 0);
+    expect(frame()).toEqual([false, false]);
+    // One moving within the point light's reach and the spot's: both draw, the point light only that face.
+    at(xs[2]!, 7, 0, 0);
+    expect(frame()).toEqual([true, true]);
+    expect(listed(spotMap, 0)).toEqual([[-6, 7]]);
+    expect([0, 1, 2, 3, 4, 5].map((f) => listed(pointMap, f))).toEqual([0, 1, 2, 3, 4, 5].map((f) => (f === faceOf(1) ? [[7]] : [])));
+  });
+
   it("compacts a thin batch's casters per cascade: each cascade's source holds the casters reaching its box", () => {
     const src = sphereWithLevel();
     const near = batches.acquire(key(src, "thin"), "near");
@@ -297,6 +368,12 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     expect(batches.expand(casters[0], empty)).toBe(true);
     expect(empty).toHaveLength(0);
     expect(batches.expand(near.source, [])).toBe(false);
+    // ADR 0821 gap 23: a point or spot light's face asks the same way, by the planes of its reach, and has its own source.
+    const reach: AbstractMesh[] = [];
+    batches.beginReach(2, 0, "all", [new Plane(1, 0, 0, -30), new Plane(-1, 0, 0, 50)], false); // 30 ≤ x ≤ 50
+    expect(batches.expand(casters[0], reach)).toBe(true);
+    expect(xs(reach[0] as Mesh)).toEqual([40]);
+    expect(reach[0]).not.toBe(c1);
     // ADR 0739: a cascade keeps what it holds until a caster moves, comes or goes.
     const given = vi.spyOn(Mesh.prototype, "thinInstanceBufferUpdated");
     expect(cascade(0, 10)[0]).toBe(c0);
@@ -323,6 +400,10 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     expect(cascade(0, 10, "moving", boxes)[0].thinInstanceCount).toBe(1);
     expect(boxes).toHaveLength(6);
     expect(cascade(0, 10, "still")).toHaveLength(0);
+    // ADR 0821 gap 23: where the moving ones stand, whatever any cascade reaches (a point or spot light's map asks).
+    const moving: number[] = [];
+    batches.movingBoxes(moving);
+    expect(moving).toEqual(boxes);
     // It had settled once, so it is given twice as long.
     for (let i = 0; i < 2 * CASCADE_SETTLE_FRAMES; i++) {
       batches.setTime(0);
@@ -330,6 +411,9 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     }
     expect(changes()).toEqual([6]);
     expect(cascade(0, 10, "moving")).toHaveLength(0);
+    moving.length = 0;
+    batches.movingBoxes(moving);
+    expect(moving).toEqual([]);
     expect(xs(cascade(0, 10, "still")[0])).toEqual([7]);
     // Listed again in the same place (its levels were looked at), it didn't change; moving on, it leaves where it stood.
     batches.leave(far);

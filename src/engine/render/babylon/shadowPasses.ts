@@ -24,7 +24,7 @@ import { CascadeCache, CasterWatch } from "./cascadeCache";
 import { clusterShadowsOf, type ClusterShadowCascades } from "./clusterShadows";
 import "./cascadesGuard";
 import "./shadowReadiness"; // a caster's shadow draw that is the same as last frame's skips Babylon's define rebuild
-import { LocalCasters, localShadowFrame } from "./localShadows";
+import { LocalCasters, localShadowFrame, type LocalBatchCasters } from "./localShadows";
 import { Refill } from "./refill";
 import { fadeShadows } from "./lodFadeShadows";
 import { drawTakesPart } from "./queues";
@@ -89,13 +89,14 @@ export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, ca
 /**
  * Each frame: every light's filter and bias, its cascades' reach, and each cascade's casters (only those that reach it,
  * compacted by `expander`'s casters that stand for many); a point or spot light's map is drawn only when it changed
- * (`localShadows.ts`). `oneView`: only the camera the cascades follow reads them this frame, so a caster whose shadow
+ * (`localShadows.ts`), its casters that stand for many by their instances within its reach (ADR 0821 gap 23). `oneView`: only the camera the cascades follow reads them this frame, so a caster whose shadow
  * can't fall in its view is left out (ADR 0733).
  */
 export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[], shadows: readonly ShadowRequest[], expander: () => CascadeExpander | null, drawUndrawn = false, oneView = false): void {
   // An indexed loop and lists kept from frame to frame: nothing here allocates on a steady frame (CPU pass 3).
   let read: readonly AbstractMesh[] | null = null; // the list `localCasters` holds
   let changedRead = false; // where still casters changed (ADR 0741), read once into `changed`
+  let news: BatchNews | null = null; // the expander's news of this frame, read once (it tells its changes once)
   for (let i = 0; i < shadows.length; i++) {
     const s = shadows[i]!;
     const task = tasks[i];
@@ -107,7 +108,8 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
       if (read !== task.objectList.meshes) localCasters.read((read = task.objectList.meshes));
       // ADR 0781 wave 5: the scene's cluster casters drawn into the map too, when they can be (`clusterShadows.ts`).
       const clusters = clusterShadowsOf(s.light.getScene());
-      drawn = localShadowFrame(task.shadowGenerator as ShadowGenerator, s.light, localCasters, drawUndrawn, clusters, clusters ? expander() : null) || drawUndrawn;
+      news ??= newsOf(expander());
+      drawn = localShadowFrame(task.shadowGenerator as ShadowGenerator, s.light, localCasters, drawUndrawn, clusters, news) || drawUndrawn;
     }
     if (task && task.disabled === drawn) task.disabled = !drawn;
     if (task) shadowFilter(task, s); // ADR 0688
@@ -128,7 +130,8 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
         if (!changedRead) {
           changedRead = true;
           changed.begin();
-          expander()?.changes(changed);
+          news ??= newsOf(expander());
+          if (news) for (let j = 0, list = news.changes; j < list.length; j++) changed.push(list[j]!);
           watchOf(casters).read(casters, expander(), changed);
           clusterShadows?.changes(changed);
           changed.end();
@@ -154,6 +157,46 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
 }
 
 const localCasters = new LocalCasters();
+
+/**
+ * An expander's news of a frame (ADR 0821 gap 23), read once: it tells where its still casters changed only once, and
+ * both the cascades' cache and every point and spot light's map need to hear it.
+ */
+class BatchNews implements LocalBatchCasters {
+  private readonly changed = new Refill<number>();
+  private readonly moved = new Refill<number>();
+  serial = -1;
+
+  constructor(readonly expander: CascadeExpander) {}
+
+  get changes(): readonly number[] {
+    return this.changed.items;
+  }
+
+  get movers(): readonly number[] {
+    return this.moved.items;
+  }
+
+  read(): this {
+    this.serial++;
+    this.changed.begin();
+    this.expander.changes(this.changed);
+    this.changed.end();
+    this.moved.begin();
+    this.expander.movingBoxes(this.moved);
+    this.moved.end();
+    return this;
+  }
+}
+const batchNews = new WeakMap<CascadeExpander, BatchNews>();
+
+/** This frame's news of `expander`, read now (call once a frame); null without one. */
+function newsOf(expander: CascadeExpander | null): BatchNews | null {
+  if (!expander) return null;
+  let news = batchNews.get(expander);
+  if (!news) batchNews.set(expander, (news = new BatchNews(expander)));
+  return news.read();
+}
 /** Where still casters changed this frame (ADR 0741), refilled in place. */
 const changed = new Refill<number>();
 

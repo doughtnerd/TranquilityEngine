@@ -15,8 +15,8 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LocalCasters, localShadowFrame, markThinInstancesChanged, type LocalShadowClusters } from "../render/babylon/localShadows";
-import type { CascadeExpander } from "../render/babylon/shadowCulling";
+import { LocalCasters, localShadowFrame, markThinInstancesChanged, type LocalBatchCasters, type LocalShadowClusters } from "../render/babylon/localShadows";
+import type { CascadeExpander, ReachPlane } from "../render/babylon/shadowCulling";
 import { markWarmDraw } from "../render/babylon/warmDraws";
 import { allocationsIn } from "./allocationProfile";
 import { framesUntil, halfFloatCubeMaps, inEveryFace, mapDraws } from "./splitShadowMaps";
@@ -534,31 +534,37 @@ describe("point and spot shadow maps drawn on change", () => {
     }
 
     /**
-     * The expander: "batch" stands for many and comes back as its source without the instances that cast through
-     * clusters; "statue" is a mesh drawn through clusters, left out; others are left to the map.
+     * The expander: "batch" stands for many and comes back as its source for the face, without the instances that cast
+     * through clusters while those are drawn; "statue" is a mesh drawn through clusters, left out; others are left to
+     * the map.
      */
     function fakeExpander() {
-      const without = CreateBox("batch without clusters", { size: 1 }, scene);
+      const within = CreateBox("batch within reach", { size: 1 }, scene), without = CreateBox("batch without clusters", { size: 1 }, scene);
       const begun: unknown[][] = [];
       const versions = new Map<string, number>();
+      let clusters = false;
       const expander = {
         quiet: false,
-        begin: (list: number, layer: number, which: string, planes: readonly unknown[], size: unknown, boxes: unknown, clustered: boolean) => void (expander.quiet || begun.push([list, layer, which, planes.length, size, boxes, clustered])),
-        expand: (mesh: AbstractMesh, out: AbstractMesh[]) => {
-          if (mesh.name === "batch") return out.push(without), true;
-          return mesh.name === "statue";
+        begin: () => {},
+        beginReach: (list: number, layer: number, which: string, planes: readonly unknown[], clustered: boolean) => {
+          clusters = clustered;
+          if (!expander.quiet) begun.push([list, layer, which, planes.length, clustered]);
         },
+        expand: (mesh: AbstractMesh, out: AbstractMesh[]) => (mesh.name === "batch" ? (out.push(clusters ? without : within), true) : false),
         claims: (mesh: AbstractMesh) => mesh.name === "batch",
         changes: () => {},
+        movingBoxes: () => {},
         clusterVersion: (mesh: AbstractMesh) => versions.get(mesh.name) ?? 0,
-        castsThroughClusters: () => false,
+        castsThroughClusters: (mesh: AbstractMesh) => mesh.name === "statue",
       };
-      return { expander: expander as unknown as CascadeExpander, begun, versions };
+      const news = { expander: expander as unknown as CascadeExpander, changes: [] as number[], movers: [] as number[], serial: -1 };
+      return { expander: expander as unknown as CascadeExpander, begun, versions, news };
     }
 
     const clusteredFrame = (generator: ShadowGenerator, light: IShadowLight, casters: readonly AbstractMesh[], c: ReturnType<typeof fakeClusters>, e: ReturnType<typeof fakeExpander>): boolean => {
       scene.incrementRenderId();
-      return localShadowFrame(generator, light, new LocalCasters().read(casters), false, c.clusters, e.expander);
+      e.news.serial++;
+      return localShadowFrame(generator, light, new LocalCasters().read(casters), false, c.clusters, e.news);
     };
     const faceOf = (light: PointLight, x: number, y: number, z: number) => [0, 1, 2, 3, 4, 5].find((f) => light.getShadowDirection(f).equals(new Vector3(x, y, z)))!;
     /** Which faces Babylon would clear (draw) now. */
@@ -581,22 +587,22 @@ describe("point and spot shadow maps drawn on change", () => {
       const casters = [box("batch", 2), box("statue", 3), box("crate", 4)];
       const c = fakeClusters(), e = fakeExpander();
       clusteredFrame(generator, light, casters, c, e);
-      expect(listed()).toEqual(["batch without clusters", "crate"]);
-      // One list for every point and spot light, every caster in it (the light's own tests choose).
-      expect(e.begun[0]!.slice(1)).toEqual([0, "all", 0, null, null, true]);
+      expect(listed()).toEqual(["crate", "batch without clusters"]);
+      // A face's own list of the batch (ADR 0821 gap 23): its reach as ten planes, the cluster casters' instances left out.
+      expect(e.begun[0]!.slice(1)).toEqual([0, "all", 10, true]);
       // A map the cluster casters can't be drawn into keeps every caster's classic levels.
       c.port.can = false;
       clusteredFrame(generator, light, casters, c, e);
-      expect(listed()).toEqual(["batch", "statue", "crate"]);
+      expect(listed()).toEqual(["statue", "crate", "batch within reach"]);
     });
 
-    it("draws a face again when which of a caster's instances cast through clusters changes", () => {
+    it("draws a face again when a mesh starts or stops casting through clusters", () => {
       const { light, generator } = point();
-      const casters = [box("batch", 2)];
+      const casters = [box("pillar", 2)];
       const c = fakeClusters(), e = fakeExpander();
       clusteredFrame(generator, light, casters, c, e);
       expect(clusteredFrame(generator, light, casters, c, e)).toBe(false);
-      e.versions.set("batch", 1);
+      e.versions.set("pillar", 1);
       expect(clusteredFrame(generator, light, casters, c, e)).toBe(true);
       expect(drawnFaces(generator)).toEqual([faceOf(light, 1, 0, 0)]);
     });
@@ -692,8 +698,9 @@ describe("point and spot shadow maps drawn on change", () => {
           c.boxes.movers[3] = x + 1;
           scene.incrementRenderId();
           casters.read(meshes);
-          localShadowFrame(generator, light, casters, false, c.clusters, e.expander);
-          localShadowFrame(spotGenerator, spot, casters, false, c.clusters, e.expander);
+          e.news.serial++;
+          localShadowFrame(generator, light, casters, false, c.clusters, e.news);
+          localShadowFrame(spotGenerator, spot, casters, false, c.clusters, e.news);
         }
       };
       run(20000);
@@ -731,6 +738,156 @@ describe("point and spot shadow maps drawn on change", () => {
       clusteredFrame(generator, light, casters, c, e);
       map.render();
       expect(faceCalls()).toHaveLength(2);
+    });
+  });
+  // ADR 0821 gap 23: a mesh batch's casters source is one Babylon mesh for every instance in the scene. A map lists it
+  // by the instances within each face's reach and hears of its instances' changes by where they are, not as one mesh.
+  describe("casters that stand for many", () => {
+    interface Instance {
+      at: [number, number, number];
+      moving?: boolean;
+    }
+
+    /**
+     * A batch of `instances` (1 m boxes) behind the expander's port: `expand` hands a mesh named for the face and the
+     * kind of caster asked for when an instance of that kind reaches inside the planes `begin` gave, nothing otherwise.
+     */
+    function batchOf(instances: Instance[]) {
+      // Its own bounds are the scene's: far from where the tests' lights reach by them.
+      const source = CreateBox("batch", { size: 1 }, scene);
+      const faces = new Map<string, AbstractMesh>();
+      const begun: string[] = [];
+      let planes: number[] = [], layer = 0, which = "all";
+      const boxOf = (i: Instance): number[] => [i.at[0] - 0.5, i.at[1] - 0.5, i.at[2] - 0.5, i.at[0] + 0.5, i.at[1] + 0.5, i.at[2] + 0.5];
+      const inside = (i: Instance): boolean => {
+        const b = boxOf(i);
+        for (let p = 0; p < planes.length; p += 4) {
+          const x = planes[p]! >= 0 ? b[3]! : b[0]!, y = planes[p + 1]! >= 0 ? b[4]! : b[1]!, z = planes[p + 2]! >= 0 ? b[5]! : b[2]!;
+          if (planes[p]! * x + planes[p + 1]! * y + planes[p + 2]! * z + planes[p + 3]! < 0) return false;
+        }
+        return true;
+      };
+      const expander: CascadeExpander = {
+        begin: () => {},
+        beginReach: (_list, l, w, given: readonly ReachPlane[]) => {
+          planes = given.flatMap((p) => [p.normal.x, p.normal.y, p.normal.z, p.d]);
+          layer = l;
+          which = w;
+          begun.push(`${l} ${w}`);
+        },
+        expand: (mesh, out) => {
+          if (mesh !== source) return false;
+          if (!instances.some((i) => (which === "all" || (which === "moving") === !!i.moving) && inside(i))) return true;
+          const name = `batch ${layer} ${which}`;
+          let made = faces.get(name);
+          if (!made) faces.set(name, (made = CreateBox(name, { size: 1 }, scene)));
+          out.push(made);
+          return true;
+        },
+        claims: (mesh) => mesh === source,
+        changes: () => {},
+        movingBoxes: () => {},
+        clusterVersion: () => 0,
+        castsThroughClusters: () => false,
+      };
+      const news = { expander, changes: [] as number[], movers: [] as number[], serial: -1 };
+      /** One frame: the moving instances' boxes told, and `changed` as where still ones changed. */
+      const step = (generator: ShadowGenerator, light: IShadowLight, others: readonly AbstractMesh[] = [], changed: Instance[] = []): boolean => {
+        scene.incrementRenderId();
+        news.serial++;
+        news.changes = changed.flatMap(boxOf);
+        news.movers = instances.filter((i) => i.moving).flatMap(boxOf);
+        begun.length = 0;
+        return localShadowFrame(generator, light, new LocalCasters().read([source, ...others]), false, null, news as LocalBatchCasters);
+      };
+      return { source, news, begun, step };
+    }
+
+    const listedIn = (generator: ShadowGenerator, face: number): string[] => generator.getShadowMap()!.getCustomRenderList!(face, [], 0)!.map((m) => m.name);
+    const faceOf = (light: PointLight, x: number, y: number, z: number) => [0, 1, 2, 3, 4, 5].find((f) => light.getShadowDirection(f).equals(new Vector3(x, y, z)))!;
+
+    it("lists a batch in a cube's face by the instances within that face's reach", () => {
+      const { light, generator } = point();
+      const b = batchOf([{ at: [4, 0, 0] }, { at: [40, 0, 0] }, { at: [0, 0, -30] }]);
+      b.source.position.set(500, 0, 0); // the mesh itself is nowhere near
+      b.source.computeWorldMatrix(true);
+      b.step(generator, light);
+      const east = faceOf(light, 1, 0, 0);
+      expect([0, 1, 2, 3, 4, 5].map((f) => listedIn(generator, f))).toEqual([0, 1, 2, 3, 4, 5].map((f) => (f === east ? [`batch ${east} all`] : [])));
+      expect(b.begun).toEqual([0, 1, 2, 3, 4, 5].map((f) => `${f} all`)); // asked once a face that draws
+    });
+
+    it("lists a batch in a spot light's map by the instances its cone and range reach", () => {
+      const light = new SpotLight("beam", Vector3.Zero(), new Vector3(0, 0, 1), 0.4, 2, scene);
+      light.range = 50;
+      const generator = new ShadowGenerator(64, light);
+      const instances: Instance[] = [{ at: [20, 0, 20] }, { at: [0, 0, 80] }, { at: [0, 0, -5] }];
+      const b = batchOf(instances);
+      b.step(generator, light, [box("crate", 0, 0, 5)]);
+      expect(listedIn(generator, 0)).toEqual(["crate"]); // beside the cone, past the range, behind the light
+      instances.push({ at: [1, 0, 20] });
+      b.step(generator, light, [box("crate", 0, 0, 5)], [instances[3]!]);
+      expect(listedIn(generator, 0)).toEqual(["crate", "batch 0 all"]);
+    });
+
+    it("keeps a map while instances change or move out of its reach, and draws only the faces one in reach changed in", () => {
+      const { light, generator } = point();
+      const far: Instance = { at: [60, 0, 0], moving: true };
+      const b = batchOf([{ at: [4, 0, 0] }, far]);
+      b.step(generator, light);
+      // A mover out of reach, every frame, and a still instance changing out of reach: nothing is drawn or asked.
+      expect(b.step(generator, light)).toBe(false);
+      expect(b.step(generator, light, [], [{ at: [0, 40, 0] }])).toBe(false);
+      expect(b.begun).toEqual([]);
+      // One changing above the light: that face alone.
+      const up = faceOf(light, 0, 1, 0);
+      expect(b.step(generator, light, [], [{ at: [0, 4, 0] }])).toBe(true);
+      expect(b.begun).toEqual([`${up} all`]);
+      expect(b.step(generator, light)).toBe(false);
+    });
+
+    it("draws a face again while a moving instance stands in it, and once after it left", () => {
+      const light = new SpotLight("beam", Vector3.Zero(), new Vector3(0, 0, 1), 1, 2, scene);
+      light.range = 30;
+      const generator = new ShadowGenerator(64, light);
+      const boat: Instance = { at: [0, 0, 10], moving: true };
+      const b = batchOf([{ at: [1, 0, 5] }, boat]);
+      b.step(generator, light);
+      expect(b.step(generator, light)).toBe(true);
+      expect(b.step(generator, light)).toBe(true);
+      expect(listedIn(generator, 0)).toEqual(["batch 0 all"]); // a spot's map doesn't split: its still ones with it
+      boat.at = [0, 0, 200];
+      expect(b.step(generator, light)).toBe(true); // its shadow taken away
+      expect(b.step(generator, light)).toBe(false);
+    });
+
+    it("draws every face again after a frame of the batches' news it wasn't asked in", () => {
+      const { light, generator } = point();
+      const b = batchOf([{ at: [4, 0, 0] }]);
+      b.step(generator, light);
+      expect(b.step(generator, light)).toBe(false);
+      b.news.serial++; // a frame the light was off: what changed then was told to others
+      expect(b.step(generator, light)).toBe(true);
+      expect(b.begun).toEqual([0, 1, 2, 3, 4, 5].map((f) => `${f} all`));
+      expect(b.step(generator, light)).toBe(false);
+    });
+
+    it("draws a split face's moving instances over its kept still ones", async () => {
+      halfFloatCubeMaps(engine);
+      const { light, generator } = point();
+      const boat: Instance = { at: [-4, 0, 0], moving: true };
+      const b = batchOf([{ at: [4, 0, 0] }, boat]);
+      const west = faceOf(light, -1, 0, 0);
+      // Splits once the cache's copy shader is ready and a mover has been in reach, and its cache is filled as the map is
+      // rendered: then only the mover's face is asked.
+      const map = generator.getShadowMap()!;
+      await framesUntil(() => void (b.step(generator, light) && map.render()), () => b.begun.length === 1 && b.begun[0] === `${west} moving`);
+      expect(listedIn(generator, west)).toEqual([]); // the still ones' render keeps the face
+      boat.moving = false;
+      // It settled: the batch says where a still instance came, and the face's still ones are drawn again with it.
+      expect(b.step(generator, light, [], [boat])).toBe(true);
+      expect(b.begun).toContain(`${west} still`);
+      expect(listedIn(generator, west)).toEqual([`batch ${west} still`]);
     });
   });
 });

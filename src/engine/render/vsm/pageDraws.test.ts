@@ -84,6 +84,43 @@ describe("Babylon-path casters' page draws (ADR 0782 §4, T26)", () => {
     expect(Array.from(d.drawCasters.slice(0, 4))).toEqual([0, 0, 1, 1]);
   });
 
+  // ADR 0821 gap 23: a mesh batch's casters source is one caster for every instance of a model in the scene.
+  it("places a caster of many instances by each instance's box, and draws it once a page", () => {
+    const d = new VsmPageDraws(128, 14);
+    // Two instances of caster 1 in the same pages as caster 0's box, and one of its instances 10 m on.
+    const boxes = [...box(10), ...box(10), ...box(10), ...box(20)];
+    d.plan(sun(), boxes, 4, view, [], 0, [0, 1, 1, 1], 2);
+    const draws = Array.from({ length: d.drawCount }, (_, i) => `${d.drawCasters[i]}@${slotsOf(d)[d.drawSlots[i]!]![0]}:${slotsOf(d)[d.drawSlots[i]!]![1]! % SUN_ENTRIES}`);
+    expect(draws).toEqual([
+      `0@4:${sunEntry(10, 0)}`,
+      `0@5:${sunEntry(5, 0)}`,
+      `1@4:${sunEntry(10, 0)}`,
+      `1@5:${sunEntry(5, 0)}`,
+      // The instance at 20 m: level 7 (2 m pages) and 8 (4 m pages), a page each, and nothing around the rest of the batch.
+      `1@5:${sunEntry(10, 0)}`,
+      `1@6:${sunEntry(5, 0)}`,
+    ]);
+    // Planned as one box around its instances (10…21 m), the caster would take every page between them at three levels.
+    const whole = new VsmPageDraws(128, 14);
+    whole.plan(sun(), [...box(10), 10.2, 0.2, 0.2, 20.8, 0.8, 0.8], 2, view);
+    expect(whole.drawCount).toBeGreaterThan(d.drawCount);
+  });
+
+  it("counts a caster's page once against the cap, and forgets the draws of an instance that has to wait", () => {
+    const d = new VsmPageDraws(3, 14);
+    const boxes = [...box(10), ...box(10), ...box(20), ...box(10)];
+    const owners = [0, 0, 0, 0];
+    d.plan(sun(), boxes, 4, view, [], 0, owners, 1);
+    // The second instance adds nothing; the third needs two more draws and only one is left: it and the fourth wait.
+    expect([d.drawCount, d.slotCount, d.waiting]).toEqual([2, 2, 2]);
+    d.plan(sun(), boxes, 4, view, [], 0, owners, 1);
+    // It goes first; the fourth's pages are new again this frame, and only one draw is left: it waits, and those after it.
+    expect([d.drawCount, d.waiting]).toEqual([2, 3]);
+    d.plan(sun(), boxes, 4, view, [], 0, owners, 1);
+    // The fourth, then the first two for nothing more, and the third waits.
+    expect([d.drawCount, d.waiting]).toEqual([2, 1]);
+  });
+
   it("draws at most its capacity a frame: a caster that doesn't fit whole waits, and goes first next frame", () => {
     const d = new VsmPageDraws(3, 14);
     const boxes = [...box(10), ...box(20), ...box(30)];

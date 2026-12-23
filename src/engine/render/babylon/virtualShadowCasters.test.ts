@@ -85,6 +85,10 @@ function setup(renderOrigin?: () => RenderOriginFrame) {
     get pageBoxes() {
       return feed0.pageBoxes;
     },
+    /** Each planned box's caster (index into `pageCasters`), as many as there are boxes. */
+    get pageOwners() {
+      return Array.from(feed0.pageOwners.subarray(0, feed0.pageBoxCount));
+    },
   };
   disposers.push(() => (feed0.dispose(), scene.dispose(), engine.dispose()));
   return { engine, scene, feed, raster, ...core };
@@ -487,6 +491,23 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
       expect([tree!.hidden, tree!.mover, rock!.hidden]).toEqual([true, true, false]);
       expect(feed.pageCasters.map((c) => [c.mesh.name, c.subMeshes.length])).toEqual([["tree", 1]]);
       expect(Array.from(feed.pageBoxes.slice(0, 6))).toEqual([9, -1, -1, 11, 1, 1]);
+      expect(feed.pageOwners).toEqual([0]);
+    });
+
+    it("gives a caster of many instances a box an instance: one box around them all is the scene's (ADR 0821 gap 23)", () => {
+      const { scene, feed } = setup();
+      const lone = CreateBox("flag", { size: 2 }, scene);
+      lone.material = wrapped("cloth", false, scene);
+      const batch = CreateBox("reeds", { size: 2 }, scene);
+      batch.material = wrapped("reed", false, scene);
+      const matrices = new Float32Array(32);
+      Matrix.Translation(-300, 0, 0).copyToArray(matrices, 0);
+      Matrix.Translation(400, 0, 50).copyToArray(matrices, 16);
+      batch.thinInstanceSetBuffer("matrix", matrices, 16, false);
+      feed.update([lone, batch], new Vector3(0, 0, 0), 30);
+      expect(feed.pageCasters.map((c) => c.mesh.name)).toEqual(["flag", "reeds"]);
+      expect(feed.pageOwners).toEqual([0, 1, 1]);
+      expect(Array.from(feed.pageBoxes.slice(6, 18))).toEqual([-301, -1, -1, -299, 1, 1, 399, -1, 49, 401, 1, 51]);
     });
 
     it("draws a moving graph raw and rigid past shadowMovesDistance, and through placed pages within it", () => {

@@ -35,6 +35,12 @@ export type CustomRenderList = (layer: number, list: readonly AbstractMesh[], le
 /** Which casters a list is for (ADR 0741): all, those that stand still, or those that moved lately or always do. */
 export type Casters = "all" | "still" | "moving";
 
+/** A plane as `CascadeExpander.begin` reads it (a Babylon `Plane` is one): the inside is where `normal · p + d ≥ 0`. */
+export interface ReachPlane {
+  readonly normal: { readonly x: number; readonly y: number; readonly z: number };
+  readonly d: number;
+}
+
 /**
  * Casters that stand for many (ADR 0542 §3). `begin` says which cascade `layer` of which caster list `list` is drawn next,
  * which casters it wants, and what reaches it: the inside of `planes`, big enough for `size`; the boxes of the moving ones
@@ -44,12 +50,23 @@ export type Casters = "all" | "still" | "moving";
  * instance reaches it, or when it casts through clusters) and returns true; false leaves the caster to the box test.
  */
 export interface CascadeExpander {
-  begin(list: number, layer: number, which: Casters, planes: readonly Plane[], size: CasterSize | null, boxes: number[] | null, clustered: boolean): void;
+  begin(list: number, layer: number, which: Casters, planes: readonly ReachPlane[], size: CasterSize | null, boxes: number[] | null, clustered: boolean): void;
   expand(mesh: AbstractMesh, out: AbstractMesh[]): boolean;
   /** Whether `expand` would take `mesh`. */
   claims(mesh: AbstractMesh): boolean;
+  /**
+   * As `begin`, for a face of a point or spot light's map (ADR 0821 gap 23): its casters within `planes`, of any size.
+   * Few reach one and they change rarely, so each caster's list is found now and kept until it changes, where a
+   * cascade's may be culled anew every frame (ADR 0740's GPU culling holds every instance of a caster for each list).
+   */
+  beginReach(list: number, layer: number, which: Casters, planes: readonly ReachPlane[], clustered: boolean): void;
   /** Add to `out` the boxes where still casters came, went or changed since the last call. */
   changes(out: Sink<number>): void;
+  /**
+   * Add to `out` the boxes where its moving casters stand now, wherever that is (ADR 0821 gap 23): a point or spot
+   * light's map asks once a frame, and tests them against its own reach.
+   */
+  movingBoxes(out: Sink<number>): void;
   /**
    * For shadow maps fed caster by caster (ADR 0782's virtual maps, `virtualShadowCasters.ts`), which can't take expanded
    * sources: a number that changes whenever which of caster `mesh`'s instances cast through clusters changes (ADR 0781

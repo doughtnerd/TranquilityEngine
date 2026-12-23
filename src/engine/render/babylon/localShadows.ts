@@ -29,6 +29,16 @@
  * the classic casters' changes and movers do. A frame that can't have a culling view for every face it draws draws the
  * map classic.
  *
+ * ADR 0821 gap 23: a caster that stands for many (a mesh batch's casters source, ADR 0542 §3: one Babylon mesh for every
+ * instance of a model in the scene) is neither tested nor keyed as a mesh. Its bounds are the scene's, so every light
+ * reached it and drew every instance, and its instance version changes when any instance moves anywhere, so no map
+ * kept what it drew. A frame's `LocalBatchCasters` say instead where still instances came, went or changed and where
+ * moving ones stand; a face is drawn again where one of those reaches it, and a face that draws lists, in each such
+ * caster's place, the expander's own mesh for that face: the instances inside the light's reach, the cone's or the
+ * cube face's sides (`CascadeExpander.beginReach` and `expand`, as a cascade's `begin`). A split face keeps its still instances
+ * and draws its moving ones over them. An instance animated in a shader (wind, a crossfade's dither) counts as
+ * moving there, so unlike a mesh of that kind it redraws the faces it is in every frame.
+ *
  * ADR 0816 §3: a warm-up draw (`warmDraws.ts`) is drawn into every face of every map, whatever the light reaches, so its
  * shadow-depth pipeline for each kind of light is made while the warm-up runs and not when a caster first comes within
  * reach. Where the light's own tests leave it out it can't cover a texel, so it is no part of what a face keeps: a
@@ -56,7 +66,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { EventState } from "@babylonjs/core/Misc/observable.js";
 import { CubeFaceCopy } from "./cubeFaceCopy";
 import { Refill } from "./refill";
-import { casterListId, type CascadeExpander } from "./shadowCulling";
+import { casterListId, type CascadeExpander, type ReachPlane } from "./shadowCulling";
 import { isWarmDraw } from "./warmDraws";
 
 /** Each mesh's thin-instance version: bumped whenever its instance buffers are rewritten. */
@@ -102,6 +112,29 @@ export interface LocalShadowClusters {
   /** Babylon drew face `face` with `which` casters: the face's cluster casters of that kind are drawn into it. */
   afterFace(generator: ShadowGenerator, face: number, which: LocalClusterCasters): void;
 }
+
+/**
+ * The casters that stand for many (ADR 0821 gap 23), as a frame hands them to every point and spot light's map: what
+ * expands them, and the frame's boxes (six numbers each: min x, y, z, max x, y, z).
+ */
+export interface LocalBatchCasters {
+  readonly expander: CascadeExpander;
+  /** Where still ones came, went or changed since the frame before. */
+  readonly changes: readonly number[];
+  /** Where moving ones stand this frame. */
+  readonly movers: readonly number[];
+  /** One more each frame the changes are read: a map that missed a frame's draws every face. */
+  readonly serial: number;
+}
+
+/** A plane kept from frame to frame and set in place: plain fields, so setting one allocates nothing. */
+interface SetPlane {
+  normal: { x: number; y: number; z: number };
+  d: number;
+}
+
+/** The planes of a face's reach: the box around the light's range (six), then the cone's or the cube face's sides (four). */
+const REACH_PLANES = 10;
 
 /** A face's list when it keeps what it drew last: nothing is drawn into it, and it isn't cleared. */
 const KEEP: AbstractMesh[] = [];
@@ -206,6 +239,17 @@ class MapState {
   readonly reach = new Float64Array(11);
   /** What the expander hands for one caster, after a first slot that stays (see its use). */
   readonly substitute: (AbstractMesh | null)[] = [null];
+  /** This frame's casters that stand for many (ADR 0821 gap 23), refilled in place. */
+  readonly batch = new Refill<AbstractMesh>();
+  /** Per face: moving ones of them reach it this frame, and did last frame. */
+  readonly batchMovers: boolean[] = [];
+  readonly hadBatchMovers: boolean[] = [];
+  /** The frame of `LocalBatchCasters` it last saw (-1: none yet). */
+  serial = -1;
+  /** Its caster list for the expander (`casterListId`; 0: not asked for yet): a layer is a face. */
+  listId = 0;
+  /** A face's reach as planes, set in place before the expander is asked. */
+  readonly planes: SetPlane[] = [];
   /** The frame's warm-up draws (ADR 0816 §3): what a face that keeps what it drew still lists, over it. */
   readonly warm = new Refill<AbstractMesh>();
   /** The frame's warm-up draws are drawn once more in a mover's state: the map is of the kind that splits. */
@@ -285,7 +329,11 @@ class MapState {
       this.hadClusterMovers.push(false);
       this.drawing.push(false);
       this.clusterMovers.push(false);
+      this.batchMovers.push(false);
+      this.hadBatchMovers.push(false);
     }
+    // Fractions from the start, so the fields hold doubles and a later store changes no shape.
+    for (let i = 0; i < REACH_PLANES; i++) this.planes.push({ normal: { x: 0.5, y: 0.5, z: 0.5 }, d: 0.5 });
   }
 
   /** Put the hooks on a new map, and its render: a split map draws its static casters, fills the cache, then its movers. */
@@ -438,12 +486,13 @@ const CASTER_NUMBERS = 9;
  * what it drew last. The map's `getCustomRenderList` hands Babylon, per face, only the casters within reach that the
  * face can see, and nothing for a face that keeps what it drew (ADR 0711), which isn't cleared either. `drawAll` draws
  * every face (the warm-up compiles the shadow-depth variants of every caster). `clusters` (ADR 0781 wave 5): the scene's
- * cluster casters, drawn into the map when they can be, the casters that `expander` stands for then without the
- * instances that cast through them. Warm-up draws among `casters` are listed in every face whatever the light reaches
+ * cluster casters, drawn into the map when they can be. `batches` (ADR 0821 gap 23): the casters that stand for many
+ * and this frame's news of them; each is listed, in a face that draws, as its instances within that face's reach, and
+ * while the cluster casters are drawn without the instances that cast through them. Warm-up draws among `casters` are listed in every face whatever the light reaches
  * (ADR 0816 §3), and the map is drawn while there are any: with its casters, and where it is of the kind that splits once
  * more in a mover's state.
  */
-export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight, casters: LocalCasters, drawAll = false, clusters: LocalShadowClusters | null = null, expander: CascadeExpander | null = null): boolean {
+export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight, casters: LocalCasters, drawAll = false, clusters: LocalShadowClusters | null = null, batches: LocalBatchCasters | null = null): boolean {
   // A directional light's map follows the camera: it's drawn every frame, its casters as Babylon chooses.
   if (!(light instanceof PointLight || light instanceof SpotLight)) return true;
   const cube = light.needCube();
@@ -469,6 +518,10 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
     fresh = true;
   }
   state.frame++;
+  // The batches' changes are told once: a map that wasn't asked the frame before (its light was off) missed some.
+  const expander = batches ? batches.expander : null;
+  const missed = !!batches && state.serial !== batches.serial - 1;
+  state.serial = batches ? batches.serial : -1;
   // A map of the kind that splits can once the copy's shader is ready, and does once a mover has been in reach (a light
   // with only static casters in reach keeps no cache).
   const splits = couldSplit(generator, map, cube);
@@ -500,13 +553,12 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
   const frameId = map?.getScene()?.getEngine().frameId ?? 0;
   const boxes = clusters ? clusters.frameBoxes(frameId) : null;
   let clustered = !!clusters && clusters.canDraw(generator);
-  const missed = clustered ? clusters!.missedFaces(generator) : 0;
-  const listId = expander ? (localListIds.get(expander) ?? setListId(expander)) : 0;
+  const missedClusters = clustered ? clusters!.missedFaces(generator) : 0;
   const reach = state.reach;
   reach[0] = p.x; reach[1] = p.y; reach[2] = p.z; reach[3] = range;
   reach[4] = ax; reach[5] = ay; reach[6] = az; reach[7] = sinHalf; reach[8] = cosHalf; reach[9] = faceSin; reach[10] = faceCos;
 
-  const refill = fresh || drawAll || (split && !state.cacheValid);
+  const refill = fresh || drawAll || missed || (split && !state.cacheValid);
   const next = state.next, nextLength = state.nextLength;
   // Decided with the cluster casters, then once more without them when the frame can't have their views.
   for (;;) {
@@ -528,15 +580,20 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
       } else nextLength[f] = 7;
       state.statics[f]!.begin();
       state.movers[f]!.begin();
-      state.drawStatic[f] = refill || (clustered && (missed & (1 << f)) !== 0);
+      state.drawStatic[f] = refill || (clustered && (missedClusters & (1 << f)) !== 0);
       state.drawMovers[f] = false;
+      state.batchMovers[f] = false;
     }
     state.warm.begin();
-    // The casters the expander stands for, without the instances drawn through clusters (one list for every light).
-    if (clustered && expander) expander.begin(listId, 0, "all", NO_PLANES, null, null, true);
+    state.batch.begin();
 
     const numbers = casters.numbers;
     for (let i = 0, o = 0; i < casters.meshes.length; i++, o += CASTER_NUMBERS) {
+      // ADR 0821 gap 23: one that stands for many is listed by its instances within reach, below.
+      if (expander && expander.claims(casters.meshes[i]!)) {
+        state.batch.push(casters.meshes[i]!);
+        continue;
+      }
       const r = numbers[o + 3]!;
       const reachR = range + r;
       const dx = numbers[o]! - p.x, dy = numbers[o + 1]! - p.y, dz = numbers[o + 2]! - p.z;
@@ -564,14 +621,11 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
       const mesh = casters.meshes[i]!;
       if (warm) state.warm.push(mesh);
       const id = numbers[o + 4]!, flag = numbers[o + 5]!, thin = numbers[o + 6]!, animated = numbers[o + 7] === 1;
-      // Drawn as itself, or (its instances casting through clusters left out) as the expander's source for it, or not at all.
+      // Drawn as itself, or not at all while it casts through the cluster casters drawn into this map.
       let drawn: AbstractMesh | null = mesh;
       let version = 0;
       if (clustered && expander) {
-        // Cut back to its first slot, never emptied: V8 gives an emptied array's storage back, and a push grows a new one (W1-A).
-        const sub = state.substitute;
-        sub.length = 1;
-        if (expander.expand(mesh, sub as AbstractMesh[])) drawn = sub.length > 1 ? sub[1]! : null;
+        if (expander.castsThroughClusters(mesh, 0)) drawn = null;
         version = expander.clusterVersion(mesh);
       }
       let mover = false;
@@ -637,15 +691,34 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
       }
     }
 
+    // ADR 0821 gap 23: the casters that stand for many, the same way: where still instances came, went or changed
+    // redraws the faces it reaches, and moving ones are movers of the faces they stand in.
+    if (batches && state.batch.count > 0) {
+      const changes = batches.changes;
+      for (let o = 0; o < changes.length; o += 6) {
+        const reached = facesReached(state, changes, o, faces);
+        for (let f = 0; f < faces; f++) if (reached & (1 << f)) state.drawStatic[f] = true;
+      }
+      const moving = batches.movers;
+      for (let o = 0; o < moving.length; o += 6) {
+        const reached = facesReached(state, moving, o, faces);
+        if (!reached) continue;
+        if (splittable) state.sawMovers = true;
+        for (let f = 0; f < faces; f++) if (reached & (1 << f)) state.batchMovers[f] = true;
+      }
+    }
+
     for (let f = 0; f < faces; f++) {
       const key = next[f]!;
       if (key.length !== nextLength[f]) key.length = nextLength[f]!;
       if (!state.drawStatic[f] && !sameNumbers(key, state.keys[f]!)) state.drawStatic[f] = true;
       const clusterMoved = clustered && state.clusterMovers[f]!;
-      const has = state.movers[f]!.count > 0 || (split && clusterMoved);
+      const batchMoved = state.batchMovers[f]!;
+      const has = state.movers[f]!.count > 0 || (split && (clusterMoved || batchMoved));
       state.drawMovers[f] = has || state.hadMovers[f]!;
-      // A face that doesn't split draws its cluster movers with the rest, and once more after they left.
-      if (!split && clustered && (clusterMoved || state.hadClusterMovers[f]!)) state.drawStatic[f] = true;
+      // A face that doesn't split draws its cluster movers and its batches' moving instances with the rest, and once
+      // more after they left.
+      if (!split && ((clustered && (clusterMoved || state.hadClusterMovers[f]!)) || batchMoved || state.hadBatchMovers[f]!)) state.drawStatic[f] = true;
     }
     // Blurred exponential maps blur the whole cube after it draws, so a face kept as it was would be blurred again
     // (the map draws for the frame's warm-up draws too).
@@ -659,13 +732,48 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
     clustered = false;
   }
 
+  // ADR 0821 gap 23: each face that draws lists, for a caster that stands for many, the expander's mesh of its
+  // instances within the face's reach (none: nothing). A split face's still ones, and its moving ones over them.
+  if (expander && state.batch.count > 0) {
+    const sources = state.batch.items, n = state.batch.count;
+    const planes = state.planes as readonly ReachPlane[];
+    // Cut back to its first slot, never emptied: V8 gives an emptied array's storage back, and a push grows a new one (W1-A).
+    const sub = state.substitute;
+    for (let f = 0; f < faces; f++) {
+      const still = state.drawStatic[f]!, moving = split && state.drawMovers[f]! && state.batchMovers[f]!;
+      if (!still && !moving) continue;
+      if (state.listId === 0) state.listId = casterListId();
+      reachPlanes(state, f, cube);
+      if (still) {
+        expander.beginReach(state.listId, f, split ? "still" : "all", planes, clustered);
+        const list = state.statics[f]!;
+        for (let i = 0; i < n; i++) {
+          sub.length = 1;
+          expander.expand(sources[i]!, sub as AbstractMesh[]);
+          for (let j = 1; j < sub.length; j++) list.push(sub[j]!);
+        }
+      }
+      if (moving) {
+        expander.beginReach(state.listId, f, "moving", planes, clustered);
+        const list = state.movers[f]!;
+        for (let i = 0; i < n; i++) {
+          sub.length = 1;
+          expander.expand(sources[i]!, sub as AbstractMesh[]);
+          for (let j = 1; j < sub.length; j++) list.push(sub[j]!);
+        }
+      }
+    }
+    sub.length = 1;
+  }
+
   let anyStatic = false, anyMovers = false;
   for (let f = 0; f < faces; f++) {
     state.statics[f]!.end();
     state.movers[f]!.end();
-    const has = state.movers[f]!.count > 0 || (split && clustered && state.clusterMovers[f]!);
+    const has = state.movers[f]!.count > 0 || (split && ((clustered && state.clusterMovers[f]!) || state.batchMovers[f]!));
     state.hadMovers[f] = has;
     state.hadClusterMovers[f] = clustered && state.clusterMovers[f]!;
+    state.hadBatchMovers[f] = state.batchMovers[f]!;
     anyStatic ||= state.drawStatic[f]!;
     anyMovers ||= state.drawMovers[f]!;
   }
@@ -681,14 +789,52 @@ export function localShadowFrame(generator: ShadowGenerator, light: IShadowLight
   return anyStatic || anyMovers || state.warm.count > 0;
 }
 
-/** Planes for the expander's local list: none, every caster reaches it (the light's own tests choose). */
-const NO_PLANES: never[] = [];
-/** Each expander's list id for local maps (`casterListId`): one source per caster for every point and spot light. */
-const localListIds = new WeakMap<CascadeExpander, number>();
-function setListId(expander: CascadeExpander): number {
-  const id = casterListId();
-  localListIds.set(expander, id);
-  return id;
+/**
+ * Set `state.planes` to face `face`'s reach (ADR 0821 gap 23), from `state.reach`: the box around the light's range,
+ * then four sides. A spot light's are the square pyramid around its cone (each touches the cone along one line); a cube
+ * face's are its frustum's. What is inside them and outside the light's own reach is drawn, and lit by nothing.
+ */
+function reachPlanes(state: MapState, face: number, cube: boolean): void {
+  const q = state.reach, planes = state.planes;
+  const px = q[0]!, py = q[1]!, pz = q[2]!, range = q[3]!;
+  setPlane(planes[0]!, 1, 0, 0, range - px);
+  setPlane(planes[1]!, -1, 0, 0, range + px);
+  setPlane(planes[2]!, 0, 1, 0, range - py);
+  setPlane(planes[3]!, 0, -1, 0, range + py);
+  setPlane(planes[4]!, 0, 0, 1, range - pz);
+  setPlane(planes[5]!, 0, 0, -1, range + pz);
+  // The axis the sides lean on (unit), two unit directions across it, and the sine and cosine of the sides' half angle.
+  let ax: number, ay: number, az: number, ux: number, uy: number, uz: number, vx: number, vy: number, vz: number, sin: number, cos: number;
+  if (cube) {
+    const k = state.axis[face]!, s = state.sign[face]!;
+    ax = k === 0 ? s : 0; ay = k === 1 ? s : 0; az = k === 2 ? s : 0;
+    ux = k === 0 ? 0 : 1; uy = k === 0 ? 1 : 0; uz = 0;
+    vx = 0; vy = k === 2 ? 1 : 0; vz = k === 2 ? 0 : 1;
+    sin = q[9]!; cos = q[10]!;
+  } else {
+    ax = q[4]!; ay = q[5]!; az = q[6]!;
+    sin = q[7]!; cos = q[8]!;
+    // Across the axis: the world axis it leans on least, crossed with it, then the two crossed.
+    const ox = Math.abs(ax) < 0.9 ? 1 : 0, oy = 1 - ox;
+    ux = ay * 0 - az * oy; uy = az * ox - ax * 0; uz = ax * oy - ay * ox;
+    const len = Math.sqrt(ux * ux + uy * uy + uz * uz) || 1;
+    ux /= len; uy /= len; uz /= len;
+    vx = ay * uz - az * uy; vy = az * ux - ax * uz; vz = ax * uy - ay * ux;
+  }
+  // A side's inward normal is the axis by the sine, less (or plus) the direction across by the cosine; it passes through the light.
+  for (let i = 0; i < 4; i++) {
+    const wx = i < 2 ? ux : vx, wy = i < 2 ? uy : vy, wz = i < 2 ? uz : vz, s = i % 2 === 0 ? -cos : cos;
+    const nx = ax * sin + wx * s, ny = ay * sin + wy * s, nz = az * sin + wz * s;
+    setPlane(planes[6 + i]!, nx, ny, nz, -(nx * px + ny * py + nz * pz));
+  }
+}
+
+function setPlane(plane: SetPlane, x: number, y: number, z: number, d: number): void {
+  const n = plane.normal;
+  n.x = x;
+  n.y = y;
+  n.z = z;
+  plane.d = d;
 }
 
 /**

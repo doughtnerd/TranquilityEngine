@@ -29,6 +29,8 @@
  *   (a graph's vertex offset or alpha, `shadowDepthWrapper`) keeps its row, hidden from the raw raster and moving (so
  *   its pages are composed), and is listed in `pageCasters` for the renderer to draw into placed pages
  *   (`virtualShadowPageDraws.ts`); a moving one past `shadowMovesDistance` of the camera draws raw instead, rigid.
+ *   Its pages are found by its instances' boxes (`pageBoxes`, `pageOwners`: ADR 0821 gap 23), since one box around
+ *   every instance of a caster batch is the scene's.
  * - **Cluster casters** (ADR 0781 §7, 0782 T25): while the scene's cluster casters are drawn into the virtual maps (the
  *   `clusters` port given to `update`: the frame's cascade expander, `meshBatches.ts`), the rows of instances that cast
  *   through clusters are hidden, as the cascades leave their classic casters out: before, both drew (right depth, twice
@@ -198,9 +200,17 @@ export class VsmCasterFeed {
   boundsVersion = 0;
   /** Whether a caster came, went or moved this frame (`bounds` made again at its end). */
   private boundsStale = false;
-  /** This frame's Babylon-path casters (T26), and their boxes six numbers each (both refilled in place each frame). */
+  /**
+   * This frame's Babylon-path casters (T26), and the boxes their pages are found by, six numbers each: one an instance
+   * (ADR 0821 gap 23), the first `pageBoxCount` of `pageBoxes`, box `i` an instance of caster `pageOwners[i]`, a
+   * caster's boxes together. All refilled in place each frame.
+   */
   readonly pageCasters: VsmPageCaster[] = [];
   pageBoxes = new Float32Array(0);
+  pageOwners = new Int32Array(0);
+  pageBoxCount = 0;
+  /** The entries of `pageCasters`, in step with it. */
+  private readonly pageEntries: Entry[] = [];
   private readonly eye = new Float64Array(3);
   private movesDistance = Infinity;
   private clusters: VsmClusteredCasters | null = null;
@@ -240,6 +250,7 @@ export class VsmCasterFeed {
     this.eye[2] = eye ? eye.z : NaN;
     this.movesDistance = movesDistance;
     this.pageCasters.length = 0;
+    this.pageEntries.length = 0;
     const o = this.origin;
     this.rebased = o.follow(this.renderOrigin());
     if (this.rebased) this.rebase(o.dx, o.dy, o.dz);
@@ -254,7 +265,10 @@ export class VsmCasterFeed {
       }
       e.at = frame;
       this.follow(e, frame);
-      if (e.page) this.pageCasters.push(e.page);
+      if (e.page) {
+        this.pageCasters.push(e.page);
+        this.pageEntries.push(e);
+      }
     }
     this.packPageBoxes();
     // Meshes gone this frame: their casters and bins go.
@@ -404,11 +418,36 @@ export class VsmCasterFeed {
     if (subs.length !== n) subs.length = n;
   }
 
-  /** `pageBoxes` from this frame's page casters (grown to the most a frame has had). */
+  /**
+   * `pageBoxes` and `pageOwners` from this frame's page casters (grown to the most a frame has had): a caster of many
+   * instances gives each instance's box (every part of an instance has the same: its geometry's through its world).
+   */
   private packPageBoxes(): void {
-    const list = this.pageCasters;
-    if (this.pageBoxes.length < list.length * 6) this.pageBoxes = new Float32Array(list.length * 6);
-    for (let i = 0; i < list.length; i++) this.pageBoxes.set(list[i]!.box, i * 6);
+    const list = this.pageEntries;
+    let count = 0;
+    for (let i = 0; i < list.length; i++) count += Math.max(1, list[i]!.instances);
+    if (this.pageBoxes.length < count * 6) {
+      this.pageBoxes = new Float32Array(count * 6);
+      this.pageOwners = new Int32Array(count);
+    }
+    const boxes = this.pageBoxes, owners = this.pageOwners;
+    let n = 0;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i]!, parts = e.parts.length;
+      if (e.instances <= 1 || e.rows.length < e.instances * parts) {
+        boxes.set(e.box, n * 6);
+        owners[n++] = i;
+        continue;
+      }
+      for (let k = 0; k < e.instances; k++) {
+        const row = e.rows[k * parts]!;
+        if (!row.placed) continue;
+        boxes.set(row.boxMin, n * 6);
+        boxes.set(row.boxMax, n * 6 + 3);
+        owners[n++] = i;
+      }
+    }
+    this.pageBoxCount = n;
   }
 
   /** Whether a cutout part's texture arrived since (its casters are hidden until it does). */

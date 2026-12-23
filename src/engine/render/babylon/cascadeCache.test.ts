@@ -79,7 +79,7 @@ describe("casters a kept cascade follows (ADR 0741)", () => {
 
   it("leaves casters that stand for many to their expander", () => {
     const many = box("many", 0), one = box("one", 5);
-    const expander: CascadeExpander = { begin: () => {}, expand: () => false, claims: (m) => m === many, changes: () => {}, clusterVersion: () => 0, castsThroughClusters: () => false };
+    const expander: CascadeExpander = { begin: () => {}, beginReach: () => {}, expand: () => false, claims: (m) => m === many, changes: () => {}, movingBoxes: () => {}, clusterVersion: () => 0, castsThroughClusters: () => false };
     expect(frame([many, one], expander)).toEqual([4.5]);
   });
 

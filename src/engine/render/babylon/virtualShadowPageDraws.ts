@@ -5,7 +5,8 @@
  * slots; the raster merges each slot into its page's composite copy (`VsmRaster.setPageDraws`). The core places the
  * draws (`vsm/pageDraws.ts`: the sun's and the frame's local lights' pages, the cap of `babylonPageDraws` a frame, the
  * matrices, perspective for a spot map or point face); the caster feed lists the
- * casters (`VsmCasterFeed.pageCasters`) and hides their rows from the raw raster.
+ * casters (`VsmCasterFeed.pageCasters`) and hides their rows from the raw raster. A caster of many instances (a mesh
+ * batch's casters source) is placed by its instances' boxes and drawn once a page (ADR 0821 gap 23).
  *
  * - **The effect** is a `ShadowGenerator`'s (PCF: a depth attachment, no colour) on a directional light of its own that
  *   the scene doesn't list (no material counts it), so graph materials compile their shadow variant for it as for any
@@ -42,7 +43,7 @@ export interface VsmPageOwner {
   readonly shadows: VirtualShadows;
   readonly raster: Pick<VsmRaster, "setPageDraws">;
   readonly tier: Pick<VirtualShadowTier, "lodBias" | "localLodBias" | "babylonPageDraws" | "firstLevel" | "lastLevel">;
-  readonly feed: Pick<VsmCasterFeed, "pageCasters" | "pageBoxes">;
+  readonly feed: Pick<VsmCasterFeed, "pageCasters" | "pageBoxes" | "pageOwners" | "pageBoxCount">;
   /** The frame's maps as given to `setMaps` (its local lights get the Babylon-path casters too). */
   readonly mapsState: Pick<VsmMapsState, "locals" | "localCount">;
 }
@@ -137,7 +138,7 @@ export class VirtualShadowPageDraws {
     v.localBias = o.tier.localLodBias + o.shadows.lodBias;
     v.reverse = engine.useReverseDepthBuffer;
     const plan = this.plan;
-    plan.plan(o.shadows, feed.pageBoxes, count, v, o.mapsState.locals, o.mapsState.localCount);
+    plan.plan(o.shadows, feed.pageBoxes, feed.pageBoxCount, v, o.mapsState.locals, o.mapsState.localCount, feed.pageOwners, count);
     this.device.queue.writeBuffer(this.table, 0, plan.words.buffer, plan.words.byteOffset, (PAGE_DRAWS.HEADER + plan.slotCount * PAGE_DRAWS.SLOT_WORDS) * 4);
     if (plan.drawCount === 0) return;
     const g = (this.generator ??= this.makeGenerator());

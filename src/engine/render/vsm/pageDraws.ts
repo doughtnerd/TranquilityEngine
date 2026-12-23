@@ -19,6 +19,11 @@
  * the face's projection narrowed to the page (`localPageMatrix`): perspective, depth z/w as the raster writes it. The
  * sun's draws come first, then each light's faces, under the same cap.
  *
+ * **A caster of many instances** (ADR 0821 gap 23: a mesh batch's casters source is one mesh for every instance of a
+ * model in the scene) is planned by its instances' boxes (`owners`: which caster each box is of) and drawn once a page,
+ * however many of its instances cover the page. Planned by one box around them all, it covered every page of every
+ * level, near and far, took the whole cap each frame, and still left most of its instances' own pages without it.
+ *
  * **The cap.** At most `capacity` (the tier's `babylonPageDraws`, 128) draws a frame. Casters are taken in turn from where
  * the last frame stopped; one that doesn't fit whole waits for the next frame (ADR: "past it they wait a frame"), unless
  * it is first in line, when it takes what fits.
@@ -88,8 +93,12 @@ export class VsmPageDraws {
   private readonly faces: VsmLocalFace[];
   private faceCount = 0;
   private readonly corners = new Float64Array(6);
-  /** Whether `slotFor` made its slot (its matrix is to be written). */
+  /** Whether `place` made its slot (its matrix is to be written). */
   private made = false;
+  /** The frame's boxes' casters (`plan`'s `owners`; null: each box its own), and how many casters those are. */
+  private owners: ArrayLike<number> | null = null;
+  /** Which (slot, caster) pairs have a draw, `capacity` slots a caster: only while boxes share casters. */
+  private pairs = new Uint8Array(0);
 
   constructor(
     readonly capacity: number,
@@ -120,12 +129,20 @@ export class VsmPageDraws {
   /**
    * Plan the frame's draws for `count` casters whose world boxes are `boxes` (six numbers each: min x, y, z, max x, y, z)
    * against `shadows`' sun levels this frame and the maps of the first `lightCount` local lights of `lights` (by renderer
-   * light id, `VirtualShadows.localFace`: the frame's `setMaps` locals), seen from `view`.
+   * light id, `VirtualShadows.localFace`: the frame's `setMaps` locals), seen from `view`. With `owners`, box `i` is one
+   * instance of caster `owners[i]` (of `ownerCount`, a caster's boxes together): `drawCasters` then names casters, and
+   * a caster has one draw a page.
    */
-  plan(shadows: Pick<VirtualShadows, "sunLevel" | "localFace">, boxes: ArrayLike<number>, count: number, view: VsmPageDrawView, lights: ArrayLike<{ readonly id: number }> = NO_LIGHTS, lightCount = 0): void {
+  plan(shadows: Pick<VirtualShadows, "sunLevel" | "localFace">, boxes: ArrayLike<number>, count: number, view: VsmPageDrawView, lights: ArrayLike<{ readonly id: number }> = NO_LIGHTS, lightCount = 0, owners: ArrayLike<number> | null = null, ownerCount = 0): void {
     this.slotCount = 0;
     this.drawCount = 0;
     this.waiting = 0;
+    this.owners = owners;
+    if (owners) {
+      const need = this.capacity * ownerCount;
+      if (this.pairs.length < need) this.pairs = new Uint8Array(need);
+      else this.pairs.fill(0, 0, need);
+    }
     this.levelCount = 0;
     while (this.levelCount < this.levels.length && shadows.sunLevel(this.levelCount, this.levels[this.levelCount]!)) this.levelCount++;
     const faces = this.faces;
@@ -143,6 +160,7 @@ export class VsmPageDraws {
         const slots = this.slotCount, draws = this.drawCount;
         if (!this.caster(boxes, c, view) && k > 0) {
           // It doesn't fit whole: it and those after it wait, and it goes first next frame.
+          if (owners) for (let d = draws; d < this.drawCount; d++) this.pairs[this.drawCasters[d]! * this.capacity + this.drawSlots[d]!] = 0;
           this.slotCount = slots;
           this.drawCount = draws;
           this.waiting = count - k;
@@ -183,11 +201,9 @@ export class VsmPageDraws {
         const y0 = pageFirst(r[1]!, pw, l.originY), y1 = pageLast(r[3]!, pw, l.originY);
         for (let py = y0; py <= y1; py++) {
           for (let px = x0; px <= x1; px++) {
-            if (this.drawCount >= this.capacity) return false;
-            const slot = this.slotFor(l.map, l.table + sunEntry(px, py));
-            if (slot < 0) return false;
+            const slot = this.place(l.map, l.table + sunEntry(px, py), c);
+            if (slot === FULL) return false;
             if (this.made) pageMatrix(l, px * pw, py * pw, pw, view.reverse, this.matrices, slot * 16);
-            this.draw(slot, c);
           }
         }
       }
@@ -204,11 +220,9 @@ export class VsmPageDraws {
         const y0 = ndcPage(r[1]!, pages), y1 = ndcPage(r[3]!, pages);
         for (let py = y0; py <= y1; py++) {
           for (let px = x0; px <= x1; px++) {
-            if (this.drawCount >= this.capacity) return false;
-            const slot = this.slotFor(f.map, f.table + localEntry(mip, px, py));
-            if (slot < 0) return false;
+            const slot = this.place(f.map, f.table + localEntry(mip, px, py), c);
+            if (slot === FULL) return false;
             if (this.made) localPageMatrix(f.toClip, mip, px, py, view.reverse, this.matrices, slot * 16);
-            this.draw(slot, c);
           }
         }
       }
@@ -216,29 +230,43 @@ export class VsmPageDraws {
     return true;
   }
 
-  private draw(slot: number, caster: number): void {
+  /**
+   * Box `box`'s caster drawn into map row `map`'s page at global entry `entry`: the page's slot, made when new (`made`:
+   * its matrix is to be written), and the draw unless its caster has one there already; `FULL` when the cap or the
+   * atlas has no room, nothing made.
+   */
+  private place(map: number, entry: number, box: number): number {
+    const words = this.words;
+    this.made = false;
+    let slot = -1;
+    for (let s = 0; s < this.slotCount; s++) {
+      const at = PAGE_DRAWS.HEADER + s * PAGE_DRAWS.SLOT_WORDS;
+      if (words[at + PAGE_DRAWS.MAP] === map && words[at + PAGE_DRAWS.ENTRY] === entry) {
+        slot = s;
+        break;
+      }
+    }
+    const owners = this.owners;
+    const caster = owners ? owners[box]! : box;
+    if (owners && slot >= 0 && this.pairs[caster * this.capacity + slot]) return slot;
+    if (this.drawCount >= this.capacity) return FULL;
+    if (slot < 0) {
+      slot = this.slotCount++; // a slot a draw: never more slots than draws, so there is room
+      const at = PAGE_DRAWS.HEADER + slot * PAGE_DRAWS.SLOT_WORDS;
+      words[at + PAGE_DRAWS.MAP] = map;
+      words[at + PAGE_DRAWS.ENTRY] = entry;
+      this.made = true;
+    }
+    if (owners) this.pairs[caster * this.capacity + slot] = 1;
     this.drawSlots[this.drawCount] = slot;
     this.drawCasters[this.drawCount] = caster;
     this.drawCount++;
-  }
-
-  /** The slot of map row `map`'s page at global entry `entry`, made when new (`made`); −1 when the atlas is full. */
-  private slotFor(map: number, entry: number): number {
-    const words = this.words;
-    this.made = false;
-    for (let s = 0; s < this.slotCount; s++) {
-      const at = PAGE_DRAWS.HEADER + s * PAGE_DRAWS.SLOT_WORDS;
-      if (words[at + PAGE_DRAWS.MAP] === map && words[at + PAGE_DRAWS.ENTRY] === entry) return s;
-    }
-    if (this.slotCount >= this.capacity) return -1;
-    const s = this.slotCount++;
-    const at = PAGE_DRAWS.HEADER + s * PAGE_DRAWS.SLOT_WORDS;
-    words[at + PAGE_DRAWS.MAP] = map;
-    words[at + PAGE_DRAWS.ENTRY] = entry;
-    this.made = true;
-    return s;
+    return slot;
   }
 }
+
+/** `place`: no room for the draw. */
+const FULL = -1;
 
 const NO_LIGHTS: ArrayLike<{ readonly id: number }> = [];
 
