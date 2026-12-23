@@ -68,6 +68,10 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 32 | Passes that have nothing to do still draw: a switched-off effect copies its input (`dof0_disabled`, 0.33 ms at 1080p), and Babylon's own canvas pass runs 4 times a frame into a multisampled target (0.9 ms) though the frame graph draws everything off screen | A pass nothing reads is culled from the frame's graph; a disabled feature adds no pass | Open |
 | 33 | Where the GPU's time goes can't be seen. `Graphics.frameStats.gpuMs` is one sum of every pass (`gpuPassTimer.ts`); the numbers of gaps 28 to 32 came from a script outside the engine that adds timestamp queries to every pass | `stat gpu` and `ProfileGPU` list each pass's time | Open |
 | 34 | Volumetric fog's froxel grid was a number of pixels a cell (`VOLUMETRIC_FOG_FROXELS`) of the size the upscaling mode draws at, not of what dynamic resolution draws at this frame. When dynamic resolution took Ultra from 1080p to 960×540, the lit volume stayed a 2880×1485 atlas (240×135 cells, 132 slices) and the fog's passes still cost 4.9 ms of a 38 ms frame, as at 1080p | The grid is a number of view pixels a cell (`r.VolumetricFog.GridPixelSize`), so it shrinks with the internal resolution: the textures are allocated for the largest size (the resource grid) and each frame uses a grid of the view's size within them (the view grid) | Closed (2026-12-23): the textures stay sized for the largest grid, and each frame's grid is laid out from their first texel |
+| 35 | Level of detail is measured in the canvas's pixels, not the pixels the frame draws. The terrain's patches (2 pixels of error on `terrainDetail` high), the water's grid (1.5 pixels) and the mesh clusters each take the view's height as the engine's render height times the camera's viewport, and a canvas camera's viewport is the whole canvas: 1080 whether the upscaler draws 720 lines or dynamic resolution 540. On Ultra's title at 960×540 (518 thousand pixels) the colour pass draws 3.84 million triangles in 54 plain draws, the geometry pass 3.35 million, and the sea alone 491 thousand, twice. Both passes are bound by their vertices: a quarter of the pixels took a quarter off their time | Nanite picks clusters by their error in pixels of the view it draws, so the triangles follow the screen percentage; other meshes' and the landscape's levels are a share of the screen, scaled by the quality level | Open |
+| 36 | Every opaque surface is drawn twice through its material (its textures and vertex work, the first time without lighting): into the geometry pass's five targets (depth, normal, reflectivity, albedo, velocity), then again in the colour pass, which shades it. On a tier that shades local lights, indirect light and the sun's shadow in screen passes, the colour pass's own work is the material once more and a sum. The two passes are 9.9 ms of Ultra's 38.8 ms at the floor, a quarter of it and as much as all of dynamic GI | The base pass draws each surface's material once, into the G-buffer; a depth prepass draws positions only; lighting is in screen space | Open |
+| 37 | The world probes are traced in a rotation through every probe of a dense grid (32×16×32 a clipmap, 4,096 probes of 64 rays a frame on `high`), wherever the view looks and whether or not a screen probe's ray ends near them. It is the largest single pass of Ultra's frame at the floor (5.5 ms on the title, 6.1 in the tour) and doesn't follow the resolution | The radiance cache places probes where the screen probes' rays end and traces only those, within a budget a frame | Open |
+| 38 | Volumetric clouds march at half the canvas's size each way, whatever the frame draws at: 960×540 on a 1080p canvas, which is every pixel of the frame at dynamic resolution's floor (1.0 ms on the title, 2.0 ms in the tour) | Clouds are traced at a fraction of the view's resolution (a quarter each way by default) and rebuilt over frames, so they follow the screen percentage | Open |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -767,6 +771,41 @@ after, median 33.3 ms, drawn at 960×540): its fog was under 1 ms of a 37 ms fra
 240×135 columns and rows): the same haze over the sea and the headland, no tiles or bands. Fog in motion wasn't
 watched while the scale changed.
 
+**Gaps 35 to 38: found by counting triangles and timing the frame at the floor.** With gap 34 closed, Ultra's frame at
+dynamic resolution's floor still takes 38.8 ms of GPU passes for a 33.3 ms budget. The passes were listed again by
+kernel, and the triangles and draws of each render pass counted from outside the engine (the draw calls' index and
+instance counts; an indirect draw's count isn't seen). Title, 1920×1080 canvas drawn at 960×540, Edge, the Radeon
+860M:
+
+| Pass | Time | Triangles in plain draws | Draws (indirect) |
+|---|---|---|---|
+| World probes' trace (`gi.probeTrace`) | 5.5 ms | | |
+| Colour pass | 5.3 ms | 3.84 million | 248 (194) |
+| Geometry pass | 4.7 ms | 3.35 million | 246 (194) |
+| Shadow projection (`vsm project`) | 2.4 ms | | |
+| Upscaler, five passes | 2.9 ms | | |
+| Sea written back into the depth | 1.1 ms | 491 thousand | 1 |
+| Fog's media | 1.05 ms | | |
+| Cloud march | 1.0 ms | | |
+
+- **Gap 35.** The largest plain draws of the colour pass are 977, 665, 491, 491 (the sea), 322 and 215 thousand
+  triangles (an instanced draw counted with its instances; which meshes they are wasn't named). That is 7 triangles a
+  pixel in one pass at the floor. Low's title draws 734 thousand in each pass. The geometry pass took 6.1 ms at 1080p
+  and 4.7 at 540p, the colour pass 7.1 and 5.3: the time is in the vertices. The view's height in pixels is
+  `engine.getRenderHeight() × camera.viewport.height` in `babylon/terrain/terrainDrawing.ts`, `babylon/water.ts` and
+  `babylon/clusterDraws.ts` (`internalHeight`), and `cameraRig.ts` gives a canvas camera the whole canvas as its
+  viewport, so the upscaler's and dynamic resolution's size never reaches it. Read in the code, not measured: High
+  (720 lines) is refined for 1080 the same way.
+- **Gap 36.** Related to gap 31, which is the colour pass's cost on the tiers that light in it. Here the tier lights
+  in screen passes and still draws every triangle through its vertex and material stages twice.
+- **Gap 37.** `worldSchedule.ts` says a rotation is the first step and that Lumen and DDGI rank probes. 4.9 ms on
+  Cinematic at 1080p, 5.5 at Ultra's floor: the same work at any resolution, and over half of GI's time at the floor.
+- **Gap 38.** `cloudTargetSize` halves `engine.getRenderWidth()` (`BabylonClouds.ts`), the canvas's.
+- **The tour, for comparison** (Ultra, the same set-up, 15 frames sampled): 42.8 ms of passes. GI 11.5 (the probes'
+  trace 6.1, reflections' trace 1.7), virtual shadow maps 8.6 (the composite pool's raster 4.2 and `vsm invalidate`
+  1.0; the raster is 0.6 on the title), geometry 4.9, colour 3.8, fog and clouds 3.7. What the composite pool
+  draws as the camera moves wasn't counted: its draws are indirect.
+
 **The owner's run of gaps 17 to 19** (2026-12-22, the Radeon 860M): the frame rate on Low is as unstable as before
 (13 frames a second on average, 5 at worst, started on Low or switched to it), and after a switch from Cinematic to
 Low during the tour the interiors' materials compiled their probe copies as each came into view. Neither is
@@ -927,6 +966,16 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   scale moves. The grid changes whenever the frame's size crosses a froxel's width; whether that shows as a
   flicker in thick fog isn't known. Unreal's resource and view grids are from the engine's source as
   remembered, not quoted.
+- Gap 35: which meshes the largest draws are, and how many triangles the indirect draws (the clusters, the
+  virtual shadow maps' raster) add, aren't known. Whether the clusters' threshold already allows for the internal
+  size some other way wasn't checked beyond where the height comes from. Measuring in the frame's pixels makes the
+  level change as dynamic resolution moves; the levels' fades would have to hide it.
+- Gap 36: how much of the colour pass on High and Ultra is the material and how much the lighting sum isn't
+  measured. Shading from the geometry pass's targets is deferred shading: every material's extra lobes (hair,
+  skin, clear coat, cloth) would need a place in them. A design of its own.
+- Gap 37: how many of the probes traced a frame a screen probe then reads isn't counted.
+- Gaps 35 to 38: what Unreal does is from its documentation and source as remembered, not quoted.
+- The tour's virtual shadow raster (4.2 ms a frame against 0.6 on the title) is unexplained.
 - Gap 30: whether WebView2 and Chromium block the page the same way, and what a held frame does to input latency.
 - Gap 31: the colour pass's cost by part (lights, shadow lookups, image-based light, fog, the material's own code),
   and why it isn't in step with the pixel count (5.4 ms at 720p, 7.1 ms at 1080p on tiers with the same lighting).
@@ -1037,6 +1086,10 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   `grid`, `atlasRegion`, `cellsRegion`), `froxelLookup.ts` (`mycoVolAtlas`, `mycoFroxelAtlasUv`), `froxelPasses.ts`
   (`mycoVolPrevGrid`, the cell texture's reads), `heightFog.ts` (`VOLUMETRIC_VIEW_FLOATS`), `frameGraph.ts`. Tests:
   `tests/volumetricGrid.test.ts`, `tests/volumetricFog.test.ts`, `tests/heightFog.test.ts`.
+- Gaps 35 to 38 (found, nothing built): `src/engine/render/babylon/terrain/terrainDrawing.ts`, `babylon/water.ts`,
+  `babylon/clusterDraws.ts` and `babylon/cameraRig.ts` (the view's height in pixels); `babylon/geometryPasses.ts`
+  (the geometry pass); `gi/worldSchedule.ts` and `gi/giRules.ts` (the probes' rotation and budget);
+  `clouds/cloudFrame.ts` and `babylon/sky/BabylonClouds.ts` (the march's size).
 - Gap 22: `src/engine/core/reusedFloats.ts`, `gradient.ts`, `src/plugins/lines/runtime/linesRenderer.ts`, `ribbon.ts`,
   `src/plugins/decals/runtime/decalRenderer.ts`, `src/engine/render/babylon/dynamicMeshes.ts`, `decals.ts`,
   `quadBatches.ts`, `samples/techdemo/scripts/behaviors/RopeLine.ts`. Tests: `core/reusedFloats.test.ts`,
