@@ -21,6 +21,7 @@ import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { useSpecularAntiAliasing } from "../enginePbr";
+import { drawnHeight } from "../drawnSize";
 import { ShadowDepthWrapper } from "@babylonjs/core/Materials/shadowDepthWrapper.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { RawTexture2DArray } from "@babylonjs/core/Materials/Textures/rawTexture2DArray.js";
@@ -95,7 +96,8 @@ export function terrainCameraInfo(camera: TargetCamera | null, out: TerrainCamer
   out.eye[2] = p.z;
   const engine = camera.getScene().getEngine();
   const viewport = camera.viewport;
-  out.heightPx = Math.max(1, engine.getRenderHeight() * (viewport?.height ?? 1));
+  // ADR 0821 gap 35: the pixels the view draws this frame (the upscaler's and dynamic resolution's size), not the canvas's.
+  out.heightPx = Math.max(1, drawnHeight(camera, engine.getRenderHeight() * (viewport?.height ?? 1)));
   out.orthographic = camera.mode === 1; // Camera.ORTHOGRAPHIC_CAMERA
   out.fovY = camera.fov;
   out.orthoHalfHeight = out.orthographic ? Math.abs((camera.orthoTop ?? 1) - (camera.orthoBottom ?? -1)) / 2 : 0;

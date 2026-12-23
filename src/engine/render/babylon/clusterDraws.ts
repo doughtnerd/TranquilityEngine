@@ -91,6 +91,7 @@ import { transformAabb } from "../visibility/bounds";
 import { PYRAMID_KERNEL, PyramidSource, type DepthRect } from "../visibility/gpuCulling";
 import { levelHeight, levelWidth, PYRAMID_FLOATS } from "../visibility/pyramid";
 import type { VisibilityView } from "../visibility/types";
+import { drawnHeight } from "./drawnSize";
 import { ClusterShadows, type ClusterShadowDevice } from "./clusterShadows";
 import { markClusterCarrier, type ClusterDrawStorage } from "./clusterVertexPull";
 import { depthPyramidOf, drawnRect, watchDrawnViewports } from "./gpuDraws";
@@ -691,6 +692,8 @@ export class ClusterDraws {
     s.eye[2] = view.position[2];
     s.orthographic = view.projection === "orthographic";
     // Pixels per unit of error at distance 1 (`ClusterViewState.pixelScale`), at the internal resolution it draws at.
+    // A view the frame graph draws takes its size now (its viewport already holds this frame's scale after the first frame).
+    if (camera) v.internalHeight = Math.round(drawnHeight(camera, v.internalHeight));
     const height = v.internalHeight > 0 ? v.internalHeight : view.heightPx;
     s.pixelScale = s.orthographic ? height / Math.max(2 * view.orthoHalfHeight, 1e-6) : (height * view.sy) / 2;
     s.pixelError = pixelError * Graphics.tier.clusterPixelError; // the tier's threshold over its LOD bias
@@ -1050,8 +1053,8 @@ export class ClusterDraws {
     const capture = this.capturing;
     const v = capture ?? (camera ? this.views.get(camera) : undefined);
     const live = !!v && v.live;
-    // The height it draws at: its viewport on the target bound, the upscaler's internal one (ADR 0780); a capture's is its size.
-    if (live && !capture) v!.internalHeight = Math.round(camera!.viewport.height * this.scene.getEngine().getRenderHeight());
+    // The height it draws at: the internal size this frame's view draws (ADR 0780's, scaled by dynamic resolution; ADR 0821 gap 35); a capture's is its size.
+    if (live && !capture) v!.internalHeight = Math.round(drawnHeight(camera, camera!.viewport.height * this.scene.getEngine().getRenderHeight()));
     const args = (live ? culling.buffers.args : this.none) as object;
     const offset = live ? culling.argsOffset(v!.id, bin.id) : 0;
     const own = context.indirectDrawBuffer;

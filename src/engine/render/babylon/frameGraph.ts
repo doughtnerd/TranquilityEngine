@@ -134,6 +134,7 @@ import type { SubsurfaceFrameInput } from "../subsurface";
 import type { CascadeExpander } from "./shadowCulling";
 import { BabylonVolumetricView, volumetricLayout, type VolumetricSun } from "./volumetricFog";
 import { registerMipBias } from "./mipBias";
+import { recordDrawnView } from "./drawnSize";
 import { ViewportScale } from "./viewportScale";
 import type { ObjectRenderer } from "@babylonjs/core/Rendering/objectRenderer.js";
 
@@ -609,6 +610,7 @@ export class BabylonFrame implements SceneFrame {
       const output = viewSize(v, engine);
       const viewport = new ViewportScale(plans[i].upscale?.maxScale ?? 1);
       viewport.configure(output.width, output.height, plans[i].upscale?.maxScale ?? 1);
+      recordDrawnView(v.camera, viewport); // ADR 0821 gaps 35, 38: what measures detail in pixels reads this frame's size
       return viewport;
     });
     // ADR 0784 §2: the global distance field's update, before every camera's passes (it runs only when the tier wants it).
