@@ -124,6 +124,10 @@ export class MergeSchedule {
   private workCount = 0;
   private readonly workRegion = new Int32Array(6 * FIELD_CLIPMAPS);
   private pairCounts = new Uint32Array(1024);
+  /** The frame's (brick, instance row) pairs in the order found, before they are listed by brick. */
+  private found = new Uint32Array(2 * 1024);
+  /** Each of the frame's bricks' world brick (x, y, z), by its place in `bricks`. */
+  private brickWorld = new Int32Array(3 * 1024);
   /** Extra dirty boxes (`markDirty`), as the table's. */
   private extraDirty = new Float32Array(6 * 16);
   private extraDirtyCount = 0;
@@ -454,6 +458,7 @@ export class MergeSchedule {
   private group(): void {
     const n = this.workCount;
     if (n * BRICK.WORDS > this.bricks.length) this.bricks = grown(this.bricks, n * BRICK.WORDS);
+    if (n * 3 > this.brickWorld.length) this.brickWorld = new Int32Array(Math.max(n * 3, this.brickWorld.length * 2));
     this.clipmapBricks.fill(0);
     for (let i = 0; i < n; i++) this.clipmapBricks[(this.work[i * 5]! >>> BRICK_COORD.CLIPMAP_SHIFT) & BRICK_COORD.CLIPMAP_MASK]++;
     let first = 0;
@@ -479,6 +484,7 @@ export class MergeSchedule {
       const index = (coord & BRICK_COORD.AXIS_MASK) + ((coord >>> BRICK_COORD.AXIS_BITS) & BRICK_COORD.AXIS_MASK) * B + ((coord >>> (2 * BRICK_COORD.AXIS_BITS)) & BRICK_COORD.AXIS_MASK) * B * B;
       this.workStamp[k]![index] = this.frame;
       this.workIndex[k]![index] = slotIndex;
+      for (let a = 0; a < 3; a++) this.brickWorld[slotIndex * 3 + a] = this.work[w + 2 + a]! | 0;
       if ((coord & BRICK_COORD.RESTORE) !== 0) continue;
       const r = this.workRegion, at = k * 6;
       for (let a = 0; a < 3; a++) {
@@ -490,29 +496,44 @@ export class MergeSchedule {
     this.brickCount = n;
   }
 
-  /** Step 5: the region cull, counted then filled. */
+  /**
+   * Step 5: the region cull. One pass over the instances finds each one's bricks of the frame (`findPairs`); the pairs
+   * are then listed by brick, each brick's in the order of the instances' rows.
+   */
   private cull(instances: FieldInstanceSource): void {
     const n = this.brickCount;
     if (n > this.pairCounts.length) this.pairCounts = grown(this.pairCounts, n);
     this.pairCounts.fill(0, 0, n);
     this.pairCount = 0;
     if (n === 0) return;
-    this.visitPairs(instances, false);
-    let total = 0;
+    const total = this.findPairs(instances);
+    let first = 0;
     for (let i = 0; i < n; i++) {
-      this.bricks[i * BRICK.WORDS + BRICK.FIRST_PAIR] = total;
-      total += this.pairCounts[i]!;
+      const b = i * BRICK.WORDS;
+      this.bricks[b + BRICK.FIRST_PAIR] = first;
+      this.bricks[b + BRICK.PAIRS] = this.pairCounts[i]!;
+      first += this.pairCounts[i]!;
       this.pairCounts[i] = 0;
     }
     if (total > this.pairs.length) this.pairs = grown(this.pairs, total);
-    this.visitPairs(instances, true);
-    for (let i = 0; i < n; i++) this.bricks[i * BRICK.WORDS + BRICK.PAIRS] = this.pairCounts[i]!;
+    const found = this.found;
+    for (let p = 0; p < total; p++) {
+      const slot = found[p * 2]!;
+      this.pairs[this.bricks[slot * BRICK.WORDS + BRICK.FIRST_PAIR]! + this.pairCounts[slot]!++] = found[p * 2 + 1]!;
+    }
     this.pairCount = total;
   }
 
-  private visitPairs(instances: FieldInstanceSource, fill: boolean): void {
-    const r = this.range, box = this.box, B = this.bricksPerAxis, region = this.workRegion;
+  /**
+   * Every (brick of the frame, instance) pair into `found`, counted by brick in `pairCounts`; returns how many. An
+   * instance takes whichever is fewer in a clipmap: the cells its box covers of the region the frame's bricks span, each
+   * looked up, or that clipmap's bricks of the frame, each tested against the box. A terrain or a sea covers every cell
+   * of every clipmap (4 × 32³ at a 256³ field) on a frame that merges a few hundred bricks.
+   */
+  private findPairs(instances: FieldInstanceSource): number {
+    const r = this.range, box = this.box, B = this.bricksPerAxis, region = this.workRegion, bricks = this.bricks, world = this.brickWorld;
     const F = instances.f32, U = instances.u32;
+    let found = this.found, total = 0;
     for (let row = 0; row < instances.capacity; row++) {
       const at = row * INSTANCE.WORDS;
       if (U[at + INSTANCE.SOURCE]! >>> INSTANCE_SOURCE.KIND_SHIFT === INSTANCE_SOURCE.NONE) continue;
@@ -524,7 +545,8 @@ export class MergeSchedule {
         extent = Math.max(extent, box[a + 3]! - box[a]!);
       }
       for (let k = 0; k < FIELD_CLIPMAPS; k++) {
-        if (this.clipmapBricks[k] === 0) continue;
+        const count = this.clipmapBricks[k]!;
+        if (count === 0) continue;
         // Clipmaps 2 and 3 leave out instances smaller than a voxel (mergeRules' fieldSkipSmall).
         if (k >= 2 && extent < this.voxels[k]!) continue;
         if (!this.brickRange(k, box, 0, MERGE_MARGIN_VOXELS, r)) continue;
@@ -532,19 +554,48 @@ export class MergeSchedule {
         const x0 = Math.max(r[0]!, region[g]!), x1 = Math.min(r[3]!, region[g + 3]!);
         const y0 = Math.max(r[1]!, region[g + 1]!), y1 = Math.min(r[4]!, region[g + 4]!);
         const z0 = Math.max(r[2]!, region[g + 2]!), z1 = Math.min(r[5]!, region[g + 5]!);
-        for (let z = z0; z <= z1; z++)
-          for (let y = y0; y <= y1; y++)
-            for (let x = x0; x <= x1; x++) {
-              const index = toroidal(x, B) + toroidal(y, B) * B + toroidal(z, B) * B * B;
-              if (this.workStamp[k]![index] !== this.frame) continue;
-              const slot = this.workIndex[k]![index]!;
-              const coord = this.bricks[slot * BRICK.WORDS + BRICK.COORD]!;
-              if ((coord & BRICK_COORD.RESTORE) !== 0) continue;
-              if ((coord & BRICK_COORD.FROM_STASH) !== 0 && !moving) continue;
-              if (fill) this.pairs[this.bricks[slot * BRICK.WORDS + BRICK.FIRST_PAIR]! + this.pairCounts[slot]!] = row;
-              this.pairCounts[slot]++;
+        if (x0 > x1 || y0 > y1 || z0 > z1) continue;
+        if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) <= count) {
+          const stamp = this.workStamp[k]!, index = this.workIndex[k]!, frame = this.frame;
+          const tx0 = toroidal(x0, B);
+          for (let z = z0; z <= z1; z++) {
+            const tz = toroidal(z, B) * B * B;
+            for (let y = y0; y <= y1; y++) {
+              const row0 = tz + toroidal(y, B) * B;
+              // The row of cells wraps where the texture does.
+              for (let x = x0, tx = tx0; x <= x1; x++, tx = tx + 1 === B ? 0 : tx + 1) {
+                const cell = row0 + tx;
+                if (stamp[cell] !== frame) continue;
+                const slot = index[cell]!;
+                const coord = bricks[slot * BRICK.WORDS + BRICK.COORD]!;
+                if ((coord & BRICK_COORD.RESTORE) !== 0) continue;
+                if ((coord & BRICK_COORD.FROM_STASH) !== 0 && !moving) continue;
+                if ((total + 1) * 2 > found.length) found = this.found = grown(found, (total + 1) * 2);
+                found[total * 2] = slot;
+                found[total * 2 + 1] = row;
+                total++;
+                this.pairCounts[slot]!++;
+              }
             }
+          }
+          continue;
+        }
+        const first = this.clipmapFirst[k]!;
+        for (let slot = first; slot < first + count; slot++) {
+          const w = slot * 3;
+          const x = world[w]!, y = world[w + 1]!, z = world[w + 2]!;
+          if (x < x0 || x > x1 || y < y0 || y > y1 || z < z0 || z > z1) continue;
+          const coord = bricks[slot * BRICK.WORDS + BRICK.COORD]!;
+          if ((coord & BRICK_COORD.RESTORE) !== 0) continue;
+          if ((coord & BRICK_COORD.FROM_STASH) !== 0 && !moving) continue;
+          if ((total + 1) * 2 > found.length) found = this.found = grown(found, (total + 1) * 2);
+          found[total * 2] = slot;
+          found[total * 2 + 1] = row;
+          total++;
+          this.pairCounts[slot]!++;
+        }
       }
     }
+    return total;
   }
 }

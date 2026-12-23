@@ -59,6 +59,7 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 23 | A point or spot light's shadow map chooses and keys its casters by Babylon mesh, and a mesh batch is one mesh for every instance of a model in the scene: a spot light with a reach of 4 m draws 189 of the tech demo's 209 caster batches, whole, and every map is drawn again each frame because some batch somewhere has an instance that moved. On Low's title that is 911 of the frame's 1,479 draws and 5.0 of its 6.6 million triangles | A local light's shadow is set up per primitive within its bounds, a cached map is drawn again only for what moved within the light (`FProjectedShadowInfo`, the static and movable split of `FCachedShadowMapData`), and instanced meshes are culled per instance or cluster for each shadow view | Closed: a batch is tested, keyed and listed by its instances within a face's reach, in a point or spot light's map and in the virtual shadow page draws' plan. Measured on the owner's machine: Low's title 1,479 → 591 draws a frame, 6.6 → 1.9 million triangles, 34 → 52 frames a second with the counters on. Not seen by eye in a local light's shadow (the tech demo's are indoors): unit tests through the real batches and lights |
 | 24 | The terrain casts into the virtual shadow maps through page draws (ADR 0782 §4's Babylon path, as its surface is lifted in the vertex shader), which draw every such caster again every frame under a cap of 128 draws. Its patches need many times that, so a frame draws the cap's worth in turn and a page holds the terrain's shadow on some frames only: on Cinematic's title all of the frame's page draws are the terrain's, 122 a frame, 9.2 million triangles and 4.8 ms of the page's thread | A virtual shadow map page keeps what was drawn into it. Still geometry, the landscape included, is drawn into a page when the page is made and again only when something in it changes; only what moves, or a material that offsets its vertices with time within its offset distance, is drawn each frame (cached pages, the static and dynamic pools) | Closed (ADR 0823): a terrain's meshes are marked as a heightfield's and the virtual shadow raster lifts their vertices itself, so its patches are still casters kept in the static pool, each boxed by its own height range. Measured on the owner's machine: Cinematic's title 122 → 0 page draws a frame, 15.5 → 6.3 million triangles the CPU asks for, frame median 35 → 30 ms. Seen in Edge: the title view's hill casts its shadow across the plain, which the page draws never showed |
 | 25 | A draw that is last frame's is played back without Babylon's bind (ADR 0735, 0737), but two kinds never were. A cut-out material's edge reads `mycoCutoutParams` (the hashed edge's per-frame salt, and whether alpha covers), which the code that shares a view's values didn't know, so on every tier each cut-out draw (grass, leaves, sails, lines) was bound in full in every pass of every frame; under TAA the salt was also one of each mesh's stamped values, new each frame. The terrain's lightmap scale-offset wasn't known either, and its drawing uploaded every mesh's patches every frame whether or not the selection had changed, which told every draw of it that its instances were new. On Cinematic's title 76 of about 580 draws a frame were bound again for no change, 44 of 540 on Low | A mesh draw command is built once and cached; it is built again when the primitive, its material or its pass changes. What changes every frame for every draw (time, the temporal sample's index a dithered mask reads) is in the view's uniform buffer, written once a view; a landscape's components are cached draws like any mesh's | Closed: the cut-out edge's values are the view's (written by the view's first draw, read by the rest), the terrain's scale-offset is one of the draw's own kept values, and the terrain uploads a mesh's patches, and tells its draws and the shadow maps, only when they changed. Measured on the owner's machine: Cinematic's title 443 → 515 of about 580 draws played back, 9.9 → 7.6 ms a frame inside render passes, 394 → 239 `writeBuffer` calls; Low stays at the display's rate, 5.1 → 4.6 ms |
+| 26 | The distance field's merge plans each frame's work on the CPU, and its last step lists, for each brick merged this frame, the instances near it (ADR 0784 §2). It walked, for every instance and clipmap, every brick cell the instance's box covers inside the box the frame's bricks span, twice: once to count and once to fill. A terrain or a sea covers every cell of every clipmap (4 × 32³ at Cinematic's 256³ field), and the frame's bricks, wherever something moved or the view scrolled, span most of a clipmap: 2.6 ms a frame on Cinematic's tour and 0.6 on its title, to list a few hundred bricks | The global distance field culls objects to each clipmap's update bounds, and to a grid inside them, in compute passes: the cost follows what is updated this frame, not what exists | Closed on the CPU: one pass over the instances, each taking whichever is fewer in a clipmap, the cells its box covers or the clipmap's bricks of the frame; the pairs found are then listed by brick. The lists are the same, value for value. Measured on the owner's machine: the cull 2.6 → 0.7 ms a frame on Cinematic's tour, the plan 3.4 → 1.5, the tour's median frame 31.6 → 29.3 ms under the profiler |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -600,6 +601,32 @@ with the terrain in reach are drawn again then. Checked by eye in Edge on Cinema
 builds side by side: the terrain's lightmapped ground, the grass and the trees' cut-out leaves (resolved by TAA, no
 stipple) look the same.
 
+**Gap 26: found in the CPU profile taken after gap 25.** With the draws played back, the largest single function of
+Cinematic's tour outside Babylon was `MergeSchedule.visitPairs` (`distanceField/mergeSchedule.ts`), all of it its own
+time. The fix keeps the frame's bricks' world coordinates by their place in the list (`group`), so an instance whose
+box covers more cells than the clipmap merges bricks this frame is tested against those bricks instead, and it finds
+the pairs once, in a buffer, where it walked twice. A row of cells is walked with one wrap, not three remainders a
+cell.
+
+| ms a frame, CPU profile of Cinematic in Edge | Title: before | after | Tour: before | after |
+|---|---|---|---|---|
+| The region cull | 0.57 | 0.28 | 2.62 | 0.66 |
+| The merge's plan | 0.68 | 0.41 | 3.40 | 1.49 |
+| The distance field's task | 0.97 | 0.72 | 3.70 | 1.81 |
+| The World's step | 31.6 | 31.0 | 31.6 | 30.0 |
+
+The title's "after" is the first version (cells or bricks, one pass); the tour's is the second (rows walked with one
+wrap too), which measured 1.04 ms for the cull before that. Checked: the new cull against the old one over six random
+scenes of 162 instances (a ground and a sea over every clipmap, movers, removals, a camera cut, a small brick budget,
+a small stash; 60 frames each), every brick and every pair equal, in a throwaway test; the demo on Cinematic in Edge
+logs no new warning. Low has no distance field and is unchanged.
+
+**Where a frame of Cinematic's tour goes after gap 26** (CPU profile, 30.0 ms in the World's step, the page's thread
+busy the whole frame): drawing 15.4 ms (the scene's object passes 8.2, of which the draws played back take about 1.5
+and the draws Babylon still makes 4.9, on the title 515 draws and 64; the distance field 1.8; the virtual shadow maps
+0.7; post-processing 0.6), the renderer's sync 8.8 (the game's UI texture 3.2, redrawn and uploaded every frame: gap
+21; meshes 1.3; particles 1.2; water 0.9) and the game's systems 5.3.
+
 **The owner's run of gaps 17 to 19** (2026-12-22, the Radeon 860M): the frame rate on Low is as unstable as before
 (13 frames a second on average, 5 at worst, started on Low or switched to it), and after a switch from Cinematic to
 Low during the tour the interiors' materials compiled their probe copies as each came into view. Neither is
@@ -738,6 +765,9 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   shader code store holds in another form.
 - Which part of the renderer's sync takes 110 ms in one frame of five on the installed editor. In the dev build the
   long frames are a world canvas's `createImageBitmap` (gap 21) and not the garbage collector's (gap 22's profile).
+- Gap 26: the cull still visits every instance for every clipmap that merges a brick, with no spatial index, and
+  the step before it walks every cell a moving instance covers (0.7 ms a frame on the tour); neither is on the GPU as
+  Unreal's is. The 64 draws a frame Babylon still draws cost more than the 515 played back (gap 25's list).
 - Gap 25: what is still bound in full every frame on Cinematic's title: particles' shader materials (about 28 draws,
   new values each frame; the replay knows PBR materials only), the hair, skin, water, impostor and graph plugins,
   which don't state their values (19), and each view's first draw of a pass (16). Every draw of a shader graph
