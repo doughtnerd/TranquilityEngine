@@ -1,6 +1,7 @@
 /**
- * The size a view draws at this frame, for whatever measures its detail in pixels (ADR 0821 gaps 35 and 38): the terrain's
- * patches, the water's grid, the mesh clusters, the clouds' march. A canvas camera's Babylon viewport is the whole canvas,
+ * The size a view draws at this frame, for whatever measures its detail in pixels (ADR 0821 gaps 35 and 38): the water's
+ * grid, the mesh clusters, the clouds' march. Not the terrain's patches: they are also its shadow casters, so a patch that
+ * switches detail redraws the virtual shadow maps' pages under it, which cost more than the triangles saved (ADR 0821). A canvas camera's Babylon viewport is the whole canvas,
  * whatever the upscaler or dynamic resolution draws, so the canvas's size is the wrong one to measure error in; Unreal's
  * Nanite and landscape follow the screen percentage. The frame graph records each view's internal viewport
  * (`ViewportScale`, ADR 0780 §2.1) against its camera when it builds it; the viewport moves with dynamic resolution, so a
