@@ -17,7 +17,11 @@ import { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultGraphics } from "../core/graphics";
+import { Graphics } from "../render/Graphics";
+import { cutoutPlugin, setCutout } from "../render/babylon/cutout";
 import { pbr } from "../render/babylon/enginePbr";
+import { lightmapTextures, markTerrainLightmapSource, WARM_LIGHTMAP_ATLASES } from "../render/babylon/lightmapPlugin";
 import { MycoMaterialPlugin } from "../render/babylon/mycoMaterialPlugin";
 
 class Engine extends NullEngine {
@@ -399,6 +403,72 @@ describe("kept materials (ADR 0735)", () => {
     for (const t of [a, b]) (t.own.textures as Record<string, unknown>).mycoCookieAtlas = { texture: atlas };
     settle(a, b);
     expect(pass(a, b).binds).toBe(1);
+  });
+
+  it("keeps cut-out draws under TAA: the hashed edge's salt, new each frame, is a value of the view (ADR 0821, gap 25)", () => {
+    const isViewValue = (WebGPUShaderProcessor as unknown as { MycoIsViewValue: (name: string) => boolean }).MycoIsViewValue;
+    expect(isViewValue("mycoCutoutParams")).toBe(true);
+    Graphics._apply("High"); // TAA: the edge is hashed
+    VIEW.mycoCutoutParams = 4;
+    try {
+      viewBlock = blockOf("viewValues", VIEW);
+      const s = shader(VALUES);
+      const a = thing(s), b = thing(s), c = thing(s);
+      for (const t of [a, b, c]) {
+        setCutout(t.material, true);
+        // What Babylon does when it compiles the material's shader: the plugin notes the edge it compiled with.
+        cutoutPlugin(t.material)!.prepareDefines({} as never);
+      }
+      // A frame of the scene between passes, as `Scene.render` counts them: the salt is the frame's.
+      const frames = scene as unknown as { _frameId: number };
+      const next = (...things: Thing[]) => {
+        frames._frameId++;
+        return pass(...things);
+      };
+      for (let i = 0; i < 4; i++) next(a, b, c);
+      const p = next(a, b, c);
+      expect(p.binds).toBe(1);
+      const salt = scene.getFrameId() % 256;
+      expect([p.read(0, "mycoCutoutParams", 1), p.read(1, "mycoCutoutParams", 1), p.read(2, "mycoCutoutParams", 1)]).toEqual([[salt], [salt], [salt]]);
+      const q = next(a, b, c);
+      expect(q.binds).toBe(1);
+      expect(q.read(2, "mycoCutoutParams", 1)).toEqual([(salt + 1) % 256]);
+    } finally {
+      delete VIEW.mycoCutoutParams;
+      Graphics._configure(defaultGraphics());
+      Graphics._apply("High");
+    }
+  });
+
+  it("keeps a terrain's draws: its lightmap's scale-offset is one of the draw's own values (ADR 0821, gap 25)", () => {
+    const s = shader({ ...VALUES, mycoLightmapTerrainST: 4 });
+    const a = thing(s), b = thing(s);
+    settle(a, b);
+    expect(pass(a, b).binds).toBe(1);
+  });
+
+  it("keeps terrains that share a shader, each with its own lightmap scale-offset and colour: a kept draw binds its atlas and writes no value", () => {
+    const s = shader({ ...VALUES, mycoLightmapTerrainST: 4 }, "#define FOG\n#define MYCO_LIGHTMAP\n#define MYCO_LIGHTMAP_TERRAIN", ["mycoLightmap"]);
+    const a = thing(s, "a"), b = thing(s, "b"), c = thing(s, "c");
+    a.material.albedoColor = new Color3(1, 0, 0);
+    b.material.albedoColor = new Color3(0, 1, 0);
+    c.material.albedoColor = new Color3(0, 0, 1);
+    const st = [[1, 1, 0, 0], [0.5, 0.5, 0.25, 0], [0.25, 0.5, 0, 0.75]];
+    [a, b, c].forEach((t, i) => markTerrainLightmapSource(t.mesh, WARM_LIGHTMAP_ATLASES.flat, st[i]!));
+    settle(a, b, c);
+    const p = pass(a, b, c);
+    expect(p.binds).toBe(1);
+    expect([0, 1, 2].map((i) => p.read(i, "mycoLightmapTerrainST", 4))).toEqual(st);
+    expect([0, 1, 2].map((i) => p.read(i, "vAlbedoColor"))).toEqual([[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+    // Each draw's own textures hold the atlas, the kept ones too.
+    const atlas = lightmapTextures(scene, WARM_LIGHTMAP_ATLASES.flat).light;
+    for (const t of [a, b, c]) expect((t.own.textures as Record<string, { texture: unknown } | undefined>).mycoLightmap?.texture).toBe(atlas);
+    // Another place in the atlas for one terrain: its draw alone is bound again, with it.
+    markTerrainLightmapSource(b.mesh, WARM_LIGHTMAP_ATLASES.flat, [0.5, 0.5, 0.5, 0]);
+    const q = pass(a, b, c);
+    expect(q.binds).toBe(2);
+    expect(q.read(1, "mycoLightmapTerrainST", 4)).toEqual([0.5, 0.5, 0.5, 0]);
+    expect([q.read(1, "vAlbedoColor"), q.read(2, "vAlbedoColor"), q.read(2, "mycoLightmapTerrainST", 4)]).toEqual([[0, 1, 0], [0, 0, 1], st[2]]);
   });
 
   it("always binds a shader with a value it doesn't know", () => {

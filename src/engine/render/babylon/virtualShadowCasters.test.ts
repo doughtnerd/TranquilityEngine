@@ -571,6 +571,16 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
       feed.update([terrain], eye, 30);
       feed.update([terrain], eye, 30);
       expect(sets()).toBe(before);
+      // Another selection of patches (the eye moved): the terrain says its instances changed, and the patch that is
+      // somewhere else now is boxed there. The one that stayed isn't written again.
+      Matrix.Scaling(32, 2, 32).multiply(Matrix.Translation(64, 0, 0)).copyToArray(matrices, 16);
+      terrain.thinInstanceBufferUpdated("matrix");
+      markThinInstancesChanged(terrain);
+      feed.update([terrain], eye, 30);
+      all = [...rows.values()];
+      expect([Array.from(all[0]!.boxMin), Array.from(all[0]!.boxMax)]).toEqual([[100, 6, 0], [132, 15, 32]]);
+      expect([Array.from(all[1]!.boxMin), Array.from(all[1]!.boxMax)]).toEqual([[164, 3, 0], [196, 35, 32]]);
+      expect([all[0]!.mover, all[1]!.mover]).toEqual([false, true]);
       // Sculpted: the same patches are another surface, so they have moved, with their new ranges.
       ranges[0] = [3, 20];
       field.version = 2;

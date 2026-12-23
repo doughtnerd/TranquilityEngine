@@ -7,6 +7,8 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { patchIndices, patchPositions } from "../../../../plugins/terrain/runtime/patchIndices";
 import { heightfieldCasterOf } from "../heightfieldCasters";
+import { thinInstancesVersion } from "../localShadows";
+import { thinVersion } from "../steadyDraws";
 import { BabylonTerrainDrawing } from "./terrainDrawing";
 
 const geometry = { positions: patchPositions(), indices: (mask: number) => patchIndices(mask) };
@@ -59,6 +61,41 @@ describe("BabylonTerrainDrawing (ADR 0689 §2)", () => {
     // The second plain patch: 32 m across, at z = 32, its skirts 2 m deep.
     const m = plain.thinInstanceGetWorldMatrices()[1]!.m;
     expect([m[0], m[5], m[10], m[12], m[14]]).toEqual([32, 2, 32, 0, 32]);
+  });
+
+  it("leaves a mesh whose patches are last call's alone, and tells its draws and its shadows when they change (ADR 0821, gap 25)", () => {
+    const d = drawing();
+    d.setCastShadows(true);
+    scene.needsPreviousWorldMatrices = true; // a pass draws motion: a rewrite of a mesh's instances is then a new draw
+    const list: [number, number, number, number][] = [[1, 0, 0, 0], [1, 1, 0, 1], [1, 0, 1, 0], [1, 1, 1, 1]];
+    d.setPatches(patches(list), 2, () => 2);
+    const casters: AbstractMesh[] = [];
+    d.casters(casters);
+    const byMask = new Map(casters.map((m) => [m.name, m as Mesh]));
+    const plain = byMask.get("terrain:t:0")!, stitched = byMask.get("terrain:t:1")!;
+    const versions = () => [thinVersion(plain), thinInstancesVersion(plain), thinVersion(stitched), thinInstancesVersion(stitched)];
+    const first = versions();
+    // The same selection, frame after frame (the eye is still): nothing is uploaded, no draw or shadow map hears of a change.
+    for (let i = 0; i < 3; i++) d.setPatches(patches(list), 2, () => 2);
+    expect(versions()).toEqual(first);
+    // One stitched patch moves: its mesh alone changes.
+    d.setPatches(patches([[1, 0, 0, 0], [1, 0, 1, 1], [1, 0, 1, 0], [1, 1, 1, 1]]), 2, () => 2);
+    const moved = versions();
+    expect([moved[0], moved[1]]).toEqual([first[0], first[1]]);
+    expect(moved[2]).toBeGreaterThan(first[2]!);
+    expect(moved[3]).toBeGreaterThan(first[3]!);
+    expect(stitched.thinInstanceGetWorldMatrices()[0]!.m[12]).toBe(0);
+    // Deeper skirts are another matrix; one patch fewer is another count, though the patches left are as they were.
+    d.setPatches(patches([[1, 0, 0, 0], [1, 0, 1, 1], [1, 0, 1, 0], [1, 1, 1, 1]]), 2, () => 3);
+    const deeper = versions();
+    expect(deeper[1]).toBeGreaterThan(moved[1]!);
+    expect(deeper[3]).toBeGreaterThan(moved[3]!);
+    d.setPatches(patches([[1, 0, 0, 0], [1, 0, 1, 1], [1, 0, 1, 0]]), 2, () => 3);
+    const fewer = versions();
+    expect(stitched.thinInstanceCount).toBe(1);
+    expect(fewer[1]).toBe(deeper[1]);
+    expect(fewer[3]).toBeGreaterThan(deeper[3]!);
+    expect(fewer[2]).toBeGreaterThan(deeper[2]!);
   });
 
   it("says how its patches are lifted, with each one's height range, for shadows drawn outside its shader (ADR 0823)", () => {

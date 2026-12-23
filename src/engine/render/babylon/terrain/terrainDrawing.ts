@@ -37,6 +37,7 @@ import { shadowRemappedVariables, shareShadowEffects } from "../graphMaterial";
 import { TERRAIN_SHADER_LAYERS, TerrainMaterialPlugin, type TerrainShaderState } from "./terrainMaterial";
 import { setThinInstanceMatrices } from "../thinInstanceMatrices";
 import { markHeightfieldCaster } from "../heightfieldCasters";
+import { markThinInstancesChanged } from "../localShadows";
 import type { FieldHeightmap } from "../../distanceField";
 import { setSceneFieldTerrain } from "../distanceFieldTask";
 import { terrainAlbedo, type TerrainAlbedoSplat } from "../../gi/terrainAlbedo";
@@ -115,6 +116,8 @@ export class BabylonTerrainDrawing {
   private readonly meshes: (Mesh | null)[] = new Array(16).fill(null);
   private readonly buffers: (Float32Array | null)[] = new Array(16).fill(null);
   private readonly counts = new Int32Array(16);
+  /** Per mesh (stitch mask): whether this `setPatches` gave it other patches than it had. */
+  private readonly changed = new Uint8Array(16);
   /** Per mask: each instance's lowest and highest height (m), two an instance, as `buffers` holds its matrix. */
   private readonly ranges: (Float32Array | null)[] = new Array(16).fill(null);
   /** Counts up when the heights or the shape change (`HeightfieldCaster.version`). */
@@ -335,7 +338,8 @@ export class BabylonTerrainDrawing {
    * to its span, puts it at its corner and carries its skirt depth (`skirt(level)` metres) in its y scale.
    */
   setPatches(patches: TerrainDrawPatches, cells: number, skirt: (level: number) => number): void {
-    const counts = this.counts;
+    const counts = this.counts, changed = this.changed;
+    changed.fill(0);
     counts.fill(0);
     for (let p = 0; p < patches.count; p++) counts[patches.stitch[p]! & 15]!++;
     for (let mask = 0; mask < 16; mask++) {
@@ -349,6 +353,7 @@ export class BabylonTerrainDrawing {
         this.buffers[mask] = buf;
         this.ranges[mask] = new Float32Array((buf.length / 16) * 2);
         setThinInstanceMatrices(mesh, buf);
+        changed[mask] = 1;
       }
     }
     const cellX = this.state.size[0] / cells, cellZ = this.state.size[1] / cells, height = this.state.size[2];
@@ -360,20 +365,34 @@ export class BabylonTerrainDrawing {
       range[counts[mask]! * 2] = patches.low[p]! * height;
       range[counts[mask]! * 2 + 1] = patches.high[p]! * height;
       counts[mask]!++;
-      buf.fill(0, o, o + 16);
-      buf[o] = span * cellX;
-      buf[o + 5] = Math.max(skirt(level), 1e-3);
-      buf[o + 10] = span * cellZ;
-      buf[o + 12] = patches.ix[p]! * span * cellX;
-      buf[o + 14] = patches.iz[p]! * span * cellZ;
+      // The only entries of a patch's matrix that aren't 0 (a new buffer is zeros, and these are the ones ever written).
+      const sx = Math.fround(span * cellX), sy = Math.fround(Math.max(skirt(level), 1e-3)), sz = Math.fround(span * cellZ);
+      const x = Math.fround(patches.ix[p]! * span * cellX), z = Math.fround(patches.iz[p]! * span * cellZ);
+      if (buf[o] === sx && buf[o + 5] === sy && buf[o + 10] === sz && buf[o + 12] === x && buf[o + 14] === z && buf[o + 15] === 1) continue;
+      buf[o] = sx;
+      buf[o + 5] = sy;
+      buf[o + 10] = sz;
+      buf[o + 12] = x;
+      buf[o + 14] = z;
       buf[o + 15] = 1;
+      changed[mask] = 1;
     }
     for (let mask = 0; mask < 16; mask++) {
       const mesh = this.meshes[mask];
       if (!mesh) continue;
-      mesh.thinInstanceCount = counts[mask]!;
-      if (counts[mask]! > 0) mesh.thinInstanceBufferUpdated("matrix");
-      mesh.setEnabled(this.visible && counts[mask]! > 0);
+      const count = counts[mask]!;
+      // A mesh whose patches are last call's is left as it is: an upload it doesn't need would also tell every draw of it
+      // that its instances changed, and a draw that hears that each frame is never played back (ADR 0737; ADR 0821, gap 25).
+      if (mesh.thinInstanceCount !== count) {
+        mesh.thinInstanceCount = count;
+        changed[mask] = 1;
+      }
+      if (changed[mask]) {
+        if (count > 0) mesh.thinInstanceBufferUpdated("matrix");
+        // Shadow maps that keep what they drew of it (ADR 0702), and the virtual maps' rows of it (ADR 0823), take its new patches.
+        markThinInstancesChanged(mesh);
+      }
+      mesh.setEnabled(this.visible && count > 0);
     }
   }
 
