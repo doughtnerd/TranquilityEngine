@@ -48,7 +48,7 @@ function setup() {
     },
   } as unknown as VirtualShadows;
   const pages: unknown[] = [];
-  const feed = { pageCasters: [] as VsmPageCaster[], pageBoxes: new Float32Array(0) };
+  const feed = { pageCasters: [] as VsmPageCaster[], pageBoxes: new Float32Array(0), pageOwners: new Int32Array(1), pageBoxCount: 0 };
   const mapsState = { locals: [] as { id: number }[] as unknown as VsmMapsState["locals"], localCount: 0 };
   const owner = { shadows, raster: { setPageDraws: (p: unknown) => void pages.push(p) }, tier: VIRTUAL_SHADOW_TIERS.high, feed, mapsState };
   const draws = new VirtualShadowPageDraws(scene, device, owner);
@@ -78,6 +78,7 @@ describe("Babylon-path casters' page draws on Babylon (ADR 0782 §4, T26)", () =
     mesh.position.set(10.5, 0.5, 0.5);
     feed.pageCasters.push({ mesh, subMeshes: mesh.subMeshes, box: new Float32Array([10.2, 0.2, 0.2, 10.8, 0.8, 0.8]) });
     feed.pageBoxes = new Float32Array([10.2, 0.2, 0.2, 10.8, 0.8, 0.8]);
+    feed.pageBoxCount = 1;
     const lights = scene.lights.length;
     draws.encode(view, 1);
     // Two slots: level 6's page (10, 0), level 7's (5, 0).
@@ -102,6 +103,7 @@ describe("Babylon-path casters' page draws on Babylon (ADR 0782 §4, T26)", () =
     const mesh = CreateBox("tree", { size: 0.6 }, scene);
     feed.pageCasters.push({ mesh, subMeshes: mesh.subMeshes, box: new Float32Array([10.2, 0.2, 0.2, 10.8, 0.8, 0.8]) });
     feed.pageBoxes = new Float32Array([10.2, 0.2, 0.2, 10.8, 0.8, 0.8]);
+    feed.pageBoxCount = 1;
     mapsState.locals = [{ id: 7 }] as unknown as VsmMapsState["locals"];
     mapsState.localCount = 1;
     draws.encode(view, 1);
@@ -122,8 +124,10 @@ describe("Babylon-path casters' page draws on Babylon (ADR 0782 §4, T26)", () =
     const mesh = CreateBox("tree", { size: 0.6 }, scene);
     feed.pageCasters.push({ mesh, subMeshes: mesh.subMeshes, box: new Float32Array([10.2, 0.2, 0.2, 10.8, 0.8, 0.8]) });
     feed.pageBoxes = new Float32Array([10.2, 0.2, 0.2, 10.8, 0.8, 0.8]);
+    feed.pageBoxCount = 1;
     draws.encode(view, 1);
     feed.pageCasters.length = 0;
+    feed.pageBoxCount = 0;
     draws.encode(view, 2);
     expect(writes.at(-1)!.slice(0, PAGE_DRAWS.HEADER)).toEqual([0, 12, 0, 0]);
   });

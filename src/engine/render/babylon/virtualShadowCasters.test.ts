@@ -14,6 +14,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
 import type { VsmBinDraw, VsmCasterState } from "../vsm/index";
 import type { VsmRasterBin } from "../vsm/raster";
+import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { markHeightfieldCaster, type HeightfieldCaster } from "./heightfieldCasters";
 import { markThinInstancesChanged } from "./localShadows";
 import { markShadowMoves } from "./movingShadows";
 import { VsmCasterFeed, type VsmClusteredCasters, type VsmFeedShadows } from "./virtualShadowCasters";
@@ -84,6 +86,10 @@ function setup(renderOrigin?: () => RenderOriginFrame) {
     },
     get pageBoxes() {
       return feed0.pageBoxes;
+    },
+    /** Each planned box's caster (index into `pageCasters`), as many as there are boxes. */
+    get pageOwners() {
+      return Array.from(feed0.pageOwners.subarray(0, feed0.pageBoxCount));
     },
   };
   disposers.push(() => (feed0.dispose(), scene.dispose(), engine.dispose()));
@@ -487,6 +493,23 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
       expect([tree!.hidden, tree!.mover, rock!.hidden]).toEqual([true, true, false]);
       expect(feed.pageCasters.map((c) => [c.mesh.name, c.subMeshes.length])).toEqual([["tree", 1]]);
       expect(Array.from(feed.pageBoxes.slice(0, 6))).toEqual([9, -1, -1, 11, 1, 1]);
+      expect(feed.pageOwners).toEqual([0]);
+    });
+
+    it("gives a caster of many instances a box an instance: one box around them all is the scene's (ADR 0821 gap 23)", () => {
+      const { scene, feed } = setup();
+      const lone = CreateBox("flag", { size: 2 }, scene);
+      lone.material = wrapped("cloth", false, scene);
+      const batch = CreateBox("reeds", { size: 2 }, scene);
+      batch.material = wrapped("reed", false, scene);
+      const matrices = new Float32Array(32);
+      Matrix.Translation(-300, 0, 0).copyToArray(matrices, 0);
+      Matrix.Translation(400, 0, 50).copyToArray(matrices, 16);
+      batch.thinInstanceSetBuffer("matrix", matrices, 16, false);
+      feed.update([lone, batch], new Vector3(0, 0, 0), 30);
+      expect(feed.pageCasters.map((c) => c.mesh.name)).toEqual(["flag", "reeds"]);
+      expect(feed.pageOwners).toEqual([0, 1, 1]);
+      expect(Array.from(feed.pageBoxes.slice(6, 18))).toEqual([-301, -1, -1, -299, 1, 1, 399, -1, 49, 401, 1, 51]);
     });
 
     it("draws a moving graph raw and rigid past shadowMovesDistance, and through placed pages within it", () => {
@@ -500,6 +523,76 @@ describe("VsmCasterFeed (ADR 0782 §4)", () => {
       feed.update([box], new Vector3(40, 0, 0), 30);
       row = [...rows.values()][0]!;
       expect([row.hidden, row.mover, feed.pageCasters.length]).toEqual([true, true, 1]);
+    });
+
+    it("never takes it for a heightfield: its patches are lifted by the raster and kept like any still caster (ADR 0823)", () => {
+      const { scene, feed, rows, raster, sets } = setup();
+      // A patch as a terrain draws it: a unit grid at y = 0 with skirt vertices at y = −1, a thin instance a patch
+      // (span in its x and z scale, skirt depth in its y scale, corner in its translation), lifted by its material.
+      const terrain = new Mesh("terrain", scene);
+      terrain.setVerticesData(VertexBuffer.PositionKind, [0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, -1, 0, 1, -1, 0], false, 3);
+      terrain.setIndices([0, 1, 2, 2, 1, 3, 0, 4, 1, 1, 4, 5]);
+      terrain.material = wrapped("ground", false, scene);
+      terrain.position.set(100, 5, 0);
+      const matrices = new Float32Array(32);
+      Matrix.Scaling(32, 2, 32).copyToArray(matrices, 0);
+      Matrix.Scaling(32, 2, 32).multiply(Matrix.Translation(32, 0, 0)).copyToArray(matrices, 16);
+      terrain.thinInstanceSetBuffer("matrix", matrices, 16, false);
+      const ranges = [[3, 10], [0, 30]];
+      const heights = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+      const field = { heights, size: [64, 64, 30, 65], version: 1, range: (i: number, out: Float32Array) => out.set(ranges[i]!) } satisfies HeightfieldCaster as { heights: RawTexture; size: number[]; version: number; range(i: number, out: Float32Array): void };
+      markHeightfieldCaster(terrain, field);
+      const eye = new Vector3(0, 0, 0);
+      // Until its heights are on the GPU there is nothing to lift it by: hidden, and no page draw either.
+      feed.update([terrain], eye, 30);
+      expect([...rows.values()].map((r) => r.hidden)).toEqual([true, true]);
+      expect([raster.size, feed.pageCasters.length]).toEqual([0, 0]);
+      const onGpu = (t: RawTexture, name: string) => {
+        const internal = t.getInternalTexture()!;
+        internal.isReady = true;
+        (internal as unknown as { _hardwareTexture: unknown })._hardwareTexture = { view: { label: name } };
+      };
+      onGpu(heights, "heights view");
+      feed.update([terrain], eye, 30);
+      let all = [...rows.values()];
+      expect(all.map((r) => [r.hidden, r.mover, r.version])).toEqual([[false, false, 1], [false, false, 1]]);
+      expect(feed.pageCasters.length).toBe(0);
+      // One bin for both patches: the heightfield program over the patch's own buffers, with the heights and the
+      // inverse of the field's world.
+      expect(raster.size).toBe(1);
+      let draw = raster.get(all[0]!.bin)!;
+      expect([draw.pool, draw.kind, label(draw.field!.view), Array.from(draw.field!.size)]).toEqual(["static", "heightfield", "heights view", [64, 64, 30, 65]]);
+      expect(Array.from(draw.field!.toField).slice(12, 15)).toEqual([-100, -5, -0]);
+      // A patch's box: its footprint, from its skirt below its lowest height to its highest (not the flat grid's).
+      expect([Array.from(all[0]!.boxMin), Array.from(all[0]!.boxMax)]).toEqual([[100, 6, 0], [132, 15, 32]]);
+      expect([Array.from(all[1]!.boxMin), Array.from(all[1]!.boxMax)]).toEqual([[132, 3, 0], [164, 35, 32]]);
+      // Still frames set nothing: it stays in the static pool.
+      const before = sets();
+      feed.update([terrain], eye, 30);
+      feed.update([terrain], eye, 30);
+      expect(sets()).toBe(before);
+      // Sculpted: the same patches are another surface, so they have moved, with their new ranges.
+      ranges[0] = [3, 20];
+      field.version = 2;
+      feed.update([terrain], eye, 30);
+      all = [...rows.values()];
+      expect(all.map((r) => [r.mover, r.version])).toEqual([[true, 2], [true, 2]]);
+      expect(Array.from(all[0]!.boxMax)).toEqual([132, 25, 32]);
+      // The terrain moves: its bins take the inverse of where it is now.
+      terrain.position.x = 200;
+      feed.update([terrain], eye, 30);
+      all = [...rows.values()];
+      expect([...new Set(all.map((r) => raster.get(r.bin)!.kind))]).toEqual(["heightfield"]);
+      expect(Array.from(raster.get(all[0]!.bin)!.field!.toField).slice(12, 15)).toEqual([-200, -5, -0]);
+      // Another heights texture (a new resolution): its casters are made again with it.
+      const larger = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+      onGpu(larger, "larger view");
+      field.heights = larger;
+      feed.update([terrain], eye, 30);
+      all = [...rows.values()];
+      expect(all).toHaveLength(2);
+      draw = raster.get(all[0]!.bin)!;
+      expect([raster.size, label(draw.field!.view)]).toEqual([1, "larger view"]);
     });
 
     it("always takes the Babylon path for a wrapped cutout (its alpha is its graph's), however far", () => {

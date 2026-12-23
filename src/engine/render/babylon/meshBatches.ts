@@ -34,7 +34,6 @@ import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
-import type { Plane } from "@babylonjs/core/Maths/math.plane.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Sink } from "./refill";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
@@ -55,7 +54,7 @@ import type { VisibilityView } from "../visibility/types";
 import { GpuDraws } from "./gpuDraws";
 import { CASCADE_SETTLE_FRAMES, settleAgain } from "../lights/cachedCascade";
 import { shadowMoves } from "./movingShadows";
-import type { Casters, CascadeExpander } from "./shadowCulling";
+import type { Casters, CascadeExpander, ReachPlane } from "./shadowCulling";
 import { setMeshLayer } from "./layerMasks";
 import { markThinInstancesChanged } from "./localShadows";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
@@ -919,6 +918,20 @@ export class MeshBatches implements CascadeExpander {
     this.changed.length = 0;
   }
 
+  /** `CascadeExpander`: where the moving casters stand (ADR 0821 gap 23). `forEach` with a callback made once, as `endPasses`. */
+  movingBoxes(out: Sink<number>): void {
+    if (!this.movers.size) return;
+    this.movingOut = out;
+    this.movers.forEach(this.pushMover);
+    this.movingOut = null;
+  }
+
+  private movingOut: Sink<number> | null = null;
+  private readonly pushMover = (d: ThinDrawable): void => {
+    const out = this.movingOut!, box = d.box;
+    for (let i = 0; i < 6; i++) out.push(box[i]!);
+  };
+
   /** `CascadeExpander`: a casters source's listing count (bumped when an instance starts or stops casting through clusters). */
   clusterVersion(mesh: AbstractMesh): number {
     const b = this.casterOwner.get(mesh);
@@ -955,7 +968,17 @@ export class MeshBatches implements CascadeExpander {
    * `CascadeExpander`: find, for every batch at once, the casters whose world AABB reaches cascade `layer` of caster list
    * `list` (`planes`) and is big enough for `size` (ADR 0710, 0739).
    */
-  begin(list: number, layer: number, which: Casters, planes: readonly Plane[], size: CasterSize | null, boxes: number[] | null, clustered = false): void {
+  begin(list: number, layer: number, which: Casters, planes: readonly ReachPlane[], size: CasterSize | null, boxes: number[] | null, clustered = false): void {
+    this.open(list, layer, which, planes, size, boxes, clustered, true);
+  }
+
+  /** `CascadeExpander`: a point or spot light's face, listed here and kept (ADR 0821 gap 23). */
+  beginReach(list: number, layer: number, which: Casters, planes: readonly ReachPlane[], clustered: boolean): void {
+    this.open(list, layer, which, planes, null, null, clustered, false);
+  }
+
+  /** `onGpu`: the GPU may cull the list every frame (a cascade's); otherwise each batch's list is found here and kept. */
+  private open(list: number, layer: number, which: Casters, planes: readonly ReachPlane[], size: CasterSize | null, boxes: number[] | null, clustered: boolean, onGpu: boolean): void {
     // Its own source while it leaves out casters drawn through clusters (ADR 0781 §7): they start and stop doing so rarely.
     const pass = cascadePass(list, layer, which, clustered);
     let q = this.queries.get(pass);
@@ -967,7 +990,10 @@ export class MeshBatches implements CascadeExpander {
     }
     q.used = this.now;
     this.planes.length = 0;
-    for (const p of planes) this.planes.push(p.normal.x, p.normal.y, p.normal.z, p.d);
+    for (let i = 0; i < planes.length; i++) {
+      const p = planes[i]!;
+      this.planes.push(p.normal.x, p.normal.y, p.normal.z, p.d);
+    }
     const answer = this.casters.cull(q.query, this.planes, size);
     const c = (this.cascade ??= { pass, which, answer, clustered });
     c.pass = pass;
@@ -978,7 +1004,7 @@ export class MeshBatches implements CascadeExpander {
       if (boxes) for (const d of this.movers) if (answer.inside[d.caster] && !(clustered && d.clustered)) boxes.push(...d.box);
       return; // few: drawn as the CPU finds them
     }
-    if (!this.gpu || !this.culls) return;
+    if (!onGpu || !this.gpu || !this.culls) return;
     let seenBy = this.planes;
     if (size) {
       seenBy = this.seenBy;

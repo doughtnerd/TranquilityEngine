@@ -168,6 +168,9 @@ export class PatchSelection {
   readonly iz: Int32Array;
   /** Its stitch mask (`STITCH_*`): the sides meeting a neighbour twice as coarse. */
   readonly stitch: Uint8Array;
+  /** Its node's lowest and highest sample, 0–1 of the height range (its box, for what culls or caches by patch). */
+  readonly low: Float32Array;
+  readonly high: Float32Array;
   /** Patches chosen before culling, and how many a balance split (diagnostics). */
   chosen = 0;
   balanced = 0;
@@ -183,6 +186,8 @@ export class PatchSelection {
     this.ix = new Int32Array(most);
     this.iz = new Int32Array(most);
     this.stitch = new Uint8Array(most);
+    this.low = new Float32Array(most);
+    this.high = new Float32Array(most);
     this.stack = new Int32Array(4 * tree.depth + 4).fill(0);
     this.leaves = new Int32Array(most * 3);
     this.side = 1 << tree.depth;
@@ -281,8 +286,9 @@ export class PatchSelection {
       if (cx0 + cs === side && px && px[cz0 + mid]! < level) mask |= STITCH_POS_X;
       if (cz0 === 0 && nz && nz[cx0 + mid]! < level) mask |= STITCH_NEG_Z;
       if (cz0 + cs === side && pz && pz[cx0 + mid]! < level) mask |= STITCH_POS_Z;
+      const id = nodeIndex(level, ix, iz);
       if (planes) {
-        const id = nodeIndex(level, ix, iz), span = tree.cells >> level;
+        const span = tree.cells >> level;
         const x0 = ix * span * cellX, x1 = x0 + span * cellX, z0 = iz * span * cellZ, z1 = z0 + span * cellZ;
         if (!boxInFrustum(planes, x0, tree.min[id]! * height, z0, x1, tree.max[id]! * height, z1)) continue;
       }
@@ -290,6 +296,8 @@ export class PatchSelection {
       this.ix[count] = ix;
       this.iz[count] = iz;
       this.stitch[count] = mask;
+      this.low[count] = tree.min[id]!;
+      this.high[count] = tree.max[id]!;
       count++;
     }
     this.count = count;

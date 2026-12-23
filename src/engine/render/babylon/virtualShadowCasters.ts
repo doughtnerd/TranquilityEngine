@@ -29,6 +29,14 @@
  *   (a graph's vertex offset or alpha, `shadowDepthWrapper`) keeps its row, hidden from the raw raster and moving (so
  *   its pages are composed), and is listed in `pageCasters` for the renderer to draw into placed pages
  *   (`virtualShadowPageDraws.ts`); a moving one past `shadowMovesDistance` of the camera draws raw instead, rigid.
+ *   Its pages are found by its instances' boxes (`pageBoxes`, `pageOwners`: ADR 0821 gap 23), since one box around
+ *   every instance of a caster batch is the scene's.
+ * - **Heightfield casters** (ADR 0823): a mesh marked as lifted from a heights texture (`heightfieldCasters.ts`: a
+ *   terrain's patches) never takes the Babylon path. Its parts' bins are the raster's `heightfield` kind (its heights
+ *   and the inverse of its world, set again when it moves or the space does), a row's box is its patch's footprint
+ *   over the patch's own height range, and its rows are still like any other's, so the static pool keeps the terrain.
+ *   A change of heights or shape (`HeightfieldCaster.version`) is a move of every row; another heights texture makes
+ *   its casters again. Until the heights are on the GPU its rows are hidden.
  * - **Cluster casters** (ADR 0781 §7, 0782 T25): while the scene's cluster casters are drawn into the virtual maps (the
  *   `clusters` port given to `update`: the frame's cascade expander, `meshBatches.ts`), the rows of instances that cast
  *   through clusters are hidden, as the cascades leave their classic casters out: before, both drew (right depth, twice
@@ -51,6 +59,7 @@
  */
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
+import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
@@ -63,7 +72,8 @@ import type { GpuBuffer } from "../gpuKernels/webgpu";
 import { SKIN_STRIDE } from "../skinning/skinKernel";
 import type { VirtualShadows, VsmBinId, VsmCasterId, VsmCasterState } from "../vsm/index";
 import { vsmBabylonPath } from "../vsm/pageDraws";
-import type { VsmAlphaSource, VsmRaster, VsmRasterBin, VsmVertexFormat } from "../vsm/raster";
+import type { VsmAlphaSource, VsmHeightfield, VsmRaster, VsmRasterBin, VsmVertexFormat } from "../vsm/raster";
+import { heightfieldCasterOf, type HeightfieldCaster } from "./heightfieldCasters";
 import { thinInstancesVersion } from "./localShadows";
 import { fadesIn } from "./lodFade";
 import { shadowMoves } from "./movingShadows";
@@ -116,6 +126,10 @@ interface Part {
   /** Its alpha source once the texture is on the GPU. */
   alpha: VsmAlphaSource | null;
   readonly alphaTexture: BaseTexture | null;
+  /** How its vertices are lifted, when its mesh is a heightfield's (ADR 0823): drawn by the raster's own lift. */
+  readonly field: HeightfieldCaster | null;
+  /** Whether a bin of its was made with the field's heights (false while they aren't on the GPU). */
+  fieldReady: boolean;
 }
 
 /** A mesh the feed follows. */
@@ -150,6 +164,9 @@ interface Entry {
   /** Its world box (the union of its rows'), and its page draws' caster while some part takes the Babylon path (T26). */
   readonly box: Float32Array;
   page: VsmPageCaster | null;
+  /** A heightfield's mesh (ADR 0823): the heights texture its casters were made with, and the version its rows hold. */
+  heights: BaseTexture | null;
+  fieldVersion: number;
 }
 
 /**
@@ -198,9 +215,17 @@ export class VsmCasterFeed {
   boundsVersion = 0;
   /** Whether a caster came, went or moved this frame (`bounds` made again at its end). */
   private boundsStale = false;
-  /** This frame's Babylon-path casters (T26), and their boxes six numbers each (both refilled in place each frame). */
+  /**
+   * This frame's Babylon-path casters (T26), and the boxes their pages are found by, six numbers each: one an instance
+   * (ADR 0821 gap 23), the first `pageBoxCount` of `pageBoxes`, box `i` an instance of caster `pageOwners[i]`, a
+   * caster's boxes together. All refilled in place each frame.
+   */
   readonly pageCasters: VsmPageCaster[] = [];
   pageBoxes = new Float32Array(0);
+  pageOwners = new Int32Array(0);
+  pageBoxCount = 0;
+  /** The entries of `pageCasters`, in step with it. */
+  private readonly pageEntries: Entry[] = [];
   private readonly eye = new Float64Array(3);
   private movesDistance = Infinity;
   private clusters: VsmClusteredCasters | null = null;
@@ -240,6 +265,7 @@ export class VsmCasterFeed {
     this.eye[2] = eye ? eye.z : NaN;
     this.movesDistance = movesDistance;
     this.pageCasters.length = 0;
+    this.pageEntries.length = 0;
     const o = this.origin;
     this.rebased = o.follow(this.renderOrigin());
     if (this.rebased) this.rebase(o.dx, o.dy, o.dz);
@@ -248,13 +274,16 @@ export class VsmCasterFeed {
       if (!mesh || !mesh.isEnabled() || !mesh.isVisible) continue;
       let e = this.entries.get(mesh);
       if (!e) {
-        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, always: false, settling: NO_ROWS, settlingCount: 0, at: frame, index: this.live.length, clustered: NO_CLUSTERS, box: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), page: null };
+        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, always: false, settling: NO_ROWS, settlingCount: 0, at: frame, index: this.live.length, clustered: NO_CLUSTERS, box: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), page: null, heights: null, fieldVersion: -1 };
         this.entries.set(mesh, e);
         this.live.push(e);
       }
       e.at = frame;
       this.follow(e, frame);
-      if (e.page) this.pageCasters.push(e.page);
+      if (e.page) {
+        this.pageCasters.push(e.page);
+        this.pageEntries.push(e);
+      }
     }
     this.packPageBoxes();
     // Meshes gone this frame: their casters and bins go.
@@ -337,7 +366,8 @@ export class VsmCasterFeed {
     const instances = thinStore && thinStore.instancesCount > 0 && thinStore.matrixData ? thinStore.instancesCount : 1;
     // Made again when what its casters come from changed (geometry, materials, submeshes). A thin instance count that
     // changed alone keeps the rows of the instances still there (`resize`).
-    const changed = e.geometry !== geometry || e.materials !== materials || e.subMeshes !== (source.subMeshes?.length ?? 0);
+    const field = heightfieldCasterOf(mesh), heights = field?.heights ?? null;
+    const changed = e.geometry !== geometry || e.materials !== materials || e.subMeshes !== (source.subMeshes?.length ?? 0) || e.heights !== heights;
     const remade = changed || e.instances !== instances;
     if (remade && (changed || !this.resize(e, instances))) {
       this.release(e);
@@ -345,12 +375,17 @@ export class VsmCasterFeed {
       e.materials = materials;
       e.instances = instances;
       e.subMeshes = source.subMeshes?.length ?? 0;
-      this.build(e, source);
+      e.heights = heights;
+      this.build(e, source, field);
     }
     const flag = mesh.getWorldMatrix().updateFlag, thin = thinInstancesVersion(mesh);
+    // A heightfield's bins hold the inverse of its world: set again when it moved or the space did.
+    if (field && (this.rebased || e.flag !== flag)) this.refield(e);
+    const reshaped = !!field && e.fieldVersion !== field.version;
+    if (field) e.fieldVersion = field.version;
     // Whether to look at each row's world: its matrices may have changed, its rows are new, or the space moved (a
     // mesh the rebase didn't move with it has then moved in the new space).
-    const moved = remade || this.rebased || e.flag !== flag || e.thin !== thin;
+    const moved = remade || this.rebased || e.flag !== flag || e.thin !== thin || reshaped;
     e.flag = flag;
     e.thin = thin;
     // T26: which parts the renderer draws into placed pages. Those are movers (their pages are composed each frame); a
@@ -369,7 +404,7 @@ export class VsmCasterFeed {
     let babylon = false, switched = false;
     for (let p = 0; p < e.parts.length; p++) {
       const part = e.parts[p]!;
-      const b = vsmBabylonPath(part.wrapped, part.cutout, part.moves, distance, this.movesDistance);
+      const b = !part.field && vsmBabylonPath(part.wrapped, part.cutout, part.moves, distance, this.movesDistance);
       if (b !== part.babylon) ((part.babylon = b), (switched = true));
       if (b) babylon = true;
     }
@@ -381,7 +416,7 @@ export class VsmCasterFeed {
     const clustered = this.clusters ? this.clusters.clusterVersion(mesh) : NO_CLUSTERS;
     const reclustered = clustered !== e.clustered;
     e.clustered = clustered;
-    if (moved || turned || reclustered || this.pending(e)) this.write(e, moved, frame);
+    if (moved || turned || reclustered || this.pending(e)) this.write(e, moved, frame, reshaped);
     // Rows still settling step their motion every frame until they are still again; the others hold what they held.
     else if (e.settlingCount > 0) this.settle(e, frame);
   }
@@ -404,11 +439,36 @@ export class VsmCasterFeed {
     if (subs.length !== n) subs.length = n;
   }
 
-  /** `pageBoxes` from this frame's page casters (grown to the most a frame has had). */
+  /**
+   * `pageBoxes` and `pageOwners` from this frame's page casters (grown to the most a frame has had): a caster of many
+   * instances gives each instance's box (every part of an instance has the same: its geometry's through its world).
+   */
   private packPageBoxes(): void {
-    const list = this.pageCasters;
-    if (this.pageBoxes.length < list.length * 6) this.pageBoxes = new Float32Array(list.length * 6);
-    for (let i = 0; i < list.length; i++) this.pageBoxes.set(list[i]!.box, i * 6);
+    const list = this.pageEntries;
+    let count = 0;
+    for (let i = 0; i < list.length; i++) count += Math.max(1, list[i]!.instances);
+    if (this.pageBoxes.length < count * 6) {
+      this.pageBoxes = new Float32Array(count * 6);
+      this.pageOwners = new Int32Array(count);
+    }
+    const boxes = this.pageBoxes, owners = this.pageOwners;
+    let n = 0;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i]!, parts = e.parts.length;
+      if (e.instances <= 1 || e.rows.length < e.instances * parts) {
+        boxes.set(e.box, n * 6);
+        owners[n++] = i;
+        continue;
+      }
+      for (let k = 0; k < e.instances; k++) {
+        const row = e.rows[k * parts]!;
+        if (!row.placed) continue;
+        boxes.set(row.boxMin, n * 6);
+        boxes.set(row.boxMax, n * 6 + 3);
+        owners[n++] = i;
+      }
+    }
+    this.pageBoxCount = n;
   }
 
   /** Whether a cutout part's texture arrived since (its casters are hidden until it does). */
@@ -416,22 +476,35 @@ export class VsmCasterFeed {
     for (let p = 0; p < e.parts.length; p++) {
       const part = e.parts[p]!;
       if (part.cutout && !part.alpha && this.alphaOf(part)) return true;
+      if (part.field && !part.fieldReady && heightsView(part.field)) return true;
     }
     return false;
   }
 
+  /** `e`'s heightfield bins set again with where its field is now. */
+  private refield(e: Entry): void {
+    for (let p = 0; p < e.parts.length; p++) {
+      const part = e.parts[p]!;
+      if (!part.field) continue;
+      for (let pool = 0; pool < 2; pool++) {
+        const bin = part.bins[pool], draw = bin ? this.rasterBin(e, part, pool as 0 | 1) : null;
+        if (bin && draw) this.raster.setBin(bin.id, draw);
+      }
+    }
+  }
+
   /** The parts and caster ids of `e` (its rows' boxes and worlds are written by `write`). */
-  private build(e: Entry, source: AbstractMesh): void {
+  private build(e: Entry, source: AbstractMesh, field: HeightfieldCaster | null): void {
     e.parts = [];
     const subMeshes = source.subMeshes ?? [];
     for (let s = 0; s < subMeshes.length; s++) {
       const subMesh = subMeshes[s]!;
       const material = subMesh.getMaterial() ?? null;
       if (material && !drawTakesPart(e.mesh, material, "castShadows")) continue;
-      const cutout = !!material && queueOfDraw(e.mesh, material) === "cutout"; // ADR 0779 §1: the queue decides, as `clusterShadows.ts`
+      const cutout = !field && !!material && queueOfDraw(e.mesh, material) === "cutout"; // ADR 0779 §1: the queue decides, as `clusterShadows.ts`
       const wrapped = !!material?.shadowDepthWrapper;
       // A wrapped material's alpha is its graph's (its shadow shader clips by it): no texture for the raw raster to read.
-      e.parts.push({ subMesh, material, bins: [null, null], cutout, wrapped, moves: shadowMoves(material), babylon: false, alpha: null, alphaTexture: cutout && !wrapped ? alphaTextureOf(material) : null });
+      e.parts.push({ subMesh, material, bins: [null, null], cutout, wrapped, moves: !field && shadowMoves(material), babylon: false, alpha: null, alphaTexture: cutout && !wrapped ? alphaTextureOf(material) : null, field, fieldReady: false });
     }
     const count = e.instances * e.parts.length;
     e.casters = [];
@@ -551,7 +624,7 @@ export class VsmCasterFeed {
    * neighbours in the static pool. On a rebase frame a row within `SAME_PLACE` of where the rebase put it hasn't
    * moved: it takes the mesh's matrix in the new space (rounded anew), as the caster table takes it.
    */
-  private write(e: Entry, look: boolean, frame: number): void {
+  private write(e: Entry, look: boolean, frame: number, reshaped = false): void {
     const mesh = e.mesh as AbstractMesh & BabylonInternals;
     const world = mesh.getWorldMatrix().m;
     const thin = e.instances > 1 || (mesh._thinInstanceDataStorage?.instancesCount ?? 0) > 0 ? mesh._thinInstanceDataStorage!.matrixData : null;
@@ -559,6 +632,8 @@ export class VsmCasterFeed {
     // instance (or nothing, for a batch whose bounds Babylon doesn't sync), so they can't box one.
     const extend = thin ? (e.geometry as BabylonInternals["geometry"])?.extend : undefined;
     const local = extend ?? ((mesh.sourceMesh ?? mesh) as AbstractMesh).getBoundingInfo().boundingBox;
+    // ADR 0823: a heightfield's patch is its flat grid's footprint over the heights under it, skirt included.
+    const field = e.parts[0]?.field ?? null;
     const geometryId = (e.geometry as { uniqueId?: number } | null)?.uniqueId ?? 0;
     const minLevel = sunLevelForTexel(hlodCasterTexel(e.mesh));
     if (look) e.box.set(EMPTY_BOX);
@@ -570,11 +645,17 @@ export class VsmCasterFeed {
       if (look) {
         if (thin) multiply(world, thin, ((c / e.parts.length) | 0) * 16, next);
         else next.set(world);
-        if (!row.placed || !sameMatrix(row.world, next)) {
-          rowMoved = row.placed && !(rebased && samePlace(row.world, next));
+        if (!row.placed || reshaped || !sameMatrix(row.world, next)) {
+          rowMoved = row.placed && !(rebased && !reshaped && samePlace(row.world, next));
           row.placed = true;
           row.world.set(next);
-          transformBox(row.world, local.minimum, local.maximum, row.boxMin, row.boxMax);
+          if (field) {
+            const k = (c / e.parts.length) | 0, depth = Math.max(thin ? thin[k * 16 + 5]! : 1, 1e-4);
+            field.range(k, FIELD_RANGE);
+            FIELD_LOW.x = local.minimum.x; FIELD_LOW.y = FIELD_RANGE[0]! / depth - 1; FIELD_LOW.z = local.minimum.z;
+            FIELD_HIGH.x = local.maximum.x; FIELD_HIGH.y = FIELD_RANGE[1]! / depth; FIELD_HIGH.z = local.maximum.z;
+            transformBox(row.world, FIELD_LOW, FIELD_HIGH, row.boxMin, row.boxMax);
+          } else transformBox(row.world, local.minimum, local.maximum, row.boxMin, row.boxMax);
           row.mirrored = determinant3(row.world) < 0;
           this.boundsStale = true;
         }
@@ -625,7 +706,7 @@ export class VsmCasterFeed {
     row.hidden = !bin || part.babylon || (part.cutout && !part.alpha) || (clusters !== null && clusters.castsThroughClusters(e.mesh, (c / parts) | 0));
     row.geometry = geometryId;
     row.material = part.material?.uniqueId ?? 0;
-    row.version = part.alpha ? alphaVersion(part.alpha) : 0;
+    row.version = part.field ? part.field.version : part.alpha ? alphaVersion(part.alpha) : 0;
     row.minLevel = minLevel;
     this.shadows.setCaster(e.casters[c]!, row as VsmCasterState);
   }
@@ -638,7 +719,7 @@ export class VsmCasterFeed {
     const draw = this.rasterBin(e, part, pool);
     if (!draw) return null;
     const sub = part.subMesh;
-    const key = `${(e.geometry as { uniqueId?: number } | null)?.uniqueId ?? 0}|${sub.indexStart}|${sub.indexCount}|${pool}|${part.cutout ? (part.material?.uniqueId ?? 0) : ""}|${draw.position.stride}|${draw.position.offset}`;
+    const key = `${(e.geometry as { uniqueId?: number } | null)?.uniqueId ?? 0}|${sub.indexStart}|${sub.indexCount}|${pool}|${part.cutout ? (part.material?.uniqueId ?? 0) : ""}|${draw.position.stride}|${draw.position.offset}${part.field ? "|field" : ""}`;
     let bin = this.bins.get(key);
     if (!bin) {
       const id = this.shadows.addBin({ indexCount: sub.indexCount, firstIndex: sub.indexStart, baseVertex: 0 });
@@ -659,6 +740,14 @@ export class VsmCasterFeed {
     const geometry = e.geometry as BabylonInternals["geometry"];
     const index = geometry?.getIndexBuffer();
     if (!position || !index?.underlyingResource) return null;
+    if (part.field) {
+      const view = heightsView(part.field);
+      if (!view) return null;
+      part.fieldReady = true;
+      e.mesh.getWorldMatrix().invertToRef(INVERSE);
+      const field: VsmHeightfield = { view, size: part.field.size, toField: new Float32Array(INVERSE.m) };
+      return { pool: pool === 1 ? "composite" : "static", kind: "heightfield", position, index: { buffer: index.underlyingResource, format: index.is32Bits ? "uint32" : "uint16" }, field };
+    }
     const uv = part.cutout ? stream(mesh.getVertexBuffer(VertexBuffer.UVKind)) : null;
     const cutout = part.cutout && !!uv && !!part.alpha;
     return {
@@ -722,6 +811,19 @@ function movesHere(part: Part): boolean {
 }
 
 const EMPTY_BOX = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+
+/** A heightfield row's range and local box as it is worked out, and the inverse of its field's world. */
+const FIELD_RANGE = new Float32Array(2);
+const FIELD_LOW = { x: 0, y: 0, z: 0 };
+const FIELD_HIGH = { x: 0, y: 0, z: 0 };
+const INVERSE = new Matrix();
+
+/** A heightfield's heights as the raster binds them, once the texture is on the GPU. */
+function heightsView(field: HeightfieldCaster): unknown {
+  const internal = field.heights?.getInternalTexture();
+  const view = (internal?._hardwareTexture as { view?: unknown } | null | undefined)?.view;
+  return internal?.isReady && view ? view : null;
+}
 
 /** A row's world as computed this frame, before it is compared with the one it held. */
 const SCRATCH_WORLD = new Float32Array(16);

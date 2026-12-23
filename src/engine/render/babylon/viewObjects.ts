@@ -8,9 +8,8 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { ViewDrawing } from "./feature";
 import { Refill, type Sink } from "./refill";
-import type { Plane } from "@babylonjs/core/Maths/math.plane.js";
 import type { CasterSize } from "../visibility/casterCulling";
-import type { CascadeExpander, Casters } from "./shadowCulling";
+import type { CascadeExpander, Casters, ReachPlane } from "./shadowCulling";
 
 /**
  * @internal The object lists of a frame's views, rebuilt each frame into arrays it keeps.
@@ -101,7 +100,7 @@ export class CascadeUnion implements CascadeExpander {
     return n === 0 ? null : n === 1 ? all[0]! : this;
   }
 
-  begin(list: number, layer: number, which: Casters, planes: readonly Plane[], size: CasterSize | null, boxes: number[] | null, clustered: boolean): void {
+  begin(list: number, layer: number, which: Casters, planes: readonly ReachPlane[], size: CasterSize | null, boxes: number[] | null, clustered: boolean): void {
     const all = this.all;
     for (let i = 0; i < all.length; i++) all[i]!.begin(list, layer, which, planes, size, boxes, clustered);
   }
@@ -118,9 +117,19 @@ export class CascadeUnion implements CascadeExpander {
     return false;
   }
 
+  beginReach(list: number, layer: number, which: Casters, planes: readonly ReachPlane[], clustered: boolean): void {
+    const all = this.all;
+    for (let i = 0; i < all.length; i++) all[i]!.beginReach(list, layer, which, planes, clustered);
+  }
+
   changes(out: Sink<number>): void {
     const all = this.all;
     for (let i = 0; i < all.length; i++) all[i]!.changes(out);
+  }
+
+  movingBoxes(out: Sink<number>): void {
+    const all = this.all;
+    for (let i = 0; i < all.length; i++) all[i]!.movingBoxes(out);
   }
 
   clusterVersion(mesh: AbstractMesh): number {

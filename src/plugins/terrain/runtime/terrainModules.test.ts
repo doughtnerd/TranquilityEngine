@@ -147,6 +147,29 @@ describe("the patch quadtree", () => {
     }
   });
 
+  it("gives each chosen patch the lowest and highest sample under it", () => {
+    const map = bumpy();
+    const tree = new TerrainTree(map);
+    const sel = new PatchSelection(tree);
+    sel.select({ tree, sizeX: 256, sizeZ: 256, height: 100 }, view([10, 20, 10], 4, 40));
+    expect(sel.count).toBeGreaterThan(4);
+    const levels = new Set<number>();
+    for (let p = 0; p < sel.count; p++) {
+      levels.add(sel.level[p]!);
+      const span = tree.cells >> sel.level[p]!, x0 = sel.ix[p]! * span, z0 = sel.iz[p]! * span;
+      let lo = HEIGHT_MAX, hi = 0;
+      for (let z = z0; z <= z0 + span; z++)
+        for (let x = x0; x <= x0 + span; x++) {
+          const h = map.data[z * n + x]!;
+          if (h < lo) lo = h;
+          if (h > hi) hi = h;
+        }
+      expect(sel.low[p]).toBeCloseTo(lo / HEIGHT_MAX, 6);
+      expect(sel.high[p]).toBeCloseTo(hi / HEIGHT_MAX, 6);
+    }
+    expect(levels.size).toBeGreaterThan(1);
+  });
+
   it("keeps errors up to date after an edit", () => {
     const map = flatHeightmap(n);
     const tree = new TerrainTree(map);

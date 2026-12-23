@@ -56,6 +56,8 @@ Babylon where it works against that, and to keep closing gaps until the renderer
 | 19 | The warm-up finds pipelines by drawing, so it can't know their number ahead, nor compile what only a later moment of play asks for | The pipeline state cache: every pipeline a run creates is logged with its description, and a later run compiles the log behind the loading screen, by usage mask | Closed in part: listed and made ahead per machine, scene and tier (`gpuPipelineList.ts`); no list is shipped with a game, and compute pipelines aren't listed; not run on a GPU |
 | 20 | A frame that ran long couldn't be seen: Stats showed averages and the last frame, and the engine's own notes never reached the editor's log | `stat unit` splits a frame into its threads' times; `stat hitches` lists the frames that ran long | Closed: the renderer's frame is split into parts (`Graphics.frameStats`), Stats keeps the slowest step of the last 5 s with them, and the editor's log shows the engine's info lines |
 | 22 | A line or trail that moved built new arrays for its points, widths, colours and ribbon every frame, the dynamic mesh padded each into another new array, and the decals built new instance arrays, looks and keys for every projector every frame (302 typed arrays a frame on the tech demo's title) | Per-frame geometry is written into pooled dynamic buffers and arrays that keep their room (`FGlobalDynamicVertexBuffer`, `TArray::Reset`): a steady frame takes nothing from the heap | Closed for typed arrays: lines, trails and decals keep their arrays and write them in place. Measured on the owner's machine (the tech demo's title on Low, WebGPU): they made 280 typed arrays a frame and make 0.5; the page made 536 and makes 245, the rest in other systems. The 2D hosts' objects are read in the source, not measured |
+| 23 | A point or spot light's shadow map chooses and keys its casters by Babylon mesh, and a mesh batch is one mesh for every instance of a model in the scene: a spot light with a reach of 4 m draws 189 of the tech demo's 209 caster batches, whole, and every map is drawn again each frame because some batch somewhere has an instance that moved. On Low's title that is 911 of the frame's 1,479 draws and 5.0 of its 6.6 million triangles | A local light's shadow is set up per primitive within its bounds, a cached map is drawn again only for what moved within the light (`FProjectedShadowInfo`, the static and movable split of `FCachedShadowMapData`), and instanced meshes are culled per instance or cluster for each shadow view | Closed: a batch is tested, keyed and listed by its instances within a face's reach, in a point or spot light's map and in the virtual shadow page draws' plan. Measured on the owner's machine: Low's title 1,479 → 591 draws a frame, 6.6 → 1.9 million triangles, 34 → 52 frames a second with the counters on. Not seen by eye in a local light's shadow (the tech demo's are indoors): unit tests through the real batches and lights |
+| 24 | The terrain casts into the virtual shadow maps through page draws (ADR 0782 §4's Babylon path, as its surface is lifted in the vertex shader), which draw every such caster again every frame under a cap of 128 draws. Its patches need many times that, so a frame draws the cap's worth in turn and a page holds the terrain's shadow on some frames only: on Cinematic's title all of the frame's page draws are the terrain's, 122 a frame, 9.2 million triangles and 4.8 ms of the page's thread | A virtual shadow map page keeps what was drawn into it. Still geometry, the landscape included, is drawn into a page when the page is made and again only when something in it changes; only what moves, or a material that offsets its vertices with time within its offset distance, is drawn each frame (cached pages, the static and dynamic pools) | Closed (ADR 0823): a terrain's meshes are marked as a heightfield's and the virtual shadow raster lifts their vertices itself, so its patches are still casters kept in the static pool, each boxed by its own height range. Measured on the owner's machine: Cinematic's title 122 → 0 page draws a frame, 15.5 → 6.3 million triangles the CPU asks for, frame median 35 → 30 ms. Seen in Edge: the title view's hill casts its shadow across the plain, which the page draws never showed |
 
 **Gap 5: what was wrong, and the fix.** 0820 said dynamic GI starts some time into play. That was wrong: GI and its
 distance field are made on the first frame, and the scene's lightmaps turn off then. What came late was each pass's
@@ -411,6 +413,150 @@ It made two `LocalToWorld` snapshots (a 16-float array each) and two vectors a f
 (`transform.transformPoint(point, out)`, reading the node's live matrix), and the script now writes straight into
 its line's two points: 0 bytes a call in the same kind of probe.
 
+**Where a frame's time goes, profiled after gap 22** (the owner's machine, master at `eb6df6a45`: the dev server in
+Edge, WebGPU, the tech demo played in the editor, a 20 s CPU profile a reading sampled every 200 µs, frames counted
+as the play canvas's presents; the profiler slows the frames it measures, 28 a second without it on Cinematic's
+title and 22 with). The page's thread is busy for the whole frame on every tier, so the frame rate is this thread's
+script time, and the garbage collector is under 1 % of it: the typed arrays gap 22 removed weren't what made frames
+slow.
+
+| Self time, ms a frame | Cinematic, title | Cinematic, tour | Low, title | Low, tour |
+|---|---|---|---|---|
+| Babylon's script | 13.8 | 11.9 | 10.8 | 10.2 |
+| The engine's renderer (`src/engine/render`) | 13.1 | 13.5 | 9.4 | 8.3 |
+| The browser outside script | 4.5 | 3.7 | 2.7 | 2.5 |
+| WebGPU calls | 3.3 | 3.1 | 1.5 | 1.5 |
+| `createImageBitmap` (a world canvas's levels, gap 21) | 2.8 | 3.3 | 0.2 | 0.2 |
+| The rest of the engine | 2.9 | 3.0 | 2.0 | 2.0 |
+| Plugins (physics, buoyancy, particles, UI) | 2.5 | 2.6 | 1.7 | 1.7 |
+| The garbage collector | 0.27 | 0.37 | 0.11 | 0.19 |
+| Idle | 0.10 | 0.39 | 0.03 | 0.29 |
+| A frame, median (and 95th percentile) | 38.8 (62.8) | 37.7 (72.8) | 26.5 (32.2) | 24.5 (33.6) |
+
+By what calls what, on Cinematic's title (ms a frame, inclusive): the frame graph's draw 23.6, of which the scene's
+object passes 13.2 (the replayed draw lists 11.9: reading draw stamps, binding materials, Babylon's `Mesh.render`),
+the virtual shadow pages 4.6 inside the many-lights task's 5.3, and the distance field's encode 0.9 (3.4 on the
+tour); the renderer's sync 8.4 (the UI 3.7, meshes 1.3, particles 1.1); the systems 5.4 (fixed steps 3.3, more of
+them a frame as frames get longer). On Low the draw is still 17.5: two shadow passes 6.4 and the scene's passes
+7.0. One frame in six on Cinematic's title is long (58 ms against 27; one in eleven on the tour, 69 ms), and what
+it holds that the others don't is a world canvas's `createImageBitmap` inside the UI's sync (15 ms, 27 on the tour)
+and 6 to 9 ms more of draw:
+gap 21's finding, on a source without its fix. Not measured: the GPU's own time, the installed editor and an
+exported game.
+
+**Gap 23: what the draw time is spread over.** Counted on the owner's machine in the same set-up without the
+profiler, by wrapping the WebGPU calls in the page (12 s a reading; the time of a pass is from its begin to its end
+on the page's thread, counters included). Every draw the renderer makes is a render bundle holding one draw, and a
+pass executes its bundles one call each.
+
+| A frame | Cinematic, title | Cinematic, tour | Low, title | Low, tour |
+|---|---|---|---|---|
+| Render passes | 68 | 75 | 47 | 47 |
+| Bundles executed (the draws in them) | 730 (968) | 509 (755) | 1,479 (1,479) | 1,273 (1,273) |
+| Of those, in local lights' shadow maps | 0 | 0 | 911 | 926 |
+| Of those, in virtual shadow page draws | 128 | 103 | 0 | 0 |
+| Bundles encoded anew | 155 | 132 | 23 | 15 |
+| Triangles, millions | 10.0 | 7.2 | 6.6 | 6.4 |
+| Compute passes (dispatches) | 49 (115) | 53 (120) | 27 (30) | 29 (32) |
+| `writeBuffer` calls (megabytes) | 645 (1.0) | 591 (1.0) | 590 (0.5) | 614 (0.5) |
+| ms inside render passes, of the frame's median | 13.6 of 34.6 | 12.0 of 34.4 | 13.8 of 28.2 | 13.5 of 28.5 |
+
+A bundle costs 7 to 11 µs of the page's thread to execute on Low and 13 to 19 on Cinematic's opaque passes; a
+transparent one 22 to 36, and a virtual shadow page draw, encoded anew every frame, 33 to 36. The 40 or more
+full-screen passes a frame are 0.01 to 0.03 ms each. On Cinematic's title the passes are the virtual shadow page
+draws (128 bundles, 3.7 million triangles, 4.3 ms), the geometry pass (252, 3.8 ms), the scene (254, 3.2 ms) and
+the transparent pass (47, 1.3 ms). On Low's title five lights' shadow maps take 7.1 of the 13.8 ms: two spot
+lights of the stations and the two `Beam` spot lights draw 188 to 194 bundles and 1.1 million triangles each, and
+the firelight 150 in six faces, where the scene itself is 249 bundles and 0.6 million triangles.
+
+A temporary probe in `localShadowFrame` (`babylon/localShadows.ts`, not committed) says why ADR 0702's culling and
+caching don't hold there. The casters are mesh batches (`batch:cube:casters` and the like, 209 of them), and a
+caster's reach is tested with its Babylon mesh's bounding sphere, which for a batch covers every instance in the
+scene: the display light, with a reach of 4 m, reaches 189 of 209, and each light draws those batches whole. A map's
+key holds each caster's matrix flag and thin-instance version, and 15 batch names changed in every one of 240
+frames (the ships', and the cube, cylinder and sphere batches), so every map's key changed every frame with no light
+moved (the beams turn, and would draw anyway). The firelight's cube splits, and draws 24 batches as movers a face.
+
+**Gap 23: built.** A caster that stands for many (`CascadeExpander.claims`: a batch's casters source) is no longer a
+mesh to a point or spot light's map (`babylon/localShadows.ts`). Once a frame the shadow passes read where the
+batches' still instances came, went or changed and where their moving ones stand (`CascadeExpander.changes`, drained
+once for the cascades' cache and the local maps alike, and the new `movingBoxes`), and each map tests those boxes
+against its own reach as it does ADR 0781's cluster casters: a change redraws the faces it reaches, a moving
+instance is a mover of the faces it stands in, and nothing else about a batch is in a face's key. A face that draws
+asks the expander for each batch's instances within its reach (`beginReach`: the box around the light's range and
+the four planes around a spot light's cone or of a cube's face) and lists that mesh in the batch's place; a split
+cube keeps its still instances and draws its moving ones over them. Those lists are found on the CPU when the face
+draws and kept, not culled by the GPU every frame: ADR 0740's culling holds every instance of a batch for each
+list and culls them all each frame, right for a cascade that follows the camera and wasteful for a light that
+stands still. A map that wasn't asked for a frame (its light was off) missed that frame's changes and draws every
+face. One change of behaviour: an instance whose material moves its vertices in the shader, or that fades between
+levels, is a moving instance to the batches, so a map with one in reach now draws that face every frame; as a mesh
+it was drawn only when something else changed, and its shadow stood still in between.
+
+| A frame, before → after | Low, title | Low, tour | Cinematic, title | Cinematic, tour |
+|---|---|---|---|---|
+| Frames a second, counters on | 34.2 → 52.2 | 33.1 → 55.3 | 27.2 → 28.4 | 24.5 → 28.0 |
+| Median frame, ms (95th percentile) | 28.2 (36.7) → 17.9 (26.3) | 28.5 (36.0) → 17.7 (22.1) | 34.6 (57.0) → 35.2 (42.2) | 34.4 (68.6) → 33.9 (44.8) |
+| Bundles executed | 1,479 → 591 | 1,273 → 357 | 730 → 743 | 509 → 500 |
+| Of those, in local lights' shadow maps | 911 → 19 | 926 → 19 | 0 | 0 |
+| Of those, in virtual shadow page draws | 0 | 0 | 128 → 122 | 103 → 111 |
+| Triangles, millions | 6.6 → 1.9 | 6.4 → 1.6 | 10.0 → 15.5 | 7.2 → 13.9 |
+| ms inside render passes | 13.8 → 6.4 | 13.5 → 4.5 | 13.6 → 15.0 | 12.0 → 12.2 |
+| `writeBuffer` calls | 590 → 231 | 614 → 250 | 645 → 639 | 591 → 605 |
+
+On Low three of the five lights draw nothing on a steady frame, and the two `Beam` lights, which turn, draw nine
+bundles each: the terrain's nine meshes, which no expander stands for and which are still tested by one box around
+the whole terrain. Cinematic's frame rate didn't change (its long frames are gap 21's, which the 95th percentile
+shows by chance of which frames a reading holds).
+
+**Gap 23 in the virtual shadow maps, and gap 24.** The page draws (ADR 0782 §4: casters whose material has its own
+shadow-depth shader, drawn by Babylon one draw a caster and page) had the same fault in another place: a caster is a
+Babylon mesh, and its pages were found by one box around all its instances (`VsmCasterFeed.pageBoxes`). A
+temporary probe on Cinematic's title showed the frame's 128 draws were nine casters' in turn, all of them the
+terrain's (`terrain:Bay Terrain:0` and the rest: one mesh a stitch mask, its thin instances the patches, a box of
+1,024 by 1,024 m). The eye is inside such a box, so the plan asked for every page of the finest level's window
+first, ran into the cap there, and gave the next caster its turn the frame after. The feed now gives a box an
+instance and the plan (`vsm/pageDraws.ts`, `owners`) places each instance's own pages and draws a caster once a
+page, so a batch of wind-blown or cut-out casters is drawn where its instances are, at the levels their distance
+picks.
+
+For the terrain that is the right pages and still not a working shadow (gap 24). Its patches need many times the
+cap, so the frame still draws about 120 page draws in turn, and a draw is the whole mesh with every instance, so the
+terrain's larger meshes are now drawn in proportion to their patches: 9.2 million triangles a frame in the page
+draws where there were 3.7, at the same frame rate (the page's thread is what limits the frame, gap 22's profile).
+The cause is the path, not the plan: a page draw redraws its caster every frame because the CPU can't know which
+pages the GPU made, and the terrain is there only because its surface is lifted in its vertex shader. It doesn't
+move. Its vertex stage reads the heightmap unfiltered at a texel's centre with no morph between levels
+(`terrain/terrainMaterial.ts`), so a patch's lifted positions can be had exactly outside that shader.
+
+**Gap 24: built (ADR 0823).** The virtual shadow raster has a third caster program, `heightfield`
+(`vsm/raster.ts`): its vertex stage does the terrain shader's lift (the patch's place in the field from the caster's
+world, the sample nearest the vertex loaded unfiltered, a skirt vertex hung below it) before the caster's world places
+the vertex. The terrain's drawing marks its meshes as a heightfield's (`babylon/heightfieldCasters.ts`: the heights
+texture, the field's size, a version, each patch's height range, which the patch selection now gives), and the
+caster feed (`babylon/virtualShadowCasters.ts`) draws a marked mesh raw: never the Babylon path, a row boxed from the
+patch's skirt below its lowest height to its highest, still unless the terrain moves or is sculpted. A patch's box
+before was its flat grid's, so a hill's pages were looked for at ground level under it.
+
+| A frame on Cinematic | Title: before gap 23 | after gap 23 | after gap 24 | Tour: before gap 23 | after gap 23 | after gap 24 |
+|---|---|---|---|---|---|---|
+| Frames a second, counters on | 27.2 | 28.4 | 30.3 | 24.5 | 28.0 | 30.8 |
+| Median frame, ms (95th percentile) | 34.6 (57.0) | 35.2 (42.2) | 30.4 (52.2) | 34.4 (68.6) | 33.9 (44.8) | 29.0 (46.5) |
+| Bundles executed | 730 | 743 | 608 | 509 | 500 | 386 |
+| Of those, virtual shadow page draws | 128 | 122 | 0 | 103 | 111 | 0 |
+| Triangles the CPU asks for, millions | 10.0 | 15.5 | 6.3 | 7.2 | 13.9 | 3.1 |
+| ms inside render passes | 13.6 | 15.0 | 9.9 | 12.0 | 12.2 | 7.7 |
+| `writeBuffer` calls | 645 | 639 | 392 | 591 | 605 | 372 |
+
+The raster's own draws are indirect (the GPU's culling writes their counts), so the triangles a terrain page costs
+when it is drawn aren't in these numbers; they are paid when a page is made or a patch under it changes, not every
+frame. Checked by eye in Edge, three screenshots of the title view at the same moment of play: with the terrain
+drawn this way the hill casts a long shadow across the plain beside it; with the terrain left out of the virtual
+maps (a temporary edit) that shadow is gone; and on the page draws it was gone too, so the old path wasn't only slow,
+it didn't show the terrain's shadow there. The first build failed in the browser, not in the tests: the shader
+declared a name WGSL reserves (`patch`), which a fake device compiles; `vsm/raster.test.ts` now checks every program
+the raster compiles for reserved names.
+
 **The owner's run of gaps 17 to 19** (2026-12-22, the Radeon 860M): the frame rate on Low is as unstable as before
 (13 frames a second on average, 5 at worst, started on Low or switched to it), and after a switch from Cinematic to
 Low during the tour the interiors' materials compiled their probe copies as each came into view. Neither is
@@ -490,6 +636,11 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   that draws the picture back are WebGPU calls written against Babylon's source and the specification, not run: a
   wrong assumption shows as validation errors, or a blank or wrong view during the wait. The wait is as long as the
   tier's shaders take on the machine, with nothing on screen saying so.
+- Gap 23: a point or spot light's map with a wind-moved or fading batch instance in reach draws that face every
+  frame.
+- Gap 24: the terrain's lift is in two places, its material's vertex stage and the raster's heightfield program
+  (ADR 0823). A camera that moves dirties terrain pages as patches change level of detail, and sculpting makes every
+  patch a mover until it settles.
 - Gap 20: `Graphics.frameStats` has six more fields, a public addition.
 - **Gap 22 was measured in the editor's dev build**, in the desktop app's browser pane, not in the installed editor
   or an exported game, and for typed arrays only: objects and strings weren't counted. The arrays a host is handed
@@ -539,10 +690,22 @@ shows either. The log can't say which of two causes it is, so both are dealt wit
   load's last line says they gave it.
 - The stores hold their whole text in memory, up to 256 MiB each, and the list's code is a second copy of what the
   shader code store holds in another form.
-- Which part of the renderer's sync takes 110 ms in one frame of five (the next reading names it), and whether those
-  frames are the garbage collector's.
-- Gap 22: the lines' share of a sync's time now, on the owner's machine (the typed arrays are measured above; the
-  time isn't).
+- Which part of the renderer's sync takes 110 ms in one frame of five on the installed editor. In the dev build the
+  long frames are a world canvas's `createImageBitmap` (gap 21) and not the garbage collector's (gap 22's profile).
+- Gap 24: a still caster with its own shadow-depth shader that isn't terrain (a graph's still vertex offset, a
+  cut-out graph) is still drawn every frame as a page draw. A list from the GPU of the pages it made, read a frame
+  late, would let those be merged into the static pool once.
+- Gap 24: not run in a browser with a terrain that is sculpted or moved while it casts, nor across a render-origin
+  rebase (unit tests of the feed cover each). What a moving camera costs in terrain pages drawn again isn't measured:
+  the raster's draws are indirect and the counters don't see them.
+- Gap 23: the terrain's meshes in a point or spot light's map and in a cascade are still one box around the terrain
+  (nine draws a map that draws; the turning `Beam` lights draw them every frame).
+- Gap 23: not seen by eye in a local light's shadow, and not run on a tier whose cluster casters are drawn into
+  local maps with batches beside them (unit tests with a stand-in for the clusters).
+- Gap 23: the 20 ms of a Cinematic frame outside its render passes (sync 8.4 and systems 5.4 in the profile; 49
+  compute passes and 645 `writeBuffer` calls a frame aren't timed).
+- `vsm/locals.test.ts` "allocates nothing in a steady frame, nor when a light moves" fails on master as on this
+  branch (`pageMath.ts` `localClip` from `locals.ts` `add`, about 7 KB): not looked into.
 - What makes the other 245 typed arrays a frame on the title, by the same counter (a frame each):
   `render/babylon/clusteredLightCulling.ts` `_updateLightData` 73; `input/actionPhases.ts` `newAccum` 19;
   `render/babylon/liveDraws.ts` `LiveDraw.apply` 19; the particles feature's `worldMatrix` 15;

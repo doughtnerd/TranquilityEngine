@@ -25,6 +25,11 @@
  * rigid draw of this frame's pose: the opaque program over that buffer's layout. A cutout bin adds the UV stream and
  * the material's alpha texture, its channel, UV transform and cutoff (the plain threshold, as cascades use; 0779 §3).
  *
+ * **Heightfield casters** (ADR 0823, `VsmRasterBin.field`): a bin whose vertices are a flat patch grid lifted to a heights
+ * texture, as a terrain's are. Its program reads the patch's place in the field from the caster's world (through the
+ * bin's `toField`), loads the sample under the vertex and lifts it before the caster's world places it, so a terrain is
+ * a still caster of the static pool like any other and not a page draw.
+ *
  * **Cluster casters** (wave 5, T25, `setClusters`): after each pool's bins, one `drawIndirect` of the cluster pairs
  * (`clusterPairs.ts`), instance `i` the pool's pair `i`, its vertex pulled from the cluster pipeline's buffers
  * (`render/clusters/`'s `clusterPull`), placed and clipped as a classic caster's vertex. Bundles are recorded again when
@@ -71,8 +76,11 @@ export interface VsmVertexStream {
   readonly format: VsmVertexFormat;
 }
 
-/** How a bin is drawn: opaque and skinned casters by depth alone, cutout ones with their material's alpha test. */
-export type VsmCasterKind = "opaque" | "cutout" | "skinned";
+/**
+ * How a bin is drawn: opaque and skinned casters by depth alone, cutout ones with their material's alpha test, a
+ * heightfield's with its vertices lifted to its heights first.
+ */
+export type VsmCasterKind = "opaque" | "cutout" | "skinned" | "heightfield";
 
 /** A cutout bin's alpha source (its material's albedo or opacity texture). */
 export interface VsmAlphaSource {
@@ -87,6 +95,23 @@ export interface VsmAlphaSource {
   readonly transform: ArrayLike<number>;
 }
 
+/**
+ * A heightfield bin's heights and where its patches lie (ADR 0823). The bin's positions are a unit grid in x and z at
+ * y = 0 with skirt vertices at y = −1; a caster's world is the field's world × the patch's matrix (scale x and z: the
+ * patch's span; translation x and z: its corner; scale y: its skirt's depth).
+ */
+export interface VsmHeightfield {
+  /**
+   * A `texture_2d<f32>` view of the heights, `size[3]` texels a side: a 16-bit sample a texel, high byte in r and low
+   * byte in g, so a height is `(r × 65280 + g × 255) / 65535 × size[2]`.
+   */
+  readonly view: unknown;
+  /** The field's extent along x and z, the height of a full sample, and samples a side. */
+  readonly size: ArrayLike<number>;
+  /** World to the field's local space (column-major, 16): the inverse of the field's world matrix. */
+  readonly toField: ArrayLike<number>;
+}
+
 /** What one bin draws (`VirtualShadows.addBin`'s bin). */
 export interface VsmRasterBin {
   /** The pool its pairs go to: still casters' bins `static`, movers' (skinned, animated, moved lately) `composite`. */
@@ -97,6 +122,8 @@ export interface VsmRasterBin {
   /** Cutout bins: the UV stream and the alpha source. */
   readonly uv?: VsmVertexStream;
   readonly alpha?: VsmAlphaSource;
+  /** Heightfield bins: the heights and the field's place. */
+  readonly field?: VsmHeightfield;
 }
 
 /** What `VsmRaster` takes. */
@@ -163,15 +190,18 @@ const BUFFER = { UNIFORM: 0x40, COPY_DST: 0x08 } as const;
 const STAGE = { VERTEX: 0x1, FRAGMENT: 0x2 } as const;
 /** A bin's uniform slot (`minUniformBufferOffsetAlignment`'s guaranteed 256). */
 const DRAW_SLOT_BYTES = 256;
-/** `VsmRasterDraw`'s words: bin, channel, cutoff (f32), pad, then the UV transform (vec4f). */
-const DRAW_WORDS = 8;
+/** `VsmRasterDraw`'s words: bin, channel, cutoff (f32), pad, the UV transform (vec4f), then a heightfield's size (vec4f) and `toField` (mat4x4f). */
+const DRAW_WORDS = 28;
+/** Where a heightfield's size and `toField` start in `VsmRasterDraw`, in words. */
+const DRAW_FIELD = 8;
+const DRAW_TO_FIELD = 12;
 /** `VsmRasterParams`'s words. */
 const PARAM_WORDS = 8;
 /** Bytes of one of the cluster pairs' `drawIndirect` records. */
 const CLUSTER_ARGS_BYTES = 16;
 
 /** The pipelines' programs. */
-type Program = "opaque" | "cutout";
+type Program = "opaque" | "cutout" | "heightfield";
 
 /** The raster's shared WGSL: the records, the rules and page math, the bindings every caster program reads. */
 function casterHeader(program: Program, clip: boolean): string {
@@ -188,6 +218,7 @@ function casterHeader(program: Program, clip: boolean): string {
 @group(0) @binding(5) var<storage, read> bins: array<VsmBin>;
 @group(1) @binding(0) var<uniform> draw: VsmRasterDraw;`,
     program === "cutout" ? "@group(2) @binding(0) var alphaTexture: texture_2d<f32>;\n@group(2) @binding(1) var alphaSampler: sampler;" : "",
+    program === "heightfield" ? FIELD_WGSL : "",
     BOX_BOUNDS_WGSL,
     PLACE_WGSL,
   ].join("\n\n");
@@ -209,6 +240,33 @@ struct VsmRasterDraw {
   cutoff: f32,
   pad: u32,
   uvTransform: vec4f,
+  /** A heightfield bin: extent x and z, the height of a full sample, samples a side; and world to field-local. */
+  field: vec4f,
+  toField: mat4x4f,
+}
+`;
+
+/**
+ * A heightfield vertex lifted (ADR 0823), as the terrain's own vertex stage lifts it (`terrainMaterial.ts`): the
+ * patch's matrix is the caster's world in the field's space, the vertex's sample is the one nearest its place in the
+ * field (clamped to it), and a skirt vertex (y = −1) hangs the patch's y scale below the surface. The result is in the
+ * patch's space (y over the y scale), for the caster's world to place.
+ */
+const FIELD_WGSL = /* wgsl */ `
+@group(2) @binding(0) var fieldHeights: texture_2d<f32>;
+
+fn vsmFieldHeight(g: vec2f) -> f32 {
+  let t = textureLoad(fieldHeights, vec2i(clamp(g, vec2f(0.0), vec2f(draw.field.w - 1.0))), 0);
+  return (t.r * 65280.0 + t.g * 255.0) / 65535.0 * draw.field.z;
+}
+
+fn vsmFieldLift(position: vec3f, world: mat4x4f) -> vec4f {
+  let inField = draw.toField * world;
+  let cell = draw.field.xy / (draw.field.w - 1.0);
+  let local = vec2f(inField[3].x + position.x * inField[0].x, inField[3].z + position.z * inField[2].z);
+  let depth = max(inField[1].y, 1e-4);
+  let skirt = select(0.0, 1.0, position.y < -0.5);
+  return vec4f(position.x, (vsmFieldHeight(floor(local / cell + 0.5)) - skirt * depth) / depth, position.z, 1.0);
 }
 `;
 
@@ -272,6 +330,7 @@ fn vsmOutside(position: vec4f, rect: vec4f) -> bool {
 /** A caster program's WGSL: `vs` and, unless clipped and opaque, `fs`. */
 function casterProgram(program: Program, clip: boolean): string {
   const cutout = program === "cutout";
+  const local = program === "heightfield" ? "vsmFieldLift(position, world)" : "vec4f(position, 1.0)";
   const out = [
     "struct VsmRasterOut {",
     "  @builtin(position) position: vec4f,",
@@ -290,7 +349,8 @@ function casterProgram(program: Program, clip: boolean): string {
 @vertex
 fn vs(@location(0) position: vec3f, ${cutout ? "@location(1) uv: vec2f, " : ""}@builtin(instance_index) instance: u32) -> VsmRasterOut {
   let pair = pairs[bins[draw.bin].start + instance];
-  let placed = vsmPlace(vsmMapPosition(pair, casters[pair.caster].world * vec4f(position, 1.0)), vsmPairPage(pair), pair.pool);
+  let world = casters[pair.caster].world;
+  let placed = vsmPlace(vsmMapPosition(pair, world * ${local}), vsmPairPage(pair), pair.pool);
   var o: VsmRasterOut;
   o.position = placed.clip;
   o.rect = placed.rect;
@@ -513,7 +573,9 @@ export interface VsmRasterPages {
 interface Bin {
   readonly draw: VsmRasterBin;
   readonly pipeline: unknown;
-  readonly alphaGroup: unknown;
+  /** Its own bind group (group 2): a cutout bin's alpha texture and sampler, a heightfield bin's heights. */
+  readonly ownGroup: unknown;
+  readonly cutout: boolean;
 }
 
 /** One device's page raster (see the head of this file). */
@@ -532,7 +594,7 @@ export class VsmRaster {
   private readonly drawFloats: Float32Array;
   private readonly modules = new Map<string, unknown>();
   private readonly pipelines = new Map<string, unknown>();
-  private readonly layouts: { caster: unknown; draw: unknown; alpha: unknown; quad: unknown; compose: unknown; cluster: unknown; pull: unknown; merge: unknown };
+  private readonly layouts: { caster: unknown; draw: unknown; alpha: unknown; field: unknown; quad: unknown; compose: unknown; cluster: unknown; pull: unknown; merge: unknown };
   /** The page draws' merge (T26): what it reads, its bind group and pipeline (made when first set). */
   private pages: VsmRasterPages | null = null;
   private mergeGroup: unknown = null;
@@ -597,6 +659,7 @@ export class VsmRaster {
         { binding: 0, visibility: STAGE.FRAGMENT, texture: { sampleType: "float" } },
         { binding: 1, visibility: STAGE.FRAGMENT, sampler: { type: "filtering" } },
       ]),
+      field: layout([{ binding: 0, visibility: STAGE.VERTEX, texture: { sampleType: "float" } }]),
       quad: layout([uniform(0, STAGE.VERTEX), storage(1), storage(2), storage(3)]),
       compose: layout([uniform(0, STAGE.VERTEX | STAGE.FRAGMENT), storage(1), storage(2), storage(3), { binding: 4, visibility: STAGE.FRAGMENT, texture: { sampleType: "depth" } }]),
       cluster: layout([uniform(0, STAGE.VERTEX), storage(1), storage(2), storage(3)]),
@@ -649,7 +712,7 @@ export class VsmRaster {
       depthStencil: depth("always"),
     });
     // The caster programs are compiled now (their pipelines when a layout first appears), so `compiled` covers them.
-    for (const program of ["opaque", "cutout"] as const) this.casterModule(program);
+    for (const program of ["opaque", "cutout", "heightfield"] as const) this.casterModule(program);
     this.clusterModule();
     this.module("vsm page merge", MERGE_PROGRAM);
     this.compiled = Promise.all(this.errors).then((e) => e.flat());
@@ -669,6 +732,7 @@ export class VsmRaster {
       return;
     }
     const cutout = draw.kind === "cutout" && !!draw.uv && !!draw.alpha;
+    const field = draw.kind === "heightfield" ? (draw.field ?? null) : null;
     const w = this.drawWords, f = this.drawFloats;
     w.fill(0);
     w[0] = bin;
@@ -679,8 +743,12 @@ export class VsmRaster {
     f[5] = t ? t[1]! : 1;
     f[6] = t ? t[2]! : 0;
     f[7] = t ? t[3]! : 0;
+    if (field) {
+      for (let k = 0; k < 4; k++) f[DRAW_FIELD + k] = field.size[k]!;
+      for (let k = 0; k < 16; k++) f[DRAW_TO_FIELD + k] = field.toField[k]!;
+    }
     this.device.queue.writeBuffer(this.drawUniforms, bin * DRAW_SLOT_BYTES, w);
-    const alphaGroup = cutout
+    const ownGroup = cutout
       ? this.device.createBindGroup({
           label: "vsm alpha",
           layout: this.layouts.alpha,
@@ -689,8 +757,10 @@ export class VsmRaster {
             { binding: 1, resource: draw.alpha!.sampler },
           ],
         })
-      : null;
-    this.bins[bin] = { draw, pipeline: this.pipeline(cutout ? "cutout" : "opaque", draw.position, cutout ? draw.uv! : null), alphaGroup };
+      : field
+        ? this.device.createBindGroup({ label: "vsm heights", layout: this.layouts.field, entries: [{ binding: 0, resource: field.view }] })
+        : null;
+    this.bins[bin] = { draw, pipeline: this.pipeline(cutout ? "cutout" : field ? "heightfield" : "opaque", draw.position, cutout ? draw.uv! : null), ownGroup, cutout };
   }
 
   /**
@@ -808,9 +878,9 @@ export class VsmRaster {
         if (!bin || bin.draw.pool !== pool) continue;
         e.setPipeline(bin.pipeline);
         e.setBindGroup(1, this.drawGroup, this.offsets[b]);
-        if (bin.alphaGroup) e.setBindGroup(2, bin.alphaGroup);
+        if (bin.ownGroup) e.setBindGroup(2, bin.ownGroup);
         e.setVertexBuffer(0, bin.draw.position.buffer, bin.draw.position.offset);
-        if (bin.alphaGroup) e.setVertexBuffer(1, bin.draw.uv!.buffer, bin.draw.uv!.offset);
+        if (bin.cutout) e.setVertexBuffer(1, bin.draw.uv!.buffer, bin.draw.uv!.offset);
         e.setIndexBuffer(bin.draw.index.buffer, bin.draw.index.format);
         e.drawIndexedIndirect(args.drawArgs, this.shadows.argsOffset(b));
       }
@@ -841,7 +911,8 @@ export class VsmRaster {
     const module = this.casterModule(program);
     const buffers: object[] = [{ arrayStride: position.stride, attributes: [{ shaderLocation: 0, offset: 0, format: position.format }] }];
     if (uv) buffers.push({ arrayStride: uv.stride, attributes: [{ shaderLocation: 1, offset: 0, format: uv.format }] });
-    const groups = program === "cutout" ? [this.layouts.caster, this.layouts.draw, this.layouts.alpha] : [this.layouts.caster, this.layouts.draw];
+    const own = program === "cutout" ? this.layouts.alpha : program === "heightfield" ? this.layouts.field : null;
+    const groups = own ? [this.layouts.caster, this.layouts.draw, own] : [this.layouts.caster, this.layouts.draw];
     const hasFragment = program === "cutout" || !clip;
     p = this.device.createRenderPipeline({
       label: key,
