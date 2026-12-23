@@ -242,7 +242,7 @@ export class DynamicResolutionFeed {
 
   /**
    * One submitted frame: the largest max scale among its dynamic cameras (0 for none), the tier's
-   * `dynamicResolutionMin`, the project's target frame rate, and the frame's GPU time (NaN when unavailable: the frame
+   * `dynamicResolutionMin`, the tier's target frame rate (its own or the project's, ADR 0824), and the frame's GPU time (NaN when unavailable: the frame
    * time is used), renderer CPU time and frame time, in ms. Returns the next frame's scale.
    */
   frame(maxScale: number, min: number, targetFrameRate: number, gpuMs: number, cpuMs: number, frameMs: number): number {

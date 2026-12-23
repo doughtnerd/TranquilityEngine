@@ -61,6 +61,7 @@
     "tiers": [
       {
         "name": "Low",
+        "targetFrameRate": 60,
         "renderScale": 0.75,
         "antialias": "off",
         "shadows": "low",
@@ -110,6 +111,7 @@
       },
       {
         "name": "Medium",
+        "targetFrameRate": 60,
         "renderScale": 1,
         "antialias": "smaa",
         "shadows": "medium",
@@ -159,6 +161,7 @@
       },
       {
         "name": "High",
+        "targetFrameRate": 60,
         "renderScale": 1,
         "antialias": "taa",
         "shadows": "high",
@@ -195,7 +198,7 @@
         "parallaxSteps": 16,
         "hairQuality": "high",
         "upscaling": "quality",
-        "dynamicResolution": false,
+        "dynamicResolution": true,
         "planarReflections": 2,
         "planarResolution": 0.5,
         "cookieAtlas": 2048,
@@ -208,6 +211,7 @@
       },
       {
         "name": "Ultra",
+        "targetFrameRate": 30,
         "renderScale": 1,
         "antialias": "taa",
         "shadows": "ultra",
@@ -244,7 +248,7 @@
         "parallaxSteps": 32,
         "hairQuality": "high",
         "upscaling": "nativeAA",
-        "dynamicResolution": false,
+        "dynamicResolution": true,
         "planarReflections": 4,
         "planarResolution": 0.75,
         "cookieAtlas": 4096,

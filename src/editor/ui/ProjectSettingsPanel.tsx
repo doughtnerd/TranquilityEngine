@@ -757,6 +757,22 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
               <span class="tier-label">Dynamic resolution min</span>
               {tierNumber(i, "dynamicResolutionMin", "dynamic resolution min", 0.33, 1, 0.01, t.antialias !== "taa" || !t.dynamicResolution)}
             </label>
+            <label title="The frame rate this tier aims for, 20 to 240: dynamic resolution's frame-time budget, and the frame rate automatic quality steps down below. Empty uses the project's target frame rate (ADR 0824)">
+              <span class="tier-label">Target frame rate</span>
+              <input
+                type="number"
+                min={20}
+                max={240}
+                step={1}
+                aria-label={`${t.name} target frame rate`}
+                placeholder={String(g.targetFrameRate)}
+                value={t.targetFrameRate ?? ""}
+                onChange={(e) => {
+                  const n = (e.currentTarget as HTMLInputElement).valueAsNumber;
+                  value(i, "targetFrameRate", Number.isFinite(n) ? n : undefined);
+                }}
+              />
+            </label>
             <label>
               <span class="tier-label">Shadows</span>
               {choice(i, "shadows", "shadows", SHADOW_QUALITIES)}

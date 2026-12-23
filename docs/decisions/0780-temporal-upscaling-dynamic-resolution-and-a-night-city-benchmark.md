@@ -1,6 +1,6 @@
 # 0780. Cameras render at an internal resolution that a temporal upscaler (FSR 2's algorithm) reconstructs to the output, dynamic resolution moves that resolution by GPU time, and a night-city sample gates frame time
 
-- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; the Native AA mip bias is 0, see below)
+- **Status:** Accepted (2026-12-16, by the coordinator under the owner's standing instruction; the Native AA mip bias is 0, see below); amended by 0824 (dynamic resolution's budget is the active tier's target frame rate, else the project's)
 - **Date:** 2026-12-16
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (amends 0685: its "Temporal upscaling (deferred)" paragraph is built here, and the TAA resolve is
