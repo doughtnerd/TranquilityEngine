@@ -126,8 +126,9 @@ const GPU_UNDER = 16;
  * - without it: the median frame's CPU time is over 90 % of its frame time (the frames dynamic resolution holds on).
  */
 export class FrameMonitor {
-  private readonly threshold: number;
-  private readonly budgetMs: number;
+  private threshold = 0;
+  private budgetMs = 0;
+  private readonly slowFactor: number;
   private readonly watchSeconds: number;
   private readonly settleSeconds: number;
   private readonly hitchSeconds: number;
@@ -152,9 +153,8 @@ export class FrameMonitor {
     this.watchSeconds = options.watchSeconds ?? 10;
     this.settleSeconds = options.settleSeconds ?? 3;
     this.hitchSeconds = options.hitchSeconds ?? 0.25;
-    const fps = Math.max(options.targetFps, 1);
-    this.threshold = (options.slowFactor ?? 1.4) / fps;
-    this.budgetMs = 1000 / fps;
+    this.slowFactor = options.slowFactor ?? 1.4;
+    this.aim(options.targetFps);
     this.settleLeft = this.settleSeconds;
     this.budgetLeft = this.watchSeconds;
   }
@@ -187,8 +187,18 @@ export class FrameMonitor {
     return this.cpuBound() ? "stepDownCpu" : "stepDown";
   }
 
-  /** Call after stepping down: restarts a settle period, then watches again (the total watching budget continues, extended by the settle). */
-  steppedDown(): void {
+  private aim(targetFps: number): void {
+    const fps = Math.max(targetFps, 1);
+    this.threshold = this.slowFactor / fps;
+    this.budgetMs = 1000 / fps;
+  }
+
+  /**
+   * Call after stepping down: restarts a settle period, then watches again (the total watching budget continues,
+   * extended by the settle). `targetFps` is the frame rate the tier stepped to aims for, when it differs (ADR 0824).
+   */
+  steppedDown(targetFps?: number): void {
+    if (targetFps !== undefined) this.aim(targetFps);
     this.settleLeft = this.settleSeconds;
     this.budgetLeft += this.settleSeconds;
     this.first = 0;

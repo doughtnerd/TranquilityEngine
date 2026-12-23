@@ -66,7 +66,7 @@ import { subsurfaceFrame } from "./skinMaterial";
 import { hairPrepassFrame } from "./hairMaterial";
 import { BabylonLighting } from "./lighting";
 import { BabylonLights2D } from "./lights2D";
-import { LIGHTS_2D_QUALITY } from "../../core/graphics";
+import { LIGHTS_2D_QUALITY, tierFrameRate } from "../../core/graphics";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMaterials2D } from "./materials2D";
 import { eagerFeature, lazyFeature, type BabylonFeatureHost, type FeatureSyncContext } from "./feature";
@@ -852,7 +852,7 @@ export class BabylonRenderer {
     // ADR 0780 §2.3: dynamic resolution, from this frame's timings, gives the next frame's scale; automatic quality
     // (ADR 0322) steps tiers only once it sits at its floor.
     const resolution = this.resolution;
-    if (drew) resolution.frame(this.frame.dynamicMaxScale, Graphics.tier.dynamicResolutionMin, this.settings.graphics?.targetFrameRate ?? 60, gpuMs, cpuMs, frameMs);
+    if (drew) resolution.frame(this.frame.dynamicMaxScale, Graphics.tier.dynamicResolutionMin, tierFrameRate(Graphics.tier, this.settings.graphics), gpuMs, cpuMs, frameMs);
     Graphics._resolution = resolution;
     // GPU timing costs a read-back a frame: it runs only while someone reads the GPU time (the Stats view, a benchmark)
     // or dynamic resolution steers by it.

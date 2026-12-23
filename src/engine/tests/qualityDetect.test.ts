@@ -118,6 +118,25 @@ function feedTimed(m: FrameMonitor, seconds: number, dt: number, cpuMs: number, 
 }
 
 // Decision D23: the tier also steps when the CPU alone misses the budget (60 fps: 16.7 ms), over the same window.
+describe("FrameMonitor: the tier stepped to has a frame rate of its own (ADR 0824)", () => {
+  it("judges the frames after a step against the new tier's frame rate", () => {
+    const m = new FrameMonitor({ targetFps: 60 });
+    const run = (dt: number, frames: number) => {
+      let verdict: string = "watching";
+      for (let i = 0; i < frames && verdict === "watching"; i++) verdict = m.frame(dt, Number.NaN, Number.NaN);
+      return verdict;
+    };
+    // 33 frames a second: slow for 60.
+    expect(run(0.03, 400)).toBe("stepDown");
+    // The tier stepped to aims for 30: the same frames keep up.
+    m.steppedDown(30);
+    expect(run(0.03, 150)).toBe("watching");
+    // And one that aims for 60 again doesn't.
+    m.steppedDown(60);
+    expect(run(0.03, 400)).toBe("stepDown");
+  });
+});
+
 describe("FrameMonitor: which side misses the budget", () => {
   const SLOW = 1 / 30; // vsync halves the rate of a frame that misses 60 Hz
 

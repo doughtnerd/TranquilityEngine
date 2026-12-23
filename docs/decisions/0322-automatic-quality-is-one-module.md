@@ -1,6 +1,6 @@
 # 0322. Automatic quality is one module: the Engine hands it frame times, Graphics keeps the active tier
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by 0824 (the frame rate it watches against is the active tier's own, else the project's)
 - **Date:** 2026-11-22
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultGraphics, defaultTier, detectPlatform, PARTICLE_SCALE, parseGraphics, UPSCALE_MODES, pipelineTierKey, SHADOW_MAP_SIZE, VOLUMETRIC_FOG_FROXELS, WATER_QUALITY, type QualityTier } from "../core/graphics";
+import { defaultGraphics, defaultTier, detectPlatform, PARTICLE_SCALE, parseGraphics, tierFrameRate, UPSCALE_MODES, pipelineTierKey, SHADOW_MAP_SIZE, VOLUMETRIC_FOG_FROXELS, WATER_QUALITY, type QualityTier } from "../core/graphics";
 import { resolveSettings } from "../core/settings";
 import { Graphics, QUALITY_KEY, UPSCALING_KEY } from "../render/Graphics";
 import { bootProject } from "../boot/projectBoot";
@@ -117,6 +117,17 @@ describe("parseGraphics", () => {
     expect(bad.problems[0]).toContain("particles");
     expect(defaultGraphics().tiers.map((t) => t.particles)).toEqual(["low", "medium", "high", "high"]);
     expect(PARTICLE_SCALE).toEqual({ low: 0.25, medium: 0.5, high: 1 });
+  });
+
+  it("gives a tier its own frame rate: the default tiers', and a stored tier's only when written (ADR 0824)", () => {
+    expect(defaultGraphics().tiers.map((t) => t.targetFrameRate)).toEqual([60, 60, 60, 30]);
+    const { graphics, problems } = parseGraphics({ targetFrameRate: 50, tiers: [{ name: "Ultra" }, { name: "Mine", targetFrameRate: 30 }, { name: "Odd", targetFrameRate: 10 }] });
+    // A stored tier named as a default one doesn't take that default's target: it keeps the project's.
+    expect(graphics.tiers.map((t) => t.targetFrameRate)).toEqual([undefined, 30, undefined]);
+    expect("targetFrameRate" in graphics.tiers[0]).toBe(false);
+    expect(problems).toEqual([expect.stringContaining('("Odd"): targetFrameRate should be a number from 20 to 240')]);
+    expect(graphics.tiers.map((t) => tierFrameRate(t, graphics))).toEqual([50, 30, 50]);
+    expect(tierFrameRate({})).toBe(60);
   });
 
   it("reads autoDetect and targetFrameRate, defaulting and reporting bad values", () => {

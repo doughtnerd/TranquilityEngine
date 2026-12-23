@@ -139,6 +139,36 @@ describe("stepping down from frame times", () => {
     }
   });
 
+  describe("against each tier's own frame rate (ADR 0824)", () => {
+    const STEADY = 0.03; // 33 fps: enough for a tier that aims for 30, slow for one that aims for 60
+    let info: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      info = vi.spyOn(console, "info").mockImplementation(() => {});
+    });
+    afterEach(() => info.mockRestore());
+    const retargeted = (targets: Record<string, number | undefined>): GraphicsSettings => {
+      const g = auto({ platformDefaults: { web: "Ultra" } });
+      return { ...g, tiers: g.tiers.map((t) => (t.name in targets ? { ...t, targetFrameRate: targets[t.name] } : t)) };
+    };
+
+    it("Ultra aims for 30 by default: frames that keep that up step nothing", () => {
+      const { changes } = feed(boot(auto({ platformDefaults: { web: "Ultra" } }))!, 2000, STEADY);
+      expect(changes).toEqual([]);
+      expect(Graphics.quality).toBe("Ultra");
+    });
+
+    it("steps down from a tier that aims higher and stays at one whose frame rate the frames keep up", () => {
+      const { changes } = feed(boot(retargeted({ Ultra: 60, High: 30 }))!, 2000, STEADY);
+      expect(changes.map((c) => c.tier)).toEqual(["High"]);
+    });
+
+    it("holds a tier without a frame rate of its own to the project's", () => {
+      const none = retargeted({ Ultra: undefined, High: undefined, Medium: undefined, Low: undefined });
+      expect(feed(boot({ ...none, targetFrameRate: 30 })!, 2000, STEADY).changes).toEqual([]);
+      expect(feed(boot({ ...none, targetFrameRate: 60 })!, 2000, STEADY).changes.map((c) => c.tier)).toEqual(["High", "Medium", "Low"]);
+    });
+  });
+
   it("never steps down while frames keep up, and stops after the watching time", () => {
     const aq = boot(auto())!;
     const { changes, watching } = feed(aq, 2000, FAST);
@@ -200,6 +230,11 @@ describe("stepping down from frame times", () => {
   // Decision D23: the renderer's last frame, as it writes `Graphics.frameStats`, says which side misses the budget.
   describe("when the CPU alone misses the budget", () => {
     const VSYNC_SLOW = 1 / 30;
+    /** Starts on Ultra with every tier aiming for 60 (Ultra's own default is 30, ADR 0824): these budgets are 16.7 ms. */
+    const at60 = (): GraphicsSettings => {
+      const g = auto({ platformDefaults: { web: "Ultra" } });
+      return { ...g, tiers: g.tiers.map((t) => ({ ...t, targetFrameRate: 60 })) };
+    };
     const stats = Graphics._frameStats;
     /** Dynamic resolution above its floor, as the renderer publishes it. */
     const resolution = { atFloor: false };
@@ -226,38 +261,38 @@ describe("stepping down from frame times", () => {
     }
 
     it("CPU-bound: steps the tier though the scale is above its floor", () => {
-      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      const aq = boot(at60())!;
       expect(run(aq, 200, VSYNC_SLOW, 24, 6)).toEqual(["High"]);
     });
 
     it("GPU-bound: waits for the floor", () => {
-      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      const aq = boot(at60())!;
       expect(run(aq, 200, VSYNC_SLOW, 6, 30)).toEqual([]);
       resolution.atFloor = true;
       expect(run(aq, 1, VSYNC_SLOW, 6, 30)).toEqual(["High"]);
     });
 
     it("both over the budget: waits for the floor", () => {
-      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      const aq = boot(at60())!;
       expect(run(aq, 200, VSYNC_SLOW, 24, 25)).toEqual([]);
     });
 
     it("neither over: no step", () => {
-      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      const aq = boot(at60())!;
       expect(run(aq, 2000, 1 / 60, 8, 8)).toEqual([]);
       expect(Graphics.quality).toBe("Ultra");
     });
 
     it("no GPU timer: steps when the CPU fills the frame, waits for the floor when it doesn't", () => {
-      const filled = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      const filled = boot(at60())!;
       expect(run(filled, 200, 0.025, 24, Number.NaN)).toEqual(["High"]);
       Graphics._configure(defaultGraphics());
-      const vsynced = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      const vsynced = boot(at60())!;
       expect(run(vsynced, 200, VSYNC_SLOW, 20, Number.NaN)).toEqual([]);
     });
 
     it("reads the GPU time (which keeps the renderer timing it) only while the CPU misses the budget", () => {
-      const aq = boot(auto({ platformDefaults: { web: "Ultra" } }))!;
+      const aq = boot(at60())!;
       takeGpuMsRead(stats);
       run(aq, 200, VSYNC_SLOW, 6, 30);
       expect(takeGpuMsRead(stats)).toBe(false);

@@ -1,6 +1,6 @@
 # 0824. Each quality tier has a frame-rate target at a 1080p internal resolution, as Unreal's scalability levels have
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-23, by the owner; the first build is under "What is built")
 - **Date:** 2026-12-22
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
@@ -72,7 +72,9 @@ The default tiers (`defaultGraphics`) get 60, 60, 60 and 30. The tech demo's fiv
 **2. The resolution is internal, and it is what gives.** A target is met at a 1080p internal resolution. A larger
 output is reached by the temporal upscaler (ADR 0780), not by shading more pixels. A tier with a target runs dynamic
 resolution with the tier's own budget (`1000 / targetFrameRate`), between its floor (0.5, Unreal's default
-minimum) and its upscaling mode's scale. Automatic quality steps a tier down only when resolution is at its floor
+minimum) and its upscaling mode's scale. Dynamic resolution needs the temporal upscaler, so this holds for a tier
+whose `antialias` is `"taa"` and whose `dynamicResolution` is on, which stays the tier's switch; a tier without the
+upscaler (the tech demo's Low and Medium) draws at its `renderScale`, and its target is automatic quality's bar only. Automatic quality steps a tier down only when resolution is at its floor
 and the target is still missed (ADR 0780's rule, with the tier's target in place of the project's).
 
 **3. A target is stated for a named machine.** Unreal's are for consoles. A frame rate without a machine can't be
@@ -92,6 +94,36 @@ the report says so on the reference machine; the pass rule is an open question.
 **6. What a tier turns on follows its target.** Where a tier misses its target at the resolution floor, its settings
 are lowered until it holds (Unreal: each level costs about half of the one above), rather than the target being
 lowered.
+
+## What is built (2026-12-23)
+
+- **The tier's target.** `QualityTier.targetFrameRate` (optional, 20–240) and `tierFrameRate(tier, settings)` in
+  `core/graphics.ts`: the tier's own, else the project's. The default tiers have 60, 60, 60 and 30. A stored tier
+  never takes a default tier's target by its name; it has one only when written.
+- **Dynamic resolution** takes the active tier's target as its budget (`BabylonRenderer.ts`).
+- **Automatic quality** judges each tier against its own target, and takes the next tier's when it steps
+  (`autoQuality.ts`; `FrameMonitor.steppedDown(targetFps)` in `qualityDetect.ts`).
+- **The editor.** Project Settings has a "Target frame rate" field per tier; empty means the project's.
+- **The tech demo.** Low, Medium and High aim for 60, Ultra for 30, Cinematic has none; High and Ultra have dynamic
+  resolution on (the two tiers with the upscaler and a target).
+
+Measured as the Context's table was (the title, a 1920×1080 canvas, Edge, the dev build, the Radeon 860M), after ADR
+0821's gap 28:
+
+| Tier | Target | Before: drawn at, frames a second | With the tier's budget: drawn at, frames a second, median and 95th percentile ms |
+|---|---|---|---|
+| High | 60 | 1280×720, 24.7 | 960×540, 30.9, 33.3 and 66.7 |
+| Ultra | 30 | 1920×1080, 13.6 | 960×540, 22.5, 33.4 and 133.5 |
+
+Both sit at the floor and still miss their targets on this machine: what is left doesn't follow the resolution.
+Ultra's passes at the floor take 38 ms of GPU time a frame (70 ms at 1080p): dynamic GI 7.7 (its world probes' trace
+4.2 whatever the resolution), volumetric fog and clouds 6.4 (the froxel grid follows the upscaling mode's size, not the frame's: ADR
+0821 gap 34), the geometry pass 4.7, the colour pass 4.7, virtual shadow maps 3.7, many lights 3.5, the upscaler 2.6.
+
+**Not built:** the per-tier report as a tool in the repo (decision 5; these runs used a script outside it); the
+lowering of a tier's settings where it misses at the floor (decision 6); a cap on internal resolution. The field in
+the editor is covered by the settings model's tests and was looked at in the running editor on the tech demo (60, 60,
+60, 30 and empty), not edited there (a sample is read-only).
 
 ## Alternatives considered
 
@@ -125,14 +157,16 @@ Nothing. `GraphicsSettings.targetFrameRate` stays as the default for a tier with
 
 ## Open questions
 
-- **The reference machines.** Which hardware each target is stated for: for example a desktop with a discrete GPU of
-  current console class for all four targets, and the owner's laptop (integrated Radeon 860M) expected to hold Low
-  and Medium only.
+- **The reference machines.** Which hardware each target is stated for. The record was accepted without the owner
+  naming one, so the proposal stands as a working assumption until they do: a desktop with a discrete GPU of current
+  console class for all four targets, and the owner's laptop (integrated Radeon 860M) expected to hold Low and Medium
+  only. No machine of that class has run the tiers.
 - **The pass rule.** Proposed: the median frame within the budget and the 95th percentile within 1.5 budgets.
 - **Cinematic.** No target (as Unreal's is for offline renders), or 30 as Ultra.
 - **A cap on internal resolution.** Whether a tier's internal height is capped at 1080 lines on outputs above 1080p
   (so 4K is always upscaled), or left to dynamic resolution.
-- Ultra's and Cinematic's third-of-a-second stalls at 1080p aren't explained.
+- Ultra's and Cinematic's third-of-a-second stalls at 1080p are frames queued ahead of a GPU that is behind (ADR 0821
+  gap 30); pacing them isn't built.
 - These numbers are from Edge against the dev build. The installed editor ran Low at 13 frames a second in the
   owner's run of 2026-12-22 (ADR 0821); the owner thinks that build was out of date, and its window size wasn't
   recorded.

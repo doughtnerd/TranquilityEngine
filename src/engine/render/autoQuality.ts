@@ -5,7 +5,7 @@
  * frames are slow, and saves the detected tier under its own Storage key. `Graphics` keeps the active tier; the guess
  * and the frame monitor are the pure rules in `qualityDetect.ts`.
  */
-import type { GraphicsSettings } from "../core/graphics";
+import { tierFrameRate, type GraphicsSettings } from "../core/graphics";
 import { Storage } from "../platform/Storage";
 import { Graphics } from "./Graphics";
 import { FrameMonitor, guessTier, tierForGuess, type DeviceInfo } from "./qualityDetect";
@@ -64,7 +64,7 @@ export function startAutoQuality(settings: GraphicsSettings, saved: unknown): Au
   if (!settings.autoDetect) return null;
   if (typeof saved === "string" && settings.tiers.some((t) => t.name === saved)) return null;
   if (!Graphics.autoDetected) applyDetected(detectedTier());
-  return new Watch(settings.targetFrameRate);
+  return new Watch(settings);
 }
 
 function applyDetected(name: string): void {
@@ -78,11 +78,13 @@ function atLowest(): boolean {
 
 class Watch implements AutoQuality {
   private readonly monitor: FrameMonitor;
-  private readonly budgetMs: number;
+  private budgetMs: number;
   private frames = 0;
   private stopped = false;
 
-  constructor(targetFps: number) {
+  /** Watches against the active tier's frame rate (ADR 0824): its own target, else `settings`'. */
+  constructor(private readonly settings: GraphicsSettings) {
+    const targetFps = tierFrameRate(Graphics.tier, settings);
     this.monitor = new FrameMonitor({ targetFps });
     this.monitor.setAtLowest(atLowest());
     this.budgetMs = 1000 / Math.max(targetFps, 1);
@@ -108,7 +110,10 @@ class Watch implements AutoQuality {
         applyDetected(tiers[i - 1]);
         console.info(`[myco] graphics quality stepped down to "${tiers[i - 1]}" to keep the frame rate up.`);
       }
-      this.monitor.steppedDown();
+      // The tier stepped to may aim lower or higher than the one left (ADR 0824).
+      const targetFps = tierFrameRate(Graphics.tier, this.settings);
+      this.budgetMs = 1000 / Math.max(targetFps, 1);
+      this.monitor.steppedDown(targetFps);
       this.monitor.setAtLowest(atLowest());
     }
     return true;

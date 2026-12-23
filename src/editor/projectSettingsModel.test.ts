@@ -303,6 +303,16 @@ describe("the Project panel's settings", () => {
       expect(moveTier(d, 3, 1)).toBe(d);
     });
 
+    it("sets a tier's own frame rate, and clears it back to the project's (ADR 0824)", () => {
+      let d = setTierValue(readDraft({}), 3, "targetFrameRate", 45);
+      expect(graphicsOf(d).tiers[3].targetFrameRate).toBe(45);
+      expect(settingsProblems(d)).toEqual([]);
+      expect(settingsProblems(setTierValue(d, 3, "targetFrameRate", 500))).toHaveLength(1);
+      d = setTierValue(d, 3, "targetFrameRate", undefined);
+      expect(graphicsOf(d).tiers[3].targetFrameRate).toBeUndefined();
+      expect(settingsProblems(d)).toEqual([]);
+    });
+
     it("sets tier values and the default tier", () => {
       let d = setTierValue(readDraft({}), 0, "renderScale", 0.5);
       d = setTierValue(d, 0, "shadows", "off");
@@ -311,7 +321,7 @@ describe("the Project panel's settings", () => {
       d = setTierValue(d, 0, "shaderLevel", "medium");
       d = setTierValue(d, 0, "parallaxSteps", 8); // ADR 0691 §1
       d = setTierValue(d, 0, "hairQuality", "high"); // ADR 0691 §3
-      expect(graphicsOf(d).tiers[0]).toEqual({ name: "Low", renderScale: 0.5, antialias: "msaa", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 2, shaderLevel: "medium", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 8, hairQuality: "high", detailDensity: 0.25, detailDistance: 0.5, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 0, planarResolution: 0.25, cookieAtlas: 1024, cookieLights: 4, screenSpaceLensFlare: false, manyLights: "off", virtualShadows: false, globalIllumination: "off", tracedReflections: "off", clusterPixelError: 2, clusterMemory: 256, streamingBudgetMs: 1, maxLoadingCells: 2, collidersPerFrame: 128, streamingMemory: 256, hlodFadeFrames: 0, crowdDensity: 0.25, crowdTierDistances: 0.5, crowdMaxVisible: 250, crowdHeroes: 4, crowdShadows: "near" });
+      expect(graphicsOf(d).tiers[0]).toEqual({ name: "Low", targetFrameRate: 60, renderScale: 0.5, antialias: "msaa", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 2, shaderLevel: "medium", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low", subsurface: "off", parallaxSteps: 8, hairQuality: "high", detailDensity: 0.25, detailDistance: 0.5, upscaling: "nativeAA", dynamicResolution: false, dynamicResolutionMin: 0.5, planarReflections: 0, planarResolution: 0.25, cookieAtlas: 1024, cookieLights: 4, screenSpaceLensFlare: false, manyLights: "off", virtualShadows: false, globalIllumination: "off", tracedReflections: "off", clusterPixelError: 2, clusterMemory: 256, streamingBudgetMs: 1, maxLoadingCells: 2, collidersPerFrame: 128, streamingMemory: 256, hlodFadeFrames: 0, crowdDensity: 0.25, crowdTierDistances: 0.5, crowdMaxVisible: 250, crowdHeroes: 4, crowdShadows: "near" });
       expect(settingsProblems(d)).toEqual([]);
       expect(graphicsOf(setDefaultTier(d, "Low")).defaultTier).toBe("Low");
       expect(setDefaultTier(d, "Nope")).toBe(d);
