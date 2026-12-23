@@ -134,6 +134,31 @@ describe("dirty boxes and the region cull (ADR 0784 §2)", () => {
     expect(s.stats.pairs).toBe(bricks.length);
   });
 
+  it("lists an instance that covers a whole clipmap in the few bricks merged, with small ones beside it, around an eye far from the origin", () => {
+    // The floor's box covers hundreds of bricks of each clipmap; the frame merges the 27 around each of two crates set
+    // apart, so the floor is tested against the frame's bricks, not looked up cell by cell. In clipmap 0 the floor is
+    // thin (y -1..0: bricks -2..1 with the margin); one crate is above it (y 7.5..8.5: bricks 1..3, one layer shared)
+    // and one stands on it (y 0..1: bricks -1..1, all shared).
+    const eye = [-371, 1, 533];
+    const { s, table } = settled(eye);
+    const floor = table.add([60, 0, 0, 0, 0, 1, 0, 0, 0, 0, 60, 0, -371, -0.5, 533, 1], { source: BOX, localBox: UNIT, coverage: 1, flags: 0, material: NONE });
+    s.plan(eye, false, table);
+    table.endFrame();
+    const high = table.add(at(-370, 8, 533), { source: BOX, localBox: UNIT, coverage: 1, flags: 0, material: NONE });
+    const low = table.add(at(-357, 0.5, 546), { source: BOX, localBox: UNIT, coverage: 1, flags: 0, material: NONE });
+    expect(s.plan(eye, false, table)).toBe(true);
+    const near = work(s).filter((b) => b.clipmap === 0);
+    expect(near).toHaveLength(54);
+    const lists = (rows: number[]) => near.filter((b) => b.pairs.length === rows.length && rows.every((r, i) => b.pairs[i] === r)).length;
+    expect([lists([floor, high]), lists([high]), lists([floor, low])]).toEqual([9, 18, 27]);
+    // Each brick lists an instance near it once, whichever way the instance found it.
+    const all = work(s);
+    expect(s.stats.pairs).toBe(all.reduce((n, b) => n + b.pairs.length, 0));
+    for (const b of all) expect(new Set(b.pairs).size).toBe(b.pairs.length);
+    expect(all.filter((b) => b.clipmap >= 2).every((b) => !b.pairs.includes(high) && !b.pairs.includes(low))).toBe(true);
+    expect(all.filter((b) => b.clipmap === 3).every((b) => b.pairs.length === 1 && b.pairs[0] === floor)).toBe(true);
+  });
+
   it("re-merges a removed instance's box, without it", () => {
     const { s, table } = settled();
     const row = table.add(at(1, 1, 1), { source: BOX, localBox: UNIT, coverage: 1, flags: 0, material: NONE });
@@ -181,6 +206,30 @@ describe("moving instances over the stash (ADR 0784 §2, Moving objects)", () =>
     expect(next.every((b) => b.mode === MERGE_MODE.FROM_STASH)).toBe(true);
     expect(next.every((b) => b.pairs.length === 1 && b.pairs[0] === mover)).toBe(true);
     expect(next.map((b) => b.stash).sort()).toEqual(first.map((b) => b.stash).sort());
+  });
+
+  it("lists only the mover over a stash, though a still instance covers the whole clipmap", () => {
+    const { s, table } = settled();
+    const floor = table.add([60, 0, 0, 0, 0, 1, 0, 0, 0, 0, 60, 0, 0, -0.5, 0, 1], { source: BOX, localBox: UNIT, coverage: 1, flags: 0, material: NONE });
+    const one = table.add(at(1, 1, 1), { source: BOX, localBox: UNIT, coverage: 1, flags: 0, material: NONE });
+    const other = table.add(at(15, 1, 15), { source: BOX, localBox: UNIT, coverage: 1, flags: 0, material: NONE });
+    s.plan([0, 1, 0], false, table);
+    table.endFrame();
+    const step = (dx: number) => {
+      table.setMatrix(one, at(1 + dx, 1, 1));
+      table.setMatrix(other, at(15 + dx, 1, 15));
+      s.plan([0, 1, 0], false, table);
+      table.endFrame();
+      return work(s).filter((b) => b.clipmap === 0);
+    };
+    const lists = (bricks: ReturnType<typeof step>, rows: number[]) => bricks.filter((b) => b.pairs.length === rows.length && rows.every((r, i) => b.pairs[i] === r)).length;
+    // Two movers set apart: the floor's cells between them outnumber the frame's bricks, so it is tested against those.
+    const first = step(0.1);
+    expect(first.every((b) => b.mode === MERGE_MODE.STASH_STILL)).toBe(true);
+    expect([first.length, lists(first, [floor, one]), lists(first, [floor, other])]).toEqual([54, 27, 27]);
+    const next = step(0.2);
+    expect(next.every((b) => b.mode === MERGE_MODE.FROM_STASH)).toBe(true);
+    expect([next.length, lists(next, [one]), lists(next, [other])]).toEqual([54, 27, 27]);
   });
 
   it("restores the bricks a mover leaves and frees their slots", () => {

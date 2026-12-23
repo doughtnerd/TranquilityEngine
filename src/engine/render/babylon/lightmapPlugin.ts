@@ -227,7 +227,10 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     return "MycoLightmapPlugin";
   }
 
-  /** ADR 0735: the mesh's atlas is all it binds. Meshes share materials across atlases, so a kept draw binds it too. */
+  /**
+   * ADR 0735: the mesh's atlas, and a terrain's scale-offset, are all it binds. Meshes share materials across atlases,
+   * so a kept draw binds its atlas too; its scale-offset is in the values it keeps (a new one is a new stamp).
+   */
   override keptValues(put: (value: unknown) => void, subMesh: SubMesh): void {
     const mesh = subMesh.getRenderingMesh();
     const atlas = sources.get(mesh);
@@ -240,8 +243,8 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     put(t.direction?._texture);
   }
 
-  override bindKept(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void {
-    this.hardBindForSubMesh(ubo, scene, engine, subMesh);
+  override bindKept(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
+    this.bindAtlas(ubo, scene, subMesh);
   }
 
   /** Whether `mesh` draws with a lightmap: a lightmapped source with UV2, in a pass that is lit, while lightmaps are read. */
@@ -290,19 +293,26 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     return t.light.isReady() && (!t.direction || t.direction.isReady());
   }
 
-  override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
+  /** The draw's atlas textures; false when its effect reads none. */
+  private bindAtlas(ubo: UniformBuffer, scene: Scene, subMesh: SubMesh): boolean {
     // Bind what the drawn effect declares, not what the mesh or the defines say now: while a new variant compiles,
     // Babylon draws with the previous effect (shader hot-swapping) though the defines already describe the new one, and
     // a WebGPU bind group that lacks a texture its shader declares fails the whole draw.
     const effect = subMesh.effect;
-    if (!compiledWith(effect, "MYCO_LIGHTMAP")) return;
+    if (!compiledWith(effect, "MYCO_LIGHTMAP")) return false;
     const dir = compiledWith(effect, "MYCO_LIGHTMAP_DIR");
     const atlas = MycoLightmapPlugin.lit(subMesh.getRenderingMesh()) ?? (dir ? WARM_LIGHTMAP_ATLASES.directional : WARM_LIGHTMAP_ATLASES.flat);
     const t = lightmapTextures(scene, atlas);
     ubo.setTexture(LIGHT_SAMPLER, t.light);
     if (dir) ubo.setTexture(DIR_SAMPLER, t.direction ?? lightmapTextures(scene, WARM_LIGHTMAP_ATLASES.directional).direction!);
-    // A terrain's scale-offset, at every draw: terrains sharing a material have their own.
-    if (compiledWith(effect, "MYCO_LIGHTMAP_TERRAIN")) {
+    return true;
+  }
+
+  override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
+    if (!this.bindAtlas(ubo, scene, subMesh)) return;
+    // A terrain's scale-offset, at every draw bound in full: terrains sharing a material have their own. It is one of the
+    // draw's own values (`viewValues.ts`), so a kept draw has it already.
+    if (compiledWith(subMesh.effect, "MYCO_LIGHTMAP_TERRAIN")) {
       const st = terrainSources.get(subMesh.getRenderingMesh()) ?? NO_TERRAIN_ST;
       ubo.updateFloat4(TERRAIN_ST, st[0]!, st[1]!, st[2]!, st[3]!);
     }

@@ -11,6 +11,9 @@
  *   a sample mask (Babylon's `setAlphaToCoverage`, set for the draw in `hardBindForSubMesh`/`bindKept`, put back at
  *   `unbind`). Only while the target is multisampled (`currentSampleCount > 1`, a uniform the shader reads): a probe or a
  *   single-sampled target keeps the plain test, where coverage would do nothing.
+ *
+ * The salt and whether alpha covers (`mycoCutoutParams`) are values of the view, not of the material: one copy a pass,
+ * written by the view's first draw (`viewValues.ts`), so a cut-out draw is kept and played back like any other.
  * - **Off, SMAA, FXAA: plain.** The test at the cutoff (the post filters smooth what they can).
  *
  * Shadow maps and depth passes draw their own shaders (Babylon's), which test at the cutoff, with the same
@@ -250,7 +253,11 @@ export class MycoCutoutPlugin extends MycoMaterialPlugin {
     this.covering = true;
   }
 
-  /** Every draw: the per-frame salt and whether alpha covers, and alpha to coverage on for the draw when it does. */
+  /**
+   * Every draw bound in full: the per-frame salt and whether alpha covers, and alpha to coverage on for the draw when it
+   * does. Both are the same for every draw of a pass, so `mycoCutoutParams` is a value of the view (`viewValues.ts`):
+   * the view's first draw writes it and the others read that copy, kept or played back (ADR 0735, 0737).
+   */
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine): void {
     // A tier change that switches the anti-aliasing switches the edge: compile that variant next.
     if (this.compiled !== null && this.compiled !== this.edge()) this.markAllDefinesAsDirty();
@@ -259,12 +266,14 @@ export class MycoCutoutPlugin extends MycoMaterialPlugin {
     if (covers) this.cover(engine);
   }
 
-  /** ADR 0735: what the binds read: the edge, the salt while hashed, and whether alpha covers. */
+  /**
+   * ADR 0735: what a bind reads of the material: the edge, and whether alpha covers (engine state a draw sets). The
+   * salt isn't here: it is the view's, new each frame, and a cut-out draw that named it was bound again in every pass
+   * of every frame (ADR 0821, gap 25).
+   */
   override keptValues(put: (value: unknown) => void, subMesh: SubMesh): void {
-    const scene = subMesh.getMesh().getScene();
     put(this.compiled);
-    put(this.compiled === "hashed" ? scene.getFrameId() % 256 : 0);
-    put(this.covers(scene.getEngine()));
+    put(this.covers(subMesh.getMesh().getScene().getEngine()));
   }
 
   override bindKept(_ubo: UniformBuffer, _scene: Scene, engine: AbstractEngine): void {
