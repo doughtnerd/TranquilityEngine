@@ -254,26 +254,35 @@ UNIFORM(KV4, cvPrev1);
 UNIFORM(KV4, cvPrev2);
 UNIFORM(KV4, cvPrev3);
 UNIFORM(KV4, cvResolve);
+UNIFORM(KV4, cvRegion);
 TEXTURE2D(cloudCurrent);
 TEXTURE2D(cloudHistory);
-// cvResolve: share of the new march, 1 if the history may be used, 1/width, 1/height.
+// cvResolve: share of the new march, 1 if the history may be used, 1/width, 1/height of the allocated targets.
+// cvRegion: the part of the targets this frame's march covers (x, y), and last frame's (z, w), as shares (ADR 0821 gap 38):
+// the march and the resolve draw the bottom-left of targets made for the largest size, and read them the same way.
+FN(KV2, cloudRegionUv, KV2 uv, KV2 share) {
+  VAR(KV2, texel) = UNI(cvResolve).zw;
+  return clamp(uv * share, texel * 0.5, max(share - texel * 0.5, texel * 0.5));
+}
 FN(KV4, cloudResolveKernel, KV2 uv) {
-  VAR(KV4, cur) = KTEX(cloudCurrent, uv);
   VAR(KV4, r) = UNI(cvResolve);
+  VAR(KV2, own) = UNI(cvRegion).xy;
+  VAR(KV4, cur) = KTEX(cloudCurrent, cloudRegionUv(uv, own));
   if (r.y < 0.5) { return cur; }
   VAR(KV4, d) = KV4(cvRayDir(uv), 1.0);
   VAR(KV4, c) = KV4(dot(UNI(cvPrev0), d), dot(UNI(cvPrev1), d), dot(UNI(cvPrev2), d), dot(UNI(cvPrev3), d));
   if (c.w <= 0.0) { return cur; }
   VAR(KV2, puv) = KV2(c.x / c.w, c.y / c.w) * 0.5 + 0.5;
   if (puv.x < 0.0 || puv.x > 1.0 || puv.y < 0.0 || puv.y > 1.0) { return cur; }
-  VAR(KV4, n1) = KTEX(cloudCurrent, uv + KV2(r.z, 0.0));
-  VAR(KV4, n2) = KTEX(cloudCurrent, uv - KV2(r.z, 0.0));
-  VAR(KV4, n3) = KTEX(cloudCurrent, uv + KV2(0.0, r.w));
-  VAR(KV4, n4) = KTEX(cloudCurrent, uv - KV2(0.0, r.w));
+  VAR(KV2, inner) = uv * own;
+  VAR(KV4, n1) = KTEX(cloudCurrent, clamp(inner + KV2(r.z, 0.0), r.zw * 0.5, max(own - r.zw * 0.5, r.zw * 0.5)));
+  VAR(KV4, n2) = KTEX(cloudCurrent, clamp(inner - KV2(r.z, 0.0), r.zw * 0.5, max(own - r.zw * 0.5, r.zw * 0.5)));
+  VAR(KV4, n3) = KTEX(cloudCurrent, clamp(inner + KV2(0.0, r.w), r.zw * 0.5, max(own - r.zw * 0.5, r.zw * 0.5)));
+  VAR(KV4, n4) = KTEX(cloudCurrent, clamp(inner - KV2(0.0, r.w), r.zw * 0.5, max(own - r.zw * 0.5, r.zw * 0.5)));
   VAR(KV4, lo) = min(min(min(cur, n1), min(n2, n3)), n4);
   VAR(KV4, hi) = max(max(max(cur, n1), max(n2, n3)), n4);
   VAR(KV4, pad) = (hi - lo) * 0.25;
-  VAR(KV4, hist) = clamp(KTEX(cloudHistory, puv), lo - pad, hi + pad);
+  VAR(KV4, hist) = clamp(KTEX(cloudHistory, cloudRegionUv(puv, UNI(cvRegion).zw)), lo - pad, hi + pad);
   return mix(hist, cur, r.x);
 }
 `;
@@ -402,6 +411,6 @@ export const CLOUD_KERNELS: Record<CloudKernel, { source: ReturnType<typeof shad
   noiseBase: { source: shaderSource(CLOUD_COMMON, NOISE, NOISE_BASE_KERNEL), entry: "cloudNoiseBase", uniforms: [], samplers: [] },
   noiseDetail: { source: shaderSource(CLOUD_COMMON, NOISE, NOISE_DETAIL_KERNEL), entry: "cloudNoiseDetail", uniforms: [], samplers: [] },
   march: { source: shaderSource(CLOUD_VOLUME, RAY, MARCH_KERNEL), entry: "cloudMarchKernel", uniforms: [...CLOUD_UNIFORMS, ...INVERSE, "cvTarget"], samplers: ["cloudBase", "cloudDetail"] },
-  resolve: { source: shaderSource(RAY, RESOLVE_KERNEL), entry: "cloudResolveKernel", uniforms: [...INVERSE, "cvPrev0", "cvPrev1", "cvPrev2", "cvPrev3", "cvResolve"], samplers: ["cloudCurrent", "cloudHistory"] },
+  resolve: { source: shaderSource(RAY, RESOLVE_KERNEL), entry: "cloudResolveKernel", uniforms: [...INVERSE, "cvPrev0", "cvPrev1", "cvPrev2", "cvPrev3", "cvResolve", "cvRegion"], samplers: ["cloudCurrent", "cloudHistory"] },
   shadow: { source: shaderSource(CLOUD_VOLUME, SHADOW_KERNEL), entry: "cloudShadowKernel", uniforms: [...CLOUD_UNIFORMS, "cvShadow"], samplers: ["cloudBase", "cloudDetail"] },
 };

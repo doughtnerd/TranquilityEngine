@@ -165,5 +165,8 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
     else set(name, 0);
   }
   set("cloudVol", marching && f.clouds ? 1 : 0);
+  // ADR 0821 gap 38: the march covers a part of its targets (rows 16 to 19: shares, then the farthest read); the whole of them without.
+  if (rows && rows.length >= 20) set("cloudView", rows[16]!, rows[17]!, rows[18]!, rows[19]!);
+  else set("cloudView", 1, 1, 1, 1);
   return out;
 }

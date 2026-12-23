@@ -6,7 +6,10 @@
  * - once, the tiling noises into their slice atlases (RGBA8, filtered), generated on the GPU, not shipped;
  * - each frame, for the main view's camera: the march into a target of a quarter of the view's pixels (RGBA16F:
  *   premultiplied light, transmittance), then the temporal resolve of it and the reprojected history into the next of
- *   two history targets, which the sky samples by direction (`rows`) and composites over the sky (`skyShader.ts`);
+ *   two history targets, which the sky samples by direction (`rows`) and composites over the sky (`skyShader.ts`).
+ *   The view's pixels are the ones the frame draws (ADR 0821 gap 38): the targets are made for the largest size the view
+ *   draws at, a frame marches into the bottom-left part of them that its size asks for (`cloudRegion`) and every read
+ *   takes that part, so dynamic resolution moves the march's cost and never remakes a target or restarts the history;
  * - every `CLOUD_SHADOW_INTERVAL` frames, the top-down cloud shadow map around the camera (`CLOUD_SHADOW_SIZE`²),
  *   whose centre texels are read back (asynchronously) into `sunShadow`, the sunlight let through at the camera,
  *   which the sky multiplies into the sun it contributes to the lighting rig (ADR 0252).
@@ -22,14 +25,16 @@ import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { EffectRenderer, EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import "@babylonjs/core/Shaders/postprocess.vertex.js";
 import "@babylonjs/core/ShadersWGSL/postprocess.vertex.js";
 import {
   CLOUD_HISTORY_BLEND, CLOUD_NOISE, CLOUD_SHADOW_EXTENT, CLOUD_SHADOW_INTERVAL, CLOUD_SHADOW_TRACE, CLOUD_SHADOW_SIZE, CLOUD_UNIFORMS, CloudShadowFilter, CloudView,
-  cloudAtlasSize, cloudJitter, cloudTargetSize, matrixRows, packCloudUniforms, type CloudFrameInput,
+  cloudAtlasSize, cloudJitter, cloudRegion, cloudTargetSize, matrixRows, packCloudUniforms, wholeCloudRegion, type CloudFrameInput,
 } from "../../clouds/cloudFrame";
 import { CLOUD_KERNELS, type CloudKernel } from "../../clouds/cloudShader";
+import { drawnViewport } from "../drawnSize";
 import { sceneOrigin } from "../sceneRenderSpace";
 
 /** Registers each kernel's fragment shader in Babylon's shader store (once). */
@@ -51,8 +56,11 @@ export type CloudInput = Omit<CloudFrameInput, "camera" | "bake">;
 
 /** @internal One scene's volumetric clouds: noise, march, history and shadow targets, and their kernels. */
 export class BabylonClouds {
-  /** The rotation-only view-projection the last march was drawn with, as four row vec4s (the sky's `cloudVP0..3`). */
-  readonly rows = new Float32Array(16);
+  /**
+   * The rotation-only view-projection the last march was drawn with, as four row vec4s (the sky's `cloudVP0..3`), then
+   * the part of the targets it covers (the sky's `cloudView`: shares, then the farthest a read may reach).
+   */
+  readonly rows = new Float32Array(20);
   private readonly engine: AbstractEngine;
   private readonly renderer: EffectRenderer;
   private readonly wrappers = new Map<CloudKernel, EffectWrapper>();
@@ -86,8 +94,15 @@ export class BabylonClouds {
   private shadow: RenderTargetWrapper | null = null;
   private shadowTexture: BaseTexture | null = null;
   private noiseTextures: { base: BaseTexture; detail: BaseTexture } | null = null;
+  /** The march targets' allocated size (texels): a quarter of the view's largest size. */
   private width = 0;
   private height = 0;
+  /** This frame's part of them, and last frame's shares (where the history was written). */
+  private readonly region = wholeCloudRegion();
+  private readonly previousShare = [1, 1];
+  private readonly part = new Viewport(0, 0, 1, 1);
+  private readonly largest = { width: 1, height: 1 };
+  private readonly now = { width: 1, height: 1 };
   private frame = 0;
   private latest = 0;
   private marched = false;
@@ -192,9 +207,23 @@ export class BabylonClouds {
     this.renderer.saveStates();
     try {
       if (!this.noiseTextures) this.makeNoise();
-      const vp = camera.viewport;
-      const [w, h] = cloudTargetSize(Math.round(engine.getRenderWidth() * vp.width), Math.round(engine.getRenderHeight() * vp.height));
+      // ADR 0821 gap 38: the targets for the largest size the view draws at; this frame marches the part its size asks for.
+      const viewport = drawnViewport(camera);
+      if (viewport) {
+        this.largest.width = viewport.allocatedWidth;
+        this.largest.height = viewport.allocatedHeight;
+        this.now.width = viewport.width;
+        this.now.height = viewport.height;
+      } else {
+        const vp = camera.viewport; // a camera no frame draws: the canvas's part of it
+        this.largest.width = this.now.width = Math.max(1, Math.round(engine.getRenderWidth() * vp.width));
+        this.largest.height = this.now.height = Math.max(1, Math.round(engine.getRenderHeight() * vp.height));
+      }
+      const [w, h] = cloudTargetSize(this.largest.width, this.largest.height);
       if (w !== this.width || h !== this.height) this.resize(w, h);
+      const region = cloudRegion(this.largest, this.now, this.region);
+      this.part.width = region.shareX;
+      this.part.height = region.shareY;
 
       this.placeCamera(camera);
       this.keep = this.view.update(camera.getViewMatrix().m, camera.getProjectionMatrix().m) && this.marched;
@@ -212,6 +241,12 @@ export class BabylonClouds {
       this.latest = next;
       this.marched = true;
       matrixRows(this.view.viewProjection, this.rows, 0);
+      this.rows[16] = region.shareX;
+      this.rows[17] = region.shareY;
+      this.rows[18] = region.maxU;
+      this.rows[19] = region.maxV;
+      this.previousShare[0] = region.shareX; // the next resolve reads this frame's history where it was written
+      this.previousShare[1] = region.shareY;
 
       if (this.frame % CLOUD_SHADOW_INTERVAL === 0) {
         this.shadowCenter[0] = this.cameraPosition[0]!;
@@ -286,7 +321,7 @@ export class BabylonClouds {
     effect.setFloat4("cvInv2", m[8]!, m[9]!, m[10]!, m[11]!);
     effect.setFloat4("cvInv3", m[12]!, m[13]!, m[14]!, m[15]!);
     if (kernel === "march") {
-      effect.setFloat4("cvTarget", this.width, this.height, cloudJitter(this.frame), 0);
+      effect.setFloat4("cvTarget", this.region.width, this.region.height, cloudJitter(this.frame), 0);
       return;
     }
     effect.setFloat4("cvPrev0", m[16]!, m[17]!, m[18]!, m[19]!);
@@ -294,6 +329,7 @@ export class BabylonClouds {
     effect.setFloat4("cvPrev2", m[24]!, m[25]!, m[26]!, m[27]!);
     effect.setFloat4("cvPrev3", m[28]!, m[29]!, m[30]!, m[31]!);
     effect.setFloat4("cvResolve", CLOUD_HISTORY_BLEND, this.keep ? 1 : 0, 1 / this.width, 1 / this.height);
+    effect.setFloat4("cvRegion", this.region.shareX, this.region.shareY, this.previousShare[0]!, this.previousShare[1]!);
   }
 
   private target(width: number, height: number, type: number, label: string, mode = Constants.TEXTURE_BILINEAR_SAMPLINGMODE): RenderTargetWrapper {
@@ -332,6 +368,7 @@ export class BabylonClouds {
     this.width = width;
     this.height = height;
     this.marched = false;
+    this.previousShare[0] = this.previousShare[1] = 1;
     this.view.reset();
   }
 
@@ -339,7 +376,8 @@ export class BabylonClouds {
     const wrapper = this.wrappers.get(kernel)!;
     const engine = this.engine;
     engine.bindFramebuffer(target, 0, undefined, undefined, true);
-    this.renderer.setViewport();
+    if (kernel === "march" || kernel === "resolve") this.renderer.setViewport(this.part); // the frame's part of the targets
+    else this.renderer.setViewport();
     this.renderer.applyEffectWrapper(wrapper);
     const effect = wrapper.effect;
     effect.setFloat2("scale", 1, 1);

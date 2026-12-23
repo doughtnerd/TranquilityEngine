@@ -45,6 +45,7 @@ export const SKY_UNIFORMS = [
   "cloudVP2",
   "cloudVP3",
   "cloudVol", // 1 if volumetric clouds draw (from `cloudTex`, or marched inline in the bake), -, -, -
+  "cloudView", // ADR 0821 gap 38: the part of `cloudTex` the march covers (x, y shares of it) and the farthest a read may reach (z, w)
   "groundAlb", // rgb the ground's albedo (atmosphere mode: lit by the sky from above, ADR 0705), w -
   "atmosPhys", // ADR 0727: multiple scattering (0/1, from `msLut`), ozone layer scale, -, - (both on with physical units)
   // ADR 0779 M1 wave 3: where the sky's own height fog starts, as a view depth (0: at the eye; the drawing camera's
@@ -297,7 +298,7 @@ FN(KV3, skyColor, KV3 dir) {
     if (clip.w > 0.0) {
       VAR(KV2, cuv) = KV2(clip.x / clip.w, clip.y / clip.w) * 0.5 + 0.5;
       if (cuv.x >= 0.0 && cuv.x <= 1.0 && cuv.y >= 0.0 && cuv.y <= 1.0) {
-        vol = KTEX(cloudTex, cuv);
+        vol = KTEX(cloudTex, min(cuv * UNI(cloudView).xy, UNI(cloudView).zw));
         marched = true;
       }
     }

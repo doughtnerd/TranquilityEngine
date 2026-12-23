@@ -21,6 +21,8 @@ import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { useSpecularAntiAliasing } from "../enginePbr";
+import { drawnHeight, drawnViewport } from "../drawnSize";
+import { heldHeight } from "../../heldHeight";
 import { ShadowDepthWrapper } from "@babylonjs/core/Materials/shadowDepthWrapper.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { RawTexture2DArray } from "@babylonjs/core/Materials/Textures/rawTexture2DArray.js";
@@ -86,6 +88,8 @@ export interface TerrainCameraInfo {
   heightPx: number;
 }
 
+const heldHeights = new WeakMap<TargetCamera, { allocated: number; height: number }>();
+
 /** Fill `out` from a Babylon camera (the frame's main view). False without one. */
 export function terrainCameraInfo(camera: TargetCamera | null, out: TerrainCameraInfo): boolean {
   if (!camera) return false;
@@ -95,7 +99,13 @@ export function terrainCameraInfo(camera: TargetCamera | null, out: TerrainCamer
   out.eye[2] = p.z;
   const engine = camera.getScene().getEngine();
   const viewport = camera.viewport;
-  out.heightPx = Math.max(1, engine.getRenderHeight() * (viewport?.height ?? 1));
+  // ADR 0821 gap 35: the pixels the view draws this frame (the upscaler's and dynamic resolution's size), not the canvas's.
+  // Held per view (reset when its allocated size changes): the patches switch without a morph, so a still picture mustn't flip them at each small step of dynamic resolution.
+  const drawn = Math.max(1, drawnHeight(camera, engine.getRenderHeight() * (viewport?.height ?? 1)));
+  const allocated = drawnViewport(camera)?.allocatedHeight ?? 0;
+  let held = heldHeights.get(camera);
+  if (!held || held.allocated !== allocated) heldHeights.set(camera, (held = { allocated, height: 0 }));
+  out.heightPx = held.height = heldHeight(held.height, drawn);
   out.orthographic = camera.mode === 1; // Camera.ORTHOGRAPHIC_CAMERA
   out.fovY = camera.fov;
   out.orthoHalfHeight = out.orthographic ? Math.abs((camera.orthoTop ?? 1) - (camera.orthoBottom ?? -1)) / 2 : 0;

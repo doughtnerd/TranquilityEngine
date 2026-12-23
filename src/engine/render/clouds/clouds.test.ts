@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { defaultCloudLayer, defaultSky, type SkySettings } from "../../sky/skyFormat";
 import { CLOUD_KERNELS, CLOUD_VOLUME } from "./cloudShader";
 import {
-  CLOUD_BAKE_STEPS, CLOUD_NOISE, CLOUD_SHADOW_TRACE, CLOUD_UNIFORMS, CloudShadowFilter, CloudView, cloudAtlasSize, cloudJitter, cloudTargetSize, matrixRows,
+  CLOUD_BAKE_STEPS, CLOUD_NOISE, CLOUD_SHADOW_TRACE, CLOUD_UNIFORMS, CloudShadowFilter, CloudView, cloudAtlasSize, cloudJitter, cloudRegion, cloudTargetSize, matrixRows, wholeCloudRegion,
   packCloudUniforms, volumetricLayers,
 } from "./cloudFrame";
 import type { KslValue } from "../shaderSource/shaderSource";
@@ -268,6 +268,25 @@ describe("the cloud frame", () => {
     for (const x of j) expect(x).toBeGreaterThanOrEqual(0);
   });
 
+  it("marches a part of targets made for the largest size, a quarter of the pixels the frame draws (ADR 0821 gap 38)", () => {
+    const largest = { width: 1920, height: 1080 };
+    const region = wholeCloudRegion();
+    // At the largest size it is the whole target.
+    expect(cloudRegion(largest, largest, region)).toMatchObject({ width: 960, height: 540, shareX: 1, shareY: 1 });
+    // At dynamic resolution's floor (half each way) it marches a quarter of the target, the same fraction of what is drawn.
+    cloudRegion(largest, { width: 960, height: 540 }, region);
+    expect(region).toMatchObject({ width: 480, height: 270, shareX: 0.5, shareY: 0.5 });
+    expect([region.width, region.height]).toEqual(cloudTargetSize(960, 540));
+    // A read may reach half a texel short of the part, where the stale texels beyond it begin.
+    expect(region.maxU).toBeCloseTo(0.5 - 0.5 / 960, 9);
+    expect(region.maxV).toBeCloseTo(0.5 - 0.5 / 540, 9);
+    // Never more than the targets hold, and never none.
+    cloudRegion(largest, { width: 4000, height: 3000 }, region);
+    expect(region).toMatchObject({ width: 960, height: 540, shareX: 1, shareY: 1 });
+    cloudRegion(largest, { width: 1, height: 1 }, region);
+    expect(region).toMatchObject({ width: 1, height: 1 });
+  });
+
   it("sends a ray through each texel and finds it again last frame (temporal reprojection), keeping history only without a cut", () => {
     // A left-handed perspective (Babylon's, column-major): 90° vertical, aspect 2.
     const f = 1, aspect = 2, near = 0.1, far = 1000;
@@ -320,11 +339,48 @@ describe("the cloud frame", () => {
       u[`cvPrev${i}`] = Array.from(rows.subarray(16 + i * 4, 20 + i * 4));
     }
     const resolve = (history: number[], use: number) =>
-      vec(CLOUD_KERNELS.resolve.source.js({ uniforms: { ...u, cvResolve: [0.25, use, 0.01, 0.01] }, textures: { cloudCurrent: () => [0.4, 0.4, 0.4, 0.5], cloudHistory: () => history } }).fn("cloudResolveKernel")([0.5, 0.5]));
+      vec(CLOUD_KERNELS.resolve.source.js({ uniforms: { ...u, cvResolve: [0.25, use, 0.01, 0.01], cvRegion: [1, 1, 1, 1] }, textures: { cloudCurrent: () => [0.4, 0.4, 0.4, 0.5], cloudHistory: () => history } }).fn("cloudResolveKernel")([0.5, 0.5]));
     expect(resolve([0.4, 0.4, 0.4, 0.5], 1)).toEqual([0.4, 0.4, 0.4, 0.5].map((x) => expect.closeTo(x, 6)));
     expect(resolve([0, 0, 0, 1], 0)).toEqual([0.4, 0.4, 0.4, 0.5]); // no history
     // A history outside the (flat) neighbourhood is clamped to it.
     expect(resolve([0, 0, 0, 1], 1)[3]).toBeCloseTo(0.5, 6);
+  });
+
+  it("reads the march and the history inside the part of the targets each was written in (ADR 0821 gap 38)", () => {
+    const id = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const proj = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, -0.1, 0];
+    const view = new CloudView();
+    view.update(id, proj);
+    view.update(id, proj);
+    const rows = new Float32Array(32);
+    matrixRows(view.inverse, rows, 0);
+    matrixRows(view.previous, rows, 16);
+    const u: Record<string, KslValue> = { cvResolve: [0.25, 1, 0.001, 0.002] };
+    for (let i = 0; i < 4; i++) {
+      u[`cvInv${i}`] = Array.from(rows.subarray(i * 4, i * 4 + 4));
+      u[`cvPrev${i}`] = Array.from(rows.subarray(16 + i * 4, 20 + i * 4));
+    }
+    // This frame's march covers half of each target, last frame's history three quarters of it.
+    u.cvRegion = [0.5, 0.5, 0.75, 0.75];
+    const current: number[][] = [], history: number[][] = [];
+    const pixel = [0.4, 0.4, 0.4, 0.5];
+    const run = (at: number[]) => CLOUD_KERNELS.resolve.source.js({ uniforms: u, textures: { cloudCurrent: (uv: number[]) => (current.push(uv), pixel), cloudHistory: (uv: number[]) => (history.push(uv), pixel) } }).fn("cloudResolveKernel")(at);
+    run([1, 1]); // the view's far corner
+    for (const uv of current) {
+      expect(uv[0]).toBeLessThanOrEqual(0.5 - 0.0005 + 1e-9);
+      expect(uv[1]).toBeLessThanOrEqual(0.5 - 0.001 + 1e-9);
+    }
+    expect(history.length).toBeGreaterThan(0);
+    for (const uv of history) {
+      expect(uv[0]).toBeLessThanOrEqual(0.75);
+      expect(uv[1]).toBeLessThanOrEqual(0.75);
+    }
+    current.length = history.length = 0;
+    run([0, 0]); // the near corner stays inside the targets too
+    for (const uv of [...current, ...history]) {
+      expect(uv[0]).toBeGreaterThanOrEqual(0);
+      expect(uv[1]).toBeGreaterThanOrEqual(0);
+    }
   });
 
   it("eases the read-back shadow towards each sample", () => {

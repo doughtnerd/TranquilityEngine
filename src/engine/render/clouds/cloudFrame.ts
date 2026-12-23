@@ -152,6 +152,42 @@ export function packCloudUniforms(f: CloudFrameInput, out = new Float32Array(CLO
 /** The march target's size for a view of `width` × `height` pixels: a quarter of its pixels (half each way). */
 export const cloudTargetSize = (width: number, height: number): [number, number] => [Math.max(1, Math.ceil(width / 2)), Math.max(1, Math.ceil(height / 2))];
 
+/**
+ * Where a frame's march sits in the targets (ADR 0821 gap 38). The targets are made once for the largest size the view
+ * draws at (`allocated`, in pixels); a frame draws a `drawn` view (dynamic resolution's size) as a march of a quarter
+ * of those pixels, into the bottom-left of them, so a change of size never remakes them. `width` and `height` are the
+ * march's texels this frame; `shareX` and `shareY` the part of each target they cover; `maxU` and `maxV` the farthest
+ * a bilinear read may reach into it (half a texel inside, where the stale texels beyond begin).
+ */
+export interface CloudRegion {
+  width: number;
+  height: number;
+  shareX: number;
+  shareY: number;
+  maxU: number;
+  maxV: number;
+}
+
+/** A fresh region covering a whole target of `width` × `height` texels. */
+export const wholeCloudRegion = (width = 1, height = 1): CloudRegion => ({ width, height, shareX: 1, shareY: 1, maxU: 1 - 0.5 / width, maxV: 1 - 0.5 / height });
+
+/**
+ * This frame's region of targets sized `cloudTargetSize(allocated)`, for a view drawn at `drawn` pixels (at most
+ * `allocated`). The fraction of the view's size is `cloudTargetSize`'s: only the size it is a fraction of changes.
+ * Written into `out` (no allocation: the march asks every frame) and returned.
+ */
+export function cloudRegion(allocated: { readonly width: number; readonly height: number }, drawn: { readonly width: number; readonly height: number }, out: CloudRegion): CloudRegion {
+  const [aw, ah] = cloudTargetSize(allocated.width, allocated.height);
+  const [dw, dh] = cloudTargetSize(Math.min(drawn.width, allocated.width), Math.min(drawn.height, allocated.height));
+  out.width = Math.min(dw, aw);
+  out.height = Math.min(dh, ah);
+  out.shareX = out.width / aw;
+  out.shareY = out.height / ah;
+  out.maxU = out.shareX - 0.5 / aw;
+  out.maxV = out.shareY - 0.5 / ah;
+  return out;
+}
+
 /** The march's jitter for frame `frame`, 0–1: a golden-ratio sequence added to each pixel's interleaved gradient noise. */
 export const cloudJitter = (frame: number): number => (frame * 0.6180339887) % 1;
 

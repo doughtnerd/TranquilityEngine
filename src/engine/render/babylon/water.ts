@@ -96,6 +96,7 @@ import { pbrInjections } from "./pbrInjection";
 import { leaveOutOfPlanarViews } from "./planarReceiver";
 import { surfaceOf } from "../surfaceRules";
 import { stampSurface } from "./queues";
+import { drawnHeight } from "./drawnSize";
 import { renderSpace } from "../renderOrigin";
 import { sceneOrigin } from "./sceneRenderSpace";
 
@@ -727,7 +728,8 @@ export class BabylonWater {
       const world = mesh.getWorldMatrix();
       const eye = Vector3.TransformCoordinates(camera.globalPosition, world.clone().invert());
       const engine = this.scene.getEngine();
-      const pixels = engine.getRenderHeight() * camera.viewport.height;
+      // ADR 0821 gap 35: the pixels the view draws this frame, not the canvas's.
+      const pixels = drawnHeight(camera, engine.getRenderHeight() * camera.viewport.height);
       const orthographic = camera.mode === Camera.ORTHOGRAPHIC_CAMERA;
       const scale = Math.hypot(world.m[4], world.m[5], world.m[6]); // the local up axis: what the waves' height is drawn at
       view = {
