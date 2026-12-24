@@ -1383,3 +1383,11 @@ data in `proof-data/check2-{low,high}-second-2026-12-24.json`). **Closer; not me
 By pass, High: `cascades/casters` 0.353 against `shadow0` 0.345 before (the core's pass carries seam 0's submit
 penalty), `giWorld` +0.09, the seams' cull 0.038. The core's frame still adds 1.1 to 1.3 ms of lists with this
 switch alone.
+
+**Launched 2026-12-24, night** (two agents on Opus, own worktrees from `e4b8dd4c6`):
+- **P7e** (`proof/p7e-together`): the core's cascades with `extraction` on (the three switches together, the
+  product's case); R57 (seam 0 without a flush where safe, measured); R58 (the mark); the mesh feed's row write
+  with `cascades` alone.
+- **P5f** (`proof/p5f-batch`): the batch the core's lists leave out in a fifth of the frames, which side is
+  right, the fix if it is the core; the towers view's pixels.
+
