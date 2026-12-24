@@ -330,6 +330,58 @@ and `packet_apply` are generated from the column descriptors. The view inputs, t
 settings travel as whole sections, flagged `WHOLE`, since they are rewritten each frame: such a section carries every
 row of its columns and neither row indices nor dirty bytes.
 
+**(P8) As built** (`render-core/src/scene/packet.rs`; the choices this section left open, and where the built packet
+differs from the text above). Every number is little-endian and every part starts on a multiple of 4 bytes.
+
+- **(P8) Sizes.** The two records are wire records with their 4-byte header (R34): `PacketHeader` is 28 B and
+  `PacketSection` 24 B.
+- **(P8) The frame section.** The first section has `table = 0` and `WHOLE`, and holds the page's `Capacities` and
+  `FrameSettings` records, at bytes 52 and 120 of the packet. Its length is 612 B, so the first table's section is at
+  byte 640. The worker's host calls `frame_begin` with these two records, so both cores reserve the same rows.
+- **(P8) Several sections a row table, one for each dirty mask written** (a difference from "a section a table" and
+  from "a column is in the mask when any written row names its group"). The rows of a section share one mask, and
+  its columns are exactly the columns of that mask's groups. With a column mask that is the union of the frame's
+  masks, one created row among 10,000 moved rows makes every moved row carry every column. A table whose written
+  rows all have one mask (the common frame) is one section in the log's order, found in one pass over the masks;
+  otherwise sections are in ascending mask value and rows within one are in the log's order, so the worker's log is a
+  stable sort of the page's by mask. Nothing reads an order from the log.
+- **(P8) `gen` travels in every row section** (column 1, in the mask): the row's generation at the end of the page's
+  frame. The worker refuses a row whose generation is not its own (counted, as a stale handle is), and a row the
+  worker has not handed out yet takes the page's. This is how new rows and re-used rows arrive: there is no separate
+  list of allocations.
+- **(P8) Frees are rows with a zero mask.** A row the page freed this frame is in a section with `dirty = 0` and
+  `gen` only, carrying the generation after the free. The worker queues the free on its own table, so its `plan`
+  frees the row and reports it as the page's did.
+- **(P8) Columns of no group** that TypeScript writes travel with every written row of their table.
+- **(P8) A row table read whole** (its log overflowed, R40, or the frame is `FULL_RESYNC`) is one `WHOLE` section:
+  every row below the page's high-water mark, no indices, and the columns `dirty` (every group for a live row, 0 for
+  any other), `gen`, and every column TypeScript writes. The worker takes the generations as given, frees what the
+  page no longer holds, and reads the table whole in its own `plan`. A `FULL_RESYNC` packet fills a new worker.
+- **(P8) Tables 6 to 9** (view inputs, views, passes, cascades): one `WHOLE` section each, the frame's rows
+  (`view_count * vis_slots`, `view_count`, `pass_count`, `cascade_count`) of every column TypeScript writes. The view
+  inputs are therefore in every packet whole, whatever changed.
+- **(P8) `packet_pack` is the page's end of frame, in place of `plan`.** It runs the scene's own stage (the frees,
+  the logs, the dirty bytes) and no other, so the page pays for no cull and no batching, and packs what that stage
+  read. A page under T2 never calls `plan` on its own core.
+- **(P8) The worker's order is `frame_begin` (with the packet's records), `packet_apply`, `plan`**, and one packet is
+  one frame of the worker: `frame_begin` makes the worker's `prev_world` copy (R36) before the frame's values arrive.
+  `packet_apply` takes a packet only in the frame its header names (`header.frame` is the core's frame number).
+  Merging an unread packet into the next one (`api-and-models.md` section 3.7) is not built.
+- **(P8) The size the page needs.** `packet_pack` returns 0 and writes nothing it stands by when `out` is too small.
+  The frame's rows are then already read from the logs, so the page's next frame must be `FULL_RESYNC`. A host sizes
+  `out` from its capacities so that this does not happen: 640 B, plus for each row table
+  `(written + freed) * (7 + bytes of the columns TypeScript writes)` and `(masks + 1) * (24 + 3 * (columns + 1))`
+  for the section headers and padding; a table sent whole is `24 + high_water * (3 + those bytes) + 3 * columns`;
+  tables 6 to 9 are `24 + rows * bytes + 3 * columns` each.
+- **(P8) What is refused and how it is counted.** `packet_apply` checks the whole packet's structure before it writes
+  (magic, layout version, frame, each section's table, flags, column mask, row count and length against the worker's
+  own tables); a packet that fails is dropped whole. Inside a sound packet a row outside its table or of another
+  generation is skipped. Both add to `Diagnostics.stale_writes`: the record has no field for a dropped packet, and one
+  needs a layout change (`render-abi`).
+- **(P8) Where the column lists come from.** From the family's descriptors, read into constant tables when the core
+  compiles (which columns TypeScript writes, the columns of each group, the strides). Nothing is generated as source,
+  and a column added to a table is in the packet when the core is rebuilt.
+
 ## 6. GPU-side structs (P7b)
 
 Fixed at the second revision (wave 6). Provisional shapes, WGSL rules (std140 for uniforms):

@@ -79,7 +79,9 @@ pub extern "C" fn frame_begin() -> u32 {
     let (Some(capacities), Some(settings)) = records else {
         return u32::MAX;
     };
-    with(u32::MAX, |core| frame::frame_begin(core, &capacities, &settings).code())
+    with(u32::MAX, |core| {
+        frame::frame_begin(core, &capacities, &settings).code()
+    })
 }
 
 /// `plan`. Returns how many drawable rows the plan read as written.
@@ -94,7 +96,9 @@ pub extern "C" fn plan() -> u32 {
 /// The address of column `column` of table `table`.
 #[no_mangle]
 pub extern "C" fn table_column_ptr(table: u32, column: u32) -> u32 {
-    with(0, |core| scene::column_ptr(&mut core.scene, table, column) as u32)
+    with(0, |core| {
+        scene::column_ptr(&mut core.scene, table, column) as u32
+    })
 }
 
 /// The rows table `table` holds.
@@ -139,7 +143,10 @@ pub extern "C" fn world_checksum(first: u32, rows: u32) -> u32 {
         }
         // SAFETY: the rows are inside the column, whose rows are 16 `f32` on a 64-byte boundary.
         let words = unsafe {
-            core::slice::from_raw_parts(base.cast::<u32>().add(first as usize * 16), rows as usize * 16)
+            core::slice::from_raw_parts(
+                base.cast::<u32>().add(first as usize * 16),
+                rows as usize * 16,
+            )
         };
         let mut sum = 0u32;
         for &word in words {

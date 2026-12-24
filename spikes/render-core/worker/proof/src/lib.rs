@@ -396,8 +396,9 @@ pub fn packet_begin(length: u32) -> Result<u32, JsValue> {
             .packet
             .get(..length as usize)
             .ok_or_else(|| JsValue::from_str("packet_begin: longer than the buffer"))?;
-        let (capacities, settings) = packet::frame_records(bytes)
-            .ok_or_else(|| JsValue::from_str("packet_begin: not a packet of this layout version"))?;
+        let (capacities, settings) = packet::frame_records(bytes).ok_or_else(|| {
+            JsValue::from_str("packet_begin: not a packet of this layout version")
+        })?;
         proof.packets = true;
         proof.number = settings.frame;
         Ok(frame::frame_begin(&mut proof.core, &capacities, &settings).code())
@@ -438,7 +439,10 @@ pub fn world_checksum(first: u32, rows: u32) -> Result<u32, JsValue> {
         }
         // SAFETY: the rows are inside the column, whose rows are 16 `f32` on a 64-byte boundary.
         let words = unsafe {
-            core::slice::from_raw_parts(base.cast::<u32>().add(first as usize * 16), rows as usize * 16)
+            core::slice::from_raw_parts(
+                base.cast::<u32>().add(first as usize * 16),
+                rows as usize * 16,
+            )
         };
         let mut sum = 0u32;
         for &word in words {

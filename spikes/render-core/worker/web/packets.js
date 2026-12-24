@@ -341,14 +341,14 @@ export function createPacketPhase({ post, params, say }) {
         handles.set(shared.handles);
         /** One frame of the page under T1: the writes, and the post of the frame's stamp. */
         const sharedFrame = (id, write, check, answered) => {
-          const t1 = performance.now();
+          const before = performance.now();
           write();
-          const t2 = performance.now();
-          post({ type: "t1", id, t: performance.timeOrigin + t2, check });
-          const t3 = performance.now();
+          const written = performance.now();
+          post({ type: "t1", id, t: performance.timeOrigin + written, check });
+          const posted = performance.now();
           unanswered++;
           waiting.set(id, answered);
-          return { beginMs: 0, writesMs: t2 - t1, packMs: 0, copyMs: 0, postMs: t3 - t2, length: 0 };
+          return { beginMs: 0, writesMs: written - before, packMs: 0, copyMs: 0, postMs: posted - written, length: 0 };
         };
         // every row made in one frame: flags and matrix
         {
