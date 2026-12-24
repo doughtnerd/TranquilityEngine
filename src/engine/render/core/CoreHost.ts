@@ -202,13 +202,14 @@ export class CoreHost {
    * engine's layout, and when the core refuses to start.
    */
   static async create(feeds: readonly CoreFeed[]): Promise<CoreHost> {
-    const memory = await CoreMemory.load();
+    // The module and the feeds' code load side by side; once loaded, each is a settled promise, so a host made again
+    // waits for no task.
     const loads: Promise<void>[] = [];
     for (let i = 0; i < feeds.length; i++) {
       const load = feeds[i]!.load?.();
       if (load) loads.push(load);
     }
-    await Promise.all(loads);
+    const [memory] = await Promise.all([CoreMemory.load(), ...loads]);
     if (current) throw new CoreBusyError(released!);
     const config = memory.call.args_ptr() >>> 0;
     memory.sync();
