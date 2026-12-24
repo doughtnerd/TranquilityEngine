@@ -1,10 +1,11 @@
 //! `wire_columns!` through its public interface: the layout rule on hand-computed cases, a property test of the rule
-//! over random table shapes (a small seeded generator, no dependency), and the accessor over a real block.
+//! over random table shapes (a small seeded generator, no dependency), the accessor over a real block, and the two
+//! kinds of table (R39): a row table with its hidden columns and dirty groups, and a list with neither.
 
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 
 use myco_wire::columns::{COLUMN_ALIGN, HIDDEN_DIRTY, HIDDEN_GEN, MAX_COLUMNS};
-use myco_wire::{wire_columns, ColumnDesc, Heat, Scalar, TableDesc, Writer};
+use myco_wire::{wire_columns, ColumnDesc, Heat, Scalar, TableDesc, TableKind, Writer};
 
 wire_columns! {
     /// A table of every kind of column.
@@ -23,6 +24,20 @@ wire_columns! {
         cold  e: i8 @ Ts;
     }
     dirty_groups { TRANSFORM, FLAGS }
+}
+
+wire_columns! {
+    /// A list: rewritten whole each frame by one writer.
+    pub list Ranges: family(0x70, 1), id(4), rows(u32), align(16) {
+        /// A half.
+        hot   pass: u16 @ Core, loop(upload);
+        /// A word.
+        hot   first: u32 @ Core, loop(upload, feed);
+        /// A matrix on 64.
+        dirty world: [f32; 16] @ Core, align(64);
+        /// A byte the host writes.
+        cold  level: u8 @ Ts;
+    }
 }
 
 #[test]
@@ -60,6 +75,67 @@ fn a_column_describes_itself() {
     assert_eq!(d.columns[0].name, HIDDEN_DIRTY.name);
     assert_eq!(d.columns[1].name, HIDDEN_GEN.name);
     assert_eq!((d.columns[0].scalar, d.columns[1].scalar), (Scalar::U8, Scalar::U16));
+    assert_eq!(d.kind, TableKind::Row);
+}
+
+#[test]
+fn a_list_has_no_hidden_column_no_group_and_counts_its_columns_from_zero() {
+    let d = &Ranges::DESC;
+    assert_eq!((d.name, d.id, d.kind), ("Ranges", 4, TableKind::List));
+    // The declared columns alone, in order: nothing in front of them.
+    let names: Vec<&str> = d.columns.iter().map(|c| c.name).collect();
+    assert_eq!(names, ["pass", "first", "world", "level"]);
+    assert_eq!(Ranges::COLUMNS, 4);
+    assert_eq!(
+        (Ranges::pass.index(), Ranges::first.index(), Ranges::world.index(), Ranges::level.index()),
+        (0, 1, 2, 3)
+    );
+    // No dirty group, on the table or on a column.
+    assert!(d.groups.is_empty());
+    assert!(d.columns.iter().all(|c| c.group.is_none()));
+    // What a column says of itself is what a row table's column says.
+    let first = &d.columns[Ranges::first.index()];
+    assert_eq!((first.writer, first.heat, first.loops), (Writer::Core, Heat::Hot, &["upload", "feed"][..]));
+    assert_eq!(d.columns[Ranges::level.index()].writer, Writer::Ts);
+    // The layout rule, with no hidden bytes: capacity 10: pass 0..20; first at 32..72; world at 128..768 (a multiple
+    // of 64); level at 768..778.
+    let offsets: Vec<u64> = (0..Ranges::COLUMNS).map(|i| d.column_offset(i, 10)).collect();
+    assert_eq!(offsets, [0, 32, 128, 768]);
+    assert_eq!(Ranges::block_bytes(10), 778);
+    assert_eq!(d.block_align(), 64);
+    // A row is the sum of the declared columns: 2 + 4 + 64 + 1, and not 3 bytes more.
+    assert_eq!(d.columns.iter().map(|c| c.stride()).sum::<u32>(), 71);
+}
+
+#[test]
+fn a_list_is_read_and_written_through_its_accessor() {
+    let capacity = 21u32;
+    let layout =
+        Layout::from_size_align(Ranges::block_bytes(capacity) as usize, Ranges::DESC.block_align() as usize).unwrap();
+    // SAFETY: the layout has a non-zero size.
+    let block = unsafe { alloc_zeroed(layout) };
+    assert!(!block.is_null());
+    // SAFETY: the block is `block_bytes(capacity)` long and aligned to `block_align()`.
+    let t = unsafe { Ranges::from_block(block, capacity) };
+    assert_eq!(t.ptr_at(0), block, "a list's first declared column starts the block");
+    // SAFETY: each column is borrowed once at a time; the columns do not overlap.
+    unsafe {
+        for (i, v) in t.column_mut(Ranges::pass).iter_mut().enumerate() {
+            *v = 0x8000 | i as u16;
+        }
+        for (i, v) in t.column_mut(Ranges::world).iter_mut().enumerate() {
+            v[15] = i as f32 + 0.5;
+        }
+        for i in 0..capacity as usize {
+            assert_eq!(t.column(Ranges::pass)[i], 0x8000 | i as u16);
+            assert_eq!(t.column(Ranges::world)[i][15], i as f32 + 0.5);
+            assert_eq!(t.column(Ranges::first)[i], 0);
+            assert_eq!(t.column(Ranges::level)[i], 0);
+        }
+    }
+    assert_eq!(t.ptr_at(Ranges::world.index()) as usize % 64, 0);
+    // SAFETY: allocated above with this layout.
+    unsafe { dealloc(block, layout) };
 }
 
 /// A xorshift64* generator: the seeded randomness of the property tests.
@@ -90,10 +166,15 @@ const SCALARS: [Scalar; 9] = [
     Scalar::F64,
 ];
 
-/// A random table of up to the most columns a table may have.
+/// A random table of either kind, of up to the most columns a table may have.
 fn random_table(rng: &mut Rng) -> TableDesc {
-    let mut columns = vec![HIDDEN_DIRTY, HIDDEN_GEN];
-    for _ in 0..rng.below(MAX_COLUMNS as u64 - 1) {
+    let kind = [TableKind::Row, TableKind::List][rng.below(2) as usize];
+    let mut columns = match kind {
+        TableKind::Row => vec![HIDDEN_DIRTY, HIDDEN_GEN],
+        TableKind::List => vec![],
+    };
+    let declared = rng.below((MAX_COLUMNS - columns.len()) as u64 + 1);
+    for _ in 0..declared {
         let aligns = [16, 16, 16, 32, 64, 128, 256];
         columns.push(ColumnDesc {
             name: "c",
@@ -113,6 +194,7 @@ fn random_table(rng: &mut Rng) -> TableDesc {
         family: 1,
         version: 1,
         id: 1,
+        kind,
         rows: Scalar::U32,
         align: [16, 64][rng.below(2) as usize],
         columns: Box::leak(columns.into_boxed_slice()),

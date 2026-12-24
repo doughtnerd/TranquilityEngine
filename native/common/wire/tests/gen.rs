@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use myco_wire::gen::{diff_summary, outputs, run, typescript, write_or_check};
+use myco_wire::gen::{outputs, run, typescript, write_or_check};
 use myco_wire::{wire_columns, wire_flags, wire_record, AbiDesc, Const, WireRecord};
 
 wire_columns! {
@@ -19,6 +19,16 @@ wire_columns! {
         dirty world_matrix: [f32; 16] @ Ts, loop(upload), group(TRANSFORM), align(64);
     }
     dirty_groups { TRANSFORM, FLAGS }
+}
+
+wire_columns! {
+    /// A list for the generator.
+    pub list Spans: family(0x72, 1), id(5), rows(u32), align(16) {
+        /// The first entry.
+        hot   first_entry: u32 @ Core, loop(upload);
+        /// A level the host writes.
+        cold  level: u8 @ Ts;
+    }
 }
 
 wire_record! {
@@ -47,7 +57,7 @@ const ABI: AbiDesc = AbiDesc {
     version: 1,
     doc: "A test boundary.",
     records: &[Packet::DESC],
-    tables: &[Things::DESC],
+    tables: &[Things::DESC, Spans::DESC],
     consts: &[Const {
         name: "STATUS_OK",
         value: 0,
@@ -99,6 +109,25 @@ fn the_file_describes_the_descriptors() {
         .map(|i| Things::DESC.column_offset(i, 1000).to_string())
         .collect();
     assert!(ts.contains(&format!("offsets: [{}], bytes: {}", offsets.join(", "), Things::block_bytes(1000))));
+    // A table says which kind it is: a row table's columns start with the hidden two, a list's with its own first.
+    let things = &ts[ts.find("export const THINGS = {").unwrap()..ts.find("export const SPANS = {").unwrap()];
+    assert!(things.contains("  kind: \"row\","));
+    assert!(things.contains("dirty: 0,") && things.contains("gen: 1,") && things.contains("flags: 2,"));
+    let spans = &ts[ts.find("export const SPANS = {").unwrap()..];
+    assert!(spans.contains("  kind: \"list\","));
+    assert!(spans.contains("  groups: {\n  },"), "a list has no dirty group");
+    assert!(spans.contains("firstEntry: 0,") && spans.contains("level: 1,"));
+    assert!(!spans.contains("name: \"dirty\"") && !spans.contains("name: \"gen\""), "and no hidden column");
+    assert!(spans.contains(
+        "{ name: \"firstEntry\", scalar: \"u32\", lanes: 1, stride: 4, alignment: 16, writer: \"core\", heat: \"hot\", group: null, loops: [\"upload\"] },"
+    ));
+    assert!(spans.contains(&format!(
+        "offsets: [0, {}], bytes: {}",
+        Spans::DESC.column_offset(1, 1000),
+        Spans::block_bytes(1000)
+    )));
+    assert!(ts.contains("export const TABLES = [\n  THINGS,\n  SPANS,\n] as const;"));
+    assert!(ts.contains("readonly kind: TableKind;"));
     // BigUint64Array and Float64Array for the 64-bit scalars.
     assert!(ts.contains("u64: BigUint64Array,") && ts.contains("f64: Float64Array,"));
 }
@@ -149,7 +178,31 @@ fn a_missing_file_is_stale_and_a_diff_names_its_line() {
     let stale = write_or_check(&root, &outputs(&ABI), true).unwrap();
     assert_eq!(stale.len(), 1);
     assert_eq!(stale[0].summary, "the file does not exist");
-    assert!(diff_summary("a\nb\nc\n", "a\nB\nc\n").contains("line 2"));
-    assert!(diff_summary("a\n", "a\nb\n").contains("line 2"));
+
+    // A line that differs in the middle of the file: the check's message names it.
+    let outs = outputs(&ABI);
+    write_or_check(&root, &outs, false).unwrap();
+    let path = root.join(&outs[0].path);
+    let good = fs::read_to_string(&path).unwrap();
+    let mut lines: Vec<&str> = good.lines().collect();
+    assert!(lines.len() > 3);
+    let second = lines[1].to_ascii_uppercase();
+    assert_ne!(second, lines[1]);
+    lines[1] = &second;
+    fs::write(&path, lines.join("\n") + "\n").unwrap();
+    let summary = &write_or_check(&root, &outs, true).unwrap()[0].summary;
+    assert!(summary.contains("first difference at line 2:"), "{summary}");
+
+    // A file that stops early: the first line the disk lacks.
+    let first = good.lines().next().unwrap();
+    fs::write(&path, format!("{first}\n")).unwrap();
+    let summary = &write_or_check(&root, &outs, true).unwrap()[0].summary;
+    assert!(summary.contains("1 lines on disk"), "{summary}");
+    assert!(summary.contains("first difference at line 2: disk `<end of file>`"), "{summary}");
+
+    // The same lines without the final newline.
+    fs::write(&path, good.trim_end_matches('\n')).unwrap();
+    let summary = &write_or_check(&root, &outs, true).unwrap()[0].summary;
+    assert_eq!(summary, "line endings or the final newline differ");
     fs::remove_dir_all(&root).unwrap();
 }

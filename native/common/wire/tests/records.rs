@@ -3,8 +3,8 @@
 use myco_wire::columns::{HIDDEN_DIRTY, HIDDEN_GEN};
 use myco_wire::record::{offset_lanes, stride_lanes, HEADER_BYTES};
 use myco_wire::{
-    wire_record, AbiDesc, Col, ColumnDesc, Const, Heat, RecordDesc, Scalar, TableDesc, Value, WireError, WireRecord,
-    Writer,
+    wire_record, AbiDesc, Col, ColumnDesc, Const, Heat, RecordDesc, Scalar, TableDesc, TableKind, Value, WireError,
+    WireRecord, Writer,
 };
 
 wire_record! {
@@ -175,6 +175,7 @@ fn table(columns: Vec<ColumnDesc>) -> TableDesc {
         family: 1,
         version: 1,
         id: 1,
+        kind: TableKind::Row,
         rows: Scalar::U32,
         align: 16,
         columns: Box::leak(all.into_boxed_slice()),
@@ -242,6 +243,10 @@ fn the_version_changes_with_the_layout_and_not_with_a_doc_comment() {
     name.name = "aa";
     assert_ne!(hash_of(table(vec![name, B])), base, "its name");
     assert_ne!(hash_of(table(vec![A])), base, "a missing column");
+    // A row table and a list of the same columns are different layouts to their writers (R39).
+    let mut list = table(vec![A, B]);
+    list.kind = TableKind::List;
+    assert_ne!(hash_of(list), base, "the table's kind");
 }
 
 #[test]

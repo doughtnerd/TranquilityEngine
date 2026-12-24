@@ -1,4 +1,4 @@
-//! Columns: the boundary's hot tables, declared once with [`wire_columns!`](crate::wire_columns) (R3, R34;
+//! Columns: the boundary's hot tables, declared once with [`wire_columns!`](crate::wire_columns) (R3, R34, R39;
 //! `api-and-models.md` section 4.1).
 //!
 //! A **table** is struct-of-arrays: one array a field, one row an index, in the host's linear memory. Rows have no
@@ -6,15 +6,25 @@
 //! a loop streams only the columns it names. Whatever has a row count is a table; a thing there is one of, and a
 //! ring's record, is a [`wire_record!`](crate::wire_record).
 //!
+//! # Row tables and lists (R39)
+//!
+//! A table is one of two kinds ([`TableKind`]):
+//!
+//! - a **row table** is written a row at a time through handles. It has two hidden columns in front of the declared
+//!   ones (`dirty: u8`, the mask of the dirty groups written; `gen: u16`, the row's generation), dirty groups, and a
+//!   log of written rows. Its declared columns count from 2;
+//! - a **list** is rewritten whole each frame by one writer. It has no hidden column, no dirty group and no log, and
+//!   its columns count from 0.
+//!
 //! # The layout rule
 //!
-//! A table's block holds its columns one after another in declaration order, the two hidden columns first
-//! (`dirty: u8`, `gen: u16`). Column `c` starts at the next multiple of `max(16, c.align)` after the previous
-//! column's end; its element stride is `lanes × scalar size`; no header and no padding between rows. Element `i` is at
-//! `base_c + i × stride_c`. Bases depend on the capacity, so they are never constants: the core exports each column's
-//! address and the generated TypeScript builds one typed array from it. The rule is the `const fn`s of [`TableDesc`]
-//! ([`TableDesc::column_offset`], [`TableDesc::block_bytes`], [`TableDesc::block_align`]); the macro's accessor, the
-//! tests and the generator all call them.
+//! A table's block holds its columns one after another in the order of [`TableDesc::columns`] (a row table's two
+//! hidden columns first, then the declared ones in declaration order). Column `c` starts at the next multiple of
+//! `max(16, c.align)` after the previous column's end; its element stride is `lanes × scalar size`; no header and no
+//! padding between rows. Element `i` is at `base_c + i × stride_c`. Bases depend on the capacity, so they are never
+//! constants: the core exports each column's address and the generated TypeScript builds one typed array from it. The
+//! rule is the `const fn`s of [`TableDesc`] ([`TableDesc::column_offset`], [`TableDesc::block_bytes`],
+//! [`TableDesc::block_align`]); the macro's accessor, the tests and the generator all call them.
 //!
 //! # Heat
 //!
@@ -29,13 +39,17 @@ use crate::record::Scalar;
 /// Every column starts on a multiple of this many bytes (a column's own `align` may only raise it).
 pub const COLUMN_ALIGN: u32 = 16;
 
-/// A table has at most this many columns, the two hidden ones included: a packet section's column mask is a `u32`.
+/// A table has at most this many columns, a row table's two hidden ones included: a packet section's column mask is a
+/// `u32`.
 pub const MAX_COLUMNS: usize = 32;
+
+/// A row table has at most this many dirty groups: the hidden `dirty` mask is a `u8`.
+pub const MAX_GROUPS: usize = 8;
 
 /// Who writes a column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Writer {
-    /// The TypeScript side, through the written-rows log.
+    /// The TypeScript side (a row table's column: through the written-rows log).
     Ts,
     /// The core.
     Core,
@@ -76,6 +90,26 @@ impl Heat {
     }
 }
 
+/// What a table is (R39): how it is written, and so whether it has the hidden columns, dirty groups and a log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableKind {
+    /// Written a row at a time through handles: the hidden `dirty` and `gen` columns come first, columns may name a
+    /// dirty group, and the table has a log of written rows.
+    Row,
+    /// Rewritten whole each frame by one writer: no hidden column, no dirty group, no log. Its columns count from 0.
+    List,
+}
+
+impl TableKind {
+    /// Its name in the generated TypeScript.
+    pub const fn ts_name(self) -> &'static str {
+        match self {
+            TableKind::Row => "row",
+            TableKind::List => "list",
+        }
+    }
+}
+
 /// One column's layout and documentation.
 #[derive(Clone, Copy, Debug)]
 pub struct ColumnDesc {
@@ -94,7 +128,7 @@ pub struct ColumnDesc {
     pub heat: Heat,
     /// The loops that read it (documentation, and the lint: a hot column names at least one).
     pub loops: &'static [&'static str],
-    /// The dirty group whose mask bit a write of this column sets, if any.
+    /// The dirty group whose mask bit a write of this column sets, if any. Always `None` in a list.
     pub group: Option<&'static str>,
 }
 
@@ -114,7 +148,7 @@ impl ColumnDesc {
     }
 }
 
-/// The hidden `dirty` column of every table: the mask of the groups written since the log was read.
+/// The hidden `dirty` column of every row table: the mask of the groups written since the log was read.
 pub const HIDDEN_DIRTY: ColumnDesc = ColumnDesc {
     name: "dirty",
     doc: "Mask of the dirty groups written since the log was last read; the core clears it.\n",
@@ -127,7 +161,7 @@ pub const HIDDEN_DIRTY: ColumnDesc = ColumnDesc {
     group: None,
 };
 
-/// The hidden `gen` column of every table: the row's generation (R6), bumped by the core when it frees the row.
+/// The hidden `gen` column of every row table: the row's generation (R6), bumped by the core when it frees the row.
 pub const HIDDEN_GEN: ColumnDesc = ColumnDesc {
     name: "gen",
     doc: "The row's generation: bumped when the core frees it, so a stale handle is refused.\n",
@@ -154,13 +188,16 @@ pub struct TableDesc {
     pub version: u16,
     /// The table's id, which `table_column_ptr` takes.
     pub id: u32,
+    /// A row table or a list (R39).
+    pub kind: TableKind,
     /// The type of a row index.
     pub rows: Scalar,
     /// The block's alignment: at least this, and at least every column's base alignment.
     pub align: u32,
-    /// The hidden `dirty` and `gen` first, then the declared columns in order.
+    /// Every column, in memory order: a row table's hidden `dirty` and `gen` first, then the declared columns in
+    /// order; a list's declared columns alone. A column's index here is what `table_column_ptr` takes.
     pub columns: &'static [ColumnDesc],
-    /// The dirty groups, in order: group `i` is mask bit `1 << i`.
+    /// The dirty groups, in order: group `i` is mask bit `1 << i`. Empty for a list.
     pub groups: &'static [&'static str],
 }
 
@@ -210,7 +247,7 @@ impl TableDesc {
         panic!("the table has no column of that name")
     }
 
-    /// How many columns, the hidden ones included.
+    /// How many columns, a row table's hidden ones included.
     pub const fn column_count(&self) -> usize {
         self.columns.len()
     }
@@ -317,7 +354,8 @@ macro_rules! __wire_heat {
 }
 
 /// Declares a table of columns: a type named after the table that describes it ([`TableDesc`]), names its columns
-/// ([`Col`]) and is the accessor over their addresses in memory.
+/// ([`Col`]) and is the accessor over their addresses in memory. `table` declares a row table, `list` a list (R39; see
+/// the [module's documentation](crate::columns)).
 ///
 /// ```
 /// use myco_wire::wire_columns;
@@ -346,7 +384,27 @@ macro_rules! __wire_heat {
 /// multiple of `max(16, N)`), then `;`. The type is a scalar or an array of one (`u16`, `[f32; 16]`) and is a single
 /// token tree here, because `ty` may not be followed by `@`.
 ///
-/// A hot column with no `loop` fails the build, as does a `group` that `dirty_groups` doesn't name:
+/// A **list** is declared with `list` in place of `table`. It has no hidden column, so its first column is index 0,
+/// and neither `group(..)` nor `dirty_groups`:
+///
+/// ```
+/// use myco_wire::{wire_columns, TableKind};
+/// wire_columns! {
+///     /// The ranges a frame draws, rewritten whole each frame.
+///     pub list Ranges: family(0x7d, 1), id(2), rows(u32), align(16) {
+///         /// First entry.
+///         hot first: u32 @ Core, loop(upload);
+///         /// Entries.
+///         hot count: u32 @ Core, loop(upload);
+///     }
+/// }
+/// assert_eq!(Ranges::DESC.kind, TableKind::List);
+/// assert_eq!((Ranges::first.index(), Ranges::count.index(), Ranges::COLUMNS), (0, 1, 2));
+/// assert_eq!(Ranges::DESC.column_offset(Ranges::count.index(), 100), 400);
+/// ```
+///
+/// A hot column with no `loop` fails the build, as does a `group` that `dirty_groups` doesn't name, and a `group` on a
+/// list's column:
 ///
 /// ```compile_fail,E0080
 /// use myco_wire::wire_columns;
@@ -370,8 +428,20 @@ macro_rules! __wire_heat {
 ///     dirty_groups { FLAGS }
 /// }
 /// ```
+///
+/// ```compile_fail
+/// use myco_wire::wire_columns;
+/// wire_columns! {
+///     /// A list.
+///     pub list Bad: family(1, 1), id(1), rows(u32), align(16) {
+///         /// A list has no log, so no dirty group.
+///         hot first: u32 @ Core, loop(upload), group(FLAGS);
+///     }
+/// }
+/// ```
 #[macro_export]
 macro_rules! wire_columns {
+    // A row table: the hidden `dirty` and `gen` columns, then the declared ones; dirty groups.
     (
         $(#[doc = $doc:literal])*
         $vis:vis table $name:ident : family($fid:expr, $fver:expr), id($tid:expr), rows($rows:ty), align($talign:expr) {
@@ -386,10 +456,71 @@ macro_rules! wire_columns {
         }
         $( dirty_groups { $($g:ident),* $(,)? } )?
     ) => {
+        $crate::__wire_table! {
+            kind(Row),
+            hidden { dirty: u8 = $crate::columns::HIDDEN_DIRTY, gen: u16 = $crate::columns::HIDDEN_GEN },
+            docs { $(#[doc = $doc])* },
+            $vis $name : family($fid, $fver), id($tid), rows($rows), align($talign),
+            columns {
+                $(
+                    { $(#[doc = $cdoc])* } $heat $cname : $cty @ $writer,
+                    loops($($($lp),*)?), group($($grp)?), align($($calign)?);
+                )*
+            },
+            groups { $($($g),*)? }
+        }
+    };
+    // A list: the declared columns alone, from index 0; no group on a column and no `dirty_groups`.
+    (
+        $(#[doc = $doc:literal])*
+        $vis:vis list $name:ident : family($fid:expr, $fver:expr), id($tid:expr), rows($rows:ty), align($talign:expr) {
+            $(
+                $(#[doc = $cdoc:literal])*
+                $heat:ident $cname:ident : $cty:tt @ $writer:ident
+                    $(, loop($($lp:ident),* $(,)?))?
+                    $(, align($calign:expr))?
+                ;
+            )*
+        }
+    ) => {
+        $crate::__wire_table! {
+            kind(List),
+            hidden { },
+            docs { $(#[doc = $doc])* },
+            $vis $name : family($fid, $fver), id($tid), rows($rows), align($talign),
+            columns {
+                $(
+                    { $(#[doc = $cdoc])* } $heat $cname : $cty @ $writer,
+                    loops($($($lp),*)?), group(), align($($calign)?);
+                )*
+            },
+            groups { }
+        }
+    };
+}
+
+/// What both forms of [`wire_columns!`](crate::wire_columns) expand to: the table's type, its [`TableDesc`], its
+/// column names, the accessor and the lints. `hidden` lists the columns the kind puts in front of the declared ones.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __wire_table {
+    (
+        kind($kind:ident),
+        hidden { $( $hname:ident : $hty:ty = $hdesc:expr ),* },
+        docs { $(#[doc = $doc:literal])* },
+        $vis:vis $name:ident : family($fid:expr, $fver:expr), id($tid:expr), rows($rows:ty), align($talign:expr),
+        columns {
+            $(
+                { $(#[doc = $cdoc:literal])* } $heat:ident $cname:ident : $cty:tt @ $writer:ident,
+                loops($($lp:ident),*), group($($grp:ident)?), align($($calign:expr)?);
+            )*
+        },
+        groups { $($g:ident),* }
+    ) => {
         $(#[doc = $doc])*
         #[derive(Clone, Copy, Debug)]
         $vis struct $name {
-            bases: [*mut u8; 2usize $( + $crate::__wire_one!($cname) )*],
+            bases: [*mut u8; 0usize $( + $crate::__wire_one!($hname) )* $( + $crate::__wire_one!($cname) )*],
             capacity: u32,
         }
 
@@ -402,11 +533,11 @@ macro_rules! wire_columns {
                 family: $fid,
                 version: $fver,
                 id: $tid,
+                kind: $crate::TableKind::$kind,
                 rows: <$rows as $crate::WireScalar>::SCALAR,
                 align: $talign,
                 columns: &[
-                    $crate::columns::HIDDEN_DIRTY,
-                    $crate::columns::HIDDEN_GEN,
+                    $( $hdesc, )*
                     $(
                         $crate::ColumnDesc {
                             name: stringify!($cname),
@@ -416,7 +547,7 @@ macro_rules! wire_columns {
                             align: { let a: u32 = 16; $( let a: u32 = $calign; )? a },
                             writer: $crate::Writer::$writer,
                             heat: $crate::__wire_heat!($heat),
-                            loops: &[$($(stringify!($lp)),*)?],
+                            loops: &[$(stringify!($lp)),*],
                             group: {
                                 let g: ::core::option::Option<&'static str> = ::core::option::Option::None;
                                 $( let g = ::core::option::Option::Some(stringify!($grp)); )?
@@ -425,16 +556,16 @@ macro_rules! wire_columns {
                         },
                     )*
                 ],
-                groups: &[$($(stringify!($g)),*)?],
+                groups: &[$(stringify!($g)),*],
             };
 
-            /// How many columns, the hidden ones included.
+            /// How many columns, a row table's hidden ones included.
             pub const COLUMNS: usize = Self::DESC.columns.len();
 
-            /// The hidden dirty mask.
-            pub const dirty: $crate::Col<u8> = $crate::Col::new(0);
-            /// The hidden generation.
-            pub const gen: $crate::Col<u16> = $crate::Col::new(1);
+            $(
+                #[doc = concat!("The hidden `", stringify!($hname), "` column.")]
+                pub const $hname: $crate::Col<$hty> = $crate::Col::new(Self::DESC.column_index(stringify!($hname)));
+            )*
             $(
                 #[doc = concat!("Column `", stringify!($cname), "`.")]
                 pub const $cname: $crate::Col<$cty> = $crate::Col::new(Self::DESC.column_index(stringify!($cname)));
@@ -507,9 +638,13 @@ macro_rules! wire_columns {
             matches!($name::DESC.rows, $crate::Scalar::U32),
             concat!("table `", stringify!($name), "`: rows(..) is u32"),
         );
+        const _: () = assert!(
+            $name::DESC.groups.len() <= $crate::columns::MAX_GROUPS,
+            concat!("table `", stringify!($name), "` has more than 8 dirty groups: the dirty mask is a u8"),
+        );
         $(
             const _: () = {
-                let loops: &[&str] = &[$($(stringify!($lp)),*)?];
+                let loops: &[&str] = &[$(stringify!($lp)),*];
                 assert!(
                     !matches!($crate::__wire_heat!($heat), $crate::Heat::Hot) || !loops.is_empty(),
                     concat!("column `", stringify!($cname), "` of table `", stringify!($name), "` is hot, and no declared loop reads it"),

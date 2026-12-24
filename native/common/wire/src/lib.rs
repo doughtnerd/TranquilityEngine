@@ -6,8 +6,9 @@
 //!
 //! - [`record`]: fixed-stride, little-endian, versioned rows, declared with [`wire_record!`];
 //! - [`vector`]: byte vectors for the round-trip tests;
-//! - [`columns`] (R3, R34): struct-of-arrays tables, declared with [`wire_columns!`], for whatever
-//!   has a row count (the render core's hot tables). A record may also hold arrays and 64-bit scalars;
+//! - [`columns`] (R3, R34, R39): struct-of-arrays tables, row tables and lists, declared with
+//!   [`wire_columns!`], for whatever has a row count (the render core's hot tables). A record may also
+//!   hold arrays and 64-bit scalars;
 //! - [`abi`]: a whole boundary's descriptors ([`AbiDesc`]) and the version hash over them;
 //! - `gen` (cargo feature `gen`, needs `std`): the TypeScript generator for an [`AbiDesc`].
 //!
@@ -34,7 +35,7 @@ pub mod record;
 pub mod vector;
 
 pub use abi::{AbiDesc, FlagDesc, FlagsDesc};
-pub use columns::{Col, ColumnDesc, Heat, TableDesc, Writer};
+pub use columns::{Col, ColumnDesc, Heat, TableDesc, TableKind, Writer};
 
 pub use record::{
     opcode, Const, FamilyDesc, RecordDesc, Scalar, Value, WireError, WireRecord, WireScalar,
