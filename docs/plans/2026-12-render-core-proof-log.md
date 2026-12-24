@@ -1265,3 +1265,30 @@ tier, the switch flipped in one page, 400 frames a side a load; data in
   with the switch on (Low: `geometry0` 0.361 → 0.676; High: `giWorld` 0.900 → 1.012), which is either the flush's
   cost landing on the next pass or the timer's. To look at: whether the core draws casters Babylon culls from a
   cascade, and what the pass after seam 1 pays for.
+
+**Check 1, third reading of record 2026-12-24** (quiet, 0.4 to 0.9 cores in use; commit `bc6a2500b`, code of
+`54c2fbe3c`; Night City High, 1920×1080, Edge, 5 paired loads of 4 passes × 900 frames; data in
+`proof-data/check1-third-ab-2026-12-24.json` and `…-scalar-…`).
+
+| core − ts | SIMD build | scalar build | rule |
+|---|---|---|---|
+| `cpuMs` p50, median of loads | **−1.18 ms** (loads −1.36, −0.73, −1.11, −1.18, −1.29; sd 0.25) | **−1.16 ms** (−0.94, −1.21, −1.06, −1.16, −1.51; sd 0.22) | ≤ −1.0: **met by the median**, one load of each short |
+| `drawListsMs` p50, ts / core | 3.96 / 2.60: **1.52 times** | 4.03 / 2.65: **1.52 times** | 1.8 times on "the moved code" |
+| sync / prepare / passes, ts | 4.33 / 2.42 / 10.19 | 4.35 / 2.42 / 10.34 | |
+| sync / prepare / passes, core | 4.44 / 2.09 / 9.36 | 4.49 / 2.13 / 9.37 | |
+| `gpuMs` p50 | 14.15 / 14.18 | 14.13 / 14.27 | |
+| draws | 448 / 446 | 448 / 446 | |
+
+- **SIMD and scalar read the same.** On this path the wasm is `plan`, 0.57 ms of the frame, and the cull, where
+  SIMD counts (5.5 to 11 times), does not run on an extraction frame (decision 17).
+- **The unprofiled split, quiet** (`probes/stage-split.cjs`, 2 paired loads, settled windows, means a frame):
+  TypeScript arm: lists 3.29, caster table 1.74 (5.03). Core arm: lists 2.53, of it the core's frame **1.65**
+  (prepare 0.01, `frame_begin` and writes 0.17, **`plan` 0.57**, **`apply` 0.90**), caster table 0.55 (3.08).
+  The whole stat by means: 1.63 times. The moved code: lists 2.41 against 1.65 (1.46 times), caster table 1.74
+  against 0.55 (3.2 times); together **1.9 to 2.15 times**, by how much of the 0.55 is casters the core does not
+  cover (0 to 0.5 ms), and on the assumption that the 0.88 ms of unmoved list work costs the same in both arms.
+  **Of the core's 1.65 ms, 0.57 is wasm and 1.08 is the adapter's JavaScript** (the feed writing the core's lists
+  into Babylon's instance buffers and cull table).
+- **The start-up defect is there in every load:** 67 to 75 frames with no host, then exactly 29 frames at 21 to
+  22 ms of core time (prepare 11, writes 9 to 10).
+- **Open for check 1:** the picture (this station takes no captures); the 2 draws (446 against 448).
