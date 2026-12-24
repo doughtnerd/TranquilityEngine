@@ -1203,3 +1203,16 @@ working, means a frame in ms):
   window appears to begin after it (the core arm's mean would show it otherwise), but its p99 may not be clean
   of it. To look at: why the rows are prepared and written whole for 29 frames in a row.
 
+**The start-up defect, read (a Sonnet survey, read only; cause not found by reading).** The code predicts one or
+two frames to settle (`coreBatchFeed.test.ts` expects the core's lists "from the third frame" for 40 cubes), no
+budget of rows a frame exists, and the capacities are counted before `frame_begin`, so nothing should take 29.
+What the split's numbers pin down: in those frames `host.frame` ran from `BabylonRenderer.coreFrame`, so
+`listInCore` returned before any core call (`coreLists`, `coreViews` or the batch feed's `host` still null), and
+`prepare` and `write` cost the same every frame, so the rows stayed pending and were retried whole
+(`coreMeshRows.ts` `resolve` and `writeEntry` on every pending entry; an entry stays pending while `ready(set)`
+fails or `alloc` gives 0). Two candidates: a feed that stays unloaded or unbound for those frames after a second
+host is made (no test makes a second host after every switch went off); rows that cannot become ready for 29
+frames (something asynchronous they wait on). **Next:** a probe a frame (which of the three is null; pending
+count; `createRefused`; whether `reslot` queued), then the fix, as its own small task after P7b part 2 merges
+(same files). Not on check 1's path: the measured window starts after it.
+
