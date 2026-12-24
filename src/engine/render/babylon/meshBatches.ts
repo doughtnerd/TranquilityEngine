@@ -1631,20 +1631,27 @@ export class MeshBatches implements CascadeExpander {
         next = coreCasters(room);
       }
       listed = kept ? this.castKept(p, old, next, streams, first, count) : this.castByRow(p, old, next, streams, first, count);
-      // Into the pass's own columns (the spare stays the widest, so ranges of two sizes do not make one each a frame).
-      this.castSpare = next;
-      if (own.row.length < count) {
-        own = p.cast = coreCasters(next.row.length);
-        own.onGpu = old.onGpu;
+      // The spare stays the widest, so ranges of two sizes do not make one each a frame: the columns just made become
+      // the pass's, and its old ones the spare, when those are as wide; else they are copied into the pass's own.
+      if (old.row.length >= next.row.length) {
+        next.onGpu = old.onGpu;
+        p.cast = own = next;
+        this.castSpare = old;
+      } else {
+        this.castSpare = next;
+        if (old.row.length < count) {
+          own = p.cast = coreCasters(next.row.length);
+          own.onGpu = old.onGpu;
+        }
+        own.row.set(next.row.subarray(0, count));
+        own.slot.set(next.slot.subarray(0, count));
+        own.movedAt.set(next.movedAt.subarray(0, count));
+        own.settle.set(next.settle.subarray(0, count));
+        own.state.set(next.state.subarray(0, count));
+        own.gpu.set(next.gpu.subarray(0, count));
+        own.box.set(next.box.subarray(0, count * 6));
+        own.stood.set(next.stood.subarray(0, count * 6));
       }
-      own.row.set(next.row.subarray(0, count));
-      own.slot.set(next.slot.subarray(0, count));
-      own.movedAt.set(next.movedAt.subarray(0, count));
-      own.settle.set(next.settle.subarray(0, count));
-      own.state.set(next.state.subarray(0, count));
-      own.gpu.set(next.gpu.subarray(0, count));
-      own.box.set(next.box.subarray(0, count * 6));
-      own.stood.set(next.stood.subarray(0, count * 6));
       own.n = count;
     }
     let movers = 0;
