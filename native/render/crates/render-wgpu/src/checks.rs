@@ -1,0 +1,228 @@
+//! What the backend settles before wgpu sees a call: the names WebGPU gives texture formats, and the ranges and
+//! sizes that wgpu's web backend does not refuse but panics on (a slice past a buffer's end) or lets the browser throw
+//! on (`writeBuffer` with a length that is not a multiple of 4, `writeTexture` with too few bytes). A panic ends the
+//! module instance, so these are refused here, with [`render_device::DeviceError::BadDescriptor`].
+//!
+//! No wgpu in this file, so it builds and is tested on the host.
+
+use render_device::{TextureFormat, TextureWrite};
+
+/// The format WebGPU calls `name` (a `GPUTexture`'s `format`), or `None` for one the core has no name for.
+pub(crate) fn format_named(name: &str) -> Option<TextureFormat> {
+    Some(match name {
+        "r8unorm" => TextureFormat::R8Unorm,
+        "rgba8unorm" => TextureFormat::Rgba8Unorm,
+        "rgba8unorm-srgb" => TextureFormat::Rgba8UnormSrgb,
+        "bgra8unorm" => TextureFormat::Bgra8Unorm,
+        "bgra8unorm-srgb" => TextureFormat::Bgra8UnormSrgb,
+        "rgba16float" => TextureFormat::Rgba16Float,
+        "r32float" => TextureFormat::R32Float,
+        "depth16unorm" => TextureFormat::Depth16Unorm,
+        "depth24plus" => TextureFormat::Depth24Plus,
+        "depth24plus-stencil8" => TextureFormat::Depth24PlusStencil8,
+        "depth32float" => TextureFormat::Depth32Float,
+        _ => return None,
+    })
+}
+
+/// The bytes of one texel as `writeTexture` takes them, or `None` for a format that can't be written from bytes
+/// (WebGPU leaves the layout of `depth24plus` to the implementation).
+pub(crate) fn texel_bytes(format: TextureFormat) -> Option<u32> {
+    match format {
+        TextureFormat::R8Unorm => Some(1),
+        TextureFormat::Depth16Unorm => Some(2),
+        TextureFormat::Rgba8Unorm
+        | TextureFormat::Rgba8UnormSrgb
+        | TextureFormat::Bgra8Unorm
+        | TextureFormat::Bgra8UnormSrgb
+        | TextureFormat::R32Float
+        | TextureFormat::Depth32Float => Some(4),
+        TextureFormat::Rgba16Float => Some(8),
+        TextureFormat::Depth24Plus | TextureFormat::Depth24PlusStencil8 => None,
+        // `TextureFormat` is non-exhaustive: a format added to the interface is not writable until it is named here.
+        _ => None,
+    }
+}
+
+/// Whether the format has a stencil part, which a pass that attaches it must say what to do with.
+pub(crate) fn has_stencil(format: TextureFormat) -> bool {
+    format == TextureFormat::Depth24PlusStencil8
+}
+
+/// The part of a buffer of `whole` bytes that a binding names with `offset` and `size`, where a `size` of 0 is "to the
+/// buffer's end": the offset and the real size, or `None` when it is not inside the buffer.
+pub(crate) fn buffer_range(whole: u64, offset: u64, size: u64) -> Option<(u64, u64)> {
+    if offset > whole {
+        return None;
+    }
+    if size == 0 {
+        return Some((offset, whole - offset));
+    }
+    let end = offset.checked_add(size)?;
+    (end <= whole).then_some((offset, size))
+}
+
+/// Whether `len` bytes can be written into a buffer of `whole` bytes at `offset`. WebGPU wants both the offset and
+/// the length to be multiples of 4.
+pub(crate) fn buffer_write_fits(whole: u64, offset: u64, len: usize) -> bool {
+    let len = len as u64;
+    offset.is_multiple_of(4)
+        && len.is_multiple_of(4)
+        && offset.checked_add(len).is_some_and(|end| end <= whole)
+}
+
+/// Whether `len` bytes hold what `write` says they do, for texels of `texel` bytes: WebGPU's "validating linear
+/// texture data". An empty write needs no bytes.
+pub(crate) fn texture_write_fits(texel: u32, write: &TextureWrite, len: usize) -> bool {
+    let [width, height, depth] = write.size.map(u64::from);
+    if width == 0 || height == 0 || depth == 0 {
+        return true;
+    }
+    let row = width * u64::from(texel);
+    let bytes_per_row = u64::from(write.bytes_per_row);
+    let rows_per_image = u64::from(write.rows_per_image);
+    if height > 1 && bytes_per_row < row {
+        return false;
+    }
+    if depth > 1 && (rows_per_image < height || bytes_per_row < row) {
+        return false;
+    }
+    // Three factors below 2^32 each: the product can pass u64.
+    let needed = u128::from(bytes_per_row) * u128::from(rows_per_image) * u128::from(depth - 1)
+        + u128::from(bytes_per_row) * u128::from(height - 1)
+        + u128::from(row);
+    needed <= len as u128
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_format_the_interface_names_has_its_webgpu_name() {
+        let named = [
+            ("r8unorm", TextureFormat::R8Unorm),
+            ("rgba8unorm", TextureFormat::Rgba8Unorm),
+            ("rgba8unorm-srgb", TextureFormat::Rgba8UnormSrgb),
+            ("bgra8unorm", TextureFormat::Bgra8Unorm),
+            ("bgra8unorm-srgb", TextureFormat::Bgra8UnormSrgb),
+            ("rgba16float", TextureFormat::Rgba16Float),
+            ("r32float", TextureFormat::R32Float),
+            ("depth16unorm", TextureFormat::Depth16Unorm),
+            ("depth24plus", TextureFormat::Depth24Plus),
+            ("depth24plus-stencil8", TextureFormat::Depth24PlusStencil8),
+            ("depth32float", TextureFormat::Depth32Float),
+        ];
+        for (name, format) in named {
+            assert_eq!(format_named(name), Some(format), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_format_the_core_has_no_name_for_is_none() {
+        for name in [
+            "",
+            "rgba32float",
+            "RGBA8UNORM",
+            "rgba8unorm ",
+            "bc7-rgba-unorm",
+            "stencil8",
+        ] {
+            assert_eq!(format_named(name), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_stencil_format_has_a_stencil_part() {
+        assert!(has_stencil(TextureFormat::Depth24PlusStencil8));
+        assert!(!has_stencil(TextureFormat::Depth24Plus));
+        assert!(!has_stencil(TextureFormat::Depth32Float));
+        assert!(!has_stencil(TextureFormat::Rgba8Unorm));
+    }
+
+    #[test]
+    fn texel_sizes() {
+        assert_eq!(texel_bytes(TextureFormat::R8Unorm), Some(1));
+        assert_eq!(texel_bytes(TextureFormat::Depth16Unorm), Some(2));
+        assert_eq!(texel_bytes(TextureFormat::Bgra8UnormSrgb), Some(4));
+        assert_eq!(texel_bytes(TextureFormat::Depth32Float), Some(4));
+        assert_eq!(texel_bytes(TextureFormat::Rgba16Float), Some(8));
+        assert_eq!(texel_bytes(TextureFormat::Depth24Plus), None);
+        assert_eq!(texel_bytes(TextureFormat::Depth24PlusStencil8), None);
+    }
+
+    #[test]
+    fn a_size_of_zero_is_the_rest_of_the_buffer() {
+        assert_eq!(buffer_range(100, 0, 0), Some((0, 100)));
+        assert_eq!(buffer_range(100, 40, 0), Some((40, 60)));
+        assert_eq!(buffer_range(100, 100, 0), Some((100, 0)));
+        assert_eq!(buffer_range(0, 0, 0), Some((0, 0)));
+    }
+
+    #[test]
+    fn a_range_must_be_inside_the_buffer() {
+        assert_eq!(buffer_range(100, 40, 60), Some((40, 60)));
+        assert_eq!(buffer_range(100, 40, 61), None);
+        assert_eq!(buffer_range(100, 101, 0), None);
+        assert_eq!(buffer_range(100, 101, 1), None);
+        assert_eq!(buffer_range(u64::MAX, 2, u64::MAX), None); // offset + size overflows
+    }
+
+    #[test]
+    fn a_buffer_write_is_whole_words_inside_the_buffer() {
+        assert!(buffer_write_fits(64, 0, 64));
+        assert!(buffer_write_fits(64, 60, 4));
+        assert!(buffer_write_fits(64, 64, 0));
+        assert!(!buffer_write_fits(64, 60, 8)); // past the end
+        assert!(!buffer_write_fits(64, 0, 6)); // not a multiple of 4: the browser would throw
+        assert!(!buffer_write_fits(64, 2, 4));
+        assert!(!buffer_write_fits(64, u64::MAX - 3, 4));
+    }
+
+    fn write(size: [u32; 3], bytes_per_row: u32, rows_per_image: u32) -> TextureWrite {
+        TextureWrite {
+            mip: 0,
+            origin: [0; 3],
+            size,
+            bytes_per_row,
+            rows_per_image,
+        }
+    }
+
+    #[test]
+    fn a_texture_write_needs_every_row_but_only_the_texels_of_the_last() {
+        // 3 x 2 texels of 4 bytes, rows 16 bytes apart: one whole row, then 12 bytes
+        assert!(texture_write_fits(4, &write([3, 2, 1], 16, 2), 28));
+        assert!(!texture_write_fits(4, &write([3, 2, 1], 16, 2), 27));
+        // two layers: one whole image of 2 rows, one whole row, then 12 bytes
+        assert!(texture_write_fits(4, &write([3, 2, 2], 16, 2), 60));
+        assert!(!texture_write_fits(4, &write([3, 2, 2], 16, 2), 59));
+        // one row needs no stride
+        assert!(texture_write_fits(4, &write([3, 1, 1], 0, 0), 12));
+        assert!(!texture_write_fits(4, &write([3, 1, 1], 0, 0), 11));
+    }
+
+    #[test]
+    fn a_stride_shorter_than_a_row_or_an_image_shorter_than_its_rows_is_refused() {
+        assert!(!texture_write_fits(4, &write([3, 2, 1], 8, 2), 1024));
+        assert!(!texture_write_fits(4, &write([3, 2, 2], 16, 1), 1024));
+        assert!(!texture_write_fits(4, &write([3, 1, 2], 8, 1), 1024));
+    }
+
+    #[test]
+    fn an_empty_write_needs_no_bytes() {
+        assert!(texture_write_fits(4, &write([0, 2, 1], 0, 0), 0));
+        assert!(texture_write_fits(4, &write([3, 0, 1], 0, 0), 0));
+        assert!(texture_write_fits(4, &write([3, 2, 0], 0, 0), 0));
+    }
+
+    #[test]
+    fn the_largest_write_does_not_overflow() {
+        let all = u32::MAX;
+        assert!(!texture_write_fits(
+            1,
+            &write([all, all, all], all, all),
+            usize::MAX
+        ));
+    }
+}

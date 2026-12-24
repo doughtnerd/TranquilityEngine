@@ -1,0 +1,1141 @@
+//! [`WgpuDevice`]: the device interface on wgpu's `webgpu` backend (wasm32).
+//!
+//! Every object is kept in a [`Pool`] and named by its id. wgpu's web backend frees nothing when one of its objects
+//! is dropped (the browser's garbage collector does), so what holds GPU memory is destroyed by name: a buffer or a
+//! texture this device made, when it is destroyed through the interface or when the device is dropped. A texture that
+//! was imported is never destroyed here; it belongs to whoever made it.
+//!
+//! Nothing here blocks. A pipeline is made with `createRenderPipelineAsync`; its future is spawned on the page's
+//! microtask queue and leaves the result in an inbox that [`Device::poll`] empties.
+
+use core::any::Any;
+use core::num::NonZeroU64;
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use render_device::{
+    buffer_usage, shader_stage, texture_usage, AddressMode, BindGroupDesc, BindGroupId,
+    BindGroupLayoutDesc, BindGroupLayoutId, BindingResource, BindingType, Blend, BlendFactor,
+    BufferDesc, BufferId, Caps, ColorLoad, CompareFunction, CullMode, DepthLoad, Device,
+    DeviceError, DeviceResult, EncoderId, FilterMode, FrontFace, IndexFormat, PassCommand,
+    PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc,
+    SamplerId, ShaderDesc, ShaderId, TextureAspect, TextureDesc, TextureDimension, TextureFormat,
+    TextureId, TextureSampleType, TextureViewDesc, TextureViewDimension, TextureViewId,
+    TextureWrite, Timestamp, Topology, VertexFormat, VertexStep,
+};
+use wasm_bindgen::{JsCast, JsValue};
+
+use crate::checks;
+use crate::pool::Pool;
+
+/// The most slots [`Device::texture_import`] takes: a seam has a handful (the cascade atlas, a depth target).
+const IMPORT_SLOTS: usize = 256;
+/// The most colour targets of a pass (WebGPU's `maxColorAttachments` is 8 on every device).
+const COLOR_TARGETS: usize = 8;
+
+struct Texture {
+    texture: wgpu::Texture,
+    format: TextureFormat,
+    /// Made by something else and imported: never destroyed here.
+    imported: bool,
+}
+
+struct View {
+    view: wgpu::TextureView,
+    /// The id of the texture it shows. The view is dead once that id is (the texture was destroyed, or the slot it
+    /// was imported into took another).
+    texture: u32,
+}
+
+enum Pipeline {
+    Pending,
+    Ready(wgpu::RenderPipeline),
+    /// With what the browser said.
+    Failed(String),
+}
+
+/// Pipelines whose creation has finished since the last [`Device::poll`]: the id and what became of it.
+type Finished = Rc<RefCell<Vec<(u32, Result<wgpu::RenderPipeline, String>)>>>;
+
+/// The host's GPU device and its queue behind [`Device`]. Made by [`crate::web::attach`].
+pub struct WgpuDevice {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    caps: Caps,
+    /// Set by the browser's `device.lost`.
+    lost: Arc<AtomicBool>,
+    buffers: Pool<wgpu::Buffer>,
+    textures: Pool<Texture>,
+    views: Pool<View>,
+    /// The texture id each import slot holds, 0 for none.
+    slots: Vec<u32>,
+    samplers: Pool<wgpu::Sampler>,
+    shaders: Pool<wgpu::ShaderModule>,
+    layouts: Pool<wgpu::BindGroupLayout>,
+    groups: Pool<wgpu::BindGroup>,
+    pipelines: Pool<Pipeline>,
+    finished: Finished,
+    encoders: Pool<wgpu::CommandEncoder>,
+}
+
+impl core::fmt::Debug for WgpuDevice {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("WgpuDevice")
+            .field("caps", &self.caps)
+            .field("lost", &self.is_lost())
+            .field("buffers", &self.buffers)
+            .field("textures", &self.textures)
+            .field("pipelines", &self.pipelines)
+            .finish_non_exhaustive()
+    }
+}
+
+impl WgpuDevice {
+    /// The backend on a device and queue wgpu has wrapped.
+    pub(crate) fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        let limits = device.limits();
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&lost);
+        device
+            .set_device_lost_callback(move |_reason, _message| flag.store(true, Ordering::Relaxed));
+        WgpuDevice {
+            device,
+            queue,
+            caps: Caps {
+                timestamps: false,
+                max_texture_size: limits.max_texture_dimension_2d,
+                max_array_layers: limits.max_texture_array_layers,
+            },
+            lost,
+            buffers: Pool::default(),
+            textures: Pool::default(),
+            views: Pool::default(),
+            slots: Vec::new(),
+            samplers: Pool::default(),
+            shaders: Pool::default(),
+            layouts: Pool::default(),
+            groups: Pool::default(),
+            pipelines: Pool::default(),
+            finished: Rc::default(),
+            encoders: Pool::default(),
+        }
+    }
+
+    /// Whether the browser has said the GPU device is lost. From then on every call that would use it is refused
+    /// with [`DeviceError::Lost`], and the host attaches a new device (architecture.md section 3.4).
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    /// What the browser said when `pipeline` became [`PipelineState::Failed`], for the error ring.
+    pub fn pipeline_error(&self, pipeline: PipelineId) -> Option<&str> {
+        match self.pipelines.get(pipeline.0) {
+            Some(Pipeline::Failed(message)) => Some(message),
+            _ => None,
+        }
+    }
+
+    fn alive(&self) -> DeviceResult<()> {
+        if self.is_lost() {
+            Err(DeviceError::Lost)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Drop for WgpuDevice {
+    fn drop(&mut self) {
+        for buffer in self.buffers.drain() {
+            buffer.destroy();
+        }
+        for texture in self.textures.drain() {
+            if !texture.imported {
+                texture.texture.destroy();
+            }
+        }
+    }
+}
+
+/// `None` for an empty label, so the browser's own default shows.
+fn label(text: &str) -> Option<&str> {
+    (!text.is_empty()).then_some(text)
+}
+
+fn format(format: TextureFormat) -> DeviceResult<wgpu::TextureFormat> {
+    Ok(match format {
+        TextureFormat::R8Unorm => wgpu::TextureFormat::R8Unorm,
+        TextureFormat::Rgba8Unorm => wgpu::TextureFormat::Rgba8Unorm,
+        TextureFormat::Rgba8UnormSrgb => wgpu::TextureFormat::Rgba8UnormSrgb,
+        TextureFormat::Bgra8Unorm => wgpu::TextureFormat::Bgra8Unorm,
+        TextureFormat::Bgra8UnormSrgb => wgpu::TextureFormat::Bgra8UnormSrgb,
+        TextureFormat::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
+        TextureFormat::R32Float => wgpu::TextureFormat::R32Float,
+        TextureFormat::Depth16Unorm => wgpu::TextureFormat::Depth16Unorm,
+        TextureFormat::Depth24Plus => wgpu::TextureFormat::Depth24Plus,
+        TextureFormat::Depth24PlusStencil8 => wgpu::TextureFormat::Depth24PlusStencil8,
+        TextureFormat::Depth32Float => wgpu::TextureFormat::Depth32Float,
+        // `TextureFormat` is non-exhaustive: a format added to the interface is refused until it is mapped here.
+        _ => return Err(DeviceError::BadDescriptor),
+    })
+}
+
+/// The interface's texture uses are WebGPU's bits, and so are wgpu's for these five.
+fn texture_usages(bits: u32) -> wgpu::TextureUsages {
+    const KNOWN: u32 = texture_usage::COPY_SRC
+        | texture_usage::COPY_DST
+        | texture_usage::TEXTURE_BINDING
+        | texture_usage::STORAGE_BINDING
+        | texture_usage::RENDER_ATTACHMENT;
+    wgpu::TextureUsages::from_bits_truncate(bits & KNOWN)
+}
+
+fn buffer_usages(bits: u32) -> wgpu::BufferUsages {
+    let mut usages = wgpu::BufferUsages::empty();
+    for (bit, usage) in [
+        (buffer_usage::COPY_SRC, wgpu::BufferUsages::COPY_SRC),
+        (buffer_usage::COPY_DST, wgpu::BufferUsages::COPY_DST),
+        (buffer_usage::INDEX, wgpu::BufferUsages::INDEX),
+        (buffer_usage::VERTEX, wgpu::BufferUsages::VERTEX),
+        (buffer_usage::UNIFORM, wgpu::BufferUsages::UNIFORM),
+        (buffer_usage::STORAGE, wgpu::BufferUsages::STORAGE),
+        (buffer_usage::INDIRECT, wgpu::BufferUsages::INDIRECT),
+    ] {
+        if bits & bit != 0 {
+            usages.insert(usage);
+        }
+    }
+    usages
+}
+
+fn shader_stages(bits: u32) -> wgpu::ShaderStages {
+    let mut stages = wgpu::ShaderStages::empty();
+    for (bit, stage) in [
+        (shader_stage::VERTEX, wgpu::ShaderStages::VERTEX),
+        (shader_stage::FRAGMENT, wgpu::ShaderStages::FRAGMENT),
+        (shader_stage::COMPUTE, wgpu::ShaderStages::COMPUTE),
+    ] {
+        if bits & bit != 0 {
+            stages.insert(stage);
+        }
+    }
+    stages
+}
+
+fn view_dimension(dimension: TextureViewDimension) -> wgpu::TextureViewDimension {
+    match dimension {
+        TextureViewDimension::D2 => wgpu::TextureViewDimension::D2,
+        TextureViewDimension::D2Array => wgpu::TextureViewDimension::D2Array,
+        TextureViewDimension::Cube => wgpu::TextureViewDimension::Cube,
+        TextureViewDimension::CubeArray => wgpu::TextureViewDimension::CubeArray,
+        TextureViewDimension::D3 => wgpu::TextureViewDimension::D3,
+    }
+}
+
+fn aspect(aspect: TextureAspect) -> wgpu::TextureAspect {
+    match aspect {
+        TextureAspect::All => wgpu::TextureAspect::All,
+        TextureAspect::DepthOnly => wgpu::TextureAspect::DepthOnly,
+        TextureAspect::StencilOnly => wgpu::TextureAspect::StencilOnly,
+    }
+}
+
+fn address(mode: AddressMode) -> wgpu::AddressMode {
+    match mode {
+        AddressMode::ClampToEdge => wgpu::AddressMode::ClampToEdge,
+        AddressMode::Repeat => wgpu::AddressMode::Repeat,
+        AddressMode::MirrorRepeat => wgpu::AddressMode::MirrorRepeat,
+    }
+}
+
+fn filter(mode: FilterMode) -> wgpu::FilterMode {
+    match mode {
+        FilterMode::Nearest => wgpu::FilterMode::Nearest,
+        FilterMode::Linear => wgpu::FilterMode::Linear,
+    }
+}
+
+fn mip_filter(mode: FilterMode) -> wgpu::MipmapFilterMode {
+    match mode {
+        FilterMode::Nearest => wgpu::MipmapFilterMode::Nearest,
+        FilterMode::Linear => wgpu::MipmapFilterMode::Linear,
+    }
+}
+
+fn compare(function: CompareFunction) -> wgpu::CompareFunction {
+    match function {
+        CompareFunction::Never => wgpu::CompareFunction::Never,
+        CompareFunction::Less => wgpu::CompareFunction::Less,
+        CompareFunction::Equal => wgpu::CompareFunction::Equal,
+        CompareFunction::LessEqual => wgpu::CompareFunction::LessEqual,
+        CompareFunction::Greater => wgpu::CompareFunction::Greater,
+        CompareFunction::NotEqual => wgpu::CompareFunction::NotEqual,
+        CompareFunction::GreaterEqual => wgpu::CompareFunction::GreaterEqual,
+        CompareFunction::Always => wgpu::CompareFunction::Always,
+    }
+}
+
+fn binding_type(ty: BindingType) -> wgpu::BindingType {
+    match ty {
+        BindingType::UniformBuffer {
+            dynamic_offset,
+            min_size,
+        } => wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: dynamic_offset,
+            min_binding_size: NonZeroU64::new(min_size),
+        },
+        BindingType::StorageBuffer {
+            read_only,
+            dynamic_offset,
+            min_size,
+        } => wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: dynamic_offset,
+            min_binding_size: NonZeroU64::new(min_size),
+        },
+        BindingType::Sampler(kind) => wgpu::BindingType::Sampler(match kind {
+            SamplerBinding::Filtering => wgpu::SamplerBindingType::Filtering,
+            SamplerBinding::NonFiltering => wgpu::SamplerBindingType::NonFiltering,
+            SamplerBinding::Comparison => wgpu::SamplerBindingType::Comparison,
+        }),
+        BindingType::Texture {
+            sample,
+            dimension,
+            multisampled,
+        } => wgpu::BindingType::Texture {
+            sample_type: match sample {
+                TextureSampleType::Float { filterable } => {
+                    wgpu::TextureSampleType::Float { filterable }
+                }
+                TextureSampleType::Depth => wgpu::TextureSampleType::Depth,
+                TextureSampleType::Uint => wgpu::TextureSampleType::Uint,
+                TextureSampleType::Sint => wgpu::TextureSampleType::Sint,
+            },
+            view_dimension: view_dimension(dimension),
+            multisampled,
+        },
+    }
+}
+
+fn vertex_format(format: VertexFormat) -> wgpu::VertexFormat {
+    match format {
+        VertexFormat::Float32 => wgpu::VertexFormat::Float32,
+        VertexFormat::Float32x2 => wgpu::VertexFormat::Float32x2,
+        VertexFormat::Float32x3 => wgpu::VertexFormat::Float32x3,
+        VertexFormat::Float32x4 => wgpu::VertexFormat::Float32x4,
+        VertexFormat::Uint32 => wgpu::VertexFormat::Uint32,
+        VertexFormat::Uint16x2 => wgpu::VertexFormat::Uint16x2,
+        VertexFormat::Uint16x4 => wgpu::VertexFormat::Uint16x4,
+        VertexFormat::Unorm8x4 => wgpu::VertexFormat::Unorm8x4,
+        VertexFormat::Snorm16x4 => wgpu::VertexFormat::Snorm16x4,
+    }
+}
+
+fn blend_factor(factor: BlendFactor) -> wgpu::BlendFactor {
+    match factor {
+        BlendFactor::Zero => wgpu::BlendFactor::Zero,
+        BlendFactor::One => wgpu::BlendFactor::One,
+        BlendFactor::SrcAlpha => wgpu::BlendFactor::SrcAlpha,
+        BlendFactor::OneMinusSrcAlpha => wgpu::BlendFactor::OneMinusSrcAlpha,
+        BlendFactor::DstAlpha => wgpu::BlendFactor::DstAlpha,
+        BlendFactor::OneMinusDstAlpha => wgpu::BlendFactor::OneMinusDstAlpha,
+    }
+}
+
+fn blend(blend: Blend) -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: blend_factor(blend.color_src),
+            dst_factor: blend_factor(blend.color_dst),
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: blend_factor(blend.alpha_src),
+            dst_factor: blend_factor(blend.alpha_dst),
+            operation: wgpu::BlendOperation::Add,
+        },
+    }
+}
+
+fn store(store: bool) -> wgpu::StoreOp {
+    if store {
+        wgpu::StoreOp::Store
+    } else {
+        wgpu::StoreOp::Discard
+    }
+}
+
+/// A property of a `GPUTexture` that wgpu's bindings give as an enum this crate can't name: its text.
+fn text_of(texture: &JsValue, property: &str) -> Option<String> {
+    js_sys::Reflect::get(texture, &JsValue::from_str(property))
+        .ok()?
+        .as_string()
+}
+
+/// The view `id` names, if it and the texture it shows are alive, with that texture.
+fn live_view<'a>(
+    views: &'a Pool<View>,
+    textures: &'a Pool<Texture>,
+    id: TextureViewId,
+) -> DeviceResult<(&'a wgpu::TextureView, &'a Texture)> {
+    let view = views.get(id.0).ok_or(DeviceError::BadHandle)?;
+    let texture = textures.get(view.texture).ok_or(DeviceError::BadHandle)?;
+    Ok((&view.view, texture))
+}
+
+impl WgpuDevice {
+    /// Whether every id `command` names can be used in a pass, and every range it gives is inside its buffer.
+    fn check(&self, command: &PassCommand, dynamic_offsets: &[u32]) -> DeviceResult<()> {
+        match *command {
+            PassCommand::SetPipeline(pipeline) => match self.pipelines.get(pipeline.0) {
+                Some(Pipeline::Ready(_)) => Ok(()),
+                _ => Err(DeviceError::BadHandle),
+            },
+            PassCommand::SetBindGroup {
+                group,
+                offset_first,
+                offset_count,
+                ..
+            } => {
+                self.groups.get(group.0).ok_or(DeviceError::BadHandle)?;
+                let end = u64::from(offset_first) + u64::from(offset_count);
+                if end > dynamic_offsets.len() as u64 {
+                    return Err(DeviceError::BadDescriptor);
+                }
+                Ok(())
+            }
+            PassCommand::SetVertexBuffer {
+                buffer,
+                offset,
+                size,
+                ..
+            }
+            | PassCommand::SetIndexBuffer {
+                buffer,
+                offset,
+                size,
+                ..
+            } => {
+                let buffer = self.buffers.get(buffer.0).ok_or(DeviceError::BadHandle)?;
+                checks::buffer_range(buffer.size(), offset, size)
+                    .map(|_| ())
+                    .ok_or(DeviceError::BadDescriptor)
+            }
+            PassCommand::SetViewport { .. }
+            | PassCommand::SetScissor { .. }
+            | PassCommand::Draw { .. }
+            | PassCommand::DrawIndexed { .. } => Ok(()),
+        }
+    }
+}
+
+impl Device for WgpuDevice {
+    fn caps(&self) -> Caps {
+        self.caps
+    }
+
+    fn poll(&mut self) {
+        // wgpu's own poll does nothing on the web: the browser runs the device. What has finished is in the inbox.
+        let finished = core::mem::take(&mut *self.finished.borrow_mut());
+        for (id, result) in finished {
+            // A pipeline destroyed while it was being made has no entry to fill.
+            if let Some(pipeline) = self.pipelines.get_mut(id) {
+                *pipeline = match result {
+                    Ok(made) => Pipeline::Ready(made),
+                    Err(message) => Pipeline::Failed(message),
+                };
+            }
+        }
+    }
+
+    fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
+        self.alive()?;
+        if desc.size == 0 {
+            return Err(DeviceError::BadDescriptor);
+        }
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: label(desc.label),
+            size: desc.size,
+            usage: buffer_usages(desc.usage),
+            mapped_at_creation: false,
+        });
+        match self.buffers.insert(buffer) {
+            Some(id) => Ok(BufferId(id)),
+            None => Err(DeviceError::OutOfMemory),
+        }
+    }
+
+    fn buffer_write(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> DeviceResult<()> {
+        self.alive()?;
+        let buffer = self.buffers.get(buffer.0).ok_or(DeviceError::BadHandle)?;
+        if !checks::buffer_write_fits(buffer.size(), offset, data.len()) {
+            return Err(DeviceError::BadDescriptor);
+        }
+        self.queue.write_buffer(buffer, offset, data);
+        Ok(())
+    }
+
+    fn buffer_destroy(&mut self, buffer: BufferId) {
+        if let Some(buffer) = self.buffers.remove(buffer.0) {
+            buffer.destroy();
+        }
+    }
+
+    fn texture_create(&mut self, desc: &TextureDesc<'_>) -> DeviceResult<TextureId> {
+        self.alive()?;
+        if desc.width == 0 || desc.height == 0 || desc.depth_or_layers == 0 || desc.mip_levels == 0
+        {
+            return Err(DeviceError::BadDescriptor);
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: label(desc.label),
+            size: wgpu::Extent3d {
+                width: desc.width,
+                height: desc.height,
+                depth_or_array_layers: desc.depth_or_layers,
+            },
+            mip_level_count: desc.mip_levels,
+            sample_count: desc.samples.max(1),
+            dimension: match desc.dimension {
+                TextureDimension::D2 => wgpu::TextureDimension::D2,
+                TextureDimension::D3 => wgpu::TextureDimension::D3,
+            },
+            format: format(desc.format)?,
+            usage: texture_usages(desc.usage),
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let entry = Texture {
+            texture,
+            format: desc.format,
+            imported: false,
+        };
+        match self.textures.insert(entry) {
+            Some(id) => Ok(TextureId(id)),
+            None => Err(DeviceError::OutOfMemory),
+        }
+    }
+
+    fn texture_write(
+        &mut self,
+        texture: TextureId,
+        write: &TextureWrite,
+        data: &[u8],
+    ) -> DeviceResult<()> {
+        self.alive()?;
+        let texture = self.textures.get(texture.0).ok_or(DeviceError::BadHandle)?;
+        let texel = checks::texel_bytes(texture.format).ok_or(DeviceError::BadDescriptor)?;
+        if !checks::texture_write_fits(texel, write, data.len()) {
+            return Err(DeviceError::BadDescriptor);
+        }
+        let [x, y, z] = write.origin;
+        let [width, height, depth_or_array_layers] = write.size;
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture.texture,
+                mip_level: write.mip,
+                origin: wgpu::Origin3d { x, y, z },
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: (write.bytes_per_row != 0).then_some(write.bytes_per_row),
+                rows_per_image: (write.rows_per_image != 0).then_some(write.rows_per_image),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers,
+            },
+        );
+        Ok(())
+    }
+
+    fn texture_view_create(
+        &mut self,
+        texture: TextureId,
+        desc: &TextureViewDesc<'_>,
+    ) -> DeviceResult<TextureViewId> {
+        self.alive()?;
+        let entry = self.textures.get(texture.0).ok_or(DeviceError::BadHandle)?;
+        let view = entry.texture.create_view(&wgpu::TextureViewDescriptor {
+            label: label(desc.label),
+            dimension: Some(view_dimension(desc.dimension)),
+            aspect: aspect(desc.aspect),
+            base_mip_level: desc.base_mip,
+            mip_level_count: (desc.mip_count != 0).then_some(desc.mip_count),
+            base_array_layer: desc.base_layer,
+            array_layer_count: (desc.layer_count != 0).then_some(desc.layer_count),
+            ..Default::default()
+        });
+        let entry = View {
+            view,
+            texture: texture.0,
+        };
+        match self.views.insert(entry) {
+            Some(id) => Ok(TextureViewId(id)),
+            None => Err(DeviceError::OutOfMemory),
+        }
+    }
+
+    /// `source` is a `JsValue` holding a `GPUTexture` of the attached device. What the texture is (its size,
+    /// format, mip levels, samples and uses) is read from it; a `desc` gives only a label for it here.
+    fn texture_import(
+        &mut self,
+        slot: u32,
+        source: &dyn Any,
+        _desc: Option<&TextureDesc<'_>>,
+    ) -> DeviceResult<TextureId> {
+        self.alive()?;
+        let slot = slot as usize;
+        if slot >= IMPORT_SLOTS {
+            return Err(DeviceError::BadDescriptor);
+        }
+        let source = source
+            .downcast_ref::<JsValue>()
+            .ok_or(DeviceError::BadDescriptor)?;
+        // An `instanceof GPUTexture` check: anything else is refused before wgpu is given it.
+        let handle = source
+            .dyn_ref::<wgpu::webgpu::GpuTexture>()
+            .ok_or(DeviceError::BadDescriptor)?;
+        let named = text_of(source, "format")
+            .as_deref()
+            .and_then(checks::format_named)
+            .ok_or(DeviceError::BadDescriptor)?;
+        let dimension = match text_of(source, "dimension").as_deref() {
+            Some("2d") => wgpu::TextureDimension::D2,
+            Some("3d") => wgpu::TextureDimension::D3,
+            _ => return Err(DeviceError::BadDescriptor),
+        };
+        let desc = wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: handle.width(),
+                height: handle.height(),
+                depth_or_array_layers: handle.depth_or_array_layers(),
+            },
+            mip_level_count: handle.mip_level_count(),
+            sample_count: handle.sample_count(),
+            dimension,
+            format: format(named)?,
+            usage: texture_usages(handle.usage()),
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        };
+        let texture = self
+            .device
+            .create_texture_from_webgpu_handle(handle.clone(), &desc, None);
+        let entry = Texture {
+            texture,
+            format: named,
+            imported: true,
+        };
+        let id = self
+            .textures
+            .insert(entry)
+            .ok_or(DeviceError::OutOfMemory)?;
+        if self.slots.len() <= slot {
+            self.slots.resize(slot + 1, 0);
+        }
+        // The texture the slot held is its maker's: only this device's hold on it ends.
+        self.textures.remove(self.slots[slot]);
+        self.slots[slot] = id;
+        Ok(TextureId(id))
+    }
+
+    fn texture_imported(&self, slot: u32) -> Option<TextureId> {
+        match self.slots.get(slot as usize) {
+            Some(&id) if id != 0 => Some(TextureId(id)),
+            _ => None,
+        }
+    }
+
+    fn texture_view_destroy(&mut self, view: TextureViewId) {
+        self.views.remove(view.0);
+    }
+
+    fn texture_destroy(&mut self, texture: TextureId) {
+        let Some(entry) = self.textures.remove(texture.0) else {
+            return;
+        };
+        if entry.imported {
+            for held in &mut self.slots {
+                if *held == texture.0 {
+                    *held = 0;
+                }
+            }
+        } else {
+            entry.texture.destroy();
+        }
+    }
+
+    fn sampler_create(&mut self, desc: &SamplerDesc<'_>) -> DeviceResult<SamplerId> {
+        self.alive()?;
+        let [u, v, w] = desc.address;
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: label(desc.label),
+            address_mode_u: address(u),
+            address_mode_v: address(v),
+            address_mode_w: address(w),
+            mag_filter: filter(desc.mag),
+            min_filter: filter(desc.min),
+            mipmap_filter: mip_filter(desc.mip),
+            lod_min_clamp: desc.lod_min,
+            lod_max_clamp: desc.lod_max,
+            compare: desc.compare.map(compare),
+            anisotropy_clamp: desc.anisotropy.max(1),
+            border_color: None,
+        });
+        match self.samplers.insert(sampler) {
+            Some(id) => Ok(SamplerId(id)),
+            None => Err(DeviceError::OutOfMemory),
+        }
+    }
+
+    fn sampler_destroy(&mut self, sampler: SamplerId) {
+        self.samplers.remove(sampler.0);
+    }
+
+    fn shader_create(&mut self, desc: &ShaderDesc<'_>) -> DeviceResult<ShaderId> {
+        self.alive()?;
+        // The browser compiles the text; what it finds wrong fails the pipelines made of the module.
+        let shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: label(desc.label),
+                source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(desc.wgsl)),
+            });
+        match self.shaders.insert(shader) {
+            Some(id) => Ok(ShaderId(id)),
+            None => Err(DeviceError::OutOfMemory),
+        }
+    }
+
+    fn shader_destroy(&mut self, shader: ShaderId) {
+        self.shaders.remove(shader.0);
+    }
+
+    fn bind_group_layout_create(
+        &mut self,
+        desc: &BindGroupLayoutDesc<'_>,
+    ) -> DeviceResult<BindGroupLayoutId> {
+        self.alive()?;
+        let entries: Vec<wgpu::BindGroupLayoutEntry> = desc
+            .entries
+            .iter()
+            .map(|entry| wgpu::BindGroupLayoutEntry {
+                binding: entry.binding,
+                visibility: shader_stages(entry.visibility),
+                ty: binding_type(entry.ty),
+                count: None,
+            })
+            .collect();
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: label(desc.label),
+                entries: &entries,
+            });
+        match self.layouts.insert(layout) {
+            Some(id) => Ok(BindGroupLayoutId(id)),
+            None => Err(DeviceError::OutOfMemory),
+        }
+    }
+
+    fn bind_group_layout_destroy(&mut self, layout: BindGroupLayoutId) {
+        self.layouts.remove(layout.0);
+    }
+
+    fn bind_group_create(&mut self, desc: &BindGroupDesc<'_>) -> DeviceResult<BindGroupId> {
+        self.alive()?;
+        let layout = self
+            .layouts
+            .get(desc.layout.0)
+            .ok_or(DeviceError::BadHandle)?;
+        let mut entries = Vec::with_capacity(desc.entries.len());
+        for entry in desc.entries {
+            let resource = match entry.resource {
+                BindingResource::Buffer {
+                    buffer,
+                    offset,
+                    size,
+                } => {
+                    let buffer = self.buffers.get(buffer.0).ok_or(DeviceError::BadHandle)?;
+                    let (offset, _) = checks::buffer_range(buffer.size(), offset, size)
+                        .ok_or(DeviceError::BadDescriptor)?;
+                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer,
+                        offset,
+                        // `None`: to the buffer's end, as a size of 0 asks.
+                        size: NonZeroU64::new(size),
+                    })
+                }
+                BindingResource::TextureView(view) => wgpu::BindingResource::TextureView(
+                    live_view(&self.views, &self.textures, view)?.0,
+                ),
+                BindingResource::Sampler(sampler) => wgpu::BindingResource::Sampler(
+                    self.samplers.get(sampler.0).ok_or(DeviceError::BadHandle)?,
+                ),
+            };
+            entries.push(wgpu::BindGroupEntry {
+                binding: entry.binding,
+                resource,
+            });
+        }
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: label(desc.label),
+            layout,
+            entries: &entries,
+        });
+        match self.groups.insert(group) {
+            Some(id) => Ok(BindGroupId(id)),
+            None => Err(DeviceError::OutOfMemory),
+        }
+    }
+
+    fn bind_group_destroy(&mut self, group: BindGroupId) {
+        self.groups.remove(group.0);
+    }
+
+    fn render_pipeline_request(
+        &mut self,
+        desc: &RenderPipelineDesc<'_>,
+    ) -> DeviceResult<PipelineId> {
+        self.alive()?;
+        let shader = self
+            .shaders
+            .get(desc.shader.0)
+            .ok_or(DeviceError::BadHandle)?;
+        let mut group_layouts = Vec::with_capacity(desc.layouts.len());
+        for layout in desc.layouts {
+            group_layouts.push(Some(
+                self.layouts.get(layout.0).ok_or(DeviceError::BadHandle)?,
+            ));
+        }
+        let layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: label(desc.label),
+                bind_group_layouts: &group_layouts,
+                immediate_size: 0,
+            });
+
+        let attributes: Vec<Vec<wgpu::VertexAttribute>> = desc
+            .vertex_buffers
+            .iter()
+            .map(|buffer| {
+                buffer
+                    .attributes
+                    .iter()
+                    .map(|attribute| wgpu::VertexAttribute {
+                        format: vertex_format(attribute.format),
+                        offset: u64::from(attribute.offset),
+                        shader_location: attribute.location,
+                    })
+                    .collect()
+            })
+            .collect();
+        let vertex_buffers: Vec<Option<wgpu::VertexBufferLayout<'_>>> = desc
+            .vertex_buffers
+            .iter()
+            .zip(&attributes)
+            .map(|(buffer, attributes)| {
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: u64::from(buffer.stride),
+                    step_mode: match buffer.step {
+                        VertexStep::Vertex => wgpu::VertexStepMode::Vertex,
+                        VertexStep::Instance => wgpu::VertexStepMode::Instance,
+                    },
+                    attributes,
+                })
+            })
+            .collect();
+        let mut targets = Vec::with_capacity(desc.color_targets.len());
+        for target in desc.color_targets {
+            targets.push(Some(wgpu::ColorTargetState {
+                format: format(target.format)?,
+                blend: target.blend.map(blend),
+                write_mask: wgpu::ColorWrites::from_bits_truncate(target.write_mask),
+            }));
+        }
+        let depth_stencil = match desc.depth {
+            Some(depth) => Some(wgpu::DepthStencilState {
+                format: format(depth.format)?,
+                depth_write_enabled: Some(depth.write),
+                depth_compare: Some(compare(depth.compare)),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: depth.bias,
+                    slope_scale: depth.bias_slope_scale,
+                    clamp: depth.bias_clamp,
+                },
+            }),
+            None => None,
+        };
+
+        // The request is made here (the browser starts on it at once); the future only waits for the answer.
+        let making = self
+            .device
+            .create_render_pipeline_async(&wgpu::RenderPipelineDescriptor {
+                label: label(desc.label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some(desc.vertex_entry),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &vertex_buffers,
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: match desc.topology {
+                        Topology::TriangleList => wgpu::PrimitiveTopology::TriangleList,
+                        Topology::TriangleStrip => wgpu::PrimitiveTopology::TriangleStrip,
+                        Topology::LineList => wgpu::PrimitiveTopology::LineList,
+                        Topology::PointList => wgpu::PrimitiveTopology::PointList,
+                    },
+                    strip_index_format: None,
+                    front_face: match desc.front_face {
+                        FrontFace::Ccw => wgpu::FrontFace::Ccw,
+                        FrontFace::Cw => wgpu::FrontFace::Cw,
+                    },
+                    cull_mode: match desc.cull {
+                        CullMode::None => None,
+                        CullMode::Front => Some(wgpu::Face::Front),
+                        CullMode::Back => Some(wgpu::Face::Back),
+                    },
+                    unclipped_depth: false,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    conservative: false,
+                },
+                depth_stencil,
+                multisample: wgpu::MultisampleState {
+                    count: desc.samples.max(1),
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                fragment: desc.fragment_entry.map(|entry| wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some(entry),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &targets,
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+        let id = self
+            .pipelines
+            .insert(Pipeline::Pending)
+            .ok_or(DeviceError::OutOfMemory)?;
+        let finished = Rc::clone(&self.finished);
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = making.await.map_err(|error| error.to_string());
+            finished.borrow_mut().push((id, result));
+        });
+        Ok(PipelineId(id))
+    }
+
+    fn render_pipeline_state(&self, pipeline: PipelineId) -> PipelineState {
+        match self.pipelines.get(pipeline.0) {
+            Some(Pipeline::Pending) => PipelineState::Pending,
+            Some(Pipeline::Ready(_)) => PipelineState::Ready,
+            Some(Pipeline::Failed(_)) | None => PipelineState::Failed,
+        }
+    }
+
+    fn render_pipeline_destroy(&mut self, pipeline: PipelineId) {
+        self.pipelines.remove(pipeline.0);
+    }
+
+    fn encoder_begin(&mut self, text: &str) -> DeviceResult<EncoderId> {
+        self.alive()?;
+        let encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: label(text) });
+        match self.encoders.insert(encoder) {
+            Some(id) => Ok(EncoderId(id)),
+            None => Err(DeviceError::OutOfMemory),
+        }
+    }
+
+    fn render_pass(
+        &mut self,
+        encoder: EncoderId,
+        desc: &RenderPassDesc<'_>,
+        commands: &[PassCommand],
+        dynamic_offsets: &[u32],
+    ) -> DeviceResult<()> {
+        self.alive()?;
+        // Everything is checked before the pass begins: a refused pass records nothing.
+        if desc.color.len() > COLOR_TARGETS {
+            return Err(DeviceError::BadDescriptor);
+        }
+        for command in commands {
+            self.check(command, dynamic_offsets)?;
+        }
+        let mut color: [Option<wgpu::RenderPassColorAttachment<'_>>; COLOR_TARGETS] =
+            Default::default();
+        for (attachment, target) in color.iter_mut().zip(desc.color) {
+            let (view, _) = live_view(&self.views, &self.textures, target.view)?;
+            *attachment = Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: match target.load {
+                        ColorLoad::Load => wgpu::LoadOp::Load,
+                        ColorLoad::Clear([r, g, b, a]) => {
+                            wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a })
+                        }
+                    },
+                    store: store(target.store),
+                },
+            });
+        }
+        let depth_stencil_attachment = match desc.depth {
+            Some(target) => {
+                let (view, texture) = live_view(&self.views, &self.textures, target.view)?;
+                Some(wgpu::RenderPassDepthStencilAttachment {
+                    view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: match target.load {
+                            DepthLoad::Load => wgpu::LoadOp::Load,
+                            DepthLoad::Clear(depth) => wgpu::LoadOp::Clear(depth),
+                        },
+                        store: store(target.store),
+                    }),
+                    // WebGPU wants the stencil part of a target that has one spoken for: the pass keeps it.
+                    stencil_ops: checks::has_stencil(texture.format).then_some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                })
+            }
+            None => None,
+        };
+        let encoder = self
+            .encoders
+            .get_mut(encoder.0)
+            .ok_or(DeviceError::BadHandle)?;
+
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: label(desc.label),
+            color_attachments: &color[..desc.color.len()],
+            depth_stencil_attachment,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        // `check` passed every command, so each lookup below finds what it names.
+        for command in commands {
+            match *command {
+                PassCommand::SetPipeline(pipeline) => {
+                    if let Some(Pipeline::Ready(pipeline)) = self.pipelines.get(pipeline.0) {
+                        pass.set_pipeline(pipeline);
+                    }
+                }
+                PassCommand::SetBindGroup {
+                    index,
+                    group,
+                    offset_first,
+                    offset_count,
+                } => {
+                    let first = offset_first as usize;
+                    let offsets = &dynamic_offsets[first..first + offset_count as usize];
+                    pass.set_bind_group(index, self.groups.get(group.0), offsets);
+                }
+                PassCommand::SetVertexBuffer {
+                    slot,
+                    buffer,
+                    offset,
+                    size,
+                } => {
+                    if let Some(buffer) = self.buffers.get(buffer.0) {
+                        if let Some((offset, size)) =
+                            checks::buffer_range(buffer.size(), offset, size)
+                        {
+                            pass.set_vertex_buffer(slot, buffer.slice(offset..offset + size));
+                        }
+                    }
+                }
+                PassCommand::SetIndexBuffer {
+                    buffer,
+                    format,
+                    offset,
+                    size,
+                } => {
+                    if let Some(buffer) = self.buffers.get(buffer.0) {
+                        if let Some((offset, size)) =
+                            checks::buffer_range(buffer.size(), offset, size)
+                        {
+                            pass.set_index_buffer(
+                                buffer.slice(offset..offset + size),
+                                match format {
+                                    IndexFormat::Uint16 => wgpu::IndexFormat::Uint16,
+                                    IndexFormat::Uint32 => wgpu::IndexFormat::Uint32,
+                                },
+                            );
+                        }
+                    }
+                }
+                PassCommand::SetViewport {
+                    x,
+                    y,
+                    width,
+                    height,
+                    min_depth,
+                    max_depth,
+                } => pass.set_viewport(x, y, width, height, min_depth, max_depth),
+                PassCommand::SetScissor {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => pass.set_scissor_rect(x, y, width, height),
+                PassCommand::Draw {
+                    first_vertex,
+                    vertex_count,
+                    first_instance,
+                    instance_count,
+                } => pass.draw(
+                    first_vertex..first_vertex.saturating_add(vertex_count),
+                    first_instance..first_instance.saturating_add(instance_count),
+                ),
+                PassCommand::DrawIndexed {
+                    first_index,
+                    index_count,
+                    base_vertex,
+                    first_instance,
+                    instance_count,
+                } => pass.draw_indexed(
+                    first_index..first_index.saturating_add(index_count),
+                    base_vertex,
+                    first_instance..first_instance.saturating_add(instance_count),
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()> {
+        let encoder = self
+            .encoders
+            .remove(encoder.0)
+            .ok_or(DeviceError::BadHandle)?;
+        self.alive()?;
+        self.queue.submit([encoder.finish()]);
+        Ok(())
+    }
+
+    fn frame_end(&mut self) -> DeviceResult<()> {
+        // No surface yet (P8): while Babylon is the host of the frame, it presents.
+        self.alive()
+    }
+
+    fn timestamps_take(&mut self, _out: &mut [Timestamp]) -> usize {
+        0
+    }
+}

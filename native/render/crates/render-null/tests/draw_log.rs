@@ -209,11 +209,17 @@ fn an_imported_texture_is_found_by_its_slot_and_replaced_by_the_next_import() {
         usage: texture_usage::RENDER_ATTACHMENT | texture_usage::TEXTURE_BINDING,
     };
     assert_eq!(device.texture_imported(3), None);
-    let first = device.texture_import(3, &(), &desc).unwrap();
+    let first = device.texture_import(3, &(), Some(&desc)).unwrap();
     assert_eq!(device.texture_imported(3), Some(first));
-    let second = device.texture_import(3, &(), &desc).unwrap();
+    // without a descriptor, as the web boundary imports (ruling R37: the handle says what the texture is)
+    let second = device.texture_import(3, &(), None).unwrap();
     assert_ne!(first, second);
     assert_eq!(device.texture_imported(3), Some(second));
+    // another slot is its own
+    let other = device.texture_import(4, &(), None).unwrap();
+    assert_eq!(device.texture_imported(3), Some(second));
+    assert_eq!(device.texture_imported(4), Some(other));
     device.texture_destroy(second);
     assert_eq!(device.texture_imported(3), None);
+    assert_eq!(device.texture_imported(4), Some(other));
 }

@@ -15,8 +15,8 @@
 //! - **Static dispatch.** The core's functions are generic over `D: Device`; nothing on the per-frame path is a trait
 //!   object.
 //!
-//! **Skeleton (proof task P1): signatures only.** P7a fills the wgpu backend, P8 adds a surface on an
-//! `OffscreenCanvas` and presenting, P7b what the cascade passes need.
+//! **Proof stage.** `render-wgpu` implements this on the web (task P7a); P8 adds a surface on an `OffscreenCanvas` and
+//! presenting, P7b what the cascade passes need beyond it.
 
 #![no_std]
 
@@ -173,7 +173,7 @@ pub enum TextureDimension {
     D3,
 }
 
-/// A texture to make, or the shape of one that is imported ([`Device::texture_import`]).
+/// A texture to make, or the shape of an imported one whose handle can't say it ([`Device::texture_import`]).
 #[derive(Clone, Copy, Debug)]
 pub struct TextureDesc<'a> {
     pub label: &'a str,
@@ -644,18 +644,26 @@ pub trait Device {
     ) -> DeviceResult<TextureViewId>;
     /// Makes `slot` hold a texture that something else created on the same GPU device (architecture.md section 3.2:
     /// the atlas Babylon samples and the core draws into). `source` is the backend's own handle type: the web
-    /// backends take a `GPUTexture` as a `JsValue`, a native backend its platform's texture. `desc` is trusted: it
-    /// must say what the texture is. Importing into a slot that holds a texture replaces it; views made of the old
-    /// one are dead. The host imports only when the texture's identity changed.
+    /// backends take a `GPUTexture` as a `JsValue`, a native backend its platform's texture.
+    ///
+    /// `desc` says what the texture is where the handle can't (ruling R37): `None` on the web, where the backend
+    /// reads the size, format and usage from the `GPUTexture` itself; `Some` at a native boundary, where it is
+    /// trusted. A backend that needs the one it was not given refuses with [`DeviceError::BadDescriptor`], as it
+    /// does for a format the core has no name for.
+    ///
+    /// Importing into a slot that holds a texture replaces it: the old id and the views made of it are dead. The
+    /// backend never destroys an imported texture; it belongs to whoever made it. The host imports only when the
+    /// texture's identity changed.
     fn texture_import(
         &mut self,
         slot: u32,
         source: &dyn Any,
-        desc: &TextureDesc<'_>,
+        desc: Option<&TextureDesc<'_>>,
     ) -> DeviceResult<TextureId>;
     /// The texture `slot` holds, or `None`.
     fn texture_imported(&self, slot: u32) -> Option<TextureId>;
     fn texture_view_destroy(&mut self, view: TextureViewId);
+    /// Destroys a texture the device made. For an imported one, only the slot's hold on it ends.
     fn texture_destroy(&mut self, texture: TextureId);
 
     // Samplers.
