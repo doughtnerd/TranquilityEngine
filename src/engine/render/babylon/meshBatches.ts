@@ -33,7 +33,7 @@
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
-import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Sink } from "./refill";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
@@ -165,9 +165,33 @@ interface InstanceBatch {
   emptySince: number;
 }
 
-/** One pass's source mesh of a thin batch. */
-interface ThinPass {
+/**
+ * One pass's source mesh of a thin batch. It draws what the feature lists in the pass (`list`) and, while the render
+ * core lists the frame (ADR 0827), the batch's range of the core's lists in the pass: one mesh for both, so its
+ * material state, draw stamps, replay records and the expander's claim are the same whoever listed its instances.
+ */
+interface ThinPass extends CorePass {
+  gone: boolean;
+  stale: boolean;
+  readonly batch: ThinBatch;
+  readonly key: PassKey;
   readonly source: Mesh;
+  /**
+   * The entries of the core's range, which come first in the buffers (the feature's own follow from entry `core`);
+   * in a pass the GPU culls, where the buffers hold one instance, how many instances the core's range has there.
+   */
+  core: number;
+  /** In a pass the GPU culls: the core's entries' numbers among the GPU's instances, in the range's order; else null. */
+  readonly coreInstances: number[] | null;
+  /** In a pass the GPU culls: whether the pass's view sees one of the core's entries (`MeshBatches.seeCore`). */
+  coreSeen: boolean;
+  /** Whether the core's feed asked for it (`MeshBatches.corePass`): its batch is kept while it is. */
+  fed: boolean;
+  /** The casters' pass: what the expander needs of the core's entries, by entry; null until the core lists one. */
+  cast: CoreCasters | null;
+  /** Its buffers, or its previous matrices' one, are new since Babylon was last told (`makeRoom`). */
+  regrown: boolean;
+  rebound: boolean;
   buffer: Float32Array;
   /** Last frame's matrices, once something draws motion vectors (`scene.needsPreviousWorldMatrices`); else null. */
   previous: Float32Array | null;
@@ -179,7 +203,7 @@ interface ThinPass {
   sts: Float32Array | null;
   /** What it draws, by `ThinDrawable.id`: kept from frame to frame, changed by `add` and `leave`. */
   readonly list: ThinDrawable[];
-  /** Instances uploaded. */
+  /** Instances uploaded (the core's and the feature's); in a pass the GPU culls, not 0 while its view sees one. */
   count: number;
   /** When it last drew (seconds). */
   used: number;
@@ -218,33 +242,62 @@ interface ThinBatch {
   movers: number;
   /** Its per-pass sources (ADR 0542 §3). */
   passes: Map<PassKey, ThinPass>;
-  /** Its per-pass sources the render core's lists fill (ADR 0827, `CorePass`); null until one is made. */
-  core: Map<PassKey, CoreFed> | null;
 }
 
 /**
- * A pass source the render core's lists fill (ADR 0827, the proof's task P5; `coreBatchFeed.ts`): a batch's instances
- * in one pass, a block of the core's instance streams, beside the pass's own source (`ThinPass`), which keeps what
- * the feature lists itself (static blocks). So a source is one's or the other's and never a mix. Whoever fills it
- * keeps the object: `gone` says its source was disposed (ask `MeshBatches.corePass` for another), `stale` that it is
- * to be filled again whatever the core says of its range (it is new, or the passes started or stopped carrying last
- * frame's matrices).
+ * A batch's pass source as the render core's feed holds it (ADR 0827, the proof's task P5; `coreBatchFeed.ts`): the
+ * same source the feature's own lists fill (`MeshBatches.add`), so a pass has one mesh for a batch whoever listed its
+ * instances. The core's range is a block of the core's instance streams at the front of the source's buffers, and
+ * what the feature lists itself (static blocks) follows it. Whoever fills it keeps the object: `gone` says the source
+ * was disposed (ask `MeshBatches.corePass` for another), `stale` that the range is to be given again whatever the
+ * core says of it (the source is new to the feed, or the passes started or stopped carrying last frame's matrices).
  */
 export interface CorePass {
   readonly gone: boolean;
   readonly stale: boolean;
 }
 
-/** A `CorePass` as the batches keep it. */
-interface CoreFed {
-  gone: boolean;
-  stale: boolean;
-  readonly batch: ThinBatch;
-  readonly key: PassKey;
-  /** Its source and buffers, as a pass's own; `list` and `held` stay empty. */
-  readonly pass: ThinPass;
-  /** In a pass the GPU culls: its instances' numbers there, in the range's order. */
-  readonly instances: number[];
+/**
+ * The casters the render core lists in a batch's casters pass (ADR 0827): what a `ThinDrawable` keeps of a caster the
+ * feature lists itself, in columns by the entry's place in the pass's buffers, so the expander treats both alike
+ * (which cascade or face a caster reaches, whether it stands still, where still ones changed, whether it casts
+ * through clusters). Worked out again only when the core says the range changed (`MeshBatches.fillCore`), by drawable
+ * row; a frame whose range did not change reads none of it unless a caster is still settling.
+ */
+interface CoreCasters {
+  n: number;
+  /** By entry: its drawable row, and its number among the shadow casters (`CasterScene`). */
+  row: Uint32Array;
+  slot: Int32Array;
+  /** The frame it last moved in (-1: it has not), and the frames it has to stand still to count as still. */
+  movedAt: Int32Array;
+  settle: Int32Array;
+  /** `CAST_STILL` or `CAST_MOVING` once looked at (`MeshBatches.settle`), and `CAST_CLUSTERED`. */
+  state: Uint8Array;
+  /** Its number among the GPU's instances once a cascade the GPU culls draws the batch (`onGpu`), else -1. */
+  gpu: Int32Array;
+  /** World boxes, six numbers each: where it is, and where it stood when it was last found still. */
+  box: Float32Array;
+  stood: Float32Array;
+  onGpu: boolean;
+  /** How many of them move. */
+  movers: number;
+}
+
+const CAST_STILL = 1, CAST_MOVING = 2, CAST_CLUSTERED = 4, CAST_HOW = CAST_STILL | CAST_MOVING;
+
+function coreCasters(room: number): CoreCasters {
+  return { n: 0, row: new Uint32Array(room), slot: new Int32Array(room), movedAt: new Int32Array(room), settle: new Int32Array(room), state: new Uint8Array(room), gpu: new Int32Array(room), box: new Float32Array(room * 6), stood: new Float32Array(room * 6), onGpu: false, movers: 0 };
+}
+
+/** Whether a cascade drawing `which` casters (leaving out those drawn through clusters when `clustered`) draws a core caster in `state`. */
+function wantedState(state: number, clustered: boolean, which: Casters): boolean {
+  return !(clustered && (state & CAST_CLUSTERED) !== 0) && (which === "all" || (state & CAST_HOW) === (which === "still" ? CAST_STILL : CAST_MOVING));
+}
+
+function sameRun(a: ArrayLike<number>, ao: number, b: ArrayLike<number>, bo: number, n: number): boolean {
+  for (let i = 0; i < n; i++) if (a[ao + i] !== b[bo + i]) return false;
+  return true;
 }
 
 /**
@@ -555,13 +608,30 @@ export class MeshBatches implements CascadeExpander {
   private drawing: Map<PassKey, AbstractMesh[]> | null = null;
   /** Whether the core's passes carry last frame's matrices (`beginCore`). */
   private coreVelocity = false;
-  /** One instance of a core pass the GPU culls, on its way there (`fillCulled`). */
+  /** One instance of the core's on its way to the GPU's instances (`fillCulled`, `castersToGpu`). */
   private readonly coreWorld = new Float32Array(16);
   private readonly corePrevious = new Float32Array(16);
   private readonly coreSt = new Float32Array(4);
   private readonly coreBox = new Float32Array(6);
-  private readonly coreLow = new Vector3();
-  private readonly coreHigh = new Vector3();
+  /** The casters' passes with casters the core lists; those with one that may still be settling; those with movers. */
+  private readonly coreCasting = new Set<ThinPass>();
+  private readonly coreStirred = new Set<ThinPass>();
+  private readonly coreMovers = new Set<ThinPass>();
+  /** `castCore`'s: the columns it fills, swapped with the pass's; and, by drawable row, a caster's entry before plus one. */
+  private castSpare = coreCasters(16);
+  private rowAt = new Int32Array(0);
+  /** A cascade's choice among the core's casters (`pick`): their entries. */
+  private readonly picks: number[] = [];
+  /**
+   * By drawable row, the frame its instance last cast through clusters (`castThroughClusters`); how many did in this
+   * frame and in the one before; and two numbers that differ while the core's casters have not been told (`settle`).
+   */
+  private clusterCastAt = new Int32Array(0);
+  private clusterCasts = 0;
+  private clusterCastsWere = 0;
+  private clusterCastsFrame = -1;
+  private clustersChanged = 0;
+  private clustersRead = 0;
 
   constructor(private readonly scene: Scene) {}
 
@@ -715,7 +785,7 @@ export class MeshBatches implements CascadeExpander {
         if (sts) markLightmapSource(source, k.lightmap!, sts);
         source.thinInstanceCount = 0;
         source.setEnabled(false);
-        batch = { kind: "thin", key, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, sts, dirty: true, castShadows: k.castShadows, owner: -1, casters: 0, listed: 0, movers: 0, passes: new Map(), core: null };
+        batch = { kind: "thin", key, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, sts, dirty: true, castShadows: k.castShadows, owner: -1, casters: 0, listed: 0, movers: 0, passes: new Map() };
       } else {
         source.isVisible = false; // only its instances draw
         source.isPickable = false;
@@ -889,14 +959,6 @@ export class MeshBatches implements CascadeExpander {
   private readonly sweepBatch = (b: InstanceBatch | ThinBatch): void => {
     if (b.kind !== "thin") return;
     b.passes.forEach(this.sweepPass);
-    b.core?.forEach(this.sweepCorePass);
-  };
-
-  /** A core pass that drew nothing for a while goes, as a pass's own source does; whoever fills it sees `gone`. */
-  private readonly sweepCorePass = (t: CoreFed, key: PassKey, passes: Map<PassKey, CoreFed>): void => {
-    if (t.pass.count > 0 || this.now - t.pass.used <= PASS_RETAIN_SECONDS) return;
-    this.disposeCorePass(t);
-    passes.delete(key);
   };
 
   private readonly sweepPass = (p: ThinPass, key: PassKey, passes: Map<PassKey, ThinPass>): void => {
@@ -935,12 +997,13 @@ export class MeshBatches implements CascadeExpander {
 
   /** Whether some thin batch has a source for `pass`. */
   private anyPass(pass: PassKey): boolean {
-    for (const b of this.batches.values()) if (b.kind === "thin" && (b.passes.has(pass) || b.core?.has(pass))) return true;
+    for (const b of this.batches.values()) if (b.kind === "thin" && b.passes.has(pass)) return true;
     return false;
   }
 
   /** Sort the casters that stirred into still and moving ones, and note where still ones aren't as they were. */
   private settle(): void {
+    this.settleCore();
     if (!this.stirred.size) return;
     for (const d of this.stirred) {
       const restless = d.movedAt >= 0 && this.frame - d.movedAt < d.settle;
@@ -972,10 +1035,105 @@ export class MeshBatches implements CascadeExpander {
     }
   }
 
-  private noteChange(box: ArrayLike<number>): void {
+  private noteChange(box: ArrayLike<number>, at = 0): void {
     if (this.changed[0] === EVERYWHERE[0]) return;
     if (this.changed.length >= MOST_CHANGES * 6) this.changed = [...EVERYWHERE];
-    else for (let i = 0; i < 6; i++) this.changed.push(box[i]!);
+    else for (let i = 0; i < 6; i++) this.changed.push(box[at + i]!);
+  }
+
+  /**
+   * The same for the casters the core lists (`CoreCasters`): the passes whose range changed, or with a caster that may
+   * still be settling, are read entry by entry; and every one, once, when the set of instances that cast through
+   * clusters changed. A frame in which neither happened reads nothing.
+   */
+  private settleCore(): void {
+    if (this.clusterCastsFrame !== this.frame) {
+      // No instance was said to cast through clusters in this frame.
+      this.clusterCastsFrame = this.frame;
+      this.clusterCastsWere = this.clusterCasts;
+      this.clusterCasts = 0;
+    }
+    if (this.clusterCasts !== this.clusterCastsWere) this.clustersChanged++; // some stopped (one that starts counts itself)
+    if (this.clustersChanged !== this.clustersRead) {
+      this.clustersRead = this.clustersChanged;
+      this.coreCasting.forEach(this.readClusters);
+    }
+    if (this.coreStirred.size) this.coreStirred.forEach(this.settlePass);
+  }
+
+  private readonly readClusters = (p: ThinPass): void => {
+    const c = p.cast!, at = this.clusterCastAt, frame = this.frame, { row, state } = c;
+    let changed = false;
+    for (let j = 0; j < c.n; j++) {
+      const r = row[j]!, on = r < at.length && at[r] === frame ? CAST_CLUSTERED : 0;
+      if ((state[j]! & CAST_CLUSTERED) === on) continue;
+      state[j] = (state[j]! & ~CAST_CLUSTERED) | on;
+      changed = true;
+    }
+    if (!changed) return;
+    // Cascades list their casters again; kept ones redraw where they stand, which the cluster draws note.
+    p.batch.listed++;
+    p.batch.casters++;
+  };
+
+  private readonly settlePass = (p: ThinPass): void => {
+    const c = p.cast!, b = p.batch, frame = this.frame;
+    const { movedAt, settle, state, box, stood } = c;
+    // A fade batch's casters change their dither every frame (ADR 0542 §4): cached cascades draw them as movers.
+    const always = !!b.draw.fade || shadowMoves(b.draw.material);
+    let restless = false, changed = false;
+    for (let j = 0; j < c.n; j++) {
+      const stirring = movedAt[j]! >= 0 && frame - movedAt[j]! < settle[j]!;
+      if (stirring) restless = true;
+      const was = state[j]! & CAST_HOW, casting = stirring || always ? CAST_MOVING : CAST_STILL;
+      if (was === casting && (casting !== CAST_STILL || sameRun(stood, j * 6, box, j * 6, 6))) continue;
+      if (was === CAST_STILL) {
+        this.noteChange(stood, j * 6);
+        if (casting === CAST_MOVING) settle[j] = settleAgain(settle[j]!);
+      }
+      if (casting === CAST_STILL) {
+        for (let a = 0; a < 6; a++) stood[j * 6 + a] = box[j * 6 + a]!;
+        this.noteChange(box, j * 6);
+      }
+      if (was === casting) continue;
+      state[j] = (state[j]! & ~CAST_HOW) | casting;
+      changed = true;
+      const by = was === CAST_MOVING ? -1 : casting === CAST_MOVING ? 1 : 0;
+      c.movers += by;
+      b.movers += by;
+    }
+    if (changed) {
+      b.listed++;
+      b.casters++;
+    }
+    if (!restless) this.coreStirred.delete(p);
+    if (c.movers > 0) this.coreMovers.add(p);
+    else this.coreMovers.delete(p);
+  };
+
+  /**
+   * The mesh feature's, in a frame the core lists: the instance of drawable row `row` casts through clusters into the
+   * sun's cascades in this frame (ADR 0781 §7), so cascades that draw cluster casters leave its classic caster out
+   * (`expand`, as `add`'s `clustered` says of a caster the feature lists). Said again every frame it does: a row that
+   * is not named in a frame does not.
+   */
+  castThroughClusters(row: number): void {
+    const frame = this.frame;
+    if (this.clusterCastsFrame !== frame) {
+      this.clusterCastsFrame = frame;
+      this.clusterCastsWere = this.clusterCasts;
+      this.clusterCasts = 0;
+    }
+    if (row >= this.clusterCastAt.length) {
+      const grown = new Int32Array(Math.max(256, this.clusterCastAt.length * 2, row + 1)).fill(-2);
+      grown.set(this.clusterCastAt);
+      this.clusterCastAt = grown;
+    }
+    const at = this.clusterCastAt;
+    if (at[row] === frame) return;
+    if (at[row] !== frame - 1) this.clustersChanged++; // it starts
+    at[row] = frame;
+    this.clusterCasts++;
   }
 
   claims(mesh: AbstractMesh): boolean {
@@ -989,9 +1147,10 @@ export class MeshBatches implements CascadeExpander {
 
   /** `CascadeExpander`: where the moving casters stand (ADR 0821 gap 23). `forEach` with a callback made once, as `endPasses`. */
   movingBoxes(out: Sink<number>): void {
-    if (!this.movers.size) return;
+    if (!this.movers.size && !this.coreMovers.size) return;
     this.movingOut = out;
     this.movers.forEach(this.pushMover);
+    this.coreMovers.forEach(this.pushCoreMovers);
     this.movingOut = null;
   }
 
@@ -999,6 +1158,10 @@ export class MeshBatches implements CascadeExpander {
   private readonly pushMover = (d: ThinDrawable): void => {
     const out = this.movingOut!, box = d.box;
     for (let i = 0; i < 6; i++) out.push(box[i]!);
+  };
+  private readonly pushCoreMovers = (p: ThinPass): void => {
+    const out = this.movingOut!, c = p.cast!, { state, box } = c;
+    for (let j = 0; j < c.n; j++) if ((state[j]! & CAST_HOW) === CAST_MOVING) for (let i = 0; i < 6; i++) out.push(box[j * 6 + i]!);
   };
 
   /** `CascadeExpander`: a casters source's listing count (bumped when an instance starts or stops casting through clusters). */
@@ -1008,11 +1171,17 @@ export class MeshBatches implements CascadeExpander {
     return this.clusteredMeshes.has(mesh) ? 1 : 0;
   }
 
-  /** `CascadeExpander`: the casters source's instance `instance` is the drawable listed there (`upload` keeps list order). */
+  /**
+   * `CascadeExpander`: the casters source's instance `instance` is the core's entry of that number, or past the
+   * core's the drawable listed there (`upload` keeps list order).
+   */
   castsThroughClusters(mesh: AbstractMesh, instance: number): boolean {
     const b = this.casterOwner.get(mesh);
     if (!b) return this.clusteredMeshes.has(mesh);
-    return b.passes.get(CASTERS_PASS)?.list[instance]?.clustered ?? false;
+    const p = b.passes.get(CASTERS_PASS);
+    if (!p) return false;
+    if (instance < p.core) return (p.cast!.state[instance]! & CAST_CLUSTERED) !== 0;
+    return p.list[instance - p.core]?.clustered ?? false;
   }
 
   /** Append the source meshes that draw something in `pass` (after `endPasses`). */
@@ -1026,13 +1195,6 @@ export class MeshBatches implements CascadeExpander {
           const list = this.drawing.get(key);
           if (list) list.push(p.source);
           else this.drawing.set(key, [p.source]);
-        }
-        // ADR 0827: the sources the render core's lists fill draw in the same passes.
-        if (b.core) for (const [key, t] of b.core) {
-          if (t.pass.count === 0) continue;
-          const list = this.drawing.get(key);
-          if (list) list.push(t.pass.source);
-          else this.drawing.set(key, [t.pass.source]);
         }
       }
     }
@@ -1077,7 +1239,13 @@ export class MeshBatches implements CascadeExpander {
     c.answer = answer;
     c.clustered = clustered;
     if (which === "moving") {
-      if (boxes) for (const d of this.movers) if (answer.inside[d.caster] && !(clustered && d.clustered)) boxes.push(...d.box);
+      if (boxes) {
+        for (const d of this.movers) if (answer.inside[d.caster] && !(clustered && d.clustered)) boxes.push(...d.box);
+        for (const p of this.coreMovers) {
+          const c = p.cast!, { state, slot, box } = c;
+          for (let j = 0; j < c.n; j++) if (answer.inside[slot[j]!] && wantedState(state[j]!, clustered, "moving")) for (let a = 0; a < 6; a++) boxes.push(box[j * 6 + a]!);
+        }
+      }
       return; // few: drawn as the CPU finds them
     }
     if (!onGpu || !this.gpu || !this.culls) return;
@@ -1108,14 +1276,24 @@ export class MeshBatches implements CascadeExpander {
     if (which === "moving" && b.movers === 0) return true;
     if (!answer.counts[b.owner] && !b.passes.has(pass)) return true; // nothing to draw: no source made for it
     const p = this.pass(b, pass, true);
+    // The batch's casters: those the feature listed, and those the core did (ADR 0827), which come first.
+    const from = b.passes.get(CASTERS_PASS);
+    const c = from?.cast ?? null;
     if (p.draw) {
       if (p.filled !== b.listed) {
         p.filled = b.listed;
-        const casters = (b.passes.get(CASTERS_PASS)?.list ?? []).filter((d) => wanted(d, clustered, which));
+        const casters = (from?.list ?? []).filter((d) => wanted(d, clustered, which));
         for (const d of casters) this.onGpu(d);
         this.writeInstances();
-        this.setItems(p, casters);
-        p.count = casters.length; // what the GPU may draw (all of them may cast through clusters)
+        const { items } = this;
+        items.length = 0;
+        if (c && c.n > 0) {
+          this.castersToGpu(from!, c);
+          for (let j = 0; j < c.n; j++) if (wantedState(c.state[j]!, clustered, which)) items.push(c.gpu[j]!);
+        }
+        for (const d of casters) items.push(d.instance);
+        if (this.gpu!.culling.setItems(p.draw, items)) this.gpu!.bind(p.source, p.draw);
+        p.count = items.length; // what the GPU may draw (all of them may cast through clusters)
       }
       p.used = this.now;
       if (answer.counts[b.owner] && p.count > 0) out.push(p.source);
@@ -1126,8 +1304,10 @@ export class MeshBatches implements CascadeExpander {
       p.filled = b.casters;
       p.answered = answered;
       p.list.length = 0;
-      for (const d of b.passes.get(CASTERS_PASS)?.list ?? []) if (answer.inside[d.caster] && wanted(d, clustered, which)) p.list.push(d);
-      this.upload(p, p.list);
+      for (const d of from?.list ?? []) if (answer.inside[d.caster] && wanted(d, clustered, which)) p.list.push(d);
+      const picked = c !== null && (c.n > 0 || p.core > 0);
+      if (picked) this.pick(p, from!, c!, answer.inside, clustered, which);
+      this.upload(p, p.list, picked);
     }
     p.used = this.now;
     if (p.count > 0) out.push(p.source);
@@ -1147,16 +1327,16 @@ export class MeshBatches implements CascadeExpander {
   private pass(b: ThinBatch, key: PassKey, deferred: boolean): ThinPass {
     let p = b.passes.get(key);
     if (p) return p;
-    p = this.makePass(b, key, `batch:${b.draw.src.name}:${key}`, deferred);
+    p = this.makePass(b, key, deferred);
     b.passes.set(key, p);
     this.passOwner.set(p.source, b);
     if (key === CASTERS_PASS) this.casterOwner.set(p.source, b);
     return p;
   }
 
-  /** A source of `b` for pass `key`, named `name`, drawing nothing yet: a pass's own (`pass`) or the core's (`corePass`). */
-  private makePass(b: ThinBatch, key: PassKey, name: string, deferred: boolean): ThinPass {
-    const source = this.makeSource(b.draw, name);
+  /** A source of `b` for pass `key`, drawing nothing yet. */
+  private makePass(b: ThinBatch, key: PassKey, deferred: boolean): ThinPass {
+    const source = this.makeSource(b.draw, `batch:${b.draw.src.name}:${key}`);
     source.freezeWorldMatrix(IDENTITY.clone());
     // Its instances are chosen for the pass already (frustum, level, cascade): no culling of the whole.
     source.alwaysSelectAsActiveMesh = true;
@@ -1185,7 +1365,7 @@ export class MeshBatches implements CascadeExpander {
       this.gpu!.bind(source, draw);
       source.setEnabled(deferred);
     }
-    return { source, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1, draw, seen: 0 };
+    return { gone: false, stale: true, batch: b, key, source, core: 0, coreInstances: draw && !deferred ? [] : null, coreSeen: false, fed: false, cast: null, regrown: false, rebound: false, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1, draw, seen: 0 };
   }
 
   // --- Pass sources the render core's lists fill (ADR 0827, the proof's task P5) ---------------------------------------
@@ -1199,138 +1379,274 @@ export class MeshBatches implements CascadeExpander {
     if (velocity === this.coreVelocity) return;
     this.coreVelocity = velocity;
     for (const b of this.batches.values()) {
-      if (b.kind !== "thin" || !b.core) continue;
-      for (const t of b.core.values()) t.stale = true;
+      if (b.kind !== "thin") continue;
+      for (const p of b.passes.values()) if (p.fed) p.stale = true;
     }
   }
 
   /**
-   * The source the core's lists fill for draw `k` (a thin batch's) in pass `key`, made on first use with the batch,
-   * which is kept while the source is. It draws nothing until `fillCore` gives it instances. In a pass the GPU culls
-   * (`culledOnGpu`) it is culled there, as the pass's own source is.
+   * The source of draw `k` (a thin batch's) in pass `key` for the core's lists to fill: the pass's one source, which
+   * the feature's own lists fill too, made on first use with the batch, which is kept while the source is. In a pass
+   * the GPU culls (`culledOnGpu`) it is culled there.
    */
   corePass(k: DrawKey, key: PassKey): CorePass {
     const b = this.batchFor(k, drawKey(k)) as ThinBatch;
-    let t = b.core?.get(key);
-    if (t) return t;
-    const pass = this.makePass(b, key, `batch:${b.draw.src.name}:${key}:core`, false);
-    t = { gone: false, stale: true, batch: b, key, pass, instances: [] };
-    (b.core ??= new Map()).set(key, t);
-    this.passOwner.set(pass.source, b);
-    b.reserved++;
-    b.emptySince = -1;
-    return t;
+    const p = this.pass(b, key, false);
+    if (!p.fed) {
+      p.fed = p.stale = true;
+      b.reserved++;
+      b.emptySince = -1;
+    }
+    return p;
   }
 
   /**
-   * Has `fed` draw the `count` entries from entry `first` of the core's streams, in their order: block copies into its
-   * own buffers (grown by doubling, never shrunk), which Babylon uploads. In a pass the GPU culls, each entry is written
-   * to the GPU's instance table instead, with its world box (the table holds an instance as one record, so this is the
-   * one place an instance costs a loop step here). The casters' source has its bounds refreshed: nothing lists it by
-   * instance (`claims` is false of it), so a shadow map takes it whole where its bounds reach.
+   * Has `fed` draw the `count` entries from entry `first` of the core's streams, in their order, before what the
+   * feature lists in the pass itself: block copies into the source's buffers (grown by doubling, never shrunk), which
+   * Babylon uploads. In a pass the GPU culls, each entry is written to the GPU's instance table instead, with its
+   * world box (the table holds an instance as one record: `fillCulled`). In the casters' pass the expander's columns
+   * are worked out again for the range (`castCore`), so shadow maps take the source's instances by cascade and by
+   * face as they take a caster's the feature listed.
    */
   fillCore(fed: CorePass, streams: CoreStreams, first: number, count: number): void {
-    const t = fed as CoreFed, p = t.pass;
-    if (t.gone) return;
-    t.stale = false;
+    const p = fed as ThinPass;
+    if (p.gone) return;
+    p.stale = false;
     if (count === 0) {
       this.emptyCore(fed);
       return;
     }
-    p.used = this.now;
-    if (p.count === 0) this.drawing = null;
-    if (p.draw) this.fillCulled(t, streams, first, count);
-    else this.fillPlain(t, streams, first, count);
+    if (p.draw) this.fillCulled(p, streams, first, count);
+    else this.fillPlain(p, streams, first, count);
   }
 
-  /** Has `fed` draw nothing: its range is gone from the core's lists, or the frame is the feature's own to list. */
+  /**
+   * Has `fed` draw none of the core's entries: its range is gone from the core's lists, or the frame is the feature's
+   * own to list. What the feature listed in the pass itself draws on.
+   */
   emptyCore(fed: CorePass): void {
-    const t = fed as CoreFed, p = t.pass;
-    if (t.gone || (p.count === 0 && t.instances.length === 0)) return;
+    const p = fed as ThinPass;
+    if (p.gone || p.core === 0) return;
+    if (p.cast) this.dropCasters(p, p.cast);
+    p.core = 0;
     if (p.draw) {
-      const culling = this.gpu!.culling;
-      for (let i = 0; i < t.instances.length; i++) culling.removeInstance(t.instances[i]!);
-      t.instances.length = 0;
-      if (culling.setItems(p.draw, t.instances)) this.gpu!.bind(p.source, p.draw);
-    } else {
-      p.source.thinInstanceCount = 0;
-      markThinInstancesChanged(p.source); // ADR 0702
+      const culling = this.gpu!.culling, list = p.coreInstances!;
+      for (let i = 0; i < list.length; i++) culling.removeInstance(list[i]!);
+      list.length = 0;
+      p.coreSeen = false;
+      this.setItems(p, p.list);
+      this.showCulled(p);
+      return;
     }
-    p.source.setEnabled(false);
-    p.count = 0;
-    p.used = this.now;
-    this.drawing = null;
+    p.held.fill(0); // the feature's own entries move to the front
+    markThinInstancesChanged(p.source); // ADR 0702
+    this.uploadPass(p);
   }
 
-  private fillPlain(t: CoreFed, streams: CoreStreams, first: number, count: number): void {
-    const p = t.pass, source = p.source;
-    const velocity = this.coreVelocity;
-    const regrown = count * 16 > p.buffer.length;
-    if (regrown) {
-      let size = p.buffer.length;
-      while (size < count * 16) size *= 2;
-      p.buffer = new Float32Array(size);
-      if (p.fades) p.fades = new Float32Array(size / 16);
-      if (p.sts) p.sts = new Float32Array(size / 4);
+  /**
+   * In a pass the GPU culls: whether the pass's view sees one of the entries `fed` has of the core's. While it sees
+   * none the source draws nothing, as the source of a pass whose listed drawables the view sees none of (`upload`),
+   * and its instances stay with the GPU, so nothing is uploaded when the camera turns to them. Nothing elsewhere.
+   */
+  seeCore(fed: CorePass, seen: boolean): void {
+    const p = fed as ThinPass;
+    if (p.gone || !p.draw || p.coreSeen === seen) return;
+    p.coreSeen = seen;
+    this.showCulled(p);
+  }
+
+  /** A pass the GPU culls draws while its view sees something of it, the core's or the feature's. */
+  private showCulled(p: ThinPass): void {
+    const n = p.seen + (p.coreSeen && p.core > 0 ? 1 : 0);
+    if (p.count > 0 !== n > 0) {
+      p.source.setEnabled(n > 0);
+      this.drawing = null;
+      p.used = this.now;
     }
-    const newPrevious = velocity !== !!p.previous || (velocity && regrown);
-    if (newPrevious) p.previous = velocity ? new Float32Array(p.buffer.length) : null;
+    p.count = n;
+  }
+
+  private fillPlain(p: ThinPass, streams: CoreStreams, first: number, count: number): void {
+    // Before the buffers change: it finds the casters that moved by what the buffers hold.
+    if (p.key === CASTERS_PASS) this.castCore(p, streams, first, count);
+    this.makeRoom(p, count + p.list.length);
+    if (count !== p.core && p.list.length) p.held.fill(0); // the feature's own entries follow the core's
+    p.core = count;
     const { buffer, previous, fades, sts } = p;
     const from = first * 16, to = from + count * 16;
     buffer.set(streams.world.subarray(from, to));
     if (previous) previous.set(streams.previous.subarray(from, to));
     if (fades) fades.set(streams.fade.subarray(first, first + count));
     if (sts) sts.set(streams.st.subarray(first * 4, (first + count) * 4));
-    if (regrown) {
-      setThinInstanceMatrices(source, buffer);
-      if (fades) source.thinInstanceSetBuffer(LOD_FADE_ATTRIBUTE, fades, 1, false);
-      if (sts) source.thinInstanceSetBuffer(LIGHTMAP_ST_ATTRIBUTE, sts, 4, false);
+    const drew = p.count > 0;
+    if (this.upload(p, p.list, true)) this.moving.add(p);
+    if (!drew) {
+      this.drawing = null;
+      p.used = this.now;
     }
-    // As `upload`: given the previous matrices, Babylon doesn't copy this frame's over them.
-    if (newPrevious || regrown) source.thinInstanceSetBuffer("previousMatrix", previous, 16, false);
-    source.thinInstanceCount = count;
-    markThinInstancesChanged(source); // ADR 0702
-    if (!regrown) {
-      source.thinInstanceBufferUpdated("matrix");
-      if (previous && !newPrevious) source.thinInstanceBufferUpdated("previousMatrix");
-      if (fades) source.thinInstanceBufferUpdated(LOD_FADE_ATTRIBUTE);
-      if (sts) source.thinInstanceBufferUpdated(LIGHTMAP_ST_ATTRIBUTE);
-    }
-    if (p.count === 0) source.setEnabled(true);
-    p.count = count;
-    if (t.key === CASTERS_PASS) this.boundCore(t, buffer, count);
+    const c = p.cast;
+    if (c?.onGpu) for (let j = 0; j < c.n; j++) this.casterToGpu(p, c, j);
   }
 
   /**
-   * The casters' source gets a box around its `count` instances in `matrices`: nothing lists it by instance, so a
-   * shadow map tests the source whole, by this box. One pass over the matrices (the one step an instance costs here
-   * outside a pass the GPU culls): each instance's place, widened by a sphere around the mesh's own box at the
-   * instance's scale (its matrix's norm, never less than its largest axis scale), so the box is never too small.
-   * Babylon's own refresh moves eight corners an instance, through its vector objects.
+   * The expander's columns for the casters' range the core just listed (`CoreCasters`), from the range before by
+   * drawable row: a caster that stays keeps its number among the casters, its state and where it stood; one whose
+   * matrix is not the one the buffers hold has moved; one that comes is added, and one that went removed, as
+   * `ThinDrawable.cast` does for a caster the feature lists. One step an entry, in a frame whose range changed only.
    */
-  private boundCore(t: CoreFed, matrices: Float32Array, count: number): void {
-    const b = meshBounds(t.batch.draw.src);
-    const reach = Math.sqrt(
-      Math.max(b[0]! * b[0]!, b[3]! * b[3]!) + Math.max(b[1]! * b[1]!, b[4]! * b[4]!) + Math.max(b[2]! * b[2]!, b[5]! * b[5]!),
-    );
-    let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
-    for (let at = 0, end = count * 16; at < end; at += 16) {
-      const a = matrices[at]!, c = matrices[at + 1]!, d = matrices[at + 2]!, e = matrices[at + 4]!, f = matrices[at + 5]!, g = matrices[at + 6]!, h = matrices[at + 8]!, i = matrices[at + 9]!, j = matrices[at + 10]!;
-      const r = reach * Math.sqrt(a * a + c * c + d * d + e * e + f * f + g * g + h * h + i * i + j * j);
-      const x = matrices[at + 12]!, y = matrices[at + 13]!, z = matrices[at + 14]!;
-      if (x - r < lx) lx = x - r;
-      if (y - r < ly) ly = y - r;
-      if (z - r < lz) lz = z - r;
-      if (x + r > hx) hx = x + r;
-      if (y + r > hy) hy = y + r;
-      if (z + r > hz) hz = z + r;
+  private castCore(p: ThinPass, streams: CoreStreams, first: number, count: number): void {
+    const b = p.batch, casters = this.casters, frame = this.frame, culling = this.gpu?.culling;
+    const old = (p.cast ??= coreCasters(Math.max(16, count)));
+    let next = this.castSpare;
+    if (next.row.length < count) {
+      let room = next.row.length;
+      while (room < count) room *= 2;
+      next = coreCasters(room);
     }
-    const source = t.pass.source;
-    source.getBoundingInfo().reConstruct(this.coreLow.set(lx, ly, lz), this.coreHigh.set(hx, hy, hz), source.getWorldMatrix());
+    const { world, previous, rows } = streams;
+    if (this.rowAt.length < streams.flags.length) this.rowAt = new Int32Array(streams.flags.length);
+    const at = this.rowAt, held = p.buffer, bounds = meshBounds(b.draw.src), box = this.coreBox;
+    for (let i = 0; i < old.n; i++) at[old.row[i]!] = i + 1;
+    if (b.owner < 0) b.owner = casters.addOwner();
+    let listed = false, movers = 0;
+    for (let j = 0; j < count; j++) {
+      const e = first + j, row = rows[e]!, i = at[row]! - 1;
+      next.row[j] = row;
+      let moved = true;
+      if (i >= 0) {
+        at[row] = 0;
+        next.slot[j] = old.slot[i]!;
+        next.movedAt[j] = old.movedAt[i]!;
+        next.settle[j] = old.settle[i]!;
+        next.state[j] = old.state[i]!;
+        next.gpu[j] = old.gpu[i]!;
+        for (let a = 0; a < 6; a++) next.stood[j * 6 + a] = old.stood[i * 6 + a]!;
+        moved = !sameRun(world, e * 16, held, i * 16, 16);
+        if (moved) next.movedAt[j] = frame;
+        else for (let a = 0; a < 6; a++) next.box[j * 6 + a] = old.box[i * 6 + a]!;
+        if ((next.state[j]! & CAST_HOW) === CAST_MOVING) movers++;
+      } else {
+        listed = true;
+        // One that comes moving (the row's matrix is not last frame's) settles as a mover does.
+        next.movedAt[j] = sameRun(world, e * 16, previous, e * 16, 16) ? -1 : frame;
+        next.settle[j] = CASCADE_SETTLE_FRAMES;
+        next.state[j] = 0;
+        next.gpu[j] = old.onGpu && culling ? culling.addInstance() : -1;
+      }
+      if (!moved) continue;
+      transformAabb(bounds, world, e * 16, box);
+      for (let a = 0; a < 6; a++) next.box[j * 6 + a] = box[a]!;
+      if (i >= 0) casters.setBox(next.slot[j]!, box);
+      else next.slot[j] = casters.add(b.owner, box);
+    }
+    // Those that went.
+    for (let i = 0; i < old.n; i++) {
+      const row = old.row[i]!;
+      if (at[row] === 0) continue;
+      at[row] = 0;
+      listed = true;
+      casters.remove(old.slot[i]!);
+      if (old.gpu[i]! >= 0) culling?.removeInstance(old.gpu[i]!);
+      const how = old.state[i]! & CAST_HOW;
+      if (how === CAST_STILL) this.noteChange(old.stood, i * 6);
+      else if (how === CAST_MOVING) b.movers--;
+    }
+    // Into the pass's own columns (the spare stays the widest, so ranges of two sizes do not make one each a frame).
+    this.castSpare = next;
+    let own = old;
+    if (own.row.length < count) {
+      own = p.cast = coreCasters(next.row.length);
+      own.onGpu = old.onGpu;
+    }
+    own.row.set(next.row.subarray(0, count));
+    own.slot.set(next.slot.subarray(0, count));
+    own.movedAt.set(next.movedAt.subarray(0, count));
+    own.settle.set(next.settle.subarray(0, count));
+    own.state.set(next.state.subarray(0, count));
+    own.gpu.set(next.gpu.subarray(0, count));
+    own.box.set(next.box.subarray(0, count * 6));
+    own.stood.set(next.stood.subarray(0, count * 6));
+    own.n = count;
+    own.movers = movers;
+    if (listed) {
+      b.listed++;
+      // The instances that cast through clusters are named after the core's lists are taken (`castThroughClusters`).
+      this.clustersChanged++;
+    }
+    b.casters++;
+    this.coreCasting.add(p);
+    this.coreStirred.add(p);
   }
 
-  private fillCulled(t: CoreFed, streams: CoreStreams, first: number, count: number): void {
-    const p = t.pass, draw = t.batch.draw, list = t.instances;
+  /** The casters' pass lists none of the core's: they leave the casters as `ThinDrawable.cast` has one leave. */
+  private dropCasters(p: ThinPass, c: CoreCasters): void {
+    const b = p.batch;
+    for (let j = 0; j < c.n; j++) {
+      this.casters.remove(c.slot[j]!);
+      if (c.gpu[j]! >= 0) this.gpu?.culling.removeInstance(c.gpu[j]!);
+      if ((c.state[j]! & CAST_HOW) === CAST_STILL) this.noteChange(c.stood, j * 6);
+    }
+    b.movers -= c.movers;
+    if (c.n > 0) {
+      b.listed++;
+      b.casters++;
+    }
+    c.n = c.movers = 0;
+    c.onGpu = false;
+    this.coreCasting.delete(p);
+    this.coreStirred.delete(p);
+    this.coreMovers.delete(p);
+  }
+
+  /** Has the core's casters of `p` among the GPU's instances: a cascade the GPU culls draws the batch (`expand`). */
+  private castersToGpu(p: ThinPass, c: CoreCasters): void {
+    if (c.onGpu) return;
+    c.onGpu = true;
+    const culling = this.gpu!.culling;
+    for (let j = 0; j < c.n; j++) {
+      c.gpu[j] = culling.addInstance();
+      this.casterToGpu(p, c, j);
+    }
+  }
+
+  /** Writes the core's caster `j` of `p` to the GPU's instances, from the pass's buffers. */
+  private casterToGpu(p: ThinPass, c: CoreCasters, j: number): void {
+    const w = this.coreWorld, before = this.corePrevious, so = this.coreSt, box = this.coreBox;
+    const from = p.previous ?? p.buffer;
+    for (let a = 0; a < 16; a++) {
+      w[a] = p.buffer[j * 16 + a]!;
+      before[a] = from[j * 16 + a]!;
+    }
+    if (p.sts) for (let a = 0; a < 4; a++) so[a] = p.sts[j * 4 + a]!;
+    else so.set(NO_SCALE_OFFSET);
+    for (let a = 0; a < 6; a++) box[a] = c.box[j * 6 + a]!;
+    this.gpu!.culling.setInstance(c.gpu[j]!, w, before, so, p.fades ? p.fades[j]! : 0, box, false);
+  }
+
+  /**
+   * A cascade's, or a face's, source `p` takes the core's casters of `from` (the batch's casters pass) that reach it
+   * (`inside`, by a caster's number) and that it draws, at the front of its buffers; `upload` puts the feature's after.
+   */
+  private pick(p: ThinPass, from: ThinPass, c: CoreCasters, inside: ArrayLike<number>, clustered: boolean, which: Casters): void {
+    const picks = this.picks;
+    let k = 0;
+    for (let j = 0; j < c.n; j++) if (inside[c.slot[j]!] && wantedState(c.state[j]!, clustered, which)) picks[k++] = j;
+    this.makeRoom(p, k + p.list.length);
+    if (k !== p.core) p.held.fill(0);
+    p.core = k;
+    const { buffer, previous, fades, sts } = p;
+    const world = from.buffer, before = from.previous ?? from.buffer;
+    for (let i = 0; i < k; i++) {
+      const j = picks[i]!;
+      for (let a = 0; a < 16; a++) buffer[i * 16 + a] = world[j * 16 + a]!;
+      if (previous) for (let a = 0; a < 16; a++) previous[i * 16 + a] = before[j * 16 + a]!;
+      if (fades) fades[i] = from.fades![j]!;
+      if (sts) for (let a = 0; a < 4; a++) sts[i * 4 + a] = from.sts![j * 4 + a]!;
+    }
+  }
+
+  private fillCulled(p: ThinPass, streams: CoreStreams, first: number, count: number): void {
+    const draw = p.batch.draw, list = p.coreInstances!;
     const culling = this.gpu!.culling;
     while (list.length < count) list.push(culling.addInstance());
     while (list.length > count) culling.removeInstance(list.pop()!);
@@ -1349,37 +1665,65 @@ export class MeshBatches implements CascadeExpander {
       transformAabb(bounds, w, 0, box);
       culling.setInstance(list[i]!, w, before, so, fades ? fade[e]! : 0, box, (flags[rows[e]!]! & occludable) !== 0);
     }
-    if (culling.setItems(p.draw!, list)) this.gpu!.bind(p.source, p.draw!);
-    if (p.count === 0) p.source.setEnabled(true);
-    p.count = count;
-  }
-
-  private disposeCorePass(t: CoreFed): void {
-    const p = t.pass, b = t.batch;
-    t.gone = true;
-    if (p.draw) {
-      for (let i = 0; i < t.instances.length; i++) this.gpu?.culling.removeInstance(t.instances[i]!);
-      this.gpu?.release(p.source);
-    }
-    t.instances.length = 0;
-    this.drawing = null;
-    p.source.dispose();
-    if (--b.reserved === 0 && b.members === 0) b.emptySince = this.now;
+    p.core = count;
+    this.setItems(p, p.list);
+    this.showCulled(p);
   }
 
   /**
-   * Have a pass's buffers hold `list`: what they hold already stays, so nothing is uploaded for a pass that draws the
-   * same. Returns whether something in it moved this frame.
+   * Has a pass's buffers hold `total` instances: grown by doubling, never shrunk, what they held kept (the core's
+   * entries stay where they are; the feature's are written again); and has it carry last frame's matrices, or not, as
+   * the scene asks now. `upload` tells Babylon of the new arrays.
    */
-  private upload(p: ThinPass, list: readonly ThinDrawable[]): boolean {
+  private makeRoom(p: ThinPass, total: number): void {
+    if (total * 16 > p.buffer.length) {
+      let size = p.buffer.length;
+      while (size < total * 16) size *= 2;
+      const kept = Math.min(p.core, p.buffer.length / 16);
+      const buffer = new Float32Array(size);
+      buffer.set(p.buffer.subarray(0, kept * 16));
+      p.buffer = buffer;
+      p.held = new Float64Array(size / 16);
+      if (p.fades) {
+        const fades = new Float32Array(size / 16);
+        fades.set(p.fades.subarray(0, kept));
+        p.fades = fades;
+      }
+      if (p.sts) {
+        const sts = new Float32Array(size / 4);
+        sts.set(p.sts.subarray(0, kept * 4));
+        p.sts = sts;
+      }
+      if (p.previous) {
+        const previous = new Float32Array(size);
+        previous.set(p.previous.subarray(0, kept * 16));
+        p.previous = previous;
+        p.rebound = true;
+      }
+      p.regrown = true;
+    }
+    const velocity = this.scene.needsPreviousWorldMatrices;
+    if (velocity === !!p.previous) return;
+    p.previous = velocity ? new Float32Array(p.buffer.length) : null;
+    // The core's entries stand where they are until their range is given again (`beginCore` asks for it).
+    p.previous?.set(p.buffer.subarray(0, p.core * 16));
+    p.held.fill(0);
+    p.rebound = true;
+  }
+
+  /**
+   * Have a pass's buffers hold `list`, after the core's entries: what they hold already stays, so nothing is uploaded
+   * for a pass that draws the same. With `block`, the core's entries were written again (`fillPlain`, `pick`): Babylon
+   * is told of them whatever `list` holds. Returns whether something in `list` moved this frame.
+   */
+  private upload(p: ThinPass, list: readonly ThinDrawable[], block = false): boolean {
     if (p.draw) {
       this.setItems(p, list);
-      if (p.count > 0 !== p.seen > 0) p.source.setEnabled(p.seen > 0);
-      p.count = p.seen;
+      this.showCulled(p);
       return false;
     }
-    const n = list.length;
-    if (n === 0) {
+    const core = p.core, n = list.length, total = core + n;
+    if (total === 0) {
       if (p.count !== 0) {
         p.count = 0;
         p.source.thinInstanceCount = 0;
@@ -1387,25 +1731,13 @@ export class MeshBatches implements CascadeExpander {
       }
       return false;
     }
-    const velocity = this.scene.needsPreviousWorldMatrices;
-    const regrown = n * 16 > p.buffer.length;
-    if (regrown) {
-      let size = p.buffer.length;
-      while (size < n * 16) size *= 2;
-      p.buffer = new Float32Array(size);
-      p.held = new Float64Array(size / 16);
-      if (p.fades) p.fades = new Float32Array(size / 16);
-      if (p.sts) p.sts = new Float32Array(size / 4);
-    }
-    const newPrevious = velocity !== !!p.previous || (velocity && regrown);
-    if (newPrevious) {
-      p.previous = velocity ? new Float32Array(p.buffer.length) : null;
-      p.held.fill(0);
-    }
+    this.makeRoom(p, total);
+    const regrown = p.regrown, newPrevious = p.rebound;
+    p.regrown = p.rebound = false;
     const { buffer, previous, held, fades, sts } = p;
-    let changed = p.count !== n, moved = false;
+    let changed = block || regrown || newPrevious || p.count !== total, moved = false;
     for (let i = 0; i < n; i++) {
-      const d = list[i]!;
+      const d = list[i]!, at = core + i;
       const moving = previous !== null && d.movedAt === this.frame;
       if (moving) moved = true;
       // The frame after a move writes it again: last frame's matrix is this one's then.
@@ -1413,10 +1745,10 @@ export class MeshBatches implements CascadeExpander {
       if (held[i] === contents) continue;
       held[i] = contents;
       changed = true;
-      buffer.set(d.matrix, i * 16);
-      previous?.set(moving ? d.before : d.matrix, i * 16);
-      if (fades) fades[i] = d.fade;
-      sts?.set(d.st, i * 4);
+      buffer.set(d.matrix, at * 16);
+      previous?.set(moving ? d.before : d.matrix, at * 16);
+      if (fades) fades[at] = d.fade;
+      sts?.set(d.st, at * 4);
     }
     if (!changed) return moved;
     if (regrown) {
@@ -1426,7 +1758,7 @@ export class MeshBatches implements CascadeExpander {
     }
     // Given the previous matrices, Babylon doesn't copy this frame's over them before the GPU has drawn with them.
     if (newPrevious || regrown) p.source.thinInstanceSetBuffer("previousMatrix", previous, 16, false);
-    p.source.thinInstanceCount = n;
+    p.source.thinInstanceCount = total;
     markThinInstancesChanged(p.source); // ADR 0702
     if (!regrown) {
       p.source.thinInstanceBufferUpdated("matrix");
@@ -1435,7 +1767,7 @@ export class MeshBatches implements CascadeExpander {
       if (sts) p.source.thinInstanceBufferUpdated(LIGHTMAP_ST_ATTRIBUTE);
     }
     if (p.count === 0) p.source.setEnabled(true);
-    p.count = n;
+    p.count = total;
     return moved;
   }
 
@@ -1463,12 +1795,28 @@ export class MeshBatches implements CascadeExpander {
   private setItems(p: ThinPass, list: readonly ThinDrawable[]): void {
     const { items } = this;
     items.length = 0;
+    // The core's entries first, as in a pass's buffers.
+    const core = p.coreInstances;
+    if (core) for (let i = 0; i < core.length; i++) items.push(core[i]!);
     for (const d of list) items.push(d.instance);
     if (this.gpu!.culling.setItems(p.draw!, items)) this.gpu!.bind(p.source, p.draw!);
   }
 
   private disposePass(p: ThinPass): void {
     const casters = this.casterOwner.has(p.source);
+    // Whoever fills it from the core's lists sees it gone, and asks for another.
+    p.gone = true;
+    if (p.cast) this.dropCasters(p, p.cast);
+    if (p.coreInstances) {
+      for (let i = 0; i < p.coreInstances.length; i++) this.gpu?.culling.removeInstance(p.coreInstances[i]!);
+      p.coreInstances.length = 0;
+    }
+    p.core = 0;
+    if (p.fed) {
+      p.fed = false;
+      const b = p.batch;
+      if (--b.reserved === 0 && b.members === 0) b.emptySince = this.now;
+    }
     if (!p.deferred) {
       for (const d of p.list) {
         const i = d.passes.indexOf(p);
@@ -1487,10 +1835,6 @@ export class MeshBatches implements CascadeExpander {
   private disposePasses(b: ThinBatch): void {
     for (const p of b.passes.values()) this.disposePass(p);
     b.passes.clear();
-    if (b.core) {
-      for (const t of b.core.values()) this.disposeCorePass(t);
-      b.core = null;
-    }
   }
 
   private disposeBatch(b: InstanceBatch | ThinBatch): void {
