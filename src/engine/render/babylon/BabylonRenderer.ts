@@ -106,6 +106,7 @@ import { benchLightsReference } from "../lights/manyLightsBench";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 import type { CoreHost } from "../core/CoreHost";
+import { coreFeedsOf } from "./coreFeeds";
 import { renderCoreWanted } from "../core/flags";
 import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameStats";
 import { PartTimes } from "../partTimes";
@@ -261,20 +262,34 @@ export class BabylonRenderer {
    * switch off nothing of the core is imported or run.
    */
   private core: CoreHost | null | undefined = null;
-  /** The core could not be made (its module holds one core a page, and another renderer has it): not asked again until the switches go off. */
+  /** The core could not be made: not asked again until the switches go off. */
   private coreRefused = false;
+  /** Another renderer of the page has the core (its module holds one): asked again when that one is disposed. */
+  private coreBusy = false;
   private readonly coreClock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0] };
+  /** Milliseconds the core's frames took since the frame's statistics last read them (ADR 0830: part of `drawListsMs`). */
+  private coreMs = 0;
 
   private loadCore(): Promise<void> {
     this.core = undefined;
     return import("../core/CoreHost")
-      .then((m) => m.CoreHost.create(this.scene))
-      .then((host) => {
-        if (this.disposed || !renderCoreWanted()) {
-          host.dispose();
-          this.core = null;
-        } else this.core = host;
-      })
+      .then((m) =>
+        m.CoreHost.create(coreFeedsOf(this.scene)).then(
+          (host) => {
+            if (this.disposed || !renderCoreWanted()) {
+              host.dispose();
+              this.core = null;
+            } else this.core = host;
+          },
+          (err: unknown) => {
+            if (!(err instanceof m.CoreBusyError)) throw err;
+            this.core = null;
+            this.coreBusy = true;
+            void err.released.then(() => (this.coreBusy = false));
+            console.warn("[myco] Graphics.renderCore is on, and another renderer of this page has the render core; this one draws without it until that one is disposed.");
+          },
+        ),
+      )
       .catch((err) => {
         this.core = null;
         this.coreRefused = true;
@@ -294,7 +309,7 @@ export class BabylonRenderer {
     }
     const host = this.core;
     if (!host) {
-      if (host === null && !this.coreRefused) void this.loadCore();
+      if (host === null && !this.coreRefused && !this.coreBusy && !this.disposed) void this.loadCore();
       return;
     }
     const clock = this.coreClock, time = world.time, origin = renderSpace(world).frame;
@@ -304,7 +319,10 @@ export class BabylonRenderer {
     clock.origin[0] = origin.x;
     clock.origin[1] = origin.y;
     clock.origin[2] = origin.z;
+    // The feeds' writes, `frame_begin` and `plan` are the lists' time moved into the core: reported with it.
+    const start = performance.now();
     host.frame(clock);
+    this.coreMs += performance.now() - start;
   }
 
   private constructor(
@@ -926,7 +944,8 @@ export class BabylonRenderer {
     s.prepareMs = Math.max(0, m.passes - m.render);
     s.passesMs = Math.max(0, m.passed - m.passes);
     s.submitMs = Math.max(0, now - m.passed);
-    s.drawListsMs = this.visibility.takeListsMs() + takeVirtualShadowFeedMs(this.scene); // ADR 0830
+    s.drawListsMs = this.visibility.takeListsMs() + takeVirtualShadowFeedMs(this.scene) + this.coreMs; // ADR 0830; the core's frame with `Graphics.renderCore` on (0 off)
+    this.coreMs = 0;
     const made = this.readiness?.made;
     s.shadersMade = made ? made.shaders - m.shaders : 0;
     s.pipelinesMade = made ? made.pipelines - m.pipelines : 0;

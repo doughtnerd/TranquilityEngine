@@ -166,15 +166,6 @@ impl Handles {
         handle(index, gens.get(index as usize).copied().unwrap_or(0))
     }
 
-    /// Whether `handle` names a row that is handed out at the handle's generation.
-    pub fn is_current(&self, handle: u32, gens: &[u16]) -> bool {
-        let index = index_of(handle) as usize;
-        matches!(
-            self.slots.get(index),
-            Some(Slot::Fresh | Slot::Live | Slot::Leaving)
-        ) && gens.get(index).copied() == Some(generation_of(handle))
-    }
-
     /// Queues the free of `handle`'s row. False for a handle that is stale or was already freed: nothing is queued.
     pub fn queue_free(&mut self, handle: u32, gens: &[u16]) -> bool {
         let index = index_of(handle);

@@ -3,6 +3,11 @@
 //! `wire_columns!`; every record has an opcode kind and is declared with `wire_record!`; the flag bits are `wire_flags!`
 //! modules. [`FAMILY`] lists them all, in declaration order, for the generator and for [`crate::ABI_VERSION`].
 //!
+//! **Revision 2** (proof task P3b; `proof-layouts.md`, the lines marked "(rev 2)") only adds: `Drawable.caster_batch`,
+//! `Batch.fade_batch` and `Batch.material_count` after their tables' last columns, and the flag bits
+//! `drawable_flags::CLUSTERED`, `batch_flags::IMPOSTOR` and `caster_flags::CLUSTERED`. No column or field of revision
+//! 1 changed its name, type, place or index.
+//!
 //! **Row tables and lists** (R39). Tables 1 to 5 (drawable, batch, mesh, submesh, material) and 7 to 9 (view, pass,
 //! cascade view) are row tables: the hidden `dirty` and `gen` columns come first, so their declared columns count from
 //! 2. Tables 6 (view inputs), 10 (pass ranges), 11 (casters), 12 (moved) and 13 (instances) are lists, rewritten whole
@@ -45,7 +50,8 @@ wire_flags! {
         PER_OBJECT = 5;
         /// Picking may return it.
         PICKABLE = 6;
-        /// Has a crossfade (its `params` fade is used).
+        /// Can crossfade: the batches of its levels have fade variants (`Batch.fade_batch`), which draw its two
+        /// levels while a view's `fade` is not 0 (revision 2; the fade value itself is the view inputs').
         FADE = 7;
         /// Has a tint (its `params` tint is used).
         TINT = 8;
@@ -59,6 +65,9 @@ wire_flags! {
         SKINNED = 12;
         /// Negative determinant. The core writes it into the caster row; TypeScript does not set it here.
         MIRRORED = 13;
+        /// Has a cluster instance (revision 2): a view pass flagged `clusters` draws its clusters instead of the
+        /// mesh levels of its batches, and lists it only where its level's batch is the impostor's.
+        CLUSTERED = 14;
     }
 }
 
@@ -101,10 +110,15 @@ wire_flags! {
         FADE = 4;
         /// Has a lightmap (its instances carry `inst_st`).
         LIGHTMAP = 5;
-        /// The cluster-mesh variant.
+        /// The cluster-mesh variant. Unused in the proof (revision 2: the clusters are not batches; the drawable's
+        /// `CLUSTERED` and the pass's `CLUSTERS` say where they draw instead).
         CLUSTERED = 6;
-        /// The GPU-culled passes may test it.
+        /// The GPU-culled passes may test it: its material is not blended. A pass without `SEEN_ONLY` lists its
+        /// instances the view does not see, too (revision 2).
         GPU_CULLED = 7;
+        /// The batch draws a model's impostor card (revision 2): a `clusters` view pass lists it for a clustered
+        /// drawable, whose clusters draw only its mesh levels.
+        IMPOSTOR = 8;
     }
 }
 
@@ -153,9 +167,11 @@ wire_flags! {
 wire_flags! {
     /// Bits of `Pass.flags` (`proof-layouts.md` section 2.6).
     pub mod pass_flags: u16 {
-        /// The cluster-mesh variant of a cascade pass.
+        /// A cascade pass: the cluster-mesh variant, which leaves out the casters flagged `clustered`. A view pass
+        /// (revision 2): the view draws clusters, so a `CLUSTERED` drawable is listed only at an impostor level.
         CLUSTERS = 0;
-        /// Leaves out instances kept but not seen.
+        /// Leaves out instances kept but not seen (`hidden` not 0). Clear for a view the GPU culls: it lists the
+        /// unseen instances of `GPU_CULLED` batches too.
         SEEN_ONLY = 1;
     }
 }
@@ -191,6 +207,9 @@ wire_flags! {
         HIDDEN = 3;
         /// Has a cutout.
         CUTOUT = 4;
+        /// A view pass drew the instance through its clusters this frame (revision 2): a cascade pass flagged
+        /// `clusters` leaves the row out, every other shadow map draws it.
+        CLUSTERED = 5;
     }
 }
 
@@ -307,6 +326,11 @@ wire_columns! {
         cold  skin_mesh_instance: u32 @ Ts,   loop(skin), group(IDENTITY);
         /// The ECS entity id; returned by picking.
         cold  owner:        u32       @ Ts,   loop(pick, query), group(IDENTITY);
+        /// Revision 2 (appended: a revision adds columns after the ones it found). The batch row a casters pass
+        /// draws at each LOD level, as `level_batch` for the view passes: the same batch but from the model's
+        /// impostor level on, where a caster keeps its last mesh level (a card turned to the light would cast a flat
+        /// shape); 0: no such level.
+        dirty caster_batch: [u32; 8]  @ Ts,   loop(casters), group(MESH);
     }
     dirty_groups { TRANSFORM, MESH, MATERIAL, FLAGS, PARAMS, IDENTITY }
 }
@@ -326,12 +350,18 @@ wire_columns! {
         hot   flags:         u16 @ Ts, loop(lists), group(ALL);
         /// `MeshId` of this batch's mesh (a LOD level's own mesh).
         cold  mesh:          u32 @ Ts, group(ALL);
-        /// `MaterialId` (table 5); the proof reads its cutout state.
+        /// `MaterialId` (table 5); the proof reads its cutout state. The first of `material_count` rows (revision 2).
         cold  material:      u32 @ Ts, group(ALL);
         /// First primitive of the batch in the submesh table (table 4).
         cold  submesh_first: u32 @ Ts, group(ALL);
         /// Primitives of the batch in the submesh table.
         cold  submesh_count: u16 @ Ts, group(ALL);
+        /// Revision 2. The batch row of this batch's crossfade variant (the same draw with `FADE`, whose instances
+        /// carry `inst_fade`); 0: it has none, and its instances never crossfade. Read where a view's `fade` is not 0.
+        hot   fade_batch:    u32 @ Ts, loop(lists), group(ALL);
+        /// Revision 2. How many material rows the batch has, from `material` on, one a material slot: a primitive
+        /// draws with row `material + min(Submesh.material_slot, material_count - 1)`.
+        cold  material_count: u16 @ Ts, group(ALL);
     }
     dirty_groups { ALL }
 }
@@ -402,7 +432,8 @@ wire_columns! {
         cold  flags:         u8       @ Ts, group(ALL);
         /// Alpha cutoff; cutout only.
         cold  alpha_cutoff:  f32      @ Ts, group(ALL);
-        /// `TextureId` of the texture whose alpha is tested; 0: none.
+        /// `TextureId` of the texture whose alpha is tested; 0: none. Until the core has a texture store (revision
+        /// 2), the adapter's own number for the texture, which the task that imports textures maps to its handle.
         cold  alpha_texture: u32      @ Ts, group(ALL);
         /// Scale xy, offset xy of the alpha texture.
         cold  alpha_uv:      [f32; 4] @ Ts, group(ALL);

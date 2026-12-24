@@ -260,7 +260,11 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     };
     // Payload, from the columns of proof-layouts.md sections 2 and 3; a row table has 3 hidden bytes more, a list
     // (R39) none.
-    assert_eq!(row_bytes(&Batch::DESC), 16 + 3);
+    assert_eq!(
+        row_bytes(&Batch::DESC),
+        16 + 6 + 3,
+        "revision 2 added fade_batch (4) and material_count (2)"
+    );
     assert_eq!(
         row_bytes(&Submesh::DESC),
         12 + 3,
@@ -451,7 +455,90 @@ fn flag_bits_are_the_ones_the_plan_names() {
     assert_eq!(plan_flags::FULL_RESYNC_DONE, 2);
     assert_eq!(drawable_flags::LIVE, 1);
     assert_eq!(drawable_flags::MIRRORED, 1 << 13);
-    assert_eq!(drawable_flags::DESC.bits.len(), 14);
+    // revision 2: one bit more in each of three sets, after the bits of revision 1
+    assert_eq!(drawable_flags::CLUSTERED, 1 << 14);
+    assert_eq!(drawable_flags::DESC.bits.len(), 15);
+    assert_eq!(render_abi::tables::batch_flags::GPU_CULLED, 1 << 7);
+    assert_eq!(render_abi::tables::batch_flags::IMPOSTOR, 1 << 8);
+    assert_eq!(render_abi::tables::batch_flags::DESC.bits.len(), 9);
+    assert_eq!(render_abi::tables::caster_flags::CUTOUT, 1 << 4);
+    assert_eq!(render_abi::tables::caster_flags::CLUSTERED, 1 << 5);
+    assert_eq!(render_abi::tables::caster_flags::DESC.bits.len(), 6);
+}
+
+/// Revision 2 only adds (the proof's task P3b): every column of revision 1 keeps its index, so a stage built on
+/// revision 1 reads what it read, and the new columns come after the last one of their table.
+#[test]
+fn revision_2_adds_columns_after_the_ones_of_revision_1() {
+    use render_abi::Batch;
+    // the drawable: revision 1's columns in their places, hidden `dirty` and `gen` first
+    let names: Vec<&str> = Drawable::DESC.columns.iter().map(|c| c.name).collect();
+    assert_eq!(
+        names,
+        [
+            "dirty",
+            "gen",
+            "flags",
+            "world_bounds",
+            "layer_mask",
+            "vis_slot",
+            "sort_id",
+            "vis_mask",
+            "level",
+            "fade_in",
+            "fade_out",
+            "batch_key",
+            "sort_offset",
+            "level_batch",
+            "world",
+            "prev_world",
+            "mesh",
+            "mat_first",
+            "mat_count",
+            "lod_group",
+            "lod_bias",
+            "render_layer",
+            "params",
+            "lightmap",
+            "probe",
+            "skin_palette",
+            "skin_mesh_instance",
+            "owner",
+            "caster_batch",
+        ]
+    );
+    let caster_batch = &Drawable::DESC.columns[Drawable::caster_batch.index()];
+    assert_eq!((caster_batch.lanes, caster_batch.scalar), (8, Scalar::U32));
+    assert_eq!(caster_batch.writer, Writer::Ts);
+    // written with `level_batch`, so one dirty group names both
+    assert_eq!(
+        caster_batch.group,
+        Drawable::DESC.columns[Drawable::level_batch.index()].group
+    );
+
+    let names: Vec<&str> = Batch::DESC.columns.iter().map(|c| c.name).collect();
+    assert_eq!(
+        names,
+        [
+            "dirty",
+            "gen",
+            "flags",
+            "mesh",
+            "material",
+            "submesh_first",
+            "submesh_count",
+            "fade_batch",
+            "material_count",
+        ]
+    );
+    assert_eq!(
+        Batch::DESC.columns[Batch::fade_batch.index()].scalar,
+        Scalar::U32
+    );
+    assert_eq!(
+        Batch::DESC.columns[Batch::material_count.index()].scalar,
+        Scalar::U16
+    );
 }
 
 #[test]
@@ -470,10 +557,10 @@ fn the_drawable_table_is_the_design_row() {
         ]
     );
     assert_eq!(d.kind, TableKind::Row);
-    // The row's bytes: the design's 296 B plus vis_slot, sort_id and level_batch (40 B), counting the hidden `dirty`
-    // and `gen`: the sum of every column's stride.
+    // The row's bytes: the design's 296 B plus vis_slot, sort_id and level_batch (40 B) and revision 2's caster_batch
+    // (32 B), counting the hidden `dirty` and `gen`: the sum of every column's stride.
     let row: u32 = d.columns.iter().map(|c| c.stride()).sum();
-    assert_eq!(row, 337);
+    assert_eq!(row, 337 + 32);
     // The hot working set of the cull loop: flags, dirty, world_bounds, layer_mask, vis_mask.
     let cull_hot: u32 = d
         .columns
@@ -517,7 +604,9 @@ fn the_drawable_column_offsets_at_a_thousand_rows() {
     assert_eq!(offsets[Drawable::world.index()], 106_048);
     assert_eq!(offsets[Drawable::world.index()] % 64, 0);
     assert_eq!(offsets[Drawable::prev_world.index()], 170_048);
-    assert_eq!(Drawable::block_bytes(1000), 337_056);
+    // revision 2: `caster_batch` (32 B a row) after `owner`, which ended the block of revision 1 at 337,056
+    assert_eq!(offsets[Drawable::caster_batch.index()], 337_056);
+    assert_eq!(Drawable::block_bytes(1000), 369_056);
     // Every column starts on 16, and no column overlaps the next.
     for i in 0..offsets.len() - 1 {
         assert_eq!(offsets[i] % 16, 0);

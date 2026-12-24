@@ -724,3 +724,60 @@ fn a_stage_gets_its_list_as_columns_of_the_rows_it_writes() {
         matrix(4.0)
     );
 }
+
+/// The wave 3 review, finding 9: a `scene_reserve` after `plan` moves a table, its log and its list of written rows,
+/// so what that plan published must not name them any longer. A pass that draws after it (`execute_seam`) reads what
+/// the frame context holds: it has to find nothing, not the freed blocks.
+#[test]
+fn what_a_plan_published_is_empty_once_the_scene_reserves_again() {
+    let mut core = core();
+    let capacities = Capacities {
+        ranges: 7,
+        ..drawables(6)
+    };
+    assert_eq!(begin(&mut core, &capacities, 1), Status::Ok);
+    let made = create(&mut core, 4.0);
+    frame::plan(&mut core);
+
+    // published: the table, the written row, the list
+    let out = core.frame.scene;
+    assert_eq!(out.rows(DRAWABLE), 6);
+    assert_eq!(out.drawables().capacity(), 6);
+    assert_eq!(written(&core, DRAWABLE).len(), 1);
+    assert!(out.pass_ranges(7).is_some());
+
+    // the host reserves ahead of a load, after the plan: the drawable table moves to a larger block
+    assert_eq!(
+        scene::reserve_rows(&mut core.scene, DRAWABLE, 200_000),
+        Status::Ok
+    );
+    // what was published answers as empty, the copy a stage took before the call too
+    for out in [out, core.frame.scene] {
+        assert_eq!(out.rows(DRAWABLE), 0);
+        assert_eq!(out.rows(10), 0);
+        assert_eq!(out.drawables().capacity(), 0);
+        assert_eq!(out.batches().capacity(), 0);
+        assert_eq!(out.written(DRAWABLE).count(), 0);
+        assert!(out.pass_ranges(1).is_none());
+        assert_eq!(out.pass_ranges(0).unwrap().capacity(), 0);
+    }
+    // a table that does not exist reserves nothing and leaves what is published alone
+    assert_eq!(begin(&mut core, &capacities, 2), Status::Ok);
+    frame::plan(&mut core);
+    assert_eq!(
+        scene::reserve_rows(&mut core.scene, 14, 1),
+        Status::BadArgument
+    );
+    assert_eq!(core.frame.scene.rows(DRAWABLE), 200_000);
+
+    // the next plan publishes again, with the row where the table now is
+    let table = core.frame.scene.drawables();
+    // SAFETY: the only slice of the column, used inside the frame that published the table.
+    assert_eq!(
+        unsafe { table.column(Drawable::world) }[row(made)],
+        matrix(4.0)
+    );
+    // and a `frame_begin` is a reserve too: the frame before's tables are not this frame's
+    assert_eq!(begin(&mut core, &capacities, 3), Status::Ok);
+    assert_eq!(core.frame.scene.rows(DRAWABLE), 0);
+}

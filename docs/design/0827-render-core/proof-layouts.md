@@ -10,7 +10,11 @@ needs, so task P2 transcribes it into `render-abi` and no later task designs a l
 - **Provisional.** Two revisions are planned, at the start of waves 5 and 6, through the coordinator. Fields marked
   **(rev)** are the ones most likely to change. A revision changes `ABI_VERSION`, so nothing breaks silently.
 - **Revision 1** (2026-12-24, before wave 3; rulings R38 to R45, from the second wave's review) is made: places it
-  changed are marked **(rev 1)**. `ABI_VERSION` is `0xd1a16922`.
+  changed are marked **(rev 1)**. Its `ABI_VERSION` was `0xd1a16922`.
+- **Revision 2** (2026-12-24, task P3b; from the third wave's review, findings 2, 3, 8 and 15) is made: places it
+  changed are marked **(rev 2)**. It only **adds**: three columns after their tables' last ones and three flag bits
+  (listed in section 9, item 18), so every offset and every bit of revision 1 is where it was. `ABI_VERSION` is
+  `0xa7e73eb5`. The rest of what it marks is rules written down, which revision 1 left to the reader.
 - **Unused in the proof** means declared, zero, and not read: it holds the column's place for stage (b).
 - Types: `u8 u16 u32 u64 f32 f64`. A handle is a `u32` (22-bit index, 10-bit generation; 0 is null). Matrices are 16
   `f32`, column-major, translation at `[12..14]`, left-handed, +Y up, +Z forward, relative to the render origin.
@@ -71,11 +75,39 @@ come first, as in every row table **(rev 1)**: a list (section 7) has neither.
 | `lightmap`, `probe` | u32, u32 | Ts | dirty | MATERIAL | unused in the proof |
 | `skin_palette`, `skin_mesh_instance` | u32, u32 | Ts | cold | IDENTITY **(rev 1)** | unused in the proof |
 | `owner` | u32 | Ts | cold | IDENTITY **(rev 1)** | ECS entity id |
+| `caster_batch` | u32×8 | Ts | dirty | MESH | **(rev 2) added, after the last column of revision 1.** The batch row each level casts with: `level_batch`'s, but for a level that is the model's impostor, which casts with the model's last mesh level; 0: the level casts nothing |
 
 `flags` bits, from bit 0: `live`, `visible`, `cast_shadow`, `receive_shadow`, `static`, `per_object`, `pickable`,
 `fade`, `tint`, `lightmap_debug`, `occludable` (**added**: the GPU-culled passes pass it on), `shadow_moves`
 (**added**: its material animates the silhouette, so it is always a moving caster), `skinned` (**added**), `mirrored`
-(**added**, core-written copy is in the caster row; here TypeScript does not set it).
+(**added**, core-written copy is in the caster row; here TypeScript does not set it), `clustered` (**(rev 2)
+added**, bit 14: the renderer mesh has a cluster instance; sections 2.6 and 3.2 say what a pass does with it).
+
+**(rev 2) What a row is, and who writes what** (`babylon/coreMeshRows.ts`; R17).
+
+- **One row a renderer mesh**: a `MeshRenderer` and one of its model's meshes. The row is made in the first frame
+  after the mesh feature works out what the renderer draws (its sync), and freed when the renderer is released or no
+  longer has that mesh. No view has to have drawn it, and no sweep or view changes it.
+- `level_batch[k]`, for every `k` from 0 to 7, is the batch row (2.2) of what the visibility service's level `k`
+  draws for this renderer mesh: the model mesh's own level `k`; past its last level, its last (a mesh with fewer
+  levels than its LOD group draws its last from there on); the model's impostor where the service's level is the
+  impostor's (one more level). It is 0 only where nothing draws.
+- `flags.visible` is the renderer's `isActiveAndEnabled`. `cast_shadow`, `receive_shadow`, `fade` (its level 0
+  material can crossfade and it draws thin), `shadow_moves`, `occludable` (the renderer's `occlusion` is not
+  `"none"`) and `clustered` follow the renderer and its material. `tint`, `static`, `pickable`, `lightmap_debug` and
+  `skinned` are not written in the proof. **`mirrored` is the core's** (it derives it from `world`; finding 15):
+  TypeScript never sets it.
+- `per_object`: the renderer mesh does not draw in thin batches (its material's instancing resolves to `"off"`, or to
+  per-object drawing while the editor picks). Its row has `world`, flags, `owner` and `mesh`, and **every
+  `level_batch` and `caster_batch` is 0**, so no pass lists it: the adapter draws it as today. With levels chosen a
+  view and no editor picking, `"auto"` resolves to thin.
+- `vis_slot` is the renderer's slot in the visibility service, written again when the service renumbers its slots;
+  `0xFFFFFFFF` for a renderer the service does not hold. `sort_id` is a counter of rows made: the order rows were
+  first written, which no later change alters. `layer_mask` is `1 << layer`. `render_layer` is 0. `params` vec4 0 is
+  the lightmap rectangle, the rest unused. `mesh` is the mesh row of level 0's mesh. `world` is the renderer's
+  matrix as the adapter's instance buffers take it; a renderer that never was enabled has none yet, and its row's
+  `world` is zero until it has.
+- A crossfade makes no row and no per-view copy: sections 2.2 and 3.2.
 
 Dirty groups, in mask-bit order from bit 0: `TRANSFORM`, `MESH`, `MATERIAL`, `FLAGS`, `PARAMS` (§3.1), and `IDENTITY`
 **(rev 1)** for the cold columns, so every column TypeScript writes names a group.
@@ -92,8 +124,20 @@ table goes.
 | `mesh` | u32 | Ts | cold | `MeshId` of this batch's mesh (a LOD level's own mesh) |
 | `material` | u32 | Ts | cold | `MaterialId` (2.4); P7b reads its cutout state |
 | `submesh_first`, `submesh_count` | u32, u16 | Ts | cold | the batch's primitives in the submesh table |
+| `fade_batch` | u32 | Ts | hot | **(rev 2) added.** The batch row that draws this batch's instances while they crossfade (the same draw with the fade on: `DrawKey.fade`); 0: this batch's instances do not crossfade |
+| `material_count` | u16 | Ts | cold | **(rev 2) added.** How many material rows from `material` on: one for each of the mesh's material slots (a multi-material's are a run of rows next to each other, in slot order) |
 
 **(rev 1)** One dirty group, `ALL` (mask bit 0), on every column: a written row of a small table travels whole (R39).
+
+**(rev 2) When, and from what.** A batch row is interned by its `DrawKey` (mesh data, Babylon material, receive and
+cast, fog, fade, lightmap, layer, sorting offset, decals: `meshBatches.ts`'s `drawKey`) when a drawable row that names
+it is written, and freed when the last row naming it goes. It needs **no Babylon batch**: the adapter's `ThinBatch`
+is still made when something first draws with it. `CoreMeshRows.batchKey(row)` gives a batch row's `DrawKey`, which
+is how the batch feed (P5) makes the Babylon batch for a range's `batch` the first time a range names it
+(`MeshBatches.reserve(key)`). Flags: `live` and `thin` always; `cast_shadow`, `receive_shadow`, `fade` (it is a
+`fade_batch`: its instances carry `inst_fade`) and `lightmap` from the key; `gpu_culled`: the batch's material is not
+in the blended queue, so a pass that culls on the GPU takes its unseen instances too (3.2); `impostor` (**added**, bit
+8): the batch draws a model's impostor card; `clustered` (bit 6) stays unused: the clusters are not batches.
 
 ### 2.3 Mesh (columns; id 3) and Submesh (columns; id 4)
 
@@ -133,6 +177,15 @@ The design's header is 160 B; the proof reads only what a caster pass needs. The
 
 **(rev 1)** One dirty group, `ALL`, on every column.
 
+**(rev 2) As written** (`babylon/coreMeshRows.ts`). One row for each material slot of each Babylon material a batch
+row names (2.2's `material_count`). `surface` and `alpha_cutoff` from the material's transparency mode; `casts` is
+set but for a blended surface; `double_sided` where back faces are not culled. `alpha_texture` is not a core
+`TextureId` in the proof (the core holds no texture table): it is 1 plus an index the adapter gives each distinct
+alpha-tested texture, and `CoreMeshRows.alphaTexture(id)` answers the Babylon texture (P7b's cutout pass binds it);
+0: none. **A material changed after its first frame is written again**: the adapter reads every held material's
+state each frame (one comparison a slot; Babylon reports no such change) and rewrites a row that differs, with
+`version` one higher; a change of its blended state also rewrites its batches' `gpu_culled`.
+
 ### 2.5 View (records) and view inputs (a list)
 
 `ViewRow` (`wire_record!`; 256 B with its header; one a planned view, written by **TypeScript** in the proof, by
@@ -168,6 +221,26 @@ no hidden column, no dirty group and no log, and `levels` is column 0. It is one
 `v`'s block starts at row `v × vis_slots`. `table_column_ptr(6, column)` gives the column's base and the host adds the
 offset: no export takes a view index (R43).
 
+**(rev 2) As written** (`babylon/coreViewRows.ts`; finding 2).
+
+- **Rows are counted from 0** each frame: view rows `0 .. view_count`, pass rows `0 .. pass_count`, from
+  `FrameSettings`. A view's row is its index in the frame, and `view_id` is that index. Nothing of these tables
+  outlives the frame.
+- **Which views.** Every view the mesh feature lists drawables for in the frame (`prepareViews`), in its order, at
+  most 32. `key_hash` is FNV-1a (32 bits) of the view's key string. `main`: the view's result is the visibility
+  service's main one. `casters`: the casters' levels are this view's result's. When the casters' result is no listed
+  view's, one more view row follows the listed ones for it, with that result's inputs.
+- **`vis_slots` is the stride the host last sent the core** (`CoreHost.sent.visSlots`; finding 5), which is at least
+  the service's slots and every listed result's length, and never shrinks. A block's entries past a result's length
+  are `levels` 0, `hidden` 0, `fade_levels` 255, `caster_levels` 0, `fade` 0: a renderer with no answer draws whole
+  at level 0 and casts at level 0, as in the adapter.
+- `fade_levels` is 255 and `fade` is 0 over a whole block whose result has no outgoing levels (the adapter reads the
+  fade as 0 then). `caster_levels` is written for the `casters` view only.
+- `planes` and `view_projection` are the visibility view's own arrays (`visibility/views.ts`), copied.
+  `view_projection` is column-major, for column vectors (`clip = M × p`), left-handed, depth 0 to 1. `width` is
+  `height × ` the projection's aspect, rounded. `dr_scale` is 1 and `jitter` 0 in the proof; `cascade_count` 0
+  until P7b.
+
 ### 2.6 Pass (records): what lists to build
 
 `PassRow` (16 B; one a pass, written by TypeScript each frame; a pass's index is its row):
@@ -180,6 +253,21 @@ offset: no export takes a view index (R43).
 | `view` | u16 | kind 0 and 1: the view's row. Kind 2: the cascade view's row (2.7) |
 | `layer_mask_lo`, `layer_mask_hi` | u16, u16 | the layers this pass draws |
 | `key_hash` | u32 | the adapter's pass key, hashed, so the adapter matches ranges to its own passes |
+
+**(rev 2) As written** (`babylon/coreViewRows.ts`). First one `view` pass for each listed view, in the views' order,
+its `key_hash` the view's (the adapter's pass key of a view pass is the view's key) and its layers the camera's
+layer mask (a probe's: every layer but the editor's, `0x7fffffff`). Then the `casters` pass (key `"casters"`, every
+layer), whose `view` is the `casters` view's row. `CoreViewRows.passRowOf(key)` and `.castersPass` answer a pass's
+row, so a feed needs no hash. A feed that runs after the mesh feature's adds its own rows (P7b's cascade passes)
+from `FrameSettings.pass_count` on. Flags of a view pass:
+
+- `seen_only` unless the adapter culls that view's pass on the GPU (`MeshBatches.culledOnGpu`): then the pass takes
+  the unseen instances of `gpu_culled` batches too (3.2).
+- `clusters` **(rev 2: on a view pass too)**: the view draws the cluster instances, so a `clustered` row is listed
+  only where its level's batch is an `impostor`.
+- **A tinted scene view** (the validator, LOD levels and occlusion debug views) has a view row and inputs and **no
+  pass row**: it draws a mix of tinted and plain copies the adapter still lists, so `tint` and `params`' tint stay
+  unused.
 
 ### 2.7 Cascade view (records)
 
@@ -264,6 +352,32 @@ a live, visible row whose `hidden` is 0 (or any value, without `seen_only`) and 
 casters pass takes `cast_shadow` rows at `level_batch[caster_levels]`. A cascade pass takes the casters pass's rows
 that pass the cascade's planes and its small-caster rule, split by `which`.
 
+**(rev 2) The rules in full**, so the lists equal `MeshBatches`' (findings 3 and 8). For a pass whose view is `v`
+and a row whose slot is `s`: `L = levels[v][s]`, `H = hidden[v][s]`, `O = fade_levels[v][s]`, `f = fade[v][s]`,
+`C = caster_levels[v][s]`. A row whose `vis_slot` is `0xFFFFFFFF` (or past the inputs) reads `L = 0`, `H = 0`,
+`O = 255`, `f = 0`, `C = 0`. A batch row of 0 lists nothing.
+
+1. **A view pass** takes a row that is `live` and `visible`, whose `layer_mask` meets the pass's, with `L ≠ 255`.
+   - **Seen** (`H = 0`). With `f = 0`, or `O = 255`, or `level_batch[O] = level_batch[L]`: one instance in
+     `level_batch[L]`, no fade. Else (a crossfade from level `O` to level `L`, the service's fade value `f`): if the row has `fade`
+     and both batches have a `fade_batch`, **two** instances: one in `fade_batch` of `level_batch[L]` with `inst_fade
+     = f` (the incoming copy; the service's value for it is negative), one in `fade_batch` of `level_batch[O]` with
+     `inst_fade = g`, where `g = max(-f, 0)` (`visibility/select.ts`'s `outgoingOf`); if not, one instance, in
+     `level_batch[O]` while `g < 0.5` and in `level_batch[L]` from then on. The fade is the view's, from its inputs:
+     a row has **no per-view copy**, and two views fading the same row list it twice, each with its own `f`.
+   - **Not seen** (`H ≠ 0`): listed only when the pass has no `seen_only` and `level_batch[L]` is `gpu_culled`, as one
+     instance in `level_batch[L]`, no fade. (The adapter lists such an instance only if it has drawn before; the
+     core's list holds those and the ones that have not, which the GPU cull then rejects alike.)
+   - **Clusters.** In a pass with `clusters`, an instance of a `clustered` row is left out unless its batch is an
+     `impostor`: the row's cluster instance draws its mesh levels.
+2. **The casters pass** takes a row that is `live`, `visible` and `cast_shadow`, with `C ≠ 255`; **`hidden` is not
+   read** (an unseen caster still casts) and neither is the layer. Steady: one instance in `caster_batch[C]`. While
+   its view fades the row (`f ≠ 0`, `O ≠ 255`, `caster_batch[O] ≠ caster_batch[L]`, the row has `fade`, both have a
+   `fade_batch`): two, in the `fade_batch` of `caster_batch[L]` with `f` and of `caster_batch[O]` with
+   `max(-f, 0)`, as the adapter's casters follow their view's crossfade.
+3. **Order.** Ranges sorted by pass, then batch row; inside a range ascending `sort_id`. `inst_st` is `params` vec4
+   0 where the batch has `lightmap`.
+
 ### 3.3 Caster rows (P4c)
 
 `CasterRow` (48 B), one a casting instance and submesh, instance-major. **(rev 1)** A list (table 11), `caster_id`
@@ -282,6 +396,11 @@ is column 0; `capacities.casters` rows. `caster_id` and `version` are hot: the f
 
 `moved`: a `u32` list of the indices of caster rows whose `moved` flag is set, so the feed touches only those.
 **(rev 1)** A list (table 12) of one column, `caster`; `capacities.casters` rows.
+
+**(rev 2)** `flags` gains `clustered` (bit 5): a view pass with `clusters` left the row's instance out this frame
+(3.2), so its cluster instance draws it; a cascade pass with `clusters` leaves such a caster row out, and every
+other shadow map draws it. A caster row's drawable is `live`, `visible` and `cast_shadow` (3.2, rule 2): `hidden`
+in the row's flags only reports the casters view's `hidden`, it removes nothing.
 
 ### 3.4 Stage timers
 
@@ -312,6 +431,18 @@ As `api-and-models.md` §3.6. The proof produces `Counters`, `PassTime`, `Pipeli
 - A record: the 4-byte `wire_record!` header, then: `PassTime { pass_name: u32, micros: u32, frame: u32 }`;
   `PipelineDone { key_hash: u32, status: u32, micros: u32 }`; `FrameDone { frame: u32, gpu_micros: u32 }`;
   `Counters { frame: u32, kind: u32, values: u32×8 }`; `Error { severity: u8, code: u16, text_id: u32, arg: u32 }`.
+- **(rev 2) A refused frame.** `frame_begin` answering any status but Ok leaves the frame refused: the tables,
+  logs and `prev_world` are as before the call, `plan` then builds nothing and its summary has `memory_refused` set
+  and every count 0 (finding 1; the host's lists read as empty). It answers `bad argument`, before changing anything,
+  for settings that count more view, pass or cascade rows than the capacities of the same call hold, and puts one
+  `Error { severity: 1, code: bad argument, text_id: 0, arg: the frame number }` in the error ring.
+- **(rev 2) The host reads both rings** (`CoreHost`; findings 6 and 7). The error ring after every call that can
+  fill it (`frame_begin`, `plan`, a seam's execution): it warns once for each `code` and acknowledges what it read,
+  so the ring never fills with an error already reported. The results ring through `CoreHost.readResults(visit)`,
+  which any feed may call in its `apply`; what was read is acknowledged at the next `frame_begin`. Nothing in the
+  proof writes a result record yet.
+- **(rev 2) What `plan` published is empty once the scene reserves again** (finding 9): a `scene_reserve` or
+  `frame_begin` after a `plan` may move the tables, so the lists that plan filled read as 0 rows until the next plan.
 - `Diagnostics` (128 B): `stale_writes, create_refused, log_overflows, memory_bytes, grow_count, rows_live: u32×16`
   **(rev 1)** (indexed by table id; entry 0 is no table's, 14 and 15 are free), `pipelines_pending, pipelines_done,
   pipelines_failed, results_lost, errors_lost: u32`; reserved to 128 B (6 words, was 14).
@@ -380,8 +511,8 @@ one address a column of the table's `columns` (a row table's first two are `dirt
 
   | Table | Kind | Declared columns, B a row | With the hidden ones | Columns `table_column_ptr` answers |
   |---|---|---|---|---|
-  | 1 drawable | row | 334 | 337 | 28 |
-  | 2 batch | row | 16 | 19 | 7 |
+  | 1 drawable **(rev 2)** | row | 366 (was 334: `caster_batch`) | 369 | 29 |
+  | 2 batch **(rev 2)** | row | 22 (was 16: `fade_batch`, `material_count`) | 25 | 9 |
   | 3 mesh | row | 92 | 95 | 16 |
   | 4 submesh | row | 12 | 15 | 6 |
   | 5 material (the design's remaining header is not declared: it has no columns to transcribe) | row | 30 | 33 | 8 |
@@ -454,3 +585,22 @@ one address a column of the table's `columns` (a row table's first two are `dirt
     row table (1 to 5), the handles alive.
 17. **(P3) `scene_create` and `surface_create` always answer 0,** and `CoreConfig`'s `initial_arena_bytes` and `tier`
     are kept and unused: a core holds one scene, its tables, and the surface is the device's (tasks P7a and P7b).
+18. **(rev 2) What revision 2 added**, all after what revision 1 had:
+
+    | Table | Addition | Type | Writer | Read by |
+    |---|---|---|---|---|
+    | 1 drawable | column `caster_batch` (index 28) | u32×8, group `MESH` | TypeScript | the casters stage (P4c) |
+    | 1 drawable | flag `clustered` (bit 14) | | TypeScript | the lists stage (P4b), the casters stage |
+    | 2 batch | column `fade_batch` (index 7) | u32, group `ALL` | TypeScript | the lists stage |
+    | 2 batch | column `material_count` (index 8) | u16, group `ALL` | TypeScript | the cascade draws (P7b) |
+    | 2 batch | flag `impostor` (bit 8) | | TypeScript | the lists stage |
+    | 11 caster | flag `clustered` (bit 5) | | the core | the cascade passes (P7b), the caster feed (P4c) |
+
+19. **(rev 2) A crossfade has no drawable of its own.** The adapter makes a second drawable (and, for a view that
+    keeps its own fades, a copy a view) for a fading instance. Here a row is listed twice by the rule of 3.2, in the
+    `fade_batch` twins of the two levels' batches, with the view's own fade from its inputs.
+20. **(rev 2) A pass may be a view pass with `clusters`,** where section 2.6 gave that flag to cascade passes only.
+21. **(rev 2) `frame_begin` checks its settings' counts against its capacities** and reports the refusal as an error
+    record (section 4); §5.1 names no such check.
+22. **(rev 2) Not in the tables yet:** the static blocks' meshes (`staticBlocks.ts`), the cluster instances, crowds
+    and HLOD proxies have no rows; the adapter draws them as today.

@@ -1,28 +1,48 @@
 /**
- * The render core's rows of the mesh batches (ADR 0827, ADR 0829; the proof's task P3): while a core host runs for
- * the scene, every thin drawable of `MeshBatches` has a row in the core's drawable table, and every batch, model mesh
- * and material they draw with has one in tables 2 to 5 (`proof-layouts.md` section 2). Nothing reads the rows for
- * drawing yet.
+ * The render core's rows of the mesh renderers (ADR 0827, ADR 0829; the proof's tasks P3 and P3b): while a core host
+ * runs for the scene, every renderer mesh has a row in the core's drawable table, and every batch, model mesh and
+ * material it can draw with has one in tables 2 to 5 (`proof-layouts.md` section 2, revision 2).
  *
- * **Loaded with the core.** The batches offer a feed (`render/core/feeds.ts`) for their scene, which loads nothing;
- * this module, and the core's layouts with it, is imported when a host is first made for the scene (`CoreFeed.load`).
- * With every switch of `Graphics.renderCore` off it is never loaded, and the batches' only cost is a null check where
- * a drawable changes. While no host runs, a change does nothing here either.
+ * **What a row is.** One drawable row for each renderer mesh: a `MeshRenderer` and one of its model's meshes (the
+ * mesh feature's `MeshEntry` and an index into its `sources`). The row lives from the sync that first works out what
+ * the renderer draws to the one that releases it, **whether or not any view has drawn it**: nothing here waits for a
+ * view. It says, for each level `k` the visibility service can answer for the renderer's slot, which batch draws the
+ * renderer mesh there (`level_batch[k]`) and which batch casts its shadow there (`caster_batch[k]`), so the core
+ * builds a view's lists from the service's answer alone, with no walk over renderers in TypeScript.
  *
- * **Why a queue.** The core takes a frame's rows between `frame_begin` and `plan`, which the renderer calls once its
- * views are planned; the batches' drawables are moved earlier, while the World is synced. So a change marks the
- * drawable with the dirty groups it touched and puts it in a list once, and `write` writes those rows in the frame.
- * That is the core's own protocol (a mask and a log) one step earlier; a drawable that did not change costs nothing.
+ * - `level_batch[k]` is the batch of the level the mesh feature draws for group level `k` (its own `meshLevel` and
+ *   `levelKey`, handed in as {@link RowSource}): a mesh with fewer levels than its group draws its last from there
+ *   on; from the model's impostor level on, the first mesh that carries the impostor draws the impostor's card and
+ *   the model's other meshes draw nothing (0).
+ * - `caster_batch[k]` is the same without the impostor: an impostor casts as its model's last mesh level.
+ * - `VISIBLE` follows the renderer's `isActiveAndEnabled`, not what a view drew.
+ * - A renderer mesh whose batch is not thin (instancing `auto` or `off`, ruling R17) has a row flagged `PER_OBJECT`
+ *   with no batch at any level: the core knows where it is and lists it nowhere.
  *
- * **What a row is.** One drawable row for each thin drawable: a renderer's mesh at one LOD level (or its fade or tint
- * copy). Its `level_batch` names its batch at that level and no other, so the core draws it only where a view chose
- * that level. A drawable that is not enabled keeps its row without `VISIBLE`. Rows are made when a drawable is first
- * written while enabled, and freed when it is released. A new host starts from nothing: every enabled drawable is
- * queued again.
+ * **A batch row** is made for a draw (the batches' `DrawKey`) when a row first names it, and needs no Babylon batch:
+ * `MeshBatches` still makes those when something is first drawn in them. {@link CoreMeshRows.batchKey} gives the
+ * draw of a batch row, so whoever draws a range of the core's lists makes the Babylon batch then. A batch whose
+ * renderer mesh can crossfade names its crossfading twin in `fade_batch` (the same draw with `fade: true`).
  *
- * Drawables of the `auto` and `off` instancing modes (Babylon instances and whole meshes) have no row: the proof's
- * feeds draw thin batches only.
+ * **A material's rows** are one a material slot (a multi-material's sub-materials are a run of rows), read again
+ * every frame and written again when anything the row says changed: nothing reports a material's change, and there
+ * are far fewer materials than renderers.
+ *
+ * **Loaded with the core.** The mesh feature offers a feed for its scene, which loads nothing; this module, and the
+ * core's layouts with it, is imported when a host is first made for the scene (`CoreFeed.load`). With every switch
+ * of `Graphics.renderCore` off it is never loaded, and the feature's only cost is a null check where a renderer
+ * changes.
+ *
+ * **Why a queue.** Rows are written in the core's write window, between `frame_begin` and `plan`
+ * (`core/MeshWriter.ts` says why it cannot be earlier); the mesh feature moves and changes renderers before it,
+ * while the World is synced. So a moved renderer is queued in the writer (`MeshWriter.queueWorld`, which copies its
+ * rows' handles and its matrix into two arrays of its own, so the frame's write of them follows no pointer to a
+ * renderer) and a changed one here, each once, and `write` writes them in the frame: the moved ones first, then the
+ * changed ones, whose new rows take their matrix as they are made. A renderer that did not change costs nothing.
+ *
+ * `MIRRORED` is not written here: the core derives it from the matrix.
  */
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 import type { ModelMesh } from "../../scene/models";
@@ -43,333 +63,778 @@ import {
   SUBMESH,
 } from "../core/abi";
 import type { CoreHost, FrameCapacities } from "../core/CoreHost";
-import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../core/MeshWriter";
+import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type MeshWriter, type MovedRows } from "../core/MeshWriter";
+import { isBlendedQueue } from "../renderQueue";
 import { meshBounds } from "../visibility/bounds";
+import { canFade } from "./lodFade";
+import { drawKey, sameDraw, type DrawKey } from "./meshBatches";
 import { shadowMoves } from "./movingShadows";
-import { surfaceOfMaterial } from "./queues";
+import { queueOfMaterial, surfaceOfMaterial } from "./queues";
 
-/** The drawable's dirty groups (`DRAWABLE.groups`). */
-const ROW_TRANSFORM = DRAWABLE.groups.TRANSFORM;
-const ROW_MESH = DRAWABLE.groups.MESH;
-const ROW_FLAGS = DRAWABLE.groups.FLAGS;
-const ROW_PARAMS = DRAWABLE.groups.PARAMS;
-const ROW_IDENTITY = DRAWABLE.groups.IDENTITY;
-const ROW_ALL = ROW_TRANSFORM | ROW_MESH | ROW_FLAGS | ROW_PARAMS | ROW_IDENTITY | DRAWABLE.groups.MATERIAL;
-/** `RowDrawable.pending` of a drawable that was given back: it is never queued again. */
-const RELEASED = 0x80;
+/** What the rows read of a renderer's entry in the mesh feature (`MeshEntry`), and the one field they keep on it. */
+export interface RowEntry {
+  readonly renderer: { readonly isActiveAndEnabled: boolean; readonly occlusion: string; readonly node: { readonly entity: number } };
+  /** Per model mesh, the batch it wants at LOD0. The same object while the draw is the same. */
+  readonly keys: readonly DrawKey[];
+  readonly sources: readonly ModelMesh[] | null;
+  /** Its world matrix: 16 floats, column-major, relative to the render origin. */
+  readonly matrix: Float32Array | null;
+  /** Per model mesh, the lightmap it samples, or null. */
+  readonly lightmaps: readonly ({ readonly scaleOffset: ArrayLike<number> } | null)[];
+  /** Per model mesh, its cluster instance (what a view that draws clusters draws instead of its levels), or null. */
+  readonly clusters: readonly (object | null)[];
+  /** Its rows in the core, kept by `CoreMeshRows`; null until the rows first hear of it. */
+  core: EntryRows | null;
+}
 
-/** What the rows read of a thin drawable, and what they keep on it. */
-export interface RowDrawable {
-  /** Its drawable row's handle in the core, or 0: for the host of `coreEpoch` only. */
-  row: number;
-  /** The rows' attach count when `row` and `pending` were last set (`CoreMeshRows`). */
-  coreEpoch: number;
-  /** The dirty groups to be written in the next frame; 0: not queued. */
-  pending: number;
-  /** Its matrix mirrors (a negative determinant), when last written. */
-  mirrored: boolean;
-  /** The LOD level of its model mesh it draws, its renderer's slot in the visibility service (-1: none) and its entity. */
-  readonly level: number;
-  readonly visSlot: number;
-  readonly entity: number;
+/** A renderer's rows: what the writer's queue of moved renderers takes, and what the rows keep beside. */
+export interface EntryRows extends MovedRows {
+  /** The rows' attach count these are from: another value, and they are another host's or released. */
+  epoch: number;
+  /** In the list of renderers to write. */
+  pending: boolean;
+  /** The model meshes it has: the rows it wants. */
+  count: number;
+  /** Per model mesh: the key its level set was worked out from, the set it wants, the set its row names. */
+  readonly keys: (DrawKey | undefined)[];
+  readonly wanted: (LevelSet | null)[];
+  readonly written: (LevelSet | null)[];
+  /** Per model mesh, what its row was last written with: its order key, its flags, its lightmap rectangle (4 each). */
+  readonly sortIds: number[];
+  readonly flags: number[];
+  readonly st: number[];
+  /** The renderer's visibility slot and entity its rows were last written with. */
+  slot: number;
+  owner: number;
+}
+
+/** What the rows ask of the mesh feature. */
+export interface RowSource {
+  /** Calls `visit` with every renderer's entry: what a new host starts from, and what a renumbering of slots goes through. */
+  each(visit: (e: RowEntry) => void): void;
+  /**
+   * The level of its model mesh that renderer mesh `i` draws for group level `level`: the feature's own rule. One
+   * past the mesh's last level is the model's impostor; -1 is nothing. `shaded` false (shadow casters) never gives
+   * the impostor.
+   */
+  level(sources: readonly ModelMesh[], i: number, level: number, shaded: boolean): number;
+  /** `key` (a copy the caller owns, of a renderer mesh's LOD0 draw) changed into the draw of `level` of `src`, and returned. */
+  levelKey(key: DrawKey, src: ModelMesh, level: number): DrawKey;
+  /** The renderer's slot in the visibility service; -1: none. */
+  slotOf(e: RowEntry): number;
+  /** A number that changes when the visibility service numbers its slots anew. */
+  membership(): number;
+}
+
+/** A model mesh's row in the mesh table, and its submeshes' rows. */
+interface MeshRows {
   readonly id: number;
-  readonly matrix: Float32Array;
-  readonly st: Float32Array;
-  readonly fade: number;
-  readonly occludable: boolean;
-  readonly enabled: boolean;
-  readonly batch: RowBatch;
-}
-
-/** What the rows read of a thin batch, and what they keep on it. */
-export interface RowBatch {
-  /** Its batch row's handle in the core, or 0: for the host of `coreEpoch` only. */
-  row: number;
-  /** The rows' attach count when the batch was last counted; another value: the rows do not know it. */
-  coreEpoch: number;
-  /** What the batch draws (the batches' `DrawKey`, of which this is what the rows read). */
-  readonly draw: {
-    readonly src: ModelMesh;
-    readonly material: BabylonMaterial;
-    readonly receiveShadows: boolean;
-    readonly fade?: boolean;
-    readonly lightmap?: object | null;
-    readonly layer?: number;
-    readonly sortingOffset?: number;
-  };
-  readonly castShadows: boolean;
-}
-
-interface MeshEntry {
+  readonly src: ModelMesh;
   handle: number;
   /** Its submeshes' handles, in row order. */
   submeshes: number[];
   users: number;
 }
 
-interface MaterialEntry {
+/** A material's rows: one a slot (a multi-material's sub-materials), next to each other. */
+interface MaterialRows {
+  readonly material: BabylonMaterial;
+  /** The material of each slot; null: an empty slot. */
+  parts: (BabylonMaterial | null)[];
+  /** The slots' handles, in row order; empty until made. */
+  handles: number[];
+  users: number;
+  /** Its place in the list of materials read each frame; -1: not in it. */
+  index: number;
+  /** The batches that draw with it: written again when what they say of it changes. */
+  readonly batches: BatchRow[];
+  /** Whether the blended queue draws it, when last read. */
+  blended: boolean;
+  /** Per slot, what its row was last written with. */
+  kinds: number[];
+  flags: number[];
+  cutoffs: number[];
+  textures: (BaseTexture | null)[];
+  uvs: number[];
+  versions: number[];
+}
+
+/** A batch's row. */
+interface BatchRow {
+  readonly id: string;
+  /** What it draws: a copy the rows own. */
+  readonly key: DrawKey;
+  /** It draws a model's impostor card. */
+  readonly impostor: boolean;
   handle: number;
   users: number;
+  /** In the list of batches to write. */
+  dirty: boolean;
+  readonly mesh: MeshRows;
+  readonly material: MaterialRows;
+  /** The batch that draws the same while a crossfade runs; null: none, or this is one. */
+  fade: BatchRow | null;
 }
 
-const NO_OFFSET = [1, 1, 0, 0];
+/**
+ * What every renderer mesh of one draw of one model mesh draws at each level: worked out once, shared by all of
+ * them.
+ */
+interface LevelSet {
+  readonly id: string;
+  readonly key: DrawKey;
+  readonly src: ModelMesh;
+  /** It is the mesh of its model that draws the model's impostor. */
+  readonly carrier: boolean;
+  users: number;
+  /** By group level: the batch a view draws it in, and the batch it casts in; null: nothing. */
+  readonly levels: (BatchRow | null)[];
+  readonly casters: (BatchRow | null)[];
+  /** Its mesh at level 0. */
+  readonly mesh: MeshRows;
+  /** The drawable flags its draw gives: cast, receive, fade, shadow moves, per object. */
+  readonly flags: number;
+  readonly layerMask: number;
+  readonly sortOffset: number;
+  readonly lightmapped: boolean;
+  /** The batches' rows, once every one has a row. */
+  rows: Uint32Array | null;
+  casterRows: Uint32Array | null;
+}
+
+const NO_ST: readonly number[] = [1, 1, 0, 0];
 const NO_RUN: readonly number[] = [];
-
-/** The material whose surface a batch's row names: a multi-material's first (the proof's batch row has one material). */
-function rowMaterial(material: BabylonMaterial): BabylonMaterial {
-  return material instanceof MultiMaterial ? (material.subMaterials[0] ?? material) : material;
-}
+const NO_LEVELS = new Uint32Array(DRAWABLE_LEVELS);
 
 /** The rows a model mesh has in the submesh table: one a group, or one for the whole mesh. */
 function submeshesOf(src: ModelMesh): number {
   return Math.max(1, src.data.groups.length);
 }
 
-/** The sign of the determinant of a matrix's upper 3×3. */
-function mirrors(m: Float32Array): boolean {
-  return m[0]! * (m[5]! * m[10]! - m[6]! * m[9]!) - m[1]! * (m[4]! * m[10]! - m[6]! * m[8]!) + m[2]! * (m[4]! * m[9]! - m[5]! * m[8]!) < 0;
+/** A material's slots: a multi-material's sub-materials, else itself. */
+function partsOf(material: BabylonMaterial): (BabylonMaterial | null)[] {
+  return material instanceof MultiMaterial ? material.subMaterials.map((m) => m ?? null) : [material];
+}
+
+/** What {@link readPart} read. */
+const part = { kind: 0, flags: 0, cutoff: 0, texture: null as BaseTexture | null, uv: [1, 1, 0, 0] };
+
+/** What a material slot's row says, into `part`. An empty slot draws as an opaque surface that casts. */
+function readPart(material: BabylonMaterial | null): void {
+  const uv = part.uv;
+  uv[0] = uv[1] = 1;
+  uv[2] = uv[3] = 0;
+  part.texture = null;
+  part.cutoff = 0;
+  if (!material) {
+    part.kind = MATERIAL_SURFACE_OPAQUE;
+    part.flags = MATERIAL_FLAGS.CASTS;
+    return;
+  }
+  const surface = surfaceOfMaterial(material);
+  part.kind = surface.kind === "opaque" ? MATERIAL_SURFACE_OPAQUE : surface.kind === "cutout" ? MATERIAL_SURFACE_CUTOUT : surface.transmissive ? MATERIAL_SURFACE_TRANSMISSIVE : MATERIAL_SURFACE_TRANSPARENT;
+  let flags = 0;
+  if (!material.backFaceCulling) flags |= MATERIAL_FLAGS.DOUBLE_SIDED;
+  if (surface.depthPrepass) flags |= MATERIAL_FLAGS.DEPTH_PREPASS;
+  if (shadowMoves(material)) flags |= MATERIAL_FLAGS.SHADOW_MOVES;
+  // A blended surface casts only what its depth prepass draws (`Surface.depthPrepass`).
+  if (surface.kind !== "transparent" || surface.depthPrepass) flags |= MATERIAL_FLAGS.CASTS;
+  part.flags = flags;
+  const cutoff = (material as { alphaCutOff?: number }).alphaCutOff;
+  if (typeof cutoff === "number") part.cutoff = cutoff;
+  // The texture whose alpha a caster pass tests: a cutout's, and a blended surface's whose prepass casts.
+  if (surface.kind === "cutout" || (surface.kind === "transparent" && surface.depthPrepass)) {
+    const texture = material.getAlphaTestTexture();
+    part.texture = texture;
+    const t = texture as { uScale?: number; vScale?: number; uOffset?: number; vOffset?: number } | null;
+    if (t && typeof t.uScale === "number" && typeof t.vScale === "number") {
+      uv[0] = t.uScale;
+      uv[1] = t.vScale;
+      uv[2] = t.uOffset ?? 0;
+      uv[3] = t.vOffset ?? 0;
+    }
+  }
 }
 
 /** See the file's header. */
 export class CoreMeshRows {
   private host: CoreHost | null = null;
+  private writer: MeshWriter | null = null;
   private epoch = 0;
-  private readonly queue: RowDrawable[] = [];
-  private readonly meshes = new Map<ModelMesh, MeshEntry>();
-  private readonly materials = new Map<BabylonMaterial, MaterialEntry>();
-  /** Batches, meshes and materials counted this epoch whose rows are still to be made. */
-  private readonly newBatches: RowBatch[] = [];
-  private readonly newMeshes: ModelMesh[] = [];
-  private readonly newMaterials: BabylonMaterial[] = [];
-  /** What this host has been told of, with a row or still to get one: drawables, batches, and their meshes' submeshes. */
-  private drawables = 0;
-  private batches = 0;
+  private membership = -1;
+  /** Drawable rows made so far: a row's order key. */
+  private made = 0;
+  private meshIds = 0;
+  /** What this host has been told of, with a row or still to get one: drawables, submeshes, material slots. */
+  private held = 0;
   private submeshes = 0;
+  private slots = 0;
+  /** Of the drawables, those that can crossfade; and the most submeshes any mesh so far had. */
+  private fades = 0;
+  private mostSubmeshes = 1;
+  /** The renderers whose rows are to be written. */
+  private readonly pending: RowEntry[] = [];
+  private readonly sets = new Map<string, LevelSet>();
+  /** The set last asked for: renderers of one draw come one after another. */
+  private last: LevelSet | null = null;
+  private readonly batches = new Map<string, BatchRow>();
+  /** By batch row. */
+  private readonly byRow: (BatchRow | undefined)[] = [];
+  private readonly meshes = new Map<ModelMesh, MeshRows>();
+  private readonly materials = new Map<BabylonMaterial, MaterialRows>();
+  /** The materials with rows: read again each frame. */
+  private readonly polled: MaterialRows[] = [];
+  /** Meshes and materials whose rows are still to be made, and batches to be written. */
+  private readonly newMeshes: MeshRows[] = [];
+  private readonly newMaterials: MaterialRows[] = [];
+  private readonly dirtyBatches: BatchRow[] = [];
+  /** The textures the material rows name: `alpha_texture` is a texture's place here plus one. */
+  private readonly textures: BaseTexture[] = [];
+  private readonly textureIds = new Map<BaseTexture, number>();
 
-  /** @param each Calls its argument with every enabled thin drawable: what a new host starts from. */
-  constructor(private readonly each: (visit: (d: RowDrawable) => void) => void) {}
+  constructor(private readonly source: RowSource) {}
 
   /** Whether a core host runs for the scene: only then does a change cost anything here. */
   get live(): boolean {
     return this.host !== null;
   }
 
-  /** A drawable's matrix changed. */
-  moved(d: RowDrawable): void {
-    this.touch(d, ROW_TRANSFORM);
-  }
-  /** A drawable's lightmap placement or fade changed. */
-  restyled(d: RowDrawable): void {
-    this.touch(d, ROW_PARAMS);
-  }
-  /** What a drawable's flags say changed: enabled, occludable, its visibility slot. */
-  flagged(d: RowDrawable): void {
-    this.touch(d, ROW_FLAGS);
-  }
-  /** A drawable's level, visibility slot and entity were given. */
-  identified(d: RowDrawable): void {
-    this.touch(d, ROW_MESH | ROW_FLAGS | ROW_IDENTITY);
-  }
-
-  /** A drawable changed in the groups `bits`: it is written in the next frame. */
-  private touch(d: RowDrawable, bits: number): void {
-    if (!this.host) return;
-    if (d.coreEpoch !== this.epoch) {
-      if (d.pending & RELEASED) return;
-      this.know(d);
-    }
-    if (d.pending === 0) this.queue.push(d);
-    d.pending |= bits;
-  }
-
-  /** A drawable was given back: its row is freed. */
-  released(d: RowDrawable): void {
-    if (this.host && d.coreEpoch === this.epoch && !(d.pending & RELEASED)) {
-      this.drawables--;
-      if (d.row !== 0) this.host.free(DRAWABLE.id, d.row);
-    }
-    d.row = 0;
-    d.pending = RELEASED;
-  }
-
-  /** A batch was disposed: its row is freed, and its mesh's and material's with their last batch. */
-  batchGone(b: RowBatch): void {
-    const host = this.host;
-    if (!host || b.coreEpoch !== this.epoch) return;
-    b.coreEpoch = -1;
-    this.batches--;
-    if (b.row !== 0) host.free(BATCH.id, b.row);
-    b.row = 0;
-    const src = b.draw.src, mesh = this.meshes.get(src);
-    if (mesh && --mesh.users === 0) {
-      this.meshes.delete(src);
-      this.submeshes -= submeshesOf(src);
-      if (mesh.handle !== 0) host.free(MESH.id, mesh.handle);
-      for (let i = 0; i < mesh.submeshes.length; i++) host.free(SUBMESH.id, mesh.submeshes[i]!);
-    }
-    const key = rowMaterial(b.draw.material), material = this.materials.get(key);
-    if (material && --material.users === 0) {
-      this.materials.delete(key);
-      if (material.handle !== 0) host.free(MATERIAL.id, material.handle);
-    }
+  /**
+   * The row of a model mesh in the core's mesh table (a LOD level's mesh has its own), or 0 while it has none: no
+   * renderer mesh draws it, or its row is still to be made. Task P7b uploads a mesh's geometry by this row.
+   */
+  meshRow(src: ModelMesh): number {
+    return (this.meshes.get(src)?.handle ?? 0) & HANDLE_INDEX_MASK;
   }
 
   /**
-   * The first the rows hear of a drawable under this host: it is counted, and so is what it draws with, so that the
-   * next frame reserves their rows before any is written.
+   * What the batch at `row` of the core's batch table draws, or null for a row that is no batch's. Whoever draws a
+   * range of the core's lists (task P5) has `MeshBatches` make the Babylon batch of this draw when a range first
+   * names the row. The object is the rows': don't change it.
    */
-  private know(d: RowDrawable): void {
-    const epoch = this.epoch;
-    d.coreEpoch = epoch;
-    d.row = 0;
-    d.pending = 0;
-    this.drawables++;
-    const b = d.batch;
-    if (b.coreEpoch === epoch) return;
-    b.coreEpoch = epoch;
-    b.row = 0;
-    this.batches++;
-    this.newBatches.push(b);
-    const src = b.draw.src;
-    let mesh = this.meshes.get(src);
-    if (!mesh) {
-      this.meshes.set(src, (mesh = { handle: 0, submeshes: [], users: 0 }));
-      this.submeshes += submeshesOf(src);
-      this.newMeshes.push(src);
+  batchKey(row: number): DrawKey | null {
+    return this.byRow[row]?.key ?? null;
+  }
+
+  /**
+   * What bounds the core's lists, for whoever sizes them (the view rows): the drawable rows held, how many of them
+   * can crossfade (a pass lists such a one twice at most), the batch rows, and the most submeshes any mesh has had.
+   */
+  get drawables(): number {
+    return this.held;
+  }
+  get fading(): number {
+    return this.fades;
+  }
+  get batchCount(): number {
+    return this.batches.size;
+  }
+  get submeshesMost(): number {
+    return this.mostSubmeshes;
+  }
+
+  /** The texture a material row's `alpha_texture` names (0: none), or null. The numbers start again with a new host. */
+  alphaTexture(id: number): BaseTexture | null {
+    return this.textures[id - 1] ?? null;
+  }
+
+  /**
+   * What a renderer draws was worked out again: its sources, its draws, whether it is enabled, its layer, its
+   * lightmap, its clusters. `moved`: its matrix changed too. Its rows are made or written in the next frame.
+   */
+  changed(e: RowEntry, moved: boolean): void {
+    const writer = this.writer;
+    if (writer === null) return;
+    let s = e.core;
+    if (s === null || s.epoch !== this.epoch) {
+      s = e.core = { handles: [], matrix: null, queue: 0, at: 0, epoch: this.epoch, pending: false, count: 0, keys: [], wanted: [], written: [], sortIds: [], flags: [], st: [], slot: -2, owner: -1 };
     }
-    mesh.users++;
-    const key = rowMaterial(b.draw.material);
-    let material = this.materials.get(key);
-    if (!material) {
-      this.materials.set(key, (material = { handle: 0, users: 0 }));
-      this.newMaterials.push(key);
+    s.matrix = e.matrix;
+    if (moved) writer.queueWorld(s);
+    if (!s.pending) {
+      s.pending = true;
+      this.pending.push(e);
     }
-    material.users++;
+  }
+
+  /** A renderer's matrix changed, and nothing else: the per-frame path of a moving renderer. */
+  moved(e: RowEntry): void {
+    const s = e.core;
+    if (s === null || s.epoch !== this.epoch) return;
+    s.matrix = e.matrix;
+    this.writer!.queueWorld(s);
+  }
+
+  /** A renderer is gone: its rows are freed. */
+  released(e: RowEntry): void {
+    const s = e.core;
+    e.core = null;
+    const host = this.host;
+    if (s === null || host === null || s.epoch !== this.epoch) return;
+    s.epoch = -1;
+    s.matrix = null;
+    this.writer!.unqueueWorld(s); // a move queued this frame has no row to go to
+    for (let i = 0; i < s.handles.length; i++) host.free(DRAWABLE.id, s.handles[i]!);
+    for (let i = 0; i < s.wanted.length; i++) if (s.wanted[i]) this.unwant(s.wanted[i]!);
+    for (let i = 0; i < s.written.length; i++) if (s.written[i]) this.dropSet(s.written[i]!);
+    this.held -= s.count;
+    s.count = 0;
+    s.handles.length = s.wanted.length = s.written.length = 0;
   }
 
   prepare(host: CoreHost, capacities: FrameCapacities): void {
     if (host !== this.host) this.attach(host);
-    // A mesh's submeshes are a run of rows next to each other, which the rows the core reuses one at a time may not
-    // be: room for the runs still to be made beside every row held.
-    let runs = 0;
-    for (let i = 0; i < this.newMeshes.length; i++) runs += submeshesOf(this.newMeshes[i]!);
-    capacities.drawables = Math.max(capacities.drawables, this.drawables);
-    capacities.batches = Math.max(capacities.batches, this.batches);
+    // The visibility service numbered its slots anew: the renderers whose slot changed are written again.
+    const membership = this.source.membership();
+    if (membership !== this.membership) {
+      this.membership = membership;
+      this.source.each(this.reslot);
+    }
+    // What the changed renderers draw with is counted before `frame_begin`, so it reserves their rows.
+    const pending = this.pending;
+    for (let i = 0; i < pending.length; i++) this.resolve(pending[i]!);
+    // A mesh's submeshes and a multi-material's slots are runs of rows next to each other, which the rows the core
+    // reuses one at a time may not be: room for the runs still to be made beside every row held.
+    let submeshRuns = 0, slotRuns = 0;
+    for (let i = 0; i < this.newMeshes.length; i++) submeshRuns += submeshesOf(this.newMeshes[i]!.src);
+    for (let i = 0; i < this.newMaterials.length; i++) slotRuns += this.newMaterials[i]!.parts.length;
+    capacities.drawables = Math.max(capacities.drawables, this.held);
+    capacities.batches = Math.max(capacities.batches, this.batches.size);
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
-    capacities.materials = Math.max(capacities.materials, this.materials.size);
-    capacities.submeshes = Math.max(capacities.submeshes, this.submeshes + runs);
+    capacities.submeshes = Math.max(capacities.submeshes, this.submeshes + submeshRuns);
+    capacities.materials = Math.max(capacities.materials, this.slots + slotRuns);
   }
 
   write(host: CoreHost): void {
     if (host !== this.host) return; // `prepare` has not seen this host: nothing is counted for it
     const w = host.meshes;
-    this.writeMaterials(host);
-    this.writeMeshes(host);
-    this.writeBatches(host);
-    const queue = this.queue;
+    // The moved renderers first: the queue holds the rows they had when they moved, which the changed renderers'
+    // writes below may free. A row made below takes its renderer's matrix as it is made.
+    w.flushWorlds();
+    this.readMaterials(host, w);
+    this.writeMaterials(host, w);
+    this.writeMeshes(host, w);
+    this.writeBatches(host, w);
+    const pending = this.pending;
     let kept = 0;
-    for (let i = 0; i < queue.length; i++) {
-      const d = queue[i]!;
-      let bits = d.pending;
-      if (bits & RELEASED) continue;
-      const b = d.batch;
-      if (d.row === 0) {
-        if (!d.enabled) {
-          d.pending = 0;
-          continue;
-        }
-        // Its batch has no row yet, or the table is full: it waits for the next frame.
-        if (b.row === 0 || (d.row = host.alloc(DRAWABLE.id)) === 0) {
-          queue[kept++] = d;
-          continue;
-        }
-        bits = ROW_ALL;
-      }
-      d.pending = 0;
-      if (bits & ROW_TRANSFORM) {
-        const mirrored = mirrors(d.matrix);
-        if (mirrored !== d.mirrored) {
-          d.mirrored = mirrored;
-          bits |= ROW_FLAGS;
-        }
-        w.setWorld(d.row, d.matrix);
-      }
-      if (bits & ROW_MESH && d.level < DRAWABLE_LEVELS) w.setLevel(d.row, d.level, b.row & HANDLE_INDEX_MASK, this.meshes.get(b.draw.src)!.handle & HANDLE_INDEX_MASK);
-      if (bits & ROW_FLAGS) {
-        const draw = b.draw;
-        let flags = DRAWABLE_FLAGS.LIVE;
-        if (d.enabled) flags |= DRAWABLE_FLAGS.VISIBLE;
-        if (b.castShadows) flags |= DRAWABLE_FLAGS.CAST_SHADOW;
-        if (draw.receiveShadows) flags |= DRAWABLE_FLAGS.RECEIVE_SHADOW;
-        if (draw.fade) flags |= DRAWABLE_FLAGS.FADE;
-        if (d.occludable) flags |= DRAWABLE_FLAGS.OCCLUDABLE;
-        if (shadowMoves(draw.material)) flags |= DRAWABLE_FLAGS.SHADOW_MOVES;
-        if (d.mirrored) flags |= DRAWABLE_FLAGS.MIRRORED;
-        w.setFlags(d.row, flags, 1 << (draw.layer ?? 0), d.visSlot < 0 ? NO_VIS_SLOT : d.visSlot, d.id, draw.sortingOffset ?? 0, 0);
-      }
-      if (bits & ROW_PARAMS) w.setParams(d.row, d.st, d.fade);
-      if (bits & ROW_IDENTITY) w.setOwner(d.row, d.entity);
+    for (let i = 0; i < pending.length; i++) {
+      const e = pending[i]!;
+      if (!this.writeEntry(host, w, e)) pending[kept++] = e;
     }
-    queue.length = kept;
+    pending.length = kept;
   }
 
-  /** The host is gone, or the batches are: every row is forgotten. */
+  /** The host is gone (or, with null, the mesh feature is): every row is forgotten. */
   detach(host: CoreHost | null): void {
     if (host && host !== this.host) return;
+    this.writer?.dropWorlds();
     this.host = null;
+    this.writer = null;
     this.reset();
   }
 
-  /** A host this object has not seen: every row it held is another core's. Every enabled drawable is queued whole. */
+  /** A host this object has not seen: every row it held is another core's. Every renderer is queued whole. */
   private attach(host: CoreHost): void {
     this.reset();
     this.host = host;
-    this.each((d) => {
-      if (d.pending & RELEASED) return;
-      this.know(d);
-      d.pending = ROW_ALL;
-      this.queue.push(d);
-    });
+    this.writer = host.meshes;
+    this.membership = this.source.membership();
+    this.source.each((e) => this.changed(e, true));
   }
 
   private reset(): void {
     this.epoch++;
-    this.queue.length = this.newBatches.length = this.newMeshes.length = this.newMaterials.length = 0;
+    this.pending.length = this.newMeshes.length = this.newMaterials.length = this.dirtyBatches.length = 0;
+    this.polled.length = this.byRow.length = this.textures.length = 0;
+    this.sets.clear();
+    this.batches.clear();
     this.meshes.clear();
     this.materials.clear();
-    this.drawables = this.batches = this.submeshes = 0;
+    this.textureIds.clear();
+    this.last = null;
+    this.held = this.submeshes = this.slots = this.fades = 0;
   }
 
-  private writeMaterials(host: CoreHost): void {
+  /** `each`'s visitor when the slots were numbered anew. */
+  private readonly reslot = (e: RowEntry): void => {
+    const s = e.core;
+    if (s !== null && s.epoch === this.epoch && this.source.slotOf(e) !== s.slot) this.changed(e, false);
+  };
+
+  /** Works out what a changed renderer's meshes draw at each level: which sets, so which batches, meshes and materials. */
+  private resolve(e: RowEntry): void {
+    const s = e.core;
+    if (s === null || s.epoch !== this.epoch) return;
+    const sources = e.sources, keys = e.keys;
+    const n = sources ? Math.min(sources.length, keys.length) : 0;
+    this.held += n - s.count;
+    s.count = n;
+    for (let i = 0; i < n; i++) {
+      const key = keys[i]!;
+      if (s.keys[i] === key && s.wanted[i]) continue;
+      const set = this.setFor(e, i, key);
+      set.users++;
+      if (set.flags & DRAWABLE_FLAGS.FADE) this.fades++;
+      const had = s.wanted[i];
+      if (had) this.unwant(had);
+      s.wanted[i] = set;
+      s.keys[i] = key;
+    }
+    for (let i = n; i < s.wanted.length; i++) if (s.wanted[i]) this.unwant(s.wanted[i]!);
+    s.wanted.length = s.keys.length = n;
+  }
+
+  /** A renderer mesh no longer wants `set`. */
+  private unwant(set: LevelSet): void {
+    if (set.flags & DRAWABLE_FLAGS.FADE) this.fades--;
+    this.dropSet(set);
+  }
+
+  /** Writes a changed renderer's rows. False while a row could not be made or what it names has no row yet: it waits for the next frame. */
+  private writeEntry(host: CoreHost, w: MeshWriter, e: RowEntry): boolean {
+    const s = e.core;
+    if (s === null || s.epoch !== this.epoch) return true;
+    const n = s.count;
+    // The rows of model meshes it no longer has.
+    for (let i = n; i < s.handles.length; i++) {
+      host.free(DRAWABLE.id, s.handles[i]!);
+      if (s.written[i]) this.dropSet(s.written[i]!);
+    }
+    if (s.handles.length > n) s.handles.length = s.written.length = s.sortIds.length = s.flags.length = n;
+    if (s.st.length > n * 4) s.st.length = n * 4;
+    while (s.handles.length < n) {
+      s.handles.push(0);
+      s.written.push(null);
+      s.sortIds.push(0);
+      s.flags.push(-1);
+      s.st.push(NaN, NaN, NaN, NaN);
+    }
+    const r = e.renderer;
+    const slot = this.source.slotOf(e);
+    const owner = r.node.entity;
+    let base: number = DRAWABLE_FLAGS.LIVE;
+    if (r.isActiveAndEnabled) base |= DRAWABLE_FLAGS.VISIBLE;
+    if (r.occlusion !== "none") base |= DRAWABLE_FLAGS.OCCLUDABLE;
+    let done = true;
+    for (let i = 0; i < n; i++) {
+      const set = s.wanted[i]!;
+      if (!this.ready(set)) {
+        done = false;
+        continue;
+      }
+      let handle = s.handles[i]!;
+      const fresh = handle === 0;
+      if (fresh) {
+        handle = host.alloc(DRAWABLE.id);
+        if (handle === 0) {
+          done = false;
+          continue;
+        }
+        s.handles[i] = handle;
+        s.sortIds[i] = ++this.made;
+      }
+      const had = s.written[i]!;
+      const other = fresh || had !== set;
+      if (other) {
+        w.setLevels(handle, set.rows ?? NO_LEVELS, set.casterRows ?? NO_LEVELS, set.mesh.handle & HANDLE_INDEX_MASK);
+        set.users++;
+        if (had) this.dropSet(had);
+        s.written[i] = set;
+      }
+      const flags = base | set.flags | (e.clusters[i] ? DRAWABLE_FLAGS.CLUSTERED : 0);
+      if (other || flags !== s.flags[i] || slot !== s.slot) {
+        w.setFlags(handle, flags, set.layerMask, slot < 0 ? NO_VIS_SLOT : slot, s.sortIds[i]!, set.sortOffset, 0);
+        s.flags[i] = flags;
+      }
+      const st = (set.lightmapped ? e.lightmaps[i]?.scaleOffset : undefined) ?? NO_ST;
+      const at = i * 4;
+      if (st[0] !== s.st[at] || st[1] !== s.st[at + 1] || st[2] !== s.st[at + 2] || st[3] !== s.st[at + 3]) {
+        w.setParams(handle, st);
+        for (let c = 0; c < 4; c++) s.st[at + c] = st[c]!;
+      }
+      if (fresh || owner !== s.owner) w.setOwner(handle, owner);
+      if (fresh && e.matrix) w.setWorld(handle, e.matrix, 0);
+    }
+    if (!done) return false;
+    s.slot = slot;
+    s.owner = owner;
+    s.pending = false;
+    return true;
+  }
+
+  /** Whether every batch `set` names, and its mesh, has a row: its drawables' rows can then be written. */
+  private ready(set: LevelSet): boolean {
+    if (set.rows) return true;
+    if (set.mesh.handle === 0) return false;
+    for (let k = 0; k < DRAWABLE_LEVELS; k++) {
+      const level = set.levels[k], caster = set.casters[k];
+      if ((level && level.handle === 0) || (caster && caster.handle === 0)) return false;
+    }
+    const rows = new Uint32Array(DRAWABLE_LEVELS), casterRows = new Uint32Array(DRAWABLE_LEVELS);
+    for (let k = 0; k < DRAWABLE_LEVELS; k++) {
+      rows[k] = (set.levels[k]?.handle ?? 0) & HANDLE_INDEX_MASK;
+      casterRows[k] = (set.casters[k]?.handle ?? 0) & HANDLE_INDEX_MASK;
+    }
+    set.rows = rows;
+    set.casterRows = casterRows;
+    return true;
+  }
+
+  /** The level set of renderer mesh `i` of `e`, whose LOD0 draw is `key`: made on first need, shared after. */
+  private setFor(e: RowEntry, i: number, key: DrawKey): LevelSet {
+    const sources = e.sources!, src = sources[i]!;
+    const impostor = src.lods?.impostor;
+    // The model's impostor is one card: the first mesh that carries it draws it, the others nothing.
+    const carrier = !!impostor && this.source.level(sources, i, impostor.level, true) >= 0;
+    const last = this.last;
+    if (last !== null && last.users > 0 && last.src === src && last.carrier === carrier && sameDraw(last.key, key)) return last;
+    const mesh = this.meshOf(src);
+    const id = `${drawKey(key)}#${mesh.id}${carrier ? "c" : ""}`;
+    let set = this.sets.get(id);
+    if (!set) {
+      const thin = key.mode === "thin";
+      // Whether the renderer mesh can crossfade is its LOD0 draw's to say, as the mesh feature has it.
+      const fades = thin && canFade(key.material);
+      const levels: (BatchRow | null)[] = [], casters: (BatchRow | null)[] = [];
+      for (let k = 0; k < DRAWABLE_LEVELS; k++) {
+        levels.push(thin ? this.batchAt(sources, i, key, k, true, fades) : null);
+        casters.push(thin ? this.batchAt(sources, i, key, k, false, fades) : null);
+      }
+      let flags = 0;
+      if (key.castShadows) flags |= DRAWABLE_FLAGS.CAST_SHADOW;
+      if (key.receiveShadows) flags |= DRAWABLE_FLAGS.RECEIVE_SHADOW;
+      if (fades) flags |= DRAWABLE_FLAGS.FADE;
+      if (shadowMoves(key.material)) flags |= DRAWABLE_FLAGS.SHADOW_MOVES;
+      if (!thin) flags |= DRAWABLE_FLAGS.PER_OBJECT;
+      mesh.users++;
+      set = { id, key: { ...key }, src, carrier, users: 0, levels, casters, mesh, flags, layerMask: (1 << (key.layer ?? 0)) >>> 0, sortOffset: key.sortingOffset ?? 0, lightmapped: !!key.lightmap, rows: null, casterRows: null };
+      this.sets.set(id, set);
+    }
+    return (this.last = set);
+  }
+
+  /** The batch renderer mesh `i` draws (or, `shaded` false, casts) in at group level `level`, counted once more; null: none. */
+  private batchAt(sources: readonly ModelMesh[], i: number, key: DrawKey, level: number, shaded: boolean, fades: boolean): BatchRow | null {
+    const at = this.source.level(sources, i, level, shaded);
+    if (at < 0) return null;
+    const src = sources[i]!;
+    const batch = this.intern(this.source.levelKey({ ...key }, src, at), at >= (src.lods?.levels.length ?? 1));
+    batch.users++;
+    if (fades && batch.fade === null) {
+      const fade = this.intern({ ...batch.key, fade: true }, batch.impostor);
+      fade.users++;
+      batch.fade = fade;
+      this.dirty(batch);
+    }
+    return batch;
+  }
+
+  /** The batch row of a draw, made (without a row yet) on first need. */
+  private intern(key: DrawKey, impostor: boolean): BatchRow {
+    const id = drawKey(key);
+    let batch = this.batches.get(id);
+    if (batch) return batch;
+    const mesh = this.meshOf(key.src);
+    mesh.users++;
+    const material = this.materialOf(key.material);
+    material.users++;
+    batch = { id, key, impostor, handle: 0, users: 0, dirty: false, mesh, material, fade: null };
+    material.batches.push(batch);
+    this.batches.set(id, batch);
+    this.dirty(batch);
+    return batch;
+  }
+
+  private dirty(batch: BatchRow): void {
+    if (batch.dirty) return;
+    batch.dirty = true;
+    this.dirtyBatches.push(batch);
+  }
+
+  private meshOf(src: ModelMesh): MeshRows {
+    let mesh = this.meshes.get(src);
+    if (!mesh) {
+      this.meshes.set(src, (mesh = { id: ++this.meshIds, src, handle: 0, submeshes: [], users: 0 }));
+      const count = submeshesOf(src);
+      this.submeshes += count;
+      if (count > this.mostSubmeshes) this.mostSubmeshes = count;
+      this.newMeshes.push(mesh);
+    }
+    return mesh;
+  }
+
+  private materialOf(material: BabylonMaterial): MaterialRows {
+    let rows = this.materials.get(material);
+    if (!rows) {
+      rows = { material, parts: partsOf(material), handles: [], users: 0, index: -1, batches: [], blended: false, kinds: [], flags: [], cutoffs: [], textures: [], uvs: [], versions: [] };
+      this.materials.set(material, rows);
+      this.slots += rows.parts.length;
+      this.newMaterials.push(rows);
+    }
+    return rows;
+  }
+
+  private dropSet(set: LevelSet): void {
+    if (--set.users > 0) return;
+    this.sets.delete(set.id);
+    if (this.last === set) this.last = null;
+    for (let k = 0; k < DRAWABLE_LEVELS; k++) {
+      if (set.levels[k]) this.dropBatch(set.levels[k]!);
+      if (set.casters[k]) this.dropBatch(set.casters[k]!);
+    }
+    this.dropMesh(set.mesh);
+  }
+
+  private dropBatch(batch: BatchRow): void {
+    if (--batch.users > 0) return;
+    this.batches.delete(batch.id);
+    if (batch.handle !== 0) {
+      this.byRow[batch.handle & HANDLE_INDEX_MASK] = undefined;
+      this.host!.free(BATCH.id, batch.handle);
+      batch.handle = 0;
+    }
+    const users = batch.material.batches, at = users.indexOf(batch);
+    if (at >= 0) users.splice(at, 1);
+    this.dropMesh(batch.mesh);
+    this.dropMaterial(batch.material);
+    const fade = batch.fade;
+    batch.fade = null;
+    if (fade) this.dropBatch(fade);
+  }
+
+  private dropMesh(mesh: MeshRows): void {
+    if (--mesh.users > 0) return;
+    this.meshes.delete(mesh.src);
+    this.submeshes -= submeshesOf(mesh.src);
+    const host = this.host!;
+    if (mesh.handle !== 0) host.free(MESH.id, mesh.handle);
+    for (let i = 0; i < mesh.submeshes.length; i++) host.free(SUBMESH.id, mesh.submeshes[i]!);
+    mesh.handle = 0;
+    mesh.submeshes = [];
+  }
+
+  private dropMaterial(rows: MaterialRows): void {
+    if (--rows.users > 0) return;
+    this.materials.delete(rows.material);
+    this.slots -= rows.parts.length;
+    this.freeSlots(rows);
+  }
+
+  /** Gives a material's rows back and takes it out of the list read each frame. */
+  private freeSlots(rows: MaterialRows): void {
+    const host = this.host!;
+    for (let i = 0; i < rows.handles.length; i++) host.free(MATERIAL.id, rows.handles[i]!);
+    rows.handles = [];
+    const at = rows.index;
+    if (at < 0) return;
+    const last = this.polled.pop()!;
+    if (last !== rows) {
+      this.polled[at] = last;
+      last.index = at;
+    }
+    rows.index = -1;
+  }
+
+  /** A texture's number in the material rows: its place in `textures` plus one. */
+  private textureId(texture: BaseTexture | null): number {
+    if (!texture) return 0;
+    let id = this.textureIds.get(texture);
+    if (id === undefined) {
+      id = this.textures.push(texture);
+      this.textureIds.set(texture, id);
+    }
+    return id;
+  }
+
+  /**
+   * Reads every material with rows again and writes the rows of the slots that say something else now (a material
+   * changed after its row was made): its surface, its flags, its cutout state. A multi-material with another number
+   * of slots gets a new run of rows. The batches of a material that moved between the blended queue and the others
+   * are written again (`GPU_CULLED`).
+   */
+  private readMaterials(host: CoreHost, w: MeshWriter): void {
+    const polled = this.polled;
+    for (let p = polled.length - 1; p >= 0; p--) {
+      const rows = polled[p]!;
+      const material = rows.material;
+      const parts = rows.parts;
+      if (material instanceof MultiMaterial) {
+        const subs = material.subMaterials;
+        if (subs.length !== parts.length) {
+          // Another run: its batches name the new rows once they are made.
+          this.freeSlots(rows);
+          this.slots += subs.length - parts.length;
+          rows.parts = partsOf(material);
+          this.newMaterials.push(rows);
+          for (let b = 0; b < rows.batches.length; b++) this.dirty(rows.batches[b]!);
+          continue;
+        }
+        for (let j = 0; j < parts.length; j++) parts[j] = subs[j] ?? null;
+      }
+      for (let j = 0; j < parts.length; j++) {
+        readPart(parts[j]!);
+        const uv = part.uv, at = j * 4, uvs = rows.uvs;
+        if (part.kind === rows.kinds[j] && part.flags === rows.flags[j] && part.cutoff === rows.cutoffs[j] && part.texture === rows.textures[j] && uv[0] === uvs[at] && uv[1] === uvs[at + 1] && uv[2] === uvs[at + 2] && uv[3] === uvs[at + 3]) continue;
+        this.writeSlot(w, rows, j, rows.versions[j]! + 1);
+      }
+      const blended = isBlendedQueue(queueOfMaterial(material));
+      if (blended !== rows.blended) {
+        rows.blended = blended;
+        for (let b = 0; b < rows.batches.length; b++) this.dirty(rows.batches[b]!);
+      }
+    }
+  }
+
+  /** Writes slot `j`'s row from what `readPart` just read, and keeps what it wrote. */
+  private writeSlot(w: MeshWriter, rows: MaterialRows, j: number, version: number): void {
+    const uv = part.uv, at = j * 4;
+    rows.kinds[j] = part.kind;
+    rows.flags[j] = part.flags;
+    rows.cutoffs[j] = part.cutoff;
+    rows.textures[j] = part.texture;
+    for (let c = 0; c < 4; c++) rows.uvs[at + c] = uv[c]!;
+    rows.versions[j] = version;
+    w.writeMaterial(rows.handles[j]!, part.kind, part.flags, part.cutoff, this.textureId(part.texture), uv, version);
+  }
+
+  private writeMaterials(host: CoreHost, w: MeshWriter): void {
     const list = this.newMaterials;
     let kept = 0;
     for (let i = 0; i < list.length; i++) {
-      const material = list[i]!, entry = this.materials.get(material);
-      if (!entry || entry.handle !== 0) continue; // its last batch went before its row was made
-      if ((entry.handle = host.alloc(MATERIAL.id)) === 0) {
-        list[kept++] = material;
+      const rows = list[i]!;
+      if (rows.users === 0 || rows.handles.length) continue; // its last batch went before its rows were made
+      const n = rows.parts.length;
+      if (n === 0) continue; // a multi-material with no slot: its batches wait until it has one
+      const run = n === 1 ? this.one(host.alloc(MATERIAL.id)) : host.allocRun(MATERIAL.id, n);
+      if (run.length < n) {
+        list[kept++] = rows;
         continue;
       }
-      const surface = surfaceOfMaterial(material);
-      const kind = surface.kind === "opaque" ? MATERIAL_SURFACE_OPAQUE : surface.kind === "cutout" ? MATERIAL_SURFACE_CUTOUT : surface.transmissive ? MATERIAL_SURFACE_TRANSMISSIVE : MATERIAL_SURFACE_TRANSPARENT;
-      let flags = 0;
-      if (!material.backFaceCulling) flags |= MATERIAL_FLAGS.DOUBLE_SIDED;
-      if (surface.depthPrepass) flags |= MATERIAL_FLAGS.DEPTH_PREPASS;
-      if (shadowMoves(material)) flags |= MATERIAL_FLAGS.SHADOW_MOVES;
-      // A blended surface casts only what its depth prepass draws (`Surface.depthPrepass`).
-      if (surface.kind !== "transparent" || surface.depthPrepass) flags |= MATERIAL_FLAGS.CASTS;
-      const cutoff = (material as { alphaCutOff?: number }).alphaCutOff;
-      host.meshes.writeMaterial(entry.handle, kind, flags, typeof cutoff === "number" ? cutoff : 0, 0, NO_OFFSET, 1);
+      rows.handles = [...run];
+      for (let j = 0; j < n; j++) {
+        readPart(rows.parts[j]!);
+        this.writeSlot(w, rows, j, 1);
+      }
+      rows.blended = isBlendedQueue(queueOfMaterial(rows.material));
+      rows.index = this.polled.push(rows) - 1;
     }
     list.length = kept;
   }
 
-  private writeMeshes(host: CoreHost): void {
+  private readonly single: number[] = [0];
+  private one(handle: number): readonly number[] {
+    if (handle === 0) return NO_RUN;
+    this.single[0] = handle;
+    return this.single;
+  }
+
+  private writeMeshes(host: CoreHost, w: MeshWriter): void {
     const list = this.newMeshes;
     let kept = 0;
     for (let i = 0; i < list.length; i++) {
-      const src = list[i]!, entry = this.meshes.get(src);
-      if (!entry || entry.handle !== 0) continue;
+      const mesh = list[i]!;
+      if (mesh.users === 0 || mesh.handle !== 0) continue; // dropped before its row was made
+      const src = mesh.src;
       const data = src.data;
       const groups = data.groups;
       const count = submeshesOf(src);
@@ -377,41 +842,54 @@ export class CoreMeshRows {
       const run = handle === 0 ? NO_RUN : host.allocRun(SUBMESH.id, count);
       if (run.length < count) {
         if (handle !== 0) host.free(MESH.id, handle);
-        list[kept++] = src;
+        list[kept++] = mesh;
         continue;
       }
-      entry.handle = handle;
-      entry.submeshes = [...run];
-      const w = host.meshes;
+      mesh.handle = handle;
+      mesh.submeshes = [...run];
       if (groups.length) for (let g = 0; g < count; g++) w.writeSubmesh(run[g]!, groups[g]!.start, groups[g]!.count, groups[g]!.materialIndex, 0);
       else w.writeSubmesh(run[0]!, 0, data.indices.length, 0, 0);
       let flags = MESH_FLAGS.LIVE | MESH_FLAGS.HAS_CPU_COPY;
       if (src.skin) flags |= MESH_FLAGS.SKINNED;
       // The proof's two vertex layouts: 0 position only, 1 position with one UV set.
-      w.writeMesh(handle, flags, data.uvs ? 1 : 0, MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, meshBounds(src), run[0]! & HANDLE_INDEX_MASK, count);
+      w.writeMesh(handle, flags, data.uvs ? 1 : 0, MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, meshBounds(src), mesh.submeshes[0]! & HANDLE_INDEX_MASK, count);
     }
     list.length = kept;
   }
 
-  private writeBatches(host: CoreHost): void {
-    const list = this.newBatches;
+  private writeBatches(host: CoreHost, w: MeshWriter): void {
+    const list = this.dirtyBatches;
     let kept = 0;
     for (let i = 0; i < list.length; i++) {
-      const b = list[i]!;
-      if (b.coreEpoch !== this.epoch || b.row !== 0) continue; // disposed before its row was made
-      const mesh = this.meshes.get(b.draw.src), material = this.materials.get(rowMaterial(b.draw.material));
-      if (!mesh?.handle || !material?.handle || (b.row = host.alloc(BATCH.id)) === 0) {
-        list[kept++] = b;
-        continue;
-      }
-      const draw = b.draw;
-      let flags = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN;
-      if (b.castShadows) flags |= BATCH_FLAGS.CAST_SHADOW;
-      if (draw.receiveShadows) flags |= BATCH_FLAGS.RECEIVE_SHADOW;
-      if (draw.fade) flags |= BATCH_FLAGS.FADE;
-      if (draw.lightmap) flags |= BATCH_FLAGS.LIGHTMAP;
-      host.meshes.writeBatch(b.row, flags, mesh.handle & HANDLE_INDEX_MASK, material.handle & HANDLE_INDEX_MASK, mesh.submeshes[0]! & HANDLE_INDEX_MASK, mesh.submeshes.length);
+      const batch = list[i]!;
+      if (batch.users === 0) batch.dirty = false; // dropped before it was written
+      else if (this.writeBatch(host, w, batch)) batch.dirty = false;
+      else list[kept++] = batch;
     }
     list.length = kept;
+  }
+
+  /** Writes a batch's row, making it (and its crossfading twin's) first. False while what it names has no row yet. */
+  private writeBatch(host: CoreHost, w: MeshWriter, batch: BatchRow): boolean {
+    const mesh = batch.mesh, material = batch.material;
+    if (mesh.handle === 0 || material.handles.length === 0) return false;
+    const fade = batch.fade;
+    if (fade !== null && fade.handle === 0 && !this.writeBatch(host, w, fade)) return false;
+    if (batch.handle === 0) {
+      const handle = host.alloc(BATCH.id);
+      if (handle === 0) return false;
+      batch.handle = handle;
+      this.byRow[handle & HANDLE_INDEX_MASK] = batch;
+    }
+    const key = batch.key;
+    let flags = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN;
+    if (key.castShadows) flags |= BATCH_FLAGS.CAST_SHADOW;
+    if (key.receiveShadows) flags |= BATCH_FLAGS.RECEIVE_SHADOW;
+    if (key.fade) flags |= BATCH_FLAGS.FADE;
+    if (key.lightmap) flags |= BATCH_FLAGS.LIGHTMAP;
+    if (!material.blended) flags |= BATCH_FLAGS.GPU_CULLED;
+    if (batch.impostor) flags |= BATCH_FLAGS.IMPOSTOR;
+    w.writeBatch(batch.handle, flags, mesh.handle & HANDLE_INDEX_MASK, material.handles[0]! & HANDLE_INDEX_MASK, material.handles.length, mesh.submeshes[0]! & HANDLE_INDEX_MASK, mesh.submeshes.length, fade ? fade.handle & HANDLE_INDEX_MASK : 0);
+    return true;
   }
 }
