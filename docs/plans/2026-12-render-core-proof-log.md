@@ -1153,3 +1153,53 @@ around Babylon's shadow task, the claims, the fallback; it may run the seam stat
 before reporting. The design text is brought in line with R55 and the survey's two findings
 (`api-and-models.md` §5.1 and §5.2, `architecture.md`'s phases, R55's "as built").
 
+**P5d merged 2026-12-24** (`proof/p5d-feed`, merge `22d73c3b0`; one Opus agent, 43 min). A GPU-culled pass keeps
+its instances' slots and item places; the core says, for a changed range, where each entry stood in last frame's
+range and whether its values may differ (**layout revision 4**: `Instance.inst_from`, `Instance.inst_run`;
+`ABI_VERSION 0xb127c2e8` → `0x4be2b1e0`; `streams::carry`); kept runs move as block copies and only new or
+written entries get `setInstance` and a box, so the boxes are the TypeScript path's bit for bit. Additive outside
+its files: `gpuCulling.ts` (`setItem`, `NO_INSTANCE`).
+- **Its counts on Night City (core arm, a frame):** 383 to 435 ranges, 34 to 40 changed; 17 to 23 culled ranges
+  with 1,480 to 2,120 instances, about 5 % new or changed. The cull table's upload was 550 to 615 KB in about 150
+  writes against the TypeScript arm's 14 to 19 KB in 30; about 370 KB of it was `fillCulled` (gone), **about 240
+  KB is the casters' pass (`casterToGpu`), P7b part 2's region.** 203 to 206 materials polled, about none changed.
+- **Not done:** the polling (Babylon's materials give no change notice; `BabylonMaterialLibrary` would have to
+  count versions); `apply`'s own time. `plan` rose from 0.14 to 0.22 ms in the 20,000-row bench (`carry`).
+- **Checks at the merge (one agent working):** `test:render` (cargo 210, hash ok; module 335,281 B); typecheck;
+  Vitest `render/babylon`, `render/core`, `render/visibility`, the extraction test, `domainImports` (98 files,
+  664 pass, the known `crowdDraws` failure). The agent's fails-before: its still-frame test fails on the old feed
+  (one write of 40 records); the equality test fails when written entries are not rewritten.
+- **A layout note for `proof-layouts.md` §3.2 (revision 4):** `inst_from` is the entry's index in last frame's
+  range of the same pass and batch, bit 31 (`INST_WRITTEN`) when its values may differ, `u32::MAX` (`INST_NEW`)
+  when new; `inst_run` is the end of the run of kept entries with consecutive `inst_from`; both are written for
+  changed ranges only.
+- Some of this branch's commits carry another co-author line than the ground rules name (the agent's session
+  told it its own); left as they are.
+
+**The profiler misleads on this path; an unprofiled split** (temporary timers, not committed in the product:
+`tools/render-core-proof/probes/stage-split.cjs` applies them; one paired load of Night City High, an agent
+working, means a frame in ms):
+
+| | `ViewVisibility.apply` | of it the core's frame | caster table | sum |
+|---|---|---|---|---|
+| TypeScript arm (900 frames) | 3.36 | | 1.77 | 5.13 |
+| core arm, frames drawn from the core's lists (804) | 2.52 | 1.62 = prepare 0.01 + `frame_begin` and writes 0.17 + `plan` 0.57 + `apply` 0.87 | 0.56 | 3.09 |
+
+- **The stat's ratio is 1.66 by these means** (1.56 by the harness's p50, 4.14 against 2.65, that load).
+- **The stat holds more than the moved code.** In the core arm 0.90 ms of `ViewVisibility.apply` is not the core's
+  frame: the features' own preparation, the other features' lists, the objects' lists, the casters' refill, which
+  the proof does not move and both arms run. Taking that as the same in both arms, the TypeScript the core
+  replaces is 2.46 ms of lists against the core's 1.62 (1.5 times), and 1.77 ms of caster table against 0.56 (3.2
+  times; part of the 0.56 is the casters the core does not cover, in both arms). **Moved code together: between
+  1.9 and 2.2 times**, by how much of the caster table's 0.56 is unmoved (0 to 0.5 ms). The plan's rule is on "the
+  moved code's stage timers"; the log has used the whole stat since the first reading. **Both go in the report,**
+  and the owner sees both: the coordinator does not pick the kinder one.
+- **Where the core's frame is still fat:** `apply` 0.87 (the casters' pass: `castCore` and 240 KB a frame of
+  `casterToGpu`; the caster feed's walk), `plan` 0.57 (the casters stage about 0.25).
+- **A start-up defect, found by the split:** each time a host is made (here: each time the bench turns the core's
+  switches on, because turning every switch off disposes the host) about 70 frames run with no host, then **29
+  frames run the TypeScript lists and the core's frame both, at 22 to 25 ms of core time a frame** (prepare 10 to
+  11 ms, writes 12 ms), before the lists are the core's. A start-up hitch of about 0.7 s in all; the measured
+  window appears to begin after it (the core arm's mean would show it otherwise), but its p99 may not be clean
+  of it. To look at: why the rows are prepared and written whole for 29 frames in a row.
+
