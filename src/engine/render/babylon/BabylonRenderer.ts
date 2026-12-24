@@ -98,7 +98,7 @@ import { setGiDebug } from "./giTask";
 import { giDebugMode, GiViewDebug } from "./giViewDebug";
 import { fieldDebugMode, GiDebugView } from "./giDebugView";
 import { VirtualShadowDebugView, virtualShadowDebugMode } from "./virtualShadowDebugView";
-import { virtualShadowCounters } from "./virtualShadowTask";
+import { takeVirtualShadowFeedMs, virtualShadowCounters } from "./virtualShadowTask";
 import { ManyLightsDebugView, manyLightsDebugMode } from "./manyLightsDebugView";
 import { PlanarDebugView } from "./planarDebugView";
 import { manyLightsCounters, setManyLightsDebug, setManyLightsEnergy } from "./manyLightsTask";
@@ -869,6 +869,7 @@ export class BabylonRenderer {
     s.prepareMs = Math.max(0, m.passes - m.render);
     s.passesMs = Math.max(0, m.passed - m.passes);
     s.submitMs = Math.max(0, now - m.passed);
+    s.drawListsMs = this.visibility.takeListsMs() + takeVirtualShadowFeedMs(this.scene); // ADR 0830
     const made = this.readiness?.made;
     s.shadersMade = made ? made.shaders - m.shaders : 0;
     s.pipelinesMade = made ? made.pipelines - m.pipelines : 0;

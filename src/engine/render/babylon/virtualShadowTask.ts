@@ -254,6 +254,8 @@ class SceneShadows {
   /** The frame's maps (`setMaps`), read by the Babylon-path page draws for its local lights. */
   readonly mapsState = { sun: null as typeof this.sunState | null, locals: [] as ArrayLike<VsmLocalState>, localCount: 0, shadowDistance: 0, centre: this.centre as ArrayLike<number> };
   private readonly matrix = new Matrix();
+  /** How long this frame's caster table update took (ms), until `takeVirtualShadowFeedMs` reads it (ADR 0830). */
+  feedMs = 0;
 
   constructor(
     private readonly scene: Scene,
@@ -360,7 +362,9 @@ class SceneShadows {
     (this.material as { lightBias: number }).lightBias = sun ? sun.normalBias : 0;
     // T26: Babylon-path casters near it. 0781 §7: instances casting through clusters (T25) leave the raw raster while
     // the cluster pairs draw them.
+    const feedFrom = performance.now(); // ADR 0830: the caster table is part of the frame's draw lists
     this.feed.update(casters, camera.globalPosition, this.tier.shadowMovesDistance, clusters && virtualShadowClustersDrawn(this.scene) ? clusters : null);
+    this.feedMs = performance.now() - feedFrom;
     if (sun) this.updateSun(sun);
     const eye = camera.globalPosition;
     this.centre[0] = eye.x;
@@ -671,6 +675,15 @@ export function virtualShadowDebugSource(scene: Scene, camera: TargetCamera, out
  */
 export function virtualShadowCounters(scene: Scene): VsmCounters | null {
   return scenes.get(scene)?.shadows.counters() ?? null;
+}
+
+/** @internal The time `scene`'s caster table update took since this was last read (ms; ADR 0830): 0 without virtual shadows. */
+export function takeVirtualShadowFeedMs(scene: Scene): number {
+  const s = scenes.get(scene);
+  if (!s) return 0;
+  const ms = s.feedMs;
+  s.feedMs = 0;
+  return ms;
 }
 
 /** No contact lights: the view packing alone. */

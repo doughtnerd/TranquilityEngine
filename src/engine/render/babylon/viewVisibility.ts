@@ -63,6 +63,8 @@ export class ViewVisibility {
   /** This frame's planar views, after the probe captures in the lists (T25), refilled in place. */
   private readonly planar = new Refill<PlanarView>();
   private readonly probeList = (key: string): AbstractMesh[] | null => this.probeLists.get(key) ?? null;
+  /** How long the last `apply` spent building draw lists (ms), until `takeListsMs` reads it (ADR 0830). */
+  private listsMs = 0;
 
   constructor(private readonly host: ViewVisibilityHost) {
     this.objects = new ViewObjectLists(host.scene);
@@ -147,8 +149,13 @@ export class ViewVisibility {
     }
     const planarViews = planar.end();
     const list = fviews.end();
+    // ADR 0830: the draw lists' time, from the features' lists to the casters' refill.
+    const listsFrom = performance.now();
     const drawings = features.prepareViews(list, service.main ?? list[0]?.result ?? null);
-    if (!drawings.length) return undefined;
+    if (!drawings.length) {
+      this.listsMs = performance.now() - listsFrom;
+      return undefined;
+    }
     this.cameraCount = views.length;
     const lists = this.objects.build(drawings, list.length, this.exclude);
     for (let i = 0; i < views.length; i++) views[i]!.objects = lists[i];
@@ -158,7 +165,15 @@ export class ViewVisibility {
     for (let k = 0; k < planarViews.length; k++) planarViews[k]!.objects = lists[firstPlanar + k] as AbstractMesh[];
     frame.cascades = this.cascades.of(drawings);
     this.host.refillCasters();
+    this.listsMs = performance.now() - listsFrom;
     return this.probeList;
+  }
+
+  /** The time the last `apply` spent building draw lists (ms), read once: 0 until the next `apply` (ADR 0830). */
+  takeListsMs(): number {
+    const ms = this.listsMs;
+    this.listsMs = 0;
+    return ms;
   }
 }
 

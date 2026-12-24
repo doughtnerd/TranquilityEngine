@@ -24,6 +24,9 @@ Quoted where a brief must state them as requirements.
   (a standing instruction: no further ask for PM1 to PM5). Pushing was not asked for and is not covered.
 - **2026-12-23, browser specs:** "You don't need to run browser specs until milestone end". So: Playwright runs
   once a milestone, before its merge to master, and not at wave reviews or for a single task.
+- **2026-12-23, the moved code's time:** asked whether to add a frame stat under a new record, the owner answered
+  "Yes, add the frame stat under record 0830". Done: `Graphics.frameStats.drawListsMs` (ADR 0830). The bench
+  contract (seam S5) reads the moved code's time from it; the core's own stage times stay internal.
 
 ## Gates
 

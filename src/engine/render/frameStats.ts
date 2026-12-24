@@ -34,6 +34,13 @@ export interface FrameStats {
   readonly prepareMs: number;
   readonly passesMs: number;
   readonly submitMs: number;
+  /**
+   * Of that time, what went into building the frame's draw lists (ms; ADR 0830): each view's and each shadow pass's
+   * instance lists and their buffers, and the virtual shadow maps' caster table. It is counted inside `prepareMs` and
+   * `passesMs`, not beside them, and is measured the same way whether the TypeScript renderer or the render core
+   * (`Graphics.renderCore`, ADR 0829) built them. 0 on a frame that built none.
+   */
+  readonly drawListsMs: number;
   /** Shader programs created during the frame, and pipelines made in a draw that waited for them (each stalls the frame). */
   readonly shadersMade: number;
   readonly pipelinesMade: number;
@@ -101,6 +108,7 @@ export function createFrameStats(): MutableFrameStats {
     prepareMs: 0,
     passesMs: 0,
     submitMs: 0,
+    drawListsMs: 0,
     shadersMade: 0,
     pipelinesMade: 0,
     drawCalls: 0,
