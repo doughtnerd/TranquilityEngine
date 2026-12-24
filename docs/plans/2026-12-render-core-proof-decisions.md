@@ -128,3 +128,13 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
     inside out today, in shadows and in the view, because Babylon takes the winding from the mesh and never from
     an instance. Night City has none that were found. It is a defect outside this build; say if you want a ticket.
 
+17. **A frame drawn from the core's lists does not run the frustum cull** (P5c). *Why:* with `extraction` on, the
+    lists follow the visibility the TypeScript side already decided, and nothing else reads the cull's result, so
+    it was 0.05 to 0.1 ms a frame spent for no reader. The cull itself, and its measured speed-up (the stop rule),
+    are unchanged for any frame that asks for it. *The report must say:* culling is not on check 1's path.
+    *Undo:* `culls()` in `render-core/src/cull/mod.rs` returns true.
+18. **The write window (your decision) was built as R55, smaller than first sketched:** `frame_begin` keeps its
+    signature; a new non-growing call opens the window at the first write after a plan. *Why:* the sizes
+    `frame_begin` needs only exist after the World's sync, so it could not move ahead of it. *Undo:* revert merge
+    `0d615344e`.
+

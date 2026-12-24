@@ -1043,3 +1043,56 @@ rewritten row that casts with another level's mesh.
   `gpuMs` 15.14 / 15.06. The core arm is ahead for the first time; the rule (−1.0 ms, 1.8 times) is not met. Still
   to land: P5c (`plan`), P3c (the queue's second copy).
 
+**P5c merged 2026-12-24** (`proof/p5c-plan-2`, merge `d73110ded`; the first agent cut off, an Opus agent finished
+it in 41 min). Three cuts in `plan`, results bit-identical:
+- **Lists by delta** (`batch/delta.rs`): on a frame where no drawable row's part in the lists changed, the slots
+  whose view inputs differ from the kept copy of last frame's are found by a compare, only their rows are
+  evaluated again (by the rule function the walk uses), and the edits are merged into last frame's ranges; it
+  gives up to the walk when a list has no room or too much changed.
+- **Streams:** a changed range copies its unchanged runs from last frame's entries and writes only the new
+  instances (`streams::shift_pieces`); a range that only moved is moved as a block.
+- **No cull on a frame drawn from the core's lists** (`frame_flags::EXTRACTION`): nothing reads `vis_mask` on
+  such a frame (the lists follow the view inputs; the casters stage uses `world_bounds`). The bounds still run;
+  `CullOut` says 0 views and 0 live; the next frame that culls is right (a test in `cull.rs`). Decision 17.
+- **The equality test** (`tests/batch_delta.rs`): a second core forced onto the walk every frame (one row's flags
+  rewritten: no test-only item); 4,000 frames with room and 2,000 with about the room the scene lists (680 cut
+  short); it asserts its seed's facts (2,607 and 887 frames shaped for the delta, 398 with too much changed).
+  **Fails-before, by the coordinator:** with `changed_slots` cut to one slot both tests fail.
+- **Bench, the agent's, machine shared (SIMD / scalar, `plan` µs, 20,000 rows, before → after):** 2 passes, camera
+  0.5 % 697/847 → 140/160, 2 % 716/862 → 267/290, 10 % 747/900 → 531/643, all moved 844/1236 → 819/1125; 5 passes,
+  0.5 % 2022/2496 → 548/617, 2 % 2155/2635 → 1159/1257, 10 % 2253/2737 → 2128/2480.
+- **`plan` on Night City by stage (one load, under load, µs):** wall 450 to 535 (470 to 610 before the cull skip);
+  cull 0 (50 to 99); lists 95 to 129; streams 65 to 94; **casters 250 to 270, now the largest stage**. 2 passes,
+  about 14,000 instances, 360 to 410 ranges. So `plan` was about 0.5 ms without the profiler, not the 1.5 ms the
+  profile showed.
+- **Left:** the ranges lie back to back, so one edit moves every entry after it and the streams' cost under a
+  moving camera scales with all entries; ranges with slack would need a change to `proof-layouts.md` §3.2 and a
+  ruling. The casters stage. The agent saw `coreBatchFeed.test.ts` "allocates nothing in a steady frame drawn
+  from the core's lists" fail in its worktree (an allocation at `coreMeshRows.ts` `readPart`); it passes in the
+  coordinator's runs before and after the merge: watched.
+
+**P3c merged 2026-12-24** (`proof/p3c-window`, merge `0d615344e`; one Opus agent, 23 min; R55). Built:
+`frame_open` (A0) calls `scene::open` once a plan (a private `opened` flag on the scene's state, cleared by
+`run`, so a refused frame leaves the window open); `frame_begin` calls `scene::accept` (the log's size, then the
+window if nothing opened it); signature and `ABI_VERSION` unchanged. On the host, `MeshWriter.close()` at `plan`
+sets the writer's epoch to −1, so the first write after a plan goes through `ready()`, which opens the window and
+binds: the one branch is the epoch check the writer already had. A may-grow call inside the window rebinds at
+the next write. Removed: `queueWorld`, `flushWorlds`, `unqueueWorld`, `dropWorlds`, `MovedRows`, `growQueue`, the
+queue's arrays, `EntryRows`' `matrix`/`queue`/`at`. `meshes.ts` unchanged.
+- **Where R55 did not fit:** a window that writes past the old log's size, followed by a `frame_begin` that
+  lengthens the log, would have had the core read entries never written; `accept` keeps such a log an overflow
+  (`Log::keep_overflow`, `scene/storage.rs`, outside the brief's list: accepted, it is the log's own module).
+- **Written then freed in one window:** the core already handled it (the free zeroes the row, its dirty byte
+  included); pinned by tests now.
+- **Tests:** Rust `scene_window.rs` (7), `window_allocations.rs`, one in `scene_refused.rs`; Vitest 6 in
+  `CoreHost.test.ts`, 3 in `coreRows.test.ts`. **Fails-before, by the coordinator:** with the direct write taken
+  out of `moved`, 4 `coreRows` tests fail.
+- **The bench under load (the agent's; whole path ÷ in place, was 1.36 to 2.58):** 10,000 rows 0.77 to 1.21;
+  100,000 rows 0.82 to 3.80, where the bare write at the hook's own place is itself slow (27 to 52 ns against 16
+  to 30 in place): the loop's scattered access, not the writer. The quiet rerun is the coordinator's.
+
+**Checks on the tree with both merged (`0d615344e`, no agent running):** `test:render` (cargo 210, Node, hash
+ok; module 334,036 B, 109,965 B brotli); typecheck; Vitest `render/babylon`, `render/core`, the extraction test,
+`domainImports`, `reproducibleWasm` (89 files, 552 pass, the known `crowdDraws` failure). Check 1's second
+reading of record is running (5 paired loads, idle check on).
+
