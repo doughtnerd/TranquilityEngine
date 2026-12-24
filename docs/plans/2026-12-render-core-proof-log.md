@@ -710,3 +710,36 @@ core's layers equal Babylon's within one depth step). It runs beside P4b; they s
 `batch/**`; this: `passes/**`, the device crates, `seam.rs`, the layout). Started ahead of the plan's wave 6
 because its inputs (P7a, the casters stage, the batch contract) are merged and the night is unattended.
 
+**P4b merged 2026-12-24** (`proof/p4b-batch`, merge `1908424d2`; one strong agent, 53 min, 3 commits). Built in
+`render-core/src/batch/` (`mod.rs`, `lists.rs`, `streams.rs`): the ranges of every view pass and the casters
+pass, by batch row and `sort_id`, in one walk of the hot columns a pass with a counting scatter (a sort only for a
+range found out of order); the instance streams, in the format the adapter uploads today; `changed` exact (a
+range's rows, copies, order and fade bits against last frame's, and the logs for moved rows); a frame in which
+nothing is new does no walk; what does not fit is left out and counted. The rules are written out at the head of
+`batch/mod.rs`, with three places where `MeshBatches` was followed over the letter of §3.2 (a fade from or to a
+culled level; the cluster rule by row; the casters pass fades only while its level is not culled).
+
+- **Against `MeshBatches`** (`batchOracle.test.ts`, 80 frames, 240 passes, 2,889 batches, 6,881 instances, with
+  2,398 part-way fades, 480 lightmap rectangles, 828 moving): instances, matrices, fades and rectangles bit-equal.
+  Two differences, each named in the test and ruled: the order inside a batch (R52: the core's stands) and the
+  previous matrix of an instance made while moving (R53: the core's stands, it is the correct one). **Not covered
+  by the oracle** (the null engine has neither): passes culled on the GPU and cluster views; Rust tests only.
+- **`vis_mask` is not read:** the lists follow the view inputs, which are TypeScript's answer for the view, so
+  R47's allowance does not reach the lists. The core's cull (P4a) is then not on check 1's path through the
+  lists; it serves the casters stage's own cull and the stage timers. To state in P9.
+- **Module** after the merge: 198,061 B (65,439 B brotli).
+- **Checks at the merge (one agent compiling):** `test:render` (cargo 176, Node 34, hash ok); Vitest `render/core`,
+  `reproducibleWasm`, `batchOracle`, `coreRows`, the extraction test (10 files, 79 tests). Fails-before, by the
+  coordinator: with the sort removed, three batch tests fail (the order test, the seeded scene, scalar against
+  SIMD).
+- **The agent's reading, under load (not a timing):** 20,000 rows, SIMD: 2 passes: nothing new 23 µs; crossfades
+  only 272 + 13 µs (lists + streams); 1 % moved 274 + 31; all moved 388 + 123. 5 passes: 87; 782 + 35; 787 + 74;
+  969 + 342. Scalar within 3 % for the lists; streams 1.5 to 1.7 times slower when all move. **Any change of a
+  view's inputs (a moving camera's levels, a running fade) forces the full walk.**
+- **Not filled:** `draw_calls`, `triangles`, `draws_per_queue` (the stage has no submesh data). **Did not fit:**
+  `BatchOut` gained `ranges_left_out` and `instances_left_out` (as the casters stage's, `Diagnostics` has no
+  field); `scene_refused.rs` forbids growth after a refused frame, so two bitsets are optional.
+- **For P5:** `inst_world`/`inst_prev` are Babylon's 16-float buffers; `inst_fade` is valid only for fading
+  batches and `inst_st` only for lightmapped ones; valid from `plan` to the next `frame_begin` or
+  `scene_reserve`; an unchanged range may have a new `first`.
+
