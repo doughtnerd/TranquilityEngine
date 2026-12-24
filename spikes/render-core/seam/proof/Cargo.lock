@@ -252,6 +252,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
+name = "myco-simd"
+version = "0.1.0"
+
+[[package]]
+name = "myco-wire"
+version = "0.1.0"
+
+[[package]]
 name = "naga"
 version = "31.0.1"
 source = "git+https://github.com/doughtnerd/wgpu.git?rev=572386141d498821ceefde9d134a6e3cc5ba49a7#572386141d498821ceefde9d134a6e3cc5ba49a7"
@@ -392,6 +400,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "render-abi"
+version = "0.1.0"
+dependencies = [
+ "myco-wire",
+]
+
+[[package]]
+name = "render-core"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "myco-simd",
+ "render-abi",
+ "render-device",
+ "vis-cull",
+ "vis-raster",
+]
+
+[[package]]
 name = "render-device"
 version = "0.1.0"
 
@@ -436,6 +463,8 @@ name = "seam-proof"
 version = "0.0.0"
 dependencies = [
  "js-sys",
+ "render-abi",
+ "render-core",
  "render-device",
  "render-wgpu",
  "wasm-bindgen",
@@ -561,6 +590,18 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "vis-cull"
+version = "0.1.0"
+
+[[package]]
+name = "vis-raster"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "myco-simd",
+]
 
 [[package]]
 name = "wasm-bindgen"

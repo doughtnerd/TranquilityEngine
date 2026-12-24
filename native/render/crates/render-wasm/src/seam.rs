@@ -7,18 +7,27 @@
 //! submitted first. The host does that with `runSeam` (`src/engine/render/babylon/sharedDevice.ts`): it calls
 //! Babylon's `flushFramebuffer()` and then the seam's export, which submits before it returns.
 //!
-//! `import_texture` is built (proof task P7a). **`execute` is a stub**: task P7b fills it, calling into
-//! `render_core::passes` with the instance's device. The signatures below are what `lib.rs` calls; they stay as they
-//! are.
+//! **The seams** (ruling R49; `render_abi`'s `seam`). The proof has two, around Babylon's own shadow pass of the main
+//! light: before it the core clears the layers it draws whole and draws the casters that stand still (or all of
+//! them, for a cascade that is not cached), and after it the core draws the moving ones over what the layers hold.
+//! A frame's `plan` has run before its first seam.
+//!
+//! **Not ready.** `execute_seam` answers `NotReady` while something a draw of the frame needs is not there yet (a
+//! pipeline still being made, a mesh that is not committed, a texture that is not imported). The core then draws
+//! nothing in either seam of that frame, so the host lets Babylon draw the frame's cascades whole, clear included,
+//! and asks again next frame. The answer of a frame's first seam holds for its second.
 
 use render_abi::Status;
 
 use crate::Instance;
 
-/// `execute_seam` (class A2): runs the core's passes of seam `seam` (the order of Babylon's frame: shadows,
-/// geometry, render, post, overlay).
-pub(crate) fn execute(_instance: &mut Instance, _seam: u32) -> Status {
-    Status::NotImplemented
+/// `execute_seam` (class A2): draws the core's passes of seam `seam` on the attached device and submits them.
+/// `NoDevice` before an attach or after a loss; otherwise `render_core::frame::execute_seam`'s status.
+pub(crate) fn execute(instance: &mut Instance, seam: u32) -> Status {
+    match instance.device.device_mut() {
+        Some(device) => render_core::frame::execute_seam(&mut instance.core, device, seam),
+        None => Status::NoDevice,
+    }
 }
 
 /// `seam_texture_import` (class A2): makes `slot` hold `texture`, a `GPUTexture` of the shared device that Babylon

@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0xa7e73eb5;
+export const ABI_VERSION = 0xb127c2e8;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -151,6 +151,9 @@ export const STATUS_NO_DEVICE = 6;
 /** The device refused a call (the error ring says which). */
 export const STATUS_DEVICE = 7;
 
+/** Revision 3. `execute_seam`: the core drew nothing this frame, in either seam, because something a draw needs is not there yet (a pipeline still being made, a mesh's geometry, an imported texture). The host draws the frame's cascades itself. */
+export const STATUS_NOT_READY = 8;
+
 /** The drawable table's id. */
 export const TABLE_DRAWABLE = 1;
 
@@ -225,6 +228,33 @@ export const MESH_INDEX_FORMAT_U16 = 0;
 
 /** `Mesh.index_format`: 32-bit indices. */
 export const MESH_INDEX_FORMAT_U32 = 1;
+
+/** `Mesh.vertex_layout`: position (3 floats), 12 bytes a vertex. */
+export const MESH_VERTEX_LAYOUT_POSITION = 0;
+
+/** `Mesh.vertex_layout`: position, then one UV set (2 floats), 20 bytes a vertex. */
+export const MESH_VERTEX_LAYOUT_POSITION_UV = 1;
+
+/** Revision 3. `Mesh.vertex_layout`: position, then the normal (3 floats), 24 bytes a vertex. */
+export const MESH_VERTEX_LAYOUT_POSITION_NORMAL = 2;
+
+/** Revision 3. `Mesh.vertex_layout`: position, the normal, then one UV set, 32 bytes a vertex. */
+export const MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV = 3;
+
+/** Revision 3. `execute_seam`: before the host's own shadow pass. The core clears the layers of the cascade passes whose `which` is all or still, and draws them. */
+export const SEAM_CASCADES_BEFORE = 0;
+
+/** Revision 3. `execute_seam`: after the host's own shadow pass. The core draws the cascade passes whose `which` is moving over what the layers hold. */
+export const SEAM_CASCADES_AFTER = 1;
+
+/** Revision 3. `PassTime.pass_name`: the seam before the host's shadow pass; the record's microseconds are the call's, on the host's clock. */
+export const PASS_NAME_CASCADES_BEFORE = 1;
+
+/** Revision 3. `PassTime.pass_name`: the seam after the host's shadow pass. */
+export const PASS_NAME_CASCADES_AFTER = 2;
+
+/** Revision 3. The texture a material row's `alpha_texture` names (1 and up) is the one imported into slot `IMPORT_SLOT_ALPHA_FIRST + alpha_texture - 1` (`seam_texture_import`). The slots below are for the maps the core draws into (`CascadeView.texture_slot`). */
+export const IMPORT_SLOT_ALPHA_FIRST = 64;
 
 /** A camera view. */
 export const VIEW_KIND_CAMERA = 0;
@@ -374,6 +404,15 @@ export const MATERIAL_FLAGS = {
   SHADOW_MOVES: 0x4,
   /** Casts shadows. */
   CASTS: 0x8,
+  /** Revision 3. The alpha texture is not repeated along u: its edge texel goes on. */
+  ALPHA_CLAMP_U: 0x10,
+  /** Revision 3. The alpha texture is not repeated along v. */
+  ALPHA_CLAMP_V: 0x20,
+  /**
+   * Revision 3. The alpha texture is read at its nearest texel, with no mip levels; clear: filtered between
+   * texels and between mip levels.
+   */
+  ALPHA_NEAREST: 0x40,
 } as const;
 
 /** Bits of `View.flags` (`proof-layouts.md` section 2.5). */
@@ -404,6 +443,16 @@ export const CASCADE_FLAGS = {
   CACHED: 0x1,
   /** Reverse-Z depth. */
   REVERSE_Z: 0x2,
+  /**
+   * Revision 3. A caster nearer the light than the cascade's near plane is drawn at depth 0 instead of being
+   * cut away (Babylon's `depthClamp`, which percentage-closer soft shadows turn off).
+   */
+  DEPTH_CLAMP: 0x4,
+  /**
+   * Revision 3. The map is drawn upside down, as Babylon draws every render target on WebGPU: clip y is
+   * negated after `view_projection`, and the winding with it.
+   */
+  FLIP_Y: 0x8,
 } as const;
 
 /** Bits of `PassRange.flags` (`proof-layouts.md` section 3.2). */
@@ -438,6 +487,41 @@ export const SECTION_FLAGS = {
    * the view, pass and cascade rows and the settings, which are rewritten each frame.
    */
   WHOLE: 0x1,
+} as const;
+
+/**
+ * Revision 3. Bits of a caster pipeline's key (`proof-layouts.md` section 6): what `pipeline_request` takes, one
+ * `u32` a key, to have the cascade pass's pipelines made before a frame needs them. The pass works out the same
+ * key for each draw.
+ */
+export const CASTER_KEY = {
+  /**
+   * The mesh's vertices have a normal (its `vertex_layout`): where the cascade has a normal bias they move
+   * against it.
+   */
+  NORMAL: 0x1,
+  /** The mesh's vertices have a UV set (its `vertex_layout`), read only with `CUTOUT`. */
+  UV: 0x2,
+  /** The cascade's `DEPTH_CLAMP`: the fragment stage writes the depth. */
+  CLAMP: 0x4,
+  /** The material is a cutout with an alpha texture: fragments under its cutoff are discarded. */
+  CUTOUT: 0x8,
+  /** The batch crossfades: each instance discards its share of a 4 by 4 Bayer pattern. */
+  FADE: 0x10,
+  /** Back faces are drawn too (the material's `DOUBLE_SIDED`). */
+  DOUBLE_SIDED: 0x20,
+  /**
+   * The draw is of instances whose matrix mirrors (a negative determinant): the winding is turned. Not with
+   * `DOUBLE_SIDED`, which culls nothing.
+   */
+  MIRRORED: 0x40,
+  /** The cascade's `FLIP_Y`. */
+  FLIP_Y: 0x80,
+  /**
+   * The range holds instances of both handednesses and is drawn twice: this draw takes only its own
+   * (`MIRRORED` says which) and leaves the others out in the vertex stage.
+   */
+  SPLIT: 0x100,
 } as const;
 
 /**
@@ -522,7 +606,7 @@ export const CAPACITIES = {
 export const PLAN_SUMMARY = {
   opcode: 0x2003,
   version: 1,
-  stride: 68,
+  stride: 72,
   fields: {
     /** The frame number. */
     frame: { offset: 4, type: "u32", lanes: 1 },
@@ -546,6 +630,11 @@ export const PLAN_SUMMARY = {
     triangles: { offset: 40, type: "u32", lanes: 1 },
     /** Microseconds of each stage of `plan()` (`log`, `bounds`, `cull`, `lists`, `streams`, `casters`), by index. */
     stageUs: { offset: 44, type: "u32", lanes: 6 },
+    /**
+     * Revision 3. Microseconds of the passes' part of `plan()`: the cascade pass's draws worked out from the
+     * ranges. What a seam takes on the device is a `PassTime` record in the results ring.
+     */
+    passUs: { offset: 68, type: "u32", lanes: 1 },
   },
 } as const;
 
@@ -1292,6 +1381,12 @@ export const CASCADE_VIEW = {
     { name: "minZ", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
     /** Maximum depth. */
     { name: "maxZ", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 3. The direction the light travels, normalised (x, y, z; the fourth is unused): the normal bias
+     * moves a vertex against its normal by `normal_bias` times the sine of the angle between the normal and the
+     * way to the light.
+     */
+    { name: "lightDir", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -1310,9 +1405,10 @@ export const CASCADE_VIEW = {
     normalBias: 12,
     minZ: 13,
     maxZ: 14,
+    lightDir: 15,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 8016, 9024, 11024, 13024, 15024, 79024, 335024, 351024, 355024, 359024, 363024], bytes: 367024 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 8016, 9024, 11024, 13024, 15024, 79024, 335024, 351024, 355024, 359024, 363024, 367024], bytes: 383024 },
 } as const;
 
 /**

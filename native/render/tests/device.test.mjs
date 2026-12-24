@@ -20,7 +20,7 @@ const bytes = readFileSync(fileURLToPath(new URL("myco_render.wasm", wasmDir)));
 const wasm = glue.initSync({ module: bytes });
 
 /** render-abi's status codes (`Status`). */
-const Status = { Ok: 0, NotImplemented: 1, NotInitialised: 2, AlreadyInitialised: 3, BadArgument: 4, MemoryRefused: 5, NoDevice: 6, Device: 7 };
+const Status = { Ok: 0, NotImplemented: 1, NotInitialised: 2, AlreadyInitialised: 3, BadArgument: 4, MemoryRefused: 5, NoDevice: 6, Device: 7, NotReady: 8 };
 
 /** WebGPU's `GPUTextureUsage` bits. */
 const Usage = { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 };
@@ -137,7 +137,8 @@ test("a texture is imported for what it says it is, with no record", () => {
   assert.equal(glue.seam_texture_import(1, new GPUTexture({ format: "depth32float", width: 2048, height: 2048, depthOrArrayLayers: 4 }), 0), Status.Ok);
   assert.equal(glue.seam_texture_import(1, new GPUTexture({ dimension: "3d", depthOrArrayLayers: 16 }), 0), Status.Ok);
   assert.equal(glue.seam_texture_import(1, new GPUTexture({ mipLevelCount: 6, sampleCount: 1 }), 0), Status.Ok);
-  assert.equal(glue.seam_texture_import(255, new GPUTexture(), 0), Status.Ok);
+  // the last slot: the alpha textures' slots start at 64 and there is one a texture id (layout revision 3)
+  assert.equal(glue.seam_texture_import(4095, new GPUTexture(), 0), Status.Ok);
 });
 
 test("an import refuses what is not a texture the core can name, a slot past the last, and a record", () => {
@@ -147,7 +148,7 @@ test("an import refuses what is not a texture the core can name, a slot past the
   assert.equal(glue.seam_texture_import(2, new GPUTexture({ format: "bc7-rgba-unorm" }), 0), Status.BadArgument);
   assert.equal(glue.seam_texture_import(2, new GPUTexture({ format: undefined }), 0), Status.BadArgument);
   assert.equal(glue.seam_texture_import(2, new GPUTexture({ dimension: "1d" }), 0), Status.BadArgument);
-  assert.equal(glue.seam_texture_import(256, new GPUTexture(), 0), Status.BadArgument);
+  assert.equal(glue.seam_texture_import(4096, new GPUTexture(), 0), Status.BadArgument);
   // ruling R37: on the web the texture says what it is; a record is not read, and passing one is a mistake
   assert.equal(glue.seam_texture_import(2, new GPUTexture(), wasm.args_ptr()), Status.BadArgument);
 });
@@ -297,6 +298,158 @@ test("a canvas that already has a context of another kind is a device failure, a
   assert.equal(await glue.device_attach_web(device, device.queue, canvas), Status.Device);
   assert.deepEqual(canvas.asked, ["webgpu"]);
   assert.equal(wasm.execute(), Status.NoDevice);
+  wasm.core_dispose();
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The cascade pass's calls (proof task P7b; rulings R48 to R51): the seams, the pipelines asked for ahead and a
+// mesh's geometry. The device here also records what it is asked to make, and its pipelines finish when the test
+// says. What the pass draws is checked natively on the recording device (`render-core/tests/passes.rs`) and on a
+// real one by the seam proof's page.
+
+const { CAPACITIES, CASTER_KEY, FRAME_SETTINGS, MESH, MESH_VERTEX_LAYOUT_POSITION, SEAM_CASCADES_AFTER, SEAM_CASCADES_BEFORE, WIRE_HEADER } = await import(new URL("../abi.generated.ts", wasmDir).href);
+
+/** WebGPU's `GPUBufferUsage` bits. */
+const BufferUsage = { COPY_DST: 8, INDEX: 16, VERTEX: 32 };
+
+/**
+ * A device that makes what it is asked for as plain objects and lists them in `made` (`kind`, `descriptor`), lists
+ * the queue's buffer writes in `writes`, and leaves each `createRenderPipelineAsync` pending in `pipelines` until
+ * the test calls its `resolve` or `reject`.
+ */
+function recordingDevice() {
+  const device = standInDevice();
+  device.made = [];
+  device.writes = [];
+  device.pipelines = [];
+  const make = (kind) => (descriptor) => {
+    // `destroy`: the module destroys a buffer or a texture it lets go of
+    const object = { kind, descriptor, destroy() {} };
+    device.made.push(object);
+    return object;
+  };
+  for (const kind of ["BindGroupLayout", "BindGroup", "PipelineLayout", "ShaderModule", "Sampler", "Buffer"]) device[`create${kind}`] = make(kind);
+  device.createTexture = (descriptor) => Object.assign(make("Texture")(descriptor), { createView: make("TextureView") });
+  device.createRenderPipelineAsync = (descriptor) =>
+    new Promise((resolve, reject) => device.pipelines.push({ descriptor, resolve: () => resolve({ kind: "RenderPipeline" }), reject }));
+  device.queue.writeTexture = () => {};
+  device.queue.writeBuffer = (buffer, offset, data, dataOffset, size) => device.writes.push({ buffer, offset, bytes: Array.from(new Uint8Array(data, dataOffset, size)) });
+  return device;
+}
+
+const memory = () => new DataView(wasm.memory.buffer);
+/** The three counters `pipeline_stats` shows: pending, made, failed. */
+const pipelineStats = () => Array.from(new Uint32Array(wasm.memory.buffer, wasm.pipeline_stats(), 3));
+
+/** `frame_begin` with room for `meshes` mesh rows and nothing else. */
+function beginFrame(frame, meshes) {
+  const capacities = wasm.args_ptr();
+  // FrameSettings holds f64 fields: it starts on an 8-byte boundary.
+  const settings = capacities + Math.ceil(CAPACITIES.stride / 8) * 8;
+  for (const [record, at] of [[CAPACITIES, capacities], [FRAME_SETTINGS, settings]]) {
+    new Uint8Array(wasm.memory.buffer, at, record.stride).fill(0);
+    memory().setUint16(at + WIRE_HEADER.opcode, record.opcode, true);
+    memory().setUint16(at + WIRE_HEADER.version, record.version, true);
+  }
+  memory().setUint32(capacities + CAPACITIES.fields.arenaBytes.offset, 65536, true);
+  memory().setUint32(capacities + CAPACITIES.fields.meshes.offset, meshes, true);
+  memory().setUint32(settings + FRAME_SETTINGS.fields.frame.offset, frame, true);
+  return wasm.frame_begin(capacities, settings);
+}
+
+test("execute_seam says what it lacks: a core, a device, a seam it knows; with no cascade pass it draws nothing", async () => {
+  assert.equal(wasm.execute_seam(SEAM_CASCADES_BEFORE), Status.NotInitialised);
+  assert.equal(wasm.core_init(0, 0), Status.Ok);
+  assert.equal(wasm.execute_seam(SEAM_CASCADES_BEFORE), Status.NoDevice);
+  page(new StandInGpu());
+  const device = recordingDevice();
+  assert.equal(await attach(device), Status.Ok);
+  assert.equal(wasm.execute_seam(2), Status.BadArgument);
+  // nothing is planned: both seams are done, and the device was asked for nothing
+  assert.equal(wasm.execute_seam(SEAM_CASCADES_BEFORE), Status.Ok);
+  assert.equal(wasm.execute_seam(SEAM_CASCADES_AFTER), Status.Ok);
+  assert.deepEqual(device.made, []);
+  assert.deepEqual(pipelineStats(), [0, 0, 0]);
+});
+
+test("pipelines asked for ahead are made by the host's device, and are pending until its promise settles", async () => {
+  page(new StandInGpu());
+  const device = recordingDevice();
+  assert.equal(await attach(device), Status.Ok);
+  // two keys: a mesh of positions only on a plain view; a cutout with normals on a view as Babylon draws its map
+  const keys = wasm.args_ptr();
+  memory().setUint32(keys, 0, true);
+  memory().setUint32(keys + 4, CASTER_KEY.NORMAL | CASTER_KEY.UV | CASTER_KEY.CUTOUT | CASTER_KEY.CLAMP | CASTER_KEY.FLIP_Y, true);
+  wasm.pipeline_request(keys, 2);
+  assert.deepEqual(device.pipelines, [], "asked of the device at the next execute, not at the request");
+  assert.equal(wasm.execute(), Status.Ok);
+  assert.deepEqual(pipelineStats(), [2, 0, 0]);
+  assert.equal(device.pipelines.length, 2);
+
+  const [plain, cutout] = device.pipelines.map((pipeline) => pipeline.descriptor);
+  assert.equal(plain.vertex.entryPoint, "vertex_all");
+  assert.deepEqual(plain.vertex.buffers.map((buffer) => [buffer.arrayStride, buffer.attributes.length]), [[12, 1]]);
+  assert.equal(plain.fragment, undefined, "depth only: no fragment stage");
+  assert.equal(plain.depthStencil.format, "depth32float");
+  assert.equal(plain.depthStencil.depthCompare, "less-equal");
+  assert.equal(plain.depthStencil.depthWriteEnabled, true);
+  assert.deepEqual([plain.primitive.cullMode, plain.primitive.frontFace], ["back", "ccw"]);
+  assert.deepEqual(cutout.vertex.buffers.map((buffer) => [buffer.arrayStride, buffer.attributes.map((attribute) => attribute.shaderLocation)]), [[32, [0, 1, 2]]]);
+  assert.equal(cutout.fragment.entryPoint, "fragment");
+  assert.deepEqual(cutout.fragment.targets, []);
+  // the map is drawn upside down, which turns the winding
+  assert.deepEqual([cutout.primitive.cullMode, cutout.primitive.frontFace], ["back", "cw"]);
+  // each variant is its own module: the text with the variant's lines, and no conditional left in it
+  const modules = device.made.filter((object) => object.kind === "ShaderModule").map((object) => object.descriptor.code);
+  assert.equal(modules.length, 2);
+  assert.ok(modules.every((code) => !/^\s*#/m.test(code) && code.includes("fn vertex_all")));
+  assert.ok(!modules[0].includes("textureSample") && modules[1].includes("textureSample"));
+  // the three groups' layouts, shared by both
+  assert.equal(device.made.filter((object) => object.kind === "BindGroupLayout").length, 3);
+
+  // still pending at the next frame; the same pipelines are not asked for twice
+  assert.equal(wasm.execute(), Status.Ok);
+  assert.deepEqual(pipelineStats(), [2, 0, 0]);
+  assert.equal(device.pipelines.length, 2);
+  // one is made, the other the browser refuses
+  device.pipelines[0].resolve();
+  device.pipelines[1].reject({ reason: "validation", message: "the stand-in refused it" });
+  await settled();
+  assert.equal(wasm.execute(), Status.Ok);
+  assert.deepEqual(pipelineStats(), [0, 1, 1]);
+  assert.equal(device.pipelines.length, 2, "a failed pipeline is not asked for again");
+});
+
+test("a mesh's geometry goes to the device as a vertex buffer and an index buffer", async () => {
+  page(new StandInGpu());
+  const device = recordingDevice();
+  assert.equal(await attach(device), Status.Ok);
+  assert.equal(beginFrame(1, 4), Status.Ok);
+  const mesh = wasm.table_try_alloc(MESH.id);
+  assert.notEqual(mesh, 0);
+  // no mesh; a layout that is none; bytes that are not whole vertices
+  assert.equal(wasm.mesh_alloc(0, 36, 6, MESH_VERTEX_LAYOUT_POSITION), 0);
+  assert.equal(wasm.mesh_alloc(mesh, 36, 6, 9), 0);
+  assert.equal(wasm.mesh_alloc(mesh, 34, 6, MESH_VERTEX_LAYOUT_POSITION), 0);
+  // a triangle: three positions, three 16-bit indices
+  const at = wasm.mesh_alloc(mesh, 36, 6, MESH_VERTEX_LAYOUT_POSITION);
+  assert.notEqual(at, 0);
+  assert.equal(at % 4, 0);
+  new Float32Array(wasm.memory.buffer, at, 9).set([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  new Uint16Array(wasm.memory.buffer, at + 36, 3).set([0, 1, 2]);
+  assert.deepEqual(device.made, [], "nothing reaches the device before the commit");
+  wasm.mesh_commit(mesh);
+  const buffers = device.made.filter((object) => object.kind === "Buffer");
+  // the index bytes are padded to whole words, as a queue write must be
+  assert.deepEqual(buffers.map((buffer) => [buffer.descriptor.size, buffer.descriptor.usage]), [[36, BufferUsage.VERTEX | BufferUsage.COPY_DST], [8, BufferUsage.INDEX | BufferUsage.COPY_DST]]);
+  assert.equal(device.writes.length, 2);
+  assert.equal(device.writes[0].buffer, buffers[0]);
+  assert.deepEqual(Array.from(new Float32Array(new Uint8Array(device.writes[0].bytes).buffer)), [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  assert.equal(device.writes[1].buffer, buffers[1]);
+  assert.deepEqual(device.writes[1].bytes, [0, 0, 1, 0, 2, 0, 0, 0]);
+  // a second commit of the same mesh has nothing to send
+  wasm.mesh_commit(mesh);
+  assert.equal(device.writes.length, 2);
   wasm.core_dispose();
 });
 

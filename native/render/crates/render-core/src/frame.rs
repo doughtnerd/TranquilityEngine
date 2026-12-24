@@ -331,3 +331,13 @@ pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
         _ => status,
     }
 }
+
+/// `execute_seam` (class A2; ruling R49): moves the device's asynchronous work along, then draws the passes of seam
+/// `seam` (`render_abi`'s `seam`) where the host's own frame has reached it. The frame's `plan` has run; the
+/// device's frame is the host's, so nothing is ended or presented here. Returns the passes' status
+/// ([`passes::execute_seam`]): [`Status::NotReady`] when the core drew nothing this frame and the host draws
+/// instead.
+pub fn execute_seam<D: Device>(core: &mut Core, device: &mut D, seam: u32) -> Status {
+    device.poll();
+    passes::execute_seam(&mut core.passes, &mut core.frame, device, seam)
+}

@@ -5,6 +5,9 @@
 // `updateWrappedWebGPUTexture`, `updateTextureSamplingMode`, `flushFramebuffer` (through `runSeam`), `beginFrame`,
 // `endFrame`, `clear`, `EffectWrapper`, `EffectRenderer`, `BaseTexture`, `Viewport`, `ShaderStore`. It reads no member
 // that starts with an underscore. If that ever stops being true, NO_PRIVATE_REACH below must say so.
+//
+// Task P7b's two proofs follow it on the same engine and device (`g1.ts`, `g2.ts`). Those do reach into Babylon, for
+// the cascaded generator's own shadow map (ruling R51): NO_PRIVATE_REACH speaks for this file only.
 import "@babylonjs/core/ShadersWGSL/postprocess.vertex.js";
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine.js";
@@ -18,6 +21,8 @@ import { createEngine } from "../../../src/engine/render/babylon/createEngine";
 import { runSeam, sharedDeviceOf } from "../../../src/engine/render/babylon/sharedDevice";
 import { Graphics } from "../../../src/engine/render/Graphics";
 import initCore, * as core from "../../../src/engine/render/core/wasm/myco_render.js";
+import { g1, type Page, type PatternModule } from "./g1";
+import { g2, type CascadeModule } from "./g2";
 
 /** Whether the page gets from Babylon only what Babylon documents. True for the page as written (see the top). */
 const NO_PRIVATE_REACH = true;
@@ -39,7 +44,7 @@ const TRIANGLE = [255, 153, 0];
 const TOLERANCE = 3;
 
 /** render-abi's `Status`, for the product module's answers. */
-const STATUS = ["Ok", "NotImplemented", "NotInitialised", "AlreadyInitialised", "BadArgument", "MemoryRefused", "NoDevice", "Device"];
+const STATUS = ["Ok", "NotImplemented", "NotInitialised", "AlreadyInitialised", "BadArgument", "MemoryRefused", "NoDevice", "Device", "NotReady"];
 
 const out = document.getElementById("out") as HTMLPreElement;
 const lines: string[] = [];
@@ -207,6 +212,12 @@ async function run(): Promise<void> {
     check(`right half (${x}, ${y}): Babylon shows the core's second clear`, near(shown(x, y), NEW.bytes), `${rgb(shown(x, y))}, want ${rgb(NEW.bytes)}`);
   }
 
+  // P7b's proofs (README.md, "The cascade proofs"), on the same engine and device. Unlike everything above, they
+  // reach into Babylon for the generator's map: `g1.ts` and `g2.ts` say where.
+  const page: Page = { engine, canvas, device, say, check, during, until };
+  await g1(page, proof as unknown as PatternModule);
+  await g2(page, proof as unknown as CascadeModule);
+
   // 8. Nothing was invalid on the device: a texture of another device, a pass over a texture in use, would be.
   const scoped: Gpu = await during("popErrorScope", () => device.popErrorScope());
   if (scoped) errors.push(`validation: ${scoped.message}`);
@@ -219,7 +230,7 @@ run()
     say(`FAIL  at step "${step}": ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
   })
   .finally(() => {
-    say(`no private-field reach: ${NO_PRIVATE_REACH}`);
+    say(`no private-field reach (the seam's own checks, P7a; the cascade proofs do reach): ${NO_PRIVATE_REACH}`);
     say(failed ? "FAIL" : "PASS");
     document.title = failed ? "FAIL: seam proof" : "PASS: seam proof";
     document.body.dataset.result = failed ? "fail" : "pass";
