@@ -9,7 +9,9 @@
 //! caster rows from the casters pass's instances and then the ranges and streams of the passes of kind 2 (a cascade),
 //! appended after batching's in the same two lists: a cascade's split into still and moving casters needs the caster
 //! rows' flags, which do not exist before that stage. The host writes its pass rows with kinds 0 and 1 before any of
-//! kind 2, so the range list stays sorted by pass. [`BatchOut`] is the contract between the two stages.
+//! kind 2, so the range list stays sorted by pass. [`BatchOut`] is the contract between the two stages. On a frame
+//! with `frame_flags::CASCADES` and without `EXTRACTION` no one reads a view pass's list, and each view pass lists
+//! nothing ([`views_listed`]).
 //!
 //! # The rules
 //!
@@ -108,7 +110,7 @@ use render_abi::{
     Batch, Drawable, Instance, Pass, PassRange, Status, ViewInputs,
 };
 
-use crate::{Capacities, FrameContext, Stage};
+use crate::{frame_flags, Capacities, FrameContext, Stage};
 
 mod delta;
 mod lists;
@@ -230,6 +232,17 @@ struct Shape {
     batches: u32,
     range_room: u32,
     instance_room: u32,
+    /// Whether the view passes are listed ([`views_listed`]).
+    view_lists: bool,
+}
+
+/// Whether a frame with `flags` lists its view passes (kind 0). A frame the host draws its cascades from the core
+/// with (`CASCADES`) but its views from its own lists (no `EXTRACTION`) reads no view pass's list: the cascade passes
+/// take the casters pass's instances, and the host's adapter fills nothing from a view pass. Such a frame lists each
+/// view pass as drawing nothing (an empty span), so the stage walks no row for it. Every other frame lists them: one
+/// drawn from the core's lists, and one with no switch on (the tools and tests that read the lists).
+fn views_listed(flags: u32) -> bool {
+    flags & frame_flags::EXTRACTION != 0 || flags & frame_flags::CASCADES == 0
 }
 
 /// Last frame's view inputs, to tell a frame whose inputs are the same.
@@ -510,6 +523,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         batches: batch_rows as u32,
         range_room: range_room as u32,
         instance_room: instance_room as u32,
+        view_lists: views_listed(frame.settings.flags),
     };
 
     // SAFETY (every slice of a column below): made between the scene's `run` and the next `frame_begin`, each
@@ -767,7 +781,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             instances: 0,
         };
         state.spans[pass] = span;
-        if row.kind != KIND_VIEW && row.kind != KIND_CASTERS {
+        if row.kind != KIND_VIEW && row.kind != KIND_CASTERS || row.kind == KIND_VIEW && !shape.view_lists {
             continue;
         }
         // The view's block of the inputs; a view without one gives every row the inputs of a row without a slot.

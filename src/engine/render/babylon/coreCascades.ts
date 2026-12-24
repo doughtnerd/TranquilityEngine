@@ -196,6 +196,9 @@ export class CoreCascades implements CascadeFeed {
   private extraRanges = 0;
   /** The casters each batch key has in the core's casters pass this frame. */
   private readonly counts = new Map<string, number>();
+  /** By batch row: the row's key when its text was made, and the text (`drawKey`), kept while the key is the same object. */
+  private readonly rowKeys: (DrawKey | undefined)[] = [];
+  private readonly rowKeyTexts: (string | undefined)[] = [];
   /** The engine frame seam 0 drew in. */
   private drewAt = -1;
   private warned = false;
@@ -311,15 +314,23 @@ export class CoreCascades implements CascadeFeed {
     const ranges = host.batchRanges(), streams = host.instanceStreams();
     const { pass, batch, first, count } = ranges.columns;
     const world = streams.columns.instWorld;
+    const { firstPass, passWhich } = this;
+    const keys = this.rowKeys, texts = this.rowKeyTexts;
     let drawsMovers = false;
     for (let r = 0; r < ranges.count; r++) {
       const p = pass[r]!;
-      if (p !== castersPass && !w.moving.includes(p)) continue;
+      if (p !== castersPass && passWhich[p - firstPass] !== PASS_WHICH_MOVING) continue;
       if (p !== castersPass && count[r]! > 0) drawsMovers = true; // seam 1 draws it, whatever its key
-      const key = meshes.batchKey(batch[r]!);
+      const row = batch[r]!;
+      const key = meshes.batchKey(row);
       if (!key) continue;
       if (p === castersPass) {
-        const k = drawKey(key);
+        // The batch's key as `MeshBatches` names it, made again only when the row's key is another object.
+        if (keys[row] !== key) {
+          keys[row] = key;
+          texts[row] = drawKey(key);
+        }
+        const k = texts[row]!;
         counts.set(k, (counts.get(k) ?? 0) + count[r]!);
         continue;
       }

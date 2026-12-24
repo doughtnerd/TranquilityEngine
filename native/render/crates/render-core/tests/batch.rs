@@ -333,6 +333,45 @@ fn the_casters_pass_lists_every_caster_at_its_caster_level_and_both_copies_of_a_
 }
 
 #[test]
+fn a_frame_whose_cascades_alone_the_core_draws_lists_no_view_pass_and_the_casters_pass_as_ever() {
+    let mut host = host(1, 2);
+    host.pass(0, KIND_VIEW, SEEN_ONLY, 0, ALL_LAYERS);
+    host.pass(1, KIND_CASTERS, 0, 0, ALL_LAYERS);
+    let near = host.batch(batch_flags::CAST_SHADOW);
+    let far = host.batch(batch_flags::CAST_SHADOW);
+    let a = leveled(&mut host, DRAWN | drawable_flags::CAST_SHADOW, near, far, 0);
+    host.input(0, 0, Input::at(0).casting(1));
+    let b = leveled(&mut host, DRAWN | drawable_flags::CAST_SHADOW, near, far, 1);
+    host.input(0, 1, Input::at(1).casting(0));
+    let both = |host: &mut Host| {
+        (
+            (host.rows_of(0, near), host.rows_of(0, far)),
+            (host.rows_of(1, near), host.rows_of(1, far)),
+        )
+    };
+    let views = (rows(&[a]), rows(&[b]));
+    let casters = (rows(&[b]), rows(&[a]));
+
+    // a frame with no switch (the tools' and tests') lists both
+    host.plan();
+    assert_eq!(both(&mut host), (views.clone(), casters.clone()));
+    // the core draws the cascades and the host its views: the view pass draws nothing, twice (the second frame has
+    // nothing new, and keeps what the first listed)
+    for flags in [frame_flags::CASCADES, frame_flags::CASCADES, frame_flags::CASCADES | frame_flags::CASTER_FEED] {
+        assert_eq!(host.begin_with(flags), render_core::Status::Ok);
+        let summary = host.plan();
+        assert_eq!(both(&mut host), ((rows(&[]), rows(&[])), casters.clone()), "flags {flags:#b}");
+        assert_eq!((summary.range_count, summary.instance_count), (2, 2), "flags {flags:#b}");
+    }
+    // the frame the views are drawn from the core's lists again lists them, though no row changed
+    for flags in [frame_flags::EXTRACTION | frame_flags::CASCADES, frame_flags::EXTRACTION, 0] {
+        assert_eq!(host.begin_with(flags), render_core::Status::Ok);
+        host.plan();
+        assert_eq!(both(&mut host), (views.clone(), casters.clone()), "flags {flags:#b}");
+    }
+}
+
+#[test]
 fn ranges_are_by_pass_then_batch_and_instances_by_sort_id_then_row_then_copy() {
     let mut host = host(1, 2);
     host.pass(0, KIND_VIEW, SEEN_ONLY, 0, ALL_LAYERS);
