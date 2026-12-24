@@ -10,7 +10,7 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 - **Milestone 2 (the extraction check): close, not yet met.** Night City High, 5 paired loads on a quiet machine
   (before the last cleanup): the core arm **0.94 ms faster** in renderer CPU (rule: 1.0), its list time **1.43
   times** shorter (rule: 1.8). Since then the feed's per-instance work was cut (single loads under load: 1.3 to
-  1.65 ms faster, 1.5 to 1.6 times); the quiet reading of record, with and without SIMD, is running.
+  1.65 ms faster, 1.5 to 1.6 times); third quiet reading: **1.18 ms faster** (SIMD) and **1.16 ms** (scalar), list time **1.52 times** both.
   **Two ratios, and you see both:** the list-time stat holds work the proof never moved (about 0.9 ms a frame in
   both arms). By an unprofiled split the moved code alone is **1.9 to 2.2 times** faster in the core; the whole
   stat is about 1.6. The plan's rule says "the moved code"; the log has used the whole stat. I have not picked.
@@ -18,14 +18,14 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
   The write-time rule holds at 10,000 objects in every case after your write-window change (0.78 to 0.87 of an
   in-place write); at 100,000 two cases are over 1.5 (2.41, 2.04), and there an in-place write made at the same
   point of the engine's loop costs as much: it is the order the engine visits its objects in, not the write.
-- **Milestone 3 (the seam check): built, first reading not met.** With the switch on the core draws the instanced
-  casters into Babylon's shadow cascades and the picture is the same (inside Babylon's own run-to-run noise).
-  Night City Low: renderer CPU **1.95 ms lower** (pass). Night City High: **0.06 ms lower** (fail: within noise).
-  GPU time **0.25 ms higher** on both (rule: no more than 0.1). Why High saves nothing: with only this switch on,
-  the core's whole frame (1.6 to 2.0 ms) is extra work beside Babylon's lists; with the extraction switch on too
-  that frame is already paid for. That combined case is the product's, and I am adding a measurement of it. The
-  GPU cost is being looked into (the core may draw casters Babylon culls from a cascade; a pass after the seam
-  reads 0.1 to 0.3 ms higher).
+- **Milestone 3 (the seam check): closer, not met.** The picture is the same on both tiers. Second quiet reading,
+  5 loads a tier: Night City Low renderer CPU **2.52 ms lower**, GPU time +0.09 ms (passes; one shadow-pass line
+  fails by 0.011 ms). Night City High: CPU **0.31 ms lower** (passes, thinly), GPU time **+0.24 ms** (rule: 0.1).
+  What was found: the core draws exactly what Babylon draws into each cascade; the GPU cost is a penalty of about
+  0.3 ms on the pass after each point where Babylon's commands are submitted early for the core. One of the two
+  such points is now skipped when not needed; the other is being removed where it is safe (ruling R57).
+  **Not measurable yet: the three switches together** (the product's case): with the extraction switch on, the
+  core's cascades fall back to Babylon every frame. Being fixed.
 - **The start-up hitch I reported was misread, and is corrected:** it is one frame of 21 to 31 ms each time the
   core's host is made (all 16,032 rows of Night City built once), not 29 frames. The measurement station makes a
   new host every 30 frames, which is what my timers summed. A product makes one host. Fixed on the way: a host
@@ -148,3 +148,7 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
     every 30 frames) otherwise makes a new host each time, and its frames are never ready. *Cost:* moving
     renderers still write their matrices into the idle host on off frames. *Undo:* in
     `BabylonRenderer.coreFrame`, dispose the host whenever no switch is on (drop the `sharedDeviceOf` test).
+
+20. **Seam 0 without a flush where it is safe (ruling R57), and a mark for batches Babylon keeps (R58).** *Why:* the
+    GPU cost check 2 measures is the early submit, not the core's drawing. *Undo:* always flush at seam 0
+    (`coreCascades.ts`); drop the mark (the passes draw every listed batch again).

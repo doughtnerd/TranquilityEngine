@@ -1331,3 +1331,55 @@ split's timers summed one first frame a host over about 30 blocks. By a probe a 
   was not there); shown to have teeth by mutation (rows written again every frame: fails).
 - **Checks at the merge (two agents working):** typecheck; Vitest `render/babylon`, `render/core`, the extraction
   test, `domainImports` (90 files, 550 pass, the known `crowdDraws` failure).
+
+**P6b merged 2026-12-24** (`proof/p6b-harness`, merge `09aea2e7e`; one Opus agent, 38 min; `tools/` and the
+bench's stations only). The seam station takes `--flip SWITCHES|all` and `--hold SWITCHES` (default `--flip
+cascades`, results as before; seam section v2, `seam.switches`); check 1's station captures four path views as
+ts, core, ts again after the measured passes and compares them with the seam's measure (`picture.mjs`,
+`benchCapture.ts`; schema v3; `--no-pictures` skips). Checks: proof tools 86, typecheck.
+- **Found: with `extraction` on, the core's cascades never draw** (`--flip all` and `--hold extraction,casterFeed`:
+  draws unchanged, no core shadow pass). The combined case measures a fallback until that is fixed (task P7e).
+- **Check 1's picture, one load under load:** three of four views within Babylon against itself; the towers view
+  fails on a tie (MAE 0.0561 against 0.0581 passes; share over 8 levels 0.00007 against 0.00006, about 20
+  pixels). The rule has no tolerance and the baseline is one pair; not loosened. To read again over 5 loads.
+- **The two draws (448 against 446):** by a temporary hook on Babylon's draw counter, the core arm draws about
+  0.2 fewer a frame in each of `geometry0` and `render0`, from the thin-instance path: one batch the TypeScript
+  path draws and the core's lists leave out in about a fifth of the frames. Which batch, and which side is right,
+  is task P5f.
+
+**P7d merged 2026-12-24** (`proof/p7d-seam`, merge `08cfeeb43`; one Opus agent, 38 min).
+- **The core does not overdraw what it holds:** a cascade's instances for the held batches, Babylon / core, over
+  600 frames of Low: layer 0 5,771 / 5,771; layer 1 24,128 / 24,128; layer 2 146,944 / 146,949 (still: 7,815 /
+  7,815; 27,420 / 27,422; 311,523 / 311,525). The core already culls a cascade's casters with Babylon's planes
+  and size rule. **Drawn twice:** the batches the expander does not hold (count unlike Babylon's, or a kind
+  Babylon keeps), about 11 instances and 5 draws a frame (1.2 %); the picture is the same. Ruling R58.
+- **A submit boundary costs the next pass about 0.3 ms of GPU time.** A seam that flushes and draws nothing: the
+  first pass after each flush +0.31 to +0.37 ms (`shadow0` 0.44 → 0.78, `geometry0` 0.37 → 0.69), `gpuMs` +0.41 to
+  +0.75. Real, not the timer's; the mechanism is not known (a GPU trace would say). **Fixed:** seam 1 and its
+  flush are not run in a frame whose core lists no mover. Seam 0's flush stays: ruling R57.
+- **The core's frame with `cascades` alone** (ms a frame, under load): `plan` 0.77 to 1.02 → 0.43 to 0.56 (no cull
+  on a cascades frame; view passes list nothing without `EXTRACTION`, part of the lists' `Shape`); `apply` 0.44
+  to 0.57 → 0.07 to 0.08 (a row's key text kept). Left: wasm about 0.5; JavaScript: `prepareCascades` 0.38 to
+  0.47 (Babylon's own work, moved earlier), the mesh feed's row write 0.44 to 0.55, `frame_begin` 0.1.
+- The fit-guard test now tests the guard (it compared NaN with NaN); the seams run before Babylon's debug group
+  opens, so the timer names them `cascades/casters` and `mycoCull`.
+- **Checks at the merge (quiet):** `test:render` (cargo 212, hash ok; module 335,232 B); typecheck; Vitest
+  `render/babylon`, `render/core`, `render/visibility`, the extraction and seam plan tests, `domainImports`, the
+  bench's tests (101 files, 683 pass, the known `crowdDraws` failure); proof tools 86. The agent's fails-before:
+  the seam tests, the view-lists and cull tests, the fit and label tests; the apply speed-up has none (measured).
+
+**Check 2, second reading of record 2026-12-24** (quiet, 0.2 to 0.8 cores; commit `08cfeeb43`; 5 loads a tier;
+data in `proof-data/check2-{low,high}-second-2026-12-24.json`). **Closer; not met.**
+
+| on − off, median of 5 | Low | High | rule |
+|---|---|---|---|
+| picture | 0.287; 0.47 % (0.352; 0.74 %) **pass** | 0.777; 0.73 % (0.936; 1.61 %) **pass** | |
+| `cpuMs` p50 | **−2.52 ms** (sd 0.15) **pass** | **−0.31 ms** (sd 0.14; loads −0.53 to −0.13) **pass**, thin | past ±0.25 |
+| of it: passes / prepare | −3.07 / +1.14 | −1.74 / +1.33 | |
+| shadow passes' `passMs` | +0.111 **fail** (by 0.011) | +0.022 pass | ≤ +0.1 |
+| all passes' `passMs` | +0.074 pass | +0.228 **fail** | ≤ +0.1 |
+| GPU time p50 | +0.093 pass (sd 0.11) | +0.241 **fail** (sd 0.05) | ≤ +0.1 |
+
+By pass, High: `cascades/casters` 0.353 against `shadow0` 0.345 before (the core's pass carries seam 0's submit
+penalty), `giWorld` +0.09, the seams' cull 0.038. The core's frame still adds 1.1 to 1.3 ms of lists with this
+switch alone.
