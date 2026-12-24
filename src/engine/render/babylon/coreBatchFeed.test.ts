@@ -357,7 +357,7 @@ class Rig {
     const casters: AbstractMesh[] = [];
     this.feature.casters(casters);
     const batches = new Map<string, string[]>(), unclaimed: string[] = [];
-    expander.begin(list, layer, which, planes, null, null);
+    expander.begin(list, layer, which, planes, null, null, false);
     for (const caster of casters) {
       if (!caster.name.startsWith("batch:")) continue;
       if (!expander.claims(caster)) {
