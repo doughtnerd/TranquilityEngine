@@ -1,5 +1,6 @@
 // ADR 0543 (after 0370 and 0157): the committed myco_visibility_bg.wasm and myco_visibility_editor_bg.wasm must match their
-// Rust sources. This test recomputes the source hash of native/visibility/ with node:crypto, by the rule in
+// Rust sources. This test recomputes the source hash of native/visibility/ and of the shared vector crate it compiles in
+// (native/common/simd/, `source_hash_with_shared`) with node:crypto, by the rule in
 // native/visibility/crates/vis-wasm/source_hash.rs, and compares it with both hash.json files and with the hash each wasm
 // embeds (read through its glue's `source_hash`). Skipped when native/visibility is absent (an exported project, a package).
 import { createHash } from "node:crypto";
@@ -18,26 +19,44 @@ const REBUILD = "run `npm run build:visibility` (node native/visibility/build.mj
 const SKIPPED_DIRS: readonly string[] = ["target", "vectors", "tests"];
 /** File names hashed besides `*.rs`. */
 const HASHED_NAMES: readonly string[] = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "config.toml"];
+/** The shared crate compiled into the modules (`SHARED_*` in source_hash.rs): its key prefix, place, skipped directories and names. */
+const SHARED_KEY_PREFIX = "common/simd";
+const SHARED_RELATIVE_PATH = "../common/simd";
+const SHARED_SKIPPED_DIRS: readonly string[] = ["target", "vectors", "tests", "harness", "wasm-check"];
+const SHARED_NAMES: readonly string[] = ["Cargo.toml"];
 /** The digest of the fixture both this test and vis-wasm's tests/source_hash.rs check. */
 const FIXTURE_HASH = "95d206ad65c4ab1e5455fbcea1badbf8";
+
+/** Appends the hashed files under `dir` to `out` as `[key, absolutePath]`, keys starting with `prefix`. */
+function collect(dir: string, prefix: string, skippedDirs: readonly string[], names: readonly string[], out: [string, string][]): void {
+  if (!existsSync(dir)) return;
+  // withFileTypes reports symlinks as symlinks, so they are neither followed nor hashed.
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const key = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!skippedDirs.includes(entry.name)) collect(path, key, skippedDirs, names, out);
+    } else if (entry.isFile() && (entry.name.endsWith(".rs") || names.includes(entry.name))) {
+      out.push([key, path]);
+    }
+  }
+}
+
+const byKey = (a: [string, string], b: [string, string]): number => Buffer.compare(Buffer.from(a[0], "utf8"), Buffer.from(b[0], "utf8"));
 
 /** The hashed files under `root` as `[key, absolutePath]`, sorted by key in ascending byte order. */
 function hashedFiles(root: string): [string, string][] {
   const out: [string, string][] = [];
-  const walk = (dir: string, prefix: string): void => {
-    // withFileTypes reports symlinks as symlinks, so they are neither followed nor hashed.
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const key = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (!SKIPPED_DIRS.includes(entry.name)) walk(path, key);
-      } else if (entry.isFile() && (entry.name.endsWith(".rs") || HASHED_NAMES.includes(entry.name))) {
-        out.push([key, path]);
-      }
-    }
-  };
-  walk(root, "");
-  return out.sort((a, b) => Buffer.compare(Buffer.from(a[0], "utf8"), Buffer.from(b[0], "utf8")));
+  collect(root, "", SKIPPED_DIRS, HASHED_NAMES, out);
+  return out.sort(byKey);
+}
+
+/** `hashedFiles(root)` plus the shared crate's files, sorted together by key: what the modules embed. */
+function hashedFilesWithShared(root: string): [string, string][] {
+  const out: [string, string][] = [];
+  collect(root, "", SKIPPED_DIRS, HASHED_NAMES, out);
+  collect(join(root, SHARED_RELATIVE_PATH), SHARED_KEY_PREFIX, SHARED_SKIPPED_DIRS, SHARED_NAMES, out);
+  return out.sort(byKey);
 }
 
 /** `contents` with every `\r\n` replaced by `\n`, byte for byte as the Rust side does it. */
@@ -55,10 +74,10 @@ function normalise(contents: Buffer): Buffer {
   return Buffer.concat(parts);
 }
 
-/** The source hash of `root` as 32 lowercase hex digits. */
-function sourceHash(root: string): string {
+/** The source hash of `root` as 32 lowercase hex digits; `files`: which rule (the root alone, or with the shared crate). */
+function sourceHash(root: string, files: (root: string) => [string, string][] = hashedFiles): string {
   const hash = createHash("sha256");
-  for (const [key, path] of hashedFiles(root)) {
+  for (const [key, path] of files(root)) {
     const contents = normalise(readFileSync(path));
     const length = Buffer.alloc(8);
     length.writeBigUInt64LE(BigInt(contents.length));
@@ -141,6 +160,11 @@ describe.skipIf(!existsSync(nativeVisibility))("occlusion core source hash", () 
     expect(lf).toBe(FIXTURE_HASH);
   });
 
+  it("takes the shared vector crate's sources, and none of its checks", () => {
+    const keys = hashedFilesWithShared(nativeVisibility).map(([key]) => key).filter((key) => key.startsWith(`${SHARED_KEY_PREFIX}/`));
+    expect(keys).toEqual(["common/simd/Cargo.toml", "common/simd/src/lib.rs", "common/simd/src/scalar.rs", "common/simd/src/sse.rs", "common/simd/src/wasm.rs"]);
+  });
+
   for (const m of modules) {
     const hashFile = join(m.dir, "hash.json");
     const wasmFile = join(m.dir, m.wasm);
@@ -148,7 +172,7 @@ describe.skipIf(!existsSync(nativeVisibility))("occlusion core source hash", () 
     it(`matches the ${m.name} module's hash.json (else: ${REBUILD})`, () => {
       if (!existsSync(hashFile)) throw new Error(`${hashFile} is missing: ${REBUILD}`);
       const recorded = (JSON.parse(readFileSync(hashFile, "utf8")) as { sourceHash: string }).sourceHash;
-      expect(sourceHash(nativeVisibility), `${m.name} hash.json is stale: ${REBUILD}`).toBe(recorded);
+      expect(sourceHash(nativeVisibility, hashedFilesWithShared), `${m.name} hash.json is stale: ${REBUILD}`).toBe(recorded);
     });
 
     it(`matches the hash ${m.wasm} embeds`, () => {
