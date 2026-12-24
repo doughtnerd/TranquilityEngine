@@ -366,6 +366,23 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     expect(cascade()).toEqual([0, 0]);
     batches.claimCascades(() => false);
     expect(cascade()).toEqual(all);
+    // Ruling R59: a cascade the core leaves to Babylon (bit 1: cascade 1) gets a held batch's casters, the others none.
+    const inCascade = (layer: number): number[] => {
+      batches.begin(1, layer, "all", planes, null, null);
+      return casters.map((c) => {
+        const out: AbstractMesh[] = [];
+        expect(batches.expand(c, out)).toBe(true);
+        return out.reduce((n, m) => n + (m as Mesh).thinInstanceCount, 0);
+      });
+    };
+    batches.claimCascades(() => true, 1 << 1);
+    expect(inCascade(0)).toEqual([0, 0]);
+    expect(inCascade(1)).toEqual(all);
+    expect(inCascade(2)).toEqual([0, 0]);
+    // Let go and claimed again with no layer left: none in any cascade.
+    batches.claimCascades(null);
+    batches.claimCascades(() => true);
+    expect(inCascade(1)).toEqual([0, 0]);
     // A batch that stops casting is not asked about.
     batches.leave(kept);
     batches.endPasses();
