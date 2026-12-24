@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { benchQuery, byteRange, defaultBaseline, parseArgs, serve } from "./run.mjs";
+import { benchQuery, byteRange, defaultBaseline, formatReport, parseArgs, serve } from "./run.mjs";
 
 test("--station shadows and lights open a real browser and pass their side flag to the page", () => {
   const shadows = parseArgs(["--station", "shadows", "--shadows", "vsm", "--pairs", "2"]);
@@ -100,5 +100,44 @@ test("the bench server serves a world's cell archive by range (a partitioned wor
     assert.equal((await fetch(`${server.url}missing.bin`)).status, 404);
   } finally {
     await server.close();
+  }
+});
+
+test("--station core and seam are the proof stage's: a fixed --shadows, --arms and --block, in a real browser, with no baseline", () => {
+  const o = parseArgs(["--station", "core", "--arms", "aa", "--block", "20", "--shadows", "cascades", "--pairs", "4"]);
+  assert.equal(o.how, "open");
+  assert.match(benchQuery(o.page), /station=core&.*shadows=cascades&.*block=20&arms=aa/);
+  assert.throws(() => parseArgs(["--station", "core", "--shadows", "ab"]), /fixed setting for both sides/);
+  assert.throws(() => parseArgs(["--station", "seam", "--shadows", "ab"]), /fixed setting for both sides/);
+  assert.throws(() => parseArgs(["--station", "core", "--lights", "sampled"]), /--station core compares core: drop --lights/);
+  assert.throws(() => parseArgs(["--station", "clusters", "--arms", "aa"]), /belongs to --station core/);
+  assert.throws(() => parseArgs(["--station", "shadows", "--block", "20"]), /belongs to --station core/);
+  assert.equal(parseArgs(["--station", "seam"]).how, "open");
+  // The side flag of --station shadows is unchanged.
+  assert.equal(parseArgs(["--station", "shadows", "--shadows", "ab"]).page.shadows, "ab");
+});
+
+test("formatReport says what the proof stage's stations reported, and where their numbers are", () => {
+  assert.match(formatReport({ bench: "seam", implemented: false, reason: "not yet" }), /seam station: not implemented \(not yet\)/);
+  const line = formatReport({ bench: "core", arms: "aa", tier: "High", shadows: "cascades", pairs: 4, framesPerPair: 900, crossOriginIsolated: true, slots: { ts: { frames: 1500 }, core: { frames: 1500 } } });
+  assert.match(line, /core station \(aa\), tier High, shadows=cascades: sampled frames ts 1500, core 1500, 4 pair\(s\) of 900 frames, cross-origin isolated true/);
+});
+
+test("the bench server sends the headers it is given with every file (the proof's cross-origin isolation)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "nightcity-serve-"));
+  writeFileSync(join(dir, "index.html"), "<p>x</p>");
+  const isolated = await serve(dir, 0, null, null, { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" });
+  try {
+    const res = await fetch(`${isolated.url}index.html`);
+    assert.equal(res.headers.get("cross-origin-opener-policy"), "same-origin");
+    assert.equal(res.headers.get("cross-origin-embedder-policy"), "require-corp");
+  } finally {
+    await isolated.close();
+  }
+  const plain = await serve(dir, 0);
+  try {
+    assert.equal((await fetch(`${plain.url}index.html`)).headers.get("cross-origin-opener-policy"), null);
+  } finally {
+    await plain.close();
   }
 });
