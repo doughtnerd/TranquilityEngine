@@ -40,7 +40,7 @@ fn a_pass_with_one_draw_reads_back_from_the_log() {
     let shader = device
         .shader_create(&ShaderDesc {
             label: "caster",
-            wgsl: "",
+            wgsl: "// the caster shader",
         })
         .unwrap();
     let pipeline = device
@@ -156,7 +156,7 @@ fn a_pipeline_is_pending_until_polled_and_a_pass_that_sets_it_before_is_refused(
     let shader = device
         .shader_create(&ShaderDesc {
             label: "caster",
-            wgsl: "",
+            wgsl: "// the caster shader",
         })
         .unwrap();
     let pipeline = device

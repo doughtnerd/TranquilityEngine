@@ -24,11 +24,6 @@ impl WgpuDevice {
         false
     }
 
-    /// Why a pipeline is [`PipelineState::Failed`]. Nothing is, here.
-    pub fn pipeline_error(&self, _pipeline: PipelineId) -> Option<&str> {
-        None
-    }
-
     /// The surface made on the canvas the device was attached with. None, here.
     pub fn attached_surface(&self) -> Option<SurfaceId> {
         None
@@ -38,6 +33,11 @@ impl WgpuDevice {
 impl Device for WgpuDevice {
     fn caps(&self) -> Caps {
         Caps::default()
+    }
+
+    /// Nothing makes one of these, so one number does for all.
+    fn epoch(&self) -> u32 {
+        1
     }
 
     fn poll(&mut self) {}
@@ -126,6 +126,11 @@ impl Device for WgpuDevice {
 
     fn render_pipeline_state(&self, _pipeline: PipelineId) -> PipelineState {
         PipelineState::Failed
+    }
+
+    /// Nothing was asked of a platform, so nothing was said.
+    fn pipeline_error(&self, _pipeline: PipelineId) -> Option<&str> {
+        None
     }
 
     fn render_pipeline_destroy(&mut self, _pipeline: PipelineId) {}

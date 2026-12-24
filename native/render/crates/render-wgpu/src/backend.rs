@@ -22,7 +22,7 @@ use core::num::NonZeroU64;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 use render_device::{
@@ -41,8 +41,12 @@ use wasm_bindgen::{JsCast, JsValue};
 use crate::checks;
 use crate::pool::Pool;
 
-/// The most slots [`Device::texture_import`] takes: a seam has a handful (the cascade atlas, a depth target).
-const IMPORT_SLOTS: usize = 256;
+/// The most slots [`Device::texture_import`] takes: a seam has a handful of maps the core draws into, and one slot
+/// for each alpha texture a cutout caster tests (`render_abi`'s `IMPORT_SLOT_ALPHA_FIRST`). The table of slots grows
+/// to the highest one used.
+const IMPORT_SLOTS: usize = 4096;
+/// How many devices have been attached: the next one's [`Device::epoch`] is one more.
+static EPOCHS: AtomicU32 = AtomicU32::new(0);
 /// The most colour targets of a pass (WebGPU's `maxColorAttachments` is 8 on every device).
 const COLOR_TARGETS: usize = 8;
 
@@ -58,6 +62,13 @@ struct View {
     /// The id of the texture it shows. The view is dead once that id is (the texture was destroyed, or the slot it
     /// was imported into took another).
     texture: u32,
+}
+
+struct Group {
+    group: wgpu::BindGroup,
+    /// The views it was made with. The group is dead once one of them is (its texture was destroyed, or the slot it
+    /// was imported into took another): the browser would refuse the pass at submit, and say so only in its log.
+    views: Vec<u32>,
 }
 
 enum Pipeline {
@@ -94,6 +105,8 @@ pub struct WgpuDevice {
     device: wgpu::Device,
     queue: wgpu::Queue,
     caps: Caps,
+    /// Which attach this is ([`Device::epoch`]).
+    epoch: u32,
     /// Set by the browser's `device.lost`.
     lost: Arc<AtomicBool>,
     buffers: Pool<wgpu::Buffer>,
@@ -104,7 +117,7 @@ pub struct WgpuDevice {
     samplers: Pool<wgpu::Sampler>,
     shaders: Pool<wgpu::ShaderModule>,
     layouts: Pool<wgpu::BindGroupLayout>,
-    groups: Pool<wgpu::BindGroup>,
+    groups: Pool<Group>,
     pipelines: Pool<Pipeline>,
     finished: Finished,
     encoders: Pool<wgpu::CommandEncoder>,
@@ -149,6 +162,8 @@ impl WgpuDevice {
                 max_texture_size: limits.max_texture_dimension_2d,
                 max_array_layers: limits.max_texture_array_layers,
             },
+            // Never 0, and never a number an earlier device had: the count only goes up.
+            epoch: EPOCHS.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1),
             lost,
             buffers: Pool::default(),
             textures: Pool::default(),
@@ -193,14 +208,6 @@ impl WgpuDevice {
     /// with [`DeviceError::Lost`], and the host attaches a new device (architecture.md section 3.4).
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Relaxed)
-    }
-
-    /// What the browser said when `pipeline` became [`PipelineState::Failed`], for the error ring.
-    pub fn pipeline_error(&self, pipeline: PipelineId) -> Option<&str> {
-        match self.pipelines.get(pipeline.0) {
-            Some(Pipeline::Failed(message)) => Some(message),
-            _ => None,
-        }
     }
 
     fn alive(&self) -> DeviceResult<()> {
@@ -477,7 +484,10 @@ impl WgpuDevice {
                 offset_count,
                 ..
             } => {
-                self.groups.get(group.0).ok_or(DeviceError::BadHandle)?;
+                let group = self.groups.get(group.0).ok_or(DeviceError::BadHandle)?;
+                for &view in &group.views {
+                    live_view(&self.views, &self.textures, TextureViewId(view))?;
+                }
                 let end = u64::from(offset_first) + u64::from(offset_count);
                 if end > dynamic_offsets.len() as u64 {
                     return Err(DeviceError::BadDescriptor);
@@ -512,6 +522,10 @@ impl WgpuDevice {
 impl Device for WgpuDevice {
     fn caps(&self) -> Caps {
         self.caps
+    }
+
+    fn epoch(&self) -> u32 {
+        self.epoch
     }
 
     fn poll(&mut self) {
@@ -834,6 +848,7 @@ impl Device for WgpuDevice {
             .get(desc.layout.0)
             .ok_or(DeviceError::BadHandle)?;
         let mut entries = Vec::with_capacity(desc.entries.len());
+        let mut views = Vec::new();
         for entry in desc.entries {
             let resource = match entry.resource {
                 BindingResource::Buffer {
@@ -851,9 +866,12 @@ impl Device for WgpuDevice {
                         size: NonZeroU64::new(size),
                     })
                 }
-                BindingResource::TextureView(view) => wgpu::BindingResource::TextureView(
-                    live_view(&self.views, &self.textures, view)?.0,
-                ),
+                BindingResource::TextureView(view) => {
+                    views.push(view.0);
+                    wgpu::BindingResource::TextureView(
+                        live_view(&self.views, &self.textures, view)?.0,
+                    )
+                }
                 BindingResource::Sampler(sampler) => wgpu::BindingResource::Sampler(
                     self.samplers.get(sampler.0).ok_or(DeviceError::BadHandle)?,
                 ),
@@ -868,7 +886,7 @@ impl Device for WgpuDevice {
             layout,
             entries: &entries,
         });
-        match self.groups.insert(group) {
+        match self.groups.insert(Group { group, views }) {
             Some(id) => Ok(BindGroupId(id)),
             None => Err(DeviceError::OutOfMemory),
         }
@@ -1022,6 +1040,14 @@ impl Device for WgpuDevice {
         }
     }
 
+    /// What the browser said when it rejected the pipeline.
+    fn pipeline_error(&self, pipeline: PipelineId) -> Option<&str> {
+        match self.pipelines.get(pipeline.0) {
+            Some(Pipeline::Failed(message)) => Some(message),
+            _ => None,
+        }
+    }
+
     fn render_pipeline_destroy(&mut self, pipeline: PipelineId) {
         self.pipelines.remove(pipeline.0);
     }
@@ -1121,7 +1147,8 @@ impl Device for WgpuDevice {
                 } => {
                     let first = offset_first as usize;
                     let offsets = &dynamic_offsets[first..first + offset_count as usize];
-                    pass.set_bind_group(index, self.groups.get(group.0), offsets);
+                    let group = self.groups.get(group.0).map(|held| &held.group);
+                    pass.set_bind_group(index, group, offsets);
                 }
                 PassCommand::SetVertexBuffer {
                     slot,
