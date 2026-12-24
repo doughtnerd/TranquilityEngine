@@ -1,0 +1,125 @@
+// Tests for lib.mjs: the runner's command line, the bench flags it builds (checked by tools/nightcity-bench/run.mjs's own
+// parseArgs, so the two tools agree), the thread-busy arithmetic and the result's assembly.
+// Run: node --test tools/render-core-proof/lib.test.mjs (or `npm run test:tools`).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { benchQuery, parseArgs } from "../nightcity-bench/run.mjs";
+import { ISOLATION_HEADERS, benchArgv, buildResult, parseProofArgs, summaryLines, threadBusy } from "./lib.mjs";
+import { validate } from "./schema.mjs";
+import { context, runEntries } from "./fixtures.mjs";
+
+test("the defaults are 5 runs of 4 passes of 900 frames, Night City High at 1920x1080 in Edge, the A/B arms and a SIMD core", () => {
+  const o = parseProofArgs([], "/repo");
+  assert.deepEqual({ runs: o.runs, tier: o.tier, size: o.size, browser: o.browser, frames: o.frames, pairs: o.pairs, block: o.block, settle: o.settle, arms: o.arms, coreBuild: o.coreBuild, isolation: o.isolation, mode: o.mode }, { runs: 5, tier: "High", size: "1920x1080", browser: "msedge", frames: 900, pairs: 4, block: 30, settle: 5, arms: "ab", coreBuild: "simd", isolation: "auto", mode: "headline" });
+  assert.equal(o.label, "ab-High-simd-1920x1080");
+  assert.match(o.out.replace(/\\/g, "/"), /\/repo\/test-results\/render-core\/p6\/ab-High-simd-1920x1080$/);
+});
+
+test("the A/A run, a fixed shadows setting and the scalar build name the label and reach the page's flags", () => {
+  const o = parseProofArgs(["--arms", "aa", "--shadows", "cascades", "--core-build", "scalar", "--runs", "3"], "/repo");
+  assert.equal(o.label, "aa-High-cascades-scalar-1920x1080");
+  assert.equal(o.runs, 3);
+  const bench = parseArgs(benchArgv(o));
+  assert.equal(bench.how, "open");
+  assert.equal(bench.browser, "msedge");
+  assert.equal(bench.page.station, "core");
+  assert.equal(bench.page.shadows, "cascades"); // the bench's own check lets a fixed shadows setting through on the core station
+  assert.match(benchQuery(bench.page), /station=core&.*arms=aa/);
+  assert.match(benchQuery(bench.page), /block=30/);
+  assert.match(benchQuery(bench.page), /pairs=4/);
+  assert.match(benchQuery(bench.page), /size=1920x1080/);
+});
+
+test("the profiled run puts the arm on both sides: ts is arms=aa, core is arms=cc", () => {
+  const o = parseProofArgs(["--profile"], "/repo");
+  assert.equal(o.profile, "both");
+  assert.equal(o.mode, "profile");
+  assert.equal(parseArgs(benchArgv(o, "cc")).page.arms, "cc");
+  assert.equal(parseProofArgs(["--profile", "core", "--runs", "2"], "/repo").profile, "core");
+});
+
+test("the seam station takes no core flags", () => {
+  const o = parseProofArgs(["--station", "seam", "--shadows", "vsm"], "/repo");
+  const bench = parseArgs(benchArgv(o));
+  assert.equal(bench.page.station, "seam");
+  assert.equal(bench.page.arms, undefined);
+  assert.equal(bench.page.shadows, "vsm");
+});
+
+test("bad options are named", () => {
+  const bad = (args, re) => assert.throws(() => parseProofArgs(args, "/repo"), re);
+  bad(["--runs", "0"], /--runs is a whole number from 1/);
+  bad(["--arms", "cc"], /--arms is ab .* or aa/);
+  bad(["--core-build", "avx"], /--core-build is simd or scalar/);
+  bad(["--isolation", "maybe"], /--isolation is on, off or auto/);
+  bad(["--shadows", "ab"], /--shadows is vsm or cascades/);
+  bad(["--size", "big"], /--size is WxH/);
+  bad(["--profile", "both", "--trace"], /separate runs/);
+  bad(["--profile", "--arms", "aa"], /--profile picks the arm itself/);
+  bad(["--block", "5", "--settle", "5"], /--block must be larger than --settle/);
+  bad(["--frames", "10"], /--frames .* at least --block/);
+  bad(["--idle-warn", "2", "--idle-refuse", "1"], /refusal at least the warning/);
+  bad(["--bogus"], /unknown option --bogus/);
+  bad(["--out"], /--out needs a value/);
+});
+
+test("the nightcity bench's own parseArgs takes the proof stage's stations and flags, and refuses them elsewhere", () => {
+  const core = parseArgs(["--station", "core", "--arms", "aa", "--block", "20", "--shadows", "vsm"]);
+  assert.equal(core.how, "open");
+  assert.deepEqual(core.page, { bench: "path", size: "1920x1080", station: "core", arms: "aa", block: "20", shadows: "vsm" });
+  assert.throws(() => parseArgs(["--station", "core", "--shadows", "ab"]), /fixed setting for both sides/);
+  assert.throws(() => parseArgs(["--station", "core", "--lights", "sampled"]), /drop --lights/);
+  assert.throws(() => parseArgs(["--station", "core", "--arms", "bb"]), /--arms is ab, aa, cc/);
+  assert.throws(() => parseArgs(["--station", "shadows", "--arms", "aa"]), /belongs to --station core/);
+  assert.throws(() => parseArgs(["--arms", "aa"]), /belongs to --station core/);
+  assert.throws(() => parseArgs(["--station", "core", "--block", "1"]), /--block is a whole number from 2/);
+  assert.equal(parseArgs(["--station", "seam", "--shadows", "cascades"]).page.shadows, "cascades");
+});
+
+test("the isolation headers are COOP same-origin and COEP require-corp", () => {
+  assert.equal(ISOLATION_HEADERS["Cross-Origin-Opener-Policy"], "same-origin");
+  assert.equal(ISOLATION_HEADERS["Cross-Origin-Embedder-Policy"], "require-corp");
+});
+
+test("threadBusy is the main thread's task time over the window, per frame and as a share of the wall clock", () => {
+  const start = [{ name: "TaskDuration", value: 10 }, { name: "Timestamp", value: 100 }];
+  const end = [{ name: "TaskDuration", value: 40 }, { name: "Timestamp", value: 140 }];
+  const b = threadBusy(start, end, 3000);
+  assert.equal(b.msPerFrame, 10); // 30 s of tasks over 3000 frames
+  assert.equal(b.fraction, 0.75);
+  assert.deepEqual(threadBusy(null, end, 3000), { msPerFrame: null, fraction: null });
+  assert.deepEqual(threadBusy(start, end, 0), { msPerFrame: null, fraction: null });
+});
+
+test("buildResult makes the schema's result: the arms' medians, the paired difference and its spread, and the nulls explained", () => {
+  const r = buildResult(context(3), runEntries(3));
+  assert.deepEqual(validate(r), []);
+  assert.equal(r.perRun.length, 3);
+  assert.equal(r.armsMode, "ab");
+  assert.equal(r.profiler, "off");
+  assert.equal(r.crossOriginIsolated, true);
+  assert.equal(r.arms.ts.cpuMs.p50, 6);
+  assert.equal(r.arms.core.cpuMs.p50, 4.9); // the middle run's: 6 - 1.1
+  assert.deepEqual(r.paired.cpuMsP50.perRun, [-1, -1.1, -1.2]);
+  assert.equal(r.paired.cpuMsP50.median, -1.1);
+  assert.equal(r.paired.cpuMsP50.min, -1.2);
+  assert.equal(r.paired.cpuMsP50.max, -1);
+  assert.equal(r.paired.drawListsMsMean.median, -2);
+  assert.deepEqual(r.arms.ts.passMs, { main: 4, shadow: 1.2 });
+  assert.equal(r.coreModule.shipped, false);
+  assert.match(r.nulls["coreModule.file"], /nothing loads the core's module/);
+  assert.match(r.nulls["arms.<arm>.threadBusyMsPerFrame"], /share one page/);
+  assert.equal(r.perRun[0].threadBusy.msPerFrame, 12.5);
+});
+
+test("a run that was not cross-origin isolated makes the result say so", () => {
+  const runs = runEntries(2);
+  runs[1].report.crossOriginIsolated = false;
+  assert.equal(buildResult(context(2), runs).crossOriginIsolated, false);
+});
+
+test("summaryLines names the arms mode, the build and the paired difference", () => {
+  const text = summaryLines(buildResult(context(2), runEntries(2, { arms: "aa" }))).join("\n");
+  assert.match(text, /arms aa, core build simd, cross-origin isolated true/);
+  assert.match(text, /core - ts, cpu p50: median -1\.05 ms/);
+});

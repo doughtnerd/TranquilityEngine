@@ -1,0 +1,82 @@
+// Tests for schema.mjs's `validate`, on results `buildResult` makes (lib.mjs) and on ones broken by hand.
+// Run: node --test tools/render-core-proof/schema.test.mjs (or `npm run test:tools`).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildResult } from "./lib.mjs";
+import { nullPaths, validate, validateProfile } from "./schema.mjs";
+import { context, runEntries } from "./fixtures.mjs";
+
+const made = (options) => buildResult(context(2), runEntries(2, options));
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+test("a result built from two runs fits the schema", () => {
+  assert.deepEqual(validate(made()), []);
+});
+
+test("a result without GPU time fits when it says why", () => {
+  const r = made({ gpu: false });
+  assert.equal(r.arms.ts.gpuMs, null);
+  assert.deepEqual(validate(r), []);
+  assert.match(r.nulls["arms.<arm>.gpuMs"], /timestamps/);
+  assert.ok(nullPaths(r).includes("perRun[].arms.<arm>.gpuMs"));
+});
+
+test("a null with no reason is a problem", () => {
+  const r = clone(made());
+  delete r.nulls["perRun[].arms.<arm>.threadBusyMsPerFrame"];
+  assert.deepEqual(validate(r), ["perRun[0].arms.ts.threadBusyMsPerFrame: is null with no reason in nulls[\"perRun[].arms.<arm>.threadBusyMsPerFrame\"]", "perRun[0].arms.core.threadBusyMsPerFrame: is null with no reason in nulls[\"perRun[].arms.<arm>.threadBusyMsPerFrame\"]", "perRun[1].arms.ts.threadBusyMsPerFrame: is null with no reason in nulls[\"perRun[].arms.<arm>.threadBusyMsPerFrame\"]", "perRun[1].arms.core.threadBusyMsPerFrame: is null with no reason in nulls[\"perRun[].arms.<arm>.threadBusyMsPerFrame\"]"]);
+});
+
+test("a null where the schema allows none is a problem", () => {
+  const r = clone(made());
+  r.perRun[0].arms.ts.cpuMs = null;
+  assert.deepEqual(validate(r), ["perRun[0].arms.ts.cpuMs: is null"]);
+});
+
+test("a wrong type, a bad enum, a missing field and an extra field are each named", () => {
+  const r = clone(made());
+  r.tier = 5;
+  r.armsMode = "xx";
+  delete r.machine.cpu;
+  r.extra = 1;
+  const problems = validate(r);
+  assert.ok(problems.includes("tier: is number, not a string"));
+  assert.ok(problems.includes('armsMode: is "xx", not one of ab, aa, cc'));
+  assert.ok(problems.includes("machine.cpu: is missing"));
+  assert.ok(problems.includes("extra: is not in the schema"));
+});
+
+test("the profiler must be off, the version 1, the arms ts and core, and the runs counted", () => {
+  const r = clone(made());
+  r.profiler = "on";
+  r.version = 2;
+  r.runs = 5;
+  r.arms.fast = r.arms.ts;
+  const problems = validate(r);
+  assert.ok(problems.includes('profiler: is "on", not "off"'));
+  assert.ok(problems.includes("version: is 2, not 1"));
+  assert.ok(problems.includes("perRun has 2 runs, runs says 5"));
+  assert.ok(problems.includes("arms.fast: is not an arm (ts or core)"));
+});
+
+test("a non-finite number is not a number", () => {
+  const r = clone(made());
+  r.perRun[1].diff.cpuMsP50 = Number.NaN;
+  assert.deepEqual(validate(r), ["perRun[1].diff.cpuMsP50: is number, not a finite number"]);
+});
+
+test("a result that is not an object has one problem", () => {
+  assert.deepEqual(validate([]), ["the result is not an object"]);
+});
+
+test("validateProfile checks a profiled run's file the same way", () => {
+  const profile = {
+    schema: "render-core-proof-profile", version: 1, generated: "2026-12-23T12:00:00.000Z", label: "x", profiler: "on", armsMode: "cc", tier: "High", frames: 3600,
+    commit: { sha: null, dirty: null }, cpuprofile: "profile-core.cpuprofile", method: "m",
+    perPass: [{ task: "shadowPasses.ts: (anonymous):118", file: "src/engine/render/babylon/shadowPasses.ts", msPerFrame: 1.2, share: 0.3 }],
+    frameGraphMsPerFrame: 4, outsideMsPerFrame: 2, nulls: { "commit.sha": "no git", "commit.dirty": "no git" },
+  };
+  assert.deepEqual(validateProfile(profile), []);
+  assert.deepEqual(validateProfile({ ...profile, profiler: "off", armsMode: "ab" }), ['profiler: is "off", not "on"', 'armsMode: is "ab", not one of aa, cc']);
+  assert.deepEqual(validateProfile({ ...profile, nulls: {} }), ['commit.sha: is null with no reason in nulls["commit.sha"]', 'commit.dirty: is null with no reason in nulls["commit.dirty"]']);
+});

@@ -75,6 +75,14 @@
 // `compareCrowdStation`): 5,000 agents against bench/nightcity/baseline-crowds-<machine>.json; on a GPU, 250 agents no
 // slower than the walkers; no pool misses or hero refusals in the 60 s.
 //
+// The render core's proof stage (ADR 0827, 0829): `--station core` (scripts/bench/CoreStation.ts) draws the camera path
+// with the TypeScript path and with the core's extraction and caster feed (`Graphics.renderCore`), swapping sides every
+// `--block` frames (default 30) inside one page; `--arms ab|aa|cc` (ab; aa: the TypeScript path on both sides, the
+// harness's A/A run; cc: the core's on both), `--shadows vsm|cascades` a fixed setting for both sides, `--pairs N` passes of
+// the path. `--station seam` is registered and says "not implemented" until the seam check fills it. Neither compares with
+// a baseline; run them through tools/render-core-proof/run.mjs, which makes N page loads, the idle check, the result
+// file, the profiled run and the scalar export.
+//
 // Capture mode (images for correctness, never timing; capture.mjs): `--capture DIR` writes PNGs of the path at fixed
 // frames, a pair each (frame F and F + 1), in a browser on this machine's GPU as --open does, with features turned off one
 // at a time: --at F1,F2,… (path frames of --frames, default 1800), --warm N (frames driven along the path before each,
@@ -108,9 +116,18 @@ const PREFIX = "[nightcity-bench]";
 // --- Options ----------------------------------------------------------------------------------------------------------
 
 const DIRTY_FLAGS = ["--count", "--steady", "--max-light-rebuilds", "--max-marks", "--max-define-work", "--stack", "--wait-warm", "--quiet"];
-const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn", "shadows", "lights", "gi", "reflections", "laps"];
-/** The stations (`--station`): the cluster station (ADR 0781 §9), the shadow (0782 §10), many-lights (0783 §11), GI (0784 §12), partition (0786 §1.10) and crowd (0786 §4.10) ones. */
-const STATIONS = ["clusters", "shadows", "lights", "gi", "partition", "crowds"];
+const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn", "shadows", "lights", "gi", "reflections", "laps", "block", "arms"];
+/**
+ * The stations (`--station`): the cluster station (ADR 0781 §9), the shadow (0782 §10), many-lights (0783 §11), GI (0784 §12),
+ * partition (0786 §1.10) and crowd (0786 §4.10) ones, and the render core's proof stage's two (ADR 0827, ADR 0829): `core`
+ * (the core's extraction and caster feed against the TypeScript path, CoreStation.ts) and `seam` (SeamStation.ts). Their
+ * runs and result files are tools/render-core-proof/'s.
+ */
+const STATIONS = ["clusters", "shadows", "lights", "gi", "partition", "crowds", "core", "seam"];
+/** The proof stage's stations: `--shadows vsm|cascades` is a fixed setting for both sides there, not a side flag. */
+const PROOF_STATIONS = ["core", "seam"];
+/** `--arms` on the core station: the TypeScript path on both sides (A/A, the harness's noise floor), or the core's on both (cc, the profiled run's), or ab (ts against core). */
+const ARMS = ["ab", "aa", "cc"];
 /** The partition station's world: districts a side (ADR 0786 §1.10). */
 const WORLD_SIZE = 6;
 /** Each feature station's side flag and its values (`ab`: both, on its station only). */
@@ -182,7 +199,10 @@ export function parseArgs(argv) {
   if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error("--port is a whole number from 0 to 65535");
   if (o.page.bench && o.page.bench !== "path" && o.page.bench !== "poses") throw new Error("--bench is path or poses");
   if (o.page.size && !/^\d+x\d+$/i.test(o.page.size)) throw new Error("--size is WxH, such as 2560x1440");
-  if (o.page.station !== undefined && !STATIONS.includes(o.page.station)) throw new Error("--station is clusters, shadows, lights, gi, partition or crowds");
+  if (o.page.station !== undefined && !STATIONS.includes(o.page.station)) throw new Error("--station is clusters, shadows, lights, gi, partition, crowds, core or seam");
+  if (o.page.arms !== undefined && (o.page.station !== "core" || !ARMS.includes(o.page.arms))) throw new Error(`--arms is ${ARMS.join(", ")} and belongs to --station core`);
+  if (o.page.block !== undefined && (o.page.station !== "core" || !(Number.isInteger(Number(o.page.block)) && Number(o.page.block) >= 2))) throw new Error("--block is a whole number from 2 (frames an arm holds before the sides swap) and belongs to --station core");
+  if (PROOF_STATIONS.includes(o.page.station) && o.page.shadows === "ab") throw new Error(`--station ${o.page.station} takes --shadows vsm or cascades as a fixed setting for both sides (ab compares them, on --station shadows)`);
   if (o.world !== undefined && o.page.station !== "partition") throw new Error("--world belongs to --station partition");
   if (o.page.laps !== undefined && o.page.station !== "partition") throw new Error("--laps belongs to --station partition");
   if (o.page.station === "partition") {
@@ -200,7 +220,8 @@ export function parseArgs(argv) {
   if (o.page.station !== "clusters" && o.page.clusters !== undefined) throw new Error("--clusters belongs to --station clusters");
   if (o.page.station === undefined && (o.page.shadows === "ab" || o.page.lights === "ab" || o.page.gi === "ab")) throw new Error("--shadows ab, --lights ab and --gi ab belong to --station shadows, lights and gi (on the path, run each setting and compare)");
   if (o.page.station !== undefined) {
-    const others = Object.keys(SIDE_FLAGS).filter((k) => k !== o.page.station && o.page[k] !== undefined);
+    const fixed = PROOF_STATIONS.includes(o.page.station);
+    const others = Object.keys(SIDE_FLAGS).filter((k) => k !== o.page.station && !(fixed && k === "shadows") && o.page[k] !== undefined);
     if (others.length) throw new Error(`--station ${o.page.station} compares ${o.page.station}: drop ${others.map((k) => `--${k}`).join(" and ")}`);
   }
   if (o.page.reflections !== undefined && o.page.station !== undefined && o.page.station !== "gi") throw new Error("--reflections belongs to the path, the poses or --station gi");
@@ -275,7 +296,7 @@ function sampleDir(sample) {
  * The project to export: the night city as it is (its bench scripts are its own), or a staged copy of another sample with
  * the bench scripts added (test-results/nightcity-bench-stage/<name>).
  */
-function stageProject(sample) {
+export function stageProject(sample) {
   const dir = sampleDir(sample);
   const bench = join(root, "samples/nightcity/scripts/bench");
   if (existsSync(join(dir, "scripts/bench/BenchPath.ts"))) return { dir, name: basename(dir) };
@@ -289,7 +310,7 @@ function stageProject(sample) {
 }
 
 /** Export the player build of `project` into `out` (kept as it is with --reuse when it's there). */
-function exportBuild(project, out, reuse) {
+export function exportBuild(project, out, reuse) {
   if (reuse && existsSync(join(out, "index.html"))) {
     console.log(`${PREFIX} reusing the export in ${out}`);
     return;
@@ -326,9 +347,10 @@ const TYPES = {
 
 /**
  * Serve `dir` on `port` (0: a free one), on this machine only. A POST of a report to /nightcity-bench/report calls
- * `onReport` with it (the page's `report=post`). Resolves to the server's base URL and a close function.
+ * `onReport` with it (the page's `report=post`). Resolves to the server's base URL and a close function. `headers`: sent
+ * with every file (tools/render-core-proof/ serves its bench page cross-origin isolated, `ISOLATION_HEADERS`).
  */
-export function serve(dir, port, onReport, rewrite = null) {
+export function serve(dir, port, onReport, rewrite = null, headers = null) {
   const base = normalize(dir.endsWith(sep) ? dir : dir + sep);
   const server = createServer(async (req, res) => {
     try {
@@ -347,7 +369,7 @@ export function serve(dir, port, onReport, rewrite = null) {
       if (!info?.isFile()) throw new Error("not found");
       const type = TYPES[extname(file).toLowerCase()] ?? "application/octet-stream";
       if (rewrite) {
-        res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-cache" });
+        res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-cache", ...headers });
         res.end(rewrite(path, readFileSync(file))); // --capture's project patch (capture.mjs)
         return;
       }
@@ -358,7 +380,7 @@ export function serve(dir, port, onReport, rewrite = null) {
         return;
       }
       const [start, end] = range ?? [0, info.size - 1];
-      res.writeHead(range ? 206 : 200, { "Content-Type": type, "Cache-Control": "no-cache", "Accept-Ranges": "bytes", "Content-Length": String(Math.max(0, end - start + 1)), ...(range ? { "Content-Range": `bytes ${start}-${end}/${info.size}` } : {}) });
+      res.writeHead(range ? 206 : 200, { "Content-Type": type, "Cache-Control": "no-cache", ...headers, "Accept-Ranges": "bytes", "Content-Length": String(Math.max(0, end - start + 1)), ...(range ? { "Content-Range": `bytes ${start}-${end}/${info.size}` } : {}) });
       if (req.method === "HEAD" || end < start) res.end();
       else createReadStream(file, { start, end }).pipe(res);
     } catch {
@@ -450,7 +472,7 @@ function gpuArgs(software) {
 }
 
 /** A browser on this machine's GPU (Playwright's `channel`: the installed Chrome or Edge, or Playwright's Chromium). */
-async function launchBrowser(o, extraArgs = []) {
+export async function launchBrowser(o, extraArgs = []) {
   const { chromium } = await import("playwright");
   const channels = o.browser ? [o.browser] : ["chrome", "msedge", "chromium"];
   const tried = [];
@@ -480,7 +502,7 @@ async function runDirty(url, o, served) {
 }
 
 /** The page's context options for `--size` (its drawing buffer in device pixels), or the window's own size. */
-function contextOptions(o) {
+export function contextOptions(o) {
   const size = /^(\d+)x(\d+)$/i.exec(o.page.size ?? "");
   return size ? { viewport: { width: Number(size[1]), height: Number(size[2]) }, deviceScaleFactor: 1 } : { viewport: null };
 }
@@ -543,6 +565,7 @@ export function formatReport(r) {
   if (r.bench === "clusters") return formatStationReport(r);
   if (r.bench === "partition") return formatPartitionReport(r);
   if (r.bench === "crowds") return formatCrowdReport(r);
+  if (PROOF_STATIONS.includes(r.bench)) return formatProofReport(r);
   if (FEATURE_BENCHES.includes(r.bench)) return formatFeatureStationReport(r);
   const ms = (p) => (p ? `${p.p50.toFixed(2)} / ${p.p95.toFixed(2)} / ${p.p99.toFixed(2)}` : "n/a");
   const adapter = r.adapter.description || [r.adapter.vendor, r.adapter.architecture].filter(Boolean).join(" ") || r.adapter.webgl || "unknown";
@@ -552,6 +575,16 @@ export function formatReport(r) {
   }
   if (r.skippedModes.length) lines.push(`  skipped (not in this build yet): ${r.skippedModes.join(", ")}`);
   return lines.join("\n");
+}
+
+/**
+ * The proof stage's stations (`core`, `seam`) as a line or two: their numbers, paired runs and result file are
+ * tools/render-core-proof/'s, so this only says what the page reported.
+ */
+export function formatProofReport(r) {
+  if (r.bench === "seam") return `${PREFIX} seam station: ${r.implemented ? "ran" : `not implemented${r.reason ? ` (${r.reason})` : ""}`}`;
+  const frames = Object.entries(r.slots ?? {}).map(([arm, s]) => `${arm} ${s.frames}`).join(", ");
+  return `${PREFIX} core station (${r.arms}), tier ${r.tier}${r.shadows ? `, shadows=${r.shadows}` : ""}: sampled frames ${frames || "none"}, ${r.pairs} pair(s) of ${r.framesPerPair} frames, cross-origin isolated ${r.crossOriginIsolated}. The result file is tools/render-core-proof/run.mjs's.`;
 }
 
 /** The default baseline for a report: bench/<sample>/baseline-software.json, or baseline-<adapter>.json on a real GPU. */
@@ -620,7 +653,7 @@ export async function main(argv) {
   writeFileSync(o.out, JSON.stringify(report, null, 2) + "\n");
   console.log(`\n${formatReport(report)}\n${PREFIX} report written: ${o.out}`);
   if (o.how === "open" && report.software) console.warn(`${PREFIX} warning: the browser drew in SOFTWARE, so these aren't the GPU's numbers. Check chrome://gpu, update the GPU driver, or try --browser msedge.`);
-  if (!o.compare) return 0;
+  if (!o.compare || PROOF_STATIONS.includes(report.bench)) return 0; // the proof's stations have no baseline: tools/render-core-proof/ compares their two sides
   const baseline = o.baseline ?? defaultBaseline(name, report);
   if (o.update) {
     writeBaseline(baseline, report);
