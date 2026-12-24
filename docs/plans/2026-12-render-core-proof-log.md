@@ -1009,3 +1009,32 @@ them and merges the integration branch before it reports. Acceptance: the adapte
 an in-place write in every cell of `meshWriter.bench.ts` (quiet rerun by the coordinator), the queue gone, the
 existing suites unchanged in meaning.
 
+**P4c's feed merged 2026-12-24** (`proof/p4c-feed-2`, merge `8227b729c`; the first agent cut off, an Opus agent
+finished it in 20 min). With `Graphics.renderCore.casterFeed` on, a source of the frame's caster list that the
+core's lists filled has its casters from the core's caster rows, by the core's ids and versions
+(`coreCasterFeed.ts` `walk`, `virtualShadowCasters.ts` `followCore`, `putCore`): for those sources `follow`,
+`resize`, `write`, `settle` and `put` do not run. One per-row calculation is left: a box transform for a
+rewritten row that casts with another level's mesh.
+- **Stays in TypeScript:** per-object meshes, skinned or morphed meshes, crowds, HLOD proxies, terrain, materials
+  with their own shadow-depth shader, lines and trails, and any source that also holds feature-listed instances
+  (static blocks): such a source goes to TypeScript whole.
+- **Fallback:** a frame not planned, refused or cut short, and a switch-off frame, runs TypeScript whole. A source
+  never holds casters from both paths: on the way out the core's casters are removed (their pages dirtied) and
+  `follow` rebuilds; on the way back `followCore` removes TypeScript's and holds the run anew. A source that
+  changes hands is a first sight to the side that takes it, so for one frame a moving caster can be flagged
+  still: extra page invalidations, not wrong shadows.
+- **P5b had broken the first agent's feed** (the casters' pass draws from the passes' own sources now); the
+  restart adapted it (`keyOf` takes the source the expander claims; a run matches only when the source's instance
+  count is the run's). This is the lesson's case: it merged the integration branch before reporting and found it.
+- **The Rust half's owed list:** settle frames, the casters capacity, `CASTER_FEED`, the mover rule (the core
+  doubles now; a drawable that can crossfade is no mover for that alone): exact. `cutout`/`hidden` for material
+  slots above 0: taken from TypeScript's per-submesh parts instead of the core's flag; a per-row material column
+  is for the next layout revision. Morphed meshes excluded. Rows that left: found by `seenAt`. `moved`/`version`
+  supersets: a row reread, no extra page. Outward-rounded boxes: about a page at an edge.
+- **Checks at the merge (two agents working):** `test:render` (cargo 198, Node, hash ok; module 309,117 B);
+  typecheck; Vitest `render/babylon`, `render/core`, the extraction test, `domainImports` (88 files, 531 pass,
+  the known `crowdDraws` failure). **Fails-before, by the coordinator:** with `if (e.held) this.unhold(e)` taken
+  out, 2 of the 5 feed tests fail (the refused-frame test and the batch-of-one test).
+- **Not shown without a GPU:** the pages redrawn and the picture; cluster casters' hiding (none under NullEngine).
+  The picture check is the milestone's.
+
