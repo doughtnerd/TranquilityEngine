@@ -7,6 +7,15 @@
 //!
 //! Nothing here blocks. A pipeline is made with `createRenderPipelineAsync`; its future is spawned on the page's
 //! microtask queue and leaves the result in an inbox that [`Device::poll`] empties.
+//!
+//! # Surfaces
+//!
+//! A surface is wgpu's, on a canvas's `webgpu` context. A browser presents a canvas itself: it shows the canvas's
+//! current texture when the task that drew into it is over (the end of an animation frame, for a frame drawn in
+//! one), and the texture is gone after that. So a frame's texture is acquired, drawn into, submitted and ended
+//! ([`Device::frame_end`]) **in one task**: nothing may be awaited between [`Device::surface_acquire`] and
+//! `frame_end`. `frame_end` itself has nothing to tell the browser; it ends this device's hold on the texture, so
+//! the next frame acquires a new one.
 
 use core::any::Any;
 use core::num::NonZeroU64;
@@ -22,9 +31,10 @@ use render_device::{
     BufferDesc, BufferId, Caps, ColorLoad, CompareFunction, CullMode, DepthLoad, Device,
     DeviceError, DeviceResult, EncoderId, FilterMode, FrontFace, IndexFormat, PassCommand,
     PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc,
-    SamplerId, ShaderDesc, ShaderId, TextureAspect, TextureDesc, TextureDimension, TextureFormat,
-    TextureId, TextureSampleType, TextureViewDesc, TextureViewDimension, TextureViewId,
-    TextureWrite, Timestamp, Topology, VertexFormat, VertexStep,
+    SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureAspect, TextureDesc,
+    TextureDimension, TextureFormat, TextureId, TextureSampleType, TextureViewDesc,
+    TextureViewDimension, TextureViewId, TextureWrite, Timestamp, Topology, VertexFormat,
+    VertexStep,
 };
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -39,7 +49,7 @@ const COLOR_TARGETS: usize = 8;
 struct Texture {
     texture: wgpu::Texture,
     format: TextureFormat,
-    /// Made by something else and imported: never destroyed here.
+    /// Made by something else and imported, or a surface's texture of one frame: never destroyed here.
     imported: bool,
 }
 
@@ -57,11 +67,30 @@ enum Pipeline {
     Failed(String),
 }
 
+/// The frame of a surface that is under way: its texture, and the ids its texture and view have in the pools
+/// until [`Device::frame_end`].
+struct SurfaceFrame {
+    texture: wgpu::SurfaceTexture,
+    texture_id: u32,
+    view_id: u32,
+}
+
+struct Surface {
+    surface: wgpu::Surface<'static>,
+    /// What it was last configured with; `None` until the first configure.
+    desc: Option<SurfaceDesc>,
+    frame: Option<SurfaceFrame>,
+}
+
 /// Pipelines whose creation has finished since the last [`Device::poll`]: the id and what became of it.
 type Finished = Rc<RefCell<Vec<(u32, Result<wgpu::RenderPipeline, String>)>>>;
 
 /// The host's GPU device and its queue behind [`Device`]. Made by [`crate::web::attach`].
 pub struct WgpuDevice {
+    /// What made the device, kept for what a surface needs of them: the instance makes one, the adapter says its
+    /// format.
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     caps: Caps,
@@ -79,6 +108,9 @@ pub struct WgpuDevice {
     pipelines: Pool<Pipeline>,
     finished: Finished,
     encoders: Pool<wgpu::CommandEncoder>,
+    surfaces: Pool<Surface>,
+    /// The surface on the canvas the device was attached with.
+    attached: Option<SurfaceId>,
 }
 
 impl core::fmt::Debug for WgpuDevice {
@@ -89,19 +121,27 @@ impl core::fmt::Debug for WgpuDevice {
             .field("buffers", &self.buffers)
             .field("textures", &self.textures)
             .field("pipelines", &self.pipelines)
+            .field("surfaces", &self.surfaces)
             .finish_non_exhaustive()
     }
 }
 
 impl WgpuDevice {
-    /// The backend on a device and queue wgpu has wrapped.
-    pub(crate) fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+    /// The backend on a device and queue wgpu has wrapped, with the instance and the adapter they came through.
+    pub(crate) fn new(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Self {
         let limits = device.limits();
         let lost = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&lost);
         device
             .set_device_lost_callback(move |_reason, _message| flag.store(true, Ordering::Relaxed));
         WgpuDevice {
+            instance,
+            adapter,
             device,
             queue,
             caps: Caps {
@@ -121,6 +161,31 @@ impl WgpuDevice {
             pipelines: Pool::default(),
             finished: Rc::default(),
             encoders: Pool::default(),
+            surfaces: Pool::default(),
+            attached: None,
+        }
+    }
+
+    /// The surface on the canvas the device was attached with ([`crate::web::attach`]), until it is destroyed;
+    /// `None` for a device attached without one. It is made and not configured: the host configures it
+    /// ([`Device::surface_configure`]) with the size it draws at.
+    pub fn attached_surface(&self) -> Option<SurfaceId> {
+        self.attached
+    }
+
+    /// Makes the surface of the canvas an attach was given.
+    pub(crate) fn attach_surface(&mut self, canvas: &JsValue) -> DeviceResult<()> {
+        self.attached = Some(self.surface_create(canvas)?);
+        Ok(())
+    }
+
+    /// Ends this device's hold on the frame of a surface without presenting anything more than the browser will.
+    fn end_surface_frame(&mut self, frame: SurfaceFrame, present: bool) {
+        self.views.remove(frame.view_id);
+        self.textures.remove(frame.texture_id);
+        if present {
+            // Nothing reaches the browser here (it presents the canvas itself); wgpu marks the texture presented.
+            self.queue.present(frame.texture);
         }
     }
 
@@ -367,6 +432,17 @@ fn store(store: bool) -> wgpu::StoreOp {
     } else {
         wgpu::StoreOp::Discard
     }
+}
+
+/// What a surface can be made on: `value` as wgpu's target, when it is an `OffscreenCanvas` or an
+/// `HTMLCanvasElement`. A worker has no `HTMLCanvasElement` at all, which the check takes as "is not one".
+pub(crate) fn canvas_target(value: &JsValue) -> Option<wgpu::SurfaceTarget<'static>> {
+    if let Some(canvas) = value.dyn_ref::<web_sys::OffscreenCanvas>() {
+        return Some(wgpu::SurfaceTarget::OffscreenCanvas(canvas.clone()));
+    }
+    value
+        .dyn_ref::<web_sys::HtmlCanvasElement>()
+        .map(|canvas| wgpu::SurfaceTarget::Canvas(canvas.clone()))
 }
 
 /// A property of a `GPUTexture` that wgpu's bindings give as an enum this crate can't name: its text.
@@ -1131,8 +1207,143 @@ impl Device for WgpuDevice {
     }
 
     fn frame_end(&mut self) -> DeviceResult<()> {
-        // No surface yet (P8): while Babylon is the host of the frame, it presents.
+        // With nothing acquired there is nothing to present: while Babylon is the host of the frame, it presents.
+        let frames: Vec<SurfaceFrame> = self
+            .surfaces
+            .values_mut()
+            .filter_map(|surface| surface.frame.take())
+            .collect();
+        for frame in frames {
+            self.end_surface_frame(frame, true);
+        }
         self.alive()
+    }
+
+    /// `target` is a `JsValue` holding an `OffscreenCanvas` or an `HTMLCanvasElement`. The surface is the canvas's
+    /// `webgpu` context: a canvas that already has a context of another kind is refused with
+    /// [`DeviceError::Unsupported`].
+    fn surface_create(&mut self, target: &dyn Any) -> DeviceResult<SurfaceId> {
+        self.alive()?;
+        let target = target
+            .downcast_ref::<JsValue>()
+            .and_then(canvas_target)
+            .ok_or(DeviceError::BadDescriptor)?;
+        let surface = self
+            .instance
+            .create_surface(target)
+            .map_err(|_| DeviceError::Unsupported)?;
+        let entry = Surface {
+            surface,
+            desc: None,
+            frame: None,
+        };
+        match self.surfaces.insert(entry) {
+            Some(id) => Ok(SurfaceId(id)),
+            None => Err(DeviceError::OutOfMemory),
+        }
+    }
+
+    /// The browser's preferred canvas format (`navigator.gpu.getPreferredCanvasFormat()`).
+    fn surface_format(&self, surface: SurfaceId) -> DeviceResult<TextureFormat> {
+        let held = self.surfaces.get(surface.0).ok_or(DeviceError::BadHandle)?;
+        match held.surface.get_capabilities(&self.adapter).formats.first() {
+            Some(wgpu::TextureFormat::Bgra8Unorm) => Ok(TextureFormat::Bgra8Unorm),
+            Some(wgpu::TextureFormat::Rgba8Unorm) => Ok(TextureFormat::Rgba8Unorm),
+            Some(wgpu::TextureFormat::Rgba16Float) => Ok(TextureFormat::Rgba16Float),
+            _ => Err(DeviceError::Unsupported),
+        }
+    }
+
+    /// Gives the canvas the size asked for and configures its context for this device. If the browser refuses the
+    /// configuration all the same, the surface reports [`DeviceError::SurfaceLost`] at the next acquire.
+    fn surface_configure(&mut self, surface: SurfaceId, desc: &SurfaceDesc) -> DeviceResult<()> {
+        self.alive()?;
+        checks::web_surface(desc, self.caps.max_texture_size)?;
+        let format = format(desc.format)?;
+        let held = self
+            .surfaces
+            .get_mut(surface.0)
+            .ok_or(DeviceError::BadHandle)?;
+        let given_up = held.frame.take();
+        held.surface.configure(
+            &self.device,
+            &wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format,
+                color_space: wgpu::SurfaceColorSpace::Auto,
+                width: desc.width,
+                height: desc.height,
+                desired_maximum_frame_latency: 2,
+                present_mode: wgpu::PresentMode::Fifo,
+                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                view_formats: Vec::new(),
+            },
+        );
+        held.desc = Some(*desc);
+        if let Some(frame) = given_up {
+            self.end_surface_frame(frame, false);
+        }
+        Ok(())
+    }
+
+    fn surface_acquire(&mut self, surface: SurfaceId) -> DeviceResult<TextureViewId> {
+        self.alive()?;
+        let held = self
+            .surfaces
+            .get_mut(surface.0)
+            .ok_or(DeviceError::BadHandle)?;
+        let desc = held.desc.ok_or(DeviceError::BadHandle)?;
+        if let Some(frame) = &held.frame {
+            return Ok(TextureViewId(frame.view_id));
+        }
+        let texture = match held.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                return Err(DeviceError::NoFrame)
+            }
+            wgpu::CurrentSurfaceTexture::Outdated => return Err(DeviceError::SurfaceOutdated),
+            wgpu::CurrentSurfaceTexture::Lost => return Err(DeviceError::SurfaceLost),
+            wgpu::CurrentSurfaceTexture::Validation => return Err(DeviceError::BadDescriptor),
+        };
+        let view = texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let entry = Texture {
+            texture: texture.texture.clone(),
+            format: desc.format,
+            imported: true,
+        };
+        let texture_id = self
+            .textures
+            .insert(entry)
+            .ok_or(DeviceError::OutOfMemory)?;
+        let entry = View {
+            view,
+            texture: texture_id,
+        };
+        let Some(view_id) = self.views.insert(entry) else {
+            self.textures.remove(texture_id);
+            return Err(DeviceError::OutOfMemory);
+        };
+        held.frame = Some(SurfaceFrame {
+            texture,
+            texture_id,
+            view_id,
+        });
+        Ok(TextureViewId(view_id))
+    }
+
+    fn surface_destroy(&mut self, surface: SurfaceId) {
+        let Some(held) = self.surfaces.remove(surface.0) else {
+            return;
+        };
+        if self.attached == Some(surface) {
+            self.attached = None;
+        }
+        if let Some(frame) = held.frame {
+            self.end_surface_frame(frame, false);
+        }
     }
 
     fn timestamps_take(&mut self, _out: &mut [Timestamp]) -> usize {

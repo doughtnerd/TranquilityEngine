@@ -103,6 +103,11 @@ impl<T> Pool<T> {
         Some(value)
     }
 
+    /// Every value that is held, writable, in no promised order.
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.slots.iter_mut().filter_map(|slot| slot.value.as_mut())
+    }
+
     /// Takes every value out; every id is dead from here on.
     pub(crate) fn drain(&mut self) -> Vec<T> {
         let mut values = Vec::new();
@@ -182,6 +187,22 @@ mod tests {
             assert!(![a, b, c].contains(&id));
             assert!((id & SLOT_MASK) <= 3);
         }
+    }
+
+    #[test]
+    fn every_held_value_is_visited_once_and_no_removed_one() {
+        let mut pool = Pool::default();
+        let ids: Vec<u32> = (0..6).map(|n| pool.insert(n).unwrap()).collect();
+        pool.remove(ids[1]);
+        pool.remove(ids[4]);
+        for value in pool.values_mut() {
+            *value += 10;
+        }
+        let mut seen: Vec<i32> = pool.values_mut().map(|value| *value).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, [10, 12, 13, 15]);
+        assert_eq!(pool.get(ids[0]), Some(&10));
+        assert_eq!(pool.get(ids[1]), None);
     }
 
     #[test]

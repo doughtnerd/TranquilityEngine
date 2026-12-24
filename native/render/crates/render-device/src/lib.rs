@@ -15,8 +15,8 @@
 //! - **Static dispatch.** The core's functions are generic over `D: Device`; nothing on the per-frame path is a trait
 //!   object.
 //!
-//! **Proof stage.** `render-wgpu` implements this on the web (task P7a); P8 adds a surface on an `OffscreenCanvas` and
-//! presenting, P7b what the cascade passes need beyond it.
+//! **Proof stage.** `render-wgpu` implements this on the web (task P7a), with a surface on a canvas and presenting
+//! (task P8: [`Device::surface_create`] to [`Device::frame_end`]); P7b adds what the cascade passes need beyond it.
 
 #![no_std]
 
@@ -78,6 +78,10 @@ handle!(
     /// A command encoder: passes are recorded into it, then it is submitted.
     EncoderId
 );
+handle!(
+    /// A surface: what a frame is presented on (a canvas on the web, a window elsewhere).
+    SurfaceId
+);
 
 /// Why a call was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,8 +96,17 @@ pub enum DeviceError {
     OutOfMemory,
     /// The device is lost; the host attaches a new one (architecture.md section 3.4).
     Lost,
-    /// The device lacks the feature (timestamps on an adapter without them).
+    /// The device lacks the feature (timestamps on an adapter without them, a present mode the surface has not).
     Unsupported,
+    /// The surface no longer matches what it presents on (its size changed under it): configure it again
+    /// ([`Device::surface_configure`]) and acquire again. This frame is not drawn.
+    SurfaceOutdated,
+    /// The surface is gone (its last configure was refused, or the platform took it away): destroy it, make it
+    /// again on the same target ([`Device::surface_create`]) and configure it. The device itself is not lost.
+    SurfaceLost,
+    /// The surface has no texture for this frame (it is hidden, or the platform was not ready in time): skip the
+    /// frame and acquire again at the next one. Nothing needs to be made again.
+    NoFrame,
 }
 
 /// What a call returns.
@@ -600,6 +613,31 @@ pub enum PassCommand {
     },
 }
 
+/// When a presented frame replaces the one on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresentMode {
+    /// At the display's refresh, in the order presented: no tearing. The only mode a browser has (it presents a
+    /// canvas with the page).
+    Fifo,
+    /// At the display's refresh, the newest presented frame replacing one that still waits: no tearing, and a frame
+    /// may never be shown.
+    Mailbox,
+    /// At once, in the middle of a refresh if need be: may tear.
+    Immediate,
+}
+
+/// How a surface is to present ([`Device::surface_configure`]). A surface is opaque: what the frame's alpha holds is
+/// not shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SurfaceDesc {
+    /// The size of the frame's texture, in pixels. On the web the backend gives the canvas this size.
+    pub width: u32,
+    pub height: u32,
+    /// The format of the frame's texture: [`Device::surface_format`]'s answer costs the platform no conversion.
+    pub format: TextureFormat,
+    pub present_mode: PresentMode,
+}
+
 /// A timed pass's GPU time, from a frame that has finished.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Timestamp {
@@ -711,9 +749,41 @@ pub trait Device {
     ) -> DeviceResult<()>;
     /// Finishes `encoder` and submits it to the queue. The id is dead afterwards. Queue order is submit order.
     fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()>;
-    /// Ends the frame on the device, after its last submit: a backend that draws to a surface presents it here (P8
-    /// adds the surface). A backend with nothing to present does nothing.
+    /// Ends the frame on the device, after its last submit: every surface whose texture was acquired this frame
+    /// ([`Device::surface_acquire`]) is presented, and the view that call returned is dead. With nothing acquired
+    /// it presents nothing.
     fn frame_end(&mut self) -> DeviceResult<()>;
+
+    // Surfaces: what a frame is presented on (architecture.md section 2.5: one device, several surfaces).
+
+    /// A surface on `target`, the backend's own handle type as [`Device::texture_import`]'s `source` is: the web
+    /// backend takes a `JsValue` holding an `OffscreenCanvas` (a worker's, or a page's) or an `HTMLCanvasElement`;
+    /// a native backend its platform's window. Anything else is refused with [`DeviceError::BadDescriptor`].
+    ///
+    /// The surface presents nothing until it is configured. A target carries one surface at a time: making a second
+    /// on it, on this device or (after a loss) on its replacement, takes the target over from the first.
+    fn surface_create(&mut self, target: &dyn Any) -> DeviceResult<SurfaceId>;
+    /// The format `surface` presents without a conversion: the one to configure it with.
+    fn surface_format(&self, surface: SurfaceId) -> DeviceResult<TextureFormat>;
+    /// Sets the size, the format and the present mode of `surface`'s frames; called once before the first frame and
+    /// again whenever the size changes (a resize is a configure). A size of zero and a format a surface can't have
+    /// are refused with [`DeviceError::BadDescriptor`], a present mode the platform lacks with
+    /// [`DeviceError::Unsupported`]; a refused configure leaves the surface as it was.
+    ///
+    /// A texture acquired and not yet presented is given up: its view is dead and that frame is not shown.
+    fn surface_configure(&mut self, surface: SurfaceId, desc: &SurfaceDesc) -> DeviceResult<()>;
+    /// The view of this frame's texture of `surface`, to draw into as a pass's colour target: one mip, one layer,
+    /// the configured size and format. Asking again in the same frame answers the same view. The view is alive
+    /// until [`Device::frame_end`], which presents the texture; a pass recorded with it must be submitted before
+    /// then.
+    ///
+    /// Refusals: [`DeviceError::BadHandle`] for a surface that is not configured, [`DeviceError::NoFrame`] when
+    /// there is no texture this frame (skip the frame), [`DeviceError::SurfaceOutdated`] (configure again) and
+    /// [`DeviceError::SurfaceLost`] (make the surface again).
+    fn surface_acquire(&mut self, surface: SurfaceId) -> DeviceResult<TextureViewId>;
+    /// Ends `surface`: a texture acquired and not presented is given up, and the target is free for another
+    /// surface. What the target shows afterwards is the platform's (a canvas keeps its last picture).
+    fn surface_destroy(&mut self, surface: SurfaceId);
 
     // Timestamps.
 

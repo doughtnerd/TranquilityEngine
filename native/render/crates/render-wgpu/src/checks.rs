@@ -5,7 +5,25 @@
 //!
 //! No wgpu in this file, so it builds and is tested on the host.
 
-use render_device::{TextureFormat, TextureWrite};
+use render_device::{DeviceError, PresentMode, SurfaceDesc, TextureFormat, TextureWrite};
+
+/// Whether a canvas can be configured as `desc` asks, on a device whose largest texture side is `max_side`: the
+/// refusal the interface gives otherwise. wgpu's web backend panics on a present mode a browser has not; the browser
+/// throws on a format a canvas can't have (WebGPU's "supported context formats": `bgra8unorm`, `rgba8unorm`,
+/// `rgba16float`), and a canvas of no size, or one larger than a texture may be, has no texture to draw into.
+pub(crate) fn web_surface(desc: &SurfaceDesc, max_side: u32) -> Result<(), DeviceError> {
+    if desc.width == 0 || desc.height == 0 || desc.width > max_side || desc.height > max_side {
+        return Err(DeviceError::BadDescriptor);
+    }
+    match desc.format {
+        TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm | TextureFormat::Rgba16Float => {}
+        _ => return Err(DeviceError::BadDescriptor),
+    }
+    match desc.present_mode {
+        PresentMode::Fifo => Ok(()),
+        PresentMode::Mailbox | PresentMode::Immediate => Err(DeviceError::Unsupported),
+    }
+}
 
 /// The format WebGPU calls `name` (a `GPUTexture`'s `format`), or `None` for one the core has no name for.
 pub(crate) fn format_named(name: &str) -> Option<TextureFormat> {
@@ -129,6 +147,67 @@ mod tests {
             "stencil8",
         ] {
             assert_eq!(format_named(name), None, "{name:?}");
+        }
+    }
+
+    fn surface(width: u32, height: u32, format: TextureFormat, mode: PresentMode) -> SurfaceDesc {
+        SurfaceDesc {
+            width,
+            height,
+            format,
+            present_mode: mode,
+        }
+    }
+
+    #[test]
+    fn a_canvas_takes_the_three_context_formats_at_a_size_a_texture_can_have() {
+        for format in [
+            TextureFormat::Bgra8Unorm,
+            TextureFormat::Rgba8Unorm,
+            TextureFormat::Rgba16Float,
+        ] {
+            let desc = surface(3440, 1440, format, PresentMode::Fifo);
+            assert_eq!(web_surface(&desc, 8192), Ok(()), "{format:?}");
+        }
+        let largest = surface(8192, 1, TextureFormat::Bgra8Unorm, PresentMode::Fifo);
+        assert_eq!(web_surface(&largest, 8192), Ok(()));
+    }
+
+    #[test]
+    fn a_canvas_of_no_size_or_past_the_largest_texture_or_of_another_format_is_a_bad_descriptor() {
+        let bad = DeviceError::BadDescriptor;
+        let fifo = PresentMode::Fifo;
+        let bgra = TextureFormat::Bgra8Unorm;
+        assert_eq!(web_surface(&surface(0, 720, bgra, fifo), 8192), Err(bad));
+        assert_eq!(web_surface(&surface(1280, 0, bgra, fifo), 8192), Err(bad));
+        assert_eq!(web_surface(&surface(8193, 720, bgra, fifo), 8192), Err(bad));
+        assert_eq!(
+            web_surface(&surface(1280, 8193, bgra, fifo), 8192),
+            Err(bad)
+        );
+        for format in [
+            TextureFormat::Bgra8UnormSrgb,
+            TextureFormat::Rgba8UnormSrgb,
+            TextureFormat::Depth32Float,
+            TextureFormat::R8Unorm,
+        ] {
+            let desc = surface(1280, 720, format, fifo);
+            assert_eq!(web_surface(&desc, 8192), Err(bad), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn a_browser_presents_with_the_page_so_any_mode_but_fifo_is_unsupported() {
+        for mode in [PresentMode::Mailbox, PresentMode::Immediate] {
+            let desc = surface(1280, 720, TextureFormat::Bgra8Unorm, mode);
+            assert_eq!(
+                web_surface(&desc, 8192),
+                Err(DeviceError::Unsupported),
+                "{mode:?}"
+            );
+            // what is wrong with the descriptor itself is said first
+            let empty = surface(0, 0, TextureFormat::Bgra8Unorm, mode);
+            assert_eq!(web_surface(&empty, 8192), Err(DeviceError::BadDescriptor));
         }
     }
 
