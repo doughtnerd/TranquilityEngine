@@ -4,10 +4,11 @@
 use std::collections::BTreeMap;
 
 use render_abi::tables::{batch_flags, drawable_flags};
+use render_abi::Drawable;
 
 use super::{
-    capacities, row, translation, Host, Input, Sequence, CLUSTERS, DRAWN, KIND_CASTERS, KIND_VIEW,
-    NONE, NO_SLOT, SEEN_ONLY,
+    capacities, common, row, translation, Host, Input, Range, Sequence, CLUSTERS, DRAWABLE, DRAWN,
+    KIND_CASTERS, KIND_VIEW, NONE, NO_SLOT, SEEN_ONLY,
 };
 
 /// The levels of a seeded group.
@@ -37,6 +38,63 @@ pub struct PassSpec {
 
 /// One instance the rules list: its `sort_id`, its drawable row, whether it is the outgoing copy, and its fade value.
 pub type Instance = (u32, u32, bool, f32);
+
+/// Every range of the last plan with its instances, checked against the rules written the slow way. Returns how
+/// many instances were compared.
+pub fn assert_model(seeded: &mut Seeded, what: &str) -> usize {
+    let mut compared = 0;
+    let ranges = seeded.host.ranges();
+    for pass in 0..seeded.passes.len() {
+        let model = seeded.model(pass);
+        let listed: Vec<&Range> = ranges.iter().filter(|r| r.pass == pass as u16).collect();
+        let batches: Vec<u32> = listed.iter().map(|r| r.batch).collect();
+        let expected: Vec<u32> = model.keys().copied().collect();
+        assert_eq!(batches, expected, "{what}: pass {pass}'s batches");
+        for range in listed {
+            let instances = &model[&range.batch];
+            assert_eq!(
+                range.count as usize,
+                instances.len(),
+                "{what}: pass {pass}, batch {}",
+                range.batch
+            );
+            let flags = seeded.batch_flags[range.batch as usize];
+            for (at, &(_, row, _, fade)) in instances.iter().enumerate() {
+                let entry = range.first + at as u32;
+                let place = format!("{what}: pass {pass}, batch {}, entry {at}", range.batch);
+                assert_eq!(seeded.host.inst_row(entry), row, "{place}");
+                let world: [f32; 16] = common::read(
+                    &mut seeded.host.core,
+                    DRAWABLE,
+                    Drawable::world.index(),
+                    row as usize,
+                );
+                let prev: [f32; 16] = common::read(
+                    &mut seeded.host.core,
+                    DRAWABLE,
+                    Drawable::prev_world.index(),
+                    row as usize,
+                );
+                assert_eq!(seeded.host.inst_world(entry), world, "{place}");
+                assert_eq!(seeded.host.inst_prev(entry), prev, "{place}");
+                if flags & batch_flags::FADE != 0 {
+                    assert_eq!(seeded.host.inst_fade(entry), fade, "{place}");
+                }
+                if flags & batch_flags::LIGHTMAP != 0 {
+                    let params: [f32; 16] = common::read(
+                        &mut seeded.host.core,
+                        DRAWABLE,
+                        Drawable::params.index(),
+                        row as usize,
+                    );
+                    assert_eq!(seeded.host.inst_st(entry), params[..4], "{place}");
+                }
+                compared += 1;
+            }
+        }
+    }
+    compared
+}
 
 /// A seeded scene: `rows` drawables over `groups` level-of-detail groups of four levels (each level a batch with
 /// its fading twin; the last group's batches are lightmapped, and one group's last level is an impostor), each

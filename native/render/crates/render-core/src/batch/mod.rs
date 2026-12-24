@@ -101,6 +101,7 @@ use render_abi::{
 
 use crate::{Capacities, FrameContext, Stage};
 
+mod delta;
 mod lists;
 mod streams;
 
@@ -143,6 +144,20 @@ const fn group_of(column: usize) -> u8 {
 const MOVES: u8 = group_of(Drawable::world.index());
 /// The group whose write changes a row's parameters, the lightmap rectangle among them.
 const PARAMS: u8 = group_of(Drawable::params.index());
+/// The groups whose write may change what a row lists: its flags, layers, slot and order, and its batches.
+const LISTS: u8 = group_of(Drawable::flags.index())
+    | group_of(Drawable::layer_mask.index())
+    | group_of(Drawable::vis_slot.index())
+    | group_of(Drawable::sort_id.index())
+    | group_of(Drawable::level_batch.index())
+    | group_of(Drawable::caster_batch.index());
+
+/// A frame's lists are made from last frame's (`delta.rs`) while at most one slot in this many has other inputs,
+/// and at most one row in this many new values; past that the walk of every row is the cheaper way. Measured with
+/// `batch.bench.ts`: with one slot in ten changed the lists cost about what the walk's do.
+const DELTA_SHARE: usize = 12;
+/// A frame's lists are made from last frame's whatever the share while no more slots, or rows, than this changed.
+const DELTA_FEW: usize = 16;
 
 /// `marks`, by batch row. Bit 0 is the walk's ([`Sink::marks`]): a listed row of the batch has new values.
 const ROW_VALUES: u8 = 1;
@@ -206,8 +221,39 @@ struct InputsCopy {
     hidden: Vec<u8>,
     fade_levels: Vec<u8>,
     caster_levels: Vec<u8>,
-    /// `fade`, as its bits.
-    fade: Vec<u32>,
+    fade: Vec<f32>,
+}
+
+impl InputsCopy {
+    /// The first `slots` slots.
+    fn block(&self, slots: usize) -> Block<'_> {
+        Block {
+            levels: &self.levels[..slots],
+            hidden: &self.hidden[..slots],
+            fade_levels: &self.fade_levels[..slots],
+            caster_levels: &self.caster_levels[..slots],
+            fade: &self.fade[..slots],
+        }
+    }
+
+    /// Takes every slot of `now`.
+    fn copy(&mut self, now: &Block) {
+        let slots = now.levels.len();
+        self.levels[..slots].copy_from_slice(now.levels);
+        self.hidden[..slots].copy_from_slice(now.hidden);
+        self.fade_levels[..slots].copy_from_slice(now.fade_levels);
+        self.caster_levels[..slots].copy_from_slice(now.caster_levels);
+        self.fade[..slots].copy_from_slice(now.fade);
+    }
+
+    /// Takes slot `slot` of `now`.
+    fn copy_slot(&mut self, now: &Block, slot: usize) {
+        self.levels[slot] = now.levels[slot];
+        self.hidden[slot] = now.hidden[slot];
+        self.fade_levels[slot] = now.fade_levels[slot];
+        self.caster_levels[slot] = now.caster_levels[slot];
+        self.fade[slot] = now.fade[slot];
+    }
 }
 
 /// Batching's own state: the sort's scratch, and what it keeps of the last frame to tell what changed. The pass
@@ -241,6 +287,14 @@ pub struct BatchState {
     /// The last run's view inputs and pass rows.
     inputs: InputsCopy,
     passes: Vec<PassRow>,
+    /// The slots whose inputs are not the last run's, while they are few. As long as the view inputs.
+    changed: Vec<u32>,
+    /// The drawn rows of each visibility slot, as chains (`delta::index`): a slot's first row, and by drawable row
+    /// the next row of the same slot.
+    slot_head: Vec<u32>,
+    slot_next: Vec<u32>,
+    /// Whether the chains are the drawable table's as it is.
+    indexed: bool,
     /// The last run: whether there was one, what it was built for, and what it published.
     ran: bool,
     shape: Shape,
@@ -380,6 +434,10 @@ pub fn reserve(state: &mut BatchState, capacities: &Capacities) -> Status {
     if grow(&mut state.dirty, bits).is_ok() {
         let _ = grow(&mut state.moved, bits);
     }
+    // Nor does a refusal of what the lists are made from last frame's with: without it every frame walks every row.
+    let _ = grow(&mut state.changed, slots);
+    let _ = grow(&mut state.slot_head, capacities.vis_slots as usize);
+    let _ = grow(&mut state.slot_next, capacities.drawables as usize);
     Status::Ok
 }
 
@@ -387,16 +445,6 @@ pub fn reserve(state: &mut BatchState, capacities: &Capacities) -> Status {
 #[inline]
 fn same_bits(a: &[f32; 16], b: &[f32; 16]) -> bool {
     a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
-}
-
-/// Copies `now` over `kept` when they differ. Returns whether they were the same.
-#[inline]
-fn same_or_copy(kept: &mut [u8], now: &[u8]) -> bool {
-    if kept == now {
-        return true;
-    }
-    kept.copy_from_slice(now);
-    false
 }
 
 /// Every pass's lists, then the streams. Allocates nothing.
@@ -464,8 +512,9 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         )
     };
 
-    // 1. Is anything new? The pass rows and the view inputs against last frame's, which are kept as they are read.
+    // 1. Is anything new? The pass rows against last frame's, which are kept as they are read; then the view inputs.
     let mut same = state.ran && shape == state.shape;
+    state.indexed &= same;
     for (pass, kept) in state.passes[..pass_count].iter_mut().enumerate() {
         let row = PassRow {
             kind: kinds[pass],
@@ -478,22 +527,29 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         *kept = row;
     }
     let slots = view_count * vis_slots;
-    same &= same_or_copy(&mut state.inputs.levels[..slots], &levels[..slots]);
-    same &= same_or_copy(&mut state.inputs.hidden[..slots], &hidden[..slots]);
-    same &= same_or_copy(
-        &mut state.inputs.fade_levels[..slots],
-        &fade_levels[..slots],
-    );
-    same &= same_or_copy(
-        &mut state.inputs.caster_levels[..slots],
-        &caster_levels[..slots],
-    );
-    let mut same_fades = true;
-    for (kept, now) in state.inputs.fade[..slots].iter_mut().zip(&fade[..slots]) {
-        same_fades &= *kept == now.to_bits();
-        *kept = now.to_bits();
+    let inputs = Block {
+        levels: &levels[..slots],
+        hidden: &hidden[..slots],
+        fade_levels: &fade_levels[..slots],
+        caster_levels: &caster_levels[..slots],
+        fade: &fade[..slots],
+    };
+    // The slots whose inputs are not last frame's, while last frame's lists stand and the slots are few; the copy
+    // of last frame's takes them once the lists are made, or takes every slot here.
+    let changed = if same {
+        let few = (slots / DELTA_SHARE + DELTA_FEW).min(state.changed.len());
+        delta::changed_slots(
+            &state.inputs.block(slots),
+            &inputs,
+            &mut state.changed[..few],
+        )
+    } else {
+        None
+    };
+    if changed.is_none() {
+        state.inputs.copy(&inputs);
     }
-    same &= same_fades;
+    same = changed == Some(0);
 
     let written = scene.written(DRAWABLES);
     let batches_written = scene.written(BATCHES);
@@ -529,7 +585,10 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     //    caught up), and `world` or `params` written in this one.
     core::mem::swap(&mut state.dirty, &mut state.moved);
     state.moved.fill(0);
+    let mut any_dirty = state.any_moved;
     state.any_moved = false;
+    // (and whether a row's part in the lists may have changed: a group of the columns the rules read was written)
+    let mut groups = 0u8;
     // SAFETY: as above.
     let (world, prev_world) = unsafe {
         (
@@ -546,7 +605,9 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                 (Some(now), Some(before)) => !same_bits(now, before),
                 _ => true,
             };
+        groups |= mask;
         if moved || mask & PARAMS != 0 {
+            any_dirty = true;
             if let Some(word) = state.dirty.get_mut(word) {
                 *word |= bit;
             }
@@ -596,12 +657,84 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     let counts = &mut state.counts[..batch_rows];
     let marks = &mut state.marks[..batch_rows];
 
+    // From last frame's lists, when no row's part in them changed and little else did (`delta.rs`).
+    // SAFETY: as above.
+    let rows_stand = !written.whole && groups & LISTS == 0 && unsafe { written.freed() }.is_empty();
+    state.indexed &= rows_stand;
+    let mut built = None;
+    if let Some(changed) = changed {
+        let few = rows / DELTA_SHARE + DELTA_FEW;
+        let dirty = if any_dirty {
+            let bits = &state.dirty[..rows.div_ceil(32).min(state.dirty.len())];
+            let count: u32 = bits.iter().map(|word| word.count_ones()).sum();
+            // (a row past the bits reads as changed: the walk's to list)
+            (count as usize <= few && bits.len() * 32 >= rows).then_some(Some(bits))
+        } else {
+            Some(None)
+        };
+        let fits = rows_stand
+            && quiet(&batches_written)
+            && state.ranges_left_out == 0
+            && state.instances_left_out == 0
+            && state.slot_head.len() >= vis_slots
+            && state.slot_next.len() >= rows;
+        if let (Some(dirty), true) = (dirty, fits) {
+            if !state.indexed {
+                delta::index(
+                    &columns,
+                    &mut state.slot_head[..vis_slots],
+                    &mut state.slot_next[..rows],
+                );
+                state.indexed = true;
+            }
+            built = delta::run(
+                &delta::Frame {
+                    columns: &columns,
+                    passes: &state.passes[..pass_count],
+                    vis_slots,
+                    before: state.inputs.block(slots),
+                    now: inputs,
+                    changed: &state.changed[..changed],
+                    head: &state.slot_head[..vis_slots],
+                    next: &state.slot_next[..rows],
+                    dirty,
+                    ranges: ranges_before,
+                    placed: placed_before,
+                    range_room,
+                    instance_room,
+                },
+                &mut delta::Lists {
+                    spans: &mut state.spans[..pass_count],
+                    ranges: &mut ranges[..],
+                    from: &mut state.from,
+                    placed: &mut placed[..],
+                    marks: &mut marks[..],
+                },
+                &mut state.listed[..instance_room],
+            );
+            if built.is_none() {
+                for mark in marks.iter_mut() {
+                    *mark &= !ROW_VALUES;
+                }
+            }
+        }
+        for &slot in &state.changed[..changed] {
+            state.inputs.copy_slot(&inputs, slot as usize);
+        }
+    }
+
     let (mut range_count, mut instance_count) = (0usize, 0usize);
     let (mut ranges_left_out, mut instances_left_out) = (0u32, 0u32);
     // last frame's ranges are in the same order, so one walk of them finds each of this frame's
     let mut before = 0usize;
     let mut any_changed = false;
-    for pass in 0..pass_count {
+    if let Some(built) = built {
+        (range_count, instance_count) = (built.ranges, built.instances);
+        any_changed = built.any_changed;
+    }
+    // Or from every row: each pass's walk.
+    let walked = if built.is_some() { 0 } else { pass_count };
+    for pass in 0..walked {
         let row = state.passes[pass];
         let span = PassSpan {
             first_range: range_count as u32,
@@ -614,19 +747,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             continue;
         }
         // The view's block of the inputs; a view without one gives every row the inputs of a row without a slot.
-        let view = row.view as usize;
-        let block = if view < view_count {
-            let at = view * vis_slots..(view + 1) * vis_slots;
-            Block {
-                levels: &levels[at.clone()],
-                hidden: &hidden[at.clone()],
-                fade_levels: &fade_levels[at.clone()],
-                caster_levels: &caster_levels[at.clone()],
-                fade: &fade[at],
-            }
-        } else {
-            Block::default()
-        };
+        let block = inputs.view(row.view as usize, vis_slots);
         let mut sink = Sink {
             listed: &mut state.listed[..instance_room - instance_count],
             len: 0,

@@ -30,8 +30,8 @@ const CASTS: u16 = DRAWN | drawable_flags::CAST_SHADOW;
 /// row's incoming copy comes before its outgoing one.
 pub(super) const OUTGOING: u32 = 1;
 
-/// One listed instance, as the walk found it: 16 bytes.
-#[derive(Clone, Copy, Debug, Default)]
+/// One listed instance, as the walk found it: 16 bytes. In order by batch row, then as a range has its instances.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(C)]
 pub(super) struct Listed {
     pub batch: u32,
@@ -114,7 +114,23 @@ pub(super) struct Block<'a> {
     pub fade: &'a [f32],
 }
 
-impl Block<'_> {
+impl<'a> Block<'a> {
+    /// View `view`'s block of inputs that hold `vis_slots` slots a view, one view's after another's; empty for a
+    /// view they do not hold.
+    pub fn view(&self, view: usize, vis_slots: usize) -> Block<'a> {
+        let at = view * vis_slots..(view + 1) * vis_slots;
+        if at.end > self.levels.len() {
+            return Block::default();
+        }
+        Block {
+            levels: &self.levels[at.clone()],
+            hidden: &self.hidden[at.clone()],
+            fade_levels: &self.fade_levels[at.clone()],
+            caster_levels: &self.caster_levels[at.clone()],
+            fade: &self.fade[at],
+        }
+    }
+
     /// The inputs of the row whose visibility slot is `slot`.
     #[inline]
     pub fn at(&self, slot: usize) -> Inputs {
@@ -257,9 +273,10 @@ fn batch_at(batches: &[u32; 8], level: u8) -> u32 {
     }
 }
 
-/// What drawable row `row` lists in the view pass `pass` (kind 0) with the inputs `inputs`: rule 1.
-#[inline]
-pub(super) fn view_row(columns: &Columns, pass: &PassRow, row: usize, inputs: Inputs) -> Shown {
+/// What drawable row `row` lists in the view pass `pass` (kind 0) with the inputs `inputs`: rule 1. (Always in line:
+/// the walk calls it for every row of every pass, and a call there costs half as much again as the rule.)
+#[inline(always)]
+fn view_row(columns: &Columns, pass: &PassRow, row: usize, inputs: Inputs) -> Shown {
     let flags = columns.flags[row];
     if flags & DRAWN != DRAWN || columns.layer_mask[row] & pass.layers == 0 {
         return Shown::NOTHING;
@@ -322,8 +339,8 @@ pub(super) fn view_row(columns: &Columns, pass: &PassRow, row: usize, inputs: In
 }
 
 /// What drawable row `row` lists in the casters pass (kind 1) with the inputs `inputs`: rule 2.
-#[inline]
-pub(super) fn casters_row(columns: &Columns, row: usize, inputs: Inputs) -> Shown {
+#[inline(always)]
+fn casters_row(columns: &Columns, row: usize, inputs: Inputs) -> Shown {
     let flags = columns.flags[row];
     if flags & CASTS != CASTS {
         return Shown::NOTHING;
@@ -352,7 +369,7 @@ pub(super) fn casters_row(columns: &Columns, row: usize, inputs: Inputs) -> Show
 }
 
 /// What drawable row `row` lists in `pass`, a view pass or the casters pass, with the inputs `inputs`.
-#[inline]
+#[inline(never)]
 pub(super) fn row_of(
     columns: &Columns,
     pass: &PassRow,

@@ -1,7 +1,8 @@
 //! `plan` allocates nothing (class A0) with passes for the batching stage to list: 20,000 drawables in five passes
 //! (four views and the casters), with crossfades in progress, over the frame that wrote every row, a frame with new
-//! inputs and moved rows, the frame after it, a frame with nothing new, and a frame read whole. The stage's scratch
-//! is grown by `frame_begin`.
+//! inputs and moved rows, the frame after it, a frame with nothing new, a frame read whole, and two frames of a
+//! moving camera (a few slots with other inputs; rows moved in the second). The stage's scratch is grown by
+//! `frame_begin`.
 //!
 //! One test in the file, so no other test's allocations are in the count.
 
@@ -11,6 +12,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use batch_host::seeded::Seeded;
+use batch_host::Input;
 use render_core::{frame_flags, Status};
 
 thread_local! {
@@ -95,4 +97,21 @@ fn plan_allocates_nothing_with_passes_and_crossfades_to_list() {
     // a frame read whole
     assert_eq!(seeded.host.begin_with(frame_flags::FULL_RESYNC), Status::Ok);
     assert_eq!(plan(&mut seeded, "a frame read whole"), faded);
+
+    // a camera's frames: a few slots of each view with other inputs, and in the second some rows moved as well;
+    // their lists are made from last frame's
+    for moves in [false, true] {
+        seeded.host.begin();
+        for at in 0..60usize {
+            let (view, slot) = (at % 4, at * 331 + usize::from(moves));
+            let input = Input::at((at % 3) as u8).hidden((at % 2) as u8);
+            seeded.inputs[view][slot] = input;
+            seeded.host.input(view, slot as u32, input);
+        }
+        if moves {
+            seeded.move_rows(3, 500);
+        }
+        let listed = plan(&mut seeded, "a frame with a few slots' inputs changed");
+        assert_ne!(listed, faded);
+    }
 }
