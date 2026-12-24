@@ -293,3 +293,29 @@ wasm; Vitest over the core, tween, animation and all six hash guards 847 pass; t
   (`wrapWebGPUTexture` then `updateWrappedWebGPUTexture`); `runSeam` calls `flushFramebuffer`, a public method
   whose parameter is marked internal.
 
+**The A/A runs (the harness's noise floor)**, 2026-12-24, LudumVitae, Edge 159, Night City High at 1920×1080,
+cross-origin isolated, no agent running (0.2 to 0.4 cores busy; one load at 1.0), five page loads each, 4 passes of
+900 frames, 7,500 kept frames an arm. Both arms run the TypeScript path, so every difference is noise or bias.
+
+| Run | CPU p50 | Draw lists p50 | Paired CPU p50, a load | Mean, sd | Paired draw lists p50 | Paired CPU p99 |
+|---|---|---|---|---|---|---|
+| virtual shadow maps | 18.6 ms | 4.93 ms | −0.06, −0.03, −0.10, +0.26, −0.22 | −0.03, 0.18 | −0.08 to +0.02 | −2.0 to −3.3 |
+| cascades | 18.4 ms | 2.27 ms | −0.24, −0.19, −0.74, +0.01, −0.34 | −0.30, 0.28 | −0.05 to 0.00 | −6.4 to −14.3 |
+
+- **The draw-list time is steady to a few hundredths of a millisecond**, so check 1b (the moved code 1.8 times
+  faster) has a sharp instrument.
+- **The CPU p50 difference has a spread of 0.2 to 0.3 ms a load**, against a pass rule of 1.0 ms, and better than
+  separate loads (0.4 to 0.6 ms).
+- **A bias, found and explained: the first pass of the path is cold.** By pass and arm, pass 0 has a p99 of 74 to
+  86 ms and three to five times the frames over 30 ms of passes 1 to 3 (first visits: pipelines, streaming). The
+  two arms cover different halves of the path in a pass (alternate blocks of 30 frames) and swap halves each pass,
+  which balances only if the passes are alike. Pass 0 is not, so its heavy frames land on one arm: p99 reads 2 to
+  14 ms lower on the second arm in ten loads of ten, and the cascades p50 reads 0.3 ms lower. Recomputed from the
+  raw columns on passes 2 and 3 only, the p99 difference is centred (−1.7 to +2.9 ms) and the cascades p50 bias
+  falls to −0.13 ms.
+- **Fix (in hand, before any A/B):** one unmeasured pass of the whole path first, then the measured passes; the A/A
+  runs are repeated after it. No p99 comparison between arms is valid from the runs above.
+- **What the baseline says about check 1:** draw lists are 27% of the frame's CPU with virtual shadow maps and 12%
+  with cascades. At exactly 1.8 times faster the moved code saves about 2.2 ms with virtual shadow maps and 1.0 ms
+  with cascades: with cascades, check 1a (1.0 ms lower) is passed only if the moved code does better than 1.8.
+
