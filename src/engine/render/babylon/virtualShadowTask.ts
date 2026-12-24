@@ -65,6 +65,8 @@ import { sceneOrigin } from "./sceneRenderSpace";
 import { coarseLevel, LOCAL_POSE } from "../vsm/pageMath";
 import { VsmProjection, VSM_NORMAL_BIAS, type VsmProjectSun } from "../vsm/project";
 import { VsmRaster, type VsmRenderEncoder } from "../vsm/raster";
+import type { CoreCasterFeed } from "./coreCasterFeed";
+import { offerCasterFeed } from "./coreFeeds";
 import { VsmCasterFeed, type VsmClusteredCasters } from "./virtualShadowCasters";
 import { disposeVirtualShadowClusters, encodeVirtualShadowClusters, virtualShadowClustersDrawn } from "./virtualShadowClusters";
 import { disposeVirtualShadowPageDraws, encodeVirtualShadowPageDraws } from "./virtualShadowPageDraws";
@@ -256,6 +258,13 @@ class SceneShadows {
   private readonly matrix = new Matrix();
   /** How long this frame's caster table update took (ms), until `takeVirtualShadowFeedMs` reads it (ADR 0830). */
   feedMs = 0;
+  /**
+   * The render core's caster feed (ADR 0827, the proof's task P4c), once a core's host has had it loaded: with
+   * `Graphics.renderCore.casterFeed` on, the caster table takes the thin batches' casters from the core's rows. Null
+   * with every switch off (no host is made, so nothing loads it); with that switch off it says no frame is its own.
+   */
+  private coreCasters: CoreCasterFeed | null = null;
+  private readonly takeCoreCasters: () => void;
 
   constructor(
     private readonly scene: Scene,
@@ -269,6 +278,9 @@ class SceneShadows {
     this.projection = new VsmProjection(device, this.shadows, this.raster, { tier, views: VIEWS });
     this.feed = new VsmCasterFeed(this.shadows, this.raster, device, () => sceneOrigin(scene));
     this.sunState.bounds = this.feed.bounds;
+    this.takeCoreCasters = offerCasterFeed(scene, (feed) => {
+      this.coreCasters = feed;
+    });
     this.pages = new VsmPages(this.shadows, this.raster, (encoder, view) => this.encodeCasters(encoder, view));
     void Promise.all([this.shadows.compiled, this.raster.compiled, this.projection.compiled]).then((e) => {
       const errors = e.flat();
@@ -363,7 +375,7 @@ class SceneShadows {
     // T26: Babylon-path casters near it. 0781 §7: instances casting through clusters (T25) leave the raw raster while
     // the cluster pairs draw them.
     const feedFrom = performance.now(); // ADR 0830: the caster table is part of the frame's draw lists
-    this.feed.update(casters, camera.globalPosition, this.tier.shadowMovesDistance, clusters && virtualShadowClustersDrawn(this.scene) ? clusters : null);
+    this.feed.update(casters, camera.globalPosition, this.tier.shadowMovesDistance, clusters && virtualShadowClustersDrawn(this.scene) ? clusters : null, this.coreCasters);
     this.feedMs = performance.now() - feedFrom;
     if (sun) this.updateSun(sun);
     const eye = camera.globalPosition;
@@ -640,7 +652,8 @@ class SceneShadows {
   dispose(): void {
     disposeVirtualShadowClusters(this);
     disposeVirtualShadowPageDraws(this);
-    this.feed.dispose();
+    this.feed.dispose(); // before the core's feed is taken back: its casters there are removed through it
+    this.takeCoreCasters();
     this.projection.dispose();
     this.raster.dispose();
     this.shadows.dispose();

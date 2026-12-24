@@ -20,12 +20,13 @@ use super::ids::NONE;
 pub(super) const SEEN: u8 = 1;
 /// Its matrix mirrors (a negative determinant).
 pub(super) const MIRRORED: u8 = 2;
-/// Its vertices move whatever its matrix does (skinned, fading, a material that moves the silhouette).
+/// Its vertices move whatever its matrix does (skinned, a material that moves the silhouette).
 pub(super) const ALWAYS: u8 = 4;
 
-/// The drawable's flags that make it a mover always.
-const ALWAYS_FLAGS: u16 =
-    drawable_flags::SKINNED | drawable_flags::FADE | drawable_flags::SHADOW_MOVES;
+/// The drawable's flags that make it a mover always. Not `drawable_flags::FADE`: it says the drawable can crossfade
+/// (the layout's revision 2), which nearly every drawable can. One that is crossfading draws in its levels' fade
+/// batches, and `batch_flags::FADE` makes those rows movers (`virtualShadowCasters.ts`'s `fadesIn`).
+const ALWAYS_FLAGS: u16 = drawable_flags::SKINNED | drawable_flags::SHADOW_MOVES;
 
 /// How many times a settle time doubles: 16 times the base at most (`settleAgain`).
 const MOST_DOUBLED: u8 = 4;

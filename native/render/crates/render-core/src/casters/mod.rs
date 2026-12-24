@@ -33,8 +33,10 @@
 //!     whose mesh row was written this frame (`CullOut.bounds_beyond_log`: its box was computed again though its
 //!     own row is not in the log); and for a row that was not in the last frame's list (new, or casting again), so
 //!     a feed that holds only what it was told has every row's matrix.
-//!   - `moving`: [`owners`]' rule (moved within its settle frames), or the drawable is `skinned`, `fade` or
-//!     `shadow_moves`, or its batch has `fade`, a skinned mesh or a material with `shadow_moves`.
+//!   - `moving`: [`owners`]' rule (moved within its settle frames), or the drawable is `skinned` or
+//!     `shadow_moves`, or its batch has `fade`, a skinned mesh or a material with `shadow_moves`. A drawable's own
+//!     `fade` makes no mover: it says the drawable can crossfade, and the rows of one that does are its fade
+//!     batches'.
 //!   - `mirrored`: the matrix's upper 3 × 3 has a negative determinant; computed when the log names the row.
 //!   - `cutout`, `hidden`: the batch's material is a cutout; it does not cast (`material_flags::CASTS`). A batch
 //!     row names one material (the proof's subset), a multi-material's first, so only the submeshes of material

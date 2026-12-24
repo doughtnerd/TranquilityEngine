@@ -6,7 +6,7 @@
  * host runs the feeds in it every frame, in the order they were offered. A feature offers its feed when it is made,
  * whether a host exists or not: offering loads nothing and runs nothing, and with every switch of
  * `Graphics.renderCore` off no host is ever made. This file imports only types, so it is in the product with the
- * switches off at the cost of two WeakMaps; what a feed needs of the core it imports when a host first asks it to
+ * switches off at the cost of a few WeakMaps; what a feed needs of the core it imports when a host first asks it to
  * load (`CoreFeed.load`).
  *
  * **What a later feed reads.** The mesh feature's feed ({@link offerMeshFeed}) is offered first (the feature is made
@@ -19,6 +19,7 @@
  */
 import type { CoreFeed } from "../core/feeds";
 import type { CoreBatchFeed } from "./coreBatchFeed";
+import type { CoreCasterFeed } from "./coreCasterFeed";
 import type { CoreMeshRows, RowSource } from "./coreMeshRows";
 import type { CoreViewRows, ViewSource } from "./coreViewRows";
 import type { MeshBatches } from "./meshBatches";
@@ -28,6 +29,8 @@ const offered = new WeakMap<object, CoreFeed[]>();
 const rows = new WeakMap<object, { meshes: CoreMeshRows; views: CoreViewRows }>();
 /** By scene: the number of the frame whose core frame the mesh feature ran itself ({@link coreFramePlanned}). */
 const planned = new WeakMap<object, { frame: number }>();
+/** By scene: the thin batches the batch feed was offered with ({@link coreBatchesOf}). */
+const thin = new WeakMap<object, MeshBatches>();
 
 /** The feeds offered for `scene`, in the order they were offered: the list itself, which a host of the scene runs. */
 export function coreFeedsOf(scene: object): readonly CoreFeed[] {
@@ -129,6 +132,58 @@ export function offerBatchFeed(scene: object, batches: MeshBatches, loaded: (fee
     prepare(host, capacities) {
       if (feed === null) return void load(); // offered to a host made before it: it feeds a frame later
       feed.prepare(host, capacities);
+    },
+    write() {},
+    apply(host, summary) {
+      feed?.apply(host, summary);
+    },
+    detach(host) {
+      feed?.detach(host);
+    },
+  });
+  thin.set(scene, batches);
+  return () => {
+    gone = true;
+    take();
+    feed?.detach(null);
+    feed = null;
+    if (thin.get(scene) === batches) thin.delete(scene);
+    loaded(null);
+  };
+}
+
+/**
+ * The thin batches whose pass sources the core's lists fill in `scene` (the ones {@link offerBatchFeed} was given), or
+ * null when the scene has none. The caster feed asks them which source of the frame's caster list is which batch's
+ * (`MeshBatches.keyOf`, `claims`).
+ */
+export function coreBatchesOf(scene: object): MeshBatches | null {
+  return thin.get(scene) ?? null;
+}
+
+/**
+ * The virtual shadow maps' caster feed (the proof's task P4c, `coreCasterFeed.ts`): while
+ * `Graphics.renderCore.casterFeed` is on, the core's caster rows of the batches whose casters the core listed, for the
+ * maps' caster table (`virtualShadowCasters.ts`). Offers it for `scene` and returns the call that takes it back. As
+ * {@link offerBatchFeed}, its code is loaded when a host first asks, and `loaded` is given the feed then (null when it
+ * is taken back): the caster table asks it, each frame, which of the frame's casters the core has rows for.
+ */
+export function offerCasterFeed(scene: object, loaded: (feed: CoreCasterFeed | null) => void): () => void {
+  let feed: CoreCasterFeed | null = null;
+  let loading: Promise<void> | null = null;
+  let gone = false;
+  const load = (): Promise<void> =>
+    (loading ??= import("./coreCasterFeed").then((m) => {
+      if (gone) return;
+      feed = new m.CoreCasterFeed(scene);
+      loaded(feed);
+    }));
+  const take = offerCoreFeed(scene, {
+    part: "casterFeed",
+    load,
+    prepare(host, capacities, settings) {
+      if (feed === null) return void load(); // offered to a host made before it: it feeds a frame later
+      feed.prepare(host, capacities, settings);
     },
     write() {},
     apply(host, summary) {
