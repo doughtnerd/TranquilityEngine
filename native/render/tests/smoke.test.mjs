@@ -1,8 +1,12 @@
+// Tests of the frame's own contract. A stage's task writes its own test file; it does not edit this one.
+//
 // The built module, as a host loads it (ADR 0827; api-and-models.md section 5.1): it instantiates, the exports of
-// section 5.1 are there, and an empty frame runs: `frame_begin`, then `plan` with zero rows, which grows no memory.
-// Run by `npm run test:render` (native/render/test.mjs) with `node --test`, against the committed
-// src/engine/render/core/wasm/myco_render.wasm.
+// section 5.1 are there, and an empty frame runs: `frame_begin`, then `plan` with zero rows, which grows no memory;
+// a `frame_begin` the module cannot hold is refused and its frame skipped (ruling R35). Nothing here depends on what a
+// stage does with its rows. Run by `npm run test:render` (native/render/test.mjs) with `node --test`, against the
+// committed src/engine/render/core/wasm/myco_render.wasm.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -64,6 +68,11 @@ const GLUE_EXPORTS = ["device_attach_web", "texture_import", "seam_texture_impor
 
 const CAPACITIES_BYTES = 64;
 const SETTINGS_BYTES = 512;
+/** `PlanSummary` is 24 `u32`: the frame, the flags, then the stages' counts, addresses and timers. */
+const SUMMARY_WORDS = 24;
+/** `plan_flags::MEMORY_REFUSED` and `frame_flags::FULL_RESYNC`. */
+const PLAN_MEMORY_REFUSED = 1;
+const FRAME_FULL_RESYNC = 1;
 
 const view = () => new DataView(wasm.memory.buffer);
 const memoryBytes = () => wasm.memory.buffer.byteLength;
@@ -80,6 +89,7 @@ function writeFrameRecords({ frame, arenaBytes }) {
 
 test("the module is the one hash.json records", () => {
   assert.equal(bytes.length, recorded.bytes["myco_render.wasm"]);
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), recorded.sha256["myco_render.wasm"]);
   assert.equal(glue.source_hash(), recorded.sourceHash);
 });
 
@@ -123,10 +133,9 @@ test("an empty frame: frame_begin reserves, and plan with zero rows grows no mem
   assert.equal(memoryBytes(), before, "plan grew the memory");
   assert.notEqual(summary, 0);
   assert.equal(summary % 4, 0);
-  const words = new Uint32Array(wasm.memory.buffer, summary, 24);
+  const words = new Uint32Array(wasm.memory.buffer, summary, SUMMARY_WORDS);
   assert.equal(words[0], 7, "PlanSummary.frame");
-  // zero rows: no flags, no views, passes, ranges, instances, casters, moved rows, draws or triangles
-  assert.deepEqual([...words.subarray(1, 10)], new Array(9).fill(0));
+  assert.equal(words[1] & PLAN_MEMORY_REFUSED, 0, "PlanSummary.flags");
 });
 
 test("a second frame at the same capacities grows nothing and keeps the arena", () => {
@@ -144,10 +153,33 @@ test("frame_begin refuses records it was not given", () => {
   assert.equal(wasm.frame_begin(0, 0), Status.BadArgument);
 });
 
-test("without a device, execute says so and an attach that is not built yet resolves to its status", async () => {
-  assert.equal(wasm.execute(), Status.NoDevice);
-  // task P7a builds the attach; until then the promise resolves, with "not implemented"
-  assert.equal(await glue.device_attach_web(undefined, undefined, undefined), Status.NotImplemented);
+test("a frame_begin the module cannot hold is refused, and plan skips its frame", () => {
+  const arena = wasm.arena_ptr();
+  const before = memoryBytes();
+  // more than a 32-bit module can hold in one block, whatever its memory's limit
+  const [capacities, settings] = writeFrameRecords({ frame: 9, arenaBytes: 0xffff_ffff });
+  view().setUint32(settings + 4, FRAME_FULL_RESYNC, true); // FrameSettings.flags
+  assert.equal(wasm.frame_begin(capacities, settings), Status.MemoryRefused);
+  assert.equal(memoryBytes(), before, "a refused frame_begin grew the memory");
+  assert.equal(wasm.arena_ptr(), arena, "the arena keeps what it had");
+
+  // no stage ran: the summary is the frame number and the flag, and the resync that was asked for is not acknowledged
+  const summary = wasm.plan();
+  assert.equal(memoryBytes(), before);
+  const words = [...new Uint32Array(wasm.memory.buffer, summary, SUMMARY_WORDS)];
+  assert.deepEqual(words, [9, PLAN_MEMORY_REFUSED, ...new Array(SUMMARY_WORDS - 2).fill(0)]);
+
+  // the next frame that fits is a frame again
+  const [capacities2, settings2] = writeFrameRecords({ frame: 10, arenaBytes: 3 * 65536 });
+  assert.equal(wasm.frame_begin(capacities2, settings2), Status.Ok);
+  const next = new Uint32Array(wasm.memory.buffer, wasm.plan(), SUMMARY_WORDS);
+  assert.equal(next[0], 10);
+  assert.equal(next[1] & PLAN_MEMORY_REFUSED, 0);
+  assert.equal(memoryBytes(), before);
+  assert.equal(wasm.arena_ptr(), arena);
+});
+
+test("without a device, execute says so", () => {
   assert.equal(wasm.execute(), Status.NoDevice);
 });
 

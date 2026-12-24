@@ -8,8 +8,9 @@
 //   node native/render/build.mjs            the committed module
 //   node native/render/build.mjs --scalar   the same module without +simd128, into test-results/render-core/scalar/
 //                                           (never committed; the proof reports every measurement scalar and with SIMD)
-//   node native/render/build.mjs --check    compares the committed hash.json with the sources; exits 1 when stale.
-//                                           Needs no Rust.
+//   node native/render/build.mjs --check    compares the committed hash.json with the sources, with the build's tools
+//                                           (this script among them) and with the committed module's bytes; exits 1
+//                                           when stale. Needs no Rust and no node_modules.
 //
 // A build needs the toolchain pinned in rust-toolchain.toml, `rustup target add wasm32-unknown-unknown`,
 // wasm-bindgen-cli at the version pinned in Cargo.toml, and `npm install` (wasm-opt comes from the binaryen package).
@@ -46,7 +47,8 @@ const WASM_FEATURES = ["bulk-memory", "bulk-memory-opt", "mutable-globals", "sig
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The source hash, by the rule in crates/render-wasm/source_hash.rs (the module embeds the same hash, computed by its
-// build script; src/engine/render/core/wasm/sourceHash.test.ts computes it a third time).
+// build script; src/engine/render/core/wasm/sourceHash.test.ts computes it a third time). It covers what cargo
+// compiles; the tools hash below covers the rest of what makes the module.
 
 /** Directories never descended into, at any depth. */
 const SKIPPED_DIRS = ["target", "vectors", "tests"];
@@ -98,11 +100,13 @@ function normalise(contents) {
   return Buffer.concat(parts);
 }
 
-/** The source hash of `base` as 32 lowercase hex digits. */
-function sourceHash(base) {
+/**
+ * The digest of `entries` (`[key, contents]`, already in order) as 32 lowercase hex digits: for each, the key, a zero
+ * byte, the contents' length as a little-endian u64, then the contents; the SHA-256's first 16 bytes.
+ */
+function digest(entries) {
   const hash = createHash("sha256");
-  for (const [key, path] of hashedFiles(base)) {
-    const contents = normalise(readFileSync(path));
+  for (const [key, contents] of entries) {
     const length = Buffer.alloc(8);
     length.writeBigUInt64LE(BigInt(contents.length));
     hash.update(Buffer.from(key, "utf8"));
@@ -111,6 +115,50 @@ function sourceHash(base) {
     hash.update(contents);
   }
   return hash.digest().subarray(0, 16).toString("hex");
+}
+
+/** The source hash of `base` as 32 lowercase hex digits. */
+function sourceHash(base) {
+  return digest(hashedFiles(base).map(([key, path]) => [key, normalise(readFileSync(path))]));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The tools hash: what turns those sources into the module and is not a source cargo sees, so the source hash (which
+// the module embeds, computed by its Rust build script) cannot cover it. Recorded beside it in hash.json; recomputed by
+// `--check` and by sourceHash.test.ts, by the same rule.
+//
+// The rule: the files of TOOL_FILES (keys as listed, relative to native/render, contents with `\r\n` as `\n`) and one
+// entry `npm:binaryen` whose contents are the version package-lock.json resolves the binaryen package to (wasm-opt
+// rewrites the module, so another version gives other bytes); in ascending byte order of their keys, fed to the digest
+// as the source hash's files are. A build stops unless the installed binaryen is that version.
+//
+// Not hashed, because the build checks them against something that is: the Rust toolchain (rust-toolchain.toml),
+// wasm-bindgen-cli (pinned in Cargo.toml, compared in `checkToolchain`) and the wgpu revision (Cargo.lock, compared in
+// `checkWgpuPin`). Not hashed, because they do not change the module: Node's version (wasm-opt is binaryen's own
+// build, run by Node), package.json's script lines, test.mjs, README.md and every directory named `tests`.
+
+/** The scripts a build runs: this one, the rustflags and path remapping it imports, and the rustc wrapper those set. */
+const TOOL_FILES = ["build.mjs", "../rustflags.mjs", "../rustc-wrapper.mjs", "../rustc-wrapper.cmd"];
+/** The key of the binaryen version's entry. */
+const BINARYEN_KEY = "npm:binaryen";
+
+/** The binaryen version package-lock.json resolves to. */
+function lockedBinaryen() {
+  const version = JSON.parse(readFileSync(join(repo, "package-lock.json"), "utf8")).packages?.["node_modules/binaryen"]?.version;
+  if (typeof version !== "string") fail("package-lock.json resolves no binaryen package (it is a dev dependency: wasm-opt comes from it).");
+  return version;
+}
+
+/** The tools hash of `base` with binaryen at `binaryen`, as 32 lowercase hex digits. */
+function toolsHash(base, binaryen) {
+  const entries = TOOL_FILES.map((key) => [key, normalise(readFileSync(join(base, ...key.split("/"))))]);
+  entries.push([BINARYEN_KEY, Buffer.from(binaryen, "utf8")]);
+  return digest(entries.sort((a, b) => Buffer.compare(Buffer.from(a[0], "utf8"), Buffer.from(b[0], "utf8"))));
+}
+
+/** The SHA-256 of the file at `path` as 64 lowercase hex digits. */
+function sha256(path) {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -167,6 +215,12 @@ function checkToolchain() {
   }
   if (!existsSync(wasmOptScript())) {
     fail("wasm-opt is missing: run `npm install` (it comes from the binaryen dev dependency).");
+  }
+  // The tools hash records the version package-lock.json resolves to, so that is the version that must run.
+  const locked = lockedBinaryen();
+  const binaryen = JSON.parse(readFileSync(join(repo, "node_modules", "binaryen", "package.json"), "utf8")).version;
+  if (binaryen !== locked) {
+    fail(`binaryen ${locked} is needed (package-lock.json), ${binaryen} is installed: run \`npm install\`.`);
   }
   console.log("[build:render] toolchain ok");
 }
@@ -286,7 +340,7 @@ async function readSourceHash(dir, wasm) {
   return glue.source_hash();
 }
 
-/** `--check`: the committed hash.json against the sources. */
+/** `--check`: the committed hash.json against the sources, the build's tools and the committed module. */
 function check() {
   const hashFile = `${out}hash.json`;
   const wasm = `${out}${OUT_NAME}.wasm`;
@@ -297,11 +351,22 @@ function check() {
   if (recorded.sourceHash !== live) {
     fail(`the committed module is stale: hash.json records ${recorded.sourceHash}, the sources hash to ${live}; ${rebuild}.`);
   }
+  const tools = toolsHash(root, lockedBinaryen());
+  if (recorded.toolsHash !== tools) {
+    fail(
+      `the committed module is stale: hash.json records tools hash ${recorded.toolsHash}, the build's tools hash to ${tools} ` +
+        `(native/render/build.mjs, native/rustflags.mjs, native/rustc-wrapper.* or the binaryen version changed); ${rebuild}.`,
+    );
+  }
   const bytes = statSync(wasm).size;
   if (recorded.bytes?.[`${OUT_NAME}.wasm`] !== bytes) {
     fail(`${OUT_NAME}.wasm is ${bytes} bytes, hash.json records ${recorded.bytes?.[`${OUT_NAME}.wasm`]}: they are not of one build; ${rebuild}.`);
   }
-  console.log(`[build:render] hash ok: ${live} (${OUT_NAME}.wasm, ${bytes} bytes)`);
+  const moduleSha = sha256(wasm);
+  if (recorded.sha256?.[`${OUT_NAME}.wasm`] !== moduleSha) {
+    fail(`${OUT_NAME}.wasm has SHA-256 ${moduleSha}, hash.json records ${recorded.sha256?.[`${OUT_NAME}.wasm`]}: they are not of one build; ${rebuild}.`);
+  }
+  console.log(`[build:render] hash ok: sources ${live}, tools ${tools} (${OUT_NAME}.wasm, ${bytes} bytes, SHA-256 ${moduleSha})`);
 }
 
 async function main() {
@@ -328,8 +393,11 @@ async function main() {
     return;
   }
   // P2 (render-abi-gen) regenerates src/engine/render/core/abi.generated.ts from here (api-and-models.md section 7.4).
-  writeFileSync(`${dir}hash.json`, JSON.stringify({ sourceHash: embedded, bytes: { [`${OUT_NAME}.wasm`]: bytes } }, null, 2) + "\n");
-  console.log(`[build:render] source hash ${embedded}; wrote ${dir}`);
+  const tools = toolsHash(root, lockedBinaryen());
+  const moduleSha = sha256(wasm);
+  const record = { sourceHash: embedded, toolsHash: tools, bytes: { [`${OUT_NAME}.wasm`]: bytes }, sha256: { [`${OUT_NAME}.wasm`]: moduleSha } };
+  writeFileSync(`${dir}hash.json`, JSON.stringify(record, null, 2) + "\n");
+  console.log(`[build:render] source hash ${embedded}, tools hash ${tools}, SHA-256 ${moduleSha}; wrote ${dir}`);
 }
 
 await main();
