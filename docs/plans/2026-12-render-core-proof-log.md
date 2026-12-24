@@ -859,3 +859,30 @@ extra meshes (a second instanced mesh a batch a pass, and the casters' source un
 arm's `drawListsMs` is 4.0 ms and the core arm's is higher, so most of that time is not the thin batches' lists
 at all, or is still run. A profiled load an arm is running to attribute it.
 
+**The diagnosis** (a profiled load an arm, `--profile both`, 3,600 frames each; the profiler's cost is in these
+numbers, so they say where time goes, not how much; ms a frame, core arm minus TypeScript arm, by function):
+
+| Where | TypeScript | core | Difference |
+|---|---|---|---|
+| **What the switch stopped running:** `MeshBatches.endPasses`/`upload`, `eachDrawable`, `leaveAll`, `add`, `ViewChoices.update`, `viewHolds`, `prepareViews` itself | about 2.3 | about 0 | **−2.3** |
+| `listInCore`, whole | 0 | 2.64 | +2.64 |
+| of it, `plan` in the module (one function) | 0 | 1.49 | +1.49 |
+| of it, the feed's `apply` (`fillCulled` 0.47 self: a loop by instance for passes culled on the GPU) | 0 | 0.93 | +0.93 |
+| Encoding draws: `replayedDraws.replay` and `drawStamps.read` (200 more draws a frame) | 3.75 | 6.13 | **+2.4** |
+| `steadyMaterials.useOwnValues` (the core's meshes do not share the steady state) | 0 | 0.18 | +0.18 |
+| The adapter's rows (`readMaterials`, `readPart`) | 0 | 0.14 | +0.14 |
+| For scale, not moved yet: the virtual shadow maps' caster table (`virtualShadowCasters` `resize`, `write`, `follow`) | 1.50 | 1.63 | P4c's feed |
+
+So: the TypeScript list work the switch removes is about 2.3 ms, which is the prize; the core's path spends 2.6 ms
+to replace it and then costs 2.4 ms more in draw encoding. Three defects, none of them the design's:
+1. **200 extra draws a frame.** The core's lists are drawn through a second set of instanced meshes, and they do
+   not land as the same draws (and do not share the steady material state). The encoding of a draw is the frame's
+   dearest per-item cost, so this alone is more than the whole prize.
+2. **`plan` costs about 1.5 ms** where the batching stage's own bench read 0.3 to 1.0 ms for 20,000 rows. Not yet
+   attributed by stage: the stage timers are not in the bench's report. Suspects: the cull stage, whose result no
+   list reads on this path (R47's note), and a full walk a pass every frame because a moving camera changes the
+   view inputs.
+3. **`fillCulled` loops by instance** (0.47 ms) to make the GPU cull table's records.
+And the caster table for the virtual shadow maps is 1.5 ms of TypeScript that the caster feed (P4c's second half)
+is meant to take. **Next:** a fix task for 1 to 3 (P5b) and the caster feed, then the reading again.
+
