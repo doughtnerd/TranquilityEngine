@@ -10,6 +10,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CASCADE_SETTLE_FRAMES } from "../lights/cachedCascade";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
 import { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
 import { CascadeCache, CasterWatch } from "./cascadeCache";
 import { markFadeSource } from "./lodFade";
@@ -177,5 +178,106 @@ describe("casters a kept cascade follows (ADR 0741)", () => {
     which = "moving";
     expect(names()).toEqual(["moving"]);
     expect(boxes).toEqual([2.5, -0.5, -0.5, 3.5, 0.5, 0.5]);
+  });
+});
+
+describe("the cascades fitted and decided ahead of the map's draw (task P7b, rulings R49 and R50)", () => {
+  const engines: NullEngine[] = [];
+  afterEach(() => {
+    for (const e of engines.splice(0)) e.dispose();
+  });
+
+  /** A scene on a null engine with a WebGPU device's parts, a camera, a sun with a cascaded map, its cache and a caster. */
+  const world = () => {
+    const engine = new NullEngine();
+    engines.push(engine);
+    const scene = new Scene(engine);
+    const pass = { setPipeline: () => {}, setBindGroup: () => {}, draw: () => {}, end: () => {} };
+    const texture = { format: "depth32float", usage: 0x01, sampleCount: 1, createView: () => ({}), destroy: () => {} };
+    Object.assign(engine, {
+      _device: {
+        createShaderModule: () => ({}),
+        createRenderPipelineAsync: async () => ({ getBindGroupLayout: () => ({}) }),
+        createTexture: () => ({ ...texture }),
+        createBuffer: () => ({ destroy: () => {} }),
+        createBindGroup: () => ({}),
+        queue: { writeBuffer: () => {} },
+      },
+      _renderEncoder: { copyTextureToTexture: () => {}, beginRenderPass: () => pass },
+      _endCurrentRenderPass: () => {},
+      createDepthStencilTexture: () => ({ _hardwareTexture: { underlyingResource: texture }, dispose: () => {}, incrementReferences: () => {} }),
+    });
+    (engine as unknown as { _features: { supportCSM: boolean } })._features.supportCSM = true;
+    const camera = new FreeCamera("eye", new Vector3(0, 5, -20), scene);
+    camera.maxZ = 200;
+    scene.activeCamera = camera;
+    const light = new DirectionalLight("sun", new Vector3(0.3, -1, 0.2), scene);
+    const generator = new CascadedShadowGenerator(512, light);
+    generator.numCascades = 3;
+    generator.stabilizeCascades = true;
+    const map = generator.getShadowMap()!;
+    map.getInternalTexture()!._hardwareTexture = { underlyingResource: { ...texture, format: "rgba16float" } } as never;
+    const caster = CreateBox("caster", { size: 4 }, scene);
+    map.renderList = [caster];
+    const cache = new CascadeCache(generator);
+    const transforms = () => [0, 1, 2].map((i) => Array.from(generator.getCascadeTransformMatrix(i)!.m));
+    /** What the map's bind does as Babylon draws it: the split if it changed, and the matrices. */
+    const bind = () => map.onBeforeBindObservable.notifyObservers(map);
+    return { engine, scene, camera, light, caster, generator, map, cache, transforms, bind };
+  };
+
+  it("fits ahead the matrices the map's own fit gives in the same frame, frame after frame, and the map's fit keeps them", () => {
+    // Two identical worlds: one fitted ahead of its draw, one fitted only by its draw (as with the switch off).
+    const ahead = world(), own = world();
+    for (let frame = 0; frame < 40; frame++) {
+      for (const w of [ahead, own]) {
+        // The camera and the sun move, the caster now and then: the cache keeps some cascades and moves others.
+        w.camera.position.set(Math.sin(frame * 0.3) * 6, 5, -20 + frame * 0.7);
+        w.camera.rotation.y = frame * 0.05;
+        w.light.direction.set(0.3 + frame * 0.01, -1, 0.2);
+        if (frame % 9 === 0) w.caster.position.x = frame;
+        w.camera.computeWorldMatrix();
+        w.caster.computeWorldMatrix(true);
+        w.cache.update([], "settings");
+      }
+      ahead.cache.fit();
+      const early = ahead.transforms();
+      ahead.bind();
+      expect(ahead.transforms()).toEqual(early); // the draw's own fit keeps what was fitted
+      own.generator.getShadowMap()!; // (no early fit)
+      (own.generator as unknown as { _computeShadowCastersBoundingInfo(): void })._computeShadowCastersBoundingInfo();
+      own.bind();
+      expect(early).toEqual(own.transforms());
+      for (const w of [ahead, own]) w.engine.endFrame();
+    }
+  });
+
+  it("decides each cascade's first draw once a frame, and the map's draw goes by it", async () => {
+    const w = world();
+    const drawn: Casters[] = [];
+    const target = w.map as unknown as { _renderToTarget(face: number, postProcess: boolean, dump: boolean, layer?: number): void };
+    target._renderToTarget = () => void drawn.push(w.cache.wanted());
+    // (The cascades are not fitted here: they stay where they are, and only the copy and the draws decide.)
+    w.cache.update([], "settings");
+    expect(w.cache.decide()).toEqual(["all", "all", "all"]); // the copy isn't ready yet: every cascade whole
+    for (let layer = 0; layer < 3; layer++) target._renderToTarget(0, false, false, layer);
+    await new Promise((r) => setTimeout(r, 0)); // the copy is ready now, in the same frame
+    expect(w.cache.decide()).toEqual(["all", "all", "all"]); // decided once: the frame keeps it
+    drawn.length = 0;
+    target._renderToTarget(0, false, false, 0);
+    expect(drawn).toEqual(["all"]); // the draw goes by the decision, not by the copy that became ready since
+    // A new frame decides again: the still casters on a cleared layer, then nothing (the layer is kept).
+    const next = (): readonly string[] => {
+      w.engine.endFrame();
+      w.cache.update([], "settings");
+      const decided = [...w.cache.decide()];
+      drawn.length = 0;
+      for (let layer = 0; layer < 3; layer++) target._renderToTarget(0, false, false, layer);
+      return decided;
+    };
+    expect(next()).toEqual(["still", "still", "still"]);
+    expect(drawn).toEqual(["still", "still", "still"]);
+    expect(next()).toEqual(["nothing", "nothing", "nothing"]);
+    expect(drawn).toEqual([]);
   });
 });

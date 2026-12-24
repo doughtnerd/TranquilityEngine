@@ -1170,6 +1170,30 @@ export class MeshBatches implements CascadeExpander {
     return this.casterOwner.has(mesh);
   }
 
+  /** Task P7b: the thin batches the render core draws into the sun's cascades while `claimCascades` holds them. */
+  private readonly coreClaimed = new Set<ThinBatch>();
+
+  /**
+   * Task P7b (ruling R49): the thin batches whose casters the render core draws into the sun's cascades in this frame,
+   * around Babylon's shadow task. `claim` is asked of every thin batch that casts, with its key, how many casters its
+   * casters pass lists and its draw, and says whether the core draws them all; while they are held, `expand` gives a
+   * held batch nothing to draw in any cascade (its moving casters' boxes are still noted by `begin`, so where they stood
+   * is taken away the frame after, as when Babylon draws them). Null lets go of every batch: Babylon draws them all
+   * again. Returns how many batches are held.
+   */
+  claimCascades(claim: ((key: string, listed: number, draw: DrawKey) => boolean) | null): number {
+    const held = this.coreClaimed;
+    held.clear();
+    if (!claim) return 0;
+    for (const b of this.batches.values()) {
+      if (b.kind !== "thin" || !b.castShadows) continue;
+      const p = b.passes.get(CASTERS_PASS);
+      const listed = p ? p.core + p.list.length : 0;
+      if (listed > 0 && claim(b.key, listed, b.draw)) held.add(b);
+    }
+    return held.size;
+  }
+
   changes(out: Sink<number>): void {
     for (const n of this.changed) out.push(n);
     this.changed.length = 0;
@@ -1303,6 +1327,7 @@ export class MeshBatches implements CascadeExpander {
     const { pass, which, answer, clustered } = this.cascade;
     const b = this.casterOwner.get(mesh);
     if (!b) return clustered && this.clusteredMeshes.has(mesh);
+    if (this.coreClaimed.size && this.coreClaimed.has(b)) return true; // the render core draws it (`claimCascades`)
     if (which === "moving" && b.movers === 0) return true;
     if (!answer.counts[b.owner] && !b.passes.has(pass)) return true; // nothing to draw: no source made for it
     const p = this.pass(b, pass, true);

@@ -1,0 +1,543 @@
+/**
+ * The render core draws the sun's cascades (ADR 0827, the proof's task P7b; rulings R48 to R51, R55): while
+ * `Graphics.renderCore.cascades` is on and the scene's sun draws cascaded shadow maps, the core draws every thin-batch
+ * caster it can draw as Babylon does into Babylon's own cascade map, around Babylon's shadow task, and the task draws
+ * the rest. With the switch off this module is never loaded and nothing changes.
+ *
+ * **A frame**, switch on (the order the renderer and the frame graph run it in):
+ * 1. The mesh feature lists the views (Babylon's casters pass, the expander's news of moved casters).
+ * 2. The core's frame (`CoreHost.frame`). This feed's `prepare` has the cascaded task's frame done ahead
+ *    (`prepareCascades`): where still casters changed, told to the cascade cache; the generator's fit, once (R50); each
+ *    cascade's first draw decided by the cache, once (R49: all, still, or nothing). Then its `write` hands the core what
+ *    it lacks (the device, the geometry, the map and the alpha textures) and writes a cascade view row a cascade (two
+ *    when the still casters are culled without the camera's sides) and the pass rows: `all` for a cascade drawn whole,
+ *    `still` and `moving` for one whose still casters are drawn again, `moving` alone for one kept. `plan` follows, and
+ *    `apply` reads what the core listed: how many casters each batch has in the casters pass, and where the core's
+ *    moving casters stand.
+ * 3. The frame graph: seam 0 (a pass before the shadow task) runs `execute_seam(0)` when this frame can be the core's
+ *    (below). On `Ok` the core has cleared each layer the decision clears and drawn its still (or all) casters; the
+ *    cache skips Babylon's clears, and the expander holds every batch the core drew whole (`claimCascades`), so
+ *    Babylon's task draws only the rest: still casters, then (saving, restoring) movers, where the core's movers count
+ *    with Babylon's. Seam 1 (a pass after the task) runs `execute_seam(1)`: the core's movers over what the layers hold.
+ *
+ * **The fallback rule, decided in one place** ({@link CoreCascades.before}): seam 0 runs only when this feed wrote the
+ * frame's rows for this engine frame and this generator, the core planned the frame (not refused, no list cut short),
+ * the cache's decision is still the one the rows were written for, the map is the texture imported, and no batch the
+ * core would draw is one it can't draw as Babylon does. Otherwise, and whenever the core answers anything but `Ok`
+ * (not ready: a pipeline, a mesh's bytes or a texture is missing; or a device error), nothing is held and nothing
+ * skipped: Babylon clears and draws every caster, as with the switch off. A frame never lacks a shadow.
+ *
+ * **What the core does not draw** (Babylon's task keeps it): what isn't a thin batch (skinned and morphed meshes,
+ * per-object draws, crowds, terrain, cluster meshes, particles), a blended surface's depth prepass and a material whose
+ * shadow moves by itself (the core's pass leaves both out, so their batches are not held), and a batch whose
+ * casters pass lists casters the core does not (a streamed cell's static rows, rows not written yet). A batch with a
+ * material that draws its own shadow depth (`shadowDepthWrapper`) the core would draw wrongly: such a frame is Babylon's.
+ *
+ * Loaded with the core (`coreFeeds.ts`'s `offerCascadeFeed`): never in the product while the switch is off.
+ */
+import type { Camera } from "@babylonjs/core/Cameras/camera.js";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
+import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
+import { Frustum } from "@babylonjs/core/Maths/math.frustum.js";
+import { Plane } from "@babylonjs/core/Maths/math.plane.js";
+import type { Matrix } from "@babylonjs/core/Maths/math.vector.js";
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
+import {
+  CASCADE_FLAGS,
+  CASCADE_VIEW,
+  IMPORT_SLOT_ALPHA_FIRST,
+  PASS,
+  PASS_FLAGS,
+  PASS_KIND_CASCADE,
+  PASS_WHICH_ALL,
+  PASS_WHICH_MOVING,
+  PASS_WHICH_STILL,
+  SEAM_CASCADES_AFTER,
+  SEAM_CASCADES_BEFORE,
+  STATUS_OK,
+} from "../core/abi";
+import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../core/CoreHost";
+import type { CascadeFeed } from "../core/feeds";
+import { cascadeNormalBias } from "../lights/lightRules";
+import { meshBounds, transformAabb } from "../visibility/bounds";
+import { CasterGeometry } from "./casterGeometry";
+import type { CoreMeshRows } from "./coreMeshRows";
+import type { CoreViewRows } from "./coreViewRows";
+import { drawKey, type DrawKey, type MeshBatches } from "./meshBatches";
+import { shadowMoves } from "./movingShadows";
+import { surfaceOfMaterial } from "./queues";
+import type { CascadeFrame, ShadowRequest } from "./shadowPasses";
+import { shadowedSides } from "./shadowCulling";
+import { runSeam, sharedDeviceOf, type SeamHost } from "./sharedDevice";
+
+/** The import slot the cascade map is in (the slots below `IMPORT_SLOT_ALPHA_FIRST` are for maps). */
+const MAP_SLOT = 0;
+/** Every layer a node can be on, and the editor's: a cascade pass culls by none. */
+const EVERY_LAYER = 0xffff;
+
+/** This frame's cascaded map, done ahead (`prepareCascades`), with the light's request and the camera it follows. */
+export interface CascadeTarget {
+  readonly frame: CascadeFrame;
+  readonly request: ShadowRequest;
+  readonly camera: Camera;
+}
+
+/** What the feed asks of the renderer. */
+export interface CascadeSource {
+  /** The renderer's Babylon engine: its frame number, its flush before a seam, the device it may share with the core. */
+  readonly engine: AbstractEngine & SeamHost;
+  /** The scene's thin batches (`claimCascades`) this frame, or null when the casters are not one feature's batches. */
+  batches(): MeshBatches | null;
+  /** The mesh feature's rows (`coreFeeds.ts`), or null while they have not loaded. */
+  meshRows(): CoreMeshRows | null;
+  viewRows(): CoreViewRows | null;
+  /** This frame's cascaded map, done ahead (`prepareCascades`); null: no cascaded map is drawn this frame. */
+  cascades(): CascadeTarget | null;
+}
+
+/** How a batch's casters stand with the core: drawn by it as Babylon draws them, left to Babylon, or drawn wrongly. */
+const enum Kind {
+  Core,
+  Babylon,
+  Wrong,
+}
+
+/** What a frame's rows were written for. */
+interface Written {
+  frame: number;
+  frameOf: CascadeFrame;
+  decisions: ("all" | "still" | "nothing")[];
+  map: unknown;
+  /** The pass rows of the moving casters, whose instances `apply` reads. */
+  readonly moving: number[];
+  planned: boolean;
+}
+
+/** A Babylon `Texture`'s GPU texture, as `clusterShadows.ts` reads a map's (Babylon 9.32 internals). */
+function gpuTextureOf(internal: unknown): { readonly format?: string } | null {
+  return ((internal as { _hardwareTexture?: { underlyingResource?: { format?: string } | null } } | null)?._hardwareTexture?.underlyingResource ?? null) as { format?: string } | null;
+}
+
+/** Block-compressed formats: their UVs Babylon corrects in the texture matrix, which a material row doesn't carry. */
+const COMPRESSED = /^(bc|etc2|eac|astc)/;
+
+/** A key's hash (FNV-1a over its UTF-16 units), as the rows' `key_hash`. */
+function hashKey(key: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
+const PASS_KEYS: string[] = [];
+function passKey(layer: number, which: number): string {
+  return (PASS_KEYS[layer * 3 + which] ??= `cascade:${layer}:${which}`);
+}
+
+/**
+ * How a material slot's casters stand: Babylon's when the core leaves them out (a blended surface, which casts through
+ * its depth prepass, and a shadow that moves by itself), wrong when the material draws its own shadow depth.
+ */
+function kindOfPart(material: BabylonMaterial | null): Kind {
+  if (!material) return Kind.Core;
+  const surface = surfaceOfMaterial(material);
+  if (surface.kind === "transparent") return Kind.Babylon; // casts only through its prepass, if at all: the core leaves it out
+  if (shadowMoves(material)) return Kind.Babylon;
+  return material.shadowDepthWrapper ? Kind.Wrong : Kind.Core;
+}
+
+/** How a batch's draw stands (`Kind`): a slot drawn wrongly makes it wrong; one left to Babylon leaves it to Babylon. */
+function casterKind(draw: Pick<DrawKey, "material">): Kind {
+  const material = draw.material;
+  const parts = material instanceof MultiMaterial ? material.subMaterials : [material];
+  let kind = Kind.Core;
+  for (let i = 0; i < parts.length; i++) {
+    const k = kindOfPart(parts[i] ?? null);
+    if (k === Kind.Wrong) return Kind.Wrong;
+    if (k === Kind.Babylon) kind = Kind.Babylon;
+  }
+  return kind;
+}
+
+/** See the file's header. One per scene, for the host that loaded it. */
+export class CoreCascades implements CascadeFeed {
+  readonly part = "cascades" as const;
+
+  private host: CoreHost | null = null;
+  /** The thin batches of the last frame prepared, which hold the claims (`claimCascades`). */
+  private batches: MeshBatches | null = null;
+  /** The device: none asked for yet, being attached, attached, or none to have (the engine shares none, or it failed). */
+  private device: "none" | "attaching" | "attached" | "absent" = "none";
+  /** A number that changes with each device the core is given: what the geometry and the imports were handed to. */
+  private deviceNumber = 0;
+  private stopWatching: (() => void) | null = null;
+  private readonly geometry = new CasterGeometry();
+  /** By import slot: the GPU texture imported there, and on which device. */
+  private readonly imported = new Map<number, { texture: unknown; device: number }>();
+  /** Every alpha texture the material rows name is imported on this device. */
+  private texturesComplete = false;
+
+  /** This frame's target, from `prepare`, and what its rows say. */
+  private target: CascadeTarget | null = null;
+  private firstView = 0;
+  private firstPass = 0;
+  private readonly viewLayers: number[] = [];
+  /** Per view row: whether it culls with the camera's sides (the moving and whole draws), or without (the still ones). */
+  private readonly viewSided: boolean[] = [];
+  private readonly passLayers: number[] = [];
+  private readonly passWhich: number[] = [];
+  private readonly passViews: number[] = [];
+  private written: Written | null = null;
+  /** A list the core cut short: the frames after ask this much more of the instance and range lists. */
+  private extraInstances = 0;
+  private extraRanges = 0;
+  /** The casters each batch key has in the core's casters pass this frame. */
+  private readonly counts = new Map<string, number>();
+  /** The engine frame seam 0 drew in. */
+  private drewAt = -1;
+  private warned = false;
+
+  private readonly planes = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
+  private readonly sides = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
+  private readonly tested: Plane[] = [];
+  private readonly box = new Float32Array(6);
+
+  /** A batch the core lists would be drawn unlike Babylon (set by `claim`). */
+  private wrong = false;
+  /**
+   * Whether the core holds a batch this frame (`claimCascades`): every caster its casters pass lists is the core's
+   * (the counts match: a streamed cell's static rows or a row not yet written leave it Babylon's), and the core draws
+   * each of its material slots as Babylon does.
+   */
+  private readonly claim = (key: string, listed: number, draw: DrawKey): boolean => {
+    const count = this.counts.get(key);
+    if (count === undefined) return false;
+    const kind = casterKind(draw);
+    if (kind === Kind.Wrong) this.wrong = true;
+    return kind === Kind.Core && count === listed;
+  };
+
+  constructor(private readonly source: CascadeSource) {}
+
+  prepare(host: CoreHost, capacities: FrameCapacities, settings: FrameInputs): void {
+    if (host !== this.host) this.adopt(host);
+    this.target = null;
+    this.passLayers.length = this.passWhich.length = this.passViews.length = this.viewLayers.length = this.viewSided.length = 0;
+    this.ensureDevice(host);
+    if (this.device !== "attached") return;
+    const meshes = this.source.meshRows(), views = this.source.viewRows();
+    if (!meshes || !views || views.castersPass < 0) return;
+    const batches = this.source.batches();
+    if (batches !== this.batches) {
+      this.batches?.claimCascades(null);
+      this.batches = batches;
+    }
+    if (!batches) return;
+    const target = this.source.cascades();
+    if (!target || !target.request.drawn) return;
+    const { frame } = target;
+    this.firstView = settings.cascadeCount;
+    this.firstPass = settings.passCount;
+    const sided = frame.view !== null;
+    const decisions = frame.decisions;
+    for (let layer = 0; layer < decisions.length; layer++) {
+      const decision = decisions[layer]!;
+      // The view a cascade's whole and moving draws cull by (with the camera's sides when one camera reads the map).
+      const main = this.viewLayers.length;
+      this.viewLayers.push(layer);
+      this.viewSided.push(sided);
+      if (decision === "all") this.pass(layer, PASS_WHICH_ALL, main);
+      else {
+        if (decision === "still") {
+          // Still casters are kept while the camera turns: all are drawn, wherever it looks (`cascadeCasterList`).
+          let still = main;
+          if (sided) {
+            still = this.viewLayers.length;
+            this.viewLayers.push(layer);
+            this.viewSided.push(false);
+          }
+          this.pass(layer, PASS_WHICH_STILL, still);
+        }
+        this.pass(layer, PASS_WHICH_MOVING, main);
+      }
+    }
+    this.target = target;
+    settings.cascadeCount += this.viewLayers.length;
+    settings.passCount += this.passLayers.length;
+    capacities.cascades = Math.max(capacities.cascades, settings.cascadeCount);
+    capacities.passes = Math.max(capacities.passes, settings.passCount);
+    // A cascade pass lists what the casters pass lists, at most.
+    const passes = this.passLayers.length;
+    capacities.instances += passes * (meshes.drawables + meshes.fading) + this.extraInstances;
+    capacities.ranges += passes * meshes.batchCount + this.extraRanges;
+  }
+
+  write(host: CoreHost): void {
+    const target = this.target;
+    this.written = null;
+    if (!target) return;
+    const meshes = this.source.meshRows()!;
+    // What the core lacks on this device: the geometry of the rows made so far (this frame's included), the textures.
+    this.geometry.sync(host, meshes.geometryRows(), this.deviceNumber);
+    this.importTextures(host, meshes);
+    const map = gpuTextureOf((target.frame.generator.getShadowMap() as unknown as { depthStencilTexture?: unknown } | null)?.depthStencilTexture);
+    if (!map || !this.importAt(host, MAP_SLOT, map)) return;
+    this.writeRows(host, target);
+    const frame = this.source.engine.frameId;
+    const moving: number[] = [];
+    for (let p = 0; p < this.passWhich.length; p++) if (this.passWhich[p] === PASS_WHICH_MOVING) moving.push(this.firstPass + p);
+    this.written = { frame, frameOf: target.frame, decisions: [...target.frame.decisions], map, moving, planned: false };
+  }
+
+  apply(host: CoreHost, summary: PlanResult): void {
+    const w = this.written;
+    if (!w || w.frame !== this.source.engine.frameId || summary.refused) return;
+    const sent = host.sent;
+    if (summary.rangeCount >= sent.ranges || summary.instanceCount >= sent.instances) {
+      // A list was cut short: this frame is Babylon's, and the next asks for more.
+      this.extraInstances = Math.max(1024, this.extraInstances * 2);
+      this.extraRanges = Math.max(256, this.extraRanges * 2);
+      return;
+    }
+    const meshes = this.source.meshRows(), views = this.source.viewRows();
+    if (!meshes || !views) return;
+    const counts = this.counts, movers = w.frameOf.cache.coreMovers, box = this.box;
+    counts.clear();
+    movers.length = 0;
+    const castersPass = views.castersPass;
+    const ranges = host.batchRanges(), streams = host.instanceStreams();
+    const { pass, batch, first, count } = ranges.columns;
+    const world = streams.columns.instWorld;
+    for (let r = 0; r < ranges.count; r++) {
+      const p = pass[r]!;
+      if (p !== castersPass && !w.moving.includes(p)) continue;
+      const key = meshes.batchKey(batch[r]!);
+      if (!key) continue;
+      if (p === castersPass) {
+        const k = drawKey(key);
+        counts.set(k, (counts.get(k) ?? 0) + count[r]!);
+        continue;
+      }
+      // The core's movers: where each stands, so the cache takes it away next frame (R49; extra boxes are safe).
+      const local = meshBounds(key.src);
+      for (let i = first[r]!, end = i + count[r]!; i < end; i++) {
+        transformAabb(local, world, i * 16, box);
+        for (let a = 0; a < 6; a++) movers.push(box[a]!);
+      }
+    }
+    w.planned = true;
+  }
+
+  detach(host: CoreHost | null): void {
+    if (host !== null && host !== this.host) return;
+    this.batches?.claimCascades(null);
+    this.stopWatching?.();
+    this.stopWatching = null;
+    this.host = null;
+    this.device = "none";
+    this.geometry.forget();
+    this.imported.clear();
+    this.written = null;
+    this.target = null;
+  }
+
+  /**
+   * Seam 0, before Babylon's shadow task for `generator` (a pass of the frame graph). The fallback rule (the file's
+   * header) is decided here and only here: true when the core drew, and the task then draws only what the core left.
+   */
+  before(generator: object): boolean {
+    const batches = this.batches;
+    batches?.claimCascades(null);
+    const engine = this.source.engine, frame = engine.frameId;
+    const w = this.written, host = this.host;
+    if (!host || !batches || !w || w.frame !== frame || !w.planned || w.frameOf.generator !== generator || this.device !== "attached") return false;
+    const cache = w.frameOf.cache;
+    const now = cache.decide(); // the same array, unchanged, when decided ahead in this frame
+    for (let i = 0; i < w.decisions.length; i++) if (now[i] !== w.decisions[i]) return false;
+    const map = gpuTextureOf((w.frameOf.generator.getShadowMap() as unknown as { depthStencilTexture?: unknown } | null)?.depthStencilTexture);
+    if (map !== w.map) return false;
+    // A batch the core would draw unlike Babylon: the frame is Babylon's.
+    this.wrong = false;
+    batches.claimCascades(this.claim);
+    if (this.wrong) {
+      batches.claimCascades(null);
+      return false;
+    }
+    const status = runSeam(engine, () => host.executeSeam(SEAM_CASCADES_BEFORE));
+    if (status !== STATUS_OK) {
+      batches.claimCascades(null);
+      return false;
+    }
+    cache.coreDrew();
+    this.drewAt = frame;
+    return true;
+  }
+
+  /** Seam 1, after Babylon's shadow task: the core's movers over the layers, in a frame seam 0 drew. */
+  after(): void {
+    const host = this.host;
+    if (host && this.drewAt === this.source.engine.frameId) {
+      const status = runSeam(this.source.engine, () => host.executeSeam(SEAM_CASCADES_AFTER));
+      if (status !== STATUS_OK && !this.warned) {
+        this.warned = true;
+        console.warn(`[myco] the render core's cascade movers were not drawn this frame (status ${status}).`);
+      }
+    }
+    this.batches?.claimCascades(null);
+  }
+
+  /** A new host: nothing of the one before is on its device. */
+  private adopt(host: CoreHost): void {
+    this.detach(this.host);
+    this.host = host;
+  }
+
+  private pass(layer: number, which: number, view: number): void {
+    this.passLayers.push(layer);
+    this.passWhich.push(which);
+    this.passViews.push(view);
+  }
+
+  /** Gives the core the engine's device, once, and again after a loss once there is another (`sharedDevice.ts`). */
+  private ensureDevice(host: CoreHost): void {
+    if (this.device !== "none") return;
+    const shared = sharedDeviceOf(this.source.engine);
+    if (!shared) {
+      this.device = "absent";
+      console.warn("[myco] Graphics.renderCore.cascades is on, and this engine does not share its GPU device with the render core (the switch was off when it was made): Babylon draws the cascades.");
+      return;
+    }
+    this.stopWatching ??= shared.onStateChange((state) => {
+      if (state === "ready" && this.device !== "absent") this.device = "none"; // a new device: attached again next frame
+      else if (state !== "ready") this.device = state === "lost" ? "none" : "absent";
+    });
+    if (shared.state !== "ready") return;
+    this.device = "attaching";
+    shared.attachCore((device, queue) => host.attachDevice(device, queue)).then(
+      (status) => {
+        if (host !== this.host || this.device !== "attaching") return;
+        if (status === STATUS_OK) {
+          this.device = "attached";
+          this.deviceNumber++;
+        } else {
+          this.device = "absent";
+          console.warn(`[myco] the render core refused the GPU device (status ${status}): Babylon draws the cascades.`);
+        }
+      },
+      () => {
+        if (host === this.host && this.device === "attaching") this.device = "none";
+      },
+    );
+  }
+
+  /** Imports `texture` into `slot` unless it is there on this device already. False when the core refused it. */
+  private importAt(host: CoreHost, slot: number, texture: unknown): boolean {
+    const had = this.imported.get(slot);
+    if (had && had.texture === texture && had.device === this.deviceNumber) return true;
+    if (host.importSeamTexture(slot, texture) !== STATUS_OK) {
+      this.imported.delete(slot);
+      return false;
+    }
+    this.imported.set(slot, { texture, device: this.deviceNumber });
+    return true;
+  }
+
+  /**
+   * The alpha textures the material rows name, each into its slot. One the core can't read as Babylon does (block
+   * compressed, turned, not ready) is not imported: a frame that draws it is then not ready, and Babylon's.
+   */
+  private importTextures(host: CoreHost, meshes: CoreMeshRows): void {
+    let complete = true;
+    for (let id = 1; id <= meshes.textureCount; id++) {
+      const texture = meshes.alphaTexture(id);
+      if (!texture) continue;
+      const t = texture as { isReady(): boolean; getInternalTexture(): unknown; uAng?: number; vAng?: number; wAng?: number };
+      const gpu = t.isReady() ? gpuTextureOf(t.getInternalTexture()) : null;
+      if (!gpu || COMPRESSED.test(gpu.format ?? "") || t.uAng || t.vAng || t.wAng || !this.importAt(host, IMPORT_SLOT_ALPHA_FIRST + id - 1, gpu)) complete = false;
+    }
+    this.texturesComplete = complete;
+  }
+
+  /** The frame's cascade view rows and pass rows. */
+  private writeRows(host: CoreHost, target: CascadeTarget): void {
+    const { frame, request, camera } = target;
+    const generator = frame.generator as unknown as {
+      bias: number;
+      depthClamp: boolean;
+      filter: number;
+      _cachedDirection: { x: number; y: number; z: number };
+      getCascadeTransformMatrix(i: number): Matrix | null;
+      getCascadeProjectionMatrix(i: number): { m: ArrayLike<number> } | null;
+      getLight(): { getDepthMinZ(camera: Camera): number; getDepthMaxZ(camera: Camera): number };
+    };
+    const views = host.table(CASCADE_VIEW), passes = host.table(PASS);
+    const pcss = generator.filter === ShadowGenerator.FILTER_PCSS;
+    let flags = CASCADE_FLAGS.FLIP_Y | CASCADE_FLAGS.CACHED; // Babylon draws every render target upside down on WebGPU
+    if (generator.depthClamp && !pcss) flags |= CASCADE_FLAGS.DEPTH_CLAMP; // Babylon's SM_DEPTHCLAMP
+    if (this.source.engine.useReverseDepthBuffer) flags |= CASCADE_FLAGS.REVERSE_Z;
+    const kernel = pcss ? "medium" : request.kernel;
+    const light = generator.getLight(), minZ = light.getDepthMinZ(camera), maxZ = light.getDepthMaxZ(camera);
+    const direction = generator._cachedDirection, size = frame.size, seen = frame.view;
+    const { planes, sides, tested } = this;
+    for (let v = 0; v < this.viewLayers.length; v++) {
+      const row = this.firstView + v, layer = this.viewLayers[v]!;
+      if (row >= views.layer.length) break;
+      const matrix = generator.getCascadeTransformMatrix(layer)!, transform = matrix.m;
+      // The planes the caster lists cull by (`cascadeCasterList`): the cascade's box, its near side replaced by one
+      // every point is in front of (depth clamping draws a caster between the light and the box), and the camera's
+      // sides the light doesn't shine in through (ADR 0733) for the whole and moving draws.
+      Frustum.GetPlanesToRef(matrix, planes);
+      planes[0]!.normal.set(0, 0, 0);
+      planes[0]!.d = 1;
+      tested.length = 0;
+      for (let i = 0; i < 6; i++) tested.push(planes[i]!);
+      if (this.viewSided[v] && seen) shadowedSides(seen, sides, tested);
+      views.light[row] = 0;
+      views.layer[row] = layer;
+      views.planeCount[row] = tested.length;
+      views.flags[row] = flags;
+      views.mapSize[row] = request.mapSize;
+      views.textureSlot[row] = MAP_SLOT;
+      views.viewProjection.set(transform, row * 16);
+      for (let i = 0; i < 16; i++) {
+        const p = tested[i];
+        const at = row * 64 + i * 4;
+        views.planes[at] = p ? p.normal.x : 0;
+        views.planes[at + 1] = p ? p.normal.y : 0;
+        views.planes[at + 2] = p ? p.normal.z : 0;
+        views.planes[at + 3] = p ? p.d : 0;
+      }
+      views.casterSize[row * 4] = size ? size.x : 0;
+      views.casterSize[row * 4 + 1] = size ? size.y : 0;
+      views.casterSize[row * 4 + 2] = size ? size.z : 0;
+      views.casterSize[row * 4 + 3] = size ? size.threshold : 0;
+      views.depthBias[row] = generator.bias;
+      // Each cascade's normal bias grows with its texel, as `cascadeBias.ts` sets it as the layer renders.
+      const projection = generator.getCascadeProjectionMatrix(layer);
+      views.normalBias[row] = cascadeNormalBias(request.normalBias, projection ? projection.m[0]! : 0, request.mapSize, kernel);
+      views.minZ[row] = minZ;
+      views.maxZ[row] = maxZ;
+      views.lightDir[row * 4] = direction.x;
+      views.lightDir[row * 4 + 1] = direction.y;
+      views.lightDir[row * 4 + 2] = direction.z;
+      views.lightDir[row * 4 + 3] = 0;
+    }
+    const passFlags = frame.clustered ? PASS_FLAGS.CLUSTERS : 0;
+    for (let p = 0; p < this.passLayers.length; p++) {
+      const row = this.firstPass + p;
+      if (row >= passes.kind.length) break;
+      passes.kind[row] = PASS_KIND_CASCADE;
+      passes.which[row] = this.passWhich[p]!;
+      passes.flags[row] = passFlags;
+      passes.view[row] = this.firstView + this.passViews[p]!;
+      passes.layerMaskLo[row] = EVERY_LAYER;
+      passes.layerMaskHi[row] = EVERY_LAYER;
+      passes.keyHash[row] = hashKey(passKey(this.passLayers[p]!, this.passWhich[p]!));
+    }
+  }
+
+  /** Whether every alpha texture the rows name is imported (for whoever reports why a frame was Babylon's). */
+  get complete(): boolean {
+    return this.texturesComplete && this.geometry.complete;
+  }
+}

@@ -19,6 +19,7 @@
  */
 import type { CoreFeed } from "../core/feeds";
 import type { CoreBatchFeed } from "./coreBatchFeed";
+import type { CascadeSource, CoreCascades } from "./coreCascades";
 import type { CoreCasterFeed } from "./coreCasterFeed";
 import type { CoreMeshRows, RowSource } from "./coreMeshRows";
 import type { CoreViewRows, ViewSource } from "./coreViewRows";
@@ -199,6 +200,84 @@ export function offerCasterFeed(scene: object, loaded: (feed: CoreCasterFeed | n
     feed?.detach(null);
     feed = null;
     loaded(null);
+  };
+}
+
+/** The core's two cascade seams around a cascaded shadow task (task P7b, `coreCascades.ts`'s `before` and `after`). */
+export interface CascadeSeams {
+  /** Seam 0, before the task of `generator`: true when the core drew, and the task draws only what it left. */
+  before(generator: object): boolean;
+  /** Seam 1, after the task. */
+  after(): void;
+}
+/** By scene: the cascade feed's seams, once its code has loaded. */
+const seams = new WeakMap<object, CascadeSeams>();
+
+/** The core's cascade seams of `scene` ({@link offerCascadeFeed}), or null while its code has not loaded. */
+export function coreCascadeSeamsOf(scene: object): CascadeSeams | null {
+  return seams.get(scene) ?? null;
+}
+
+/**
+ * The render core's cascades (the proof's task P7b, `coreCascades.ts`): while `Graphics.renderCore.cascades` is on, the
+ * core draws the thin batches' casters into the sun's cascaded map around Babylon's task. Offers it for `scene` and
+ * returns the call that takes it back. As {@link offerBatchFeed}, its code is loaded when a host first asks; the frame
+ * graph's seams find it through {@link coreCascadeSeamsOf} and do nothing until then.
+ */
+export function offerCascadeFeed(scene: object, source: CascadeSource): () => void {
+  let feed: CoreCascades | null = null;
+  let loading: Promise<void> | null = null;
+  let gone = false;
+  const load = (): Promise<void> =>
+    (loading ??= import("./coreCascades").then((m) => {
+      if (gone) return;
+      feed = new m.CoreCascades(source);
+      seams.set(scene, feed);
+    }));
+  /** A feed that threw is dropped: Babylon draws the cascades from then on, and the frame goes on. */
+  const failed = (err: unknown): void => {
+    console.error("[myco] the render core's cascades failed, and Babylon draws them from now on:", err);
+    feed?.detach(null);
+    if (feed && seams.get(scene) === feed) seams.delete(scene);
+    feed = null;
+    gone = true;
+  };
+  const take = offerCoreFeed(scene, {
+    part: "cascades",
+    load,
+    prepare(host, capacities, settings) {
+      if (gone) return;
+      if (feed === null) return void load(); // offered to a host made before it: it draws a frame later
+      try {
+        feed.prepare(host, capacities, settings);
+      } catch (err) {
+        failed(err);
+      }
+    },
+    write(host) {
+      try {
+        feed?.write(host);
+      } catch (err) {
+        failed(err);
+      }
+    },
+    apply(host, summary) {
+      try {
+        feed?.apply(host, summary);
+      } catch (err) {
+        failed(err);
+      }
+    },
+    detach(host) {
+      feed?.detach(host);
+    },
+  });
+  return () => {
+    gone = true;
+    take();
+    feed?.detach(null);
+    if (feed && seams.get(scene) === feed) seams.delete(scene);
+    feed = null;
   };
 }
 

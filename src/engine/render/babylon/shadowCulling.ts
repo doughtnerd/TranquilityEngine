@@ -114,7 +114,7 @@ const VIEW_MARGIN = 2;
  * Add to `out` the sides of the camera's view (moved out by `VIEW_MARGIN`) that the light doesn't shine in through: a
  * box outside one of them only gets further out along the light, so its shadow never enters the view.
  */
-function shadowedSides(view: ShadowedView, sides: readonly Plane[], out: Plane[]): void {
+export function shadowedSides(view: ShadowedView, sides: readonly Plane[], out: Plane[]): void {
   // This frame's pose, with the projection the cascades were fitted to. Asking for the projection here would work it out
   // again for the bound shadow map's square shape and leave the camera with it, so the view itself would lose its edges.
   view.camera.getViewMatrix();

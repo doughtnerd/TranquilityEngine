@@ -66,6 +66,7 @@ import type { CoreHost, FrameCapacities } from "../core/CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type MeshWriter } from "../core/MeshWriter";
 import { isBlendedQueue } from "../renderQueue";
 import { meshBounds } from "../visibility/bounds";
+import { casterLayout, type GeometryRow } from "./casterGeometry";
 import { canFade } from "./lodFade";
 import { drawKey, sameDraw, type DrawKey } from "./meshBatches";
 import { shadowMoves } from "./movingShadows";
@@ -356,6 +357,24 @@ export class CoreMeshRows {
   /** The texture a material row's `alpha_texture` names (0: none), or null. The numbers start again with a new host. */
   alphaTexture(id: number): BaseTexture | null {
     return this.textures[id - 1] ?? null;
+  }
+
+  /** How many textures material rows have named so far: `alphaTexture` answers for 1 to this (task P7b). */
+  get textureCount(): number {
+    return this.textures.length;
+  }
+
+  /**
+   * Task P7b: every model mesh with rows, its data and its mesh row's handle (0: not made yet), for the cascades'
+   * geometry (`casterGeometry.ts`). The object is reused: read it before the next step.
+   */
+  *geometryRows(): Iterable<GeometryRow> {
+    const row = { data: null as unknown as GeometryRow["data"], handle: 0 };
+    for (const mesh of this.meshes.values()) {
+      row.data = mesh.src.data;
+      row.handle = mesh.handle;
+      yield row;
+    }
   }
 
   /**
@@ -869,8 +888,9 @@ export class CoreMeshRows {
       else w.writeSubmesh(run[0]!, 0, data.indices.length, 0, 0);
       let flags = MESH_FLAGS.LIVE | MESH_FLAGS.HAS_CPU_COPY;
       if (src.skin) flags |= MESH_FLAGS.SKINNED;
-      // The proof's two vertex layouts: 0 position only, 1 position with one UV set.
-      w.writeMesh(handle, flags, data.uvs ? 1 : 0, MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, meshBounds(src), mesh.submeshes[0]! & HANDLE_INDEX_MASK, count);
+      // Position and normal, with the UV set when it has one: the layout the cascades' geometry is handed over in
+      // (`casterGeometry.ts`, task P7b), which the core's cascade pass draws a mesh in only when its row says the same.
+      w.writeMesh(handle, flags, casterLayout(data), MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, meshBounds(src), mesh.submeshes[0]! & HANDLE_INDEX_MASK, count);
     }
     list.length = kept;
   }

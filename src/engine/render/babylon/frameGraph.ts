@@ -78,6 +78,7 @@ import { setManyLightsPlanned } from "./manyLightsMaterial";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Observer } from "@babylonjs/core/Misc/observable.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import { FrameGraphCascadedShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/csmShadowGeneratorTask.js";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
@@ -127,7 +128,9 @@ import { addLitCopyBack, addScreenSpaceLighting, addScreenSpacePasses, hasScreen
 import { hasWriteBacks, registerSceneFrame, type AmbientOcclusionMask, type SceneColor, type SceneDepth, type SceneDepthRequest, type SceneFrame, type SceneMask } from "./sceneDepthRegistry";
 import type { ScreenLayersHook } from "./screenLayers";
 import { sceneHasQueue } from "./queues";
-import { addShadowTask, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
+import { addShadowTask, prepareCascades, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
+import type { CascadeTarget } from "./coreCascades";
+import { sharedDeviceOf } from "./sharedDevice";
 import { addVirtualShadowView } from "./virtualShadowTask";
 import { addSubsurfacePass, addSubsurfaceTarget, type FrameGraphSubsurfaceTask } from "./subsurfacePasses";
 import type { SubsurfaceFrameInput } from "../subsurface";
@@ -349,6 +352,24 @@ export class BabylonFrame implements SceneFrame {
   upscaledViewport: ViewportScale | null = null;
   /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
   private buildShadows: ShadowRequest[] = [];
+
+  /**
+   * Task P7b (rulings R49, R50): the first cascaded map's frame done ahead of the graph (`prepareCascades`), for the
+   * render core's cascades, which run before the graph does: with this frame's `shadows`, `casters` and number of
+   * views. Null when no cascaded map of the built graph draws this frame (none, or the graph is to be rebuilt for
+   * other maps), so the core draws no cascade.
+   */
+  coreCascades(shadows: readonly ShadowRequest[], casters: readonly AbstractMesh[], viewCount: number): CascadeTarget | null {
+    if (!this.graph || this.building || shadows.length !== this.shadowTasks.length) return null;
+    refillIfChanged(this.casterMeshes, casters);
+    for (let i = 0; i < shadows.length; i++) {
+      const s = shadows[i]!, task = this.shadowTasks[i]!;
+      if (!s.cascaded || !(task instanceof FrameGraphCascadedShadowGeneratorTask) || task.light !== s.light) continue;
+      const frame = prepareCascades(task, s, this.expander, this.drawUndrawnShadows, viewCount === 1 && !this.shadowsReadElsewhere);
+      return frame && task.camera ? { frame, request: s, camera: task.camera } : null;
+    }
+    return null;
+  }
   /** ADR 0785: each view's feature request, refilled each frame (`featuresOf`). */
   private readonly features: Features[] = [];
   /** ADR 0785: the scene's feature providers this frame (`framePassProviders`), or null. */
@@ -618,7 +639,9 @@ export class BabylonFrame implements SceneFrame {
     // ADR 0784 §4–§5: GI's world lighting over it, right after (it runs only when the tier wants it).
     addGiWorldTask(graph, this.scene, views[0].camera);
     const targets = views.map((v, i) => addViewTargets(graph, { index: i, size: { width: viewports[i].allocatedWidth, height: viewports[i].allocatedHeight }, plan: plans[i], samples, depth: v.target?.depth !== false, overdraw: !!v.overdraw }));
-    this.shadowTasks = shadows.map((s, i) => addShadowTask(graph, s, i, views[0].camera, this.casterList));
+    // Task P7b: the render core's cascade seams, only in an engine that shares its device with the core.
+    const seams = sharedDeviceOf(engine) !== null;
+    this.shadowTasks = shadows.map((s, i) => addShadowTask(graph, s, i, views[0].camera, this.casterList, seams));
     this.buildShadows = shadows;
     this.buildSamples = samples;
     this.views = views.map((v, i) => {

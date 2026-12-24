@@ -327,6 +327,53 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     expect([0, 1, 2, 3, 4, 5].map((f) => listed(pointMap, f))).toEqual([0, 1, 2, 3, 4, 5].map((f) => (f === faceOf(1) ? [[7]] : [])));
   });
 
+  it("gives Babylon's cascades nothing of a batch the render core holds, and all of it again once let go (task P7b)", () => {
+    const src = sphereWithLevel();
+    const held = [batches.acquire(key(src, "thin"), "h0"), batches.acquire(key(src, "thin"), "h1")];
+    const kept = batches.acquire({ ...key(src, "thin"), material: new StandardMaterial("other", scene) }, "k0");
+    at(held[0]!, 0, 0, 0);
+    at(held[1]!, 2, 0, 0);
+    at(kept, 4, 0, 0);
+    batches.setPassMode(true);
+    batches.beginPasses();
+    for (const d of [...held, kept]) batches.add(d, CASTERS_PASS, []);
+    batches.endPasses();
+    const casters: AbstractMesh[] = [];
+    batches.passMeshes(CASTERS_PASS, casters);
+    const planes = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
+    Frustum.GetPlanesToRef(Matrix.LookAtLH(new Vector3(0, 60, 0), Vector3.Zero(), new Vector3(0, 0, 1)).multiply(Matrix.OrthoOffCenterLH(-50, 50, -50, 50, 10, 80)), planes);
+    /** The instances each casters source puts in the cascade (how many casters Babylon draws there). */
+    const cascade = (): number[] => {
+      batches.begin(1, 0, "all", planes, null, null);
+      return casters.map((c) => {
+        const out: AbstractMesh[] = [];
+        expect(batches.expand(c, out)).toBe(true);
+        return out.reduce((n, m) => n + (m as Mesh).thinInstanceCount, 0);
+      });
+    };
+    const all = cascade();
+    expect(all.reduce((a, b) => a + b, 0)).toBe(3);
+    // The core claims the batch of two (it lists both); the claim is asked of each batch with how many casters it lists.
+    const asked: [string, number][] = [];
+    expect(batches.claimCascades((k, listed) => (asked.push([k, listed]), listed === 2))).toBe(1);
+    expect(asked.map(([, n]) => n).sort()).toEqual([1, 2]);
+    expect(cascade().sort()).toEqual([0, 1]); // Babylon draws the one the core left
+    // Let go: Babylon draws every caster again.
+    expect(batches.claimCascades(null)).toBe(0);
+    expect(cascade()).toEqual(all);
+    // A claim that asks for every batch leaves Babylon nothing; one that asks for none leaves it everything.
+    batches.claimCascades(() => true);
+    expect(cascade()).toEqual([0, 0]);
+    batches.claimCascades(() => false);
+    expect(cascade()).toEqual(all);
+    // A batch that stops casting is not asked about.
+    batches.leave(kept);
+    batches.endPasses();
+    asked.length = 0;
+    batches.claimCascades((k, listed) => (asked.push([k, listed]), false));
+    expect(asked.map(([, n]) => n)).toEqual([2]);
+  });
+
   it("compacts a thin batch's casters per cascade: each cascade's source holds the casters reaching its box", () => {
     const src = sphereWithLevel();
     const near = batches.acquire(key(src, "thin"), "near");

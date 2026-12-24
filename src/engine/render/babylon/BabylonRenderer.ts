@@ -106,8 +106,11 @@ import { benchLightsReference } from "../lights/manyLightsBench";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 import type { CoreHost } from "../core/CoreHost";
-import { coreFeedsOf, coreFramePlannedAt } from "./coreFeeds";
-import { renderCoreWanted } from "../core/flags";
+import { coreFeedsOf, coreFramePlannedAt, coreMeshRowsOf, coreViewRowsOf, offerCascadeFeed } from "./coreFeeds";
+import type { CascadeSource } from "./coreCascades";
+import { MeshBatches } from "./meshBatches";
+import { sharedDeviceOf, type SeamHost } from "./sharedDevice";
+import { renderCoreSwitches, renderCoreWanted } from "../core/flags";
 import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameStats";
 import { PartTimes } from "../partTimes";
 import { DynamicResolutionFeed } from "../dynamicResolution";
@@ -249,7 +252,8 @@ export class BabylonRenderer {
 
   /** Creates the engine (the engine factory: WebGPU, else, or when it can't start, WebGL2; ADR 0244) and the scene. */
   static async create(canvas: HTMLCanvasElement, settings: ProjectSettings): Promise<BabylonRenderer> {
-    const engine = await createEngine(canvas);
+    // A World's surface: its device is the render core's too while `Graphics.renderCore.cascades` is on (task P7b).
+    const engine = await createEngine(canvas, { worldSurface: true });
     await useKeptShaderCode(); // ADR 0821 (gap 12): converted shader code from earlier runs, before the first shader
     const renderer = new BabylonRenderer(engine, settings, await loadPluginFeatures());
     if (renderCoreWanted()) await renderer.loadCore(); // ADR 0829: the core's module, only when a switch asks for it
@@ -300,13 +304,19 @@ export class BabylonRenderer {
   /** The core's frame (`CoreHost.frame`: its feeds write the scene's rows, and the core plans), once the views are prepared. */
   private coreFrame(world: World): void {
     if (!renderCoreWanted()) {
-      if (this.core) {
+      // In an engine that shares its device with the core (made with the cascades switch on, task P7b), the host is
+      // kept, idle, while every switch is off: the switch flips at run time (the seam station swaps it every few dozen
+      // frames), and a new host would load its geometry and make its pipelines again each time, its frames not ready
+      // meanwhile. It runs no frame and draws nothing until a switch is on again.
+      if (this.core && !sharedDeviceOf(this.engine)) {
         this.core.dispose();
         this.core = null;
       }
       this.coreRefused = false;
       return;
     }
+    // The proof's task P7b: offered once a switch is on, after the mesh feature's feed (its rows come first).
+    if (!this.dropCascades && renderCoreSwitches.cascades) this.dropCascades = offerCascadeFeed(this.scene, this.cascadeSource());
     const host = this.core;
     if (!host) {
       if (host === null && !this.coreRefused && !this.coreBusy && !this.disposed) void this.loadCore();
@@ -326,6 +336,26 @@ export class BabylonRenderer {
     const start = performance.now();
     host.frame(clock);
     this.coreMs += performance.now() - start;
+  }
+
+  /** The proof's task P7b: takes back the render core's cascade feed (`coreCascades.ts`), once offered. */
+  private dropCascades: (() => void) | null = null;
+  /** The number of views of the frame being drawn, for the core's cascades (ADR 0733's one-view rule). */
+  private frameViews = 0;
+
+  /** What the render core's cascades ask of the renderer (`coreCascades.ts`). */
+  private cascadeSource(): CascadeSource {
+    const scene = this.scene;
+    return {
+      engine: this.engine as AbstractEngine & SeamHost,
+      batches: () => {
+        const expander = this.frame.cascades;
+        return expander instanceof MeshBatches ? expander : null;
+      },
+      meshRows: () => coreMeshRowsOf(scene),
+      viewRows: () => coreViewRowsOf(scene),
+      cascades: () => this.frame.coreCascades(this.lighting.shadows(), this.casters.items, this.frameViews),
+    };
   }
 
   private constructor(
@@ -852,8 +882,11 @@ export class BabylonRenderer {
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
     // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
     const probeList = this.visibility.apply(world, planned, views);
-    this.coreFrame(world); // ADR 0829: nothing unless a switch of `Graphics.renderCore` is on
+    // Before the core's frame: the core's cascades do the cascaded map's frame ahead with them (task P7b, ruling R50).
     this.frame.shadowsReadElsewhere = this.probes.capturing;
+    this.frameViews = views.length;
+    this.frame.drawUndrawnShadows = this.readiness?.warming ?? false; // set again as the frame draws (`beforeFrame` may start the warm-up)
+    this.coreFrame(world); // ADR 0829: nothing unless a switch of `Graphics.renderCore` is on
     if (views.length) this.probes.capture(views[0].camera, probeList); // before the frame graph runs
     const readiness = this.readiness;
     readiness?.beforeFrame(views[0]?.camera ?? null, this.casters.items);
@@ -1000,6 +1033,8 @@ export class BabylonRenderer {
     this.disposed = true;
     this.core?.dispose();
     this.core = null;
+    this.dropCascades?.();
+    this.dropCascades = null;
     if (Graphics._resolution === this.resolution) Graphics._resolution = null;
     this.readiness?.dispose();
     this.listed?.dispose();
