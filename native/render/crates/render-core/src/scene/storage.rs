@@ -360,16 +360,18 @@ impl Log {
         }
     }
 
-    /// The rows in the log: the first `count()` of them, or the whole log when it overflowed.
+    /// The rows in the log, where the writer fills at most `limit` of them: the first `count()`, or the first
+    /// `limit` when the log overflowed.
     ///
     /// # Safety
     /// The host is not writing the log, which holds inside a call into the core.
     #[inline]
-    pub unsafe fn rows<'a>(&self) -> &'a [u32] {
+    pub unsafe fn rows<'a>(&self, limit: u32) -> &'a [u32] {
         if self.words.is_null() {
             return &[];
         }
-        core::slice::from_raw_parts(self.words.add(1), self.count().min(self.capacity) as usize)
+        let rows = self.count().min(limit).min(self.capacity);
+        core::slice::from_raw_parts(self.words.add(1), rows as usize)
     }
 
     /// Empties the log.

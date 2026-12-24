@@ -176,6 +176,42 @@ fn a_table_that_grew_before_the_refusal_stays_grown_with_its_rows() {
 }
 
 #[test]
+fn a_refused_frame_begin_does_not_change_how_many_rows_a_log_holds() {
+    let mut core = core();
+    assert_eq!(begin(&mut core, &capacities(8, 16), 1), Status::Ok);
+    let made: Vec<u32> = (0..3)
+        .map(|_| scene::try_alloc(&mut core.scene, DRAWABLE))
+        .collect();
+    for &handle in &made {
+        write_world(&mut core, handle, 1.0, LOG_ROWS);
+    }
+    frame::plan(&mut core);
+
+    // a frame that asks for a longer log, and whose instance list (reserved after every log) is refused: the logs
+    // grew, and the host, which was refused, still writes as if they hold LOG_ROWS
+    let wanted = Capacities {
+        log_rows: 4 * LOG_ROWS,
+        ..capacities(8, 1 << 20)
+    };
+    let status = refusing_above(64 * 1024, || begin(&mut core, &wanted, 2));
+    assert_eq!(status, Status::MemoryRefused);
+    frame::plan(&mut core);
+
+    // the frame after asks for less than the refused one did. One row is written, and the count is raised past
+    // LOG_ROWS, as a writer does that finds the log full: the entries after the first were never written.
+    assert_eq!(begin(&mut core, &capacities(8, 16), 3), Status::Ok);
+    write_world(&mut core, made[0], 2.0, LOG_ROWS);
+    let log = scene::log_ptr(&mut core.scene, DRAWABLE).cast::<u32>();
+    // SAFETY: a log has at least its count.
+    unsafe { log.write(LOG_ROWS + 1) };
+    frame::plan(&mut core);
+    // an overflow: the table is read whole, and no entry the host did not write is read as a row
+    assert!(core.frame.scene.written(DRAWABLE).whole);
+    assert_eq!(written(&core, DRAWABLE).len(), 3);
+    assert_eq!(diagnostics(&mut core).log_overflows, 1);
+}
+
+#[test]
 fn a_refused_scene_reserve_keeps_the_table() {
     let mut core = core();
     assert_eq!(begin(&mut core, &capacities(8, 0), 1), Status::Ok);

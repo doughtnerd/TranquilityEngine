@@ -32,7 +32,7 @@
 //!    counting. A row written for the first time gets `prev_world = world`.
 //!
 //! After a refused `frame_begin` `plan` runs no stage (R35), so the logs keep their rows for the next frame that
-//! fits.
+//! fits. A log holds the largest `log_rows` of a `frame_begin` that returned `Ok` (see [`log_ptr`]).
 //!
 //! [`run`] is timed as [`crate::Stage::Log`]. Nothing here allocates outside [`reserve`] and [`reserve_rows`].
 
@@ -144,6 +144,11 @@ pub struct SceneState {
     rows: [RowTable; ROW_TABLES],
     /// The drawables the last [`run`] read are still to be copied to `prev_world` (R36).
     kept: bool,
+    /// The rows a writer may put in each log (see [`log_ptr`]): the largest `Capacities.log_rows` of a
+    /// `frame_begin` that returned `Ok`. Every log's block holds at least as many.
+    log_rows: u32,
+    /// `Capacities.log_rows` of the last [`reserve`] that succeeded: [`open`] makes it the logs'.
+    log_asked: u32,
     stale_writes: u32,
     create_refused: u32,
     log_overflows: u32,
@@ -156,6 +161,8 @@ impl Default for SceneState {
             stores: core::array::from_fn(|i| Store::new(i as u32 + 1)),
             rows: core::array::from_fn(RowTable::new),
             kept: false,
+            log_rows: 0,
+            log_asked: 0,
             stale_writes: 0,
             create_refused: 0,
             log_overflows: 0,
@@ -463,6 +470,7 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
             }
         }
     }
+    state.log_asked = c.log_rows;
     Status::Ok
 }
 
@@ -470,6 +478,8 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
 /// frame changes no row. Returns the rows the last plan freed to the supply (R41) and copies `world` to `prev_world`
 /// for the drawables the last plan read from the log (R36). Allocates nothing.
 pub fn open(state: &mut SceneState) {
+    // the whole `frame_begin` succeeded, so the host knows the logs hold what it asked for
+    state.log_rows = state.log_rows.max(state.log_asked);
     for table in &mut state.rows {
         table.handles.release_cooled();
     }
@@ -511,6 +521,7 @@ pub fn run(state: &mut SceneState, frame: &mut FrameContext) {
     let resync = frame.settings.flags & frame_flags::FULL_RESYNC != 0;
     let mut out = SceneOut::default();
     let mut overflows = 0;
+    let log_rows = state.log_rows;
 
     for (table, (store, rows)) in state.stores.iter_mut().zip(&mut state.rows).enumerate() {
         // SAFETY (the slices below): the columns' row types are the layout's, each slice is the only one of its
@@ -540,7 +551,7 @@ pub fn run(state: &mut SceneState, frame: &mut FrameContext) {
         rows.written.clear();
         rows.masks.clear();
         let logged = rows.log.count();
-        let overflowed = logged > rows.log.capacity();
+        let overflowed = logged > log_rows;
         overflows += u32::from(overflowed);
         let whole = resync || overflowed;
         if whole {
@@ -558,7 +569,7 @@ pub fn run(state: &mut SceneState, frame: &mut FrameContext) {
             dirty[..end].fill(0);
         } else {
             // SAFETY: the host is not writing the log inside this call.
-            for &row in unsafe { rows.log.rows() } {
+            for &row in unsafe { rows.log.rows(log_rows) } {
                 let at = row as usize;
                 // a row the table does not have, or one already read (or freed, which zeroed it): not a written row
                 let mask = match dirty.get_mut(at) {
@@ -717,8 +728,12 @@ pub fn reserve_rows(state: &mut SceneState, table: u32, rows: u32) -> Status {
 }
 
 /// `log_ptr` (class A0): the address of `table`'s log of written rows (`u32 count, u32 rows[]`), or null for a table
-/// that has no log (any but 1 to 5) and before the table has a row. The log holds `Capacities.log_rows` rows, the
-/// largest a `frame_begin` was given.
+/// that has no log (any but 1 to 5) and before the table has a row.
+///
+/// **How many rows a writer may put in it:** the largest `Capacities.log_rows` of a `frame_begin` that returned
+/// `Ok`. A refused `frame_begin` changes nothing here, whatever it asked for and however far it got: the host
+/// cannot tell which logs it grew, so the core reads no further than the host was told it may write, and a count
+/// above that number is an overflow (R40).
 pub fn log_ptr(state: &mut SceneState, table: u32) -> *mut u8 {
     match state.rows.get((table as usize).wrapping_sub(1)) {
         Some(rows) => rows.log.ptr(),
