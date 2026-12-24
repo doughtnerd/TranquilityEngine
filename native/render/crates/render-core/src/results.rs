@@ -5,7 +5,9 @@
 //!
 //! Not a stage: it has no `run`. Its [`reserve`] is called by `frame_begin` before the stages'.
 //!
-//! **Stub (proof task P1).** No task of the proof's plan owns the rings yet; the coordinator assigns this file. The
+//! **Stub (proof task P1).** Task P3 fills this file (the plan's single-writer table; R45). Each ring starts with
+//! its header record, `RingHeader` (`head, tail, capacity, lost`), and is sized by `CoreConfig` (`result_ring_bytes`,
+//! `error_ring_bytes`; 0: the default above), which `core_init` reads and checks in [`crate::Core::new`]. The
 //! signatures below are what `frame.rs` and `render-wasm` call.
 
 use render_abi::Status;
@@ -21,7 +23,7 @@ pub fn reserve(_state: &mut Results, _capacities: &Capacities) -> Status {
     Status::Ok
 }
 
-/// `results_ptr` (class A0): the results ring's header (`head, tail, capacity, lost`), or null.
+/// `results_ptr` (class A0): the results ring's header (the `RingHeader` record), or null.
 pub fn results_ptr(_state: &mut Results) -> *mut u8 {
     core::ptr::null_mut()
 }
@@ -37,8 +39,8 @@ pub fn errors_ptr(_state: &mut Results) -> *mut u8 {
 /// `errors_ack` (class A0): the host has read `count` records of the error ring.
 pub fn errors_ack(_state: &mut Results, _count: u32) {}
 
-/// `diagnostics` (class A0): the diagnostics record (counters, stale writes, memory, rows a table, pipelines by
-/// state) into `out`. Returns the bytes written.
+/// `diagnostics` (class A0): the diagnostics record (counters, stale writes, memory, live rows by table id,
+/// pipelines by state) into `out`. Returns the bytes written.
 pub fn diagnostics(_core: &mut Core, _out: &mut [u8]) -> u32 {
     0
 }

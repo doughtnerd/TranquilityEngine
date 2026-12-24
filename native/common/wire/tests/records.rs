@@ -3,8 +3,8 @@
 use myco_wire::columns::{HIDDEN_DIRTY, HIDDEN_GEN};
 use myco_wire::record::{offset_lanes, stride_lanes, HEADER_BYTES};
 use myco_wire::{
-    wire_record, AbiDesc, Col, ColumnDesc, Const, Heat, RecordDesc, Scalar, TableDesc, TableKind, Value, WireError,
-    WireRecord, Writer,
+    wire_record, AbiDesc, Col, ColumnDesc, Const, Heat, RecordDesc, Scalar, TableDesc, TableKind,
+    Value, WireError, WireRecord, Writer,
 };
 
 wire_record! {
@@ -76,7 +76,10 @@ fn an_array_field_takes_lanes_times_size_and_aligns_to_its_element() {
     assert_eq!(offsets, [4, 8, 12, 80, 88, 112, 120, 122, 128]);
     assert_eq!(d.stride, 288);
     assert_eq!(Mixed::STRIDE, 288);
-    assert_eq!((d.lanes(2), d.lanes(4), d.lanes(8), d.lanes(0)), (16, 3, 40, 1));
+    assert_eq!(
+        (d.lanes(2), d.lanes(4), d.lanes(8), d.lanes(0)),
+        (16, 3, 40, 1)
+    );
     assert_eq!(d.types[3], Scalar::F64);
     assert_eq!(d.types[5], Scalar::U64);
 }
@@ -85,7 +88,11 @@ fn an_array_field_takes_lanes_times_size_and_aligns_to_its_element() {
 fn the_stride_rounds_to_the_widest_field_and_a_plain_record_is_unchanged() {
     // No 64-bit field: rounded to 4, as before.
     assert_eq!(Plain::STRIDE, 12);
-    assert_eq!(Plain::DESC.lanes, &[] as &[u32], "a record without arrays stores no lane counts");
+    assert_eq!(
+        Plain::DESC.lanes,
+        &[] as &[u32],
+        "a record without arrays stores no lane counts"
+    );
     assert_eq!(Plain::DESC.offset(1), 8);
     assert_eq!(Empty::STRIDE, HEADER_BYTES);
     // One u64 after the header: padded to 8, rounded to 8.
@@ -109,13 +116,28 @@ fn a_record_with_arrays_u64_and_f64_round_trips() {
     assert_eq!(&bytes[112..120], &0xFEDC_BA98_7654_3210u64.to_le_bytes());
     assert_eq!(&bytes[80..88], &1234.5678901234f64.to_le_bytes());
     // A short buffer, a wrong opcode and a wrong version are refused.
-    assert_eq!(Mixed::decode(&bytes[..287]), Err(WireError::Short { needed: 288, got: 287 }));
+    assert_eq!(
+        Mixed::decode(&bytes[..287]),
+        Err(WireError::Short {
+            needed: 288,
+            got: 287
+        })
+    );
     let mut wrong = bytes.clone();
     wrong[0] ^= 1;
-    assert!(matches!(Mixed::decode(&wrong), Err(WireError::Opcode { .. })));
+    assert!(matches!(
+        Mixed::decode(&wrong),
+        Err(WireError::Opcode { .. })
+    ));
     wrong = bytes.clone();
     wrong[2] = 9;
-    assert!(matches!(Mixed::decode(&wrong), Err(WireError::Version { expected: 2, got: 9 })));
+    assert!(matches!(
+        Mixed::decode(&wrong),
+        Err(WireError::Version {
+            expected: 2,
+            got: 9
+        })
+    ));
 }
 
 #[test]
@@ -125,9 +147,16 @@ fn a_hand_written_default_is_all_zero_and_encode_into_zeroes_the_padding() {
     assert_eq!(zero.matrix, [0.0; 16]);
     let mut out = vec![0xAAu8; 300];
     sample().encode_into(&mut out).unwrap();
-    assert!(out[8 + 1..12].iter().all(|&b| b == 0), "padding between fields is zero");
+    assert!(
+        out[8 + 1..12].iter().all(|&b| b == 0),
+        "padding between fields is zero"
+    );
     assert!(out[126..128].iter().all(|&b| b == 0));
-    assert_eq!(Mixed::decode(&out), Ok(sample()), "bytes past the stride are not read");
+    assert_eq!(
+        Mixed::decode(&out),
+        Ok(sample()),
+        "bytes past the stride are not read"
+    );
 }
 
 #[test]
@@ -207,7 +236,11 @@ fn abi_of(table: TableDesc, records: &'static [RecordDesc]) -> AbiDesc {
 #[test]
 fn the_version_changes_with_the_layout_and_not_with_a_doc_comment() {
     let base = hash_of(table(vec![A, B]));
-    assert_eq!(base, hash_of(table(vec![A, B])), "the same descriptors, the same hash");
+    assert_eq!(
+        base,
+        hash_of(table(vec![A, B])),
+        "the same descriptors, the same hash"
+    );
 
     // Not the documentation, and not the loops a column lists (documentation too).
     let mut documented = A;
@@ -259,12 +292,20 @@ fn the_version_covers_records_constants_and_the_family() {
     doc.doc = "another doc";
     doc.docs = &["x", "y"];
     let documented: &'static [RecordDesc] = Box::leak(vec![doc].into_boxed_slice());
-    assert_eq!(abi_of(t, documented).version_hash(), base, "a record's docs");
+    assert_eq!(
+        abi_of(t, documented).version_hash(),
+        base,
+        "a record's docs"
+    );
     let mut wide = Plain::DESC;
     wide.types = &[Scalar::U8, Scalar::U64];
     wide.stride = 16;
     let changed: &'static [RecordDesc] = Box::leak(vec![wide].into_boxed_slice());
-    assert_ne!(abi_of(t, changed).version_hash(), base, "a record's field type");
+    assert_ne!(
+        abi_of(t, changed).version_hash(),
+        base,
+        "a record's field type"
+    );
     let mut value = abi_of(t, plain);
     value.consts = &[Const {
         name: "K",

@@ -38,8 +38,8 @@
 //! | `packet_pack`, `packet_apply` | `worker.rs` (P8) |
 //! | `panic_ptr` | `panic.rs` |
 //!
-//! Not in section 5.1 and added here: `args_ptr` (below). In section 5.1 and not here: `device_attach_native`, which
-//! is the native host's (`render-capi`, section 5.3), not this module's.
+//! Not in section 5.1 and added here: `args_ptr` and `table_capacity` (below). In section 5.1 and not here:
+//! `device_attach_native`, which is the native host's (`render-capi`, section 5.3), not this module's.
 
 use std::cell::{RefCell, UnsafeCell};
 
@@ -163,11 +163,16 @@ pub extern "C" fn abi_version() -> u32 {
     render_abi::ABI_VERSION
 }
 
-/// `core_init(cfg_ptr, cfg_len) -> u32` (A1): makes the core from the configuration record at `cfg_ptr` (a length
-/// of 0: the defaults) and installs the panic hook. Returns a status.
+/// `core_init(cfg_ptr, cfg_len) -> u32` (A1): makes the core from the `CoreConfig` wire record (header and payload,
+/// R34 and R45) in the `cfg_len` bytes at `cfg_ptr`, and installs the panic hook. A length of 0 is the defaults, the
+/// record with every field 0. Returns a status: [`Status::BadArgument`] for bytes that are not that record, and for a
+/// length at the null address.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn core_init(cfg_ptr: u32, cfg_len: u32) -> u32 {
     panic::install();
+    if cfg_ptr == 0 && cfg_len != 0 {
+        return Status::BadArgument.code();
+    }
     // SAFETY: the boundary's contract (see `bytes`).
     let config = unsafe { bytes(cfg_ptr, cfg_len) };
     INSTANCE
@@ -215,6 +220,14 @@ pub extern "C" fn table_column_ptr(table: u32, column: u32) -> u32 {
     with(0, |i| {
         address(scene::column_ptr(&mut i.core.scene, table, column))
     })
+}
+
+/// `table_capacity(table) -> u32` (A0; **not in section 5.1**, R38): the rows reserved for a table, which is how many
+/// rows each address of `table_column_ptr` holds; 0 for a table that does not exist. The host makes its views from
+/// the two. Read it again after any A1 or A2 call.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn table_capacity(table: u32) -> u32 {
+    with(0, |i| scene::capacity(&i.core.scene, table))
 }
 
 /// `table_alloc_batch(table, n, out_ptr) -> u32` (A1): writes up to `n` fresh handles as `u32` at `out_ptr` (the

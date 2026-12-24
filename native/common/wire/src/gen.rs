@@ -13,9 +13,9 @@
 //! `anim-wire`'s own generator is untouched; its output stays byte-identical.
 
 use std::fmt::Write as _;
-use std::prelude::v1::*;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::prelude::v1::*;
 
 use crate::abi::AbiDesc;
 use crate::columns::{TableDesc, TableKind};
@@ -157,10 +157,18 @@ pub fn camel(name: &str) -> String {
 fn jsdoc(out: &mut String, indent: &str, doc: &str) {
     let lines: Vec<String> = doc
         .lines()
-        .map(|l| l.strip_prefix(' ').unwrap_or(l).trim_end().replace("*/", "* /"))
+        .map(|l| {
+            l.strip_prefix(' ')
+                .unwrap_or(l)
+                .trim_end()
+                .replace("*/", "* /")
+        })
         .skip_while(|l| l.is_empty())
         .collect();
-    let end = lines.iter().rposition(|l| !l.is_empty()).map_or(0, |i| i + 1);
+    let end = lines
+        .iter()
+        .rposition(|l| !l.is_empty())
+        .map_or(0, |i| i + 1);
     let lines = &lines[..end];
     if lines.is_empty() {
         return;
@@ -289,7 +297,8 @@ fn table_ts(out: &mut String, table: &TableDesc) {
         "{}",
         match table.kind {
             TableKind::Row => "  /** Dirty groups: the bit a write of a column sets in `dirty`. */",
-            TableKind::List => "  /** A list has no dirty group: one writer rewrites it whole each frame. */",
+            TableKind::List =>
+                "  /** A list has no dirty group: one writer rewrites it whole each frame. */",
         }
     );
     let _ = writeln!(out, "  groups: {{");
@@ -319,7 +328,10 @@ fn table_ts(out: &mut String, table: &TableDesc) {
         );
     }
     let _ = writeln!(out, "  ],");
-    let _ = writeln!(out, "  /** A column's index: what `table_column_ptr` takes. */");
+    let _ = writeln!(
+        out,
+        "  /** A column's index: what `table_column_ptr` takes. */"
+    );
     let _ = writeln!(out, "  column: {{");
     for (i, column) in table.columns.iter().enumerate() {
         let _ = writeln!(out, "    {}: {},", camel(column.name), i);

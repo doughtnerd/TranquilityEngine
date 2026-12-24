@@ -11,7 +11,8 @@ use render_abi::Status;
 
 use crate::{Capacities, FrameContext};
 
-/// The casters' own state: the rows, the ids kept between frames, the moved list.
+/// The casters' own state: the ids kept between frames. The caster rows (table 11) and the moved list (table 12) are
+/// the scene's memory (R38): this stage takes them from the scene as accessors and owns what it writes there.
 #[derive(Debug, Default)]
 pub struct CastersState {}
 
@@ -20,7 +21,8 @@ pub struct CastersState {}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CastersOut {}
 
-/// Grows the caster rows and the moved list to `capacities`. The only place the casters allocate in a frame.
+/// Grows the stage's own state to `capacities`. The only place the casters allocate in a frame; the scene's `reserve`
+/// sizes the caster rows and the moved list (`capacities.casters` rows each), R38 and R44.
 pub fn reserve(_state: &mut CastersState, _capacities: &Capacities) -> Status {
     Status::Ok
 }

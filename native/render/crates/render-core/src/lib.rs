@@ -47,7 +47,8 @@ pub mod scene;
 
 pub use frame::{Clock, FrameArena, FrameContext, Stage};
 pub use render_abi::Status;
-pub use render_abi::{frame_flags, plan_flags, Capacities, FrameSettings, PlanSummary};
+use render_abi::WireRecord;
+pub use render_abi::{frame_flags, plan_flags, Capacities, CoreConfig, FrameSettings, PlanSummary};
 
 /// One core: every stage's state and the frame they share. `render-wasm` keeps one a module instance.
 #[derive(Debug)]
@@ -62,10 +63,20 @@ pub struct Core {
 }
 
 impl Core {
-    /// `core_init` (class A1): a core with nothing reserved. `config` is the host's configuration record (arena
-    /// sizes, limits, tier); its layout is P2's, and until then it is not read. `clock` is the host's clock, which
-    /// the stage timers read.
-    pub fn new(_config: &[u8], clock: Clock) -> Result<Core, Status> {
+    /// `core_init` (class A1): a core with nothing reserved. `config` is the host's configuration, the wire record
+    /// [`CoreConfig`] (header and payload, R34 and R45), or empty for the defaults (the all-zero record: a field of 0
+    /// asks for the core's default). Bytes that are not that record (too short, another record's header, another
+    /// version) are refused with [`Status::BadArgument`], as `frame_begin` refuses a bad record. `clock` is the
+    /// host's clock, which the stage timers read.
+    ///
+    /// The record is read and checked here and nothing is sized from it yet: the rings are task P3's
+    /// (`results.rs`), which takes `result_ring_bytes` and `error_ring_bytes` from it here.
+    pub fn new(config: &[u8], clock: Clock) -> Result<Core, Status> {
+        let _config = if config.is_empty() {
+            CoreConfig::default()
+        } else {
+            CoreConfig::decode(config).map_err(|_| Status::BadArgument)?
+        };
         Ok(Core {
             scene: scene::SceneState::default(),
             cull: cull::CullState::default(),

@@ -64,17 +64,29 @@ fn a_column_describes_itself() {
     assert_eq!((d.name, d.id, d.family, d.version), ("Shapes", 3, 0x70, 1));
     assert_eq!(d.groups, ["TRANSFORM", "FLAGS"]);
     let m = &d.columns[Shapes::m.index()];
-    assert_eq!((m.name, m.scalar, m.lanes, m.stride()), ("m", Scalar::F32, 16, 64));
+    assert_eq!(
+        (m.name, m.scalar, m.lanes, m.stride()),
+        ("m", Scalar::F32, 16, 64)
+    );
     assert_eq!((m.align, m.base_align()), (64, 64));
-    assert_eq!((m.writer, m.heat, m.group), (Writer::Ts, Heat::Dirty, Some("TRANSFORM")));
+    assert_eq!(
+        (m.writer, m.heat, m.group),
+        (Writer::Ts, Heat::Dirty, Some("TRANSFORM"))
+    );
     assert_eq!(m.loops, ["upload"]);
     let c = &d.columns[Shapes::c.index()];
-    assert_eq!((c.writer, c.heat, c.loops), (Writer::Both, Heat::Hot, &["cull", "batch"][..]));
+    assert_eq!(
+        (c.writer, c.heat, c.loops),
+        (Writer::Both, Heat::Hot, &["cull", "batch"][..])
+    );
     assert_eq!(c.align, COLUMN_ALIGN);
     // The hidden columns come first, as the layout rule says.
     assert_eq!(d.columns[0].name, HIDDEN_DIRTY.name);
     assert_eq!(d.columns[1].name, HIDDEN_GEN.name);
-    assert_eq!((d.columns[0].scalar, d.columns[1].scalar), (Scalar::U8, Scalar::U16));
+    assert_eq!(
+        (d.columns[0].scalar, d.columns[1].scalar),
+        (Scalar::U8, Scalar::U16)
+    );
     assert_eq!(d.kind, TableKind::Row);
 }
 
@@ -87,7 +99,12 @@ fn a_list_has_no_hidden_column_no_group_and_counts_its_columns_from_zero() {
     assert_eq!(names, ["pass", "first", "world", "level"]);
     assert_eq!(Ranges::COLUMNS, 4);
     assert_eq!(
-        (Ranges::pass.index(), Ranges::first.index(), Ranges::world.index(), Ranges::level.index()),
+        (
+            Ranges::pass.index(),
+            Ranges::first.index(),
+            Ranges::world.index(),
+            Ranges::level.index()
+        ),
         (0, 1, 2, 3)
     );
     // No dirty group, on the table or on a column.
@@ -95,11 +112,16 @@ fn a_list_has_no_hidden_column_no_group_and_counts_its_columns_from_zero() {
     assert!(d.columns.iter().all(|c| c.group.is_none()));
     // What a column says of itself is what a row table's column says.
     let first = &d.columns[Ranges::first.index()];
-    assert_eq!((first.writer, first.heat, first.loops), (Writer::Core, Heat::Hot, &["upload", "feed"][..]));
+    assert_eq!(
+        (first.writer, first.heat, first.loops),
+        (Writer::Core, Heat::Hot, &["upload", "feed"][..])
+    );
     assert_eq!(d.columns[Ranges::level.index()].writer, Writer::Ts);
     // The layout rule, with no hidden bytes: capacity 10: pass 0..20; first at 32..72; world at 128..768 (a multiple
     // of 64); level at 768..778.
-    let offsets: Vec<u64> = (0..Ranges::COLUMNS).map(|i| d.column_offset(i, 10)).collect();
+    let offsets: Vec<u64> = (0..Ranges::COLUMNS)
+        .map(|i| d.column_offset(i, 10))
+        .collect();
     assert_eq!(offsets, [0, 32, 128, 768]);
     assert_eq!(Ranges::block_bytes(10), 778);
     assert_eq!(d.block_align(), 64);
@@ -110,14 +132,21 @@ fn a_list_has_no_hidden_column_no_group_and_counts_its_columns_from_zero() {
 #[test]
 fn a_list_is_read_and_written_through_its_accessor() {
     let capacity = 21u32;
-    let layout =
-        Layout::from_size_align(Ranges::block_bytes(capacity) as usize, Ranges::DESC.block_align() as usize).unwrap();
+    let layout = Layout::from_size_align(
+        Ranges::block_bytes(capacity) as usize,
+        Ranges::DESC.block_align() as usize,
+    )
+    .unwrap();
     // SAFETY: the layout has a non-zero size.
     let block = unsafe { alloc_zeroed(layout) };
     assert!(!block.is_null());
     // SAFETY: the block is `block_bytes(capacity)` long and aligned to `block_align()`.
     let t = unsafe { Ranges::from_block(block, capacity) };
-    assert_eq!(t.ptr_at(0), block, "a list's first declared column starts the block");
+    assert_eq!(
+        t.ptr_at(0),
+        block,
+        "a list's first declared column starts the block"
+    );
     // SAFETY: each column is borrowed once at a time; the columns do not overlap.
     unsafe {
         for (i, v) in t.column_mut(Ranges::pass).iter_mut().enumerate() {
@@ -217,7 +246,10 @@ fn the_layout_rule_holds_over_random_shapes() {
             let at = table.column_offset(i, capacity);
             assert_eq!(at as u128, start, "column {i} starts where the rule says");
             assert_eq!(at % column.align.max(16) as u64, 0, "column {i} is aligned");
-            assert!(at >= previous_end, "column {i} does not overlap the one before");
+            assert!(
+                at >= previous_end,
+                "column {i} does not overlap the one before"
+            );
             let size = capacity as u64 * (column.lanes * column.scalar.size()) as u64;
             assert_eq!(size, capacity as u64 * column.stride() as u64);
             previous_end = at + size;
@@ -332,5 +364,8 @@ fn an_empty_table_has_no_rows_and_a_zero_capacity_accessor_is_safe() {
         assert!(t.column(Shapes::b).is_empty());
         assert!(t.column_mut(Shapes::m).is_empty());
     }
-    assert_eq!(Shapes::block_bytes(0), Shapes::DESC.column_offset(Shapes::COLUMNS - 1, 0));
+    assert_eq!(
+        Shapes::block_bytes(0),
+        Shapes::DESC.column_offset(Shapes::COLUMNS - 1, 0)
+    );
 }

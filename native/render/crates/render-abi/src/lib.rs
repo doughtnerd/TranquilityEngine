@@ -1,7 +1,7 @@
 //! The render core's boundary layout (ADR 0827; `docs/design/0827-render-core/api-and-models.md` section 4.1, with the
-//! proof's tables and records in `proof-layouts.md` as amended by ruling R34): every table and record the TypeScript
-//! side and the core share, declared once with `myco-wire` (`wire_columns!` for the tables, `wire_record!` for the
-//! records), and the version hash both sides compare at start (section 4.3).
+//! proof's tables and records in `proof-layouts.md` as amended by rulings R34 and R38 to R45): every table and record
+//! the TypeScript side and the core share, declared once with `myco-wire` (`wire_columns!` for the row tables and the
+//! lists, `wire_record!` for the records), and the version hash both sides compare at start (section 4.3).
 //!
 //! - [`tables`] holds the declarations and [`FAMILY`], the list the generator and [`ABI_VERSION`] read;
 //! - [`status`] holds the export status codes;
@@ -18,10 +18,10 @@ pub mod tables;
 
 pub use status::Status;
 pub use tables::{
-    drawable_flags, frame_flags, plan_flags, Batch, Capacities, CascadeView, Caster, Counters,
-    Diagnostics, Drawable, Error, FrameDone, FrameSettings, Instance, Material, Mesh, Moved,
-    PacketHeader, PacketSection, Pass, PassRange, PassTime, PipelineDone, PlanSummary, Submesh,
-    View, ViewInputs, CONSTS, FAMILY,
+    drawable_flags, frame_flags, plan_flags, Batch, Capacities, CascadeView, Caster, CoreConfig,
+    Counters, Diagnostics, Drawable, Error, FrameDone, FrameSettings, Instance, Material, Mesh,
+    Moved, PacketHeader, PacketSection, Pass, PassRange, PassTime, PipelineDone, PlanSummary,
+    RingHeader, Submesh, View, ViewInputs, CONSTS, FAMILY,
 };
 
 /// The record trait (`decode`, `encode_into`) and its error, for the crates that read and write the records.

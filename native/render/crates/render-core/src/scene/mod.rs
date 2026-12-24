@@ -50,6 +50,14 @@ pub fn column_ptr(_state: &mut SceneState, _table: u32, _column: u32) -> *mut u8
     core::ptr::null_mut()
 }
 
+/// `table_capacity` (class A0, R38): the rows reserved for `table`, which is how many rows each of its columns holds
+/// at the address [`column_ptr`] gives; 0 for a table that does not exist, and before the first `frame_begin`. A list
+/// answers the rows it was sized for (R44: view inputs `views × vis_slots`, pass ranges `ranges`, casters and moved
+/// `casters`, instances `instances`). The host reads it again after any call that can grow memory.
+pub fn capacity(_state: &SceneState, _table: u32) -> u32 {
+    0
+}
+
 /// `table_alloc_batch` (class A1): fills `out` with fresh handles of `table` (the host's pool refill). Returns how
 /// many it wrote.
 pub fn alloc_batch(_state: &mut SceneState, _table: u32, _out: &mut [u32]) -> u32 {
