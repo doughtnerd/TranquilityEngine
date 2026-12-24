@@ -750,3 +750,18 @@ small follow-up (`proof/casters-join`, a mid agent): the casters stage reads the
 and an end-to-end test through `plan` with batching and casters both real. The three share no source file; each
 that changes Rust rebuilds the committed module, which the merges reconcile.
 
+**The casters join merged 2026-12-24** (`proof/casters-join`, merge `302b2c04c`; one mid agent, 11 min, 2
+commits). The casters stage reads the drawable's `CLUSTERED` flag (a clustered row is left out of a `clusters`
+cascade pass unless its batch is an impostor, batching's rule). New `tests/plan_casters_join.rs` (5 tests): 12
+frames through `frame_begin`, the host's writes and `plan` with nothing stubbed, each frame against slow
+references (the casters pass's lists, the caster rows, the ids, the moved rules, the range order and bounds, every
+cascade pass), two undersized-capacity cases, and `plan` allocating nothing; the seed's facts are asserted.
+- **A defect the join found, fixed:** a crossfading drawable's two instances shared their caster ids, and the
+  second was always flagged moved. Neither stage's own tests could see it (the casters host never listed a row
+  twice). The second copy now continues the drawable's id chain.
+- `BatchOut` needs nothing more. `caster_flags::CLUSTERED` is not set by the stage (it cannot know what a view
+  pass drew through clusters): for P4c's feed.
+- **Checks at the merge (two agents compiling):** `test:render` (cargo 181, Node 34, hash ok). Fails-before, by
+  the coordinator: with `casters/` as before the merge, the join's test and the cluster test fail.
+- **Module:** 198,158 B.
+
