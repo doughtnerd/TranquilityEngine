@@ -1037,4 +1037,9 @@ rewritten row that casts with another level's mesh.
   out, 2 of the 5 feed tests fail (the refused-frame test and the batch-of-one test).
 - **Not shown without a GPU:** the pages redrawn and the picture; cluster casters' hiding (none under NullEngine).
   The picture check is the milestone's.
+- **A reading after the feed** (2 paired loads, commit `8227b729c`, two agents working: not of record): `cpuMs`
+  p50 ts 18.32 / core 18.12, core − ts **−0.20 ms** (loads −0.34 and −0.06), where it was +1.02 before the feed and
+  +1.88 at first; `drawListsMs` p50 4.18 / 3.78 (−0.40, a ratio of 1.11 where the rule asks 1.8); draws 448 / 446;
+  `gpuMs` 15.14 / 15.06. The core arm is ahead for the first time; the rule (−1.0 ms, 1.8 times) is not met. Still
+  to land: P5c (`plan`), P3c (the queue's second copy).
 
