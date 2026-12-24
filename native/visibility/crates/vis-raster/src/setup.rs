@@ -2,10 +2,10 @@
 //! projection, back-face culling and edge-function setup. The geometry mirrors `spikes/occlusion-raster` and the
 //! rules `spikes/occlusion-safety`, so with every adjustment off the depth buffer is the spike's, bit for bit.
 use crate::buffer::Tri;
-use crate::f4::F4;
 use crate::geom::{ceil, floor};
 use crate::view::View;
 use alloc::vec::Vec;
+use myco_simd::F4;
 
 pub type V4 = [f32; 4];
 

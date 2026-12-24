@@ -1,7 +1,7 @@
 //! The depth buffer, the triangle rasterisers (scalar reference and 4-wide), the coarse min level and the rect tests.
-use crate::f4::F4;
 use alloc::vec;
 use alloc::vec::Vec;
+use myco_simd::F4;
 
 /// The side of a coarse tile in pixels.
 pub const TILE: usize = 8;

@@ -1,0 +1,21 @@
+# `myco-simd` (render core proof P2b, ADR 0827 section 1.2): the 4-wide f32 vector `F4` the per-frame loops of the
+# visibility core and the render core are written against. Moved out of `vis-raster` (where it was `f4.rs`), a path
+# dependency of vis-raster and of the render core, and its own workspace so `cargo test` runs here. No dependencies.
+#
+# One file per backend: scalar.rs (always compiled, the reference), wasm.rs (simd128), sse.rs (x86_64).
+# `myco_simd::F4` is the target's SIMD backend, or the scalar one with the `scalar` feature.
+# `wasm-check/` is an unshipped check crate that runs the backend-equality harness inside a wasm module (see test.mjs).
+[package]
+name = "myco-simd"
+description = "Myco's 4-wide f32 vector (wasm simd128, SSE, scalar), no_std, no fused multiply-add, bit-identical across backends."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[features]
+# `myco_simd::F4` is the scalar backend whatever the target (the proof stage's measurement arm, ADR 0827 section 8).
+scalar = []
+
+[workspace]
+members = ["wasm-check"]
