@@ -342,9 +342,10 @@ describe("the mesh writer", () => {
     const host = await makeHost();
     const w = host.meshes;
     host.beginFrame(capacities({ drawables: 8 }), settings(1));
-    const one: MovedRows = { handles: [host.alloc(DRAWABLE.id), host.alloc(DRAWABLE.id)], matrix: matrix(1), queued: false };
-    const two: MovedRows = { handles: [host.alloc(DRAWABLE.id), 0], matrix: matrix(2), queued: false }; // its second row is not made yet
-    const gone: MovedRows = { handles: [host.alloc(DRAWABLE.id)], matrix: matrix(3), queued: false };
+    const one: MovedRows = { handles: [host.alloc(DRAWABLE.id), host.alloc(DRAWABLE.id)], matrix: matrix(1), queue: 0, at: 0 };
+    const two: MovedRows = { handles: [host.alloc(DRAWABLE.id), 0], matrix: matrix(2), queue: 0, at: 0 }; // its second row is not made yet
+    const gone: MovedRows = { handles: [host.alloc(DRAWABLE.id)], matrix: matrix(3), queue: 0, at: 0 };
+    const unplaced: MovedRows = { handles: [host.alloc(DRAWABLE.id)], matrix: null, queue: 0, at: 0 };
     w.flushWorlds(); // nothing queued: nothing written
     expect(host.memory.log(DRAWABLE.id)[0]).toBe(0);
     host.plan();
@@ -352,27 +353,46 @@ describe("the mesh writer", () => {
     // the World is synced outside the window: moves are queued
     w.queueWorld(one);
     w.queueWorld(two);
+    one.matrix = matrix(10); // it moved again before the frame: its last matrix is the one written
     w.queueWorld(one);
     w.queueWorld(gone);
-    one.matrix = matrix(10); // it moved again before the frame
-    gone.matrix = null; // released before the frame
-    expect([one.queued, two.queued]).toEqual([true, true]);
+    w.queueWorld(unplaced); // no matrix: nothing to write
+    // released before the frame: its move is taken back, and its row freed
+    w.unqueueWorld(gone);
+    host.free(DRAWABLE.id, gone.handles[0]!);
+    one.matrix = matrix(77); // changed with no word to the writer: the queue has the matrix it was told of
     host.beginFrame(capacities({ drawables: 8 }), settings(2));
     w.flushWorlds();
-    expect(host.memory.log(DRAWABLE.id)[0]).toBe(3);
+    // the rows in the order they were first queued, each once
+    const log = host.memory.log(DRAWABLE.id);
+    expect([...log.subarray(1, 1 + log[0]!)]).toEqual([row(one.handles[0]!), row(one.handles[1]!), row(two.handles[0]!)]);
     expect(worldOf(host, one.handles[0]!)).toEqual([...matrix(10)]);
     expect(worldOf(host, one.handles[1]!)).toEqual([...matrix(10)]);
     expect(worldOf(host, two.handles[0]!)).toEqual([...matrix(2)]);
     expect(worldOf(host, gone.handles[0]!)).toEqual(new Array(16).fill(0));
-    expect([one.queued, two.queued, gone.queued]).toEqual([false, false, false]);
+    expect(worldOf(host, unplaced.handles[0]!)).toEqual(new Array(16).fill(0));
     host.plan();
-    expect(host.diagnostics().staleWrites).toBe(0);
+    expect(host.diagnostics().staleWrites).toBe(0); // the freed row was not written to
 
     // a frame in which none moved writes none
     host.beginFrame(capacities({ drawables: 8 }), settings(3));
     w.flushWorlds();
     expect(host.memory.log(DRAWABLE.id)[0]).toBe(0);
     host.plan();
+
+    // queued again in a later frame, and more rows in a frame than the queue began with
+    w.queueWorld(two);
+    const many: MovedRows[] = [];
+    host.beginFrame(capacities({ drawables: 700 }), settings(4));
+    for (let i = 0; i < 600; i++) many.push({ handles: [host.alloc(DRAWABLE.id)], matrix: matrix(100 + i), queue: 0, at: 0 });
+    for (const rows of many) w.queueWorld(rows);
+    w.flushWorlds();
+    expect(host.memory.log(DRAWABLE.id)[0]).toBe(601);
+    expect(worldOf(host, two.handles[0]!)).toEqual([...matrix(2)]);
+    expect(worldOf(host, many[0]!.handles[0]!)).toEqual([...matrix(100)]);
+    expect(worldOf(host, many[599]!.handles[0]!)).toEqual([...matrix(699)]);
+    host.plan();
+    expect(host.diagnostics().staleWrites).toBe(0);
   });
 });
 

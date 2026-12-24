@@ -17,8 +17,10 @@
  * `CoreHost.plan`), and only then. `frame_begin` copies `world` to `prev_world` for the rows the last plan read, so a
  * matrix written before it would be taken for the frame before's and the row's motion would be lost; and it is the
  * call that sizes the tables, so a row made before it may have nowhere to go. The renderer moves its meshes earlier,
- * while the World is synced. So a moved renderer is **queued** ({@link MeshWriter.queueWorld}: one store and, the
- * first time in a frame, one push) and its rows are written when the window opens ({@link MeshWriter.flushWorlds}).
+ * while the World is synced. So a moved renderer is **queued** ({@link MeshWriter.queueWorld}): its rows' handles
+ * and its matrix are copied, while the renderer has them at hand, into two arrays this writer keeps, one entry a row
+ * after another, and written when the window opens ({@link MeshWriter.flushWorlds}): one pass over those two arrays
+ * and the table, which follows no pointer to any renderer.
  *
  * **Matrices** are 16 `f32`, column-major, translation in elements 12 to 14, in the renderer's left-handed space
  * (+Y up, +Z forward), relative to the frame's render origin: the format the renderer's instance buffers take.
@@ -62,15 +64,21 @@ interface Hidden {
 
 /**
  * The drawable rows that share one world matrix (a renderer's model meshes), for {@link MeshWriter.queueWorld}. The
- * renderer keeps one for each renderer and fills it; the writer only sets `queued`.
+ * renderer keeps one for each renderer and fills `handles` and `matrix`; `queue` and `at` are the writer's (start
+ * them at 0). One writer's: a renderer whose rows go to another core's writer gets a new one.
  */
 export interface MovedRows {
-  /** The rows' handles (0: a row not made yet, which is skipped). */
+  /**
+   * The rows' handles (0: a row not made yet, which is skipped). The queue copies them: between {@link
+   * MeshWriter.queueWorld} and the next {@link MeshWriter.flushWorlds} the list is not changed, and a row made after
+   * the flush is given its matrix by `setWorld`. Rows freed while queued: {@link MeshWriter.unqueueWorld} first.
+   */
   readonly handles: number[];
   /** The matrix they all take: 16 floats. Null: nothing to write. */
   matrix: Float32Array | null;
-  /** In the writer's queue, to be written when the window opens. */
-  queued: boolean;
+  /** The writer's: the queue these rows were last put in (0: none yet), and where in it. */
+  queue: number;
+  at: number;
 }
 
 /** See the file's header. */
@@ -79,8 +87,16 @@ export class MeshWriter {
   private logRows = 0;
   /** Writes skipped for a stale handle since `takeStale` last read them, by table id. */
   private readonly stale = new Uint32Array(6);
-  /** The renderers that moved since the window last opened. */
-  private readonly moved: MovedRows[] = [];
+  /**
+   * The rows that moved since the window last opened: `queued` of them, row `i`'s handle in `queuedHandles[i]` and
+   * its matrix in the 16 floats of `queuedWorlds` from `i × 16`. `queue` numbers the queues: it grows each time one
+   * is written or dropped, so a renderer's `MovedRows.queue` says whether it is in this one without anything having
+   * to visit the renderers when the queue empties.
+   */
+  private queuedHandles = new Uint32Array(256);
+  private queuedWorlds = new Float32Array(256 * 16);
+  private queued = 0;
+  private queue = 1;
 
   // The drawable's columns this writer writes, and its hidden two.
   private dirty: Uint8Array = new Uint8Array(0);
@@ -139,38 +155,80 @@ export class MeshWriter {
   }
 
   /**
-   * A renderer moved: its rows take `rows.matrix` when the write window next opens ({@link flushWorlds}). Call it as
-   * often as the renderer moves; it is queued once. Allocates nothing once the queue has grown to the most renderers
-   * that move in a frame.
+   * A renderer moved: its rows take `rows.matrix`, as it is now, when the write window next opens
+   * ({@link flushWorlds}). Call it as often as the renderer moves: it has one place in the queue, and its last matrix
+   * is the one written. Allocates nothing once the queue has grown to the most rows that move in a frame.
    */
   queueWorld(rows: MovedRows): void {
-    if (rows.queued) return;
-    rows.queued = true;
-    this.moved.push(rows);
+    const m = rows.matrix;
+    const handles = rows.handles;
+    const n = handles.length;
+    if (m === null || n === 0) return;
+    let at = rows.at;
+    if (rows.queue !== this.queue) {
+      rows.queue = this.queue;
+      rows.at = at = this.queued;
+      if (at + n > this.queuedHandles.length) this.growQueue(at + n);
+      this.queued = at + n;
+      const queuedHandles = this.queuedHandles;
+      for (let h = 0; h < n; h++) queuedHandles[at + h] = handles[h]!;
+    }
+    const worlds = this.queuedWorlds;
+    for (let h = 0, to = at << 4; h < n; h++, to += 16) {
+      worlds[to] = m[0]!;
+      worlds[to + 1] = m[1]!;
+      worlds[to + 2] = m[2]!;
+      worlds[to + 3] = m[3]!;
+      worlds[to + 4] = m[4]!;
+      worlds[to + 5] = m[5]!;
+      worlds[to + 6] = m[6]!;
+      worlds[to + 7] = m[7]!;
+      worlds[to + 8] = m[8]!;
+      worlds[to + 9] = m[9]!;
+      worlds[to + 10] = m[10]!;
+      worlds[to + 11] = m[11]!;
+      worlds[to + 12] = m[12]!;
+      worlds[to + 13] = m[13]!;
+      worlds[to + 14] = m[14]!;
+      worlds[to + 15] = m[15]!;
+    }
+  }
+
+  /** Takes a renderer's rows out of the queue, if they are in it: they are being freed. */
+  unqueueWorld(rows: MovedRows): void {
+    if (rows.queue !== this.queue) return;
+    rows.queue = 0;
+    const end = Math.min(rows.at + rows.handles.length, this.queued);
+    for (let i = rows.at; i < end; i++) this.queuedHandles[i] = 0;
   }
 
   /**
-   * Writes the matrices of the renderers queued since the last call ({@link queueWorld}), each into every row of
-   * its `handles`, and empties the queue. For the write window: between `frame_begin` and `plan`.
+   * Writes the matrices queued since the last call ({@link queueWorld}), each into its row, in the order the rows
+   * were first queued, and empties the queue. For the write window: between `frame_begin` and `plan`, and before
+   * anything in it changes a queued renderer's rows.
    */
   flushWorlds(): void {
-    const moved = this.moved;
-    for (let i = 0; i < moved.length; i++) {
-      const rows = moved[i]!;
-      rows.queued = false;
-      const m = rows.matrix;
-      if (m === null) continue;
-      const handles = rows.handles;
-      for (let h = 0; h < handles.length; h++) this.setWorld(handles[h]!, m, 0);
-    }
-    moved.length = 0;
+    const n = this.queued;
+    if (n === 0) return;
+    const handles = this.queuedHandles, worlds = this.queuedWorlds;
+    for (let i = 0; i < n; i++) this.setWorld(handles[i]!, worlds, i << 4);
+    this.queued = 0;
+    this.queue++;
   }
 
   /** Forgets the queue without writing it: the rows it names are another core's. */
   dropWorlds(): void {
-    const moved = this.moved;
-    for (let i = 0; i < moved.length; i++) moved[i]!.queued = false;
-    moved.length = 0;
+    this.queued = 0;
+    this.queue++;
+  }
+
+  private growQueue(rows: number): void {
+    const capacity = Math.max(rows, this.queuedHandles.length * 2);
+    const handles = new Uint32Array(capacity), worlds = new Float32Array(capacity * 16);
+    handles.set(this.queuedHandles.subarray(0, this.queued));
+    worlds.set(this.queuedWorlds.subarray(0, this.queued * 16));
+    this.queuedHandles = handles;
+    this.queuedWorlds = worlds;
   }
 
   /**

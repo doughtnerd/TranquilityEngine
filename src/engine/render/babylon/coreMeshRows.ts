@@ -35,8 +35,10 @@
  *
  * **Why a queue.** Rows are written in the core's write window, between `frame_begin` and `plan`
  * (`core/MeshWriter.ts` says why it cannot be earlier); the mesh feature moves and changes renderers before it,
- * while the World is synced. So a moved renderer is queued in the writer (`MeshWriter.queueWorld`) and a changed one
- * here, each once, and `write` writes them in the frame. A renderer that did not change costs nothing.
+ * while the World is synced. So a moved renderer is queued in the writer (`MeshWriter.queueWorld`, which copies its
+ * rows' handles and its matrix into two arrays of its own, so the frame's write of them follows no pointer to a
+ * renderer) and a changed one here, each once, and `write` writes them in the frame: the moved ones first, then the
+ * changed ones, whose new rows take their matrix as they are made. A renderer that did not change costs nothing.
  *
  * `MIRRORED` is not written here: the core derives it from the matrix.
  */
@@ -345,7 +347,7 @@ export class CoreMeshRows {
     if (writer === null) return;
     let s = e.core;
     if (s === null || s.epoch !== this.epoch) {
-      s = e.core = { handles: [], matrix: null, queued: false, epoch: this.epoch, pending: false, count: 0, keys: [], wanted: [], written: [], sortIds: [], flags: [], st: [], slot: -2, owner: -1 };
+      s = e.core = { handles: [], matrix: null, queue: 0, at: 0, epoch: this.epoch, pending: false, count: 0, keys: [], wanted: [], written: [], sortIds: [], flags: [], st: [], slot: -2, owner: -1 };
     }
     s.matrix = e.matrix;
     if (moved) writer.queueWorld(s);
@@ -371,6 +373,7 @@ export class CoreMeshRows {
     if (s === null || host === null || s.epoch !== this.epoch) return;
     s.epoch = -1;
     s.matrix = null;
+    this.writer!.unqueueWorld(s); // a move queued this frame has no row to go to
     for (let i = 0; i < s.handles.length; i++) host.free(DRAWABLE.id, s.handles[i]!);
     for (let i = 0; i < s.wanted.length; i++) if (s.wanted[i]) this.unwant(s.wanted[i]!);
     for (let i = 0; i < s.written.length; i++) if (s.written[i]) this.dropSet(s.written[i]!);
@@ -405,6 +408,9 @@ export class CoreMeshRows {
   write(host: CoreHost): void {
     if (host !== this.host) return; // `prepare` has not seen this host: nothing is counted for it
     const w = host.meshes;
+    // The moved renderers first: the queue holds the rows they had when they moved, which the changed renderers'
+    // writes below may free. A row made below takes its renderer's matrix as it is made.
+    w.flushWorlds();
     this.readMaterials(host, w);
     this.writeMaterials(host, w);
     this.writeMeshes(host, w);
@@ -416,7 +422,6 @@ export class CoreMeshRows {
       if (!this.writeEntry(host, w, e)) pending[kept++] = e;
     }
     pending.length = kept;
-    w.flushWorlds();
   }
 
   /** The host is gone (or, with null, the mesh feature is): every row is forgotten. */
