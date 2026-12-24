@@ -7,8 +7,10 @@ Every brief of [the plan](2026-12-render-core-proof.md) points here. Read this w
 - You work in your own git worktree. Run every command from its root with relative paths. Don't `cd` to an absolute
   path, don't use `git -C`, don't write files with shell heredocs (use the edit tools), and never write under another
   checkout's path.
-- **First command:** check that HEAD is the base commit your brief names, or a descendant. If it isn't, stop and
-  report.
+- **First command:** check that HEAD is the base commit your brief names, or a descendant
+  (`git merge-base --is-ancestor <base> HEAD`). A new worktree is often cut from an older commit: if yours is, and it
+  has no commits of your own, run `git checkout -B <your branch> <base>` and go on. Stop and report only if it has
+  commits you didn't expect.
 - Commit early and often on your own branch; work-in-progress commits are fine. Uncommitted work is lost if the
   session restarts. Never push. Never commit to another branch. Never use bare `git stash`.
 - Commit messages say what changed and why, end with `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`, and

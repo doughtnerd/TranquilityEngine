@@ -117,4 +117,6 @@ Wave 0 is complete.
   shows 14 svelte errors until `npx patch-package` is run.
 - **Not verified:** anything on a GPU; "plan allocates nothing" in wasm is checked only as no memory growth (the
   host's counting-allocator test is the strict one).
-
+- **Lesson, now in the ground rules:** both of wave 2's first two worktrees were cut from an older commit
+  (`af6b14e42`), and both leads stopped at the base check as briefed, costing a round trip. A lead now moves its
+  empty branch to the base itself.
