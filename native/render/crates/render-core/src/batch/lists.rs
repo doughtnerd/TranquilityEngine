@@ -1,7 +1,12 @@
 //! The list rules (`proof-layouts.md` section 3.2, after `prepareViews` in `meshes.ts` and `MeshBatches.add`): which
-//! instances a pass draws, each with its batch row, its place in the batch's order and its fade value. One walk over
-//! the drawable table's hot columns a pass; what it lists goes to a [`Sink`], 16 bytes an instance, and the rows
-//! themselves are not touched again until the streams are written.
+//! instances a pass draws, each with its batch row, its place in the batch's order and its fade value.
+//!
+//! **One rule, two readers.** [`view_row`] and [`casters_row`] say what one row lists in a pass for one set of view
+//! inputs: at most two instances, the two copies of a crossfade ([`Shown`]). The walk ([`view_pass`],
+//! [`casters_pass`]) asks them for every row of the drawable table's hot columns and puts what they list in a
+//! [`Sink`], 16 bytes an instance; the rows themselves are not touched again until the streams are written. The
+//! frame that only changes view inputs (`delta.rs`) asks them for the rows whose inputs changed, once with last
+//! frame's inputs and once with this frame's, and so lists exactly what the walk would.
 //!
 //! The rules are written out in the parent module's documentation. Nothing here does arithmetic on a value that is
 //! published but the outgoing copy's fade, `max(-f, 0)`, which is one negation and one comparison of 32-bit floats:
@@ -15,7 +20,7 @@ use render_abi::tables::{batch_flags, pass_flags};
 const NONE: u8 = 255;
 
 /// The flags of a row a pass can draw.
-const DRAWN: u16 = drawable_flags::LIVE | drawable_flags::VISIBLE;
+pub(super) const DRAWN: u16 = drawable_flags::LIVE | drawable_flags::VISIBLE;
 
 /// The flags of a row the casters pass can draw.
 const CASTS: u16 = DRAWN | drawable_flags::CAST_SHADOW;
@@ -25,8 +30,8 @@ const CASTS: u16 = DRAWN | drawable_flags::CAST_SHADOW;
 /// row's incoming copy comes before its outgoing one.
 pub(super) const OUTGOING: u32 = 1;
 
-/// One listed instance, as the walk found it: 16 bytes.
-#[derive(Clone, Copy, Debug, Default)]
+/// One listed instance, as the walk found it: 16 bytes. In order by batch row, then as a range has its instances.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(C)]
 pub(super) struct Listed {
     pub batch: u32,
@@ -65,6 +70,37 @@ impl Columns<'_> {
         }
         self.fade_batch.get(batch as usize).copied().unwrap_or(0)
     }
+
+    /// `batch` as a batch that lists: 0 (none) for a row the table does not have.
+    #[inline]
+    fn listing(&self, batch: u32) -> u32 {
+        if (batch as usize) < self.batch_flags.len() {
+            batch
+        } else {
+            0
+        }
+    }
+}
+
+/// One slot of a view's inputs.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Inputs {
+    pub level: u8,
+    pub hidden: u8,
+    pub from: u8,
+    pub caster: u8,
+    pub fade: f32,
+}
+
+impl Inputs {
+    /// What a row without a slot reads, and every row of a pass whose view has no block.
+    const NO_SLOT: Inputs = Inputs {
+        level: 0,
+        hidden: 0,
+        from: NONE,
+        caster: 0,
+        fade: 0.0,
+    };
 }
 
 /// One view's block of the view inputs, by visibility slot. Empty for a pass whose view has no block: every row
@@ -78,6 +114,40 @@ pub(super) struct Block<'a> {
     pub fade: &'a [f32],
 }
 
+impl<'a> Block<'a> {
+    /// View `view`'s block of inputs that hold `vis_slots` slots a view, one view's after another's; empty for a
+    /// view they do not hold.
+    pub fn view(&self, view: usize, vis_slots: usize) -> Block<'a> {
+        let at = view * vis_slots..(view + 1) * vis_slots;
+        if at.end > self.levels.len() {
+            return Block::default();
+        }
+        Block {
+            levels: &self.levels[at.clone()],
+            hidden: &self.hidden[at.clone()],
+            fade_levels: &self.fade_levels[at.clone()],
+            caster_levels: &self.caster_levels[at.clone()],
+            fade: &self.fade[at],
+        }
+    }
+
+    /// The inputs of the row whose visibility slot is `slot`.
+    #[inline]
+    pub fn at(&self, slot: usize) -> Inputs {
+        if slot < self.levels.len() {
+            Inputs {
+                level: self.levels[slot],
+                hidden: self.hidden[slot],
+                from: self.fade_levels[slot],
+                caster: self.caster_levels[slot],
+                fade: self.fade[slot],
+            }
+        } else {
+            Inputs::NO_SLOT
+        }
+    }
+}
+
 /// A pass row as the rules read it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct PassRow {
@@ -87,6 +157,40 @@ pub(super) struct PassRow {
     pub view: u16,
     /// `layer_mask_lo` and `layer_mask_hi` as one mask.
     pub layers: u32,
+}
+
+/// What one row lists in one pass: its incoming copy (or its only instance) and the outgoing copy of a crossfade,
+/// each a batch row (0: none) and a fade value. A batch row the table does not have is none here.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Shown {
+    pub batch: [u32; 2],
+    pub fade: [f32; 2],
+}
+
+impl Shown {
+    /// The row lists nothing.
+    const NOTHING: Shown = Shown {
+        batch: [0; 2],
+        fade: [0.0; 2],
+    };
+
+    /// One instance, without a fade.
+    #[inline]
+    fn whole(columns: &Columns, batch: u32) -> Shown {
+        Shown {
+            batch: [columns.listing(batch), 0],
+            fade: [0.0; 2],
+        }
+    }
+
+    /// The two copies of a crossfade, each in its batch (either may be none).
+    #[inline]
+    fn fading(columns: &Columns, into: u32, fade: f32, out: u32, gone: f32) -> Shown {
+        Shown {
+            batch: [columns.listing(into), columns.listing(out)],
+            fade: [fade, gone],
+        }
+    }
 }
 
 /// Where a pass's walk puts what it lists.
@@ -109,8 +213,7 @@ pub(super) struct Sink<'a> {
 }
 
 impl Sink<'_> {
-    /// Lists one instance of drawable row `row` in batch row `batch`. The null batch, and a batch row the table does
-    /// not have, list nothing.
+    /// Lists one instance of drawable row `row` in batch row `batch`. The null batch lists nothing.
     #[inline]
     fn push(&mut self, batch: u32, sort_id: u32, row: usize, fade: f32, outgoing: u32) {
         if batch == 0 {
@@ -140,6 +243,13 @@ impl Sink<'_> {
         };
         self.marks[batch as usize] |= stale;
     }
+
+    /// Lists what `shown` says of drawable row `row`: the incoming copy, then the outgoing one.
+    #[inline]
+    fn list(&mut self, shown: &Shown, sort_id: u32, row: usize) {
+        self.push(shown.batch[0], sort_id, row, shown.fade[0], 0);
+        self.push(shown.batch[1], sort_id, row, shown.fade[1], OUTGOING);
+    }
 }
 
 /// The outgoing copy's fade value for the incoming one's (`outgoingOf` in `visibility/select.ts`): `max(-f, 0)`.
@@ -163,115 +273,137 @@ fn batch_at(batches: &[u32; 8], level: u8) -> u32 {
     }
 }
 
-/// A view pass (kind 0): rule 1.
-pub(super) fn view_pass(columns: &Columns, block: &Block, pass: &PassRow, sink: &mut Sink) {
-    let seen_only = pass.flags & pass_flags::SEEN_ONLY != 0;
-    let clusters = pass.flags & pass_flags::CLUSTERS != 0;
-    let slots = block.levels.len();
-    for row in 1..columns.flags.len() {
-        let flags = columns.flags[row];
-        if flags & DRAWN != DRAWN || columns.layer_mask[row] & pass.layers == 0 {
-            continue;
-        }
-        let slot = columns.vis_slot[row] as usize;
-        let (level, hidden, from, fade) = if slot < slots {
-            (
-                block.levels[slot],
-                block.hidden[slot],
-                block.fade_levels[slot],
-                block.fade[slot],
-            )
-        } else {
-            (0, 0, NONE, 0.0)
-        };
-        let batches = &columns.level_batch[row];
-        let sort_id = columns.sort_id[row];
-        let into = batch_at(batches, level);
+/// What drawable row `row` lists in the view pass `pass` (kind 0) with the inputs `inputs`: rule 1. (Always in line:
+/// the walk calls it for every row of every pass, and a call there costs half as much again as the rule.)
+#[inline(always)]
+fn view_row(columns: &Columns, pass: &PassRow, row: usize, inputs: Inputs) -> Shown {
+    let flags = columns.flags[row];
+    if flags & DRAWN != DRAWN || columns.layer_mask[row] & pass.layers == 0 {
+        return Shown::NOTHING;
+    }
+    let Inputs {
+        level,
+        hidden,
+        from,
+        fade,
+        ..
+    } = inputs;
+    let batches = &columns.level_batch[row];
+    let into = batch_at(batches, level);
 
-        // Not seen: only a pass the GPU culls keeps it, in its level's batch, whole.
-        if hidden != 0 {
-            if !seen_only && columns.flags_of(into) & batch_flags::GPU_CULLED != 0 {
-                sink.push(into, sort_id, row, 0.0, 0);
-            }
-            continue;
+    // Not seen: only a pass the GPU culls keeps it, in its level's batch, whole.
+    if hidden != 0 {
+        if pass.flags & pass_flags::SEEN_ONLY == 0
+            && columns.flags_of(into) & batch_flags::GPU_CULLED != 0
+        {
+            return Shown::whole(columns, into);
         }
-        // The outgoing level only counts while the view fades the row.
-        let out = if fade != 0.0 {
-            batch_at(batches, from)
+        return Shown::NOTHING;
+    }
+    // The outgoing level only counts while the view fades the row.
+    let out = if fade != 0.0 {
+        batch_at(batches, from)
+    } else {
+        0
+    };
+    // Clusters: a clustered row's clusters draw instead of its mesh levels; its impostor is still an instance.
+    if pass.flags & pass_flags::CLUSTERS != 0 && flags & drawable_flags::CLUSTERED != 0 {
+        let shown = if level != NONE {
+            into
+        } else if fade != 0.0 && from != NONE {
+            out
         } else {
-            0
+            return Shown::NOTHING;
         };
-        // Clusters: a clustered row's clusters draw instead of its mesh levels; its impostor is still an instance.
-        if clusters && flags & drawable_flags::CLUSTERED != 0 {
-            let shown = if level != NONE {
-                into
-            } else if fade != 0.0 && from != NONE {
-                out
-            } else {
-                continue;
-            };
-            // (a level with no batch is not a mesh level: nothing stands for it, and the rules below list nothing)
-            if shown != 0 && columns.flags_of(shown) & batch_flags::IMPOSTOR == 0 {
-                continue;
-            }
+        // (a level with no batch is not a mesh level: nothing stands for it, and the rules below list nothing)
+        if shown != 0 && columns.flags_of(shown) & batch_flags::IMPOSTOR == 0 {
+            return Shown::NOTHING;
         }
-        // Steady, or the same batch both ways: one instance, whole.
-        if fade == 0.0 || into == out {
-            sink.push(into, sort_id, row, 0.0, 0);
-            continue;
-        }
-        // Fading between two batches (either may be none: a fade from or to a culled level). Each copy is in its
-        // batch's fading twin with its own value; a row that cannot fade shows the level that shows more.
-        let gone = outgoing_of(fade);
-        let (into_twin, out_twin) = (columns.twin_of(into), columns.twin_of(out));
-        let fades = flags & drawable_flags::FADE != 0
-            && (into == 0 || into_twin != 0)
-            && (out == 0 || out_twin != 0);
-        if fades {
-            sink.push(into_twin, sort_id, row, fade, 0);
-            sink.push(out_twin, sort_id, row, gone, OUTGOING);
-        } else {
-            let shown = if gone < 0.5 { out } else { into };
-            sink.push(shown, sort_id, row, 0.0, 0);
-        }
+    }
+    // Steady, or the same batch both ways: one instance, whole.
+    if fade == 0.0 || into == out {
+        return Shown::whole(columns, into);
+    }
+    // Fading between two batches (either may be none: a fade from or to a culled level). Each copy is in its
+    // batch's fading twin with its own value; a row that cannot fade shows the level that shows more.
+    let gone = outgoing_of(fade);
+    let (into_twin, out_twin) = (columns.twin_of(into), columns.twin_of(out));
+    let fades = flags & drawable_flags::FADE != 0
+        && (into == 0 || into_twin != 0)
+        && (out == 0 || out_twin != 0);
+    if fades {
+        Shown::fading(columns, into_twin, fade, out_twin, gone)
+    } else {
+        Shown::whole(columns, if gone < 0.5 { out } else { into })
     }
 }
 
-/// The casters pass (kind 1): rule 2.
-pub(super) fn casters_pass(columns: &Columns, block: &Block, sink: &mut Sink) {
-    let slots = block.levels.len();
+/// What drawable row `row` lists in the casters pass (kind 1) with the inputs `inputs`: rule 2.
+#[inline(always)]
+fn casters_row(columns: &Columns, row: usize, inputs: Inputs) -> Shown {
+    let flags = columns.flags[row];
+    if flags & CASTS != CASTS {
+        return Shown::NOTHING;
+    }
+    let Inputs {
+        level,
+        from,
+        fade,
+        caster,
+        ..
+    } = inputs;
+    if caster == NONE {
+        return Shown::NOTHING;
+    }
+    let batches = &columns.caster_batch[row];
+    // While the pass's view fades the row between two levels that cast with different batches, both cast, each
+    // with the view's value, so the shadow is dithered as the row is on screen.
+    if fade != 0.0 && level != NONE && from != NONE && flags & drawable_flags::FADE != 0 {
+        let (into, out) = (batch_at(batches, level), batch_at(batches, from));
+        let (into_twin, out_twin) = (columns.twin_of(into), columns.twin_of(out));
+        if into != out && into_twin != 0 && out_twin != 0 {
+            return Shown::fading(columns, into_twin, fade, out_twin, outgoing_of(fade));
+        }
+    }
+    Shown::whole(columns, batch_at(batches, caster))
+}
+
+/// What drawable row `row` lists in `pass`, a view pass or the casters pass, with the inputs `inputs`.
+#[inline(never)]
+pub(super) fn row_of(
+    columns: &Columns,
+    pass: &PassRow,
+    casters: bool,
+    row: usize,
+    inputs: Inputs,
+) -> Shown {
+    if casters {
+        casters_row(columns, row, inputs)
+    } else {
+        view_row(columns, pass, row, inputs)
+    }
+}
+
+/// A view pass (kind 0): rule 1, for every row.
+pub(super) fn view_pass(columns: &Columns, block: &Block, pass: &PassRow, sink: &mut Sink) {
     for row in 1..columns.flags.len() {
-        let flags = columns.flags[row];
-        if flags & CASTS != CASTS {
+        if columns.flags[row] & DRAWN != DRAWN {
             continue;
         }
-        let slot = columns.vis_slot[row] as usize;
-        let (level, from, fade, caster) = if slot < slots {
-            (
-                block.levels[slot],
-                block.fade_levels[slot],
-                block.fade[slot],
-                block.caster_levels[slot],
-            )
-        } else {
-            (0, NONE, 0.0, 0)
-        };
-        if caster == NONE {
+        let inputs = block.at(columns.vis_slot[row] as usize);
+        let shown = view_row(columns, pass, row, inputs);
+        sink.list(&shown, columns.sort_id[row], row);
+    }
+}
+
+/// The casters pass (kind 1): rule 2, for every row.
+pub(super) fn casters_pass(columns: &Columns, block: &Block, sink: &mut Sink) {
+    for row in 1..columns.flags.len() {
+        if columns.flags[row] & CASTS != CASTS {
             continue;
         }
-        let batches = &columns.caster_batch[row];
-        let sort_id = columns.sort_id[row];
-        // While the pass's view fades the row between two levels that cast with different batches, both cast, each
-        // with the view's value, so the shadow is dithered as the row is on screen.
-        if fade != 0.0 && level != NONE && from != NONE && flags & drawable_flags::FADE != 0 {
-            let (into, out) = (batch_at(batches, level), batch_at(batches, from));
-            let (into_twin, out_twin) = (columns.twin_of(into), columns.twin_of(out));
-            if into != out && into_twin != 0 && out_twin != 0 {
-                sink.push(into_twin, sort_id, row, fade, 0);
-                sink.push(out_twin, sort_id, row, outgoing_of(fade), OUTGOING);
-                continue;
-            }
-        }
-        sink.push(batch_at(batches, caster), sort_id, row, 0.0, 0);
+        let inputs = block.at(columns.vis_slot[row] as usize);
+        let shown = casters_row(columns, row, inputs);
+        sink.list(&shown, columns.sort_id[row], row);
     }
 }

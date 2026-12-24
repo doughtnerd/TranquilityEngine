@@ -21,6 +21,13 @@
  * - **crossfades only**: no row written; the crossfading rows' values change, as they do every frame of a fade.
  * - **1 % moved**, **100 % moved**: that share of the rows gets another matrix (spread evenly over the table), with
  *   the crossfades running.
+ * - **camera 0.5 %**, **2 %**, **10 %**: a moving camera. No row is written; in every view that share of the slots has
+ *   other inputs than the frame before (half of them changed this frame, half put back to what they were): of the
+ *   changed ones a quarter are seen or hidden anew, a quarter draw another level, and half start or go on with a
+ *   crossfade to another level.
+ *
+ * Every frame is flagged `extraction`, as `CoreHost` flags it with the switch on: nothing reads `vis_mask` on such a
+ * frame, so the cull stage does not run its loop and its column reads about 0 (`cull.bench.ts` times the loop).
  *
  * The figures are the plan summary's own stage timers (`stageUs`: lists, streams), which count whole microseconds, so
  * each is the mean of the middle half of the frames; `plan` is the time around the whole call (the median), with the
@@ -33,30 +40,33 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, test } from "vitest";
-import { BATCH, BATCH_FLAGS, CAPACITIES, checkAbiVersion, CORE_CONFIG, DRAWABLE, DRAWABLE_FLAGS, FRAME_SETTINGS, INSTANCE, makeViews, PASS, PASS_FLAGS, PASS_KIND_CASTERS, PASS_KIND_VIEW, PASS_RANGE, PLAN_SUMMARY, RANGE_FLAGS, STATUS_OK, VIEW_INPUTS, WIRE_HEADER, type TableShape, type TableViews } from "./abi";
+import { BATCH, BATCH_FLAGS, CAPACITIES, checkAbiVersion, CORE_CONFIG, DRAWABLE, DRAWABLE_FLAGS, FRAME_FLAGS, FRAME_SETTINGS, INSTANCE, makeViews, PASS, PASS_FLAGS, PASS_KIND_CASTERS, PASS_KIND_VIEW, PASS_RANGE, PLAN_SUMMARY, RANGE_FLAGS, STATUS_OK, VIEW_INPUTS, WIRE_HEADER, type TableShape, type TableViews } from "./abi";
 
 type Glue = typeof import("./wasm/myco_render.js");
 type Raw = import("./wasm/myco_render.js").InitOutput;
 
 /** 20,000 is the design's estimate of Night City's drawables (`architecture.md` section 8). */
-const SIZES = [20_000];
+const SIZES = [20_000, 50_000];
 /** Passes: the view passes, then the casters'. */
-const PASSES = [2, 5];
+const PASSES = [2, 5, 8];
 const GROUPS = 64;
 const LEVELS = 4;
 const FRAMES = 201;
 const WARM_UP = 20;
 const KINDS = [
-  { name: "nothing new", share: 0, fading: false },
-  { name: "crossfades only", share: 0, fading: true },
-  { name: "1 % moved", share: 0.01, fading: true },
-  { name: "100 % moved", share: 1, fading: true },
+  { name: "nothing new", share: 0, fading: false, camera: 0 },
+  { name: "crossfades only", share: 0, fading: true, camera: 0 },
+  { name: "1 % moved", share: 0.01, fading: true, camera: 0 },
+  { name: "100 % moved", share: 1, fading: true, camera: 0 },
+  { name: "camera 0.5 %", share: 0, fading: false, camera: 0.005 },
+  { name: "camera 2 %", share: 0, fading: false, camera: 0.02 },
+  { name: "camera 10 %", share: 0, fading: false, camera: 0.1 },
 ] as const;
 
 /** A handle's row: its low 22 bits (`proof-layouts.md` section 1.1). */
 const INDEX_MASK = (1 << 22) - 1;
 /** The plan summary's stage timers, by index. */
-const LISTS = 3, STREAMS = 4;
+const CULL = 2, LISTS = 3, STREAMS = 4;
 
 const ARMS = [
   { name: "simd", dir: new URL("./wasm/", import.meta.url) },
@@ -140,6 +150,8 @@ class Arm {
     data.setUint32(settings + FRAME_SETTINGS.fields.frame.offset, ++this.frame, true);
     data.setUint16(settings + FRAME_SETTINGS.fields.viewCount.offset, views, true);
     data.setUint16(settings + FRAME_SETTINGS.fields.passCount.offset, passes, true);
+    // the switch on, as check 1 runs it: the adapter draws from the lists, and nothing reads `vis_mask`
+    data.setUint32(settings + FRAME_SETTINGS.fields.flags.offset, FRAME_FLAGS.EXTRACTION, true);
     if (raw.frame_begin(capacities, settings) !== STATUS_OK) throw new Error(`${this.name}: the core refused the frame`);
     // frame_begin may have moved the memory or a table: the views are taken again when it did.
     if (raw.memory.buffer !== this.buffer || !this.drawable || this.drawable.world.byteOffset !== raw.table_column_ptr(DRAWABLE.id, WORLD) >>> 0) {
@@ -216,6 +228,16 @@ class Arm {
     inputs.fadeLevels.set(fadeLevels, at);
     inputs.casterLevels.set(levels, at);
     inputs.fade.set(fade, at);
+  }
+
+  /** One slot of a view's block. */
+  slot(view: number, slot: number, level: number, hidden: number, fadeLevel: number, fade: number): void {
+    const inputs = this.inputs!, at = view * this.slots + slot;
+    inputs.levels[at] = level;
+    inputs.casterLevels[at] = level;
+    inputs.hidden[at] = hidden;
+    inputs.fadeLevels[at] = fadeLevel;
+    inputs.fade[at] = fade;
   }
 
   /** The crossfading slots' values of a view, as a frame of a fade changes them. */
@@ -300,8 +322,8 @@ afterAll(() => {
       "",
       "Times in microseconds a frame: the plan summary's stage timers (lists, streams), and the time around `plan`.",
       "",
-      "| rows | passes | frame | ranges (changed) | instances | lists simd | scalar | streams simd | scalar | plan simd | scalar |",
-      "|---|---|---|---|---|---|---|---|---|---|---|",
+      "| rows | passes | frame | ranges (changed) | instances | cull simd | scalar | lists simd | scalar | streams simd | scalar | plan simd | scalar |",
+      "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
       ...lines,
       "",
       ...notes,
@@ -343,6 +365,21 @@ for (const n of SIZES) {
       return { levels, hidden, fadeLevels, fade, fading: Uint32Array.from(fading) };
     });
 
+    // The camera frames: the order the slots are taken in, and what a taken slot's inputs become.
+    const order = Uint32Array.from({ length: n }, (_, i) => i);
+    for (let i = n - 1; i > 0; i--) {
+      const j = Math.floor(next() * (i + 1)), t = order[i]!;
+      order[i] = order[j]!;
+      order[j] = t;
+    }
+    const base = (arm: Arm, v: number, i: number): void => arm.slot(v, i, inputs[v]!.levels[i]!, inputs[v]!.hidden[i]!, inputs[v]!.fadeLevels[i]!, inputs[v]!.fade[i]!);
+    const take = (arm: Arm, v: number, i: number, how: number): void => {
+      const level = inputs[v]!.levels[i]!, hidden = inputs[v]!.hidden[i]!, other = (level + 1) % LEVELS;
+      if (how === 0) arm.slot(v, i, level, hidden ^ 1, inputs[v]!.fadeLevels[i]!, inputs[v]!.fade[i]!);
+      else if (how === 1) arm.slot(v, i, other, hidden, inputs[v]!.fadeLevels[i]!, inputs[v]!.fade[i]!);
+      else arm.slot(v, i, other, hidden, level, how === 2 ? -0.75 : 0.25);
+    };
+
     let compared = 0, different = 0;
     for (const passes of PASSES) {
       for (const arm of arms) {
@@ -355,7 +392,10 @@ for (const n of SIZES) {
       }
       for (const kind of KINDS) {
         const step = kind.share > 0 ? Math.round(1 / kind.share) : 0;
-        const core = arms.map(() => ({ lists: [] as number[], streams: [] as number[], wall: [] as number[] }));
+        const core = arms.map(() => ({ cull: [] as number[], lists: [] as number[], streams: [] as number[], wall: [] as number[] }));
+        // every kind starts from the same inputs
+        for (const arm of arms) for (let v = 0; v < passes - 1; v++) arm.view(v, inputs[v]!.levels, inputs[v]!.hidden, inputs[v]!.fadeLevels, inputs[v]!.fade);
+        const half = Math.round((kind.camera * n) / 2);
         const none: number[] = [];
         let counts = { ranges: 0, instances: 0 }, changed = 0;
         for (let frame = 0; frame < FRAMES + WARM_UP; frame++) {
@@ -366,15 +406,24 @@ for (const n of SIZES) {
             arm.passes(passes);
             if (kind.fading) for (let v = 0; v < passes - 1; v++) arm.fades(v, inputs[v]!.fading, value);
             if (step) for (let i = 0; i < n; i += step) arm.move(i, worlds);
+            if (half) {
+              for (let v = 0; v < passes - 1; v++) {
+                // the slots the frame before took are put back, and the next ones taken (each view its own)
+                const before = ((frame + n - 1) * half + v * 977) % n, now = (frame * half + v * 977) % n;
+                if (frame > 0) for (let k = 0; k < half; k++) base(arm, v, order[(before + k) % n]!);
+                for (let k = 0; k < half; k++) take(arm, v, order[(now + k) % n]!, k & 3);
+              }
+            }
             const start = performance.now();
             const summary = arm.plan();
             const wall = performance.now() - start;
-            return { summary, lists: arm.stage(summary, LISTS), streams: arm.stage(summary, STREAMS), wall };
+            return { summary, cull: arm.stage(summary, CULL), lists: arm.stage(summary, LISTS), streams: arm.stage(summary, STREAMS), wall };
           });
           const start = performance.now();
           none.push(performance.now() - start);
           if (frame < WARM_UP) continue;
           taken.forEach((t, a) => {
+            core[a]!.cull.push(t.cull);
             core[a]!.lists.push(t.lists);
             core[a]!.streams.push(t.streams);
             core[a]!.wall.push(t.wall);
@@ -389,13 +438,13 @@ for (const n of SIZES) {
           }
         }
         const timer = median(none);
-        const of = (arm: Arm | undefined): { lists: number; streams: number; wall: number } | null => {
+        const of = (arm: Arm | undefined): { cull: number; lists: number; streams: number; wall: number } | null => {
           const at = arm ? arms.indexOf(arm) : -1;
-          return at < 0 ? null : { lists: middleMean(core[at]!.lists), streams: middleMean(core[at]!.streams), wall: Math.max(0, median(core[at]!.wall) - timer) * 1000 };
+          return at < 0 ? null : { cull: middleMean(core[at]!.cull), lists: middleMean(core[at]!.lists), streams: middleMean(core[at]!.streams), wall: Math.max(0, median(core[at]!.wall) - timer) * 1000 };
         };
         const s = of(simd), c = of(scalar);
         const f = (value: number | undefined): string => (value === undefined ? "-" : value >= 100 ? value.toFixed(0) : value.toFixed(1));
-        lines.push(`| ${n} | ${passes} | ${kind.name} | ${counts.ranges} (${changed}) | ${counts.instances} | ${f(s?.lists)} | ${f(c?.lists)} | ${f(s?.streams)} | ${f(c?.streams)} | ${f(s?.wall)} | ${f(c?.wall)} |`);
+        lines.push(`| ${n} | ${passes} | ${kind.name} | ${counts.ranges} (${changed}) | ${counts.instances} | ${f(s?.cull)} | ${f(c?.cull)} | ${f(s?.lists)} | ${f(c?.lists)} | ${f(s?.streams)} | ${f(c?.streams)} | ${f(s?.wall)} | ${f(c?.wall)} |`);
       }
       for (const arm of arms) arm.dispose();
     }

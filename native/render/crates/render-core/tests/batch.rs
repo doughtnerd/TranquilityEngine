@@ -13,10 +13,10 @@
 
 mod batch_host;
 
-use batch_host::seeded::Seeded;
+use batch_host::seeded::{assert_model, Seeded};
 use batch_host::{
-    capacities, row, translation, Host, Input, Range, CLUSTERS, DRAWN, FADES, KIND_CASCADE,
-    KIND_CASTERS, KIND_VIEW, NONE, SEEN_ONLY,
+    capacities, row, translation, Host, Input, CLUSTERS, DRAWN, FADES, KIND_CASCADE, KIND_CASTERS,
+    KIND_VIEW, NONE, SEEN_ONLY,
 };
 use render_abi::tables::{batch_flags, drawable_flags, range_flags};
 use render_core::frame_flags;
@@ -737,63 +737,6 @@ fn each_pass_row_has_its_span_and_a_cascade_pass_an_empty_one() {
             assert_eq!(range.pass, pass as u16);
         }
     }
-}
-
-/// Every range of the last plan with its instances, checked against the rules written the slow way. Returns how
-/// many instances were compared.
-fn assert_model(seeded: &mut Seeded, what: &str) -> usize {
-    let mut compared = 0;
-    let ranges = seeded.host.ranges();
-    for pass in 0..seeded.passes.len() {
-        let model = seeded.model(pass);
-        let listed: Vec<&Range> = ranges.iter().filter(|r| r.pass == pass as u16).collect();
-        let batches: Vec<u32> = listed.iter().map(|r| r.batch).collect();
-        let expected: Vec<u32> = model.keys().copied().collect();
-        assert_eq!(batches, expected, "{what}: pass {pass}'s batches");
-        for range in listed {
-            let instances = &model[&range.batch];
-            assert_eq!(
-                range.count as usize,
-                instances.len(),
-                "{what}: pass {pass}, batch {}",
-                range.batch
-            );
-            let flags = seeded.batch_flags[range.batch as usize];
-            for (at, &(_, row, _, fade)) in instances.iter().enumerate() {
-                let entry = range.first + at as u32;
-                let place = format!("{what}: pass {pass}, batch {}, entry {at}", range.batch);
-                assert_eq!(seeded.host.inst_row(entry), row, "{place}");
-                let world: [f32; 16] = batch_host::common::read(
-                    &mut seeded.host.core,
-                    batch_host::DRAWABLE,
-                    render_abi::Drawable::world.index(),
-                    row as usize,
-                );
-                let prev: [f32; 16] = batch_host::common::read(
-                    &mut seeded.host.core,
-                    batch_host::DRAWABLE,
-                    render_abi::Drawable::prev_world.index(),
-                    row as usize,
-                );
-                assert_eq!(seeded.host.inst_world(entry), world, "{place}");
-                assert_eq!(seeded.host.inst_prev(entry), prev, "{place}");
-                if flags & batch_flags::FADE != 0 {
-                    assert_eq!(seeded.host.inst_fade(entry), fade, "{place}");
-                }
-                if flags & batch_flags::LIGHTMAP != 0 {
-                    let params: [f32; 16] = batch_host::common::read(
-                        &mut seeded.host.core,
-                        batch_host::DRAWABLE,
-                        render_abi::Drawable::params.index(),
-                        row as usize,
-                    );
-                    assert_eq!(seeded.host.inst_st(entry), params[..4], "{place}");
-                }
-                compared += 1;
-            }
-        }
-    }
-    compared
 }
 
 #[test]

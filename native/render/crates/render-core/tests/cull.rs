@@ -197,6 +197,69 @@ fn vis_mask_has_a_bit_for_each_view_whose_planes_the_row_is_inside() {
 }
 
 #[test]
+fn a_frame_drawn_from_the_lists_does_not_cull_and_the_next_frame_that_does_is_right() {
+    let mut host = Host::new(capacities(8, 1, 2));
+    host.begin(2);
+    let mesh = host.mesh(cube(0.5));
+    let rows: Vec<u32> = [-6.0, 0.0, 6.0]
+        .into_iter()
+        .map(|x| host.drawable(mesh, translation(x, 0.0, 0.0)))
+        .collect();
+    host.view(0, slab_x(-8.0, 2.0));
+    host.view(1, slab_x(-2.0, 8.0));
+    host.plan();
+    let masks: Vec<u32> = rows.iter().map(|&row| host.vis(row)).collect();
+    assert_eq!(masks, [0b01, 0b11, 0b10]);
+
+    // a frame drawn from the core's lists reads no `vis_mask`, with the caster feed and cascades or without: the
+    // bounds are made (the casters stage reads them), the cull is not, and the views say so
+    let drawn_from_lists = [
+        frame_flags::EXTRACTION,
+        frame_flags::EXTRACTION | frame_flags::CASTER_FEED | frame_flags::CASCADES,
+    ];
+    for (step, x) in [(1, 20.0), (2, -20.0)] {
+        assert_eq!(
+            host.begin_with(2, drawn_from_lists[step - 1]),
+            render_core::Status::Ok
+        );
+        host.set_world(rows[0], translation(x, 0.0, 0.0));
+        host.set_flags(rows[2], if step == 1 { 0 } else { DRAWN });
+        host.plan();
+        assert_box(host.bounds(rows[0]), boxed(x, 0.0, 0.0, 0.5), 1e-4);
+        let out = host.core.frame.cull;
+        assert_eq!((out.views, out.live, out.rows), (0, 0, 4), "step {step}");
+        let masks: Vec<u32> = rows.iter().map(|&row| host.vis(row)).collect();
+        assert_eq!(masks, [0b01, 0b11, 0b10], "step {step}: last frame's bits");
+    }
+
+    // the first frame not drawn from the lists culls every row as it is now
+    for flags in [0, frame_flags::CASTER_FEED, frame_flags::FULL_RESYNC] {
+        assert_eq!(
+            host.begin_with(2, frame_flags::EXTRACTION),
+            render_core::Status::Ok
+        );
+        host.set_world(rows[1], translation(6.0, 0.0, 0.0));
+        host.plan();
+        assert_eq!(host.core.frame.cull.views, 0);
+        assert_eq!(host.begin_with(2, flags), render_core::Status::Ok);
+        host.plan();
+        let masks: Vec<u32> = rows.iter().map(|&row| host.vis(row)).collect();
+        assert_eq!(masks, [0, 0b10, 0b10], "flags {flags:#b}");
+        let out = host.core.frame.cull;
+        assert_eq!(
+            (out.views, out.live, out.rows),
+            (2, 3, 4),
+            "flags {flags:#b}"
+        );
+        // back where it was, for the next
+        host.begin(2);
+        host.set_world(rows[1], translation(0.0, 0.0, 0.0));
+        host.plan();
+        assert_eq!(host.vis(rows[1]), 0b11);
+    }
+}
+
+#[test]
 fn a_row_that_is_not_live_is_in_no_view() {
     let mut host = Host::new(capacities(8, 1, 2));
     host.begin(2);

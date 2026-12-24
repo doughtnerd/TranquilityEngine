@@ -14,7 +14,8 @@
 //!    are not in the log, and their boxes would otherwise keep the mesh's old shape.
 //! 2. **Cull** ([`frustum`]). For each view row `v` below `FrameSettings.view_count` (32 at most: `vis_mask` has 32
 //!    bits), every row up to the highest ever written: bit `v` of `vis_mask` is set when the row is `live` and its
-//!    box is not outside any of the view's six planes. A row that is not live gets 0.
+//!    box is not outside any of the view's six planes. A row that is not live gets 0. Not on a frame drawn from the
+//!    core's lists (`frame_flags::EXTRACTION`), which nothing reads `vis_mask` on.
 //!
 //! **`visible` and `layer_mask` are not applied here.** `vis_mask` says where a live row's box is, and nothing else.
 //! `visible` is a rule of the lists (`proof-layouts.md` section 3.2: "a view pass takes a live, visible row"), and
@@ -64,7 +65,7 @@
 
 use alloc::vec::Vec;
 
-use render_abi::{drawable_flags, Drawable, Mesh, Status, View};
+use render_abi::{drawable_flags, frame_flags, Drawable, FrameSettings, Mesh, Status, View};
 
 use crate::scene::handles::{generation_of, index_of};
 use crate::{Capacities, FrameContext, Stage};
@@ -135,9 +136,10 @@ pub struct CullOut {
     pub rows: u32,
     /// How many views were culled: bit `v` of `vis_mask` is meaningful for `v < views`, and is 0 above. Fewer than
     /// `FrameSettings.view_count` only past [`MAX_VIEWS`] or the view table's rows; a view past it has no bit, so a
-    /// list of such a view cannot use `vis_mask`.
+    /// list of such a view cannot use `vis_mask`. 0 on a frame that does not cull (`culls`): `vis_mask` is then
+    /// another frame's.
     pub views: u32,
-    /// How many of the rows are live.
+    /// How many of the rows are live; 0 on a frame that does not cull.
     pub live: u32,
     /// How many world boxes this plan computed: one for each row of the log whose matrix or mesh was written, and
     /// one for each live row of a mesh written this frame (a row that is both is computed twice).
@@ -175,7 +177,15 @@ pub fn reserve(state: &mut CullState, capacities: &Capacities) -> Status {
     Status::Ok
 }
 
-/// Bounds of written rows, then the cull of each view. Allocates nothing.
+/// Whether a frame with `settings` culls (sets `vis_mask`). No stage reads `vis_mask`: the lists follow the view
+/// inputs (R47's note), and the casters stage culls the cascades and the caster rows with `world_bounds`; nor does
+/// the adapter. A frame drawn from the core's lists (`extraction`, with or without the caster feed and cascades)
+/// has no reader for it, and does not cull; every other frame does, for the hosts and tools that read it.
+fn culls(settings: &FrameSettings) -> bool {
+    settings.flags & frame_flags::EXTRACTION == 0
+}
+
+/// Bounds of written rows, then the cull of each view (on a frame that [`culls`]). Allocates nothing.
 pub fn run(state: &mut CullState, frame: &mut FrameContext) {
     let started = frame.now_micros();
     let scene = frame.scene;
@@ -265,8 +275,20 @@ pub fn run(state: &mut CullState, frame: &mut FrameContext) {
     }
     frame.stage_end(Stage::Bounds, started);
 
-    // 2. The cull: every view's planes against every row up to the highest written.
+    // 2. The cull: every view's planes against every row up to the highest written. Not on a frame whose `vis_mask`
+    //    nothing reads (`culls`); the loop keeps nothing from frame to frame, so the next frame that culls is right.
     let started = frame.now_micros();
+    if !culls(&frame.settings) {
+        frame.stage_end(Stage::Cull, started);
+        frame.cull = CullOut {
+            rows: high,
+            views: 0,
+            live: 0,
+            bounds_written,
+            bounds_beyond_log,
+        };
+        return;
+    }
     let views = scene.views();
     let view_count = u32::from(frame.settings.view_count)
         .min(MAX_VIEWS)
