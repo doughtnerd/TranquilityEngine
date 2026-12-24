@@ -1,0 +1,20 @@
+[package]
+name = "render-core"
+description = "Myco render core (ADR 0827): the scene store, culling, batching, caster lists and passes (api-and-models.md sections 3 and 5.2). no_std + alloc; never names wgpu."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+render-abi.workspace = true
+render-device.workspace = true
+# The renderer's own culling, in the core's module and memory (ADR 0827 item 3; task P4c links vis-cull's caster rule).
+vis-cull.workspace = true
+vis-raster.workspace = true
+libm.workspace = true
+# coordinator, wave 2's merge (seam S3): myco-simd.workspace = true
+
+[dev-dependencies]
+# Tests draw through the recording device.
+render-null.workspace = true

@@ -1,0 +1,537 @@
+//! The render core's WebAssembly boundary (ADR 0827; `docs/design/0827-render-core/api-and-models.md` section 5, with
+//! the texture import of `architecture.md` section 3.2): the module's exports, and the composition root that gives
+//! the core its device.
+//!
+//! # Calling convention
+//!
+//! **Plain C ABI for everything a frame calls:** `u32` in, `u32` out, where a pointer is an address in this
+//! module's memory and a length is in bytes unless the export says rows. No JavaScript object crosses in a frame.
+//! `wasm-bindgen` is used only for what a browser alone can give: a `GPUDevice`, a canvas, a `GPUTexture`, an image
+//! (`device_attach_web`, `texture_import`, `seam_texture_import`), and for `source_hash`.
+//!
+//! The module keeps one core. Until `core_init` has run, an export that reports a status answers
+//! [`Status::NotInitialised`] and one that returns an address, a handle or a count answers 0.
+//!
+//! **The addresses are 32 bits because the module is wasm32.** The crate also builds for the host, where the native
+//! tests call the exports; there only 0, the null address, means anything.
+//!
+//! # Memory (section 4.4)
+//!
+//! An export of class **A0** never allocates, so it never grows the memory. **A1** may allocate, and **A2** also
+//! calls the device; after either, a typed-array view the host made over this memory is stale and must be made
+//! again. `frame_begin` is the only call of a frame that grows memory on purpose.
+//!
+//! # Where an export's body is (seam S2 of the proof's build plan)
+//!
+//! Every export here is a few lines that turn addresses into slices and delegate, so a task fills its own files and
+//! never opens this one:
+//!
+//! | Exports | Body |
+//! |---|---|
+//! | `frame_begin`, `plan`, `execute`, `arena_ptr` | `render_core::frame` |
+//! | `scene_create`, `surface_create`, `table_*`, `scene_reserve`, `log_ptr` | `render_core::scene` (P3) |
+//! | `asset_declare`, `mesh_*`, `texture_alloc`, `texture_write`, `shader_*`, `pipeline_*` | `render_core::passes` (P7b) |
+//! | `results_*`, `errors_*`, `diagnostics` | `render_core::results` |
+//! | `plan_views`, `query_*` | `render_plan` (stage b) |
+//! | `device_attach_web`, `texture_import` | `device.rs` (P7a) |
+//! | `execute_seam`, `seam_texture_import` | `seam.rs` (P7b) |
+//! | `packet_pack`, `packet_apply` | `worker.rs` (P8) |
+//! | `panic_ptr` | `panic.rs` |
+//!
+//! Not in section 5.1 and added here: `args_ptr` (below). In section 5.1 and not here: `device_attach_native`, which
+//! is the native host's (`render-capi`, section 5.3), not this module's.
+
+use std::cell::{RefCell, UnsafeCell};
+
+use render_core::{address, frame, passes, results, scene, Capacities, Core, FrameSettings};
+use wasm_bindgen::prelude::*;
+
+pub use render_abi::Status;
+
+mod device;
+mod panic;
+mod seam;
+mod worker;
+
+/// The source hash `build.rs` embedded.
+static SOURCE_HASH: [u8; 16] = *include_bytes!(concat!(env!("OUT_DIR"), "/source_hash.bin"));
+
+/// The size of the argument block at `args_ptr`.
+pub const ARGS_BYTES: usize = 4096;
+
+/// What the module instance holds once `core_init` has run.
+pub(crate) struct Instance {
+    pub(crate) core: Core,
+    pub(crate) device: device::Slot,
+}
+
+thread_local! {
+    /// The module's one core. Its address does not change while it lives, which the address `plan` returns relies
+    /// on.
+    static INSTANCE: RefCell<Option<Instance>> = const { RefCell::new(None) };
+}
+
+/// Runs `body` on the instance, or returns `absent` when there is none.
+pub(crate) fn with<R>(absent: R, body: impl FnOnce(&mut Instance) -> R) -> R {
+    INSTANCE.with(|cell| match cell.borrow_mut().as_mut() {
+        Some(instance) => body(instance),
+        None => absent,
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+extern "C" {
+    /// `performance.now()`: milliseconds, on the page and in a worker.
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    fn performance_now() -> f64;
+
+    #[wasm_bindgen(js_namespace = console, js_name = error)]
+    pub(crate) fn console_error(message: &str);
+}
+
+/// The core's clock in microseconds: the page's `performance.now()`.
+#[cfg(target_arch = "wasm32")]
+fn clock_micros() -> u64 {
+    (performance_now() * 1000.0) as u64
+}
+
+/// The core's clock in microseconds, on the host: the time since the first read.
+#[cfg(not(target_arch = "wasm32"))]
+fn clock_micros() -> u64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_micros() as u64
+}
+
+/// The `len` bytes at address `ptr` of this module's memory; empty for a null address or no length.
+///
+/// # Safety
+/// The host passes addresses it got from this module (or of memory it wrote for the call) and lengths inside them;
+/// that is the boundary's contract. Nothing else may write the range while the slice lives, which holds because the
+/// module has one thread and the slice does not outlive the export.
+unsafe fn bytes<'a>(ptr: u32, len: u32) -> &'a [u8] {
+    if ptr == 0 || len == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(ptr as usize as *const u8, len as usize)
+    }
+}
+
+/// As [`bytes`], writable.
+///
+/// # Safety
+/// As [`bytes`].
+unsafe fn bytes_mut<'a>(ptr: u32, len: u32) -> &'a mut [u8] {
+    if ptr == 0 || len == 0 {
+        &mut []
+    } else {
+        core::slice::from_raw_parts_mut(ptr as usize as *mut u8, len as usize)
+    }
+}
+
+/// The address `ptr` as a pointer the delegate reads through.
+fn pointer(ptr: u32) -> *mut u8 {
+    ptr as usize as *mut u8
+}
+
+/// A block the host writes a call's argument records into before the call.
+#[repr(C, align(16))]
+struct Args(UnsafeCell<[u8; ARGS_BYTES]>);
+
+// SAFETY: written by the host between exports and read by the export it was written for; one thread.
+unsafe impl Sync for Args {}
+
+static ARGS: Args = Args(UnsafeCell::new([0; ARGS_BYTES]));
+
+/// `args_ptr() -> u32` (class A0; **not in section 5.1**): the address of [`ARGS_BYTES`] bytes, on a 16-byte
+/// boundary, that the host fills with the records a call reads (`core_init`'s configuration, `frame_begin`'s
+/// `Capacities` and `FrameSettings`, a ray, a request list) and then passes addresses inside it. Section 5.1 gives
+/// those exports an address and no way to own memory before the first frame; this block is that memory. It is
+/// static: valid before `core_init`, and never moved by a growth.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn args_ptr() -> u32 {
+    address(ARGS.0.get())
+}
+
+/// `abi_version() -> u32` (A0): the layout's version hash, compared by the host with its generated constant before
+/// any other call (section 4.3).
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn abi_version() -> u32 {
+    render_abi::ABI_VERSION
+}
+
+/// `core_init(cfg_ptr, cfg_len) -> u32` (A1): makes the core from the configuration record at `cfg_ptr` (a length
+/// of 0: the defaults) and installs the panic hook. Returns a status.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn core_init(cfg_ptr: u32, cfg_len: u32) -> u32 {
+    panic::install();
+    // SAFETY: the boundary's contract (see `bytes`).
+    let config = unsafe { bytes(cfg_ptr, cfg_len) };
+    INSTANCE
+        .with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.is_some() {
+                return Status::AlreadyInitialised;
+            }
+            match Core::new(config, clock_micros) {
+                Ok(core) => {
+                    *slot = Some(Instance {
+                        core,
+                        device: device::Slot::default(),
+                    });
+                    Status::Ok
+                }
+                Err(status) => status,
+            }
+        })
+        .code()
+}
+
+/// `core_dispose()` (A1): drops the core, its device and everything they hold. `core_init` may run again.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn core_dispose() {
+    INSTANCE.with(|cell| cell.borrow_mut().take());
+}
+
+/// `scene_create(kind) -> u32` (A1): a scene handle, 0 when refused.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn scene_create(kind: u32) -> u32 {
+    with(0, |i| scene::create_scene(&mut i.core.scene, kind))
+}
+
+/// `surface_create(kind) -> u32` (A1): a surface handle, 0 when refused. A surface views one scene.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn surface_create(kind: u32) -> u32 {
+    with(0, |i| scene::create_surface(&mut i.core.scene, kind))
+}
+
+/// `table_column_ptr(table, column) -> u32` (A0): a column's base address, 0 for one that does not exist. Read it
+/// again after any A1 or A2 call.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn table_column_ptr(table: u32, column: u32) -> u32 {
+    with(0, |i| {
+        address(scene::column_ptr(&mut i.core.scene, table, column))
+    })
+}
+
+/// `table_alloc_batch(table, n, out_ptr) -> u32` (A1): writes up to `n` fresh handles as `u32` at `out_ptr` (the
+/// host's pool refill, in `beginFrame`). Returns how many.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn table_alloc_batch(table: u32, n: u32, out_ptr: u32) -> u32 {
+    if out_ptr == 0 || !out_ptr.is_multiple_of(4) || n == 0 {
+        return 0;
+    }
+    // SAFETY: the boundary's contract (see `bytes`); the address is on a `u32` boundary.
+    let out =
+        unsafe { core::slice::from_raw_parts_mut(pointer(out_ptr).cast::<u32>(), n as usize) };
+    with(0, |i| scene::alloc_batch(&mut i.core.scene, table, out))
+}
+
+/// `table_try_alloc(table) -> u32` (A0): one handle from the rows already reserved, 0 when they are used up. Never
+/// grows memory (R7).
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn table_try_alloc(table: u32) -> u32 {
+    with(0, |i| scene::try_alloc(&mut i.core.scene, table))
+}
+
+/// `table_free(table, handle)` (A0): queues the handle to be freed.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn table_free(table: u32, handle: u32) {
+    with((), |i| scene::free(&mut i.core.scene, table, handle));
+}
+
+/// `scene_reserve(table, rows) -> u32` (A1): grows a table ahead of a load. Returns a status.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn scene_reserve(table: u32, rows: u32) -> u32 {
+    with(Status::NotInitialised, |i| {
+        scene::reserve_rows(&mut i.core.scene, table, rows)
+    })
+    .code()
+}
+
+/// `log_ptr(table) -> u32` (A0): the address of the table's log of written rows (`u32 count, u32 rows[]`), 0 for a
+/// table without one.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn log_ptr(table: u32) -> u32 {
+    with(0, |i| address(scene::log_ptr(&mut i.core.scene, table)))
+}
+
+/// `frame_begin(capacities_ptr, settings_ptr) -> u32` (A1, R1): reads the `Capacities` and `FrameSettings` records
+/// at the two addresses, latches them, and reserves the tables, the frame arena and `plan`'s scratch. The only call
+/// of a frame that grows memory on purpose. Returns a status.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn frame_begin(capacities_ptr: u32, settings_ptr: u32) -> u32 {
+    // SAFETY: the boundary's contract (see `bytes`).
+    let records = unsafe {
+        (
+            Capacities::read(bytes(capacities_ptr, Capacities::BYTES as u32)),
+            FrameSettings::read(bytes(settings_ptr, FrameSettings::BYTES as u32)),
+        )
+    };
+    let (Some(capacities), Some(settings)) = records else {
+        return Status::BadArgument.code();
+    };
+    with(Status::NotInitialised, |i| {
+        frame::frame_begin(&mut i.core, &capacities, &settings)
+    })
+    .code()
+}
+
+/// `plan_views(requests_ptr, n) -> u32` (A0): view rows from `n` view requests. Returns a status.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn plan_views(requests_ptr: u32, n: u32) -> u32 {
+    render_plan::plan_views(pointer(requests_ptr), n).code()
+}
+
+/// `plan() -> u32` (A0): culling, batching, the instance streams and the caster rows, over what was written since
+/// `frame_begin`. **Allocates nothing.** Returns the address of the plan summary, 0 without a core.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn plan() -> u32 {
+    with(0, |i| address(frame::plan(&mut i.core)))
+}
+
+/// `arena_ptr() -> u32` (A0): the frame arena's address, 0 while nothing is reserved. Stale after the next
+/// `frame_begin`.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn arena_ptr() -> u32 {
+    with(0, |i| address(i.core.frame.arena.ptr()))
+}
+
+/// `execute() -> u32` (A2): draws the planned passes on the attached device and ends its frame. Returns a status.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn execute() -> u32 {
+    with(Status::NotInitialised, |i| match i.device.device_mut() {
+        Some(device) => frame::execute(&mut i.core, device),
+        None => Status::NoDevice,
+    })
+    .code()
+}
+
+/// `execute_seam(seam) -> u32` (A2): the core's passes of one seam while Babylon hosts the frame (section 5.5).
+/// Returns a status.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn execute_seam(seam: u32) -> u32 {
+    with(Status::NotInitialised, |i| seam::execute(i, seam)).code()
+}
+
+/// `packet_pack(out_ptr, cap) -> u32` (A0): the worker transport's packet of this frame's written rows, into `cap`
+/// bytes at `out_ptr`. Returns the bytes written.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn packet_pack(out_ptr: u32, cap: u32) -> u32 {
+    // SAFETY: the boundary's contract (see `bytes`).
+    let out = unsafe { bytes_mut(out_ptr, cap) };
+    with(0, |i| worker::packet_pack(i, out))
+}
+
+/// `packet_apply(in_ptr, len)` (A1): applies a packet to the tables.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn packet_apply(in_ptr: u32, len: u32) {
+    // SAFETY: the boundary's contract (see `bytes`).
+    let packet = unsafe { bytes(in_ptr, len) };
+    with((), |i| worker::packet_apply(i, packet));
+}
+
+/// `results_ptr() -> u32` (A0): the results ring's header, 0 while there is none (section 3.6).
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn results_ptr() -> u32 {
+    with(0, |i| {
+        address(results::results_ptr(&mut i.core.frame.results))
+    })
+}
+
+/// `results_ack(n)` (A0): the host has read `n` records of the results ring.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn results_ack(n: u32) {
+    with((), |i| results::results_ack(&mut i.core.frame.results, n));
+}
+
+/// `errors_ptr() -> u32` (A0): the error ring's header, 0 while there is none.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn errors_ptr() -> u32 {
+    with(0, |i| {
+        address(results::errors_ptr(&mut i.core.frame.results))
+    })
+}
+
+/// `errors_ack(n)` (A0): the host has read `n` records of the error ring.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn errors_ack(n: u32) {
+    with((), |i| results::errors_ack(&mut i.core.frame.results, n));
+}
+
+/// `panic_ptr() -> u32` (A0): the 4 KiB panic buffer: a `u32` length (0: no panic), then the message. Valid without
+/// a core, and after a trap.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn panic_ptr() -> u32 {
+    address(panic::ptr())
+}
+
+/// `asset_declare(kind, desc_ptr) -> u32` (A1): declares a mesh or a texture. Returns its handle, 0 when refused.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn asset_declare(kind: u32, desc_ptr: u32) -> u32 {
+    with(0, |i| {
+        passes::asset_declare(&mut i.core.passes, kind, pointer(desc_ptr))
+    })
+}
+
+/// `mesh_alloc(vertex_bytes, index_bytes, layout) -> u32` (A1): the address the decoder writes a mesh's bytes at,
+/// 0 when refused.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn mesh_alloc(vertex_bytes: u32, index_bytes: u32, layout: u32) -> u32 {
+    with(0, |i| {
+        address(passes::mesh_alloc(
+            &mut i.core.passes,
+            vertex_bytes,
+            index_bytes,
+            layout,
+        ))
+    })
+}
+
+/// `mesh_commit(mesh)` (A2): uploads a mesh's bytes. Does nothing without a device.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn mesh_commit(mesh: u32) {
+    with((), |i| {
+        if let Some(device) = i.device.device_mut() {
+            passes::mesh_commit(&mut i.core.passes, device, mesh);
+        }
+    });
+}
+
+/// `texture_alloc(w, h, d, fmt, mips) -> u32` (A2): a texture. Returns its handle, 0 when refused or without a
+/// device.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn texture_alloc(w: u32, h: u32, d: u32, fmt: u32, mips: u32) -> u32 {
+    with(0, |i| match i.device.device_mut() {
+        Some(device) => passes::texture_alloc(&mut i.core.passes, device, [w, h, d], fmt, mips),
+        None => 0,
+    })
+}
+
+/// `texture_write(tex, mip, ptr, len)` (A2): `len` bytes at `ptr` into one mip of a texture. Does nothing without
+/// a device.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn texture_write(tex: u32, mip: u32, ptr: u32, len: u32) {
+    // SAFETY: the boundary's contract (see `bytes`).
+    let data = unsafe { bytes(ptr, len) };
+    with((), |i| {
+        if let Some(device) = i.device.device_mut() {
+            passes::texture_write(&mut i.core.passes, device, tex, mip, data);
+        }
+    });
+}
+
+/// `shader_register(name_ptr, name_len, src_ptr, src_len) -> u32` (A1): one WGSL module by name. Returns the
+/// shader's handle, 0 when refused. (Section 5.1 gives it no result; `shader_layout` needs the handle.)
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn shader_register(name_ptr: u32, name_len: u32, src_ptr: u32, src_len: u32) -> u32 {
+    // SAFETY: the boundary's contract (see `bytes`).
+    let (name, source) = unsafe { (bytes(name_ptr, name_len), bytes(src_ptr, src_len)) };
+    with(0, |i| {
+        passes::shader_register(&mut i.core.passes, name, source)
+    })
+}
+
+/// `shader_layout(shader, out_ptr, cap) -> u32` (A0): a shader's uniform name to offset table, into `cap` bytes at
+/// `out_ptr`. Returns the bytes written.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn shader_layout(shader: u32, out_ptr: u32, cap: u32) -> u32 {
+    // SAFETY: the boundary's contract (see `bytes`).
+    let out = unsafe { bytes_mut(out_ptr, cap) };
+    with(0, |i| {
+        passes::shader_layout(&mut i.core.passes, shader, out)
+    })
+}
+
+/// `pipeline_request(keys_ptr, n)` (A1): asks for `n` pipeline keys (the warm-up set).
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn pipeline_request(keys_ptr: u32, n: u32) {
+    with((), |i| {
+        passes::pipeline_request(&mut i.core.passes, pointer(keys_ptr), n)
+    });
+}
+
+/// `pipeline_stats() -> u32` (A0): the address of three `u32` counters (pipelines pending, done, failed), 0 while
+/// there are none.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn pipeline_stats() -> u32 {
+    with(0, |i| address(passes::pipeline_stats(&mut i.core.passes)))
+}
+
+/// `query_ray(ray_ptr, mask, out_ptr, cap) -> u32` (A0): the ray's hits, nearest first, into `cap` records. Returns
+/// how many.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn query_ray(ray_ptr: u32, mask: u32, out_ptr: u32, cap: u32) -> u32 {
+    render_plan::query::ray(pointer(ray_ptr), mask, pointer(out_ptr), cap)
+}
+
+/// `query_bounds(drawable, out_ptr) -> u32` (A0): a drawable's world box at `out_ptr`. Returns 1 when written, 0
+/// for a handle that is not live.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn query_bounds(drawable: u32, out_ptr: u32) -> u32 {
+    render_plan::query::bounds(drawable, pointer(out_ptr))
+}
+
+/// `query_rect(rect_ptr, mask, out_ptr, cap) -> u32` (A0): the drawables in a screen rectangle, into `cap` records.
+/// Returns how many.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn query_rect(rect_ptr: u32, mask: u32, out_ptr: u32, cap: u32) -> u32 {
+    render_plan::query::rect(pointer(rect_ptr), mask, pointer(out_ptr), cap)
+}
+
+/// `query_probe_ray_down(grid_ptr, out_ptr) -> u32` (A0): one downward ray a cell of a grid. Returns how many hit.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn query_probe_ray_down(grid_ptr: u32, out_ptr: u32) -> u32 {
+    render_plan::query::probe_ray_down(pointer(grid_ptr), pointer(out_ptr))
+}
+
+/// `diagnostics(out_ptr, cap) -> u32` (A0): the diagnostics record into `cap` bytes at `out_ptr`. Returns the bytes
+/// written.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn diagnostics(out_ptr: u32, cap: u32) -> u32 {
+    // SAFETY: the boundary's contract (see `bytes`).
+    let out = unsafe { bytes_mut(out_ptr, cap) };
+    with(0, |i| results::diagnostics(&mut i.core, out))
+}
+
+/// The source hash this module was built from: 32 lowercase hex digits (api-and-models.md section 7.4).
+#[wasm_bindgen]
+pub fn source_hash() -> String {
+    SOURCE_HASH.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The exports that take a browser object. They exist in the wasm32 build only.
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use wasm_bindgen::prelude::*;
+
+    use crate::{device, pointer, seam, with, Status};
+
+    /// `device_attach_web(device, queue, canvas) -> Promise<number>` (A2): gives the core the host's `GPUDevice`,
+    /// its queue, and a canvas to present to (`undefined`: none). The promise resolves to a status code. (Section
+    /// 5.1 gives it no result; attaching through wgpu is asynchronous, so the host needs to know when it is done.)
+    #[wasm_bindgen]
+    pub fn device_attach_web(device: JsValue, queue: JsValue, canvas: JsValue) -> js_sys::Promise {
+        device::attach_web(device, queue, canvas)
+    }
+
+    /// `texture_import(tex, source)` (A2): copies a canvas or an `ImageBitmap` into a texture
+    /// (`copyExternalImageToTexture`).
+    #[wasm_bindgen]
+    pub fn texture_import(tex: u32, source: JsValue) {
+        with((), |i| device::texture_import(i, tex, source));
+    }
+
+    /// `seam_texture_import(slot, texture, desc_ptr) -> u32` (A2; architecture.md section 3.2): makes a slot hold a
+    /// `GPUTexture` that Babylon created on the shared device, described by the record at `desc_ptr`. The host calls
+    /// it only when the texture a slot should hold has changed. Returns a status.
+    #[wasm_bindgen]
+    pub fn seam_texture_import(slot: u32, texture: JsValue, desc_ptr: u32) -> u32 {
+        with(Status::NotInitialised, |i| {
+            seam::import_texture(i, slot, texture, pointer(desc_ptr))
+        })
+        .code()
+    }
+}

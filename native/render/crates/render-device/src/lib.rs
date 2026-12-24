@@ -1,0 +1,715 @@
+//! The device interface (ADR 0540: one interface, pluggable GPU backends; `api-and-models.md` section 7.1,
+//! `architecture.md` sections 2.2, 2.3 and 3.2): what the render core asks of a GPU. `render-wgpu` implements it for
+//! the web, `render-null` records calls for tests, and a console backend is written behind the same trait without
+//! this crate knowing.
+//!
+//! Rules of the shape:
+//! - **Handles, not objects.** Every resource is a `u32` id the backend hands out; 0 is never a live id. The core keeps
+//!   ids in columns and never holds a backend type, so this crate names no GPU library and no browser type.
+//! - **Nothing blocks and nothing is a promise.** A render pipeline is asked for and then polled
+//!   ([`Device::render_pipeline_request`], [`Device::render_pipeline_state`]); timings are read back when they have
+//!   arrived ([`Device::timestamps_take`]). [`Device::poll`] is where a backend moves its asynchronous work along.
+//! - **A pass is data.** The core fills a slice of [`PassCommand`] and gives the whole pass to the backend in one
+//!   call ([`Device::render_pass`]), so the per-draw path has no call across this trait and a recording device stores
+//!   exactly what it was given.
+//! - **Static dispatch.** The core's functions are generic over `D: Device`; nothing on the per-frame path is a trait
+//!   object.
+//!
+//! **Skeleton (proof task P1): signatures only.** P7a fills the wgpu backend, P8 adds a surface on an
+//! `OffscreenCanvas` and presenting, P7b what the cascade passes need.
+
+#![no_std]
+
+use core::any::Any;
+
+macro_rules! handle {
+    ($(#[doc = $doc:literal])* $name:ident) => {
+        $(#[doc = $doc])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+        #[repr(transparent)]
+        pub struct $name(pub u32);
+
+        impl $name {
+            /// The id no resource has.
+            pub const NULL: $name = $name(0);
+
+            /// Whether this is [`Self::NULL`].
+            #[inline]
+            pub const fn is_null(self) -> bool {
+                self.0 == 0
+            }
+        }
+    };
+}
+
+handle!(
+    /// A GPU buffer.
+    BufferId
+);
+handle!(
+    /// A texture: made by the device, or imported into a slot.
+    TextureId
+);
+handle!(
+    /// A view of a texture: what a pass draws into and a bind group samples.
+    TextureViewId
+);
+handle!(
+    /// A sampler.
+    SamplerId
+);
+handle!(
+    /// A shader module.
+    ShaderId
+);
+handle!(
+    /// The layout of one bind group.
+    BindGroupLayoutId
+);
+handle!(
+    /// A bind group.
+    BindGroupId
+);
+handle!(
+    /// A render pipeline, ready or not ([`PipelineState`]).
+    PipelineId
+);
+handle!(
+    /// A command encoder: passes are recorded into it, then it is submitted.
+    EncoderId
+);
+
+/// Why a call was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceError {
+    /// The backend does not do this yet.
+    NotImplemented,
+    /// An id that is null, was destroyed, or belongs to another kind.
+    BadHandle,
+    /// A descriptor the backend cannot honour (a size of zero, a format the use does not allow).
+    BadDescriptor,
+    /// The device has no memory for it.
+    OutOfMemory,
+    /// The device is lost; the host attaches a new one (architecture.md section 3.4).
+    Lost,
+    /// The device lacks the feature (timestamps on an adapter without them).
+    Unsupported,
+}
+
+/// What a call returns.
+pub type DeviceResult<T> = Result<T, DeviceError>;
+
+/// What the attached device can do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Caps {
+    /// Pass timings can be asked for ([`RenderPassDesc::timestamp`]).
+    pub timestamps: bool,
+    /// The largest side of a 2D texture.
+    pub max_texture_size: u32,
+    /// The most layers of a texture array.
+    pub max_array_layers: u32,
+}
+
+/// Buffer uses, as bits of [`BufferDesc::usage`]. The values are WebGPU's `GPUBufferUsage`.
+pub mod buffer_usage {
+    pub const COPY_SRC: u32 = 0x0004;
+    pub const COPY_DST: u32 = 0x0008;
+    pub const INDEX: u32 = 0x0010;
+    pub const VERTEX: u32 = 0x0020;
+    pub const UNIFORM: u32 = 0x0040;
+    pub const STORAGE: u32 = 0x0080;
+    pub const INDIRECT: u32 = 0x0100;
+}
+
+/// Texture uses, as bits of [`TextureDesc::usage`]. The values are WebGPU's `GPUTextureUsage`, so an imported
+/// texture's own `usage` passes through unchanged.
+pub mod texture_usage {
+    pub const COPY_SRC: u32 = 0x01;
+    pub const COPY_DST: u32 = 0x02;
+    pub const TEXTURE_BINDING: u32 = 0x04;
+    pub const STORAGE_BINDING: u32 = 0x08;
+    pub const RENDER_ATTACHMENT: u32 = 0x10;
+}
+
+/// Shader stages, as bits of [`BindGroupLayoutEntry::visibility`]. The values are WebGPU's `GPUShaderStage`.
+pub mod shader_stage {
+    pub const VERTEX: u32 = 0x1;
+    pub const FRAGMENT: u32 = 0x2;
+    pub const COMPUTE: u32 = 0x4;
+}
+
+/// A buffer to make.
+#[derive(Clone, Copy, Debug)]
+pub struct BufferDesc<'a> {
+    /// `<pass>/<feature>/<asset-or-view>` (api-and-models.md section 7.5).
+    pub label: &'a str,
+    /// Bytes.
+    pub size: u64,
+    /// Bits of [`buffer_usage`].
+    pub usage: u32,
+}
+
+/// The formats the core names. A backend refuses one it lacks with [`DeviceError::BadDescriptor`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TextureFormat {
+    R8Unorm,
+    Rgba8Unorm,
+    Rgba8UnormSrgb,
+    Bgra8Unorm,
+    Bgra8UnormSrgb,
+    Rgba16Float,
+    R32Float,
+    Depth16Unorm,
+    Depth24Plus,
+    Depth24PlusStencil8,
+    Depth32Float,
+}
+
+/// A texture's own shape. Arrays and cubes are `D2` with layers; the view says how they are read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureDimension {
+    D2,
+    D3,
+}
+
+/// A texture to make, or the shape of one that is imported ([`Device::texture_import`]).
+#[derive(Clone, Copy, Debug)]
+pub struct TextureDesc<'a> {
+    pub label: &'a str,
+    pub width: u32,
+    pub height: u32,
+    /// Depth of a `D3` texture; layers of a `D2` one (6 a cube).
+    pub depth_or_layers: u32,
+    pub mip_levels: u32,
+    pub samples: u32,
+    pub dimension: TextureDimension,
+    pub format: TextureFormat,
+    /// Bits of [`texture_usage`].
+    pub usage: u32,
+}
+
+/// How a view reads its texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureViewDimension {
+    D2,
+    D2Array,
+    Cube,
+    CubeArray,
+    D3,
+}
+
+/// Which part of a depth-stencil texture a view shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureAspect {
+    All,
+    DepthOnly,
+    StencilOnly,
+}
+
+/// A view to make.
+#[derive(Clone, Copy, Debug)]
+pub struct TextureViewDesc<'a> {
+    pub label: &'a str,
+    pub dimension: TextureViewDimension,
+    pub aspect: TextureAspect,
+    pub base_mip: u32,
+    /// 0: every level from `base_mip`.
+    pub mip_count: u32,
+    pub base_layer: u32,
+    /// 0: every layer from `base_layer`.
+    pub layer_count: u32,
+}
+
+impl<'a> TextureViewDesc<'a> {
+    /// A 2D view of one layer of a texture array, mip 0: what a pass draws one cascade into.
+    pub const fn layer(label: &'a str, layer: u32) -> Self {
+        TextureViewDesc {
+            label,
+            dimension: TextureViewDimension::D2,
+            aspect: TextureAspect::All,
+            base_mip: 0,
+            mip_count: 1,
+            base_layer: layer,
+            layer_count: 1,
+        }
+    }
+}
+
+/// Where the bytes of a [`Device::texture_write`] go and how they are laid out.
+#[derive(Clone, Copy, Debug)]
+pub struct TextureWrite {
+    pub mip: u32,
+    /// x, y, and z or the layer.
+    pub origin: [u32; 3],
+    /// Width, height, and depth or layers.
+    pub size: [u32; 3],
+    pub bytes_per_row: u32,
+    pub rows_per_image: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddressMode {
+    ClampToEdge,
+    Repeat,
+    MirrorRepeat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterMode {
+    Nearest,
+    Linear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompareFunction {
+    Never,
+    Less,
+    Equal,
+    LessEqual,
+    Greater,
+    NotEqual,
+    GreaterEqual,
+    Always,
+}
+
+/// A sampler to make.
+#[derive(Clone, Copy, Debug)]
+pub struct SamplerDesc<'a> {
+    pub label: &'a str,
+    pub address: [AddressMode; 3],
+    pub mag: FilterMode,
+    pub min: FilterMode,
+    pub mip: FilterMode,
+    /// A comparison sampler (shadow lookups) when set.
+    pub compare: Option<CompareFunction>,
+    pub lod_min: f32,
+    pub lod_max: f32,
+    /// 1: none.
+    pub anisotropy: u16,
+}
+
+/// A shader module to make from WGSL text. The backend compiles it (the browser does, on the web).
+#[derive(Clone, Copy, Debug)]
+pub struct ShaderDesc<'a> {
+    pub label: &'a str,
+    pub wgsl: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SamplerBinding {
+    Filtering,
+    NonFiltering,
+    Comparison,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureSampleType {
+    Float { filterable: bool },
+    Depth,
+    Uint,
+    Sint,
+}
+
+/// What one binding of a layout holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingType {
+    UniformBuffer {
+        dynamic_offset: bool,
+        min_size: u64,
+    },
+    StorageBuffer {
+        read_only: bool,
+        dynamic_offset: bool,
+        min_size: u64,
+    },
+    Sampler(SamplerBinding),
+    Texture {
+        sample: TextureSampleType,
+        dimension: TextureViewDimension,
+        multisampled: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BindGroupLayoutEntry {
+    pub binding: u32,
+    /// Bits of [`shader_stage`].
+    pub visibility: u32,
+    pub ty: BindingType,
+}
+
+/// A bind group layout to make.
+#[derive(Clone, Copy, Debug)]
+pub struct BindGroupLayoutDesc<'a> {
+    pub label: &'a str,
+    pub entries: &'a [BindGroupLayoutEntry],
+}
+
+/// What one binding of a group is bound to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingResource {
+    /// `size` 0: to the buffer's end.
+    Buffer {
+        buffer: BufferId,
+        offset: u64,
+        size: u64,
+    },
+    TextureView(TextureViewId),
+    Sampler(SamplerId),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BindGroupEntry {
+    pub binding: u32,
+    pub resource: BindingResource,
+}
+
+/// A bind group to make.
+#[derive(Clone, Copy, Debug)]
+pub struct BindGroupDesc<'a> {
+    pub label: &'a str,
+    pub layout: BindGroupLayoutId,
+    pub entries: &'a [BindGroupEntry],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VertexFormat {
+    Float32,
+    Float32x2,
+    Float32x3,
+    Float32x4,
+    Uint32,
+    Uint16x2,
+    Uint16x4,
+    Unorm8x4,
+    Snorm16x4,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VertexAttribute {
+    pub location: u32,
+    pub offset: u32,
+    pub format: VertexFormat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VertexStep {
+    Vertex,
+    Instance,
+}
+
+/// One vertex buffer slot of a pipeline.
+#[derive(Clone, Copy, Debug)]
+pub struct VertexBufferLayout<'a> {
+    pub stride: u32,
+    pub step: VertexStep,
+    pub attributes: &'a [VertexAttribute],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Topology {
+    TriangleList,
+    TriangleStrip,
+    LineList,
+    PointList,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CullMode {
+    None,
+    Front,
+    Back,
+}
+
+/// Which winding is the front. The engine is left-handed (ADR 0164); the pass that makes the pipeline says which
+/// winding its projection gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrontFace {
+    Ccw,
+    Cw,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexFormat {
+    Uint16,
+    Uint32,
+}
+
+/// A pipeline's depth state.
+#[derive(Clone, Copy, Debug)]
+pub struct DepthState {
+    pub format: TextureFormat,
+    pub write: bool,
+    pub compare: CompareFunction,
+    /// The constant depth bias, in the format's smallest steps.
+    pub bias: i32,
+    pub bias_slope_scale: f32,
+    pub bias_clamp: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlendFactor {
+    Zero,
+    One,
+    SrcAlpha,
+    OneMinusSrcAlpha,
+    DstAlpha,
+    OneMinusDstAlpha,
+}
+
+/// `source * src + destination * dst`, for colour and for alpha.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Blend {
+    pub color_src: BlendFactor,
+    pub color_dst: BlendFactor,
+    pub alpha_src: BlendFactor,
+    pub alpha_dst: BlendFactor,
+}
+
+/// One colour target of a pipeline.
+#[derive(Clone, Copy, Debug)]
+pub struct ColorTarget {
+    pub format: TextureFormat,
+    /// `None`: the fragment replaces the target.
+    pub blend: Option<Blend>,
+    /// Bit 0 red, 1 green, 2 blue, 3 alpha.
+    pub write_mask: u32,
+}
+
+/// A render pipeline to make.
+#[derive(Clone, Copy, Debug)]
+pub struct RenderPipelineDesc<'a> {
+    pub label: &'a str,
+    pub shader: ShaderId,
+    pub vertex_entry: &'a str,
+    /// `None`: a depth-only pipeline.
+    pub fragment_entry: Option<&'a str>,
+    /// The layout of each bind group, by index.
+    pub layouts: &'a [BindGroupLayoutId],
+    pub vertex_buffers: &'a [VertexBufferLayout<'a>],
+    pub topology: Topology,
+    pub cull: CullMode,
+    pub front_face: FrontFace,
+    pub depth: Option<DepthState>,
+    pub color_targets: &'a [ColorTarget],
+    pub samples: u32,
+}
+
+/// Where a requested pipeline is (architecture.md section 2.3). A draw whose pipeline is not `Ready` is skipped and
+/// counted by the core, never waited for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PipelineState {
+    Pending,
+    Ready,
+    /// Creation failed; the error ring names the key and the source line.
+    Failed,
+}
+
+/// What a colour attachment holds when its pass begins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ColorLoad {
+    Load,
+    Clear([f64; 4]),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ColorAttachment {
+    pub view: TextureViewId,
+    pub load: ColorLoad,
+    pub store: bool,
+}
+
+/// What a depth attachment holds when its pass begins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DepthLoad {
+    Load,
+    Clear(f32),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DepthAttachment {
+    pub view: TextureViewId,
+    pub load: DepthLoad,
+    pub store: bool,
+}
+
+/// A render pass: its targets, and whether it is timed.
+#[derive(Clone, Copy, Debug)]
+pub struct RenderPassDesc<'a> {
+    /// `<pass>/<feature>/<asset-or-view>`.
+    pub label: &'a str,
+    pub color: &'a [ColorAttachment],
+    pub depth: Option<DepthAttachment>,
+    /// Time this pass on the GPU and report it under this tag ([`Device::timestamps_take`]). Ignored without
+    /// [`Caps::timestamps`].
+    pub timestamp: Option<u32>,
+}
+
+/// One step of a render pass. A pass is a slice of these, in order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PassCommand {
+    SetPipeline(PipelineId),
+    /// `offset_count` dynamic offsets starting at `offset_first` of the pass's offsets slice.
+    SetBindGroup {
+        index: u32,
+        group: BindGroupId,
+        offset_first: u32,
+        offset_count: u32,
+    },
+    /// `size` 0: to the buffer's end.
+    SetVertexBuffer {
+        slot: u32,
+        buffer: BufferId,
+        offset: u64,
+        size: u64,
+    },
+    /// `size` 0: to the buffer's end.
+    SetIndexBuffer {
+        buffer: BufferId,
+        format: IndexFormat,
+        offset: u64,
+        size: u64,
+    },
+    SetViewport {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        min_depth: f32,
+        max_depth: f32,
+    },
+    SetScissor {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
+    Draw {
+        first_vertex: u32,
+        vertex_count: u32,
+        first_instance: u32,
+        instance_count: u32,
+    },
+    DrawIndexed {
+        first_index: u32,
+        index_count: u32,
+        base_vertex: i32,
+        first_instance: u32,
+        instance_count: u32,
+    },
+}
+
+/// A timed pass's GPU time, from a frame that has finished.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Timestamp {
+    /// The pass's [`RenderPassDesc::timestamp`].
+    pub tag: u32,
+    pub nanos: u64,
+}
+
+/// A GPU device, as the render core uses it.
+///
+/// Every method takes `&mut self`: one thread owns the device (architecture.md section 4). Destroying a null id does
+/// nothing; destroying a resource a submitted pass still uses is safe (the backend keeps it until the GPU is done).
+pub trait Device {
+    /// What the attached device can do.
+    fn caps(&self) -> Caps;
+
+    /// Moves asynchronous work along: pipelines that have finished become [`PipelineState::Ready`] or `Failed`,
+    /// timings that have arrived become readable. Called once a frame, before any pass. Never blocks.
+    fn poll(&mut self);
+
+    // Buffers.
+
+    fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId>;
+    /// Queues `data` to be in `buffer` at `offset` before the next submitted pass reads it.
+    fn buffer_write(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> DeviceResult<()>;
+    fn buffer_destroy(&mut self, buffer: BufferId);
+
+    // Textures.
+
+    fn texture_create(&mut self, desc: &TextureDesc<'_>) -> DeviceResult<TextureId>;
+    fn texture_write(
+        &mut self,
+        texture: TextureId,
+        write: &TextureWrite,
+        data: &[u8],
+    ) -> DeviceResult<()>;
+    /// A view of `texture`; [`TextureViewDesc::layer`] is the view of one array layer.
+    fn texture_view_create(
+        &mut self,
+        texture: TextureId,
+        desc: &TextureViewDesc<'_>,
+    ) -> DeviceResult<TextureViewId>;
+    /// Makes `slot` hold a texture that something else created on the same GPU device (architecture.md section 3.2:
+    /// the atlas Babylon samples and the core draws into). `source` is the backend's own handle type: the web
+    /// backends take a `GPUTexture` as a `JsValue`, a native backend its platform's texture. `desc` is trusted: it
+    /// must say what the texture is. Importing into a slot that holds a texture replaces it; views made of the old
+    /// one are dead. The host imports only when the texture's identity changed.
+    fn texture_import(
+        &mut self,
+        slot: u32,
+        source: &dyn Any,
+        desc: &TextureDesc<'_>,
+    ) -> DeviceResult<TextureId>;
+    /// The texture `slot` holds, or `None`.
+    fn texture_imported(&self, slot: u32) -> Option<TextureId>;
+    fn texture_view_destroy(&mut self, view: TextureViewId);
+    fn texture_destroy(&mut self, texture: TextureId);
+
+    // Samplers.
+
+    fn sampler_create(&mut self, desc: &SamplerDesc<'_>) -> DeviceResult<SamplerId>;
+    fn sampler_destroy(&mut self, sampler: SamplerId);
+
+    // Shader modules and bind groups.
+
+    fn shader_create(&mut self, desc: &ShaderDesc<'_>) -> DeviceResult<ShaderId>;
+    fn shader_destroy(&mut self, shader: ShaderId);
+    fn bind_group_layout_create(
+        &mut self,
+        desc: &BindGroupLayoutDesc<'_>,
+    ) -> DeviceResult<BindGroupLayoutId>;
+    fn bind_group_layout_destroy(&mut self, layout: BindGroupLayoutId);
+    fn bind_group_create(&mut self, desc: &BindGroupDesc<'_>) -> DeviceResult<BindGroupId>;
+    fn bind_group_destroy(&mut self, group: BindGroupId);
+
+    // Render pipelines: asked for, then polled.
+
+    /// Starts making a pipeline and returns at once. Its state is `Pending` until a later [`Device::poll`] finds it
+    /// done.
+    fn render_pipeline_request(
+        &mut self,
+        desc: &RenderPipelineDesc<'_>,
+    ) -> DeviceResult<PipelineId>;
+    /// `Failed` for an id that is not a pipeline.
+    fn render_pipeline_state(&self, pipeline: PipelineId) -> PipelineState;
+    fn render_pipeline_destroy(&mut self, pipeline: PipelineId);
+
+    // Encoders, passes, submit.
+
+    /// A new command encoder. Passes are recorded into it in call order.
+    fn encoder_begin(&mut self, label: &str) -> DeviceResult<EncoderId>;
+    /// Records one whole render pass into `encoder`: begin with `desc`, run `commands` in order, end.
+    /// `dynamic_offsets` is what [`PassCommand::SetBindGroup`] indexes. A command that names a pipeline which is not
+    /// `Ready`, or a dead id, refuses the pass and records nothing.
+    fn render_pass(
+        &mut self,
+        encoder: EncoderId,
+        desc: &RenderPassDesc<'_>,
+        commands: &[PassCommand],
+        dynamic_offsets: &[u32],
+    ) -> DeviceResult<()>;
+    /// Finishes `encoder` and submits it to the queue. The id is dead afterwards. Queue order is submit order.
+    fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()>;
+    /// Ends the frame on the device, after its last submit: a backend that draws to a surface presents it here (P8
+    /// adds the surface). A backend with nothing to present does nothing.
+    fn frame_end(&mut self) -> DeviceResult<()>;
+
+    // Timestamps.
+
+    /// Moves the timings that have arrived since the last call into `out`, oldest first, and returns how many. What
+    /// does not fit stays for the next call.
+    fn timestamps_take(&mut self, out: &mut [Timestamp]) -> usize;
+}

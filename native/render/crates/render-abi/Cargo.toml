@@ -1,0 +1,10 @@
+[package]
+name = "render-abi"
+description = "Myco render core (ADR 0827): the tables and records of the boundary, declared with myco-wire (api-and-models.md section 4.1). no_std."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+myco-wire.workspace = true
