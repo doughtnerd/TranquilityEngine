@@ -656,3 +656,37 @@ Summary fields filled: `range_count`, `instance_count`, `caster_count`, `moved_c
     the outward-rounded boxes (R47), so a caster at the threshold could differ from TypeScript (none did).
   - *Layout, at the next revision:* `Diagnostics` has no field for the counts left out.
 
+**P8 part B merged 2026-12-24** (`proof/p8b-packets`, merge `15749ea92`; one strong agent, 82 min and a 7 min
+fix, 6 commits). Built: `packet_pack` and `packet_apply` (`render-wasm/src/worker.rs`, the scene's part in a new
+`scene/packet.rs`), written from the column descriptors as constant tables (revision 2's columns travel with no
+change); the proof page's packet phase, and a shared-memory comparison (T1) on a core-only module
+(`spikes/render-core/worker/shared-core/`).
+
+- **The format as built** (`proof-layouts.md` §5, marked (P8)): little-endian, 4-aligned; a header; a frame
+  section carrying `Capacities` and `FrameSettings`; for each row table one section **a dirty mask** (the indices,
+  the dirty bytes, `gen`, that mask's columns), where §5 had one section a table; frees are rows of mask 0; a
+  table that overflowed or resyncs, and tables 6 to 9, travel whole.
+- **The worker's order** is `frame_begin` (with the packet's records), apply, `plan`: `frame_begin` makes the
+  `prev_world` copy (R36), so the packet cannot be applied before it. On the page `packet_pack` takes `plan`'s
+  place; a packet that does not fit loses the frame and the next is a full resync.
+- **A defect found at the merge, by the coordinator's check, and fixed by the agent:** on the merged tree the fuzz
+  test failed: after damaged packets a full resync left six rows live on the worker above the page's high-water
+  mark. The cause was in the packet code (a whole section freed nothing above the page's mark); a page core made
+  anew resyncing an existing worker would have kept the old page's drawables. Before the merge the test's seed
+  happened to drive the mark to the whole table. Fixed (the worker frees what it holds above the mark), with a
+  test of that case and the fuzz test forced to a low mark; both fail without the fix.
+  **Lesson, into every later brief:** a branch whose base is behind the integration branch merges it and reruns its
+  tests before it reports; and a seeded test says what it relies on the seed to produce.
+- **Not built:** merging packets the worker has not read (§3.7: one plan a packet); a `Diagnostics` field for
+  dropped packets (counted in `stale_writes`); T1 with the presenting module (the comparison's module has no
+  wgpu) and T1's real handoff (the comparison alternates by message).
+- **Module** after the merge: 172,861 B (57 KB brotli); the packet code is about 22 KB of it.
+- **Checks at the merge:** `test:render` (cargo 161, Node 34, hash ok); Vitest `render/core`, `reproducibleWasm`
+  (7 files, 64 tests).
+- **The agent's reading, under load (not a timing; the idle rerun is the coordinator's):** 10,000 changed rows a
+  frame (a packet of 710,664 B), the page's cost of the packet (pack, copy out, post): p50 0.145 ms under Tauri
+  and in Edge, p99 0.39 and 0.47 ms, max 0.72 and 0.60 ms; the writes themselves 0.185 ms; the worker's apply 0.11
+  ms; the same rows through shared memory (writes and post) 0.205 ms. At 1,000 rows 0.07 ms, at 100,000 0.73 ms.
+  Every checksum of the worker's tables matched (3,950 checks). **The 0.3 ms target holds at the median and not
+  at p99 in this reading.**
+
