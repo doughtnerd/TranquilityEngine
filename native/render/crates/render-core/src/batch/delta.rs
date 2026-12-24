@@ -12,8 +12,10 @@
 //!    the one this frame lists is put in.
 //! 4. **The ranges**: a pass's ranges of last frame and those edits, both in order by batch row and then as a range
 //!    has its instances, merged into this frame's. A range without an edit keeps its instances (one block copy) and
-//!    is not changed; a range with one is changed and its streams are written; a range left empty is gone, and a
-//!    batch that had none gets one.
+//!    is not changed; a range with one is changed; a range left empty is gone, and a batch that had none gets one.
+//! 5. **The streams** ([`Piece`]): a range's entries are last frame's, moved as runs, but for the instances put in,
+//!    which are written. The ranges lie back to back, so an edit moves every entry after it: under a moving camera
+//!    most ranges have an edit, and writing all their entries again from the rows cost about twice the move.
 //!
 //! A row whose matrix or parameters were written lists what it did; the range it is in has new values, as in the
 //! walk.
@@ -29,7 +31,10 @@
 use render_abi::tables::range_flags;
 
 use super::lists::{self, Block, Columns, Listed, PassRow};
-use super::{PassSpan, Placed, Range, KIND_CASTERS, KIND_VIEW, ROW_VALUES, WRITE, WRITE_ROWS};
+use super::streams::{Piece, NEW};
+use super::{
+    PassSpan, Placed, Range, KIND_CASTERS, KIND_VIEW, PIECES, ROW_VALUES, WRITE, WRITE_ROWS,
+};
 
 /// How many slots [`changed_slots`] compares at once.
 const CHUNK: usize = 64;
@@ -130,6 +135,10 @@ pub(super) struct Lists<'a> {
     pub placed: &'a mut [Placed],
     /// By batch row; bit 0 is set while a pass's ranges are made, for a batch with a listed row that has new values.
     pub marks: &'a mut [u8],
+    /// How each range's entries of the streams come from last frame's (see [`Piece`]), in the order of the entries:
+    /// a range that keeps its instances somewhere else is one piece; a range with edits is the runs of instances it
+    /// keeps and the runs it is given. A range the pieces have no room for is written whole.
+    pub pieces: &'a mut [Piece],
 }
 
 /// How much [`run`] listed.
@@ -138,6 +147,8 @@ pub(super) struct Built {
     pub ranges: usize,
     pub instances: usize,
     pub any_changed: bool,
+    /// How many of [`Lists::pieces`] are this frame's.
+    pub pieces: usize,
 }
 
 /// This frame's lists from last frame's. `edits` is scratch for one pass's edits: the instances taken out from its
@@ -302,7 +313,14 @@ fn merge(
         if first + kept.len() + new.len() > frame.instance_room {
             return None;
         }
-        let (count, flags, from);
+        let (count, mut flags, from);
+        let pieces_before = built.pieces;
+        let mut pieces = Pieces {
+            list: &mut *lists.pieces,
+            len: &mut built.pieces,
+            from: pieces_before,
+            fits: true,
+        };
         if let (Some(was), true) = (was, out.is_empty() && new.is_empty()) {
             // last frame's instances, here or somewhere else: the same range to the adapter
             lists.placed[first..first + kept.len()].copy_from_slice(kept);
@@ -313,10 +331,14 @@ fn merge(
                 0
             };
             from = was.first;
+            pieces.push(first, was.first as usize, count, batch);
         } else {
             // All three in the range's order, in which an instance has one place: its `sort_id`, its row and its
             // copy. The edits are few beside the instances that stay, so those are copied a run at a time: up to
             // the next edit's place, which a search of the sorted instances finds.
+            // The streams the same way: a run that stays holds last frame's entries (`was.first + old` on), and an
+            // instance put in is written.
+            let was_first = was.map_or(0, |was| was.first as usize);
             let place = |edit: &Listed| (edit.sort_id, edit.row);
             let (mut old, mut gone, mut come, mut at) = (0, 0, 0, first);
             loop {
@@ -328,6 +350,7 @@ fn merge(
                 };
                 let stay = kept[old..].partition_point(|kept| (kept.sort_id, kept.row) < next);
                 lists.placed[at..at + stay].copy_from_slice(&kept[old..old + stay]);
+                pieces.push(at, was_first + old, stay, batch);
                 (old, at) = (old + stay, at + stay);
                 if out.get(gone).is_some_and(|taken| place(taken) == next) {
                     // the instance taken out is the one here
@@ -350,17 +373,26 @@ fn merge(
                         row: put.row,
                         fade: put.fade,
                     };
+                    pieces.push(at, NEW as usize, 1, batch);
                     (come, at) = (come + 1, at + 1);
                 }
             }
             let stay = kept.len() - old;
             lists.placed[at..at + stay].copy_from_slice(&kept[old..]);
+            pieces.push(at, was_first + old, stay, batch);
             at += stay;
             count = at - first;
-            flags = WRITE | range_flags::CHANGED;
+            // its entries are its pieces', and those of its rows with new values are written again
+            flags = PIECES | range_flags::CHANGED | if marked { WRITE_ROWS } else { 0 };
             from = first as u32;
         }
+        if !pieces.fits {
+            // no room for the range's pieces: it is written whole
+            *pieces.len = pieces_before;
+            flags = WRITE | (flags & range_flags::CHANGED);
+        }
         if count == 0 {
+            built.pieces = pieces_before;
             continue;
         }
         if built.ranges == frame.range_room {
@@ -376,7 +408,53 @@ fn merge(
         lists.from[built.ranges] = from;
         built.ranges += 1;
         built.instances += count;
-        built.any_changed |= flags != 0;
+        built.any_changed |= flags & range_flags::CHANGED != 0;
     }
     (take == taken.len()).then_some(())
+}
+
+/// The pieces of one range as [`merge`] finds them.
+struct Pieces<'a> {
+    list: &'a mut [Piece],
+    len: &'a mut usize,
+    /// The range's first piece.
+    from: usize,
+    /// Whether every piece had room.
+    fits: bool,
+}
+
+impl Pieces<'_> {
+    /// Entries `to..to + count` hold last frame's `from..from + count`, or are to be written (`from` [`NEW`]). A
+    /// run already where it was needs nothing; one that follows the range's last piece as it moves is that piece.
+    fn push(&mut self, to: usize, from: usize, count: usize, batch: u32) {
+        if count == 0 || from == to {
+            return;
+        }
+        let (to, from, count) = (to as u32, from as u32, count as u32);
+        if *self.len > self.from {
+            let last = &mut self.list[*self.len - 1];
+            let follows = last.to + last.count == to
+                && (if from == NEW {
+                    last.from == NEW
+                } else {
+                    last.from != NEW && last.from + last.count == from
+                });
+            if follows {
+                last.count += count;
+                return;
+            }
+        }
+        match self.list.get_mut(*self.len) {
+            Some(piece) => {
+                *piece = Piece {
+                    to,
+                    from,
+                    count,
+                    batch,
+                };
+                *self.len += 1;
+            }
+            None => self.fits = false,
+        }
+    }
 }

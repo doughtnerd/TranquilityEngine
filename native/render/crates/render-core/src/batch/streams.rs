@@ -12,6 +12,8 @@
 //! - [`shift`]: the entries as they are, from where the range was last frame. The ranges lie back to back, so one
 //!   instance more or fewer in a range moves every range after it; their entries are the same values, and a block
 //!   move of them is several times cheaper than gathering them from the rows again.
+//! - [`shift_pieces`]: the same for the runs of a range ([`Piece`]), when its lists were made from last frame's: a
+//!   range with an edit keeps the runs between its edits, and only the instances put in are written.
 //!
 //! Nothing here computes: every value is copied, and the scalar and the SIMD build write the same bits.
 
@@ -37,6 +39,8 @@ pub(super) struct Streams<'a> {
 
 /// Writes the streams of the range that starts at entry `first`, whose instances are `placed`. `fade` and `st` are
 /// written only for a batch that has them (`fades`, `lightmapped`): the adapter reads neither for any other.
+// (a short run is copied by a loop on purpose: see the matrices below)
+#[allow(clippy::manual_memcpy)]
 pub(super) fn write(
     out: &mut Streams,
     source: &Source,
@@ -116,6 +120,94 @@ pub(super) fn write_rows(
             out.st[first + at] = [params[0], params[1], params[2], params[3]];
         }
     }
+}
+
+/// A run of a range's entries, as the lists made from last frame's (`delta.rs`) give them: entries `to..to + count`
+/// hold last frame's entries `from..from + count` (moved there, or already there when `from` is `to`), or, when
+/// `from` is [`NEW`], instances last frame did not have there, to [`write`].
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Piece {
+    pub to: u32,
+    pub from: u32,
+    pub count: u32,
+    /// The range's batch row.
+    pub batch: u32,
+}
+
+/// [`Piece::from`] of entries to write.
+pub(super) const NEW: u32 = u32::MAX;
+
+/// Moves the entries of every piece that holds last frame's entries somewhere else, as [`shift`] moves ranges: the
+/// pieces are in the order of their entries, this frame's and last frame's alike, and neither overlap. A run of
+/// pieces that move by the same step and follow one another is one block of the matrices and the rows.
+pub(super) fn shift_pieces(out: &mut Streams, pieces: &[Piece], flags: &[u16]) {
+    let step_of = |piece: &Piece| {
+        if piece.from == NEW {
+            0
+        } else {
+            i64::from(piece.to) - i64::from(piece.from)
+        }
+    };
+    let one = |out: &mut Streams, piece: &Piece| {
+        let (was, to, count) = (piece.from as usize, piece.to as usize, piece.count as usize);
+        let of_batch = flags.get(piece.batch as usize).copied().unwrap_or(0);
+        if of_batch & batch_flags::FADE != 0 {
+            out.fade.copy_within(was..was + count, to);
+        }
+        if of_batch & batch_flags::LIGHTMAP != 0 {
+            out.st.copy_within(was..was + count, to);
+        }
+    };
+    let block = |out: &mut Streams, was: usize, to: usize, count: usize| {
+        out.world.copy_within(was..was + count, to);
+        out.prev.copy_within(was..was + count, to);
+        out.row.copy_within(was..was + count, to);
+    };
+    // a block is pieces that move by `step` and follow one another: the first's place and the entries so far
+    let sweep =
+        |out: &mut Streams, order: &mut dyn Iterator<Item = &Piece>, towards_start: bool| {
+            let mut open: Option<(i64, usize, usize)> = None;
+            for piece in order {
+                let step = step_of(piece);
+                let moves = if towards_start { step < 0 } else { step > 0 };
+                let (to, count) = (piece.to as usize, piece.count as usize);
+                // whether the piece extends the block, towards its end (the first sweep) or its start (the second)
+                let joins = match open {
+                    Some((open_step, at, len)) if moves && open_step == step => {
+                        if towards_start {
+                            at + len == to
+                        } else {
+                            to + count == at
+                        }
+                    }
+                    _ => false,
+                };
+                if !joins {
+                    if let Some((open_step, at, len)) = open.take() {
+                        block(out, (at as i64 - open_step) as usize, at, len);
+                    }
+                }
+                if !moves {
+                    continue;
+                }
+                one(out, piece);
+                open = Some(match open {
+                    Some((_, at, len)) if joins => {
+                        if towards_start {
+                            (step, at, len + count)
+                        } else {
+                            (step, to, len + count)
+                        }
+                    }
+                    _ => (step, to, count),
+                });
+            }
+            if let Some((open_step, at, len)) = open {
+                block(out, (at as i64 - open_step) as usize, at, len);
+            }
+        };
+    sweep(out, &mut pieces.iter(), true);
+    sweep(out, &mut pieces.iter().rev(), false);
 }
 
 /// Moves the entries of every range that holds last frame's instances somewhere else to where the range is now:

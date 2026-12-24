@@ -106,6 +106,7 @@ mod lists;
 mod streams;
 
 use lists::{Block, Columns, Listed, PassRow, Sink};
+use streams::Piece;
 
 /// The tables' ids.
 const DRAWABLES: u32 = 1;
@@ -169,6 +170,9 @@ const WRITE: u16 = 0x8000;
 /// A scratch range's private flag: the streams step writes the range's entries whose row has new values, and no
 /// other (the range has last frame's instances where they were). Never published.
 const WRITE_ROWS: u16 = 0x4000;
+/// A scratch range's private flag: the range's entries are its pieces' (`BatchState::pieces`, made from last frame's
+/// lists): runs of last frame's entries, moved, and runs of new instances, written. Never published.
+const PIECES: u16 = 0x2000;
 
 /// `counts`, by batch row, while a pass's instances are placed: the batch has no range (table 10 was full).
 const NO_RANGE: u32 = u32::MAX;
@@ -295,6 +299,9 @@ pub struct BatchState {
     slot_next: Vec<u32>,
     /// Whether the chains are the drawable table's as it is.
     indexed: bool,
+    /// How a frame whose lists are made from last frame's brings the streams up to date (`delta::Lists::pieces`).
+    /// As long as table 10 and the streams together.
+    pieces: Vec<Piece>,
     /// The last run: whether there was one, what it was built for, and what it published.
     ran: bool,
     shape: Shape,
@@ -438,6 +445,8 @@ pub fn reserve(state: &mut BatchState, capacities: &Capacities) -> Status {
     let _ = grow(&mut state.changed, slots);
     let _ = grow(&mut state.slot_head, capacities.vis_slots as usize);
     let _ = grow(&mut state.slot_next, capacities.drawables as usize);
+    // (without the pieces, a range made from last frame's that moved or changed is written whole)
+    let _ = grow(&mut state.pieces, ranges.saturating_add(instances));
     Status::Ok
 }
 
@@ -709,6 +718,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                     from: &mut state.from,
                     placed: &mut placed[..],
                     marks: &mut marks[..],
+                    pieces: &mut state.pieces[..],
                 },
                 &mut state.listed[..instance_room],
             );
@@ -877,7 +887,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         };
         for (at, range) in ranges[..range_count].iter().enumerate() {
             passes[at] = range.pass;
-            flags[at] = range.flags & !(WRITE | WRITE_ROWS);
+            flags[at] = range.flags & !(WRITE | WRITE_ROWS | PIECES);
             batch[at] = range.batch;
             first[at] = range.first;
             count[at] = range.count;
@@ -905,15 +915,35 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                 },
             )
         };
-        // the ranges that hold last frame's instances somewhere else first: a write below may land on what they were
-        streams::shift(
-            &mut out,
-            &ranges[..range_count],
-            &state.from[..range_count],
-            columns.batch_flags,
-        );
+        // the entries that hold last frame's instances somewhere else first: a write below may land on what they were
+        let pieces = match built {
+            Some(built) => &state.pieces[..built.pieces],
+            None => &[],
+        };
+        if built.is_some() {
+            streams::shift_pieces(&mut out, pieces, columns.batch_flags);
+        } else {
+            streams::shift(
+                &mut out,
+                &ranges[..range_count],
+                &state.from[..range_count],
+                columns.batch_flags,
+            );
+        }
+        // the instances new in a range made from last frame's
+        for piece in pieces.iter().filter(|piece| piece.from == streams::NEW) {
+            let (first, count) = (piece.to as usize, piece.count as usize);
+            let flags = columns.batch_flags[piece.batch as usize];
+            let (fades, lightmapped) = (
+                flags & batch_flags::FADE != 0,
+                flags & batch_flags::LIGHTMAP != 0,
+            );
+            let instances = &placed[first..first + count];
+            streams::write(&mut out, &source, instances, first, fades, lightmapped);
+        }
         for range in &mut ranges[..range_count] {
             let write = range.flags & (WRITE | WRITE_ROWS);
+            range.flags &= !PIECES;
             if write == 0 {
                 continue;
             }
