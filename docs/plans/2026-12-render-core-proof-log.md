@@ -1511,3 +1511,27 @@ over 5 loads, all four views** (core against ts: MAE 0.82, 0.85, 0.74, 0.07; ts 
 - **The agent's station loads, one each, under load (indicative):** Low default CPU −2.17; High default −0.33;
   Low all three **−0.95** (was +0.71); High all three +0.43; picture pass on all four; GPU lines not readable
   under load.
+
+**P5g merged 2026-12-25** (`proof/p5g-apply`, merge `73dd6720e`; one Opus agent, 60 min; `meshBatches.ts` and
+its test only). A changed range of a plain pass copies and uploads only the span of entries that are new, written
+or moved (`fillPlain`, `uploadSpan`); the casters' pass (`castCore`) carries runs of kept entries by
+`inst_from` / `inst_run` without comparing matrices, in place when nothing came or went.
+- **By the agent's probe (core arm, settled window, under load):** `apply` 1.23 → 1.11 ms (`fillPlain` 0.69 →
+  0.57: `castCore` 0.21 → 0.125, the upload 0.48 → 0.41). Instance-buffer bytes a frame, core arm 635 KB → 485 KB
+  (the TypeScript arm 578 KB).
+- **The brief's premise was off:** `casterToGpu` writes about no record a frame on High with virtual shadow maps;
+  it was not the 240 KB.
+- **A station artefact, found here:** the core arm's extra cull-table writes (86 KB a frame against 20 KB) are
+  `fillCulled` writing ranges whole (about 220 entries a frame against 62 new or written) after each flip of the
+  switch: the feed's columns are cleared at every block of 30 frames, so every source starts fresh. With the
+  host made again every block (P5e) this is a second cost the station puts on the core arm that a product, which
+  does not flip, does not pay. **To read:** check 1 with longer blocks (`--block 300`) beside the standard one.
+- **Left:** the material poll (its properties have more than 10 writers outside the library: `liveTextureTransforms`
+  every frame, `materialOverrides`, `surfaceState`, `graphMaterial`…; a counter in the library would miss
+  changes); `sees` and the feed's loop (a per-range "seen" flag in the ranges table would be a layout change:
+  proposed, not ruled); `plan`'s casters stage (rebuilds every row a frame; a skip is risky; not done).
+- **Checks at the merge (quiet):** typecheck; Vitest (101 files, 691 pass, the known `crowdDraws` failure);
+  `test:render` (cargo 214, hash ok). The agent's fails-before: one moved instance uploads its matrices alone
+  ([512 × 4] bytes against [64 × 4] on the old file). **Not verified:** the picture after this change (the
+  reading below takes captures); `uploadSpan` on a buffer that cannot be partly updated falls back to whole.
+
