@@ -473,7 +473,8 @@ fn flag_bits_are_the_ones_the_plan_names() {
     assert_eq!(drawable_flags::DESC.bits.len(), 15);
     assert_eq!(render_abi::tables::batch_flags::GPU_CULLED, 1 << 7);
     assert_eq!(render_abi::tables::batch_flags::IMPOSTOR, 1 << 8);
-    assert_eq!(render_abi::tables::batch_flags::DESC.bits.len(), 9);
+    assert_eq!(render_abi::tables::batch_flags::HOST_CASTS, 1 << 9);
+    assert_eq!(render_abi::tables::batch_flags::DESC.bits.len(), 10);
     assert_eq!(render_abi::tables::caster_flags::CUTOUT, 1 << 4);
     assert_eq!(render_abi::tables::caster_flags::CLUSTERED, 1 << 5);
     assert_eq!(render_abi::tables::caster_flags::DESC.bits.len(), 6);
