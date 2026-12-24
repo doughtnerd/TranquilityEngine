@@ -4,7 +4,16 @@ A throwaway page that shows, on a real GPU, what task P7a built: **one `GPUDevic
 used by Babylon and by the render core, and the core drawing into a texture that Babylon samples with no copy and no
 reach into Babylon's private fields.**
 
-It was written without a browser: nobody has run it on a GPU yet. The first run is the coordinator's.
+## Result
+
+**PASS**, 2026-12-24, on the reference machine (LudumVitae: Radeon 8060S, adapter vendor `amd`, architecture
+`rdna-3`), Edge 159, headed, WebGPU: all 20 checks, no validation error.
+
+- The page was written without a browser. Its first run showed the right picture and failed five checks: the engine
+  sizes the canvas's backing store to its displayed size, and the page copied the canvas unscaled, so its "right
+  half" pixels were read from the left half. The copy is scaled now; nothing in the product changed.
+- With `runSeam`'s `flushFramebuffer()` taken out, the three left-half checks fail (the pass recorded before the
+  seam shows the second draw): the flush rule is what the left half tests.
 
 ## Run it
 

@@ -172,7 +172,10 @@ async function run(): Promise<void> {
     showHalf(0.5);
     engine.endFrame();
     // In the same task, before the browser presents: the canvas still holds the frame.
-    context.drawImage(canvas, 0, 0);
+    // The engine sizes the canvas's backing store to its displayed size (twice WIDTH x HEIGHT here), so the copy is
+    // scaled back to WIDTH x HEIGHT, unsmoothed, for the pixel checks below.
+    context.imageSmoothingEnabled = false;
+    context.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, WIDTH, HEIGHT);
   });
 
   // 7. Read back. First the texture itself, with plain WebGPU: what the core drew, whatever Babylon made of it.

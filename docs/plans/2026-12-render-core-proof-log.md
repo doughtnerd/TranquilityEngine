@@ -265,3 +265,31 @@ as eight `u32`, the moved list's column named `caster`, and the material's undec
 tween 10, animation 390 with the one baseline failure, visibility 41, `myco-simd` 34 + 68 host and 34 of 34 in
 wasm; Vitest over the core, tween, animation and all six hash guards 847 pass; typecheck clean.
 
+**P7a merged** (`1c18ada65`; source estimate 4 days, S; agent 45 minutes, 166 tool calls):
+
+- **What landed:** the Babylon patch's `deviceProvider` option (three hunks; the patch applies to a pristine
+  9.32.0), `createEngine`'s use of it, `sharedDevice.ts` (the host makes the device, hands it to Babylon and to the
+  core, retries a lost device at 0, 1 and 5 seconds, then reports unavailable), `runSeam` (the flush rule),
+  `render-wgpu`'s web backend (attach, resources, texture import, asynchronous pipelines, passes),
+  `device_attach_web` and `seam_texture_import`, a Node test of the device exports against stand-ins, and the
+  proof page `spikes/render-core/seam/`.
+- **Checks (coordinator, merged):** render workspace 54, Node tests of the built module 23 (smoke 11, device 12;
+  `test:render` now runs both), Vitest over the device files, the import guard and the core 52, typecheck clean,
+  clippy clean. Module 94,889 B raw, 31.6 KB brotli (41,168 B before the web backend).
+- **The GPU proof: PASS** on LudumVitae in Edge 159, all 20 checks: one device made by the host and used by Babylon
+  and the core; the core draws into a texture Babylon samples with no copy; a Babylon pass recorded before a seam
+  sees the texture as it was, one recorded after sees the new draw; no validation error. The first run failed five
+  checks through the page's own readback (the canvas is backed at its displayed size; the copy was unscaled); the
+  picture was right. Without the flush in `runSeam` the left-half checks fail (checked, restored).
+- **A changed patch needs a fresh package:** `patch-package` cannot apply the new patch over a package that carries
+  the old one. Every checkout, the owner's included, runs once after this merge:
+  remove `node_modules/@babylonjs/core`, then `npm install`.
+- **Not built, by the task's own account, for P7b and P7c:** the host re-attaching the core after a lost device and
+  the core re-declaring its resources (old ids could alias), `Graphics.deviceState`, timestamps, the surface.
+  `BabylonRenderer.ts` does not yet pass `worldSurface: true`, so the product never opens the gate: the shared
+  device is used only by the proof page until P7b wires it.
+- **Departures to look at in the wave review:** `Device::texture_import` takes `Option<&TextureDesc>` (R37);
+  Babylon exposes no public `GPUTexture` for its own textures, so the host makes the texture and Babylon wraps it
+  (`wrapWebGPUTexture` then `updateWrappedWebGPUTexture`); `runSeam` calls `flushFramebuffer`, a public method
+  whose parameter is marked internal.
+
