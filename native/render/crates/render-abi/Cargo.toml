@@ -7,4 +7,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-myco-wire.workspace = true
+# The `gen` feature adds the TypeScript generator (std) to myco-wire; the library stays no_std and its wasm build
+# drops the generator as dead code. The bin below and the tests use it.
+myco-wire = { workspace = true, features = ["gen"] }
+
+[[bin]]
+name = "render-abi-gen"
+path = "src/bin/render-abi-gen.rs"

@@ -18,6 +18,7 @@
 #![no_std]
 
 #[cfg(feature = "gen")]
+#[macro_use]
 extern crate std;
 
 extern crate alloc;

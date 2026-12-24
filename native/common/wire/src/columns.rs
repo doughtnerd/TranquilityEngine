@@ -532,7 +532,7 @@ pub unsafe fn slice<'a, T>(base: *mut u8, len: u32) -> &'a [T] {
     if len == 0 {
         return &[];
     }
-    debug_assert!((base as usize) % core::mem::align_of::<T>() == 0);
+    debug_assert!((base as usize).is_multiple_of(core::mem::align_of::<T>()));
     core::slice::from_raw_parts(base as *const T, len as usize)
 }
 
@@ -545,6 +545,6 @@ pub unsafe fn slice_mut<'a, T>(base: *mut u8, len: u32) -> &'a mut [T] {
     if len == 0 {
         return &mut [];
     }
-    debug_assert!((base as usize) % core::mem::align_of::<T>() == 0);
+    debug_assert!((base as usize).is_multiple_of(core::mem::align_of::<T>()));
     core::slice::from_raw_parts_mut(base as *mut T, len as usize)
 }
