@@ -262,7 +262,7 @@ export const FRAME_FLAGS = {
 
 /** Bits of `PlanSummary.flags`. */
 export const PLAN_FLAGS = {
-  /** A reserve of this frame's `frame_begin` was refused; the lists hold what fitted. */
+  /** A reserve of this frame's `frame_begin` was refused; the frame is skipped: no stage ran and the lists are empty (R35). */
   MEMORY_REFUSED: 0x1,
   /** This plan treated every live row as written, as `frame_flags::FULL_RESYNC` asked. */
   FULL_RESYNC_DONE: 0x2,

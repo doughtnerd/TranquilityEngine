@@ -73,7 +73,7 @@ wire_flags! {
 wire_flags! {
     /// Bits of `PlanSummary.flags`.
     pub mod plan_flags: u32 {
-        /// A reserve of this frame's `frame_begin` was refused; the lists hold what fitted.
+        /// A reserve of this frame's `frame_begin` was refused; the frame is skipped: no stage ran and the lists are empty (R35).
         MEMORY_REFUSED = 0;
         /// This plan treated every live row as written, as `frame_flags::FULL_RESYNC` asked.
         FULL_RESYNC_DONE = 1;

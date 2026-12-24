@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const wasmDir = new URL("../../../src/engine/render/core/wasm/", import.meta.url);
 // The boundary's layouts as the TypeScript side has them (render-abi-gen's output; Node strips its types).
-const { CAPACITIES, FRAME_FLAGS, FRAME_SETTINGS, PLAN_FLAGS, PLAN_SUMMARY, WIRE_HEADER } = await import(new URL("../abi.generated.ts", wasmDir).href);
+const { ABI_VERSION, CAPACITIES, FRAME_FLAGS, FRAME_SETTINGS, PLAN_FLAGS, PLAN_SUMMARY, WIRE_HEADER } = await import(new URL("../abi.generated.ts", wasmDir).href);
 const glue = await import(new URL("myco_render.js", wasmDir).href);
 const bytes = readFileSync(fileURLToPath(new URL("myco_render.wasm", wasmDir)));
 const recorded = JSON.parse(readFileSync(fileURLToPath(new URL("hash.json", wasmDir)), "utf8"));
@@ -114,8 +114,8 @@ test("every export of section 5.1 is there", () => {
 });
 
 test("before core_init: the version and the static blocks answer, and nothing else does", () => {
-  const version = wasm.abi_version();
-  assert.ok(Number.isInteger(version) && version >= 0);
+  // a raw export returns a signed i32; the module was built from the descriptors the TypeScript was generated from
+  assert.equal(wasm.abi_version() >>> 0, ABI_VERSION);
   assert.notEqual(wasm.args_ptr(), 0);
   assert.equal(wasm.args_ptr() % 16, 0);
   assert.notEqual(wasm.panic_ptr(), 0);
