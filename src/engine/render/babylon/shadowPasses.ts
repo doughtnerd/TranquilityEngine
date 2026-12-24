@@ -8,6 +8,7 @@ import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import type { FrameGraphObjectList } from "@babylonjs/core/FrameGraph/frameGraphObjectList.js";
+import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import { FrameGraphCascadedShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/csmShadowGeneratorTask.js";
 import { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import { LightConstants } from "@babylonjs/core/Lights/lightConstants.js";
@@ -22,6 +23,7 @@ import { Graphics } from "../Graphics";
 import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
 import { CascadeCache, CasterWatch } from "./cascadeCache";
 import { clusterShadowsOf, type ClusterShadowCascades } from "./clusterShadows";
+import { coreCascadeSeamsOf } from "./coreFeeds";
 import "./cascadesGuard";
 import "./shadowReadiness"; // a caster's shadow draw that is the same as last frame's skips Babylon's define rebuild
 import { LocalCasters, localShadowFrame, type LocalBatchCasters } from "./localShadows";
@@ -62,7 +64,7 @@ const castsShadow = (subMesh: SubMesh): boolean => {
 };
 
 /** Adds light `i`'s shadow map task to `graph`, drawing `casters`; cascades follow `camera`. */
-export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, camera: TargetCamera, casters: FrameGraphObjectList): FrameGraphShadowGeneratorTask {
+export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, camera: TargetCamera, casters: FrameGraphObjectList, seams = false): FrameGraphShadowGeneratorTask {
   const task = s.cascaded ? new FrameGraphCascadedShadowGeneratorTask(`shadow${i}`, graph) : new FrameGraphShadowGeneratorTask(`shadow${i}`, graph);
   task.light = s.light;
   task.camera = camera;
@@ -82,8 +84,37 @@ export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, ca
     task.cascadeBlendPercentage = 0.1;
     task.shadowMaxZ = s.shadowMaxZ;
   }
+  if (seams && task instanceof FrameGraphCascadedShadowGeneratorTask) {
+    // Task P7b (ruling R49): the render core's seams around the task, while the engine shares its device with the core.
+    const scene = s.light.getScene();
+    graph.addTask(new CascadeSeamTask(`shadow${i}_core0`, graph, () => {
+      const generator = (task as unknown as { _shadowGenerator?: object })._shadowGenerator;
+      if (generator) coreCascadeSeamsOf(scene)?.before(generator);
+    }));
+    graph.addTask(task);
+    graph.addTask(new CascadeSeamTask(`shadow${i}_core1`, graph, () => coreCascadeSeamsOf(scene)?.after()));
+    return task;
+  }
   graph.addTask(task);
   return task;
+}
+
+/** A pass of the frame graph that runs `run` (the render core's cascade seams, `coreCascades.ts`). */
+class CascadeSeamTask extends FrameGraphTask {
+  constructor(
+    name: string,
+    graph: FrameGraph,
+    private readonly run: () => void,
+  ) {
+    super(name, graph);
+  }
+
+  record(): void {
+    const pass = this._frameGraph.addPass(this.name);
+    pass.setExecuteFunc(() => this.run());
+    const disabled = this._frameGraph.addPass(this.name + "_disabled", true);
+    disabled.setExecuteFunc(() => {});
+  }
 }
 
 /**
