@@ -33,13 +33,20 @@
 // records which module the player carried (coreBuild) and its hash. Nothing loads the core's module today, so the export
 // has none to replace: a scalar run then stops with that message.
 //
+// COLD PASSES: the first pass of the path is cold (first visits compile pipelines and stream assets: its p99 is 74 to 86 ms
+// against about 30 ms later), and its slow frames land on whichever arm it started on, which showed in the A/A run as a p99
+// difference of 2 to 14 ms and a p50 bias up to 0.3 ms. So the page runs --cold N whole passes (default 1) first, exactly
+// as a measured pass runs and recorded by nobody, then the --pairs measured ones. The raw report says how many ran (`cold`);
+// its columns and the result's per-pass numbers cover the measured passes only. The page's progress lines, the CPU profile,
+// the trace and the thread-busy window span every pass, cold ones included (they start at the first frame after the warm-up).
+//
 // The idle check (idle.mjs) refuses a busy machine (exit 3). Isolation (--isolation auto): COOP same-origin + COEP
 // require-corp from this server, falling back to none, recorded in the result, when the page can't load with it.
 //
 // Options: --runs N (5), --station core|seam, --tier NAME (High), --size WxH (1920x1080), --browser msedge|chrome|chromium
 // (msedge), --headless, --shadows vsm|cascades, --arms ab|aa, --core-build simd|scalar, --frames N (900: a pass of the
-// path), --warmup N (120), --pairs N (4: passes of the path a page; even, so every frame is drawn by both arms), --block N
-// (30), --settle N (5), --label NAME, --out DIR, --reuse (keep the export), --port N, --isolation on|off|auto,
+// path), --warmup N (120), --pairs N (4: measured passes of the path a page; even, so every frame is drawn by both arms), --cold N (1: unrecorded passes
+// run first), --block N (30), --settle N (5), --label NAME, --out DIR, --reuse (keep the export), --port N, --isolation on|off|auto,
 // --idle-warn / --idle-refuse BUSY_CORES, --no-idle-check, --profile, --trace, --timeout MIN, --scalar-dir DIR.
 import { spawnSync } from "node:child_process";
 import { cpus, platform, release, totalmem } from "node:os";
@@ -49,7 +56,7 @@ import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
 import { benchQuery, contextOptions, exportBuild, launchBrowser, parseArgs, serve, stageProject } from "../nightcity-bench/run.mjs";
 import { PROFILE_ENV, isMeasureStart, isReport, recordCpuProfile } from "../nightcity-bench/profile.mjs";
-import { ISOLATION_HEADERS, benchArgv, buildResult, parseProofArgs, summaryLines, threadBusy } from "./lib.mjs";
+import { ISOLATION_HEADERS, benchArgv, buildResult, parseProofArgs, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
 import { idleCheck } from "./idle.mjs";
 import { PASS_METHOD, attributePasses } from "./passProfile.mjs";
 import { validate, validateProfile } from "./schema.mjs";
@@ -147,9 +154,9 @@ async function runPage(o, url, { profile = null, trace = null, mapDirs = [], iso
     await page.goto(url);
     const r = await Promise.race([report, failed, timeout, isolated ? hearing : new Promise(() => {})]);
     let profiled = null;
-    if (rec) profiled = await rec.finish({ modes: { core: { samples: r.pairs * r.framesPerPair } } });
+    if (rec) profiled = await rec.finish({ modes: { core: { samples: windowFrames(r) } } });
     if (tracing) await tracing;
-    const busy = cdp ? threadBusy(await startMetrics, await endMetrics, r.pairs * r.framesPerPair) : { msPerFrame: null, fraction: null };
+    const busy = cdp ? threadBusy(await startMetrics, await endMetrics, windowFrames(r)) : { msPerFrame: null, fraction: null };
     return { report: r, busy, profiled, version: browser.version() };
   } finally {
     await browser.close();
@@ -255,7 +262,7 @@ async function profiled(o) {
       console.log(`${PREFIX} profiled run: the ${arm} arm on both sides (arms=${armsMode}), profiler ON: these numbers are not headline numbers`);
       const page = await runPage(o, pageUrl(server.url, o, armsMode), { profile: join(o.out, cpuprofile), mapDirs: [out, join(root, "dist/player")], isolated: o.isolation !== "off" });
       const profile = JSON.parse(readFileSync(join(o.out, cpuprofile), "utf8"));
-      const frames = page.report.pairs * page.report.framesPerPair;
+      const frames = windowFrames(page.report);
       const attributed = attributePasses(profile, frames);
       const nulls = {};
       if (!attributed.roots) nulls.frameGraphMsPerFrame = nulls.outsideMsPerFrame = "FrameGraph.execute was not found in the profile: the player was not built with source maps, or the frame graph's loop moved";

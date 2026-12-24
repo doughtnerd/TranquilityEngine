@@ -21,6 +21,17 @@ test("formatReport heads the report with the machine, the browser, the commit an
   assert.match(formatReport([isolated]), /Cross-origin isolated:\*\* no/);
 });
 
+test("formatReport says a single run has no spread, and keeps the old reason for a spread of values that were all null", () => {
+  const sdLines = (text) => nullsOf(text).split("\n").filter((l) => l.includes(".sd`"));
+  const nullsOf = (text) => text.slice(text.indexOf("## Null fields"));
+  const single = sdLines(formatReport([abResult({}, {}, 1)]));
+  assert.ok(single.length > 0);
+  for (const line of single) assert.match(line, /a single run has no spread/);
+  // Two runs have a spread; a field that is null for want of values keeps the old reason.
+  assert.deepEqual(sdLines(formatReport([abResult({}, {}, 2)])), []);
+  assert.match(nullsOf(formatReport([abResult({}, { gpu: false }, 2)])), /arms\.<arm>\.gpuMs`: the adapter gave no GPU timestamps/);
+});
+
 test("formatReport has a table for each check that has a result and none for one that has not", () => {
   const text = formatReport([abResult()]);
   assert.match(text, /### Renderer CPU \(check 1\)/);

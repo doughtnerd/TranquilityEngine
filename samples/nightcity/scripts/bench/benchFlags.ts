@@ -31,6 +31,8 @@
 //   station=seam         the proof's seam check (SeamStation.ts): registered, reports "not implemented" until it is filled
 //   block=N, arms=ab|aa|cc  station=core: frames an arm holds before the sides swap (default 30), and which sides run: ab,
 //                        ts then core (default); aa, the TypeScript path on both (the harness's A/A run); cc, the core's on both
+//   cold=N               station=core: whole passes of the path run first, exactly as a measured one and recorded by nobody
+//                        (default 1: the first pass compiles pipelines and streams assets, which skews the arms it lands on)
 //   laps=N               station=partition: the drive's laps (default 2: the first warms the pool, the gates read the rest)
 //   pairs=N              station: how many on/off pairs to run (default 3; each pair alternates which side goes first)
 //   clusters=ab|on|off   station=clusters: both sides (default), or only one (no A/B gate then)
@@ -101,6 +103,8 @@ export interface BenchFlags {
   readonly laps: number;
   /** station=core: frames an arm holds before the sides swap (`block=`). */
   readonly block: number;
+  /** station=core: whole passes of the path run first and recorded by nobody (`cold=`, default 1). */
+  readonly cold: number;
   /** station=core: which sides run (`arms=`, default ab). */
   readonly arms: CoreArms;
 }
@@ -165,6 +169,7 @@ export function readBenchFlags(search: string): BenchFlags | null {
     turn: count("turn", 90, 2),
     laps: count("laps", 2, 1),
     block: count("block", 30, 2),
+    cold: count("cold", 1, 0),
     arms: choice<CoreArms>("arms", ["ab", "aa", "cc"]) ?? "ab",
   };
 }

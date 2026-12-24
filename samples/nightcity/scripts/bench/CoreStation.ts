@@ -8,7 +8,10 @@
 // separate page loads of a run differ by 0.4 to 0.6 ms at the median on the reference machine, and the pass rule is 1.0 ms).
 // The path is the scene's `BenchPath` (the main bench's), `frames` frames of it per pass and `pairs` passes; pass k starts
 // on the ts arm when k is even and on the core arm when it is odd, so over an even number of passes every path frame is
-// drawn by both arms. The first `settle` frames after every swap (and after a pass's jump back to the path's start) are
+// drawn by both arms. That balance holds only if the passes are alike, and the first one is not: it is cold (its first
+// visits compile pipelines and stream assets: p99 74 to 86 ms against about 30 ms later), which in an A/A run showed as a p99
+// difference of 2 to 14 ms and a p50 bias up to 0.3 ms. So `cold` whole passes (default 1) run first, exactly as a measured
+// pass does (coreSchedule.ts) and record nothing. The first `settle` frames after every swap (and after a pass's jump back to the path's start) are
 // discarded: the frame stats `gpuMs` and `passMs` are read a few frames late, so a frame's own numbers settle after them.
 //
 // `arms=aa` runs both sides as ts, through exactly the same code (the switches are set each swap, to false both times):
@@ -25,12 +28,13 @@
 // lateUpdate and needs no node in the scene.
 import { Camera, Graphics, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type ISystem, type SystemState } from "myco";
 import { FIXED_DT, aimCamera, applyMode, applySize, forwardOf, makeOverlay, pathPoints, splinePose } from "./benchCamera";
+import { armOf, planFrame, totalFrames, type Slot } from "./coreSchedule";
 import { readBenchFlags, type BenchFlags, type CoreArms } from "./benchFlags";
 import { REPORT_PREFIX, isSoftware, readAdapter, type AdapterReport } from "./benchReport";
 
 const PREFIX = "[nightcity-bench]";
 /** The report's format, bumped when a field changes meaning. */
-export const CORE_REPORT_VERSION = 1;
+export const CORE_REPORT_VERSION = 2;
 /** How far ahead along the path the camera looks, as a fraction of the path (BenchPath.ts's). */
 const LOOK_AHEAD = 0.01;
 /** The fallback orbit's radius (m), for a scene without a `BenchPath` (BenchPath.ts's). */
@@ -45,8 +49,6 @@ const METRICS = ["cpuMs", "drawListsMs", "syncMs", "prepareMs", "passesMs", "sub
 type Metric = (typeof METRICS)[number];
 
 type Phase = "start" | "warmup" | "measure" | "done";
-/** An arm's slot: 0 is `ts` (the report's `slots.ts`), 1 is `core`. */
-type Slot = 0 | 1;
 
 /** One arm's sampled frames, in columns sized once (a column per pass name is made the first time the pass is seen). */
 class ArmColumns {
@@ -128,7 +130,9 @@ export interface CoreStationReport {
   readonly settle: number;
   /** Frames an arm holds before the sides swap. */
   readonly block: number;
-  /** Passes of the path, and the path's frames in each. */
+  /** Whole passes of the path run first and recorded by nobody (`pairs` and the columns' `pair` indexes count only the measured ones). */
+  readonly cold: number;
+  /** Measured passes of the path, and the path's frames in each. */
   readonly pairs: number;
   readonly framesPerPair: number;
   /** `crossOriginIsolated` of the page (performance.now()'s grain depends on it). */
@@ -157,7 +161,7 @@ export class CoreStationSystem implements ISystem {
   private readonly ahead = new Vector3();
   private upscaling = "nativeAA";
   private readonly slots: [ArmColumns | null, ArmColumns | null] = [null, null];
-  /** Frames into the phase (the measured part: the global frame index over every pass). */
+  /** Frames into the phase (the measured part: the global frame index over every pass, the cold ones first). */
   private frame = 0;
   /** The slot and pass of the frame drawn after the previous update when it is to be sampled, else -1. */
   private pending: Slot | -1 = -1;
@@ -238,7 +242,7 @@ export class CoreStationSystem implements ISystem {
   private warmupFrame(f: BenchFlags): void {
     this.fixStep();
     // The arms swap during the warm-up as they will in the measured part, so both have loaded what they need.
-    this.applyArm(this.armOf(this.frame, 1, f.block));
+    this.applyArm(armOf(this.frame, 1, f.block));
     this.place(0);
     if (this.frame === 0 && !this.sceneDrawn()) {
       if (++this.waited % 300 === 0) this.status(`core: waiting for the scene to draw (${this.waited} frames)`, true);
@@ -256,11 +260,6 @@ export class CoreStationSystem implements ISystem {
     return this.loaded && Graphics.frameStats.triangles > HELD_FRAME_TRIANGLES;
   }
 
-  /** The slot that draws frame `i` of pass `pair`: pass k starts on ts when k is even, on core when it is odd. */
-  private armOf(i: number, pair: number, block: number): Slot {
-    return (Math.floor(i / block) + pair) % 2 === 0 ? 0 : 1;
-  }
-
   /** Set the two switches for a slot: both true for the core's arm (not under `arms=aa`), both false otherwise. */
   private applyArm(slot: Slot): void {
     const core = flags!.arms === "cc" || (flags!.arms === "ab" && slot === 1);
@@ -272,16 +271,15 @@ export class CoreStationSystem implements ISystem {
   private measureFrame(f: BenchFlags): void {
     this.fixStep();
     if (this.pending !== -1) this.slots[this.pending]!.add(Graphics.frameStats, this.pendingPair);
-    const total = f.pairs * f.frames;
+    const total = totalFrames(f);
     if (this.frame >= total) return this.finishRun(f);
-    const pair = Math.floor(this.frame / f.frames);
-    const i = this.frame % f.frames;
-    const slot = this.armOf(i, pair, f.block);
-    this.applyArm(slot);
-    this.place(f.frames > 1 ? i / (f.frames - 1) : 0);
+    const plan = planFrame(this.frame, f);
+    this.applyArm(plan.slot);
+    this.place(f.frames > 1 ? plan.i / (f.frames - 1) : 0);
     // Discard the frames after a swap (and after the jump back to the path's start): their late stats are the other arm's.
-    this.pending = i % f.block >= f.settle ? slot : -1;
-    this.pendingPair = pair;
+    // A cold pass records nothing.
+    this.pending = plan.sampled ? plan.slot : -1;
+    this.pendingPair = plan.pair;
     if (this.frame % 30 === 0) this.status(`core: frame ${this.frame} / ${total}`, this.frame % 300 === 0);
     this.frame++;
   }
@@ -312,6 +310,7 @@ export class CoreStationSystem implements ISystem {
       warmup: f.warmup,
       settle: f.settle,
       block: f.block,
+      cold: f.cold,
       pairs: f.pairs,
       framesPerPair: f.frames,
       crossOriginIsolated: globalThis.crossOriginIsolated === true,

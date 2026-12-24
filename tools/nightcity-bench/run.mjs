@@ -79,7 +79,7 @@
 // with the TypeScript path and with the core's extraction and caster feed (`Graphics.renderCore`), swapping sides every
 // `--block` frames (default 30) inside one page; `--arms ab|aa|cc` (ab; aa: the TypeScript path on both sides, the
 // harness's A/A run; cc: the core's on both), `--shadows vsm|cascades` a fixed setting for both sides, `--pairs N` passes of
-// the path. `--station seam` is registered and says "not implemented" until the seam check fills it. Neither compares with
+// the path after `--cold N` (default 1) unrecorded ones. `--station seam` is registered and says "not implemented" until the seam check fills it. Neither compares with
 // a baseline; run them through tools/render-core-proof/run.mjs, which makes N page loads, the idle check, the result
 // file, the profiled run and the scalar export.
 //
@@ -116,7 +116,7 @@ const PREFIX = "[nightcity-bench]";
 // --- Options ----------------------------------------------------------------------------------------------------------
 
 const DIRTY_FLAGS = ["--count", "--steady", "--max-light-rebuilds", "--max-marks", "--max-define-work", "--stack", "--wait-warm", "--quiet"];
-const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn", "shadows", "lights", "gi", "reflections", "laps", "block", "arms"];
+const PAGE_FLAGS = ["bench", "modes", "size", "tier", "dynamic", "warmup", "frames", "settle", "samples", "station", "pairs", "clusters", "still", "turn", "shadows", "lights", "gi", "reflections", "laps", "block", "arms", "cold"];
 /**
  * The stations (`--station`): the cluster station (ADR 0781 §9), the shadow (0782 §10), many-lights (0783 §11), GI (0784 §12),
  * partition (0786 §1.10) and crowd (0786 §4.10) ones, and the render core's proof stage's two (ADR 0827, ADR 0829): `core`
@@ -202,6 +202,7 @@ export function parseArgs(argv) {
   if (o.page.station !== undefined && !STATIONS.includes(o.page.station)) throw new Error("--station is clusters, shadows, lights, gi, partition, crowds, core or seam");
   if (o.page.arms !== undefined && (o.page.station !== "core" || !ARMS.includes(o.page.arms))) throw new Error(`--arms is ${ARMS.join(", ")} and belongs to --station core`);
   if (o.page.block !== undefined && (o.page.station !== "core" || !(Number.isInteger(Number(o.page.block)) && Number(o.page.block) >= 2))) throw new Error("--block is a whole number from 2 (frames an arm holds before the sides swap) and belongs to --station core");
+  if (o.page.cold !== undefined && (o.page.station !== "core" || !(Number.isInteger(Number(o.page.cold)) && Number(o.page.cold) >= 0))) throw new Error("--cold is a whole number from 0 (passes of the path run first and not recorded) and belongs to --station core");
   if (PROOF_STATIONS.includes(o.page.station) && o.page.shadows === "ab") throw new Error(`--station ${o.page.station} takes --shadows vsm or cascades as a fixed setting for both sides (ab compares them, on --station shadows)`);
   if (o.world !== undefined && o.page.station !== "partition") throw new Error("--world belongs to --station partition");
   if (o.page.laps !== undefined && o.page.station !== "partition") throw new Error("--laps belongs to --station partition");

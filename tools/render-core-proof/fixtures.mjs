@@ -17,7 +17,7 @@ export function stationReport({ n = 40, delta = 1, arms = "ab", gpu = true, isol
   const col = (v) => Array.from({ length: n }, () => v);
   const gpuCol = gpu ? {} : { gpuMs: col(null) };
   return {
-    version: 1,
+    version: 2,
     bench: "core",
     path: "BenchPath",
     scene: "main",
@@ -33,6 +33,7 @@ export function stationReport({ n = 40, delta = 1, arms = "ab", gpu = true, isol
     warmup: 120,
     settle: 5,
     block: 30,
+    cold: 1,
     pairs: 2,
     framesPerPair: 40,
     crossOriginIsolated: isolated,

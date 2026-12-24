@@ -4,13 +4,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { benchQuery, parseArgs } from "../nightcity-bench/run.mjs";
-import { ISOLATION_HEADERS, benchArgv, buildResult, parseProofArgs, summaryLines, threadBusy } from "./lib.mjs";
+import { ISOLATION_HEADERS, benchArgv, buildResult, parseProofArgs, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
 import { validate } from "./schema.mjs";
 import { context, runEntries } from "./fixtures.mjs";
 
 test("the defaults are 5 runs of 4 passes of 900 frames, Night City High at 1920x1080 in Edge, the A/B arms and a SIMD core", () => {
   const o = parseProofArgs([], "/repo");
-  assert.deepEqual({ runs: o.runs, tier: o.tier, size: o.size, browser: o.browser, frames: o.frames, pairs: o.pairs, block: o.block, settle: o.settle, arms: o.arms, coreBuild: o.coreBuild, isolation: o.isolation, mode: o.mode }, { runs: 5, tier: "High", size: "1920x1080", browser: "msedge", frames: 900, pairs: 4, block: 30, settle: 5, arms: "ab", coreBuild: "simd", isolation: "auto", mode: "headline" });
+  assert.deepEqual({ runs: o.runs, tier: o.tier, size: o.size, browser: o.browser, frames: o.frames, pairs: o.pairs, cold: o.cold, block: o.block, settle: o.settle, arms: o.arms, coreBuild: o.coreBuild, isolation: o.isolation, mode: o.mode }, { runs: 5, tier: "High", size: "1920x1080", browser: "msedge", frames: 900, pairs: 4, cold: 1, block: 30, settle: 5, arms: "ab", coreBuild: "simd", isolation: "auto", mode: "headline" });
   assert.equal(o.label, "ab-High-simd-1920x1080");
   assert.match(o.out.replace(/\\/g, "/"), /\/repo\/test-results\/render-core\/p6\/ab-High-simd-1920x1080$/);
 });
@@ -89,6 +89,19 @@ test("threadBusy is the main thread's task time over the window, per frame and a
   assert.equal(b.fraction, 0.75);
   assert.deepEqual(threadBusy(null, end, 3000), { msPerFrame: null, fraction: null });
   assert.deepEqual(threadBusy(start, end, 0), { msPerFrame: null, fraction: null });
+});
+
+test("--cold reaches the page as a flag, is a whole number from 0, and the result records it", () => {
+  const o = parseProofArgs(["--cold", "2"], "/repo");
+  assert.equal(o.cold, 2);
+  assert.match(benchQuery(parseArgs(benchArgv(o)).page), /cold=2/);
+  assert.match(benchQuery(parseArgs(benchArgv(parseProofArgs(["--cold", "0"], "/repo"))).page), /cold=0/);
+  assert.throws(() => parseProofArgs(["--cold", "-1"], "/repo"), /--cold is a whole number from 0/);
+  assert.throws(() => parseProofArgs(["--cold", "1.5"], "/repo"), /--cold is a whole number from 0/);
+  assert.throws(() => parseArgs(["--open", "--station", "clusters", "--cold", "1"]), /--cold .*belongs to --station core/);
+  const entries = runEntries(2);
+  assert.equal(buildResult(context(2), entries).fixed.cold, entries[0].report.cold);
+  assert.equal(windowFrames({ cold: 1, pairs: 4, framesPerPair: 900 }), 4500);
 });
 
 test("buildResult makes the schema's result: the arms' medians, the paired difference and its spread, and the nulls explained", () => {
