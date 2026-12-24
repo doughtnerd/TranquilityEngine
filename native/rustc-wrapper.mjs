@@ -12,10 +12,18 @@
 // extra-filename`) stay Cargo's, so Cargo finds its outputs; only what rustc hashes into the crate changes. Calls
 // without `-C metadata` (Cargo's probes: `-vV`, `--print`) pass through untouched.
 //
+// It also remaps the standard library's sources. A toolchain with the `rust-src` component (an editor's language
+// server installs it) makes rustc name the library's files by their place on this machine
+// (`<sysroot>/lib/rustlib/src/rust/library/...`) where a toolchain without it writes `/rustc/<commit>/library/...`, so
+// the module's panic locations would name the builder's home folder and differ from another machine's. The wrapper
+// adds `--remap-path-prefix` from the one to the other, after the identity is taken, so the bytes are the same with
+// or without the component.
+//
 // Usage (by Cargo): rustc-wrapper.mjs <rustc> <args...>. Windows runs rustc-wrapper.cmd beside it.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { CARGO_HOME, REPO_ROOT } from "./rustflags.mjs";
 
@@ -103,6 +111,38 @@ if (metadataAt >= 0 && crateName) {
     writeFileSync(join(outDir, `.myco-meta-${crateName}${extraFilename}`), `${metadata}\n`);
   }
 }
+/**
+ * This rustc's sysroot and commit hash, asked of rustc once a toolchain and kept in the temp folder (two more
+ * processes for every crate would be slow). Null when rustc doesn't say.
+ */
+function toolchain() {
+  const key = createHash("sha256").update(`${rustc}\0${process.env.RUSTUP_TOOLCHAIN ?? ""}\0${process.env.RUSTUP_HOME ?? ""}`).digest("hex").slice(0, 16);
+  const cache = join(tmpdir(), `myco-rustc-${key}.txt`);
+  try {
+    const [sysroot, commit] = readFileSync(cache, "utf8").split("\n");
+    if (sysroot && commit && existsSync(sysroot)) return { sysroot, commit };
+  } catch {
+    // not asked yet
+  }
+  const ask = (...a) => spawnSync(rustc, a, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).stdout ?? "";
+  const sysroot = ask("--print", "sysroot").trim();
+  const commit = /^commit-hash:\s*([0-9a-f]{40})\s*$/m.exec(ask("-vV"))?.[1];
+  if (!sysroot || !commit) return null;
+  try {
+    writeFileSync(cache, `${sysroot}\n${commit}\n`);
+  } catch {
+    // asked again next time
+  }
+  return { sysroot, commit };
+}
+
+if (metadataAt >= 0) {
+  const found = toolchain();
+  const sources = found ? join(found.sysroot, "lib", "rustlib", "src", "rust") : null;
+  // The trailing slash keeps the joined path all forward slashes on Windows, as the toolchain's own name for it is.
+  if (sources && existsSync(sources)) args.push(`--remap-path-prefix=${sources}=/rustc/${found.commit}/`);
+}
+
 // rustc shares Cargo's jobserver through the descriptors CARGO_MAKEFLAGS names (`--jobserver-auth=3,4`): pass them on.
 const jobserverFds = (/--jobserver-(?:auth|fds)=(\d+),(\d+)/.exec(process.env.CARGO_MAKEFLAGS ?? "") ?? []).slice(1).map(Number);
 const stdio = ["inherit", "inherit", "inherit"];

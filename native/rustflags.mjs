@@ -2,7 +2,8 @@
 // `--remap-path-prefix` for the repository root (to `/myco`) and CARGO_HOME (to `/cargo`), so the paths rustc writes
 // into panic locations (crates outside a workspace, such as native/common, and registry crates) don't name the
 // checkout that built it, and through `rustc-wrapper.mjs`, which takes the checkout's path out of the crate identities
-// Cargo hands rustc: builds from any checkout or worktree are byte-identical. Imported by the build scripts only.
+// Cargo hands rustc and remaps the standard library's sources where the toolchain has them (`rust-src`): builds from
+// any checkout or worktree, with or without that component, are byte-identical. Imported by the build scripts only.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";

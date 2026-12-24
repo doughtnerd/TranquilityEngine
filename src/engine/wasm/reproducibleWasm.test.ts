@@ -21,10 +21,15 @@ const MODULES: Record<string, readonly string[]> = {
   ],
   "native/input/build.mjs": ["src/engine/input/wasm/myco_input_bg.wasm"],
   "native/fx-sdk/build.mjs": ["native/fx-sdk/wasm/test_fx.wasm", "samples/fx-tremolo/plugins/tremolo/dsp/tremolo.wasm"],
+  "native/render/build.mjs": ["src/engine/render/core/wasm/myco_render.wasm"],
 };
 
-/** Absolute paths of a builder's machine: home folders, a Windows drive, Cargo's registry, an agent worktree. */
-const CHECKOUT_PATH = /\/home\/[^/\0]+\/|\/Users\/[^/\0]+\/|\/root\/|[A-Za-z]:\\[^\0]{0,40}\\|\.claude[\\/]worktrees|\.cargo[\\/]registry/;
+/**
+ * Absolute paths of a builder's machine: home folders, a Windows drive, Cargo's registry, an agent worktree, and a
+ * rustup toolchain's own copy of the standard library (the `rust-src` component, which `native/rustc-wrapper.mjs`
+ * remaps to the `/rustc/<commit>/` name a toolchain without it writes).
+ */
+const CHECKOUT_PATH = /\/home\/[^/\0]+\/|\/Users\/[^/\0]+\/|\/root\/|[A-Za-z]:\\[^\0]{0,40}\\|\.claude[\\/]worktrees|\.cargo[\\/]registry|\.rustup[\\/]toolchains|lib\/rustlib\/src\/rust/;
 
 describe("committed native wasm (ADR 0432)", () => {
   for (const [script, modules] of Object.entries(MODULES)) {
