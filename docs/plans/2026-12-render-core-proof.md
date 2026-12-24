@@ -173,7 +173,8 @@ measurement, and wave 7 holds nothing else.
 | `package.json` (scripts `build:render`, `test:render`, `check:render-hash`; dev dependency `binaryen`), `package-lock.json` | P1; later edits by the coordinator |
 | `native/render/Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`, `rust-toolchain.toml` (pins 1.99.1) | P1 for everything that exists in wave 1 (the wgpu pin included); **the coordinator at wave 2's merge** adds the `myco-simd` dependency and the use of `myco-wire`'s `gen` feature, and regenerates the lock |
 | `native/render/build.mjs` | P1; the coordinator wires `--scalar` at wave 2's merge (seam S7) |
-| `native/render/crates/render-core/src/lib.rs`, `frame.rs`; `native/render/crates/render-wasm/src/lib.rs` | P1 (seam S2); later tasks fill their own module files |
+| `native/render/crates/render-core/src/lib.rs`, `frame.rs`, `placeholders.rs`, `tests/frame.rs`, `tests/plan_allocates_nothing.rs`; `native/render/crates/render-wasm/src/lib.rs`; `native/render/tests/smoke.test.mjs` | P1 (seam S2), then **the coordinator**: the fixes of wave 1's review before wave 2, and at wave 2's merge the swap of `placeholders.rs` for `render-abi`'s generated types (P2 keeps the type, field and flag names). Later tasks fill their own module files and write **their own test files** (one a task under `render-core/tests/` and `native/render/tests/`) |
+| `native/render/crates/render-core/src/results.rs` (rings, diagnostics) | P3 |
 | `native/render/crates/render-abi/src/**`, `src/engine/render/core/abi.generated.ts` | P2 (seam S1); the two planned revisions go through the coordinator |
 | `native/common/wire/**` | P2 |
 | `native/common/simd/**`, `native/visibility/**` | P2b (seam S3) |
@@ -185,7 +186,7 @@ measurement, and wave 7 holds nothing else.
 | `src/engine/render/babylon/virtualShadowCasters.ts`, `virtualShadowTask.ts`, `coreCasterFeed.ts` | P4c |
 | `src/engine/render/babylon/coreBatchFeed.ts` | P5 |
 | `src/engine/render/babylon/shadowPasses.ts`, `frameGraph.ts`, `cascadeCache.ts`, `coreCascades.ts` | P7b |
-| `native/render/crates/render-device/**`, `render-wgpu/**` | wave 2: P7a. Waves 4 and 5: P8 (a surface on an `OffscreenCanvas` and presenting). Wave 6: P7b |
+| `native/render/crates/render-device/**`, `render-wgpu/**`, `render-null/**` (it implements the device trait, so whoever changes the trait changes it) | wave 2: P7a (also `render-wasm/src/device.rs` and the texture import in `seam.rs`). Waves 4 and 5: P8 (a surface on an `OffscreenCanvas` and presenting). Wave 6: P7b |
 | `tools/nightcity-bench/**`, `samples/nightcity/scripts/bench/benchFlags.ts`, `CoreStation.ts`, `SeamStation.ts` | P6 registers both stations; P7c fills `SeamStation.ts` |
 | `src-tauri/tauri.proof.conf.json` (new), `spikes/render-core/worker/**` | P8 |
 | `docs/**` | the coordinator |

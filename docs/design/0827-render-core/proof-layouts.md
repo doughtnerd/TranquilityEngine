@@ -300,19 +300,31 @@ Fixed at the second revision (wave 6). Provisional shapes, WGSL rules (std140 fo
 
 ## 7. Ids
 
+**Ruling R34 (2026-12-23) changes this section and every size above.** One of a thing is a `wire_record!` (a
+4-byte header, then the payload: the sizes above are payload sizes); everything with a row count is a
+`wire_columns!` table. Where a section above calls `ViewRow`, `PassRow`, `CascadeView`, `PassRange`, `CasterRow`, the
+`moved` list or the instance streams a record or a block, read: a column table, one column a field, no header.
+
 Families and table ids are in `render-abi`: family `RENDER`, version 1. Tables: 1 drawable, 2 batch, 3 mesh,
-4 submesh, 5 material, 6 view inputs. Records take opcodes in declaration order from 1: `FrameSettings`, `Capacities`,
-`ViewRow`, `PassRow`, `CascadeView`, `PlanSummary`, `PassRange`, `CasterRow`, `PacketHeader`, `PacketSection`,
-`PassTime`, `PipelineDone`, `FrameDone`, `Counters`, `Error`, `Diagnostics`.
+4 submesh, 5 material, 6 view inputs, 7 view, 8 pass, 9 cascade view (written by TypeScript; capacities `views`,
+`passes`, `cascades`), 10 pass range, 11 caster, 12 moved (one `u32` column), 13 instance (columns `inst_world`,
+`inst_prev`, `inst_fade`, `inst_st`, `inst_row`; written by the core; capacities `ranges`, `casters`, `casters`,
+`instances`). Records take opcodes in declaration order from 1: `FrameSettings`, `Capacities`, `PlanSummary`,
+`PacketHeader`, `PacketSection`, `PassTime`, `PipelineDone`, `FrameDone`, `Counters`, `Error`, `Diagnostics`.
+
+`PlanSummary` keeps its counts and `stage_us`; its eight address fields are dropped (the addresses come from
+`table_column_ptr`, valid from `frame_begin` until the next one).
 
 ## 8. Checks P2's tests make
 
 - Every table and record here round-trips: random values written through the generated TypeScript views are read back
   equal in Rust.
 - Sizes: the drawable row sums to 296 B plus the added columns (`vis_slot` 4, `sort_id` 4, `level_batch` 32: 336 B);
-  mesh 96 B; submesh 12 B; `ViewRow` 256 B; `PassRow` 16 B; `CascadeView` 400 B; `FrameSettings` 512 B;
-  `Capacities` 64 B; `PlanSummary` 96 B; `PassRange` 16 B; `CasterRow` 48 B; `PacketHeader` 24 B. A size that
-  the macro's alignment rule makes different is reported to the coordinator, not adjusted silently.
+  mesh 96 B; submesh 12 B. For the tables of R34 a row's bytes sum to: view 256 B less its record header, pass 16 B,
+  cascade view 400 B, pass range 16 B, caster 48 B. Records, payload then stride (header 4, rounded to the widest
+  field): `FrameSettings` 512 payload; `Capacities` 64, stride 68; `PlanSummary` 64, stride 68; `PacketHeader` 24,
+  stride 28. P2 reports every generated stride; the coordinator corrects this list from that report. A size the
+  macro's alignment rule makes different is reported, not adjusted silently.
 - A column marked hot that no declared loop reads fails the build (§4.1).
 
 ## 9. Differences from `api-and-models.md`

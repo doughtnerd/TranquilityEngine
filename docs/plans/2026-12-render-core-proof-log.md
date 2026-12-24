@@ -120,3 +120,32 @@ Wave 0 is complete.
 - **Lesson, now in the ground rules:** both of wave 2's first two worktrees were cut from an older commit
   (`af6b14e42`), and both leads stopped at the base check as briefed, costing a round trip. A lead now moves its
   empty branch to the base itself.
+
+**Wave 1 review** (a fresh agent over `d78270606..516c877cf`; it ran no build or test). Verdict: P2b and P6 can run;
+P2 and P7a wait for findings 1 to 5 and 7. I checked findings 1, 4, 5 and 8 against the code; they hold.
+
+| # | Finding | Answer |
+|---|---|---|
+| 1 | `wire_record!` has a 4-byte header and scalar fields only; the layouts gave packed sizes with arrays (blocking for P2) | Ruling R34: one of a thing is a record (payload plus header), rows are column tables with ids 7 to 13; P2 extends the macro with arrays, `U64`, `F64`. `proof-layouts.md` §7 and §8 amended |
+| 2 | Thirteen files depend on `placeholders.rs`, three of them files S2 says nobody opens; `plan` returns a Rust struct's address, not a record's bytes | The coordinator swaps it for `render-abi`'s types at wave 2's merge; P2 keeps the names. Plan §7 |
+| 3 | P7a's acceptance needs `seam.rs`; the import's descriptor is undefined; `render-null` is in no list and breaks on any trait change | P7a gets the import in `seam.rs` and `render-null/**`; so do P8 and P7b. Ruling R37: on the web the texture describes itself |
+| 4 | After a refused `frame_begin`, `plan` runs every stage at mixed sizes | Ruling R35; fixed before wave 2 |
+| 5 | `prev_world` copied in `plan` zeroes motion for every moved row | Ruling R36: kept from the previous frame's log, copied in the next `frame_begin`; P3 builds it so |
+| 6 | `mesh_alloc` returns a pointer, `mesh_commit` takes an id, nothing links them | A coordinator hunk before wave 6: `mesh_alloc(mesh, …)` |
+| 7 | The 4 KiB args block can't hold bulk; view, pass and cascade blocks have no address | R34: they are tables with ids; bulk goes in the arena |
+| 8 | Tests assert stub behaviour and invite every stage task into two files | The stub-shaped asserts go before wave 2; each task writes its own test files |
+| 9 | `results.rs` has no owner | P3's |
+| 10 | `BatchOut`'s fields and who builds cascade ranges (P4b and P4c meet in wave 5) | The coordinator fixes both before wave 5 |
+| D | `FrameArena::len` and `is_empty` have only test callers; the hash doesn't cover `build.mjs`, `native/rustflags.mjs` or the binaryen version | Fixed before wave 2 |
+
+Sound as reported: every departure of P1's; every `unsafe` has a safety comment; nothing allocates under `plan`; wgpu
+is named only in `render-wgpu` and `render-wasm/src/device.rs`; the build fails on a wgpu crate off the pinned commit;
+`--scalar` writes only ignored folders.
+
+**A coordinator mistake, and its repair.** The first two wave 2 leads stopped at the base check (their worktrees were
+cut from `af6b14e42`), and the tool removed their unchanged worktrees. Resuming them by message put both in the
+coordinator's checkout: one switched its branch, so a docs commit landed on `proof/p6-harness`, and the other began
+writing `native/common/simd/` there. Both were stopped; the branch was fast-forwarded back, the stray branches
+deleted and the half-written crate moved to scratch. Nothing was lost. **Rule:** an agent whose worktree is gone is
+never resumed; a fresh one is started, and its brief moves its branch to the base itself.
+
