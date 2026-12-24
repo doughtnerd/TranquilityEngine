@@ -318,9 +318,10 @@ export class VsmCasterFeed {
       }
       e.at = frame;
       if (!fed || !this.followCore(e, core!)) {
-        const was = e.held;
+        // A source the core's rows held is let go whole before it is followed here: `follow` alone keeps a holder
+        // whose count of instances it finds the same (a batch of one), so the core's casters would stay unwritten.
+        if (e.held) this.unhold(e);
         this.follow(e, frame);
-        if (was) console.log("HELD", frame, mesh.name, e.held === was, e.held?.count, e.casters.length, e.instances);
       }
       if (e.page) {
         this.pageCasters.push(e.page);
@@ -524,7 +525,12 @@ export class VsmCasterFeed {
     this.shadows.setCaster(caster, state);
   }
 
-  /** `e` leaves the core's rows (`followCore`): its casters there are removed, and `follow` makes it again. */
+  /**
+   * `e` leaves the core's rows (`followCore`) for `follow`: on a frame the core did not plan whole, or one its run is
+   * not this frame's. Its casters there are removed (the table dirties where they stood, so their pages are drawn
+   * again), it is built as new, and `follow` makes its casters; the frame it is the core's again, `followCore` finds
+   * no holder, removes those and holds the run's rows anew. So one source never has casters of both at once.
+   */
   private unhold(e: Entry): void {
     this.forget(e);
     this.boundsStale = true;

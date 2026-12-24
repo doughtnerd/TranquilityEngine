@@ -639,5 +639,3 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     expect(warnings).toEqual([]);
   }, 240_000);
 });
-  }, 240_000);
-});
