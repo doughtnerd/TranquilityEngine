@@ -788,10 +788,35 @@ index ec0fd88..7910a7d 100644
   * Method called to create the default rescale post process on each engine.
   */
 diff --git a/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js b/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
-index 8a06451..2446586 100644
+index 8a06451..2499799 100644
 --- a/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
 +++ b/node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js
-@@ -1425,7 +1425,9 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+@@ -412,8 +412,13 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+         this.uniqueId = WebGPUEngine._InstanceId++;
+         this._glslangOptions = glslangOptions;
+         this._twgslOptions = twgslOptions;
+-        return (navigator
+-            .gpu.requestAdapter(this._options)
++        // Myco patch (ADR 0827, ruling R14): `options.deviceProvider`, a function the host gives, answers with the
++        // adapter and the device (`{ adapter, device }`, or a promise of them) in place of the two requests below:
++        // here, and again when the engine starts over after a lost device, where its promise waits for the host's
++        // replacement. The host owns a device it provided: `dispose` leaves it alone.
++        const provided = this._options.deviceProvider ? Promise.resolve().then(() => this._options.deviceProvider()) : null;
++        return ((provided ? provided.then((grant) => grant.adapter) : navigator
++            .gpu.requestAdapter(this._options))
+             // eslint-disable-next-line github/no-then
+             .then(async (adapter) => {
+             if (!adapter) {
+@@ -451,7 +456,7 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+                     }
+                 }
+                 deviceDescriptor.label = `BabylonWebGPUDevice${this.uniqueId}`;
+-                return await this._adapter.requestDevice(deviceDescriptor);
++                return provided ? (await provided).device : await this._adapter.requestDevice(deviceDescriptor);
+             }
+         })
+             // eslint-disable-next-line github/no-then
+@@ -1425,7 +1430,9 @@ export class WebGPUEngine extends ThinWebGPUEngine {
          else {
              view = elements;
          }
@@ -802,7 +827,7 @@ index 8a06451..2446586 100644
          return dataBuffer;
      }
      /**
-@@ -2580,7 +2582,11 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+@@ -2580,7 +2587,11 @@ export class WebGPUEngine extends ThinWebGPUEngine {
                  ? "clear" /* WebGPUConstants.LoadOp.Clear */
                  : "load" /* WebGPUConstants.LoadOp.Load */;
          this._mainRenderPassWrapper.renderPassDescriptor.occlusionQuerySet = this._occlusionQuery?.hasQueries ? this._occlusionQuery.querySet : undefined;
@@ -815,7 +840,7 @@ index 8a06451..2446586 100644
          this._mainRenderPassWrapper.colorAttachmentGPUTextures[0].set(swapChainTexture);
          // Resolve in case of MSAA
          if (this._options.antialias) {
-@@ -2890,6 +2896,22 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+@@ -2890,6 +2901,22 @@ export class WebGPUEngine extends ThinWebGPUEngine {
              }
              this.bindUniformBufferBase(webgpuPipelineContext.uniformBuffer.getBuffer(), 0, WebGPUShaderProcessor.LeftOvertUBOName);
          }
@@ -838,7 +863,7 @@ index 8a06451..2446586 100644
          if (this._snapshotRendering.play) {
              this._reportDrawCall();
              return;
-@@ -2952,7 +2974,8 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+@@ -2952,7 +2979,8 @@ export class WebGPUEngine extends ThinWebGPUEngine {
              const vertexBuffer = vertexBuffers[index];
              const buffer = vertexBuffer.effectiveBuffer;
              if (buffer) {
@@ -848,7 +873,7 @@ index 8a06451..2446586 100644
              }
          }
          // bind bind groups
-@@ -2964,10 +2987,10 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+@@ -2964,10 +2992,10 @@ export class WebGPUEngine extends ThinWebGPUEngine {
          if ((nonCompatMode || this._currentDrawContext._enableIndirectDrawInCompatMode) && this._currentDrawContext.indirectDrawBuffer) {
              this._currentDrawContext.setIndirectData(count, instancesCount || 1, start);
              if (drawType === 0) {
@@ -861,6 +886,17 @@ index 8a06451..2446586 100644
              }
          }
          else if (drawType === 0) {
+@@ -3096,7 +3124,9 @@ export class WebGPUEngine extends ThinWebGPUEngine {
+         this._depthTexture?.destroy();
+         this._textureHelper.destroyDeferredTextures();
+         this._bufferManager.destroyDeferredBuffers();
+-        this._device.destroy();
++        if (!this._options.deviceProvider) {
++            this._device.destroy(); // Myco patch (ADR 0827, ruling R14): a provided device is the host's to destroy
++        }
+         _CommonDispose(this, this._renderingCanvas);
+         super.dispose();
+         // If this was the last WebGPU engine, reset the static caches shared by all WebGPU engines
 diff --git a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js b/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js
 index 4e54dfc..54c66d4 100644
 --- a/node_modules/@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js
