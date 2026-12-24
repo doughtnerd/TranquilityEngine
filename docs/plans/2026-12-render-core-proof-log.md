@@ -815,4 +815,9 @@ on, off again: the second off is the picture rule's baseline). The harness's `--
 - **Not verified by the agent:** nothing was run in a browser; the capture's timing; whether the switch is set
   before the renderer is made; how many casters the placement holds. The coordinator's smoke run answers these.
 - **Checks at the merge:** `node --test tools/render-core-proof` (78); Vitest (3 files, 24 tests).
+- **The coordinator's smoke run** (`--station seam --tier Low --arms aa --runs 1`, Edge, one agent working, so
+  not a timing): the station runs to the end: warm-up settled, 400 frames a side, none excluded, three captures
+  written and compared (off against off again: mean error 0.36 levels, 0.76 % of pixels over 8 levels, which is
+  Babylon against itself on this stretch), every criterion line printed. One load's A/A differences: CPU p50
+  −0.44 ms, the shadow pass's `passMs` +0.008 ms, GPU +0.20 ms: one load is inside the harness's known ±0.45 ms.
 
