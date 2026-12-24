@@ -301,6 +301,21 @@ function sameRun(a: ArrayLike<number>, ao: number, b: ArrayLike<number>, bo: num
 }
 
 /**
+ * Whether every one of the `count` entries from `first` of a range the core says changed stands where it stood in
+ * last frame's range (`CoreStreams.from` its own place, written or not): none came, and, with as many entries as
+ * that range had, none went. One step a run of kept entries.
+ */
+function placesKept(streams: CoreStreams, first: number, count: number): boolean {
+  const { from, run, fresh, written } = streams, mask = ~written;
+  for (let k = 0; k < count; ) {
+    const f = from[first + k]!;
+    if (f === fresh || (f & mask) !== k) return false;
+    k = (f & written) !== 0 ? k + 1 : run[first + k]!;
+  }
+  return true;
+}
+
+/**
  * The render core's instance streams as `MeshBatches.fillCore` reads them (ADR 0827): an entry is 16 floats of
  * `world` and `previous`, one of `fade` (a fade batch's only), four of `st` (a lightmapped batch's only) and its
  * drawable's row in `rows`; `flags` is the drawable table's flags by row, where `occludable` is the bit of a drawable
@@ -1368,7 +1383,7 @@ export class MeshBatches implements CascadeExpander {
       for (const d of from?.list ?? []) if (answer.inside[d.caster] && wanted(d, clustered, which)) p.list.push(d);
       const picked = c !== null && (c.n > 0 || p.core > 0);
       if (picked) this.pick(p, from!, c!, answer.inside, clustered, which);
-      this.upload(p, p.list, picked);
+      this.upload(p, p.list, 0, picked ? p.core : 0);
     }
     p.used = this.now;
     if (p.count > 0) out.push(p.source);
@@ -1464,12 +1479,13 @@ export class MeshBatches implements CascadeExpander {
   /**
    * Has `fed` draw the `count` entries from entry `first` of the core's streams, in their order, before what the
    * feature lists in the pass itself: block copies into the source's buffers (grown by doubling, never shrunk), which
-   * Babylon uploads. In a pass the GPU culls, the entries go to the GPU's instance table instead, each with its world
-   * box (the table holds an instance as one record): with `kept` (the source holds last frame's range of the same
-   * pass and batch, which the core's `from` and `run` are counted against), only the entries new or changed are
-   * written (`fillCulled`). In the casters' pass the expander's columns are worked out again for the range
-   * (`castCore`), so shadow maps take the source's instances by cascade and by face as they take a caster's the
-   * feature listed.
+   * Babylon uploads. With `kept` (the source holds last frame's range of the same pass and batch, which the core's
+   * `from` and `run` are counted against), only the entries that are not where they were with the values they had
+   * are written, and Babylon uploads the span of them (`fillPlain`). In a pass the GPU culls, the entries go to the
+   * GPU's instance table instead, each with its world box (the table holds an instance as one record): with `kept`,
+   * only the entries new or changed are written (`fillCulled`). In the casters' pass the expander's columns are
+   * worked out again for the range (`castCore`), so shadow maps take the source's instances by cascade and by face as
+   * they take a caster's the feature listed; with `kept`, a run of kept entries carries its columns as a block.
    */
   fillCore(fed: CorePass, streams: CoreStreams, first: number, count: number, kept = false): void {
     const p = fed as ThinPass;
@@ -1480,7 +1496,7 @@ export class MeshBatches implements CascadeExpander {
       return;
     }
     if (p.draw) this.fillCulled(p, streams, first, count, kept);
-    else this.fillPlain(p, streams, first, count);
+    else this.fillPlain(p, streams, first, count, kept);
   }
 
   /**
@@ -1527,26 +1543,72 @@ export class MeshBatches implements CascadeExpander {
     p.count = n;
   }
 
-  private fillPlain(p: ThinPass, streams: CoreStreams, first: number, count: number): void {
+  /**
+   * A pass Babylon draws whole: the `count` entries from `first` into the front of the source's buffers. With `kept`,
+   * an entry that holds its values where it stood last frame (`from` its own place, not `written`) is left as the
+   * buffers hold it, and every other one is copied (a run of kept entries that moved is one block); Babylon uploads
+   * the span from the first entry copied to the last (`upload`). So a frame in which one instance moved uploads that
+   * instance's values, not the range's.
+   */
+  private fillPlain(p: ThinPass, streams: CoreStreams, first: number, count: number, kept: boolean): void {
     // Before the buffers change: it finds the casters that moved by what the buffers hold.
-    if (p.key === CASTERS_PASS) this.castCore(p, streams, first, count);
+    if (p.key === CASTERS_PASS) this.castCore(p, streams, first, count, kept);
     this.makeRoom(p, count + p.list.length);
     if (count !== p.core && p.list.length) p.held.fill(0); // the feature's own entries follow the core's
     p.core = count;
-    const { buffer, previous, fades, sts } = p;
-    const from = first * 16, to = from + count * 16;
-    buffer.set(streams.world.subarray(from, to));
-    if (previous) previous.set(streams.previous.subarray(from, to));
-    if (fades) fades.set(streams.fade.subarray(first, first + count));
-    if (sts) sts.set(streams.st.subarray(first * 4, (first + count) * 4));
+    let lo = 0, hi = count;
+    if (!kept) this.copyCore(p, streams, first, 0, count);
+    else {
+      const { from, run, fresh, written } = streams, mask = ~written;
+      lo = count;
+      hi = 0;
+      for (let k = 0; k < count; ) {
+        const e = first + k, f = from[e]!;
+        const one = f === fresh || (f & written) !== 0;
+        const end = one ? k + 1 : run[e]!;
+        // (a run of kept entries where they stood: nothing to copy)
+        if (one || (f & mask) !== k) {
+          this.copyCore(p, streams, e, k, end - k);
+          if (k < lo) lo = k;
+          hi = end;
+        }
+        k = end;
+      }
+    }
     const drew = p.count > 0;
-    if (this.upload(p, p.list, true)) this.moving.add(p);
+    if (this.upload(p, p.list, lo, hi)) this.moving.add(p);
     if (!drew) {
       this.drawing = null;
       p.used = this.now;
     }
     const c = p.cast;
-    if (c?.onGpu) for (let j = 0; j < c.n; j++) this.casterToGpu(p, c, j);
+    if (!c?.onGpu) return;
+    // The GPU's records of the core's casters: those whose values may differ (a kept one's record holds its values).
+    if (!kept) for (let j = 0; j < c.n; j++) this.casterToGpu(p, c, j);
+    else {
+      const { from, fresh, written } = streams;
+      for (let j = 0; j < c.n; j++) {
+        const f = from[first + j]!;
+        if (f === fresh || (f & written) !== 0) this.casterToGpu(p, c, j);
+      }
+    }
+  }
+
+  /** Entries `e..e + n` of the core's streams into entries `k..k + n` of `p`'s buffers. */
+  private copyCore(p: ThinPass, streams: CoreStreams, e: number, k: number, n: number): void {
+    const { buffer, previous, fades, sts } = p;
+    if (n === 1) {
+      const from = e * 16, to = k * 16;
+      for (let a = 0; a < 16; a++) buffer[to + a] = streams.world[from + a]!;
+      if (previous) for (let a = 0; a < 16; a++) previous[to + a] = streams.previous[from + a]!;
+      if (fades) fades[k] = streams.fade[e]!;
+      if (sts) for (let a = 0; a < 4; a++) sts[k * 4 + a] = streams.st[e * 4 + a]!;
+      return;
+    }
+    buffer.set(streams.world.subarray(e * 16, (e + n) * 16), k * 16);
+    if (previous) previous.set(streams.previous.subarray(e * 16, (e + n) * 16), k * 16);
+    if (fades) fades.set(streams.fade.subarray(e, e + n), k);
+    if (sts) sts.set(streams.st.subarray(e * 4, (e + n) * 4), k * 4);
   }
 
   /**
@@ -1554,80 +1616,52 @@ export class MeshBatches implements CascadeExpander {
    * drawable row: a caster that stays keeps its number among the casters, its state and where it stood; one whose
    * matrix is not the one the buffers hold has moved; one that comes is added, and one that went removed, as
    * `ThinDrawable.cast` does for a caster the feature lists. One step an entry, in a frame whose range changed only.
+   *
+   * With `kept` (the source holds last frame's range, which the core's `from` and `run` are counted against), the
+   * entries are matched by the core's places, not by drawable row: an entry that holds its values neither moved nor
+   * changed, so a run of them carries its columns as a block and its matrices are not compared; and a range whose
+   * entries all stand where they stood (none came or went) is worked out in place, its written entries alone.
    */
-  private castCore(p: ThinPass, streams: CoreStreams, first: number, count: number): void {
-    const b = p.batch, casters = this.casters, frame = this.frame, culling = this.gpu?.culling;
-    const old = (p.cast ??= coreCasters(Math.max(16, count)));
-    let next = this.castSpare;
-    if (next.row.length < count) {
-      let room = next.row.length;
-      while (room < count) room *= 2;
-      next = coreCasters(room);
-    }
-    const { world, previous, rows } = streams;
-    if (this.rowAt.length < streams.flags.length) this.rowAt = new Int32Array(streams.flags.length);
-    const at = this.rowAt, held = p.buffer, bounds = meshBounds(b.draw.src), box = this.coreBox;
-    for (let i = 0; i < old.n; i++) at[old.row[i]!] = i + 1;
-    if (b.owner < 0) b.owner = casters.addOwner();
-    let listed = false, movers = 0;
-    for (let j = 0; j < count; j++) {
-      const e = first + j, row = rows[e]!, i = at[row]! - 1;
-      next.row[j] = row;
-      let moved = true;
-      if (i >= 0) {
-        at[row] = 0;
-        next.slot[j] = old.slot[i]!;
-        next.movedAt[j] = old.movedAt[i]!;
-        next.settle[j] = old.settle[i]!;
-        next.state[j] = old.state[i]!;
-        next.gpu[j] = old.gpu[i]!;
-        for (let a = 0; a < 6; a++) next.stood[j * 6 + a] = old.stood[i * 6 + a]!;
-        moved = !sameRun(world, e * 16, held, i * 16, 16);
-        if (moved) next.movedAt[j] = frame;
-        else for (let a = 0; a < 6; a++) next.box[j * 6 + a] = old.box[i * 6 + a]!;
-        if ((next.state[j]! & CAST_HOW) === CAST_MOVING) movers++;
-      } else {
-        listed = true;
-        // One that comes moving (the row's matrix is not last frame's) settles as a mover does.
-        next.movedAt[j] = sameRun(world, e * 16, previous, e * 16, 16) ? -1 : frame;
-        next.settle[j] = CASCADE_SETTLE_FRAMES;
-        next.state[j] = 0;
-        next.gpu[j] = old.onGpu && culling ? culling.addInstance() : -1;
+  private castCore(p: ThinPass, streams: CoreStreams, first: number, count: number, kept: boolean): void {
+    const b = p.batch;
+    let own = (p.cast ??= coreCasters(Math.max(16, count)));
+    if (b.owner < 0) b.owner = this.casters.addOwner();
+    let listed = false;
+    if (kept && count === own.n && placesKept(streams, first, count)) this.castWritten(p, own, streams, first, count);
+    else {
+      const old = own;
+      let next = this.castSpare;
+      if (next.row.length < count) {
+        let room = next.row.length;
+        while (room < count) room *= 2;
+        next = coreCasters(room);
       }
-      if (!moved) continue;
-      transformAabb(bounds, world, e * 16, box);
-      for (let a = 0; a < 6; a++) next.box[j * 6 + a] = box[a]!;
-      if (i >= 0) casters.setBox(next.slot[j]!, box);
-      else next.slot[j] = casters.add(b.owner, box);
+      listed = kept ? this.castKept(p, old, next, streams, first, count) : this.castByRow(p, old, next, streams, first, count);
+      // The spare stays the widest, so ranges of two sizes do not make one each a frame: the columns just made become
+      // the pass's, and its old ones the spare, when those are as wide; else they are copied into the pass's own.
+      if (old.row.length >= next.row.length) {
+        next.onGpu = old.onGpu;
+        p.cast = own = next;
+        this.castSpare = old;
+      } else {
+        this.castSpare = next;
+        if (old.row.length < count) {
+          own = p.cast = coreCasters(next.row.length);
+          own.onGpu = old.onGpu;
+        }
+        own.row.set(next.row.subarray(0, count));
+        own.slot.set(next.slot.subarray(0, count));
+        own.movedAt.set(next.movedAt.subarray(0, count));
+        own.settle.set(next.settle.subarray(0, count));
+        own.state.set(next.state.subarray(0, count));
+        own.gpu.set(next.gpu.subarray(0, count));
+        own.box.set(next.box.subarray(0, count * 6));
+        own.stood.set(next.stood.subarray(0, count * 6));
+      }
+      own.n = count;
     }
-    // Those that went.
-    for (let i = 0; i < old.n; i++) {
-      const row = old.row[i]!;
-      if (at[row] === 0) continue;
-      at[row] = 0;
-      listed = true;
-      casters.remove(old.slot[i]!);
-      if (old.gpu[i]! >= 0) culling?.removeInstance(old.gpu[i]!);
-      const how = old.state[i]! & CAST_HOW;
-      if (how === CAST_STILL) this.noteChange(old.stood, i * 6);
-      else if (how === CAST_MOVING) b.movers--;
-    }
-    // Into the pass's own columns (the spare stays the widest, so ranges of two sizes do not make one each a frame).
-    this.castSpare = next;
-    let own = old;
-    if (own.row.length < count) {
-      own = p.cast = coreCasters(next.row.length);
-      own.onGpu = old.onGpu;
-    }
-    own.row.set(next.row.subarray(0, count));
-    own.slot.set(next.slot.subarray(0, count));
-    own.movedAt.set(next.movedAt.subarray(0, count));
-    own.settle.set(next.settle.subarray(0, count));
-    own.state.set(next.state.subarray(0, count));
-    own.gpu.set(next.gpu.subarray(0, count));
-    own.box.set(next.box.subarray(0, count * 6));
-    own.stood.set(next.stood.subarray(0, count * 6));
-    own.n = count;
+    let movers = 0;
+    for (let j = 0; j < count; j++) if ((own.state[j]! & CAST_HOW) === CAST_MOVING) movers++;
     own.movers = movers;
     if (listed) {
       b.listed++;
@@ -1637,6 +1671,140 @@ export class MeshBatches implements CascadeExpander {
     b.casters++;
     this.coreCasting.add(p);
     this.coreStirred.add(p);
+  }
+
+  /** `castCore` by drawable row: last frame's entry of each row found through `rowAt`. True when a caster came or went. */
+  private castByRow(p: ThinPass, old: CoreCasters, next: CoreCasters, streams: CoreStreams, first: number, count: number): boolean {
+    const rows = streams.rows;
+    if (this.rowAt.length < streams.flags.length) this.rowAt = new Int32Array(streams.flags.length);
+    const at = this.rowAt;
+    for (let i = 0; i < old.n; i++) at[old.row[i]!] = i + 1;
+    let listed = false;
+    for (let j = 0; j < count; j++) {
+      const e = first + j, row = rows[e]!, i = at[row]! - 1;
+      if (i >= 0) {
+        at[row] = 0;
+        this.castStays(p, old, i, next, j, streams, e, true);
+      } else {
+        listed = true;
+        this.castComes(p, old, next, j, streams, e);
+      }
+    }
+    // Those that went.
+    for (let i = 0; i < old.n; i++) {
+      const row = old.row[i]!;
+      if (at[row] === 0) continue;
+      at[row] = 0;
+      listed = true;
+      this.castGoes(p, old, i);
+    }
+    return listed;
+  }
+
+  /** `castCore` by the core's places (`from`, `run`): see there. True when a caster came or went. */
+  private castKept(p: ThinPass, old: CoreCasters, next: CoreCasters, streams: CoreStreams, first: number, count: number): boolean {
+    const { from, run, fresh, written } = streams, mask = ~written;
+    let listed = false, was = 0;
+    for (let k = 0; k < count; ) {
+      const e = first + k, f = from[e]!;
+      if (f === fresh) {
+        listed = true;
+        this.castComes(p, old, next, k++, streams, e);
+        continue;
+      }
+      const i = f & mask;
+      for (; was < i; was++) {
+        listed = true;
+        this.castGoes(p, old, was);
+      }
+      if ((f & written) !== 0) {
+        this.castStays(p, old, i, next, k++, streams, e, true);
+        was = i + 1;
+        continue;
+      }
+      // a run of kept entries: their columns as they are
+      const end = run[e]!, n = end - k;
+      next.row.set(old.row.subarray(i, i + n), k);
+      next.slot.set(old.slot.subarray(i, i + n), k);
+      next.movedAt.set(old.movedAt.subarray(i, i + n), k);
+      next.settle.set(old.settle.subarray(i, i + n), k);
+      next.state.set(old.state.subarray(i, i + n), k);
+      next.gpu.set(old.gpu.subarray(i, i + n), k);
+      next.box.set(old.box.subarray(i * 6, (i + n) * 6), k * 6);
+      next.stood.set(old.stood.subarray(i * 6, (i + n) * 6), k * 6);
+      was = i + n;
+      k = end;
+    }
+    for (; was < old.n; was++) {
+      listed = true;
+      this.castGoes(p, old, was);
+    }
+    return listed;
+  }
+
+  /** `castCore` in place, when every entry stands where it stood: the written entries alone are looked at. */
+  private castWritten(p: ThinPass, c: CoreCasters, streams: CoreStreams, first: number, count: number): void {
+    const { from, run, written } = streams;
+    for (let k = 0; k < count; ) {
+      const e = first + k;
+      if ((from[e]! & written) === 0) {
+        k = run[e]!;
+        continue;
+      }
+      this.castStays(p, c, k, c, k, streams, e, false);
+      k++;
+    }
+  }
+
+  /**
+   * Entry `i` of last frame's columns `old` is entry `j` of `next` (the core's entry `e`): it keeps its number among
+   * the casters, its state and where it stood; when its matrix is not the one the buffers hold it moved, and its box
+   * is worked out again. `copy` false: `next` is `old` and `j` is `i`, nothing to carry.
+   */
+  private castStays(p: ThinPass, old: CoreCasters, i: number, next: CoreCasters, j: number, streams: CoreStreams, e: number, copy: boolean): void {
+    const world = streams.world;
+    next.row[j] = streams.rows[e]!;
+    if (copy) {
+      next.slot[j] = old.slot[i]!;
+      next.movedAt[j] = old.movedAt[i]!;
+      next.settle[j] = old.settle[i]!;
+      next.state[j] = old.state[i]!;
+      next.gpu[j] = old.gpu[i]!;
+      for (let a = 0; a < 6; a++) next.stood[j * 6 + a] = old.stood[i * 6 + a]!;
+    }
+    if (sameRun(world, e * 16, p.buffer, i * 16, 16)) {
+      if (copy) for (let a = 0; a < 6; a++) next.box[j * 6 + a] = old.box[i * 6 + a]!;
+      return;
+    }
+    next.movedAt[j] = this.frame;
+    const box = this.coreBox;
+    transformAabb(meshBounds(p.batch.draw.src), world, e * 16, box);
+    for (let a = 0; a < 6; a++) next.box[j * 6 + a] = box[a]!;
+    this.casters.setBox(next.slot[j]!, box);
+  }
+
+  /** The core's entry `e`, a caster last frame's range did not have, is entry `j` of `next`. */
+  private castComes(p: ThinPass, old: CoreCasters, next: CoreCasters, j: number, streams: CoreStreams, e: number): void {
+    const { world, previous } = streams, culling = this.gpu?.culling;
+    next.row[j] = streams.rows[e]!;
+    // One that comes moving (the row's matrix is not last frame's) settles as a mover does.
+    next.movedAt[j] = sameRun(world, e * 16, previous, e * 16, 16) ? -1 : this.frame;
+    next.settle[j] = CASCADE_SETTLE_FRAMES;
+    next.state[j] = 0;
+    next.gpu[j] = old.onGpu && culling ? culling.addInstance() : -1;
+    const box = this.coreBox;
+    transformAabb(meshBounds(p.batch.draw.src), world, e * 16, box);
+    for (let a = 0; a < 6; a++) next.box[j * 6 + a] = box[a]!;
+    next.slot[j] = this.casters.add(p.batch.owner, box);
+  }
+
+  /** Entry `i` of last frame's columns `old` is a caster that went. */
+  private castGoes(p: ThinPass, old: CoreCasters, i: number): void {
+    this.casters.remove(old.slot[i]!);
+    if (old.gpu[i]! >= 0) this.gpu?.culling.removeInstance(old.gpu[i]!);
+    const how = old.state[i]! & CAST_HOW;
+    if (how === CAST_STILL) this.noteChange(old.stood, i * 6);
+    else if (how === CAST_MOVING) p.batch.movers--;
   }
 
   /** The casters' pass lists none of the core's: they leave the casters as `ThinDrawable.cast` has one leave. */
@@ -1866,10 +2034,11 @@ export class MeshBatches implements CascadeExpander {
 
   /**
    * Have a pass's buffers hold `list`, after the core's entries: what they hold already stays, so nothing is uploaded
-   * for a pass that draws the same. With `block`, the core's entries were written again (`fillPlain`, `pick`): Babylon
-   * is told of them whatever `list` holds. Returns whether something in `list` moved this frame.
+   * for a pass that draws the same. The core's entries `lo..hi` were written again (`fillPlain`, `pick`): Babylon is
+   * told of them whatever `list` holds. Babylon uploads the span of the entries written (the core's and `list`'s),
+   * not the buffers whole. Returns whether something in `list` moved this frame.
    */
-  private upload(p: ThinPass, list: readonly ThinDrawable[], block = false): boolean {
+  private upload(p: ThinPass, list: readonly ThinDrawable[], lo = 0, hi = 0): boolean {
     if (p.draw) {
       this.setItems(p, list);
       this.showCulled(p);
@@ -1888,7 +2057,7 @@ export class MeshBatches implements CascadeExpander {
     const regrown = p.regrown, newPrevious = p.rebound;
     p.regrown = p.rebound = false;
     const { buffer, previous, held, fades, sts } = p;
-    let changed = block || regrown || newPrevious || p.count !== total, moved = false;
+    let listed = false, moved = false;
     for (let i = 0; i < n; i++) {
       const d = list[i]!, at = core + i;
       const moving = previous !== null && d.movedAt === this.frame;
@@ -1897,13 +2066,13 @@ export class MeshBatches implements CascadeExpander {
       const contents = moving ? -d.contents : d.contents;
       if (held[i] === contents) continue;
       held[i] = contents;
-      changed = true;
+      listed = true;
       buffer.set(d.matrix, at * 16);
       previous?.set(moving ? d.before : d.matrix, at * 16);
       if (fades) fades[at] = d.fade;
       sts?.set(d.st, at * 4);
     }
-    if (!changed) return moved;
+    if (!listed && hi <= lo && !regrown && !newPrevious && p.count === total) return moved;
     if (regrown) {
       setThinInstanceMatrices(p.source, buffer);
       if (fades) p.source.thinInstanceSetBuffer(LOD_FADE_ATTRIBUTE, fades, 1, false);
@@ -1913,7 +2082,10 @@ export class MeshBatches implements CascadeExpander {
     if (newPrevious || regrown) p.source.thinInstanceSetBuffer("previousMatrix", previous, 16, false);
     p.source.thinInstanceCount = total;
     markThinInstancesChanged(p.source); // ADR 0702
-    if (!regrown) {
+    // What the feature lists is uploaded whole when an entry of it was written (as with the switch off); the core's
+    // entries alone, as the span of them written. (Entries past the span are on the GPU as the buffers hold them:
+    // every entry written since the buffers were given to Babylon was uploaded, by a span or whole.)
+    if (!regrown && (listed || newPrevious || !this.uploadSpan(p, lo, hi))) {
       p.source.thinInstanceBufferUpdated("matrix");
       if (previous && !newPrevious) p.source.thinInstanceBufferUpdated("previousMatrix");
       if (fades) p.source.thinInstanceBufferUpdated(LOD_FADE_ATTRIBUTE);
@@ -1922,6 +2094,24 @@ export class MeshBatches implements CascadeExpander {
     if (p.count === 0) p.source.setEnabled(true);
     p.count = total;
     return moved;
+  }
+
+  /**
+   * Has Babylon upload entries `lo..hi` of `p`'s buffers, each stream's span on its own (nothing for an empty span).
+   * False, with nothing uploaded, when a buffer cannot be written in part (the caller uploads them whole).
+   */
+  private uploadSpan(p: ThinPass, lo: number, hi: number): boolean {
+    if (hi <= lo) return true;
+    const source = p.source, { buffer, previous, fades, sts } = p;
+    const matrices = source.getVertexBuffer("world0")?.getWrapperBuffer(), before = previous ? source.getVertexBuffer("previousWorld0")?.getWrapperBuffer() : null;
+    const fade = fades ? source.getVertexBuffer(LOD_FADE_ATTRIBUTE)?.getWrapperBuffer() : null, st = sts ? source.getVertexBuffer(LIGHTMAP_ST_ATTRIBUTE)?.getWrapperBuffer() : null;
+    if (!matrices?.isUpdatable() || (previous && !before?.isUpdatable()) || (fades && !fade?.isUpdatable()) || (sts && !st?.isUpdatable())) return false;
+    const n = hi - lo;
+    matrices.updateDirectly(buffer.subarray(lo * 16, hi * 16), lo * 16, n);
+    if (previous) before!.updateDirectly(previous.subarray(lo * 16, hi * 16), lo * 16, n);
+    if (fades) fade!.updateDirectly(fades.subarray(lo, hi), lo, n);
+    if (sts) st!.updateDirectly(sts.subarray(lo * 4, hi * 4), lo * 4, n);
+    return true;
   }
 
   /** Has `d` among the GPU's instances. */
