@@ -225,7 +225,6 @@ unsafe fn gather(column: *const u8, stride: usize, indices: &[u8], out: *mut u8)
         1 => gather_n::<1>(column, indices, out),
         2 => gather_n::<2>(column, indices, out),
         4 => gather_n::<4>(column, indices, out),
-        32 => gather_n::<32>(column, indices, out),
         64 => gather_n::<64>(column, indices, out),
         _ => {
             for (i, row) in rows_of(indices).enumerate() {
@@ -255,7 +254,6 @@ unsafe fn scatter(values: *const u8, stride: usize, indices: &[u8], column: *mut
         1 => scatter_n::<1>(values, indices, column),
         2 => scatter_n::<2>(values, indices, column),
         4 => scatter_n::<4>(values, indices, column),
-        32 => scatter_n::<32>(values, indices, column),
         64 => scatter_n::<64>(values, indices, column),
         _ => {
             for (i, row) in rows_of(indices).enumerate() {
