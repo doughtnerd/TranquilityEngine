@@ -6,8 +6,15 @@
 // read-back of the canvas in the latency phase, and the shared-memory check (task T1: a Worker reading memory the
 // page writes, which needs `crossOriginIsolated`).
 //
+// Part B, the worker transport's packets (packets.js): the page also holds an instance of the product's render
+// module, writes changed drawable rows into it each frame, packs them, and posts the packet to the worker with the
+// frame's stamp.
+//
 // A run starts only with `?go=1` (the runner adds it); without it the page waits, so a person can read it first.
 //   ?go=1&load=1.5&mode=both|paced|unpaced|all&first=unpaced|paced&blocks=3&blockSeconds=10&draws=4&inFlight=2&host=NAME
+//   &phases=all|packets&packets=120&packetRows=1000,10000,100000   the packet phase: frames measured for each row
+//                                                                  count (0: no packet phase), and the row counts
+import { createPacketPhase } from "./packets.js";
 import { blockIntervals, intervals, median, round3, summarize } from "./stats.js";
 
 const query = new URLSearchParams(location.search);
@@ -37,6 +44,13 @@ const params = {
   settleFrames: Math.max(0, Math.round(number("settle", 30))),
   latencyFrames: Math.max(1, Math.round(number("latencyFrames", 240))),
   soakSeconds: Math.max(0, number("soak", 6)),
+  phases: query.get("phases") === "packets" ? "packets" : "all",
+  packetFrames: Math.max(0, Math.round(number("packets", 120))),
+  packetWarmup: Math.max(0, Math.round(number("packetWarmup", 30))),
+  packetRows: (query.get("packetRows") ?? "1000,10000,100000")
+    .split(",")
+    .map(Number)
+    .filter((rows) => Number.isInteger(rows) && rows > 0),
 };
 
 const pixels = () => ({ width: Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio)), height: Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio)) });
@@ -110,11 +124,15 @@ async function main() {
     readback.lag.push((id - (red | (green << 8))) & 0xffff);
   }
 
+  // Part B: in the packet phase a frame's stamp travels with its packet of changed rows, not on its own.
+  const packets = createPacketPhase({ post: (message, transfer) => worker.postMessage(message, transfer), params, say: (text) => show(text) });
+  let packetResult = null;
+
   function tick(timestamp) {
     if (reading) readStamp();
     id++;
-    // Part B: the frame's packet of changed rows is posted here, with its stamp (transferred, not copied).
-    worker.postMessage({ type: "stamp", id, t: performance.timeOrigin + performance.now() });
+    if (packets.active) packets.tick(id);
+    else worker.postMessage({ type: "stamp", id, t: performance.timeOrigin + performance.now() });
     pageTicks.push(performance.timeOrigin + timestamp);
     requestAnimationFrame(tick);
   }
@@ -133,13 +151,25 @@ async function main() {
           measuring = message.on;
           panel.hidden = message.on;
         }
-      } else if (message.type === "result") resolve(message.result);
+        if (message.phase === "packets" && message.on) {
+          packets
+            .run()
+            .then(
+              (measured) => (packetResult = measured),
+              (error) => (packetResult = { error: String(error?.stack ?? error) }),
+            )
+            .then(() => worker.postMessage({ type: "packetsEnd" }));
+        }
+      } else if (message.type === "applied" || message.type === "t1Ready") packets.applied(message);
+      else if (message.type === "result") resolve(message.result);
       else if (message.type === "error") reject(new Error(message.error));
     };
     worker.postMessage({ type: "start", canvas: offscreen, ...size, params }, [offscreen]);
   });
 
   Object.assign(result, fromWorker);
+  // the page's half of the packet phase, with what the worker counted of it
+  result.packets = packetResult ? { ...packetResult, worker: fromWorker.packets } : null;
   result.page = {
     refreshMs: round3(median(intervals(pageTicks))),
     hiddenEvents,
@@ -158,7 +188,7 @@ function report(result) {
   lines.push(`host ${result.host || "(none)"}  crossOriginIsolated ${result.crossOriginIsolated}  shared memory consumer ${result.sharedMemory.agrees ? "agrees" : "DID NOT RUN OR DISAGREES"}`);
   lines.push(`surface ${result.surface.width} x ${result.surface.height} ${result.format}  refresh ${result.refreshMs} ms (worker), ${result.page.refreshMs} ms (page)`);
   const load = result.load;
-  lines.push(`load ${load.draws} draws x ${load.iterations} iterations = ${load.measuredRefreshPeriods} refresh periods by ${load.calibratedBy}: GPU ${load.gpuMs ?? "-"} ms (after the blocks ${load.gpuAfterMs ?? "-"}), a frame alone submit to done ${load.submitToDoneMs} ms (after ${load.submitToDoneAfterMs})`);
+  if (load) lines.push(`load ${load.draws} draws x ${load.iterations} iterations = ${load.measuredRefreshPeriods} refresh periods by ${load.calibratedBy}: GPU ${load.gpuMs ?? "-"} ms (after the blocks ${load.gpuAfterMs ?? "-"}), a frame alone submit to done ${load.submitToDoneMs} ms (after ${load.submitToDoneAfterMs})`);
   for (const [when, phase] of Object.entries(result.latency)) {
     const ages = summarize(phase.age);
     const readback = result.page.readbacks[when] ?? { lag: [], unreadable: 0 };
@@ -170,6 +200,15 @@ function report(result) {
     for (const which of ["tick", "done"]) {
       const s = summarize(blockIntervals(result, mode, which), result.refreshMs);
       lines.push(`${(mode + " " + which).padEnd(16)}${String(s.n).padStart(7)} ${ms(s.fps)} ${ms(s.p50)} ${ms(s.p99)} ${ms(s.p999)} ${ms(s.max)}   ${(s.overTwiceMedianShare * 100).toFixed(2)} %   ${(s.wellOverTwiceMedianShare * 100).toFixed(2)} %`);
+    }
+  }
+  if (result.packets?.error) lines.push("", `packet phase FAILED: ${result.packets.error}`);
+  else if (result.packets) {
+    lines.push("", "packets (ms, p50)    bytes   writes     pack     copy     post   packet = pack + copy + post   worker: copy    apply   checks");
+    for (const config of result.packets.configs) {
+      const p50 = (values) => ms(median(values));
+      const packet = config.page.packMs.map((pack, frame) => pack + config.page.copyMs[frame] + config.page.postMs[frame]);
+      lines.push(`${`${config.rows} ${config.order === "shuffled" ? "shuffled" : ""} ${config.groups === "TRANSFORM" ? "" : "+FLAGS"}`.padEnd(20)}${String(config.bytes).padStart(8)} ${p50(config.page.writesMs)} ${p50(config.page.packMs)} ${p50(config.page.copyMs)} ${p50(config.page.postMs)} ${p50(packet)}                      ${p50(config.worker.copyMs)} ${p50(config.worker.applyMs)}   ${config.checks.matched}/${config.checks.checked}`);
     }
   }
   return lines.join("\n");
