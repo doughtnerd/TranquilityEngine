@@ -797,3 +797,100 @@ fn mesh_geometry_is_refused_or_committed() {
     assert!(!device.buffer_alive(old));
     assert!(device.buffer_alive(draw.index_buffer));
 }
+
+/// What the seams of two frames drew: of each pass its layer, its load and its draws (the indices, the instances
+/// and the pipeline's winding), and the plan's own counts of the second frame.
+type Drawn = (Vec<(u32, Option<DepthLoad>, Vec<[u32; 5]>)>, [u32; 2]);
+
+/// Two batches of boxes, one of them with mirrored instances, in a near cascade drawn in two seams and a far one
+/// drawn whole; one box moves in the second frame. Planned by the casters' host (`whole` false: batching stood in
+/// for) or by the product's own `plan`.
+fn two_frames(whole: bool) -> Drawn {
+    let mut device = NullDevice::new();
+    import(&mut device, u32::from(MAP_SLOT));
+    let mut scene = Scene::new(capacities(32, 4, 64, 64, 512));
+    scene.host.settle = 3;
+    let near = scene.view(view(0));
+    let far = scene.view(view(1));
+    scene.pass(near, pass_which::STILL);
+    scene.pass(near, pass_which::MOVING);
+    scene.pass(far, pass_which::ALL);
+    let plan = |scene: &mut Scene| {
+        if whole {
+            scene.plan_whole();
+        } else {
+            scene.plan();
+        }
+    };
+
+    scene.begin();
+    let mesh = cube_mesh(&mut scene, &mut device, FULL);
+    let material = solid(&mut scene);
+    let first = scene.batch(0, mesh, material, 1, &WHOLE);
+    let second = scene.batch(0, mesh, material, 1, &WHOLE);
+    let mut boxes = Vec::new();
+    for i in 0..7 {
+        let batch = if i % 2 == 0 { first } else { second };
+        let world = if i == 3 || i == 5 {
+            mirrored(i as f32)
+        } else {
+            translation(i as f32, 0.0, 0.0)
+        };
+        boxes.push(scene.instance(batch, world, 0, 0.0));
+    }
+    plan(&mut scene);
+    assert_eq!(scene.seam(&mut device, BEFORE), Status::NotReady);
+    assert_eq!(scene.seam(&mut device, AFTER), Status::NotReady);
+    assert!(device.log().passes.is_empty());
+
+    scene.begin();
+    scene.host.set_world(boxes[2], translation(2.0, 3.0, 0.0));
+    plan(&mut scene);
+    let summary = scene.host.summary();
+    let counts = [summary.draw_calls, summary.triangles];
+    assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);
+    assert_eq!(scene.seam(&mut device, AFTER), Status::Ok);
+    let passes = device
+        .log()
+        .passes
+        .iter()
+        .map(|pass| {
+            let draws = pass
+                .draws
+                .iter()
+                .map(|draw| {
+                    let pipeline = device.pipeline(draw.pipeline).unwrap();
+                    [
+                        draw.first,
+                        draw.count,
+                        draw.first_instance,
+                        draw.instance_count,
+                        u32::from(pipeline.front_face == FrontFace::Cw),
+                    ]
+                })
+                .collect();
+            (target(&device, pass).1, pass.depth_load, draws)
+        })
+        .collect();
+    (passes, counts)
+}
+
+#[test]
+fn the_products_own_plan_with_batching_real_draws_what_the_stood_in_batching_draws() {
+    let stood_in = two_frames(false);
+    let whole = two_frames(true);
+    // the near cascade's still casters and the far cascade at the first seam, the near one's moving caster at the
+    // second
+    assert_eq!(stood_in.0.len(), 3);
+    assert_eq!(
+        stood_in.0.iter().map(|pass| pass.0).collect::<Vec<_>>(),
+        [0, 1, 0]
+    );
+    // the far cascade: the first batch's four boxes in one draw; the second batch's three in two draws, each over
+    // all three (the vertex stage leaves out the instances of the other handedness), with the two windings
+    let far: Vec<[u32; 2]> = stood_in.0[1].2.iter().map(|d| [d[3], d[4]]).collect();
+    assert_eq!(far, [[4, 1], [3, 1], [3, 0]]);
+    assert_eq!(whole.0, stood_in.0);
+    // the plan's counts of the cascade passes' draws; the product's plan has no view pass that lists anything here
+    assert_eq!(whole.1, stood_in.1);
+}

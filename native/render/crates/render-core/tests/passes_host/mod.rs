@@ -1,6 +1,7 @@
-//! A host for the passes' tests, on the casters' host (`casters_host`, which stands in for batching until task P4b
-//! lands): it writes what the feed writes for the cascade pass (the cascade views' matrices, biases and layers; a
-//! mesh's layout, counts and geometry; a material's cutout values; a batch's submeshes) through the addresses
+//! A host for the passes' tests, on the casters' host (`casters_host`, which stands in for batching; `plan_whole`
+//! runs the product's own plan instead, with batching real): it writes what the feed writes for the cascade pass
+//! (the cascade views' matrices, biases and layers; a mesh's layout, counts and geometry; a material's cutout
+//! values; a batch's submeshes) through the addresses
 //! `table_column_ptr` gives and the passes' own entry points (`mesh_alloc`, `mesh_commit`), runs the frame's plan
 //! as far as `passes::run`, and calls the seams through `frame::execute_seam`. Nothing here reaches inside a stage.
 //!
@@ -13,9 +14,9 @@
 pub mod casters_host;
 
 use casters_host::cull_host::common;
-use casters_host::{Cascade, Host, BATCH, CASCADE, INSTANCES, MATERIAL, MESH, SUBMESH};
+use casters_host::{Cascade, Host, BATCH, CASCADE, DRAWABLE, INSTANCES, MATERIAL, MESH, SUBMESH};
 use render_abi::tables::{mesh_index_format, mesh_vertex_layout};
-use render_abi::{Batch, CascadeView, Instance, Material, Mesh, Submesh};
+use render_abi::{Batch, CascadeView, Drawable, Instance, Material, Mesh, Submesh};
 use render_core::{frame, passes, Capacities, Status};
 use render_device::Device;
 
@@ -50,6 +51,9 @@ pub struct Scene {
     views: Vec<View>,
     /// A drawable row's fade, for the instance streams.
     fades: Vec<(u32, f32)>,
+    /// Each drawable made, by handle, with its batch's handle; and how many of them have what batching reads.
+    made: Vec<(u32, u32)>,
+    listed: usize,
 }
 
 impl Scene {
@@ -58,6 +62,8 @@ impl Scene {
             host: Host::new(capacities),
             views: Vec::new(),
             fades: Vec::new(),
+            made: Vec::new(),
+            listed: 0,
         }
     }
 
@@ -249,7 +255,36 @@ impl Scene {
     pub fn instance(&mut self, batch: u32, world: [f32; 16], flags: u16, fade: f32) -> u32 {
         let handle = self.host.caster(batch, world, flags);
         self.fades.push((common::row(handle) as u32, fade));
+        self.made.push((handle, batch));
         handle
+    }
+
+    /// The frame's plan by the product's own `plan`: every stage real, batching included. Before it, each new
+    /// drawable gets what batching reads and the casters' host does not write: every layer, no visibility slot, a
+    /// `sort_id` in the order the drawables were made, and its batch at every level, drawn and cast. (A crossfade
+    /// needs a visibility slot and the view's inputs; this host writes none, so no instance fades here.)
+    pub fn plan_whole(&mut self) {
+        let log_rows = self.host.capacities.log_rows;
+        let flags = common::group("FLAGS");
+        let mesh = common::group("MESH");
+        for at in self.listed..self.made.len() {
+            let (handle, batch) = self.made[at];
+            let row = common::row(handle);
+            let batches = [common::row(batch) as u32; 8];
+            let core = &mut self.host.core;
+            let layers = Drawable::layer_mask.index();
+            common::write(core, DRAWABLE, layers, row, u32::MAX, flags, log_rows);
+            let slot = Drawable::vis_slot.index();
+            common::write(core, DRAWABLE, slot, row, u32::MAX, flags, log_rows);
+            let sort = Drawable::sort_id.index();
+            common::write(core, DRAWABLE, sort, row, at as u32 + 1, flags, log_rows);
+            let level = Drawable::level_batch.index();
+            common::write(core, DRAWABLE, level, row, batches, mesh, log_rows);
+            let caster = Drawable::caster_batch.index();
+            common::write(core, DRAWABLE, caster, row, batches, mesh, log_rows);
+        }
+        self.listed = self.made.len();
+        frame::plan(&mut self.host.core);
     }
 
     /// The frame's plan: the stages before the casters and batching's part (the casters' host), the casters
