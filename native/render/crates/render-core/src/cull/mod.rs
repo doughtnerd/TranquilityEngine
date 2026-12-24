@@ -14,8 +14,8 @@
 //!    are not in the log, and their boxes would otherwise keep the mesh's old shape.
 //! 2. **Cull** ([`frustum`]). For each view row `v` below `FrameSettings.view_count` (32 at most: `vis_mask` has 32
 //!    bits), every row up to the highest ever written: bit `v` of `vis_mask` is set when the row is `live` and its
-//!    box is not outside any of the view's six planes. A row that is not live gets 0. Not on a frame of the adapter's
-//!    lists alone (`frame_flags::EXTRACTION` without the caster feed or cascades), which nothing reads `vis_mask` on.
+//!    box is not outside any of the view's six planes. A row that is not live gets 0. Not on a frame drawn from the
+//!    core's lists (`frame_flags::EXTRACTION`), which nothing reads `vis_mask` on.
 //!
 //! **`visible` and `layer_mask` are not applied here.** `vis_mask` says where a live row's box is, and nothing else.
 //! `visible` is a rule of the lists (`proof-layouts.md` section 3.2: "a view pass takes a live, visible row"), and
@@ -178,14 +178,11 @@ pub fn reserve(state: &mut CullState, capacities: &Capacities) -> Status {
 }
 
 /// Whether a frame with `settings` culls (sets `vis_mask`). No stage reads `vis_mask`: the lists follow the view
-/// inputs (R47's note), and the casters stage culls the cascades with `world_bounds`. A frame of the adapter's lists
-/// alone (`extraction`, with neither the caster feed nor cascades) has no reader for it, and does not cull; every
-/// other frame does, for the hosts and tools that read it.
+/// inputs (R47's note), and the casters stage culls the cascades and the caster rows with `world_bounds`; nor does
+/// the adapter. A frame drawn from the core's lists (`extraction`, with or without the caster feed and cascades)
+/// has no reader for it, and does not cull; every other frame does, for the hosts and tools that read it.
 fn culls(settings: &FrameSettings) -> bool {
-    let flags = settings.flags;
-    flags & frame_flags::EXTRACTION == 0
-        || flags & (frame_flags::CASTER_FEED | frame_flags::CASCADES) != 0
-        || settings.cascade_count != 0
+    settings.flags & frame_flags::EXTRACTION == 0
 }
 
 /// Bounds of written rows, then the cull of each view (on a frame that [`culls`]). Allocates nothing.
