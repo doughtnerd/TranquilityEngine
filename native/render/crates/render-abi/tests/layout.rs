@@ -72,8 +72,46 @@ fn the_generated_strides_are_the_truth() {
     assert_eq!(PlanSummary::STRIDE, 68, "4 + 64");
     assert_eq!(FrameSettings::STRIDE, 520, "4, padding to 8, and 512 payload bytes");
     assert_eq!(Capacities::DESC.stride, 68);
-    // The stubs wait for P2-L1: just the header.
-    assert_eq!(render_abi::PacketHeader::STRIDE, 4);
+    // PacketHeader: a 4-byte header, then 24 bytes of payload.
+    assert_eq!(render_abi::PacketHeader::STRIDE, 28);
+}
+
+/// A table's row: the sum of every column's stride, the hidden `dirty` and `gen` included.
+fn row_bytes(d: &myco_wire::TableDesc) -> u32 {
+    d.columns.iter().map(|c| c.stride()).sum()
+}
+
+#[test]
+fn the_proof_tables_have_the_rows_the_layouts_give() {
+    use render_abi::{
+        Batch, Caster, CascadeView, Instance, Material, Mesh, Moved, Pass, PassRange, Submesh, View, ViewInputs,
+    };
+    // Payload plus the 3 hidden bytes, from the columns of proof-layouts.md sections 2 and 3.
+    assert_eq!(row_bytes(&Batch::DESC), 16 + 3);
+    assert_eq!(row_bytes(&Submesh::DESC), 12 + 3, "the spec's 12 B is the payload");
+    assert_eq!(row_bytes(&Material::DESC), 30 + 3);
+    assert_eq!(row_bytes(&ViewInputs::DESC), 8 + 3);
+    assert_eq!(row_bytes(&View::DESC), 248 + 3, "the spec's 256 B less the 4 B header is 252: see the report");
+    assert_eq!(row_bytes(&Pass::DESC), 14 + 3, "the spec's 16 B is 14 of columns, 2 of padding");
+    assert_eq!(row_bytes(&CascadeView::DESC), 364 + 3, "the spec's 400 B is 364 of columns: see the report");
+    assert_eq!(row_bytes(&PassRange::DESC), 16 + 3, "the spec's 16 B is the payload");
+    assert_eq!(row_bytes(&Caster::DESC), 48 + 3, "the spec's 48 B is the payload");
+    assert_eq!(row_bytes(&Moved::DESC), 4 + 3);
+    assert_eq!(row_bytes(&Instance::DESC), 152 + 3);
+    // The spec's 96 B mesh row is 92 of columns; this is the one row the spec and the columns disagree on.
+    assert_eq!(row_bytes(&Mesh::DESC), 92 + 3, "the spec says 96 B: see the report");
+}
+
+#[test]
+fn the_proof_records_have_the_strides_the_layouts_give() {
+    use render_abi::{Counters, Diagnostics, Error, FrameDone, PacketSection, PassTime, PipelineDone};
+    assert_eq!(PacketSection::STRIDE, 20, "4 + 16");
+    assert_eq!(PassTime::STRIDE, 16, "4 + 12");
+    assert_eq!(PipelineDone::STRIDE, 16, "4 + 12");
+    assert_eq!(FrameDone::STRIDE, 12, "4 + 8");
+    assert_eq!(Counters::STRIDE, 44, "4 + 4 + 4 + 32");
+    assert_eq!(Error::STRIDE, 16, "4 + 1, padded to 2, 2, 4, 4: 12");
+    assert_eq!(Diagnostics::STRIDE, 132, "4 + 128 payload");
 }
 
 #[test]
