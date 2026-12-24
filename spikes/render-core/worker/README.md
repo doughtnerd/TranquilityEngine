@@ -11,7 +11,56 @@ marked below.
 
 ## Result
 
-RESULT_SUMMARY
+**2026-12-24, on the reference machine** (LudumVitae: Radeon 8060S, adapter `amd` / `rdna-3`; Windows 11; display
+3440 x 1440 at 50 Hz, which the worker measured as 20.00 ms; WebView2 and Edge 159.0.4402.78), in a maximised window
+(surface 3440 x 1369 under Tauri, 3432 x 1308 in Edge).
+
+**Every number here is under load, not a timing:** two other tasks were compiling on the machine while these ran
+(the idle check read 0.3 to 4.6 busy cores before the runs; 1.0 is its warning line). They are functional checks and
+a first reading. The coordinator reruns the two commands in "Run it" on the idle machine for the numbers a gate is
+set from.
+
+- **Presenting from a worker: yes**, under Tauri's WebView2 and in Edge. The core's frame runs in the worker on the
+  core's wgpu backend, on a surface made from the transferred `OffscreenCanvas`; 5 of 5 runs each. With a light load
+  it presents at the display's rate: a frame at every animation frame of the worker, 20.00 ms apart (median), each
+  with a new stamp.
+- **`crossOriginIsolated` under Tauri: true**, with `app.security.headers` in `src-tauri/tauri.proof.conf.json` and
+  nothing else: it needs no WebView2 flag and no Rust or capability change. The shared-memory spike's consumer runs
+  there (a Worker with a Rust module on a shared `WebAssembly.Memory` the page writes; it agrees with the TypeScript
+  one).
+- **Latency: one frame added, never two, by what software can see.** With a frame at every animation frame of the
+  worker, the stamp it draws is 18.7 ms old (p50; max 21.0 ms under Tauri, 21.6 ms in Edge; the refresh is 20.0 ms):
+  the worker's animation frame runs just before the page's stamp for that refresh arrives, so every frame draws the
+  stamp before it. No stamp was drawn twice and none skipped in any phase. Drawn when the stamp arrives instead, the
+  stamp is 0.05 ms old. The page's read-back of the canvas was never more than 2 stamps behind (1 when drawn at the
+  stamp), which includes the read-back's own delay.
+- **Pacing (load 1.5 refresh periods by the GPU's clock, 30 ms; five runs pooled, about 4,400 frames a mode):**
+
+  | host | mode | frames/s | p50 | p99 | p99.9 | max | time in > 2 x median | stamp asked to GPU done, p50 |
+  | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Tauri | unpaced | 32.28 | 20.07 | 80.07 | 100.06 | 100.09 | 25.36 % | 141 to 290 ms |
+  | Tauri | paced (2 in flight) | 32.51 | 39.96 | 40.17 | 40.40 | 80.07 | 0.06 % | 69 to 73 ms |
+  | Edge | unpaced | 32.30 | 20.21 | 80.09 | 100.10 | 139.86 | 25.90 % | 152 to 281 ms |
+  | Edge | paced (2 in flight) | 32.27 | 39.97 | 40.11 | 40.28 | 60.06 | 0.00 % | 70 to 75 ms |
+
+  (Intervals of the worker's animation frames that drew, in ms.) Waiting on GPU completion cost no frames (the GPU
+  sets the rate either way), took the long frames away (nothing over 2 refresh periods but one 80 ms and one 60 ms
+  interval in 8,800 frames, against a p99 of 4 periods), halved or better the time from the page asking for a frame
+  to the GPU finishing it, and left the page thread's own animation frames alone (49.98 a second; unpaced they fell
+  to 40 a second with gaps of 120 ms, because up to 10 frames queued behind the GPU).
+- **Other loads, and the eager mode** (two runs each under Tauri, the same day): at 1.2 periods unpaced p99 60 ms and
+  max 81 ms against paced p99 40 ms and max 41 ms, both 37.6 frames a second; at 2.5 periods unpaced p99 160 ms and
+  max 180 ms against paced p99 60 ms and max 61 ms, both 19.4 frames a second. "Eager" matched paced (32.5 frames a
+  second, max 40.2 ms) and its stamp was 10.6 ms old at the frame's start instead of 20 ms.
+- **Resize and loss:** a configure at half the size and back, and the replacement of a destroyed device attached with
+  the same canvas, each presented 60 of 60 frames in every run; a frame on the destroyed device was refused
+  (`Lost`).
+- **Runs that failed:** in the first Tauri session (not kept) one run failed because the runner navigated while the
+  app's first page was still loading (fixed: it waits and retries), and one never finished: the page stopped
+  answering and the runner gave up after 300 s. Its cause was not established; a window of another task covering the
+  app is the likely one. The runner now starts both hosts with the switches that keep a covered window drawing, and
+  says what the page was doing when it gives up. The 11 Tauri runs after that all finished.
+- **For a person to judge:** whether the bar tears, and how the two modes look. Nobody watched these runs.
 
 ## The questions
 
@@ -138,8 +187,9 @@ editor's and the player's configs are untouched, and cross-origin isolation is o
 
 The runner builds a debug build of the shell with that config (`tauri build --debug --no-bundle --config ...`: the
 custom protocol serves the embedded `dist/`), starts `src-tauri/target/debug/myco.exe` with
-`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9337` in its environment, attaches to the WebView2
-with Playwright over the DevTools protocol, navigates the window to `http://tauri.localhost/index.html?go=1&...`,
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` in its environment (`--remote-debugging-port=9337`, and three switches that
+keep a covered window drawing, see "Run it"; none of them has to do with isolation, and none is in the app or its
+config), attaches to the WebView2 with Playwright over the DevTools protocol, navigates the window to `http://tauri.localhost/index.html?go=1&...`,
 reads `window.__result` when the page is done, and stops the app (the process it started and that process's
 children, nothing else). The Edge arm launches Edge with Playwright against the runner's own server, which sets the
 same two headers.
@@ -157,7 +207,193 @@ marked `underLoad` in its file, and the report says "under load, not a timing".
 
 ## Results
 
-RESULT_TABLES
+The runner's own tables, from the result files in `results/` (`run.mjs --report`). "drew" is the worker's animation
+frames in which a frame was drawn; "done" is GPU completions.
+
+### Under Tauri's WebView2: five runs, load 1.5 refresh periods (session `tauri-2026-12-24T09-43-40`)
+
+**Under load, not a timing:** the machine was busy while these ran (the idle check's readings are in the first table).
+
+| run |   first | isolated | shared memory |   surface | refresh ms |         load by | GPU ms | = periods | GPU after ms | = periods | frame alone ms | after ms | busy cores |        engine |
+| --- | ------: | -------: | ------------: | --------: | ---------: | --------------: | -----: | --------: | -----------: | --------: | -------------: | -------: | ---------: | ------------: |
+| 1   | unpaced |     true |        agrees | 3440x1369 |      20.00 | timestamp-query |  30.25 |      1.51 |        31.16 |      1.56 |          28.05 |    27.34 |       1.72 | Edg/159.0.0.0 |
+| 2   |   paced |     true |        agrees | 3440x1369 |      20.01 | timestamp-query |  29.95 |      1.50 |        30.47 |      1.52 |          25.54 |    29.13 |       1.56 | Edg/159.0.0.0 |
+| 3   | unpaced |     true |        agrees | 3440x1369 |      20.00 | timestamp-query |  30.57 |      1.53 |        31.03 |      1.55 |          29.43 |    29.13 |       0.51 | Edg/159.0.0.0 |
+| 4   |   paced |     true |        agrees | 3440x1369 |      20.00 | timestamp-query |  30.57 |      1.53 |        28.18 |      1.41 |          27.27 |    25.86 |       0.34 | Edg/159.0.0.0 |
+| 5   | unpaced |     true |        agrees | 3440x1369 |      20.00 | timestamp-query |  29.39 |      1.47 |        29.82 |      1.49 |          26.72 |    30.26 |       1.65 | Edg/159.0.0.0 |
+
+Frame intervals, the worker's animation frames that drew (ms), 5 runs pooled:
+
+| mode    | runs | intervals | frames/s |   p50 |   p99 |  p99.9 |    max | time in > 2 x median | in > 2 x median + half a refresh |
+| ------- | ---: | --------: | -------: | ----: | ----: | -----: | -----: | -------------------: | -------------------------------: |
+| unpaced |    5 |      4466 |    32.28 | 20.07 | 80.07 | 100.06 | 100.09 |              25.36 % |                          21.58 % |
+| paced   |    5 |      4436 |    32.51 | 39.96 | 40.17 |  40.40 |  80.07 |               0.06 % |                           0.00 % |
+
+Frame intervals, GPU completions (ms), 5 runs pooled:
+
+| mode    | runs | intervals | frames/s |   p50 |   p99 |  p99.9 |    max | time in > 2 x median | in > 2 x median + half a refresh |
+| ------- | ---: | --------: | -------: | ----: | ----: | -----: | -----: | -------------------: | -------------------------------: |
+| unpaced |    5 |      4466 |    32.37 | 30.17 | 99.86 | 102.33 | 124.68 |              29.09 % |                          14.50 % |
+| paced   |    5 |      4436 |    32.50 | 30.84 | 34.39 |  38.99 |  90.00 |               0.07 % |                           0.07 % |
+
+Each run: the intervals of the animation frames that drew and of the GPU completions, and what the pacing did: the worker's animation frames, those in which a frame was held back, the most frames in flight, and how old the page's stamp was when its frame started and when the GPU finished it (ms):
+
+| run |    mode | intervals | frames/s | drew p50 |   p99 |    max | > 2 x median | done p50 |    p99 |    max | ticks | held | in flight | stamp age p50 | asked to done p50 |    p99 |
+| --- | ------: | --------: | -------: | -------: | ----: | -----: | -----------: | -------: | -----: | -----: | ----: | ---: | --------: | ------------: | ----------------: | -----: |
+| 1   | unpaced |       880 |    32.01 |    20.08 | 80.06 | 100.07 |      22.74 % |    39.44 |  80.59 | 100.81 |   973 |    0 |         7 |         20.18 |            160.70 | 221.35 |
+| 1   |   paced |       870 |    31.90 |    39.97 | 40.14 |  40.22 |       0.00 % |    31.23 |  33.97 |  35.25 |  1505 |  542 |         2 |         20.01 |             72.56 |  83.63 |
+| 2   | unpaced |       895 |    32.07 |    20.11 | 80.09 | 100.05 |      22.81 % |    19.16 | 100.43 | 120.26 |   988 |    0 |        10 |         19.98 |            290.18 | 341.58 |
+| 2   |   paced |       873 |    32.06 |    39.97 | 40.17 |  40.40 |       0.00 % |    31.11 |  33.90 |  56.53 |  1504 |  538 |         2 |         20.02 |             72.32 |  82.96 |
+| 3   | unpaced |       880 |    31.64 |    20.15 | 80.17 | 100.05 |      32.59 % |    19.02 | 100.44 | 120.23 |   973 |    0 |        10 |         20.02 |            282.03 | 361.26 |
+| 3   |   paced |       869 |    31.94 |    39.97 | 40.11 |  40.26 |       0.00 % |    31.27 |  34.24 |  36.06 |  1504 |  542 |         2 |         20.02 |             72.61 |  83.22 |
+| 4   | unpaced |       910 |    32.89 |    20.05 | 80.06 | 100.09 |      27.20 % |    20.33 |  80.96 | 100.82 |  1003 |    0 |         7 |         20.30 |            159.98 | 320.97 |
+| 4   |   paced |       925 |    33.72 |    20.10 | 40.21 |  80.07 |       2.50 % |    29.30 |  35.64 |  90.00 |  1504 |  486 |         2 |         19.98 |             69.38 |  85.90 |
+| 5   | unpaced |       901 |    32.78 |    20.07 | 60.40 | 100.06 |      19.91 % |    30.93 |  62.76 | 124.68 |   994 |    0 |         7 |         20.21 |            141.24 | 221.48 |
+| 5   |   paced |       899 |    32.90 |    39.95 | 40.11 |  40.17 |       0.00 % |    30.28 |  34.47 |  36.52 |  1506 |  514 |         2 |         20.02 |             70.69 |  81.48 |
+
+The page thread's own animation frames while each mode's blocks ran (ms):
+
+| mode    | intervals | frames/s |   p50 |   p99 | p99.9 |    max | time in > 2 x median |
+| ------- | --------: | -------: | ----: | ----: | ----: | -----: | -------------------: |
+| unpaced |      6056 |    40.30 | 20.01 | 79.63 | 80.49 | 120.09 |              26.74 % |
+| paced   |      7495 |    49.98 | 20.00 | 20.43 | 20.85 |  21.23 |               0.00 % |
+
+Latency phases (a light load): the age of the page's newest stamp when the worker starts the frame that draws it, and how many stamps behind the newest the page's read-back of the canvas was. "tick": a frame at every animation frame of the worker; "stamp": a frame as soon as a stamp arrives:
+
+| run | frame at | frames | age p50 ms | age p99 ms | age max ms | refresh ms | stamps drawn twice | skipped | read-backs | lag 0 | lag 1 | lag 2 | lag > 2 | unreadable |
+| --- | -------: | -----: | ---------: | ---------: | ---------: | ---------: | -----------------: | ------: | ---------: | ----: | ----: | ----: | ------: | ---------: |
+| 1   |     tick |    240 |      18.53 |      20.14 |      20.21 |      20.00 |                  0 |       0 |        240 |    63 |   177 |     0 |       0 |          0 |
+| 1   |    stamp |    240 |       0.04 |       0.17 |       0.17 |      20.00 |                  0 |       0 |        240 |    78 |   162 |     0 |       0 |          0 |
+| 2   |     tick |    240 |      18.73 |      19.13 |      19.87 |      20.01 |                  0 |       0 |        240 |     7 |   233 |     0 |       0 |          0 |
+| 2   |    stamp |    240 |       0.06 |       0.10 |       0.16 |      20.01 |                  0 |       0 |        240 |     7 |   233 |     0 |       0 |          0 |
+| 3   |     tick |    240 |      18.91 |      20.16 |      20.59 |      20.00 |                  0 |       0 |        240 |    58 |   182 |     0 |       0 |          0 |
+| 3   |    stamp |    240 |       0.05 |       0.15 |       0.17 |      20.00 |                  0 |       0 |        240 |    74 |   166 |     0 |       0 |          0 |
+| 4   |     tick |    240 |      18.68 |      20.91 |      21.02 |      20.00 |                  0 |       0 |        240 |     0 |    77 |   163 |       0 |          0 |
+| 4   |    stamp |    240 |       0.06 |       0.16 |       0.34 |      20.00 |                  0 |       0 |        240 |    72 |   168 |     0 |       0 |          0 |
+| 5   |     tick |    240 |      18.73 |      19.20 |      19.35 |      20.00 |                  0 |       0 |        240 |     5 |   235 |     0 |       0 |          0 |
+| 5   |    stamp |    240 |       0.07 |       0.10 |       0.12 |      20.00 |                  0 |       0 |        240 |     5 |   235 |     0 |       0 |          0 |
+
+Resize and device loss (light frames, read back by the page): a configure at half the size, back at the first size, and the replacement of a destroyed device attached with the same canvas:
+
+| run |      check |   surface | frames | presented | read-backs | lag max | unreadable |                    a frame on the lost device |
+| --- | ---------: | --------: | -----: | --------: | ---------: | ------: | ---------: | --------------------------------------------: |
+| 1   |    resized |  1720x684 |     60 |        60 |         60 |       2 |          0 |                                               |
+| 1   |   restored | 3440x1369 |     60 |        60 |         60 |       2 |          0 |                                               |
+| 1   | reattached | 3440x1369 |     60 |        60 |         60 |       2 |          0 | surface_acquire: the device refused with Lost |
+| 2   |    resized |  1720x684 |     60 |        60 |         61 |       1 |          0 |                                               |
+| 2   |   restored | 3440x1369 |     60 |        60 |         60 |       1 |          0 |                                               |
+| 2   | reattached | 3440x1369 |     60 |        60 |         60 |       1 |          0 | surface_acquire: the device refused with Lost |
+| 3   |    resized |  1720x684 |     60 |        60 |         61 |       1 |          0 |                                               |
+| 3   |   restored | 3440x1369 |     60 |        60 |         61 |       1 |          0 |                                               |
+| 3   | reattached | 3440x1369 |     60 |        60 |         60 |       1 |          0 | surface_acquire: the device refused with Lost |
+| 4   |    resized |  1720x684 |     60 |        60 |         60 |       2 |          0 |                                               |
+| 4   |   restored | 3440x1369 |     60 |        60 |         60 |       2 |          0 |                                               |
+| 4   | reattached | 3440x1369 |     60 |        60 |         60 |       2 |          0 | surface_acquire: the device refused with Lost |
+| 5   |    resized |  1720x684 |     60 |        60 |         60 |       2 |          0 |                                               |
+| 5   |   restored | 3440x1369 |     60 |        60 |         61 |       2 |          0 |                                               |
+| 5   | reattached | 3440x1369 |     60 |        60 |         60 |       2 |          0 | surface_acquire: the device refused with Lost |
+
+### In Edge: five runs, load 1.5 refresh periods (session `msedge-2026-12-24T09-34-58`)
+
+| run |   first | isolated | shared memory |   surface | refresh ms |         load by | GPU ms | = periods | GPU after ms | = periods | frame alone ms | after ms | busy cores |        engine |
+| --- | ------: | -------: | ------------: | --------: | ---------: | --------------: | -----: | --------: | -----------: | --------: | -------------: | -------: | ---------: | ------------: |
+| 1   | unpaced |     true |        agrees | 3432x1308 |      20.00 | timestamp-query |  31.65 |      1.58 |        32.18 |      1.61 |          30.83 |    26.46 |       0.40 | Edg/159.0.0.0 |
+| 2   |   paced |     true |        agrees | 3432x1308 |      20.00 | timestamp-query |  29.95 |      1.50 |        30.47 |      1.52 |          26.56 |    29.19 |       0.92 | Edg/159.0.0.0 |
+| 3   | unpaced |     true |        agrees | 3432x1308 |      20.01 | timestamp-query |  31.03 |      1.55 |        31.33 |      1.57 |          26.18 |    31.02 |       0.41 | Edg/159.0.0.0 |
+| 4   |   paced |     true |        agrees | 3432x1308 |      20.00 | timestamp-query |  32.77 |      1.64 |        29.39 |      1.47 |          25.64 |    25.86 |       0.89 | Edg/159.0.0.0 |
+| 5   | unpaced |     true |        agrees | 3432x1308 |      20.00 | timestamp-query |  29.00 |      1.45 |        29.62 |      1.48 |          26.36 |    26.68 |       0.98 | Edg/159.0.0.0 |
+
+Frame intervals, the worker's animation frames that drew (ms), 5 runs pooled:
+
+| mode    | runs | intervals | frames/s |   p50 |   p99 |  p99.9 |    max | time in > 2 x median | in > 2 x median + half a refresh |
+| ------- | ---: | --------: | -------: | ----: | ----: | -----: | -----: | -------------------: | -------------------------------: |
+| unpaced |    5 |      4462 |    32.30 | 20.21 | 80.09 | 100.10 | 139.86 |              25.90 % |                          23.03 % |
+| paced   |    5 |      4395 |    32.27 | 39.97 | 40.11 |  40.28 |  60.06 |               0.00 % |                           0.00 % |
+
+Frame intervals, GPU completions (ms), 5 runs pooled:
+
+| mode    | runs | intervals | frames/s |   p50 |   p99 |  p99.9 |    max | time in > 2 x median | in > 2 x median + half a refresh |
+| ------- | ---: | --------: | -------: | ----: | ----: | -----: | -----: | -------------------: | -------------------------------: |
+| unpaced |    5 |      4462 |    32.44 | 34.17 | 90.54 | 120.28 | 126.85 |               9.14 % |                           9.09 % |
+| paced   |    5 |      4395 |    32.26 | 30.97 | 34.30 |  41.47 |  44.83 |               0.00 % |                           0.00 % |
+
+Each run: the intervals of the animation frames that drew and of the GPU completions, and what the pacing did: the worker's animation frames, those in which a frame was held back, the most frames in flight, and how old the page's stamp was when its frame started and when the GPU finished it (ms):
+
+| run |    mode | intervals | frames/s | drew p50 |   p99 |    max | > 2 x median | done p50 |    p99 |    max | ticks | held | in flight | stamp age p50 | asked to done p50 |    p99 |
+| --- | ------: | --------: | -------: | -------: | ----: | -----: | -----------: | -------: | -----: | -----: | ----: | ---: | --------: | ------------: | ----------------: | -----: |
+| 1   | unpaced |       855 |    30.97 |    20.33 | 80.33 | 100.60 |      31.54 % |    39.13 |  96.14 | 101.44 |   948 |    0 |         7 |         19.75 |            171.64 | 241.45 |
+| 1   |   paced |       838 |    30.87 |    39.99 | 40.09 |  40.13 |       0.00 % |    32.34 |  35.15 |  36.49 |  1504 |  573 |         2 |         20.02 |             74.90 |  85.55 |
+| 2   | unpaced |       890 |    32.33 |    20.18 | 80.10 | 100.06 |      26.46 % |    39.26 |  81.09 | 101.54 |   983 |    0 |         7 |         19.82 |            160.89 | 240.69 |
+| 2   |   paced |       884 |    32.44 |    39.96 | 40.13 |  60.06 |       0.00 % |    30.79 |  33.35 |  44.83 |  1505 |  528 |         2 |         20.01 |             71.45 |  83.01 |
+| 3   | unpaced |       869 |    31.54 |    20.40 | 80.15 | 120.29 |      31.05 % |    38.28 |  92.09 | 126.85 |   962 |    0 |         8 |         19.75 |            169.00 | 242.05 |
+| 3   |   paced |       857 |    31.50 |    39.99 | 40.10 |  40.51 |       0.00 % |    31.69 |  34.18 |  36.06 |  1505 |  555 |         2 |         20.02 |             73.63 |  83.68 |
+| 4   | unpaced |       932 |    33.39 |    20.15 | 80.03 | 100.08 |      15.08 % |    19.16 | 100.10 | 120.86 |  1025 |    0 |        10 |         20.00 |            281.46 | 340.71 |
+| 4   |   paced |       906 |    33.27 |    39.70 | 40.13 |  40.28 |       0.00 % |    30.08 |  32.63 |  42.43 |  1505 |  506 |         2 |         20.00 |             69.98 |  81.04 |
+| 5   | unpaced |       916 |    33.28 |    20.07 | 61.54 | 139.86 |      27.25 % |    29.02 |  88.61 | 120.76 |  1009 |    0 |         7 |         19.98 |            152.40 | 222.26 |
+| 5   |   paced |       910 |    33.25 |    39.61 | 40.11 |  40.17 |       0.00 % |    30.05 |  32.56 |  33.27 |  1505 |  502 |         2 |         20.01 |             69.84 |  80.34 |
+
+The page thread's own animation frames while each mode's blocks ran (ms):
+
+| mode    | intervals | frames/s |   p50 |   p99 | p99.9 |    max | time in > 2 x median |
+| ------- | --------: | -------: | ----: | ----: | ----: | -----: | -------------------: |
+| unpaced |      6334 |    42.18 | 20.01 | 60.31 | 80.94 | 120.01 |              21.95 % |
+| paced   |      7496 |    49.98 | 20.00 | 20.32 | 20.73 |  20.96 |               0.00 % |
+
+Latency phases (a light load): the age of the page's newest stamp when the worker starts the frame that draws it, and how many stamps behind the newest the page's read-back of the canvas was. "tick": a frame at every animation frame of the worker; "stamp": a frame as soon as a stamp arrives:
+
+| run | frame at | frames | age p50 ms | age p99 ms | age max ms | refresh ms | stamps drawn twice | skipped | read-backs | lag 0 | lag 1 | lag 2 | lag > 2 | unreadable |
+| --- | -------: | -----: | ---------: | ---------: | ---------: | ---------: | -----------------: | ------: | ---------: | ----: | ----: | ----: | ------: | ---------: |
+| 1   |     tick |    240 |      19.02 |      20.75 |      21.59 |      20.00 |                  0 |       0 |        240 |     0 |    51 |   189 |       0 |          0 |
+| 1   |    stamp |    240 |       0.04 |       0.14 |       0.16 |      20.00 |                  0 |       0 |        240 |    74 |   166 |     0 |       0 |          0 |
+| 2   |     tick |    240 |      18.71 |      20.45 |      20.51 |      20.00 |                  0 |       0 |        241 |     0 |    64 |   177 |       0 |          0 |
+| 2   |    stamp |    240 |       0.04 |       0.14 |       0.18 |      20.00 |                  0 |       0 |        240 |    67 |   173 |     0 |       0 |          0 |
+| 3   |     tick |    240 |      18.70 |      20.50 |      20.94 |      20.01 |                  0 |       0 |        240 |     0 |    70 |   170 |       0 |          0 |
+| 3   |    stamp |    240 |       0.04 |       0.17 |       0.21 |      20.01 |                  0 |       0 |        240 |    81 |   159 |     0 |       0 |          0 |
+| 4   |     tick |    240 |      18.51 |      19.00 |      19.95 |      20.00 |                  0 |       0 |        240 |     4 |   236 |     0 |       0 |          0 |
+| 4   |    stamp |    240 |       0.07 |       0.10 |       0.10 |      20.00 |                  0 |       0 |        240 |     4 |   236 |     0 |       0 |          0 |
+| 5   |     tick |    240 |      18.75 |      20.74 |      21.38 |      20.00 |                  0 |       0 |        240 |     0 |    65 |   175 |       0 |          0 |
+| 5   |    stamp |    240 |       0.06 |       0.09 |       0.10 |      20.00 |                  0 |       0 |        240 |    45 |   195 |     0 |       0 |          0 |
+
+Resize and device loss (light frames, read back by the page): a configure at half the size, back at the first size, and the replacement of a destroyed device attached with the same canvas:
+
+| run |      check |   surface | frames | presented | read-backs | lag max | unreadable |                    a frame on the lost device |
+| --- | ---------: | --------: | -----: | --------: | ---------: | ------: | ---------: | --------------------------------------------: |
+| 1   |    resized |  1716x654 |     60 |        60 |         60 |       2 |          0 |                                               |
+| 1   |   restored | 3432x1308 |     60 |        60 |         60 |       2 |          0 |                                               |
+| 1   | reattached | 3432x1308 |     60 |        60 |         61 |       2 |          0 | surface_acquire: the device refused with Lost |
+| 2   |    resized |  1716x654 |     60 |        60 |         60 |       2 |          0 |                                               |
+| 2   |   restored | 3432x1308 |     60 |        60 |         61 |       2 |          0 |                                               |
+| 2   | reattached | 3432x1308 |     60 |        60 |         60 |       2 |          0 | surface_acquire: the device refused with Lost |
+| 3   |    resized |  1716x654 |     60 |        60 |         60 |       2 |          0 |                                               |
+| 3   |   restored | 3432x1308 |     60 |        60 |         60 |       2 |          0 |                                               |
+| 3   | reattached | 3432x1308 |     60 |        60 |         60 |       2 |          0 | surface_acquire: the device refused with Lost |
+| 4   |    resized |  1716x654 |     60 |        60 |         60 |       1 |          0 |                                               |
+| 4   |   restored | 3432x1308 |     60 |        60 |         60 |       1 |          0 |                                               |
+| 4   | reattached | 3432x1308 |     60 |        60 |         60 |       1 |          0 | surface_acquire: the device refused with Lost |
+| 5   |    resized |  1716x654 |     60 |        60 |         61 |       2 |          0 |                                               |
+| 5   |   restored | 3432x1308 |     60 |        60 |         60 |       2 |          0 |                                               |
+| 5   | reattached | 3432x1308 |     60 |        60 |         60 |       2 |          0 | surface_acquire: the device refused with Lost |
+
+### Other loads, and the eager mode (under Tauri, two runs each)
+
+Intervals of the worker's animation frames that drew (ms). Sessions `tauri-2026-12-24T09-53-00` (load 1.2),
+`tauri-2026-12-24T09-56-19` (load 2.5) and `tauri-2026-12-24T09-59-42` (`--mode all`); the idle check read 0.8 to
+4.6 busy cores before these runs.
+
+| load (GPU ms) | mode | intervals | frames/s | p50 | p99 | p99.9 | max | time in > 2 x median | in > 2 x median + half a refresh | asked to done p50 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.2 (25.7) | unpaced | 2095 | 37.64 | 20.10 | 60.11 | 79.82 | 80.88 | 13.72 % | 7.17 % | 120 |
+| 1.2 (25.7) | paced | 2072 | 37.56 | 20.02 | 40.11 | 40.18 | 40.62 | 15.48 % | 0.00 % | 63 |
+| 2.5 (50.3) | unpaced | 1013 | 19.42 | 40.04 | 159.79 | 160.10 | 179.62 | 42.93 % | 41.08 % | 309 to 321 |
+| 2.5 (50.3) | paced | 990 | 19.43 | 59.83 | 60.41 | 60.70 | 60.70 | 0.00 % | 0.00 % | 113 |
+| 1.5 (30.6) | unpaced | 1798 | 32.55 | 20.07 | 80.01 | 100.04 | 100.30 | 27.52 % | 24.82 % | 161 to 180 |
+| 1.5 (30.6) | paced | 1778 | 32.55 | 39.95 | 40.16 | 60.06 | 80.05 | 0.15 % | 0.00 % | 71 to 72 |
+| 1.5 (30.6) | eager | 1779 | 32.49 | 39.96 | 40.15 | 40.22 | 40.23 | 0.00 % | 0.00 % | 72 to 73 |
+
+The paced row at load 1.2 is the edge "twice the median" sits on: its median is one refresh period (20.02 ms), so
+its ordinary two-period intervals (40.1 ms) count as "over twice the median" and read 15 %, though no interval was
+longer than 40.62 ms. `node spikes/render-core/worker/run.mjs --report tauri-2026-12-24T09-5` prints these sessions'
+full tables.
 
 ## What is not proved
 
@@ -227,9 +463,10 @@ node spikes/render-core/worker/run.mjs --browser msedge   # 5 runs in Edge
 node spikes/render-core/worker/run.mjs --report           # the tables again, from results/
 ```
 
-About 2 minutes a run (20 s of set-up phases, 60 s of blocks, 10 s of checks, the launch), so about 10 minutes for
-five; the first Tauri build adds many minutes (it compiles the shell: about 6 GB in `src-tauri/target`, which this
-task deleted from its worktree when it was done) and later ones a few seconds.
+About 100 s a run (the set-up phases, 60 s of blocks, the checks, the launch), so about 9 minutes for five; the
+first Tauri build adds the shell's compile (a minute and a half here with the dependencies already downloaded;
+4.1 GB in `src-tauri/target`, which this task deleted from its worktree when it was done) and later ones a few
+seconds.
 
 - `--runs N` (5), `--mode paced|unpaced|both|all` (both; `all` adds "eager"), `--load X` (1.5 refresh periods),
   `--blocks N` (3 a mode), `--block-seconds S` (10), `--in-flight N` (2), `--skip-build`, `--allow-busy`,
