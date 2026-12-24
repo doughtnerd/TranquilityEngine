@@ -9,6 +9,8 @@ needs, so task P2 transcribes it into `render-abi` and no later task designs a l
   change protocol (§3.1) and the declaration macros (§4.1) are unchanged.
 - **Provisional.** Two revisions are planned, at the start of waves 5 and 6, through the coordinator. Fields marked
   **(rev)** are the ones most likely to change. A revision changes `ABI_VERSION`, so nothing breaks silently.
+- **Revision 1** (2026-12-24, before wave 3; rulings R38 to R45, from the second wave's review) is made: places it
+  changed are marked **(rev 1)**. `ABI_VERSION` is `0xd1a16922`.
 - **Unused in the proof** means declared, zero, and not read: it holds the column's place for stage (b).
 - Types: `u8 u16 u32 u64 f32 f64`. A handle is a `u32` (22-bit index, 10-bit generation; 0 is null). Matrices are 16
   `f32`, column-major, translation at `[12..14]`, left-handed, +Y up, +Z forward, relative to the render origin.
@@ -44,7 +46,7 @@ after its answer:
 ### 2.1 Drawable (columns; `wire_columns!`, id 1)
 
 As `api-and-models.md` §3.3, 296 B, with these additions and one change. Hidden columns `dirty: u8` and `gen: u16`
-come first, as in every table.
+come first, as in every row table **(rev 1)**: a list (section 7) has neither.
 
 | Column | Type | Writer | Heat | Dirty group | Notes |
 |---|---|---|---|---|---|
@@ -67,15 +69,16 @@ come first, as in every table.
 | `sort_offset` | f32 | Ts | hot | FLAGS | unused in the proof |
 | `params` | f32×16 | Ts | dirty | PARAMS | vec4 0: lightmap scale and offset; vec4 1: tint; vec4 2: `x` fade; vec4 3: user data |
 | `lightmap`, `probe` | u32, u32 | Ts | dirty | MATERIAL | unused in the proof |
-| `skin_palette`, `skin_mesh_instance` | u32, u32 | Ts | cold | | unused in the proof |
-| `owner` | u32 | Ts | cold | | ECS entity id |
+| `skin_palette`, `skin_mesh_instance` | u32, u32 | Ts | cold | IDENTITY **(rev 1)** | unused in the proof |
+| `owner` | u32 | Ts | cold | IDENTITY **(rev 1)** | ECS entity id |
 
 `flags` bits, from bit 0: `live`, `visible`, `cast_shadow`, `receive_shadow`, `static`, `per_object`, `pickable`,
 `fade`, `tint`, `lightmap_debug`, `occludable` (**added**: the GPU-culled passes pass it on), `shadow_moves`
 (**added**: its material animates the silhouette, so it is always a moving caster), `skinned` (**added**), `mirrored`
 (**added**, core-written copy is in the caster row; here TypeScript does not set it).
 
-Dirty groups: `TRANSFORM`, `MESH`, `MATERIAL`, `FLAGS`, `PARAMS` (§3.1).
+Dirty groups, in mask-bit order from bit 0: `TRANSFORM`, `MESH`, `MATERIAL`, `FLAGS`, `PARAMS` (§3.1), and `IDENTITY`
+**(rev 1)** for the cold columns, so every column TypeScript writes names a group.
 
 ### 2.2 Batch (columns; id 2) — added for the proof
 
@@ -90,6 +93,8 @@ table goes.
 | `material` | u32 | Ts | cold | `MaterialId` (2.4); P7b reads its cutout state |
 | `submesh_first`, `submesh_count` | u32, u16 | Ts | cold | the batch's primitives in the submesh table |
 
+**(rev 1)** One dirty group, `ALL` (mask bit 0), on every column: a written row of a small table travels whole (R39).
+
 ### 2.3 Mesh (columns; id 3) and Submesh (columns; id 4)
 
 Mesh, 96 B. Written when a mesh is created or its geometry changes.
@@ -98,10 +103,10 @@ Mesh, 96 B. Written when a mesh is created or its geometry changes.
 |---|---|---|
 | `flags` | u16 | `live`, `has_cpu_copy`, `skinned` |
 | `vertex_layout` | u16 | index into the generated layout table; the proof has two: position only, and position with one UV set |
-| `index_format` | u8 | 0: 16-bit, 1: 32-bit |
+| `index_format` | u8 | 0: 16-bit, 1: 32-bit; constants `MESH_INDEX_FORMAT_U16`, `MESH_INDEX_FORMAT_U32` **(rev 1)** |
 | `residency` | u8 | unused in the proof |
 | `vertex_count`, `index_count` | u32, u32 | |
-| `local_bounds` | f32×6 | min xyz, max xyz, model space |
+| `local_bounds` | f32×6 | min xyz, max xyz, model space. Hot, read by the `bounds` loop for every written drawable **(rev 1)**; the other columns are cold |
 | `submesh_first`, `submesh_count` | u32, u16 | |
 | `lod_level` | u32×8 | unused in the proof |
 | `gpu_vertex`, `gpu_index` | u32, u32 | Core. Core-private buffer ids; 0 until uploaded (P7b) |
@@ -109,13 +114,16 @@ Mesh, 96 B. Written when a mesh is created or its geometry changes.
 
 Submesh, 12 B: `index_start: u32`, `index_count: u32`, `material_slot: u16`, `flags: u16`.
 
+**(rev 1)** Each of the two has one dirty group, `ALL`, on every column TypeScript writes: all of the submesh's, and
+all of the mesh's but `gpu_vertex` and `gpu_index`, which the core writes.
+
 ### 2.4 Material (columns; id 5): the proof's subset
 
 The design's header is 160 B; the proof reads only what a caster pass needs. The rest is declared and zero.
 
 | Column | Type | Notes |
 |---|---|---|
-| `surface` | u8 | 0 opaque, 1 cutout, 2 transmissive, 3 transparent (ADR 0779) |
+| `surface` | u8 | 0 opaque, 1 cutout, 2 transmissive, 3 transparent (ADR 0779); constants `MATERIAL_SURFACE_OPAQUE`, `_CUTOUT`, `_TRANSMISSIVE`, `_TRANSPARENT` **(rev 1)** |
 | `flags` | u8 | `double_sided`, `depth_prepass`, `shadow_moves`, `casts` |
 | `alpha_cutoff` | f32 | cutout only |
 | `alpha_texture` | u32 | `TextureId` of the texture whose alpha is tested; 0: none **(rev)** |
@@ -123,7 +131,9 @@ The design's header is 160 B; the proof reads only what a caster pass needs. The
 | `version` | u32 | bumped by TypeScript on any change |
 | the design's remaining header | | unused in the proof |
 
-### 2.5 View (records) and view inputs (a block)
+**(rev 1)** One dirty group, `ALL`, on every column.
+
+### 2.5 View (records) and view inputs (a list)
 
 `ViewRow` (`wire_record!`; 256 B with its header; one a planned view, written by **TypeScript** in the proof, by
 `plan_views` from stage (b)):
@@ -153,8 +163,10 @@ with `TypedArray.set` from the service's result arrays (`visibility/types.ts:83`
 | `caster_levels` | u8 | `.casterLevels` | the level to cast with; 255: does not cast. Only for a view with the `casters` flag |
 | `fade` | f32 | `.fade` | the crossfade's progress |
 
-The core exports each array's address (`table_column_ptr` with the view-input table id 6 and the view's index), so
-this is a column table whose row is a visibility slot and whose capacity is `vis_slots × views`.
+**(rev 1)** The view inputs are a **list** (table 6; R39): TypeScript rewrites them whole each frame, so they have
+no hidden column, no dirty group and no log, and `levels` is column 0. It is one list of `views × vis_slots` rows; view
+`v`'s block starts at row `v × vis_slots`. `table_column_ptr(6, column)` gives the column's base and the host adds the
+offset: no export takes a view index (R43).
 
 ### 2.6 Pass (records): what lists to build
 
@@ -163,7 +175,7 @@ this is a column table whose row is a visibility slot and whose capacity is `vis
 | Field | Type | Notes |
 |---|---|---|
 | `kind` | u8 | 0 view (a view's drawn instances); 1 casters (every instance that casts, at its caster level); 2 cascade |
-| `which` | u8 | cascade only: 0 all, 1 still, 2 moving |
+| `which` | u8 | cascade only: 0 all, 1 still, 2 moving; constants `PASS_WHICH_ALL`, `PASS_WHICH_STILL`, `PASS_WHICH_MOVING` **(rev 1)** |
 | `flags` | u16 | `clusters` (the cluster-mesh variant of a cascade pass), `seen_only` (leave out instances kept but not seen) |
 | `view` | u16 | kind 0 and 1: the view's row. Kind 2: the cascade view's row (2.7) |
 | `layer_mask_lo`, `layer_mask_hi` | u16, u16 | the layers this pass draws |
@@ -178,7 +190,7 @@ and the cascade cache):
 |---|---|---|
 | `light` | u32 | the list index today's cascade keys use |
 | `layer` | u8 | the texture array layer |
-| `plane_count` | u8 | at most 16 |
+| `plane_count` | u8 | at most 16. Hot, read with `planes` by the `cascades` loop **(rev 1)** |
 | `flags` | u16 | `cached` (still casters are kept between frames), `reverse_z` |
 | `map_size` | u16 | |
 | `texture_slot` | u16 | the imported texture's slot (architecture §3.2) **(rev)** |
@@ -187,7 +199,7 @@ and the cascade cache):
 | `caster_size` | f32×4 | x, y, z, threshold: the small-caster rule |
 | `depth_bias`, `normal_bias`, `min_z`, `max_z` | f32×4 | **(rev)** |
 
-### 2.8 `FrameSettings` and `Capacities` (records)
+### 2.8 `FrameSettings`, `Capacities` and `CoreConfig` (records)
 
 `FrameSettings` (512 B, one row, written once a frame). The proof reads the fields named; the rest is reserved.
 
@@ -204,7 +216,14 @@ and the cascade cache):
 
 `Capacities` (64 B): `drawables, batches, meshes, submeshes, materials, views, passes, cascades, vis_slots, instances,
 ranges, casters, arena_bytes, log_rows`, each `u32`; two reserved. `frame_begin` grows the tables, the frame arena and
-`plan`'s scratch to at least these.
+`plan`'s scratch to at least these. **(rev 1)** The lists are sized from them (R44): view inputs `views × vis_slots`
+rows, pass ranges `ranges`, casters and the moved list `casters` each, instances `instances`. `log_rows` is the
+capacity of each row table's log (R40).
+
+**(rev 1)** `CoreConfig` (16 B; kind 13; R45), read once by `core_init`: `result_ring_bytes, error_ring_bytes,
+initial_arena_bytes, tier`, each `u32`. A field of 0 asks for the core's default (the rings: 64 KiB and 16 KiB,
+`api-and-models.md` §3.6), so the all-zero record is the defaults, and `core_init` with a length of 0 is the same.
+Bytes that are not the record are refused with the `bad argument` status.
 
 ## 3. What the core writes each frame
 
@@ -218,7 +237,8 @@ inst_fade_ptr, inst_st_ptr, inst_row_ptr, casters_ptr, moved_ptr`; then `stage_u
 
 ### 3.2 Pass ranges and instance streams
 
-`PassRange` (16 B), sorted by pass, then by batch row:
+`PassRange` (16 B), sorted by pass, then by batch row. **(rev 1)** A list (table 10): the core rewrites it whole
+each frame, so no hidden column, no group, no log; `pass` is column 0; `capacities.ranges` rows.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -227,7 +247,8 @@ inst_fade_ptr, inst_st_ptr, inst_row_ptr, casters_ptr, moved_ptr`; then `stage_u
 | `batch` | u32 | the batch's row |
 | `first`, `count` | u32, u32 | a range of the instance streams |
 
-Instance streams, one entry an instance, all ranges back to back:
+Instance streams, one entry an instance, all ranges back to back. **(rev 1)** A list (table 13), `inst_world` is
+column 0; `capacities.instances` rows.
 
 | Stream | Type | Notes |
 |---|---|---|
@@ -245,7 +266,8 @@ that pass the cascade's planes and its small-caster rule, split by `which`.
 
 ### 3.3 Caster rows (P4c)
 
-`CasterRow` (48 B), one a casting instance and submesh, instance-major:
+`CasterRow` (48 B), one a casting instance and submesh, instance-major. **(rev 1)** A list (table 11), `caster_id`
+is column 0; `capacities.casters` rows. `caster_id` and `version` are hot: the feed reads them for every row.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -259,6 +281,7 @@ that pass the cascade's planes and its small-caster rule, split by `which`.
 | `batch` | u32 | **(rev)** |
 
 `moved`: a `u32` list of the indices of caster rows whose `moved` flag is set, so the feed touches only those.
+**(rev 1)** A list (table 12) of one column, `caster`; `capacities.casters` rows.
 
 ### 3.4 Stage timers
 
@@ -271,24 +294,28 @@ timers of the same names around the code they replace.
 
 As `api-and-models.md` §3.6. The proof produces `Counters`, `PassTime`, `PipelineDone`, `FrameDone` and `Error`.
 
-- Ring header (16 B): `head, tail, capacity, lost: u32`.
+- Ring header (16 B): `head, tail, capacity, lost: u32`. **(rev 1)** It is the record `RingHeader` (kind 12; R45),
+  at the address `results_ptr` and `errors_ptr` return, so it has the 4-byte record header in front like any record.
 - A record: the 4-byte `wire_record!` header, then: `PassTime { pass_name: u32, micros: u32, frame: u32 }`;
   `PipelineDone { key_hash: u32, status: u32, micros: u32 }`; `FrameDone { frame: u32, gpu_micros: u32 }`;
   `Counters { frame: u32, kind: u32, values: u32×8 }`; `Error { severity: u8, code: u16, text_id: u32, arg: u32 }`.
-- `Diagnostics` (128 B): `stale_writes, create_refused, log_overflows, memory_bytes, grow_count, rows_live: u32×8 (a
-  table), pipelines_pending, pipelines_done, pipelines_failed, results_lost, errors_lost: u32`; reserved to 128 B.
+- `Diagnostics` (128 B): `stale_writes, create_refused, log_overflows, memory_bytes, grow_count, rows_live: u32×16`
+  **(rev 1)** (indexed by table id; entry 0 is no table's, 14 and 15 are free), `pipelines_pending, pipelines_done,
+  pipelines_failed, results_lost, errors_lost: u32`; reserved to 128 B (6 words, was 14).
 
 ## 5. The worker packet (P8)
 
 `PacketHeader` (24 B): `magic: u32` (`0x4D52504B`), `abi_version: u32`, `frame: u32`, `flags: u32` (`full_resync`),
 `section_count: u16`, `reserved: u16`, `byte_length: u32`.
 
-A section a table that has written rows: `table: u32`, `rows: u32`, `column_mask: u32` (bit `i`: column `i` of the
-table follows), `byte_length: u32`; then `row_index: u32[rows]`; then `dirty: u8[rows]`, padded to 4; then, for each
-column in the mask in declaration order, `rows` values of the column's stride, padded to 4. A column is in the mask
-when any written row's dirty mask names its group. `packet_pack` and `packet_apply` are generated from the column
-descriptors. The view inputs, the view, pass and cascade rows and the settings travel as whole sections, flagged
-`whole`, since they are rewritten each frame.
+A section a table that has written rows (`PacketSection`, 20 B): `table: u32`, `rows: u32`, `column_mask: u32` (bit
+`i`: column `i` of the table follows), `byte_length: u32`, `flags: u32` **(rev 1)** (`section_flags`: bit 0 `WHOLE`);
+then `row_index: u32[rows]`; then `dirty: u8[rows]`, padded to 4; then, for each column in the mask in declaration
+order, `rows` values of the column's stride, padded to 4. A column is in the mask when any written row's dirty mask
+names its group; with one group a table (2 to 5), a written row carries every column TypeScript writes. `packet_pack`
+and `packet_apply` are generated from the column descriptors. The view inputs, the view, pass and cascade rows and the
+settings travel as whole sections, flagged `WHOLE`, since they are rewritten each frame: such a section carries every
+row of its columns and neither row indices nor dirty bytes.
 
 ## 6. GPU-side structs (P7b)
 
@@ -310,7 +337,20 @@ Families and table ids are in `render-abi`: family `RENDER`, version 1. Tables: 
 `passes`, `cascades`), 10 pass range, 11 caster, 12 moved (one `u32` column), 13 instance (columns `inst_world`,
 `inst_prev`, `inst_fade`, `inst_st`, `inst_row`; written by the core; capacities `ranges`, `casters`, `casters`,
 `instances`). Records take opcodes in declaration order from 1: `FrameSettings`, `Capacities`, `PlanSummary`,
-`PacketHeader`, `PacketSection`, `PassTime`, `PipelineDone`, `FrameDone`, `Counters`, `Error`, `Diagnostics`.
+`PacketHeader`, `PacketSection`, `PassTime`, `PipelineDone`, `FrameDone`, `Counters`, `Error`, `Diagnostics`, and
+**(rev 1)** `RingHeader` (12), `CoreConfig` (13).
+
+**(rev 1) Row tables and lists (R39).** `wire_columns!` has two forms, and a table's descriptor, the version hash and
+the generated TypeScript (`kind: "row" | "list"`) say which a table is.
+
+| Kind | Tables | Written | Hidden `dirty`, `gen` | Dirty groups, log | First declared column's index |
+|---|---|---|---|---|---|
+| row table | 1 to 5; 7 to 9 | a row at a time, through handles | yes | 1: six groups; 2 to 5: `ALL`; 7 to 9: none | 2 |
+| list | 6, 10, 11, 12, 13 | whole, each frame, by one writer | no | none | 0 |
+
+The scene module owns the memory of all thirteen (R38) and answers `table_column_ptr(table, column)` and
+`table_capacity(table)`; the stages that fill lists 10 to 13 take them from the scene as accessors. `makeViews` takes
+one address a column of the table's `columns` (a row table's first two are `dirty` and `gen`) and the capacity.
 
 `PlanSummary` keeps its counts and `stage_us`; its eight address fields are dropped (the addresses come from
 `table_column_ptr`, valid from `frame_begin` until the next one).
@@ -320,18 +360,35 @@ Families and table ids are in `render-abi`: family `RENDER`, version 1. Tables: 
 - Values cross the boundary both ways through the real exports: the frame's records in the module's smoke test, the
   columns in the scene tables' tests (P3), all by the generated offsets. `columnOffsets` in TypeScript equals the
   offsets Rust computed at 1,000 rows, for every table.
-- Sizes **as generated** (corrected from P2's report, 2026-12-24). A table is columns, so a "row" is the sum of its
-  columns' bytes with no padding; every table also carries the two hidden columns (`dirty` u8, `gen` u16: 3 B). The
-  sizes stated in sections 2 and 3 are those of a padded record and do not apply to columns. Declared columns, then
-  with the hidden ones: drawable 334 / 337; batch 16 / 19; mesh 92 / 95; submesh 12 / 15; material 30 / 33 (the
-  design's remaining header is not declared: it has no columns to transcribe); view inputs 8 / 11; view 248 / 251;
-  pass 14 / 17; cascade view 364 / 367; pass range 16 / 19; caster 48 / 51; moved 4 / 7; instance 152 / 155.
+- Sizes **as generated** (corrected from P2's report, 2026-12-24; **(rev 1)** regenerated from
+  `abi.generated.ts`). A table is columns, so a "row" is the sum of its columns' bytes with no padding; a row table
+  also carries the two hidden columns (`dirty` u8, `gen` u16: 3 B) and a list does not. The sizes stated in sections 2
+  and 3 are those of a padded record and do not apply to columns.
+
+  | Table | Kind | Declared columns, B a row | With the hidden ones | Columns `table_column_ptr` answers |
+  |---|---|---|---|---|
+  | 1 drawable | row | 334 | 337 | 28 |
+  | 2 batch | row | 16 | 19 | 7 |
+  | 3 mesh | row | 92 | 95 | 16 |
+  | 4 submesh | row | 12 | 15 | 6 |
+  | 5 material (the design's remaining header is not declared: it has no columns to transcribe) | row | 30 | 33 | 8 |
+  | 6 view inputs **(rev 1)** | list | 8 | 8 (was 11) | 5 |
+  | 7 view | row | 248 | 251 | 18 |
+  | 8 pass | row | 14 | 17 | 9 |
+  | 9 cascade view | row | 364 | 367 | 15 |
+  | 10 pass range **(rev 1)** | list | 16 | 16 (was 19) | 5 |
+  | 11 caster **(rev 1)** | list | 48 | 48 (was 51) | 8 |
+  | 12 moved **(rev 1)** | list | 4 | 4 (was 7) | 1 |
+  | 13 instance **(rev 1)** | list | 152 | 152 (was 155) | 5 |
+
 - Records, payload then stride (header 4, rounded to the widest field): `FrameSettings` 512 / 520 (4 B of padding
   before its first `f64`); `Capacities` 64 / 68; `PlanSummary` 64 / 68; `PacketHeader` 24 / 28; `PacketSection`
-  16 / 20; `PassTime` 12 / 16; `PipelineDone` 12 / 16; `FrameDone` 8 / 12; `Counters` 40 / 44; `Error` 12 / 16;
-  `Diagnostics` 128 / 132.
-- Open for the wave review: the core-written lists (pass range, caster, moved, instance) carry the hidden columns
-  too, which nothing reads.
+  20 / 24 **(rev 1)** (was 16 / 20); `PassTime` 12 / 16; `PipelineDone` 12 / 16; `FrameDone` 8 / 12; `Counters`
+  40 / 44; `Error` 12 / 16; `Diagnostics` 128 / 132; **(rev 1)** `RingHeader` 16 / 20; `CoreConfig` 16 / 20.
+- **(rev 1)** Answered by ruling R39: the core-written lists (pass range, caster, moved, instance) and the view inputs
+  no longer carry the hidden columns, which nothing read.
+- **(rev 1)** `core_init` reads `CoreConfig` through the real export and refuses bytes that are not one (the module's
+  smoke test).
 - A column marked hot that no declared loop reads fails the build (§4.1).
 
 ## 9. Differences from `api-and-models.md`
@@ -346,3 +403,20 @@ Families and table ids are in `render-abi`: family `RENDER`, version 1. Tables: 
 4. **View inputs, pass rows, pass ranges, instance streams, caster rows and cascade views** are not in §3.3. They are
    the proof's interface to code that stays in TypeScript, and most of them go when their consumer moves.
 5. **Stage timers** are added to the plan summary, for the bench contract.
+6. **(rev 1) One export is added to §5.1's table** (R38): a table's reserved rows, which the host needs beside the
+   columns' addresses to make its views. In §5.1's format:
+
+   | Export | Signature | Class | Notes |
+   |---|---|---|---|
+   | `table_capacity` | `(table: u32) -> u32` | A0 | the rows reserved for the table: how many rows each `table_column_ptr` address holds; 0 for a table that does not exist; re-read after any `MAY_GROW` call |
+
+7. **(rev 1) Not every table has the hidden columns** (R39). §4.1 says the macro generates "the two hidden columns
+   every table has"; here only a row table has them, and `wire_columns!` has a `list` form for a table one writer
+   rewrites whole each frame (section 7).
+8. **(rev 1) `core_init`'s configuration is a record,** `CoreConfig` (section 2.8). §5.1 says "arena sizes, limits,
+   tier" and gives no layout; the proof's record has the two rings' sizes, the arena's first size and the tier, and no
+   limits. A length of 0 is the defaults.
+9. **(rev 1) The ring header is a `wire_record!`** (`RingHeader`, section 4), so the 4-byte record header precedes
+   §3.6's `{ head, tail, capacity, lost }`.
+10. **(rev 1) Tables 2 to 5 have one dirty group each, and the drawable a sixth** (`IDENTITY`), where §3.1 names five
+    groups for the drawable and none for the others.
