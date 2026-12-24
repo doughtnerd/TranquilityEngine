@@ -223,6 +223,9 @@ pub struct BatchState {
     placed: [Vec<Placed>; 2],
     /// The ranges, this frame's and last frame's; each as long as table 10.
     ranges: [Vec<Range>; 2],
+    /// By range of this frame: the entry of the streams its instances were at when it holds last frame's (its own
+    /// `first` otherwise). As long as table 10.
+    from: Vec<u32>,
     /// Which of the two is the last run's.
     last: usize,
     /// By batch row: a pass's count of instances, then where its next instance goes. All zero between passes.
@@ -358,6 +361,7 @@ pub fn reserve(state: &mut BatchState, capacities: &Capacities) -> Status {
         grow(&mut state.placed[1], instances),
         grow(&mut state.ranges[0], ranges),
         grow(&mut state.ranges[1], ranges),
+        grow(&mut state.from, ranges),
         grow(&mut state.counts, batches),
         grow(&mut state.marks, batches),
         grow(&mut state.inputs.levels, slots),
@@ -688,7 +692,10 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         instance_count = at;
 
         // Each range in its order, then against last frame's.
-        for range in &mut ranges[first_range..range_count] {
+        for (range, from) in ranges[first_range..range_count]
+            .iter_mut()
+            .zip(&mut state.from[first_range..range_count])
+        {
             let (first, count) = (range.first as usize, range.count as usize);
             let instances = &mut placed[first..first + count];
             // rows are made in the order `sort_id` counts, so a range is seldom out of order
@@ -704,18 +711,23 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             // (`range.flags` holds the batch's marks until here)
             let marked = range.flags as u8;
             let (mut changed, mut write) = (true, WRITE);
+            *from = range.first;
             if let Some(was) = ranges_before.get(before) {
                 if (was.pass, was.batch) == key && was.count == range.count {
                     let was_first = was.first as usize;
                     let same = instances[..] == placed_before[was_first..was_first + count];
                     // (the same instances somewhere else are the same range to the adapter)
                     changed = marked != 0 || !same;
-                    write = if !same || was_first != first || marked & BATCH_WRITTEN != 0 {
+                    write = if !same || marked & BATCH_WRITTEN != 0 {
                         WRITE
-                    } else if marked != 0 {
-                        WRITE_ROWS
                     } else {
-                        0
+                        // its entries are in the streams, here or where the range was: they are moved, not made
+                        *from = was.first;
+                        if marked != 0 {
+                            WRITE_ROWS
+                        } else {
+                            0
+                        }
                     };
                 }
             }
@@ -772,6 +784,13 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                 },
             )
         };
+        // the ranges that hold last frame's instances somewhere else first: a write below may land on what they were
+        streams::shift(
+            &mut out,
+            &ranges[..range_count],
+            &state.from[..range_count],
+            columns.batch_flags,
+        );
         for range in &mut ranges[..range_count] {
             let write = range.flags & (WRITE | WRITE_ROWS);
             if write == 0 {
