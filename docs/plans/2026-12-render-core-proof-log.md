@@ -1144,3 +1144,12 @@ order the engine visits its renderers in, which the ECS-order work of a later st
 (The batch bench's scalar columns in this run are from a stale scalar module; the scalar readings wait for a
 rebuild with `node native/render/build.mjs --scalar`.)
 
+**Launched on `968684a1b`, two leads on Opus, on named regions:** **P5d** (`proof/p5d-feed`: the per-instance
+JavaScript left in the view passes' feed: `fillCulled`, the extra `writeBuffer`, the rows' polling; it may add a
+stream to the layout, revision 4, if the core must emit one) and **P7b part 2** (`proof/p7b-switch`: the device
+in the product, caster geometry, the cascade views before `plan`, the cache's rule before `plan`, the two seams
+around Babylon's shadow task, the claims, the fallback; it may run the seam station and part 1's GPU proofs).
+`castCore` (0.19 ms) stays with P7b part 2, which owns the casters' pass. Both merge the integration branch
+before reporting. The design text is brought in line with R55 and the survey's two findings
+(`api-and-models.md` §5.1 and §5.2, `architecture.md`'s phases, R55's "as built").
+

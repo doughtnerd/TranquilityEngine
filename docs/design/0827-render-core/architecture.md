@@ -369,7 +369,7 @@ sequenceDiagram
   R->>R: acquire views again (execute calls wgpu, which may grow memory)
 ```
 
-**Phases and what each may write** (E3, R1). *Write phase* (after `beginFrame`, before `plan`): scene writers and
+**Phases and what each may write** (E3, R1). *Write phase* (from the first write after a `plan`, which opens the window with `frame_open`, to the next `plan`; before R55 it began at `beginFrame`): scene writers and
 features' `sync` write staging columns, masks and the log; assets are declared. *`plan`*: the core reads and clears
 the log; after it, the staging store is read-only until the next `beginFrame`. *`afterPlan`*: features write frame-arena
 records and per-view rows only. A staging write here would be missed until the next frame, so dev builds assert after
