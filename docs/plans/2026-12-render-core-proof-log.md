@@ -984,3 +984,10 @@ night but three (the casters join, P7c's station, and the two restarts) had run 
   **Open:** the core arm draws 2 fewer calls than the TypeScript arm at the median; which two, and whether
   anything is missing from the picture, is for the wave's review and the picture check.
 
+**Owner, 2026-12-24, on the write-time stop rule:** "Yes, make the write-window change now". Task **P3c**: the
+core's write window opens before the World's sync, a moved renderer's matrix is written once into the table, and
+the adapter's queue is removed; `frame_begin`'s contract changes (a ruling will say how, after a survey of what
+`frame_begin` does and who reads the frame's settings). It waits for P5c and P4c's feed to merge (it changes
+`frame.rs` and `CoreHost.ts`, which they hold) and lands before check 1's reading of record. A read-only survey
+is running on a small model.
+

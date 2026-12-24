@@ -33,15 +33,12 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 
 ## Needs you
 
-- **The write-time stop rule: read this one.** The rule's own measure holds: writing a moved row through the mask
-  and the log costs no more than 1.35 times an in-place write (limit 1.5). A wider measure, added after a review,
-  does not hold everywhere: the adapter's whole path costs 1.36 to 2.58 times an in-place write (quiet machine, three
-  runs; 11 of 18 cells over 1.5), because a moved renderer's matrix is copied twice, once into a queue when the
-  engine moves it and once into the table when the frame's write window opens. I did not stop the track
-  (decision 12): the design's fallback for this rule, a ring, is the same queue and would cost the same copy. The
-  remedy is to open the write window before the World is synced, which removes the queue; about a day (est.), and
-  it changes one function of the core's interface. In time: 0.04 ms a frame for 1,000 moved renderers, 0.8 ms for
-  20,000. **Your call:** make the change now, at the next stage, or not at all.
+- **The write-time stop rule: decided 2026-12-24.** You said: "Yes, make the write-window change now". The
+  core's write window will open before the World is synced, so a moved renderer's matrix is written once, straight
+  into the core's table, and the adapter's queue goes. It is task **P3c** in the log; it starts when the two fixes
+  in flight are merged (it changes files they hold) and lands before the measurements of record. The figures that
+  led here: the adapter's whole path cost 1.36 to 2.58 times an in-place write (limit 1.5) because of the second
+  copy; 0.04 ms a frame for 1,000 moved renderers, 0.8 ms for 20,000.
 
 - **A frame stat for the seam (a yes or no).** Check 2 has a criterion the public frame stats cannot show: "one
   seam costs at most 0.1 ms". The core measures it, but nothing public carries it, and a new field on
