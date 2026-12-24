@@ -81,6 +81,8 @@ decides on its results.
 
 ## Next step
 
+**Done 2026-12-23:** the proof stage's build plan is [`2026-12-render-core-proof.md`](2026-12-render-core-proof.md), with its [handoff](2026-12-render-core-proof-handoff.md). Start there.
+
 Run `plan-milestone-build` on the proof stage: `api-and-models.md` §11.2, tasks P1 to P9, 47 days in two tracks (in
 place: P1, P2, P2b, P3, P4a to P4c, P5, P6; seam: P7a to P7c; worker: P8; report: P9). The plan goes in `docs/plans/`.
 The proof ends with `docs/design/0827-render-core/proof.md`, which carries the three checks' numbers to the owner.
