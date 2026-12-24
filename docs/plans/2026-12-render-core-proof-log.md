@@ -821,3 +821,41 @@ on, off again: the second off is the picture rule's baseline). The harness's `--
   Babylon against itself on this stretch), every criterion line printed. One load's A/A differences: CPU p50
   −0.44 ms, the shadow pass's `passMs` +0.008 ms, GPU +0.20 ms: one load is inside the harness's known ±0.45 ms.
 
+**P5 merged 2026-12-24** (`proof/p5-batch-feed`, merge `02fb3ad01`; one strong agent, 68 min, 5 commits). With
+`Graphics.renderCore.extraction` on, `prepareViews` has the core list the frame's thin renderers
+(`meshes.ts` `listInCore`: the core's frame runs there), `CoreBatchFeed.apply` walks the ranges once, and
+`MeshBatches.fillCore` block-copies the streams into a second set of instanced meshes a batch (its "core"
+sources). Not run on that path: `ViewChoices.update`, the per-renderer listing of every all-thin renderer and so
+`MeshBatches.add`, `leave`, `settle`, `upload`, `writeInstances` for them. Still TypeScript: static blocks,
+per-object renderers, cluster instances' drawn/hidden/casts, crowds, HLOD, tinted views. A frame the core cannot
+list whole (no host yet, refused, rows unsettled, a tinted view, a list cut short) is listed by TypeScript, whole.
+- **Checks at the merge (quiet machine):** typecheck; Vitest `render/babylon`, `render/core`, the extraction test,
+  `domainImports` (87 files, 524 pass, the known `crowdDraws` failure).
+- **Left open by the agent:** the casters' core source is not claimed by the shadow passes' expander, so it has no
+  per-cascade cull, no size cull and no still/moving split; a per-renderer walk stays in TypeScript to notice a
+  change of occlusion role; `fillCulled` loops by instance; after a refused frame an instance has no motion for a
+  frame; `plan` has no "cut short" flag, so the feed asks one row more and treats a full list as cut; the core's
+  frame now runs inside `prepareViews`, before the cascades are fitted (part 2 of P7b must order around that).
+
+### Check 1, the first reading (coordinator, 2026-12-24, quiet machine): **not met, the core arm is slower**
+
+`node tools/render-core-proof/run.mjs --tier High --size 1920x1080 --browser msedge --arms ab`, commit
+`02fb3ad01`, 5 loads of 4 passes of 900 frames, Edge 159, idle 0.3 to 0.65 cores, cross-origin isolated; result
+file `docs/design/0827-render-core/proof-data/check1-first-ab-2026-12-24.json`.
+
+| | ts | core | core − ts, paired |
+|---|---|---|---|
+| `cpuMs` p50 | 18.93 | 20.74 | **+1.88 ms** (loads +1.80 to +1.97, sd 0.07) |
+| `cpuMs` p99 | 32.99 | 36.19 | +3.9 (median of loads) |
+| `drawListsMs` p50 / mean | 4.04 / 4.37 | 4.55 / 4.81 | +0.56 / +0.45 ms |
+| `syncMs` / `prepareMs` / `passesMs` | 4.60 / 2.35 / 11.36 | 4.73 / 3.03 / 12.44 | +0.14 / +0.68 / +1.08 |
+| draw calls p50 | 448 | 648 | **+200** |
+| `gpuMs` p50 | 14.06 | 13.76 | −0.30 |
+
+The pass rule is −1.0 ms or better and a `drawListsMs` ratio of 1.8; the reading is +1.88 ms and a ratio of 0.9.
+The harness is sound (sd 0.07 across loads; the A/A floor is ±0.25). What it says before any diagnosis: (1) the
+core arm draws 200 more draw calls a frame, and `passesMs` is 1.08 ms higher: the core's sources are drawn as
+extra meshes (a second instanced mesh a batch a pass, and the casters' source unculled); (2) the TypeScript
+arm's `drawListsMs` is 4.0 ms and the core arm's is higher, so most of that time is not the thin batches' lists
+at all, or is still run. A profiled load an arm is running to attribute it.
+
