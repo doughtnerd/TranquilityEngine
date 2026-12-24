@@ -47,6 +47,7 @@ import { LOD_FADE_ATTRIBUTE } from "./lodFade";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
 import { fakeGpu } from "../manyLights/fakeGpu.testSupport";
+import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import type { Casters, ReachPlane } from "./shadowCulling";
 
 /** The frames (from 1) in which the engine was given every drawing source again: the lists are new, or changed hands. */
@@ -184,6 +185,7 @@ class Rig {
     rig.nullEngine = new NullEngine();
     if (gpu) {
       const fake = fakeGpu();
+      rig.watchGpu(fake.device);
       Object.defineProperty(rig.nullEngine, "isWebGPU", { value: true });
       rig.nullEngine.getCaps().supportComputeShaders = true;
       Object.assign(rig.nullEngine, {
@@ -215,6 +217,75 @@ class Rig {
     this.scene.dispose();
     this.nullEngine.dispose();
     this.engine.dispose();
+  }
+
+  /** With a GPU: what each of its buffers holds (`queue.writeBuffer`), the last made of each label, and the writes since `gpuWrites` was emptied. */
+  private readonly gpuHeld = new Map<string, { buffer: GpuBuffer; bytes: Uint8Array }>();
+  readonly gpuWrites: { label: string; bytes: number }[] = [];
+
+  private watchGpu(device: GpuDevice): void {
+    const held = this.gpuHeld, writes = this.gpuWrites;
+    const create = device.createBuffer.bind(device);
+    device.createBuffer = (d) => {
+      const made = create(d);
+      held.set(d.label ?? "", { buffer: made, bytes: new Uint8Array(d.size) });
+      return made;
+    };
+    device.queue.writeBuffer = (buffer, offset, data, dataOffset = 0, size) => {
+      const label = (buffer as { label?: string }).label ?? "", kept = held.get(label);
+      const view = ArrayBuffer.isView(data) ? data : null;
+      const per = view && "BYTES_PER_ELEMENT" in view ? (view as Uint8Array).BYTES_PER_ELEMENT : 1;
+      const base = view ? view.byteOffset : 0, whole = view ? view.byteLength : (data as ArrayBuffer).byteLength;
+      const from = base + dataOffset * per, bytes = size === undefined ? whole - dataOffset * per : size * per;
+      writes.push({ label, bytes });
+      if (!kept || kept.buffer !== buffer) return;
+      kept.bytes.set(new Uint8Array(view ? view.buffer : (data as ArrayBuffer), from, bytes), offset);
+    };
+  }
+
+  /**
+   * With a GPU: what its culling tables hold for each draw the GPU culls, as the cull reads it: the records of the
+   * instances among the draw's items. Each record is its world matrix, scale-offset, fade, world box and whether it may
+   * be occluded (`key`), and its previous matrix. Draws of nothing are left out; the draws and their records sorted.
+   */
+  culledDraws(): { key: string; world: number[]; previous: number[]; fade: number }[][] {
+    const items = this.gpuHeld.get("culling items"), instances = this.gpuHeld.get("culling instances"), drawn = this.gpuHeld.get("culling draws"), seen = this.gpuHeld.get("culling views");
+    if (!items || !instances || !drawn || !seen) return [];
+    const pairs = new Uint32Array(items.bytes.buffer, 0, items.bytes.byteLength >> 2), records = new Float32Array(instances.bytes.buffer, 0, instances.bytes.byteLength >> 2);
+    const draws = new Uint32Array(drawn.bytes.buffer, 0, drawn.bytes.byteLength >> 2), views = new Float32Array(seen.bytes.buffer, 0, seen.bytes.byteLength >> 2);
+    // The kernel's `reaches`: the box inside the view's planes, and big enough from its eye (no view here has a pyramid).
+    const reaches = (o: number, view: number): boolean => {
+      const v = view * (12 * 4 + 4 + 16 + 4), count = views[v + 12 * 4 + 4 + 16]!;
+      const lo = [records[o + 36]!, records[o + 37]!, records[o + 38]!], hi = [records[o + 40]!, records[o + 41]!, records[o + 42]!];
+      for (let p = 0; p < count; p++) {
+        const at = v + p * 4;
+        let d = views[at + 3]!;
+        for (let a = 0; a < 3; a++) d += views[at + a]! * (views[at + a]! >= 0 ? hi[a]! : lo[a]!);
+        if (d + 0.001 < 0) return false;
+      }
+      const eye = v + 12 * 4, w = views[eye + 3]!;
+      if (w <= 0) return true;
+      let half = 0, away = 0;
+      for (let a = 0; a < 3; a++) {
+        const h = (hi[a]! - lo[a]!) * 0.5, x = lo[a]! + h - views[eye + a]!;
+        half += h * h;
+        away += x * x;
+      }
+      return half >= w * w * away;
+    };
+    const byDraw = new Map<number, { key: string; world: number[]; previous: number[]; fade: number }[]>();
+    for (let i = 0; i + 1 < pairs.length; i += 2) {
+      const instance = pairs[i]!, draw = pairs[i + 1]!;
+      if (instance === 0xffffffff || !reaches(instance * 44, draws[draw * 4 + 1]!)) continue;
+      const o = instance * 44, world = Array.from(records.subarray(o, o + 16)), previous = Array.from(records.subarray(o + 16, o + 32));
+      const key = [world.join(","), Array.from(records.subarray(o + 32, o + 36)).join(","), records[o + 39], Array.from(records.subarray(o + 36, o + 39)).join(","), Array.from(records.subarray(o + 40, o + 43)).join(","), records[o + 43]].join(" | ");
+      let listed = byDraw.get(draw);
+      if (!listed) byDraw.set(draw, (listed = []));
+      listed.push({ key, world, previous, fade: records[o + 39]! });
+    }
+    const sorted = [...byDraw.values()].map((listed) => listed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)));
+    const name = (listed: { key: string }[]): string => listed.map((r) => r.key).join("\n");
+    return sorted.sort((a, b) => (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0));
   }
 
   /** Keeps what the engine is given for each vertex buffer: what the GPU would hold. */
@@ -257,8 +328,16 @@ class Rig {
     this.host = await CoreHost.create(coreFeedsOf(this.scene));
   }
 
+  /** Whether each frame ends as the engine's does, its GPU work submitted (`flushFramebuffer`): what the GPU's cull is given is uploaded then. */
+  submitting = false;
+
   /** One frame as the renderer runs it. */
   frame(views: readonly FeatureView[], shots: readonly Shot[]): void {
+    this.list(views, shots);
+    if (this.submitting) (this.nullEngine as unknown as { flushFramebuffer(): void }).flushFramebuffer();
+  }
+
+  private list(views: readonly FeatureView[], shots: readonly Shot[]): void {
     const { engine, feature, service } = this;
     this.frames++;
     engine.step(1 / 60);
@@ -499,9 +578,10 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
    * that do not cast, one on a layer the second view's camera does not draw, a batch that empties and fills again, a
    * renderer whose material changes, one destroyed and one made late.
    */
-  const play = async (on: boolean, frames: number, meddle: (f: number) => Rig["meddle"] = () => null, each: (rig: Rig) => void = () => {}): Promise<{ rig: Rig; shots: Snapshot[] }> => {
-    rig = await Rig.make(on);
+  const play = async (on: boolean, frames: number, meddle: (f: number) => Rig["meddle"] = () => null, each: (rig: Rig) => void = () => {}, gpu = false): Promise<{ rig: Rig; shots: Snapshot[] }> => {
+    rig = await Rig.make(on, null, gpu);
     const made = rig;
+    made.submitting = gpu;
     made.scene.needsPreviousWorldMatrices = true; // previous matrices are kept only while something needs them: on, so they are compared
     let seed = 7;
     const next = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -543,6 +623,8 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     const runner = group("runner", -1, 3, [0.5, 0.25, 0.12, 0.06, 0.03], [{ mesh: ROCK }, { mesh: TREE }])[0]!.node.parent!;
     const side = new TargetCamera("side", new Vector3(3, 0, -2), made.scene);
     side.layerMask = 0x0fffffff & ~(1 << 3);
+    // with a GPU, the first view has a camera too, so the GPU culls both views' passes
+    const front = gpu ? new TargetCamera("front", Vector3.Zero(), made.scene) : null;
     const shots: Snapshot[] = [];
     for (let f = 0; f < frames; f++) {
       const z = f < 40 ? -3 + f * 0.2 : 5 - (f - 40) * 0.25;
@@ -563,13 +645,16 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
         late.addBehavior(MeshRenderer, { mesh: CUBE, material: GREEN });
       }
       const frame: Shot[] = [
-        { visibility: viewAt("a/camera", 0, z), camera: null },
+        { visibility: viewAt("a/camera", 0, z), camera: front },
         { visibility: viewAt("b/camera", 3, -2 + 3 * Math.sin(f * 0.11)), camera: side },
       ];
       made.meddle = meddle(f);
       await made.step(frame.map((shot) => ({ camera: shot.camera, visibility: shot.visibility, result: null })), frame);
-      shots.push(made.read(frame));
+      // (a pass the GPU culls gives Babylon one instance a source: what it draws is `culledDraws`)
+      if (!gpu) shots.push(made.read(frame));
       each(made);
+      // with a GPU, the batches cull the camera views there from the third frame (when it is ready is the event loop's to say)
+      if (gpu && f === 1) await made.settleGpu();
     }
     return { rig: made, shots };
   };
@@ -834,6 +919,94 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     expect(of(on.frames[9]!, "a cascade's Rock")).toEqual([expect.stringContaining("red.material.json: on the GPU")]);
     expect(on.frames.flat().filter((name) => name.startsWith("unclaimed"))).toEqual([]);
     expect(on.early).toBeGreaterThan(230);
+    expect(warnings).toEqual([]);
+  }, 120_000);
+
+  it("gives the GPU's cull, with the switch on, the records it is given with it off: every culled draw of the seeded scene, 80 frames", async () => {
+    type Culled = ReturnType<Rig["culledDraws"]>;
+    let hidden: number[] = [];
+    const watch = async (on: boolean): Promise<Culled[]> => {
+      const seen: Culled[] = [];
+      const played = await play(on, 80, () => null, (made) => seen.push(made.culledDraws()), true);
+      const layered = GameObject.findObjectsOfType(MeshRenderer).filter((r) => r.node.layer === 3);
+      expect(layered.length).toBe(1);
+      const at = layered[0]!.node.transform!.position;
+      hidden = [Math.fround(at.x), Math.fround(at.y), Math.fround(at.z)];
+      played.rig.dispose();
+      rig = null;
+      return seen;
+    };
+    const off = await watch(false), on = await watch(true);
+    let records = 0, moving = 0, noMotion = 0, fading = 0;
+    // from the third frame: the GPU culls from there (`play`), and the lists are the core's
+    for (let f = 2; f < 80; f++) {
+      // One difference, which the picture does not show: the renderer on a layer the second view's camera does not
+      // draw is among the feature's items there (Babylon leaves its source out of that camera), never the core's. It
+      // is left out of both runs' draws (the engine's buffers compare it, in the test of every pass and batch).
+      const shown = (draws: Culled): Culled => draws.map((draw) => draw.filter((r) => !(r.world[12] === hidden[0] && r.world[13] === hidden[1] && r.world[14] === hidden[2]))).filter((draw) => draw.length > 0);
+      const what = `frame ${f + 1}`, ours = shown(on[f]!), theirs = shown(off[f]!);
+      // the same draws, each of the same instances: matrices, scale-offsets, fades, boxes and occlusion
+      expect([what, ...ours.map((draw) => draw.map((r) => r.key))]).toEqual([what, ...theirs.map((draw) => draw.map((r) => r.key))]);
+      for (let d = 0; d < ours.length; d++)
+        for (let i = 0; i < ours[d]!.length; i++) {
+          const a = ours[d]![i]!, b = theirs[d]![i]!;
+          records++;
+          if (!b.previous.every((v, c) => v === b.world[c])) moving++;
+          if (a.fade !== 0) fading++;
+          if (a.previous.every((v, c) => v === b.previous[c])) continue;
+          // R53, as the engine's own buffers have it: an instance new to the feature's lists has no motion there
+          expect(b.previous, `${what}: a previous matrix only the switch-off run gives no motion`).toEqual(b.world);
+          noMotion++;
+        }
+    }
+    // What the scene covered: culled draws of the core's instances, moving ones and crossfading ones among them.
+    expect(records).toBeGreaterThan(3000);
+    expect(moving).toBeGreaterThan(300);
+    expect(fading).toBeGreaterThan(300);
+    expect(noMotion).toBeLessThan(moving / 10);
+    expect(warnings).toEqual([]);
+  }, 180_000);
+
+  it("writes nothing to the GPU's cull in a frame where nothing changed, and one record for one instance that moved", async () => {
+    const made = (rig = await Rig.make(true, null, true));
+    made.submitting = true;
+    const cubes: MeshRenderer[] = [];
+    for (let i = 0; i < 40; i++) {
+      const cube = GameObject.create(`cube-${i}`);
+      cube.transform!.position.set((i % 8) - 4, 0, 4 + (i >> 3));
+      cubes.push(cube.addBehavior(MeshRenderer, { mesh: CUBE, material: GREEN }));
+    }
+    const eye = new TargetCamera("eye", Vector3.Zero(), made.scene);
+    const shots: Shot[] = [{ visibility: viewAt("a/camera", 0, 0), camera: eye }];
+    const views: FeatureView[] = [{ camera: eye, visibility: shots[0]!.visibility, result: null }];
+    for (let f = 0; f < 2; f++) await made.step(views, shots);
+    await made.settleGpu();
+    for (let f = 0; f < 6; f++) await made.step(views, shots);
+    const instances = (): number[] => made.gpuWrites.filter((w) => w.label === "culling instances").map((w) => w.bytes);
+    const items = (): number => made.gpuWrites.filter((w) => w.label === "culling items").length;
+    expect(made.culledDraws().flat().length, "the cubes (and the yard's two) are culled on the GPU").toBe(42);
+
+    // Nothing changes: nothing of the cull is written.
+    made.gpuWrites.length = 0;
+    for (let f = 0; f < 10; f++) made.frame(views, shots);
+    expect([instances(), items()], "the cull's instances and items written in ten frames where nothing changed").toEqual([[], 0]);
+
+    // One cube moves, in the middle of the range: the core's entry for it has its record written, no other, and no
+    // item; the frame after, it stands still (its previous matrix is its matrix), once more; then nothing. (Each time
+    // the feature's own record of the renderer is written too, one record apart from the core's: it is kept for a
+    // frame the feature lists itself.)
+    const record = 44 * 4;
+    cubes[19]!.node.transform!.position.set(-1, 0.5, 6);
+    made.gpuWrites.length = 0;
+    made.frame(views, shots);
+    expect([instances(), items()], "the frame it moved").toEqual([[record, record], 0]);
+    made.gpuWrites.length = 0;
+    made.frame(views, shots);
+    expect([instances(), items()], "the frame after").toEqual([[record, record], 0]);
+    made.gpuWrites.length = 0;
+    made.frame(views, shots);
+    expect([instances(), items()], "two frames after").toEqual([[], 0]);
+    expect(made.early).toBeGreaterThan(10);
     expect(warnings).toEqual([]);
   }, 120_000);
 

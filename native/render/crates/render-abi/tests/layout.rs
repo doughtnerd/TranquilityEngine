@@ -109,7 +109,10 @@ fn five_tables_are_lists_and_the_rest_are_row_tables() {
     assert_eq!(Moved::caster.index(), 0);
     assert_eq!(Instance::inst_world.index(), 0);
     assert_eq!(Instance::inst_row.index(), 4);
-    assert_eq!(Instance::COLUMNS, 5);
+    // revision 4 appended inst_from and inst_run
+    assert_eq!(Instance::inst_from.index(), 5);
+    assert_eq!(Instance::inst_run.index(), 6);
+    assert_eq!(Instance::COLUMNS, 7);
     assert_eq!(Batch::flags.index(), 2);
     assert_eq!(Drawable::flags.index(), 2);
 }
@@ -294,7 +297,11 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     assert_eq!(row_bytes(&PassRange::DESC), 16, "the spec's 16 B");
     assert_eq!(row_bytes(&Caster::DESC), 48, "the spec's 48 B");
     assert_eq!(row_bytes(&Moved::DESC), 4);
-    assert_eq!(row_bytes(&Instance::DESC), 152);
+    assert_eq!(
+        row_bytes(&Instance::DESC),
+        152 + 8,
+        "revision 4 added inst_from and inst_run (4 each)"
+    );
     // The spec's 96 B mesh row is 92 of columns; this is the one row the spec and the columns disagree on.
     assert_eq!(
         row_bytes(&Mesh::DESC),

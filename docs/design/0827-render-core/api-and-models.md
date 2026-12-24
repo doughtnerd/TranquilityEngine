@@ -547,7 +547,8 @@ memory (`MAY_GROW`); **A2** also creates GPU objects (and so is in `MAY_GROW` to
 | `table_free` | `(table: u32, handle: u32)` | A0 | queued |
 | `scene_reserve` | `(table: u32, rows: u32) -> u32` | A1 | grows columns; loaders call it before the frame that creates the scene's objects |
 | `log_ptr` | `(table: u32) -> u32` | A0 | the log of written rows: `u32 count, u32 rows[]`; TS appends (§3.1) |
-| `frame_begin` | `(capacities_ptr: u32, settings_ptr: u32) -> u32` | A1 | **R1**: reserves tables, arena and scratch from the capacities; reads and clears the logs; applies frees; copies `prevWorld`; latches `FrameSettings` (with `fullResync`). The only call that grows memory on purpose |
+| `frame_begin` | `(capacities_ptr: u32, settings_ptr: u32) -> u32` | A1 | **R1**: reserves tables, arena and scratch from the capacities; latches `FrameSettings` (with `fullResync`); opens the write window if `frame_open` has not since the last `plan` (**R55**). The only call that grows memory on purpose. (The logs are read and cleared, and frees applied, by `plan`: as built.) |
+| `frame_open` | `() -> u32` | A0 | **R55**: opens the write window, once a plan: the rows the last `plan` freed return to the supply and `world` is copied to `prev_world` for the rows that plan read as written. The host's writer calls it before its first row write after a `plan`, so a move made during the World's sync is written once, into its row; rows are still made after `frame_begin` |
 | `plan_views` | `(requests_ptr: u32, n: u32) -> u32` | A0 | in `render-plan`; writes `ViewInfo` rows; no culling results; page-side in the worker build |
 | `plan` | `() -> u32` | A0 | culling, LOD, batching, sorting, light and shadow lists; **allocates nothing** (scratch reserved by `frame_begin`); returns the summary pointer |
 | `arena_ptr` | `() -> u32` | A0 | the frame arena (§2.2 `FrameArena`): plugin features write `wire_record!`s into it after `plan` |
@@ -581,7 +582,7 @@ Panics: the web build uses `panic = "abort"` with a hook that writes the message
 // src/engine/render/core/CoreHost.ts (shape)
 beginFrame(settings, capacities) {   // the only call that grows memory on purpose
   this.results.drain(); this.pools.refill();
-  this.wasm.frame_begin(capPtr, settingsPtr);   // reserves; reads and clears the logs; applies frees; prevWorld; latches settings
+  this.wasm.frame_begin(capPtr, settingsPtr);   // reserves; latches settings; opens the write window if a writer has not already (frame_open, R55)
   this.cur = this.mem.acquire();
 }
 write(world)   { /* feature writers fill columns through this.cur: mask |= bit; append to the log on 0 -> nonzero */ }

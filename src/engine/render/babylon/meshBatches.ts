@@ -49,7 +49,7 @@ import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { LIGHTMAP_ST_ATTRIBUTE, markLightmapSource, setLightmapST } from "./lightmapPlugin";
 import { meshOf, modelSubMeshes } from "./modelVertices";
 import { CasterScene, type CasterAnswer, type CasterSize } from "../visibility/casterCulling";
-import type { CulledDraw, SeenDepth } from "../visibility/gpuCulling";
+import { NO_INSTANCE, type CulledDraw, type SeenDepth } from "../visibility/gpuCulling";
 import type { VisibilityView } from "../visibility/types";
 import { GpuDraws } from "./gpuDraws";
 import { CASCADE_SETTLE_FRAMES, settleAgain } from "../lights/cachedCascade";
@@ -181,8 +181,8 @@ interface ThinPass extends CorePass {
    * in a pass the GPU culls, where the buffers hold one instance, how many instances the core's range has there.
    */
   core: number;
-  /** In a pass the GPU culls: the core's entries' numbers among the GPU's instances, in the range's order; else null. */
-  readonly coreInstances: number[] | null;
+  /** In a pass the GPU culls: the core's entries as the GPU holds them, once the core filled it; else null. */
+  culled: CoreCulled | null;
   /** In a pass the GPU culls: whether the pass's view sees one of the core's entries (`MeshBatches.seeCore`). */
   coreSeen: boolean;
   /** Whether the core's feed asked for it (`MeshBatches.corePass`): its batch is kept while it is. */
@@ -304,7 +304,11 @@ function sameRun(a: ArrayLike<number>, ao: number, b: ArrayLike<number>, bo: num
  * The render core's instance streams as `MeshBatches.fillCore` reads them (ADR 0827): an entry is 16 floats of
  * `world` and `previous`, one of `fade` (a fade batch's only), four of `st` (a lightmapped batch's only) and its
  * drawable's row in `rows`; `flags` is the drawable table's flags by row, where `occludable` is the bit of a drawable
- * that may be hidden by what is in front of it. Views of the core's memory: taken again after any call that may grow it.
+ * that may be hidden by what is in front of it. For the entries of a range the core says changed, `from` and `run`
+ * say which hold the values they had in last frame's range (layout revision 4): `from` is the entry's place there,
+ * with the bit `written` set when its values may be others, or `fresh` for an instance that range did not have; `run`
+ * is, for an entry that holds its values, where the run of such entries with places one after another ends (counted
+ * from the range's first entry). Views of the core's memory: taken again after any call that may grow it.
  */
 export interface CoreStreams {
   world: Float32Array;
@@ -314,7 +318,33 @@ export interface CoreStreams {
   rows: Uint32Array;
   flags: Uint16Array;
   occludable: number;
+  from: Uint32Array;
+  run: Uint32Array;
+  fresh: number;
+  written: number;
 }
+
+/**
+ * In a pass the GPU culls, the core's entries as the GPU holds them (ADR 0827, the proof's task P5d): by entry of the
+ * range, its number among the GPU's instances (`slots`) and its place among the draw's items (`items`). An instance
+ * keeps both while the core says it stays, so a frame rewrites only the instances that are new or changed, and a run
+ * of kept ones moves here as a block. The draw's first `room` items are the core's (`holes` are those that draw
+ * nothing, to be reused); what the feature lists in the pass itself follows them.
+ */
+interface CoreCulled {
+  slots: Int32Array;
+  items: Int32Array;
+  /** What the next fill writes into, then swaps with the two above. */
+  nextSlots: Int32Array;
+  nextItems: Int32Array;
+  readonly holes: number[];
+  room: number;
+}
+
+const coreCulled = (): CoreCulled => ({ slots: new Int32Array(16), items: new Int32Array(16), nextSlots: new Int32Array(16), nextItems: new Int32Array(16), holes: [], room: 0 });
+
+/** The core's part of a culled draw's items for `count` entries: room to come and go without moving the feature's. */
+const roomFor = (count: number): number => (count === 0 ? 0 : count + Math.max(8, count >> 3));
 
 /** Numbers the contents of thin drawables: no two drawables, nor one before and after a change, share one. */
 let contentsMade = 0;
@@ -1390,7 +1420,7 @@ export class MeshBatches implements CascadeExpander {
       this.gpu!.bind(source, draw);
       source.setEnabled(deferred);
     }
-    return { gone: false, stale: true, batch: b, key, source, core: 0, coreInstances: draw && !deferred ? [] : null, coreSeen: false, fed: false, cast: null, regrown: false, rebound: false, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1, draw, seen: 0 };
+    return { gone: false, stale: true, batch: b, key, source, core: 0, culled: null, coreSeen: false, fed: false, cast: null, regrown: false, rebound: false, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1, draw, seen: 0 };
   }
 
   // --- Pass sources the render core's lists fill (ADR 0827, the proof's task P5) ---------------------------------------
@@ -1428,12 +1458,14 @@ export class MeshBatches implements CascadeExpander {
   /**
    * Has `fed` draw the `count` entries from entry `first` of the core's streams, in their order, before what the
    * feature lists in the pass itself: block copies into the source's buffers (grown by doubling, never shrunk), which
-   * Babylon uploads. In a pass the GPU culls, each entry is written to the GPU's instance table instead, with its
-   * world box (the table holds an instance as one record: `fillCulled`). In the casters' pass the expander's columns
-   * are worked out again for the range (`castCore`), so shadow maps take the source's instances by cascade and by
-   * face as they take a caster's the feature listed.
+   * Babylon uploads. In a pass the GPU culls, the entries go to the GPU's instance table instead, each with its world
+   * box (the table holds an instance as one record): with `kept` (the source holds last frame's range of the same
+   * pass and batch, which the core's `from` and `run` are counted against), only the entries new or changed are
+   * written (`fillCulled`). In the casters' pass the expander's columns are worked out again for the range
+   * (`castCore`), so shadow maps take the source's instances by cascade and by face as they take a caster's the
+   * feature listed.
    */
-  fillCore(fed: CorePass, streams: CoreStreams, first: number, count: number): void {
+  fillCore(fed: CorePass, streams: CoreStreams, first: number, count: number, kept = false): void {
     const p = fed as ThinPass;
     if (p.gone) return;
     p.stale = false;
@@ -1441,7 +1473,7 @@ export class MeshBatches implements CascadeExpander {
       this.emptyCore(fed);
       return;
     }
-    if (p.draw) this.fillCulled(p, streams, first, count);
+    if (p.draw) this.fillCulled(p, streams, first, count, kept);
     else this.fillPlain(p, streams, first, count);
   }
 
@@ -1453,11 +1485,9 @@ export class MeshBatches implements CascadeExpander {
     const p = fed as ThinPass;
     if (p.gone || p.core === 0) return;
     if (p.cast) this.dropCasters(p, p.cast);
+    if (p.draw) this.dropCulled(p);
     p.core = 0;
     if (p.draw) {
-      const culling = this.gpu!.culling, list = p.coreInstances!;
-      for (let i = 0; i < list.length; i++) culling.removeInstance(list[i]!);
-      list.length = 0;
       p.coreSeen = false;
       this.setItems(p, p.list);
       this.showCulled(p);
@@ -1670,29 +1700,121 @@ export class MeshBatches implements CascadeExpander {
     }
   }
 
-  private fillCulled(p: ThinPass, streams: CoreStreams, first: number, count: number): void {
-    const draw = p.batch.draw, list = p.coreInstances!;
-    const culling = this.gpu!.culling;
-    while (list.length < count) list.push(culling.addInstance());
-    while (list.length > count) culling.removeInstance(list.pop()!);
-    const { world, previous, fade, st, rows, flags, occludable } = streams;
-    const w = this.coreWorld, before = this.corePrevious, so = this.coreSt, box = this.coreBox;
-    const bounds = meshBounds(draw.src);
-    const lightmapped = !!draw.lightmap, fades = draw.fade;
-    if (!lightmapped) so.set(NO_SCALE_OFFSET);
-    for (let i = 0; i < count; i++) {
-      const e = first + i, at = e * 16;
-      for (let c = 0; c < 16; c++) {
-        w[c] = world[at + c]!;
-        before[c] = previous[at + c]!;
-      }
-      if (lightmapped) for (let c = 0; c < 4; c++) so[c] = st[e * 4 + c]!;
-      transformAabb(bounds, w, 0, box);
-      culling.setInstance(list[i]!, w, before, so, fades ? fade[e]! : 0, box, (flags[rows[e]!]! & occludable) !== 0);
+  /**
+   * A pass the GPU culls draws the `count` entries from `first`: each has one record among the GPU's instances, which
+   * it keeps while the core says it stays (`CoreCulled`). With `kept`, the entries are taken against last frame's
+   * range by the core's `from` and `run`: an entry new to the range gets a record and an item, one whose values
+   * changed has its record written again, a run of kept ones keeps its records and items (two block copies here, its
+   * records not read), and one that left frees both. So a frame writes the records of what changed, and the GPU's
+   * table uploads those. Without `kept` (the range is new to the source, or the source missed a frame) every entry is
+   * written, into the records the source had.
+   */
+  private fillCulled(p: ThinPass, streams: CoreStreams, first: number, count: number, kept: boolean): void {
+    const c = (p.culled ??= coreCulled());
+    const culling = this.gpu!.culling, draw = p.draw!, had = p.core;
+    if (c.nextSlots.length < count) {
+      let size = c.nextSlots.length;
+      while (size < count) size *= 2;
+      c.nextSlots = new Int32Array(size);
+      c.nextItems = new Int32Array(size);
     }
+    const { slots, items, nextSlots, nextItems, holes } = c;
+    if (!kept) {
+      // Every entry written, into the records the source had (more made, or the rest freed); the items laid out anew.
+      for (let k = 0; k < count; k++) {
+        const slot = k < had ? slots[k]! : culling.addInstance();
+        nextSlots[k] = slot;
+        this.writeCulled(p, streams, first + k, slot);
+      }
+      for (let k = count; k < had; k++) culling.removeInstance(slots[k]!);
+      this.swapCulled(c);
+      p.core = count;
+      this.setItems(p, p.list);
+      this.showCulled(p);
+      return;
+    }
+    const { from, run, fresh, written } = streams;
+    const mask = ~written;
+    let k = 0, was = 0, full = false;
+    while (k < count) {
+      const e = first + k, f = from[e]!;
+      if (f === fresh) {
+        const slot = culling.addInstance();
+        this.writeCulled(p, streams, e, slot);
+        nextSlots[k] = slot;
+        const item = holes.length ? holes.pop()! : -1;
+        if (item < 0) full = true;
+        else culling.setItem(draw, item, slot);
+        nextItems[k++] = item;
+        continue;
+      }
+      const j = f & mask;
+      if (j > was) this.leaveCulled(c, draw, was, j);
+      if ((f & written) !== 0) {
+        nextSlots[k] = slots[j]!;
+        nextItems[k] = items[j]!;
+        this.writeCulled(p, streams, e, slots[j]!);
+        was = j + 1;
+        k++;
+        continue;
+      }
+      // a run of kept entries: their records and items as they are
+      const end = run[e]!, n = end - k;
+      nextSlots.set(slots.subarray(j, j + n), k);
+      nextItems.set(items.subarray(j, j + n), k);
+      was = j + n;
+      k = end;
+    }
+    if (had > was) this.leaveCulled(c, draw, was, had);
+    this.swapCulled(c);
     p.core = count;
-    this.setItems(p, p.list);
+    // An entry that found no free item: the core's items laid out anew, with room to spare.
+    if (full) this.setItems(p, p.list);
     this.showCulled(p);
+  }
+
+  /** The core's entries `from..to` of last frame's range left a culled pass: their records and items are free. */
+  private leaveCulled(c: CoreCulled, draw: CulledDraw, from: number, to: number): void {
+    const culling = this.gpu!.culling;
+    for (let j = from; j < to; j++) {
+      culling.removeInstance(c.slots[j]!);
+      const item = c.items[j]!;
+      if (item < 0) continue;
+      culling.setItem(draw, item, NO_INSTANCE);
+      c.holes.push(item);
+    }
+  }
+
+  /** Every core entry of a culled pass left it: its records are free (its items are laid out again by the caller). */
+  private dropCulled(p: ThinPass): void {
+    const c = p.culled;
+    if (!c) return;
+    const culling = this.gpu!.culling;
+    for (let k = 0; k < p.core; k++) culling.removeInstance(c.slots[k]!);
+  }
+
+  /** The next slots and items become the pass's, the old ones the next fill's to write into. */
+  private swapCulled(c: CoreCulled): void {
+    const { slots, items } = c;
+    c.slots = c.nextSlots;
+    c.items = c.nextItems;
+    c.nextSlots = slots;
+    c.nextItems = items;
+  }
+
+  /** Entry `e` of the core's streams into the GPU's record `slot`: its matrices, scale-offset, fade, world box and occlusion. */
+  private writeCulled(p: ThinPass, streams: CoreStreams, e: number, slot: number): void {
+    const draw = p.batch.draw, { world, previous, fade, st, rows, flags, occludable } = streams;
+    const w = this.coreWorld, before = this.corePrevious, so = this.coreSt, box = this.coreBox, at = e * 16;
+    for (let c = 0; c < 16; c++) {
+      w[c] = world[at + c]!;
+      before[c] = previous[at + c]!;
+    }
+    if (draw.lightmap) for (let c = 0; c < 4; c++) so[c] = st[e * 4 + c]!;
+    else so.set(NO_SCALE_OFFSET);
+    // The arithmetic the feature's own drawables use (`ThinDrawable.setMatrix`), so the GPU culls by the same box.
+    transformAabb(meshBounds(draw.src), w, 0, box);
+    this.gpu!.culling.setInstance(slot, w, before, so, draw.fade ? fade[e]! : 0, box, (flags[rows[e]!]! & occludable) !== 0);
   }
 
   /**
@@ -1820,9 +1942,19 @@ export class MeshBatches implements CascadeExpander {
   private setItems(p: ThinPass, list: readonly ThinDrawable[]): void {
     const { items } = this;
     items.length = 0;
-    // The core's entries first, as in a pass's buffers.
-    const core = p.coreInstances;
-    if (core) for (let i = 0; i < core.length; i++) items.push(core[i]!);
+    // The core's entries first, as in a pass's buffers, laid out anew with room to come and go (`CoreCulled`).
+    const c = p.culled;
+    if (c) {
+      const core = p.core, room = roomFor(core);
+      c.room = room;
+      c.holes.length = 0;
+      for (let k = room - 1; k >= core; k--) c.holes.push(k);
+      for (let k = 0; k < core; k++) {
+        items.push(c.slots[k]!);
+        c.items[k] = k;
+      }
+      for (let k = core; k < room; k++) items.push(NO_INSTANCE);
+    }
     for (const d of list) items.push(d.instance);
     if (this.gpu!.culling.setItems(p.draw!, items)) this.gpu!.bind(p.source, p.draw!);
   }
@@ -1832,10 +1964,7 @@ export class MeshBatches implements CascadeExpander {
     // Whoever fills it from the core's lists sees it gone, and asks for another.
     p.gone = true;
     if (p.cast) this.dropCasters(p, p.cast);
-    if (p.coreInstances) {
-      for (let i = 0; i < p.coreInstances.length; i++) this.gpu?.culling.removeInstance(p.coreInstances[i]!);
-      p.coreInstances.length = 0;
-    }
+    if (p.draw && this.gpu) this.dropCulled(p);
     p.core = 0;
     if (p.fed) {
       p.fed = false;

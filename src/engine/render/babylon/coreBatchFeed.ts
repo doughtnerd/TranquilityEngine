@@ -43,7 +43,7 @@
  *
  * Loaded with the core (`offerBatchFeed`), never with every switch off. Internal: never part of the public API.
  */
-import { BATCH, DRAWABLE, DRAWABLE_FLAGS, PASS, RANGE_FLAGS, VIEW_INPUTS } from "../core/abi";
+import { BATCH, DRAWABLE, DRAWABLE_FLAGS, INST_NEW, INST_WRITTEN, PASS, RANGE_FLAGS, VIEW_INPUTS } from "../core/abi";
 import type { CoreHost, FrameCapacities, FrameClock, PlanResult } from "../core/CoreHost";
 import { HANDLE_INDEX_MASK } from "../core/MeshWriter";
 import { coreFramePlanned, coreMeshRowsOf, coreViewRowsOf } from "./coreFeeds";
@@ -74,6 +74,7 @@ interface Column {
 const FORGET_EVERY = 600;
 
 const NO_F32 = new Float32Array(0);
+const NO_U32 = new Uint32Array(0);
 
 /** See the file's header. */
 export class CoreBatchFeed {
@@ -92,7 +93,7 @@ export class CoreBatchFeed {
   private next = new Refill<Held>();
   /** The fade batches reserved, by batch row: made before the first crossfade draws in them, as the feature's are. */
   private readonly fades: (DrawKey | undefined)[] = [];
-  private readonly streams: CoreStreams = { world: NO_F32, previous: NO_F32, fade: NO_F32, st: NO_F32, rows: new Uint32Array(0), flags: new Uint16Array(0), occludable: DRAWABLE_FLAGS.OCCLUDABLE };
+  private readonly streams: CoreStreams = { world: NO_F32, previous: NO_F32, fade: NO_F32, st: NO_F32, rows: NO_U32, flags: new Uint16Array(0), occludable: DRAWABLE_FLAGS.OCCLUDABLE, from: NO_U32, run: NO_U32, fresh: INST_NEW, written: INST_WRITTEN };
 
   constructor(private readonly scene: object, private readonly batches: MeshBatches) {}
 
@@ -169,6 +170,8 @@ export class CoreBatchFeed {
     streams.fade = instances.instFade;
     streams.st = instances.instSt;
     streams.rows = instances.instRow;
+    streams.from = instances.instFrom;
+    streams.run = instances.instRun;
     streams.flags = host.table(DRAWABLE).flags;
     const fadeOf = host.table(BATCH).fadeBatch;
     const { pass, flags, batch, first, count } = ranges.columns;
@@ -217,7 +220,9 @@ export class CoreBatchFeed {
         this.reserveFade(rows, fadeOf[b]!);
       }
       const held = h!;
-      if (found || moved || (flags[r]! & RANGE_FLAGS.CHANGED) !== 0 || held.at !== stamp - 1 || held.fed.stale) batches.fillCore(held.fed, streams, first[r]!, count[r]!);
+      // The source holds last frame's range of this pass and batch row, which `from` and `run` are counted against.
+      const kept = !found && !moved && held.at === stamp - 1 && !held.fed.stale;
+      if (!kept || (flags[r]! & RANGE_FLAGS.CHANGED) !== 0) batches.fillCore(held.fed, streams, first[r]!, count[r]!, kept && !still);
       if (culled) {
         if (seenAt >= 0) held.seenAt = seenAt;
         batches.seeCore(held.fed, seenAt >= 0);
