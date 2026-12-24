@@ -162,3 +162,46 @@ branch to the base itself:
 | P6 (harness) | `proof/p6-harness` | mid | leaf P6-L1 follows |
 | P7a | `proof/p7a-device` | strongest | its GPU proof is a page under `spikes/render-core/seam/` that the coordinator runs at the milestone's end |
 
+**The review's fixes merged** (`748ac5f99`): R35 (a refused frame runs no stage; its test fails on the old
+`frame.rs`), the stub-shaped asserts gone and a header in each shared test file, `FrameArena::len`/`is_empty` removed,
+R36's comments, and a tools hash (`build.mjs`, the rustflags and wrapper scripts, the binaryen version) plus the
+module's SHA-256 in `hash.json`, checked by `--check`, the guard and the smoke test. `cargo test` 24 pass, smoke
+10 of 10. Left for later tasks: `execute` still runs the passes after a refused frame (P7b); a skipped frame's log is
+never read by `run` (P3); the README's list of hashed sources lacks the tools.
+
+**P2b merged** (`44e608f9f` and its three leaves; source estimate 2 days, M, plus about 2 leaf days):
+
+- **What landed:** `myco-simd` at `native/common/simd` (one file a backend, the `scalar` feature, a harness of
+  seeded bit-for-bit comparisons and hand-computed answers, a wasm check that needs no dependency: a small unshipped
+  `cdylib` run from Node), the 14 old operations moved unchanged, and 20 new ones: `sub div or andnot lt le abs neg
+  bitmask all hmax unpack_lo unpack_hi movelh movehl dup<I> from_f64_pair`. No general shuffle: stable Rust can't
+  build SSE's immediate from a const generic, so the lane moves are fixed-name.
+- **Checks (coordinator, merged):** host 34 equality and 68 known-answer cases pass, with and without `scalar`; wasm
+  `simd128` equals scalar on 34 of 34 operations; `native/visibility` 41 pass, as the baseline; clippy clean.
+- **Leaves:** 3 of 3 merged without a second run (about 40 to 65 seconds each). L2 could not run its own check: the
+  skeleton tied the wasm equality skip list to the known-answer one, so un-skipping needed L1's bodies. Its bodies
+  were right; the check ran at the merge. **Lesson:** a leaf's check must not depend on another leaf's file.
+- **A contract later tasks must know:** `min`, `max`, `hmin` and `hmax` differ between backends for zeros of opposite
+  sign (as they did before the move) and for NaN. Both are excluded by the type's contract. P4a's scalar-against-SIMD
+  comparison must keep signed zeros out of its bit-for-bit vectors or compare those lanes numerically.
+- **At the merge (coordinator):** `myco-simd` declared in `native/render/Cargo.toml` and `render-core`, the lock
+  regenerated offline (one package added), and the core's module rebuilt: 40,601 B. The scalar build needs no cargo
+  feature (without `+simd128` the type selects its array backend), so `build.mjs`'s placeholder for one is gone.
+  The visibility module rebuilt: the same size (48,385 B), different bytes because the embedded source hash now
+  covers `native/common/simd`; its guard test follows the new rule. Both guards fail when a line is added to
+  `scalar.rs` (checked). The animation and tween modules are rebuilt after P2 merges, once.
+
+**P6's harness merged** (`26391a807`; source estimate 4 days for the whole task, M):
+
+- **What landed:** stations `core` and `seam` registered; `CoreStation.ts` (replays the bench path, swaps arms every
+  30 frames, drops 5 after a swap, alternates which arm starts a pass; `arms=ab|aa|cc`); `tools/render-core-proof/`
+  with the schema and its validator, the runner (5 fresh loads, an idle check that warns at one busy core and refuses
+  at two, a cross-origin-isolated server with a recorded fallback), a separate profiled run, a trace run, and the
+  scalar swap. Whole-thread busy time comes from the browser's task-duration metric, a page not an arm.
+- **Checks:** typecheck clean; `node --test` over both tool folders: 142 tests, 128 pass, 13 skipped (the report
+  leaf's), 1 fails. That one is `tools/nightcity-bench/world.test.mjs`, which fails the same way before the merge.
+- **Not verified: anything in a browser.** The A/A run of this wave's review is its first real run.
+- **Known gaps:** the profiled run labels frame-graph entries by source file and function, not by Babylon's task
+  name (`FrameGraph.execute` merges the tasks into one node); the trace covers the whole measured window, not one
+  p99 frame; `--core-build scalar` stops with a message until the exported player carries the core's module.
+
