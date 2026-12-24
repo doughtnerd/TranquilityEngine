@@ -43,7 +43,7 @@ export async function createEngine(canvas: HTMLCanvasElement, options: EngineOpt
     let shared: SharedDevice | null = null;
     try {
       // The gate: the host's device only for a World's surface made with the cascades switch on.
-      if (options.worldSurface && renderCoreSwitches.cascades) shared = await createSharedDevice(navigator.gpu);
+      if (options.worldSurface && renderCoreSwitches.cascades) shared = await createSharedDevice();
       // `deviceProvider` is the Babylon patch's option: Babylon takes the adapter and device from it, now and after a loss.
       const sharing = shared ? { deviceProvider: shared.provide } : {};
       gpu = new WebGPUEngine(canvas, { antialias, adaptToDeviceRatio: false, setMaximumLimits: true, enableAllFeatures: true, ...sharing });

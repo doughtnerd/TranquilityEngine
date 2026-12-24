@@ -252,10 +252,11 @@ class HostDevice implements SharedDevice {
 }
 
 /**
- * Requests the adapter and the device every sharer will use. Rejects when the browser gives no adapter or no device:
- * the first request is tried once, so a machine whose WebGPU can't start reaches the WebGL2 engine without a wait.
+ * Requests the adapter and the device every sharer will use, from `gpu` (the page's `navigator.gpu` unless given).
+ * Rejects when the browser gives no adapter or no device: the first request is tried once, so a machine whose WebGPU
+ * can't start reaches the WebGL2 engine without a wait.
  */
-export async function createSharedDevice(gpu: Gpu): Promise<SharedDevice> {
+export async function createSharedDevice(gpu: Gpu = (navigator as unknown as { gpu: Gpu }).gpu): Promise<SharedDevice> {
   return new HostDevice(gpu, await requestGrant(gpu));
 }
 
