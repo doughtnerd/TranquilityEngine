@@ -1,0 +1,7 @@
+# The toolchain native/common/wire, native/audio and native/anim pin, so `cargo test` here compiles as they do.
+# (native/visibility pins its own channel and compiles this crate with that one; the code uses nothing newer than 1.97.)
+[toolchain]
+channel = "1.99.1"
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"
+components = ["rustfmt", "clippy"]

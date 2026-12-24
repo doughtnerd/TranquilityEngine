@@ -1,0 +1,17 @@
+# The wasm half of myco-simd's backend-equality harness: a cdylib, never shipped, that runs `harness/cases.rs` inside a
+# wasm module (`wasm::F4` against `scalar::F4`) and exports the number of failing checks. There is no wasm test runner
+# in this repo and no dependency may be added, so `../test.mjs` builds it with `-C target-feature=+simd128` and
+# instantiates it with plain `WebAssembly.instantiate`. On the host it checks `sse::F4` against `scalar::F4`.
+[package]
+name = "myco-simd-check"
+description = "Unshipped: runs myco-simd's backend-equality harness inside a wasm module."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+myco-simd = { path = ".." }
