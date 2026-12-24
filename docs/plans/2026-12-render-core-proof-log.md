@@ -436,3 +436,37 @@ make stale (`frame.rs`'s `FrameContext`, the module doc of `render-core/src/lib.
 **P3-L1 not run as a leaf:** `handles.rs` is one file of half a day, and a leaf's round trip (skeleton, brief,
 merge) costs more than that; the lead writes it. A departure from the tree, noted here.
 
+**P3 merged 2026-12-24** (`proof/p3-scene`, merge `936e07636`; one strong agent, 82 min, 5 commits, about
+6,200 lines in 34 files). Built: the scene's store for all 13 tables (`scene/storage.rs`), handles
+(`scene/handles.rs`), the five logs, `prev_world`, the two rings with their header (units: bytes; the
+acknowledgement in records) and `Diagnostics`; `scene::open` (called by `frame_begin` after the last reserve,
+R42); `MAY_GROW` generated from the exports' allocation classes (`render-abi/src/exports.rs`); on the host
+`CoreMemory`, `CoreHost`, `feeds.ts`, `MeshWriter`; in the adapter `coreMeshRows.ts` (loaded on demand through
+`CoreFeed.load`), `row` on the thin drawable and batch, and `BabylonRenderer.coreFrame` after
+`visibility.apply`. Switch off: no host, no module.
+
+- **Departures, accepted pending the wave review:** a new export `table_stale(table, n)` (the host counts the
+  stale writes it skips, the core's `Diagnostics` reports them); `CoreHost`'s read methods return empty lists
+  where the brief asked for throwing stubs, the feeds' stubs warn once; one host a page (a second renderer is
+  refused with a warning); a log's size is the largest `log_rows` of an accepted `frame_begin`; writes are queued
+  at `sync` and replayed between `frame_begin` and `plan`.
+- **Known gaps in what is written** (the agent's list; the review says which later task each one blocks): one row
+  a thin drawable and one level each; `auto`/`off` drawables and the `staticBlocks` identity unwritten; a
+  MultiMaterial batch names sub-material 0; later material changes unseen; levels of 8 and over skipped; the
+  flags STATIC, PICKABLE and TINT unset; a removed renderer's row is freed about five frames later (the adapter's
+  own grace).
+- **Module:** 95,030 to 111,014 B (37,440 B brotli).
+- **Checks at the merge (the worker task's agent was compiling, so none is a timing):** `test:render` (cargo 86,
+  Node 29, hash ok); typecheck; Vitest `render/core`, the engine-level extraction test, the import guards,
+  `myco.test.ts`, `reproducibleWasm` (10 files, 84 tests; a first run had two 5 s timeouts in
+  `domainImports.test.ts` under load, which passes alone and in the rerun); `render/babylon` with the draw-list
+  stats and the hash guard (78 files, 461 pass, the one failure is the baseline `crowdDraws` one).
+- **Fails-before, checked by the coordinator:** with the `prev_world` copy in `scene::open` removed, two tests of
+  `tests/scene.rs` fail (`prev_world_is_the_world_of_the_frame_before`, `a_table_that_grows_keeps_its_rows`).
+- **The write-time stop rule (at most 1.5 times an in-place write):** `meshWriter.bench.ts`, run with
+  `npx vitest run --config tools/render-core-proof/writer.vitest.config.mts --disable-console-intercept` (the
+  config is the coordinator's, added at the merge). **Not on an idle machine** (one agent compiling): writer /
+  in place, ns a row: 10,000 rows 1.11 (1 %), 1.30 (10 %), 1.31 (100 %); 100,000 rows 1.19, 1.30, 1.27 (18.0
+  against 14.2 ns; 1.8 ms a frame for 100,000 moved rows). The agent's three runs gave 1.27 to 1.33. Inside the
+  rule in every run so far; the figure of record is taken when the machine is quiet.
+
