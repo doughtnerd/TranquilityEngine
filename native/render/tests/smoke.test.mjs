@@ -26,7 +26,7 @@ const Status = { Ok: 0, NotImplemented: 1, NotInitialised: 2, AlreadyInitialised
 
 /**
  * The plain exports of section 5.1 (`device_attach_native` is the native host's, section 5.3), `args_ptr`,
- * `table_capacity` (ruling R38) and `table_stale` (task P3).
+ * `table_capacity` (ruling R38), `table_stale` (task P3) and `frame_open` (ruling R55).
  */
 const PLAIN_EXPORTS = [
   "abi_version",
@@ -41,6 +41,7 @@ const PLAIN_EXPORTS = [
   "table_stale",
   "scene_reserve",
   "log_ptr",
+  "frame_open",
   "frame_begin",
   "plan_views",
   "plan",
