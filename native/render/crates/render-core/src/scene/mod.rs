@@ -36,7 +36,9 @@
 //!
 //! [`run`] is timed as [`crate::Stage::Log`]. Nothing here allocates outside [`reserve`] and [`reserve_rows`].
 
+use alloc::rc::Rc;
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::ptr;
 
 use render_abi::{
@@ -153,6 +155,11 @@ pub struct SceneState {
     create_refused: u32,
     log_overflows: u32,
     grow_count: u32,
+    /// How many times [`reserve`] and [`reserve_rows`] were called: each may move a table, a log or a list of
+    /// written rows. A [`SceneOut`] holds the count of its [`run`] and reads this one, so what was published before
+    /// a reserve answers as empty instead of naming memory that moved. On the heap, so its address stays when the
+    /// state moves.
+    reserves: Rc<Cell<u32>>,
 }
 
 impl Default for SceneState {
@@ -163,6 +170,7 @@ impl Default for SceneState {
             kept: false,
             log_rows: 0,
             log_asked: 0,
+            reserves: Rc::new(Cell::new(0)),
             stale_writes: 0,
             create_refused: 0,
             log_overflows: 0,
@@ -247,7 +255,10 @@ unsafe fn span<'a, T>(at: *const T, count: u32) -> &'a [T] {
 }
 
 /// What [`run`] publishes for the later stages: the tables and the frame's written rows. Valid from that [`run`]
-/// until the next `frame_begin`, which may move every table.
+/// until the scene next reserves: the next `frame_begin`, or a `scene_reserve` ([`reserve_rows`]), either of which
+/// may move every table. **After that it answers as empty** (every table has no row, no row is written, a list has
+/// no room) instead of naming memory that moved, so a reader that runs late, such as `execute_seam` after a
+/// `scene_reserve`, draws nothing and reads nothing stale.
 #[derive(Clone, Copy, Debug)]
 pub struct SceneOut {
     /// Each table's block and reserved rows, by id (entry 0 is no table's).
@@ -255,6 +266,10 @@ pub struct SceneOut {
     rows: [u32; TABLES + 1],
     /// Each row table's written rows, by id (entry 0 is no table's).
     written: [Written; ROW_TABLES + 1],
+    /// The scene's count of reserves (`SceneState::reserves`), and what it was when [`run`] published this. Null
+    /// for the empty value, which holds nothing that can go stale.
+    reserves_at: *const Cell<u32>,
+    reserves: u32,
 }
 
 impl Default for SceneOut {
@@ -263,6 +278,28 @@ impl Default for SceneOut {
             blocks: [ptr::null_mut(); TABLES + 1],
             rows: [0; TABLES + 1],
             written: [Written::default(); ROW_TABLES + 1],
+            reserves_at: ptr::null(),
+            reserves: 0,
+        }
+    }
+}
+
+impl SceneOut {
+    /// Whether the scene has not reserved since this was published: its addresses are still the tables'.
+    #[inline]
+    fn current(&self) -> bool {
+        // SAFETY: the count is the scene state's, on the heap, and the state outlives what it published: both are
+        // fields of one `Core`, and a `SceneOut` is read through the core's frame context.
+        self.reserves_at.is_null() || unsafe { (*self.reserves_at).get() } == self.reserves
+    }
+
+    /// The rows table `id` held when this was published; 0 once the scene has reserved again.
+    #[inline]
+    fn held(&self, id: usize) -> u32 {
+        if self.current() {
+            self.rows[id]
+        } else {
+            0
         }
     }
 }
@@ -270,7 +307,7 @@ impl Default for SceneOut {
 /// The accessor of table `$id` over the published block, for `$rows` rows of it.
 macro_rules! accessor {
     ($out:expr, $table:ident, $id:expr, $rows:expr) => {{
-        let reserved = $out.rows[$id];
+        let reserved = $out.held($id);
         let mut bases = [ptr::null_mut::<u8>(); $table::COLUMNS];
         if reserved != 0 {
             // The layout rule from the scene's table of numbers, not `from_block`: that reads the table's descriptor
@@ -296,7 +333,7 @@ macro_rules! tables {
                 /// The accessor holds every row reserved. Its `column` and `column_mut` are the generated accessor's:
                 /// a stage makes its slices once, before its loop.
                 pub fn $name(&self) -> $table {
-                    accessor!(self, $table, $id, self.rows[$id])
+                    accessor!(self, $table, $id, self.held($id))
                 }
             )*
         }
@@ -332,12 +369,12 @@ macro_rules! lists {
                 ///
                 /// The stage that fills the list calls this with the rows it is about to write and gets the list's
                 /// columns for exactly those rows: each `column_mut` of the accessor is `rows` long. `None` when the
-                /// list was reserved for fewer (R44), and after a refused `frame_begin`; the stage then writes what
-                /// fits and reports the rest. The stage owns what it writes here until the next `frame_begin`; the
-                /// host reads the same columns at `table_column_ptr`, and how many rows are filled in the plan
-                /// summary.
+                /// list was reserved for fewer (R44), after a refused `frame_begin`, and once the scene has reserved
+                /// again; the stage then writes what fits and reports the rest. The stage owns what it writes here
+                /// until the next `frame_begin`; the host reads the same columns at `table_column_ptr`, and how many
+                /// rows are filled in the plan summary.
                 pub fn $name(&self, rows: u32) -> Option<$table> {
-                    if rows > self.rows[$id] {
+                    if rows > self.held($id) {
                         return None;
                     }
                     Some(accessor!(self, $table, $id, rows))
@@ -359,15 +396,24 @@ lists! {
 }
 
 impl SceneOut {
-    /// The rows reserved for table `table`: how many each of its columns holds. 0 for a table that does not exist.
+    /// The rows reserved for table `table`: how many each of its columns holds. 0 for a table that does not exist,
+    /// and once the scene has reserved again.
     #[inline]
     pub fn rows(&self, table: u32) -> u32 {
-        self.rows.get(table as usize).copied().unwrap_or(0)
+        if (table as usize) < self.rows.len() {
+            self.held(table as usize)
+        } else {
+            0
+        }
     }
 
-    /// The rows of row table `table` (1 to 5) written this frame; nothing for any other table.
+    /// The rows of row table `table` (1 to 5) written this frame; nothing for any other table, and nothing once the
+    /// scene has reserved again (the lists of written rows may have moved with the tables).
     #[inline]
     pub fn written(&self, table: u32) -> Written {
+        if !self.current() {
+            return Written::default();
+        }
         self.written
             .get(table as usize)
             .copied()
@@ -441,6 +487,8 @@ fn reserve_row_table(state: &mut SceneState, table: usize, log_rows: Option<u32>
 /// Grows the tables, their logs and the handle lists to `capacities`. The only place the scene allocates in a
 /// frame. It touches no row (R42): what the last plan left to do at the start of a frame is [`open`]'s.
 pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
+    // whatever was published is of the frame before, and any table may move below
+    state.reserves.set(state.reserves.get().wrapping_add(1));
     let c = capacities;
     // by table id minus one (R44 for the lists)
     let wanted: [u32; TABLES] = [
@@ -609,6 +657,8 @@ pub fn run(state: &mut SceneState, frame: &mut FrameContext) {
         out.blocks[table + 1] = store.block();
         out.rows[table + 1] = store.rows();
     }
+    out.reserves_at = Rc::as_ptr(&state.reserves);
+    out.reserves = state.reserves.get();
     frame.scene = out;
     frame.stage_end(Stage::Log, started);
 }
@@ -712,8 +762,15 @@ pub fn stale(state: &mut SceneState, table: u32, count: u32) {
 
 /// `scene_reserve` (class A1): grows `table` to at least `rows` ahead of a load. The stages size their own scratch in
 /// `frame_begin`, so the host passes capacities no smaller than a table's reserved rows from then on.
+///
+/// **What the last plan published is empty from here on** ([`SceneOut`]): the table's block, its log and its list of
+/// written rows may all have moved, so a pass that draws after this call (`execute_seam`) finds no rows instead of
+/// the addresses of blocks that were freed. The next `plan` publishes again.
 pub fn reserve_rows(state: &mut SceneState, table: u32, rows: u32) -> Status {
     let at = (table as usize).wrapping_sub(1);
+    if at < TABLES {
+        state.reserves.set(state.reserves.get().wrapping_add(1));
+    }
     let Some(store) = state.stores.get_mut(at) else {
         return Status::BadArgument;
     };

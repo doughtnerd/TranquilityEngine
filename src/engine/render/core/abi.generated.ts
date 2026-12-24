@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0xd1a16922;
+export const ABI_VERSION = 0xa7e73eb5;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -275,7 +275,10 @@ export const DRAWABLE_FLAGS = {
   PER_OBJECT: 0x20,
   /** Picking may return it. */
   PICKABLE: 0x40,
-  /** Has a crossfade (its `params` fade is used). */
+  /**
+   * Can crossfade: the batches of its levels have fade variants (`Batch.fade_batch`), which draw its two
+   * levels while a view's `fade` is not 0 (revision 2; the fade value itself is the view inputs').
+   */
   FADE: 0x80,
   /** Has a tint (its `params` tint is used). */
   TINT: 0x100,
@@ -289,6 +292,11 @@ export const DRAWABLE_FLAGS = {
   SKINNED: 0x1000,
   /** Negative determinant. The core writes it into the caster row; TypeScript does not set it here. */
   MIRRORED: 0x2000,
+  /**
+   * Has a cluster instance (revision 2): a view pass flagged `clusters` draws its clusters instead of the
+   * mesh levels of its batches, and lists it only where its level's batch is the impostor's.
+   */
+  CLUSTERED: 0x4000,
 } as const;
 
 /** Bits of `FrameSettings.flags` (ADR 0829's switches are bits 1 to 3). */
@@ -325,10 +333,21 @@ export const BATCH_FLAGS = {
   FADE: 0x10,
   /** Has a lightmap (its instances carry `inst_st`). */
   LIGHTMAP: 0x20,
-  /** The cluster-mesh variant. */
+  /**
+   * The cluster-mesh variant. Unused in the proof (revision 2: the clusters are not batches; the drawable's
+   * `CLUSTERED` and the pass's `CLUSTERS` say where they draw instead).
+   */
   CLUSTERED: 0x40,
-  /** The GPU-culled passes may test it. */
+  /**
+   * The GPU-culled passes may test it: its material is not blended. A pass without `SEEN_ONLY` lists its
+   * instances the view does not see, too (revision 2).
+   */
   GPU_CULLED: 0x80,
+  /**
+   * The batch draws a model's impostor card (revision 2): a `clusters` view pass lists it for a clustered
+   * drawable, whose clusters draw only its mesh levels.
+   */
+  IMPOSTOR: 0x100,
 } as const;
 
 /** Bits of `Mesh.flags` (`proof-layouts.md` section 2.3). */
@@ -367,9 +386,15 @@ export const VIEW_FLAGS = {
 
 /** Bits of `Pass.flags` (`proof-layouts.md` section 2.6). */
 export const PASS_FLAGS = {
-  /** The cluster-mesh variant of a cascade pass. */
+  /**
+   * A cascade pass: the cluster-mesh variant, which leaves out the casters flagged `clustered`. A view pass
+   * (revision 2): the view draws clusters, so a `CLUSTERED` drawable is listed only at an impostor level.
+   */
   CLUSTERS: 0x1,
-  /** Leaves out instances kept but not seen. */
+  /**
+   * Leaves out instances kept but not seen (`hidden` not 0). Clear for a view the GPU culls: it lists the
+   * unseen instances of `GPU_CULLED` batches too.
+   */
   SEEN_ONLY: 0x2,
 } as const;
 
@@ -399,6 +424,11 @@ export const CASTER_FLAGS = {
   HIDDEN: 0x8,
   /** Has a cutout. */
   CUTOUT: 0x10,
+  /**
+   * A view pass drew the instance through its clusters this frame (revision 2): a cascade pass flagged
+   * `clusters` leaves the row out, every other shadow map draws it.
+   */
+  CLUSTERED: 0x20,
 } as const;
 
 /** Bits of `PacketSection.flags` (`proof-layouts.md` section 5). */
@@ -804,6 +834,13 @@ export const DRAWABLE = {
     { name: "skinMeshInstance", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "IDENTITY", loops: ["skin"] },
     /** The ECS entity id; returned by picking. */
     { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "IDENTITY", loops: ["pick", "query"] },
+    /**
+     * Revision 2 (appended: a revision adds columns after the ones it found). The batch row a casters pass
+     * draws at each LOD level, as `level_batch` for the view passes: the same batch but from the model's
+     * impostor level on, where a caster keeps its last mesh level (a card turned to the light would cast a flat
+     * shape); 0: no such level.
+     */
+    { name: "casterBatch", scalar: "u32", lanes: 8, stride: 32, alignment: 16, writer: "ts", heat: "dirty", group: "MESH", loops: ["casters"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -835,9 +872,10 @@ export const DRAWABLE = {
     skinPalette: 25,
     skinMeshInstance: 26,
     owner: 27,
+    casterBatch: 28,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 37008, 41008, 45008, 49008, 53008, 54016, 58016, 62016, 70016, 74016, 106048, 170048, 234048, 238048, 242048, 244048, 248048, 252048, 253056, 317056, 321056, 325056, 329056, 333056], bytes: 337056 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 37008, 41008, 45008, 49008, 53008, 54016, 58016, 62016, 70016, 74016, 106048, 170048, 234048, 238048, 242048, 244048, 248048, 252048, 253056, 317056, 321056, 325056, 329056, 333056, 337056], bytes: 369056 },
 } as const;
 
 /** The batch table (id 2): one row for each distinct draw today's `MeshBatches` makes (`proof-layouts.md` 2.2). */
@@ -860,12 +898,22 @@ export const BATCH = {
     { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lists"] },
     /** `MeshId` of this batch's mesh (a LOD level's own mesh). */
     { name: "mesh", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
-    /** `MaterialId` (table 5); the proof reads its cutout state. */
+    /** `MaterialId` (table 5); the proof reads its cutout state. The first of `material_count` rows (revision 2). */
     { name: "material", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /** First primitive of the batch in the submesh table (table 4). */
     { name: "submeshFirst", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /** Primitives of the batch in the submesh table. */
     { name: "submeshCount", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 2. The batch row of this batch's crossfade variant (the same draw with `FADE`, whose instances
+     * carry `inst_fade`); 0: it has none, and its instances never crossfade. Read where a view's `fade` is not 0.
+     */
+    { name: "fadeBatch", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lists"] },
+    /**
+     * Revision 2. How many material rows the batch has, from `material` on, one a material slot: a primitive
+     * draws with row `material + min(Submesh.material_slot, material_count - 1)`.
+     */
+    { name: "materialCount", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -876,9 +924,11 @@ export const BATCH = {
     material: 4,
     submeshFirst: 5,
     submeshCount: 6,
+    fadeBatch: 7,
+    materialCount: 8,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008, 17008], bytes: 19008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008, 17008, 19008, 23008], bytes: 25008 },
 } as const;
 
 /** The mesh table (id 3): written when a mesh is created or its geometry changes (`proof-layouts.md` 2.3). */
@@ -1012,7 +1062,10 @@ export const MATERIAL = {
     { name: "flags", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /** Alpha cutoff; cutout only. */
     { name: "alphaCutoff", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
-    /** `TextureId` of the texture whose alpha is tested; 0: none. */
+    /**
+     * `TextureId` of the texture whose alpha is tested; 0: none. Until the core has a texture store (revision
+     * 2), the adapter's own number for the texture, which the task that imports textures maps to its handle.
+     */
     { name: "alphaTexture", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /** Scale xy, offset xy of the alpha texture. */
     { name: "alphaUv", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },

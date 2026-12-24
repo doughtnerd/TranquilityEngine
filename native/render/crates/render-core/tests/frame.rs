@@ -82,6 +82,15 @@ fn arena_of(bytes: u32) -> Capacities {
     }
 }
 
+/// Room for `views` view rows and `passes` pass rows, and nothing else.
+fn rows_of(views: u32, passes: u32) -> Capacities {
+    Capacities {
+        views,
+        passes,
+        ..Capacities::default()
+    }
+}
+
 #[test]
 fn the_summary_names_the_frame_the_settings_gave() {
     let mut core = Core::new(&[], clock).unwrap();
@@ -92,7 +101,7 @@ fn the_summary_names_the_frame_the_settings_gave() {
         ..FrameSettings::default()
     };
     assert_eq!(
-        frame::frame_begin(&mut core, &Capacities::default(), &settings),
+        frame::frame_begin(&mut core, &rows_of(2, 9), &settings),
         Status::Ok
     );
     assert_eq!(core.frame.settings, settings);
@@ -193,7 +202,10 @@ fn a_refused_frame_begin_skips_the_frame() {
     let arena = core.frame.arena.ptr();
 
     // the next frame asks for more than the host has
-    let too_large = arena_of(1 << 20);
+    let too_large = Capacities {
+        arena_bytes: 1 << 20,
+        ..rows_of(2, 9)
+    };
     let second = FrameSettings {
         frame: 2,
         flags: frame_flags::FULL_RESYNC,
@@ -224,6 +236,10 @@ fn a_refused_frame_begin_skips_the_frame() {
 
     // the next frame that fits is a frame again, and it does the resync
     let third = FrameSettings { frame: 3, ..second };
+    let fits = Capacities {
+        arena_bytes: 4096,
+        ..rows_of(2, 9)
+    };
     assert_eq!(frame::frame_begin(&mut core, &fits, &third), Status::Ok);
     let summary = *frame::plan(&mut core);
     assert_eq!(summary.frame, 3);
@@ -234,6 +250,66 @@ fn a_refused_frame_begin_skips_the_frame() {
         summary.flags & plan_flags::FULL_RESYNC_DONE,
         plan_flags::FULL_RESYNC_DONE
     );
+}
+
+/// A refusal that is not the memory's (the wave 3 review, finding 1): `frame_begin` did not open the frame, so `plan`
+/// must run no stage, exactly as after a refused reserve.
+#[test]
+fn a_frame_begin_refused_for_its_arguments_skips_the_frame_too() {
+    let mut core = Core::new(&[], clock).unwrap();
+    STEP.with(|step| step.set(250));
+
+    // a frame that fits
+    let first = FrameSettings {
+        frame: 1,
+        view_count: 2,
+        ..FrameSettings::default()
+    };
+    assert_eq!(
+        frame::frame_begin(&mut core, &rows_of(2, 0), &first),
+        Status::Ok
+    );
+    assert_eq!(frame::plan(&mut core).view_count, 2);
+
+    // settings that count more rows than the capacities hold: each of the three counts is refused
+    let counts = [(3, 0, 0), (0, 1, 0), (0, 0, 1)];
+    for (number, (view_count, pass_count, cascade_count)) in counts.into_iter().enumerate() {
+        let settings = FrameSettings {
+            frame: 2 + number as u32,
+            view_count,
+            pass_count,
+            cascade_count,
+            ..FrameSettings::default()
+        };
+        assert_eq!(
+            frame::frame_begin(&mut core, &rows_of(2, 0), &settings),
+            Status::BadArgument
+        );
+        // no stage ran: no counts, no timers (the clock moves at every read, so a stage that ran would show)
+        assert_eq!(
+            *frame::plan(&mut core),
+            PlanSummary {
+                frame: settings.frame,
+                flags: plan_flags::MEMORY_REFUSED,
+                ..PlanSummary::default()
+            }
+        );
+    }
+
+    // the next frame that fits is a frame again
+    let next = FrameSettings {
+        frame: 9,
+        view_count: 1,
+        ..FrameSettings::default()
+    };
+    assert_eq!(
+        frame::frame_begin(&mut core, &rows_of(2, 0), &next),
+        Status::Ok
+    );
+    let summary = *frame::plan(&mut core);
+    assert_eq!(summary.view_count, 1);
+    assert_eq!(summary.flags & plan_flags::MEMORY_REFUSED, 0);
+    STEP.with(|step| step.set(0));
 }
 
 #[test]
