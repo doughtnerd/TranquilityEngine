@@ -21,6 +21,8 @@
 //! - `caster_id`: below `Capacities.casters`, kept by drawable row and submesh ([`ids`]). It is the drawable's while
 //!   the drawable lives, also over frames it does not cast in, and goes back to the supply the frame after its row
 //!   is freed. Only when the supply is empty are the ids of drawables that are not listed this frame taken back.
+//!   A drawable listed twice in a frame (a crossfade: its two copies are instances of two batches) has an id for each
+//!   copy and submesh: the second copy's ids follow the first's in the drawable's chain, so no id names two rows.
 //! - `version`: a new number whenever anything else the row holds, but `instance` and the `moved` flag, may differ
 //!   from the frame before: every row with `moved`; a row whose batch row changed (another caster level), or whose
 //!   batch, batch's mesh or batch's material was written this frame; and a row whose other flags changed (a mover
@@ -66,8 +68,8 @@ use core::{fmt, mem, ptr, slice};
 
 use render_abi::tables::{batch_flags, caster_flags, material_flags, material_surface, mesh_flags};
 use render_abi::{
-    drawable_flags, frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Material, Mesh, Moved, Pass,
-    PassRange, Status, Submesh, CONSTS,
+    drawable_flags, frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Material, Mesh,
+    Moved, Pass, PassRange, Status, Submesh, CONSTS,
 };
 
 use crate::batch::PassSpan;
@@ -705,6 +707,16 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
                     flags |= caster_flags::MIRRORED;
                 }
                 let (mut id, mut last) = (owner.head, NONE);
+                // a drawable listed already this frame (the other copy of a crossfade: two instances, in the batches
+                // of its two levels) goes on after the ids of its first copy, so no id names two rows of a frame
+                while id != NONE {
+                    let Some(kept) = ids.kept(id) else { break };
+                    if kept.listed != tick {
+                        break;
+                    }
+                    last = id;
+                    id = kept.next;
+                }
                 for sub in 0..sub_count {
                     if row_count >= room {
                         left_out += sub_count - sub;
