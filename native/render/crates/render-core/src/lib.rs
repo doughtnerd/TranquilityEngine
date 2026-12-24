@@ -36,8 +36,9 @@
 //! it; the others hold the counts of what their stage wrote. So a task fills its own module's files and opens
 //! neither this file nor `frame.rs`.
 //!
-//! [`frame::frame_begin`] also calls [`scene::open`] once every reserve has succeeded (R42), and a free the host
-//! queued takes effect in [`scene::run`], at the start of `plan` (R41).
+//! [`frame::frame_open`] opens the write window ([`scene::open`], once a plan; R55), and [`frame::frame_begin`] opens
+//! it once every reserve has succeeded when nothing did since the last plan (R42); a free the host queued takes
+//! effect in [`scene::run`], at the start of `plan` (R41).
 
 #![no_std]
 

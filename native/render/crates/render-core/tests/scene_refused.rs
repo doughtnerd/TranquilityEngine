@@ -211,6 +211,73 @@ fn a_refused_frame_begin_does_not_change_how_many_rows_a_log_holds() {
     assert_eq!(diagnostics(&mut core).log_overflows, 1);
 }
 
+/// R55: the window opened before a refused `frame_begin`. The refusal does not open it again, the next frame's open
+/// does nothing, `prev_world` stays the last planned frame's, and the refused frame's writes are read.
+#[test]
+fn a_window_opened_before_a_refused_frame_begin_keeps_the_last_planned_world_and_its_writes() {
+    let mut core = core();
+    let fits = capacities(8, 16);
+    assert_eq!(begin(&mut core, &fits, 1), Status::Ok);
+    let moving = scene::try_alloc(&mut core.scene, DRAWABLE);
+    let other = scene::try_alloc(&mut core.scene, DRAWABLE);
+    write_world(&mut core, moving, 1.0, LOG_ROWS);
+    write_world(&mut core, other, 6.0, LOG_ROWS);
+    frame::plan(&mut core);
+    assert_eq!(begin(&mut core, &fits, 2), Status::Ok);
+    write_world(&mut core, moving, 2.0, LOG_ROWS);
+    frame::plan(&mut core);
+
+    // frame 3: open, write, then a `frame_begin` whose logs grow and whose instance list is refused
+    frame::frame_open(&mut core);
+    write_world(&mut core, moving, 3.0, LOG_ROWS);
+    write_world(&mut core, other, 7.0, LOG_ROWS);
+    let wanted = Capacities {
+        log_rows: 4 * LOG_ROWS,
+        ..capacities(8, 1 << 20)
+    };
+    let status = refusing_above(64 * 1024, || begin(&mut core, &wanted, 3));
+    assert_eq!(status, Status::MemoryRefused);
+    assert_eq!(
+        frame::plan(&mut core).flags & plan_flags::MEMORY_REFUSED,
+        plan_flags::MEMORY_REFUSED
+    );
+    assert_eq!(prev_world(&mut core, moving), matrix(2.0));
+
+    // frame 4: the open does nothing (no plan read the scene since the last), another write, a frame that fits
+    frame::frame_open(&mut core);
+    assert_eq!(prev_world(&mut core, moving), matrix(2.0));
+    write_world(&mut core, moving, 4.0, LOG_ROWS);
+    assert_eq!(logged(&mut core, DRAWABLE), 2);
+    assert_eq!(begin(&mut core, &capacities(8, 16), 4), Status::Ok);
+    let summary = *frame::plan(&mut core);
+    assert_eq!(summary.flags & plan_flags::MEMORY_REFUSED, 0);
+    // `prev_world` is the last planned frame's world, and the refused frame's write is read
+    assert_eq!(prev_world(&mut core, moving), matrix(2.0));
+    assert_eq!(world(&mut core, moving), matrix(4.0));
+    assert_eq!(world(&mut core, other), matrix(7.0));
+    let transform = common::group("TRANSFORM");
+    let mut got = written(&core, DRAWABLE);
+    got.sort();
+    let mut want = vec![
+        (row(moving) as u32, transform),
+        (row(other) as u32, transform),
+    ];
+    want.sort();
+    assert_eq!(got, want);
+    assert!(!core.frame.scene.written(DRAWABLE).whole);
+
+    // a refused frame did not change how many rows a log holds: a count past LOG_ROWS is an overflow
+    frame::frame_open(&mut core);
+    write_world(&mut core, moving, 5.0, LOG_ROWS);
+    let log = scene::log_ptr(&mut core.scene, DRAWABLE).cast::<u32>();
+    // SAFETY: a log has at least its count.
+    unsafe { log.write(LOG_ROWS + 1) };
+    assert_eq!(begin(&mut core, &capacities(8, 16), 5), Status::Ok);
+    frame::plan(&mut core);
+    assert!(core.frame.scene.written(DRAWABLE).whole);
+    assert_eq!(diagnostics(&mut core).log_overflows, 1);
+}
+
 #[test]
 fn a_refused_scene_reserve_keeps_the_table() {
     let mut core = core();

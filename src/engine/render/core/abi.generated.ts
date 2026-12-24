@@ -1629,6 +1629,7 @@ export const EXPORT_CLASS = {
   table_capacity: "A0",
   table_stale: "A0",
   seam_texture_import: "A2",
+  frame_open: "A0",
   source_hash: "A1",
 } as const;
 

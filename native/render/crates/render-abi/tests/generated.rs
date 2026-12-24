@@ -80,6 +80,8 @@ fn may_grow_lists_the_exports_that_can_allocate_and_no_other() {
     assert_eq!(class("plan"), Class::A0);
     assert_eq!(class("execute"), Class::A2);
     assert_eq!(class("table_try_alloc"), Class::A0);
+    // R55: the write window opens before `frame_begin`, and the views the host took stay good across it
+    assert_eq!(class("frame_open"), Class::A0);
     // an export is listed once
     for (at, export) in EXPORTS.iter().enumerate() {
         assert!(

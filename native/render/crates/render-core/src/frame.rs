@@ -192,7 +192,8 @@ impl FrameContext {
 const ERROR_SEVERITY_FRAME: u8 = 1;
 
 /// `frame_begin` (class A1, R1): latches the capacities and the settings, grows the frame arena and the rings, then
-/// has every stage reserve, in the fixed order. The only call of a frame that grows memory on purpose.
+/// has every stage reserve, in the fixed order, then opens the write window if [`frame_open`] did not since the last
+/// [`plan`] (R55). The only call of a frame that grows memory on purpose. What the window wrote before it is kept.
 ///
 /// Returns the first refusal; the stages after it are not asked, and what was reserved before it stays reserved. The
 /// frame is then skipped (R35): the next [`plan`] runs no stage and says so in the summary's flags. **Every status
@@ -254,14 +255,24 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
         status = passes::reserve(passes, capacities);
     }
     if status.is_ok() {
-        // R42: only now is a row touched
-        scene::open(scene);
+        // R42: only now is a row touched, and only if `frame_open` did not open the window since the last plan (R55)
+        scene::accept(scene);
     }
 
-    // Whatever the status that stopped it: `open` did not run, so `plan` must not either (it would read the log
+    // Whatever the status that stopped it: the window may not be open, so `plan` must not run (it would read the log
     // over rows whose `prev_world` copy was never made).
     frame.refused = !status.is_ok();
     status
+}
+
+/// `frame_open` (class A0, R55): opens the write window. Returns the rows the last [`plan`] freed to the supply (R41)
+/// and copies `world` to `prev_world` for the drawables that plan read as written (R36): what [`frame_begin`] does
+/// after its reserves when nothing called this. **Once a plan:** a second call before the next [`plan`] reads the
+/// scene does nothing, so a frame that is refused or never planned leaves `prev_world` the world of the last frame
+/// the core planned. The host calls it before its first row write after a `plan`, which may then come before
+/// `frame_begin`: a reserve keeps what the window wrote. Allocates nothing, so it never moves a table.
+pub fn frame_open(core: &mut Core) {
+    scene::open(&mut core.scene);
 }
 
 /// `plan` (class A0): runs every stage, in the fixed order, over what the host wrote since [`frame_begin`], and
