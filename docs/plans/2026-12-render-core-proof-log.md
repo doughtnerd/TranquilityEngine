@@ -470,3 +470,48 @@ R42); `MAY_GROW` generated from the exports' allocation classes (`render-abi/src
   against 14.2 ns; 1.8 ms a frame for 100,000 moved rows). The agent's three runs gave 1.27 to 1.33. Inside the
   rule in every run so far; the figure of record is taken when the machine is quiet.
 
+**The write-time stop rule, on a quiet machine** (three runs, no agent compiling): writer / in place at 10 % and
+100 % of rows moved, 10,000 and 100,000 rows: 1.28 to 1.35 (17.7 against 13.3 ns a row; 1.77 ms a frame for 100,000
+moved rows); at 1 % 0.92 to 1.20. **Inside the 1.5 rule.** The review's caution stands beside it (finding 12
+below): the bench times `setWorld` alone, and the adapter's path to it (`touch`, the queue, the replay) is not in
+the figure; P3b widens the bench to the adapter's path.
+
+**P8 part A merged 2026-12-24** (`proof/p8-worker`, merge `a56eebc90`; one strong agent, 89 min, 4 commits). Built:
+surfaces on the device trait (`surface_create`, `surface_format`, `surface_configure`, `surface_acquire`,
+`surface_destroy`; `frame_end` presents; `SurfaceDesc`, `PresentMode`, three new errors), in the web and null
+backends; the proof page `spikes/render-core/worker/` with its own small crate, runner and README;
+`src-tauri/tauri.proof.conf.json`. No signature of P7a's changed. Not built: a product export that configures a
+surface; `FrameDone` and frames in flight on the trait (the page paces on its own `onSubmittedWorkDone`). The
+committed module conflicted with P3's and was rebuilt from the merged sources: 117,762 B (39,661 B brotli). Checks:
+`test:render` (cargo 100, Node 33, hash ok); Vitest `render/core`, `reproducibleWasm`, `sharedDevice`,
+`createEngine`, the extraction test (8 files, 79 tests). The agent's first reading (under load, in its README):
+presenting from a worker works under Tauri's WebView2 and in Edge; `crossOriginIsolated` is true under Tauri with
+two headers in the proof's configuration file and nothing else; one frame of latency added, never two; under a GPU
+load of 1.5 refresh periods, waiting on GPU completion takes p99 from 80 ms to 40 ms at the same frame rate. The
+idle rerun is the coordinator's, below when it is done.
+
+### Wave 3 review (a fresh agent, read only, 14 min; the merge `936e07636`)
+
+Sound: handles (R6, R7), frees and cooling (R41), the log, overflow and resync (R40), `prev_world` for created
+rows, whole tables and a memory-refused frame, reserve before touch (R42), list capacities and table 6 (R43, R44),
+the rings, `plan` allocating nothing, `MAY_GROW` against all 45 exports, no Babylon under `render/core/`, no
+public API, no timing assertion, no new dependency.
+
+| # | Finding | Answer |
+|---|---|---|
+| 1 | `frame.rs:228`: `scene::open` is skipped for any non-Ok reserve, `refused` is set only for `MemoryRefused`; another status would let `plan` run without `open` and lose `prev_world` | P3b: `refused` for every non-Ok status, with a test |
+| 2 | **No view rows exist**: nothing writes tables 6 to 8, and no task of the plan owned them (a gap of the plan) | P3b writes the view feed (view rows, view inputs by block copy, pass rows) |
+| 3 | **Row identity departs from the layout.** P3 wrote one row a thin drawable, existing only while a view's walk has acquired it, with `level_batch` at the mesh's own level; the layout (2.1, section 1) has one row a renderer mesh with every level's batch, chosen by the core from the view inputs | P3b rewrites the rows as the layout has them (decision 8) |
+| 4 | `coreFrame` runs outside the `drawListsMs` timers, so the moved code's time would be missing from check 1 | P3b |
+| 5 | The host sends the largest `visSlots` ever asked and keeps it private; a feed using this frame's value addresses view 1's block wrongly (R43) | P3b: the sent values are what feeds read |
+| 6 | Nothing drains either ring; a refused frame and a skipped level are silent | P3b: the host drains the error ring and warns once a kind |
+| 7 | Memory grown outside an export (a promise callback of wgpu) is never seen; the freshness check compares epochs, not buffers | P3b |
+| 8 | Sub-material 0 only, `alpha_texture` 0, material rows written once; no `clustered` flag; the mesh-row map is private (P7b needs it); the casters rule omits `visible` | P3b (the rule: ruling at the revision) |
+| 9 | `scene_reserve` after `plan` leaves the scene's published addresses dangling for `execute_seam` | P3b |
+| 10 | Lists hold until the next may-grow call, not until the next `beginFrame` as two comments say | P3b |
+| 11 | Test-only members: `CoreHost.current`, `createRefused`, `POOL_ROWS`; no caller: `Handles::is_current`, the three feed stubs' exports, `HANDLE_GENERATION_SHIFT` | P3b removes them |
+| 12 | The bench flatters by omission (see above) | P3b |
+| 13 | Switch off: `feeds.ts` with its stubs is imported statically; a slot lookup at each thin acquisition is not gated; a refused second renderer is never retried | P3b |
+| 14 | In production a stale view is not caught | P3b: the buffer comparison of finding 7, in every build |
+| 15 | `MIRRORED` is set by TypeScript where the layout says the core does | P3b |
+

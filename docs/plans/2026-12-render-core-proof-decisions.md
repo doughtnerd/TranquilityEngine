@@ -46,4 +46,15 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
    only after review.
 7. **One leaf not run as a leaf** (`handles.rs`, half a day): the lead writes it. *Why:* a leaf's round trip costs
    more than the file.
+8. **The scene writer is reworked to the design's row, not the design to the writer** (task P3b, about a day and a
+   half of the reserve (est.)). The first build wrote one row for each Babylon thin drawable, which exists only
+   after the TypeScript walk over every renderer has run; the design's row is one a renderer's mesh with the batch of
+   every LOD level, so the core can choose rows itself and the walk can go. *Why:* check 1's saving is that walk;
+   with the first build's rows it would still be paid. *Undo:* nothing shipped depends on it; the first build is
+   the merge `936e07636`.
+9. **The view feed is added to P3b.** No task of the plan wrote the view rows, the per-view answers or the pass
+   rows (found by the wave 3 review). *Why:* culling and batching read them. *Undo:* none needed.
+10. **The plan's first layout revision is made inside P3b, additions only,** instead of by the coordinator at the
+    start of wave 5. *Why:* the agent rewriting the writer is the one who learns which columns are missing (how a
+    crossfade's batch is named, the cluster flag). *Undo:* revert its commit to `render-abi/src/tables.rs`.
 
