@@ -23,6 +23,10 @@ pub enum Status {
     NoDevice = 6,
     /// The device refused a call (the error ring says which).
     Device = 7,
+    /// `execute_seam` (layout revision 3, ruling R49): the core drew nothing this frame because something a draw
+    /// needs is not there yet (a pipeline still being made, a mesh's geometry, an imported texture). Not an error:
+    /// the host draws the frame's cascades itself and asks again next frame.
+    NotReady = 8,
 }
 
 impl Status {

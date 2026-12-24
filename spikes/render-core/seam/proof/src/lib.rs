@@ -7,10 +7,12 @@
 
 use std::cell::RefCell;
 
+mod g2;
+
 use render_device::{
-    ColorAttachment, ColorLoad, ColorTarget, CullMode, Device, FrontFace, PassCommand, PipelineId,
-    PipelineState, RenderPassDesc, RenderPipelineDesc, ShaderDesc, TextureFormat, TextureViewDesc,
-    TextureViewId, Topology,
+    ColorAttachment, ColorLoad, ColorTarget, CompareFunction, CullMode, DepthAttachment, DepthLoad,
+    DepthState, Device, FrontFace, PassCommand, PipelineId, PipelineState, RenderPassDesc,
+    RenderPipelineDesc, ShaderDesc, TextureFormat, TextureViewDesc, TextureViewId, Topology,
 };
 use render_wgpu::WgpuDevice;
 use wasm_bindgen::prelude::*;
@@ -206,6 +208,176 @@ pub fn draw(r: f64, g: f64, b: f64, triangle: bool) -> Result<(), JsValue> {
             .map_err(|error| refused("submit", error))?;
         proof
             .device
+            .frame_end()
+            .map_err(|error| refused("frame_end", error))
+    })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// G1 (task P7b): a depth pattern in one layer of Babylon's own cascade map.
+
+/// The import slot the cascade map goes into.
+const MAP_SLOT: u32 = 1;
+
+/// The pattern's cell, in texels; the page works out the same cells (`main.ts`, `patternDark`).
+const PATTERN_CELL: u32 = 32;
+
+/// A full-target triangle whose fragments keep only the dark cells and write depth 0 there: nearer the light than
+/// anything, so whatever samples the layer under a dark cell is in shadow. Other texels are left as they were.
+const PATTERN_SHADER: &str = "
+@vertex
+fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    var corners = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+    return vec4f(corners[index], 0.5, 1.0);
+}
+
+@fragment
+fn fragment(@builtin(position) at: vec4f) -> @builtin(frag_depth) f32 {
+    let cell = vec2u(at.xy) / vec2u(32u, 32u);
+    if ((cell.x + 2u * cell.y) % 3u != 0u) {
+        discard;
+    }
+    return 0.0;
+}
+";
+
+struct Pattern {
+    view: TextureViewId,
+    pipeline: PipelineId,
+}
+
+thread_local! {
+    static PATTERN: RefCell<Option<Pattern>> = const { RefCell::new(None) };
+}
+
+/// The pattern's cell size in texels.
+#[wasm_bindgen]
+pub fn g1_cell() -> u32 {
+    PATTERN_CELL
+}
+
+/// Imports `texture` (Babylon's cascade map: a `depth32float` array) and asks for the pattern's pipeline, which
+/// draws into `layer` of it. The pipeline is made asynchronously: poll `g1_state`.
+#[wasm_bindgen]
+pub fn g1_prepare(texture: JsValue, layer: u32) -> Result<(), JsValue> {
+    with(|proof| {
+        let device = &mut proof.device;
+        let id = device
+            .texture_import(MAP_SLOT, &texture, None)
+            .map_err(|error| refused("texture_import (cascade map)", error))?;
+        let view = device
+            .texture_view_create(id, &TextureViewDesc::layer("seam-proof/cascade", layer))
+            .map_err(|error| refused("texture_view_create (cascade layer)", error))?;
+        let shader = device
+            .shader_create(&ShaderDesc {
+                label: "seam-proof/pattern",
+                wgsl: PATTERN_SHADER,
+            })
+            .map_err(|error| refused("shader_create (pattern)", error))?;
+        let pipeline = device
+            .render_pipeline_request(&RenderPipelineDesc {
+                label: "seam-proof/pattern",
+                shader,
+                vertex_entry: "vertex",
+                fragment_entry: Some("fragment"),
+                layouts: &[],
+                vertex_buffers: &[],
+                topology: Topology::TriangleList,
+                cull: CullMode::None,
+                front_face: FrontFace::Ccw,
+                depth: Some(DepthState {
+                    format: TextureFormat::Depth32Float,
+                    write: true,
+                    compare: CompareFunction::Always,
+                    bias: 0,
+                    bias_slope_scale: 0.0,
+                    bias_clamp: 0.0,
+                }),
+                color_targets: &[],
+                samples: 1,
+            })
+            .map_err(|error| refused("render_pipeline_request (pattern)", error))?;
+        PATTERN.with(|cell| *cell.borrow_mut() = Some(Pattern { view, pipeline }));
+        Ok(())
+    })
+}
+
+/// Moves the device's asynchronous work along and says where the pattern's pipeline is: 0 pending, 1 ready,
+/// 2 failed (`g1_error` says why).
+#[wasm_bindgen]
+pub fn g1_state() -> Result<u32, JsValue> {
+    with(|proof| {
+        proof.device.poll();
+        let pipeline = PATTERN
+            .with(|cell| cell.borrow().as_ref().map(|pattern| pattern.pipeline))
+            .ok_or_else(|| JsValue::from_str("g1_prepare was not called"))?;
+        Ok(match proof.device.render_pipeline_state(pipeline) {
+            PipelineState::Pending => 0,
+            PipelineState::Ready => 1,
+            PipelineState::Failed => 2,
+        })
+    })
+}
+
+/// What the browser said when the pattern's pipeline failed.
+#[wasm_bindgen]
+pub fn g1_error() -> Option<String> {
+    let pipeline = PATTERN.with(|cell| cell.borrow().as_ref().map(|pattern| pattern.pipeline))?;
+    PROOF.with(|cell| {
+        cell.borrow()
+            .as_ref()?
+            .device
+            .pipeline_error(pipeline)
+            .map(str::to_owned)
+    })
+}
+
+/// One depth-only pass into the layer, submitted before this returns: what the layer holds is loaded, and the
+/// pattern's dark cells are written over it.
+#[wasm_bindgen]
+pub fn g1_draw() -> Result<(), JsValue> {
+    with(|proof| {
+        let pattern = PATTERN
+            .with(|cell| {
+                cell.borrow()
+                    .as_ref()
+                    .map(|pattern| (pattern.view, pattern.pipeline))
+            })
+            .ok_or_else(|| JsValue::from_str("g1_prepare was not called"))?;
+        let commands = [
+            PassCommand::SetPipeline(pattern.1),
+            PassCommand::Draw {
+                first_vertex: 0,
+                vertex_count: 3,
+                first_instance: 0,
+                instance_count: 1,
+            },
+        ];
+        let device = &mut proof.device;
+        let encoder = device
+            .encoder_begin("seam-proof/pattern")
+            .map_err(|error| refused("encoder_begin", error))?;
+        device
+            .render_pass(
+                encoder,
+                &RenderPassDesc {
+                    label: "seam-proof/cascade",
+                    color: &[],
+                    depth: Some(DepthAttachment {
+                        view: pattern.0,
+                        load: DepthLoad::Load,
+                        store: true,
+                    }),
+                    timestamp: None,
+                },
+                &commands,
+                &[],
+            )
+            .map_err(|error| refused("render_pass (pattern)", error))?;
+        device
+            .submit(encoder)
+            .map_err(|error| refused("submit", error))?;
+        device
             .frame_end()
             .map_err(|error| refused("frame_end", error))
     })

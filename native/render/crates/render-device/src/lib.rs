@@ -16,7 +16,16 @@
 //!   object.
 //!
 //! **Proof stage.** `render-wgpu` implements this on the web (task P7a), with a surface on a canvas and presenting
-//! (task P8: [`Device::surface_create`] to [`Device::frame_end`]); P7b adds what the cascade passes need beyond it.
+//! (task P8: [`Device::surface_create`] to [`Device::frame_end`]). Task P7b's cascade pass (a depth-only instanced
+//! pass into one layer of an imported array texture) found everything it draws with already here, and added what
+//! keeps ids honest around it: [`Device::epoch`], [`Device::pipeline_error`], and the rule that a pass naming a bind
+//! group or a view of a texture that is gone is refused ([`Device::render_pass`]).
+//!
+//! **Ids and attaches.** An id is the device's that made it. When the GPU device is lost and another is attached,
+//! every id of the old one is dead, and a new device's ids may be the same numbers. Ids do not carry the attach: an
+//! id is 32 bits, and bits spent on an attach count would either wrap after a few attaches or shrink every pool. The
+//! attach is the device's instead ([`Device::epoch`]): whoever keeps ids keeps the epoch they were made in beside
+//! them and drops them all when the device it is handed answers another.
 
 #![no_std]
 
@@ -450,7 +459,7 @@ pub enum IndexFormat {
 }
 
 /// A pipeline's depth state.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DepthState {
     pub format: TextureFormat,
     pub write: bool,
@@ -654,6 +663,11 @@ pub trait Device {
     /// What the attached device can do.
     fn caps(&self) -> Caps;
 
+    /// Which attach this device is: a number no other device of the process has had, never 0. Every id this device
+    /// hands out is of this epoch; an id kept from a device with another epoch is dead and must not be given to
+    /// this one, where the same number may name something else.
+    fn epoch(&self) -> u32;
+
     /// Moves asynchronous work along: pipelines that have finished become [`PipelineState::Ready`] or `Failed`,
     /// timings that have arrived become readable. Called once a frame, before any pass. Never blocks.
     fn poll(&mut self);
@@ -731,6 +745,9 @@ pub trait Device {
     ) -> DeviceResult<PipelineId>;
     /// `Failed` for an id that is not a pipeline.
     fn render_pipeline_state(&self, pipeline: PipelineId) -> PipelineState;
+    /// What the platform said when `pipeline` failed (a shader that does not compile, a layout that does not
+    /// match), for a log. `None` for a pipeline that has not failed, or where nothing was said.
+    fn pipeline_error(&self, pipeline: PipelineId) -> Option<&str>;
     fn render_pipeline_destroy(&mut self, pipeline: PipelineId);
 
     // Encoders, passes, submit.
@@ -739,7 +756,10 @@ pub trait Device {
     fn encoder_begin(&mut self, label: &str) -> DeviceResult<EncoderId>;
     /// Records one whole render pass into `encoder`: begin with `desc`, run `commands` in order, end.
     /// `dynamic_offsets` is what [`PassCommand::SetBindGroup`] indexes. A command that names a pipeline which is not
-    /// `Ready`, or a dead id, refuses the pass and records nothing.
+    /// `Ready`, or a dead id, refuses the pass and records nothing. Dead means more than destroyed: a view of a
+    /// texture that was destroyed, or that its import slot no longer holds ([`Device::texture_import`]), is dead,
+    /// and so is a bind group made with such a view. Whoever imports a texture again makes its views and bind
+    /// groups again.
     fn render_pass(
         &mut self,
         encoder: EncoderId,

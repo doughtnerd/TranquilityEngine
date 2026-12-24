@@ -3,13 +3,28 @@
 //! cascades, from the cascade passes' ranges and the caster geometry, through [`render_device::Device`].
 //!
 //! In a frame: [`reserve`] grows the pass's command and upload scratch; [`run`] turns the plan into the passes to
-//! draw (no device call); [`execute`] draws them.
+//! draw (no device call); the host then has them drawn at the two seams of its own frame ([`execute_seam`], ruling
+//! R49), before and after its own shadow pass. [`execute`], the whole frame's draw, has nothing of its own in the
+//! proof: it moves the pipelines along.
+//!
+//! **Not ready is not an error.** A seam answers [`Status::NotReady`] when something a draw of the frame needs is
+//! not there yet, and then no seam of that frame draws anything ([`cascades`]). The host draws the frame's cascades
+//! itself and asks again next frame.
 //!
 //! Until the crates that own them exist (`render-assets`, `render-shader`: later stages), the entry points for the
-//! geometry and textures the passes draw with, and for their shaders and pipelines, are here too.
+//! geometry and textures the passes draw with, and for their shaders and pipelines, are here too:
+//! - [`mesh_alloc`] and [`mesh_commit`]: a mesh row's vertex and index bytes to the device ([`geometry`]);
+//! - [`shader_register`]: another text for the caster shader ([`shader`]);
+//! - [`pipeline_request`] and [`pipeline_stats`]: the pipelines to have made before a frame needs them, and how
+//!   many are pending, made and failed.
 //!
-//! **Stub (proof task P1).** Task P7b fills this folder. The signatures below are what `frame.rs` and `render-wasm`
-//! call; they stay as they are.
+//! A cutout's alpha texture is not allocated here in the proof: it is the host's own texture, imported into the slot
+//! its material row names (`render_abi`'s `IMPORT_SLOT_ALPHA_FIRST`), as the cascade map is. [`texture_alloc`]
+//! and [`texture_write`] stay refused.
+
+mod cascades;
+mod geometry;
+mod shader;
 
 use render_abi::Status;
 use render_device::Device;
@@ -18,52 +33,108 @@ use crate::{Capacities, FrameContext};
 
 /// The passes' own state: device ids, pipelines by key, the caster geometry, the command scratch.
 #[derive(Debug, Default)]
-pub struct PassesState {}
+pub struct PassesState {
+    geometry: geometry::Geometry,
+    source: shader::Source,
+    cascades: cascades::Cascades,
+}
 
 /// What [`run`] publishes. Valid until the next `frame_begin`.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct PassesOut {}
-
-/// Grows the command and upload scratch to `capacities`. The only place the passes allocate in a frame.
-pub fn reserve(_state: &mut PassesState, _capacities: &Capacities) -> Status {
-    Status::Ok
+pub struct PassesOut {
+    /// The draws the frame's cascade passes make when the core draws them, both seams together.
+    pub draws: u32,
+    /// The triangles of those draws, every instance counted.
+    pub triangles: u32,
 }
 
-/// Decides this frame's passes from the plan. Allocates nothing and calls no device.
-pub fn run(_state: &mut PassesState, _frame: &mut FrameContext) {}
+/// Grows the command and upload scratch to `capacities`. The only place the passes allocate in a frame.
+pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
+    state.cascades.reserve(capacities)
+}
 
-/// Draws this frame's passes on `device` (`execute`, class A2). The seam's entry (`execute_seam`) is
-/// `render-wasm`'s `seam.rs`, which calls into this folder.
+/// Decides this frame's passes from the plan. Allocates nothing and calls no device. Timed in the summary's
+/// `pass_us`; the draws and triangles it counts are the summary's `draw_calls` and `triangles`.
+pub fn run(state: &mut PassesState, frame: &mut FrameContext) {
+    let started = frame.now_micros();
+    let (draws, triangles) = state.cascades.plan(frame);
+    frame.passes = PassesOut { draws, triangles };
+    frame.summary.draw_calls = draws;
+    frame.summary.triangles = triangles;
+    let micros = frame.now_micros().saturating_sub(started);
+    frame.summary.pass_us = u32::try_from(micros).unwrap_or(u32::MAX);
+}
+
+/// Draws this frame's passes on `device` (`execute`, class A2). The proof's passes are all drawn at the seams
+/// ([`execute_seam`]); what is left for the frame's own call is to move the pipelines along.
 pub fn execute<D: Device>(
-    _state: &mut PassesState,
-    _frame: &mut FrameContext,
-    _device: &mut D,
+    state: &mut PassesState,
+    frame: &mut FrameContext,
+    device: &mut D,
 ) -> Status {
-    Status::NotImplemented
+    let PassesState {
+        geometry,
+        source,
+        cascades,
+    } = state;
+    match cascades.service(frame, geometry, source, device) {
+        Ok(()) => Status::Ok,
+        Err(_) => Status::Device,
+    }
+}
+
+/// Draws the passes of seam `seam` (`render_abi`'s `seam`; ruling R49) on `device`: the cascade passes whose
+/// `which` is all or still before the host's own shadow pass, each layer cleared first, and the moving ones after
+/// it, over what the layers hold.
+///
+/// [`Status::NotReady`]: something a draw of the frame needs is not there yet, and nothing was drawn, in this seam
+/// or the frame's other one. [`Status::BadArgument`]: no such seam. [`Status::Device`]: the device refused a call.
+pub fn execute_seam<D: Device>(
+    state: &mut PassesState,
+    frame: &mut FrameContext,
+    device: &mut D,
+    seam: u32,
+) -> Status {
+    let PassesState {
+        geometry,
+        source,
+        cascades,
+    } = state;
+    if cascades.service(frame, geometry, source, device).is_err() {
+        return Status::Device;
+    }
+    cascades.seam(frame, geometry, device, seam)
 }
 
 /// `asset_declare` (class A1): declares a mesh or a texture from the descriptor at `desc`. Returns its handle, 0
-/// when refused.
+/// when refused. Not in the proof: a mesh is its row, and a texture is imported.
 pub fn asset_declare(_state: &mut PassesState, _kind: u32, _desc: *const u8) -> u32 {
     0
 }
 
-/// `mesh_alloc` (class A1): room for a mesh's vertex and index bytes in the given vertex layout. Returns where the
-/// decoder writes them, or null.
+/// `mesh_alloc` (class A1): room for the vertex and index bytes of mesh row `mesh` (its handle) in vertex layout
+/// `layout` (`render_abi`'s `mesh_vertex_layout`). Returns where the host writes them, the vertex bytes first and
+/// the index bytes from the next 4-byte boundary, or null when refused ([`geometry`]).
 pub fn mesh_alloc(
-    _state: &mut PassesState,
-    _vertex_bytes: u32,
-    _index_bytes: u32,
-    _layout: u32,
+    state: &mut PassesState,
+    mesh: u32,
+    vertex_bytes: u32,
+    index_bytes: u32,
+    layout: u32,
 ) -> *mut u8 {
-    core::ptr::null_mut()
+    state
+        .geometry
+        .alloc(mesh, vertex_bytes, index_bytes, layout)
 }
 
-/// `mesh_commit` (class A2): uploads `mesh`'s bytes.
-pub fn mesh_commit<D: Device>(_state: &mut PassesState, _device: &mut D, _mesh: u32) {}
+/// `mesh_commit` (class A2): uploads `mesh`'s bytes and gives their room back. Until then, and after a refusal
+/// here, a frame that draws the mesh is not ready.
+pub fn mesh_commit<D: Device>(state: &mut PassesState, device: &mut D, mesh: u32) {
+    state.geometry.commit(device, mesh);
+}
 
 /// `texture_alloc` (class A2): a texture of the given size, format and mip count. Returns its handle, 0 when
-/// refused.
+/// refused. Not in the proof.
 pub fn texture_alloc<D: Device>(
     _state: &mut PassesState,
     _device: &mut D,
@@ -74,7 +145,7 @@ pub fn texture_alloc<D: Device>(
     0
 }
 
-/// `texture_write` (class A2): `data` into mip `mip` of `texture`.
+/// `texture_write` (class A2): `data` into mip `mip` of `texture`. Not in the proof.
 pub fn texture_write<D: Device>(
     _state: &mut PassesState,
     _device: &mut D,
@@ -84,20 +155,33 @@ pub fn texture_write<D: Device>(
 ) {
 }
 
-/// `shader_register` (class A1): one WGSL module, by name. Returns the shader's handle, 0 when refused.
-pub fn shader_register(_state: &mut PassesState, _name: &[u8], _source: &[u8]) -> u32 {
-    0
+/// `shader_register` (class A1): one WGSL module, by name. The proof has one, `caster`, whose text this replaces
+/// from the next pipeline on (every pipeline made of the text before is made again). Returns the shader's handle,
+/// 1, or 0 when refused: another name, text that is not UTF-8, or conditional lines that do not pair.
+pub fn shader_register(state: &mut PassesState, name: &[u8], source: &[u8]) -> u32 {
+    if name != shader::CASTER_NAME {
+        return 0;
+    }
+    u32::from(state.source.register(source))
 }
 
-/// `shader_layout` (class A0): `shader`'s uniform name to offset table into `out`. Returns the bytes written.
+/// `shader_layout` (class A0): `shader`'s uniform name to offset table into `out`. Returns the bytes written. Not
+/// in the proof: the caster shader's uniforms are `render_abi`'s `gpu` structs.
 pub fn shader_layout(_state: &mut PassesState, _shader: u32, _out: &mut [u8]) -> u32 {
     0
 }
 
-/// `pipeline_request` (class A1): asks for the `count` pipeline keys at `keys` (the warm-up set).
-pub fn pipeline_request(_state: &mut PassesState, _keys: *const u8, _count: u32) {}
+/// `pipeline_request` (class A1): asks for the pipeline keys in `keys` (the warm-up set), each four bytes, a
+/// little-endian `u32` of `render_abi`'s `caster_key` bits. The device is asked at the next `execute` or
+/// `execute_seam`. A key that no draw can have is left out.
+pub fn pipeline_request(state: &mut PassesState, keys: &[u8]) {
+    for key in keys.as_chunks::<4>().0 {
+        state.cascades.want(u32::from_le_bytes(*key));
+    }
+}
 
-/// `pipeline_stats` (class A0): the address of three `u32` counters, pipelines pending, done and failed, or null.
-pub fn pipeline_stats(_state: &mut PassesState) -> *const u32 {
-    core::ptr::null()
+/// `pipeline_stats` (class A0): the address of three `u32` counters, pipelines pending, done and failed, as the
+/// last `execute` or `execute_seam` found them.
+pub fn pipeline_stats(state: &mut PassesState) -> *const u32 {
+    state.cascades.stats().as_ptr()
 }

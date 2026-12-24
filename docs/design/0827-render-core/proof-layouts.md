@@ -15,6 +15,10 @@ needs, so task P2 transcribes it into `render-abi` and no later task designs a l
   changed are marked **(rev 2)**. It only **adds**: three columns after their tables' last ones and three flag bits
   (listed in section 9, item 18), so every offset and every bit of revision 1 is where it was. `ABI_VERSION` is
   `0xa7e73eb5`. The rest of what it marks is rules written down, which revision 1 left to the reader.
+- **Revision 3** (2026-12-24, task P7b; rulings R48 to R51, the cascade pass) is made: places it changed are marked
+  **(rev 3)**. It only **adds** (listed in section 9, item 23): one column after the cascade view's last, one field
+  after the summary's last, flag bits above the ones there were, a flag set, constants, and the GPU-side structs of
+  section 6, so every offset and every bit of revision 2 is where it was. `ABI_VERSION` is `0xb127c2e8`.
 - **Unused in the proof** means declared, zero, and not read: it holds the column's place for stage (b).
 - Types: `u8 u16 u32 u64 f32 f64`. A handle is a `u32` (22-bit index, 10-bit generation; 0 is null). Matrices are 16
   `f32`, column-major, translation at `[12..14]`, left-handed, +Y up, +Z forward, relative to the render origin.
@@ -146,7 +150,7 @@ Mesh, 96 B. Written when a mesh is created or its geometry changes.
 | Column | Type | Notes |
 |---|---|---|
 | `flags` | u16 | `live`, `has_cpu_copy`, `skinned` |
-| `vertex_layout` | u16 | index into the generated layout table; the proof has two: position only, and position with one UV set |
+| `vertex_layout` | u16 | index into the generated layout table; the proof has two: position only, and position with one UV set. **(rev 3)** Four, one interleaved `f32` buffer each: 0 position (12 B a vertex), 1 position and UV (20 B), 2 position and normal (24 B), 3 position, normal and UV (32 B); constants `MESH_VERTEX_LAYOUT_POSITION`, `_POSITION_UV`, `_POSITION_NORMAL`, `_POSITION_NORMAL_UV`. 0 and 1 mean what they did. The geometry itself goes through `mesh_alloc(mesh, vertex_bytes, index_bytes, layout)` and `mesh_commit(mesh)`: the vertex bytes, then the index bytes from the next 4-byte boundary |
 | `index_format` | u8 | 0: 16-bit, 1: 32-bit; constants `MESH_INDEX_FORMAT_U16`, `MESH_INDEX_FORMAT_U32` **(rev 1)** |
 | `residency` | u8 | unused in the proof |
 | `vertex_count`, `index_count` | u32, u32 | |
@@ -168,9 +172,9 @@ The design's header is 160 B; the proof reads only what a caster pass needs. The
 | Column | Type | Notes |
 |---|---|---|
 | `surface` | u8 | 0 opaque, 1 cutout, 2 transmissive, 3 transparent (ADR 0779); constants `MATERIAL_SURFACE_OPAQUE`, `_CUTOUT`, `_TRANSMISSIVE`, `_TRANSPARENT` **(rev 1)** |
-| `flags` | u8 | `double_sided`, `depth_prepass`, `shadow_moves`, `casts` |
+| `flags` | u8 | `double_sided`, `depth_prepass`, `shadow_moves`, `casts`; **(rev 3)** `alpha_clamp_u` (bit 4), `alpha_clamp_v` (bit 5): the alpha texture clamps along that axis where it otherwise repeats; `alpha_nearest` (bit 6): it is sampled without filtering where it is otherwise trilinear |
 | `alpha_cutoff` | f32 | cutout only |
-| `alpha_texture` | u32 | `TextureId` of the texture whose alpha is tested; 0: none **(rev)** |
+| `alpha_texture` | u32 | `TextureId` of the texture whose alpha is tested; 0: none **(rev)**. **(rev 3)** The cascade pass samples the texture the host imported into slot `IMPORT_SLOT_ALPHA_FIRST` (64) + `alpha_texture` − 1 (`seam_texture_import`) |
 | `alpha_uv` | f32×4 | scale xy, offset xy **(rev)** |
 | `version` | u32 | bumped by TypeScript on any change |
 | the design's remaining header | | unused in the proof |
@@ -279,13 +283,14 @@ and the cascade cache):
 | `light` | u32 | the list index today's cascade keys use |
 | `layer` | u8 | the texture array layer |
 | `plane_count` | u8 | at most 16. Hot, read with `planes` by the `cascades` loop **(rev 1)** |
-| `flags` | u16 | `cached` (still casters are kept between frames), `reverse_z` |
+| `flags` | u16 | `cached` (still casters are kept between frames), `reverse_z`; **(rev 3)** `depth_clamp` (bit 2): the generator clamps depth, so the fragment stage writes the depth; `flip_y` (bit 3): the map is drawn upside down, as Babylon draws a render target on WebGPU (clip-space y negated, which also turns the winding) |
 | `map_size` | u16 | |
 | `texture_slot` | u16 | the imported texture's slot (architecture §3.2) **(rev)** |
 | `view_projection` | f32×16 | the cascade's transform matrix |
 | `planes` | f32×64 | 16 planes of four floats, pointing inwards (`casterCulling.ts`) |
 | `caster_size` | f32×4 | x, y, z, threshold: the small-caster rule |
-| `depth_bias`, `normal_bias`, `min_z`, `max_z` | f32×4 | **(rev)** |
+| `depth_bias`, `normal_bias`, `min_z`, `max_z` | f32×4 | **(rev)**. **(rev 3)** As the generator's shader reads them: `depth_bias` and `normal_bias` are its `biasAndScaleSM` x and y; `min_z`, `max_z` its `depthValuesSM` (the pass divides by `min_z + max_z`) |
+| `light_dir` | f32×4 | **(rev 3) added, after the last column of revision 2.** The direction the light travels (the generator's `lightDataSM` xyz); w unused. The normal bias is along it |
 
 ### 2.8 `FrameSettings`, `Capacities` and `CoreConfig` (records)
 
@@ -321,7 +326,8 @@ All of it lives in the frame arena or in scratch reserved by `frame_begin`. `pla
 
 `frame, flags (memory_refused, full_resync_done), view_count, pass_count, range_count, instance_count, caster_count,
 moved_count, draw_calls, triangles: u32`; then the addresses, each `u32`: `ranges_ptr, inst_world_ptr, inst_prev_ptr,
-inst_fade_ptr, inst_st_ptr, inst_row_ptr, casters_ptr, moved_ptr`; then `stage_us: u32×6` (3.4).
+inst_fade_ptr, inst_st_ptr, inst_row_ptr, casters_ptr, moved_ptr`; then `stage_us: u32×6` (3.4); then **(rev 3)**
+`pass_us: u32`, the passes' part of `plan` (the six stage timers were full).
 
 ### 3.2 Pass ranges and instance streams
 
@@ -523,6 +529,24 @@ Fixed at the second revision (wave 6). Provisional shapes, WGSL rules (std140 fo
 - A caster's instance: one `mat4x4f` (64 B), read from a storage buffer by instance index.
 - The cutout variant adds `alpha: vec4f` (cutoff, three reserved) and `uv: vec4f` (scale, offset).
 
+**(rev 3) As built** (`render_abi::tables::gpu`, `native/render/shaders/caster.wgsl`):
+
+- `CascadeUniforms` (96 B, group 0, one a cascade view at a 256-byte step of one buffer): `view_projection: mat4x4f`,
+  `light: vec4f` (the direction the light travels; w: 1, or −1 for a `flip_y` view), `bias: vec4f` (depth bias,
+  normal bias, min z, min z + max z).
+- `CasterMaterial` (32 B, group 1, one a material row): `alpha: vec4f` (cutoff, three reserved), `uv: vec4f`
+  (scale, offset); with the alpha texture and its sampler in the cutout variant.
+- Group 2: the frame's `inst_world` (64 B an instance) and `inst_fade` (4 B) streams as two read-only storage
+  buffers, read by instance index; a draw's first instance is its range's `first` less the frame's first cascade
+  instance.
+- **The caster key** (`CASTER_KEY`, a flag set): `normal`, `uv` (the mesh's layout), `clamp`, `flip_y` (the view),
+  `cutout`, `double_sided` (the material), `fade` (the batch), `mirrored` (every instance of the range has a
+  negative determinant), `split` (the range has both kinds: it is drawn twice, each draw leaving out the other
+  kind). One pipeline a key; `pipeline_request` takes keys.
+- **Seams** (`execute_seam`): `SEAM_CASCADES_BEFORE` (0) draws the `still` and `all` passes, clearing each layer to
+  1; `SEAM_CASCADES_AFTER` (1) draws the `moving` ones over what the layer holds. Both answer `STATUS_NOT_READY`
+  (8), having drawn nothing, until every pipeline, mesh and texture the frame's cascade draws need is there.
+
 ## 7. Ids
 
 **Ruling R34 (2026-12-23) changes this section and every size above.** One of a thing is a `wire_record!` (a
@@ -573,7 +597,7 @@ one address a column of the table's `columns` (a row table's first two are `dirt
   | 6 view inputs **(rev 1)** | list | 8 | 8 (was 11) | 5 |
   | 7 view | row | 248 | 251 | 18 |
   | 8 pass | row | 14 | 17 | 9 |
-  | 9 cascade view | row | 364 | 367 | 15 |
+  | 9 cascade view **(rev 3)** | row | 380 (was 364: `light_dir`) | 383 | 16 |
   | 10 pass range **(rev 1)** | list | 16 | 16 (was 19) | 5 |
   | 11 caster **(rev 1)** | list | 48 | 48 (was 51) | 8 |
   | 12 moved **(rev 1)** | list | 4 | 4 (was 7) | 1 |
@@ -658,3 +682,20 @@ one address a column of the table's `columns` (a row table's first two are `dirt
     record (section 4); §5.1 names no such check.
 22. **(rev 2) Not in the tables yet:** the static blocks' meshes (`staticBlocks.ts`), the cluster instances, crowds
     and HLOD proxies have no rows; the adapter draws them as today.
+23. **(rev 3) What revision 3 added**, all after what revision 2 had:
+
+    | Where | Addition | Type | Writer | Read by |
+    |---|---|---|---|---|
+    | 9 cascade view | column `light_dir` (index 15) | f32×4 | TypeScript | the cascade pass (P7b) |
+    | 9 cascade view | flags `depth_clamp` (bit 2), `flip_y` (bit 3) | | TypeScript | the cascade pass |
+    | 5 material | flags `alpha_clamp_u` (bit 4), `alpha_clamp_v` (bit 5), `alpha_nearest` (bit 6) | | TypeScript | the cascade pass |
+    | `PlanSummary` | field `pass_us` (offset 68; the record is 72 B) | u32 | the core | the host |
+    | flag sets | `CASTER_KEY` (nine bits; section 6) | u32 | | `pipeline_request`, the cascade pass |
+    | constants | `MESH_VERTEX_LAYOUT_*` (0 to 3), `SEAM_CASCADES_BEFORE`/`_AFTER` (0, 1), `PASS_NAME_CASCADES_BEFORE`/`_AFTER` (1, 2: the `PassTime` record's pass), `STATUS_NOT_READY` (8), `IMPORT_SLOT_ALPHA_FIRST` (64) | | | |
+    | GPU side | `CascadeUniforms` (96 B), `CasterMaterial` (32 B) | | the core | `caster.wgsl` |
+
+24. **(rev 3) `mesh_alloc` takes the mesh and its layout** (`mesh_alloc(mesh, vertex_bytes, index_bytes, layout)`),
+    where `api-and-models.md` gave it the two sizes: without the mesh nothing says whose bytes a block is until
+    `mesh_commit`, and two meshes allocated before either commit could not be told apart.
+25. **(rev 3) A status for "not yet"**: `STATUS_NOT_READY` (8) is not an error and writes no error record; it is
+    how the host learns that it draws the cascades itself this frame (R49).
