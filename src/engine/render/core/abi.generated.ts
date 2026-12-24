@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x719224ef;
+export const ABI_VERSION = 0xe2c2ce8a;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -174,6 +174,48 @@ export const TABLE_MOVED = 12;
 /** The instance streams' id. */
 export const TABLE_INSTANCE = 13;
 
+/** A pass of a view's drawn instances. */
+export const PASS_KIND_VIEW = 0;
+
+/** A pass of every instance that casts, at its caster level. */
+export const PASS_KIND_CASTERS = 1;
+
+/** A cascade pass. */
+export const PASS_KIND_CASCADE = 2;
+
+/** A camera view. */
+export const VIEW_KIND_CAMERA = 0;
+
+/** A texture view. */
+export const VIEW_KIND_TEXTURE = 1;
+
+/** A scene view. */
+export const VIEW_KIND_SCENE = 2;
+
+/** A preview view. */
+export const VIEW_KIND_PREVIEW = 3;
+
+/** A probe view. */
+export const VIEW_KIND_PROBE = 4;
+
+/** The worker packet's magic (`PacketHeader.magic`). */
+export const PACKET_MAGIC = 1297240139;
+
+/** A drawable's `vis_slot` with no visibility slot: always drawn at level 0. */
+export const VIS_SLOT_NONE = 4294967295;
+
+/** A view input's `levels`: culled by LOD. */
+export const LEVEL_CULLED = 255;
+
+/** A view input's `fade_levels`: no outgoing level. */
+export const FADE_NONE = 255;
+
+/** A view input's `caster_levels`: the instance does not cast. */
+export const CASTER_NONE = 255;
+
+/** A drawable's `level_batch` entry: no such LOD level. */
+export const BATCH_NONE = 0;
+
 /** Bits of `Drawable.flags` (`api-and-models.md` section 3.3, `proof-layouts.md` section 2.1). */
 export const DRAWABLE_FLAGS = {
   /** The row holds a drawable. */
@@ -224,6 +266,96 @@ export const PLAN_FLAGS = {
   MEMORY_REFUSED: 0x1,
   /** This plan treated every live row as written, as `frame_flags::FULL_RESYNC` asked. */
   FULL_RESYNC_DONE: 0x2,
+} as const;
+
+/** Bits of `Batch.flags` (`proof-layouts.md` section 2.2). */
+export const BATCH_FLAGS = {
+  /** The row holds a batch. */
+  LIVE: 0x1,
+  /** Drawn instanced (thin instances). */
+  THIN: 0x2,
+  /** Its instances cast shadows. */
+  CAST_SHADOW: 0x4,
+  /** Its instances receive shadows. */
+  RECEIVE_SHADOW: 0x8,
+  /** Has a crossfade (its instances carry `inst_fade`). */
+  FADE: 0x10,
+  /** Has a lightmap (its instances carry `inst_st`). */
+  LIGHTMAP: 0x20,
+  /** The cluster-mesh variant. */
+  CLUSTERED: 0x40,
+  /** The GPU-culled passes may test it. */
+  GPU_CULLED: 0x80,
+} as const;
+
+/** Bits of `Mesh.flags` (`proof-layouts.md` section 2.3). */
+export const MESH_FLAGS = {
+  /** The row holds a mesh. */
+  LIVE: 0x1,
+  /** The mesh keeps a CPU copy of its geometry. */
+  HAS_CPU_COPY: 0x2,
+  /** The mesh is skinned. */
+  SKINNED: 0x4,
+} as const;
+
+/** Bits of `Submesh.flags` (`proof-layouts.md` section 2.3). The spec names the column but no bits. */
+export const SUBMESH_FLAGS = {
+} as const;
+
+/** Bits of `Material.flags` (`proof-layouts.md` section 2.4). */
+export const MATERIAL_FLAGS = {
+  /** Drawn from both sides. */
+  DOUBLE_SIDED: 0x1,
+  /** Has a depth prepass. */
+  DEPTH_PREPASS: 0x2,
+  /** Its silhouette moves, so it is always a moving caster. */
+  SHADOW_MOVES: 0x4,
+  /** Casts shadows. */
+  CASTS: 0x8,
+} as const;
+
+/** Bits of `View.flags` (`proof-layouts.md` section 2.5). */
+export const VIEW_FLAGS = {
+  /** The main view. */
+  MAIN: 0x1,
+  /** This view's inputs carry `caster_levels`. */
+  CASTERS: 0x2,
+} as const;
+
+/** Bits of `Pass.flags` (`proof-layouts.md` section 2.6). */
+export const PASS_FLAGS = {
+  /** The cluster-mesh variant of a cascade pass. */
+  CLUSTERS: 0x1,
+  /** Leaves out instances kept but not seen. */
+  SEEN_ONLY: 0x2,
+} as const;
+
+/** Bits of `CascadeView.flags` (`proof-layouts.md` section 2.7). */
+export const CASCADE_FLAGS = {
+  /** Still casters are kept between frames. */
+  CACHED: 0x1,
+  /** Reverse-Z depth. */
+  REVERSE_Z: 0x2,
+} as const;
+
+/** Bits of `PassRange.flags` (`proof-layouts.md` section 3.2). */
+export const RANGE_FLAGS = {
+  /** The range's instances or their values differ from last frame, so the adapter uploads. */
+  CHANGED: 0x1,
+} as const;
+
+/** Bits of `Caster.flags` (`proof-layouts.md` section 3.3). */
+export const CASTER_FLAGS = {
+  /** Moved this frame (in the log with TRANSFORM). */
+  MOVED: 0x1,
+  /** Moved within `settle_frames`, skinned, fading or `shadow_moves`. */
+  MOVING: 0x2,
+  /** Negative determinant. */
+  MIRRORED: 0x4,
+  /** Hidden. */
+  HIDDEN: 0x8,
+  /** Has a cutout. */
+  CUTOUT: 0x10,
 } as const;
 
 /**
@@ -335,75 +467,154 @@ export const PLAN_SUMMARY = {
   },
 } as const;
 
-/** P2-L1: `PacketHeader` (kind 4), the worker packet's header. proof-layouts.md 5. */
+/** `PacketHeader` (kind 4): the worker packet's header (`proof-layouts.md` section 5). Payload 24 B. */
 export const PACKET_HEADER = {
   opcode: 0x2004,
   version: 1,
-  stride: 4,
+  stride: 28,
   fields: {
+    /** `0x4D52504B`, `PACKET_MAGIC`. */
+    magic: { offset: 4, type: "u32", lanes: 1 },
+    /** The ABI version the packet was packed for. */
+    abiVersion: { offset: 8, type: "u32", lanes: 1 },
+    /** The frame number. */
+    frame: { offset: 12, type: "u32", lanes: 1 },
+    /** Bits of `frame_flags`: `FULL_RESYNC`. */
+    flags: { offset: 16, type: "u32", lanes: 1 },
+    /** Sections that follow. */
+    sectionCount: { offset: 20, type: "u16", lanes: 1 },
+    /** Reserved. */
+    reserved: { offset: 22, type: "u16", lanes: 1 },
+    /** The packet's length in bytes, header included. */
+    byteLength: { offset: 24, type: "u32", lanes: 1 },
   },
 } as const;
 
-/** P2-L1: `PacketSection` (kind 5), one table's written rows in a packet. proof-layouts.md 5. */
+/**
+ * `PacketSection` (kind 5): one table's written rows in a packet (`proof-layouts.md` section 5). The row indices,
+ * the dirty bytes and the columns follow the header as variable data.
+ */
 export const PACKET_SECTION = {
   opcode: 0x2005,
   version: 1,
-  stride: 4,
+  stride: 20,
   fields: {
+    /** The table's id. */
+    table: { offset: 4, type: "u32", lanes: 1 },
+    /** Written rows in the section. */
+    rows: { offset: 8, type: "u32", lanes: 1 },
+    /** Bit `i`: column `i` of the table follows. */
+    columnMask: { offset: 12, type: "u32", lanes: 1 },
+    /** The section's length in bytes, header included. */
+    byteLength: { offset: 16, type: "u32", lanes: 1 },
   },
 } as const;
 
-/** P2-L1: `PassTime` (kind 6), a ring record. proof-layouts.md 4. */
+/** `PassTime` (kind 6): a ring record of one pass's GPU time (`proof-layouts.md` section 4). */
 export const PASS_TIME = {
   opcode: 0x2006,
   version: 1,
-  stride: 4,
+  stride: 16,
   fields: {
+    /** The pass's name, as a text id. */
+    passName: { offset: 4, type: "u32", lanes: 1 },
+    /** Microseconds. */
+    micros: { offset: 8, type: "u32", lanes: 1 },
+    /** The frame number. */
+    frame: { offset: 12, type: "u32", lanes: 1 },
   },
 } as const;
 
-/** P2-L1: `PipelineDone` (kind 7), a ring record. proof-layouts.md 4. */
+/** `PipelineDone` (kind 7): a ring record of a pipeline's compile (`proof-layouts.md` section 4). */
 export const PIPELINE_DONE = {
   opcode: 0x2007,
   version: 1,
-  stride: 4,
+  stride: 16,
   fields: {
+    /** The pipeline's key, hashed. */
+    keyHash: { offset: 4, type: "u32", lanes: 1 },
+    /** A status code (`STATUS_*`). */
+    status: { offset: 8, type: "u32", lanes: 1 },
+    /** Microseconds. */
+    micros: { offset: 12, type: "u32", lanes: 1 },
   },
 } as const;
 
-/** P2-L1: `FrameDone` (kind 8), a ring record. proof-layouts.md 4. */
+/** `FrameDone` (kind 8): a ring record of a frame's GPU time (`proof-layouts.md` section 4). */
 export const FRAME_DONE = {
   opcode: 0x2008,
   version: 1,
-  stride: 4,
+  stride: 12,
   fields: {
+    /** The frame number. */
+    frame: { offset: 4, type: "u32", lanes: 1 },
+    /** Microseconds of GPU time. */
+    gpuMicros: { offset: 8, type: "u32", lanes: 1 },
   },
 } as const;
 
-/** P2-L1: `Counters` (kind 9), a ring record. proof-layouts.md 4. */
+/** `Counters` (kind 9): a ring record of counter values (`proof-layouts.md` section 4). */
 export const COUNTERS = {
   opcode: 0x2009,
   version: 1,
-  stride: 4,
+  stride: 44,
   fields: {
+    /** The frame number. */
+    frame: { offset: 4, type: "u32", lanes: 1 },
+    /** Which counter set the values are. */
+    kind: { offset: 8, type: "u32", lanes: 1 },
+    /** The values. */
+    values: { offset: 12, type: "u32", lanes: 8 },
   },
 } as const;
 
-/** P2-L1: `Error` (kind 10), a ring record. proof-layouts.md 4. */
+/** `Error` (kind 10): a ring record of an error (`proof-layouts.md` section 4). */
 export const ERROR = {
   opcode: 0x200a,
   version: 1,
-  stride: 4,
+  stride: 16,
   fields: {
+    /** Severity. */
+    severity: { offset: 4, type: "u8", lanes: 1 },
+    /** The error's code. */
+    code: { offset: 6, type: "u16", lanes: 1 },
+    /** A text id. */
+    textId: { offset: 8, type: "u32", lanes: 1 },
+    /** One argument. */
+    arg: { offset: 12, type: "u32", lanes: 1 },
   },
 } as const;
 
-/** P2-L1: `Diagnostics` (kind 11), the counters the host reads. proof-layouts.md 4. */
+/** `Diagnostics` (kind 11): the counters the host reads (`proof-layouts.md` section 4). Payload 128 B. */
 export const DIAGNOSTICS = {
   opcode: 0x200b,
   version: 1,
-  stride: 4,
+  stride: 132,
   fields: {
+    /** Writes to stale handles. */
+    staleWrites: { offset: 4, type: "u32", lanes: 1 },
+    /** Creates refused. */
+    createRefused: { offset: 8, type: "u32", lanes: 1 },
+    /** Log overflows. */
+    logOverflows: { offset: 12, type: "u32", lanes: 1 },
+    /** Bytes in use. */
+    memoryBytes: { offset: 16, type: "u32", lanes: 1 },
+    /** Grows of the memory. */
+    growCount: { offset: 20, type: "u32", lanes: 1 },
+    /** Live rows, one entry for each of eight tables (the spec does not say which). */
+    rowsLive: { offset: 24, type: "u32", lanes: 8 },
+    /** Pipelines waiting to compile. */
+    pipelinesPending: { offset: 56, type: "u32", lanes: 1 },
+    /** Pipelines compiled. */
+    pipelinesDone: { offset: 60, type: "u32", lanes: 1 },
+    /** Pipelines that failed. */
+    pipelinesFailed: { offset: 64, type: "u32", lanes: 1 },
+    /** Results the ring lost. */
+    resultsLost: { offset: 68, type: "u32", lanes: 1 },
+    /** Errors the ring lost. */
+    errorsLost: { offset: 72, type: "u32", lanes: 1 },
+    /** Reserved, to 128 B. */
+    reserved: { offset: 76, type: "u32", lanes: 14 },
   },
 } as const;
 
@@ -532,7 +743,7 @@ export const DRAWABLE = {
   check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 37008, 41008, 45008, 49008, 53008, 54016, 58016, 62016, 70016, 74016, 106048, 170048, 234048, 238048, 242048, 244048, 248048, 252048, 253056, 317056, 321056, 325056, 329056, 333056], bytes: 337056 },
 } as const;
 
-/** P2-L1: the batch table (id 2): one row for each distinct draw today's `MeshBatches` makes. proof-layouts.md 2.2. */
+/** The batch table (id 2): one row for each distinct draw today's `MeshBatches` makes (`proof-layouts.md` 2.2). */
 export const BATCH = {
   name: "Batch",
   id: 2,
@@ -546,17 +757,32 @@ export const BATCH = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `batch_flags`: live, thin, castShadow, receiveShadow, fade, lightmap, clustered, gpuCulled. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    /** `MeshId` of this batch's mesh (a LOD level's own mesh). */
+    { name: "mesh", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** `MaterialId` (table 5); the proof reads its cutout state. */
+    { name: "material", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** First primitive of the batch in the submesh table (table 4). */
+    { name: "submeshFirst", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Primitives of the batch in the submesh table. */
+    { name: "submeshCount", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    flags: 2,
+    mesh: 3,
+    material: 4,
+    submeshFirst: 5,
+    submeshCount: 6,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008, 17008], bytes: 19008 },
 } as const;
 
-/** P2-L1: the mesh table (id 3), 96 B a row. proof-layouts.md 2.3. */
+/** The mesh table (id 3): written when a mesh is created or its geometry changes (`proof-layouts.md` 2.3). */
 export const MESH = {
   name: "Mesh",
   id: 3,
@@ -570,17 +796,59 @@ export const MESH = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `mesh_flags`: live, hasCpuCopy, skinned. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Index into the generated vertex-layout table: position only, or position with one UV set. */
+    { name: "vertexLayout", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** 0: 16-bit indices, 1: 32-bit. */
+    { name: "indexFormat", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Residency. Unused in the proof. */
+    { name: "residency", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Vertices in the vertex buffer. */
+    { name: "vertexCount", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Indices in the index buffer. */
+    { name: "indexCount", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Min xyz, max xyz, in model space. */
+    { name: "localBounds", scalar: "f32", lanes: 6, stride: 24, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** First submesh of the mesh (table 4). */
+    { name: "submeshFirst", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Submeshes of the mesh. */
+    { name: "submeshCount", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** LOD level data. Unused in the proof. */
+    { name: "lodLevel", scalar: "u32", lanes: 8, stride: 32, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Core-private GPU vertex buffer id; 0 until uploaded. */
+    { name: "gpuVertex", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "cold", group: null, loops: [] },
+    /** Core-private GPU index buffer id; 0 until uploaded. */
+    { name: "gpuIndex", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "cold", group: null, loops: [] },
+    /** Offset of the CPU copy. Unused in the proof. */
+    { name: "cpuGeomOffset", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Length of the CPU copy. Unused in the proof. */
+    { name: "cpuGeomLen", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    flags: 2,
+    vertexLayout: 3,
+    indexFormat: 4,
+    residency: 5,
+    vertexCount: 6,
+    indexCount: 7,
+    localBounds: 8,
+    submeshFirst: 9,
+    submeshCount: 10,
+    lodLevel: 11,
+    gpuVertex: 12,
+    gpuIndex: 13,
+    cpuGeomOffset: 14,
+    cpuGeomLen: 15,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 7008, 8016, 9024, 13024, 17024, 41024, 45024, 47024, 79024, 83024, 87024, 91024], bytes: 95024 },
 } as const;
 
-/** P2-L1: the submesh table (id 4), 12 B a row. proof-layouts.md 2.3. */
+/** The submesh table (id 4), written with its mesh (`proof-layouts.md` 2.3). */
 export const SUBMESH = {
   name: "Submesh",
   id: 4,
@@ -594,17 +862,29 @@ export const SUBMESH = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** First index of the primitive. */
+    { name: "indexStart", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Indices of the primitive. */
+    { name: "indexCount", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** The material slot the primitive draws with. */
+    { name: "materialSlot", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Bit set of `submesh_flags`. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    indexStart: 2,
+    indexCount: 3,
+    materialSlot: 4,
+    flags: 5,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 11008, 13008], bytes: 15008 },
 } as const;
 
-/** P2-L1: the material table (id 5), the proof's subset. proof-layouts.md 2.4. */
+/** The material table (id 5), the proof's subset (`proof-layouts.md` 2.4). */
 export const MATERIAL = {
   name: "Material",
   id: 5,
@@ -618,19 +898,37 @@ export const MATERIAL = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** 0 opaque, 1 cutout, 2 transmissive, 3 transparent (ADR 0779). */
+    { name: "surface", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Bit set of `material_flags`: doubleSided, depthPrepass, shadowMoves, casts. */
+    { name: "flags", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Alpha cutoff; cutout only. */
+    { name: "alphaCutoff", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** `TextureId` of the texture whose alpha is tested; 0: none. */
+    { name: "alphaTexture", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Scale xy, offset xy of the alpha texture. */
+    { name: "alphaUv", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Bumped by TypeScript on any change. */
+    { name: "version", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    surface: 2,
+    flags: 3,
+    alphaCutoff: 4,
+    alphaTexture: 5,
+    alphaUv: 6,
+    version: 7,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 9024, 13024, 29024], bytes: 33024 },
 } as const;
 
 /**
- * P2-L1: the view inputs (id 6): one row a visibility slot, capacity `vis_slots` times views. proof-layouts.md 2.5
- * ("View inputs"): `levels`, `hidden`, `fade_levels`, `caster_levels`, `fade`.
+ * The view inputs (id 6): one row a visibility slot a view, capacity `vis_slots` times views. TypeScript fills
+ * them from the visibility service's answer; the core only reads them (`proof-layouts.md` 2.5).
  */
 export const VIEW_INPUTS = {
   name: "ViewInputs",
@@ -645,17 +943,35 @@ export const VIEW_INPUTS = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** The LOD level to draw; 255: culled by LOD. */
+    { name: "levels", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    /** 0 seen; 1 off screen; 2 occluded. */
+    { name: "hidden", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    /** The outgoing level while a crossfade runs; 255: none. */
+    { name: "fadeLevels", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    /** The level to cast with; 255: does not cast. Only for a view with the `casters` flag. */
+    { name: "casterLevels", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["casters"] },
+    /** The crossfade's progress. */
+    { name: "fade", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    levels: 2,
+    hidden: 3,
+    fadeLevels: 4,
+    casterLevels: 5,
+    fade: 6,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 6032, 7040], bytes: 11040 },
 } as const;
 
-/** P2-L1: the view table (id 7), written by TypeScript (R34: a table, not a record). proof-layouts.md 2.5 (`ViewRow`). */
+/**
+ * The view table (id 7), written by TypeScript (R34: a table, not a record). One row a planned view (`ViewRow`,
+ * `proof-layouts.md` 2.5).
+ */
 export const VIEW = {
   name: "View",
   id: 7,
@@ -669,17 +985,65 @@ export const VIEW = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** The view's id. */
+    { name: "viewId", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** The adapter's view key, hashed. */
+    { name: "keyHash", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** 0 camera, 1 texture, 2 scene view, 3 preview, 4 probe. */
+    { name: "kind", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** Cascades the view has. */
+    { name: "cascadeCount", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** Bit set of `view_flags`: main, casters. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** Drawn width. */
+    { name: "width", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** Drawn height. */
+    { name: "height", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** Dynamic resolution scale. */
+    { name: "drScale", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** Near plane distance. */
+    { name: "near", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** Far plane distance. */
+    { name: "far", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** Vertical field of view. */
+    { name: "fovY", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** Jitter, x and y. */
+    { name: "jitter", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
+    /** The view's projection times view, depth 0 to 1. */
+    { name: "viewProjection", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["cull"] },
+    /** Six planes of four floats: near, far, left, right, bottom, top; a point is inside where the value is at least 0. */
+    { name: "planes", scalar: "f32", lanes: 24, stride: 96, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["cull"] },
+    /** Draw calls per queue. Written by the core. */
+    { name: "drawsPerQueue", scalar: "u32", lanes: 8, stride: 32, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["views"] },
+    /** Draws per LOD level. Unused in the proof. */
+    { name: "lodCounts", scalar: "u32", lanes: 4, stride: 16, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["views"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    viewId: 2,
+    keyHash: 3,
+    kind: 4,
+    cascadeCount: 5,
+    flags: 6,
+    width: 7,
+    height: 8,
+    drScale: 9,
+    near: 10,
+    far: 11,
+    fovY: 12,
+    jitter: 13,
+    viewProjection: 14,
+    planes: 15,
+    drawsPerQueue: 16,
+    lodCounts: 17,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 11008, 12016, 13024, 15024, 17024, 19024, 23024, 27024, 31024, 35024, 43024, 107024, 203024, 235024], bytes: 251024 },
 } as const;
 
-/** P2-L1: the pass table (id 8), written by TypeScript each frame. proof-layouts.md 2.6 (`PassRow`). */
+/** The pass table (id 8), written by TypeScript each frame: what lists to build (`proof-layouts.md` 2.6). */
 export const PASS = {
   name: "Pass",
   id: 8,
@@ -693,17 +1057,41 @@ export const PASS = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** 0 view, 1 casters, 2 cascade (`pass_kind` constants). */
+    { name: "kind", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    /** Cascade only: 0 all, 1 still, 2 moving. */
+    { name: "which", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    /** Bit set of `pass_flags`: clusters, seenOnly. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    /** Kinds 0 and 1: the view's row. Kind 2: the cascade view's row. */
+    { name: "view", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    /** The layers the pass draws, low 16. */
+    { name: "layerMaskLo", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    /** The layers the pass draws, high 16. */
+    { name: "layerMaskHi", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    /** The adapter's pass key, hashed, so the adapter matches ranges to its own passes. */
+    { name: "keyHash", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    kind: 2,
+    which: 3,
+    flags: 4,
+    view: 5,
+    layerMaskLo: 6,
+    layerMaskHi: 7,
+    keyHash: 8,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 7024, 9024, 11024, 13024], bytes: 17024 },
 } as const;
 
-/** P2-L1: the cascade view table (id 9), written by TypeScript. proof-layouts.md 2.7 (`CascadeView`). */
+/**
+ * The cascade view table (id 9), written by TypeScript from Babylon's generator and the cascade cache (`CascadeView`,
+ * `proof-layouts.md` 2.7).
+ */
 export const CASCADE_VIEW = {
   name: "CascadeView",
   id: 9,
@@ -717,19 +1105,58 @@ export const CASCADE_VIEW = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** The list index today's cascade keys use. */
+    { name: "light", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** The texture array layer. */
+    { name: "layer", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Planes in use, at most 16. */
+    { name: "planeCount", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Bit set of `cascade_flags`: cached, reverseZ. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Map size. */
+    { name: "mapSize", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** The imported texture's slot (architecture §3.2). */
+    { name: "textureSlot", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** The cascade's transform matrix. */
+    { name: "viewProjection", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["cascades"] },
+    /** 16 planes of four floats, pointing inwards. */
+    { name: "planes", scalar: "f32", lanes: 64, stride: 256, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["cascades"] },
+    /** x, y, z, threshold: the small-caster rule. */
+    { name: "casterSize", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["cascades"] },
+    /** Depth bias. */
+    { name: "depthBias", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Normal bias. */
+    { name: "normalBias", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Minimum depth. */
+    { name: "minZ", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Maximum depth. */
+    { name: "maxZ", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    light: 2,
+    layer: 3,
+    planeCount: 4,
+    flags: 5,
+    mapSize: 6,
+    textureSlot: 7,
+    viewProjection: 8,
+    planes: 9,
+    casterSize: 10,
+    depthBias: 11,
+    normalBias: 12,
+    minZ: 13,
+    maxZ: 14,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 8016, 9024, 11024, 13024, 15024, 79024, 335024, 351024, 355024, 359024, 363024], bytes: 367024 },
 } as const;
 
 /**
- * P2-L1: the pass range table (id 10), written by the core: sorted by pass, then batch row. proof-layouts.md 3.2
- * (`PassRange`).
+ * The pass range table (id 10), written by the core: sorted by pass, then by batch row (`PassRange`, `proof-layouts.md`
+ * 3.2).
  */
 export const PASS_RANGE = {
   name: "PassRange",
@@ -744,19 +1171,34 @@ export const PASS_RANGE = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** The pass's row. */
+    { name: "pass", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["upload"] },
+    /** Bit set of `range_flags`: changed. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["upload"] },
+    /** The batch's row. */
+    { name: "batch", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["upload"] },
+    /** First entry of the range in the instance streams. */
+    { name: "first", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["upload"] },
+    /** Entries of the range. */
+    { name: "count", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["upload"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    pass: 2,
+    flags: 3,
+    batch: 4,
+    first: 5,
+    count: 6,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 7008, 11008, 15008], bytes: 19008 },
 } as const;
 
 /**
- * P2-L1: the caster table (id 11), written by the core, one row a casting instance and submesh. proof-layouts.md 3.3
- * (`CasterRow`).
+ * The caster table (id 11), written by the core, one row a casting instance and submesh (`CasterRow`,
+ * `proof-layouts.md` 3.3).
  */
 export const CASTER = {
   name: "Caster",
@@ -771,17 +1213,41 @@ export const CASTER = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Stable while the drawable lives: the core assigns it, so nothing is matched by hash. */
+    { name: "casterId", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "cold", group: null, loops: [] },
+    /** The drawable row. */
+    { name: "drawable", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["casters"] },
+    /** The submesh. */
+    { name: "submesh", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: [] },
+    /** Bit set of `caster_flags`: moved, moving, mirrored, hidden, cutout. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["feed"] },
+    /** Index into the instance streams; its world matrix is `inst_world[instance]`. */
+    { name: "instance", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["feed"] },
+    /** World min xyz, max xyz. */
+    { name: "bounds", scalar: "f32", lanes: 6, stride: 24, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["cascades"] },
+    /** Bumped when the row's matrix or mesh changes. */
+    { name: "version", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "cold", group: null, loops: [] },
+    /** The batch's row (provisional). */
+    { name: "batch", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    casterId: 2,
+    drawable: 3,
+    submesh: 4,
+    flags: 5,
+    instance: 6,
+    bounds: 7,
+    version: 8,
+    batch: 9,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 11008, 13008, 15008, 19008, 43008, 47008], bytes: 51008 },
 } as const;
 
-/** P2-L1: the moved list (id 12): one `u32` column, the caster rows whose `moved` flag is set. proof-layouts.md 3.3. */
+/** The moved list (id 12): one `u32` column, the caster rows whose `moved` flag is set (`proof-layouts.md` 3.3). */
 export const MOVED = {
   name: "Moved",
   id: 12,
@@ -795,20 +1261,22 @@ export const MOVED = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** The caster rows whose `moved` flag is set. */
+    { name: "caster", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["feed"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    caster: 2,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008], bytes: 7008 },
 } as const;
 
 /**
- * P2-L1: the instance streams (id 13), written by the core; columns `inst_world`, `inst_prev`, `inst_fade`,
- * `inst_st`, `inst_row` (R34), with capacities `ranges`, `casters`, `casters`, `instances` as the plan says.
- * proof-layouts.md 3.2 ("Instance streams").
+ * The instance streams (id 13), written by the core, all ranges back to back (`proof-layouts.md` 3.2). The
+ * columns are the R34 streams.
  */
 export const INSTANCE = {
   name: "Instance",
@@ -823,14 +1291,29 @@ export const INSTANCE = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** The format Babylon's thin-instance matrix buffer takes. */
+    { name: "instWorld", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["upload"] },
+    /** The previous frame's matrix (`previousMatrix`). */
+    { name: "instPrev", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["upload"] },
+    /** The crossfade; only where the batch has `fade`. */
+    { name: "instFade", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["upload"] },
+    /** The lightmap rectangle; only where the batch has `lightmap`. */
+    { name: "instSt", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["upload"] },
+    /** The drawable's row: the caster feed's map, and picking. */
+    { name: "instRow", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["feed", "pick"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
     dirty: 0,
     gen: 1,
+    instWorld: 2,
+    instPrev: 3,
+    instFade: 4,
+    instSt: 5,
+    instRow: 6,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008], bytes: 3008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 67008, 131008, 135008, 151008], bytes: 155008 },
 } as const;
 
 /** Every table, in declaration order; a table's id is its `id`, which `table_column_ptr` takes. */

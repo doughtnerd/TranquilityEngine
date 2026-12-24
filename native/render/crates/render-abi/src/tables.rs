@@ -3,11 +3,10 @@
 //! opcode kind and is declared with `wire_record!`; the flag bits are `wire_flags!` modules. [`FAMILY`] lists them all,
 //! in declaration order, for the generator and for [`crate::ABI_VERSION`].
 //!
-//! **Worked examples (task P2): [`Drawable`], [`Capacities`], [`FrameSettings`] and [`PlanSummary`].** Every other
-//! table and record is a stub, tagged `P2-L1`: its place (id, opcode, name) is fixed and in [`FAMILY`], and it has no
-//! columns or fields yet. Task P2-L1 transcribes each from the section its stub names, column by column, in the
-//! examples' style (a doc line, the heat, the writer, the loops that read it, the dirty group, the alignment).
-//! Adding a column or field changes `ABI_VERSION`, which is the point.
+//! **Worked examples: [`Drawable`], [`Capacities`], [`FrameSettings`] and [`PlanSummary`].** The other tables and
+//! records were transcribed from `proof-layouts.md` by task P2-L1, in the examples' style (a doc line, the heat, the
+//! writer, the loops that read it, the dirty group, the alignment). Adding a column or field changes `ABI_VERSION`,
+//! which is the point.
 //!
 //! **Layout of a table**: the generated accessor (`Drawable::from_block`) and the TypeScript `makeViews` follow
 //! `myco_wire::columns` ("the layout rule"). Declaration order is memory order: keep the columns a loop reads together
@@ -81,10 +80,116 @@ wire_flags! {
     }
 }
 
-// P2-L1: the flag bits of the other tables, each a `wire_flags!` module listed in `FAMILY.flags` below:
-//   `batch_flags` (proof-layouts.md 2.2), `mesh_flags` (2.3), `submesh_flags` (2.3), `material_flags` (2.4),
-//   `view_flags` and `view_kind` (2.5), `pass_flags` and `pass_kind` (2.6), `cascade_flags` (2.7),
-//   `range_flags` (3.2), `caster_flags` (3.3).
+wire_flags! {
+    /// Bits of `Batch.flags` (`proof-layouts.md` section 2.2).
+    pub mod batch_flags: u16 {
+        /// The row holds a batch.
+        LIVE = 0;
+        /// Drawn instanced (thin instances).
+        THIN = 1;
+        /// Its instances cast shadows.
+        CAST_SHADOW = 2;
+        /// Its instances receive shadows.
+        RECEIVE_SHADOW = 3;
+        /// Has a crossfade (its instances carry `inst_fade`).
+        FADE = 4;
+        /// Has a lightmap (its instances carry `inst_st`).
+        LIGHTMAP = 5;
+        /// The cluster-mesh variant.
+        CLUSTERED = 6;
+        /// The GPU-culled passes may test it.
+        GPU_CULLED = 7;
+    }
+}
+
+wire_flags! {
+    /// Bits of `Mesh.flags` (`proof-layouts.md` section 2.3).
+    pub mod mesh_flags: u16 {
+        /// The row holds a mesh.
+        LIVE = 0;
+        /// The mesh keeps a CPU copy of its geometry.
+        HAS_CPU_COPY = 1;
+        /// The mesh is skinned.
+        SKINNED = 2;
+    }
+}
+
+wire_flags! {
+    /// Bits of `Submesh.flags` (`proof-layouts.md` section 2.3). The spec names the column but no bits.
+    pub mod submesh_flags: u16 {
+    }
+}
+
+wire_flags! {
+    /// Bits of `Material.flags` (`proof-layouts.md` section 2.4).
+    pub mod material_flags: u8 {
+        /// Drawn from both sides.
+        DOUBLE_SIDED = 0;
+        /// Has a depth prepass.
+        DEPTH_PREPASS = 1;
+        /// Its silhouette moves, so it is always a moving caster.
+        SHADOW_MOVES = 2;
+        /// Casts shadows.
+        CASTS = 3;
+    }
+}
+
+wire_flags! {
+    /// Bits of `View.flags` (`proof-layouts.md` section 2.5).
+    pub mod view_flags: u16 {
+        /// The main view.
+        MAIN = 0;
+        /// This view's inputs carry `caster_levels`.
+        CASTERS = 1;
+    }
+}
+
+wire_flags! {
+    /// Bits of `Pass.flags` (`proof-layouts.md` section 2.6).
+    pub mod pass_flags: u16 {
+        /// The cluster-mesh variant of a cascade pass.
+        CLUSTERS = 0;
+        /// Leaves out instances kept but not seen.
+        SEEN_ONLY = 1;
+    }
+}
+
+wire_flags! {
+    /// Bits of `CascadeView.flags` (`proof-layouts.md` section 2.7).
+    pub mod cascade_flags: u16 {
+        /// Still casters are kept between frames.
+        CACHED = 0;
+        /// Reverse-Z depth.
+        REVERSE_Z = 1;
+    }
+}
+
+wire_flags! {
+    /// Bits of `PassRange.flags` (`proof-layouts.md` section 3.2).
+    pub mod range_flags: u16 {
+        /// The range's instances or their values differ from last frame, so the adapter uploads.
+        CHANGED = 0;
+    }
+}
+
+wire_flags! {
+    /// Bits of `Caster.flags` (`proof-layouts.md` section 3.3).
+    pub mod caster_flags: u16 {
+        /// Moved this frame (in the log with TRANSFORM).
+        MOVED = 0;
+        /// Moved within `settle_frames`, skinned, fading or `shadow_moves`.
+        MOVING = 1;
+        /// Negative determinant.
+        MIRRORED = 2;
+        /// Hidden.
+        HIDDEN = 3;
+        /// Has a cutout.
+        CUTOUT = 4;
+    }
+}
+
+// P2-L1 question: `view_kind` and `pass_kind` (proof-layouts.md 2.5, 2.6) are enumerated values, not bits, so they are
+// constants in `CONSTS` rather than flag modules. `submesh_flags` has no bits in the spec: an empty set for now.
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Tables
@@ -156,84 +261,279 @@ wire_columns! {
     dirty_groups { TRANSFORM, MESH, MATERIAL, FLAGS, PARAMS }
 }
 
-// P2-L1: the tables below are stubs, each with the id, name and place fixed and its columns to come. Transcribe the
-// columns in the order the section lists them (declaration order is memory order), hot ones first, in `Drawable`'s
-// style. R34 names the writer of each table; a column that has a row count is a column, not a record.
+// Tables 2 to 13 (proof-layouts.md, as amended by R34). The spec gives the writer of each column, and the heat and the
+// loops only for the drawable, so the rest follow `Drawable`'s rule: a column read every frame by a loop is `hot` and
+// names the loop (the loop names are taken from the prose of sections 1 to 3); a column read only on an event or once
+// at creation is `cold`. No table has a dirty group.
+// P2-L1 question: heat and loops are not stated for tables 2 to 13; the rule above chose them. Confirm at the
+// proof's second revision.
 
 wire_columns! {
-    /// P2-L1: the batch table (id 2): one row for each distinct draw today's `MeshBatches` makes. proof-layouts.md 2.2.
+    /// The batch table (id 2): one row for each distinct draw today's `MeshBatches` makes (`proof-layouts.md` 2.2).
     pub table Batch: family(RENDER, RENDER_VERSION), id(2), rows(u32), align(16) {
+        /// Bit set of `batch_flags`: live, thin, castShadow, receiveShadow, fade, lightmap, clustered, gpuCulled.
+        hot   flags:         u16 @ Ts, loop(lists);
+        /// `MeshId` of this batch's mesh (a LOD level's own mesh).
+        cold  mesh:          u32 @ Ts;
+        /// `MaterialId` (table 5); the proof reads its cutout state.
+        cold  material:      u32 @ Ts;
+        /// First primitive of the batch in the submesh table (table 4).
+        cold  submesh_first: u32 @ Ts;
+        /// Primitives of the batch in the submesh table.
+        cold  submesh_count: u16 @ Ts;
     }
 }
 
 wire_columns! {
-    /// P2-L1: the mesh table (id 3), 96 B a row. proof-layouts.md 2.3.
+    /// The mesh table (id 3): written when a mesh is created or its geometry changes (`proof-layouts.md` 2.3).
     pub table Mesh: family(RENDER, RENDER_VERSION), id(3), rows(u32), align(16) {
+        /// Bit set of `mesh_flags`: live, hasCpuCopy, skinned.
+        cold  flags:           u16      @ Ts;
+        /// Index into the generated vertex-layout table: position only, or position with one UV set.
+        cold  vertex_layout:   u16      @ Ts;
+        /// 0: 16-bit indices, 1: 32-bit.
+        cold  index_format:    u8       @ Ts;
+        // P2-L1 question: the spec gives no writer for `residency`, `lod_level`, `cpu_geom_offset` or `cpu_geom_len`
+        // (all unused in the proof); each is set to Ts, which writes the mesh row. The rows sum to 92 B, 95 with the
+        // hidden columns; the spec says 96 B (see tests/layout.rs).
+        /// Residency. Unused in the proof.
+        cold  residency:       u8       @ Ts;
+        /// Vertices in the vertex buffer.
+        cold  vertex_count:    u32      @ Ts;
+        /// Indices in the index buffer.
+        cold  index_count:     u32      @ Ts;
+        /// Min xyz, max xyz, in model space.
+        cold  local_bounds:    [f32; 6] @ Ts;
+        /// First submesh of the mesh (table 4).
+        cold  submesh_first:   u32      @ Ts;
+        /// Submeshes of the mesh.
+        cold  submesh_count:   u16      @ Ts;
+        /// LOD level data. Unused in the proof.
+        cold  lod_level:       [u32; 8] @ Ts;
+        /// Core-private GPU vertex buffer id; 0 until uploaded.
+        cold  gpu_vertex:      u32      @ Core;
+        /// Core-private GPU index buffer id; 0 until uploaded.
+        cold  gpu_index:       u32      @ Core;
+        /// Offset of the CPU copy. Unused in the proof.
+        cold  cpu_geom_offset: u32      @ Ts;
+        /// Length of the CPU copy. Unused in the proof.
+        cold  cpu_geom_len:    u32      @ Ts;
     }
 }
 
 wire_columns! {
-    /// P2-L1: the submesh table (id 4), 12 B a row. proof-layouts.md 2.3.
+    /// The submesh table (id 4), written with its mesh (`proof-layouts.md` 2.3).
     pub table Submesh: family(RENDER, RENDER_VERSION), id(4), rows(u32), align(16) {
+        /// First index of the primitive.
+        cold  index_start:   u32 @ Ts;
+        /// Indices of the primitive.
+        cold  index_count:   u32 @ Ts;
+        /// The material slot the primitive draws with.
+        cold  material_slot: u16 @ Ts;
+        // P2-L1 question: the spec names `flags` but no bits, so `submesh_flags` is empty.
+        /// Bit set of `submesh_flags`.
+        cold  flags:         u16 @ Ts;
     }
 }
 
 wire_columns! {
-    /// P2-L1: the material table (id 5), the proof's subset. proof-layouts.md 2.4.
+    /// The material table (id 5), the proof's subset (`proof-layouts.md` 2.4).
     pub table Material: family(RENDER, RENDER_VERSION), id(5), rows(u32), align(16) {
+        // P2-L1 question: the design's remaining material header (160 B in all) is not given as columns, so none of it
+        // is declared here. The spec's "unused" rule needs a name and a type for each column.
+        /// 0 opaque, 1 cutout, 2 transmissive, 3 transparent (ADR 0779).
+        cold  surface:       u8       @ Ts;
+        /// Bit set of `material_flags`: doubleSided, depthPrepass, shadowMoves, casts.
+        cold  flags:         u8       @ Ts;
+        /// Alpha cutoff; cutout only.
+        cold  alpha_cutoff:  f32      @ Ts;
+        /// `TextureId` of the texture whose alpha is tested; 0: none.
+        cold  alpha_texture: u32      @ Ts;
+        /// Scale xy, offset xy of the alpha texture.
+        cold  alpha_uv:      [f32; 4] @ Ts;
+        /// Bumped by TypeScript on any change.
+        cold  version:       u32      @ Ts;
     }
 }
 
 wire_columns! {
-    /// P2-L1: the view inputs (id 6): one row a visibility slot, capacity `vis_slots` times views. proof-layouts.md 2.5
-    /// ("View inputs"): `levels`, `hidden`, `fade_levels`, `caster_levels`, `fade`.
+    /// The view inputs (id 6): one row a visibility slot a view, capacity `vis_slots` times views. TypeScript fills
+    /// them from the visibility service's answer; the core only reads them (`proof-layouts.md` 2.5).
     pub table ViewInputs: family(RENDER, RENDER_VERSION), id(6), rows(u32), align(16) {
+        /// The LOD level to draw; 255: culled by LOD.
+        hot   levels:        u8  @ Ts, loop(lists);
+        /// 0 seen; 1 off screen; 2 occluded.
+        hot   hidden:        u8  @ Ts, loop(lists);
+        /// The outgoing level while a crossfade runs; 255: none.
+        hot   fade_levels:   u8  @ Ts, loop(lists);
+        /// The level to cast with; 255: does not cast. Only for a view with the `casters` flag.
+        hot   caster_levels: u8  @ Ts, loop(casters);
+        /// The crossfade's progress.
+        hot   fade:          f32 @ Ts, loop(lists);
     }
 }
 
 wire_columns! {
-    /// P2-L1: the view table (id 7), written by TypeScript (R34: a table, not a record). proof-layouts.md 2.5 (`ViewRow`).
+    /// The view table (id 7), written by TypeScript (R34: a table, not a record). One row a planned view (`ViewRow`,
+    /// `proof-layouts.md` 2.5).
     pub table View: family(RENDER, RENDER_VERSION), id(7), rows(u32), align(16) {
+        /// The view's id.
+        hot   view_id:        u32      @ Ts, loop(views);
+        /// The adapter's view key, hashed.
+        hot   key_hash:       u32      @ Ts, loop(views);
+        /// 0 camera, 1 texture, 2 scene view, 3 preview, 4 probe.
+        hot   kind:           u8       @ Ts, loop(views);
+        /// Cascades the view has.
+        hot   cascade_count:  u8       @ Ts, loop(views);
+        /// Bit set of `view_flags`: main, casters.
+        hot   flags:          u16      @ Ts, loop(views);
+        /// Drawn width.
+        hot   width:          u16      @ Ts, loop(views);
+        /// Drawn height.
+        hot   height:         u16      @ Ts, loop(views);
+        /// Dynamic resolution scale.
+        hot   dr_scale:       f32      @ Ts, loop(views);
+        /// Near plane distance.
+        hot   near:           f32      @ Ts, loop(views);
+        /// Far plane distance.
+        hot   far:            f32      @ Ts, loop(views);
+        /// Vertical field of view.
+        hot   fov_y:          f32      @ Ts, loop(views);
+        /// Jitter, x and y.
+        hot   jitter:         [f32; 2] @ Ts, loop(views);
+        /// The view's projection times view, depth 0 to 1.
+        hot   view_projection: [f32; 16] @ Ts, loop(cull);
+        /// Six planes of four floats: near, far, left, right, bottom, top; a point is inside where the value is at least 0.
+        hot   planes:         [f32; 24] @ Ts, loop(cull);
+        /// Draw calls per queue. Written by the core.
+        hot   draws_per_queue: [u32; 8] @ Core, loop(views);
+        // P2-L1 question: the spec gives no writer for `lod_counts` (unused in the proof); it is set to Core, which
+        // writes the counts of the core's LOD pass.
+        /// Draws per LOD level. Unused in the proof.
+        hot   lod_counts:     [u32; 4] @ Core, loop(views);
     }
 }
 
 wire_columns! {
-    /// P2-L1: the pass table (id 8), written by TypeScript each frame. proof-layouts.md 2.6 (`PassRow`).
+    /// The pass table (id 8), written by TypeScript each frame: what lists to build (`proof-layouts.md` 2.6).
     pub table Pass: family(RENDER, RENDER_VERSION), id(8), rows(u32), align(16) {
+        /// 0 view, 1 casters, 2 cascade (`pass_kind` constants).
+        hot   kind:          u8  @ Ts, loop(lists);
+        /// Cascade only: 0 all, 1 still, 2 moving.
+        hot   which:         u8  @ Ts, loop(lists);
+        /// Bit set of `pass_flags`: clusters, seenOnly.
+        hot   flags:         u16 @ Ts, loop(lists);
+        /// Kinds 0 and 1: the view's row. Kind 2: the cascade view's row.
+        hot   view:          u16 @ Ts, loop(lists);
+        /// The layers the pass draws, low 16.
+        hot   layer_mask_lo: u16 @ Ts, loop(lists);
+        /// The layers the pass draws, high 16.
+        hot   layer_mask_hi: u16 @ Ts, loop(lists);
+        /// The adapter's pass key, hashed, so the adapter matches ranges to its own passes.
+        cold  key_hash:      u32 @ Ts;
     }
 }
 
 wire_columns! {
-    /// P2-L1: the cascade view table (id 9), written by TypeScript. proof-layouts.md 2.7 (`CascadeView`).
+    /// The cascade view table (id 9), written by TypeScript from Babylon's generator and the cascade cache (`CascadeView`,
+    /// `proof-layouts.md` 2.7).
     pub table CascadeView: family(RENDER, RENDER_VERSION), id(9), rows(u32), align(16) {
+        /// The list index today's cascade keys use.
+        cold  light:         u32      @ Ts;
+        /// The texture array layer.
+        cold  layer:         u8       @ Ts;
+        /// Planes in use, at most 16.
+        cold  plane_count:   u8       @ Ts;
+        /// Bit set of `cascade_flags`: cached, reverseZ.
+        cold  flags:         u16      @ Ts;
+        /// Map size.
+        cold  map_size:      u16      @ Ts;
+        /// The imported texture's slot (architecture §3.2).
+        cold  texture_slot:  u16      @ Ts;
+        /// The cascade's transform matrix.
+        hot   view_projection: [f32; 16] @ Ts, loop(cascades);
+        /// 16 planes of four floats, pointing inwards.
+        hot   planes:        [f32; 64] @ Ts, loop(cascades);
+        /// x, y, z, threshold: the small-caster rule.
+        hot   caster_size:   [f32; 4]  @ Ts, loop(cascades);
+        /// Depth bias.
+        cold  depth_bias:    f32      @ Ts;
+        /// Normal bias.
+        cold  normal_bias:   f32      @ Ts;
+        /// Minimum depth.
+        cold  min_z:         f32      @ Ts;
+        /// Maximum depth.
+        cold  max_z:         f32      @ Ts;
     }
 }
 
 wire_columns! {
-    /// P2-L1: the pass range table (id 10), written by the core: sorted by pass, then batch row. proof-layouts.md 3.2
-    /// (`PassRange`).
+    /// The pass range table (id 10), written by the core: sorted by pass, then by batch row (`PassRange`, `proof-layouts.md`
+    /// 3.2).
     pub table PassRange: family(RENDER, RENDER_VERSION), id(10), rows(u32), align(16) {
+        /// The pass's row.
+        hot   pass:    u16 @ Core, loop(upload);
+        /// Bit set of `range_flags`: changed.
+        hot   flags:   u16 @ Core, loop(upload);
+        /// The batch's row.
+        hot   batch:   u32 @ Core, loop(upload);
+        /// First entry of the range in the instance streams.
+        hot   first:   u32 @ Core, loop(upload);
+        /// Entries of the range.
+        hot   count:   u32 @ Core, loop(upload);
     }
 }
 
 wire_columns! {
-    /// P2-L1: the caster table (id 11), written by the core, one row a casting instance and submesh. proof-layouts.md 3.3
-    /// (`CasterRow`).
+    /// The caster table (id 11), written by the core, one row a casting instance and submesh (`CasterRow`,
+    /// `proof-layouts.md` 3.3).
     pub table Caster: family(RENDER, RENDER_VERSION), id(11), rows(u32), align(16) {
+        /// Stable while the drawable lives: the core assigns it, so nothing is matched by hash.
+        cold  caster_id:   u32      @ Core;
+        /// The drawable row.
+        hot   drawable:    u32      @ Core, loop(casters);
+        /// The submesh.
+        cold  submesh:     u16      @ Core;
+        /// Bit set of `caster_flags`: moved, moving, mirrored, hidden, cutout.
+        hot   flags:       u16      @ Core, loop(feed);
+        /// Index into the instance streams; its world matrix is `inst_world[instance]`.
+        hot   instance:    u32      @ Core, loop(feed);
+        /// World min xyz, max xyz.
+        hot   bounds:      [f32; 6] @ Core, loop(cascades);
+        /// Bumped when the row's matrix or mesh changes.
+        cold  version:     u32      @ Core;
+        // P2-L1 question: `batch` is marked (rev) in the spec; it is declared as the spec gives it.
+        /// The batch's row (provisional).
+        cold  batch:       u32      @ Core;
     }
 }
 
 wire_columns! {
-    /// P2-L1: the moved list (id 12): one `u32` column, the caster rows whose `moved` flag is set. proof-layouts.md 3.3.
+    /// The moved list (id 12): one `u32` column, the caster rows whose `moved` flag is set (`proof-layouts.md` 3.3).
     pub table Moved: family(RENDER, RENDER_VERSION), id(12), rows(u32), align(16) {
+        // P2-L1 question: the spec does not name the one column; it is called `caster` here (the index of a caster row).
+        /// The caster rows whose `moved` flag is set.
+        hot   caster:  u32 @ Core, loop(feed);
     }
 }
 
 wire_columns! {
-    /// P2-L1: the instance streams (id 13), written by the core; columns `inst_world`, `inst_prev`, `inst_fade`,
-    /// `inst_st`, `inst_row` (R34), with capacities `ranges`, `casters`, `casters`, `instances` as the plan says.
-    /// proof-layouts.md 3.2 ("Instance streams").
+    /// The instance streams (id 13), written by the core, all ranges back to back (`proof-layouts.md` 3.2). The
+    /// columns are the R34 streams.
     pub table Instance: family(RENDER, RENDER_VERSION), id(13), rows(u32), align(16) {
+        // P2-L1 question: the spec gives the streams capacities `ranges`, `casters`, `casters` and `instances`, but a
+        // table has one row count, so every column is sized by `instances` (the entries). The other capacities are
+        // not expressed here.
+        /// The format Babylon's thin-instance matrix buffer takes.
+        hot   inst_world: [f32; 16] @ Core, loop(upload);
+        /// The previous frame's matrix (`previousMatrix`).
+        hot   inst_prev:  [f32; 16] @ Core, loop(upload);
+        /// The crossfade; only where the batch has `fade`.
+        hot   inst_fade:  f32       @ Core, loop(upload);
+        /// The lightmap rectangle; only where the batch has `lightmap`.
+        hot   inst_st:    [f32; 4]  @ Core, loop(upload);
+        /// The drawable's row: the caster feed's map, and picking.
+        hot   inst_row:   u32       @ Core, loop(feed, pick);
     }
 }
 
@@ -334,55 +634,134 @@ wire_record! {
     }
 }
 
-// P2-L1: the records below are stubs, each with its kind fixed. Transcribe the fields from the section named.
-
 wire_record! {
-    /// P2-L1: `PacketHeader` (kind 4), the worker packet's header. proof-layouts.md 5.
+    /// `PacketHeader` (kind 4): the worker packet's header (`proof-layouts.md` section 5). Payload 24 B.
     pub struct PacketHeader: family(RENDER, RENDER_VERSION), kind(4) {
+        /// `0x4D52504B`, `PACKET_MAGIC`.
+        magic: u32,
+        /// The ABI version the packet was packed for.
+        abi_version: u32,
+        /// The frame number.
+        frame: u32,
+        /// Bits of `frame_flags`: `FULL_RESYNC`.
+        flags: u32,
+        /// Sections that follow.
+        section_count: u16,
+        /// Reserved.
+        reserved: u16,
+        /// The packet's length in bytes, header included.
+        byte_length: u32,
     }
 }
 
 wire_record! {
-    /// P2-L1: `PacketSection` (kind 5), one table's written rows in a packet. proof-layouts.md 5.
+    /// `PacketSection` (kind 5): one table's written rows in a packet (`proof-layouts.md` section 5). The row indices,
+    /// the dirty bytes and the columns follow the header as variable data.
     pub struct PacketSection: family(RENDER, RENDER_VERSION), kind(5) {
+        /// The table's id.
+        table: u32,
+        /// Written rows in the section.
+        rows: u32,
+        /// Bit `i`: column `i` of the table follows.
+        column_mask: u32,
+        /// The section's length in bytes, header included.
+        byte_length: u32,
     }
 }
 
 wire_record! {
-    /// P2-L1: `PassTime` (kind 6), a ring record. proof-layouts.md 4.
+    /// `PassTime` (kind 6): a ring record of one pass's GPU time (`proof-layouts.md` section 4).
     pub struct PassTime: family(RENDER, RENDER_VERSION), kind(6) {
+        /// The pass's name, as a text id.
+        pass_name: u32,
+        /// Microseconds.
+        micros: u32,
+        /// The frame number.
+        frame: u32,
     }
 }
 
 wire_record! {
-    /// P2-L1: `PipelineDone` (kind 7), a ring record. proof-layouts.md 4.
+    /// `PipelineDone` (kind 7): a ring record of a pipeline's compile (`proof-layouts.md` section 4).
     pub struct PipelineDone: family(RENDER, RENDER_VERSION), kind(7) {
+        /// The pipeline's key, hashed.
+        key_hash: u32,
+        /// A status code (`STATUS_*`).
+        status: u32,
+        /// Microseconds.
+        micros: u32,
     }
 }
 
 wire_record! {
-    /// P2-L1: `FrameDone` (kind 8), a ring record. proof-layouts.md 4.
+    /// `FrameDone` (kind 8): a ring record of a frame's GPU time (`proof-layouts.md` section 4).
     pub struct FrameDone: family(RENDER, RENDER_VERSION), kind(8) {
+        /// The frame number.
+        frame: u32,
+        /// Microseconds of GPU time.
+        gpu_micros: u32,
     }
 }
 
 wire_record! {
-    /// P2-L1: `Counters` (kind 9), a ring record. proof-layouts.md 4.
+    /// `Counters` (kind 9): a ring record of counter values (`proof-layouts.md` section 4).
     pub struct Counters: family(RENDER, RENDER_VERSION), kind(9) {
+        /// The frame number.
+        frame: u32,
+        /// Which counter set the values are.
+        kind: u32,
+        /// The values.
+        values: [u32; 8],
     }
 }
 
 wire_record! {
-    /// P2-L1: `Error` (kind 10), a ring record. proof-layouts.md 4.
+    /// `Error` (kind 10): a ring record of an error (`proof-layouts.md` section 4).
     pub struct Error: family(RENDER, RENDER_VERSION), kind(10) {
+        /// Severity.
+        severity: u8,
+        /// The error's code.
+        code: u16,
+        /// A text id.
+        text_id: u32,
+        /// One argument.
+        arg: u32,
     }
 }
 
 wire_record! {
-    /// P2-L1: `Diagnostics` (kind 11), the counters the host reads. proof-layouts.md 4.
+    /// `Diagnostics` (kind 11): the counters the host reads (`proof-layouts.md` section 4). Payload 128 B.
     pub struct Diagnostics: family(RENDER, RENDER_VERSION), kind(11) {
+        /// Writes to stale handles.
+        stale_writes: u32,
+        /// Creates refused.
+        create_refused: u32,
+        /// Log overflows.
+        log_overflows: u32,
+        /// Bytes in use.
+        memory_bytes: u32,
+        /// Grows of the memory.
+        grow_count: u32,
+        /// Live rows, one entry for each of eight tables (the spec does not say which).
+        rows_live: [u32; 8],
+        /// Pipelines waiting to compile.
+        pipelines_pending: u32,
+        /// Pipelines compiled.
+        pipelines_done: u32,
+        /// Pipelines that failed.
+        pipelines_failed: u32,
+        /// Results the ring lost.
+        results_lost: u32,
+        /// Errors the ring lost.
+        errors_lost: u32,
+        /// Reserved, to 128 B.
+        reserved: [u32; 14],
     }
 }
+
+// P2-L1 question: `Diagnostics` is "128 B" in the spec; read as its payload, as the other records' sizes are, so
+// `reserved` takes 14 words and the stride is 132. `rows_live: u32×8 (a table)`: read as an array of eight, one a
+// table id 1 to 8, not as a table.
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Constants
@@ -494,7 +873,76 @@ pub const CONSTS: &[Const] = &[
         value: Instance::DESC.id,
         doc: "The instance streams' id.",
     },
-    // P2-L1: the constants of the other layouts (pass kinds, view kinds, packet magic, sentinels) go here.
+    Const {
+        name: "PASS_KIND_VIEW",
+        value: 0,
+        doc: "A pass of a view's drawn instances.",
+    },
+    Const {
+        name: "PASS_KIND_CASTERS",
+        value: 1,
+        doc: "A pass of every instance that casts, at its caster level.",
+    },
+    Const {
+        name: "PASS_KIND_CASCADE",
+        value: 2,
+        doc: "A cascade pass.",
+    },
+    Const {
+        name: "VIEW_KIND_CAMERA",
+        value: 0,
+        doc: "A camera view.",
+    },
+    Const {
+        name: "VIEW_KIND_TEXTURE",
+        value: 1,
+        doc: "A texture view.",
+    },
+    Const {
+        name: "VIEW_KIND_SCENE",
+        value: 2,
+        doc: "A scene view.",
+    },
+    Const {
+        name: "VIEW_KIND_PREVIEW",
+        value: 3,
+        doc: "A preview view.",
+    },
+    Const {
+        name: "VIEW_KIND_PROBE",
+        value: 4,
+        doc: "A probe view.",
+    },
+    Const {
+        name: "PACKET_MAGIC",
+        value: 0x4D52_504B,
+        doc: "The worker packet's magic (`PacketHeader.magic`).",
+    },
+    Const {
+        name: "VIS_SLOT_NONE",
+        value: 0xFFFF_FFFF,
+        doc: "A drawable's `vis_slot` with no visibility slot: always drawn at level 0.",
+    },
+    Const {
+        name: "LEVEL_CULLED",
+        value: 255,
+        doc: "A view input's `levels`: culled by LOD.",
+    },
+    Const {
+        name: "FADE_NONE",
+        value: 255,
+        doc: "A view input's `fade_levels`: no outgoing level.",
+    },
+    Const {
+        name: "CASTER_NONE",
+        value: 255,
+        doc: "A view input's `caster_levels`: the instance does not cast.",
+    },
+    Const {
+        name: "BATCH_NONE",
+        value: 0,
+        doc: "A drawable's `level_batch` entry: no such LOD level.",
+    },
 ];
 
 /// The whole boundary, in declaration order: what the generator writes and `ABI_VERSION` hashes. Adding a record, a
@@ -533,5 +981,18 @@ pub const FAMILY: AbiDesc = AbiDesc {
         Instance::DESC,
     ],
     consts: CONSTS,
-    flags: &[drawable_flags::DESC, frame_flags::DESC, plan_flags::DESC],
+    flags: &[
+        drawable_flags::DESC,
+        frame_flags::DESC,
+        plan_flags::DESC,
+        batch_flags::DESC,
+        mesh_flags::DESC,
+        submesh_flags::DESC,
+        material_flags::DESC,
+        view_flags::DESC,
+        pass_flags::DESC,
+        cascade_flags::DESC,
+        range_flags::DESC,
+        caster_flags::DESC,
+    ],
 };
