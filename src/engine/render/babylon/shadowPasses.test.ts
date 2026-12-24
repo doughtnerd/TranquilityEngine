@@ -23,7 +23,8 @@ import { framesUntil, halfFloatCubeMaps, inEveryFace, mapDraws } from "../../tes
 import { CoreHost } from "../core/CoreHost";
 import { coreCascadeSeamsOf, coreFeedsOf, offerCascadeFeed } from "./coreFeeds";
 import { MeshBatches } from "./meshBatches";
-import { addShadowTask, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
+import { addShadowTask, prepareCascades, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
+import type { FrameGraphCascadedShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/csmShadowGeneratorTask.js";
 import { markWarmDraw } from "./warmDraws";
 
 describe("the shadow maps' per-frame update (CPU pass 3, zero allocation)", () => {
@@ -165,6 +166,82 @@ describe("the shadow maps while the warm-up draws (ADR 0699 §3, 0816 §3)", () 
     // A background batch's draw (ADR 0698 §4): over the map the lit light keeps.
     frame(false);
     expect(drawn[0]).toEqual(both);
+  });
+});
+
+// Task P7f: with `Graphics.renderCore.cascades` on, the core's frame reads the cascaded map's frame ahead
+// (`prepareCascades`), the batches' news with it, and the maps' own update reads that news again late in the frame.
+// The late read counted a second frame, so every point and spot light's map took each frame as one it missed and drew
+// every face again (Night City Low: about 120 draws a frame).
+describe("a point or spot light's map in a frame the render core's cascades read ahead (task P7f)", () => {
+  let engine: NullEngine, scene: Scene;
+  beforeEach(() => {
+    engine = new NullEngine();
+    scene = new Scene(engine);
+    (engine as unknown as { _features: { supportCSM: boolean } })._features.supportCSM = true;
+    const texture = { format: "depth32float", usage: 0x01, sampleCount: 1, createView: () => ({}), destroy: () => {} };
+    Object.assign(engine, { createDepthStencilTexture: () => ({ _hardwareTexture: { underlyingResource: texture }, dispose: () => {}, incrementReferences: () => {} }) });
+  });
+  afterEach(() => engine.dispose());
+
+  it("is not drawn again on a frame where nothing in its reach changed", async () => {
+    halfFloatCubeMaps(engine);
+    const camera = new FreeCamera("camera", new Vector3(0, 5, -10), scene);
+    const box = CreateBox("box", { size: 1 }, scene);
+    box.material = new StandardMaterial("solid", scene);
+    box.computeWorldMatrix(true);
+    const casters = { meshes: [box], particleSystems: [] } as unknown as FrameGraphObjectList;
+    const sun = new DirectionalLight("sun", new Vector3(-1, -2, 1), scene);
+    const lamp = new PointLight("lamp", new Vector3(0, 3, 0), scene);
+    lamp.range = 10;
+    const request = (light: ShadowRequest["light"], cascaded: boolean): ShadowRequest => ({
+      light, drawn: true, cascaded, mapSize: 256, numCascades: 2, shadowMaxZ: 100, filter: "pcf", kernel: "medium",
+      bias: 0.001, normalBias: 0.02, lightSizeUV: 0, casterThreshold: 0,
+    });
+    const shadows = [request(sun, true), request(lamp, false)];
+    const graph = new FrameGraph(scene);
+    const tasks = shadows.map((s, i) => addShadowTask(graph, s, i, camera, casters));
+    const lampDraws = mapDraws(engine, tasks[1]!.shadowGenerator as ShadowGenerator);
+    // The parts of a WebGPU engine the cascade cache asks for, so the sun's map keeps its cascades (ADR 0741).
+    const pass = { setPipeline: () => {}, setBindGroup: () => {}, draw: () => {}, end: () => {} };
+    Object.defineProperty(engine, "isWebGPU", { get: () => true });
+    Object.assign(engine, {
+      _device: {
+        createShaderModule: () => ({}),
+        createRenderPipelineAsync: async () => ({ getBindGroupLayout: () => ({}) }),
+        createTexture: () => ({ format: "depth32float", createView: () => ({}), destroy: () => {} }),
+        createBuffer: () => ({ destroy: () => {} }),
+        createBindGroup: () => ({}),
+        queue: { writeBuffer: () => {} },
+      },
+      _renderEncoder: { copyTextureToTexture: () => {}, beginRenderPass: () => pass },
+      _endCurrentRenderPass: () => {},
+    });
+    const batches = new MeshBatches(scene);
+    const expander = () => batches;
+    /**
+     * A frame as the renderer runs it, with the core's cascades (`ahead`: the map's frame read ahead, then the maps' own
+     * update) or without: whether the lamp's map is drawn (its task on), and drawn if so.
+     */
+    const frame = (ahead: boolean): boolean => {
+      engine.endFrame();
+      scene.incrementRenderId();
+      if (ahead) expect(prepareCascades(tasks[0] as FrameGraphCascadedShadowGeneratorTask, shadows[0]!, expander, false, true)).not.toBeNull();
+      updateShadowTasks(tasks, shadows, expander, false, true);
+      if (!tasks[1]!.disabled) lampDraws();
+      return !tasks[1]!.disabled;
+    };
+    expect(frame(false)).toBe(true); // its first frame: every face
+    // Nothing in its reach changes: not drawn again, read ahead or not.
+    for (let f = 0; f < 3; f++) expect(frame(false)).toBe(false);
+    for (let f = 0; f < 5; f++) expect(frame(true)).toBe(false);
+    // A frame its map is not asked (its light off) is one it missed: then it draws every face again.
+    shadows[1]!.drawn = false;
+    frame(true);
+    shadows[1]!.drawn = true;
+    expect(frame(true)).toBe(true);
+    expect(frame(true)).toBe(false);
+    batches.dispose();
   });
 });
 

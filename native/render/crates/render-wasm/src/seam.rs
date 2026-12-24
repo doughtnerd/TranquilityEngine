@@ -21,11 +21,12 @@ use render_abi::Status;
 
 use crate::Instance;
 
-/// `execute_seam` (class A2): draws the core's passes of seam `seam` on the attached device and submits them.
-/// `NoDevice` before an attach or after a loss; otherwise `render_core::frame::execute_seam`'s status.
-pub(crate) fn execute(instance: &mut Instance, seam: u32) -> Status {
+/// `execute_seam` (class A2): draws the core's passes of seam `seam` on the attached device, but those of the
+/// cascade layers in `leave` (ruling R59), and submits them. `NoDevice` before an attach or after a loss; otherwise
+/// `render_core::frame::execute_seam`'s status.
+pub(crate) fn execute(instance: &mut Instance, seam: u32, leave: u32) -> Status {
     match instance.device.device_mut() {
-        Some(device) => render_core::frame::execute_seam(&mut instance.core, device, seam),
+        Some(device) => render_core::frame::execute_seam(&mut instance.core, device, seam, leave),
         None => Status::NoDevice,
     }
 }
