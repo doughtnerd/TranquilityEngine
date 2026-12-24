@@ -359,12 +359,12 @@ and a row whose slot is `s`: `L = levels[v][s]`, `H = hidden[v][s]`, `O = fade_l
 
 1. **A view pass** takes a row that is `live` and `visible`, whose `layer_mask` meets the pass's, with `L ≠ 255`.
    - **Seen** (`H = 0`). With `f = 0`, or `O = 255`, or `level_batch[O] = level_batch[L]`: one instance in
-     `level_batch[L]`, no fade. Else (a crossfade from level `O` to level `L`, progress `f`): if the row has `fade`
+     `level_batch[L]`, no fade. Else (a crossfade from level `O` to level `L`, the service's fade value `f`): if the row has `fade`
      and both batches have a `fade_batch`, **two** instances: one in `fade_batch` of `level_batch[L]` with `inst_fade
-     = f`, one in `fade_batch` of `level_batch[O]` with `inst_fade = -(1 - f)` (the adapter's `outgoingOf`: negative
-     marks the outgoing copy, its size is the coverage); if not, one instance, in `level_batch[O]` while `f < 0.5` and
-     in `level_batch[L]` from then on. The fade is the view's, from its inputs: a row has **no per-view copy**, and
-     two views fading the same row list it twice, each with its own `f`.
+     = f` (the incoming copy; the service's value for it is negative), one in `fade_batch` of `level_batch[O]` with
+     `inst_fade = g`, where `g = max(-f, 0)` (`visibility/select.ts`'s `outgoingOf`); if not, one instance, in
+     `level_batch[O]` while `g < 0.5` and in `level_batch[L]` from then on. The fade is the view's, from its inputs:
+     a row has **no per-view copy**, and two views fading the same row list it twice, each with its own `f`.
    - **Not seen** (`H ≠ 0`): listed only when the pass has no `seen_only` and `level_batch[L]` is `gpu_culled`, as one
      instance in `level_batch[L]`, no fade. (The adapter lists such an instance only if it has drawn before; the
      core's list holds those and the ones that have not, which the GPU cull then rejects alike.)
@@ -373,8 +373,8 @@ and a row whose slot is `s`: `L = levels[v][s]`, `H = hidden[v][s]`, `O = fade_l
 2. **The casters pass** takes a row that is `live`, `visible` and `cast_shadow`, with `C ≠ 255`; **`hidden` is not
    read** (an unseen caster still casts) and neither is the layer. Steady: one instance in `caster_batch[C]`. While
    its view fades the row (`f ≠ 0`, `O ≠ 255`, `caster_batch[O] ≠ caster_batch[L]`, the row has `fade`, both have a
-   `fade_batch`): two, in the `fade_batch` of `caster_batch[L]` with `f` and of `caster_batch[O]` with `-(1 - f)`, as
-   the adapter's casters follow the main view's crossfade.
+   `fade_batch`): two, in the `fade_batch` of `caster_batch[L]` with `f` and of `caster_batch[O]` with
+   `max(-f, 0)`, as the adapter's casters follow their view's crossfade.
 3. **Order.** Ranges sorted by pass, then batch row; inside a range ascending `sort_id`. `inst_st` is `params` vec4
    0 where the batch has `lightmap`.
 
