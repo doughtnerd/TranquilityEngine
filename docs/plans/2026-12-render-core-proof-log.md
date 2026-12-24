@@ -1002,3 +1002,10 @@ keep their order. The survey also found the design text and the code apart in tw
 `frame_begin` "reads and clears the logs; applies frees": `plan` does; R36 says `scene::reserve` copies
 `prev_world`: `scene::open` does): corrected when P3c merges.
 
+**P3c launched** on `6499027c9` (`proof/p3c-window`, one lead on Opus; the survey before it on Sonnet). It was
+to wait for P5c and P4c's feed, but R55 keeps its hunks out of theirs (`frame_begin` and a new function in
+`frame.rs` against the body of `plan`; the window in `CoreHost.ts` against additive settings), so it runs beside
+them and merges the integration branch before it reports. Acceptance: the adapter's whole path at most 1.5 times
+an in-place write in every cell of `meshWriter.bench.ts` (quiet rerun by the coordinator), the queue gone, the
+existing suites unchanged in meaning.
+
