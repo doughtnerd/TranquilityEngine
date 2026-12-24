@@ -93,3 +93,28 @@ Wave 0 is complete.
   visibility stage, and it runs that stage only when it has an `LODGroup` (`visibility/service.ts:578`). Without one,
   every view lists every mesh and `drawListsMs` reads 0 for the per-view part. The core's `extraction` path must cover
   the same condition, or state that it does not.
+
+**P1 merged** (`695970542`; branch `proof/p1-workspace`, three commits; source estimate 3 days, S):
+
+- **What landed:** the `native/render/` workspace (seven crates, stub stages with `reserve`/`run` pairs called only
+  from `frame.rs`), `build.mjs` (wasm-opt through npm `binaryen` 134.0.0, the wgpu revision check, the source-hash
+  check), `build:render`, `test:render`, `check:render-hash`, and the first committed module.
+- **Checks on the merged branch (coordinator):** `npm run build:render` from this checkout gives a module
+  byte-identical to the committed one (sha256 `887bdd74…`), so the build is reproducible across checkouts;
+  `check:render-hash` passes; `cargo test` in `native/render` 23 pass; typecheck passes; the hash guard, flags,
+  Babylon import guard and `drawListsMs` tests 18 pass. The rebuilt glue files differ from the committed ones by
+  line endings only (`git diff` is empty).
+- **Pilot measures (plan §11):** module 40,373 B raw, 14,807 B brotli (scalar build 40,555 / 14,792). `cargo build`
+  of `render-wasm`: 27.7 s cold in the agent's worktree, 26.8 s cold here, 0.7 s warm, about 1.3 s after one edit.
+  `target/`: 922 MB in the agent's worktree (host tests, wasm and scalar builds), 406 MB here. Far under the 10 GB
+  line, so leads keep their own `target/`. The lead ran 37 minutes, 149 tool calls, about 249,000 tokens; no leaves.
+- **Departures the lead reported** (reviewed in the wave review below): `device_attach_native` left out (it belongs
+  to `render-capi`, a later stage); `device_attach_web` returns a Promise of the status; `shader_register` returns
+  the handle; added `args_ptr` (a 4 KiB static block for call records) and `seam_texture_import`; `reserve` returns
+  `Status`; `Status` lives in `render-abi`; new `render-core/src/results.rs`; the device trait gained `poll` and
+  `frame_end`; no size gate yet.
+- **Lesson, now in the ground rules:** `npm install` in a fresh worktree skips the postinstall step, so typecheck
+  shows 14 svelte errors until `npx patch-package` is run.
+- **Not verified:** anything on a GPU; "plan allocates nothing" in wasm is checked only as no memory growth (the
+  host's counting-allocator test is the strict one).
+

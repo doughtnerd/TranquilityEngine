@@ -179,7 +179,7 @@ measurement, and wave 7 holds nothing else.
 | `native/common/simd/**`, `native/visibility/**` | P2b (seam S3) |
 | `src/engine/render/visibility/occlusion/wasm/**`, `src/plugins/animation/runtime/wasm/**`, `src/engine/tween/wasm/**`, `src/engine/render/core/wasm/**` (committed builds) | the coordinator |
 | `patches/@babylonjs+core+9.32.0.patch`, `src/engine/render/babylon/createEngine.ts`, `src/engine/tests/createEngine.test.ts` | P7a |
-| `src/engine/render/Graphics.ts` (the switch), `src/engine/render/core/flags.ts`, the stage timers in `meshes.ts`, `meshBatches.ts` and `virtualShadowCasters.ts` | the coordinator, before wave 2 (seams S4a and S5) |
+| `src/engine/render/Graphics.ts` (the switch), `src/engine/render/core/flags.ts`, the `drawListsMs` timers (ADR 0830) in `viewVisibility.ts`, `virtualShadowTask.ts` and `BabylonRenderer.ts` | the coordinator, before wave 2 (seams S4a and S5): done |
 | `src/engine/render/core/CoreHost.ts`, `CoreMemory.ts`, `feeds.ts`, `MeshWriter.ts`; the per-frame call site in `src/engine/render/babylon/BabylonRenderer.ts` | P3 (seam S4) |
 | `src/engine/render/babylon/meshes.ts`, `meshBatches.ts` | wave 3: P3, one named hunk (a `row` field on the drawable, written where it is acquired, moved and released). Wave 6: P5. Both edits are additive |
 | `src/engine/render/babylon/virtualShadowCasters.ts`, `virtualShadowTask.ts`, `coreCasterFeed.ts` | P4c |
@@ -246,7 +246,7 @@ Seams set up: S0, S2, S7 (first half). Exit: `npm run build:render` and `npm run
 the wasm, glue and `hash.json` are committed.
 
 **Before wave 2 (coordinator, 0.5 day, est.):** record 0829 and the switch on `Graphics` (after O2), `flags.ts`, and
-the inert stage timers in `meshes.ts`, `meshBatches.ts` and `virtualShadowCasters.ts` (S4a, S5).
+the frame stat `drawListsMs` (ADR 0830), whose two timers sit in `viewVisibility.ts` and `virtualShadowTask.ts` (S4a, S5). Done.
 
 ### Wave 2: P2, P2b, P7a, and P6's harness (3 days, review 1)
 

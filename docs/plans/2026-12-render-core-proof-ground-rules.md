@@ -16,6 +16,8 @@ Every brief of [the plan](2026-12-render-core-proof.md) points here. Read this w
 - Node is not on PATH. Put it there for each command:
   `export PATH="/c/Users/chris/AppData/Roaming/fnm/aliases/default:$PATH"` (Git Bash). Typecheck needs
   `NODE_OPTIONS=--max-old-space-size=6144`.
+- **A fresh worktree has no `node_modules`.** Run `npm install`, then `npx patch-package` (the install skips the
+  postinstall step; without it typecheck reports 14 svelte errors that aren't yours).
 - Temporary files go in the scratch directory your brief names, never in the repository.
 - A Rust `target/` directory is large. Build only the crates you need (`cargo build -p <crate>`), and tell the
   coordinator its size in your report.
