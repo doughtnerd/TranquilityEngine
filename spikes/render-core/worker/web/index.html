@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Render core proof: presenting from a worker</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #000;
+        overflow: hidden;
+      }
+      #frame {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+      #panel {
+        position: fixed;
+        left: 12px;
+        bottom: 12px;
+        max-width: calc(100vw - 48px);
+        max-height: calc(100vh - 48px);
+        overflow: auto;
+        margin: 0;
+        padding: 10px 14px;
+        font: 13px/1.45 ui-monospace, Consolas, monospace;
+        white-space: pre;
+        color: #dfe6ee;
+        background: rgb(12 16 22 / 88%);
+        border: 1px solid #3a4756;
+        border-radius: 6px;
+      }
+      #panel[hidden] {
+        display: none;
+      }
+      #panel a {
+        color: #8fc7ff;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- The worker draws here: the page transfers the canvas's control to it and never draws on it. -->
+    <canvas id="frame"></canvas>
+    <pre id="panel"></pre>
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>

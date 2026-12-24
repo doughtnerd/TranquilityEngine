@@ -1,0 +1,36 @@
+# The worker proof's own module (spikes/render-core/worker/README.md): a throwaway. It runs the render core's frame
+# (render-core: frame_begin, plan, execute) on the core's real wgpu backend (render-wgpu) with a surface on an
+# OffscreenCanvas, and draws an adjustable GPU load through the device interface (render-device), which the product
+# module can't do yet: its passes are task P7b's. Never shipped, never imported from src/.
+[package]
+name = "worker-proof"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+render-abi = { path = "../../../../native/render/crates/render-abi" }
+render-core = { path = "../../../../native/render/crates/render-core" }
+render-device = { path = "../../../../native/render/crates/render-device" }
+render-wgpu = { path = "../../../../native/render/crates/render-wgpu" }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+
+# Its own workspace, so the render core's workspace does not grow a member. What a workspace sets for the build is
+# not inherited through a path dependency, so the two entries below repeat native/render/Cargo.toml: keep them equal.
+[workspace]
+
+[patch.crates-io]
+wgpu = { git = "https://github.com/doughtnerd/wgpu.git", rev = "572386141d498821ceefde9d134a6e3cc5ba49a7" }
+wgpu-types = { git = "https://github.com/doughtnerd/wgpu.git", rev = "572386141d498821ceefde9d134a6e3cc5ba49a7" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
