@@ -241,3 +241,27 @@ call that grows the memory is detached while one made after is not.
 **Still to fix in `tables.rs` after P2-L1 merges:** `plan_flags::MEMORY_REFUSED`'s doc says "the lists hold what
 fitted"; under R35 the frame is skipped.
 
+**P2-L1 merged** (`c8894e964`; one Haiku leaf, 4 minutes, first pass): tables 2 to 13, the ring and packet records,
+the flag sets and constants. The coordinator summed every table's and record's bytes from `proof-layouts.md`
+independently: all 12 tables and 8 records match what the leaf declared. The sizes the layouts file stated for
+mesh, view, pass and cascade view were a padded record's; a column table has no row padding, so they don't apply
+(`proof-layouts.md` section 8 now lists the generated sizes). The drawable's 337 B is the 334 B of declared columns
+plus the hidden `dirty` and `gen`. The leaf's judgement calls, for the wave review: heat and loop names for tables
+2 to 13 (the layouts file gives them only for the drawable), the writers of four unused mesh columns, `rows_live`
+as eight `u32`, the moved list's column named `caster`, and the material's undeclared remainder.
+
+**Two faults found at this merge, both fixed:**
+
+- **The record macro's change grew the tween and animation modules** (tween 45,256 to 49,687 B, animation 869,741
+  to 893,129 B): `encode_into` and `decode` computed each field's offset with a loop the compiler no longer folded
+  once fields could be arrays. The offsets are now one constant array a record (`188bdf3c7`): tween 44,780 B,
+  animation 869,403 B, both smaller than before P2. **Lesson for briefs:** a task that changes a shared crate
+  rebuilds every module that links it and reports each size before and after.
+- **The smoke test asserted `abi_version() >= 0`**; a raw export is a signed `i32` and the full tables' hash has
+  its top bit set. It now compares the module's version with the generated `ABI_VERSION`.
+
+**After wave 2's merges, modules as committed:** core 41,168 B raw (15,177 brotli), visibility 48,385 B, tween
+44,780 B, animation 869,403 B, animation editor 1,037,345 B. Checks: wire 25, render workspace 38, smoke 11 of 11,
+tween 10, animation 390 with the one baseline failure, visibility 41, `myco-simd` 34 + 68 host and 34 of 34 in
+wasm; Vitest over the core, tween, animation and all six hash guards 847 pass; typecheck clean.
+

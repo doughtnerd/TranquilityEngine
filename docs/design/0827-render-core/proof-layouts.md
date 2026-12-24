@@ -317,14 +317,21 @@ Families and table ids are in `render-abi`: family `RENDER`, version 1. Tables: 
 
 ## 8. Checks P2's tests make
 
-- Every table and record here round-trips: random values written through the generated TypeScript views are read back
-  equal in Rust.
-- Sizes: the drawable row sums to 296 B plus the added columns (`vis_slot` 4, `sort_id` 4, `level_batch` 32: 336 B);
-  mesh 96 B; submesh 12 B. For the tables of R34 a row's bytes sum to: view 256 B less its record header, pass 16 B,
-  cascade view 400 B, pass range 16 B, caster 48 B. Records, payload then stride (header 4, rounded to the widest
-  field): `FrameSettings` 512 payload; `Capacities` 64, stride 68; `PlanSummary` 64, stride 68; `PacketHeader` 24,
-  stride 28. P2 reports every generated stride; the coordinator corrects this list from that report. A size the
-  macro's alignment rule makes different is reported, not adjusted silently.
+- Values cross the boundary both ways through the real exports: the frame's records in the module's smoke test, the
+  columns in the scene tables' tests (P3), all by the generated offsets. `columnOffsets` in TypeScript equals the
+  offsets Rust computed at 1,000 rows, for every table.
+- Sizes **as generated** (corrected from P2's report, 2026-12-24). A table is columns, so a "row" is the sum of its
+  columns' bytes with no padding; every table also carries the two hidden columns (`dirty` u8, `gen` u16: 3 B). The
+  sizes stated in sections 2 and 3 are those of a padded record and do not apply to columns. Declared columns, then
+  with the hidden ones: drawable 334 / 337; batch 16 / 19; mesh 92 / 95; submesh 12 / 15; material 30 / 33 (the
+  design's remaining header is not declared: it has no columns to transcribe); view inputs 8 / 11; view 248 / 251;
+  pass 14 / 17; cascade view 364 / 367; pass range 16 / 19; caster 48 / 51; moved 4 / 7; instance 152 / 155.
+- Records, payload then stride (header 4, rounded to the widest field): `FrameSettings` 512 / 520 (4 B of padding
+  before its first `f64`); `Capacities` 64 / 68; `PlanSummary` 64 / 68; `PacketHeader` 24 / 28; `PacketSection`
+  16 / 20; `PassTime` 12 / 16; `PipelineDone` 12 / 16; `FrameDone` 8 / 12; `Counters` 40 / 44; `Error` 12 / 16;
+  `Diagnostics` 128 / 132.
+- Open for the wave review: the core-written lists (pass range, caster, moved, instance) carry the hidden columns
+  too, which nothing reads.
 - A column marked hot that no declared loop reads fails the build (§4.1).
 
 ## 9. Differences from `api-and-models.md`
