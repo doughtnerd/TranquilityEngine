@@ -17,34 +17,114 @@
 //! That the first core does make its lists from last frame's was shown by breaking that path and no other: with a
 //! change of only a fade value left out of the edits, the first camera frame's table 10 differs (in both tests);
 //! with the room check of that path loosened, the test with little room fails.
+//!
+//! Revision 4: for every changed range the two cores must also have published the same `inst_from` and `inst_run`,
+//! and on each core what an adapter keeps by them (last frame's records, the entries new or written taken from the
+//! streams, the runs of kept ones carried unread) must be the streams' values, entry for entry (`hold_carry`).
 
 mod batch_host;
 
+use std::collections::HashMap;
+
 use batch_host::seeded::{assert_model, Seeded, Spec, LEVELS};
 use batch_host::{translation, Range, Sequence, DRAWN, NONE, NO_SLOT};
-use render_abi::tables::{batch_flags, drawable_flags};
+use render_abi::tables::{batch_flags, drawable_flags, range_flags, INST_NEW, INST_WRITTEN};
 use render_core::{frame_flags, Status};
 
+/// One entry's values in the streams its range's batch has, as bits: row, matrix, previous matrix, fade, rectangle.
+fn entry(seeded: &mut Seeded, flags: u16, at: u32) -> Vec<u32> {
+    let mut bits = vec![seeded.host.inst_row(at)];
+    bits.extend(seeded.host.inst_world(at).map(f32::to_bits));
+    bits.extend(seeded.host.inst_prev(at).map(f32::to_bits));
+    if flags & batch_flags::FADE != 0 {
+        bits.push(seeded.host.inst_fade(at).to_bits());
+    }
+    if flags & batch_flags::LIGHTMAP != 0 {
+        bits.extend(seeded.host.inst_st(at).map(f32::to_bits));
+    }
+    bits
+}
+
 /// Everything a host can read of the last plan's lists: table 10, and each range's entries of the streams its batch
-/// has, as bits.
+/// has, as bits; and, for a range flagged `changed`, its entries of `inst_from` and `inst_run` (revision 4).
 fn published(seeded: &mut Seeded) -> (Vec<Range>, Vec<u32>) {
     let ranges = seeded.host.ranges();
     let mut bits = Vec::new();
     for range in &ranges {
         let flags = seeded.batch_flags[range.batch as usize];
+        let changed = range.flags & range_flags::CHANGED != 0;
         for at in range.first..range.first + range.count {
-            bits.push(seeded.host.inst_row(at));
-            bits.extend(seeded.host.inst_world(at).map(f32::to_bits));
-            bits.extend(seeded.host.inst_prev(at).map(f32::to_bits));
-            if flags & batch_flags::FADE != 0 {
-                bits.push(seeded.host.inst_fade(at).to_bits());
-            }
-            if flags & batch_flags::LIGHTMAP != 0 {
-                bits.extend(seeded.host.inst_st(at).map(f32::to_bits));
+            bits.extend(entry(seeded, flags, at));
+            if changed {
+                bits.push(seeded.host.inst_from(at));
+                bits.push(seeded.host.inst_run(at));
             }
         }
     }
     (ranges, bits)
+}
+
+/// What an adapter that keeps one record an instance (the GPU's cull table) holds: last frame's ranges, by pass row
+/// and batch row, each entry's values as bits.
+type Kept = HashMap<(u16, u32), Vec<Vec<u32>>>;
+
+/// Holds the last plan's `inst_from` and `inst_run` to what an adapter does with them (revision 4): from last frame's
+/// records of a changed range, an entry new or written is taken from the streams and a run of kept ones is carried
+/// as a block, unread; the records it ends with must be the streams' values, entry for entry. A range that is not
+/// changed must hold what it held. Then keeps this frame's. Returns the entries carried without being read.
+fn hold_carry(kept: &mut Kept, seeded: &mut Seeded, what: &str) -> usize {
+    let ranges = seeded.host.ranges();
+    let mut now = Kept::new();
+    let mut carried = 0;
+    for range in &ranges {
+        let flags = seeded.batch_flags[range.batch as usize];
+        let values: Vec<Vec<u32>> = (range.first..range.first + range.count)
+            .map(|at| entry(seeded, flags, at))
+            .collect();
+        let had = kept.get(&(range.pass, range.batch));
+        let place = format!("{what}, pass {} batch {}", range.pass, range.batch);
+        if range.flags & range_flags::CHANGED == 0 {
+            assert_eq!(Some(&values), had, "{place}: a range not changed holds what it held");
+        } else {
+            let mut made = Vec::with_capacity(values.len());
+            let (mut at, mut used) = (0usize, None::<u32>);
+            while at < values.len() {
+                let e = range.first + at as u32;
+                let (from, run) = (seeded.host.inst_from(e), seeded.host.inst_run(e));
+                assert!(run as usize > at && run <= range.count, "{place}, entry {at}: run {run}");
+                if from == INST_NEW {
+                    assert_eq!(run as usize, at + 1, "{place}, entry {at}: a new one's run");
+                    made.push(values[at].clone());
+                    at += 1;
+                    continue;
+                }
+                let was = from & !INST_WRITTEN;
+                let old = had.unwrap_or_else(|| panic!("{place}, entry {at}: from {from} of no range"));
+                // last frame's entries are named once each, in order
+                assert!(used.is_none_or(|used| was > used), "{place}, entry {at}: from {was} after {used:?}");
+                if from & INST_WRITTEN != 0 {
+                    assert_eq!(run as usize, at + 1, "{place}, entry {at}: a written one's run");
+                    assert_eq!(old[was as usize][0], values[at][0], "{place}, entry {at}: the same row");
+                    made.push(values[at].clone());
+                    used = Some(was);
+                    at += 1;
+                    continue;
+                }
+                // a run of kept ones: carried whole, from where they were, without reading the streams
+                let count = run as usize - at;
+                let end = was as usize + count;
+                assert!(end <= old.len(), "{place}, entry {at}: a run past last frame's range");
+                made.extend(old[was as usize..end].iter().cloned());
+                carried += count;
+                used = Some(end as u32 - 1);
+                at = run as usize;
+            }
+            assert!(made == values, "{place}: the records an adapter keeps are not the streams'");
+        }
+        now.insert((range.pass, range.batch), values);
+    }
+    *kept = now;
+    carried
 }
 
 /// The same change to both scenes.
@@ -103,6 +183,8 @@ struct Seen {
     too_many: u32,
     /// Frames whose lists had no room for all they list.
     truncated: u32,
+    /// Entries of changed ranges an adapter carried from last frame's records without reading them (revision 4).
+    carried: usize,
 }
 
 const ROWS: u32 = 480;
@@ -140,6 +222,9 @@ fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
     let mut truncations = 0u32;
     // the fewest and most instances listed, and the most ranges
     let mut listed = (u32::MAX, 0u32, 0u32);
+    // what an adapter keeps of each core's lists, and the entries it carried without reading them
+    let mut kept = [Kept::new(), Kept::new()];
+    let mut carried = 0usize;
     for frame in 0..frames {
         let kind = if frame == 0 { 9 } else { random.below(120) };
         if kind >= 117 {
@@ -413,6 +498,9 @@ fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
         );
         assert_eq!(out.spans().len(), from_last.passes.len());
         compared += bits.len();
+        // what an adapter keeps of the streams, from `inst_from` and `inst_run`, is the streams, on both paths
+        carried += hold_carry(&mut kept[0], from_last, &format!("frame {frame} (kind {what}), from last frame's"));
+        carried += hold_carry(&mut kept[1], walked, &format!("frame {frame} (kind {what}), walked"));
         // (lists cut short are not the rules' lists: the slow rules list everything)
         if !out.truncated && (frame % 61 == 0 || what >= 5) {
             held += assert_model(from_last, &format!("frame {frame}, from last frame's"));
@@ -436,10 +524,12 @@ fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
         shaped,
         too_many,
         truncated: truncations,
+        carried,
     };
     println!(
         "{} words compared, {} instances held against the rules, kinds {:?}, {} frames shaped for the lists from \
-         last frame's, {} with too much changed, {} cut short; {} to {} instances, up to {} ranges",
+         last frame's, {} with too much changed, {} cut short; {} to {} instances, up to {} ranges; {} entries of \
+         changed ranges carried unread",
         seen.compared,
         seen.held,
         seen.kinds,
@@ -448,7 +538,8 @@ fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
         seen.truncated,
         listed.0,
         listed.1,
-        listed.2
+        listed.2,
+        seen.carried
     );
     assert!(
         seen.kinds.iter().all(|&count| count > 10),
@@ -474,6 +565,7 @@ fn lists_made_from_last_frames_are_the_walks_bit_for_bit_frame_after_frame() {
         seen.too_many
     );
     assert_eq!(seen.truncated, 0);
+    assert!(seen.carried > 500_000, "{} entries carried", seen.carried);
 }
 
 #[test]
@@ -487,4 +579,5 @@ fn lists_made_from_last_frames_are_the_walks_with_too_little_room() {
         seen.truncated
     );
     assert!(seen.shaped > 600, "{} frames shaped", seen.shaped);
+    assert!(seen.carried > 300_000, "{} entries carried", seen.carried);
 }
