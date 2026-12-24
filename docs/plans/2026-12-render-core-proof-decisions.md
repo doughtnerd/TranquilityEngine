@@ -4,23 +4,30 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 [the log](2026-12-render-core-proof-log.md); what is merged is in
 [the status document](../architecture/implementation-status.md) (rows 0827 to 0830).
 
-## Where the build is (2026-12-24, afternoon)
+## Where the build is (2026-12-24, evening)
 
 - **Milestone 1 (Foundations)** is on your local `master` (not pushed).
-- **Milestone 2 (the extraction check): close, not yet met.** Night City High, 5 paired loads on a quiet machine:
-  the core arm is **0.94 ms faster** in renderer CPU (rule: 1.0) and its list time is **1.43 times** shorter
-  (rule: 1.8). The first reading was 1.88 ms *slower*. What changed it: the stray 200 draws removed, the shadow
-  caster table fed from the core, the core's lists updated instead of rebuilt under a moving camera, and your
-  write-window change (a moved object's matrix is written once; the adapter's whole write path went from 1.36 to
-  2.58 times an in-place write to 0.78 to 0.87 at 10,000 objects). **Building now:** the per-instance JavaScript
-  still left in the feed (about 0.6 ms by the profile), then the measurement again, with and without SIMD.
+- **Milestone 2 (the extraction check): close, not yet met.** Night City High, 5 paired loads on a quiet machine
+  (before the last cleanup): the core arm **0.94 ms faster** in renderer CPU (rule: 1.0), its list time **1.43
+  times** shorter (rule: 1.8). Since then the feed's per-instance work was cut (single loads under load: 1.3 to
+  1.65 ms faster, 1.5 to 1.6 times); the quiet reading of record, with and without SIMD, is running.
+  **Two ratios, and you see both:** the list-time stat holds work the proof never moved (about 0.9 ms a frame in
+  both arms). By an unprofiled split the moved code alone is **1.9 to 2.2 times** faster in the core; the whole
+  stat is about 1.6. The plan's rule says "the moved code"; the log has used the whole stat. I have not picked.
 - **The stop rules, on a quiet machine:** culling meets its 1.3 times (5.5 to 11 times the TypeScript with SIMD).
-  The write-time rule holds at 10,000 objects in every case; at 100,000 two cases are over 1.5 (2.41, 2.04), and
-  there an in-place write made at the same point of the engine's loop costs as much: it is the order the engine
-  visits its objects in, not the write.
-- **Milestone 3 (the seam check):** the core's half is merged and proven on the GPU (its shadow cascades equal
-  Babylon's bit for bit). **Building now:** the Babylon-side switch. Then the measurement on Night City Low and
-  High with cascaded shadows.
+  The write-time rule holds at 10,000 objects in every case after your write-window change (0.78 to 0.87 of an
+  in-place write); at 100,000 two cases are over 1.5 (2.41, 2.04), and there an in-place write made at the same
+  point of the engine's loop costs as much: it is the order the engine visits its objects in, not the write.
+- **Milestone 3 (the seam check): built, first reading not met.** With the switch on the core draws the instanced
+  casters into Babylon's shadow cascades and the picture is the same (inside Babylon's own run-to-run noise).
+  Night City Low: renderer CPU **1.95 ms lower** (pass). Night City High: **0.06 ms lower** (fail: within noise).
+  GPU time **0.25 ms higher** on both (rule: no more than 0.1). Why High saves nothing: with only this switch on,
+  the core's whole frame (1.6 to 2.0 ms) is extra work beside Babylon's lists; with the extraction switch on too
+  that frame is already paid for. That combined case is the product's, and I am adding a measurement of it. The
+  GPU cost is being looked into (the core may draw casters Babylon culls from a cascade; a pass after the seam
+  reads 0.1 to 0.3 ms higher).
+- **A start-up hitch found:** each time the core's host is made, 29 frames run both paths at 22 to 25 ms of core
+  time each (about 0.7 s). Outside the measured windows; cause not found by reading; a probe and fix are queued.
 - **Milestone 4 (the worker and pacing):** built and measured idle. Pacing: under a GPU load of 1.5 refresh
   periods, frame interval p99 40 ms paced against 80 ms unpaced. The packet: 10,000 changed rows cost the page
   0.15 ms at the median (target 0.3) and 0.37 to 0.39 ms at p99. **Nobody watched the screen:** tearing and how
@@ -134,3 +141,8 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
     `frame_begin` needs only exist after the World's sync, so it could not move ahead of it. *Undo:* revert merge
     `0d615344e`.
 
+19. **The core's host is kept idle when every switch is off, in an engine that shares its device** (ruling R56;
+    P7b part 2's agent built it, I accepted it). *Why:* flipping the switch at run time (the seam station does,
+    every 30 frames) otherwise makes a new host each time, and its frames are never ready. *Cost:* moving
+    renderers still write their matrices into the idle host on off frames. *Undo:* in
+    `BabylonRenderer.coreFrame`, dispose the host whenever no switch is on (drop the `sharedDeviceOf` test).

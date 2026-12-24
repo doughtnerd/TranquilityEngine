@@ -1216,3 +1216,52 @@ frames (something asynchronous they wait on). **Next:** a probe a frame (which o
 count; `createRefused`; whether `reslot` queued), then the fix, as its own small task after P7b part 2 merges
 (same files). Not on check 1's path: the measured window starts after it.
 
+**P7b part 2 merged 2026-12-24** (`proof/p7b-switch`, merge `54c2fbe3c`; one Opus agent, 77 min). With
+`Graphics.renderCore.cascades` on, a World's engine shares its device with the core (`createEngine` with
+`worldSurface`), the core holds the casters' geometry (`casterGeometry.ts`, `CoreHost.attachDevice`, `meshAlloc`,
+`meshCommit`), the cascaded map's frame is prepared before the core's frame (`shadowPasses.ts` `prepareCascades`:
+the cache's update, `fit()` (R50), `decide()` (R49)), and the frame graph runs seam 0, Babylon's shadow task (its
+clear skipped, held batches giving nothing: `MeshBatches.claimCascades`), seam 1. **The fallback rule is in one
+place** (`coreCascades.ts` `before`): the core draws only when this frame's rows exist for this generator, the
+plan was not refused or cut short, the decisions and the map are the ones planned for, no held batch would be
+drawn unlike Babylon's, and the seam returns Ok; otherwise nothing is held and Babylon draws all of it.
+- **Stays Babylon's:** blended surfaces and materials whose shadow moves by itself (the core's passes skip them,
+  `passes/cascades.rs`); static blocks and HLOD (a batch is held only when the core's count of its casters equals
+  Babylon's); a compressed or turned alpha texture makes the frame not ready (not only that caster).
+- **Two things the rulings had not said, found by the agent:** no engine was ever made with a shared device
+  (fixed); and a host disposed when every switch is off is made again at each flip of the station's switch
+  (ruling **R56** below keeps it).
+- **Checks at the merge (quiet):** `test:render` (cargo 211, hash ok; module 335,382 B); typecheck; Vitest
+  `render/babylon`, `render/core`, `render/visibility`, the extraction test, `domainImports`, the seam plan test
+  (101 files, 679 pass, the known `crowdDraws` failure); proof tools 78; the seam spike's runner PASS. Fails
+  before, by the coordinator: without the held-batch line in `expand`, the claim test fails. The agent's: the
+  claim and decide tests fail without their code; **its fit-guard test passes without the guard** (it tests
+  nothing yet).
+- **Not verified:** a not-ready frame and a fallback frame on a real device in a test; `extraction` and `cascades`
+  on together; the seam passes' labels in the pass timer read "mycoCull" for two of them.
+
+**Check 2, first reading of record 2026-12-24** (quiet: 0.2 to 0.8 cores in use; commit `54c2fbe3c`; 5 loads a
+tier, the switch flipped in one page, 400 frames a side a load; data in
+`docs/design/0827-render-core/proof-data/check2-{low,high}-first-2026-12-24.json`). **Not met.**
+
+| on − off, median of 5 | Low | High | rule |
+|---|---|---|---|
+| picture (MAE; share over 8 levels) | 0.279; 0.65 % (Babylon against itself 0.315; 0.74 %) **pass** | 0.790; 0.88 % (0.926; 1.61 %) **pass** | no worse than Babylon against itself |
+| renderer CPU `cpuMs` p50 | **−1.95 ms** (sd 0.10) **pass** | **−0.06 ms** (sd 0.16) **fail** | lower, past the ±0.25 noise floor |
+| of it: passes / prepare (lists) | −3.11 / +1.62 | −2.25 / +1.96 | |
+| shadow passes' `passMs` | +0.172 **fail** | +0.057 pass | ≤ +0.1 |
+| all passes' `passMs` | +0.243 **fail** | +0.270 **fail** | ≤ +0.1 |
+| GPU time p50 | +0.247 (sd 0.12) **fail** | +0.246 (sd 0.19) **fail** | ≤ +0.1 |
+| draw calls | 1739 → 1370 | 613 → 461 | |
+| one seam ≤ 0.1 ms | not measurable (no public stat; owner's yes or no) | | |
+
+- **What it says about CPU.** Babylon's shadow task gets 2.3 to 3.1 ms cheaper. The core's frame, which with
+  `cascades` alone is all extra (rows, `plan`, the cascade feed; `drawListsMs` 1.18 → 2.80 on Low, 3.43 → 5.45
+  on High), takes 1.6 to 2.0 ms of it back: on High nothing is left. With `extraction` on, that frame is already
+  paid for and replaces the TypeScript lists, so **the product's case is the three switches together, and no
+  station measures it yet.** The rule is on `cascades` on, and by it High fails.
+- **What it says about GPU.** The core's casters pass costs the GPU more than the Babylon pass it replaces on Low
+  (0.484 ms against 0.398) and the same on High (0.346 against 0.343); and one pass after the seam reads higher
+  with the switch on (Low: `geometry0` 0.361 → 0.676; High: `giWorld` 0.900 → 1.012), which is either the flush's
+  cost landing on the next pass or the timer's. To look at: whether the core draws casters Babylon culls from a
+  cascade, and what the pass after seam 1 pays for.
