@@ -6,11 +6,18 @@
  * but can't start (`initAsync` throws: a blocklisted adapter, a device that can't be made), it warns,
  * disposes the half-started engine and falls back to the WebGL2 engine, loaded only then: a game starts on
  * the slower backend rather than not at all.
+ *
+ * **Who makes the GPU device** (ADR 0827 ruling R14, ADR 0829). Babylon does, with one exception: a World's surface
+ * (`worldSurface`) created while `Graphics.renderCore.cascades` is on draws on a device this host makes and shares
+ * with the render core (`sharedDevice.ts`). Previews, thumbnails, the WebGL2 engine and every engine made with the
+ * switch off never take that path.
  */
 import { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { limitBindGroups } from "./bindGroupLimit";
 import { keepDrawBundles } from "./drawBundles";
+import { renderCoreSwitches } from "../core/flags";
+import { bindSharedDevice, createSharedDevice, type SharedDevice } from "./sharedDevice";
 
 /** @internal How an engine draws. */
 export interface EngineOptions {
@@ -21,6 +28,11 @@ export interface EngineOptions {
    * it into 2D canvases). WebGPU canvases are always premultiplied-alpha and readable right after drawing.
    */
   transparent?: boolean;
+  /**
+   * The engine draws a World's surface, not a preview or a thumbnail. Only such an engine may draw on a GPU device
+   * shared with the render core (`sharedDeviceOf`), and only when it is made while `Graphics.renderCore.cascades` is on.
+   */
+  worldSurface?: boolean;
 }
 
 /** @internal A Babylon engine drawing into `canvas`. Rejects only if neither WebGPU nor WebGL2 starts. */
@@ -28,13 +40,20 @@ export async function createEngine(canvas: HTMLCanvasElement, options: EngineOpt
   const antialias = options.antialias ?? true;
   if (await WebGPUEngine.IsSupportedAsync) {
     let gpu: WebGPUEngine | null = null;
+    let shared: SharedDevice | null = null;
     try {
-      gpu = new WebGPUEngine(canvas, { antialias, adaptToDeviceRatio: false, setMaximumLimits: true, enableAllFeatures: true });
+      // The gate: the host's device only for a World's surface made with the cascades switch on.
+      if (options.worldSurface && renderCoreSwitches.cascades) shared = await createSharedDevice(navigator.gpu);
+      // `deviceProvider` is the Babylon patch's option: Babylon takes the adapter and device from it, now and after a loss.
+      const sharing = shared ? { deviceProvider: shared.provide } : {};
+      gpu = new WebGPUEngine(canvas, { antialias, adaptToDeviceRatio: false, setMaximumLimits: true, enableAllFeatures: true, ...sharing });
       await gpu.initAsync();
       keepDrawBundles(gpu);
       limitBindGroups(gpu);
+      if (shared) bindSharedDevice(gpu, shared);
       return gpu;
     } catch (err) {
+      shared?.dispose(); // the host's device goes with the engine that couldn't start on it
       console.warn("[myco] WebGPU couldn't start; using WebGL2:", err);
       try {
         gpu?.dispose(); // its listeners and canvas hooks
