@@ -10,8 +10,9 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 - **Milestone 2 (the extraction check)** is in progress on the branch. Merged: the scene tables and the host; the
   writer's rows rebuilt to the design's (decision 8); culling (it meets its 1.3 times stop rule: 7 to 11 times
   the TypeScript with SIMD, 2 to 3 times without; a quiet rerun for the record is owed); the shadow caster rows
-  (equal to the existing oracle on 100,000 casters). **Building now:** batching, the last stage before the draw
-  lists can be compared with Babylon's.
+  (equal to the existing oracle on 100,000 casters). Batching is merged too (bit-equal instances, matrices and fades against
+  the adapter on 6,881 instances; decision 14 for the two named differences). **Building now:** the adapter's
+  switch to the core's lists (P5), the task check 1 is measured on.
 - **The write-time stop rule: one item for you,** at the top of "Needs you" below. By the rule's own measure it
   holds (1.28 to 1.35 times an in-place write; the limit is 1.5); by a wider measure added after review it does
   not everywhere (1.43 to 1.93, measured on a busy machine).
@@ -108,4 +109,12 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
     whole pass, because Babylon's pass still runs each frame. *Undo:* rulings before the second half is built.
     **For you, not built:** a debug view that shows one cascade's depth in the product would be public API; the
     proof compares depths in its own spike page instead.
+14. **The order of instances inside a batch, and one motion vector (rulings R52, R53).** The core lists a batch's
+    instances in the order their renderers were made; Babylon's adapter lists them in the order it happened to make
+    each level's drawable, which depends on where the camera has been. Same instances, different order: no effect
+    on opaque batches; a blended instanced batch could differ and the picture check covers it. And an instance
+    whose level switches while it moves keeps its real motion in the core, where the adapter gives it none for one
+    frame. Both stand as the core's. *Undo:* the rulings, before P5's picture check.
+15. **P5 went to a strong agent** where the plan's tree has a mid one. *Why:* the mid-level writer of wave 3 had to
+    be reworked, and P5 edits the adapter's two hottest files. Cost only; nothing to undo.
 

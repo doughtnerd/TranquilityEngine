@@ -743,3 +743,10 @@ culled level; the cluster rule by row; the casters pass fades only while its lev
   batches and `inst_st` only for lightmapped ones; valid from `plan` to the next `frame_begin` or
   `scene_reserve`; an unchanged range may have a new `first`.
 
+**Launched on `1ff17896a`, beside P7b part 1:** **P5** (`proof/p5-batch-feed`: `coreBatchFeed.ts`,
+`meshBatches.ts`, `meshes.ts`; a strong agent where the tree has a mid one, because the wave 3 review found the
+mid-level writer had departed from the layout and these are the adapter's two hottest files; decision 14), and a
+small follow-up (`proof/casters-join`, a mid agent): the casters stage reads the drawable's `CLUSTERED` flag,
+and an end-to-end test through `plan` with batching and casters both real. The three share no source file; each
+that changes Rust rebuilds the committed module, which the merges reconcile.
+
