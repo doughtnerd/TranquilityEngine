@@ -25,7 +25,8 @@
  *
  * **How long a view holds.** From when it is taken until the next call on the may-grow list, or the next growth of
  * the memory: so within `write` (between `frame_begin` and `plan`) and within `apply` (after `plan`) unless the feed
- * itself calls something that grows.
+ * itself calls something that grows. `frame_open`, which opens the write window before `frame_begin` (ruling R55),
+ * is not on the list (class A0): views taken before it are good after it, and it is a plain call here.
  *
  * Looking again costs about 120 calls into the module and allocates nothing while no address changed; `sync` alone
  * is one comparison.

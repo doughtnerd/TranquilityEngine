@@ -25,6 +25,7 @@ fn before_core_init_a_status_says_so_and_an_address_or_a_count_is_zero() {
 
     // these have no result and must not fault
     render_wasm::table_free(1, 1);
+    render_wasm::frame_open();
     render_wasm::results_ack(1);
     render_wasm::errors_ack(1);
     render_wasm::packet_apply(0, 0);
@@ -50,6 +51,9 @@ fn a_core_is_made_once_and_can_be_made_again_after_it_is_disposed() {
     // with a core, the answers come from the stages: no device is attached, and no records were given
     assert_eq!(render_wasm::execute(), Status::NoDevice.code());
     assert_eq!(render_wasm::frame_begin(0, 0), Status::BadArgument.code());
+    // the window opens with a core and without a frame, twice, and does not fault
+    render_wasm::frame_open();
+    render_wasm::frame_open();
 
     render_wasm::core_dispose();
     assert_eq!(render_wasm::execute(), Status::NotInitialised.code());

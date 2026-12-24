@@ -11,6 +11,10 @@
  * the feeds write, then `plan`, then the feeds read the lists. The two halves are also public
  * ({@link CoreHost.beginFrame}, {@link CoreHost.plan}) for a caller that writes rows itself.
  *
+ * **The write window** (ruling R55) opens at the first row write after a `plan`, which may come before `beginFrame`:
+ * the writer asks the host to open it (`frame_open`, once a plan), so a renderer moved while the World is synced is
+ * written once, into its row. Rows are still made after `beginFrame`, the call that sizes the tables.
+ *
  * **Handles.** A row of tables 1 to 5 is made with {@link CoreHost.alloc} and given back with {@link CoreHost.free}.
  * `alloc` takes from a pool of handles a table, filled again in `beginFrame` (`table_alloc_batch`), so a frame's
  * creates cost no call into the module; past the pool it asks the core for one (`table_try_alloc`), and when the
@@ -232,6 +236,8 @@ export class CoreHost {
 
   private disposed = false;
   private refused = false;
+  /** The write window was opened since the last `plan` (ruling R55): by `frame_open`, or by a `frame_begin` that returned Ok. */
+  private opened = false;
   private warned = false;
   /** The kinds of error (their codes) already warned of. */
   private readonly errorsSaid = new Set<number>();
@@ -265,7 +271,7 @@ export class CoreHost {
     /** The module and the tables' views. */
     readonly memory: CoreMemory,
   ) {
-    this.meshes = new MeshWriter(memory);
+    this.meshes = new MeshWriter(memory, this.open);
     for (let t = 0; t <= ROW_TABLES; t++) this.pools.push(new Uint32Array(t ? POOL_ROWS : 0));
     this.ranges = { count: 0, columns: memory.views(PASS_RANGE) };
     this.instances = { count: 0, columns: memory.views(INSTANCE) };
@@ -297,8 +303,9 @@ export class CoreHost {
   }
 
   /**
-   * `frame_begin`: reserves the tables for `capacities` and starts the frame `settings` describes. Rows are written
-   * from here until `plan`. False when the core refused the frame, for its memory (R35) or for any other reason (the
+   * `frame_begin`: reserves the tables for `capacities` and starts the frame `settings` describes. Rows are made from
+   * here until `plan`; rows that exist may have been written since the last `plan` (the write window), and what was
+   * written is kept. False when the core refused the frame, for its memory (R35) or for any other reason (the
    * error ring says which, and it is warned of): the frame is skipped, nothing was touched, and no row should be
    * written until a later `beginFrame` returns true. Either way the tables may have moved: views taken before this
    * call are not the tables' any more.
@@ -361,9 +368,29 @@ export class CoreHost {
       for (let t = 1; t <= ROW_TABLES; t++) this.refill(t as RowTableId, at);
     }
     this.readErrors();
-    this.meshes.bind();
+    // A frame_begin that returned Ok opened the window if nothing had (R55). After a refused one the window is open
+    // only if the host opened it: if not, the writer opens it at its next write.
+    if (!this.refused) this.opened = true;
+    if (this.opened) this.meshes.bind();
+    else this.meshes.close();
     return !this.refused;
   }
+
+  /**
+   * Opens the write window (ruling R55): `frame_open`, once a plan, which returns the rows the last `plan` freed and
+   * copies `world` to `prev_world` for the rows it read, then binds the writers' views. The writer calls it before its
+   * first write after a `plan`, which may come before `beginFrame`: a renderer the engine moves while the World is
+   * synced is written once, into its row. `frame_open` cannot grow memory, so views taken before it stay good; but a
+   * call on the may-grow list since the last frame (`execute`, `executeSeam`, ...) may have moved the tables, which
+   * is why the writers are bound here, and why every write compares the memory's epoch with its views' (a may-grow
+   * call inside the window is noticed by the next write).
+   */
+  private readonly open = (): void => {
+    if (this.opened) return;
+    this.opened = true;
+    this.memory.call.frame_open();
+    this.meshes.bind();
+  };
 
   /**
    * `plan`: the core applies the frees, reads the logs and runs its stages. Returns the summary, which the next
@@ -376,6 +403,9 @@ export class CoreHost {
       if (stale) memory.call.table_stale(t, stale);
     }
     const at = memory.call.plan() >>> 0;
+    // The window closes: the next write opens it again (R55).
+    this.opened = false;
+    this.meshes.close();
     memory.sync();
     const data = memory.data;
     const f = PLAN_SUMMARY.fields;
@@ -544,7 +574,6 @@ export class CoreHost {
     this.disposed = true;
     const feeds = this.feeds;
     for (let i = 0; i < feeds.length; i++) feeds[i]!.detach(this);
-    this.meshes.dropWorlds();
     this.memory.call.core_dispose();
     if (current === this) {
       current = null;

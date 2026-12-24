@@ -11,7 +11,8 @@
 //!
 //! **When a free takes effect** (R41). [`Handles::queue_free`] only queues the row. [`Handles::apply_frees`] (the
 //! start of `plan`) bumps the generation and takes the row out of use; the row then *cools* until
-//! [`Handles::release_cooled`] (the next `frame_begin`) returns it to the supply, so a row freed in a frame and a
+//! [`Handles::release_cooled`] (the next open of the write window: `frame_open`, or `frame_begin`; R55) returns it
+//! to the supply, so a row freed in a frame and a
 //! handle allocated in the same frame never share a row.
 //!
 //! Nothing here allocates outside [`Handles::reserve`].
@@ -231,7 +232,7 @@ impl Handles {
         &self.leaving
     }
 
-    /// Returns the rows freed by the last plan to the supply (the next `frame_begin`, R41).
+    /// Returns the rows freed by the last plan to the supply (the next open of the write window, R41 and R55).
     #[inline]
     pub fn release_cooled(&mut self) {
         self.ready += self.cooling;

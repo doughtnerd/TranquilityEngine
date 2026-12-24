@@ -13,23 +13,25 @@
  * was freed since, counting it ({@link MeshWriter.takeStale}; the host reports the count to the core). The null
  * handle 0 is skipped and not counted.
  *
- * **When: the write window.** Rows are written between `frame_begin` and `plan` (`CoreHost.beginFrame`,
- * `CoreHost.plan`), and only then. `frame_begin` copies `world` to `prev_world` for the rows the last plan read, so a
- * matrix written before it would be taken for the frame before's and the row's motion would be lost; and it is the
- * call that sizes the tables, so a row made before it may have nowhere to go. The renderer moves its meshes earlier,
- * while the World is synced. So a moved renderer is **queued** ({@link MeshWriter.queueWorld}): its rows' handles
- * and its matrix are copied, while the renderer has them at hand, into two arrays this writer keeps, one entry a row
- * after another, and written when the window opens ({@link MeshWriter.flushWorlds}): one pass over those two arrays
- * and the table, which follows no pointer to any renderer.
+ * **When: the write window (ruling R55).** A row is written from the window's open to the next `plan`. The window
+ * opens at the first write after a `plan`: the core's `frame_open` returns the rows that plan freed and copies
+ * `world` to `prev_world` for the rows it read, so a matrix written after the open is this frame's and the one
+ * before is kept as the row's motion. So a renderer the engine moves while the World is synced, before
+ * `frame_begin`, is written **once, straight into its row** ({@link MeshWriter.setWorld}); `frame_begin` keeps what
+ * the window wrote when it grows a table. The writer does not open the window itself: whoever made it gives it the
+ * open (`CoreHost` passes its own, which calls `frame_open` once a plan) and says when the window closes
+ * ({@link MeshWriter.close}, at `plan`). Rows are still **made** after `frame_begin`, the call that sizes the tables.
  *
  * **Matrices** are 16 `f32`, column-major, translation in elements 12 to 14, in the renderer's left-handed space
  * (+Y up, +Z forward), relative to the frame's render origin: the format the renderer's instance buffers take.
  *
  * **The hot path** (a moved drawable: {@link MeshWriter.setWorld}) is typed-array reads and writes on views this
- * object keeps in fields; it allocates nothing and calls nothing. The views are taken again, in every build, when
- * the tables moved ({@link MeshWriter.bind}, which every write runs after one comparison of the memory's epoch) or
- * when the memory grew outside a call of the core's (a detached view has no rows, which a write notices: it then
- * has the memory look at its buffer again). Nothing is thrown for a stale view.
+ * object keeps in fields; it allocates nothing and calls nothing. Its one branch before the write compares the
+ * memory's epoch with the views': it fails when the tables moved (a call on the may-grow list since the last write),
+ * and after {@link MeshWriter.close}, so the first write after a `plan` opens the window and binds the views before
+ * it writes ({@link MeshWriter.bind}); a may-grow call inside the window is noticed the same way at the next write.
+ * The views are also taken again when the memory grew outside a call of the core's (a detached view has no rows,
+ * which a write notices: it then has the memory look at its buffer again). Nothing is thrown for a stale view.
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
@@ -62,41 +64,13 @@ interface Hidden {
   readonly gen: Uint16Array;
 }
 
-/**
- * The drawable rows that share one world matrix (a renderer's model meshes), for {@link MeshWriter.queueWorld}. The
- * renderer keeps one for each renderer and fills `handles` and `matrix`; `queue` and `at` are the writer's (start
- * them at 0). One writer's: a renderer whose rows go to another core's writer gets a new one.
- */
-export interface MovedRows {
-  /**
-   * The rows' handles (0: a row not made yet, which is skipped). The queue copies them: between {@link
-   * MeshWriter.queueWorld} and the next {@link MeshWriter.flushWorlds} the list is not changed, and a row made after
-   * the flush is given its matrix by `setWorld`. Rows freed while queued: {@link MeshWriter.unqueueWorld} first.
-   */
-  readonly handles: number[];
-  /** The matrix they all take: 16 floats. Null: nothing to write. */
-  matrix: Float32Array | null;
-  /** The writer's: the queue these rows were last put in (0: none yet), and where in it. */
-  queue: number;
-  at: number;
-}
-
 /** See the file's header. */
 export class MeshWriter {
+  /** The memory's epoch the views are from; -1 at first and after {@link close}, so the next write opens the window first. */
   private epoch = -1;
   private logRows = 0;
   /** Writes skipped for a stale handle since `takeStale` last read them, by table id. */
   private readonly stale = new Uint32Array(6);
-  /**
-   * The rows that moved since the window last opened: `queued` of them, row `i`'s handle in `queuedHandles[i]` and
-   * its matrix in the 16 floats of `queuedWorlds` from `i × 16`. `queue` numbers the queues: it grows each time one
-   * is written or dropped, so a renderer's `MovedRows.queue` says whether it is in this one without anything having
-   * to visit the renderers when the queue empties.
-   */
-  private queuedHandles = new Uint32Array(256);
-  private queuedWorlds = new Float32Array(256 * 16);
-  private queued = 0;
-  private queue = 1;
 
   // The drawable's columns this writer writes, and its hidden two.
   private dirty: Uint8Array = new Uint8Array(0);
@@ -115,9 +89,15 @@ export class MeshWriter {
   private params: Float32Array = new Float32Array(0);
   private owner: Uint32Array = NO_ROWS;
 
-  constructor(private readonly memory: CoreMemory) {
-    this.bind();
-  }
+  /**
+   * `open` opens the write window, before the first write after a `plan` (ruling R55): it is called before any write
+   * that finds the views' epoch changed, so it must cost one comparison when the window is already open, and it may
+   * call {@link bind}. A writer whose caller opens the window some other way passes a function that does nothing.
+   */
+  constructor(
+    private readonly memory: CoreMemory,
+    private readonly open: () => void,
+  ) {}
 
   /**
    * Takes the tables' views again, when they moved since this writer last took them or the memory grew (the memory
@@ -155,88 +135,20 @@ export class MeshWriter {
   }
 
   /**
-   * A renderer moved: its rows take `rows.matrix`, as it is now, when the write window next opens
-   * ({@link flushWorlds}). Call it as often as the renderer moves: it has one place in the queue, and its last matrix
-   * is the one written. Allocates nothing once the queue has grown to the most rows that move in a frame.
+   * The write window closed (`plan`): the next write opens it again before it writes. Call it after `plan`, before
+   * anything writes.
    */
-  queueWorld(rows: MovedRows): void {
-    const m = rows.matrix;
-    const handles = rows.handles;
-    const n = handles.length;
-    if (m === null || n === 0) return;
-    let at = rows.at;
-    if (rows.queue !== this.queue) {
-      rows.queue = this.queue;
-      rows.at = at = this.queued;
-      if (at + n > this.queuedHandles.length) this.growQueue(at + n);
-      this.queued = at + n;
-      const queuedHandles = this.queuedHandles;
-      for (let h = 0; h < n; h++) queuedHandles[at + h] = handles[h]!;
-    }
-    const worlds = this.queuedWorlds;
-    for (let h = 0, to = at << 4; h < n; h++, to += 16) {
-      worlds[to] = m[0]!;
-      worlds[to + 1] = m[1]!;
-      worlds[to + 2] = m[2]!;
-      worlds[to + 3] = m[3]!;
-      worlds[to + 4] = m[4]!;
-      worlds[to + 5] = m[5]!;
-      worlds[to + 6] = m[6]!;
-      worlds[to + 7] = m[7]!;
-      worlds[to + 8] = m[8]!;
-      worlds[to + 9] = m[9]!;
-      worlds[to + 10] = m[10]!;
-      worlds[to + 11] = m[11]!;
-      worlds[to + 12] = m[12]!;
-      worlds[to + 13] = m[13]!;
-      worlds[to + 14] = m[14]!;
-      worlds[to + 15] = m[15]!;
-    }
-  }
-
-  /** Takes a renderer's rows out of the queue, if they are in it: they are being freed. */
-  unqueueWorld(rows: MovedRows): void {
-    if (rows.queue !== this.queue) return;
-    rows.queue = 0;
-    const end = Math.min(rows.at + rows.handles.length, this.queued);
-    for (let i = rows.at; i < end; i++) this.queuedHandles[i] = 0;
-  }
-
-  /**
-   * Writes the matrices queued since the last call ({@link queueWorld}), each into its row, in the order the rows
-   * were first queued, and empties the queue. For the write window: between `frame_begin` and `plan`, and before
-   * anything in it changes a queued renderer's rows.
-   */
-  flushWorlds(): void {
-    const n = this.queued;
-    if (n === 0) return;
-    const handles = this.queuedHandles, worlds = this.queuedWorlds;
-    for (let i = 0; i < n; i++) this.setWorld(handles[i]!, worlds, i << 4);
-    this.queued = 0;
-    this.queue++;
-  }
-
-  /** Forgets the queue without writing it: the rows it names are another core's. */
-  dropWorlds(): void {
-    this.queued = 0;
-    this.queue++;
-  }
-
-  private growQueue(rows: number): void {
-    const capacity = Math.max(rows, this.queuedHandles.length * 2);
-    const handles = new Uint32Array(capacity), worlds = new Float32Array(capacity * 16);
-    handles.set(this.queuedHandles.subarray(0, this.queued));
-    worlds.set(this.queuedWorlds.subarray(0, this.queued * 16));
-    this.queuedHandles = handles;
-    this.queuedWorlds = worlds;
+  close(): void {
+    this.epoch = -1;
   }
 
   /**
    * A drawable's world matrix, from the 16 floats of `m` starting at `from` (group `TRANSFORM`). The core derives the
-   * world bounds from it and keeps the frame before's as `prev_world`.
+   * world bounds from it and keeps the frame before's as `prev_world`. Any time after a `plan`: the first write opens
+   * the window.
    */
   setWorld(handle: number, m: ArrayLike<number>, from = 0): void {
-    if (this.epoch !== this.memory.epoch) this.bind();
+    if (this.epoch !== this.memory.epoch) this.ready();
     const row = handle & HANDLE_INDEX_MASK;
     if (row >= this.gen.length && !this.reach(row)) return;
     if (this.gen[row] !== handle >>> GENERATION_SHIFT || row === 0) {
@@ -404,9 +316,15 @@ export class MeshWriter {
     return false;
   }
 
+  /** The views' epoch is not the memory's: the window is opened (one comparison when it is open), then the views bound. */
+  private ready(): void {
+    this.open();
+    this.bind();
+  }
+
   /** Marks a drawable's row written in `group` and returns the row, or 0 for a handle that is null or stale. */
   private touch(handle: number, group: number): number {
-    if (this.epoch !== this.memory.epoch) this.bind();
+    if (this.epoch !== this.memory.epoch) this.ready();
     const row = handle & HANDLE_INDEX_MASK;
     if (row === 0) return 0;
     if (row >= this.gen.length && !this.reach(row)) return 0;
@@ -422,9 +340,10 @@ export class MeshWriter {
 
   /** The same for a row of tables 2 to 5, whose one group is every column. */
   private touchSmall(table: SmallTable, handle: number): number {
+    const memory = this.memory;
+    if (this.epoch !== memory.epoch) this.ready();
     const row = handle & HANDLE_INDEX_MASK;
     if (row === 0) return 0;
-    const memory = this.memory;
     let views: Hidden = memory.views(table);
     if (row >= views.gen.length) {
       // detached views (the memory grew outside a call of the core's), or no such row

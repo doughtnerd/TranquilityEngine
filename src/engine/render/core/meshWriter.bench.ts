@@ -9,30 +9,31 @@
  * - **(a) the writer's call**: `MeshWriter.setWorld`, which compares the views' epoch, checks the handle's
  *   generation, writes the 16 floats in place, sets the row's dirty bit and appends the row to the log.
  * - **(b) in place**: the same 16 floats written into the same column from the same source, and nothing else.
- * - **(c) the adapter's whole path** for a moved renderer, which cannot write when it moves: a renderer moves while
- *   the World is synced, before the frame's write window opens (`MeshWriter.ts` says why the window cannot open
- *   earlier). So the path is the **hook** where it moves (what `babylon/coreMeshRows.ts`'s `moved` does: the entry's
- *   rows object, one comparison, `MeshWriter.queueWorld`, which copies the row's handle and its matrix to the end of
- *   the writer's two queue arrays), and the **replay** in the window (`MeshWriter.flushWorlds`: (a) for every queued
- *   row, read from those two arrays in order). The hook and the replay are timed apart and added. Each renderer has
- *   one row and its own 16-float matrix, as the adapter's entries do, where (a) and (b) read one long array. The
- *   hook runs where the adapter's does: in the loop that has just stored the renderer's new matrix in its entry (the
- *   sync does that with the core off too), and its time is that loop's with the hook less that loop's without.
+ * - **(c) the adapter's whole path** for a moved renderer (ruling R55): a renderer moves while the World is synced,
+ *   after the last `plan` and before `frame_begin`, and its row is written there, once, into the table. The path is
+ *   the **hook** where it moves (what `babylon/coreMeshRows.ts`'s `moved` does: the entry's rows object, one
+ *   comparison, then `MeshWriter.setWorld` for each row it has), and it includes the window: the first write after
+ *   the `plan` finds the views' epoch changed, so the host opens the window (`frame_open`, one call into the module)
+ *   and binds the writer's views; every later write pays the one comparison. Each renderer has one row and its own
+ *   16-float matrix, as the adapter's entries do, where (a) and (b) read one long array. The hook runs where the
+ *   adapter's does: in the loop that has just stored the renderer's new matrix in its entry (the sync does that with
+ *   the core off too), and its time is that loop's with the hook less that loop's without.
  * - **(d) in place where the hook is**: the same loop with the row written in place from the entry's matrix instead
- *   of the hook, less the loop alone: what a write at the sync would cost if the window were open then. (c) / (d) is
- *   what the queue and the replay cost over it.
+ *   of the hook, less the loop alone. (c) / (d) is what the writer's checks, the dirty bit, the log and the window
+ *   cost over the bare write at the same place.
  *
  * Every sample is one frame: `beginFrame`, the timed writes, `plan` (which empties the log and clears the dirty
- * bytes, so the next frame's writes append again). All are sampled in turn, so the machine's state is the same
- * for all; the figure for each is the median over the frames, less the timer's own cost, which is measured the same
- * way around no work. The acceptance figure of the task's source is 1.5 × (b), for (a) and for (c).
+ * bytes, so the next frame's writes append again); for (c), the timed writes come before `beginFrame`, where the
+ * adapter's are. All are sampled in turn, so the machine's state is the same for all; the figure for each is the
+ * median over the frames, less the timer's own cost, which is measured the same way around no work. The acceptance
+ * figure of the task's source is 1.5 × (b), for (a) and for (c).
  *
  * It prints a table and asserts nothing about time.
  */
 import { afterAll, test } from "vitest";
 import { DRAWABLE } from "./abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
-import { HANDLE_INDEX_MASK, type MeshWriter, type MovedRows } from "./MeshWriter";
+import { HANDLE_INDEX_MASK, type MeshWriter } from "./MeshWriter";
 
 const SIZES = [10_000, 100_000];
 const SHARES = [0.01, 0.1, 1];
@@ -70,15 +71,15 @@ function inPlace(world: Float32Array, row: number, m: Float32Array, from: number
 /** A renderer as the adapter holds it: its matrix, and its rows in the core. */
 interface Entry {
   matrix: Float32Array;
-  core: (MovedRows & { epoch: number }) | null;
+  core: { readonly handles: number[]; epoch: number } | null;
 }
 
-/** (c)'s hook: what the adapter does where a renderer moved (`CoreMeshRows.moved`). */
+/** (c)'s hook: what the adapter does where a renderer moved (`CoreMeshRows.moved`): each of its rows, written now. */
 function moved(writer: MeshWriter, epoch: number, e: Entry): void {
   const s = e.core;
   if (s === null || s.epoch !== epoch) return;
-  s.matrix = e.matrix;
-  writer.queueWorld(s);
+  const handles = s.handles, m = e.matrix;
+  for (let i = 0; i < handles.length; i++) writer.setWorld(handles[i]!, m, 0);
 }
 
 afterAll(() => {
@@ -86,8 +87,8 @@ afterAll(() => {
   console.log(
     [
       "",
-      "| rows | moved | (a) writer's call, ns a row | (b) in place, ns a row | (a) / (b) | (c) whole path, ns a row | of which the hook | of which the replay | (c) / (b) | (d) in place where the hook is, ns a row | (c) / (d) | (c) a frame, ms |",
-      "|---|---|---|---|---|---|---|---|---|---|---|---|",
+      "| rows | moved | (a) writer's call, ns a row | (b) in place, ns a row | (a) / (b) | (c) whole path, ns a row | (c) / (b) | (d) in place where the hook is, ns a row | (c) / (d) | (c) a frame, ms |",
+      "|---|---|---|---|---|---|---|---|---|---|",
       ...lines,
     ].join("\n"),
   );
@@ -116,12 +117,12 @@ for (const n of SIZES) {
     // (c) and (d): a renderer a row, each with its own matrix and its rows object.
     const epoch = 1;
     const entries: Entry[] = [];
-    for (let i = 0; i < n; i++) entries.push({ matrix: source.slice(i * 16, i * 16 + 16), core: { handles: [handles[i]!], matrix: null, queue: 0, at: 0, epoch } });
+    for (let i = 0; i < n; i++) entries.push({ matrix: source.slice(i * 16, i * 16 + 16), core: { handles: [handles[i]!], epoch } });
 
     for (const share of SHARES) {
       const step = Math.round(1 / share);
       const count = Math.ceil(n / step);
-      const a: number[] = [], b: number[] = [], sync: number[] = [], hook: number[] = [], replay: number[] = [], d: number[] = [], none: number[] = [];
+      const a: number[] = [], b: number[] = [], sync: number[] = [], hook: number[] = [], d: number[] = [], none: number[] = [];
       for (let frame = 0; frame < FRAMES + 20; frame++) {
         begin();
         let start = performance.now();
@@ -141,7 +142,7 @@ for (const n of SIZES) {
         for (let i = 0; i < n; i += step) inPlace(entries[i]!.matrix, 0, source, i * 16);
         const ts = performance.now() - start;
 
-        // (c): the sync with the hook, before the window; the replay inside it.
+        // (c): the sync with the hook, after the last `plan` and before `frame_begin`: its first write opens the window.
         start = performance.now();
         for (let i = 0; i < n; i += step) {
           const e = entries[i]!;
@@ -150,9 +151,6 @@ for (const n of SIZES) {
         }
         const th = performance.now() - start;
         begin();
-        start = performance.now();
-        writer.flushWorlds();
-        const tr = performance.now() - start;
         core.plan();
 
         // (d): the sync with the row written in place where the hook is, as if the window were open then.
@@ -174,17 +172,15 @@ for (const n of SIZES) {
         b.push(tb);
         sync.push(ts);
         hook.push(th);
-        replay.push(tr);
         d.push(td);
         none.push(tn);
       }
       const timer = median(none);
       const less = (samples: number[]): number => Math.max(0, median(samples) - timer);
       const ms = less(sync);
-      const ma = less(a), mb = less(b), mh = Math.max(0, less(hook) - ms), mr = less(replay), md = Math.max(0, less(d) - ms);
-      const mc = mh + mr;
+      const ma = less(a), mb = less(b), mc = Math.max(0, less(hook) - ms), md = Math.max(0, less(d) - ms);
       const ns = (time: number): string => ((time * 1e6) / count).toFixed(1);
-      lines.push(`| ${n} | ${share * 100} % (${count}) | ${ns(ma)} | ${ns(mb)} | ${(ma / mb).toFixed(2)} | ${ns(mc)} | ${ns(mh)} | ${ns(mr)} | ${(mc / mb).toFixed(2)} | ${ns(md)} | ${(mc / md).toFixed(2)} | ${mc.toFixed(4)} |`);
+      lines.push(`| ${n} | ${share * 100} % (${count}) | ${ns(ma)} | ${ns(mb)} | ${(ma / mb).toFixed(2)} | ${ns(mc)} | ${(mc / mb).toFixed(2)} | ${ns(md)} | ${(mc / md).toFixed(2)} | ${mc.toFixed(4)} |`);
     }
     // The log never overflowed and no write was refused: every frame's rows went through the path measured.
     const diagnostics = core.diagnostics();

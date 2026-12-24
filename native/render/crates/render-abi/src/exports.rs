@@ -96,6 +96,8 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("table_capacity", Class::A0),
     export("table_stale", Class::A0),
     export("seam_texture_import", Class::A2),
+    // the write window (R55): never grows, so the host's views stay good across it
+    export("frame_open", Class::A0),
     // returns a string, which the glue allocates in the module's memory
     export("source_hash", Class::A1),
 ];

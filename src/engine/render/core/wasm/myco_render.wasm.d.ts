@@ -14,6 +14,7 @@ export const errors_ptr: () => number;
 export const execute: () => number;
 export const execute_seam: (a: number) => number;
 export const frame_begin: (a: number, b: number) => number;
+export const frame_open: () => void;
 export const log_ptr: (a: number) => number;
 export const mesh_alloc: (a: number, b: number, c: number, d: number) => number;
 export const mesh_commit: (a: number) => void;

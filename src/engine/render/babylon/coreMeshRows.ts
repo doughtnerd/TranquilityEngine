@@ -33,12 +33,12 @@
  * of `Graphics.renderCore` off it is never loaded, and the feature's only cost is a null check where a renderer
  * changes.
  *
- * **Why a queue.** Rows are written in the core's write window, between `frame_begin` and `plan`
- * (`core/MeshWriter.ts` says why it cannot be earlier); the mesh feature moves and changes renderers before it,
- * while the World is synced. So a moved renderer is queued in the writer (`MeshWriter.queueWorld`, which copies its
- * rows' handles and its matrix into two arrays of its own, so the frame's write of them follows no pointer to a
- * renderer) and a changed one here, each once, and `write` writes them in the frame: the moved ones first, then the
- * changed ones, whose new rows take their matrix as they are made. A renderer that did not change costs nothing.
+ * **When a row is written.** The core's write window opens at the first write after a `plan` (ruling R55;
+ * `core/MeshWriter.ts`), so a renderer the mesh feature moves while the World is synced, before `frame_begin`, has
+ * its matrix written **then, once, straight into each row it has** ({@link CoreMeshRows.moved}, and
+ * {@link CoreMeshRows.changed} with `moved`). Rows are **made** in the frame, after `frame_begin` sizes the tables: a
+ * changed renderer is listed here once, and `write` makes and writes its rows, a new row taking its renderer's
+ * matrix as it is made. A renderer that did not change costs nothing.
  *
  * `MIRRORED` is not written here: the core derives it from the matrix.
  */
@@ -63,7 +63,7 @@ import {
   SUBMESH,
 } from "../core/abi";
 import type { CoreHost, FrameCapacities } from "../core/CoreHost";
-import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type MeshWriter, type MovedRows } from "../core/MeshWriter";
+import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type MeshWriter } from "../core/MeshWriter";
 import { isBlendedQueue } from "../renderQueue";
 import { meshBounds } from "../visibility/bounds";
 import { canFade } from "./lodFade";
@@ -87,8 +87,10 @@ export interface RowEntry {
   core: EntryRows | null;
 }
 
-/** A renderer's rows: what the writer's queue of moved renderers takes, and what the rows keep beside. */
-export interface EntryRows extends MovedRows {
+/** A renderer's rows, and what the rows keep beside. */
+export interface EntryRows {
+  /** Its drawable rows' handles, one a model mesh (0: a row not made yet). A move writes each. */
+  readonly handles: number[];
   /** The rows' attach count these are from: another value, and they are another host's or released. */
   epoch: number;
   /** In the list of renderers to write. */
@@ -205,6 +207,15 @@ interface LevelSet {
 const NO_ST: readonly number[] = [1, 1, 0, 0];
 const NO_RUN: readonly number[] = [];
 const NO_LEVELS = new Uint32Array(DRAWABLE_LEVELS);
+
+/**
+ * A renderer's matrix into each of its rows (0: a row not made yet, which the writer skips). The hot path of a
+ * moving renderer: a loop of the writer's typed-array writes.
+ */
+function writeWorld(w: MeshWriter, handles: readonly number[], m: Float32Array | null): void {
+  if (m === null) return;
+  for (let i = 0; i < handles.length; i++) w.setWorld(handles[i]!, m, 0);
+}
 
 /** The rows a model mesh has in the submesh table: one a group, or one for the whole mesh. */
 function submeshesOf(src: ModelMesh): number {
@@ -349,29 +360,31 @@ export class CoreMeshRows {
 
   /**
    * What a renderer draws was worked out again: its sources, its draws, whether it is enabled, its layer, its
-   * lightmap, its clusters. `moved`: its matrix changed too. Its rows are made or written in the next frame.
+   * lightmap, its clusters. `moved`: its matrix changed too, and is written now into the rows it has. Its rows are
+   * made or written in the next frame.
    */
   changed(e: RowEntry, moved: boolean): void {
     const writer = this.writer;
     if (writer === null) return;
     let s = e.core;
     if (s === null || s.epoch !== this.epoch) {
-      s = e.core = { handles: [], matrix: null, queue: 0, at: 0, epoch: this.epoch, pending: false, count: 0, keys: [], wanted: [], written: [], sortIds: [], flags: [], st: [], slot: -2, owner: -1 };
+      s = e.core = { handles: [], epoch: this.epoch, pending: false, count: 0, keys: [], wanted: [], written: [], sortIds: [], flags: [], st: [], slot: -2, owner: -1 };
     }
-    s.matrix = e.matrix;
-    if (moved) writer.queueWorld(s);
+    if (moved) writeWorld(writer, s.handles, e.matrix);
     if (!s.pending) {
       s.pending = true;
       this.pending.push(e);
     }
   }
 
-  /** A renderer's matrix changed, and nothing else: the per-frame path of a moving renderer. */
+  /**
+   * A renderer's matrix changed, and nothing else: the per-frame path of a moving renderer. Its rows take the matrix
+   * now, whenever in the frame this is (the first write after a `plan` opens the core's write window).
+   */
   moved(e: RowEntry): void {
     const s = e.core;
     if (s === null || s.epoch !== this.epoch) return;
-    s.matrix = e.matrix;
-    this.writer!.queueWorld(s);
+    writeWorld(this.writer!, s.handles, e.matrix);
   }
 
   /** A renderer is gone: its rows are freed. */
@@ -381,8 +394,7 @@ export class CoreMeshRows {
     const host = this.host;
     if (s === null || host === null || s.epoch !== this.epoch) return;
     s.epoch = -1;
-    s.matrix = null;
-    this.writer!.unqueueWorld(s); // a move queued this frame has no row to go to
+    // A move written this frame needs no taking back: the core frees the row at `plan` before it reads the log.
     for (let i = 0; i < s.handles.length; i++) host.free(DRAWABLE.id, s.handles[i]!);
     for (let i = 0; i < s.wanted.length; i++) if (s.wanted[i]) this.unwant(s.wanted[i]!);
     for (let i = 0; i < s.written.length; i++) if (s.written[i]) this.dropSet(s.written[i]!);
@@ -417,9 +429,7 @@ export class CoreMeshRows {
   write(host: CoreHost): void {
     if (host !== this.host) return; // `prepare` has not seen this host: nothing is counted for it
     const w = host.meshes;
-    // The moved renderers first: the queue holds the rows they had when they moved, which the changed renderers'
-    // writes below may free. A row made below takes its renderer's matrix as it is made.
-    w.flushWorlds();
+    // The moved renderers' rows were written as they moved. A row made below takes its renderer's matrix as it is made.
     this.readMaterials(host, w);
     this.writeMaterials(host, w);
     this.writeMeshes(host, w);
@@ -436,7 +446,6 @@ export class CoreMeshRows {
   /** The host is gone (or, with null, the mesh feature is): every row is forgotten. */
   detach(host: CoreHost | null): void {
     if (host && host !== this.host) return;
-    this.writer?.dropWorlds();
     this.host = null;
     this.writer = null;
     this.reset();

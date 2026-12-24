@@ -15,24 +15,29 @@
 //! ([`SceneOut::pass_ranges`], [`SceneOut::casters`], [`SceneOut::moved`], [`SceneOut::instances`]). A stage owns
 //! what it writes in its list, not the list's memory.
 //!
-//! # A frame (rulings R36 and R40 to R42)
+//! # A frame (rulings R36, R40 to R42 and R55)
 //!
-//! 1. `frame_begin`: [`reserve`] grows the tables, the logs and the handle lists. It touches no row. A refusal
-//!    leaves every row as it was, and the tables that had already grown stay grown.
-//! 2. `frame_begin`, after **every** stage's reserve succeeded: [`open`] returns the rows the last plan freed to the
-//!    supply (R41), and copies `world` to `prev_world` for the drawables the last plan read from the log (R36), before
-//!    the host writes again.
-//! 3. The host writes rows in place. A write sets the row's group bit in the hidden `dirty` byte and, when the byte
-//!    was zero, appends the row to the table's log (`u32 count, u32 rows[]` at [`log_ptr`]). A writer that finds the
-//!    log full still counts the row.
-//! 4. `plan`: [`run`] applies the queued frees (the generation is bumped and the row zeroed, which clears `live`),
-//!    then reads each log into the frame's written rows, clears the dirty bytes and empties the log. A log whose
-//!    count passed its capacity marks its table **written whole**: every live row is read as written with every
-//!    group, and the overflow is counted. `FrameSettings.flags`' `FULL_RESYNC` does the same for every table without
-//!    counting. A row written for the first time gets `prev_world = world`.
+//! 1. The write window opens, **once a plan** ([`open`]): it returns the rows the last plan freed to the supply
+//!    (R41), and copies `world` to `prev_world` for the drawables the last plan read from the log (R36), before the
+//!    host writes again. `frame_open` opens it, at the host's first write after a plan; `frame_begin` opens it after
+//!    every stage's reserve succeeded if nothing opened it since the last plan. A second open before the next plan
+//!    reads the scene does nothing.
+//! 2. `frame_begin`: [`reserve`] grows the tables, the logs and the handle lists. It touches no row: what the window
+//!    wrote before it moves with the tables, the logs and their counts. A refusal leaves every row as it was, and the
+//!    tables that had already grown stay grown.
+//! 3. The host writes rows in place, from the open on. A write sets the row's group bit in the hidden `dirty` byte
+//!    and, when the byte was zero, appends the row to the table's log (`u32 count, u32 rows[]` at [`log_ptr`]). A
+//!    writer that finds the log full still counts the row.
+//! 4. `plan`: [`run`] applies the queued frees (the generation is bumped and the row zeroed, which clears `live` and
+//!    the `dirty` byte, so a row written and then freed in one window is not read as written), then reads each log
+//!    into the frame's written rows, clears the dirty bytes and empties the log. A log whose count passed its
+//!    capacity marks its table **written whole**: every live row is read as written with every group, and the
+//!    overflow is counted. `FrameSettings.flags`' `FULL_RESYNC` does the same for every table without counting. A
+//!    row written for the first time gets `prev_world = world`. The window is closed: the next write opens it again.
 //!
 //! After a refused `frame_begin` `plan` runs no stage (R35), so the logs keep their rows for the next frame that
-//! fits. A log holds the largest `log_rows` of a `frame_begin` that returned `Ok` (see [`log_ptr`]).
+//! fits, and the window stays open: `prev_world` stays the world of the last frame the core planned. A log holds the
+//! largest `log_rows` of a `frame_begin` that returned `Ok` (see [`log_ptr`]), from that `frame_begin` on.
 //!
 //! [`run`] is timed as [`crate::Stage::Log`]. Nothing here allocates outside [`reserve`] and [`reserve_rows`].
 
@@ -147,10 +152,12 @@ pub struct SceneState {
     rows: [RowTable; ROW_TABLES],
     /// The drawables the last [`run`] read are still to be copied to `prev_world` (R36).
     kept: bool,
+    /// The write window was opened since the last [`run`] (R55): [`open`] does nothing until the next one.
+    opened: bool,
     /// The rows a writer may put in each log (see [`log_ptr`]): the largest `Capacities.log_rows` of a
     /// `frame_begin` that returned `Ok`. Every log's block holds at least as many.
     log_rows: u32,
-    /// `Capacities.log_rows` of the last [`reserve`] that succeeded: [`open`] makes it the logs'.
+    /// `Capacities.log_rows` of the last [`reserve`] that succeeded: [`accept`] makes it the logs'.
     log_asked: u32,
     stale_writes: u32,
     create_refused: u32,
@@ -169,6 +176,7 @@ impl Default for SceneState {
             stores: core::array::from_fn(|i| Store::new(i as u32 + 1)),
             rows: core::array::from_fn(RowTable::new),
             kept: false,
+            opened: false,
             log_rows: 0,
             log_asked: 0,
             reserves: Rc::new(Cell::new(0)),
@@ -486,7 +494,8 @@ fn reserve_row_table(state: &mut SceneState, table: usize, log_rows: Option<u32>
 }
 
 /// Grows the tables, their logs and the handle lists to `capacities`. The only place the scene allocates in a
-/// frame. It touches no row (R42): what the last plan left to do at the start of a frame is [`open`]'s.
+/// frame. It touches no row (R42): what the last plan left to do at the start of a frame is [`open`]'s, and what the
+/// window wrote before this call moves with the tables and the logs (R55).
 pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
     // whatever was published is of the frame before, and any table may move below
     state.reserves.set(state.reserves.get().wrapping_add(1));
@@ -523,12 +532,32 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
     Status::Ok
 }
 
-/// The start of a frame's writes: called by `frame_begin` after every stage's reserve succeeded (R42), so a refused
-/// frame changes no row. Returns the rows the last plan freed to the supply (R41) and copies `world` to `prev_world`
-/// for the drawables the last plan read from the log (R36). Allocates nothing.
+/// The whole `frame_begin` succeeded (R42): the logs hold what the host asked for from now on, in this frame too
+/// even when the window was opened before it; and the window is opened if nothing opened it since the last plan
+/// ([`open`]). A refused `frame_begin` does not call this, so it changes no row and no log's size. Allocates nothing.
+pub fn accept(state: &mut SceneState) {
+    let (was, now) = (state.log_rows, state.log_rows.max(state.log_asked));
+    if now > was {
+        // A log the window wrote past the rows the host then knew of was skipped from there on: it stays an
+        // overflow, not a log read up to entries never written.
+        for table in &mut state.rows {
+            table.log.keep_overflow(was, now);
+        }
+    }
+    state.log_rows = now;
+    open(state);
+}
+
+/// The start of a frame's writes, the write window (R55): `frame_open`, or [`accept`] when nothing called it.
+/// **Once a plan:** after the first call, nothing until the next [`run`]; so a frame that is refused or never planned
+/// leaves `prev_world` the world of the last frame the core planned. Returns the rows the last plan freed to the
+/// supply (R41) and copies `world` to `prev_world` for the drawables the last plan read from the log (R36).
+/// Allocates nothing.
 pub fn open(state: &mut SceneState) {
-    // the whole `frame_begin` succeeded, so the host knows the logs hold what it asked for
-    state.log_rows = state.log_rows.max(state.log_asked);
+    if state.opened {
+        return;
+    }
+    state.opened = true;
     for table in &mut state.rows {
         table.handles.release_cooled();
     }
@@ -653,6 +682,8 @@ pub fn run(state: &mut SceneState, frame: &mut FrameContext) {
     }
     state.log_overflows += overflows;
     state.kept = true;
+    // the window closes: the next write after this plan opens it again
+    state.opened = false;
 
     for (table, store) in state.stores.iter().enumerate() {
         out.blocks[table + 1] = store.block();

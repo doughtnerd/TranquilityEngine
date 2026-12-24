@@ -374,6 +374,17 @@ impl Log {
         core::slice::from_raw_parts(self.words.add(1), rows as usize)
     }
 
+    /// Raises the count past `limit` when it is past `was`: rows the host wrote past the log it then knew of
+    /// (`was` rows) stay an overflow when the log is to be read up to `limit` rows (R55: the window's writes before a
+    /// `frame_begin` that made the log longer). The entries after the first `was` were never written.
+    pub fn keep_overflow(&mut self, was: u32, limit: u32) {
+        let count = self.count();
+        if count > was && !self.words.is_null() {
+            // SAFETY: the block has at least its count word.
+            unsafe { self.words.write(count.max(limit.saturating_add(1))) };
+        }
+    }
+
     /// Empties the log.
     #[inline]
     pub fn clear(&mut self) {

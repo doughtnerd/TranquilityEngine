@@ -43,6 +43,7 @@ export interface InitOutput {
     readonly execute: () => number;
     readonly execute_seam: (a: number) => number;
     readonly frame_begin: (a: number, b: number) => number;
+    readonly frame_open: () => void;
     readonly log_ptr: (a: number) => number;
     readonly mesh_alloc: (a: number, b: number, c: number, d: number) => number;
     readonly mesh_commit: (a: number) => void;

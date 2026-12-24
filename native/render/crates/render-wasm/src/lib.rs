@@ -28,7 +28,7 @@
 //!
 //! | Exports | Body |
 //! |---|---|
-//! | `frame_begin`, `plan`, `execute`, `arena_ptr` | `render_core::frame` |
+//! | `frame_open`, `frame_begin`, `plan`, `execute`, `arena_ptr` | `render_core::frame` |
 //! | `scene_create`, `surface_create`, `table_*`, `scene_reserve`, `log_ptr` | `render_core::scene` (P3) |
 //! | `asset_declare`, `mesh_*`, `texture_alloc`, `texture_write`, `shader_*`, `pipeline_*` | `render_core::passes` (P7b) |
 //! | `results_*`, `errors_*`, `diagnostics` | `render_core::results` |
@@ -38,7 +38,7 @@
 //! | `packet_pack`, `packet_apply` | `worker.rs` (P8) |
 //! | `panic_ptr` | `panic.rs` |
 //!
-//! Not in section 5.1 and added here: `args_ptr`, `table_capacity` and `table_stale` (below). In section 5.1 and not here:
+//! Not in section 5.1 and added here: `args_ptr`, `table_capacity`, `table_stale` and `frame_open` (below). In section 5.1 and not here:
 //! `device_attach_native`, which is the native host's (`render-capi`, section 5.3), not this module's.
 
 use std::cell::{RefCell, UnsafeCell};
@@ -300,6 +300,15 @@ pub extern "C" fn frame_begin(capacities_ptr: u32, settings_ptr: u32) -> u32 {
         frame::frame_begin(&mut i.core, &capacities, &settings)
     })
     .code()
+}
+
+/// `frame_open()` (A0, **not in section 5.1**, ruling R55): opens the write window: the rows the last `plan` freed
+/// return to the supply, and `world` is copied to `prev_world` for the rows it read as written. Once a plan: a second
+/// call before the next `plan` does nothing, and `frame_begin` opens the window itself when nothing called this.
+/// Allocates nothing, so the host's views stay good.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn frame_open() {
+    with((), |i| frame::frame_open(&mut i.core));
 }
 
 /// `plan_views(requests_ptr, n) -> u32` (A0): view rows from `n` view requests. Returns a status.
