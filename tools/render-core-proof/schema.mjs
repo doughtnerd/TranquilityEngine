@@ -75,13 +75,30 @@ export const DIFF = object({
   perPairCpuMsP50: { t: "array", of: nullableNumber },
 });
 
-const PAIRED_ENTRY = object({ perRun: { t: "array", of: nullableNumber }, n: number(), min: nullableNumber, max: nullableNumber, mean: nullableNumber, median: nullableNumber, sd: nullableNumber });
+/** A picture comparison (picture.mjs): mean absolute error in levels of 255, and the share of pixels over 8 levels. */
+const COMPARISON = { t: "object", nullable: true, fields: { mae: number(), share: number() } };
+
+/** One view of check 1's captures in a run (picture.mjs `coreView`): the path fraction, `core` against `ts`, and `ts` against itself. */
+export const PICTURE_VIEW = object({ at: number(), ok: boolean, why: { t: "string", nullable: true }, coreVsTs: COMPARISON, baseline: COMPARISON });
+
+/** Check 1's picture over the runs (picture.mjs `summarizeCorePictures`). */
+const PICTURE_VERDICT = string({ enum: ["PASS", "FAIL", "not measurable yet"] });
+export const PICTURE = {
+  t: "object",
+  nullable: true,
+  fields: {
+    views: { t: "array", of: object({ at: number(), loads: number(), coreVsTs: COMPARISON, baseline: COMPARISON, why: { t: "string", nullable: true }, verdict: PICTURE_VERDICT }) },
+    verdict: PICTURE_VERDICT,
+  },
+};
+
+const PAIRED_ENTRY =object({ perRun: { t: "array", of: nullableNumber }, n: number(), min: nullableNumber, max: nullableNumber, mean: nullableNumber, median: nullableNumber, sd: nullableNumber });
 
 /** The headline result file. */
 export const RESULT_SCHEMA = object({
   schema: string({ const: "render-core-proof-result" }),
-  /** 2: `fixed.cold` (the unrecorded first passes) joined `fixed.pairs`, `block` and `settle`. */
-  version: number({ const: 2 }),
+  /** 2: `fixed.cold` (the unrecorded first passes) joined `fixed.pairs`, `block` and `settle`. 3: check 1's picture (`perRun[].pictures`, `picture`). */
+  version: number({ const: 3 }),
   /** When the run finished (ISO 8601) and the label the run directory carries. */
   generated: string(),
   label: string(),
@@ -134,10 +151,14 @@ export const RESULT_SCHEMA = object({
       threadBusy: object({ msPerFrame: nullableNumber, fraction: nullableNumber }),
       arms: { t: "byArm", of: ARM_SUMMARY },
       diff: DIFF,
+      /** Check 1's captures of this load, a view each (null when none were taken). PNGs in raw/run-<k>-v<i>-{ts,core,ts2}.png. */
+      pictures: { t: "array", of: PICTURE_VIEW, nullable: true },
     }),
   },
   arms: { t: "byArm", of: ARM_AGGREGATE },
   paired: object({ cpuMsP50: PAIRED_ENTRY, cpuMsP99: PAIRED_ENTRY, drawListsMsP50: PAIRED_ENTRY, drawListsMsP99: PAIRED_ENTRY, drawListsMsMean: PAIRED_ENTRY }),
+  /** Check 1's rule "renders the same picture": per view, the medians over the loads and a verdict; null when no load took captures. */
+  picture: PICTURE,
   /** Why each null field is null, by its schema path (see the top of this file). */
   nulls: { t: "record", of: string() },
 });

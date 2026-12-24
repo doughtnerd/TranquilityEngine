@@ -7,6 +7,10 @@
 //   off   `Graphics.renderCore.cascades` false (slot 0; the report's `slots.off`)
 //   on    `Graphics.renderCore.cascades` true  (slot 1; `slots.on`)
 //
+// `flip=` names other switches the sides differ by (`flip=all`: extraction, casterFeed and cascades together, the product's
+// case) and `hold=` switches held on on both sides (`hold=extraction,casterFeed` while cascades flips); every switch neither
+// names is off on both sides. The report says which (`flip`, `hold`).
+//
 // `arms=aa` runs both sides as off (the A/A run: the harness's noise floor), `arms=cc` both as on. `shadows=vsm|cascades` is a
 // fixed setting for both sides, as in the core station; the check's two places are Night City Low (whose shadows are cascades)
 // and High with `shadows=cascades` (High's default draws virtual shadow maps and no cascades; ruling R32).
@@ -47,15 +51,14 @@
 import { Camera, Graphics, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type ISystem, type SystemState } from "myco";
 import { FIXED_DT, aimCamera, applyMode, applySize, forwardOf, makeOverlay, pathPoints, splinePose } from "./benchCamera";
 import { armOf, totalFrames, type PassPlan, type Slot } from "./coreSchedule";
-import { readBenchFlags, type BenchFlags, type CoreArms } from "./benchFlags";
+import { RENDER_CORE_SWITCHES, readBenchFlags, type BenchFlags, type CoreArms, type RenderCoreSwitch } from "./benchFlags";
 import { REPORT_PREFIX, isSoftware, readAdapter, type AdapterReport } from "./benchReport";
+import { CaptureSequence, type CaptureReport, type CaptureShot } from "./benchCapture";
 import { CAPTURE_T, QUIET_FRAMES, SIDES, isShadowPass, passFrames, passTotals, pathFraction, planSeamFrame, quietRun, usableFrame } from "./seamPlan";
 
 const PREFIX = "[nightcity-bench]";
-/** The line a capture is sent in: `[nightcity-capture] <label> <PNG data URL>`. */
-export const CAPTURE_PREFIX = "[nightcity-capture]";
-/** The report's format, bumped when a field changes meaning. */
-export const SEAM_REPORT_VERSION = 1;
+/** The report's format, bumped when a field changes meaning. 2: `flip` and `hold`; a capture carries its frame's draw calls and triangles. */
+export const SEAM_REPORT_VERSION = 2;
 const LOOK_AHEAD = 0.01;
 const ORBIT_RADIUS = 30;
 const HELD_FRAME_TRIANGLES = 64;
@@ -63,15 +66,12 @@ const HELD_FRAME_TRIANGLES = 64;
 const MAX_WAIT = 6000;
 /** Warm-up frames at most, waiting for the quiet run. */
 const MAX_WARM = 3000;
-/** Frames the camera and the side are held before a capture is read, and the animation frames tried for a non-blank one. */
-const CAPTURE_HOLD = 24;
-const CAPTURE_TRIES = 40;
 /** The captures' labels in order, and the side each is drawn with. */
-const CAPTURES = [
-  { label: "off", slot: 0 },
-  { label: "on", slot: 1 },
-  { label: "off2", slot: 0 },
-] as const;
+const CAPTURES: readonly CaptureShot[] = [
+  { label: "off", slot: 0, side: "off" },
+  { label: "on", slot: 1, side: "on" },
+  { label: "off2", slot: 0, side: "off" },
+];
 
 /** The stats recorded for every sampled frame, by their `Graphics.frameStats` names. */
 const METRICS = ["cpuMs", "drawListsMs", "syncMs", "prepareMs", "passesMs", "submitMs", "frameMs", "gpuMs", "drawCalls", "triangles"] as const;
@@ -163,17 +163,8 @@ export interface SeamSideReport {
   readonly passMs: Readonly<Record<string, readonly (number | null)[]>>;
 }
 
-/** One capture the page sent (the image itself travels in its own console line). */
-export interface SeamCaptureReport {
-  readonly label: string;
-  /** The side drawn: `off` or `on` (`off2` is `off` again). */
-  readonly side: "off" | "on";
-  readonly ok: boolean;
-  /** The animation frames it took to read a non-blank canvas. */
-  readonly tries: number;
-  /** The data URL's length. */
-  readonly chars: number;
-}
+/** One capture the page sent (benchCapture.ts; the side drawn is `off` or `on`, `off2` being `off` again). */
+export type SeamCaptureReport = CaptureReport;
 
 /** The station's whole report. */
 export interface SeamStationReport {
@@ -195,6 +186,9 @@ export interface SeamStationReport {
   readonly shadows: "vsm" | "cascades" | null;
   /** `Graphics.renderCore.cascades` was set as the station's module loaded (before any World's renderer was made). */
   readonly cascadesAtCreation: boolean;
+  /** The switches the sides differ by (`flip=`; default cascades alone), and those held on on both sides (`hold=`); every other switch is off on both. */
+  readonly flip: readonly RenderCoreSwitch[];
+  readonly hold: readonly RenderCoreSwitch[];
   /** Whether the warm-up saw QUIET_FRAMES quiet frames before it ended, and how many frames it ran. */
   readonly settled: boolean;
   readonly warmupFrames: number;
@@ -266,13 +260,7 @@ export class SeamStationSystem implements ISystem {
   private quiet = 0;
   private settled = false;
   private warmupFrames = 0;
-  // Captures
-  private captureIndex = 0;
-  private captureHeld = 0;
-  private captureTries = 0;
-  private captureWaiting = false;
-  private captureData: string | null = null;
-  private readonly captures: SeamCaptureReport[] = [];
+  private captures: CaptureSequence | null = null;
   private readonly shadowNames = new Set<string>();
 
   onCreate(): void {
@@ -372,10 +360,11 @@ export class SeamStationSystem implements ISystem {
     return this.loaded && Graphics.frameStats.triangles > HELD_FRAME_TRIANGLES;
   }
 
-  /** Set the switch for a slot: true for `on` (not under `arms=aa`), false for `off`. */
+  /** Set the switches for a slot: the flipped ones true for `on` (not under `arms=aa`) and false for `off`, the held ones true, the rest false. */
   private applySide(slot: Slot): void {
-    const on = flags!.arms === "cc" || (flags!.arms === "ab" && slot === 1);
-    Graphics.renderCore.cascades = on;
+    const f = flags!;
+    const on = f.arms === "cc" || (f.arms === "ab" && slot === 1);
+    for (const s of RENDER_CORE_SWITCHES) Graphics.renderCore[s] = f.hold.includes(s) || (on && f.flip.includes(s));
   }
 
   private measureFrame(f: BenchFlags): void {
@@ -416,52 +405,16 @@ export class SeamStationSystem implements ISystem {
     // The runner's thread-busy window ends here, before the captures' frames.
     console.log(`${PREFIX} seam: measured`);
     Time.timeScale = 0; // time stopped at the capture frame, as the bench's capture mode does
-    this.captureIndex = 0;
-    this.captureHeld = 0;
-    this.captureTries = 0;
-    this.captureWaiting = false;
-    this.captureData = null;
+    this.captures = new CaptureSequence(CAPTURES);
     this.status("seam: captures", true);
   }
 
-  /** One frame of the capture phase: hold the side and the camera, then read the canvas, once per capture. */
+  /** One frame of the capture phase: hold the side and the camera, then read the canvas, once per capture (benchCapture.ts). */
   private captureFrame(f: BenchFlags): void {
-    const c = CAPTURES[this.captureIndex];
+    const c = this.captures!.frame();
     if (!c) return this.finishRun(f);
     this.applySide(c.slot);
     this.place(CAPTURE_T);
-    if (this.captureWaiting) return; // the animation-frame callback has not run yet
-    if (this.captureData !== null) {
-      const data = this.captureData;
-      this.captureData = null;
-      const ok = data.length >= this.minCaptureChars();
-      if (ok || this.captureTries >= CAPTURE_TRIES) {
-        if (ok) console.log(`${CAPTURE_PREFIX} ${c.label} ${data}`);
-        this.captures.push({ label: c.label, side: c.slot === 0 ? "off" : "on", ok, tries: this.captureTries, chars: data.length });
-        this.captureIndex++;
-        this.captureHeld = 0;
-        this.captureTries = 0;
-        return;
-      }
-    }
-    if (++this.captureHeld < CAPTURE_HOLD) return;
-    this.captureTries++;
-    this.captureWaiting = true;
-    requestAnimationFrame(() => {
-      this.captureWaiting = false;
-      try {
-        this.captureData = document.querySelector("canvas")?.toDataURL("image/png") ?? "";
-      } catch (err) {
-        console.warn(`${PREFIX} the capture failed:`, err);
-        this.captureData = "";
-      }
-    });
-  }
-
-  /** A blank canvas encodes to a few KB; a frame of the city to hundreds. */
-  private minCaptureChars(): number {
-    const canvas = document.querySelector("canvas");
-    return Math.max(20_000, Math.floor(((canvas?.width ?? 0) * (canvas?.height ?? 0)) * 0.02));
   }
 
   private finishRun(f: BenchFlags): void {
@@ -495,6 +448,8 @@ export class SeamStationSystem implements ISystem {
       arms: f.arms,
       shadows: f.shadows === "vsm" || f.shadows === "cascades" ? f.shadows : null,
       cascadesAtCreation,
+      flip: f.flip,
+      hold: f.hold,
       settled: this.settled,
       warmupFrames: this.warmupFrames,
       warmup: f.warmup,
@@ -509,7 +464,7 @@ export class SeamStationSystem implements ISystem {
       statKeys: Object.keys(stats).sort(),
       coreStats,
       missing,
-      captures: this.captures,
+      captures: this.captures?.taken ?? [],
       slots: { off, on },
     };
     const json = JSON.stringify(report);
@@ -543,10 +498,10 @@ export class SeamStationSystem implements ISystem {
 
   // --- Helpers ---------------------------------------------------------------------------------------------------------
 
-  /** The switch as it was (off) and real time. */
+  /** The switches as they were (all off, the default) and real time. */
   private restore(): void {
     Time.timeScale = 1;
-    Graphics.renderCore.cascades = false;
+    for (const s of RENDER_CORE_SWITCHES) Graphics.renderCore[s] = false;
   }
 
   private fixStep(): void {

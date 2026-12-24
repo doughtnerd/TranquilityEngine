@@ -1,0 +1,73 @@
+// Tests for picture.mjs's check 1 part: a run's views, their summary over the loads with a verdict, the terminal lines,
+// and the result file carrying them (schema.mjs version 3). The comparison itself is tested in seam.test.mjs, through
+// seam.mjs's re-export of it.
+// Run: node --test tools/render-core-proof/picture.test.mjs (or `npm run test:tools`).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildResult, summaryLines } from "./lib.mjs";
+import { coreCaptureLabels, coreView, corePictureLines, pictureOf, summarizeCorePictures, withinBaseline } from "./picture.mjs";
+import { validate } from "./schema.mjs";
+import { context, runEntries } from "./fixtures.mjs";
+
+const view = (at, change, baseline) => ({ at, ok: true, why: null, coreVsTs: change, baseline });
+const lost = (at) => ({ at, ok: false, why: "the capture of v0-core is blank", coreVsTs: null, baseline: null });
+
+test("check 1's labels are the station's: the ts arm, the core's, the ts arm again", () => {
+  assert.deepEqual(coreCaptureLabels(2), { off: "v2-ts", on: "v2-core", off2: "v2-ts2" });
+  const noisy = { width: 2, height: 2, channels: 3, data: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) };
+  assert.deepEqual(coreView(0.25, pictureOf({ off: noisy, on: noisy, off2: noisy })), { at: 0.25, ok: true, why: null, coreVsTs: { mae: 0, share: 0 }, baseline: { mae: 0, share: 0 } });
+});
+
+test("a view passes when core against ts is no worse than ts against itself on both numbers; the whole passes when every view does", () => {
+  assert.equal(withinBaseline({ mae: 0.3, share: 0.01 }, { mae: 0.3, share: 0.01 }), true);
+  assert.equal(withinBaseline({ mae: 0.2, share: 0.02 }, { mae: 0.3, share: 0.01 }), false);
+  const good = [view(0.1, { mae: 0.2, share: 0.01 }, { mae: 0.3, share: 0.02 }), view(0.5, { mae: 0, share: 0 }, { mae: 0, share: 0 })];
+  const p = summarizeCorePictures([good, good, good], "ab");
+  assert.equal(p.verdict, "PASS");
+  assert.deepEqual(p.views.map((v) => [v.at, v.loads, v.verdict]), [[0.1, 3, "PASS"], [0.5, 3, "PASS"]]);
+  // A renderer that is exactly itself leaves no room: any change fails.
+  const changed = [view(0.1, { mae: 0.2, share: 0.01 }, { mae: 0.3, share: 0.02 }), view(0.5, { mae: 0.01, share: 0.0001 }, { mae: 0, share: 0 })];
+  const f = summarizeCorePictures([changed], "ab");
+  assert.equal(f.verdict, "FAIL");
+  assert.deepEqual(f.views.map((v) => v.verdict), ["PASS", "FAIL"]);
+  // The medians over the loads decide, not one load.
+  const odd = [view(0.1, { mae: 0.9, share: 0.1 }, { mae: 0.3, share: 0.02 })];
+  const fine = [view(0.1, { mae: 0.1, share: 0.01 }, { mae: 0.3, share: 0.02 })];
+  assert.equal(summarizeCorePictures([odd, fine, fine], "ab").verdict, "PASS");
+});
+
+test("a lost capture, a run without captures and an A/A run are not measurable; no captures at all is null", () => {
+  const good = [view(0.1, { mae: 0.2, share: 0.01 }, { mae: 0.3, share: 0.02 })];
+  const one = summarizeCorePictures([good, [lost(0.1)]], "ab");
+  assert.equal(one.verdict, "not measurable yet");
+  assert.match(one.views[0].why, /blank/);
+  assert.equal(summarizeCorePictures([good, null], "ab").views[0].why, null); // a run with none at all is left out
+  assert.equal(summarizeCorePictures([good, [view(0.5, { mae: 0, share: 0 }, { mae: 0, share: 0 })]], "ab").verdict, "not measurable yet");
+  const aa = summarizeCorePictures([good], "aa");
+  assert.equal(aa.verdict, "not measurable yet");
+  assert.match(aa.views[0].why, /arms aa/);
+  assert.equal(summarizeCorePictures([null, null], "ab"), null);
+  assert.deepEqual(corePictureLines(null), []);
+});
+
+test("the result carries each run's views and the picture, fits schema version 3, and the summary prints the verdict", () => {
+  const views = [view(0.083, { mae: 0.2, share: 0.01 }, { mae: 0.3, share: 0.02 }), lost(0.25)];
+  const runs = runEntries(2).map((r) => ({ ...r, pictures: views }));
+  const result = buildResult(context(2), runs);
+  assert.equal(result.version, 3);
+  assert.deepEqual(validate(result), []);
+  assert.equal(result.perRun[0].pictures.length, 2);
+  assert.equal(result.picture.verdict, "not measurable yet");
+  assert.match(result.nulls["perRun[].pictures[].coreVsTs"], /missing or blank/);
+  assert.match(result.nulls["perRun[].pictures[].why"], /nothing to explain/);
+  const lines = summaryLines(result).join("\n");
+  assert.match(lines, /NOT MEASURABLE YET\s+the same picture/);
+  assert.match(lines, /path 0\.083: core vs ts MAE 0\.200, 1\.00 %; ts vs ts MAE 0\.300, 2\.00 %: PASS/);
+  assert.match(lines, /path 0\.250: the capture of v0-core is blank/);
+  // Without captures the fields are null and say why.
+  const none = buildResult(context(2), runEntries(2));
+  assert.equal(none.picture, null);
+  assert.deepEqual(validate(none), []);
+  assert.match(none.nulls.picture, /no captures of check 1's arms/);
+  assert.ok(!summaryLines(none).join("\n").includes("the same picture"));
+});

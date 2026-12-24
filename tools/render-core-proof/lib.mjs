@@ -3,8 +3,22 @@
 // unit tests (lib.test.mjs) drive all of it. tools/render-core-proof/run.mjs does the I/O.
 import { join } from "node:path";
 import { IDLE_REFUSE_CORES, IDLE_WARN_CORES } from "./idle.mjs";
+import { corePictureLines, summarizeCorePictures } from "./picture.mjs";
 import { nullPaths } from "./schema.mjs";
 import { aggregateArm, aggregatePaired, pairedDifference, summarizeArm } from "./stats.mjs";
+
+/** `Graphics.renderCore`'s three developer switches (ADR 0829), in the order they are named. */
+export const RENDER_CORE_SWITCHES = ["extraction", "casterFeed", "cascades"];
+
+/** A `--flip` or `--hold` value as switch names: `all` is the three, `none` (hold only) none, else a comma list. Throws on an unknown name. */
+export function switchList(flag, value) {
+  if (value === "all") return [...RENDER_CORE_SWITCHES];
+  if (value === "none") return [];
+  const names = value.split(",").map((s) => s.trim()).filter(Boolean);
+  const bad = names.filter((n) => !RENDER_CORE_SWITCHES.includes(n));
+  if (bad.length) throw new Error(`${flag} names switches of ${RENDER_CORE_SWITCHES.join(", ")} (or all): not ${bad.join(", ")}`);
+  return RENDER_CORE_SWITCHES.filter((s) => names.includes(s));
+}
 
 /** The headers that make a page cross-origin isolated (`performance.now()` is then fine-grained): the bench's own server sends them. */
 export const ISOLATION_HEADERS = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp", "Cross-Origin-Resource-Policy": "same-origin" };
@@ -22,6 +36,7 @@ export function parseProofArgs(argv, root = ".") {
     runs: DEFAULT_RUNS, station: "core", tier: "High", size: "1920x1080", browser: "msedge", headless: false, shadows: null, arms: "ab", coreBuild: "simd",
     frames: 900, warmup: 120, pairs: 4, cold: 1, block: 30, settle: 5, label: null, out: null, reuse: false, port: 0, isolation: "auto",
     idleWarn: IDLE_WARN_CORES, idleRefuse: IDLE_REFUSE_CORES, idleCheck: true, profile: null, trace: false, timeoutMin: 30, scalarDir: join(root, "test-results/render-core/scalar"), help: false,
+    flip: null, hold: null, pictures: true,
   };
   const whole = (a, v, min) => {
     const n = Number(v);
@@ -62,6 +77,9 @@ export function parseProofArgs(argv, root = ".") {
     else if (a === "--trace") o.trace = true;
     else if (a === "--timeout") o.timeoutMin = whole(a, value(), 1);
     else if (a === "--scalar-dir") o.scalarDir = value();
+    else if (a === "--flip") o.flip = switchList(a, value());
+    else if (a === "--hold") o.hold = switchList(a, value());
+    else if (a === "--no-pictures") o.pictures = false;
     else if (a === "-h" || a === "--help") o.help = true;
     else throw new Error(`unknown option ${a}`);
   }
@@ -79,8 +97,17 @@ export function parseProofArgs(argv, root = ".") {
   if (o.pairs % 2 !== 0) throw new Error("--pairs is even: the arms swap halves of the path each pass, so an odd count leaves one arm a half more");
   if (o.station === "core" && o.frames < o.block) throw new Error("--frames (a pass of the path) must be at least --block");
   if (o.frames % o.block !== 0) throw new Error("--frames is a whole number of --block: a short last block would give one arm more of the path's end");
+  if ((o.flip !== null || o.hold !== null) && o.station !== "seam") throw new Error("--flip and --hold belong to --station seam (check 1's station flips extraction and casterFeed together)");
+  if (o.flip !== null && !o.flip.length) throw new Error("--flip names at least one switch");
+  o.flip ??= ["cascades"];
+  o.hold ??= [];
+  const both = o.flip.filter((s) => o.hold.includes(s));
+  if (both.length) throw new Error(`a switch can't both flip and be held: ${both.join(", ")}`);
   o.mode = o.profile !== null ? "profile" : o.trace ? "trace" : "headline";
-  o.label ??= [o.station === "seam" ? `seam-${o.arms}` : o.arms, o.tier, ...(o.shadows ? [o.shadows] : []), o.coreBuild, o.size].join("-");
+  // The seam's switches name the label only when they are not check 2's own (cascades alone), so the default label is unchanged.
+  const defaultFlip = o.flip.length === 1 && o.flip[0] === "cascades" && !o.hold.length;
+  const switches = o.station !== "seam" || defaultFlip ? [] : [`flip-${o.flip.length === 3 ? "all" : o.flip.join("+")}`, ...(o.hold.length ? [`hold-${o.hold.join("+")}`] : [])];
+  o.label ??= [o.station === "seam" ? `seam-${o.arms}` : o.arms, o.tier, ...(o.shadows ? [o.shadows] : []), ...switches, o.coreBuild, o.size].join("-");
   o.out = o.out ?? join(root, "test-results/render-core/p6", o.label);
   return o;
 }
@@ -104,7 +131,14 @@ export function benchArgv(o, arms = o.arms) {
 
 /** The seam station's page flags the bench runner's own `parseArgs` does not take: appended to the query it builds. */
 export function seamQuery(o) {
-  return `&block=${o.block}&cold=${o.cold}&arms=${o.arms}`;
+  const flip = o.flip ?? ["cascades"], hold = o.hold ?? [];
+  const switches = flip.length === 1 && flip[0] === "cascades" && !hold.length ? "" : `&flip=${flip.join(",")}${hold.length ? `&hold=${hold.join(",")}` : ""}`;
+  return `&block=${o.block}&cold=${o.cold}&arms=${o.arms}${switches}`;
+}
+
+/** The core station's page flags the bench runner's own `parseArgs` does not take: `pictures=1` asks for check 1's captures (a headline run only: the profile and the trace stop at the report, which follows the captures). */
+export function coreQuery(o) {
+  return o.pictures && o.mode === "headline" ? "&pictures=1" : "";
 }
 
 // --- Thread-busy time ------------------------------------------------------------------------------------------------------
@@ -128,7 +162,8 @@ export function threadBusy(start, end, frames) {
 
 // --- The result ------------------------------------------------------------------------------------------------------------
 
-const BUSY_REASON = "the two arms share one page, so the main thread's busy time is the page's (perRun[].threadBusy), not an arm's";
+const NO_PICTURES = "no captures of check 1's arms were taken (--no-pictures, a profiled or traced run, a station from before them, or a seam result: its pictures are in seam.picture)";
+const BUSY_REASON ="the two arms share one page, so the main thread's busy time is the page's (perRun[].threadBusy), not an arm's";
 /** Why a field is null, by schema path (schema.mjs); a null path not listed here gets `NO_VALUE`. */
 const NULL_REASONS = {
   "perRun[].arms.<arm>.threadBusyMsPerFrame": BUSY_REASON,
@@ -147,6 +182,14 @@ const NULL_REASONS = {
   "coreModule.sha256": "the export carries no myco_render*.wasm: nothing loads the core's module yet",
   "coreModule.bytes": "the export carries no myco_render*.wasm: nothing loads the core's module yet",
   "isolation.reason": "isolation held: there was nothing to explain",
+  "perRun[].pictures": NO_PICTURES,
+  picture: NO_PICTURES,
+  "perRun[].pictures[].why": "the view's three captures were read and compared: nothing to explain",
+  "perRun[].pictures[].coreVsTs": "a capture of the view was missing or blank (its `why` says which)",
+  "perRun[].pictures[].baseline": "a capture of the view was missing or blank (its `why` says which)",
+  "picture.views[].why": "every load compared the view under arms ab: nothing to explain",
+  "picture.views[].coreVsTs": "a load lost a capture of the view (its `why` says which)",
+  "picture.views[].baseline": "a load lost a capture of the view (its `why` says which)",
 };
 const NO_VALUE = "no sampled frame carried a value";
 /** The reason of a spread's standard deviation when the result has one run: one value has no spread. */
@@ -165,14 +208,14 @@ export function buildResult(ctx, runs) {
   const same = (r) => JSON.stringify([r.backend, r.adapter, r.software, r.tier, r.size ?? null, r.scene ?? null, r.shadows ?? null, r.upscaling, r.dynamic, r.path, r.warmup, r.settle, r.block, r.cold, r.pairs, r.framesPerPair, r.arms]);
   const odd = runs.findIndex(({ report }) => same(report) !== same(first));
   if (odd > 0) throw new Error(`run ${odd} ran another configuration than run 0 (adapter, tier, size, fixed settings or schedule): ${same(runs[odd].report)} against ${same(first)}`);
-  const perRun = runs.map(({ report, file, idle, busy }, index) => {
+  const perRun = runs.map(({ report, file, idle, busy, pictures }, index) => {
     const ts = summarizeArm(report.slots.ts);
     const core = summarizeArm(report.slots.core);
-    return { index, file, crossOriginIsolated: report.crossOriginIsolated === true, idle, threadBusy: busy, arms: { ts, core }, diff: pairedDifference(ts, core, report.slots) };
+    return { index, file, crossOriginIsolated: report.crossOriginIsolated === true, idle, threadBusy: busy, arms: { ts, core }, diff: pairedDifference(ts, core, report.slots), pictures: pictures ?? null };
   });
   const result = {
     schema: "render-core-proof-result",
-    version: 2,
+    version: 3,
     generated: ctx.generated,
     label: ctx.label,
     station: "core",
@@ -194,6 +237,7 @@ export function buildResult(ctx, runs) {
     perRun,
     arms: { ts: aggregateArm(perRun.map((r) => r.arms.ts)), core: aggregateArm(perRun.map((r) => r.arms.core)) },
     paired: aggregatePaired(perRun),
+    picture: summarizeCorePictures(perRun.map((r) => r.pictures), first.arms),
     nulls: {},
   };
   for (const path of nullPaths(result)) result.nulls[path] = NULL_REASONS[path] ?? (path.endsWith(".sd") && runs.length === 1 ? SINGLE_RUN : NO_VALUE);
@@ -210,5 +254,6 @@ export function summaryLines(r) {
   }
   const p = r.paired;
   lines.push(`  core - ts, cpu p50: median ${f(p.cpuMsP50.median)} ms, runs ${f(p.cpuMsP50.min)} to ${f(p.cpuMsP50.max)} (sd ${f(p.cpuMsP50.sd)}); drawLists p50: median ${f(p.drawListsMsP50.median)}, mean-time ${f(p.drawListsMsMean.median)} ms`);
+  lines.push(...corePictureLines(r.picture ?? null));
   return lines;
 }

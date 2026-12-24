@@ -52,11 +52,26 @@
 //   node tools/render-core-proof/run.mjs --station seam --tier Low --size 1920x1080 --browser msedge
 //   node tools/render-core-proof/run.mjs --station seam --tier High --shadows cascades --size 1920x1080 --browser msedge
 //
+// WHICH SWITCHES (seam station): --flip names the switches the sides differ by (default cascades, check 2 as the plan states
+// it; `all` is extraction, casterFeed and cascades together: the product's case, all on against all off, whose CPU line is
+// labelled the combined case), --hold the switches held on on both sides (`--hold extraction,casterFeed` while cascades flips).
+// Every switch neither names is off on both sides. The label, the result (`seam.switches`, `seam.sides`) and the printed
+// header say which.
+//
+//   node tools/render-core-proof/run.mjs --station seam --tier High --shadows cascades --flip all
+//   node tools/render-core-proof/run.mjs --station seam --tier High --shadows cascades --hold extraction,casterFeed
+//
+// CHECK 1'S PICTURE: a headline run of the core station asks the page for captures (`pictures=1`; --no-pictures to skip):
+// after the measured passes, four fixed views of the path each captured with the ts arm, the core's and the ts arm again,
+// saved as <out>/raw/run-<k>-v<i>-{ts,core,ts2}.png and compared with the seam's picture measure (picture.mjs): core against
+// ts no worse than ts against itself. The result's `picture` and the summary's PASS/FAIL line say it.
+//
 // Options: --runs N (5), --station core|seam, --tier NAME (High), --size WxH (1920x1080), --browser msedge|chrome|chromium
 // (msedge), --headless, --shadows vsm|cascades, --arms ab|aa, --core-build simd|scalar, --frames N (900: a pass of the
 // path), --warmup N (120), --pairs N (4: measured passes of the path a page; even, so every frame is drawn by both arms), --cold N (1: unrecorded passes
 // run first), --block N (30), --settle N (5), --label NAME, --out DIR, --reuse (keep the export), --port N, --isolation on|off|auto,
-// --idle-warn / --idle-refuse BUSY_CORES, --no-idle-check, --profile, --trace, --timeout MIN, --scalar-dir DIR.
+// --idle-warn / --idle-refuse BUSY_CORES, --no-idle-check, --profile, --trace, --timeout MIN, --scalar-dir DIR,
+// --flip SWITCHES|all, --hold SWITCHES (seam station), --no-pictures (core station).
 import { spawnSync } from "node:child_process";
 import { cpus, platform, release, totalmem } from "node:os";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -65,8 +80,9 @@ import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
 import { benchQuery, contextOptions, exportBuild, launchBrowser, parseArgs, serve, stageProject } from "../nightcity-bench/run.mjs";
 import { PROFILE_ENV, isMeasureStart, isReport, recordCpuProfile } from "../nightcity-bench/profile.mjs";
-import { ISOLATION_HEADERS, benchArgv, buildResult, parseProofArgs, seamQuery, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
-import { buildSeamResult, criteriaLines, pictureOf, validateSeam } from "./seam.mjs";
+import { ISOLATION_HEADERS, benchArgv, buildResult, coreQuery, parseProofArgs, seamQuery, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
+import { buildSeamResult, criteriaLines, validateSeam } from "./seam.mjs";
+import { coreCaptureLabels, coreView, pictureOf } from "./picture.mjs";
 import { idleCheck } from "./idle.mjs";
 import { PASS_METHOD, attributePasses } from "./passProfile.mjs";
 import { validate, validateProfile } from "./schema.mjs";
@@ -209,10 +225,10 @@ async function headline(o) {
     for (let k = 0; k < o.runs; k++) {
       const idle = await checkIdle(o);
       console.log(`${PREFIX} run ${k + 1} / ${o.runs} (arms ${o.arms}, core build ${o.coreBuild})`);
-      let page;
+      let page, pictures;
       for (;;) {
         try {
-          page = await runPage(o, pageUrl(server.url, o, o.arms), { isolated });
+          ({ page, pictures } = await coreLoad(o, k, `${pageUrl(server.url, o, o.arms)}${coreQuery(o)}`, isolated));
           break;
         } catch (err) {
           // Isolation broke the page on the very first load: say so, and measure without it, for every run.
@@ -229,7 +245,8 @@ async function headline(o) {
       const file = `raw/run-${k}.json`;
       writeFileSync(join(o.out, file), JSON.stringify(page.report));
       if (page.report.software) console.warn(`${PREFIX} warning: the browser drew in SOFTWARE: these are not the GPU's numbers`);
-      runs.push({ report: page.report, file, idle, busy: page.busy });
+      if (o.pictures && !pictures) console.warn(`${PREFIX} warning: the page took no captures (a station from before check 1's pictures?)`);
+      runs.push({ report: page.report, file, idle, busy: page.busy, pictures });
     }
   } finally {
     await server.close().catch(() => {});
@@ -330,15 +347,18 @@ async function traced(o) {
   return 0;
 }
 
-/** Decode a PNG file to raw 8-bit colour pixels for seam.mjs's comparison (sharp, a dev dependency the repository already has). */
+/** Decode a PNG file to raw 8-bit colour pixels for picture.mjs's comparison (sharp, a dev dependency the repository already has). */
 async function decodePng(file) {
   const { default: sharp } = await import("sharp");
   const { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   return { width: info.width, height: info.height, channels: info.channels, data };
 }
 
-/** One seam page load: the report, the captures it sent saved as <out>/raw/run-<k>-<label>.png, and the picture numbers. */
-async function seamLoad(o, k, url, isolated) {
+/**
+ * The page's capture lines (`[nightcity-capture] <label> <PNG data URL>`, benchCapture.ts), collected by label, and the end
+ * of its measured window (`endLine`: the thread-busy reading is taken there, before the captures' frames).
+ */
+function captureLines(endLine) {
   const shots = new Map();
   const lines = {
     onLine(text) {
@@ -348,30 +368,56 @@ async function seamLoad(o, k, url, isolated) {
       shots.set(rest.slice(0, at), rest.slice(at + 1));
       return true;
     },
-    isEnd: (text) => text === `${BENCH_PREFIX} seam: measured`,
+    isEnd: (text) => text === endLine,
   };
-  const page = await runPage(o, url, { isolated, lines });
+  return { shots, lines };
+}
+
+/**
+ * One view's picture: its three captures (`labels`: `{ off, on, off2 }` → the page's labels) saved as
+ * <out>/raw/run-<k>-<label>.png, decoded and compared (picture.mjs `pictureOf`).
+ */
+async function pictureFrom(o, k, shots, labels) {
   const images = {};
-  for (const label of ["off", "on", "off2"]) {
+  for (const [key, label] of Object.entries(labels)) {
     const data = shots.get(label);
     if (!data?.startsWith("data:image/png;base64,")) {
-      images[label] = null;
+      images[key] = null;
       continue;
     }
     const file = join(o.out, "raw", `run-${k}-${label}.png`);
     writeFileSync(file, Buffer.from(data.split(",")[1], "base64"));
-    images[label] = await decodePng(file).catch((err) => {
+    images[key] = await decodePng(file).catch((err) => {
       console.warn(`${PREFIX} ${file} could not be decoded: ${err.message}`);
       return null;
     });
   }
-  let picture;
   try {
-    picture = pictureOf(images);
+    return pictureOf(images);
   } catch (err) {
-    picture = { ok: false, why: err.message, onVsOff: null, baseline: null };
+    return { ok: false, why: err.message, onVsOff: null, baseline: null };
   }
+}
+
+/** One seam page load: the report, the captures it sent saved as <out>/raw/run-<k>-<label>.png, and the picture numbers. */
+async function seamLoad(o, k, url, isolated) {
+  const { shots, lines } = captureLines(`${BENCH_PREFIX} seam: measured`);
+  const page = await runPage(o, url, { isolated, lines });
+  const picture = await pictureFrom(o, k, shots, { off: "off", on: "on", off2: "off2" });
   return { page, picture };
+}
+
+/** One check 1 page load: the report and, when the station took them, each view's picture (`coreView`s), the PNGs under raw/. */
+async function coreLoad(o, k, url, isolated) {
+  const { shots, lines } = captureLines(`${BENCH_PREFIX} core: measured`);
+  const page = await runPage(o, url, { isolated, lines });
+  const views = page.report.captureViews ?? [];
+  const pictures = [];
+  for (const [i, at] of views.entries()) pictures.push(coreView(at, await pictureFrom(o, k, shots, coreCaptureLabels(i))));
+  for (const c of page.report.captures ?? []) if (!c.ok) console.warn(`${PREFIX} the capture ${c.label} was blank after ${c.tries} tries`);
+  const calls = (page.report.captures ?? []).map((c) => `${c.label} ${c.drawCalls}`).join(", ");
+  if (calls) console.log(`${PREFIX} draw calls in the captured frames: ${calls}`);
+  return { page, pictures: views.length ? pictures : null };
 }
 
 /**
@@ -391,7 +437,7 @@ async function seam(o) {
   try {
     for (let k = 0; k < o.runs; k++) {
       const idle = await checkIdle(o);
-      console.log(`${PREFIX} seam load ${k + 1} / ${o.runs} (arms ${o.arms}, tier ${o.tier}${o.shadows ? `, shadows=${o.shadows}` : ""})`);
+      console.log(`${PREFIX} seam load ${k + 1} / ${o.runs} (arms ${o.arms}, tier ${o.tier}${o.shadows ? `, shadows=${o.shadows}` : ""}, flip ${o.flip.join(",")}${o.hold.length ? `, hold ${o.hold.join(",")}` : ""})`);
       let loaded;
       for (;;) {
         try {
@@ -413,6 +459,7 @@ async function seam(o) {
       writeFileSync(join(o.out, file), JSON.stringify(page.report));
       if (page.report.implemented === false) throw new Error(`the page ran an old seam station: ${page.report.reason}`);
       if (page.report.software) console.warn(`${PREFIX} warning: the browser drew in SOFTWARE: these are not the GPU's numbers`);
+      if (JSON.stringify([page.report.flip ?? ["cascades"], page.report.hold ?? []]) !== JSON.stringify([o.flip, o.hold])) throw new Error(`the page flipped ${page.report.flip ?? "cascades (an old station)"} and held ${page.report.hold ?? "nothing"}, not --flip ${o.flip} --hold ${o.hold.join(",") || "none"}`);
       if (!page.report.cascadesAtCreation) console.warn(`${PREFIX} warning: the page did not turn the cascades switch on before the World was made: the on side may be off`);
       runs.push({ report: page.report, file, idle, busy: page.busy, picture });
     }
