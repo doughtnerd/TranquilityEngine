@@ -368,8 +368,13 @@ class Rig {
       expect(expander.expand(caster, out), `${caster.name} is the expander's to draw`).toBe(true);
       for (const drawn of out) {
         const mesh = drawn as Mesh;
-        const world = this.uploaded(mesh, "world0")!;
+        const world = this.uploaded(mesh, "world0");
         const id = `${mesh.name.split(":")[1]}/${mesh.getTotalIndices() / 3}t ${mesh.material?.name}`;
+        if (!world) {
+          // a source the GPU culls: its instances are in the GPU's table, and the engine was given none
+          batches.set(id, ["on the GPU"]);
+          continue;
+        }
         const listed = batches.get(id) ?? [];
         for (let i = 0; i < mesh.thinInstanceCount; i++) listed.push(world.subarray(i * 16, i * 16 + 16).join(","));
         batches.set(id, listed.sort());
@@ -800,7 +805,9 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
         const views: FeatureView[] = [{ camera: eye, visibility, result: null }];
         for (let f = 0; f < count; f++) {
           await made.step(views, shots);
-          frames.push(made.drawn(shots));
+          // and what a cascade over the whole scene is given, the rocks behind the view too: each batch's source there
+          const cascade = made.cascade(1, 0, "all", slab(-10, 10));
+          frames.push([...made.drawn(shots), ...[...cascade.batches].map(([id, listed]) => `a cascade's ${id}: ${listed.join(" ")}`).sort(), ...cascade.unclaimed.map((name) => `unclaimed ${name}`)]);
         }
       };
       await run(viewAt("a/camera", 0, 0), 2);
@@ -821,8 +828,11 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     // What the scene covered: the GPU culls the pass (a source there is one instance to Babylon, whatever it draws),
     // the rocks' batch draws only while the view is turned to them, and the lists were the core's.
     const of = (frame: readonly string[], what: string): string[] => frame.filter((name) => name.includes(what));
-    expect(of(on.frames[9]!, "green")).toEqual(["batch:cube:a/camera material:materials/green.material.json ×1"]);
-    expect([10, 12, 14, 16, 238, 240].map((f) => of(on.frames[f - 1]!, "Rock").length)).toEqual([0, 1, 1, 0, 0, 1]);
+    expect(of(on.frames[9]!, "a/camera material:materials/green")).toEqual(["batch:cube:a/camera material:materials/green.material.json ×1"]);
+    expect([10, 12, 14, 16, 238, 240].map((f) => of(on.frames[f - 1]!, "batch:Rock").length)).toEqual([0, 1, 1, 0, 0, 1]);
+    // the rocks cast all along, through a cascade's source the GPU culls
+    expect(of(on.frames[9]!, "a cascade's Rock")).toEqual([expect.stringContaining("red.material.json: on the GPU")]);
+    expect(on.frames.flat().filter((name) => name.startsWith("unclaimed"))).toEqual([]);
     expect(on.early).toBeGreaterThan(230);
     expect(warnings).toEqual([]);
   }, 120_000);
