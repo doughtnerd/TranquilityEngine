@@ -13,28 +13,34 @@
  * was freed since, counting it ({@link MeshWriter.takeStale}; the host reports the count to the core). The null
  * handle 0 is skipped and not counted.
  *
- * **When.** Rows are written between `frame_begin` and `plan` (`CoreHost.beginFrame`, `CoreHost.plan`): a world
- * matrix written between two frames would be taken for the frame before's when the core fills `prev_world`.
+ * **When: the write window.** Rows are written between `frame_begin` and `plan` (`CoreHost.beginFrame`,
+ * `CoreHost.plan`), and only then. `frame_begin` copies `world` to `prev_world` for the rows the last plan read, so a
+ * matrix written before it would be taken for the frame before's and the row's motion would be lost; and it is the
+ * call that sizes the tables, so a row made before it may have nowhere to go. The renderer moves its meshes earlier,
+ * while the World is synced. So a moved renderer is **queued** ({@link MeshWriter.queueWorld}: one store and, the
+ * first time in a frame, one push) and its rows are written when the window opens ({@link MeshWriter.flushWorlds}).
  *
  * **Matrices** are 16 `f32`, column-major, translation in elements 12 to 14, in the renderer's left-handed space
  * (+Y up, +Z forward), relative to the frame's render origin: the format the renderer's instance buffers take.
  *
  * **The hot path** (a moved drawable: {@link MeshWriter.setWorld}) is typed-array reads and writes on views this
- * object keeps in fields; it allocates nothing and calls nothing. The views are taken again with
- * {@link MeshWriter.bind} when the tables moved; a development build throws on a write through views that were not.
+ * object keeps in fields; it allocates nothing and calls nothing. The views are taken again, in every build, when
+ * the tables moved ({@link MeshWriter.bind}, which every write runs after one comparison of the memory's epoch) or
+ * when the memory grew outside a call of the core's (a detached view has no rows, which a write notices: it then
+ * has the memory look at its buffer again). Nothing is thrown for a stale view.
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
-import { BATCH, DRAWABLE, MATERIAL, MESH, SUBMESH, type TableViews } from "./abi";
-import { type CoreMemory, DEV_CHECKS, type RowTableId } from "./CoreMemory";
+import { BATCH, DRAWABLE, MATERIAL, MESH, SUBMESH } from "./abi";
+import type { CoreMemory, RowTableId } from "./CoreMemory";
 
 /** A handle's row: its low 22 bits (ruling R6). */
 export const HANDLE_INDEX_MASK = 0x3fffff;
 /** A handle's generation is the bits above its row. */
-export const HANDLE_GENERATION_SHIFT = 22;
+const GENERATION_SHIFT = 22;
 /** `Drawable.vis_slot` of a drawable with no slot in the visibility service: always drawn. */
 export const NO_VIS_SLOT = 0xffffffff;
-/** The levels a drawable's `level_batch` has. */
+/** The levels a drawable's `level_batch` and `caster_batch` have. */
 export const DRAWABLE_LEVELS = 8;
 
 const TRANSFORM = DRAWABLE.groups.TRANSFORM;
@@ -47,12 +53,34 @@ const ALL = 0x1;
 
 const NO_ROWS: Uint32Array = new Uint32Array(0);
 
+/** Tables 2 to 5, and a row table's hidden columns. */
+type SmallTable = typeof BATCH | typeof MESH | typeof SUBMESH | typeof MATERIAL;
+interface Hidden {
+  readonly dirty: Uint8Array;
+  readonly gen: Uint16Array;
+}
+
+/**
+ * The drawable rows that share one world matrix (a renderer's model meshes), for {@link MeshWriter.queueWorld}. The
+ * renderer keeps one for each renderer and fills it; the writer only sets `queued`.
+ */
+export interface MovedRows {
+  /** The rows' handles (0: a row not made yet, which is skipped). */
+  readonly handles: number[];
+  /** The matrix they all take: 16 floats. Null: nothing to write. */
+  matrix: Float32Array | null;
+  /** In the writer's queue, to be written when the window opens. */
+  queued: boolean;
+}
+
 /** See the file's header. */
 export class MeshWriter {
   private epoch = -1;
   private logRows = 0;
   /** Writes skipped for a stale handle since `takeStale` last read them, by table id. */
   private readonly stale = new Uint32Array(6);
+  /** The renderers that moved since the window last opened. */
+  private readonly moved: MovedRows[] = [];
 
   // The drawable's columns this writer writes, and its hidden two.
   private dirty: Uint8Array = new Uint8Array(0);
@@ -66,22 +94,22 @@ export class MeshWriter {
   private sortOffset: Float32Array = new Float32Array(0);
   private renderLayer: Uint8Array = new Uint8Array(0);
   private levelBatch: Uint32Array = NO_ROWS;
+  private casterBatch: Uint32Array = NO_ROWS;
   private mesh: Uint32Array = NO_ROWS;
   private params: Float32Array = new Float32Array(0);
   private owner: Uint32Array = NO_ROWS;
-
-  private batches!: TableViews<typeof BATCH>;
-  private meshes!: TableViews<typeof MESH>;
-  private submeshes!: TableViews<typeof SUBMESH>;
-  private materials!: TableViews<typeof MATERIAL>;
 
   constructor(private readonly memory: CoreMemory) {
     this.bind();
   }
 
-  /** Takes the tables' views again, when they moved since this writer last took them. */
+  /**
+   * Takes the tables' views again, when they moved since this writer last took them or the memory grew (the memory
+   * is asked to look at its buffer first). Every write does this by itself; a caller never has to.
+   */
   bind(): void {
     const memory = this.memory;
+    memory.sync();
     if (this.epoch === memory.epoch) return;
     this.epoch = memory.epoch;
     this.logRows = memory.logRows;
@@ -97,13 +125,10 @@ export class MeshWriter {
     this.sortOffset = d.sortOffset;
     this.renderLayer = d.renderLayer;
     this.levelBatch = d.levelBatch;
+    this.casterBatch = d.casterBatch;
     this.mesh = d.mesh;
     this.params = d.params;
     this.owner = d.owner;
-    this.batches = memory.views(BATCH);
-    this.meshes = memory.views(MESH);
-    this.submeshes = memory.views(SUBMESH);
-    this.materials = memory.views(MATERIAL);
   }
 
   /** The writes skipped for a stale handle on `table` since the last call, which it sets back to 0. */
@@ -114,13 +139,49 @@ export class MeshWriter {
   }
 
   /**
+   * A renderer moved: its rows take `rows.matrix` when the write window next opens ({@link flushWorlds}). Call it as
+   * often as the renderer moves; it is queued once. Allocates nothing once the queue has grown to the most renderers
+   * that move in a frame.
+   */
+  queueWorld(rows: MovedRows): void {
+    if (rows.queued) return;
+    rows.queued = true;
+    this.moved.push(rows);
+  }
+
+  /**
+   * Writes the matrices of the renderers queued since the last call ({@link queueWorld}), each into every row of
+   * its `handles`, and empties the queue. For the write window: between `frame_begin` and `plan`.
+   */
+  flushWorlds(): void {
+    const moved = this.moved;
+    for (let i = 0; i < moved.length; i++) {
+      const rows = moved[i]!;
+      rows.queued = false;
+      const m = rows.matrix;
+      if (m === null) continue;
+      const handles = rows.handles;
+      for (let h = 0; h < handles.length; h++) this.setWorld(handles[h]!, m, 0);
+    }
+    moved.length = 0;
+  }
+
+  /** Forgets the queue without writing it: the rows it names are another core's. */
+  dropWorlds(): void {
+    const moved = this.moved;
+    for (let i = 0; i < moved.length; i++) moved[i]!.queued = false;
+    moved.length = 0;
+  }
+
+  /**
    * A drawable's world matrix, from the 16 floats of `m` starting at `from` (group `TRANSFORM`). The core derives the
    * world bounds from it and keeps the frame before's as `prev_world`.
    */
   setWorld(handle: number, m: ArrayLike<number>, from = 0): void {
-    if (DEV_CHECKS && this.epoch !== this.memory.epoch) this.memory.assertFresh(this.epoch);
+    if (this.epoch !== this.memory.epoch) this.bind();
     const row = handle & HANDLE_INDEX_MASK;
-    if (this.gen[row] !== handle >>> HANDLE_GENERATION_SHIFT || row === 0) {
+    if (row >= this.gen.length && !this.reach(row)) return;
+    if (this.gen[row] !== handle >>> GENERATION_SHIFT || row === 0) {
       if (row !== 0) this.stale[1]++;
       return;
     }
@@ -170,22 +231,29 @@ export class MeshWriter {
   }
 
   /**
-   * What a drawable draws at one LOD level (group `MESH`): the row of the batch it joins there (0: it draws nothing at
-   * that level), and the row of its mesh. `level` is below {@link DRAWABLE_LEVELS}.
+   * What a drawable draws at each LOD level (group `MESH`): `levels[k]` is the row of the batch a view draws it in
+   * at the visibility service's level `k`, and `casters[k]` the row of the batch it casts shadows in at caster level
+   * `k` (0: nothing at that level); `meshRow` is its mesh's row at level 0. Both lists have
+   * {@link DRAWABLE_LEVELS} entries.
    */
-  setLevel(handle: number, level: number, batchRow: number, meshRow: number): void {
-    if (level < 0 || level >= DRAWABLE_LEVELS) throw new RangeError(`A drawable has ${DRAWABLE_LEVELS} levels: there is no level ${level}.`);
+  setLevels(handle: number, levels: ArrayLike<number>, casters: ArrayLike<number>, meshRow: number): void {
     const row = this.touch(handle, MESH_GROUP);
     if (row === 0) return;
-    this.levelBatch[row * DRAWABLE_LEVELS + level] = batchRow;
+    const at = row * DRAWABLE_LEVELS;
+    const levelBatch = this.levelBatch, casterBatch = this.casterBatch;
+    for (let k = 0; k < DRAWABLE_LEVELS; k++) {
+      levelBatch[at + k] = levels[k]!;
+      casterBatch[at + k] = casters[k]!;
+    }
     this.mesh[row] = meshRow;
   }
 
   /**
-   * A drawable's per-instance values (group `PARAMS`): its lightmap scale and offset (`[sx, sy, ox, oy]`) and its
-   * crossfade value. The tint and the user data of the four vectors are left as they are.
+   * A drawable's per-instance values (group `PARAMS`): its lightmap scale and offset (`[sx, sy, ox, oy]`). The tint,
+   * the fade and the user data of the four vectors are left as they are (a crossfade's value is a view's, and comes
+   * from the view inputs).
    */
-  setParams(handle: number, lightmapST: ArrayLike<number>, fade: number): void {
+  setParams(handle: number, lightmapST: ArrayLike<number>): void {
     const row = this.touch(handle, PARAMS);
     if (row === 0) return;
     const params = this.params;
@@ -194,7 +262,6 @@ export class MeshWriter {
     params[at + 1] = lightmapST[1]!;
     params[at + 2] = lightmapST[2]!;
     params[at + 3] = lightmapST[3]!;
-    params[at + 8] = fade;
   }
 
   /** The entity a drawable belongs to (group `IDENTITY`): what picking returns. */
@@ -203,16 +270,22 @@ export class MeshWriter {
     if (row !== 0) this.owner[row] = owner;
   }
 
-  /** A batch's row (table 2), whole: bits of `BATCH_FLAGS`, its mesh's and material's rows, its submeshes' rows. */
-  writeBatch(handle: number, flags: number, meshRow: number, materialRow: number, submeshFirst: number, submeshCount: number): void {
-    const row = this.touchSmall(BATCH.id, this.batches, handle);
+  /**
+   * A batch's row (table 2), whole: bits of `BATCH_FLAGS`; its mesh's row; the first of its `materialCount`
+   * material rows (one a material slot of its mesh); its submeshes' rows; and the row of the batch that draws the
+   * same while it crossfades (0: none).
+   */
+  writeBatch(handle: number, flags: number, meshRow: number, materialRow: number, materialCount: number, submeshFirst: number, submeshCount: number, fadeBatch: number): void {
+    const row = this.touchSmall(BATCH, handle);
     if (row === 0) return;
-    const t = this.batches;
+    const t = this.memory.views(BATCH);
     t.flags[row] = flags;
     t.mesh[row] = meshRow;
     t.material[row] = materialRow;
+    t.materialCount[row] = materialCount;
     t.submeshFirst[row] = submeshFirst;
     t.submeshCount[row] = submeshCount;
+    t.fadeBatch[row] = fadeBatch;
   }
 
   /**
@@ -221,9 +294,9 @@ export class MeshWriter {
    * (its GPU buffers) and those the proof leaves unused are not touched.
    */
   writeMesh(handle: number, flags: number, vertexLayout: number, indexFormat: number, vertexCount: number, indexCount: number, bounds: ArrayLike<number>, submeshFirst: number, submeshCount: number): void {
-    const row = this.touchSmall(MESH.id, this.meshes, handle);
+    const row = this.touchSmall(MESH, handle);
     if (row === 0) return;
-    const t = this.meshes;
+    const t = this.memory.views(MESH);
     t.flags[row] = flags;
     t.vertexLayout[row] = vertexLayout;
     t.indexFormat[row] = indexFormat;
@@ -236,9 +309,9 @@ export class MeshWriter {
 
   /** A submesh's row (table 4), whole: its range of the mesh's indices, its material slot, bits of `SUBMESH_FLAGS`. */
   writeSubmesh(handle: number, indexStart: number, indexCount: number, materialSlot: number, flags: number): void {
-    const row = this.touchSmall(SUBMESH.id, this.submeshes, handle);
+    const row = this.touchSmall(SUBMESH, handle);
     if (row === 0) return;
-    const t = this.submeshes;
+    const t = this.memory.views(SUBMESH);
     t.indexStart[row] = indexStart;
     t.indexCount[row] = indexCount;
     t.materialSlot[row] = materialSlot;
@@ -247,13 +320,13 @@ export class MeshWriter {
 
   /**
    * A material's row (table 5), whole, the proof's subset: one of `MATERIAL_SURFACE_*`; bits of `MATERIAL_FLAGS`;
-   * the alpha cutoff; the core's id of the texture whose alpha is tested (0: none) and its UV scale and offset
-   * (`[sx, sy, ox, oy]`); a number the writer raises with every change.
+   * the alpha cutoff; the writer's number for the texture whose alpha is tested (0: none) and its UV scale and
+   * offset (`[sx, sy, ox, oy]`); a number the writer raises with every change.
    */
   writeMaterial(handle: number, surface: number, flags: number, alphaCutoff: number, alphaTexture: number, alphaUv: ArrayLike<number>, version: number): void {
-    const row = this.touchSmall(MATERIAL.id, this.materials, handle);
+    const row = this.touchSmall(MATERIAL, handle);
     if (row === 0) return;
-    const t = this.materials;
+    const t = this.memory.views(MATERIAL);
     t.surface[row] = surface;
     t.flags[row] = flags;
     t.alphaCutoff[row] = alphaCutoff;
@@ -262,12 +335,24 @@ export class MeshWriter {
     t.version[row] = version;
   }
 
+  /**
+   * A row past the views' end: the views are detached (the memory grew outside a call of the core's), or the handle
+   * names no row. Has the memory look again; false when the row is still not there, which counts as a stale write.
+   */
+  private reach(row: number): boolean {
+    this.bind();
+    if (row < this.gen.length) return true;
+    this.stale[1]++;
+    return false;
+  }
+
   /** Marks a drawable's row written in `group` and returns the row, or 0 for a handle that is null or stale. */
   private touch(handle: number, group: number): number {
-    if (DEV_CHECKS && this.epoch !== this.memory.epoch) this.memory.assertFresh(this.epoch);
+    if (this.epoch !== this.memory.epoch) this.bind();
     const row = handle & HANDLE_INDEX_MASK;
     if (row === 0) return 0;
-    if (this.gen[row] !== handle >>> HANDLE_GENERATION_SHIFT) {
+    if (row >= this.gen.length && !this.reach(row)) return 0;
+    if (this.gen[row] !== handle >>> GENERATION_SHIFT) {
       this.stale[1]++;
       return 0;
     }
@@ -278,17 +363,30 @@ export class MeshWriter {
   }
 
   /** The same for a row of tables 2 to 5, whose one group is every column. */
-  private touchSmall(table: RowTableId, views: { readonly dirty: Uint8Array; readonly gen: Uint16Array }, handle: number): number {
-    if (DEV_CHECKS && this.epoch !== this.memory.epoch) this.memory.assertFresh(this.epoch);
+  private touchSmall(table: SmallTable, handle: number): number {
     const row = handle & HANDLE_INDEX_MASK;
     if (row === 0) return 0;
-    if (views.gen[row] !== handle >>> HANDLE_GENERATION_SHIFT) {
-      this.stale[table]++;
+    const memory = this.memory;
+    let views: Hidden = memory.views(table);
+    if (row >= views.gen.length) {
+      // detached views (the memory grew outside a call of the core's), or no such row
+      memory.sync();
+      views = memory.views(table);
+      if (row >= views.gen.length) {
+        this.stale[table.id]++;
+        return 0;
+      }
+    }
+    if (views.gen[row] !== handle >>> GENERATION_SHIFT) {
+      this.stale[table.id]++;
       return 0;
     }
     const was = views.dirty[row]!;
     views.dirty[row] = was | ALL;
-    if (was === 0) this.append(this.memory.log(table), row);
+    if (was === 0) {
+      if (this.epoch !== memory.epoch) this.bind();
+      this.append(memory.log(table.id), row);
+    }
     return row;
   }
 

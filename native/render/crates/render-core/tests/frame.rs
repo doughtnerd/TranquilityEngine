@@ -8,6 +8,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+use render_abi::{Error, RingHeader, WireRecord};
 use render_core::{
     frame, frame_flags, plan_flags, Capacities, Core, FrameSettings, PlanSummary, Stage, Status,
 };
@@ -293,6 +294,32 @@ fn a_frame_begin_refused_for_its_arguments_skips_the_frame_too() {
                 flags: plan_flags::MEMORY_REFUSED,
                 ..PlanSummary::default()
             }
+        );
+    }
+
+    // the error ring says why, once a refused frame: the status as the code, the frame's number as the argument
+    let ring = render_core::results::errors_ptr(&mut core.frame.results);
+    assert!(!ring.is_null());
+    // SAFETY: a ring starts with its header record, and its data follows `RING_DATA` bytes after the header.
+    let (header, data) = unsafe {
+        (
+            std::slice::from_raw_parts(ring, RingHeader::STRIDE as usize),
+            std::slice::from_raw_parts(
+                ring.add(render_core::results::RING_DATA as usize),
+                3 * Error::STRIDE as usize,
+            ),
+        )
+    };
+    let header = RingHeader::decode(header).unwrap();
+    assert_eq!(
+        (header.tail, header.head, header.lost),
+        (0, 3 * Error::STRIDE, 0)
+    );
+    for (number, bytes) in data.chunks(Error::STRIDE as usize).enumerate() {
+        let error = Error::decode(bytes).unwrap();
+        assert_eq!(
+            (error.code, error.arg),
+            (Status::BadArgument as u16, 2 + number as u32)
         );
     }
 

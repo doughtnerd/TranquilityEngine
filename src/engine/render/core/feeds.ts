@@ -3,15 +3,18 @@
  * core each frame and takes from it. A feed is the adapter's side of one part of the proof. It lives beside the code
  * it serves (`render/babylon/`), and the core's host (`CoreHost.ts`) runs it; nothing here knows the renderer.
  *
- * **How a feed meets the host.** A feed is offered for an *owner* (the renderer's scene: any object the feed and the
- * host's maker both hold) with {@link offerFeed}, at any time, whether a host exists or not. Offering loads nothing.
- * The host of that owner runs the offered feeds every frame, in the order they were offered:
+ * **Types only.** This file has no code: the adapter imports it while every switch of `Graphics.renderCore` is off,
+ * and nothing of the core is then in the product. A host is made with the list of feeds it runs
+ * (`CoreHost.create(feeds)`); who keeps that list is the adapter's business (`render/babylon/coreFeeds.ts`).
+ *
+ * **A frame.** The host runs the feeds of its list every frame, in the list's order:
  *
  * 1. `prepare`, before `frame_begin`: the feed raises the capacities and the counts its rows need this frame.
  * 2. `write`, between `frame_begin` and `plan`: the feed writes its rows. Views are current here and stay so until
  *    the feed calls something on the core's may-grow list.
- * 3. `apply`, after `plan`: the feed reads the core's lists (`CoreHost.batchRanges` and the others). They hold until
- *    the next `frame_begin`.
+ * 3. `apply`, after `plan`: the feed reads the core's lists (`CoreHost.batchRanges` and the others) and the results
+ *    ring (`CoreHost.readResults`). They hold until the next call on the may-grow list, which the next frame's
+ *    `frame_begin` is.
  *
  * A frame the core refused (ruling R35) runs `prepare` only: nothing is written and nothing is applied, so the feed
  * keeps what it had queued for the next frame. `detach` is called when the host goes (the switch was turned off, the
@@ -27,12 +30,12 @@ export type CorePart = keyof RenderCoreSwitches;
 
 /** One feed: see the file's header for when each method runs. */
 export interface CoreFeed {
-  /** The switch this feed runs under; `null`: whenever the core runs (the scene's own rows). */
+  /** The switch this feed runs under; `null`: whenever the core runs (the scene's own rows, the frame's views). */
   readonly part: CorePart | null;
   /**
    * Optional: loads the code the feed runs with, for a feed whose owner is in the product while every switch is off
-   * and keeps that code out of it. `CoreHost.create` awaits it for the feeds offered by then; a feed offered later
-   * loads itself and does nothing until it has.
+   * and keeps that code out of it. `CoreHost.create` awaits it for the feeds in its list by then; a feed that joins
+   * later loads itself and does nothing until it has.
    */
   load?(): Promise<void>;
   /** Before `frame_begin`: raise (never lower) the capacities and counts this feed needs this frame. */
@@ -46,8 +49,9 @@ export interface CoreFeed {
 }
 
 /**
- * Extraction (task P5): writes the frame's view rows, pass rows and view inputs, and uploads each batch's instance
- * buffers from the core's pass ranges and instance streams in place of the adapter's own lists.
+ * Extraction (task P5): uploads each batch's instance buffers from the core's pass ranges and instance streams in
+ * place of the adapter's own lists. The frame's view rows, pass rows and view inputs are already written by the time
+ * it runs (`render/babylon/coreViewRows.ts`).
  */
 export interface BatchFeed extends CoreFeed {
   readonly part: "extraction";
@@ -65,56 +69,3 @@ export interface CasterFeed extends CoreFeed {
 export interface CascadeFeed extends CoreFeed {
   readonly part: "cascades";
 }
-
-/** By owner, weakly: a feed that is never taken back goes with its owner. */
-const offered = new WeakMap<object, CoreFeed[]>();
-const NONE: readonly CoreFeed[] = [];
-
-/** Offers `feed` to the host of `owner`, now or whenever there is one. Returns the call that takes it back. */
-export function offerFeed(owner: object, feed: CoreFeed): () => void {
-  let feeds = offered.get(owner);
-  if (!feeds) offered.set(owner, (feeds = []));
-  feeds.push(feed);
-  return () => {
-    const list = offered.get(owner);
-    const at = list ? list.indexOf(feed) : -1;
-    if (at < 0) return;
-    list!.splice(at, 1);
-    if (!list!.length) offered.delete(owner);
-  };
-}
-
-/** The feeds offered for `owner`, in the order they were offered. Not a copy: don't keep it. */
-export function feedsOf(owner: object): readonly CoreFeed[] {
-  return offered.get(owner) ?? NONE;
-}
-
-/** What a part's task is called in the proof's plan. */
-const TASK: Record<CorePart, string> = { extraction: "P5", casterFeed: "P4c", cascades: "P7b" };
-const WHAT: Record<CorePart, string> = {
-  extraction: "the core plans the frame's lists and nothing draws from them",
-  casterFeed: "the virtual shadow maps keep their own caster table",
-  cascades: "the renderer draws the cascades itself",
-};
-
-/** A feed that is not built: it says so once when its switch is on, and does nothing. */
-class NotBuilt<P extends CorePart> implements CoreFeed {
-  private said = false;
-  constructor(readonly part: P) {}
-  prepare(): void {
-    if (this.said) return;
-    this.said = true;
-    console.warn(`[myco] Graphics.renderCore.${this.part} is on and its feed is not built (task ${TASK[this.part]}): ${WHAT[this.part]}.`);
-  }
-  write(): void {}
-  apply(): void {}
-  detach(): void {}
-}
-
-/** What the host runs for a part whose switch is on while no feed of that part is offered. */
-export const batchFeedStub: BatchFeed = new NotBuilt("extraction");
-export const casterFeedStub: CasterFeed = new NotBuilt("casterFeed");
-export const cascadeFeedStub: CascadeFeed = new NotBuilt("cascades");
-
-/** The stub of each part. */
-export const FEED_STUBS: { readonly [P in CorePart]: CoreFeed } = { extraction: batchFeedStub, casterFeed: casterFeedStub, cascades: cascadeFeedStub };

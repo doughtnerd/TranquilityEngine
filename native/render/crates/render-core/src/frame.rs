@@ -188,13 +188,17 @@ impl FrameContext {
     }
 }
 
+/// `Error.severity` of a frame the core skipped for what `frame_begin` was given.
+const ERROR_SEVERITY_FRAME: u8 = 1;
+
 /// `frame_begin` (class A1, R1): latches the capacities and the settings, grows the frame arena and the rings, then
 /// has every stage reserve, in the fixed order. The only call of a frame that grows memory on purpose.
 ///
 /// Returns the first refusal; the stages after it are not asked, and what was reserved before it stays reserved. The
 /// frame is then skipped (R35): the next [`plan`] runs no stage and says so in the summary's flags. **Every status
 /// but `Ok` is a refusal**, not only [`Status::MemoryRefused`]: settings that count more view, pass or cascade rows
-/// than the capacities hold are refused with [`Status::BadArgument`] before anything is reserved.
+/// than the capacities hold are refused with [`Status::BadArgument`] before any table is reserved, and an
+/// [`render_abi::Error`] in the error ring says so (code: the status; argument: the frame's number).
 pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSettings) -> Status {
     let Core {
         scene,
@@ -214,6 +218,16 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
         || u32::from(settings.pass_count) > capacities.passes
         || u32::from(settings.cascade_count) > capacities.cascades
     {
+        // The host learns why from the error ring, which is made here when this is the first frame (a ring is made
+        // once and never grown): the record's code is the status, its argument the frame's number.
+        if results::reserve(&mut frame.results, capacities).is_ok() {
+            frame.results.push_error(&render_abi::Error {
+                severity: ERROR_SEVERITY_FRAME,
+                code: Status::BadArgument as u16,
+                text_id: 0,
+                arg: settings.frame,
+            });
+        }
         Status::BadArgument
     } else {
         Status::Ok
