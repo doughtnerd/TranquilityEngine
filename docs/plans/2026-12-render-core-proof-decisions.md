@@ -4,20 +4,29 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 [the log](2026-12-render-core-proof-log.md); what is merged is in
 [the status document](../architecture/implementation-status.md) (rows 0827 to 0830).
 
-## Where the build is (2026-12-24, during the night)
+## Where the build is (2026-12-24, later in the night)
 
 - **Milestone 1 (Foundations)** is on your local `master` (not pushed).
-- **Milestone 2 (the extraction check)** is in progress on the branch: the scene tables and the host are merged; the
-  writer's rows are being rebuilt to the design's (decision 8); culling is being built.
-- **The write-time stop rule holds:** writing a moved row through the log costs 1.28 to 1.35 times an in-place
-  write (the limit is 1.5), on a quiet machine. The figure covers the writer's call, not yet the adapter's whole
-  path to it; that is being added.
-- **Milestone 4 (the worker and pacing), first half measured on the idle machine:** presenting from a worker works
-  under Tauri and in Edge with one frame of latency added; under a GPU load of 1.5 refresh periods, pacing holds the
-  frame interval's p99 at 40 ms against 80 ms unpaced, at the same 31 frames a second, and keeps the page's own
-  thread at 50 a second (unpaced it falls to 40). The table is in the log. **Nobody watched the screen:** tearing
-  and how the two modes look are yours to judge (`node spikes/render-core/worker/run.mjs`). The packet half is being
-  built. These are the numbers for your stability gate (item O3).
+- **Milestone 2 (the extraction check)** is in progress on the branch. Merged: the scene tables and the host; the
+  writer's rows rebuilt to the design's (decision 8); culling (it meets its 1.3 times stop rule: 7 to 11 times
+  the TypeScript with SIMD, 2 to 3 times without; a quiet rerun for the record is owed); the shadow caster rows
+  (equal to the existing oracle on 100,000 casters). **Building now:** batching, the last stage before the draw
+  lists can be compared with Babylon's.
+- **The write-time stop rule: one item for you,** at the top of "Needs you" below. By the rule's own measure it
+  holds (1.28 to 1.35 times an in-place write; the limit is 1.5); by a wider measure added after review it does
+  not everywhere (1.43 to 1.93, measured on a busy machine).
+- **Milestone 3 (the seam check)** has started early, beside batching: the core's half of drawing the shadow
+  cascades (decision 13). Its first step is a proof on the GPU that Babylon can sample a depth array the core
+  wrote; if that fails the task stops there.
+- **Milestone 4 (the worker and pacing):** both halves are merged. First half, measured idle: presenting from a
+  worker works under Tauri and in Edge with one frame of latency added; under a GPU load of 1.5 refresh periods,
+  pacing holds the frame interval's p99 at 40 ms against 80 ms unpaced, at the same 31 frames a second. Second
+  half (the packets): 10,000 changed rows cost the page 0.145 ms at the median against a 0.3 ms target, and 0.39
+  to 0.47 ms at p99 **while other agents were compiling**; the idle rerun is owed and decides. A defect in the
+  resync was found at the merge and fixed. **Nobody watched the screen:** tearing and how the two modes look are
+  yours to judge (`node spikes/render-core/worker/run.mjs`). These are the numbers for your stability gate (O3).
+- **Measurements owed on a quiet machine** (they wait until no agent is compiling): the culling speed-up, the
+  write time by both measures, the packet cost.
 
 ## Needs you
 

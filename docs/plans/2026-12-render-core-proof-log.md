@@ -703,3 +703,10 @@ a view that could would be public API (for the owner); the cache decides what is
 must decide before it. **Split:** (1) the device's growth, the pass, the shaders and the GPU proofs in the spike
 page, launched now beside P4b; (2) the feed and the frame-graph switch, after (1) and P4b merge.
 
+**P7b part 1 launched** on `ba39e8af4` (`proof/p7b-pass`, one strong agent): layout revision 3 (additions),
+the device's growth, the cascade pass as two seams, the caster shaders, and two proofs on the GPU in the seam
+spike's page (G1: Babylon samples a depth array layer the core wrote, first, before the pass is written; G2: the
+core's layers equal Babylon's within one depth step). It runs beside P4b; they share no source file (P4b:
+`batch/**`; this: `passes/**`, the device crates, `seam.rs`, the layout). Started ahead of the plan's wave 6
+because its inputs (P7a, the casters stage, the batch contract) are merged and the night is unattended.
+
