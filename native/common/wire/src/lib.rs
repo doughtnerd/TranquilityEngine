@@ -5,21 +5,36 @@
 //! mechanism below both. Nothing here changed in the move except `std` → `core` + `alloc`.
 //!
 //! - [`record`]: fixed-stride, little-endian, versioned rows, declared with [`wire_record!`];
-//! - [`vector`]: byte vectors for the round-trip tests.
+//! - [`vector`]: byte vectors for the round-trip tests;
+//! - [`columns`] (R3, R34): struct-of-arrays tables, declared with [`wire_columns!`], for whatever
+//!   has a row count (the render core's hot tables). A record may also hold arrays and 64-bit scalars;
+//! - [`abi`]: a whole boundary's descriptors ([`AbiDesc`]) and the version hash over them;
+//! - `gen` (cargo feature `gen`, needs `std`): the TypeScript generator for an [`AbiDesc`].
 //!
-//! The TypeScript generator stays with the family table that lists the families (`anim-wire`'s
-//! `gen`). `no_std` with `alloc` (vectors and [`WireRecord::encode`] allocate; encode and decode
-//! into caller buffers never do). No dependencies.
+//! The animation and tween families' TypeScript generator stays with the family table that lists
+//! them (`anim-wire`'s `gen`). `no_std` with `alloc` (vectors and [`WireRecord::encode`] allocate;
+//! encode and decode into caller buffers never do). No dependencies.
 
 #![no_std]
+
+#[cfg(feature = "gen")]
+#[macro_use]
+extern crate std;
 
 extern crate alloc;
 
 #[doc(hidden)]
 pub extern crate alloc as __alloc;
 
+pub mod abi;
+pub mod columns;
+#[cfg(feature = "gen")]
+pub mod gen;
 pub mod record;
 pub mod vector;
+
+pub use abi::{AbiDesc, FlagDesc, FlagsDesc};
+pub use columns::{Col, ColumnDesc, Heat, TableDesc, Writer};
 
 pub use record::{
     opcode, Const, FamilyDesc, RecordDesc, Scalar, Value, WireError, WireRecord, WireScalar,

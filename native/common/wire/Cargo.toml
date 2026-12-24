@@ -10,4 +10,8 @@ edition = "2021"
 license = "Apache-2.0 OR MIT"
 publish = false
 
+# The `gen` feature adds the TypeScript generator for the render core's boundary (it needs `std`); still no dependency.
+[features]
+gen = []
+
 [workspace]
