@@ -26,8 +26,10 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
   that frame is already paid for. That combined case is the product's, and I am adding a measurement of it. The
   GPU cost is being looked into (the core may draw casters Babylon culls from a cascade; a pass after the seam
   reads 0.1 to 0.3 ms higher).
-- **A start-up hitch found:** each time the core's host is made, 29 frames run both paths at 22 to 25 ms of core
-  time each (about 0.7 s). Outside the measured windows; cause not found by reading; a probe and fix are queued.
+- **The start-up hitch I reported was misread, and is corrected:** it is one frame of 21 to 31 ms each time the
+  core's host is made (all 16,032 rows of Night City built once), not 29 frames. The measurement station makes a
+  new host every 30 frames, which is what my timers summed. A product makes one host. Fixed on the way: a host
+  made again waited 2 to 3 frames for nothing (an import of a module already loaded); now none.
 - **Milestone 4 (the worker and pacing):** built and measured idle. Pacing: under a GPU load of 1.5 refresh
   periods, frame interval p99 40 ms paced against 80 ms unpaced. The packet: 10,000 changed rows cost the page
   0.15 ms at the median (target 0.3) and 0.37 to 0.39 ms at p99. **Nobody watched the screen:** tearing and how

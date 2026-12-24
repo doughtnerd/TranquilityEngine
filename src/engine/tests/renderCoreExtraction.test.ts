@@ -18,7 +18,7 @@ import { DEFAULT_LOD_SETTINGS } from "../scene/lod/types";
 import { loadMeshes, type ModelMesh } from "../scene/models";
 import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../render/visibility/service";
 import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
-import { coreMeshRowsOf, coreViewRowsOf, offerCoreFeed } from "../render/babylon/coreFeeds";
+import { coreFramePlannedAt, coreMeshRowsOf, coreViewRowsOf, offerCoreFeed } from "../render/babylon/coreFeeds";
 import { BATCH, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, MESH, PASS, PASS_KIND_CASTERS, PASS_KIND_VIEW, SUBMESH, VIEW, VIEW_INPUTS } from "../render/core/abi";
 import type { CoreHost, PlanResult } from "../render/core/CoreHost";
 
@@ -334,6 +334,58 @@ describe("Graphics.renderCore: the renderer meshes in the render core's memory (
     frame(other);
     expect(second.host!.diagnostics().rowsLive[DRAWABLE.id]).toBe(3);
     expect(warn.mock.calls.filter(([message]) => String(message).includes("could not start")).length).toBe(0);
+  });
+
+  // The host's first frame makes and writes every row, and is run by the renderer after the feature listed the frame
+  // itself: the batch feed learns of the host in that frame, and a frame the core lists first gives its moving
+  // instances no motion (it planned no frame before), where the feature's lists give them theirs. From the next frame
+  // the core lists every frame, and a scene that does not change writes no row.
+  it("makes and writes thousands of renderers' rows once, in the host's first frame, and lists from the core from the next; a second host after the switch went off does the same", async () => {
+    const field = GameObject.create("field");
+    const N = 3000;
+    for (let i = 0; i < N; i++) {
+      const cube = GameObject.create(`cube${i}`, { parent: field });
+      cube.transform!.position.set((i % 60) * 2 - 60, 0, 20 + Math.floor(i / 60) * 2);
+      cube.addComponent(MeshRenderer, { mesh: "builtin:cube" });
+    }
+    await scene();
+    const rows = N + 3;
+    renderer = await makeRenderer();
+    frame(); // the renderers are synced and drawn once with every switch off
+    /** Per core frame: the drawable rows its feeds wrote, and whether the mesh feature ran it to draw from its lists. */
+    const frames: { written: number; listed: boolean }[] = [];
+    const stop = offerCoreFeed(renderer.scene, {
+      part: null,
+      prepare() {},
+      write(host) {
+        frames.push({ written: host.memory.log(DRAWABLE.id)[0]!, listed: false });
+      },
+      apply(_host, summary) {
+        // the mesh feature ran this frame itself (`listInCore`): the frame's lists are drawn from the core's
+        frames[frames.length - 1]!.listed = coreFramePlannedAt(renderer.scene) === summary.frame;
+      },
+      detach() {},
+    });
+    watches.push({ host: null, frames: 0, logged: [], summary: null, stop });
+
+    for (let host = 0; host < 2; host++) {
+      Graphics.renderCore.extraction = true;
+      frames.length = 0;
+      // the switch's first frame asks for the host, which is made between frames
+      await vi.waitFor(() => {
+        frame();
+        expect(frames.length).toBeGreaterThan(0);
+      });
+      for (let i = 0; i < 4; i++) frame();
+      expect(frames, `host ${host + 1}: every row written once in its first frame; the core's lists from the next, and nothing written after`).toEqual([
+        { written: rows, listed: false },
+        ...Array.from({ length: 4 }, () => ({ written: 0, listed: true })),
+      ]);
+      // every switch off: the host goes, and the feature lists its frames itself
+      Graphics.renderCore.extraction = false;
+      frame();
+      frame();
+    }
   });
 
   it("counts the core's frame in the draw lists' time while a switch is on, and nothing of it when off", async () => {
