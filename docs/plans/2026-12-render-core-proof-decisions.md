@@ -4,6 +4,21 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 [the log](2026-12-render-core-proof-log.md); what is merged is in
 [the status document](../architecture/implementation-status.md) (rows 0827 to 0830).
 
+## Where the build is (2026-12-24, during the night)
+
+- **Milestone 1 (Foundations)** is on your local `master` (not pushed).
+- **Milestone 2 (the extraction check)** is in progress on the branch: the scene tables and the host are merged; the
+  writer's rows are being rebuilt to the design's (decision 8); culling is being built.
+- **The write-time stop rule holds:** writing a moved row through the log costs 1.28 to 1.35 times an in-place
+  write (the limit is 1.5), on a quiet machine. The figure covers the writer's call, not yet the adapter's whole
+  path to it; that is being added.
+- **Milestone 4 (the worker and pacing), first half measured on the idle machine:** presenting from a worker works
+  under Tauri and in Edge with one frame of latency added; under a GPU load of 1.5 refresh periods, pacing holds the
+  frame interval's p99 at 40 ms against 80 ms unpaced, at the same 31 frames a second, and keeps the page's own
+  thread at 50 a second (unpaced it falls to 40). The table is in the log. **Nobody watched the screen:** tearing
+  and how the two modes look are yours to judge (`node spikes/render-core/worker/run.mjs`). The packet half is being
+  built. These are the numbers for your stability gate (item O3).
+
 ## Needs you
 
 - **`npm run build` fails on master, before this work:** its last step, the engine library's type declarations, gives
