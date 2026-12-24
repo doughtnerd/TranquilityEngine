@@ -41,6 +41,7 @@ import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/mate
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 import { Frustum } from "@babylonjs/core/Maths/math.frustum.js";
 import { Plane } from "@babylonjs/core/Maths/math.plane.js";
+import type { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import {
   CASCADE_FLAGS,
@@ -146,7 +147,7 @@ function kindOfPart(material: BabylonMaterial | null): Kind {
 }
 
 /** How a batch's draw stands (`Kind`): a slot drawn wrongly makes it wrong; one left to Babylon leaves it to Babylon. */
-export function casterKind(draw: Pick<DrawKey, "material">): Kind {
+function casterKind(draw: Pick<DrawKey, "material">): Kind {
   const material = draw.material;
   const parts = material instanceof MultiMaterial ? material.subMaterials : [material];
   let kind = Kind.Core;
@@ -200,6 +201,21 @@ export class CoreCascades implements CascadeFeed {
   private readonly sides = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
   private readonly tested: Plane[] = [];
   private readonly box = new Float32Array(6);
+
+  /** A batch the core lists would be drawn unlike Babylon (set by `claim`). */
+  private wrong = false;
+  /**
+   * Whether the core holds a batch this frame (`claimCascades`): every caster its casters pass lists is the core's
+   * (the counts match: a streamed cell's static rows or a row not yet written leave it Babylon's), and the core draws
+   * each of its material slots as Babylon does.
+   */
+  private readonly claim = (key: string, listed: number, draw: DrawKey): boolean => {
+    const count = this.counts.get(key);
+    if (count === undefined) return false;
+    const kind = casterKind(draw);
+    if (kind === Kind.Wrong) this.wrong = true;
+    return kind === Kind.Core && count === listed;
+  };
 
   constructor(private readonly source: CascadeSource) {}
 
@@ -341,15 +357,9 @@ export class CoreCascades implements CascadeFeed {
     const map = gpuTextureOf((w.frameOf.generator.getShadowMap() as unknown as { depthStencilTexture?: unknown } | null)?.depthStencilTexture);
     if (map !== w.map) return false;
     // A batch the core would draw unlike Babylon: the frame is Babylon's.
-    const counts = this.counts;
-    let wrong = false;
-    batches.claimCascades((key, listed, draw) => {
-      if (!counts.has(key)) return false;
-      const kind = casterKind(draw);
-      if (kind === Kind.Wrong) wrong = true;
-      return kind === Kind.Core && counts.get(key) === listed;
-    });
-    if (wrong) {
+    this.wrong = false;
+    batches.claimCascades(this.claim);
+    if (this.wrong) {
       batches.claimCascades(null);
       return false;
     }
@@ -456,7 +466,7 @@ export class CoreCascades implements CascadeFeed {
       depthClamp: boolean;
       filter: number;
       _cachedDirection: { x: number; y: number; z: number };
-      getCascadeTransformMatrix(i: number): { m: ArrayLike<number> } | null;
+      getCascadeTransformMatrix(i: number): Matrix | null;
       getCascadeProjectionMatrix(i: number): { m: ArrayLike<number> } | null;
       getLight(): { getDepthMinZ(camera: Camera): number; getDepthMaxZ(camera: Camera): number };
     };
@@ -472,11 +482,11 @@ export class CoreCascades implements CascadeFeed {
     for (let v = 0; v < this.viewLayers.length; v++) {
       const row = this.firstView + v, layer = this.viewLayers[v]!;
       if (row >= views.layer.length) break;
-      const transform = generator.getCascadeTransformMatrix(layer)!.m;
+      const matrix = generator.getCascadeTransformMatrix(layer)!, transform = matrix.m;
       // The planes the caster lists cull by (`cascadeCasterList`): the cascade's box, its near side replaced by one
       // every point is in front of (depth clamping draws a caster between the light and the box), and the camera's
       // sides the light doesn't shine in through (ADR 0733) for the whole and moving draws.
-      Frustum.GetPlanesToRef(transform as never, planes);
+      Frustum.GetPlanesToRef(matrix, planes);
       planes[0]!.normal.set(0, 0, 0);
       planes[0]!.d = 1;
       tested.length = 0;

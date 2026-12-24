@@ -33,7 +33,7 @@ function stride(data: Pick<MeshData, "uvs">): number {
 }
 
 /** The bytes of `data`'s vertices and of its indices, as `mesh_alloc` takes them. */
-export function casterBytes(data: Pick<MeshData, "positions" | "uvs" | "indices">): { vertex: number; index: number } {
+function casterBytes(data: Pick<MeshData, "positions" | "uvs" | "indices">): { vertex: number; index: number } {
   return { vertex: (data.positions.length / 3) * stride(data) * 4, index: data.indices.length * 4 };
 }
 
@@ -52,7 +52,7 @@ function normalsOf(data: Pick<MeshData, "positions" | "normals" | "indices">): A
 }
 
 /** `data`'s vertices into `out`, interleaved in {@link casterLayout}'s order. */
-export function fillCasterVertices(data: Pick<MeshData, "positions" | "normals" | "uvs" | "indices">, out: Float32Array): void {
+function fillCasterVertices(data: Pick<MeshData, "positions" | "normals" | "uvs" | "indices">, out: Float32Array): void {
   const p = data.positions, n = normalsOf(data), uv = data.uvs;
   const count = p.length / 3, step = stride(data);
   for (let v = 0, o = 0; v < count; v++, o += step) {

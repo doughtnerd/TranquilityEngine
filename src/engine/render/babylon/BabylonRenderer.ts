@@ -109,7 +109,7 @@ import type { CoreHost } from "../core/CoreHost";
 import { coreFeedsOf, coreFramePlannedAt, coreMeshRowsOf, coreViewRowsOf, offerCascadeFeed } from "./coreFeeds";
 import type { CascadeSource } from "./coreCascades";
 import { MeshBatches } from "./meshBatches";
-import type { SeamHost } from "./sharedDevice";
+import { sharedDeviceOf, type SeamHost } from "./sharedDevice";
 import { renderCoreSwitches, renderCoreWanted } from "../core/flags";
 import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameStats";
 import { PartTimes } from "../partTimes";
@@ -252,7 +252,8 @@ export class BabylonRenderer {
 
   /** Creates the engine (the engine factory: WebGPU, else, or when it can't start, WebGL2; ADR 0244) and the scene. */
   static async create(canvas: HTMLCanvasElement, settings: ProjectSettings): Promise<BabylonRenderer> {
-    const engine = await createEngine(canvas);
+    // A World's surface: its device is the render core's too while `Graphics.renderCore.cascades` is on (task P7b).
+    const engine = await createEngine(canvas, { worldSurface: true });
     await useKeptShaderCode(); // ADR 0821 (gap 12): converted shader code from earlier runs, before the first shader
     const renderer = new BabylonRenderer(engine, settings, await loadPluginFeatures());
     if (renderCoreWanted()) await renderer.loadCore(); // ADR 0829: the core's module, only when a switch asks for it
@@ -303,7 +304,11 @@ export class BabylonRenderer {
   /** The core's frame (`CoreHost.frame`: its feeds write the scene's rows, and the core plans), once the views are prepared. */
   private coreFrame(world: World): void {
     if (!renderCoreWanted()) {
-      if (this.core) {
+      // In an engine that shares its device with the core (made with the cascades switch on, task P7b), the host is
+      // kept, idle, while every switch is off: the switch flips at run time (the seam station swaps it every few dozen
+      // frames), and a new host would load its geometry and make its pipelines again each time, its frames not ready
+      // meanwhile. It runs no frame and draws nothing until a switch is on again.
+      if (this.core && !sharedDeviceOf(this.engine)) {
         this.core.dispose();
         this.core = null;
       }

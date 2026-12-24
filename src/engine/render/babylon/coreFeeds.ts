@@ -234,18 +234,39 @@ export function offerCascadeFeed(scene: object, source: CascadeSource): () => vo
       feed = new m.CoreCascades(source);
       seams.set(scene, feed);
     }));
+  /** A feed that threw is dropped: Babylon draws the cascades from then on, and the frame goes on. */
+  const failed = (err: unknown): void => {
+    console.error("[myco] the render core's cascades failed, and Babylon draws them from now on:", err);
+    feed?.detach(null);
+    if (feed && seams.get(scene) === feed) seams.delete(scene);
+    feed = null;
+    gone = true;
+  };
   const take = offerCoreFeed(scene, {
     part: "cascades",
     load,
     prepare(host, capacities, settings) {
+      if (gone) return;
       if (feed === null) return void load(); // offered to a host made before it: it draws a frame later
-      feed.prepare(host, capacities, settings);
+      try {
+        feed.prepare(host, capacities, settings);
+      } catch (err) {
+        failed(err);
+      }
     },
     write(host) {
-      feed?.write(host);
+      try {
+        feed?.write(host);
+      } catch (err) {
+        failed(err);
+      }
     },
     apply(host, summary) {
-      feed?.apply(host, summary);
+      try {
+        feed?.apply(host, summary);
+      } catch (err) {
+        failed(err);
+      }
     },
     detach(host) {
       feed?.detach(host);

@@ -101,6 +101,8 @@ export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, ca
 
 /** A pass of the frame graph that runs `run` (the render core's cascade seams, `coreCascades.ts`). */
 class CascadeSeamTask extends FrameGraphTask {
+  private failed = false;
+
   constructor(
     name: string,
     graph: FrameGraph,
@@ -111,7 +113,14 @@ class CascadeSeamTask extends FrameGraphTask {
 
   record(): void {
     const pass = this._frameGraph.addPass(this.name);
-    pass.setExecuteFunc(() => this.run());
+    pass.setExecuteFunc(() => {
+      try {
+        this.run();
+      } catch (err) {
+        if (!this.failed) console.error("[myco] a render core cascade seam failed; Babylon's shadow task draws on:", err);
+        this.failed = true;
+      }
+    });
     const disabled = this._frameGraph.addPass(this.name + "_disabled", true);
     disabled.setExecuteFunc(() => {});
   }
