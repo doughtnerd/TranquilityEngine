@@ -75,8 +75,8 @@ function intervalRows(results, which) {
   for (const mode of MODES) {
     const pooled = results.flatMap((result) => blockIntervals(result, mode, which));
     if (pooled.length === 0) continue;
-    const s = summarize(pooled);
-    rows.push([mode, results.filter((result) => result.blocks.some((block) => block.mode === mode)).length, s.n, ms(s.fps), ms(s.p50), ms(s.p99), ms(s.p999), ms(s.max), percent(s.overTwiceMedianShare)]);
+    const s = summarize(pooled, median(results.map((result) => result.refreshMs)));
+    rows.push([mode, results.filter((result) => result.blocks.some((block) => block.mode === mode)).length, s.n, ms(s.fps), ms(s.p50), ms(s.p99), ms(s.p999), ms(s.max), percent(s.overTwiceMedianShare), percent(s.wellOverTwiceMedianShare)]);
   }
   return rows;
 }
@@ -92,7 +92,7 @@ function report(results, title) {
 
   out.push(
     table(
-      ["run", "first", "isolated", "shared memory", "surface", "refresh ms", "load by", "GPU ms", "= periods", "GPU after ms", "frame alone ms", "after ms", "busy cores", "engine"],
+      ["run", "first", "isolated", "shared memory", "surface", "refresh ms", "load by", "GPU ms", "= periods", "GPU after ms", "= periods", "frame alone ms", "after ms", "busy cores", "engine"],
       good.map((result) => [
         result.runner.run,
         result.params.modes[0],
@@ -104,6 +104,7 @@ function report(results, title) {
         ms(result.load.gpuMs),
         ms(result.load.measuredRefreshPeriods),
         ms(result.load.gpuAfterMs),
+        ms(result.load.gpuAfterMs / result.refreshMs),
         ms(result.load.submitToDoneMs),
         ms(result.load.submitToDoneAfterMs),
         result.runner.idle.busyCores === null || result.runner.idle.busyCores === undefined ? "not sampled" : result.runner.idle.busyCores.toFixed(2),
@@ -115,7 +116,7 @@ function report(results, title) {
 
   for (const [which, what] of SERIES) {
     out.push(`Frame intervals, ${what} (ms), ${good.length} run${good.length === 1 ? "" : "s"} pooled:`, "");
-    out.push(table(["mode", "runs", "intervals", "frames/s", "p50", "p99", "p99.9", "max", "time in > 2 x median"], intervalRows(good, which)));
+    out.push(table(["mode", "runs", "intervals", "frames/s", "p50", "p99", "p99.9", "max", "time in > 2 x median", "in > 2 x median + half a refresh"], intervalRows(good, which)));
     out.push("");
   }
 
@@ -123,7 +124,8 @@ function report(results, title) {
   const perRun = [];
   for (const result of good) {
     for (const mode of MODES) {
-      const s = summarize(blockIntervals(result, mode, "done"));
+      const s = summarize(blockIntervals(result, mode, "tick"));
+      const done = summarize(blockIntervals(result, mode, "done"));
       if (s.n === 0) continue;
       const blocks = result.blocks.filter((block) => block.mode === mode);
       const ticks = blocks.reduce((sum, block) => sum + block.ticks, 0);
@@ -131,11 +133,11 @@ function report(results, title) {
       const deepest = Math.max(...blocks.map((block) => block.deepest));
       const age = summarize(blocks.flatMap((block) => block.age.slice(block.measuredFrom)));
       const toDone = summarize(blocks.flatMap((block) => block.done.map((done, frame) => done - block.start[frame] + block.age[frame]).slice(block.measuredFrom)));
-      perRun.push([result.runner.run, mode, s.n, ms(s.p50), ms(s.p99), ms(s.max), percent(s.overTwiceMedianShare), ticks, held, deepest, ms(age.p50), ms(toDone.p50), ms(toDone.p99)]);
+      perRun.push([result.runner.run, mode, s.n, ms(s.fps), ms(s.p50), ms(s.p99), ms(s.max), percent(s.overTwiceMedianShare), ms(done.p50), ms(done.p99), ms(done.max), ticks, held, deepest, ms(age.p50), ms(toDone.p50), ms(toDone.p99)]);
     }
   }
-  out.push("Each run (GPU completions), with what the pacing did: animation frames, those held back, the most frames in flight, and how old the page's stamp was when its frame started and when the GPU finished it (ms):", "");
-  out.push(table(["run", "mode", "intervals", "p50", "p99", "max", "> 2 x median", "ticks", "held", "in flight", "stamp age p50", "asked to done p50", "p99"], perRun));
+  out.push("Each run: the intervals of the animation frames that drew and of the GPU completions, and what the pacing did: the worker's animation frames, those in which a frame was held back, the most frames in flight, and how old the page's stamp was when its frame started and when the GPU finished it (ms):", "");
+  out.push(table(["run", "mode", "intervals", "frames/s", "drew p50", "p99", "max", "> 2 x median", "done p50", "p99", "max", "ticks", "held", "in flight", "stamp age p50", "asked to done p50", "p99"], perRun));
   out.push("");
 
   // The page thread's own animation frames while the blocks ran.
@@ -143,7 +145,7 @@ function report(results, title) {
   for (const mode of MODES) {
     const pooled = good.flatMap((result) => result.blocks.flatMap((block, index) => (block.mode === mode ? intervalsOf(result.page.blockTicks[index]) : [])));
     if (pooled.length === 0) continue;
-    const s = summarize(pooled);
+    const s = summarize(pooled, median(good.map((result) => result.refreshMs)));
     pageRows.push([mode, s.n, ms(s.fps), ms(s.p50), ms(s.p99), ms(s.p999), ms(s.max), percent(s.overTwiceMedianShare)]);
   }
   out.push("The page thread's own animation frames while each mode's blocks ran (ms):", "");
@@ -156,13 +158,30 @@ function report(results, title) {
   );
   out.push(
     table(
-      ["run", "frame at", "frames", "age p50 ms", "age p99 ms", "age max ms", "refresh ms", "read-backs", "lag 0", "lag 1", "lag 2", "lag > 2", "unreadable"],
+      ["run", "frame at", "frames", "age p50 ms", "age p99 ms", "age max ms", "refresh ms", "stamps drawn twice", "skipped", "read-backs", "lag 0", "lag 1", "lag 2", "lag > 2", "unreadable"],
       good.flatMap((result) =>
         Object.entries(result.latency).map(([when, phase]) => {
           const age = summarize(phase.age);
           const readback = result.page.readbacks[when] ?? { lag: [], unreadable: 0 };
           const count = (test) => readback.lag.filter(test).length;
-          return [result.runner.run, when, age.n, ms(age.p50), ms(age.p99), ms(age.max), ms(result.refreshMs), readback.lag.length, count((v) => v === 0), count((v) => v === 1), count((v) => v === 2), count((v) => v > 2), readback.unreadable];
+          // a frame that drew the stamp the frame before it drew, and stamps no frame drew
+          const steps = phase.stamp.slice(1).map((stamp, frame) => stamp - phase.stamp[frame]);
+          const twice = steps.filter((step) => step === 0).length;
+          const skipped = steps.reduce((sum, step) => sum + Math.max(0, step - 1), 0);
+          return [result.runner.run, when, age.n, ms(age.p50), ms(age.p99), ms(age.max), ms(result.refreshMs), twice, skipped, readback.lag.length, count((v) => v === 0), count((v) => v === 1), count((v) => v === 2), count((v) => v > 2), readback.unreadable];
+        }),
+      ),
+    ),
+  );
+  out.push("");
+  out.push("Resize and device loss (light frames, read back by the page): a configure at half the size, back at the first size, and the replacement of a destroyed device attached with the same canvas:", "");
+  out.push(
+    table(
+      ["run", "check", "surface", "frames", "presented", "read-backs", "lag max", "unreadable", "a frame on the lost device"],
+      good.flatMap((result) =>
+        Object.entries(result.checks ?? {}).map(([when, check]) => {
+          const readback = result.page.readbacks[when] ?? { lag: [], unreadable: 0 };
+          return [result.runner.run, when, `${check.width}x${check.height}`, check.frames, check.presented, readback.lag.length, readback.lag.length ? Math.max(...readback.lag) : "-", readback.unreadable, check.frameOnTheLostDevice ?? ""];
         }),
       ),
     ),
@@ -276,20 +295,42 @@ async function collect(page, url, seconds) {
   const logs = [];
   page.on("console", (message) => logs.length < 40 && logs.push(message.text().slice(0, 400)));
   page.on("pageerror", (error) => logs.length < 40 && logs.push(`pageerror: ${String(error).slice(0, 400)}`));
-  await page.goto(url, { waitUntil: "load" });
+  // An app that has just started may still be loading its first page, and that load interrupts this one.
+  for (let tries = 0; ; tries++) {
+    try {
+      await page.goto(url, { waitUntil: "load" });
+      break;
+    } catch (error) {
+      if (tries >= 4 || !/interrupted by another navigation/.test(String(error))) throw error;
+      await page.waitForLoadState("load").catch(() => {});
+    }
+  }
   await page.bringToFront().catch(() => {});
-  await page.waitForFunction(() => window.__done === true, null, { timeout: seconds * 1000, polling: 500 });
+  try {
+    await page.waitForFunction(() => window.__done === true, null, { timeout: seconds * 1000, polling: 500 });
+  } catch (error) {
+    // What the page was doing when it stopped answering: its panel's last line, and whether it was visible.
+    const seen = await page.evaluate(() => ({ panel: document.getElementById("panel")?.textContent ?? "", visibility: document.visibilityState, focus: document.hasFocus() })).catch((failure) => ({ panel: `(the page did not answer: ${failure})` }));
+    throw new Error(`the page did not finish in ${seconds} s. Its panel said "${seen.panel}"; visibility ${seen.visibility}, focus ${seen.focus}.\n${logs.join("\n")}`, { cause: error });
+  }
   const result = await page.evaluate(() => window.__result);
   if (result.error) result.console = logs;
   return result;
 }
+
+/**
+ * What both hosts are started with so that a window another program puts in front of the proof's does not stop its
+ * animation frames (the runner is left alone for minutes; a covered window's frames stop, and the run never ends).
+ */
+const KEEP_DRAWING = ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"];
 
 /** One page session under Tauri: the app is started, its WebView2 attached to, the page run, the app stopped. */
 async function runTauri(search, seconds) {
   const app = spawn(tauriApp(), [], {
     cwd: repo,
     stdio: "ignore",
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${options.debugPort}` },
+    // WebView2 adds these to the arguments the shell gives it; nothing of this is in the app or its config.
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: [`--remote-debugging-port=${options.debugPort}`, ...KEEP_DRAWING].join(" ") },
   });
   let browser;
   try {
@@ -297,6 +338,9 @@ async function runTauri(search, seconds) {
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${options.debugPort}`);
     const context = browser.contexts()[0];
     const page = context.pages().find((candidate) => candidate.url().startsWith(TAURI_ORIGIN)) ?? context.pages()[0] ?? (await context.waitForEvent("page"));
+    // the window's own first load (index.html with no query: the page waits there)
+    await page.waitForURL((url) => url.href.startsWith(TAURI_ORIGIN), { timeout: 30_000 }).catch(() => {});
+    await page.waitForLoadState("load").catch(() => {});
     const result = await collect(page, `${TAURI_ORIGIN}/index.html?${search}`, seconds);
     return { ...result, engine: version.Browser };
   } finally {
@@ -310,7 +354,7 @@ async function runEdge(search, seconds) {
   const browser = await chromium.launch({
     channel: "msedge",
     headless: false,
-    args: ["--start-maximized", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"],
+    args: ["--start-maximized", ...KEEP_DRAWING],
   });
   try {
     const context = await browser.newContext({ viewport: null });

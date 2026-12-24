@@ -95,6 +95,40 @@ async function serialFrames(count, load) {
   return entries;
 }
 
+/**
+ * `count` light frames, one at every animation frame, while the page reads the canvas back under the name `when`
+ * (after a few frames the page does not read). Answers how many there were and how many were presented.
+ */
+async function readFrames(when, count, load) {
+  const entries = [];
+  const lead = 12;
+  while (entries.length < count + lead) {
+    entries.push(draw(await nextTick(), load));
+    if (entries.length === lead) self.postMessage({ type: "phase", phase: "read", when, on: true });
+  }
+  await drained();
+  self.postMessage({ type: "phase", phase: "read", when, on: false });
+  return entries.slice(lead);
+}
+
+/** The device and the proof's module on `canvas`: made at the start, and again as the replacement of a lost device. */
+async function attach(canvas, width, height) {
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+  if (!adapter) throw new Error("the worker got no WebGPU adapter");
+  const timestamps = adapter.features.has("timestamp-query");
+  device = await adapter.requestDevice({ requiredFeatures: timestamps ? ["timestamp-query"] : [] });
+  // The core takes the device and makes its surface on the canvas; the surface is configured with the page's size.
+  const format = await proof.attach(device, device.queue, canvas);
+  proof.configure(width, height);
+  for (;;) {
+    const state = proof.pipeline_state();
+    if (state === 1) break;
+    if (state === 2) throw new Error(`the load's pipeline failed: ${proof.pipeline_error()}`);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  return { adapter, timestamps, format };
+}
+
 /** The median time from submitting a frame to the GPU finishing it, with one frame in flight, over `count` frames after two that are dropped. */
 async function submitToDone(load, count = 10) {
   const entries = (await serialFrames(count + 2, load)).slice(2);
@@ -160,15 +194,16 @@ async function timestampedPasses(load, width, height, format, count = 8) {
  * Finds the iterations at which the load takes `targetMs` by `measure` (the GPU's own clock where the device has
  * timestamp queries, else a frame's time from submit to done). The time is a line in the iterations. The rounds first
  * climb towards the target, never more than eight times up (a pass far over the target would hold the GPU for
- * seconds); then the line is fitted through every round near the target and the answer read off it, twice. One
+ * seconds); then the line is fitted through the rounds near the target and the answer read off it, three times, on a
+ * GPU that has been under the load for `soakMs` (where `measure` can soak: it slows under a lasting load). One
  * measurement moves by a few percent from one to the next (the GPU's clocks), so no single round decides, and what is
  * reported is the last round's own measurement, not the target.
  */
-async function calibrate(targetMs, draws, measure, say) {
+async function calibrate(targetMs, draws, measure, soakMs, say) {
   const rounds = [];
-  const round = async (iterations) => {
-    const measured = await measure({ draws, iterations });
-    rounds.push({ iterations, medianMs: round3(measured.median), times: measured.times.map(round3) });
+  const round = async (iterations, soak = 0) => {
+    const measured = await measure({ draws, iterations }, soak);
+    rounds.push({ iterations, soaked: soak > 0, medianMs: round3(measured.median), times: measured.times.map(round3) });
     say(`calibrating the load: ${iterations} iterations x ${draws} draws take ${measured.median.toFixed(2)} ms (target ${targetMs.toFixed(2)} ms)`);
     return measured.median;
   };
@@ -180,13 +215,17 @@ async function calibrate(targetMs, draws, measure, say) {
   }
   for (let refine = 0; refine < 3; refine++) {
     // least squares of time = floor + slope * iterations over the rounds within a factor of two of the target
-    const near = rounds.filter((entry) => entry.medianMs > targetMs * 0.5 && entry.medianMs < targetMs * 2);
+    // (once a soaked round exists, only soaked rounds: the others were measured on a faster GPU)
+    const soaked = rounds.filter((entry) => entry.soaked);
+    const close = (soaked.length ? soaked : rounds).filter((entry) => entry.medianMs > targetMs * 0.5 && entry.medianMs < targetMs * 2);
+    const near = close.length ? close : rounds.slice(-1);
     const floor = rounds[0].medianMs < targetMs * 0.25 ? rounds[0].medianMs : 0;
     const slope = near.reduce((sum, entry) => sum + (entry.medianMs - floor) * entry.iterations, 0) / near.reduce((sum, entry) => sum + entry.iterations * entry.iterations, 0);
     const next = Math.max(1, Math.round((targetMs - floor) / slope));
     if (next === iterations && refine > 0) break;
     iterations = next;
-    time = await round(iterations);
+    // the first of these rounds soaks the GPU; the later ones keep it there
+    time = await round(iterations, refine === 0 ? soakMs : soakMs / 4);
   }
   return { iterations, draws, medianMs: round3(time), rounds };
 }
@@ -241,24 +280,12 @@ async function run({ canvas, width, height, params }) {
   if (!navigator.gpu) throw new Error("this worker has no navigator.gpu");
   await init();
 
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
-  if (!adapter) throw new Error("the worker got no WebGPU adapter");
-  const timestamps = adapter.features.has("timestamp-query");
-  device = await adapter.requestDevice({ requiredFeatures: timestamps ? ["timestamp-query"] : [] });
+  const { adapter, timestamps, format } = await attach(canvas, width, height);
   let lost = null;
   device.lost.then((info) => (lost = `${info.reason}: ${info.message}`));
   const gpuErrors = [];
-  device.addEventListener("uncapturederror", (event) => gpuErrors.length < 8 && gpuErrors.push(String(event.error?.message ?? event.error)));
-
-  // The core takes the device and makes its surface on the canvas; the surface is configured with the page's size.
-  const format = await proof.attach(device, device.queue, canvas);
-  proof.configure(width, height);
-  for (;;) {
-    const state = proof.pipeline_state();
-    if (state === 1) break;
-    if (state === 2) throw new Error(`the load's pipeline failed: ${proof.pipeline_error()}`);
-    await new Promise((resolve) => setTimeout(resolve, 2));
-  }
+  const onGpuError = (event) => gpuErrors.length < 8 && gpuErrors.push(String(event.error?.message ?? event.error));
+  device.addEventListener("uncapturederror", onGpuError);
 
   // Warm-up, then the refresh period as the worker's animation frames show it.
   const light = { draws: 1, iterations: 1 };
@@ -274,45 +301,48 @@ async function run({ canvas, width, height, params }) {
   const tickDeltas = ticks.slice(1).map((tick, i) => tick - ticks[i]);
   const refreshMs = median(tickDeltas);
 
-  // The load: its GPU time is `params.load` refresh periods, by the GPU's own clock where there is one.
-  const targetMs = params.load * refreshMs;
-  const lightMs = (await submitToDone(light)).median;
-  const gpuTime = timestamps ? (load) => timestampedPasses(load, width, height, format) : null;
-  const calibration = await calibrate(targetMs, params.draws, gpuTime ?? submitToDone, say);
-  const load = { draws: calibration.draws, iterations: calibration.iterations };
-  const lightGpuMs = gpuTime ? (await gpuTime(light)).median : null;
-  const alone = await submitToDone(load);
-
   // Latency, with a light load: how old the page's newest stamp is when the worker starts the frame that draws it.
   // The page reads the canvas back meanwhile. Twice: a frame every animation frame of the worker (what the blocks
   // do), and a frame as soon as a stamp arrives (the worker waits for the page instead of for its own tick).
   const latency = {};
-  for (const when of ["tick", "stamp"]) {
-    say(`latency phase: a frame at every ${when}`);
+  const kept = (entries) => ({ frames: entries.length, age: entries.map((entry) => round3(entry.age)), stamp: entries.map((entry) => entry.stamp), start: entries.map((entry) => round3(entry.start)) });
+  say("latency phase: a frame at every tick");
+  latency.tick = kept(await readFrames("tick", params.latencyFrames, light));
+  say("latency phase: a frame at every stamp");
+  {
     const entries = [];
     const lead = 12;
-    const wanted = params.latencyFrames + lead;
-    if (when === "tick") {
-      while (entries.length < wanted) {
-        entries.push(draw(await nextTick(), light));
-        if (entries.length === lead) self.postMessage({ type: "phase", phase: "latency", when, on: true });
-      }
-    } else {
-      await new Promise((resolve) => {
-        onStamp = () => {
-          if (inFlight < 2) entries.push(draw(null, light));
-          if (entries.length === lead) self.postMessage({ type: "phase", phase: "latency", when, on: true });
-          if (entries.length >= wanted) resolve();
-        };
-      });
-      onStamp = null;
-    }
+    await new Promise((resolve) => {
+      onStamp = () => {
+        if (inFlight < 2) entries.push(draw(null, light));
+        if (entries.length === lead) self.postMessage({ type: "phase", phase: "read", when: "stamp", on: true });
+        if (entries.length >= params.latencyFrames + lead) resolve();
+      };
+    });
+    onStamp = null;
     await drained();
-    self.postMessage({ type: "phase", phase: "latency", when, on: false });
-    const kept = entries.slice(lead);
-    latency[when] = { frames: kept.length, age: kept.map((entry) => round3(entry.age)), stamp: kept.map((entry) => entry.stamp), start: kept.map((entry) => round3(entry.start)) };
-    await serialFrames(6, light);
+    self.postMessage({ type: "phase", phase: "read", when: "stamp", on: false });
+    latency.stamp = kept(entries.slice(lead));
   }
+  await serialFrames(6, light);
+
+  // The load: its GPU time is `params.load` refresh periods, by the GPU's own clock where there is one.
+  const targetMs = params.load * refreshMs;
+  const lightMs = (await submitToDone(light)).median;
+  const gpuTime = timestamps
+    ? async (load, soakMs = 0) => {
+        // The GPU slows under a load that lasts (its power limit: on the reference machine a pass took a sixth
+        // longer after a few seconds), so a measurement that decides is taken after `soakMs` of the same load.
+        const until = performance.now() + soakMs;
+        let measured = await timestampedPasses(load, width, height, format);
+        while (performance.now() < until) measured = await timestampedPasses(load, width, height, format);
+        return measured;
+      }
+    : null;
+  const calibration = await calibrate(targetMs, params.draws, gpuTime ?? ((load) => submitToDone(load)), gpuTime ? params.soakSeconds * 1000 : 0, say);
+  const load = { draws: calibration.draws, iterations: calibration.iterations };
+  const lightGpuMs = gpuTime ? (await gpuTime(light)).median : null;
+  const alone = await submitToDone(load);
 
   // Pacing: the modes in alternating blocks, one page session, the same load.
   const blocks = [];
@@ -328,10 +358,35 @@ async function run({ canvas, width, height, params }) {
   self.postMessage({ type: "phase", phase: "block", on: false });
 
   // The load again, to see whether its cost drifted over the session (the GPU's clocks, heat, other work).
-  const after = await submitToDone(load);
   const gpuAfter = gpuTime ? await gpuTime(load) : null;
+  const after = await submitToDone(load);
+
+  // A resize is a configure: frames at half the size, then at the first size again.
+  say("resize check");
+  const presented = (entries) => ({ frames: entries.length, presented: entries.filter((entry) => entry.status === PRESENTED).length });
+  const checks = {};
+  const half = { width: Math.max(64, width >> 1), height: Math.max(64, height >> 1) };
+  proof.configure(half.width, half.height);
+  checks.resized = { ...half, ...presented(await readFrames("resized", 60, light)) };
+  proof.configure(width, height);
+  checks.restored = { width, height, ...presented(await readFrames("restored", 60, light)) };
+
+  // A lost device: the frame on it is refused, and its replacement is attached with the same canvas.
+  say("device loss check");
+  device.destroy();
+  await device.lost;
+  let refusal = null;
+  try {
+    refusal = `frame answered ${proof.frame(0, 1, 1, 0)}`;
+  } catch (error) {
+    refusal = String(error?.message ?? error);
+  }
+  await attach(canvas, width, height);
+  device.addEventListener("uncapturederror", onGpuError);
+  checks.reattached = { width, height, frameOnTheLostDevice: refusal, ...presented(await readFrames("reattached", 60, light)) };
 
   return {
+    checks,
     abiVersion: proof.abi_version() >>> 0,
     format,
     adapter: { vendor: adapter.info?.vendor ?? "", architecture: adapter.info?.architecture ?? "", device: adapter.info?.device ?? "", description: adapter.info?.description ?? "" },
@@ -346,7 +401,8 @@ async function run({ canvas, width, height, params }) {
       draws: load.draws,
       iterations: load.iterations,
       calibratedBy: gpuTime ? "timestamp-query" : "submit-to-done",
-      // the GPU's own clock, passes back to back: before the blocks and after them
+      // the GPU's own clock, passes back to back, after `soakSeconds` of the load: before the blocks and after them
+      soakSeconds: gpuTime ? params.soakSeconds : 0,
       gpuMs: gpuTime ? calibration.medianMs : null,
       gpuAfterMs: gpuAfter ? round3(gpuAfter.median) : null,
       lightGpuMs: round3(lightGpuMs),

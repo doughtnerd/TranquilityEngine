@@ -17,19 +17,27 @@ export function quantile(sorted, q) {
 /**
  * What the proof reports of a set of frame intervals (ms): how many, the frame rate over their whole time, p50, p99,
  * p99.9, the longest, and the share of the time that was spent in intervals longer than twice the median.
+ *
+ * With `refreshMs`, also `wellOverTwiceMedianShare`: the same share with the line half a refresh period higher. A
+ * frame's interval is a whole number of refresh periods, so when the median is one period, an interval of two periods
+ * sits exactly on "twice the median" and a few microseconds of jitter decide which side it falls; the second share
+ * does not have that edge.
  */
-export function summarize(values) {
+export function summarize(values, refreshMs = NaN) {
   const sorted = Float64Array.from(values.filter((value) => Number.isFinite(value))).sort();
   const n = sorted.length;
-  if (n === 0) return { n: 0, fps: NaN, p50: NaN, p99: NaN, p999: NaN, max: NaN, overTwiceMedianShare: NaN };
+  if (n === 0) return { n: 0, fps: NaN, p50: NaN, p99: NaN, p999: NaN, max: NaN, overTwiceMedianShare: NaN, wellOverTwiceMedianShare: NaN };
   const p50 = quantile(sorted, 0.5);
   let total = 0;
   let over = 0;
+  let wellOver = 0;
   for (const value of sorted) {
     total += value;
     if (value > 2 * p50) over += value;
+    if (value > 2 * p50 + refreshMs / 2) wellOver += value;
   }
-  return { n, fps: total > 0 ? (n * 1000) / total : NaN, p50, p99: quantile(sorted, 0.99), p999: quantile(sorted, 0.999), max: sorted[n - 1], overTwiceMedianShare: total > 0 ? over / total : 0 };
+  const share = (time) => (total > 0 ? time / total : 0);
+  return { n, fps: total > 0 ? (n * 1000) / total : NaN, p50, p99: quantile(sorted, 0.99), p999: quantile(sorted, 0.999), max: sorted[n - 1], overTwiceMedianShare: share(over), wellOverTwiceMedianShare: Number.isFinite(refreshMs) ? share(wellOver) : NaN };
 }
 
 /** The median of the finite values, NaN for none. */

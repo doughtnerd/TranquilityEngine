@@ -36,6 +36,7 @@ const params = {
   maxInFlight: Math.max(1, Math.round(number("inFlight", 2))),
   settleFrames: Math.max(0, Math.round(number("settle", 30))),
   latencyFrames: Math.max(1, Math.round(number("latencyFrames", 240))),
+  soakSeconds: Math.max(0, number("soak", 6)),
 };
 
 const pixels = () => ({ width: Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio)), height: Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio)) });
@@ -82,7 +83,7 @@ async function main() {
   // --- The page's frames. Each animation frame: one stamp to the worker.
   let id = 0;
   const pageTicks = []; // absolute
-  /** The latency phase under way ("tick" or "stamp"), while the page reads the canvas back. */
+  /** The phase under way in which the page reads the canvas back ("tick", "stamp", "resized", ...), or null. */
   let reading = null;
   let measuring = false;
   const readbacks = {};
@@ -126,7 +127,7 @@ async function main() {
       if (message.type === "progress") {
         if (!measuring) show(message.text);
       } else if (message.type === "phase") {
-        if (message.phase === "latency") reading = message.on ? message.when : null;
+        if (message.phase === "read") reading = message.on ? message.when : null;
         if (message.phase === "block") {
           // nothing but the canvas is on screen while the blocks are measured
           measuring = message.on;
@@ -164,11 +165,11 @@ function report(result) {
     lines.push(`latency, a frame at every ${when}: stamp age at the frame's start p50 ${ages.p50.toFixed(2)} ms, max ${ages.max.toFixed(2)} ms; read-back lag median ${readback.lag.length ? median(readback.lag) : "-"}, max ${readback.lag.length ? Math.max(...readback.lag) : "-"} stamps (${readback.unreadable} unreadable)`);
   }
   lines.push("");
-  lines.push("intervals (ms)        n      fps      p50      p99    p99.9      max   time in >2x median");
+  lines.push("intervals (ms)        n      fps      p50      p99    p99.9      max   time in >2x median, and in >2x median + half a refresh");
   for (const mode of new Set(result.blocks.map((block) => block.mode))) {
     for (const which of ["tick", "done"]) {
-      const s = summarize(blockIntervals(result, mode, which));
-      lines.push(`${(mode + " " + which).padEnd(16)}${String(s.n).padStart(7)} ${ms(s.fps)} ${ms(s.p50)} ${ms(s.p99)} ${ms(s.p999)} ${ms(s.max)}   ${(s.overTwiceMedianShare * 100).toFixed(2)} %`);
+      const s = summarize(blockIntervals(result, mode, which), result.refreshMs);
+      lines.push(`${(mode + " " + which).padEnd(16)}${String(s.n).padStart(7)} ${ms(s.fps)} ${ms(s.p50)} ${ms(s.p99)} ${ms(s.p999)} ${ms(s.max)}   ${(s.overTwiceMedianShare * 100).toFixed(2)} %   ${(s.wellOverTwiceMedianShare * 100).toFixed(2)} %`);
     }
   }
   return lines.join("\n");
