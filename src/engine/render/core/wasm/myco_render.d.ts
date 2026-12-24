@@ -1,0 +1,107 @@
+/* tslint:disable */
+/* eslint-disable */
+
+/**
+ * `device_attach_web(device, queue, canvas) -> Promise<number>` (A2): gives the core the host's `GPUDevice`,
+ * its queue, and a canvas to present to (`undefined`: none). The promise resolves to a status code. (Section
+ * 5.1 gives it no result; attaching through wgpu is asynchronous, so the host needs to know when it is done.)
+ */
+export function device_attach_web(device: any, queue: any, canvas: any): Promise<any>;
+
+/**
+ * `seam_texture_import(slot, texture, desc_ptr) -> u32` (A2; architecture.md section 3.2): makes a slot hold a
+ * `GPUTexture` that Babylon created on the shared device, described by the record at `desc_ptr`. The host calls
+ * it only when the texture a slot should hold has changed. Returns a status.
+ */
+export function seam_texture_import(slot: number, texture: any, desc_ptr: number): number;
+
+/**
+ * The source hash this module was built from: 32 lowercase hex digits (api-and-models.md section 7.4).
+ */
+export function source_hash(): string;
+
+/**
+ * `texture_import(tex, source)` (A2): copies a canvas or an `ImageBitmap` into a texture
+ * (`copyExternalImageToTexture`).
+ */
+export function texture_import(tex: number, source: any): void;
+
+export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
+
+export interface InitOutput {
+    readonly memory: WebAssembly.Memory;
+    readonly abi_version: () => number;
+    readonly arena_ptr: () => number;
+    readonly args_ptr: () => number;
+    readonly asset_declare: (a: number, b: number) => number;
+    readonly core_dispose: () => void;
+    readonly core_init: (a: number, b: number) => number;
+    readonly device_attach_web: (a: any, b: any, c: any) => any;
+    readonly errors_ack: (a: number) => void;
+    readonly errors_ptr: () => number;
+    readonly execute: () => number;
+    readonly execute_seam: (a: number) => number;
+    readonly frame_begin: (a: number, b: number) => number;
+    readonly log_ptr: (a: number) => number;
+    readonly mesh_alloc: (a: number, b: number, c: number) => number;
+    readonly packet_apply: (a: number, b: number) => void;
+    readonly panic_ptr: () => number;
+    readonly plan: () => number;
+    readonly plan_views: (a: number, b: number) => number;
+    readonly query_bounds: (a: number, b: number) => number;
+    readonly query_ray: (a: number, b: number, c: number, d: number) => number;
+    readonly scene_reserve: (a: number, b: number) => number;
+    readonly seam_texture_import: (a: number, b: any, c: number) => number;
+    readonly shader_register: (a: number, b: number, c: number, d: number) => number;
+    readonly source_hash: () => [number, number];
+    readonly table_alloc_batch: (a: number, b: number, c: number) => number;
+    readonly texture_alloc: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly texture_import: (a: number, b: any) => void;
+    readonly texture_write: (a: number, b: number, c: number, d: number) => void;
+    readonly shader_layout: (a: number, b: number, c: number) => number;
+    readonly pipeline_stats: () => number;
+    readonly results_ptr: () => number;
+    readonly query_probe_ray_down: (a: number, b: number) => number;
+    readonly diagnostics: (a: number, b: number) => number;
+    readonly packet_pack: (a: number, b: number) => number;
+    readonly pipeline_request: (a: number, b: number) => void;
+    readonly table_column_ptr: (a: number, b: number) => number;
+    readonly table_free: (a: number, b: number) => void;
+    readonly query_rect: (a: number, b: number, c: number, d: number) => number;
+    readonly mesh_commit: (a: number) => void;
+    readonly results_ack: (a: number) => void;
+    readonly scene_create: (a: number) => number;
+    readonly surface_create: (a: number) => number;
+    readonly table_try_alloc: (a: number) => number;
+    readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_192ba869b3f139ce___JsError___true_: (a: number, b: number, c: any) => [number, number];
+    readonly __wbindgen_exn_store: (a: number) => void;
+    readonly __externref_table_alloc: () => number;
+    readonly __wbindgen_externrefs: WebAssembly.Table;
+    readonly __wbindgen_destroy_closure: (a: number, b: number) => void;
+    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __externref_table_dealloc: (a: number) => void;
+    readonly __wbindgen_start: () => void;
+}
+
+export type SyncInitInput = BufferSource | WebAssembly.Module;
+
+/**
+ * Instantiates the given `module`, which can either be bytes or
+ * a precompiled `WebAssembly.Module`.
+ *
+ * @param {{ module: SyncInitInput }} module - Passing `SyncInitInput` directly is deprecated.
+ *
+ * @returns {InitOutput}
+ */
+export function initSync(module: { module: SyncInitInput } | SyncInitInput): InitOutput;
+
+/**
+ * If `module_or_path` is {RequestInfo} or {URL}, makes a request and
+ * for everything else, calls `WebAssembly.instantiate` directly.
+ *
+ * @param {{ module_or_path: InitInput | Promise<InitInput> }} module_or_path - Passing `InitInput` directly is deprecated.
+ *
+ * @returns {Promise<InitOutput>}
+ */
+export default function __wbg_init (module_or_path: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;
