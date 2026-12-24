@@ -149,3 +149,16 @@ writing `native/common/simd/` there. Both were stopped; the branch was fast-forw
 deleted and the half-written crate moved to scratch. Nothing was lost. **Rule:** an agent whose worktree is gone is
 never resumed; a fresh one is started, and its brief moves its branch to the base itself.
 
+## Wave 2
+
+Base `3f358551f` (master had nothing new to merge). Started together, each lead in its own worktree, moving its
+branch to the base itself:
+
+| Task | Branch | Lead | Notes |
+|---|---|---|---|
+| Fixes from wave 1's review (R35, stub-shaped tests, test-only members, R36's comment, the hash's coverage) | `proof/p1-fixes` | strongest | not in the plan; coordinator work delegated |
+| P2 | `proof/p2-abi` | mid | declares the drawable table and three records as worked examples; leaves P2-L1 and P2-L3 follow |
+| P2b | `proof/p2b-simd` | mid | the move, the harness and signatures; leaves P2b-L1 to L3 follow |
+| P6 (harness) | `proof/p6-harness` | mid | leaf P6-L1 follows |
+| P7a | `proof/p7a-device` | strongest | its GPU proof is a page under `spikes/render-core/seam/` that the coordinator runs at the milestone's end |
+
