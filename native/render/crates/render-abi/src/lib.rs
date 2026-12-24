@@ -5,6 +5,8 @@
 //!
 //! - [`tables`] holds the declarations and [`FAMILY`], the list the generator and [`ABI_VERSION`] read;
 //! - [`status`] holds the export status codes;
+//! - [`exports`] lists the module's exports with each one's allocation class, from which the generated `MAY_GROW` is
+//!   written;
 //! - the binary `render-abi-gen` writes `src/engine/render/core/abi.generated.ts` from [`FAMILY`] (`--check` reports a
 //!   file that differs); `npm run build:render` runs it.
 //!
@@ -13,6 +15,7 @@
 
 #![no_std]
 
+pub mod exports;
 pub mod status;
 pub mod tables;
 

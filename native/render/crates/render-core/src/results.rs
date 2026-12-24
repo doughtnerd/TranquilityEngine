@@ -1,46 +1,395 @@
 //! What the host reads back (ADR 0827; `api-and-models.md` section 3.6, `proof-layouts.md` section 4): the results
-//! ring (64 KiB; counters, pass times, pipelines done, frames done), the error ring (16 KiB, never overwritten) and
-//! the diagnostics record. A stage that has something to report writes a record through
-//! [`crate::FrameContext::results`].
+//! ring (counters, pass times, pipelines done, frames done), the error ring (never overwritten) and the diagnostics
+//! record. A stage that has something to report writes a record through [`crate::FrameContext::results`]:
+//! [`Results::push`] for the results ring, [`Results::push_error`] for the error ring. Neither allocates.
 //!
 //! Not a stage: it has no `run`. Its [`reserve`] is called by `frame_begin` before the stages'.
 //!
-//! **Stub (proof task P1).** Task P3 fills this file (the plan's single-writer table; R45). Each ring starts with
-//! its header record, `RingHeader` (`head, tail, capacity, lost`), and is sized by `CoreConfig` (`result_ring_bytes`,
-//! `error_ring_bytes`; 0: the default above), which `core_init` reads and checks in [`crate::Core::new`]. The
-//! signatures below are what `frame.rs` and `render-wasm` call.
+//! # A ring
+//!
+//! Each ring is one block: its header record, [`RingHeader`] (`head, tail, capacity, lost`; R45), at the address
+//! `results_ptr` or `errors_ptr` returns, then the ring's data, which starts [`RING_DATA`] bytes after that address.
+//! Sized by [`CoreConfig`] (`result_ring_bytes`, `error_ring_bytes`; 0: 64 KiB and 16 KiB), made by the first
+//! [`reserve`], and never grown.
+//!
+//! **The header's units are bytes.** `capacity` is the data's size in bytes; `head` and `tail` are byte offsets into
+//! the data, each a multiple of 4 and less than `capacity`. Records have different strides (their opcode gives it),
+//! so a count of records would not say where the next one is. The ring is empty when `head == tail`.
+//!
+//! **A record is never split.** When the bytes left before the end of the data are fewer than the record's stride,
+//! the core writes a zero word there (no record has opcode 0) and puts the record at offset 0. A reader at `tail`:
+//! while `tail != head`, if fewer than 4 bytes are left before the end or the opcode at `tail` is 0, continue at 0;
+//! else read the record and add its stride (an offset that reaches `capacity` is 0).
+//!
+//! **The core writes the header; the host does not.** The host reads from `tail` to `head` and then calls
+//! `results_ack(n)` or `errors_ack(n)` with the number of records it read, and the core moves `tail` past them.
+//!
+//! **Full.** The results ring drops its oldest records to make room and counts each in `lost`. (The design drops the
+//! oldest *counter* records only; with records of several strides in one byte ring that needs a compaction, and the
+//! proof drops the oldest of any kind.) The error ring is never overwritten: a new error is counted in `lost` and the
+//! first errors stay.
 
-use render_abi::Status;
+use alloc::alloc::{alloc_zeroed, dealloc, Layout};
+use core::ptr;
 
-use crate::{Capacities, Core};
+use render_abi::{CoreConfig, Diagnostics, Error, RingHeader, Status, WireRecord, FAMILY};
 
-/// The two rings.
-#[derive(Debug, Default)]
-pub struct Results {}
+use crate::{scene, Capacities, Core};
 
-/// Makes the rings on the first call; they do not grow.
-pub fn reserve(_state: &mut Results, _capacities: &Capacities) -> Status {
-    Status::Ok
+/// Where a ring's data starts, in bytes from its header.
+pub const RING_DATA: u32 = 32;
+/// The results ring's size when the configuration gives none.
+pub const RESULT_RING_BYTES: u32 = 64 * 1024;
+/// The error ring's size when the configuration gives none.
+pub const ERROR_RING_BYTES: u32 = 16 * 1024;
+/// The smallest ring: room for the largest record several times over.
+const SMALLEST_RING_BYTES: u32 = 256;
+
+/// How many records the family has.
+const RECORDS: usize = FAMILY.records.len();
+
+/// Every record's opcode and stride. A table of numbers made at compile time: reading [`FAMILY`] at run time would
+/// keep every field's name and documentation in the module.
+const STRIDES: [(u16, u32); RECORDS] = {
+    let mut strides = [(0, 0); RECORDS];
+    let mut i = 0;
+    while i < RECORDS {
+        strides[i] = (FAMILY.records[i].opcode, FAMILY.records[i].stride);
+        i += 1;
+    }
+    strides
+};
+
+/// One ring: the header and the data in one block.
+#[derive(Debug)]
+struct Ring {
+    block: *mut u8,
+    /// The data's bytes: what the configuration asked for, rounded up to a multiple of 64.
+    capacity: u32,
+    head: u32,
+    tail: u32,
+    lost: u32,
 }
 
-/// `results_ptr` (class A0): the results ring's header (the `RingHeader` record), or null.
-pub fn results_ptr(_state: &mut Results) -> *mut u8 {
-    core::ptr::null_mut()
+impl Ring {
+    const fn new(bytes: u32) -> Self {
+        Ring {
+            block: ptr::null_mut(),
+            capacity: bytes,
+            head: 0,
+            tail: 0,
+            lost: 0,
+        }
+    }
+
+    fn layout(&self) -> Option<Layout> {
+        Layout::from_size_align(RING_DATA as usize + self.capacity as usize, 64).ok()
+    }
+
+    /// Makes the block on the first call.
+    fn reserve(&mut self) -> Status {
+        if !self.block.is_null() {
+            return Status::Ok;
+        }
+        let Some(layout) = self.layout() else {
+            return Status::MemoryRefused;
+        };
+        // SAFETY: the layout is not empty: it holds at least the header.
+        let block = unsafe { alloc_zeroed(layout) };
+        if block.is_null() {
+            return Status::MemoryRefused;
+        }
+        self.block = block;
+        self.publish();
+        Status::Ok
+    }
+
+    fn bytes(&self) -> usize {
+        if self.block.is_null() {
+            0
+        } else {
+            RING_DATA as usize + self.capacity as usize
+        }
+    }
+
+    /// Writes the header record at the start of the block.
+    fn publish(&mut self) {
+        if self.block.is_null() {
+            return;
+        }
+        let header = RingHeader {
+            head: self.head,
+            tail: self.tail,
+            capacity: self.capacity,
+            lost: self.lost,
+        };
+        // SAFETY: the block starts with `RING_DATA` bytes for the header, which is larger than the record.
+        let out = unsafe { core::slice::from_raw_parts_mut(self.block, RING_DATA as usize) };
+        let written = header.encode_into(out);
+        debug_assert!(written.is_ok());
+    }
+
+    /// The data.
+    fn data(&mut self) -> &mut [u8] {
+        if self.block.is_null() {
+            return &mut [];
+        }
+        // SAFETY: the block is the header's bytes and then `capacity` bytes of data; the host does not read it
+        // inside a call into the core.
+        unsafe {
+            core::slice::from_raw_parts_mut(
+                self.block.add(RING_DATA as usize),
+                self.capacity as usize,
+            )
+        }
+    }
+
+    /// The opcode of the record at `at`, or 0 where there is none (a wrap).
+    fn opcode_at(&mut self, at: u32) -> u16 {
+        let at = at as usize;
+        if (self.capacity as usize).saturating_sub(at) < 4 {
+            return 0;
+        }
+        match self.data().get(at..at + 2) {
+            Some(bytes) => u16::from_le_bytes([bytes[0], bytes[1]]),
+            None => 0,
+        }
+    }
+
+    /// Moves `tail` past the record it is at. False when the ring is empty, or what is there is no record.
+    fn skip_oldest(&mut self) -> bool {
+        loop {
+            if self.tail == self.head {
+                return false;
+            }
+            let opcode = self.opcode_at(self.tail);
+            if opcode == 0 {
+                self.tail = 0;
+                continue;
+            }
+            let Some(stride) = STRIDES
+                .iter()
+                .find(|record| record.0 == opcode)
+                .map(|record| record.1)
+            else {
+                // not a record of this family: the ring's contents are not the core's any more, so it starts anew
+                self.head = 0;
+                self.tail = 0;
+                return false;
+            };
+            self.tail += stride;
+            if self.tail >= self.capacity {
+                self.tail = 0;
+            }
+            return true;
+        }
+    }
+
+    /// Where a record of `stride` bytes goes, when there is room: its offset, and whether the bytes before the end
+    /// are skipped to get there.
+    fn place(&self, stride: u32) -> Option<(u32, bool)> {
+        if self.head >= self.tail {
+            let left = self.capacity - self.head;
+            // a head that reaches the end goes to 0, which must not be the tail: that reads as empty
+            if left > stride || (left == stride && self.tail != 0) {
+                Some((self.head, false))
+            } else if stride < self.tail {
+                Some((0, true))
+            } else {
+                None
+            }
+        } else if self.tail - self.head > stride {
+            Some((self.head, false))
+        } else {
+            None
+        }
+    }
+
+    /// Appends `record`. With `overwrite`, the oldest records make room and are counted lost; without, a record that
+    /// does not fit is counted lost and false is returned.
+    fn push<R: WireRecord>(&mut self, record: &R, overwrite: bool) -> bool {
+        let stride = R::DESC.stride;
+        if self.block.is_null() || stride == 0 || stride % 4 != 0 || stride * 2 > self.capacity {
+            return false;
+        }
+        let (at, wrapped) = loop {
+            if let Some(place) = self.place(stride) {
+                break place;
+            }
+            if !overwrite || !self.skip_oldest() {
+                self.lost = self.lost.saturating_add(1);
+                self.publish();
+                return false;
+            }
+            self.lost = self.lost.saturating_add(1);
+        };
+        let head = self.head as usize;
+        let data = self.data();
+        if wrapped {
+            if let Some(word) = data.get_mut(head..head + 4) {
+                word.fill(0);
+            }
+        }
+        let written = record.encode_into(&mut data[at as usize..(at + stride) as usize]);
+        debug_assert!(written.is_ok());
+        self.head = at + stride;
+        if self.head >= self.capacity {
+            self.head = 0;
+        }
+        self.publish();
+        true
+    }
+
+    /// The host has read `count` records.
+    fn ack(&mut self, count: u32) {
+        for _ in 0..count {
+            if !self.skip_oldest() {
+                break;
+            }
+        }
+        self.publish();
+    }
+
+    fn header(&mut self) -> *mut u8 {
+        self.block
+    }
+}
+
+impl Drop for Ring {
+    fn drop(&mut self) {
+        if let (false, Some(layout)) = (self.block.is_null(), self.layout()) {
+            // SAFETY: the block was allocated in `reserve` with this layout.
+            unsafe { dealloc(self.block, layout) };
+        }
+    }
+}
+
+/// A ring's data bytes for what the configuration asked: the default for 0, at least the smallest ring, and a
+/// multiple of 64.
+fn ring_bytes(asked: u32, default: u32) -> u32 {
+    let bytes = if asked == 0 { default } else { asked };
+    bytes
+        .clamp(SMALLEST_RING_BYTES, 1 << 30)
+        .next_multiple_of(64)
+}
+
+/// The two rings.
+#[derive(Debug)]
+pub struct Results {
+    results: Ring,
+    errors: Ring,
+}
+
+impl Default for Results {
+    /// Rings of the default sizes, not yet made.
+    fn default() -> Self {
+        Results::new(&CoreConfig::default())
+    }
+}
+
+impl Results {
+    /// Rings of the sizes `config` asks for (`result_ring_bytes`, `error_ring_bytes`; 0: the defaults), not yet
+    /// made: the first [`reserve`] makes them.
+    pub fn new(config: &CoreConfig) -> Self {
+        Results {
+            results: Ring::new(ring_bytes(config.result_ring_bytes, RESULT_RING_BYTES)),
+            errors: Ring::new(ring_bytes(config.error_ring_bytes, ERROR_RING_BYTES)),
+        }
+    }
+
+    /// Appends `record` to the results ring. When the ring is full its oldest records make room and are counted
+    /// lost. False before the first `frame_begin` (there is no ring yet), where nothing is written. Allocates
+    /// nothing.
+    pub fn push<R: WireRecord>(&mut self, record: &R) -> bool {
+        self.results.push(record, true)
+    }
+
+    /// Appends `error` to the error ring, which is never overwritten: when it is full the error is counted lost and
+    /// false is returned. Allocates nothing.
+    pub fn push_error(&mut self, error: &Error) -> bool {
+        self.errors.push(error, false)
+    }
+
+    /// The bytes the rings hold.
+    pub fn bytes(&self) -> usize {
+        self.results.bytes() + self.errors.bytes()
+    }
+}
+
+/// Makes the rings on the first call; they do not grow.
+pub fn reserve(state: &mut Results, _capacities: &Capacities) -> Status {
+    let status = state.results.reserve();
+    if !status.is_ok() {
+        return status;
+    }
+    state.errors.reserve()
+}
+
+/// `results_ptr` (class A0): the results ring's header (the `RingHeader` record), or null before the first
+/// `frame_begin`. The address does not change once it is not null.
+pub fn results_ptr(state: &mut Results) -> *mut u8 {
+    state.results.header()
 }
 
 /// `results_ack` (class A0): the host has read `count` records of the results ring.
-pub fn results_ack(_state: &mut Results, _count: u32) {}
+pub fn results_ack(state: &mut Results, count: u32) {
+    state.results.ack(count);
+}
 
-/// `errors_ptr` (class A0): the error ring's header, or null.
-pub fn errors_ptr(_state: &mut Results) -> *mut u8 {
-    core::ptr::null_mut()
+/// `errors_ptr` (class A0): the error ring's header, or null before the first `frame_begin`.
+pub fn errors_ptr(state: &mut Results) -> *mut u8 {
+    state.errors.header()
 }
 
 /// `errors_ack` (class A0): the host has read `count` records of the error ring.
-pub fn errors_ack(_state: &mut Results, _count: u32) {}
+pub fn errors_ack(state: &mut Results, count: u32) {
+    state.errors.ack(count);
+}
 
-/// `diagnostics` (class A0): the diagnostics record (counters, stale writes, memory, live rows by table id,
-/// pipelines by state) into `out`. Returns the bytes written.
-pub fn diagnostics(_core: &mut Core, _out: &mut [u8]) -> u32 {
-    0
+/// `diagnostics` (class A0): the [`Diagnostics`] record into `out`. Returns the bytes written, 0 when `out` is too
+/// short for the record.
+///
+/// - `stale_writes`: writes the host skipped (`table_stale`) and frees through stale handles;
+/// - `create_refused`: `table_try_alloc` calls that found no reserved row;
+/// - `log_overflows`: logs that overflowed, a table a frame;
+/// - `memory_bytes`: the bytes the tables, logs, handle lists and rings hold (a stage's scratch and the frame arena
+///   are not in it);
+/// - `grow_count`: how many times one of those blocks was made or grew;
+/// - `rows_live`, by table id: the live rows of tables 1 to 5; for the others the rows the last frame used (views,
+///   passes and cascades from the frame's settings, the view inputs `view_count × vis_slots`, the lists from the
+///   plan summary);
+/// - `results_lost`, `errors_lost`: each ring's `lost`.
+///
+/// The pipeline counts are zero: the pipeline cache is task P7b's.
+pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
+    let counts = scene::counts(&core.scene);
+    let frame = &core.frame;
+    let (settings, summary) = (&frame.settings, &frame.summary);
+    let mut rows_live = [0u32; 16];
+    rows_live[1..=scene::ROW_TABLES].copy_from_slice(&counts.live[1..]);
+    rows_live[6] = u32::from(settings.view_count).saturating_mul(frame.capacities.vis_slots);
+    rows_live[7] = u32::from(settings.view_count);
+    rows_live[8] = u32::from(settings.pass_count);
+    rows_live[9] = u32::from(settings.cascade_count);
+    rows_live[10] = summary.range_count;
+    rows_live[11] = summary.caster_count;
+    rows_live[12] = summary.moved_count;
+    rows_live[13] = summary.instance_count;
+    let rings = &frame.results;
+    let made = u32::from(!rings.results.block.is_null()) + u32::from(!rings.errors.block.is_null());
+    let record = Diagnostics {
+        stale_writes: counts.stale_writes,
+        create_refused: counts.create_refused,
+        log_overflows: counts.log_overflows,
+        memory_bytes: u32::try_from(counts.bytes + rings.bytes()).unwrap_or(u32::MAX),
+        grow_count: counts.grow_count + made,
+        rows_live,
+        results_lost: rings.results.lost,
+        errors_lost: rings.errors.lost,
+        ..Diagnostics::default()
+    };
+    match record.encode_into(out) {
+        Ok(()) => Diagnostics::STRIDE,
+        Err(_) => 0,
+    }
 }

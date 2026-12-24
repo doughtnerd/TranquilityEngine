@@ -7,11 +7,15 @@
 //!
 //! **`prev_world` spans two frames** (ruling R36). The host writes `world` in place between `frame_begin` and
 //! `plan`, so by `plan` the value before the write is gone. [`scene::run`] (in `plan`) therefore only reads this
-//! frame's log and keeps its rows; the next [`scene::reserve`] (in `frame_begin`) copies `world` to `prev_world` for
-//! those rows, before the host writes again. A row created this frame gets `prev_world = world` in `scene::run`.
+//! frame's log and keeps its rows; the next `frame_begin` copies `world` to `prev_world` for those rows
+//! ([`scene::open`]), before the host writes again. A row created this frame gets `prev_world = world` in
+//! `scene::run`.
 //!
 //! **Memory.** `frame_begin` is the only call here that allocates: it grows the frame arena and has every stage
 //! reserve its columns and scratch from the capacities. `plan` allocates nothing (class A0, section 5.1).
+//!
+//! **`frame_begin` reserves everything before it touches a row** (ruling R42): [`scene::open`], which returns freed
+//! rows to the supply (R41) and makes the `prev_world` copy, runs only after the last reserve succeeded.
 //!
 //! **A refused `frame_begin` skips the frame** (ruling R35; `architecture.md` section 9). It stops at the first
 //! refused `reserve`, so the stages are left at different sizes; [`plan`] then runs no stage, publishes nothing and
@@ -101,10 +105,12 @@ impl FrameArena {
 /// What a frame's stages share. `frame_begin` latches the inputs; each stage's `run` reads what the stages before it
 /// published and publishes its own.
 ///
-/// **Published data.** A stage's columns and lists live in its own state, which only it can reach. What the stages
-/// after it (and the host) need is the stage's `<Stage>Out` here: plain addresses and counts, written by the stage's
-/// `run`, valid until the next `frame_begin`. Each `Out` type is defined in its stage's file, so its task changes it
-/// without opening this one. The same addresses, as the host reads them, go into [`FrameContext::summary`].
+/// **Published data.** Every table's memory is the scene's (ruling R38); a stage's state holds its scratch, which
+/// only it can reach. What the stages after it need is the stage's `<Stage>Out` here, written by the stage's `run`
+/// and valid until the next `frame_begin`: the scene's holds the tables, the written rows and each list's columns for
+/// the stage that fills it, and a later stage's holds the counts of what it wrote. Each `Out` type is defined in its
+/// stage's file, so its task changes it without opening this one. The host reads the tables at `table_column_ptr`
+/// and the counts in [`FrameContext::summary`].
 #[derive(Debug)]
 pub struct FrameContext {
     /// Latched by [`frame_begin`]: what every `reserve` was given.
@@ -195,6 +201,7 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
         casters,
         passes,
         frame,
+        ..
     } = core;
     frame.capacities = *capacities;
     frame.settings = *settings;
@@ -218,6 +225,10 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
     if status.is_ok() {
         status = passes::reserve(passes, capacities);
     }
+    if status.is_ok() {
+        // R42: only now is a row touched
+        scene::open(scene);
+    }
 
     frame.refused = status == Status::MemoryRefused;
     status
@@ -239,6 +250,7 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
         casters,
         passes,
         frame,
+        ..
     } = core;
     let settings = frame.settings;
     if frame.refused {
