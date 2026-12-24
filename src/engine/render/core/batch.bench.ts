@@ -26,6 +26,9 @@
  *   changed ones a quarter are seen or hidden anew, a quarter draw another level, and half start or go on with a
  *   crossfade to another level.
  *
+ * Every frame is flagged `extraction`, as `CoreHost` flags it with the switch on: nothing reads `vis_mask` on such a
+ * frame, so the cull stage does not run its loop and its column reads about 0 (`cull.bench.ts` times the loop).
+ *
  * The figures are the plan summary's own stage timers (`stageUs`: lists, streams), which count whole microseconds, so
  * each is the mean of the middle half of the frames; `plan` is the time around the whole call (the median), with the
  * scene's reading of the log and the other stages in it. The writes before `plan` are not timed (the writer's cost
@@ -37,7 +40,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, test } from "vitest";
-import { BATCH, BATCH_FLAGS, CAPACITIES, checkAbiVersion, CORE_CONFIG, DRAWABLE, DRAWABLE_FLAGS, FRAME_SETTINGS, INSTANCE, makeViews, PASS, PASS_FLAGS, PASS_KIND_CASTERS, PASS_KIND_VIEW, PASS_RANGE, PLAN_SUMMARY, RANGE_FLAGS, STATUS_OK, VIEW_INPUTS, WIRE_HEADER, type TableShape, type TableViews } from "./abi";
+import { BATCH, BATCH_FLAGS, CAPACITIES, checkAbiVersion, CORE_CONFIG, DRAWABLE, DRAWABLE_FLAGS, FRAME_FLAGS, FRAME_SETTINGS, INSTANCE, makeViews, PASS, PASS_FLAGS, PASS_KIND_CASTERS, PASS_KIND_VIEW, PASS_RANGE, PLAN_SUMMARY, RANGE_FLAGS, STATUS_OK, VIEW_INPUTS, WIRE_HEADER, type TableShape, type TableViews } from "./abi";
 
 type Glue = typeof import("./wasm/myco_render.js");
 type Raw = import("./wasm/myco_render.js").InitOutput;
@@ -147,6 +150,8 @@ class Arm {
     data.setUint32(settings + FRAME_SETTINGS.fields.frame.offset, ++this.frame, true);
     data.setUint16(settings + FRAME_SETTINGS.fields.viewCount.offset, views, true);
     data.setUint16(settings + FRAME_SETTINGS.fields.passCount.offset, passes, true);
+    // the switch on, as check 1 runs it: the adapter draws from the lists, and nothing reads `vis_mask`
+    data.setUint32(settings + FRAME_SETTINGS.fields.flags.offset, FRAME_FLAGS.EXTRACTION, true);
     if (raw.frame_begin(capacities, settings) !== STATUS_OK) throw new Error(`${this.name}: the core refused the frame`);
     // frame_begin may have moved the memory or a table: the views are taken again when it did.
     if (raw.memory.buffer !== this.buffer || !this.drawable || this.drawable.world.byteOffset !== raw.table_column_ptr(DRAWABLE.id, WORLD) >>> 0) {
