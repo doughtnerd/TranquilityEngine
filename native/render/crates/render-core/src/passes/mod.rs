@@ -171,17 +171,12 @@ pub fn shader_layout(_state: &mut PassesState, _shader: u32, _out: &mut [u8]) ->
     0
 }
 
-/// `pipeline_request` (class A1): asks for the `count` pipeline keys at `keys` (the warm-up set), each a `u32` of
-/// `render_abi`'s `caster_key` bits. The device is asked at the next `execute` or `execute_seam`. A key that no
-/// draw can have is left out.
-pub fn pipeline_request(state: &mut PassesState, keys: *const u8, count: u32) {
-    if keys.is_null() {
-        return;
-    }
-    for at in 0..count as usize {
-        // SAFETY: the host gave `count` keys of four bytes at `keys`; they are read unaligned.
-        let key = unsafe { keys.add(at * 4).cast::<u32>().read_unaligned() };
-        state.cascades.want(u32::from_le(key));
+/// `pipeline_request` (class A1): asks for the pipeline keys in `keys` (the warm-up set), each four bytes, a
+/// little-endian `u32` of `render_abi`'s `caster_key` bits. The device is asked at the next `execute` or
+/// `execute_seam`. A key that no draw can have is left out.
+pub fn pipeline_request(state: &mut PassesState, keys: &[u8]) {
+    for key in keys.as_chunks::<4>().0 {
+        state.cascades.want(u32::from_le_bytes(*key));
     }
 }
 

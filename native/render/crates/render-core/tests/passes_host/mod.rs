@@ -199,7 +199,14 @@ impl Scene {
 
     /// A material row: its surface and flags, and its cutout values (`texture`: the alpha texture's id, 0 for
     /// none; `uv`: scale x, y, offset x, y).
-    pub fn material(&mut self, surface: u8, flags: u8, cutoff: f32, texture: u32, uv: [f32; 4]) -> u32 {
+    pub fn material(
+        &mut self,
+        surface: u8,
+        flags: u8,
+        cutoff: f32,
+        texture: u32,
+        uv: [f32; 4],
+    ) -> u32 {
         let material = self.host.material(surface, flags);
         let row = common::row(material);
         self.write(MATERIAL, Material::alpha_cutoff.index(), row, cutoff);
@@ -314,7 +321,7 @@ pub fn cube() -> (Vec<f32>, Vec<u32>) {
 /// `vertices` of layout `from` (position, normal, UV) cut down to layout `to`.
 pub fn cut(vertices: &[f32], to: u16) -> Vec<f32> {
     let mut out = Vec::new();
-    for vertex in vertices.chunks_exact(8) {
+    for vertex in vertices.as_chunks::<8>().0 {
         out.extend_from_slice(&vertex[..3]);
         if mesh_vertex_layout::has_normal(to) {
             out.extend_from_slice(&vertex[3..6]);

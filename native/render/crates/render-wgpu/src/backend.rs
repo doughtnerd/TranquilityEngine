@@ -163,7 +163,10 @@ impl WgpuDevice {
                 max_array_layers: limits.max_texture_array_layers,
             },
             // Never 0, and never a number an earlier device had: the count only goes up.
-            epoch: EPOCHS.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1),
+            epoch: EPOCHS
+                .fetch_add(1, Ordering::Relaxed)
+                .wrapping_add(1)
+                .max(1),
             lost,
             buffers: Pool::default(),
             textures: Pool::default(),

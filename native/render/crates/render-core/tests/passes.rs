@@ -173,7 +173,10 @@ fn each_seam_draws_its_passes_into_their_layers() {
         assert_eq!(pipeline.state, PipelineState::Ready);
         assert_eq!(pipeline.vertex_entry, "vertex_all");
         assert_eq!(pipeline.fragment_entry.as_deref(), Some("fragment"));
-        assert_eq!((pipeline.cull, pipeline.front_face), (CullMode::Back, FrontFace::Cw));
+        assert_eq!(
+            (pipeline.cull, pipeline.front_face),
+            (CullMode::Back, FrontFace::Cw)
+        );
         assert_eq!(pipeline.vertex_strides, [32]);
         assert_eq!(pipeline.vertex_attributes, [2], "position and normal");
         assert_eq!(pipeline.color_targets, 0);
@@ -198,10 +201,17 @@ fn each_seam_draws_its_passes_into_their_layers() {
     assert_eq!(target(&device, moving), (map, 0));
     assert_eq!(moving.depth_load, Some(DepthLoad::Load));
     assert_eq!(
-        (moving.draws[0].first_instance, moving.draws[0].instance_count),
+        (
+            moving.draws[0].first_instance,
+            moving.draws[0].instance_count
+        ),
         (4, 1)
     );
-    assert_eq!(log.writes.len(), writes, "nothing is uploaded twice a frame");
+    assert_eq!(
+        log.writes.len(),
+        writes,
+        "nothing is uploaded twice a frame"
+    );
     // a seam is inside the host's frame: the device's frame is not ended
     assert_eq!(log.frames, 0);
 }
@@ -525,11 +535,17 @@ fn a_draws_pipeline_follows_its_mesh_material_batch_and_handedness() {
     assert_eq!(made(0).vertex_attributes, [1]);
     assert_eq!(made(0).fragment_entry, None);
     assert_eq!(made(0).vertex_entry, "vertex_all");
-    assert_eq!((made(0).cull, made(0).front_face), (CullMode::Back, FrontFace::Ccw));
+    assert_eq!(
+        (made(0).cull, made(0).front_face),
+        (CullMode::Back, FrontFace::Ccw)
+    );
     assert_eq!(pass.draws[0].index_format, Some(IndexFormat::Uint16));
     // 1: all mirrored: one draw, the other winding
     assert_eq!(made(1).vertex_entry, "vertex_all");
-    assert_eq!((made(1).cull, made(1).front_face), (CullMode::Back, FrontFace::Cw));
+    assert_eq!(
+        (made(1).cull, made(1).front_face),
+        (CullMode::Back, FrontFace::Cw)
+    );
     assert_eq!(pass.draws[1].instance_count, 2);
     // 2: both kinds: two draws of the same instances, each taking its own
     assert_eq!(made(2).vertex_entry, "vertex_plain");
@@ -599,7 +615,7 @@ fn pipelines_are_asked_for_ahead_and_a_failed_one_keeps_the_pass_not_ready() {
         .iter()
         .flat_map(|key: &u32| key.to_le_bytes())
         .collect();
-    passes::pipeline_request(&mut scene.host.core.passes, keys.as_ptr(), 4);
+    passes::pipeline_request(&mut scene.host.core.passes, &keys);
     scene.plan();
     // `execute` moves them along without a seam
     render_core::frame::execute(&mut scene.host.core, &mut device);
@@ -619,7 +635,10 @@ fn pipelines_are_asked_for_ahead_and_a_failed_one_keeps_the_pass_not_ready() {
 
     // Another text for the caster shader: every pipeline is made again from it.
     let passes_state = &mut scene.host.core.passes;
-    assert_eq!(passes::shader_register(passes_state, b"other", b"// text"), 0);
+    assert_eq!(
+        passes::shader_register(passes_state, b"other", b"// text"),
+        0
+    );
     assert_eq!(
         passes::shader_register(passes_state, b"caster", b"#ifdef A\n"),
         0,
@@ -639,7 +658,11 @@ fn pipelines_are_asked_for_ahead_and_a_failed_one_keeps_the_pass_not_ready() {
 
     // A text the device cannot compile: the pipelines fail, and the pass stays not ready, frame after frame.
     assert_eq!(
-        passes::shader_register(&mut scene.host.core.passes, b"caster", b"#ifdef NEVER\nfn f() {}\n#endif\n"),
+        passes::shader_register(
+            &mut scene.host.core.passes,
+            b"caster",
+            b"#ifdef NEVER\nfn f() {}\n#endif\n"
+        ),
         1
     );
     for _ in 0..3 {
@@ -648,6 +671,29 @@ fn pipelines_are_asked_for_ahead_and_a_failed_one_keeps_the_pass_not_ready() {
     }
     assert_eq!(stats(&mut scene), [0, 0, 2]);
     assert_eq!(device.log().draw_count(), 2);
+}
+
+#[test]
+fn a_pipeline_can_be_asked_for_before_the_first_frame() {
+    // A host warms its pipelines while it loads: no frame has begun, so no capacity is known.
+    let mut device = NullDevice::new();
+    let mut scene = Scene::new(capacities(16, 4, 32, 64, 256));
+    let keys = caster_key::NORMAL.to_le_bytes();
+    passes::pipeline_request(&mut scene.host.core.passes, &keys);
+    assert_eq!(
+        render_core::frame::execute(&mut scene.host.core, &mut device),
+        Status::Ok
+    );
+    assert_eq!(stats(&mut scene), [1, 0, 0]);
+    assert_eq!(
+        render_core::frame::execute(&mut scene.host.core, &mut device),
+        Status::Ok
+    );
+    assert_eq!(stats(&mut scene), [0, 1, 0]);
+    // and a seam with no frame planned has nothing to draw
+    assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);
+    assert_eq!(scene.seam(&mut device, AFTER), Status::Ok);
+    assert!(device.log().passes.is_empty());
 }
 
 #[test]
@@ -685,10 +731,8 @@ fn a_cascade_with_more_draws_than_a_device_pass_takes_is_drawn_in_several() {
     }
     assert_eq!(log.submits, 1);
     // every instance once, in order
-    let mut next = 0;
-    for draw in log.passes.iter().flat_map(|pass| &pass.draws) {
-        assert_eq!((draw.first_instance, draw.instance_count), (next, 1));
-        next += 1;
+    for (at, draw) in log.passes.iter().flat_map(|pass| &pass.draws).enumerate() {
+        assert_eq!((draw.first_instance, draw.instance_count), (at as u32, 1));
     }
 }
 
@@ -717,7 +761,12 @@ fn mesh_geometry_is_refused_or_committed() {
     assert!(!room.is_null());
     assert_eq!(room as usize % 4, 0);
     assert!(scene.upload(&mut device, mesh, FULL, &vertices, &indices, false));
-    let sizes: Vec<u64> = device.log().writes.iter().map(|write| write.bytes).collect();
+    let sizes: Vec<u64> = device
+        .log()
+        .writes
+        .iter()
+        .map(|write| write.bytes)
+        .collect();
     assert_eq!(sizes, [768, 72]);
 
     // a part that reaches past the indices committed keeps the frame not ready

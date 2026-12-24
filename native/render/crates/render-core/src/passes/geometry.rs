@@ -67,7 +67,13 @@ const fn words(bytes: u32) -> usize {
 impl Geometry {
     /// `mesh_alloc`: room for `mesh`'s bytes. Null when the handle names no row, the layout is none, a size is 0
     /// or not whole vertices (16-bit indices), or there is no memory.
-    pub fn alloc(&mut self, mesh: u32, vertex_bytes: u32, index_bytes: u32, layout: u32) -> *mut u8 {
+    pub fn alloc(
+        &mut self,
+        mesh: u32,
+        vertex_bytes: u32,
+        index_bytes: u32,
+        layout: u32,
+    ) -> *mut u8 {
         let row = index_of(mesh) as usize;
         let stride = u16::try_from(layout)
             .ok()

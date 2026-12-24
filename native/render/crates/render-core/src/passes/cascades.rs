@@ -173,6 +173,15 @@ struct MaterialGroup {
     written: bool,
 }
 
+/// What the pass makes once a device: the layouts, the white texture and the samplers.
+#[derive(Clone, Copy, Debug)]
+struct Fixed {
+    layouts: [BindGroupLayoutId; 3],
+    white: TextureId,
+    white_view: TextureViewId,
+    samplers: [SamplerId; SAMPLERS],
+}
+
 /// What the pass keeps on the device besides pipelines, layer views and material groups.
 #[derive(Clone, Copy, Debug)]
 struct Gpu {
@@ -186,7 +195,6 @@ struct Gpu {
     fade_buffer: BufferId,
     instance_rows: u32,
     draw_group: BindGroupId,
-    white: TextureId,
     white_view: TextureViewId,
     samplers: [SamplerId; SAMPLERS],
     /// Group 1 of a draw that tests no alpha: the white texture and the material buffer's null row.
@@ -562,6 +570,7 @@ pub(super) struct Cascades {
     stats: [u32; 3],
 
     epoch: u32,
+    fixed: Option<Fixed>,
     gpu: Option<Gpu>,
     modules: [ShaderId; MODULES],
     /// The shader text's version the modules and pipelines were made of.
@@ -594,7 +603,8 @@ impl Cascades {
             }
             // Every key there can be: the plan never grows the list.
             let keys = (KEY_BITS + 1) as usize;
-            self.keys.try_reserve(keys.saturating_sub(self.keys.len()))?;
+            self.keys
+                .try_reserve(keys.saturating_sub(self.keys.len()))?;
             let layers = self.want_views as usize;
             self.layers
                 .try_reserve(layers.saturating_sub(self.layers.len()))?;
@@ -656,11 +666,10 @@ impl Cascades {
         let spans = frame.casters.spans();
         let (mut range_low, mut range_high) = (u32::MAX, 0u32);
         let (mut instance_low, mut instance_high) = (u32::MAX, 0u32);
-        for pass in 0..t.pass_kind.len().min(spans.len()) {
+        for (pass, &span) in spans.iter().enumerate().take(t.pass_kind.len()) {
             if t.pass_kind[pass] != PASS_CASCADE || self.plans.len() == self.plans.capacity() {
                 continue;
             }
-            let span = spans[pass];
             // what the lists hold, whatever the span says
             let first_range = span.first_range.min(self.ranges_total);
             let ranges = span.ranges.min(self.ranges_total - first_range);
@@ -726,6 +735,7 @@ impl Cascades {
     /// Forgets everything that is a device's: called when the device is another one.
     fn forget(&mut self) {
         self.gpu = None;
+        self.fixed = None;
         self.modules = [ShaderId::NULL; MODULES];
         self.layers.clear();
         for material in &mut self.materials {
@@ -863,8 +873,8 @@ impl Cascades {
                 defined[count] = "FRAGMENT";
                 count += 1;
             }
-            let text =
-                shader::resolve(source.text(), &defined[..count]).ok_or(DeviceError::OutOfMemory)?;
+            let text = shader::resolve(source.text(), &defined[..count])
+                .ok_or(DeviceError::OutOfMemory)?;
             self.modules[slot] = device.shader_create(&ShaderDesc {
                 label: "cascades/casters",
                 wgsl: &text,
@@ -944,11 +954,38 @@ impl Cascades {
                 *material = MaterialGroup::default();
             }
             self.gpu = None;
-            let made = self.make_buffers(device, gpu.layouts, gpu.white, gpu.white_view, gpu.samplers);
-            self.gpu = Some(made?);
-            return Ok(());
         }
+        let fixed = match self.fixed {
+            Some(fixed) => fixed,
+            None => {
+                let mut fixed = Fixed {
+                    layouts: [BindGroupLayoutId::NULL; 3],
+                    white: TextureId::NULL,
+                    white_view: TextureViewId::NULL,
+                    samplers: [SamplerId::NULL; SAMPLERS],
+                };
+                if let Err(error) = Self::make_fixed(device, &mut fixed) {
+                    // nothing half made is kept, so the next try starts from nothing
+                    for sampler in fixed.samplers {
+                        device.sampler_destroy(sampler);
+                    }
+                    device.texture_view_destroy(fixed.white_view);
+                    device.texture_destroy(fixed.white);
+                    for layout in fixed.layouts {
+                        device.bind_group_layout_destroy(layout);
+                    }
+                    return Err(error);
+                }
+                self.fixed = Some(fixed);
+                fixed
+            }
+        };
+        self.gpu = Some(self.make_buffers(device, &fixed)?);
+        Ok(())
+    }
 
+    /// The layouts, the white texture and the samplers, each into `fixed` as it is made.
+    fn make_fixed<D: Device>(device: &mut D, fixed: &mut Fixed) -> DeviceResult<()> {
         let uniform = |dynamic_offset, min_size| BindingType::UniformBuffer {
             dynamic_offset,
             min_size,
@@ -959,7 +996,7 @@ impl Cascades {
             min_size,
         };
         let both = shader_stage::VERTEX | shader_stage::FRAGMENT;
-        let layout_view = device.bind_group_layout_create(&BindGroupLayoutDesc {
+        fixed.layouts[0] = device.bind_group_layout_create(&BindGroupLayoutDesc {
             label: "cascades/view",
             entries: &[BindGroupLayoutEntry {
                 binding: 0,
@@ -967,7 +1004,7 @@ impl Cascades {
                 ty: uniform(true, core::mem::size_of::<gpu::CascadeUniforms>() as u64),
             }],
         })?;
-        let layout_material = device.bind_group_layout_create(&BindGroupLayoutDesc {
+        fixed.layouts[1] = device.bind_group_layout_create(&BindGroupLayoutDesc {
             label: "cascades/material",
             entries: &[
                 BindGroupLayoutEntry {
@@ -991,7 +1028,7 @@ impl Cascades {
                 },
             ],
         })?;
-        let layout_draw = device.bind_group_layout_create(&BindGroupLayoutDesc {
+        fixed.layouts[2] = device.bind_group_layout_create(&BindGroupLayoutDesc {
             label: "cascades/draw",
             entries: &[
                 BindGroupLayoutEntry {
@@ -1006,7 +1043,7 @@ impl Cascades {
                 },
             ],
         })?;
-        let white = device.texture_create(&TextureDesc {
+        fixed.white = device.texture_create(&TextureDesc {
             label: "cascades/material/white",
             width: 1,
             height: 1,
@@ -1018,7 +1055,7 @@ impl Cascades {
             usage: texture_usage::TEXTURE_BINDING | texture_usage::COPY_DST,
         })?;
         device.texture_write(
-            white,
+            fixed.white,
             &TextureWrite {
                 mip: 0,
                 origin: [0; 3],
@@ -1028,9 +1065,8 @@ impl Cascades {
             },
             &[255; 4],
         )?;
-        let white_view = device.texture_view_create(white, &Self::alpha_view())?;
-        let mut samplers = [SamplerId::NULL; SAMPLERS];
-        for (bits, sampler) in samplers.iter_mut().enumerate() {
+        fixed.white_view = device.texture_view_create(fixed.white, &Self::alpha_view())?;
+        for (bits, sampler) in fixed.samplers.iter_mut().enumerate() {
             let address = |clamp: bool| {
                 if clamp {
                     AddressMode::ClampToEdge
@@ -1060,8 +1096,6 @@ impl Cascades {
                 anisotropy: 1,
             })?;
         }
-        let layouts = [layout_view, layout_material, layout_draw];
-        self.gpu = Some(self.make_buffers(device, layouts, white, white_view, samplers)?);
         Ok(())
     }
 
@@ -1078,17 +1112,44 @@ impl Cascades {
         }
     }
 
-    /// The buffers at the sizes wanted, and the three groups that do not depend on a material.
-    fn make_buffers<D: Device>(
-        &mut self,
-        device: &mut D,
-        layouts: [BindGroupLayoutId; 3],
-        white: TextureId,
-        white_view: TextureViewId,
-        samplers: [SamplerId; SAMPLERS],
-    ) -> DeviceResult<Gpu> {
-        let (views, materials, instances) =
-            (self.want_views, self.want_materials, self.want_instances);
+    /// The buffers at the sizes wanted (a row each at the least: before the first `frame_begin` nothing is wanted,
+    /// and a pipeline asked for ahead still needs its layouts), and the three groups that do not depend on a
+    /// material. What a failure leaves half made is destroyed.
+    fn make_buffers<D: Device>(&mut self, device: &mut D, fixed: &Fixed) -> DeviceResult<Gpu> {
+        let mut gpu = Gpu {
+            layouts: fixed.layouts,
+            view_buffer: BufferId::NULL,
+            view_rows: self.want_views.max(1),
+            view_group: BindGroupId::NULL,
+            material_buffer: BufferId::NULL,
+            material_rows: self.want_materials.max(1),
+            world_buffer: BufferId::NULL,
+            fade_buffer: BufferId::NULL,
+            instance_rows: self.want_instances.max(1),
+            draw_group: BindGroupId::NULL,
+            white_view: fixed.white_view,
+            samplers: fixed.samplers,
+            solid_group: BindGroupId::NULL,
+        };
+        if let Err(error) = Self::fill_buffers(device, &mut gpu) {
+            for group in [gpu.view_group, gpu.draw_group, gpu.solid_group] {
+                device.bind_group_destroy(group);
+            }
+            for buffer in [
+                gpu.view_buffer,
+                gpu.material_buffer,
+                gpu.world_buffer,
+                gpu.fade_buffer,
+            ] {
+                device.buffer_destroy(buffer);
+            }
+            return Err(error);
+        }
+        Ok(gpu)
+    }
+
+    /// `make_buffers`' work, each id into `gpu` as it is made.
+    fn fill_buffers<D: Device>(device: &mut D, gpu: &mut Gpu) -> DeviceResult<()> {
         let mut buffer = |label, size: u64, usage| {
             device.buffer_create(&BufferDesc {
                 label,
@@ -1097,24 +1158,25 @@ impl Cascades {
             })
         };
         let stride = u64::from(UNIFORM_STRIDE);
-        let view_buffer = buffer(
+        let instances = u64::from(gpu.instance_rows);
+        gpu.view_buffer = buffer(
             "cascades/view",
-            u64::from(views) * stride,
+            u64::from(gpu.view_rows) * stride,
             buffer_usage::UNIFORM,
         )?;
-        let material_buffer = buffer(
+        gpu.material_buffer = buffer(
             "cascades/material",
-            u64::from(materials) * stride,
+            u64::from(gpu.material_rows) * stride,
             buffer_usage::UNIFORM,
         )?;
-        let world_buffer = buffer(
+        gpu.world_buffer = buffer(
             "cascades/draw/world",
-            u64::from(instances) * u64::from(gpu::INSTANCE_WORLD_BYTES),
+            instances * u64::from(gpu::INSTANCE_WORLD_BYTES),
             buffer_usage::STORAGE,
         )?;
-        let fade_buffer = buffer(
+        gpu.fade_buffer = buffer(
             "cascades/draw/fade",
-            u64::from(instances) * u64::from(gpu::INSTANCE_FADE_BYTES),
+            instances * u64::from(gpu::INSTANCE_FADE_BYTES),
             buffer_usage::STORAGE,
         )?;
         let whole = |buffer| BindingResource::Buffer {
@@ -1122,53 +1184,43 @@ impl Cascades {
             offset: 0,
             size: 0,
         };
-        let view_group = device.bind_group_create(&BindGroupDesc {
+        gpu.view_group = device.bind_group_create(&BindGroupDesc {
             label: "cascades/view",
-            layout: layouts[0],
+            layout: gpu.layouts[0],
             entries: &[BindGroupEntry {
                 binding: 0,
                 resource: BindingResource::Buffer {
-                    buffer: view_buffer,
+                    buffer: gpu.view_buffer,
                     offset: 0,
                     size: core::mem::size_of::<gpu::CascadeUniforms>() as u64,
                 },
             }],
         })?;
-        let draw_group = device.bind_group_create(&BindGroupDesc {
+        gpu.draw_group = device.bind_group_create(&BindGroupDesc {
             label: "cascades/draw",
-            layout: layouts[2],
+            layout: gpu.layouts[2],
             entries: &[
                 BindGroupEntry {
                     binding: 0,
-                    resource: whole(world_buffer),
+                    resource: whole(gpu.world_buffer),
                 },
                 BindGroupEntry {
                     binding: 1,
-                    resource: whole(fade_buffer),
+                    resource: whole(gpu.fade_buffer),
                 },
             ],
         })?;
-        let solid_group = device.bind_group_create(&BindGroupDesc {
+        gpu.solid_group = device.bind_group_create(&BindGroupDesc {
             label: "cascades/material/solid",
-            layout: layouts[1],
-            entries: &Self::material_entries(material_buffer, 0, white_view, samplers[0]),
+            layout: gpu.layouts[1],
+            entries: &Self::material_entries(
+                gpu.material_buffer,
+                0,
+                gpu.white_view,
+                gpu.samplers[0],
+            ),
         })?;
-        Ok(Gpu {
-            layouts,
-            view_buffer,
-            view_rows: views,
-            view_group,
-            material_buffer,
-            material_rows: materials,
-            world_buffer,
-            fade_buffer,
-            instance_rows: instances,
-            draw_group,
-            white,
-            white_view,
-            samplers,
-            solid_group,
-        })
+        Ok(())
     }
 
     fn material_entries(
@@ -1230,8 +1282,8 @@ impl Cascades {
             // more layers than cascade rows: the oldest goes
             device.texture_view_destroy(self.layers.remove(0).view);
         }
-        let view =
-            device.texture_view_create(texture, &TextureViewDesc::layer("cascades/layer", layer))?;
+        let view = device
+            .texture_view_create(texture, &TextureViewDesc::layer("cascades/layer", layer))?;
         self.layers.push(Layer {
             texture,
             layer,
@@ -1253,8 +1305,7 @@ impl Cascades {
         if at >= self.materials.len() || row >= gpu.material_rows {
             return Ok(None);
         }
-        let slot =
-            IMPORT_SLOT_ALPHA_FIRST.saturating_add(t.material_texture[at].saturating_sub(1));
+        let slot = IMPORT_SLOT_ALPHA_FIRST.saturating_add(t.material_texture[at].saturating_sub(1));
         let Some(texture) = device.texture_imported(slot) else {
             return Ok(None);
         };
@@ -1387,8 +1438,8 @@ impl Cascades {
                     } else {
                         2
                     };
-                    let end = (u64::from(draw.index_start) + u64::from(draw.index_count))
-                        * index_bytes;
+                    let end =
+                        (u64::from(draw.index_start) + u64::from(draw.index_count)) * index_bytes;
                     if !ready || mesh.layout != draw.layout || end > u64::from(mesh.index_bytes) {
                         return false;
                     }

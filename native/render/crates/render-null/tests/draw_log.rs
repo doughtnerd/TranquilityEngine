@@ -374,12 +374,18 @@ fn a_pipeline_of_a_shader_with_no_text_fails_and_says_why() {
         .unwrap();
     assert_eq!(device.pipeline_error(pipeline), None);
     device.poll();
-    assert_eq!(device.render_pipeline_state(pipeline), PipelineState::Failed);
+    assert_eq!(
+        device.render_pipeline_state(pipeline),
+        PipelineState::Failed
+    );
     assert!(device.pipeline_error(pipeline).is_some());
     // what it was asked for is kept
     let record = device.pipeline(pipeline).unwrap();
     assert_eq!(record.label, "cascades/casters/opaque");
-    assert_eq!((record.cull, record.front_face), (CullMode::Back, FrontFace::Cw));
+    assert_eq!(
+        (record.cull, record.front_face),
+        (CullMode::Back, FrontFace::Cw)
+    );
     assert_eq!(record.fragment_entry, None);
     assert_eq!(device.log().polls, 1);
 }
@@ -407,5 +413,14 @@ fn buffer_writes_are_logged_and_a_destroyed_buffer_takes_none() {
     assert_eq!(
         device.buffer_write(buffer, 0, &[0; 4]),
         Err(DeviceError::BadHandle)
+    );
+    // a buffer of no bytes is refused, as a real device refuses it
+    assert_eq!(
+        device.buffer_create(&BufferDesc {
+            label: "cascades/view",
+            size: 0,
+            usage: buffer_usage::UNIFORM,
+        }),
+        Err(DeviceError::BadDescriptor)
     );
 }

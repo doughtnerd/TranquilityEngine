@@ -201,7 +201,10 @@ impl NullDevice {
     /// A device of its own epoch, whose ids start from 1.
     pub fn new() -> Self {
         NullDevice {
-            epoch: EPOCHS.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1),
+            epoch: EPOCHS
+                .fetch_add(1, Ordering::Relaxed)
+                .wrapping_add(1)
+                .max(1),
             last_id: 0,
             pipelines: Vec::new(),
             buffers: Vec::new(),
@@ -398,7 +401,11 @@ impl Device for NullDevice {
         }
     }
 
-    fn buffer_create(&mut self, _desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
+    fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
+        // as the real backend: a buffer of no bytes is not one
+        if desc.size == 0 {
+            return Err(DeviceError::BadDescriptor);
+        }
         let buffer = BufferId(self.next_id());
         self.buffers.push(buffer);
         Ok(buffer)

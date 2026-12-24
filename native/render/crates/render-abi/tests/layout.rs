@@ -671,7 +671,10 @@ fn revision_three_only_adds() {
     // The cascade view: the new column is the last, and the ones before it kept their index.
     let d = &CascadeView::DESC;
     assert_eq!(d.columns.last().unwrap().name, "light_dir");
-    assert_eq!(CascadeView::max_z.index() + 1, CascadeView::light_dir.index());
+    assert_eq!(
+        CascadeView::max_z.index() + 1,
+        CascadeView::light_dir.index()
+    );
     assert_eq!(CascadeView::view_projection.index(), 8);
     // The summary: after the stage timers.
     assert_eq!(PlanSummary::DESC.fields.last().copied(), Some("pass_us"));

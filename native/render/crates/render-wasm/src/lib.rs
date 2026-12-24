@@ -478,9 +478,9 @@ pub extern "C" fn shader_layout(shader: u32, out_ptr: u32, cap: u32) -> u32 {
 /// `pipeline_request(keys_ptr, n)` (A1): asks for `n` pipeline keys (the warm-up set).
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn pipeline_request(keys_ptr: u32, n: u32) {
-    with((), |i| {
-        passes::pipeline_request(&mut i.core.passes, pointer(keys_ptr), n)
-    });
+    // SAFETY: the boundary's contract (see `bytes`): `n` keys of four bytes each.
+    let keys = unsafe { bytes(keys_ptr, n.saturating_mul(4)) };
+    with((), |i| passes::pipeline_request(&mut i.core.passes, keys));
 }
 
 /// `pipeline_stats() -> u32` (A0): the address of three `u32` counters (pipelines pending, done, failed), 0 while
