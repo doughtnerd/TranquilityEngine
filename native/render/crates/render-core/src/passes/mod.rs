@@ -85,7 +85,8 @@ pub fn execute<D: Device>(
 
 /// Draws the passes of seam `seam` (`render_abi`'s `seam`; ruling R49) on `device`: the cascade passes whose
 /// `which` is all or still before the host's own shadow pass, each layer cleared first, and the moving ones after
-/// it, over what the layers hold.
+/// it, over what the layers hold. The passes of a layer in `leave` (bit `n`: layer `n`; ruling R59) are neither
+/// cleared nor drawn: the host draws that layer whole.
 ///
 /// [`Status::NotReady`]: something a draw of the frame needs is not there yet, and nothing was drawn, in this seam
 /// or the frame's other one. [`Status::BadArgument`]: no such seam. [`Status::Device`]: the device refused a call.
@@ -94,6 +95,7 @@ pub fn execute_seam<D: Device>(
     frame: &mut FrameContext,
     device: &mut D,
     seam: u32,
+    leave: u32,
 ) -> Status {
     let PassesState {
         geometry,
@@ -103,7 +105,7 @@ pub fn execute_seam<D: Device>(
     if cascades.service(frame, geometry, source, device).is_err() {
         return Status::Device;
     }
-    cascades.seam(frame, geometry, device, seam)
+    cascades.seam(frame, geometry, device, seam, leave)
 }
 
 /// `asset_declare` (class A1): declares a mesh or a texture from the descriptor at `desc`. Returns its handle, 0

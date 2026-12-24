@@ -230,10 +230,11 @@ class BatchNews implements LocalBatchCasters {
    * The frame read again, as its shadow maps are about to draw: what the expander noted since the first read is added
    * to `changes` (and kept in `late`), and where its movers stand is read anew. A frame whose first read came before
    * the expander's lists were made (the render core's frame runs while the mesh feature lists its views, with
-   * `Graphics.renderCore.extraction` on) hears the rest of its news here.
+   * `Graphics.renderCore.extraction` on) hears the rest of its news here. The serial stays: it counts frames, and a
+   * point or spot light's map that finds it two ahead of the one it saw takes the frame between as missed and draws
+   * every face again (task P7f: every local map, every frame the render core's cascades read ahead).
    */
   more(): this {
-    this.serial++;
     const at = this.changed.count;
     this.expander.changes(this.changed);
     const items = this.changed.end();

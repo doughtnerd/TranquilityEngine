@@ -348,7 +348,11 @@ pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
 /// device's frame is the host's, so nothing is ended or presented here. Returns the passes' status
 /// ([`passes::execute_seam`]): [`Status::NotReady`] when the core drew nothing this frame and the host draws
 /// instead.
-pub fn execute_seam<D: Device>(core: &mut Core, device: &mut D, seam: u32) -> Status {
+///
+/// `leave` (ruling R59): a mask of cascade layers (bit `n`: layer `n`) whose passes the core neither clears nor
+/// draws in this seam, because the host's own pass draws them whole this frame. The host passes the same mask to
+/// both seams of a frame; 0 draws every pass.
+pub fn execute_seam<D: Device>(core: &mut Core, device: &mut D, seam: u32, leave: u32) -> Status {
     device.poll();
-    passes::execute_seam(&mut core.passes, &mut core.frame, device, seam)
+    passes::execute_seam(&mut core.passes, &mut core.frame, device, seam, leave)
 }

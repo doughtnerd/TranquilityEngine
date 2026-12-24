@@ -155,24 +155,50 @@ describe("the render core's cascade seams in an engine that shares its device (t
     expect(run([{ pass: 1, count: 2 }])).toMatchObject({ drew: true, flushes: 1, seams: [SEAM_CASCADES_BEFORE] });
   });
 
-  it("marks in the next frame's rows a batch Babylon keeps, so the core's cascades leave it out, and takes the mark off when the core can hold it (R58)", async () => {
+  /** A thin batch at row 3 whose casters pass lists 2 casters in the core and `babylon()` in Babylon's. */
+  const markRig = async (babylon: () => number) => {
     const engine = new NullEngine();
     const scene = new Scene(engine);
     const key = { src: { data: {} }, material: new StandardMaterial("m", scene), receiveShadows: true, castShadows: true, mode: "thin", applyFog: true } as unknown as DrawKey;
-    // The batch's casters pass lists 2 casters in the core; Babylon's lists 3 (a streamed cell's static row, say).
-    let babylon = 3;
-    const run = await rig({ key, row: 3, listed: () => babylon });
+    const run = await rig({ key, row: 3, listed: babylon });
     const frame = () => run([{ pass: 0, count: 2, batch: 3 }, { pass: 1, count: 2, batch: 3 }]);
-    // Not held: Babylon's task draws its casters, and the core's (unmarked) cascades too, this one frame.
+    return { frame, dispose: () => (scene.dispose(), engine.dispose()) };
+  };
+
+  it("never marks a batch whose count differs for a frame or two: drawn by both then, held again as soon as they agree (R59)", async () => {
+    let babylon = 3; // a streamed cell's static row, say, for one frame
+    const { frame, dispose } = await markRig(() => babylon);
     expect(frame()).toMatchObject({ drew: true, marked: false, held: false });
-    // Marked in the next frame's rows: the core's cascades leave it out; still Babylon's.
-    expect(frame()).toMatchObject({ drew: true, marked: true, held: false });
-    expect(frame()).toMatchObject({ drew: true, marked: true, held: false });
-    // The counts agree now: the frame the core planned with the mark is still Babylon's; the mark comes off after it.
     babylon = 2;
+    expect(frame()).toMatchObject({ drew: true, marked: false, held: true });
+    babylon = 3;
+    expect(frame()).toMatchObject({ drew: true, marked: false, held: false });
+    expect(frame()).toMatchObject({ drew: true, marked: false, held: false });
+    babylon = 2;
+    for (let f = 0; f < 3; f++) expect(frame()).toMatchObject({ drew: true, marked: false, held: true });
+    dispose();
+  });
+
+  it("marks a batch unheld for 30 frames in a row, so the core's cascades leave it out from the next frame's rows (R58, R59)", async () => {
+    const { frame, dispose } = await markRig(() => 3);
+    for (let f = 0; f < 30; f++) expect(frame()).toMatchObject({ drew: true, marked: false, held: false });
+    for (let f = 0; f < 3; f++) expect(frame()).toMatchObject({ drew: true, marked: true, held: false });
+    dispose();
+  });
+
+  it("takes the mark off as soon as the counts agree, and holds the batch from the first frame its rows carry no mark (R59)", async () => {
+    let babylon = 3;
+    const { frame, dispose } = await markRig(() => babylon);
+    for (let f = 0; f < 31; f++) frame();
+    expect(frame()).toMatchObject({ marked: true, held: false });
+    babylon = 2; // the frame the core planned with the mark is still Babylon's
     expect(frame()).toMatchObject({ drew: true, marked: true, held: false });
     expect(frame()).toMatchObject({ drew: true, marked: false, held: true });
-    scene.dispose();
-    engine.dispose();
+    // A difference after that starts again: one frame unheld is not marked.
+    babylon = 3;
+    expect(frame()).toMatchObject({ marked: false, held: false });
+    babylon = 2;
+    expect(frame()).toMatchObject({ marked: false, held: true });
+    dispose();
   });
 });

@@ -217,6 +217,72 @@ fn each_seam_draws_its_passes_into_their_layers() {
 }
 
 #[test]
+fn a_layer_the_host_draws_whole_is_neither_cleared_nor_drawn_in_either_seam() {
+    // Ruling R59: the host's late decision differs for one cascade, so it draws that layer whole and the core the rest.
+    let mut device = NullDevice::new();
+    let map = import(&mut device, u32::from(MAP_SLOT));
+    let mut scene = Scene::new(capacities(16, 4, 32, 64, 256));
+    scene.host.settle = 3;
+    let near = scene.view(view(0));
+    let far = scene.view(view(1));
+    scene.pass(near, pass_which::STILL);
+    scene.pass(near, pass_which::MOVING);
+    scene.pass(far, pass_which::ALL);
+    scene.begin();
+    let mesh = cube_mesh(&mut scene, &mut device, FULL);
+    let material = solid(&mut scene);
+    let batch = scene.batch(0, mesh, material, 1, &WHOLE);
+    let boxes: Vec<u32> = (0..5)
+        .map(|i| scene.instance(batch, translation(i as f32, 0.0, 0.0), 0, 0.0))
+        .collect();
+    scene.plan();
+    warm(&mut scene, &mut device);
+    let layers = |device: &NullDevice, from: usize| -> Vec<(u32, Option<DepthLoad>)> {
+        device.log().passes[from..]
+            .iter()
+            .map(|pass| (target(device, pass).1, pass.depth_load))
+            .collect()
+    };
+
+    // Layer 0 left: seam 0 clears and draws layer 1 alone; seam 1 has only layer 0's mover, so it submits nothing.
+    scene.frame(|scene| scene.host.set_world(boxes[1], translation(1.0, 2.0, 0.0)));
+    assert_eq!(scene.seam_leaving(&mut device, BEFORE, 1 << 0), Status::Ok);
+    assert_eq!(layers(&device, 0), [(1, Some(DepthLoad::Clear(1.0)))]);
+    assert_eq!(target(&device, &device.log().passes[0]).0, map);
+    assert_eq!(device.log().submits, 1);
+    assert_eq!(scene.seam_leaving(&mut device, AFTER, 1 << 0), Status::Ok);
+    assert_eq!(device.log().passes.len(), 1);
+    assert_eq!(device.log().submits, 1, "nothing to draw: no encoder, no submit");
+
+    // Layer 1 left: layer 0's still casters before the host's pass, its mover after; layer 1 untouched.
+    scene.frame(|scene| scene.host.set_world(boxes[1], translation(1.0, 3.0, 0.0)));
+    let from = device.log().passes.len();
+    assert_eq!(scene.seam_leaving(&mut device, BEFORE, 1 << 1), Status::Ok);
+    assert_eq!(layers(&device, from), [(0, Some(DepthLoad::Clear(1.0)))]);
+    assert_eq!(scene.seam_leaving(&mut device, AFTER, 1 << 1), Status::Ok);
+    assert_eq!(
+        layers(&device, from),
+        [(0, Some(DepthLoad::Clear(1.0))), (0, Some(DepthLoad::Load))]
+    );
+
+    // Every layer left: nothing is cleared, drawn or submitted, and the seam still answers Ok.
+    scene.frame(|scene| scene.host.set_world(boxes[1], translation(1.0, 4.0, 0.0)));
+    let (from, submits) = (device.log().passes.len(), device.log().submits);
+    assert_eq!(scene.seam_leaving(&mut device, BEFORE, 0b11), Status::Ok);
+    assert_eq!(scene.seam_leaving(&mut device, AFTER, 0b11), Status::Ok);
+    assert_eq!((device.log().passes.len(), device.log().submits), (from, submits));
+
+    // No mask: both layers again, as before R59.
+    scene.frame(|scene| scene.host.set_world(boxes[1], translation(1.0, 5.0, 0.0)));
+    let from = device.log().passes.len();
+    assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);
+    assert_eq!(
+        layers(&device, from),
+        [(0, Some(DepthLoad::Clear(1.0))), (1, Some(DepthLoad::Clear(1.0)))]
+    );
+}
+
+#[test]
 fn a_frame_that_is_not_ready_draws_nothing_in_either_seam() {
     let mut device = NullDevice::new();
     import(&mut device, u32::from(MAP_SLOT));

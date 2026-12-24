@@ -345,11 +345,12 @@ pub extern "C" fn execute() -> u32 {
     .code()
 }
 
-/// `execute_seam(seam) -> u32` (A2): the core's passes of one seam while Babylon hosts the frame (section 5.5).
-/// Returns a status.
+/// `execute_seam(seam, leave) -> u32` (A2): the core's passes of one seam while Babylon hosts the frame (section
+/// 5.5), but those of the cascade layers in the mask `leave` (bit `n`: layer `n`; ruling R59), which Babylon draws
+/// whole this frame. Returns a status.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
-pub extern "C" fn execute_seam(seam: u32) -> u32 {
-    with(Status::NotInitialised, |i| seam::execute(i, seam)).code()
+pub extern "C" fn execute_seam(seam: u32, leave: u32) -> u32 {
+    with(Status::NotInitialised, |i| seam::execute(i, seam, leave)).code()
 }
 
 /// `packet_pack(out_ptr, cap) -> u32` (A0): the worker transport's packet of this frame's written rows, into `cap`

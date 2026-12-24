@@ -23,10 +23,13 @@
  *
  * **The fallback rule, decided in one place** ({@link CoreCascades.before}): seam 0 runs only when this feed wrote the
  * frame's rows for this engine frame and this generator, the core planned the frame (not refused, no list cut short),
- * the cache's decision is still the one the rows were written for, the map is the texture imported, and no batch the
- * core would draw is one it can't draw as Babylon does. Otherwise, and whenever the core answers anything but `Ok`
- * (not ready: a pipeline, a mesh's bytes or a texture is missing; or a device error), nothing is held and nothing
- * skipped: Babylon clears and draws every caster, as with the switch off. A frame never lacks a shadow.
+ * the map is the texture imported, and no batch the core would draw is one it can't draw as Babylon does. Otherwise,
+ * and whenever the core answers anything but `Ok` (not ready: a pipeline, a mesh's bytes or a texture is missing; or a
+ * device error), nothing is held and nothing skipped: Babylon clears and draws every caster, as with the switch off. A
+ * frame never lacks a shadow. **By cascade** (ruling R59): a cascade whose decision is no longer the one the rows were
+ * written for (the cache heard of a change late in the frame) is left to Babylon: the core neither clears nor draws
+ * that layer in either seam (`execute_seam`'s mask), the cache lets Babylon's task clear it, and the expander gives the
+ * task a held batch's casters there; the core draws the other cascades. Every cascade changed: the frame is Babylon's.
  *
  * **What the core does not draw** (Babylon's task keeps it): what isn't a thin batch (skinned and morphed meshes,
  * per-object draws, crowds, terrain, cluster meshes, particles), a blended surface's depth prepass and a material whose
@@ -78,6 +81,12 @@ import { runSeam, sharedDeviceOf, type SeamHost } from "./sharedDevice";
 const MAP_SLOT = 0;
 /** Every layer a node can be on, and the editor's: a cascade pass culls by none. */
 const EVERY_LAYER = 0xffff;
+/**
+ * Ruling R59: the frames in a row a batch goes unheld before it is marked (`BATCH_FLAGS.HOST_CASTS`). A batch whose
+ * count differs for a frame or two is drawn by both for those frames (the same picture) and never marked: a mark holds
+ * a batch out of the core for at least two frames, which costs more draws than it saves for a passing difference.
+ */
+const MARK_AFTER = 30;
 
 /** This frame's cascaded map, done ahead (`prepareCascades`), with the light's request and the camera it follows. */
 export interface CascadeTarget {
@@ -115,8 +124,11 @@ interface Written {
   /** The pass rows of the moving casters, whose instances `apply` reads. */
   readonly moving: number[];
   planned: boolean;
-  /** Whether the core listed a moving caster to draw: without one, seam 1 has nothing to draw and is not run. */
-  movers: boolean;
+  /**
+   * The cascade layers (bit `n`: layer `n`) in which the core listed a moving caster to draw: seam 1 is run only when
+   * one of them is a layer the core draws this frame, else it has nothing to draw.
+   */
+  movers: number;
 }
 
 /** A Babylon `Texture`'s GPU texture, as `clusterShadows.ts` reads a map's (Babylon 9.32 internals). */
@@ -201,8 +213,9 @@ export class CoreCascades implements CascadeFeed {
   /** By batch row: the row's key when its text was made, and the text (`drawKey`), kept while the key is the same object. */
   private readonly rowKeys: (DrawKey | undefined)[] = [];
   private readonly rowKeyTexts: (string | undefined)[] = [];
-  /** The engine frame seam 0 drew in. */
+  /** The engine frame seam 0 drew in, and the cascade layers it left to Babylon's task then (ruling R59). */
   private drewAt = -1;
+  private left = 0;
   private warned = false;
 
   private readonly planes = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
@@ -227,11 +240,21 @@ export class CoreCascades implements CascadeFeed {
   /** The `claimedAt` the rows' marks were chosen from. */
   private marksFrom = -1;
   /**
+   * Ruling R59, by batch row: how many claims in a row found the batch unheld (`MARK_AFTER` once marked), the claim it
+   * was last asked in (`claims` counts them), and the key it was asked for: a row that holds another batch starts again.
+   */
+  private readonly unheld: number[] = [];
+  private readonly unheldAt: number[] = [];
+  private readonly unheldKeys: (string | undefined)[] = [];
+  private claims = 0;
+  /**
    * Whether the core holds a batch this frame (`claimCascades`): every caster its casters pass lists is the core's
    * (the counts match: a streamed cell's static rows or a row not yet written leave it Babylon's), and the core draws
-   * each of its material slots as Babylon does. A batch it does not hold is marked in the next frame's rows (R58), so
-   * the core's cascades stop drawing what Babylon's task draws too; a batch marked in this frame's rows the core did
-   * not draw, so it is Babylon's whatever it says now, and its mark comes off when the core could hold it.
+   * each of its material slots as Babylon does. A batch it has not held for `MARK_AFTER` frames in a row is marked in
+   * the next frame's rows (R58 as narrowed by R59), so the core's cascades stop drawing what Babylon's task draws too;
+   * one unheld for fewer is drawn by both, the same picture. A batch marked in this frame's rows the core did not draw,
+   * so it is Babylon's whatever it says now; its mark comes off as soon as the counts agree, and it is held from the
+   * first frame whose rows carry no mark.
    */
   private readonly claim = (key: string, listed: number, draw: DrawKey): boolean => {
     const count = this.counts.get(key);
@@ -240,11 +263,21 @@ export class CoreCascades implements CascadeFeed {
     const kind = casterKind(draw);
     const holds = kind === Kind.Core && count === listed;
     if (this.marked[row] === true) {
+      // Ruling R59: marked until the counts agree; then held from the frame whose rows carry no mark.
       if (!holds) this.nextMarks.push(row);
+      this.unheld[row] = holds ? 0 : MARK_AFTER;
+      this.unheldAt[row] = this.claims;
+      this.unheldKeys[row] = key;
       return false;
     }
     if (kind === Kind.Wrong) this.wrong = true;
-    if (!holds) this.nextMarks.push(row);
+    // Ruling R59: marked only once unheld for `MARK_AFTER` claims in a row; until then drawn by both (the same picture).
+    const same = this.unheldAt[row] === this.claims - 1 && this.unheldKeys[row] === key;
+    const run = holds ? 0 : same ? (this.unheld[row] ?? 0) + 1 : 1;
+    this.unheld[row] = run;
+    this.unheldAt[row] = this.claims;
+    this.unheldKeys[row] = key;
+    if (run >= MARK_AFTER) this.nextMarks.push(row);
     return holds;
   };
 
@@ -318,7 +351,7 @@ export class CoreCascades implements CascadeFeed {
     const frame = this.source.engine.frameId;
     const moving: number[] = [];
     for (let p = 0; p < this.passWhich.length; p++) if (this.passWhich[p] === PASS_WHICH_MOVING) moving.push(this.firstPass + p);
-    this.written = { frame, frameOf: target.frame, decisions: [...target.frame.decisions], map, moving, planned: false, movers: false };
+    this.written = { frame, frameOf: target.frame, decisions: [...target.frame.decisions], map, moving, planned: false, movers: 0 };
   }
 
   apply(host: CoreHost, summary: PlanResult): void {
@@ -343,11 +376,11 @@ export class CoreCascades implements CascadeFeed {
     const world = streams.columns.instWorld;
     const { firstPass, passWhich } = this;
     const keys = this.rowKeys, texts = this.rowKeyTexts;
-    let drawsMovers = false;
+    let movingLayers = 0;
     for (let r = 0; r < ranges.count; r++) {
       const p = pass[r]!;
       if (p !== castersPass && passWhich[p - firstPass] !== PASS_WHICH_MOVING) continue;
-      if (p !== castersPass && count[r]! > 0) drawsMovers = true; // seam 1 draws it, whatever its key
+      if (p !== castersPass && count[r]! > 0) movingLayers |= 1 << this.passLayers[p - firstPass]!; // seam 1 draws it, whatever its key
       const row = batch[r]!;
       const key = meshes.batchKey(row);
       if (!key) continue;
@@ -369,7 +402,7 @@ export class CoreCascades implements CascadeFeed {
         for (let a = 0; a < 6; a++) movers.push(box[a]!);
       }
     }
-    w.movers = drawsMovers;
+    w.movers = movingLayers;
     w.planned = true;
   }
 
@@ -386,6 +419,7 @@ export class CoreCascades implements CascadeFeed {
     this.target = null;
     // Another host's rows: nothing is marked in them.
     this.marks.length = this.nextMarks.length = this.marked.length = this.markedKeys.length = 0;
+    this.unheld.length = this.unheldAt.length = this.unheldKeys.length = 0;
     this.claimedAt = this.marksFrom = -1;
   }
 
@@ -400,15 +434,22 @@ export class CoreCascades implements CascadeFeed {
     const w = this.written, host = this.host;
     if (!host || !batches || !w || w.frame !== frame || !w.planned || w.frameOf.generator !== generator || this.device !== "attached") return false;
     const cache = w.frameOf.cache;
+    // Ruling R59: a cascade whose decision changed since the rows were written (the cache heard of a change late in the
+    // frame) is left to Babylon's task, which draws it whole; the core draws the others. All of them changed: Babylon's.
     const now = cache.decide(); // the same array, unchanged, when decided ahead in this frame
-    for (let i = 0; i < w.decisions.length; i++) if (now[i] !== w.decisions[i]) return false;
+    const cascades = w.decisions.length;
+    if (now.length !== cascades) return false;
+    let leave = 0;
+    for (let i = 0; i < cascades; i++) if (now[i] !== w.decisions[i]) leave |= 1 << i;
+    if (leave === (1 << cascades) - 1) return false;
     const map = gpuTextureOf((w.frameOf.generator.getShadowMap() as unknown as { depthStencilTexture?: unknown } | null)?.depthStencilTexture);
     if (map !== w.map) return false;
     // A batch the core would draw unlike Babylon: the frame is Babylon's.
     this.wrong = false;
     this.nextMarks.length = 0;
     this.claimedAt = frame;
-    batches.claimCascades(this.claim);
+    this.claims++;
+    batches.claimCascades(this.claim, leave);
     if (this.wrong) {
       batches.claimCascades(null);
       return false;
@@ -416,25 +457,27 @@ export class CoreCascades implements CascadeFeed {
     // Always after a flush. Ruling R57 (no flush where nothing Babylon holds unsubmitted touches what the core uses) was
     // built and measured in task P7e: the cost moved to the core's own pass, which then starts its own submission
     // ahead of Babylon's (cascades/casters 0.49 to 0.81 ms against 0.37 to 0.42 after a flush), so it was taken out.
-    const status = runSeam(engine, () => host.executeSeam(SEAM_CASCADES_BEFORE));
+    const status = runSeam(engine, () => host.executeSeam(SEAM_CASCADES_BEFORE, leave));
     if (status !== STATUS_OK) {
       batches.claimCascades(null);
       return false;
     }
-    cache.coreDrew();
+    cache.coreDrew(leave);
     this.drewAt = frame;
+    this.left = leave;
     return true;
   }
 
   /**
    * Seam 1, after Babylon's shadow task: the core's movers over the layers, in a frame seam 0 drew. Run only when the
-   * core listed a moving caster: a seam flushes Babylon's encoders, and the pass after a flush costs the GPU about
-   * 0.3 ms more (check 2, a seam that flushes and draws nothing), which a seam with nothing to draw would pay for no draw.
+   * core listed a moving caster in a layer it draws: a seam flushes Babylon's encoders, and the pass after a flush costs
+   * the GPU about 0.3 ms more (check 2, a seam that flushes and draws nothing), which a seam with nothing to draw would
+   * pay for no draw.
    */
   after(): void {
-    const host = this.host, frame = this.source.engine.frameId, w = this.written;
-    if (host && this.drewAt === frame && w && w.frame === frame && w.movers) {
-      const status = runSeam(this.source.engine, () => host.executeSeam(SEAM_CASCADES_AFTER));
+    const host = this.host, frame = this.source.engine.frameId, w = this.written, left = this.left;
+    if (host && this.drewAt === frame && w && w.frame === frame && (w.movers & ~left) !== 0) {
+      const status = runSeam(this.source.engine, () => host.executeSeam(SEAM_CASCADES_AFTER, left));
       if (status !== STATUS_OK && !this.warned) {
         this.warned = true;
         console.warn(`[myco] the render core's cascade movers were not drawn this frame (status ${status}).`);

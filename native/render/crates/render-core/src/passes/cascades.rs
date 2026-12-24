@@ -1511,13 +1511,15 @@ impl Cascades {
         Ok(true)
     }
 
-    /// Draws the passes of `which_seam` into their layers.
+    /// Draws the passes of `which_seam` into their layers, but those of a layer in `leave` (ruling R59: the host
+    /// draws that layer whole, its clear included, so the core neither clears nor draws it).
     fn draw<D: Device>(
         &mut self,
         t: &Tables<'_>,
         geometry: &Geometry,
         device: &mut D,
         before: bool,
+        leave: u32,
     ) -> DeviceResult<()> {
         let gpu = self.gpu.ok_or(DeviceError::BadHandle)?;
         let bases = (self.range_base, self.instance_base);
@@ -1533,8 +1535,12 @@ impl Cascades {
                 continue;
             }
             let view = plan.view as usize;
+            let layer = u32::from(t.view_layer[view]);
+            if layer < u32::BITS && leave & (1 << layer) != 0 {
+                continue;
+            }
             let slot = u32::from(t.view_slot[view]);
-            let Some(target) = self.layer_view(device, slot, u32::from(t.view_layer[view]))? else {
+            let Some(target) = self.layer_view(device, slot, layer)? else {
                 return Err(DeviceError::BadHandle);
             };
             let encoder = match encoder {
@@ -1680,13 +1686,14 @@ impl Cascades {
     }
 
     /// One seam of the frame (`which`: `render_abi`'s `seam`). The pipelines have been moved along already
-    /// ([`Self::service`]).
+    /// ([`Self::service`]). The passes of the layers in `leave` (ruling R59) are left to the host.
     pub fn seam<D: Device>(
         &mut self,
         frame: &mut FrameContext,
         geometry: &Geometry,
         device: &mut D,
         which: u32,
+        leave: u32,
     ) -> Status {
         if which != seam::CASCADES_BEFORE && which != seam::CASCADES_AFTER {
             return Status::BadArgument;
@@ -1715,7 +1722,7 @@ impl Cascades {
             return Status::NotReady;
         }
         let before = which == seam::CASCADES_BEFORE;
-        if self.draw(&t, geometry, device, before).is_err() {
+        if self.draw(&t, geometry, device, before, leave).is_err() {
             return Status::Device;
         }
         let micros = frame.now_micros().saturating_sub(started);
