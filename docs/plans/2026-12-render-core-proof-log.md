@@ -971,3 +971,10 @@ through clusters by entry), so cascades and faces cull it as before.
 - **Not known until a reading:** the draw counts on Night City; whether `fillCulled`'s loop and the rows'
   per-frame polling (items 4 and 5 of its brief) were done. A paired load is running for the counts.
 
+**Owner, 2026-12-24, on models:** "Fable should be used for long term coordination, complex planning, or highly
+complicated implementation. Opus should be the default for most agents, and haiku or sonnet should be for simple
+code implementation, lookups, or questions." Applied from here on (the tree's tier table is amended): every launch
+names its model; leads are on Opus; a Fable agent needs a stated reason; leaves, lookups and simple edits go to
+Sonnet or Haiku. The two restarted tasks (P5c, P4c's feed) are on Opus already. Up to this point every lead of the
+night but three (the casters join, P7c's station, and the two restarts) had run on the coordinator's model.
+

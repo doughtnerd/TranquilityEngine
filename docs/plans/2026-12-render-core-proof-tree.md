@@ -12,6 +12,15 @@ are **estimates** until the pilot (plan §11) reports.
 | Lead | the strongest for the source's S tasks, the mid model (Sonnet) for M tasks | the task's skeleton, its hard core, the glue, merging its leaves, its acceptance check |
 | Leaf | the cheapest (Haiku) | one or two skeleton files filled to a quoted spec, with their own tests |
 
+**Amended 2026-12-24, by the owner** ("Fable should be used for long term coordination, complex planning, or highly
+complicated implementation. Opus should be the default for most agents, and haiku or sonnet should be for simple code
+implementation, lookups, or questions"). From that point the table reads: the **coordinator** is the main session
+(Fable); a **lead** is on **Opus** by default, whatever the task's level in the rows below ("strongest" and "mid"
+both mean Opus now), and on Fable only where the piece is highly complicated and the log says why; a **leaf**, a
+lookup, a read-only survey or a simple, fully specified edit is on **Sonnet or Haiku**. Every launch names its model:
+an agent launched without one inherits the coordinator's. The reason given for the change: the night of 2026-12-24
+used up the Fable allowance on default-model agents and three were cut off mid-task.
+
 ## 2. Collision audit
 
 Every file two tasks would have touched in one wave (a hotspot), and every file a later task would have rewritten
