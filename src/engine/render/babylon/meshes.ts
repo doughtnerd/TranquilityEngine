@@ -711,7 +711,7 @@ export class BabylonMeshes implements BabylonFeature {
         if (was.slot !== NOWHERE && was.membership !== membership) {
           was.slot = service.slotOf(r);
           was.membership = membership;
-          if (this.batches.core.live) eachDrawable(e, setCoreSlot, was.slot);
+          if (this.batches.core?.live) eachDrawable(e, setCoreSlot, was.slot);
         }
         if (was.occlusion === r.occlusion && (was.slot === NOWHERE || this.choices.same(was.slot))) continue;
       }
@@ -733,7 +733,7 @@ export class BabylonMeshes implements BabylonFeature {
         continue;
       }
       const slot = service.slotOf(r);
-      if (this.batches.core.live) eachDrawable(e, setCoreSlot, slot);
+      if (this.batches.core?.live) eachDrawable(e, setCoreSlot, slot);
       this.reserveFades(e, slot >= 0 && service.crossfades(r));
       for (let k = 0; k < views.length; k++) {
         const result = views[k].result;

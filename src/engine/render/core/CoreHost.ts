@@ -158,11 +158,18 @@ export class CoreHost {
 
   /**
    * Loads the module if nothing has yet, and makes the core for `owner`: the object its feeds are offered for
-   * (`offerFeed`). Rejects while another host lives, when the module does not match this engine's layout, and when
-   * the core refuses to start.
+   * (`offerFeed`). The feeds offered by now are asked to load their own code first (`CoreFeed.load`), so they run
+   * from the host's first frame. Rejects when a feed's load does, while another host lives, when the module does not
+   * match this engine's layout, and when the core refuses to start.
    */
   static async create(owner: object): Promise<CoreHost> {
     const memory = await CoreMemory.load();
+    const feeds = feedsOf(owner), loads: Promise<void>[] = [];
+    for (let i = 0; i < feeds.length; i++) {
+      const load = feeds[i]!.load?.();
+      if (load) loads.push(load);
+    }
+    await Promise.all(loads);
     if (current) throw new Error("The render core is already in use: its module holds one core, so one renderer a page has it. Dispose that host first.");
     const config = memory.call.args_ptr() >>> 0;
     memory.u32.fill(0, config >>> 2, (config + CORE_CONFIG.stride + 3) >>> 2); // every field 0: the defaults

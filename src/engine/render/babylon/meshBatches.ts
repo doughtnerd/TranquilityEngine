@@ -59,7 +59,8 @@ import { setMeshLayer } from "./layerMasks";
 import { markThinInstancesChanged } from "./localShadows";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 import { queueOfMaterial, setSortingOffset } from "./queues";
-import { CoreMeshRows, ROW_FLAGS, ROW_IDENTITY, ROW_MESH, ROW_PARAMS, ROW_TRANSFORM } from "./coreMeshRows";
+import { offerFeed } from "../core/feeds";
+import type { CoreMeshRows } from "./coreMeshRows";
 import { isBlendedQueue } from "../renderQueue";
 import { setMeshGeometryFlag } from "./geometryFlags";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../geometryFlags";
@@ -307,7 +308,7 @@ class ThinDrawable implements Drawable {
     readonly key: string,
     readonly draw: DrawKey,
     readonly batch: ThinBatch,
-    private readonly owner: { readonly frame: number; readonly touched: Set<ThinPass>; readonly rewritten: Set<ThinDrawable>; readonly stirred: Set<ThinDrawable>; readonly casters: CasterScene; readonly core: CoreMeshRows },
+    private readonly owner: { readonly frame: number; readonly touched: Set<ThinPass>; readonly rewritten: Set<ThinDrawable>; readonly stirred: Set<ThinDrawable>; readonly casters: CasterScene; readonly core: CoreMeshRows | null },
   ) {
     transformAabb(meshBounds(draw.src), this.matrix, 0, this.box);
   }
@@ -321,18 +322,18 @@ class ThinDrawable implements Drawable {
     if (value === this.fade) return;
     this.fade = value;
     this.changed();
-    this.owner.core.touch(this, ROW_PARAMS);
+    this.owner.core?.restyled(this);
   }
   setOccludable(on: boolean): void {
     if (on === this.occludable) return;
     this.occludable = on;
-    this.owner.core.touch(this, ROW_FLAGS);
+    this.owner.core?.flagged(this);
     if (this.instance >= 0) this.owner.rewritten.add(this);
   }
   setLightmapST(st: ArrayLike<number>): void {
     for (let i = 0; i < 4; i++) this.st[i] = st[i]!;
     this.changed();
-    this.owner.core.touch(this, ROW_PARAMS);
+    this.owner.core?.restyled(this);
     const b = this.batch;
     if (this.index >= 0 && b.sts) {
       b.sts.set(this.st, this.index * 4);
@@ -348,7 +349,7 @@ class ThinDrawable implements Drawable {
     this.placed = true;
     this.changed();
     m.copyToArray(this.matrix);
-    this.owner.core.touch(this, ROW_TRANSFORM);
+    this.owner.core?.moved(this);
     transformAabb(meshBounds(this.draw.src), this.matrix, 0, this.box);
     if (this.caster >= 0) {
       this.owner.casters.setBox(this.caster, this.box);
@@ -363,12 +364,12 @@ class ThinDrawable implements Drawable {
     this.level = level;
     this.visSlot = visSlot;
     this.entity = entity;
-    this.owner.core.touch(this, ROW_MESH | ROW_FLAGS | ROW_IDENTITY);
+    this.owner.core?.identified(this);
   }
   setVisSlot(visSlot: number): void {
     if (visSlot === this.visSlot) return;
     this.visSlot = visSlot;
-    this.owner.core.touch(this, ROW_FLAGS);
+    this.owner.core?.flagged(this);
   }
   private changed(): void {
     this.contents = ++contentsMade;
@@ -405,7 +406,7 @@ class ThinDrawable implements Drawable {
     const b = this.batch;
     if (!on) this.leave();
     if (on === this.index >= 0) return;
-    this.owner.core.touch(this, ROW_FLAGS); // after the change below: `touch` only queues it
+    this.owner.core?.flagged(this); // read after the change below: this only queues it
     if (on) {
       if ((b.slots.length + 1) * 16 > b.buffer.length) {
         const grown = new Float32Array(Math.max(16 * 16, b.buffer.length * 2));
@@ -547,13 +548,37 @@ export class MeshBatches implements CascadeExpander {
   /** The sources that draw something, by pass; null: to be found again. */
   private drawing: Map<PassKey, AbstractMesh[]> | null = null;
 
-  /** The render core's rows of the thin drawables (ADR 0827): inert until a core host runs for the scene. */
-  readonly core: CoreMeshRows;
+  /**
+   * The render core's rows of the thin drawables (ADR 0827, `coreMeshRows.ts`): null until a core host is made for
+   * the scene, which loads them. With every switch of `Graphics.renderCore` off (ADR 0829) that never happens.
+   */
+  core: CoreMeshRows | null = null;
+  private coreLoad: Promise<void> | null = null;
+  private gone = false;
+  private readonly withdrawFeed: () => void;
 
   constructor(private readonly scene: Scene) {
-    this.core = new CoreMeshRows(scene, (visit) => {
-      for (const b of this.batches.values()) if (b.kind === "thin") for (let i = 0; i < b.slots.length; i++) visit(b.slots[i]!);
+    // Offering a feed loads nothing: the host asks it to load when it is made, or it does at its first frame.
+    this.withdrawFeed = offerFeed(scene, {
+      part: null,
+      load: () => this.loadCore(),
+      prepare: (host, capacities) => {
+        if (this.core) this.core.prepare(host, capacities);
+        else void this.loadCore();
+      },
+      write: (host) => this.core?.write(host),
+      apply: () => undefined,
+      detach: (host) => this.core?.detach(host),
     });
+  }
+
+  private loadCore(): Promise<void> {
+    return (this.coreLoad ??= import("./coreMeshRows").then((m) => {
+      if (this.gone) return;
+      this.core = new m.CoreMeshRows((visit) => {
+        for (const b of this.batches.values()) if (b.kind === "thin") for (let i = 0; i < b.slots.length; i++) visit(b.slots[i]!);
+      });
+    }));
   }
 
   /** A frame starts, at `now` seconds (the feature's frame clock): retention is measured against it. */
@@ -726,7 +751,7 @@ export class MeshBatches implements CascadeExpander {
       if (d.instance >= 0) this.gpu?.culling.removeInstance(d.instance);
       d.instance = -1;
       this.rewritten.delete(d);
-      this.core.released(d);
+      this.core?.released(d);
     } else if (d.mesh) {
       if (retain && batch?.kind === "auto" && !d.mesh.isDisposed()) {
         // Kept for the batch's next drawable (a level switch elsewhere), disabled meanwhile.
@@ -1109,7 +1134,10 @@ export class MeshBatches implements CascadeExpander {
     }
     this.batches.clear();
     this.casters.dispose();
-    this.core.dispose();
+    this.gone = true;
+    this.withdrawFeed();
+    this.core?.detach(null);
+    this.core = null;
     this.gpu?.dispose();
   }
 
@@ -1278,7 +1306,7 @@ export class MeshBatches implements CascadeExpander {
     if (b.kind === "thin") {
       this.disposePasses(b);
       if (b.owner >= 0) this.casters.removeOwner(b.owner);
-      this.core.batchGone(b);
+      this.core?.batchGone(b);
     }
     b.source.dispose();
     this.batches.delete(b.key);

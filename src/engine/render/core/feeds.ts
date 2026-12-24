@@ -29,6 +29,12 @@ export type CorePart = keyof RenderCoreSwitches;
 export interface CoreFeed {
   /** The switch this feed runs under; `null`: whenever the core runs (the scene's own rows). */
   readonly part: CorePart | null;
+  /**
+   * Optional: loads the code the feed runs with, for a feed whose owner is in the product while every switch is off
+   * and keeps that code out of it. `CoreHost.create` awaits it for the feeds offered by then; a feed offered later
+   * loads itself and does nothing until it has.
+   */
+  load?(): Promise<void>;
   /** Before `frame_begin`: raise (never lower) the capacities and counts this feed needs this frame. */
   prepare(host: CoreHost, capacities: FrameCapacities, settings: FrameInputs): void;
   /** Between `frame_begin` and `plan`: write this feed's rows. */

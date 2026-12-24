@@ -329,6 +329,27 @@ describe("a frame and its feeds", () => {
     for (const take of takeBack) take();
   });
 
+  it("has the feeds offered for its owner load their code before it is made, and no other owner's", async () => {
+    const owner = {};
+    const said: string[] = [];
+    const loading = (name: string): CoreFeed => ({
+      ...feed(null, said, name),
+      load: () => Promise.resolve().then(() => void said.push(`${name}:loaded`)),
+    });
+    const takeBack = [offerFeed(owner, loading("rows")), offerFeed(owner, feed(null, said, "plain")), offerFeed({}, loading("another owner's"))];
+    const host = await CoreHost.create(owner);
+    expect(said).toEqual(["rows:loaded"]);
+    host.dispose();
+    for (const take of takeBack) take();
+
+    // a load that fails: no host is made, and the core is free for the next
+    const broken = offerFeed(owner, { ...feed(null, said, "broken"), load: () => Promise.reject(new Error("no such chunk")) });
+    await expect(CoreHost.create(owner)).rejects.toThrow("no such chunk");
+    expect(CoreHost.current === null).toBe(true);
+    broken();
+    (await CoreHost.create(owner)).dispose();
+  });
+
   it("says once that a part whose switch is on has no feed yet", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const host = await CoreHost.create({});

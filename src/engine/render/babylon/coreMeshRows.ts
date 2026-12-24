@@ -4,8 +4,10 @@
  * and material they draw with has one in tables 2 to 5 (`proof-layouts.md` section 2). Nothing reads the rows for
  * drawing yet.
  *
- * It is a feed (`render/core/feeds.ts`) offered for the scene when the batches are made. Offering loads nothing, and
- * until a host runs for the scene {@link CoreMeshRows.touch} returns at once: the batches work as they always did.
+ * **Loaded with the core.** The batches offer a feed (`render/core/feeds.ts`) for their scene, which loads nothing;
+ * this module, and the core's layouts with it, is imported when a host is first made for the scene (`CoreFeed.load`).
+ * With every switch of `Graphics.renderCore` off it is never loaded, and the batches' only cost is a null check where
+ * a drawable changes. While no host runs, a change does nothing here either.
  *
  * **Why a queue.** The core takes a frame's rows between `frame_begin` and `plan`, which the renderer calls once its
  * views are planned; the batches' drawables are moved earlier, while the World is synced. So a change marks the
@@ -41,19 +43,17 @@ import {
   SUBMESH,
 } from "../core/abi";
 import type { CoreHost, FrameCapacities } from "../core/CoreHost";
-import { offerFeed, type CoreFeed } from "../core/feeds";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../core/MeshWriter";
 import { meshBounds } from "../visibility/bounds";
-import type { DrawKey } from "./meshBatches";
 import { shadowMoves } from "./movingShadows";
 import { surfaceOfMaterial } from "./queues";
 
-/** The drawable's dirty groups (`DRAWABLE.groups`), as `touch` takes them. */
-export const ROW_TRANSFORM = DRAWABLE.groups.TRANSFORM;
-export const ROW_MESH = DRAWABLE.groups.MESH;
-export const ROW_FLAGS = DRAWABLE.groups.FLAGS;
-export const ROW_PARAMS = DRAWABLE.groups.PARAMS;
-export const ROW_IDENTITY = DRAWABLE.groups.IDENTITY;
+/** The drawable's dirty groups (`DRAWABLE.groups`). */
+const ROW_TRANSFORM = DRAWABLE.groups.TRANSFORM;
+const ROW_MESH = DRAWABLE.groups.MESH;
+const ROW_FLAGS = DRAWABLE.groups.FLAGS;
+const ROW_PARAMS = DRAWABLE.groups.PARAMS;
+const ROW_IDENTITY = DRAWABLE.groups.IDENTITY;
 const ROW_ALL = ROW_TRANSFORM | ROW_MESH | ROW_FLAGS | ROW_PARAMS | ROW_IDENTITY | DRAWABLE.groups.MATERIAL;
 /** `RowDrawable.pending` of a drawable that was given back: it is never queued again. */
 const RELEASED = 0x80;
@@ -87,7 +87,16 @@ export interface RowBatch {
   row: number;
   /** The rows' attach count when the batch was last counted; another value: the rows do not know it. */
   coreEpoch: number;
-  readonly draw: DrawKey;
+  /** What the batch draws (the batches' `DrawKey`, of which this is what the rows read). */
+  readonly draw: {
+    readonly src: ModelMesh;
+    readonly material: BabylonMaterial;
+    readonly receiveShadows: boolean;
+    readonly fade?: boolean;
+    readonly lightmap?: object | null;
+    readonly layer?: number;
+    readonly sortingOffset?: number;
+  };
   readonly castShadows: boolean;
 }
 
@@ -122,8 +131,7 @@ function mirrors(m: Float32Array): boolean {
 }
 
 /** See the file's header. */
-export class CoreMeshRows implements CoreFeed {
-  readonly part = null;
+export class CoreMeshRows {
   private host: CoreHost | null = null;
   private epoch = 0;
   private readonly queue: RowDrawable[] = [];
@@ -137,26 +145,34 @@ export class CoreMeshRows implements CoreFeed {
   private drawables = 0;
   private batches = 0;
   private submeshes = 0;
-  private readonly takeBack: () => void;
 
-  /**
-   * @param owner What the core's host is made for: the scene.
-   * @param each Calls its argument with every enabled thin drawable: what a new host starts from.
-   */
-  constructor(
-    owner: object,
-    private readonly each: (visit: (d: RowDrawable) => void) => void,
-  ) {
-    this.takeBack = offerFeed(owner, this);
-  }
+  /** @param each Calls its argument with every enabled thin drawable: what a new host starts from. */
+  constructor(private readonly each: (visit: (d: RowDrawable) => void) => void) {}
 
   /** Whether a core host runs for the scene: only then does a change cost anything here. */
   get live(): boolean {
     return this.host !== null;
   }
 
+  /** A drawable's matrix changed. */
+  moved(d: RowDrawable): void {
+    this.touch(d, ROW_TRANSFORM);
+  }
+  /** A drawable's lightmap placement or fade changed. */
+  restyled(d: RowDrawable): void {
+    this.touch(d, ROW_PARAMS);
+  }
+  /** What a drawable's flags say changed: enabled, occludable, its visibility slot. */
+  flagged(d: RowDrawable): void {
+    this.touch(d, ROW_FLAGS);
+  }
+  /** A drawable's level, visibility slot and entity were given. */
+  identified(d: RowDrawable): void {
+    this.touch(d, ROW_MESH | ROW_FLAGS | ROW_IDENTITY);
+  }
+
   /** A drawable changed in the groups `bits`: it is written in the next frame. */
-  touch(d: RowDrawable, bits: number): void {
+  private touch(d: RowDrawable, bits: number): void {
     if (!this.host) return;
     if (d.coreEpoch !== this.epoch) {
       if (d.pending & RELEASED) return;
@@ -297,17 +313,9 @@ export class CoreMeshRows implements CoreFeed {
     queue.length = kept;
   }
 
-  apply(): void {}
-
-  detach(host: CoreHost): void {
-    if (host !== this.host) return;
-    this.host = null;
-    this.reset();
-  }
-
-  /** The batches are disposed: the feed is taken back. */
-  dispose(): void {
-    this.takeBack();
+  /** The host is gone, or the batches are: every row is forgotten. */
+  detach(host: CoreHost | null): void {
+    if (host && host !== this.host) return;
     this.host = null;
     this.reset();
   }

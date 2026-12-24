@@ -296,6 +296,19 @@ As `api-and-models.md` §3.6. The proof produces `Counters`, `PassTime`, `Pipeli
 
 - Ring header (16 B): `head, tail, capacity, lost: u32`. **(rev 1)** It is the record `RingHeader` (kind 12; R45),
   at the address `results_ptr` and `errors_ptr` return, so it has the 4-byte record header in front like any record.
+- **(P3) The header's units are bytes.** `capacity` is the size of the ring's data in bytes; `head` and `tail` are
+  byte offsets into the data, each a multiple of 4 and less than `capacity`. (Records have different strides, so a
+  count of records would not say where the next one is.) The data starts 32 bytes after the address `results_ptr` or
+  `errors_ptr` returns. The ring is empty when `head == tail`. `lost` counts records.
+- **(P3) A record is never split.** When fewer bytes are left before the end of the data than the record's stride,
+  the core writes a zero word there (no record has opcode 0) and puts the record at offset 0. A reader at `tail`:
+  while `tail != head`, if fewer than 4 bytes are left before the end or the opcode at `tail` is 0, continue at 0;
+  else read the record and add its stride (an offset that reaches `capacity` is 0).
+- **(P3) The core writes the header; the host does not.** The host reads from `tail` to `head`, then calls
+  `results_ack(n)` or `errors_ack(n)` with the number of **records** it read, and the core moves `tail` past them.
+- **(P3) Full.** The results ring drops its oldest records, of any kind, to make room, and counts each in `lost`.
+  The error ring is never overwritten: a new error is counted in `lost` and the first errors stay. A ring is made by
+  the first `frame_begin` (or `scene_reserve`) and never grown.
 - A record: the 4-byte `wire_record!` header, then: `PassTime { pass_name: u32, micros: u32, frame: u32 }`;
   `PipelineDone { key_hash: u32, status: u32, micros: u32 }`; `FrameDone { frame: u32, gpu_micros: u32 }`;
   `Counters { frame: u32, kind: u32, values: u32×8 }`; `Error { severity: u8, code: u16, text_id: u32, arg: u32 }`.
@@ -420,3 +433,24 @@ one address a column of the table's `columns` (a row table's first two are `dirt
    §3.6's `{ head, tail, capacity, lost }`.
 10. **(rev 1) Tables 2 to 5 have one dirty group each, and the drawable a sixth** (`IDENTITY`), where §3.1 names five
     groups for the drawable and none for the others.
+11. **(P3) One more export is added to §5.1's table:** how the host reports the writes it skipped because the handle
+    was stale. The core cannot see a write that was not made, and `Diagnostics.stale_writes` is the core's to fill.
+
+    | Export | Signature | Class | Notes |
+    |---|---|---|---|
+    | `table_stale` | `(table: u32, n: u32)` | A0 | the host skipped `n` writes to rows of `table` whose handle was stale; added to `Diagnostics.stale_writes` |
+
+12. **(P3) How many rows a log holds.** §4.2 gives a log as `u32 count, u32 rows[]` and no rule for its size while the
+    capacities change. Here: a writer may put in each log as many rows as the largest `Capacities.log_rows` of a
+    `frame_begin` that returned Ok, and the core reads no further. A refused `frame_begin` changes nothing, whatever
+    it asked (R35). A writer counts every row it marks, also past that size; a count above it is the overflow (R40).
+13. **(P3) The results ring drops its oldest records of any kind** when it is full, where §3.6 drops the oldest
+    *counter* records only: with records of several strides in one byte ring that needs a compaction.
+14. **(P3) `table_alloc_batch` never grows a table.** It fills as many handles as the reserved rows give and returns
+    how many, which is not a refused create; the rows come from `frame_begin`'s capacities (R42).
+15. **(P3) A freed row is reused before an unused one,** oldest free first, from the `frame_begin` after the `plan`
+    that freed it (R41), and `plan` zeroes it when it frees it. §3.1 does not give the order.
+16. **(P3) `rows_live` of a list or record table** (ids 6 to 13) is the rows its writer filled in the last frame; of a
+    row table (1 to 5), the handles alive.
+17. **(P3) `scene_create` and `surface_create` always answer 0,** and `CoreConfig`'s `initial_arena_bytes` and `tier`
+    are kept and unused: a core holds one scene, its tables, and the surface is the device's (tasks P7a and P7b).
