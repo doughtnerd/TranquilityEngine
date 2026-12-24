@@ -56,3 +56,27 @@ compared with.
 
 **Outside this build, noted and not fixed:** the 56 failing browser specs; the stale animation fixture; the four unit
 failures.
+
+### Night City timing baseline
+
+Release player (rebuilt by the bench; the kind file read `release` after), Edge on the Radeon 8060S, 1920×1080,
+native mode, 900 frames after 120 of warm-up, five runs a configuration, **interleaved** (one run of each a round),
+nothing else running. Each figure is the median over the five runs of that run's percentile; "spread" is the largest
+minus the smallest p50. Raw reports and the runner: `docs/design/0827-render-core/proof-data/wave0/`.
+
+| Configuration | Frame p50 / p99 ms | CPU p50 ms (spread) | CPU p99 ms | GPU p50 ms | Draws |
+|---|---|---|---|---|---:|
+| Low (cascades) | 23.2 / 41.6 | 19.9 (0.4) | 33.9 | 4.36 | 1,035 |
+| High (virtual shadow maps) | 22.7 / 92.0 | 18.1 (0.4) | 75.3 | 13.83 | 225 |
+| High, `shadows=cascades` | 22.4 / 95.0 | 17.6 (0.6) | 78.5 | 12.36 | 347 |
+| Ultra | 26.0 / 88.2 | 20.7 (0.5) | 70.0 | 16.88 | 232 |
+
+- High's CPU p50 is 18.1 ms; the design's model starts from 18.3 (measured before gaps 33, 35 and 38 landed).
+- **Separate page loads differ by 0.4 to 0.6 ms** at the median. The proof's 1.0 ms rule cannot be read from separate
+  loads; paired runs in one page are needed, as planned (ADR 0829).
+- The frame limit was not turned off for this run (the display is 50 Hz, a 20 ms frame; the frame times are over it,
+  so the limit did not bind at the median). Not checked whether it shaped p99.
+
+Wave 0 is complete.
+
+## Wave 1 (the pilot)

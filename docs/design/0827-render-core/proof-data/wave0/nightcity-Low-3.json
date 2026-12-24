@@ -1,0 +1,380 @@
+{
+  "version": 1,
+  "bench": "path",
+  "path": "BenchPath",
+  "scene": "main",
+  "frames": 900,
+  "warmup": 120,
+  "tier": "Low",
+  "dynamic": false,
+  "size": [
+    1920,
+    1080
+  ],
+  "backend": "webgpu",
+  "adapter": {
+    "vendor": "amd",
+    "architecture": "rdna-3",
+    "description": "AMD Radeon(TM) 8060S Graphics",
+    "webgl": "ANGLE (AMD, AMD Radeon(TM) 8060S Graphics (0x00001586) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "fallback": false
+  },
+  "software": false,
+  "modes": {
+    "native": {
+      "samples": 900,
+      "cpuMs": {
+        "p50": 19.9,
+        "p95": 30.3,
+        "p99": 34.3
+      },
+      "gpuMs": {
+        "p50": 4.393,
+        "p95": 14.698,
+        "p99": 16.561
+      },
+      "gpuSamples": 895,
+      "frameMs": {
+        "p50": 23.1,
+        "p95": 34.3,
+        "p99": 41.6
+      },
+      "drawCalls": {
+        "p50": 1036,
+        "max": 2189
+      },
+      "triangles": {
+        "p50": 83858,
+        "max": 171702
+      },
+      "internal": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ],
+      "scale": 1,
+      "clusters": {
+        "samples": 900,
+        "instances": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "visible": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "triangles": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        }
+      },
+      "lights": {
+        "samples": 900,
+        "rows": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "gridIndices": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        },
+        "pagesRequested": {
+          "min": 0,
+          "p50": 0,
+          "max": 0
+        }
+      },
+      "passMs": {
+        "unnamed": {
+          "p50": 0.141,
+          "p95": 0.172,
+          "p99": 0.173
+        },
+        "particles Rain": {
+          "p50": 0.026,
+          "p95": 0.029,
+          "p99": 0.031
+        },
+        "shadow0 / myco cascade restore": {
+          "p50": 0,
+          "p95": 0.026,
+          "p99": 0.033
+        },
+        "shadow0": {
+          "p50": 0.407,
+          "p95": 0.876,
+          "p99": 1.089
+        },
+        "shadow12": {
+          "p50": 0,
+          "p95": 0.002,
+          "p99": 0.013
+        },
+        "geometry0": {
+          "p50": 0.319,
+          "p95": 0.447,
+          "p99": 0.779
+        },
+        "dbuffer0": {
+          "p50": 0.005,
+          "p95": 0.012,
+          "p99": 0.018
+        },
+        "decalResolve0": {
+          "p50": 0.182,
+          "p95": 0.336,
+          "p99": 0.339
+        },
+        "ao0": {
+          "p50": 0.448,
+          "p95": 0.532,
+          "p99": 0.702
+        },
+        "render0 / mycoCull": {
+          "p50": 0.033,
+          "p95": 0.039,
+          "p99": 0.042
+        },
+        "render0": {
+          "p50": 1.306,
+          "p95": 9.036,
+          "p99": 9.778
+        },
+        "sceneColor0": {
+          "p50": 0.06,
+          "p95": 0.077,
+          "p99": 0.089
+        },
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": {
+          "p50": 0.02,
+          "p95": 0.039,
+          "p99": 0.041
+        },
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": {
+          "p50": 0.006,
+          "p95": 0.007,
+          "p99": 0.007
+        },
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": {
+          "p50": 0.003,
+          "p95": 0.003,
+          "p99": 0.003
+        },
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": {
+          "p50": 0.002,
+          "p95": 0.002,
+          "p99": 0.002
+        },
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": {
+          "p50": 0.002,
+          "p95": 0.002,
+          "p99": 0.002
+        },
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": {
+          "p50": 0.001,
+          "p95": 0.002,
+          "p99": 0.002
+        },
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": {
+          "p50": 0.001,
+          "p95": 0.002,
+          "p99": 0.002
+        },
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": {
+          "p50": 0.001,
+          "p95": 0.001,
+          "p99": 0.002
+        },
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": {
+          "p50": 0.001,
+          "p95": 0.001,
+          "p99": 0.002
+        },
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": {
+          "p50": 0.001,
+          "p95": 0.001,
+          "p99": 0.002
+        },
+        "renderTransparent0": {
+          "p50": 0.151,
+          "p95": 2.614,
+          "p99": 4.215
+        },
+        "reactive0": {
+          "p50": 0.09,
+          "p95": 0.11,
+          "p99": 0.118
+        },
+        "upscale0": {
+          "p50": 0.765,
+          "p95": 0.853,
+          "p99": 0.884
+        },
+        "bloomPrefilter0": {
+          "p50": 0.032,
+          "p95": 0.038,
+          "p99": 0.044
+        },
+        "bloomDown0_1": {
+          "p50": 0.011,
+          "p95": 0.012,
+          "p99": 0.013
+        },
+        "bloomDown0_2": {
+          "p50": 0.004,
+          "p95": 0.005,
+          "p99": 0.005
+        },
+        "bloomDown0_3": {
+          "p50": 0.002,
+          "p95": 0.003,
+          "p99": 0.003
+        },
+        "bloomDown0_4": {
+          "p50": 0.002,
+          "p95": 0.003,
+          "p99": 0.003
+        },
+        "bloomDown0_5": {
+          "p50": 0.002,
+          "p95": 0.003,
+          "p99": 0.003
+        },
+        "bloomUp0_4": {
+          "p50": 0.002,
+          "p95": 0.003,
+          "p99": 0.003
+        },
+        "bloomUp0_3": {
+          "p50": 0.002,
+          "p95": 0.003,
+          "p99": 0.003
+        },
+        "bloomUp0_2": {
+          "p50": 0.004,
+          "p95": 0.004,
+          "p99": 0.004
+        },
+        "bloomUp0_1": {
+          "p50": 0.007,
+          "p95": 0.007,
+          "p99": 0.008
+        },
+        "bloomUp0_0": {
+          "p50": 0.018,
+          "p95": 0.021,
+          "p99": 0.033
+        },
+        "ca0": {
+          "p50": 0.068,
+          "p95": 0.074,
+          "p99": 0.087
+        },
+        "finish0 / main render pass": {
+          "p50": 0.095,
+          "p95": 0.106,
+          "p99": 0.117
+        },
+        "shadow10": {
+          "p50": 0,
+          "p95": 0.001,
+          "p99": 0.013
+        },
+        "shadow11": {
+          "p50": 0,
+          "p95": 0.003,
+          "p99": 0.016
+        },
+        "shadow15": {
+          "p50": 0,
+          "p95": 0.002,
+          "p99": 0.006
+        },
+        "clear0": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0
+        },
+        "shadow6": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0.001
+        },
+        "geometryClear0": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0
+        },
+        "main render pass": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0
+        },
+        "shadow3": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0.001
+        },
+        "shadow2": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0.001
+        },
+        "shadow16": {
+          "p50": 0.001,
+          "p95": 0.008,
+          "p99": 0.016
+        },
+        "shadow13": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0
+        },
+        "shadow1": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0.001
+        },
+        "shadow4": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0.001
+        },
+        "shadow5": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0.001
+        },
+        "shadow7": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0
+        },
+        "shadow8": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0
+        },
+        "shadow9": {
+          "p50": 0,
+          "p95": 0.002,
+          "p99": 0.011
+        },
+        "shadow14": {
+          "p50": 0,
+          "p95": 0,
+          "p99": 0
+        }
+      }
+    }
+  },
+  "skippedModes": []
+}
