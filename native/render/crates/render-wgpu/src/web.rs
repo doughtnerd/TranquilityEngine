@@ -1,5 +1,6 @@
-//! The web side of the backend (`architecture.md` section 2.2): taking the host's device, and later a surface on a
-//! canvas. The only code of the workspace's backends that touches the page's `navigator.gpu`; wasm32 only.
+//! The web side of the backend (`architecture.md` section 2.2): taking the host's device, with a surface on a canvas
+//! when the host gives one. The only code of the workspace's backends that touches the page's (or the worker's)
+//! `navigator.gpu`; wasm32 only.
 //!
 //! # How wgpu is given a device it did not request
 //!
@@ -93,23 +94,31 @@ impl Drop for Shim {
 
 /// Makes the backend on the host's `GPUDevice`.
 ///
-/// `queue` is the device's queue (anything else is refused), and `canvas` an `HTMLCanvasElement` or
-/// `OffscreenCanvas` to make a surface on, or `undefined` for none: while Babylon is the host of the frame it
-/// presents, so only `undefined` is built (the surface is task P8's).
+/// `queue` is the device's queue (anything else is refused), and `canvas` an `OffscreenCanvas` or an
+/// `HTMLCanvasElement` to make a surface on, or `undefined` for none (while Babylon is the host of the frame, it
+/// presents). With a canvas the device has a surface, [`WgpuDevice::attached_surface`], made and not yet configured.
+/// Attaching the replacement of a lost device with the same canvas makes the canvas's surface again, on the new
+/// device. This runs in a worker as it does on a page: a worker has its own `navigator.gpu`.
 ///
 /// The page's own `requestAdapter` is not called and no second device is made. wgpu's two requests are futures, so
 /// this is one too; `render-wasm` turns it into the promise `device_attach_web` returns.
 ///
-/// Refusals: [`DeviceError::NotImplemented`] for a canvas, [`DeviceError::BadDescriptor`] for a `device` that is not
-/// an object or a `queue` that is not its queue, and [`DeviceError::Unsupported`] where there is no `navigator.gpu`,
-/// where it can't carry the shim, or where wgpu ended up with anything but the given device.
+/// Refusals: [`DeviceError::BadDescriptor`] for a `device` that is not an object, a `queue` that is not its queue or
+/// a `canvas` that is neither kind of canvas, and [`DeviceError::Unsupported`] where there is no `navigator.gpu`,
+/// where it can't carry the shim, where wgpu ended up with anything but the given device, or where the canvas
+/// already has a context of another kind.
 pub async fn attach(
     device: JsValue,
     queue: JsValue,
     canvas: JsValue,
 ) -> Result<WgpuDevice, DeviceError> {
-    if !(canvas.is_undefined() || canvas.is_null()) {
-        return Err(DeviceError::NotImplemented);
+    let canvas = Some(canvas).filter(|canvas| !(canvas.is_undefined() || canvas.is_null()));
+    // Asked before the page is touched; the surface itself is made once there is a device.
+    if canvas
+        .as_ref()
+        .is_some_and(|canvas| crate::backend::canvas_target(canvas).is_none())
+    {
+        return Err(DeviceError::BadDescriptor);
     }
     if !device.is_object() {
         return Err(DeviceError::BadDescriptor);
@@ -140,5 +149,9 @@ pub async fn attach(
         Some(held) if Object::is(held.as_ref(), &device) => {}
         _ => return Err(DeviceError::Unsupported),
     }
-    Ok(WgpuDevice::new(wgpu_device, wgpu_queue))
+    let mut attached = WgpuDevice::new(instance, adapter, wgpu_device, wgpu_queue);
+    if let Some(canvas) = canvas {
+        attached.attach_surface(&canvas)?;
+    }
+    Ok(attached)
 }

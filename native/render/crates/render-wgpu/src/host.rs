@@ -7,8 +7,9 @@ use core::any::Any;
 use render_device::{
     BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BufferDesc, BufferId, Caps,
     Device, DeviceError, DeviceResult, EncoderId, PassCommand, PipelineId, PipelineState,
-    RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc, ShaderId, TextureDesc,
-    TextureId, TextureViewDesc, TextureViewId, TextureWrite, Timestamp,
+    RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc,
+    SurfaceId, TextureDesc, TextureFormat, TextureId, TextureViewDesc, TextureViewId, TextureWrite,
+    Timestamp,
 };
 
 /// The backend's device on a target the proof does not draw on: nothing makes one, and every call is refused.
@@ -25,6 +26,11 @@ impl WgpuDevice {
 
     /// Why a pipeline is [`PipelineState::Failed`]. Nothing is, here.
     pub fn pipeline_error(&self, _pipeline: PipelineId) -> Option<&str> {
+        None
+    }
+
+    /// The surface made on the canvas the device was attached with. None, here.
+    pub fn attached_surface(&self) -> Option<SurfaceId> {
         None
     }
 }
@@ -145,6 +151,24 @@ impl Device for WgpuDevice {
     fn frame_end(&mut self) -> DeviceResult<()> {
         Err(DeviceError::NotImplemented)
     }
+
+    fn surface_create(&mut self, _target: &dyn Any) -> DeviceResult<SurfaceId> {
+        Err(DeviceError::NotImplemented)
+    }
+
+    fn surface_format(&self, _surface: SurfaceId) -> DeviceResult<TextureFormat> {
+        Err(DeviceError::NotImplemented)
+    }
+
+    fn surface_configure(&mut self, _surface: SurfaceId, _desc: &SurfaceDesc) -> DeviceResult<()> {
+        Err(DeviceError::NotImplemented)
+    }
+
+    fn surface_acquire(&mut self, _surface: SurfaceId) -> DeviceResult<TextureViewId> {
+        Err(DeviceError::NotImplemented)
+    }
+
+    fn surface_destroy(&mut self, _surface: SurfaceId) {}
 
     fn timestamps_take(&mut self, _out: &mut [Timestamp]) -> usize {
         0

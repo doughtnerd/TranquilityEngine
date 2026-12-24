@@ -1,0 +1,32 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Myco Render Proof",
+  "identifier": "com.foxfirestudios.myco.renderproof",
+  "build": {
+    "frontendDist": "../spikes/render-core/worker/dist",
+    "beforeBuildCommand": ""
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "proof",
+        "title": "Myco render core proof: presenting from a worker",
+        "url": "index.html",
+        "width": 1280,
+        "height": 800,
+        "maximized": true,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null,
+      "headers": {
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      }
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

@@ -9,8 +9,10 @@
 //!
 //! What is built (proof task P7a): the attach, buffers, textures and their views, importing a texture something else
 //! made on the same device ([`render_device::Device::texture_import`]), samplers, shader modules, bind groups, render
-//! pipelines made asynchronously and polled, and render passes recorded and submitted. Not built: a surface on a
-//! canvas and presenting (P8; `frame_end` has nothing to present), pass timings (`Caps::timestamps` is false).
+//! pipelines made asynchronously and polled, and render passes recorded and submitted. Proof task P8 added surfaces:
+//! one on a canvas (an `OffscreenCanvas` in a worker, or a page's canvas), configured, a frame's texture acquired,
+//! and presented by `frame_end`. Not built: pass timings (`Caps::timestamps` is false), and the record that tells the
+//! core a frame's GPU work has finished (the host waits on its own `GPUQueue.onSubmittedWorkDone` meanwhile).
 //!
 //! The files:
 //! - `pool.rs`: the objects behind the interface's ids.

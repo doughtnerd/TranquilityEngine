@@ -9,10 +9,13 @@
 //!   frame in which draws are skipped;
 //! - passes: a pass that sets a pipeline which is not `Ready`, or records into an encoder that is not open, is
 //!   refused and logs nothing;
-//! - imports: the texture a slot holds.
+//! - imports: the texture a slot holds;
+//! - surfaces: a surface has a frame's view only once it is configured, the same view until the frame ends, and
+//!   [`Device::frame_end`] presents what was acquired and kills its view, as does a configure in the middle of a
+//!   frame. A pass that names a surface's view of a frame that is over is refused.
 //!
-//! What it does not: it keeps no buffer or texture contents, checks no descriptor, and reports no timings
-//! ([`Caps::timestamps`] is false).
+//! What it does not: it keeps no buffer or texture contents, checks no descriptor but a surface's size, and reports
+//! no timings ([`Caps::timestamps`] is false). A surface here always has a frame: nothing makes it lost or outdated.
 
 #![no_std]
 
@@ -26,7 +29,8 @@ use render_device::{
     BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BufferDesc, BufferId, Caps,
     Device, DeviceError, DeviceResult, EncoderId, IndexFormat, PassCommand, PipelineId,
     PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc,
-    ShaderId, TextureDesc, TextureId, TextureViewDesc, TextureViewId, TextureWrite, Timestamp,
+    ShaderId, SurfaceDesc, SurfaceId, TextureDesc, TextureFormat, TextureId, TextureViewDesc,
+    TextureViewId, TextureWrite, Timestamp,
 };
 
 /// The bind group indices and vertex buffer slots a [`DrawRecord`] keeps.
@@ -64,6 +68,16 @@ pub struct PassRecord {
     pub submitted: bool,
 }
 
+/// One presented frame of a surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentRecord {
+    pub surface: SurfaceId,
+    /// The view [`Device::surface_acquire`] gave for the frame: what its passes drew into.
+    pub view: TextureViewId,
+    /// How the surface was configured when the frame was acquired.
+    pub desc: SurfaceDesc,
+}
+
 /// Everything the device was asked to draw, in call order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DrawLog {
@@ -72,6 +86,9 @@ pub struct DrawLog {
     pub submits: u32,
     /// [`Device::frame_end`] calls.
     pub frames: u32,
+    /// The frames presented, in the order [`Device::frame_end`] presented them (surfaces in the order they were
+    /// made).
+    pub presents: Vec<PresentRecord>,
 }
 
 impl DrawLog {
@@ -90,6 +107,14 @@ impl DrawLog {
     }
 }
 
+/// A surface: how it is configured, and the view of the frame under way.
+#[derive(Debug)]
+struct Surface {
+    id: SurfaceId,
+    desc: Option<SurfaceDesc>,
+    acquired: Option<TextureViewId>,
+}
+
 /// The recording device.
 #[derive(Debug, Default)]
 pub struct NullDevice {
@@ -97,6 +122,10 @@ pub struct NullDevice {
     pipelines: Vec<(PipelineId, PipelineState)>,
     open: Vec<EncoderId>,
     imported: Vec<(u32, TextureId)>,
+    surfaces: Vec<Surface>,
+    /// The surface views whose frame is over, oldest first: a pass that names one is refused. A view's id is never
+    /// used again, so the list only needs the ids themselves.
+    ended_views: Vec<TextureViewId>,
     log: DrawLog,
 }
 
@@ -350,6 +379,13 @@ impl Device for NullDevice {
         if !self.open.contains(&encoder) {
             return Err(DeviceError::BadHandle);
         }
+        let targets = desc.color.iter().map(|target| target.view);
+        if targets
+            .chain(desc.depth.map(|target| target.view))
+            .any(|view| self.ended_views.contains(&view))
+        {
+            return Err(DeviceError::BadHandle);
+        }
         let draws = record(commands, &self.pipelines)?;
         self.log.passes.push(PassRecord {
             label: String::from(desc.label),
@@ -379,7 +415,73 @@ impl Device for NullDevice {
 
     fn frame_end(&mut self) -> DeviceResult<()> {
         self.log.frames += 1;
+        for surface in &mut self.surfaces {
+            let (Some(view), Some(desc)) = (surface.acquired.take(), surface.desc) else {
+                continue;
+            };
+            self.ended_views.push(view);
+            self.log.presents.push(PresentRecord {
+                surface: surface.id,
+                view,
+                desc,
+            });
+        }
         Ok(())
+    }
+
+    /// Any `target` is taken: there is nothing behind a surface here.
+    fn surface_create(&mut self, _target: &dyn Any) -> DeviceResult<SurfaceId> {
+        let id = SurfaceId(self.next_id());
+        self.surfaces.push(Surface {
+            id,
+            desc: None,
+            acquired: None,
+        });
+        Ok(id)
+    }
+
+    fn surface_format(&self, surface: SurfaceId) -> DeviceResult<TextureFormat> {
+        if self.surfaces.iter().any(|held| held.id == surface) {
+            Ok(TextureFormat::Bgra8Unorm)
+        } else {
+            Err(DeviceError::BadHandle)
+        }
+    }
+
+    fn surface_configure(&mut self, surface: SurfaceId, desc: &SurfaceDesc) -> DeviceResult<()> {
+        let held = self
+            .surfaces
+            .iter_mut()
+            .find(|held| held.id == surface)
+            .ok_or(DeviceError::BadHandle)?;
+        if desc.width == 0 || desc.height == 0 {
+            return Err(DeviceError::BadDescriptor);
+        }
+        held.desc = Some(*desc);
+        // The frame under way is given up: it is not presented, and its view is dead.
+        self.ended_views.extend(held.acquired.take());
+        Ok(())
+    }
+
+    fn surface_acquire(&mut self, surface: SurfaceId) -> DeviceResult<TextureViewId> {
+        let at = self
+            .surfaces
+            .iter()
+            .position(|held| held.id == surface && held.desc.is_some())
+            .ok_or(DeviceError::BadHandle)?;
+        if let Some(view) = self.surfaces[at].acquired {
+            return Ok(view);
+        }
+        let view = TextureViewId(self.next_id());
+        self.surfaces[at].acquired = Some(view);
+        Ok(view)
+    }
+
+    fn surface_destroy(&mut self, surface: SurfaceId) {
+        if let Some(at) = self.surfaces.iter().position(|held| held.id == surface) {
+            let held = self.surfaces.remove(at);
+            self.ended_views.extend(held.acquired);
+        }
     }
 
     fn timestamps_take(&mut self, _out: &mut [Timestamp]) -> usize {

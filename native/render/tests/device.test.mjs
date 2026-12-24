@@ -90,8 +90,9 @@ test("an attach refuses what is not a device and its queue, and a canvas it can'
   assert.equal(await glue.device_attach_web(7, undefined, undefined), Status.BadArgument);
   assert.equal(await glue.device_attach_web(device, { label: "another queue" }, undefined), Status.BadArgument);
   assert.equal(await glue.device_attach_web(device, undefined, undefined), Status.BadArgument);
-  // the surface on a canvas is task P8's
-  assert.equal(await glue.device_attach_web(device, device.queue, { width: 1, height: 1 }), Status.NotImplemented);
+  // what is not a canvas: an object that looks like one, a number
+  assert.equal(await glue.device_attach_web(device, device.queue, { width: 1, height: 1, getContext: () => ({}) }), Status.BadArgument);
+  assert.equal(await glue.device_attach_web(device, device.queue, 7), Status.BadArgument);
   assert.equal(gpu.adapterRequests, 0);
   assert.equal(wasm.execute(), Status.NoDevice);
   assert.equal(glue.seam_texture_import(0, new GPUTexture(), 0), Status.NoDevice);
@@ -206,6 +207,96 @@ test("an attach that finishes after the core was disposed attaches nothing", asy
   assert.equal(await pending, Status.NotInitialised);
   assert.equal(wasm.core_init(0, 0), Status.Ok);
   assert.equal(glue.seam_texture_import(0, new GPUTexture(), 0), Status.NoDevice);
+  wasm.core_dispose();
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A canvas (proof task P8). The module makes the device's surface on the canvas's `webgpu` context; nothing in the
+// module configures it or draws to it yet, so what is checked is which canvas is asked for which context, and that a
+// frame with nothing acquired presents nothing. Drawing and presenting on a real device is the worker proof page's
+// (spikes/render-core/worker/).
+
+/**
+ * What both kinds of canvas have: the contexts asked for, and one `webgpu` context that counts what it is asked.
+ * wgpu makes a 1 x 1 `OffscreenCanvas` of its own at every attach, to learn whether the browser can configure a
+ * canvas as `rgba16float` (it configures that one and unconfigures it); the canvases below are the host's.
+ */
+function canvasStandIn(self, width = 300, height = 150) {
+  self.width = width;
+  self.height = height;
+  self.asked = [];
+  // a canvas that already has a context of another kind answers null
+  self.taken = false;
+  self.context = {
+    configured: 0,
+    textures: 0,
+    configure: () => self.context.configured++,
+    unconfigure: () => {},
+    getCurrentTexture: () => (self.context.textures++, new GPUTexture()),
+  };
+  self.getContext = (kind) => (self.asked.push(kind), self.taken ? null : self.context);
+}
+globalThis.OffscreenCanvas = class OffscreenCanvas {
+  constructor(width, height) {
+    canvasStandIn(this, width, height);
+  }
+};
+globalThis.HTMLCanvasElement = class HTMLCanvasElement {
+  constructor() {
+    canvasStandIn(this);
+  }
+};
+
+test("an attach with a canvas makes the device's surface on the canvas's webgpu context, and leaves it unconfigured", async () => {
+  assert.equal(wasm.core_init(0, 0), Status.Ok);
+  const gpu = page(new StandInGpu());
+  for (const canvas of [new OffscreenCanvas(300, 150), new HTMLCanvasElement()]) {
+    const device = standInDevice();
+    assert.equal(await glue.device_attach_web(device, device.queue, canvas), Status.Ok, canvas.constructor.name);
+    assert.deepEqual(canvas.asked, ["webgpu"]);
+    // the host says the size it draws at; until it does the canvas is as the page made it
+    assert.equal(canvas.context.configured, 0);
+    assert.deepEqual([canvas.width, canvas.height], [300, 150]);
+  }
+  assert.equal(gpu.adapterRequests, 0);
+  assert.equal(Object.hasOwn(gpu, "requestAdapter"), false);
+});
+
+test("a frame that drew nothing to the surface takes no texture from the canvas", async () => {
+  page(new StandInGpu());
+  const device = standInDevice();
+  const canvas = new OffscreenCanvas(300, 150);
+  assert.equal(await glue.device_attach_web(device, device.queue, canvas), Status.Ok);
+  wasm.execute();
+  wasm.execute();
+  assert.equal(canvas.context.textures, 0);
+  assert.equal(canvas.context.configured, 0);
+});
+
+test("the replacement of a lost device takes the same canvas", async () => {
+  page(new StandInGpu());
+  const device = standInDevice();
+  const canvas = new OffscreenCanvas(300, 150);
+  assert.equal(await glue.device_attach_web(device, device.queue, canvas), Status.Ok);
+  device.lose();
+  await settled();
+  assert.equal(wasm.execute(), Status.NoDevice);
+  const replacement = standInDevice();
+  assert.equal(await glue.device_attach_web(replacement, replacement.queue, canvas), Status.Ok);
+  assert.deepEqual(canvas.asked, ["webgpu", "webgpu"]);
+  assert.notEqual(wasm.execute(), Status.NoDevice);
+});
+
+test("a canvas that already has a context of another kind is a device failure, and no device is attached", async () => {
+  wasm.core_dispose();
+  assert.equal(wasm.core_init(0, 0), Status.Ok);
+  page(new StandInGpu());
+  const device = standInDevice();
+  const canvas = new OffscreenCanvas(300, 150);
+  canvas.taken = true;
+  assert.equal(await glue.device_attach_web(device, device.queue, canvas), Status.Device);
+  assert.deepEqual(canvas.asked, ["webgpu"]);
+  assert.equal(wasm.execute(), Status.NoDevice);
   wasm.core_dispose();
 });
 
