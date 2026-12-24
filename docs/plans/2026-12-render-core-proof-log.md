@@ -886,3 +886,57 @@ to replace it and then costs 2.4 ms more in draw encoding. Three defects, none o
 And the caster table for the virtual shadow maps is 1.5 ms of TypeScript that the caster feed (P4c's second half)
 is meant to take. **Next:** a fix task for 1 to 3 (P5b) and the caster feed, then the reading again.
 
+### The quiet reruns owed (coordinator, 2026-12-24, no agent running, commit `0490877f8`)
+
+**Culling (P4a's stop rule, 1.3 times), for the record** (`cull.bench.ts`, three runs within 3 % of each other; times
+the TypeScript's):
+
+| | SIMD | scalar |
+|---|---|---|
+| The cull, 1 view | 5.5 to 8.0 | 1.8 to 2.4 |
+| The cull, 5 views | 9.9 to 11.2 | 3.2 to 3.4 |
+| The bounds, 10 % to 100 % of rows moved | 2.4 to 5.1 | 1.2 to 2.3 |
+| The bounds, 1 % moved (2 to 30 µs in all) | 1.0 to 3.0 | 0.7 to 1.9 |
+| Both stages against the wall time of `plan` | 2.5 to 10.8 | 1.29 to 3.3 |
+
+**Met with SIMD everywhere it matters. Scalar is at the line in one cell** (10,000 rows, 1 view, all moved: 1.29
+to 1.30) and under it for the bounds of a few hundred moved rows, where the whole cost is microseconds. Zero rows
+TypeScript keeps that the core culled; scalar and SIMD wrote the same bits.
+
+**Write time (P3's stop rule, 1.5 times), both measures** (`meshWriter.bench.ts`, three runs):
+the writer's call against an in-place write **0.67 to 0.90** (the writer is the faster); the adapter's whole path
+(the hook at the move, then the replay in the write window) against an in-place write **1.36 to 2.58** (11 of 18
+cells over 1.5; 23 to 55 ns a row against 13 to 29). The wider measure does not hold on a quiet machine either.
+The owner's item stands as written, with these figures.
+
+**Batching's stage** (`batch.bench.ts`, 20,000 rows, SIMD / scalar, µs): 2 passes: nothing new 23 / 31 (plan 69 /
+179); crossfades only 268 / 282; 1 % moved 270 + 33 / 284 + 32; all moved 385 + 130 / 400 + 215 (plan 810 / 1,150).
+5 passes: nothing new 88 / 106; crossfades only 760 / 825 (plan 930 / 1,310); all moved 950 + 350 / 1,010 + 500
+(plan 1,700 / 2,350). **A frame in which any view input changed walks every row of every pass: 7.6 ns a row a
+pass**, which is the 1.5 ms `plan` of the first reading on Night City, where the camera always moves.
+
+**P5's own bench in a test engine** (`batchFeedScene.bench.ts`, 20,000 renderers, a view and the casters,
+`prepareViews` ms, off / on): nothing moved 0.26 / 0.52; 1 % moved 0.71 / 0.98; all moved 3.56 / 1.95. Of the
+on arm with nothing moved, 0.33 is the TypeScript walk that stays.
+
+**The packet (P8 part B's acceptance, 0.3 ms at 10,000 changed rows), idle** (`run.mjs --only-packets --packets
+600`, 3,000 frames a row, ms; Tauri / Edge):
+
+| | p50 | p99 | max |
+|---|---|---|---|
+| The packet (pack, copy out, post), 10,000 rows in order | 0.150 / 0.140 | 0.370 / 0.390 | 0.560 / 0.525 |
+| of it: pack | 0.085 / 0.080 | 0.170 / 0.190 | 0.430 / 0.415 |
+| of it: copy out | 0.020 / 0.020 | 0.075 / 0.080 | 0.245 / 0.280 |
+| of it: post | 0.045 / 0.040 | 0.170 / 0.160 | 0.320 / 0.335 |
+| The packet, 10,000 rows shuffled | 0.145 / 0.140 | 0.520 / 0.490 | 0.620 / 0.620 |
+| The packet, 1,000 rows | 0.060 / 0.065 | 0.240 / 0.230 | 0.410 / 0.560 |
+| The packet, 100,000 rows | 0.665 / 0.665 | 1.740 / 1.670 | 2.010 / 2.125 |
+| The writes themselves, 10,000 rows | 0.180 / 0.180 | 0.250 / 0.255 | 0.440 / 0.635 |
+| The worker: apply, 10,000 rows | 0.100 / 0.100 | 0.160 / 0.160 | 0.300 / 0.250 |
+| Shared memory instead (writes and post), 10,000 rows | 0.200 / 0.200 | 0.320 / 0.315 | 0.490 / 0.660 |
+
+**0.3 ms holds at the median with half to spare and not at p99 (0.37 to 0.39 ms), on the idle machine too.** The
+p99 is in all three parts, the post's alone being 0.17. Every checksum matched (1,975 checks a host), no packet
+refused, no frame skipped. Against shared memory the packet costs the page 0.13 ms more at the median for 10,000
+rows (0.33 against 0.20 with the writes).
+
