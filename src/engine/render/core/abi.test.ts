@@ -106,7 +106,7 @@ describe("the generated layout", () => {
   it("carries what ABI revision 3 added for the cascade pass, after what revision 2 had (rulings R48 to R51)", () => {
     // The cascade view's new column is its last; the ones before it kept their index.
     expect(CASCADE_VIEW.columns.at(-1)?.name).toBe("lightDir");
-    expect(CASCADE_VIEW.index.lightDir).toBe(CASCADE_VIEW.index.maxZ + 1);
+    expect(CASCADE_VIEW.column.lightDir).toBe(CASCADE_VIEW.column.maxZ + 1);
     expect(CASCADE_VIEW.columns.at(-1)).toMatchObject({ scalar: "f32", lanes: 4, writer: "ts" });
     // The summary's new field follows the six stage timers.
     expect(Object.keys(PLAN_SUMMARY.fields).at(-1)).toBe("passUs");
@@ -115,7 +115,7 @@ describe("the generated layout", () => {
     // New bits sit above the old ones.
     expect([CASCADE_FLAGS.CACHED, CASCADE_FLAGS.REVERSE_Z, CASCADE_FLAGS.DEPTH_CLAMP, CASCADE_FLAGS.FLIP_Y]).toEqual([1, 2, 4, 8]);
     expect([MATERIAL_FLAGS.CASTS, MATERIAL_FLAGS.ALPHA_CLAMP_U, MATERIAL_FLAGS.ALPHA_CLAMP_V, MATERIAL_FLAGS.ALPHA_NEAREST]).toEqual([8, 16, 32, 64]);
-    expect(Object.values(CASTER_KEY)).toEqual([1, 2, 4, 8, 16, 32, 64, 128]);
+    expect(Object.values(CASTER_KEY)).toEqual([1, 2, 4, 8, 16, 32, 64, 128, 256]);
     // The vertex layouts: 0 and 1 are what the mesh rows already wrote (no UV set, one).
     expect([MESH_VERTEX_LAYOUT_POSITION, MESH_VERTEX_LAYOUT_POSITION_UV, MESH_VERTEX_LAYOUT_POSITION_NORMAL, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV]).toEqual([0, 1, 2, 3]);
     expect([SEAM_CASCADES_BEFORE, SEAM_CASCADES_AFTER]).toEqual([0, 1]);

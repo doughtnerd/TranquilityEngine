@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x10dfa7e9;
+export const ABI_VERSION = 0xb127c2e8;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -495,9 +495,12 @@ export const SECTION_FLAGS = {
  * key for each draw.
  */
 export const CASTER_KEY = {
-  /** The mesh has normals and the cascade a normal bias: vertices move against their normal. */
+  /**
+   * The mesh's vertices have a normal (its `vertex_layout`): where the cascade has a normal bias they move
+   * against it.
+   */
   NORMAL: 0x1,
-  /** The mesh has a UV set (read only with `CUTOUT`). */
+  /** The mesh's vertices have a UV set (its `vertex_layout`), read only with `CUTOUT`. */
   UV: 0x2,
   /** The cascade's `DEPTH_CLAMP`: the fragment stage writes the depth. */
   CLAMP: 0x4,
@@ -508,12 +511,17 @@ export const CASTER_KEY = {
   /** Back faces are drawn too (the material's `DOUBLE_SIDED`). */
   DOUBLE_SIDED: 0x20,
   /**
-   * The draw takes the instances whose matrix mirrors (a negative determinant), with the winding turned;
-   * clear: the others. Not with `DOUBLE_SIDED`, which takes both.
+   * The draw is of instances whose matrix mirrors (a negative determinant): the winding is turned. Not with
+   * `DOUBLE_SIDED`, which culls nothing.
    */
   MIRRORED: 0x40,
   /** The cascade's `FLIP_Y`. */
   FLIP_Y: 0x80,
+  /**
+   * The range holds instances of both handednesses and is drawn twice: this draw takes only its own
+   * (`MIRRORED` says which) and leaves the others out in the vertex stage.
+   */
+  SPLIT: 0x100,
 } as const;
 
 /**
