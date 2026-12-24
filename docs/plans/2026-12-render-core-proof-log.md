@@ -27,6 +27,11 @@ Quoted where a brief must state them as requirements.
 - **2026-12-23, the moved code's time:** asked whether to add a frame stat under a new record, the owner answered
   "Yes, add the frame stat under record 0830". Done: `Graphics.frameStats.drawListsMs` (ADR 0830). The bench
   contract (seam S5) reads the moved code's time from it; the core's own stage times stay internal.
+- **2026-12-24, unattended:** "Build through the night. I'll check in tomorrow". So: the build carries on without
+  asking; choices follow the design and are numbered in
+  [the decisions file](2026-12-render-core-proof-decisions.md), each with how to undo it. A stop rule of the plan
+  (P3's write time, P4a's speed-up) still stops that track for the owner; the tracks that do not depend on it go on.
+  No new dependency and no public API without the owner; nothing is pushed.
 
 ## Gates
 

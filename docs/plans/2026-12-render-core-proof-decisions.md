@@ -1,0 +1,28 @@
+# Render core proof: decisions made while you were away
+
+For the owner. Newest state first; each entry says what was chosen, why, and how to undo it. The build's full record is
+[the log](2026-12-render-core-proof-log.md); what is merged is in
+[the status document](../architecture/implementation-status.md) (rows 0827 to 0830).
+
+## Needs you
+
+- **`npm run build` fails on master, before this work:** its last step, the engine library's type declarations, gives
+  641 errors in four Babylon UI files (`uiDrawnControl.ts`, `uiControls.ts`, `uiCanvasControl.ts`,
+  `uiTextBlock.ts`). Checked on `origin/master` in a scratch checkout: the same errors. Left alone: it is outside
+  this build. Typecheck, the player and the editor build.
+- **After this branch reaches your checkout:** delete `node_modules/@babylonjs/core` and run `npm install` once. The
+  Babylon patch changed, and the patch tool cannot apply it over the already-patched package.
+
+## Decisions
+
+1. **Rulings R38 to R45** (`docs/design/0827-render-core/rulings.md`), answering the second wave's review: the scene
+   module owns every table's memory; row tables and lists are told apart; one log a row table; frees take effect at
+   the start of `plan()`; the host re-acquires its views after every `frame_begin`. *Why:* the design's two
+   documents and the code's stub comments disagreed, and the scene-tables task cannot start on a disagreement.
+   *Undo:* a later ruling; nothing is built on them until ABI revision 1.
+2. **A cold pass before the measured passes of the bench** (`--cold`, default 1). *Why:* the A/A runs showed the
+   first pass's slow frames landing on one arm (p99 2 to 14 ms one-sided, p50 up to 0.3 ms). After it the paired p99
+   is centred. *Undo:* `--cold 0`.
+3. **The rustc wrapper remaps the standard library's sources** (`native/rustc-wrapper.mjs`). *Why:* this machine's
+   toolchain has `rust-src`, and the modules rebuilt this wave carried a home path. *Undo:* revert commit
+   `6d0917c34` and rebuild the animation and render core modules on a toolchain without the component.
