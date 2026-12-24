@@ -11,19 +11,238 @@
 //! rows' flags, which do not exist before that stage. The host writes its pass rows with kinds 0 and 1 before any of
 //! kind 2, so the range list stays sorted by pass. [`BatchOut`] is the contract between the two stages.
 //!
-//! **Stub (proof task P1).** Task P4b fills this folder. The signatures below are what `frame.rs` calls; they stay
-//! as they are.
+//! # The rules
+//!
+//! The lists hold what `prepareViews` (`meshes.ts`) gives `MeshBatches` for the same rows and view inputs. For a
+//! pass of view `v` and a row with visibility slot `s`, the inputs are `L = levels`, `H = hidden`, `O = fade_levels`,
+//! `f = fade` and `C = caster_levels` at entry `s` of the view's block; a row with no slot (`0xFFFFFFFF`), a slot
+//! past the block, and every row of a pass whose view has no block read `L = 0, H = 0, O = 255, f = 0, C = 0`. A
+//! level past a row's eight reads its last. **A batch row of 0, or one the batch table does not have, lists nothing.**
+//!
+//! 1. **A view pass** (kind 0) takes a row that is `live` and `visible` and whose `layer_mask` meets the pass's.
+//!    Write `bL` for `level_batch[L]` (none when `L` is 255) and `bO` for `level_batch[O]` (none when `O` is 255 or
+//!    `f` is 0).
+//!    - **Not seen** (`H != 0`): one instance in `bL`, without a fade, when the pass has no `seen_only` and `bL` is
+//!      `gpu_culled`; else nothing.
+//!    - **Seen, steady** (`f = 0`, or `bL = bO`): one instance in `bL`, without a fade.
+//!    - **Seen, fading** (`f != 0` and `bL != bO`; either may be none, which is a fade from or to a culled level):
+//!      when the row has `fade` and each of the two that exists has a `fade_batch`, one instance in `fade_batch` of
+//!      `bL` with `inst_fade = f` and one in `fade_batch` of `bO` with `g = max(-f, 0)`; otherwise one instance,
+//!      without a fade, in `bO` while `g < 0.5` and in `bL` from then on. Two views that fade the same row each list
+//!      it with their own `f`.
+//!    - **Clusters.** In a pass with `clusters`, a seen `clustered` row is left out whole, both copies of a fade
+//!      included, unless the batch of the level it shows (`bL`, or `bO` when `L` is 255) is an `impostor` or none.
+//! 2. **The casters pass** (kind 1) takes a row that is `live`, `visible` and `cast_shadow` with `C != 255`; `H` and
+//!    the layers are not read. One instance in `caster_batch[C]`, without a fade; but while the pass's view fades the
+//!    row (`f != 0`, `L != 255`, `O != 255`, the row has `fade`, `caster_batch[L] != caster_batch[O]` and both have a
+//!    `fade_batch`), two: in `fade_batch` of `caster_batch[L]` with `f` and of `caster_batch[O]` with `max(-f, 0)`.
+//! 3. **Order.** The ranges are sorted by pass row, then by batch row. Inside a range the instances are in ascending
+//!    `sort_id`; instances with one `sort_id` are in ascending drawable row, and a row's incoming copy comes before
+//!    its outgoing one. The order is total, so it is the same whatever the sort.
+//!
+//! **Where this departs from the letter of section 3.2**, each time to what `MeshBatches` lists: a fade from a
+//! culled level (`O = 255`, `f != 0`) lists the incoming copy in the fading twin with `f`, and a fade to one
+//! (`L = 255`, `f != 0`) lists the outgoing copy with `g`, where the section has a whole instance and nothing; the
+//! cluster rule is by row, not by instance; and the casters pass fades only while `L != 255`.
+//!
+//! **`vis_mask` is not read.** The section's rules are in terms of the view inputs, which are TypeScript's answer for
+//! the view (its frustum, its occlusion, its level of detail). The lists therefore do not depend on the core's cull,
+//! and ruling R47's allowance (the cull may keep a row TypeScript culls) does not reach them.
+//!
+//! # The streams
+//!
+//! One entry an instance, the ranges back to back in the lists' order: `inst_world` and `inst_prev` are the row's
+//! `world` and `prev_world`, `inst_row` its drawable row, `inst_fade` the fade value above for a range whose batch
+//! has `fade`, and `inst_st` vec4 0 of the row's `params` for a range whose batch has `lightmap`. `inst_fade` and
+//! `inst_st` are not written for any other range.
+//!
+//! # `changed`, and what a frame that changes nothing costs
+//!
+//! A range's `changed` flag (table 10's `flags`) says that the adapter must upload it: it is clear only when last
+//! frame had a range of the same pass row and batch row with the same instances in the same order, each with the
+//! same values in every stream. Batching keeps last frame's ranges and their instances (drawable row, copy,
+//! `sort_id` and fade value: 12 bytes an instance) in scratch and compares, so the first half is exact; for the
+//! values it reads the frame's logs: a range is changed when one of its rows moved this frame (`world` was written
+//! with a matrix that is not the one it had, which is its `prev_world`, R36) or in the last one (its `prev_world`
+//! caught up at `frame_begin`), or had `params` written, or when its batch row was written. A table read whole (a
+//! full resync, a log that overflowed) says nothing of what changed, so every range of such a frame is changed.
+//! One bit a drawable row holds "moved" between frames; they only spare uploads, so a row they have no room for
+//! reads as changed.
+//!
+//! - **A range that is not changed and starts where it did** is not written again: its entries of the streams still
+//!   hold it. Batching owns entries `0..BatchOut::instances` of the streams from one `plan` to the next; the casters
+//!   stage appends after them and the host only reads.
+//! - **A frame with nothing new** (no drawable or batch row written or freed in this frame or the last, the same
+//!   pass rows, and view inputs equal to last frame's, which batching keeps a copy of to compare) runs no walk, no
+//!   sort and no stream write: it compares the view inputs (8 bytes a slot a view), clears the `changed` flags the
+//!   last frame set, and publishes the same lists.
+//!
+//! # Capacities
+//!
+//! The lists are the scene's (R38): `Capacities.ranges` rows of table 10 and `Capacities.instances` entries of the
+//! streams. What does not fit is left out and counted ([`BatchOut::ranges_left_out`],
+//! [`BatchOut::instances_left_out`]), [`BatchOut::truncated`] is set, and nothing is written past either list's end:
+//! a pass lists no instance past the streams' room (the rows it reaches last are the ones left out), and a batch that
+//! has no row of table 10 left is left out whole.
+//!
+//! # Memory
+//!
+//! [`reserve`] grows the scratch from the capacities; [`run`] allocates nothing.
 
+use alloc::vec::Vec;
 use core::{ptr, slice};
 
-use render_abi::Status;
+use render_abi::{
+    tables::{batch_flags, range_flags},
+    Batch, Drawable, Instance, Pass, PassRange, Status, ViewInputs,
+};
 
-use crate::{Capacities, FrameContext};
+use crate::{Capacities, FrameContext, Stage};
 
-/// Batching's own state: the sort's scratch. The pass ranges (table 10) and the instance streams (table 13) are the
-/// scene's memory (R38): batching takes them from the scene as accessors and owns what it writes there.
+mod lists;
+mod streams;
+
+use lists::{Block, Columns, Listed, PassRow, Sink};
+
+/// The tables' ids.
+const DRAWABLES: u32 = 1;
+const BATCHES: u32 = 2;
+const RANGES: u32 = 10;
+const INSTANCES: u32 = 13;
+
+/// The kinds of pass batching builds.
+const KIND_VIEW: u8 = 0;
+const KIND_CASTERS: u8 = 1;
+
+/// The mask bit of the dirty group a write of the drawable's column `column` sets.
+const fn group_of(column: usize) -> u8 {
+    let groups = Drawable::DESC.groups;
+    let Some(group) = Drawable::DESC.columns[column].group else {
+        panic!("the column has no dirty group")
+    };
+    let mut bit = 0;
+    while bit < groups.len() {
+        let (a, b) = (groups[bit].as_bytes(), group.as_bytes());
+        let mut same = a.len() == b.len();
+        let mut i = 0;
+        while same && i < a.len() {
+            same = a[i] == b[i];
+            i += 1;
+        }
+        if same {
+            return 1 << bit;
+        }
+        bit += 1;
+    }
+    panic!("the column's dirty group is not declared")
+}
+
+/// The group whose write moves a row: `prev_world` follows it a frame later.
+const MOVES: u8 = group_of(Drawable::world.index());
+/// The group whose write changes a row's parameters, the lightmap rectangle among them.
+const PARAMS: u8 = group_of(Drawable::params.index());
+
+/// `marks`, by batch row. Bit 0 is the walk's ([`Sink::marks`]): a listed row of the batch has new values.
+const ROW_VALUES: u8 = 1;
+/// The batch row was written this frame: its flags may say other streams.
+const BATCH_WRITTEN: u8 = 2;
+
+/// A scratch range's private flag: the streams step writes the range. Never published.
+const WRITE: u16 = 0x8000;
+
+/// `counts`, by batch row, while a pass's instances are placed: the batch has no range (table 10 was full).
+const NO_RANGE: u32 = u32::MAX;
+
+/// One instance of a range, in the range's order: 12 bytes. What `changed` compares with last frame's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(C)]
+struct Placed {
+    sort_id: u32,
+    /// The drawable row times two, plus [`lists::OUTGOING`].
+    row: u32,
+    /// The instance's fade value, as its bits.
+    fade: u32,
+}
+
+impl Placed {
+    /// The instance's drawable row.
+    #[inline]
+    fn row(&self) -> u32 {
+        self.row >> 1
+    }
+}
+
+/// One range as batching keeps it: table 10's row, with [`WRITE`] among the flags.
+#[derive(Clone, Copy, Debug, Default)]
+struct Range {
+    pass: u16,
+    flags: u16,
+    batch: u32,
+    first: u32,
+    count: u32,
+}
+
+/// What the lists were built for, beside the rows: when it differs, last frame's lists do not stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Shape {
+    passes: u32,
+    views: u32,
+    vis_slots: u32,
+    rows: u32,
+    batches: u32,
+    range_room: u32,
+    instance_room: u32,
+}
+
+/// Last frame's view inputs, to tell a frame whose inputs are the same.
 #[derive(Debug, Default)]
-pub struct BatchState {}
+struct InputsCopy {
+    levels: Vec<u8>,
+    hidden: Vec<u8>,
+    fade_levels: Vec<u8>,
+    caster_levels: Vec<u8>,
+    /// `fade`, as its bits.
+    fade: Vec<u32>,
+}
+
+/// Batching's own state: the sort's scratch, and what it keeps of the last frame to tell what changed. The pass
+/// ranges (table 10) and the instance streams (table 13) are the scene's memory (R38): batching takes them from the
+/// scene as accessors and owns what it writes there.
+#[derive(Debug, Default)]
+pub struct BatchState {
+    /// One span a pass row: what [`BatchOut`] names.
+    spans: Vec<PassSpan>,
+    /// One pass's instances as its walk lists them; as long as the streams.
+    listed: Vec<Listed>,
+    /// Every pass's instances in the streams' order, this frame's and last frame's; each as long as the streams.
+    placed: [Vec<Placed>; 2],
+    /// The ranges, this frame's and last frame's; each as long as table 10.
+    ranges: [Vec<Range>; 2],
+    /// Which of the two is the last run's.
+    last: usize,
+    /// By batch row: a pass's count of instances, then where its next instance goes. All zero between passes.
+    counts: Vec<u32>,
+    /// By batch row: [`ROW_VALUES`] (zero between passes) and [`BATCH_WRITTEN`] (zero between frames).
+    marks: Vec<u8>,
+    /// One bit a drawable row: a value the streams copy changed since the last run.
+    dirty: Vec<u32>,
+    /// One bit a drawable row: `world` was written in the last run's frame.
+    moved: Vec<u32>,
+    /// Whether any bit of `moved` is set.
+    any_moved: bool,
+    /// The last run's view inputs and pass rows.
+    inputs: InputsCopy,
+    passes: Vec<PassRow>,
+    /// The last run: whether there was one, what it was built for, and what it published.
+    ran: bool,
+    shape: Shape,
+    out_ranges: u32,
+    out_instances: u32,
+    ranges_left_out: u32,
+    instances_left_out: u32,
+    /// Whether any published range has `changed` set.
+    any_changed: bool,
+}
 
 /// One pass's part of the pass ranges (table 10) and of the instance streams (table 13), by the pass's row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -52,8 +271,13 @@ pub struct BatchOut {
     pub ranges: u32,
     /// Entries `0..instances` of the instance streams are this frame's, for the same passes.
     pub instances: u32,
-    /// A list or a stream was full, and what did not fit was left out (counted in the diagnostics).
+    /// A list or a stream was full, and what did not fit was left out: [`Self::ranges_left_out`] and
+    /// [`Self::instances_left_out`] count it.
     pub truncated: bool,
+    /// Ranges that table 10 had no row for.
+    pub ranges_left_out: u32,
+    /// Instances that were left out: the streams had no entry for them, or their range had no row.
+    pub instances_left_out: u32,
     spans: *const PassSpan,
     passes: u32,
 }
@@ -64,6 +288,8 @@ impl Default for BatchOut {
             ranges: 0,
             instances: 0,
             truncated: false,
+            ranges_left_out: 0,
+            instances_left_out: 0,
             spans: ptr::null(),
             passes: 0,
         }
@@ -80,6 +306,8 @@ impl BatchOut {
             ranges,
             instances,
             truncated,
+            ranges_left_out: 0,
+            instances_left_out: 0,
             spans: spans.as_ptr(),
             passes: spans.len() as u32,
         }
@@ -96,11 +324,488 @@ impl BatchOut {
     }
 }
 
-/// Grows the scratch to `capacities`. The only place batching allocates in a frame; the scene's `reserve` sizes the
-/// ranges (`capacities.ranges` rows) and the streams (`capacities.instances`), R38 and R44.
-pub fn reserve(_state: &mut BatchState, _capacities: &Capacities) -> Status {
+/// Grows `scratch` to `len` entries, each `T::default()`. Never shrinks.
+fn grow<T: Clone + Default>(scratch: &mut Vec<T>, len: usize) -> Status {
+    if len > scratch.len() {
+        if scratch.try_reserve_exact(len - scratch.len()).is_err() {
+            return Status::MemoryRefused;
+        }
+        scratch.resize(len, T::default());
+    }
     Status::Ok
 }
 
+/// Grows the scratch to `capacities`. The only place batching allocates in a frame; the scene's `reserve` sizes the
+/// ranges (`capacities.ranges` rows) and the streams (`capacities.instances`), R38 and R44.
+pub fn reserve(state: &mut BatchState, capacities: &Capacities) -> Status {
+    let instances = capacities.instances as usize;
+    let ranges = capacities.ranges as usize;
+    let batches = capacities.batches as usize;
+    let bits = (capacities.drawables as usize).div_ceil(32);
+    let Some(slots) = (capacities.views as usize).checked_mul(capacities.vis_slots as usize) else {
+        return Status::MemoryRefused;
+    };
+    let grown = [
+        grow(&mut state.spans, capacities.passes as usize),
+        grow(&mut state.passes, capacities.passes as usize),
+        grow(&mut state.listed, instances),
+        grow(&mut state.placed[0], instances),
+        grow(&mut state.placed[1], instances),
+        grow(&mut state.ranges[0], ranges),
+        grow(&mut state.ranges[1], ranges),
+        grow(&mut state.counts, batches),
+        grow(&mut state.marks, batches),
+        grow(&mut state.inputs.levels, slots),
+        grow(&mut state.inputs.hidden, slots),
+        grow(&mut state.inputs.fade_levels, slots),
+        grow(&mut state.inputs.caster_levels, slots),
+        grow(&mut state.inputs.fade, slots),
+    ];
+    if !grown.iter().all(|status| status.is_ok()) {
+        return Status::MemoryRefused;
+    }
+    // The rows' bits only spare uploads, so a refusal of theirs does not refuse the frame: a row past the bits reads
+    // as changed, its ranges are uploaded every frame, and the next `frame_begin` asks again. (The frame after a
+    // refused one must fit without more memory when the tables already do: the drawable table may have grown in the
+    // refused frame, before this reserve was reached.)
+    if grow(&mut state.dirty, bits).is_ok() {
+        let _ = grow(&mut state.moved, bits);
+    }
+    Status::Ok
+}
+
+/// Whether two matrices are the same bits.
+#[inline]
+fn same_bits(a: &[f32; 16], b: &[f32; 16]) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
+}
+
+/// Copies `now` over `kept` when they differ. Returns whether they were the same.
+#[inline]
+fn same_or_copy(kept: &mut [u8], now: &[u8]) -> bool {
+    if kept == now {
+        return true;
+    }
+    kept.copy_from_slice(now);
+    false
+}
+
 /// Every pass's lists, then the streams. Allocates nothing.
-pub fn run(_state: &mut BatchState, _frame: &mut FrameContext) {}
+pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
+    let started = frame.now_micros();
+    let scene = frame.scene;
+    let drawables = scene.drawables();
+    let batches = scene.batches();
+    let pass_table = scene.passes();
+    let input_table = scene.view_inputs();
+
+    // How far each table goes this frame.
+    let rows = (frame.cull.rows as usize).min(drawables.capacity() as usize);
+    let batch_rows = (batches.capacity() as usize).min(state.counts.len());
+    let pass_count = (frame.settings.pass_count as usize)
+        .min(pass_table.capacity() as usize)
+        .min(state.spans.len());
+    let vis_slots = frame.capacities.vis_slots as usize;
+    let view_count = (frame.settings.view_count as usize)
+        .min(
+            (input_table.capacity() as usize)
+                .checked_div(vis_slots)
+                .unwrap_or(0),
+        )
+        .min(
+            state
+                .inputs
+                .levels
+                .len()
+                .checked_div(vis_slots)
+                .unwrap_or(0),
+        );
+    let range_room = (scene.rows(RANGES) as usize).min(state.ranges[0].len());
+    let instance_room = (scene.rows(INSTANCES) as usize).min(state.listed.len());
+    let shape = Shape {
+        passes: pass_count as u32,
+        views: view_count as u32,
+        vis_slots: vis_slots as u32,
+        rows: rows as u32,
+        batches: batch_rows as u32,
+        range_room: range_room as u32,
+        instance_room: instance_room as u32,
+    };
+
+    // SAFETY (every slice of a column below): made between the scene's `run` and the next `frame_begin`, each
+    // column's row type is the layout's, the lists' columns are batching's to write and each has one slice, and the
+    // host does not write inside a call into the core.
+    let (kinds, whiches, pass_flags, pass_views, layers_lo, layers_hi) = unsafe {
+        (
+            pass_table.column(Pass::kind),
+            pass_table.column(Pass::which),
+            pass_table.column(Pass::flags),
+            pass_table.column(Pass::view),
+            pass_table.column(Pass::layer_mask_lo),
+            pass_table.column(Pass::layer_mask_hi),
+        )
+    };
+    let (levels, hidden, fade_levels, caster_levels, fade) = unsafe {
+        (
+            input_table.column(ViewInputs::levels),
+            input_table.column(ViewInputs::hidden),
+            input_table.column(ViewInputs::fade_levels),
+            input_table.column(ViewInputs::caster_levels),
+            input_table.column(ViewInputs::fade),
+        )
+    };
+
+    // 1. Is anything new? The pass rows and the view inputs against last frame's, which are kept as they are read.
+    let mut same = state.ran && shape == state.shape;
+    for (pass, kept) in state.passes[..pass_count].iter_mut().enumerate() {
+        let row = PassRow {
+            kind: kinds[pass],
+            which: whiches[pass],
+            flags: pass_flags[pass],
+            view: pass_views[pass],
+            layers: u32::from(layers_lo[pass]) | u32::from(layers_hi[pass]) << 16,
+        };
+        same &= *kept == row;
+        *kept = row;
+    }
+    let slots = view_count * vis_slots;
+    same &= same_or_copy(&mut state.inputs.levels[..slots], &levels[..slots]);
+    same &= same_or_copy(&mut state.inputs.hidden[..slots], &hidden[..slots]);
+    same &= same_or_copy(
+        &mut state.inputs.fade_levels[..slots],
+        &fade_levels[..slots],
+    );
+    same &= same_or_copy(
+        &mut state.inputs.caster_levels[..slots],
+        &caster_levels[..slots],
+    );
+    let mut same_fades = true;
+    for (kept, now) in state.inputs.fade[..slots].iter_mut().zip(&fade[..slots]) {
+        same_fades &= *kept == now.to_bits();
+        *kept = now.to_bits();
+    }
+    same &= same_fades;
+
+    let written = scene.written(DRAWABLES);
+    let batches_written = scene.written(BATCHES);
+    // SAFETY: read inside the `plan` that published them.
+    let (written_rows, written_masks, batch_rows_written) =
+        unsafe { (written.rows(), written.masks(), batches_written.rows()) };
+    let quiet = |written: &crate::scene::Written| {
+        // SAFETY: as above.
+        written.count() == 0 && !written.whole && unsafe { written.freed() }.is_empty()
+    };
+    same &= quiet(&written) && quiet(&batches_written) && !state.any_moved;
+
+    if same {
+        // Nothing new: last frame's lists and streams stand, and no range is changed.
+        if state.any_changed {
+            if let Some(table) = scene.pass_ranges(state.out_ranges) {
+                // SAFETY: as above; the rows are the ones the last run wrote.
+                for flags in unsafe { table.column_mut(PassRange::flags) } {
+                    *flags &= !range_flags::CHANGED;
+                }
+            }
+            for range in &mut state.ranges[state.last][..state.out_ranges as usize] {
+                range.flags = 0;
+            }
+            state.any_changed = false;
+        }
+        frame.stage_end(Stage::Lists, started);
+        publish(state, frame, pass_count);
+        return;
+    }
+
+    // 2. The rows whose streams' values changed since the last run: `world` written last frame (`prev_world` has
+    //    caught up), and `world` or `params` written in this one.
+    core::mem::swap(&mut state.dirty, &mut state.moved);
+    state.moved.fill(0);
+    state.any_moved = false;
+    // SAFETY: as above.
+    let (world, prev_world) = unsafe {
+        (
+            drawables.column(Drawable::world),
+            drawables.column(Drawable::prev_world),
+        )
+    };
+    for (&row, &mask) in written_rows.iter().zip(written_masks) {
+        let (word, bit) = ((row >> 5) as usize, 1u32 << (row & 31));
+        // `prev_world` is the matrix the row had last frame (R36), so a row written with the matrix it had did not
+        // move: its entries of the streams are the same, in this frame and in the next
+        let moved = mask & MOVES != 0
+            && match (world.get(row as usize), prev_world.get(row as usize)) {
+                (Some(now), Some(before)) => !same_bits(now, before),
+                _ => true,
+            };
+        if moved || mask & PARAMS != 0 {
+            if let Some(word) = state.dirty.get_mut(word) {
+                *word |= bit;
+            }
+        }
+        if moved {
+            state.any_moved = true;
+            if let Some(word) = state.moved.get_mut(word) {
+                *word |= bit;
+            }
+        }
+    }
+    for &row in batch_rows_written {
+        if let Some(mark) = state.marks.get_mut(row as usize) {
+            *mark |= BATCH_WRITTEN;
+        }
+    }
+
+    // 3. The lists: each pass's walk, its ranges by batch row, each range's instances in order, and what changed.
+    // SAFETY: as above.
+    let columns = unsafe {
+        Columns {
+            flags: &drawables.column(Drawable::flags)[..rows],
+            layer_mask: &drawables.column(Drawable::layer_mask)[..rows],
+            vis_slot: &drawables.column(Drawable::vis_slot)[..rows],
+            sort_id: &drawables.column(Drawable::sort_id)[..rows],
+            level_batch: &drawables.column(Drawable::level_batch)[..rows],
+            caster_batch: &drawables.column(Drawable::caster_batch)[..rows],
+            batch_flags: &batches.column(Batch::flags)[..batch_rows],
+            fade_batch: &batches.column(Batch::fade_batch)[..batch_rows],
+        }
+    };
+    let range_table = scene.pass_ranges(range_room as u32);
+    let now = state.last ^ 1;
+    let [ranges_a, ranges_b] = &mut state.ranges;
+    let [placed_a, placed_b] = &mut state.placed;
+    let (ranges, ranges_before, placed, placed_before) = if now == 0 {
+        (ranges_a, &*ranges_b, placed_a, &*placed_b)
+    } else {
+        (ranges_b, &*ranges_a, placed_b, &*placed_a)
+    };
+    // A table read whole (a full resync, or a log that overflowed) says nothing of what changed: every range is new.
+    let ranges_before = if state.ran && !written.whole && !batches_written.whole {
+        &ranges_before[..state.out_ranges as usize]
+    } else {
+        &[]
+    };
+    let counts = &mut state.counts[..batch_rows];
+    let marks = &mut state.marks[..batch_rows];
+
+    let (mut range_count, mut instance_count) = (0usize, 0usize);
+    let (mut ranges_left_out, mut instances_left_out) = (0u32, 0u32);
+    // last frame's ranges are in the same order, so one walk of them finds each of this frame's
+    let mut before = 0usize;
+    let mut any_changed = false;
+    for pass in 0..pass_count {
+        let row = state.passes[pass];
+        let span = PassSpan {
+            first_range: range_count as u32,
+            ranges: 0,
+            first_instance: instance_count as u32,
+            instances: 0,
+        };
+        state.spans[pass] = span;
+        if row.kind != KIND_VIEW && row.kind != KIND_CASTERS {
+            continue;
+        }
+        // The view's block of the inputs; a view without one gives every row the inputs of a row without a slot.
+        let view = row.view as usize;
+        let block = if view < view_count {
+            let at = view * vis_slots..(view + 1) * vis_slots;
+            Block {
+                levels: &levels[at.clone()],
+                hidden: &hidden[at.clone()],
+                fade_levels: &fade_levels[at.clone()],
+                caster_levels: &caster_levels[at.clone()],
+                fade: &fade[at],
+            }
+        } else {
+            Block::default()
+        };
+        let mut sink = Sink {
+            listed: &mut state.listed[..instance_room - instance_count],
+            len: 0,
+            left_out: 0,
+            counts,
+            marks,
+            dirty: &state.dirty,
+            low: u32::MAX,
+            high: 0,
+        };
+        if row.kind == KIND_VIEW {
+            lists::view_pass(&columns, &block, &row, &mut sink);
+        } else {
+            lists::casters_pass(&columns, &block, &mut sink);
+        }
+        let (listed, low, high) = (sink.len, sink.low as usize, sink.high as usize);
+        instances_left_out += sink.left_out;
+        if listed == 0 {
+            continue;
+        }
+
+        // The pass's ranges, by batch row; each batch's count becomes where its next instance goes.
+        let first_range = range_count;
+        let mut at = instance_count;
+        for batch in low..=high {
+            let count = counts[batch];
+            if count == 0 {
+                continue;
+            }
+            if range_count == range_room {
+                ranges_left_out += 1;
+                instances_left_out += count;
+                counts[batch] = NO_RANGE;
+                continue;
+            }
+            ranges[range_count] = Range {
+                pass: pass as u16,
+                flags: u16::from(marks[batch] != 0),
+                batch: batch as u32,
+                first: at as u32,
+                count,
+            };
+            range_count += 1;
+            counts[batch] = at as u32;
+            at += count as usize;
+        }
+        // Each instance to its range, in the order the walk listed it: ascending drawable row.
+        for listed in &state.listed[..listed] {
+            let next = &mut counts[listed.batch as usize];
+            if *next != NO_RANGE {
+                placed[*next as usize] = Placed {
+                    sort_id: listed.sort_id,
+                    row: listed.row,
+                    fade: listed.fade,
+                };
+                *next += 1;
+            }
+        }
+        for batch in low..=high {
+            counts[batch] = 0;
+            marks[batch] &= !ROW_VALUES;
+        }
+        instance_count = at;
+
+        // Each range in its order, then against last frame's.
+        for range in &mut ranges[first_range..range_count] {
+            let (first, count) = (range.first as usize, range.count as usize);
+            let instances = &mut placed[first..first + count];
+            // rows are made in the order `sort_id` counts, so a range is seldom out of order
+            if !instances.is_sorted() {
+                instances.sort_unstable();
+            }
+            let key = (range.pass, range.batch);
+            while before < ranges_before.len()
+                && (ranges_before[before].pass, ranges_before[before].batch) < key
+            {
+                before += 1;
+            }
+            let (mut changed, mut write) = (true, true);
+            if let Some(was) = ranges_before.get(before) {
+                if (was.pass, was.batch) == key && was.count == range.count {
+                    let was_first = was.first as usize;
+                    changed = range.flags != 0
+                        || instances[..] != placed_before[was_first..was_first + count];
+                    write = changed || was_first != first;
+                }
+            }
+            any_changed |= changed;
+            range.flags = if changed { range_flags::CHANGED } else { 0 };
+            if write {
+                range.flags |= WRITE;
+            }
+        }
+        state.spans[pass].ranges = (range_count - first_range) as u32;
+        state.spans[pass].instances = instance_count as u32 - span.first_instance;
+    }
+    for &row in batch_rows_written {
+        if let Some(mark) = state.marks.get_mut(row as usize) {
+            *mark = 0;
+        }
+    }
+    // Table 10: the ranges as the host reads them.
+    if let Some(table) = range_table {
+        // SAFETY: as above; `range_count` is at most the rows the accessor holds.
+        let (passes, flags, batch, first, count) = unsafe {
+            (
+                table.column_mut(PassRange::pass),
+                table.column_mut(PassRange::flags),
+                table.column_mut(PassRange::batch),
+                table.column_mut(PassRange::first),
+                table.column_mut(PassRange::count),
+            )
+        };
+        for (at, range) in ranges[..range_count].iter().enumerate() {
+            passes[at] = range.pass;
+            flags[at] = range.flags & !WRITE;
+            batch[at] = range.batch;
+            first[at] = range.first;
+            count[at] = range.count;
+        }
+    }
+    frame.stage_end(Stage::Lists, started);
+
+    // 4. The streams of the ranges that are new, changed or moved.
+    let started = frame.now_micros();
+    if let Some(table) = scene.instances(instance_room as u32) {
+        // SAFETY: as above.
+        let (source, mut out) = unsafe {
+            (
+                streams::Source {
+                    world: &drawables.column(Drawable::world)[..rows],
+                    prev_world: &drawables.column(Drawable::prev_world)[..rows],
+                    params: &drawables.column(Drawable::params)[..rows],
+                },
+                streams::Streams {
+                    world: table.column_mut(Instance::inst_world),
+                    prev: table.column_mut(Instance::inst_prev),
+                    fade: table.column_mut(Instance::inst_fade),
+                    st: table.column_mut(Instance::inst_st),
+                    row: table.column_mut(Instance::inst_row),
+                },
+            )
+        };
+        for range in &mut ranges[..range_count] {
+            if range.flags & WRITE == 0 {
+                continue;
+            }
+            range.flags &= !WRITE;
+            let (first, count) = (range.first as usize, range.count as usize);
+            let flags = columns.batch_flags[range.batch as usize];
+            streams::write(
+                &mut out,
+                &source,
+                &placed[first..first + count],
+                first,
+                flags & batch_flags::FADE != 0,
+                flags & batch_flags::LIGHTMAP != 0,
+            );
+        }
+    }
+    frame.stage_end(Stage::Streams, started);
+
+    state.last = now;
+    state.ran = true;
+    state.shape = shape;
+    state.out_ranges = range_count as u32;
+    state.out_instances = instance_count as u32;
+    state.ranges_left_out = ranges_left_out;
+    state.instances_left_out = instances_left_out;
+    state.any_changed = any_changed;
+    publish(state, frame, pass_count);
+}
+
+/// Publishes the run's lists: the summary's counts and [`BatchOut`].
+fn publish(state: &BatchState, frame: &mut FrameContext, pass_count: usize) {
+    frame.summary.range_count = state.out_ranges;
+    frame.summary.instance_count = state.out_instances;
+    let truncated = state.ranges_left_out != 0 || state.instances_left_out != 0;
+    // SAFETY: the spans are the state's scratch, which only `reserve` (in `frame_begin`) and `run` change.
+    let mut out = unsafe {
+        BatchOut::new(
+            state.out_ranges,
+            state.out_instances,
+            truncated,
+            &state.spans[..pass_count],
+        )
+    };
+    out.ranges_left_out = state.ranges_left_out;
+    out.instances_left_out = state.instances_left_out;
+    frame.batch = out;
+}
