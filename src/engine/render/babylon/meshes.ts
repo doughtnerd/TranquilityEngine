@@ -552,11 +552,13 @@ export class BabylonMeshes implements BabylonFeature {
   /**
    * ADR 0827, the proof's task P5: the feed that draws the thin renderers from the core's lists while
    * `Graphics.renderCore.extraction` is on (`coreBatchFeed.ts`), once its code is loaded; and whether the last
-   * `prepareViews` took the frame's lists from it (`listInCore`), so the thin renderers were not listed here.
+   * `prepareViews` took the frame's lists from it (`listInCore`), so the thin renderers were not listed here. The
+   * feed is offered for the scene the first time views are listed with the switch on (`dropCoreLists` takes it
+   * back): with the switch off nothing is offered.
    */
   private coreLists: CoreBatchFeed | null = null;
   private coreListed = false;
-  private readonly dropCoreLists: () => void;
+  private dropCoreLists: (() => void) | null = null;
   /** The frame as the core is told of it (`CoreHost.frame`), filled again each frame. */
   private readonly coreClock = { frame: 0, dt: 0, time: 0, origin: new Float64Array(3) };
 
@@ -566,9 +568,6 @@ export class BabylonMeshes implements BabylonFeature {
       this.coreViews = views;
     });
     this.batches = new MeshBatches(host.scene);
-    this.dropCoreLists = offerBatchFeed(host.scene, this.batches, (feed) => {
-      this.coreLists = feed;
-    });
     this.leaving = { batches: this.batches, occludable: true };
     this.clusters = ClusterDraws.create(host.scene, () => {}); // renderers move to it at the sync after it's ready
     this.crowds = CrowdDraws.create(host.scene, host.materials);
@@ -967,6 +966,7 @@ export class BabylonMeshes implements BabylonFeature {
    * written, or a view is tinted (a tinted view has no pass in the core).
    */
   private listInCore(views: readonly FeatureView[], casters: VisibilityResult | null, clusterViews: readonly boolean[], tinting: readonly boolean[] | null): boolean {
+    if (this.dropCoreLists === null) this.offerCoreLists();
     const feed = this.coreLists, viewRows = this.coreViews, world = this.world;
     if (feed === null || viewRows === null || world === null) return false;
     viewRows.record(views, casters, clusterViews, tinting);
@@ -979,6 +979,18 @@ export class BabylonMeshes implements BabylonFeature {
     clock.origin[2] = origin.z;
     // Every view's pass and the casters': a frame with a tinted view keeps the core's rows current and is listed here.
     return feed.frame(clock, tinting ? 0 : views.length + 1);
+  }
+
+  /**
+   * Offers the batch feed for this feature's scene, the first time views are listed with the switch on: before the
+   * renderer makes the core's host (it does after a frame's views are listed), so the host has the feed load its code
+   * with the rest; a host made earlier has it load itself. A method of its own: a function that makes a closure
+   * allocates for it each time it runs, and `listInCore` runs every frame.
+   */
+  private offerCoreLists(): void {
+    this.dropCoreLists = offerBatchFeed(this.host.scene, this.batches, (loaded) => {
+      this.coreLists = loaded;
+    });
   }
 
   /** The switch went off after frames the core listed: its sources draw nothing, and this feature lists again. */
@@ -1148,7 +1160,7 @@ export class BabylonMeshes implements BabylonFeature {
 
   dispose(): void {
     const world = this.world;
-    this.dropCoreLists();
+    this.dropCoreLists?.();
     this.dropCoreFeed();
     this.statics.dispose();
     if (world && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);

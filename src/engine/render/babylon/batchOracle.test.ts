@@ -29,6 +29,7 @@ import { loadMeshes, type ModelMesh } from "../../scene/models";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { DRAWABLE } from "../core/abi";
 import { CoreHost } from "../core/CoreHost";
+import type { CoreFeed } from "../core/feeds";
 import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/service";
 import type { VisibilityView } from "../visibility/types";
 import { makeView } from "../visibility/views";
@@ -212,8 +213,11 @@ describe("the render core's batch lists against MeshBatches' (ADR 0827, the proo
     core = new Map();
     // (the batch feed's part, as the adapter's own will be: it runs while the extraction switch is on)
     Graphics.renderCore.extraction = true;
-    offerCoreFeed(scene, { part: "extraction", prepare() {}, write() {}, apply: (host) => readCore(host), detach() {} });
-    host = await CoreHost.create(coreFeedsOf(scene));
+    const reader: CoreFeed = { part: "extraction", prepare() {}, write() {}, apply: (host) => readCore(host), detach() {} };
+    offerCoreFeed(scene, reader);
+    // Without the adapter's own batch feed (task P5, `coreBatchFeed.ts`), which would have the batches draw from the
+    // core's lists: here `MeshBatches` lists every frame itself, and the core's lists are held against its.
+    host = await CoreHost.create(coreFeedsOf(scene).filter((feed) => feed.part !== "extraction" || feed === reader));
     rows = coreMeshRowsOf(scene)!;
     viewRows = coreViewRowsOf(scene)!;
     service = (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;

@@ -27,7 +27,7 @@ import type { MeshBatches } from "./meshBatches";
 const offered = new WeakMap<object, CoreFeed[]>();
 const rows = new WeakMap<object, { meshes: CoreMeshRows; views: CoreViewRows }>();
 /** By scene: the number of the frame whose core frame the mesh feature ran itself ({@link coreFramePlanned}). */
-const planned = new WeakMap<object, number>();
+const planned = new WeakMap<object, { frame: number }>();
 
 /** The feeds offered for `scene`, in the order they were offered: the list itself, which a host of the scene runs. */
 export function coreFeedsOf(scene: object): readonly CoreFeed[] {
@@ -153,10 +153,12 @@ export function offerBatchFeed(scene: object, batches: MeshBatches, loaded: (fee
  * the views are listed, asks {@link coreFramePlannedAt} and leaves that frame alone.
  */
 export function coreFramePlanned(scene: object, frame: number): void {
-  planned.set(scene, frame);
+  const record = planned.get(scene);
+  if (record) record.frame = frame;
+  else planned.set(scene, { frame });
 }
 
 /** The number of the last frame the mesh feature ran the core's frame of `scene` for itself, or -1. */
 export function coreFramePlannedAt(scene: object): number {
-  return planned.get(scene) ?? -1;
+  return planned.get(scene)?.frame ?? -1;
 }

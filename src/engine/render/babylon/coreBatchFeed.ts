@@ -69,6 +69,8 @@ export class CoreBatchFeed {
   private applied = false;
   /** Counts the walks, and the frames whose lists were not applied: a source filled at walk `stamp - 1` holds last frame's range. */
   private stamp = 1;
+  /** The number of the last frame the core planned with this feed running (NaN: none of this host's). */
+  private plannedAt = NaN;
   private readonly columns = new Map<string, Column>();
   private readonly helds = new WeakMap<CorePass, Held>();
   /** The sources that drew something after the last walk, and the list the next walk fills. */
@@ -122,6 +124,12 @@ export class CoreBatchFeed {
   }
 
   apply(host: CoreHost, summary: PlanResult): void {
+    // A row's previous matrix is the one it had when the core last planned. After a frame the core did not plan
+    // (refused, or the switch was off), that is older than last frame's: the instances are given no motion for this
+    // frame instead, as the feature gives none to an instance it lists anew.
+    const since = summary.frame - this.plannedAt;
+    const still = since !== 1 && since !== 0;
+    this.plannedAt = summary.frame;
     const rows = coreMeshRowsOf(this.scene), views = coreViewRowsOf(this.scene);
     const whole = this.passes > 0 && host === this.host && rows !== null && views !== null && views.passCount === this.passes && rows.settled && summary.rangeCount < host.sent.ranges && summary.instanceCount < host.sent.instances;
     if (!whole) {
@@ -135,7 +143,7 @@ export class CoreBatchFeed {
     const ranges = host.batchRanges(), instances = host.instanceStreams().columns;
     const streams = this.streams;
     streams.world = instances.instWorld;
-    streams.previous = instances.instPrev;
+    streams.previous = still ? instances.instWorld : instances.instPrev;
     streams.fade = instances.instFade;
     streams.st = instances.instSt;
     streams.rows = instances.instRow;
@@ -211,6 +219,7 @@ export class CoreBatchFeed {
     for (let i = 0; i < fades.length; i++) if (fades[i]) this.batches.unreserve(fades[i]!);
     fades.length = 0;
     this.stamp += 2;
+    this.plannedAt = NaN;
   }
 
   /**
