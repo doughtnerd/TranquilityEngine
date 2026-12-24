@@ -24,7 +24,7 @@ function sideSlot(side, units, perUnit, columns) {
 }
 
 /** A seam report: `delta` ms change of each stat on the on side (cpu, shadow pass, gpu), draw calls changed by `calls`. */
-function report({ units = 8, perUnit = 10, cpu = 0, shadow = 0, gpu = 0, calls = 0, arms = "ab", gpuNull = false, seamStat = null, wobble = 0 } = {}) {
+function report({ units = 8, perUnit = 10, cpu = 0, shadow = 0, gpu = 0, calls = 0, arms = "ab", gpuNull = false, seamStat = null, wobble = 0, flip = ["cascades"], hold = [] } = {}) {
   const on = (side) => (side === "on" ? 1 : 0);
   const columns = {
     cpuMs: (s, u, j) => 8 + cpu * on(s) + (u % 3) * wobble + j * 0.001,
@@ -42,7 +42,7 @@ function report({ units = 8, perUnit = 10, cpu = 0, shadow = 0, gpu = 0, calls =
     ...(seamStat ? { [seamStat]: (s) => (s === "on" ? 0.04 : 0) } : {}),
   };
   return {
-    version: 1, bench: "seam", implemented: true, path: "BenchPath", scene: "main", tier: "Low", upscaling: "nativeAA", dynamic: false, size: [1920, 1080],
+    version: 2, bench: "seam", implemented: true, flip, hold, path: "BenchPath", scene: "main", tier: "Low", upscaling: "nativeAA", dynamic: false, size: [1920, 1080],
     backend: "webgpu", adapter: { vendor: "amd", architecture: "rdna", description: "Radeon 8060S", webgl: "", fallback: false }, software: false,
     arms, shadows: null, cascadesAtCreation: true, settled: true, warmupFrames: 180, warmup: 120, settle: 5, block: 30, cold: 1, pairs: 4, framesPerPair: 240, pathFrames: 900,
     crossOriginIsolated: true, shadowPasses: gpuNull ? [] : ["shadow cascade"], statKeys: ["cpuMs", "gpuMs"], coreStats: seamStat ? [seamStat] : [],
@@ -166,6 +166,49 @@ test("the picture comparison: mean absolute error in levels and the share of pix
   assert.deepEqual(p.onVsOff, { mae: 0, share: 0 });
   assert.equal(pictureOf({ off: noisy, on: null, off2: noisy }).ok, false);
   assert.match(pictureOf({ off: noisy, on: a, off2: noisy }).why, /blank/);
+});
+
+test("the result says which switches flipped and which were held; the CPU line names the combined case; the criteria stay", () => {
+  const plain = resultOf(report({ cpu: -1 }));
+  assert.deepEqual(plain.seam.switches, { flip: ["cascades"], hold: [], combined: false, off: "Graphics.renderCore: extraction false, casterFeed false, cascades false", on: "Graphics.renderCore: extraction false, casterFeed false, cascades true" });
+  assert.equal(byId(plain).cpu.rule, "renderer CPU lower (on - off, cpuMs p50)"); // today's line, unchanged
+  assert.match(byId(plain).cpu.text, /model's estimate/);
+  // A report from before `flip` and `hold` flipped cascades alone.
+  const old = report({ cpu: -1 });
+  delete old.flip;
+  delete old.hold;
+  assert.deepEqual(resultOf(old).seam.switches, plain.seam.switches);
+
+  const all = resultOf(report({ cpu: -1.5, calls: -50, flip: ["extraction", "casterFeed", "cascades"] }));
+  assert.deepEqual([all.seam.switches.flip, all.seam.switches.hold, all.seam.switches.combined], [["extraction", "casterFeed", "cascades"], [], true]);
+  assert.equal(all.seam.switches.on, "Graphics.renderCore: extraction true, casterFeed true, cascades true");
+  const c = byId(all);
+  assert.equal(c.cpu.rule, "renderer CPU lower, the combined case: all three switches on - all off (cpuMs p50)");
+  assert.equal(c.cpu.verdict, "PASS");
+  assert.doesNotMatch(c.cpu.text, /model's estimate/);
+  assert.deepEqual(criteria(all).map((x) => x.id), criteria(plain).map((x) => x.id));
+  assert.match(criteriaLines(all)[0], /; flip all$/);
+  assert.deepEqual(validateSeam(all), []);
+
+  const held = resultOf(report({ cpu: -0.1, calls: -50, hold: ["extraction", "casterFeed"] }));
+  assert.equal(held.seam.switches.off, "Graphics.renderCore: extraction true, casterFeed true, cascades false");
+  assert.equal(held.seam.switches.on, "Graphics.renderCore: extraction true, casterFeed true, cascades true");
+  assert.equal(byId(held).cpu.rule, "renderer CPU lower, cascades on - off, extraction and casterFeed held on (cpuMs p50)");
+  assert.equal(byId(held).cpu.verdict, "FAIL");
+  assert.match(criteriaLines(held)[0], /flip cascades, held on both sides extraction,casterFeed$/);
+
+  const aa = resultOf(report({ arms: "aa", flip: ["extraction", "casterFeed", "cascades"] }));
+  assert.match(aa.seam.switches.on, /extraction false, casterFeed false, cascades false \(an A\/A run/);
+  // Loads that flipped other switches are not one result.
+  assert.throws(() => buildSeamResult(context(2), [...runsOf(report(), 1), ...runsOf(report({ hold: ["extraction"] }), 1)]), /other switches/);
+});
+
+test("the seam's switches reach the page only when they are not cascades alone", () => {
+  const o = parseProofArgs(["--station", "seam", "--tier", "High", "--shadows", "cascades", "--flip", "all"], "/repo");
+  assert.match(seamQuery(o), /&arms=ab&flip=extraction,casterFeed,cascades$/);
+  const h = parseProofArgs(["--station", "seam", "--hold", "extraction,casterFeed"], "/repo");
+  assert.match(seamQuery(h), /&flip=cascades&hold=extraction,casterFeed$/);
+  assert.match(seamQuery(parseProofArgs(["--station", "seam"], "/repo")), /&arms=ab$/);
 });
 
 test("the seam station's page flags reach the page: the bench runner's own, then block, cold and arms appended", () => {

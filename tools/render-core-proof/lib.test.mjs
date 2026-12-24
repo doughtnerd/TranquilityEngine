@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { benchQuery, parseArgs } from "../nightcity-bench/run.mjs";
-import { ISOLATION_HEADERS, benchArgv, buildResult, parseProofArgs, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
+import { ISOLATION_HEADERS, benchArgv, buildResult, coreQuery, parseProofArgs, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
 import { validate } from "./schema.mjs";
 import { context, runEntries } from "./fixtures.mjs";
 
@@ -46,8 +46,33 @@ test("the seam station takes no core flags", () => {
   assert.equal(bench.page.shadows, "vsm");
 });
 
+test("--flip and --hold name the seam's switches: cascades alone by default, all three, or held on both sides", () => {
+  const plain = parseProofArgs(["--station", "seam", "--tier", "High", "--shadows", "cascades"], "/repo");
+  assert.deepEqual([plain.flip, plain.hold], [["cascades"], []]);
+  assert.equal(plain.label, "seam-ab-High-cascades-simd-1920x1080"); // unchanged
+  const all = parseProofArgs(["--station", "seam", "--tier", "High", "--shadows", "cascades", "--flip", "all"], "/repo");
+  assert.deepEqual(all.flip, ["extraction", "casterFeed", "cascades"]);
+  assert.equal(all.label, "seam-ab-High-cascades-flip-all-simd-1920x1080");
+  const held = parseProofArgs(["--station", "seam", "--hold", "casterFeed,extraction"], "/repo");
+  assert.deepEqual([held.flip, held.hold], [["cascades"], ["extraction", "casterFeed"]]); // in the switches' own order
+  assert.equal(held.label, "seam-ab-High-flip-cascades-hold-extraction+casterFeed-simd-1920x1080");
+  assert.deepEqual(parseProofArgs(["--station", "seam", "--flip", "extraction"], "/repo").flip, ["extraction"]);
+  assert.deepEqual(parseProofArgs(["--station", "seam", "--hold", "none"], "/repo").hold, []);
+});
+
+test("check 1's headline run asks the page for its captures; --no-pictures, a profile and a trace do not", () => {
+  assert.equal(coreQuery(parseProofArgs([], "/repo")), "&pictures=1");
+  assert.equal(coreQuery(parseProofArgs(["--no-pictures"], "/repo")), "");
+  assert.equal(coreQuery(parseProofArgs(["--profile"], "/repo")), "");
+  assert.equal(coreQuery(parseProofArgs(["--trace"], "/repo")), "");
+});
+
 test("bad options are named", () => {
   const bad = (args, re) => assert.throws(() => parseProofArgs(args, "/repo"), re);
+  bad(["--flip", "all"], /belong to --station seam/);
+  bad(["--station", "seam", "--flip", "shadows"], /--flip names switches of extraction, casterFeed, cascades .*not shadows/);
+  bad(["--station", "seam", "--flip", ","], /--flip names at least one switch/);
+  bad(["--station", "seam", "--flip", "all", "--hold", "extraction"], /both flip and be held: extraction/);
   bad(["--runs", "0"], /--runs is a whole number from 1/);
   bad(["--arms", "cc"], /--arms is ab .* or aa/);
   bad(["--core-build", "avx"], /--core-build is simd or scalar/);

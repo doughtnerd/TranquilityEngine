@@ -28,11 +28,17 @@
 //                        (`Graphics.renderCore` all false) and with the core's extraction and caster feed (both true),
 //                        the sides swapping every `block` frames inside the one page (CoreStation.ts); `shadows=vsm|cascades`
 //                        here is a fixed setting for both sides, `frames` the path's frames, `pairs` the passes of it
-//   station=seam         the proof's seam check (SeamStation.ts): registered, reports "not implemented" until it is filled
+//   station=seam         the proof's seam check (SeamStation.ts): `Graphics.renderCore.cascades` (or the switches `flip=` names)
+//                        off and on, the sides swapping every `block` frames inside the one page
 //   block=N, arms=ab|aa|cc  station=core: frames an arm holds before the sides swap (default 30), and which sides run: ab,
 //                        ts then core (default); aa, the TypeScript path on both (the harness's A/A run); cc, the core's on both
 //   cold=N               station=core: whole passes of the path run first, exactly as a measured one and recorded by nobody
 //                        (default 1: the first pass compiles pipelines and streams assets, which skews the arms it lands on)
+//   pictures=1           station=core: after the measured passes, capture fixed views with the ts arm, the core's and the ts
+//                        arm again (check 1's picture; the runner asks for it in a headline run only)
+//   flip=a,b|all         station=seam: the `Graphics.renderCore` switches the sides differ by (default cascades; all is the
+//                        three: extraction, casterFeed, cascades)
+//   hold=a,b             station=seam: switches held on on both sides (default none); every other switch is off on both
 //   laps=N               station=partition: the drive's laps (default 2: the first warms the pool, the gates read the rest)
 //   pairs=N              station: how many on/off pairs to run (default 3; each pair alternates which side goes first)
 //   clusters=ab|on|off   station=clusters: both sides (default), or only one (no A/B gate then)
@@ -107,6 +113,26 @@ export interface BenchFlags {
   readonly cold: number;
   /** station=core: which sides run (`arms=`, default ab). */
   readonly arms: CoreArms;
+  /** station=core: capture check 1's views after the measured passes (`pictures=1`). */
+  readonly pictures: boolean;
+  /** station=seam: the switches the sides differ by (`flip=`, default cascades alone). */
+  readonly flip: readonly RenderCoreSwitch[];
+  /** station=seam: the switches held on on both sides (`hold=`, default none; a switch named in both is flipped). */
+  readonly hold: readonly RenderCoreSwitch[];
+}
+
+/** `Graphics.renderCore`'s switches, by name. */
+export const RENDER_CORE_SWITCHES = ["extraction", "casterFeed", "cascades"] as const;
+export type RenderCoreSwitch = (typeof RENDER_CORE_SWITCHES)[number];
+
+/** A `flip=` or `hold=` value as switch names (`all`: the three); unknown names are warned about and dropped. */
+function switchList(key: string, raw: string | null, fallback: readonly RenderCoreSwitch[]): readonly RenderCoreSwitch[] {
+  if (raw === null) return fallback;
+  if (raw === "all") return RENDER_CORE_SWITCHES;
+  const names = raw.split(",").map((s) => s.trim()).filter(Boolean);
+  for (const n of names) if (!(RENDER_CORE_SWITCHES as readonly string[]).includes(n)) console.warn(`[nightcity-bench] ${key}=${n} isn't a switch (${RENDER_CORE_SWITCHES.join(", ")}): ignored.`);
+  const out = RENDER_CORE_SWITCHES.filter((s) => names.includes(s));
+  return out.length || key === "hold" ? out : fallback;
 }
 
 /** The 8 fixed poses of bench=poses (ADR 0780 §3.2). */
@@ -137,6 +163,7 @@ export function readBenchFlags(search: string): BenchFlags | null {
     return Number.isInteger(v) && v >= min ? v : fallback;
   };
   const sizeText = /^(\d+)x(\d+)$/i.exec(q.get("size") ?? "");
+  const flip = switchList("flip", q.get("flip"), ["cascades"]);
   const modes = (q.get("modes") ?? "native")
     .split(",")
     .map((m) => m.trim())
@@ -171,5 +198,8 @@ export function readBenchFlags(search: string): BenchFlags | null {
     block: count("block", 30, 2),
     cold: count("cold", 1, 0),
     arms: choice<CoreArms>("arms", ["ab", "aa", "cc"]) ?? "ab",
+    pictures: q.get("pictures") === "1",
+    flip,
+    hold: switchList("hold", q.get("hold"), []).filter((s) => !flip.includes(s)),
   };
 }

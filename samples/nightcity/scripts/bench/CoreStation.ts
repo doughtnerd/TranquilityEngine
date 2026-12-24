@@ -24,6 +24,12 @@
 // difference) are tools/render-core-proof/'s, in Node, where they are tested. The line `[nightcity-bench] core: frame 0 / N`
 // marks the first measured frame, after the cold passes (tools/nightcity-bench/profile.mjs starts its CPU profile there).
 //
+// PICTURE (`pictures=1`, check 1's rule "renders the same picture"): after the measured passes the line
+// `[nightcity-bench] core: measured` ends the runner's thread-busy window, time stops, and each of CAPTURE_VIEWS is captured
+// with the ts arm, the core's and the ts arm again (benchCapture.ts, the seam station's captures); the runner compares them
+// with the seam's picture measure (tools/render-core-proof/picture.mjs). The report lists the captures and the draw calls and
+// triangles each side drew in its captured frame.
+//
 // Public `myco` API and the browser's own only; like BenchPath.ts it is a system that runs after every script's
 // lateUpdate and needs no node in the scene.
 import { Camera, Graphics, PresentationSystemGroup, SceneManager, Time, Vector3, system, updateAfter, updateInGroup, type ISystem, type SystemState } from "myco";
@@ -31,10 +37,24 @@ import { FIXED_DT, aimCamera, applyMode, applySize, forwardOf, makeOverlay, path
 import { armOf, planFrame, totalFrames, type Slot } from "./coreSchedule";
 import { readBenchFlags, type BenchFlags, type CoreArms } from "./benchFlags";
 import { REPORT_PREFIX, isSoftware, readAdapter, type AdapterReport } from "./benchReport";
+import { CaptureSequence, type CaptureReport, type CaptureShot } from "./benchCapture";
 
 const PREFIX = "[nightcity-bench]";
-/** The report's format, bumped when a field changes meaning. */
-export const CORE_REPORT_VERSION = 2;
+/** The report's format, bumped when a field changes meaning. 3: `captureViews` and `captures` (`pictures=1`). */
+export const CORE_REPORT_VERSION = 3;
+/**
+ * Check 1's picture views, as fractions of the path: the bench's capture list's frames 150, 450, 900 and 1300 of 1,800
+ * (tools/nightcity-bench/capture.mjs: the boulevard, the wet street, the plaza, the towers).
+ */
+export const CAPTURE_VIEWS = [150 / 1799, 450 / 1799, 900 / 1799, 1300 / 1799] as const;
+/** The shots of view `i`: the TypeScript arm, the core's, the TypeScript arm again (its baseline: the renderer against itself). */
+function viewShots(i: number): CaptureShot[] {
+  return [
+    { label: `v${i}-ts`, slot: 0, side: "ts" },
+    { label: `v${i}-core`, slot: 1, side: "core" },
+    { label: `v${i}-ts2`, slot: 0, side: "ts" },
+  ];
+}
 /** How far ahead along the path the camera looks, as a fraction of the path (BenchPath.ts's). */
 const LOOK_AHEAD = 0.01;
 /** The fallback orbit's radius (m), for a scene without a `BenchPath` (BenchPath.ts's). */
@@ -48,7 +68,7 @@ const MAX_WAIT = 6000;
 const METRICS = ["cpuMs", "drawListsMs", "syncMs", "prepareMs", "passesMs", "submitMs", "frameMs", "gpuMs", "drawCalls"] as const;
 type Metric = (typeof METRICS)[number];
 
-type Phase = "start" | "warmup" | "measure" | "done";
+type Phase = "start" | "warmup" | "measure" | "capture" | "done";
 
 /** One arm's sampled frames, in columns sized once (a column per pass name is made the first time the pass is seen). */
 class ArmColumns {
@@ -139,6 +159,9 @@ export interface CoreStationReport {
   readonly crossOriginIsolated: boolean;
   /** Slot `ts` and slot `core` (both ran the same path under `arms=aa`). */
   readonly slots: { readonly ts: CoreArmReport; readonly core: CoreArmReport };
+  /** The path fractions of check 1's picture views (empty without `pictures=1`); view `i`'s captures are `v<i>-ts`, `v<i>-core`, `v<i>-ts2`. */
+  readonly captureViews: readonly number[];
+  readonly captures: readonly CaptureReport[];
 }
 
 const flags: BenchFlags | null = typeof location === "undefined" ? null : readBenchFlags(location.search);
@@ -170,6 +193,9 @@ export class CoreStationSystem implements ISystem {
   private overlay: HTMLElement | null = null;
   private loaded = false;
   private waited = 0;
+  private captures: CaptureSequence | null = null;
+  /** The view each capture shot belongs to, by label. */
+  private readonly shotView = new Map<string, number>();
 
   onCreate(): void {
     this.active = flags !== null && flags.station === "core" && !claimed;
@@ -184,6 +210,8 @@ export class CoreStationSystem implements ISystem {
         return this.warmupFrame(flags);
       case "measure":
         return this.measureFrame(flags);
+      case "capture":
+        return this.captureFrame(flags);
       case "done":
         return;
     }
@@ -272,7 +300,7 @@ export class CoreStationSystem implements ISystem {
     this.fixStep();
     if (this.pending !== -1) this.slots[this.pending]!.add(Graphics.frameStats, this.pendingPair);
     const total = totalFrames(f);
-    if (this.frame >= total) return this.finishRun(f);
+    if (this.frame >= total) return f.pictures ? this.startCaptures() : this.finishRun(f);
     const plan = planFrame(this.frame, f);
     this.applyArm(plan.slot);
     this.place(f.frames > 1 ? plan.i / (f.frames - 1) : 0);
@@ -286,6 +314,27 @@ export class CoreStationSystem implements ISystem {
       if (this.frame % 30 === 0) this.status(`core: cold pass, ${this.frame} of ${f.cold * f.frames} frames`, this.frame % 300 === 0);
     } else if (done % 30 === 0) this.status(`core: frame ${done} / ${f.pairs * f.frames}`, done % 300 === 0);
     this.frame++;
+  }
+
+  /**
+   * After the measured passes (`pictures=1`): time stopped, each of CAPTURE_VIEWS captured with the ts arm, the core's and the
+   * ts arm again (benchCapture.ts), the camera held on the view. The runner's thread-busy window ends at `core: measured`.
+   */
+  private startCaptures(): void {
+    console.log(`${PREFIX} core: measured`);
+    this.phase = "capture";
+    Time.timeScale = 0;
+    const shots = CAPTURE_VIEWS.flatMap((_, i) => viewShots(i));
+    for (const [i] of CAPTURE_VIEWS.entries()) for (const s of viewShots(i)) this.shotView.set(s.label, i);
+    this.captures = new CaptureSequence(shots);
+    this.status("core: captures", true);
+  }
+
+  private captureFrame(f: BenchFlags): void {
+    const shot = this.captures!.frame();
+    if (!shot) return this.finishRun(f);
+    this.applyArm(shot.slot);
+    this.place(CAPTURE_VIEWS[this.shotView.get(shot.label)!]!);
   }
 
   private finishRun(f: BenchFlags): void {
@@ -319,6 +368,8 @@ export class CoreStationSystem implements ISystem {
       framesPerPair: f.frames,
       crossOriginIsolated: globalThis.crossOriginIsolated === true,
       slots: { ts: this.slots[0]!.report(), core: this.slots[1]!.report() },
+      captureViews: this.captures ? [...CAPTURE_VIEWS] : [],
+      captures: this.captures?.taken ?? [],
     };
     const json = JSON.stringify(report);
     console.log(`${REPORT_PREFIX} ${json}`);
