@@ -205,3 +205,14 @@ never read by `run` (P3); the README's list of hashed sources lacks the tools.
   name (`FrameGraph.execute` merges the tasks into one node); the trace covers the whole measured window, not one
   p99 frame; `--core-build scalar` stops with a message until the exported player carries the core's module.
 
+**P6-L1 merged** (`a65fdaebf`): the report's tables and verdicts, first pass, 3 minutes. `node --test
+tools/render-core-proof/` 56 pass, none skipped.
+
+**The harness's first real run** (one A/A page load, Night City High, 1920×1080, Edge 159, cross-origin isolated;
+**two agents were building, so it is a functional check, not a timing**): the page loads isolated, the station runs
+4 passes of 900 frames, 1,500 frames an arm are kept after the settle drops, `result.json` validates, and the report
+formats it. Under that load: CPU p50 21.7 ms, draw lists p50 5.6 ms (about a quarter of the frame's CPU, the code
+P3 to P5 move), paired difference −0.29 ms. The noise floor is measured at the wave review on an idle machine.
+One fault to fix with the next harness change: with one run, the report gives the missing spread the reason "no
+sampled frame carried a value"; it should say one run has no spread.
+
