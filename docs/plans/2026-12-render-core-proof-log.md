@@ -690,3 +690,16 @@ change); the proof page's packet phase, and a shared-memory comparison (T1) on a
   Every checksum of the worker's tables matched (3,950 checks). **The 0.3 ms target holds at the median and not
   at p99 in this reading.**
 
+**P7b's skeleton review, 2026-12-24** (a fresh agent, read only, 13 min; its memo is the source of rulings R48 to
+R51). The three choices, ruled by the coordinator in line with the design: the core draws every thin-batch caster
+and Babylon's task keeps the rest (R48); two seams around Babylon's task, the cache's rule deciding what is stale,
+and Babylon drawing everything until the core's pipelines are ready (R49); Babylon's generator still computes the
+matrices, once a frame before `plan`, and the core never draws with a matrix a frame old (R50); the core imports
+Babylon's own shadow map, no buffer export is needed, and "same contents" is shown in the seam spike's page (R51).
+What the memo found that the plan did not have: Night City's 250 skinned walkers keep Babylon's task running every
+frame, so check 2's saving is the thin batches' share, not the whole pass; the depth comes from the fragment
+stage with a normal bias, so the mesh rows need normals; nothing in the product can show one cascade's depth, and
+a view that could would be public API (for the owner); the cache decides what is stale after `plan` today and
+must decide before it. **Split:** (1) the device's growth, the pass, the shaders and the GPU proofs in the spike
+page, launched now beside P4b; (2) the feed and the frame-graph switch, after (1) and P4b merge.
+

@@ -91,4 +91,12 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
     it is met; the overage is a second copy that the rule's own fallback would not remove; stopping would have
     held batching, the draw lists and check 1 for a cost of microseconds at Night City's counts. *Undo:* nothing
     to undo; say stop, and the tasks after P4b wait for the write-window change.
+13. **How the core draws the shadow cascades beside Babylon (rulings R48 to R51).** The core draws every instanced
+    caster; Babylon's own shadow pass stays on for what the core has no rows for (the skinned walkers, clusters,
+    transparent casters), drawing into the same layers between two short core passes. Babylon still computes the
+    cascade matrices. *Why:* the proof has no skinning in the core, and dropping the walkers' shadows would change
+    the picture. **What it means for check 2:** the saving is the instanced casters' share of the pass, not the
+    whole pass, because Babylon's pass still runs each frame. *Undo:* rulings before the second half is built.
+    **For you, not built:** a debug view that shows one cascade's depth in the product would be public API; the
+    proof compares depths in its own spike page instead.
 
