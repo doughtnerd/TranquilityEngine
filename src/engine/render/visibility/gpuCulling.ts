@@ -35,7 +35,8 @@ const VIEW_FLOATS = MAX_PLANES * 4 + 4 + 16 + 4;
 const DRAW_WORDS = 4;
 /** u32s an argument record: index count, instances, first index, base vertex, first instance. */
 const ARGS_WORDS = 5;
-const NO_INSTANCE = 0xffffffff;
+/** An item that draws nothing (`setItems`, `setItem`): the cull skips it. */
+export const NO_INSTANCE = 0xffffffff;
 
 /** A culled instance as a draw reads it, in bytes: where each attribute is in a record of `STRIDE`. */
 export const CULLED = { STRIDE: 160, WORLD: 0, PREVIOUS: 64, SCALE_OFFSET: 128, FADE: 144 } as const;
@@ -500,6 +501,21 @@ export class GpuCulling {
     this.items.changed(offset + low, high - low + 1);
     this.dirty = true;
     return moved;
+  }
+
+  /**
+   * Item `at` of `draw` draws `instance` (`NO_INSTANCE`: nothing), the others staying as they are: for a caller that
+   * keeps its instances' places among a draw's items (the order of a draw's items is not the order it draws in, which
+   * the cull's packing decides). `at` must be below the count `setItems` was last given, or its rounding up.
+   */
+  setItem(draw: CulledDraw, at: number, instance: number): void {
+    const { offset, size } = draw.items, d = this.items.data, i = (offset + at) * 2;
+    if (at >= size) throw new RangeError(`item ${at} of a draw of ${size}`);
+    if (d[i] === instance && d[i + 1] === draw.index) return;
+    d[i] = instance;
+    d[i + 1] = draw.index;
+    this.items.changed(offset + at);
+    this.dirty = true;
   }
 
   /**
