@@ -1423,3 +1423,21 @@ switch alone.
   station's `cascades/casters` pass with `--flip all` is the evidence (draws 608 → 489 on High).
 - **The agent's `--flip all` runs, one load each, under load (indicative only):** High CPU +0.12 ms, Low +1.10 ms,
   picture pass on both. To be read quiet.
+
+**P5f 2026-12-24: no change** (one Opus agent, 22 bench loads; nothing committed). **The two draws (448 against
+446) are the station's, not a batch.**
+- An A/A run (TypeScript in both slots) reads the same: 448 / 446 at the p50 in the quiet loads; the paired mean
+  difference by path frame is −0.34 to −0.57 a frame in A/A against −0.19 to −0.39 in A/B. The distribution is
+  steep at the p50 (p45 438, p55 468). The two slots draw different moments of a scene whose crowds, rain and
+  level-of-detail crossfades run on real time.
+- Frame for frame against A/A the core arm draws **0.14 to 0.16 more** a frame, all crossfade twins (`car_*`,
+  `bench_*`, `vending_*`, `water_tank_*`, `antenna_*`): the crossfade clock is real time
+  (`visibility/service.ts` `tick`), the core arm's frames are about 0.55 ms shorter, so a crossfade spans more
+  frames (13.6 more crossfading groups a frame). In all 219 frames whose drawn sources differed, the crossfade
+  count differed too; none differed on the same input. The listers' rules match line for line.
+- **The towers view:** 2 loads with pictures, all four views pass (towers MAE 0.068 against 0.070, share 0.01 %
+  both); the differing pixels sit in the same tiles as the baseline's (edges of lit window strips), and the core's
+  capture is nearer the second TypeScript capture than the first: drift in time between shots.
+- **A caveat for check 1, for the report:** with crossfades on the real-time clock the faster arm draws slightly
+  more (more groups mid-fade), which counts against the core by a little.
+
