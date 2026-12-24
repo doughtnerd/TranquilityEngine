@@ -1292,3 +1292,17 @@ tier, the switch flipped in one page, 400 frames a side a load; data in
 - **The start-up defect is there in every load:** 67 to 75 frames with no host, then exactly 29 frames at 21 to
   22 ms of core time (prepare 11, writes 9 to 10).
 - **Open for check 1:** the picture (this station takes no captures); the 2 draws (446 against 448).
+
+**Launched 2026-12-24, evening** (three agents on Opus, each in its own worktree from `f8333385f`, disjoint
+files; their timings are indicative, the coordinator measures quiet after the merges):
+- **P6b** (`proof/p6b-harness`; `tools/render-core-proof/**`, `samples/nightcity/scripts/bench/**`): the seam
+  station flips all three switches together or holds `extraction` and `casterFeed` on both sides (the product's
+  case, which check 2's first reading showed nothing measures); check 1's station takes captures and compares the
+  picture; which two draws differ (446 against 448).
+- **P5e** (`proof/p5e-startup`; `CoreHost.ts`, the mesh, view, batch and caster feeds, the core regions of
+  `meshes.ts` and `BabylonRenderer.ts`): the start-up hitch (29 frames at 21 to 25 ms), by a probe, then the fix,
+  with tests shown failing before.
+- **P7d** (`proof/p7d-seam`; `coreCascades.ts`, `shadowPasses.ts`, `frameGraph.ts`, `native/render/**`, the
+  module): whether the core draws casters Babylon culls from a cascade; what the pass after seam 1 pays for; the
+  core's frame with `cascades` alone, split, and the work nobody uses removed; the fit-guard test; the labels.
+
