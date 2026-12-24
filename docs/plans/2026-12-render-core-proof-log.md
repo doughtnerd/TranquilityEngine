@@ -1125,3 +1125,22 @@ arm's side: `resize` 0.78, `write` 0.56, `upload` 0.52, `leave` 0.23, `replace` 
 **So the next cuts are the per-instance JavaScript left in the feed** (P5b's items 4 and 5, which its agent did
 not reach, and `castCore`): task P5d.
 
+**The write time after P3c, on a quiet machine** (`meshWriter.bench.ts`, commit `0d615344e`, one run; ns a row):
+
+| rows | moved | (a) writer's call | (b) in place | (a)/(b) | (c) whole path | (c)/(b) | (d) in place where the hook is | (c)/(d) |
+|---|---|---|---|---|---|---|---|---|
+| 10,000 | 1 % | 12.0 | 15.0 | 0.80 | 13.0 | **0.87** | 12.0 | 1.08 |
+| 10,000 | 10 % | 11.6 | 16.0 | 0.72 | 13.5 | **0.84** | 7.8 | 1.73 |
+| 10,000 | 100 % | 11.6 | 15.9 | 0.73 | 12.4 | **0.78** | 16.2 | 0.77 |
+| 100,000 | 1 % | 12.1 | 13.4 | 0.90 | 32.3 | **2.41** | 27.4 | 1.18 |
+| 100,000 | 10 % | 11.8 | 13.1 | 0.90 | 26.6 | **2.04** | 32.8 | 0.81 |
+| 100,000 | 100 % | 11.8 | 13.1 | 0.90 | 16.2 | **1.23** | 19.2 | 0.84 |
+
+The whole path against an in-place write was 1.36 to 2.58; it is **0.78 to 0.87 at 10,000 rows**, under the rule's
+1.5 in every cell. At 100,000 rows two cells are over (2.41, 2.04), and there an in-place write made where the
+hook is costs as much or more ((d): 27 to 33 ns): the time is the engine's own loop over scattered renderers, not
+the write (the whole path is 0.81 to 1.18 times (d)). The second copy is gone; what is left at 100,000 rows is the
+order the engine visits its renderers in, which the ECS-order work of a later stage addresses, not this one.
+(The batch bench's scalar columns in this run are from a stale scalar module; the scalar readings wait for a
+rebuild with `node native/render/build.mjs --scalar`.)
+
