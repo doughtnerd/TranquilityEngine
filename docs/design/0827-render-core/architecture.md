@@ -1,0 +1,1163 @@
+# Render core: architecture (ADR 0827)
+
+- **Author:** architect (two-author design; the senior engineer's `api-and-models.md` defines the contracts listed in
+  [contracts-from-architect.md](contracts-from-architect.md))
+- **Date:** 2026-12-23
+- **Status:** revised in round 2B under the coordinator's [rulings](rulings.md) (R1 to R25) and the engineer's
+  [review](review-round2-engineer.md); the [Resolutions](#resolutions) table at the end maps each to a section
+- **Implements:** [ADR 0827](../../decisions/0827-stage-5-takes-path-b-a-rust-render-core-on-wgpu-webgpu-only-that-also-runs-on-a-native-gpu.md)
+
+Numbers cite a spike report, a record or a `file:line`. "(est.)" marks an estimate. "Profile ms" means self time per
+frame in the CPU profiles of `spikes/render-core/baseline/profile-split.md`; "bench ms" means the baseline's own clocks
+(`spikes/render-core/README.md`, "Babylon baseline"). Section 7 shows how one becomes the other.
+
+## 0. The choices in one page
+
+1. **One core per page, one device, many surfaces and scenes.** Game view, scene view, previews and thumbnails are
+   surfaces of one core instance (section 2.5). Today's second Babylon engine for previews goes.
+2. **The input is a staging store of struct-of-arrays columns with one generated layout** (R3, R4). TypeScript writes
+   columns in place; a dirty-mask byte per row (transform, mesh, material, flags, params) and one log of written rows
+   (a row is appended when its mask goes from zero) say what changed. The core reads and clears the log only inside
+   `beginFrame` and `plan`. In the page build the store is inside the core's wasm memory (zero copy, the spike's
+   variant a). In the worker build it is inside a small page-side module and changed rows travel as a packet, or
+   through shared memory where the page is cross-origin isolated (R11). The writer's code is the same in all three.
+3. **The frame is `beginFrame`, `plan`, `afterPlan`, `execute`** (R1). `beginFrame(capacities)` reserves, and is the
+   only call that grows memory on purpose. `plan` places the views and runs visibility and extraction, allocating
+   nothing. Plugin features then write frame-arena records and per-view rows only (`afterPlan`). `execute` runs the
+   frame graph and submits; in stage (c) `executeSeam(seam)` runs the core's passes at a seam. Views are re-acquired
+   after every export that calls wgpu or can allocate, `execute` included (R2).
+4. **View planning and synchronous queries are their own crates** (`rc-plan`, `rc-query`), with no GPU dependency.
+   In the page build they link into the core. In the worker build they run in the page-side module, so the page
+   thread never waits for the worker. That is what lets the worker build come later without a redesign.
+5. **Results come back through two rings** (results, and errors that are never overwritten) that the host drains
+   once a frame; records are `wire_record!` records, panic text goes to a 4 KiB buffer (R5).
+6. **The device sits behind a trait** with four implementations: wgpu on the web, wgpu native, raw browser bindings
+   (the fallback of ADR 0827 item 7) and a recording device for tests (NullEngine's replacement).
+7. **Pipelines are a cache with states**, created asynchronously, at most two started a frame, with modules
+   de-duplicated, and a fallback material on failure.
+8. **Shaders are data the host loads**, not code compiled into the wasm: a shader edit needs no Rust build.
+9. **Babylon is a guest during stages (c) and (d).** The host makes the one `GPUDevice` and hands it to Babylon
+   through an external-device provider in the engine's Babylon patch, and to wgpu through the boot spike's shim (R14).
+   Babylon submits at each seam; the core submits its own command buffer there.
+10. **One recovery path.** A lost device and a Rust panic both end in "new device, new instance, re-declare, re-warm
+    behind the loading screen".
+11. **Data layout is a principle, and SIMD is always on** (R16, section 1.2). Data read together in a loop is stored
+    together; hot fields are split from cold ones; no heap object and no hash lookup per drawable on the per-frame
+    path, in TypeScript or in Rust. The core builds with `simd128` always on, on one shared 4-wide vector type.
+12. **The expected gain at every stage is stated** (R18, section 11.1): which of Babylon's costs each stage removes,
+    which remain, and the renderer CPU expected on every sample and tier, with a band.
+
+## 1. Components
+
+```mermaid
+flowchart LR
+  subgraph PAGE["Page thread (TypeScript)"]
+    ECS["ECS World: transforms, worldMatrix64 (ADR 0012, 0786)"]
+    WR["Scene writer: change signals to rows"]
+    FE["Plugin render features (engine interface, stage a)"]
+    HOST["Core host: instantiate, views, rAF, resize, browser services, result drain"]
+    PS["Page-side module (worker build only): rc-plan, rc-query, staging store"]
+  end
+  subgraph CORE["Render core (Rust, native/render)"]
+    ABI["rc-abi: generated layout, ABI_VERSION"]
+    SS["rc-scene: scene store and snapshot"]
+    PL["rc-plan: views, sizes, frusta"]
+    EX["rc-extract: cull, LOD, batch, sort, pack, light and caster lists, palettes"]
+    VIS["vis-cull, vis-raster (linked from native/visibility)"]
+    Q["rc-query: rays, bounds, CPU geometry"]
+    FG["rc-graph: passes, transient textures, pass culling"]
+    PC["rc-pipelines: cache, async queue, pacing"]
+    SH["rc-shaders: preprocessor, slots, source map"]
+    AS["rc-assets: GPU residency, upload queue"]
+    RQ["rc-results: result and error rings"]
+    DEV["rc-device: trait"]
+    WG["wgpu web"]
+    WN["wgpu native: DX12, Vulkan, Metal"]
+    RAW["raw browser bindings (fallback)"]
+    REC["recording device (tests)"]
+    BW["rc-wasm: boundary, composition root"]
+  end
+  BAB["Babylon guest (stages c and d)"]
+  GPU["GPUDevice and queue"]
+  ECS --> WR --> SS
+  FE --> BW
+  HOST --> BW
+  HOST --> PS
+  BW --> PL & EX & FG & Q & RQ & AS
+  SS --> EX
+  VIS --> EX
+  PL --> EX --> FG
+  FG --> PC --> SH
+  FG & PC & AS --> DEV
+  DEV --> WG & WN & RAW & REC
+  WG & RAW --> GPU
+  BAB --> GPU
+  HOST -. seam calls .-> BAB
+```
+
+**Names.** The `rc-*` names in this document are components. The crates that hold them are `api-and-models.md` §7.1's
+(R26): `rc-abi` is the crate `render-abi`; `rc-plan` and `rc-query` are the crate `render-plan` (no GPU dependency);
+`rc-scene`, `rc-extract`, `rc-graph`, `rc-pipelines` and `rc-results` are modules of `render-core`; `rc-shaders` is
+`render-shader`; `rc-assets` is `render-assets`; `rc-device` is `render-device` with the backends `render-wgpu`,
+`render-webgpu-raw` and `render-null`; `rc-wasm` is `render-wasm` and `rc-host` is `render-capi`. The dependency rules
+below hold for the crates and, inside `render-core`, for its modules (the same `cargo metadata` test, plus a module
+import check).
+
+**Dependency rules** (the architecture skill's, applied to Rust). `rc-abi` is the most stable crate and depends on
+nothing but `myco-wire` (`native/common/wire`, the boundary-record mechanism the animation core already uses, with its
+TypeScript generator). Per R3, `myco-wire` gains a struct-of-arrays declaration, `wire_columns!`, for the hot store
+(the row records of `wire_record!` carry a 4-byte header and 4-byte alignment, `record.rs:8`, right for rings and
+wrong for columns; engineer issue 8). Rings, arena records, packets, requests and settings stay `wire_record!`. One
+generator emits the TypeScript file and the C header; `ABI_VERSION` is the hash of the descriptors, checked at start.
+The addition is additive: `anim` and `tween` are unaffected. The table layouts themselves are `api-and-models.md`'s
+(R25). Every crate that runs per-frame loops depends on `myco-simd` (section 1.2), which depends on nothing. `rc-scene`, `rc-plan`, `rc-extract` and `rc-query` depend on no GPU crate and no browser crate,
+so they compile and test natively from the first stage (ADR 0827 item 1). Only the `rc-device-*` backends name wgpu or
+`web-sys`. `rc-wasm` (and a native `rc-host` beside it) is the only composition root. A `cargo test` in the workspace
+reads `cargo metadata` and fails on an edge that breaks these rules, as `domainImports.test.ts` does for TypeScript.
+In TypeScript, `src/engine/render/core/` is the only folder that imports the wasm glue, and plugin features import
+only the feature-host contract (added to `CONTRACTS` in `tools/depmap/graph.mjs`).
+
+**What links into the core's module** (ADR 0827 item 3, architect review issue 6). `vis-cull` and `vis-raster` are
+`no_std` crates (`native/visibility/Cargo.toml` header), so they link in as crate dependencies and share the core's
+memory; the separate visibility instance goes when stage (b) lands. The animation core (`anim-wasm`) stays its own
+module during (b) to (d): it is a lazily loaded plugin, and its output the core needs is the skinning palettes. Those
+are copied into the staging store's palette column each frame (contract A25), with a counter `paletteBytes`. They are
+linked into one module only if that copy is measured above 0.1 ms p50 on either sample. Navigation is frozen and
+untouched (CLAUDE.md).
+
+### 1.1 Build
+
+`npm run build:render` writes the wasm and its generated TS layout into `src/engine/render/core/wasm/`,
+committed at stage gates as navigation's is, with `wasm-bindgen-cli` pinned at 0.2.130 like `native/visibility`. wgpu
+is a git dependency on a fork in a repository the project controls, pinned by commit, carrying gfx-rs/wgpu#11548
+until upstream merges it (ADR 0827 item 7). The release profile is the boot spike's (opt 3, LTO, one codegen unit,
+`wasm-opt -O3`, name sections stripped; `boot/README.md`, Recommendation). The wasm target always has `simd128`: a
+`.cargo/config.toml` in `native/render/` sets `target-feature=+simd128` for `wasm32-unknown-unknown`, exactly as
+`native/visibility/.cargo/config.toml` does (ADR 0543), hashed into the source hash because it changes the binary.
+There is no scalar wasm build to ship; a scalar build exists only as the proof stage's measurement arm (section 8).
+
+### 1.2 The data-layout principle, and SIMD (R16)
+
+This is a rule for every per-frame path the design adds, in TypeScript or in Rust, and a review checklist item for
+every task of stages (b) to (e):
+
+1. **Data read together in a loop is stored together.** A loop over drawables reads columns (bounds, flags, layer
+   mask, LOD group) laid out as arrays of that field, not rows of structs it skips through. The staging store is
+   struct-of-arrays for this reason (R4), and the core's derived data (world bounds, LOD results, visibility masks,
+   batch keys) is too.
+2. **Hot fields are split from cold ones.** Fields read every frame for every drawable (world bounds, flags, mask,
+   batch key) live apart from fields read on change or on demand (lightmap scale-offset, owner entity, sorting
+   offset, the picking geometry offset). A culling loop touches 43 B a drawable (flags, dirty mask, world bounds,
+   layer mask, visibility mask), not the 296 B row (`api-and-models.md` §3.3).
+3. **No heap object per drawable and no hash lookup per drawable on the per-frame path.** Handles are indices into
+   columns (R6); batches are found by a sort over 64-bit keys, not a map per draw; a material's state is a version
+   number compared, not a lookup. TypeScript writers keep typed arrays indexed by handle, not `Map`s of objects. This
+   is what removes most of today's per-object cost: the owner asked whether hash lookups, pointer chasing and update
+   checks aren't constant time each. They are, but there are hundreds of thousands a frame, each a likely cache miss
+   (tens of nanoseconds against under one for a streamed array element; the spike's per-element views cost 0.49 ns
+   cached against 9 ns checked, `shared-memory/README.md` Q2), and the profile shows that bookkeeping, not
+   arithmetic, is most of the renderer: Babylon's 4.51 profile ms of scene and material bookkeeping on Night City High
+   against 0.31 ms of vector maths (`profile-split.md`). SIMD speeds up the arithmetic in loops over bounds and
+   matrices; the layout rule is what removes the misses. Neither helps without the other.
+4. **Loops over columns are written for the vector type** where they do arithmetic (frustum and occlusion tests,
+   bounds transforms, matrix conversion of moved rows, light binning), with a scalar reference kept for tests, and
+   no fused multiply-add anywhere, so the SIMD and scalar paths give identical bits (the visibility rule, ADR 0543).
+
+**The shared vector type.** `native/visibility/crates/vis-raster/src/f4.rs` (266 lines) is a 4-wide `f32` vector
+with three backends chosen at compile time: wasm `simd128` intrinsics, SSE on `x86_64`, and a scalar array elsewhere.
+It has fourteen operations (`splat`, `new`, `load`, `store`, `add`, `mul`, `min`, `max`, `ge`, `and`, `select`, `any`,
+`hmin`, `to_array`) and is used by `vis-raster`'s `buffer.rs` and `setup.rs`. What sharing it takes:
+
+- **Move** it into a new crate `native/common/simd` (`myco-simd`, `no_std`, no dependencies), a path dependency of
+  `vis-raster` and of the core, the way `myco-wire` is shared. `vis-wasm/source_hash.rs` must hash the new path, and
+  the committed visibility wasm is rebuilt in the same change (it should come out byte-identical, which the build
+  checks). About 1 day (est.). Navigation is not touched.
+- **Extend** it with what the core's loops need and the raster didn't: `sub`, `div`, `abs`, `lt`, `le`, `or`, lane
+  shuffles for 4×4 matrix products and transposes, and the `f64`-pair to `f32` conversion for moved rows
+  (`f32x4_demote_f64x2_zero` in wasm, `_mm_cvtpd_ps` on SSE). Each operation in every backend, with the
+  backend-equality tests the crate already has. About 2 to 3 days (est.), in proof task P1.
+- **Add NEON** (`core::arch::aarch64`: `vdupq_n_f32`, `vld1q_f32`/`vst1q_f32`, `vaddq_f32`, `vmulq_f32`, `vminq_f32`,
+  `vmaxq_f32`, `vcgeq_f32`, `vandq_u32`, `vbslq_f32`, `vmaxvq_u32` for `any`, `vminvq_f32` for `hmin`, `vcvt_f32_f64`):
+  about 90 lines and 2 days (est.), with the equality tests run on an ARM runner or under emulation. `min` and `max`
+  differ between backends only for NaN inputs, which SSE's `minps` already makes the existing contract exclude
+  (asserted in debug builds). It is needed before a native ARM build, which no stage schedules; Android runs the web
+  build, whose `simd128` the browser maps to NEON itself.
+
+### 1.3 Option for the owner: the ECS's transform arrays in the core's memory (priced, not decided)
+
+ADR 0545 described the ECS writing transforms straight into the core's memory. Today the World keeps transforms as
+struct-of-arrays in JavaScript typed arrays (`src/engine/core/World.ts:240-256`): `tPos` (`Float64Array`, ADR 0786),
+`tRot` and `tScl` (`Float32Array`), `tWorld` (16 doubles a node), its single-precision copy `tWorld32`, `worldDirty`,
+`tVersion`, and the `_moved` change log of 16,384 entries that mirrors already read. The scene writer converts a moved
+drawable's `tWorld` into a 32-bit render-space matrix (`core/renderOrigin.ts:64` `toRenderMatrix`) and writes it into
+the staging store's matrix column.
+
+**What changes.** The World allocates its transform columns through a memory port: plain `ArrayBuffer`s by default
+(headless servers, tests, a World with no renderer), the core's memory when the core is present. `World.grow`
+(`World.ts:1276`) becomes a reservation in the core (a may-grow call), and the World re-binds its column views after
+every export R2 names, because a view taken before growth writes nowhere without an error. The core reads moved nodes
+from `_moved` and converts `tWorld` to render space itself, in Rust with the vector type, so the staging store loses
+its matrix column (64 of its 296 B a row). Each World gets its own region; a World made before the core exists is
+copied in when the core arrives. ADR 0012's storage clause needs an amending record.
+
+**What it saves**, from the shared-memory spike (`shared-memory/README.md` Q1, TypeScript writing 16 floats a changed
+entity; the core then spends part of it back converting, est. half):
+
+| Scene | Changed a frame | Writer's matrix work today | Saved, net (est.) |
+|---|---|---:|---:|
+| Night City (20,000 drawables, est.) | 10 % (est.) | about 0.01 ms (5.5 ns a matrix) | under 0.01 ms |
+| Tech demo (2,000, est.) | any | under 0.01 ms | nothing measurable |
+| 100,000 entities | 100 % | 0.55 ms (Q1, write stage) | about 0.3 ms |
+| 1M entities | 10 % / 100 % | 1.05 / 9.20 ms | about 0.5 / 4.6 ms |
+
+It also saves 1.3 MB of staging memory on Night City and 6.4 MB at 100,000 entities.
+
+**What it costs.** About 4 to 6 person-weeks (est.): the memory port and the World's refactor (2), the re-bind
+discipline with a guard test that nothing caches a column across a core call (1), the core reading the moved log in
+`f64` (1), several Worlds and load order (1), the record and test matrix (0.5 to 1). Risks: the ECS starts depending on
+the render core's lifetime and memory-growth rule; in the worker build the core is in another thread, so the arrays
+must be shared memory (cross-origin isolation) or copied anyway, and the option pays only in the page build and the
+shared-memory transport. **The architect's view:** at the samples' sizes it saves nothing measurable; it pays from
+about 100,000 moving renderers. The design keeps the matrix column and the port's shape free, so the option can be
+taken later without changing the core's ABI beyond dropping that column.
+
+### 1.4 Channels between threads and languages
+
+| # | Channel | Writer → reader | When | Stale by |
+|---|---|---|---|---|
+| 1 | ECS → scene writer | TS → TS | each frame, after `lateUpdate` and transform propagation (ADR 0010) | 0 |
+| 2 | Staging store columns, dirty masks and the written-row log | TS → core | written between `beginFrame` (N) and `plan` (N); read and cleared only inside `beginFrame` and `plan` | 0 in the page build; 0 in the worker build (the packet is the frame's) |
+| 3 | `beginFrame(capacities)` | TS → core | once, first call of a frame; the only call that grows memory on purpose | — |
+| 4 | `plan()` and the view plan table | TS → core → TS | once a frame; allocates nothing | 0 |
+| 5 | `afterPlan`: frame arena records (quad batches, dynamic meshes, decals, per-view values, screen layers) and per-view rows | TS features → core | between `plan` and `execute` | 0 |
+| 6 | `execute()`, and `executeSeam(seam)` in stage (c) | TS → core → GPU | once a frame; once a seam; views re-acquired after each | 0 |
+| 7 | Result ring | core → TS | drained by the host at the next frame's start | CPU-side results 1 frame; GPU readbacks 2 to 4 frames (as `gpuMs` today, ADR 0825) |
+| 8 | Error ring | core → TS | same drain; never dropped | 1 frame |
+| 9 | Synchronous queries (live, R10) | TS → `rc-query` | any time between frames or during scripts | 0: a query sees every write made before it; bounds of dirty rows are recomputed on demand; render-derived data ≤ 1 frame |
+| 10 | Asset declare and upload | host → core | load time and streaming | ready after the upload's submit (≥ 1 frame); placeholder until then |
+| 11 | Host textures (UI canvas, video, cookie atlas) | host → core | when dirty | 0 page build; 1 frame worker build (an `ImageBitmap` transferred) |
+| 12 | Device events (`lost`, uncaptured errors) | browser → host → core | event | ≤ 1 frame |
+| 13 | Worker control and delta packets | page ↔ worker | once a frame | the worker draws frame N while the page prepares N+1 |
+| 14 | Seam calls and texture re-wrap (stages c and d) | host ↔ Babylon ↔ core | at each seam | 0 |
+| 15 | `diagnostics()` and the panic message | core → TS | on request; after a trap | — |
+
+## 2. Lifecycles
+
+### 2.1 The core instance
+
+```mermaid
+stateDiagram-v2
+  [*] --> Instantiating: host loads wasm
+  Instantiating --> Failed: ABI_VERSION mismatch or compile error
+  Instantiating --> AwaitingDevice
+  AwaitingDevice --> Declaring: device handed over
+  Declaring --> Warming: assets and scenes re-declared
+  Warming --> Running: warm-up drained (ADR 0616 readiness)
+  Running --> Running: frames
+  Running --> Recovering: device lost, or a trap
+  Recovering --> Instantiating: on a trap, a new instance
+  Recovering --> AwaitingDevice: on device loss, same instance
+  Running --> Disposed: page or World closes
+  Failed --> [*]
+  Disposed --> [*]
+```
+
+A trap (`panic = "abort"`, as `native/nav`) kills the instance. The panic hook writes the message into a fixed buffer
+before the abort, the host reads it from the `WebAssembly.Memory` afterwards (the memory outlives the trapped
+instance), reports it through `diagnostics()` and the error log, destroys the device and goes down the device-loss
+path with a fresh instance. One path to test, not two (ADR 0827 item 8).
+
+### 2.2 The device
+
+```mermaid
+stateDiagram-v2
+  [*] --> Requesting
+  Requesting --> Ready: adapter and device
+  Requesting --> Retrying: request failed
+  Retrying --> Requesting: after 0 s, 1 s, 5 s
+  Retrying --> Unavailable: third failure
+  Ready --> Lost: device.lost settles
+  Lost --> Requesting: reason is not "destroyed"
+  Lost --> [*]: destroyed on purpose
+  Unavailable --> [*]: game told, Graphics.deviceState
+```
+
+The host requests the device in JavaScript with every feature the adapter offers and its maximum limits, as
+`createEngine.ts:32` does today (`enableAllFeatures`, `setMaximumLimits`); the core's floor is the list in section 10
+(E20). It hands the device to wgpu through the `requestAdapter` shim the boot spike used (`boot/README.md` §4); wgpu
+31.0.1 has no "adopt this device" constructor (`survey.md` §2). **Babylon can't take a device through a shim safely**
+(R14, engineer issue 1): `WebGPUEngine.initAsync` always calls `navigator.gpu.requestAdapter(this._options)` and
+`adapter.requestDevice(descriptor)` itself (`webgpuEngine.pure.js:411-459`), has no device option, and runs `initAsync`
+again after a loss (`:491`), so a shim would leave a second, Babylon-made device after the first loss. The engine
+already patches that file (`patches/@babylonjs+core+9.32.0.patch`); the patch gains an external-device provider (an
+engine option holding a function that returns the host's current device and awaits its recovery), about 20 lines
+(est.). `initAsync` takes the device from it instead of requesting one, at start and after a loss. Proof task P7a is
+2 days.
+
+### 2.3 A pipeline
+
+```mermaid
+stateDiagram-v2
+  [*] --> Requested: key from a warm item or a first draw
+  Requested --> ModuleQueued: module not yet made
+  Requested --> Queued: module exists
+  ModuleQueued --> Queued: module made (at most 2 a frame)
+  Queued --> Compiling: createRenderPipelineAsync (at most 2 started a frame)
+  Compiling --> Ready
+  Compiling --> Failed: Err from the future
+  Failed --> Ready: fallback material bound, error logged with the key and source line
+  Ready --> Requested: device lost
+```
+
+Draws whose pipeline is not ready are skipped and counted, as today (a held first frame, ADR 0120; the warm-up, ADR
+0080). Modules are de-duplicated by the hash of their resolved text, because module creation, not compilation, is
+what stalls the GPU process: 13 ms a module, 200 modules alone froze frames for 2.7 s (`boot/README.md` §3).
+
+### 2.4 An asset
+
+```mermaid
+stateDiagram-v2
+  [*] --> Declared
+  Declared --> Decoding: host fetches and decodes
+  Decoding --> CpuReady
+  CpuReady --> Uploading: upload queued
+  Uploading --> Resident
+  Resident --> Resident: CPU copy dropped unless kept for picking
+  Resident --> NeedsUpload: device lost
+  NeedsUpload --> Decoding: no CPU copy, re-fetched from its source
+  NeedsUpload --> Uploading: CPU copy kept
+  Resident --> Released
+  Released --> [*]
+```
+
+Decoding stays in the host: three.js loaders for models (ADR 0088), `createImageBitmap`, KTX2 and HDR decoders.
+A native host decodes in Rust (`survey.md` §8d). The core receives bytes in its own layouts (contract A10).
+
+### 2.5 Surfaces: one core, several
+
+One core instance per page owns the device, the pipeline cache and the asset store. A **scene** is one World's (or
+one preview's) scene store; a **surface** is a canvas context or an offscreen texture. The game view, the editor's
+scene view, the camera preview inset, material previews and thumbnails are views of scenes onto surfaces. Reasons:
+pipelines and textures are shared instead of compiled twice (a tier change already costs 400 to 700 shaders, ADR
+0821 gap 16); one device to lose and recover; and the architect review's question 3 asked for one answer. Scenes and
+surfaces are handles (R9, R6); Babylon's second engine for previews goes in stage (e). Thumbnails
+draw at most one a frame, within 2 ms of renderer CPU (est.), and are pre-empted by the game view.
+
+## 3. Sequences
+
+### 3.1 A frame (page build)
+
+```mermaid
+sequenceDiagram
+  participant R as rAF (host)
+  participant E as ECS and scripts
+  participant W as Scene writer
+  participant C as Core
+  participant F as Plugin features
+  participant G as GPU queue
+  R->>C: drainResults() (exposure, counters, pipeline states, errors)
+  R->>E: update, physics, lateUpdate, transforms
+  R->>C: beginFrame(capacities) (reserves, the only call that grows memory on purpose)
+  R->>W: acquire views (one buffer check), then write changed columns, masks and the log
+  R->>C: plan() (allocates nothing)
+  C->>C: apply frees and the log, views and sizes (rc-plan), visibility, LOD, batch, sort, light and caster lists
+  C-->>F: view plan table (in memory)
+  F->>C: afterPlan: frame arena records and per-view rows (terrain patches, water grid, quads, UI layers)
+  R->>C: execute()
+  C->>C: pack, frame graph
+  C->>G: writeBuffer, encode, submit, present
+  R->>R: acquire views again (execute calls wgpu, which may grow memory)
+```
+
+**Phases and what each may write** (E3, R1). *Write phase* (after `beginFrame`, before `plan`): scene writers and
+features' `sync` write staging columns, masks and the log; assets are declared. *`plan`*: the core reads and clears
+the log; after it, the staging store is read-only until the next `beginFrame`. *`afterPlan`*: features write frame-arena
+records and per-view rows only. A staging write here would be missed until the next frame, so dev builds assert after
+`afterPlan` that the log is empty and every mask zero, and name the feature that wrote. *`execute`*: nothing written
+from TypeScript. *Between frames*: queries and asset declarations only.
+
+**The view plan table** (E4; its layout is `api-and-models.md`'s). Per planned view: handle, kind (canvas camera,
+render texture, scene view, preview, thumbnail, probe capture), the camera row it came from, output rectangle, internal
+size and drawn size (the size the frame draws at: `drawnSize.ts`'s rule applied to the internal size and the
+dynamic-resolution scale), the scale itself, jitter, view and projection matrices and their previous frame's, frustum
+planes, near, far, field of view, orthographic half-height, render origin, pass mask (which passes this view runs),
+cascade count and splits. Per frame: draw and triangle totals, per-`LODGroup` visibility and level, batch counts.
+**Who decides drawn size** (E19): `rc-plan`, from the tier's limits and a controller that reads `FrameDone` GPU times
+from the result ring (ADR 0824's controller, 10 % headroom, ADR 0780 §2.3's max-size targets). It needs no culling
+result. In the page build the GPU time is 2 to 4 frames old, as today; in the worker build it reaches the page-side
+planner one frame later still, which the controller's smoothing absorbs (it already acts over many frames).
+
+### 3.2 A staged frame, Babylon as guest
+
+Stage (c): Babylon still hosts the frame graph and presents; the core draws passes at seams. Stage (d): the core
+hosts the frame graph and presents; Babylon draws the content not yet ported, into textures the core made and
+Babylon wraps (`wrapWebGPUTexture`, which the engine already calls, `virtualShadowTask.ts`).
+
+```mermaid
+sequenceDiagram
+  participant H as Host
+  participant B as Babylon (guest)
+  participant C as Core
+  participant Q as GPU queue
+  H->>C: plan() (as 3.1)
+  H->>B: render(world)
+  B->>B: passes before the seam into its encoders
+  B->>H: seam task "cascades" reached (the core's task in place of Babylon's shadow task)
+  H->>H: shared texture changed? compare GPUTexture identity per slot
+  H->>C: importTexture(slot, handle, descriptor) only if changed
+  H->>B: flushFramebuffer() (ends the pass, submits upload and render encoders, makes new ones)
+  H->>C: executeSeam("cascades")
+  C->>Q: own command buffer: the main light's cascades from the core's caster lists
+  H->>H: acquire views again
+  B->>B: render pass samples the core-made cascade atlas
+  B->>Q: submit at end of frame, present
+```
+
+**What Babylon's source says about the seam** (checked in `node_modules/@babylonjs/core/Engines/webgpuEngine.pure.js`,
+Babylon 9.32):
+
+1. *`flushFramebuffer` recreates the encoders.* It ends the current render pass, finishes and submits the upload and
+   render encoders, creates new ones, restarts the timestamp query on the new upload encoder and resets the bundle
+   list (`:2382-2405`). So the seam needs no separate `_endCurrentRenderPass` call, and Babylon continues on fresh
+   encoders after the core's submit. The engine already calls it mid-frame (`clusteredLightCulling.ts:222`) and wraps
+   it (`gpuDraws.ts:52`), so the call is proven in this codebase. It is marked `@internal`; the Babylon upgrade
+   checklist that already covers `_renderEncoder` covers it. Because the timestamp query restarts on each flush, the
+   per-pass timer (ADR 0825) must close its open query before the seam; the proof's P2 check compares `passMs` keys.
+2. *`WebGPUEngine` takes no outside device.* See section 2.2: the patch's external-device provider (R14).
+
+Queue order across submits on one queue is submission order, so the core's work runs after everything Babylon
+encoded before the seam. This is the only correct order available: wgpu imports textures but not command encoders
+or buffers (`boot/README.md` §3, §4). The cost is one extra submit and two encoder creations per seam; the proof stage
+measures it (section 8). Shared textures are re-wrapped when Babylon reallocates them (resize, a tier change's graph
+rebuild); dynamic resolution draws inside max-size targets (ADR 0780 §2.3), so it does not reallocate. Injecting the
+core's tasks into `BabylonFrame` touches its 81 task references (engineer's difference 10); that is task C2's work.
+
+**Buffers the guest must read** (the VSM page table, lists and maps are read by Babylon's lit materials through
+`rawStorageBuffer.ts`). They have to be core-made GPUBuffers exported to Babylon, because wgpu cannot import a
+buffer. Whether wgpu 31's web backend can hand out a buffer's `GPUBuffer` is not verified. The proof's cascades need
+only a texture the core makes and Babylon samples, so the buffer question moves with the VSM raster to stage (c),
+whose first task (C1) checks it before any buffer-reading pass moves. If it can't, the staged period uses the raw-bindings backend on the web (ADR 0827 item 7's fallback,
+already behind the device trait), and geometry the core draws is held twice on the GPU (section 6).
+
+### 3.3 Pipeline warm-up, at load and at a tier change
+
+```mermaid
+sequenceDiagram
+  participant H as Host (loading screen or canvas cover)
+  participant C as Core
+  participant P as rc-pipelines
+  participant D as GPU process
+  H->>C: warm(items) from ADR 0080's warm sets, or the new tier's
+  C->>P: request keys (dedupe by key, modules by text hash)
+  loop each frame until drained
+    P->>D: up to 2 createShaderModule, up to 2 createRenderPipelineAsync
+    D-->>P: futures resolve (Ready or Err)
+    P->>C: results to the result ring (made, failed, gap)
+    C-->>H: progress (done, total) for ADR 0616's shaders phase
+    P->>P: longest rAF gap over 100 ms? then 1 a frame, under 40 ms for 30 frames? back to 2
+  end
+  C-->>H: drained, a frame drew that compiled nothing
+  H->>H: readiness resolves, at a tier change the cover lifts (gap 17)
+```
+
+At a tier change the World is held and the last picture shown, as today (`BabylonRenderer.ts:696-702`).
+
+### 3.4 Device loss
+
+```mermaid
+sequenceDiagram
+  participant D as Browser
+  participant H as Host
+  participant C as Core
+  participant B as Babylon (staged period)
+  participant G as Game
+  D-->>H: device.lost (reason)
+  H->>C: deviceLost() (drop every GPU object, assets to NeedsUpload)
+  H->>B: device lost (its initAsync awaits the provider, R14, and rebuilds on the host's new device)
+  H->>G: loading screen up, World held
+  H->>D: requestAdapter, requestDevice (0 s, 1 s, 5 s)
+  alt device back
+    H->>C: deviceReady(device)
+    C->>C: recreate targets, re-upload kept CPU copies (generated content, picking geometry), re-fetch textures and the rest through the host (R12), re-warm pipelines
+    C-->>H: warm drained
+    H->>G: loading screen down
+  else third failure
+    H->>G: Graphics.deviceState = "unavailable", event
+  end
+```
+
+### 3.5 A synchronous picking query
+
+```mermaid
+sequenceDiagram
+  participant Ed as Editor or script
+  participant Q as rc-query (core in the page build, page-side module in the worker build)
+  Ed->>Q: raycast(origin, dir, layerMask)
+  Q->>Q: entity boxes from the staging store rows, dirty rows' bounds recomputed now (R10)
+  Q->>Q: candidates by box, nearest first
+  Q->>Q: triangle test on kept positions and indices (BVH built on first query per mesh)
+  Q-->>Ed: entity, submesh, distance, or none
+```
+
+Skinned and GPU-deformed meshes are hit by their bounds, as today (`babylon/editorViewport.ts:379-385`). An exact
+pixel pick is the asynchronous id pass below.
+
+### 3.6 An asynchronous readback
+
+```mermaid
+sequenceDiagram
+  participant F as Feature or editor
+  participant C as Core
+  participant G as GPU
+  participant H as Host
+  F->>C: request(kind, token) (exposure, pick id, cluster id, counters)
+  C->>G: copy into a readback slot (3 slots a kind), then mapAsync
+  Note over G: 2 to 4 frames
+  G-->>C: map resolved
+  C->>C: record to the result ring (kind, token, frame, payload), slot freed
+  H->>C: drainResults() at the next frame's start
+  H-->>F: callback with the payload and its frame number, results older than 8 frames dropped
+```
+
+## 4. Threading and state ownership
+
+**Owners.** The ECS owns transforms and world matrices, 64-bit included (ADR 0012, 0786); the writer converts them to
+32-bit render space relative to the snapped origin, as the GPU sees them today (ADR 0786 §3). The staging store
+belongs to the writer between frames and to the core inside `plan`. Everything after the sync point (extracted
+instances, draw lists, the frame graph's resources, pipelines, GPU assets) belongs to the core alone. Features own
+their arena records until `execute` returns.
+
+**Page build (ships first).** One thread, direct calls. The staging store is a region of the core's memory, written
+through typed-array views and read in place, the cheapest variant measured (`shared-memory/README.md` Q1: 11.4 ms
+against 14.7 ms copying every column, at 1M entities).
+
+**Worker build (no redesign).** The browser does not let the page thread block on a worker (`Atomics.wait` is not
+allowed there), so "plan, features, execute" cannot be one synchronous exchange across threads. The split that
+survives is already in the crate list:
+
+- On the page: the writer, the staging store with its masks and written-row log, `rc-plan` (views, sizes, frusta: cheap, and what the
+  features need) and `rc-query`, in a small page-side wasm module built from the same crates.
+- In the worker: everything else. Culling and LOD for core content, batching, the frame graph, the device.
+- Each frame the page packs the logged rows (the columns their masks name; Rust `memcpy`, in the page-side module) and
+  the arena into a transferable packet and posts it. The worker applies it at its sync point and draws. It never
+  queues more than one packet: a new packet replaces an unread one, and the replaced packet's rows are merged by OR-ing
+  their masks, so no change is lost (R4). The pack and apply functions are generated from the column descriptors.
+
+Plugin features that needed per-object visibility results (the meshes feature's `prepareViews`) are core content
+after stage (b), so no feature on the page needs culling results. Features never touch GPU objects in either build
+(contract A15). The worker build is an owner decision, priced at about 6 person-weeks (rulings, owner list 2).
+
+**Two transports, one layout** (R11). Both keep view planning and queries in the page-side module. Proof check P3
+tests both under Tauri's web view. *T2, transferred packets* (default): needs no cross-origin isolation, costs a copy of
+the changed rows on the page (10,000 rows with every column changed × 296 B = 3.0 MB a frame, about 0.3 ms, est.; a row that only moved sends its 64 B matrix and its mask). *T1, a
+`SharedArrayBuffer`* staging store: zero copy on the page, needs COOP `same-origin` and COEP `require-corp` (or
+`credentialless`) on every host: the web export's server (`serve.mjs`), Tauri's custom protocol (unverified, proof
+check 3), Android WebView (unverified). The worker build also needs WebGPU on an `OffscreenCanvas` in a worker, on
+every host. Isolation also gives `performance.now()` its 5 µs step (`draw-path/README.md`, Method); benchmarks need it.
+
+**Staleness bounds.** Page build: none; the frame drawn is the frame written. Worker build: the worker draws frame N
+while the page runs N+1, one frame of added latency, Unreal's game and render thread split. Queries are live (R10):
+they read the page's own rows and recompute the bounds of dirty rows on demand, so they see every write made before
+them; data derived from rendering (GPU picks, exposure) is at most one frame older in the worker build.
+
+**The wasm memory growth rule** (R1, R2). Growing memory detaches every view; writes through an old view are dropped
+without an error (`shared-memory/README.md` Q2).
+1. `beginFrame(capacities)` is the only call that grows memory on purpose: it reserves the store's rows, the frame
+   arena and `plan`'s scratch from the capacities the host passes. `reserve*` and asset declaration may grow too, and
+   run only before `beginFrame` or between frames.
+2. `plan`, queries and arena writes allocate nothing. `execute` and `executeSeam` call wgpu, which allocates in linear
+   memory while it encodes, so they may grow it although the core reserves heap headroom to make that rare.
+3. Views are re-acquired after every export that calls wgpu or can allocate, at one check each (`memory.buffer !==
+   cached`, 0.45 ns; per-element checks cost 9 ns and are banned). No view is written between `execute` and the next
+   `beginFrame`. The generated may-grow list (from the descriptors) names those exports, and the host's one
+   `acquire()` (contract A24) is called after each.
+4. Arenas grow in large steps (section 5), never inside a write window. Growing by 1 GB took 2.03 ms (Q2).
+5. Debug builds check the buffer after every core call and count `viewsDetached`; a non-zero count fails tests.
+6. Large reservations use fallible allocation, so running out of memory returns an error at `beginFrame` instead of
+   aborting mid-frame.
+7. **Babylon's thin-instance buffers** (stage b, R17) are given typed arrays over the core's per-pass instance output.
+   Babylon keeps references to those arrays, so after growth the host re-points them (`thinInstanceSetBuffer` with
+   the new view) in the same `acquire()` step, before Babylon draws. A dev check compares each batch's array buffer
+   with `memory.buffer` before the render.
+
+The worker build's page-side module follows the same rule. The worker's own memory is never viewed from the page.
+
+## 5. Timing and constants
+
+### 5.1 Budgets per tier, derived from the profile
+
+ADR 0824 decision 4 sets the page thread's budget: 15 ms for a 60 fps tier, 30 ms for a 30 fps one. The renderer's
+budget is that minus the rest of the thread. The rest is taken from the profile's rows "browser", "plugins", "engine:
+other", "other", "GC" and "the sample's scripts", and scaled to bench ms by the profile's inflation *f* = (profile
+non-idle + idle) / bench frame p50, assumed uniform across categories (the premise reviewer made the same assumption
+with a different denominator).
+
+| Sample, tier | Rest of thread, profile ms | Frame, profile ms | Bench frame p50 | *f* | Rest, bench ms | Renderer budget = thread budget − rest |
+|---|---:|---:|---:|---:|---:|---:|
+| Night City, Low | 2.17+1.23+0.92+0.89+0.25+0.11 = 5.57 | 27.95+0.91 = 28.86 | 23.1 | 1.25 | 4.46 | 15 − 4.46 = 10.5 |
+| Night City, High | 1.76+1.36+1.11+0.80+0.23+0.12 = 5.38 | 27.21+0.74 = 27.95 | 23.1 | 1.21 | 4.45 | 15 − 4.45 = 10.5 |
+| Night City, Ultra | 1.75+1.35+1.14+0.84+0.19+0.15 = 5.42 | 29.43+0.46 = 29.89 | 26.6 | 1.12 | 4.84 | 30 − 4.84 = 25.1 |
+| Tech demo, Low | 2.35+1.45+1.87+0.59+0.12+0.07 = 6.45 | 17.09+5.24 = 22.33 | 20.0 | 1.12 | 5.76 | 15 − 5.76 = 9.2 |
+| Tech demo, High | 2.72+1.97+2.60+0.77+0.23+0.12 = 8.41 | 25.36+0.16 = 25.52 | 20.5 | 1.24 | 6.78 | 15 − 6.78 = 8.2 |
+| Tech demo, Ultra | 2.28+2.26+2.86+0.87+0.19+0.12 = 8.58 | 27.79+0.07 = 27.86 | 23.9 | 1.17 | 7.33 | 30 − 7.33 = 22.7 |
+
+The check that *f* is sound: Night City High's renderer-side rows (adapter 10.02, Babylon 6.02, neutral 3.87, native
+calls 1.92 = 21.83 profile ms) divided by 1.21 give 18.0 ms against the bench's 18.3 ms renderer CPU. The "plugins" row
+includes plugin render features, which the renderer clock also covers, so the rest is slightly overstated and the
+budgets slightly tight.
+
+**Gates: a budget per sample and tier** (R19; replaces the single 8.0 ms gate, which the model missed on Night City
+High, engineer issue 3). Renderer CPU is `Graphics.frameStats.cpuMs`, page build, LudumVitae, 1080p, frame limit off,
+p50. Each end-of-(d) budget is the lower of ADR 0824's thread budget less the rest (the table above) and the model's
+renderer CPU at the proof's pass bar *s* = 1.8 (section 7.1, rounded up to 0.5 ms). So every budget is one the model
+meets whenever the proof passes; none is one the model misses. Medium was not profiled; it takes High's budget.
+
+| Sample, tier | Thread budget − rest | Model at *s* = 1.8 | **Renderer CPU budget** | Page thread, page build (model *s* = 2 / 1.8) | Page thread budget | Worker build page thread (model) |
+|---|---:|---:|---:|---:|---:|---:|
+| Night City, Low | 10.5 | 7.7 | **8.0** | 11.8 / 12.2 | 15 | 6.5 |
+| Night City, High (and Medium) | 10.5 | 9.4 | **9.5** | 13.4 / 13.9 | 15 | 7.5 |
+| Night City, Ultra | 25.1 | 11.0 | **11.0** | 15.2 / 15.8 | 30 | 8.3 |
+| Tech demo, Low | 9.2 | 3.9 | **4.0** | 9.5 / 9.7 | 15 | 7.2 |
+| Tech demo, High (and Medium) | 8.2 | 7.7 | **8.0** | 14.2 / 14.5 | 15 | 9.3 |
+| Tech demo, Ultra | 22.7 | 8.9 | **9.0** | 15.8 / 16.2 | 30 | 10.2 |
+
+Other gates: render work left in TypeScript ≤ 3.0 ms on every row (section 7.3; the model gives 1.1 to 3.0); p99
+stated, and ≤ 1.5 × budget (ADR 0824's proposed pass rule); worker build page thread ≤ 10 ms on 60 fps tiers and
+≤ 12 ms on Ultra. The tightest row is the tech demo's High: its thread is 14.5 ms at *s* = 1.8 and passes 15 ms only for
+*s* ≥ about 1.6 (est.); below that its page build misses ADR 0824 and the worker build (9.3 ms) is the answer. The
+intermediate gates per stage are in section 11.1.
+
+**Budgets for the core's own calls** (E10), Night City High at the end of (d), page build, bench ms (est. from the
+model's core share, 4.7 ms of work plus 1.6 ms of WebGPU calls): `plan` ≤ 2.0 ms; `execute` ≤ 4.5 ms (encode, frame
+graph, uploads and the native calls); TypeScript writers plus `afterPlan` ≤ 3.0 ms. **Clocks:** renderer CPU and the
+page thread by `performance.now()` in the host (as `BabylonRenderer.ts:555,849`); `plan` and `execute` by the same clock
+around each export (the core's `coreMs` when it becomes public, R23); GPU time by timestamp queries (ADR 0825, 65.5 µs
+steps without Edge's developer flag).
+
+### 5.2 Constants
+
+| Constant | Value | Why |
+|---|---|---|
+| `ABI_VERSION` | one `u32`, the hash of `myco-wire`'s descriptors (R3) | checked at instantiate; a mismatch fails start |
+| Handles | 22-bit index, 10-bit generation; FIFO free list; a slot retired when its generation reaches 1,023 (R6) | 4,194,304 rows, 42 × the 100,000-entity design point; retiring makes a stale handle alias nothing |
+| Handle supply | `create` falls back to an allocation that succeeds while reserved capacity remains; loaders reserve a scene's count before the frame (R7) | a 20,000-drawable level appears in one frame, not 79 |
+| Pipelines started a frame | 2; 1 after a rAF gap over 100 ms; back to 2 after 30 frames under 40 ms | two a frame: 200 pipelines in 9.0 s, longest gap 220 to 240 ms (`boot/README.md`, async table) |
+| Shader modules made a frame | 2 | 13 ms of GPU-process work each (`boot/README.md` §3) |
+| Pipelines compiling at once | 8 (est.) | keeps the GPU process's queue short |
+| Frame-gap gate while compiling | 250 ms (ADR 0827 gates) | watchdog acts at 100 ms |
+| Result ring | 64 KiB of `wire_record!` records, fixed stride per type (R5) | about 4,000 records a frame of headroom (est.) |
+| Error ring | 16 KiB, never overwritten; full means further errors are counted only | errors must survive |
+| Readback slots | 3 per kind | 2 to 4 frames in flight |
+| Readback result age limit | 8 frames | stale after a hidden tab |
+| Staging store start capacity | 16,384 rows a kind, growing × 1.5 at `beginFrame` | tech demo's harbour view lists 1,369 instances (ADR 0740) |
+| Frame arena | 4 MiB, doubling at `beginFrame` up to 64 MiB | per-frame feature records (est.) |
+| Initial wasm memory | 64 MiB; reservations in 64 MiB steps | growing 64 MB took 0.06 ms (Q2) |
+| Core memory ceiling | 1 GiB desktop, 256 MiB on Android (est.) | below the 4 GiB cap; Android measured by item 9's record |
+| Device request retries | 3, at 0 s, 1 s, 5 s | then unavailable |
+| Seams a frame, staged period | at most 4 | each is a submit (section 8 measures one) |
+| Frames in flight, worker build | 2 | the pacing of section 7.4 |
+| Thumbnails a frame | 1, at most 2 ms renderer CPU (est.) | pre-empted by the game view |
+| Panic message buffer | 4 KiB | read after a trap |
+
+## 6. Memory
+
+**Scene store.** One row per drawable, 296 B (the column sum in `api-and-models.md` §3.3, which owns the layout, R25: world
+and previous-world matrices 128, local and world bounds, mesh, material range, flags, masks, LOD, sorting, lightmap,
+probe, fade, per-object params, entity; the hot set a culling loop reads is 43 B) plus
+small tables for submeshes, lights, cameras, probes, decals and per-frame settings (contract A4). The core keeps last
+frame's matrices itself, for velocity (ADR 0737's batches supply them today).
+
+| Scene | Drawables | Staging store | Worker build: page store + worker copy | Per-view instance output (80 B × visible × 6 views, worst) | Picking geometry |
+|---|---:|---:|---:|---:|---:|
+| Tech demo | 2,000 (est.; harbour 1,369, ADR 0740) | 0.6 MB | 1.2 MB | 1 MB | per 1M triangles 18 MB (est.: 12 B a vertex at 0.5 vertices a triangle, 12 B of indices) |
+| Night City | 20,000 (est.; not counted) | 5.9 MB | 11.8 MB | 9.6 MB | as above |
+| 100,000 entities | 100,000 | 30 MB | 59 MB | 48 MB | as above |
+
+**CPU asset copies.** Positions and indices are kept for picking (in `rc-query`; the page-side module in the worker
+build). Full vertex streams and textures are dropped after upload and re-fetched from their source on device loss:
+from the browser's cache or Tauri's files, through the host. That keeps textures out of wasm memory entirely.
+Generated content (terrain patches, procedural meshes) is kept, since it has no source to re-fetch.
+
+**GPU memory in the staged period.** Geometry both Babylon and the core draw is held twice, unless the core can export
+`GPUBuffer`s for Babylon to bind (section 3.2). The proof stage's cascades draw every cascade caster, so from the
+proof's seam check through stage (c) caster geometry is doubled: tens to a few hundred MB on Night City (est.; its
+geometry size was not measured; P1 counts it). Stage (b) doubles nothing: it changes only who builds Babylon's
+instance lists. Texture bytes are never kept in CPU memory (R12).
+
+**Limits.** wasm32 caps memory at 4 GiB (`shared-memory/README.md` Q2: 65,536 pages accepted, 65,537 rejected). The
+desktop ceiling of 1 GiB leaves the 100,000-entity scene (about 145 MB with the worker copy and picking geometry
+for 2M triangles, est.) far below it. On a 2 GB Android device the browser grants an unknown amount; the core starts at 64 MiB, grows in 64 MiB
+steps, and item 9's record measures the largest arena a real device grants before Android is a target.
+
+## 7. Performance model
+
+### 7.1 Where the renderer's milliseconds go, and where they go after (end of stage d)
+
+**Method.** Rows are `profile-split.md`'s self times (profile ms). "Core" rows are divided by the in-place speed-up
+*s* of moved code. **The speed-up is assumed, scalar and unmeasured on engine code** (R18): *s* = 2 is the synthetic
+culling loop's in-place figure (`shared-memory/README.md` Q1: consume at 100,000 entities 1.11 ms in Rust against
+2.20 ms in TypeScript), measured without SIMD on that loop; the proof stage reports moved engine code both scalar and
+with SIMD (R15). The band is *s* = 2.5 to 1.8 (1.8 is the proof's pass bar). **Profile to bench:** each sample and
+tier is scaled by its own measured ratio, bench renderer CPU / profile renderer rows (adapter + Babylon + neutral +
+native calls): Night City Low 19.8 / 22.38 = 0.885, High 18.3 / 21.83 = 0.838, Ultra 21.2 / 24.01 = 0.883; tech demo
+Low 8.4 / 10.63 = 0.790, High 14.7 / 16.95 = 0.867, Ultra 17.2 / 19.20 = 0.896. This anchors every row to its own
+measured renderer CPU; on Night City High it is 1 / 1.19, within 2 % of section 5.1's *f* = 1.21, and not the 0.67 an
+earlier review used (R18).
+
+**Night City High** (profile ms):
+
+| Today | | Design | After, *s* = 2 |
+|---|---:|---|---:|
+| Bridging: `drawStamps` 0.72, `replayedDraws` 0.33, `drawBundles` 0.09, `steadyMaterials` 0.13, `steadyDraws` 0.05 | 1.32 | deleted (ADR 0735, 0737 obsolete) | 0 |
+| Babylon's per-object bookkeeping: `abstractMesh` 0.26, `boundingBox` 0.31, `node` 0.15, `transformNode` 0.10, `math.vector` 0.31, `scene` 0.21 (est. attribution) | 1.34 | deleted at (d) | 0 |
+| Babylon's per-pass and per-draw bookkeeping (Babylon's 6.02 less device work and per-object) | 3.17 | deleted, pass by pass, in (c) and (d) | 0 |
+| Babylon's device work: `uniformBuffer` 0.42, `webgpuEngine` 0.31, `effect` 0.23, `webgpuCacheBindGroups` 0.19, `webgpuPipelineContext` 0.16, `buffer.align` 0.12, `webgpuCacheTextureView` 0.08 | 1.51 | core: one view buffer a pass, bind groups by change rate | 0.76 |
+| **The core's own per-draw cost** (engineer issue 5): version compare, bind-group lookup, instance range; 0.5 µs a draw (est.) × 226 draws | — | new | 0.11 |
+| Syncing renderers: `meshes` 1.55, `meshBatches` 1.38 | 2.93 | 40 % stays in the TS writer (its `Synced` comparison, ADR 0738), 60 % to the core (est.) | 1.17 + 0.88 |
+| `virtualShadowCasters` | 1.62 | core | 0.81 |
+| Lighting 0.43, clustered culling 0.41, fog 0.40, planar 0.24, view values 0.18, materials 0.16, distance field feed 0.15, timer 0.14, view choices 0.13, many-lights feed 0.13, feature set 0.12, renderer and graph 0.15, skinned 0.09, queues 0.08, instance groups 0.03, scene passes 0.02 | 2.86 | core | 1.43 |
+| The other 149 adapter files | 1.29 | 70 % core, 30 % TS (est.) | 0.45 + 0.39 |
+| Renderer-neutral render code | 3.87 | 60 % core, 40 % TS (est.) | 1.16 + 1.55 |
+| WebGPU and DOM calls | 1.92 | same cost a call from wasm (`draw-path/README.md` finding 1): **the floor** (engineer issue 10), 0.55 µs a draw however it is issued | 1.92 |
+| **Total** | **21.83** = 18.3 bench | | **10.63** profile × 0.838 = **8.9 bench ms** |
+
+The same rows for every sample and tier (the per-file figures are `profile-split.md`'s; end of (d) = (stays + moved ÷ *s* + core per-draw + native calls) × the row's ratio; core per-draw cost = 0.5 µs × the baseline's draw calls: 1,036 on Night City Low, 226 to 231 on High and Ultra,
+97 to 118 on the tech demo):
+
+| Sample, tier | Today, bench | Bookkeeping deleted (bridging + Babylon less device), profile | Moved to the core (before ÷ *s*), profile | Stays in TS, profile | Native calls (floor), profile | **End of (d), bench: *s* = 2.5 / 2 / 1.8** | TS render work left, bench |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Night City, Low | 19.8 | 3.52 + 6.65 = 10.17 | 8.96 | 1.86 | 1.39 | 6.5 / **7.3** / 7.7 | 1.6 |
+| Night City, High | 18.3 | 1.32 + 4.51 = 5.83 | 10.97 | 3.11 | 1.92 | 8.0 / **8.9** / 9.4 | 2.6 |
+| Night City, Ultra | 21.2 | 1.43 + 4.84 = 6.27 | 12.14 | 3.44 | 2.17 | 9.3 / **10.4** / 11.0 | 3.0 |
+| Tech demo, Low | 8.4 | 1.10 + 2.84 = 3.94 | 3.93 | 1.35 | 1.41 | 3.5 / **3.8** / 3.9 | 1.1 |
+| Tech demo, High | 14.7 | 1.42 + 3.55 = 4.97 | 7.01 | 2.39 | 2.58 | 6.8 / **7.4** / 7.7 | 2.1 |
+| Tech demo, Ultra | 17.2 | 1.64 + 4.26 = 5.90 | 7.80 | 2.70 | 2.80 | 7.8 / **8.5** / 8.9 | 2.4 |
+
+At *s* = 1.5 (a proof that fails its bar) the end-of-(d) figures are 8.6, 10.4, 12.2, 4.3, 8.4 and 9.6 ms. Night
+City Low gains most because its bookkeeping is largest (1,036 draws: bridging 3.4 ms, `profile-split.md`); its
+renderer CPU falls further than High's even though less of it moves. The page thread is renderer CPU plus section
+5.1's rest: Night City High 13.4 ms at *s* = 2 and 13.9 ms at 1.8; the tech demo's High 14.2 and 14.5 ms, the tightest
+row (section 5.1).
+
+**Worker build:** the page keeps the rest, the TS render work and about 0.4 ms of packing, page-side planning and
+queries (est.): Night City Low 6.5, High 7.5, Ultra 8.3; tech demo Low 7.2, High 9.3, Ultra 10.2 ms. This is above
+ADR 0827's 5 to 6 ms, because the scene writer and plan-dependent features stay on the page in any build.
+
+**What GPU time does.** Nothing changes it in the core's first form: the same WGSL runs. GPU p50 is 13.9 ms on Night
+City High and 13.4 ms on the tech demo's High (README baseline), under High's 16.7 ms. On a GPU-bound machine (ADR
+0824's 860M laptop) nothing here helps until deferred (section 7.5) or gap work lands.
+
+### 7.2 The worst-case rule
+
+The design is sized for the worst frame, not the median. Two frames set it: a **world rebase or camera cut**, where
+every matrix changes (ADR 0786 §3 rebases to a 1,024 m grid); and a **tier change**, 400 to 700 shaders. Rules:
+extraction at 100 % changed rows fits the renderer budget on both samples (the spike: 100,000 rows at 100 % changed
+cost 0.55 ms to write and 1.11 ms to read in place, Q1); a 100,000-entity scene's rebase frame may take twice the
+budget once, never over 250 ms; a tier change never leaves a frame gap over 250 ms and runs behind the canvas cover.
+
+### 7.3 What stays in TypeScript, and its cost
+
+ADR 0827 item 3 asks for each piece with its measured time. Measured rows are profile ms on Night City High; the
+proof's stage timers replace the estimates.
+
+| Piece | Why it stays | Today | Budget |
+|---|---|---:|---:|
+| Scene writer (the `Synced` comparison of `meshes.ts`, `meshBatches.ts`) | it reads component fields that have no change signals (ADR 0738); moving it would mean copying every field into wasm to compare | part of 2.93 (est. 1.17) | 1.0 bench ms |
+| Plan-dependent features (terrain patches, water grid, sky fit) | they read engine objects and write arena records | in "renderer-neutral" and "plugins" | 0.8 |
+| UI: layout, canvas text, `copyExternalImageToTexture` | needs the browser (`babylon-surface.md` §8) | tech demo High: `ui` 0.15, `uiControls` 0.14, `uiPainter` 0.14 | 0.5 |
+| Host: views, resize, result drain, canvas size | the browser's | in "renderer-neutral" | 0.3 |
+| Planner, worker build only | the page needs views without waiting | (Rust in the page-side module) | 0.2 |
+| **Total** | | | **≤ 3.0** |
+
+### 7.4 Frame pacing (gap 30)
+
+Owning pacing means the core decides when a frame starts from GPU completion, as Unreal's game thread waits for the
+render thread (0821 row 30). **Worker build:** the worker blocks on `onSubmittedWorkDone` with at most 2 frames in
+flight and replaces unread packets (section 4); the page's rAF never waits. That is the shape 0821 asks for, and
+costs about 1 to 2 person-weeks on top of the worker build (est.). **Page build:** a page can't wait; a held frame
+costs a whole refresh, which is why the merged-and-reverted attempt lost frame rate on three tiers (0821 row 30). What
+remains is predictive: from GPU completion times in the result ring, skip starting a frame in a rAF when the GPU is
+more than one frame behind, and lower dynamic resolution earlier. About 2 to 3 person-weeks, outcome uncertain
+(est.). **The owner's decision (ADR 0828, 2026-12-23): frame pacing is in scope,** because not having it greatly
+harms frame-rate stability (0821 row 30: frames over 90 ms hold 33 % of High's time). The worker build's shape is the
+designed one, so pacing bears on the worker decision the owner takes after the proof; proof check P3 measures paced
+against unpaced frame intervals; the stability gate's numbers are set from that measurement. If the worker check
+fails, the page build's predictive form is the route left, and its outcome is uncertain.
+
+### 7.5 Forward+ now, and what deferred changes
+
+The frame graph is built on today's order (ADR 0779 §2): shadows, geometry pass (depth, normal, reflectivity, albedo,
+velocity), screen effects, opaque colour pass, decals, finishing passes, scene colour copy, transmissive, transparent,
+upscale, post, overlay. Choosing a deferred base pass (gaps 31 and 36) changes:
+- The geometry pass already writes most of a G-buffer; it gains a shading-model id and becomes the only opaque
+  material pass. The colour pass's second run of every opaque material goes (gap 36: 9.9 of Ultra's 38.8 ms at the
+  floor). Lighting becomes screen passes; ADR 0783's lighting textures already work that way.
+- Transmissive, transparent, hair cards and other lobes the screen pass can't evaluate stay forward (clustered).
+- Pipeline count falls at a tier change: lighting variants leave the material shaders.
+- The slot contract already splits them (R8): of the 33 injection points, 20 are **surface slots** (albedo, normal,
+  reflectivity, alpha: base pass) and 13 **lighting slots** (light shadow, direct diffuse and specular, irradiance:
+  wherever lighting is evaluated), plus Babylon's 10 `CUSTOM_*` points; per-material lobes (hair, skin, eye) carry a
+  shading-model id, and lighting-slot code reads only what a G-buffer could hold. So choosing deferred later is a new
+  pass list in `rc-graph` and a split of the PBR template, not a new material interface. The lighting interface sits
+  behind one module (`rc-graph`'s lighting passes and the lighting slot set) so that estimate holds (E16).
+- Cost: 6 to 10 person-weeks in stage (d) (est., the engineer's figure, which counts the PBR template split); an owner
+  decision (rulings, owner list 4). It supersedes ADR 0779 and lowers GPU time on Low and Medium, where the colour pass
+  is two thirds and 40 % of the GPU frame (gap 31).
+
+### 7.6 The benchmark method
+
+Interleaved A/B in one page against a control launch (the toggle flips the code path, not the build), 5 runs of 900
+frames, both samples, every tier, 1080p, on the built player in Edge (not the dev server), with
+`--disable-frame-rate-limit --disable-gpu-vsync` so the 50 Hz display's 20 ms cap does not hide CPU time (the README
+baseline notes the cap), and cross-origin isolated for the 5 µs clock. Clocks: renderer CPU is `frameStats.cpuMs`
+(from the writer's start to `execute`'s return in the page build); the whole thread is the frame time with the limit
+off when CPU-bound, cross-checked by Long Animation Frames; the moved code is timed by stage timers on both paths in
+the same page. CPU profiles only attribute; they inflate by 1.12 to 1.25 (section 5.1) and never gate. p99 is
+reported beside p50; with 900 frames a p99 is about 9 frames, so it is a median of five per-run p99s.
+
+### 7.7 Work removed rather than sped up (owner's question, R30)
+
+The model above speeds up moved code by *s*. These items remove work instead, with the same picture. The first five
+are already in this design; the last two are **candidates, not scheduled**: each is measured before it is built.
+
+**What a Night City High frame runs today** (one recorded frame, `spikes/render-core/baseline/raw/nightcity-High-post-gaps-0.json`,
+`passMs` keys): 56 raster passes and about 20 compute kernels. About 6 of the raster passes draw scene content (geometry,
+main colour, transparent, two planar-reflection views, the shadow raster). 20 are mip-chain generation, one pass a
+level for two textures (`sceneColor0`, `planarCompose0`), and 11 are the bloom chain.
+
+| Item | What it removes | Status |
+|---|---|---|
+| One cull per view, shared by the view's passes | a walk of the scene per pass | in the design (section 3.1; `render-core` extraction) |
+| Retained draw lists | resolving pipeline, bind groups and buffers per draw per frame; they are resolved when a row or material changes | in the design (stage (b), task B6b) |
+| Unchanged pass contents replayed as render bundles | issuing the draws: 0.025 to 0.035 ms to replay against about 6 ms to issue 10,000 (`draw-path/README.md`) | in the design; the engine does it today for steady draws (`replayedDraws.ts`) |
+| Movers from the dirty log | today's per-row matrix product and hash every frame to find what moved (`virtualShadowCasters.ts`: `multiply`, `hashWorld`; section 8) | in the design (proof task P4c) |
+| A pass graph compiled once, passes with no reader skipped | per-frame task evaluation and per-pass uniform writes; per frame only the shared per-view buffers are written | in the design (stage (d), D1; gap 32 in `PassSpec`) |
+| **Cull groups before objects** | a test per object: cells or a bounding hierarchy are tested first, and only the objects of surviving groups after | candidate; measured against the flat SIMD loop at 20,000 and 100,000 rows before it is built (a flat loop over 43 B a row may already be faster at the samples' sizes) |
+| **Mip chains in one compute pass** | 20 raster passes become 2 dispatches (every level written from one dispatch, the same box filter, so the same picture) | candidate; needs the per-pass CPU cost first |
+
+**What is not known:** `passMs` is GPU time, so the CPU cost of each small pass is not measured. Proof task P6's harness
+attributes renderer CPU per pass (from the profile's call tree under each frame-graph task), and the two candidates are
+ranked from that before anyone builds them.
+
+## 8. The proof stage
+
+Three checks, 47 days of effort (9.4 person-weeks; R15's 44, plus 2 found in verification, below, plus 1 for the
+pacing measurement the owner's decision added, ADR 0828) in two tracks, which
+is just under 6 calendar weeks for two people (the longest chain is 29 days) and inside ADR 0827's 4 to 6 weeks. Each check stays in the build. The tasks are `api-and-models.md`'s (R25).
+**Every measurement of moved code is reported twice, from a scalar build and the `simd128` build** (R15, R16), so the
+spike's unmeasured "2 to 4 times" becomes a number; the scalar build is a measurement arm only.
+
+**P1, in place.** Built: `rc-abi` on `myco-wire` with `wire_columns!`, `myco-simd` (section 1.2), `rc-scene`,
+`rc-extract` (culling and batching for the main view and four cascades, with `vis-cull` linked; no fade, lightmap or
+tint keys), `rc-wasm`, the TS scene writer for `MeshRenderer` rows, and an adapter that feeds the core's per-pass
+instance lists into `meshBatches.ts`'s thin-instance buffers. **The caster lists also feed the virtual shadow maps'
+caster marking** (`virtualShadowCasters.ts`, 1.62 profile ms). Without it the moved share on Night City High is
+0.6 × 2.93 = 1.76 profile ms, which at *s* = 2 saves 0.74 bench ms less about 0.2 ms of feeding: 0.54 ms, short of
+the 1.0 ms gate; with it the model gives 1.2 ms (section 11.1). **The margin is thin** (coordinator's verification):
+by function, four per-row loops are 70 % of that file's self time in the profile (`multiply` 344, `write` 253,
+`hashWorld` 223 and `resize` 190 of 1,442 profile ms over the run), and if only those move, at *s* = 2 the model gives
+1.0 ms, exactly the gate. The design expects better than *s* = 2 on them, because a row that is not in the dirty log
+needs no matrix product and no hash at all, where today every row is multiplied and hashed every frame to find the
+movers; that is unmeasured, and task P4c (4 days) records it. Babylon still draws. Native `cargo test` runs
+extraction against the TypeScript path as an oracle (as ADR 0739 does on 2,000 boxes). The writer's own cost (mask
+OR and log append) is measured here (R4).
+- *Pass:* Night City High renderer CPU p50 at least 1.0 ms lower (≤ 17.3 ms); moved code at least 1.8 times faster
+  than its TypeScript, interleaved, in the SIMD build; captures within Babylon's own noise (up to 13 % of pixels by
+  more than 8 levels, README).
+- *Fail* (under 0.5 ms, or under 1.3 times): the wasm premise falls; the page build cannot reach 15 ms on Night City
+  High (section 7.1), so the rest rests on the worker; replan before stage (b).
+- *Between:* the owner decides, with the bridging share (1.32 of 10.02 adapter ms) beside it.
+
+**P2, the seam: a pass Babylon draws today** (R15, owner addition). The virtual shadow maps' raster can prove the seam
+but not the per-pass saving, because the engine already draws it through the raw device (`babylon-surface.md` §4);
+it moves to stage (c). Built: the device trait and its wgpu web backend; the host-made device handed to Babylon
+through the patch's external-device provider and to wgpu through the shim (R14; P7a, 2 days); the seam protocol
+(section 3.2); texture re-wrap; caster geometry uploaded to the core; a depth-only and a cutout caster shader; and the
+core drawing **the main light's shadow cascades in place of Babylon's shadow task**, from P1's caster lists, into an
+atlas Babylon's materials sample. Cascades rather than the depth prepass: they use the lists P1 already builds, need
+only depth and cutout shaders and one pipeline per kind, and test the direction the seam needs (core writes, Babylon
+samples). `replayedDraws.ts` already replays Babylon's steady draws as bundles, so what moving a pass removes is
+Babylon's per-pass cost (the first full draw of each pass, the render target's list and culling work, the view
+values) and its bridging for those draws, which is what this check measures.
+- *Pass:* renderer CPU, `passMs`, GPU time and picture compared interleaved before and after: renderer CPU lower by
+  the cascades' share (est. 0.5 to 0.9 ms on Night City High, section 11.1), `passMs` and GPU time for the cascades no higher, the
+  atlas contents equal for the same inputs (tolerance one depth step), frame captures within noise; one seam costs at
+  most 0.1 ms of CPU.
+- *Fail, seam cost over 0.3 ms:* stages (c) and (d) move passes in contiguous groups, fewer seams.
+- *Fail, picture:* the texture flags, formats or depth conventions disagree; fix before stage (c).
+- *Fail, no CPU saving:* the per-pass share is smaller than modelled; section 11.1's (c) row is recomputed from the
+  measured figure before stage (c) is planned.
+
+**P3, the worker.** Built: a standalone page in Tauri's WebView2 that runs the core in a worker on an
+`OffscreenCanvas`, fed by T2 packets (10,000 changed rows a frame) and, with COOP and COEP from Tauri's custom
+protocol, by T1. Both transports are tested (R11).
+- *Pass:* frames present from the worker at the display rate with at most one frame of added latency; page cost of a
+  T2 packet at most 0.3 ms; `crossOriginIsolated` true under Tauri (for T1).
+- *Measured, for the owner's pacing gate* (ADR 0828): frame intervals with the worker waiting on GPU completion (two
+  frames in flight) against unpaced, under a GPU load longer than the refresh: p50, p99, p99.9 and the share of time in
+  frames over twice the median.
+- *Fail, T1 only:* the worker build ships on T2.
+- *Fail, WebGPU in a worker under WebView2:* no worker build on desktop; the page build's 15 ms gate rests on P1, and
+  gap 30's pacing stays unproven.
+
+## 9. Failure modes
+
+| Failure | Detection | Handling | What the user sees | Counter |
+|---|---|---|---|---|
+| Device lost | `device.lost` | section 3.4 | loading screen, then the game | `deviceLosses` |
+| Device can't come back | third request fails | stop drawing | `Graphics.deviceState` "unavailable"; the game shows its message | `deviceState` |
+| No WebGPU at start | `requestAdapter` null | Babylon's WebGL2 player until item 9's record | the game as today | `backend` ("webgl2") |
+| Rust panic | trap from an export call | message read, then device-loss path with a new instance | loading screen | `corePanics` |
+| wasm out of memory | fallible reserve fails at `beginFrame` | frame skipped, error logged, thumbnails and previews released, then retry | a held frame | `memoryRefusals` |
+| Views detached | buffer check (debug every call, release once a frame) | views remade | nothing | `viewsDetached` |
+| ABI mismatch | `ABI_VERSION` at instantiate | refuse to start, name both versions | an error screen in dev builds | — |
+| Pipeline fails | `Err` from the future | fallback material, error naming the key and the source line | the default material on that object | `pipelinesFailed` |
+| Shader module error | error scope on `createShaderModule` | as above; editor shows the mapped file and line | as above | `shadersFailed` |
+| Validation error | `onuncapturederror` | logged with the pass label; first 16 per frame kept | nothing, or a wrong pass | `gpuErrors` |
+| Result ring full | write pointer meets read pointer | oldest counters dropped, errors kept | nothing | `resultsDropped` |
+| Readback late | older than 8 frames | dropped | nothing | `readbacksDropped` |
+| Hidden tab | `visibilitychange` | compiles go on; readbacks dropped on return; dt clamped (as the engine does) | nothing | — |
+| Shared texture changed (staged) | identity check a frame | re-import before the seam | nothing | `textureRewraps` |
+| Worker died (worker build) | `error` event, missed acks | restart the worker; device-loss path | loading screen | `workerRestarts` |
+| Packet replaced (worker build) | unread packet on post | merged dirty rows | a dropped frame | `packetsMerged` |
+| Asset re-fetch fails after loss | fetch error | placeholder, error logged | the default texture or a missing mesh | `assetsMissing` |
+| Stale handle written | generation mismatch (R6) | write skipped, counted; slots retired at generation 1,023 so a stale handle never names a live row | nothing | `staleWrites` |
+| Staging write after `plan` | dev assert: log non-empty after `afterPlan` | named feature reported; the write lands next frame | a one-frame lag | `lateWrites` |
+| Babylon thin-instance array detached (stage b) | dev check of each batch's buffer against `memory.buffer` | re-pointed in `acquire()` (section 4, rule 7) | nothing | `viewsDetached` |
+
+## 10. Observability, platforms, extension points
+
+**Observability.** `Graphics.frameStats` keeps its fields (`frameStats.ts`) and the core fills them: `cpuMs`,
+`gpuMs`, `passMs` (ADR 0825; its naming already left room for a wgpu core), `pipelinesMade`, `drawCalls`, triangles,
+sizes. No public field is added before stage (c) (R23). Candidates after it, each with a record at the stage that adds
+it: `coreMs` (the core's own time), `pageRenderMs` (TS render work), `workerMs`, `pipelinesCompiling`,
+`pipelinesFailed`, `resultsDropped`, and `Graphics.deviceState` with its event. Until then they are `diagnostics()`
+fields. Every GPU object gets a label `<pass>/<feature>/<asset-or-view>` (R24), so browser GPU tools, PIX and RenderDoc
+read it (game developer review issue 4). Shader errors pass through the preprocessor's source map (generated line to source file, line, and
+the slot and plugin that supplied it), so an error names the KSL file, graph node or plugin file. The editor gets a
+"pass output" debug view: any named texture of the frame graph blitted to the scene view, as Unreal's `vis`. The core
+section of `diagnostics()` lists `ABI_VERSION`, memory, rows per table, pipelines by state, and the recording device's
+draws for tests. Release builds strip wasm names (270 KB against 147 KB, `boot/README.md` §1); a profiling build keeps
+them so CPU profiles name Rust functions. A panic hook writes to the console. Native builds use wgpu's validation
+layers and `RUST_LOG`. Timestamps need Edge's developer flag below about 0.07 ms (`boot/README.md` §5).
+
+**Platform matrix.**
+
+| Host | Device path | Verified | Not verified |
+|---|---|---|---|
+| Edge 159, Windows | wgpu web | draws, sizes, boot, async pipelines (patched), device sharing, timestamps (spikes) | headed against headless for draw cost |
+| Chrome, Windows | wgpu web | — | assumed equal to Edge (same Dawn) |
+| Tauri WebView2 | wgpu web | — | everything; P3 checks the worker, a run of the samples checks the rest |
+| Android WebView, Chrome Android | wgpu web | — | WebGPU version, GPU list, memory; item 9's record |
+| Native DirectX 12 | wgpu native | 50,000 draws 15.2 ms; pipelines 661 to 694 ms each (README) | why pipelines compile slower than the browser's |
+| Native Vulkan | wgpu native | 50,000 draws 26.7 ms; pipelines 123 to 128 ms (README) | non-AMD drivers |
+| Native Metal | wgpu native | — | not run |
+| Firefox, Safari | wgpu web | — | not targets; not gated |
+
+**Extension points.** *Plugin render features* implement the engine interface of stage (a): `sync`, `afterPlan`
+(read the view plan, write arena records: quad batches, dynamic meshes, decals, per-view values), `drawn` (for
+picking and outlines), `warm`, `diagnostics`. No hook carries a GPU or Babylon type, so a feature runs the same in
+both builds. *Plugin passes* are declared as data (`PassSpec`, below); the core runs generic compute and full-screen
+passes, so a post effect needs no Rust build. Passes that need CPU logic in the core are Rust. The engine's raw-GPU
+kernels (14,134 lines in 38 files) become such passes: their WGSL is kept and only their dispatch logic moves (R20).
+*Shader slots* replace `pbrInjection.ts`'s regexes (511 lines): 43 slots, the 33 injection points (20 surface, 13
+lighting) and Babylon's 10 `CUSTOM_*` points, each with a stage column (vertex, surface, lighting, output), a kind, a
+typed context and an order key, and a shading-model id for hair, skin and eye (R8; the table is `api-and-models.md`
+§6.3). Engine plugin shader text moves once, by script. Shader assets and graphs in user projects keep loading
+unchanged (ADR 0827 item 11): the names they may reference are kept or rewritten at load.
+
+**Frame-graph passes as data** (E7; the record's layout is `api-and-models.md`'s `PassSpec`, R25). What the
+architecture fixes:
+- *Fields:* name (the label's `<pass>` part and the `passMs` key), kind (raster, compute, copy, full-screen),
+  reads and writes by frame-graph resource name with an access (sampled, storage read, storage write, colour
+  attachment, depth attachment, copy source or destination), the queues it draws (ADR 0779 §4: opaque, cutout, sky,
+  decals, transmissive, transparent, particles, overlay) or none, its size source (the view's internal size, output
+  size, a fixed size, or another resource's), its dispatch source (fixed, from a resource's size, or indirect), an
+  enable condition (a tier value or a feature bit), and its phase.
+- *Order:* ADR 0779's order is a table of phases in `rc-graph` (shadows, geometry, screen effects, opaque colour,
+  decals, finishing, scene colour copy, transmissive, transparent, upscale, post, overlay, UI). A pass declares its
+  phase and, within it, `after` another pass by name; otherwise declaration order. Resource dependencies are checked
+  against the order, and a read before any write in the order is a declaration error.
+- *Lifetime and aliasing:* resources live from their first writer to their last reader within a frame and are pooled
+  by descriptor; history resources (TAA, exposure) are declared as such and live across frames. A pass nothing reads
+  is culled (ADR 0821 gap 32), and a disabled pass says why (the editor's unavailability messages).
+- *Who declares:* Rust built-ins, and TypeScript plugin features through the host's pass service, both through the same
+  record.
+
+**Bind groups and limits** (E8). I take the engineer's four groups by change rate: 0 View (once a view and pass), 1
+Material (when its version changes), 2 Draw (instances, palettes, fades: per batch), 3 Frame (shadow atlas, page
+table, environment, probes, many-lights and GI textures, samplers: once a frame); binding numbers are in
+`api-and-models.md` §6.5. The device is created with the adapter's maximum limits (section 2.2). The design's floor is
+WebGPU's defaults: 4 bind groups, 8 storage buffers, 16 sampled textures and 16 samplers per stage, 64 KiB uniform
+bindings, 128 MiB storage bindings, 8 colour attachments, 256 invocations a workgroup. Past the device's limits: a CI
+step composes every shipped variant and counts its bindings per stage against the floor; a variant over it is a build
+error, fixed by packing (storage buffers into one arena buffer with offsets, as Babylon's patch already falls back to
+storage buffers near limits; small textures into arrays), never by dropping a feature at run time. Whether the floor
+holds for the material plus frame textures of the richest variants is checked in P1's composer count (est. 20 to 24
+sampled textures on Ultra's lit variants, over the floor of 16; the adapter's limit on LudumVitae is higher, Android is
+item 9's question).
+
+**GPU features** (E20). The host requests every feature the adapter has (as today, `createEngine.ts:32`). The core
+requires none beyond core WebGPU, and uses these when present: `timestamp-query` (pass timing, ADR 0825; without it,
+`passMs` is empty), `indirect-first-instance` (indirect draws of instance ranges; without it, direct draws),
+`float32-filterable` (filtered depth and GI textures; without it, manual filtering in WGSL), `rg11b10ufloat-renderable`
+(HDR targets; without it, `rgba16float`), `texture-compression-bc`, `-etc2`, `-astc` (the KTX2 transcode target per
+platform), `shader-f16` (where a shader asks for it, with an f32 fallback), `depth32float-stencil8`. Engine WGSL is
+written to Tint's uniformity rule so both Tint and naga accept it (`shader-carryover.md` §1); a CI step runs the
+composed text of every shipped key through both.
+
+**The shader pack** (E21; its format is `api-and-models.md` §6.1, which I take). The pack carries `ABI_VERSION` and the
+hash of the slot table; a mismatch with the running core is an error-ring record and the core refuses the pack
+(fallback material only), as an ABI mismatch refuses to start. In development the dev server pushes changed modules;
+the core drops the modules whose text hash changed and re-requests their pipelines through the normal two-a-frame
+queue, so an edit reaches the picture without a reload. A native player reads the same file through the host's file
+access.
+
+**The native host** (E14). Deferred to ADR 0541's decision on how TypeScript runs natively. Fixed now: the core's
+imports are the same set on both hosts (a clock, logging, the 4 KiB panic buffer, external-image upload, file
+access); image, KTX2 and HDR decoding runs in Rust on a native host (`survey.md` §8d); UI text without a browser is the
+only per-frame browser dependency (`babylon-surface.md` §8) and has no design until that record.
+
+**Conventions** (E12, R22; one statement the crates and shaders cite). Left-handed, +Y up, +Z forward, +X right
+(ADR 0164, which replaced ADR 0014's right-handed world; the comment at `render/babylon/meshes.ts:94` is stale).
+Matrices column-major, translation at `[12..14]`. Positions in the store and on the GPU are 32-bit, relative to the
+snapped render origin (ADR 0786 §3); the origin travels in `FrameSettings` as three doubles. Clip space is WebGPU's,
+depth 0 to 1, not reversed: the engine never sets Babylon's `useReverseDepthBuffer` and reads it where it matters
+(`clusterShadows.ts`, `upscaler.ts`), so the port keeps standard depth and a change needs its own record. Front faces
+and model-import mirroring follow ADR 0164. Colour targets are linear HDR until the finish pass encodes sRGB
+(`frameGraph.ts` header).
+
+## 11. Stage order
+
+| Stage | Moves | Entry gate | Exit gate |
+|---|---|---|---|
+| Proof | P1, P2, P3 (section 8) | owner's acceptance of ADR 0827 | the three results; owner decides on the rest (owner list 1) |
+| (a) Plugin interface | the 11 features holding `Scene` and the 18 plugin files importing `render/babylon` (`babylon-surface.md` §3) move to the engine interface; may start during the proof | none beyond the proof's start | no plugin imports `render/babylon` (a guard test); interleaved bench within noise; e2e green |
+| (b) Render scene and extraction in Rust | **meshes, shadow casters and light lists, for steady thin batches** (R17), through the staging store and `rc-extract`, feeding today's draw path, with LOD selection; `vis` linked in; Babylon's thin-instance buffers re-pointed after growth (section 4); ADR 0738 superseded. The editor's per-object path and the other content kinds (skinned, crowds, probes, decals, sprites) keep Babylon objects until (d). The parity list for `meshes.ts` and `meshBatches.ts` is 8 days (R21) | P1 passed | section 11.1's (b) column on every row; `cargo test` oracle green natively |
+| (c) First passes in Babylon's frame | the geometry pass and depth prepass, the VSM raster (buffer export checked first, section 3.2), beside the cascades the proof moved; at seams; the core owns the device | P2 passed; (b) done | same picture per pass; `passMs` no higher; section 11.1's (c) column |
+| (d) Frame graph, materials, lights, effects, content | the core hosts the graph and presents; the PBR port and slot layer; **the material library** (`materialLibrary.ts` 467 lines, `materialResolution.ts` 485; R21) as a named package; lights and shadows; post; each content kind; the raw-GPU kernels as data-declared passes (R20); what Babylon supplied besides drawing as core compute passes (HDR and EXR decode, cube conversion, environment prefiltering, mip generation; ADR 0827 item 6); Babylon guest for what is left; deferred if the owner chooses it | (c) done; slot contract published | the per-row budgets of section 5.1 on both samples and every tier, with p99 stated; a capture per material type and tier within noise |
+| (e) UI, editor, tests, removal | UI on host textures; picking through `rc-query`; previews and thumbnails as surfaces (Babylon's second engine goes, R9); the recording device replaces NullEngine in 177 tests; Babylon, its patch and the 116 `_device` reaches go, except the WebGL2 player until item 9's record | (d) passed | no `@babylonjs` import on the WebGPU path; load time and shader edit to picture no slower than today |
+
+### 11.1 What each stage removes, what remains, and the renderer CPU expected (R18; the single source)
+
+`api-and-models.md` cites this table rather than repeating it (R25). Babylon's renderer cost has three kinds, and a
+stage removes a kind only for the objects or passes it moves:
+
+- **Per object per frame:** walking scene objects, bounds, world matrices, active-mesh evaluation, instance lists.
+  Today's TypeScript side of it is `meshes.ts`, `meshBatches.ts`, `virtualShadowCasters.ts` and light culling; Babylon's
+  side is `abstractMesh`, `boundingBox`, `node`, `transformNode`, part of `math.vector` and `scene` (1.34 profile ms on
+  Night City High, est. attribution).
+- **Per draw in a pass:** the material walk, bindings and pipeline state of each draw. `replayedDraws.ts` already
+  replays steady draws as bundles; what is left is its bridging (`drawStamps`, `replayedDraws`, `drawBundles`,
+  `steadyMaterials`, `steadyDraws`: 1.32 profile ms on Night City High, 3.52 on Low) and the unsteady draws.
+- **Per pass:** each pass's first full draw, render-target and render-list work, view values, sorting.
+
+| Stage | Removes | What remains |
+|---|---|---|
+| Proof, in place (P1) | TypeScript per-object work of building per-pass instance lists (60 % of `meshes` + `meshBatches`) and caster lists, the VSM caster marking included, for steady thin batches of the main view and four cascades | the TS `Synced` comparison; all of Babylon's per-object, per-draw and per-pass work; the bridging |
+| Proof, seam (P2) | Babylon's per-pass and per-draw work, and its bridging, for the main light's four cascades | everything else of Babylon |
+| (b) | adds light lists (clustered culling, many-lights feed) and LOD selection, for steady thin batches | the editor's per-object path and the other content kinds keep Babylon objects; Babylon's per-object work for what it still holds; per-draw and per-pass work and bridging for every pass but the cascades |
+| (c) | Babylon's per-pass and per-draw work and bridging for the geometry pass, depth prepass and VSM raster | Babylon's per-object work (its scene is walked for any pass it still draws); per-pass and per-draw work for the colour, transparent, probe, planar and post passes |
+| (d) | the rest of Babylon: per-object, per-draw and per-pass work, its device work (replaced by the core's at half, section 7.1), the bridging files, and the adapter logic in section 7.1's "core" rows | the WebGPU call per draw (the floor), the core's own per-draw cost, the TS writer's `Synced` comparison, plan-dependent features, UI, the host |
+| (e) | the GUI and editor per-object paths, the preview engine | renderer CPU on the samples as at (d) |
+
+**Renderer CPU p50, bench ms** (page build; central at *s* = 2, band in brackets from *s* = 2.5 with the larger pass
+shares to *s* = 1.8 with the smaller; *s* is assumed, scalar and unmeasured on engine code). **Each stage's gate on a
+row is the upper end of its band**; the proof gates only on Night City High.
+
+| Sample, tier | Today | Proof, in place | Proof, both tracks | (b) | (c) | End of (d) |
+|---|---:|---:|---:|---:|---:|---:|
+| Night City, Low | 19.8 | 19.3 (19.2–19.4) | 18.2 (17.7–18.5) | 18.0 (17.5–18.4) | 16.1 (15.3–16.7) | 7.3 (6.5–7.7) |
+| Night City, High | 18.3 | 17.1 (16.8–17.2) | 16.4 (15.9–16.7) | 16.1 (15.6–16.5) | 15.0 (14.2–15.5) | 8.9 (8.0–9.4) |
+| Night City, Ultra | 21.2 | 19.7 (19.4–19.9) | 18.9 (18.4–19.3) | 18.6 (18.0–19.0) | 17.3 (16.5–17.9) | 10.4 (9.3–11.0) |
+| Tech demo, Low | 8.4 | 8.5 (8.4–8.5) | 8.0 (7.8–8.1) | 7.9 (7.8–8.1) | 7.2 (6.8–7.4) | 3.8 (3.5–3.9) |
+| Tech demo, High | 14.7 | 14.5 (14.5–14.6) | 13.8 (13.5–14.0) | 13.7 (13.4–14.0) | 12.5 (12.0–12.9) | 7.4 (6.8–7.7) |
+| Tech demo, Ultra | 17.2 | 17.1 (17.0–17.1) | 16.2 (15.8–16.4) | 16.1 (15.7–16.4) | 14.6 (14.0–15.1) | 8.5 (7.8–8.9) |
+
+These agree with R18's Night City High points (at most 17.3 at the proof; about 16.5 at (b); 14 to 15 at (c); 8.5
+to 10 at the end of (d)). Night City Low has no virtual shadow maps, so its proof in place moves little; the tech demo's
+moved share is small (`meshes` 0.49 and `meshBatches` 0.22 profile ms on High), so its proof in place gains under
+the 0.2 ms the feeding costs. The large step on every row is (d): Babylon's per-object work, most of its per-pass and
+per-draw work and the adapter logic in the "core" rows only go when Babylon stops drawing. Moving a pass removes that
+pass's per-pass and per-draw work, not the per-object walk that every pass Babylon still draws shares.
+
+**The arithmetic, Night City High** (profile ms from `profile-split.md`; bench = profile × 0.838, section 7.1):
+- *Proof, in place:* moved 0.6 × 2.93 (`meshes` 1.55 + `meshBatches` 1.38) + 1.62 (`virtualShadowCasters`) = 3.38;
+  saved at *s* = 2: 1.69, × 0.838 = 1.42 bench, less feeding Babylon's buffers 0.2 (est.) = 1.22 → **17.1**.
+- *Seam:* the per-pass and per-draw pool is Babylon's bookkeeping less per-object 3.17 + device work 1.51 + bridging
+  1.32 = 6.00. The four cascades' share of it is 16 % (est., 12 to 20 %; P2 measures it): 0.96, less the core's cost for
+  those draws, 16 % × (1.51 ÷ 2 + 0.11) = 0.14, = 0.82 × 0.838 = 0.69 → **16.4**.
+- *(b):* clustered culling 0.41 + many-lights feed 0.13 + LOD (est. 4 % of the neutral 3.87 = 0.15) = 0.69, halved =
+  0.35, × 0.838 = 0.29 → **16.1**.
+- *(c):* a further 26.5 % of the pool (the geometry pass, prepass and VSM raster; 42.5 % with the cascades, est. 35 to
+  50 %) = 1.59, less the core's cost 0.23, = 1.36 × 0.838 = 1.14 → **15.0**.
+- *End of (d):* section 7.1's total, 10.63 × 0.838 → **8.9**.
+
+The other rows use the same formulas with their own `profile-split.md` columns and ratios.
+
+## 12. What this design does not settle
+
+- Whether wgpu's web backend can export a `GPUBuffer` (section 3.2). Stage (c)'s first task settles it, before the
+  VSM raster moves.
+- The anim link (section 1, R13): settled by the palette copy's measured cost.
+- Night City's drawable count and geometry size (sections 6, 7): estimates until P1 counts them.
+- The share of Babylon's per-pass pool each moved pass carries (section 11.1): estimates until P2 and stage (c) measure
+  them per pass.
+- Whether the richest variants fit 16 sampled textures a stage (section 10): P1's composer count.
+- The owner's answers are in ADR 0828 (2026-12-23): the design is accepted and the proof stage goes first; frame
+  pacing is in scope (section 7.4); the ECS's transform arrays stay where they are (section 1.3); the gates of section
+  5.1 are provisional. Still the owner's, at a named point: go or no-go and the worker build, after the proof; deferred
+  (section 7.5), when stage (d) starts; the device floor record, during (d); the pacing gate's numbers, from the
+  proof's measurement; how long the wgpu fork is carried, at the end of stage (c).
+
+## Resolutions
+
+**The engineer's issues** (`review-round2-engineer.md` §2):
+
+| # | Issue | Resolution | Where |
+|---|---|---|---|
+| 1 | Babylon can't take an outside device | taken: an external-device provider in the engine's Babylon patch, also answering re-initialisation after a loss; wgpu keeps the shim | §2.2, §3.2, §3.4 (R14) |
+| 2 | The proof's seam pass shows no per-pass saving | taken: the core draws the main light's cascades in place of Babylon's task; VSM raster to (c) | §8 P2, §11 (R15) |
+| 3 | The 8.0 ms gate misses the model | taken: a budget per sample and tier, from the model at the proof's bar or ADR 0824's budget, whichever is lower | §5.1 (R19) |
+| 4 | A26 wrong | taken: left-handed, ADR 0164 | §10 Conventions, A26 (R22) |
+| 5 | No per-draw core cost; only High modelled | taken with changes: a core per-draw row (0.5 µs a draw, est.) and all six rows; the band comes from *s* (2.5 to 1.8) and the pass shares instead of a flat ±1.5 ms, which gives ±0.4 to ±1.2 ms by row | §7.1, §11.1 (R18) |
+| 6 | (b) wider than it looks | taken: meshes, casters and light lists for steady thin batches; thin-instance buffers re-pointed after growth | §11, §4 rule 7 (R17) |
+| 7 | Material library unplanned | taken: a named package in (d) | §11 (R21) |
+| 8 | `myco-wire` row header wrong for columns | taken: `wire_columns!` for the hot store | §1 (R3) |
+| 9 | Worker `rc-plan` reads GPU-dependent sizes | taken: GPU time enters through the result ring, a frame later in the worker build | §3.1 (E19) |
+| 10 | Native calls are the floor | taken | §7.1 |
+
+**Contracts the engineer marked partly or not met:**
+
+| Contract | Resolution | Where |
+|---|---|---|
+| E3 late columns | taken: phases, store read-only after `plan`, features write arena and per-view rows only, dev assert | §3.1 |
+| E4 plan summary fields | taken: the view plan table's fields and who decides drawn size | §3.1 |
+| E6 device, seam, loss | taken: provider, flush behaviour, loss path | §2.2, §3.2, §3.4 |
+| E7 pass declaration | taken: fields, order as data, lifetime, culling | §10 |
+| E8 bind groups, limits | taken with changes: their four groups; a limits floor and a build-time packing rule instead of a run-time fallback | §10 |
+| E10 gates | taken with changes: per-row budgets plus `plan` and `execute` budgets and clocks | §5.1 |
+| E12 conventions | taken | §10 Conventions |
+| E14 native host | taken with changes: what is fixed now; the rest waits for ADR 0541 | §10 |
+| E19 dynamic resolution | taken | §3.1 |
+| E20 features and limits | taken: the list, with each fallback | §10 |
+| E21 shader pack | taken: version check, refusal, dev reload; format is theirs | §10 |
+| A17 (their adoption of my seven fields) | superseded by R23: no public field before (c); each later field has its record | §10 |
+
+**Rulings:**
+
+| Ruling | Section | Ruling | Section |
+|---|---|---|---|
+| R1 frame calls | §0, §1.4, §3.1, §4 | R14 device sharing | §2.2, §3.2, §3.4 |
+| R2 memory growth | §0, §3.1, §4 | R15 proof | §8 |
+| R3 one layout | §1, §5.2 | R16 SIMD and layout | §0, §1.1, §1.2 |
+| R4 change protocol | §0, §1.4, §4, §8 | R17 (b) scope | §4, §11 |
+| R5 results | §0, §5.2 | R18 per-stage costs | §7.1, §11.1 |
+| R6 handles | §5.2, §9 | R19 gates | §5.1 |
+| R7 handle supply | §5.2 | R20 raw-GPU kernels | §10, §11 |
+| R8 shader slots | §7.5, §10 | R21 uncounted work | §11 |
+| R9 surfaces | §2.5, §11 | R22 conventions | §10 |
+| R10 queries | §1.4, §3.5, §4 | R23 public API | §10 |
+| R11 worker | §0, §4, §8 | R24 labels | §10 |
+| R12 asset memory | §2.4, §3.4, §6 | R25 length | throughout: layouts, ABI, slots and tasks point to `api-and-models.md` |
+| R13 linking | §1 | | |

@@ -1,6 +1,6 @@
 # 0827. Stage 5 takes path (b): a Rust render core on wgpu, WebGPU only, that also runs on a native GPU
 
-- **Status:** Accepted (owner, 2026-12-23: the direction, with the proof stage as the first commitment; the owner decides after it whether the rest goes ahead)
+- **Status:** Accepted (owner, 2026-12-23: the direction, with the proof stage as the first commitment; the owner decides after it whether the rest goes ahead); amended by 0828 (the technical design accepted and the open owner questions answered; frame pacing in scope)
 - **Date:** 2026-12-23
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (takes the choice ADR 0545 left to a spike; see "Records this changes")
