@@ -1,0 +1,6 @@
+# api-and-models.md section 7.2 (R16, as ADR 0543 for native/visibility): the wasm build always has simd128, so a plain
+# `cargo build --target wasm32-unknown-unknown` here gives the same module as build.mjs. Native builds are untouched.
+# The proof's scalar arm (`node native/render/build.mjs --scalar`) replaces these flags for one build.
+# Hashed into the source hash (render-wasm/source_hash.rs), because it changes the binary.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

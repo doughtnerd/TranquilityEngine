@@ -1,0 +1,10 @@
+[package]
+name = "render-plan"
+description = "Myco render core (ADR 0827): views, sizes and queries, with no GPU dependency (api-and-models.md section 7.1), so a page-side module can link it alone. no_std."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+render-abi.workspace = true

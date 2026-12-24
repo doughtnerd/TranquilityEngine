@@ -1,0 +1,250 @@
+//! One frame (ADR 0827; `api-and-models.md` section 5.2, `architecture.md` section 3.1): [`frame_begin`], the host's
+//! writes, [`plan`], then [`execute`]. This file owns the order in which the stage modules run; it is the only place
+//! that calls their `reserve` and `run` (seam S2 of the proof's build plan), so a stage's task never opens it.
+//!
+//! **The fixed order**, for `reserve` in [`frame_begin`] and for `run` in [`plan`]:
+//! [`scene`] (the log and `prev_world`), [`cull`] (bounds, then the cull), [`batch`] (lists, then streams),
+//! [`casters`], [`passes`].
+//!
+//! **Memory.** `frame_begin` is the only call here that allocates: it grows the frame arena and has every stage
+//! reserve its columns and scratch from the capacities. `plan` allocates nothing (class A0, section 5.1).
+
+use alloc::vec::Vec;
+
+use render_device::Device;
+
+use crate::placeholders::plan_flags;
+use crate::{batch, casters, cull, passes, results, scene};
+use crate::{frame_flags, Capacities, Core, FrameSettings, PlanSummary, Status};
+
+/// The host's clock, in microseconds from any fixed start. The stage timers are differences of two reads.
+pub type Clock = fn() -> u64;
+
+/// The timed stages of [`plan`] (`proof-layouts.md` section 3.4), by their index in [`PlanSummary::stage_us`].
+/// The module that does a stage times it with [`FrameContext::now_micros`] and [`FrameContext::stage_end`]:
+/// `scene` times `Log`; `cull` times `Bounds` and `Cull`; `batch` times `Lists` and `Streams`; `casters` times
+/// `Casters`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Stage {
+    /// Reading the log; `prev_world`.
+    Log = 0,
+    /// World bounds of written rows.
+    Bounds = 1,
+    /// Each view's frustum cull.
+    Cull = 2,
+    /// Batching and sorting: every pass's instance lists.
+    Lists = 3,
+    /// Writing the instance streams.
+    Streams = 4,
+    /// Caster rows and the moved list.
+    Casters = 5,
+}
+
+/// The frame arena (`api-and-models.md` section 2.2, `arena_ptr`): one block the host and the stages write a frame's
+/// records into after `plan`. It starts on a 64-byte boundary, grows only in [`frame_begin`], never shrinks, and its
+/// contents do not survive the next `frame_begin`.
+#[derive(Debug, Default)]
+pub struct FrameArena {
+    lines: Vec<Line>,
+}
+
+/// 64 bytes on a 64-byte boundary (a matrix column's alignment, section 4.2).
+#[derive(Clone, Copy, Debug)]
+#[repr(C, align(64))]
+struct Line([u8; 64]);
+
+impl FrameArena {
+    /// Grows the block to at least `bytes`. On a refusal it keeps what it had.
+    fn reserve(&mut self, bytes: u32) -> Status {
+        let lines = (bytes as usize).div_ceil(64);
+        if lines > self.lines.len() {
+            if self
+                .lines
+                .try_reserve_exact(lines - self.lines.len())
+                .is_err()
+            {
+                return Status::MemoryRefused;
+            }
+            self.lines.resize(lines, Line([0; 64]));
+        }
+        Status::Ok
+    }
+
+    /// The block's size in bytes: a multiple of 64, at least the last capacities' `arena_bytes`.
+    pub fn len(&self) -> usize {
+        self.lines.len() * 64
+    }
+
+    /// Whether nothing is reserved yet.
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// The block's first byte, or null while nothing is reserved. Stale after the next [`frame_begin`].
+    pub fn ptr(&mut self) -> *mut u8 {
+        if self.lines.is_empty() {
+            core::ptr::null_mut()
+        } else {
+            self.lines.as_mut_ptr().cast()
+        }
+    }
+}
+
+/// What a frame's stages share. `frame_begin` latches the inputs; each stage's `run` reads what the stages before it
+/// published and publishes its own.
+///
+/// **Published data.** A stage's columns and lists live in its own state, which only it can reach. What the stages
+/// after it (and the host) need is the stage's `<Stage>Out` here: plain addresses and counts, written by the stage's
+/// `run`, valid until the next `frame_begin`. Each `Out` type is defined in its stage's file, so its task changes it
+/// without opening this one. The same addresses, as the host reads them, go into [`FrameContext::summary`].
+#[derive(Debug)]
+pub struct FrameContext {
+    /// Latched by [`frame_begin`]: what every `reserve` was given.
+    pub capacities: Capacities,
+    /// Latched by [`frame_begin`].
+    pub settings: FrameSettings,
+    /// What [`plan`] returns to the host. `plan` clears it; each stage fills its own fields.
+    pub summary: PlanSummary,
+    /// The frame arena.
+    pub arena: FrameArena,
+    /// The result and error rings the host drains.
+    pub results: results::Results,
+    /// What [`scene::run`] published.
+    pub scene: scene::SceneOut,
+    /// What [`cull::run`] published.
+    pub cull: cull::CullOut,
+    /// What [`batch::run`] published.
+    pub batch: batch::BatchOut,
+    /// What [`casters::run`] published.
+    pub casters: casters::CastersOut,
+    /// What [`passes::run`] published.
+    pub passes: passes::PassesOut,
+    clock: Clock,
+    /// A reserve of the last `frame_begin` was refused.
+    refused: bool,
+}
+
+impl FrameContext {
+    /// An empty frame with the host's clock.
+    pub fn new(clock: Clock) -> Self {
+        FrameContext {
+            capacities: Capacities::default(),
+            settings: FrameSettings::default(),
+            summary: PlanSummary::default(),
+            arena: FrameArena::default(),
+            results: results::Results::default(),
+            scene: scene::SceneOut::default(),
+            cull: cull::CullOut::default(),
+            batch: batch::BatchOut::default(),
+            casters: casters::CastersOut::default(),
+            passes: passes::PassesOut::default(),
+            clock,
+            refused: false,
+        }
+    }
+
+    /// The host's clock, in microseconds: the start of a timed stage.
+    #[inline]
+    pub fn now_micros(&self) -> u64 {
+        (self.clock)()
+    }
+
+    /// Ends a timed stage that began at `started` ([`Self::now_micros`]): adds the time since to the stage's entry
+    /// of the summary. A stage that runs in several pieces calls this for each.
+    #[inline]
+    pub fn stage_end(&mut self, stage: Stage, started: u64) {
+        let micros = self.now_micros().saturating_sub(started);
+        let slot = &mut self.summary.stage_us[stage as usize];
+        *slot = slot.saturating_add(u32::try_from(micros).unwrap_or(u32::MAX));
+    }
+}
+
+/// `frame_begin` (class A1, R1): latches the capacities and the settings, grows the frame arena and the rings, then
+/// has every stage reserve, in the fixed order. The only call of a frame that grows memory on purpose.
+///
+/// Returns the first refusal; the stages after it are not asked, the core keeps what it had, and the next `plan`
+/// says so in the summary's flags.
+pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSettings) -> Status {
+    let Core {
+        scene,
+        cull,
+        batch,
+        casters,
+        passes,
+        frame,
+    } = core;
+    frame.capacities = *capacities;
+    frame.settings = *settings;
+
+    let mut status = frame.arena.reserve(capacities.arena_bytes);
+    if status.is_ok() {
+        status = results::reserve(&mut frame.results, capacities);
+    }
+    if status.is_ok() {
+        status = scene::reserve(scene, capacities);
+    }
+    if status.is_ok() {
+        status = cull::reserve(cull, capacities);
+    }
+    if status.is_ok() {
+        status = batch::reserve(batch, capacities);
+    }
+    if status.is_ok() {
+        status = casters::reserve(casters, capacities);
+    }
+    if status.is_ok() {
+        status = passes::reserve(passes, capacities);
+    }
+
+    frame.refused = status == Status::MemoryRefused;
+    status
+}
+
+/// `plan` (class A0): runs every stage, in the fixed order, over what the host wrote since [`frame_begin`], and
+/// returns the summary. **Allocates nothing**: every stage works in what its `reserve` grew.
+pub fn plan(core: &mut Core) -> &PlanSummary {
+    let Core {
+        scene,
+        cull,
+        batch,
+        casters,
+        passes,
+        frame,
+    } = core;
+    let settings = frame.settings;
+    let mut flags = 0;
+    if frame.refused {
+        flags |= plan_flags::MEMORY_REFUSED;
+    }
+    if settings.flags & frame_flags::FULL_RESYNC != 0 {
+        flags |= plan_flags::FULL_RESYNC_DONE;
+    }
+    frame.summary = PlanSummary {
+        frame: settings.frame,
+        flags,
+        view_count: u32::from(settings.view_count),
+        pass_count: u32::from(settings.pass_count),
+        ..PlanSummary::default()
+    };
+
+    scene::run(scene, frame);
+    cull::run(cull, frame);
+    batch::run(batch, frame);
+    casters::run(casters, frame);
+    passes::run(passes, frame);
+
+    &frame.summary
+}
+
+/// `execute` (class A2): moves the device's asynchronous work along, draws the planned passes, and ends the device's
+/// frame (a backend with a surface presents there). Returns the passes' status, or [`Status::Device`] when they
+/// succeeded and ending the frame did not.
+pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
+    device.poll();
+    let status = passes::execute(&mut core.passes, &mut core.frame, device);
+    match device.frame_end() {
+        Err(_) if status.is_ok() => Status::Device,
+        _ => status,
+    }
+}

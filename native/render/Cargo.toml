@@ -1,0 +1,80 @@
+# Myco's render core (ADR 0827, design: docs/design/0827-render-core/): the renderer's scene store, extraction and
+# passes in Rust on wgpu, compiled to WebAssembly with simd128. Built by `npm run build:render`
+# (native/render/build.mjs) into src/engine/render/core/wasm/, which is committed, so the engine builds without Rust.
+# Its own workspace; it shares no code with native/nav/ (frozen). README.md states the wgpu pin.
+#
+# Crates of the proof stage (api-and-models.md section 7.1), in dependency order:
+#   render-abi     the tables and records of the boundary, declared with myco-wire (task P2 fills it).
+#   render-device  the device interface (ADR 0540): what a GPU backend implements. No wgpu, no browser type.
+#   render-plan    views, sizes and queries; no GPU dependency, so a page-side module can link it alone.
+#   render-core    scene store, culling, batching, caster lists and passes. Never names wgpu.
+#   render-null    a headless device that records passes and draws into a DrawLog (tests).
+#   render-wgpu    the wgpu backend of render-device (web: the `webgpu` backend only).
+#   render-wasm    the WebAssembly boundary: the exports of api-and-models.md section 5.1, the composition root.
+# Later stages add render-shader, render-webgpu-raw, render-assets, render-capi and render-bench.
+#
+# Dependencies point one way: render-wasm -> render-core -> render-device; backends implement render-device.
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+render-abi = { path = "crates/render-abi" }
+render-core = { path = "crates/render-core" }
+render-device = { path = "crates/render-device" }
+render-null = { path = "crates/render-null" }
+render-plan = { path = "crates/render-plan" }
+render-wgpu = { path = "crates/render-wgpu" }
+
+# The boundary-record mechanism (api-and-models.md section 4.1). Task P2 adds its `gen` feature; the coordinator turns
+# it on here at wave 2's merge.
+myco-wire = { path = "../common/wire" }
+# The renderer's own culling, linked into the core's module and memory (ADR 0827 item 3). They build with this
+# workspace's toolchain and profile, and take their own workspace's dependency versions (native/visibility/Cargo.toml).
+vis-cull = { path = "../visibility/crates/vis-cull" }
+vis-raster = { path = "../visibility/crates/vis-raster" }
+# coordinator, wave 2's merge (seam S3): myco-simd = { path = "../common/simd" }
+
+# wgpu 31.0.1 from the owner's fork (see [patch.crates-io] below and README.md). Web: the `webgpu` backend only, so no
+# WebGL backend, no wgpu-core and no naga in the module; `wgsl` lets a shader module be made from WGSL text, which the
+# browser compiles.
+wgpu = { version = "31.0.1", default-features = false, features = ["webgpu", "wgsl"] }
+# The boundary's glue for what only a browser can give; build.mjs checks wasm-bindgen-cli against this pin.
+wasm-bindgen = "=0.2.130"
+# Attaching a device through wgpu is asynchronous on the web (request_adapter and request_device return futures), so
+# `device_attach_web` answers with a Promise. Already in the graph through wgpu.
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+# The canvas types a surface is made on, and the sources `texture_import` copies from.
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "OffscreenCanvas", "ImageBitmap"] }
+# sqrt, floor and the like for the no_std crates: core has no f32 maths.
+libm = { version = "0.2", default-features = false }
+# The embedded source hash (render-wasm's build script only).
+sha2 = { version = "0.10", default-features = false }
+
+# The wgpu pin (owner decision, 2026-12-23; api-and-models.md section 7.3): branch `myco/v31-async-pipelines` of the
+# owner's fork, which is tag wgpu-v31.0.1 plus the backport of gfx-rs/wgpu#10438 (asynchronous pipeline creation).
+# Pinned by commit; build.mjs fails if `cargo metadata` resolves a wgpu crate to anything else.
+[patch.crates-io]
+wgpu = { git = "https://github.com/doughtnerd/wgpu.git", rev = "572386141d498821ceefde9d134a6e3cc5ba49a7" }
+wgpu-types = { git = "https://github.com/doughtnerd/wgpu.git", rev = "572386141d498821ceefde9d134a6e3cc5ba49a7" }
+
+# The boot spike's release profile (architecture.md section 1.1). No fast-math (rustc has none) and no fused
+# multiply-add anywhere, so the scalar reference and the simd path give identical bits (the visibility rule, ADR 0543).
+# `panic = "abort"`: a trap ends the instance; the panic hook writes the message into the panic buffer first.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+
+# vis-raster's tests rasterise 1080p references; the core's oracle tests run whole scenes. Unoptimised they take minutes.
+[profile.dev]
+opt-level = 2
