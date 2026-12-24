@@ -162,6 +162,8 @@ class Rig {
   /** The floats last given to the engine for each of its buffers, and every buffer written since `written` was emptied. */
   readonly uploads = new Map<unknown, Float32Array>();
   readonly written: unknown[] = [];
+  /** How many bytes each write of `written` gave the engine, write by write. */
+  readonly writtenBytes: number[] = [];
   /** The frame (counted here) each buffer was last written in. */
   private readonly given = new Map<unknown, number>();
   private frames = 0;
@@ -290,9 +292,10 @@ class Rig {
 
   /** Keeps what the engine is given for each vertex buffer: what the GPU would hold. */
   private watchUploads(): void {
-    const { nullEngine, uploads, written } = this;
+    const { nullEngine, uploads, written, writtenBytes } = this;
     const keep = (buffer: unknown, data: unknown, byteOffset = 0, byteLength?: number): void => {
       written.push(buffer);
+      writtenBytes.push(byteLength ?? (ArrayBuffer.isView(data) ? data.byteLength : Array.isArray(data) ? data.length * 4 : 0));
       this.given.set(buffer, this.frames);
       if (!(data instanceof Float32Array)) return;
       const count = byteLength === undefined ? data.length : byteLength / 4, at = byteOffset / 4;
@@ -785,6 +788,38 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     for (const source of redSources) expect([source.name, source.thinInstanceCount, source.isEnabled()]).toEqual([source.name, 0, false]);
     const after = made.read(shots);
     expect([...after.sources.keys()].some((key) => key.includes("red"))).toBe(false);
+    expect(warnings).toEqual([]);
+  }, 120_000);
+
+  it("uploads, for one instance that moved, that instance's matrices alone: not its range's", async () => {
+    const made = (rig = await Rig.make(true));
+    const cubes: MeshRenderer[] = [];
+    for (let i = 0; i < 8; i++) {
+      const cube = GameObject.create(`cube-${i}`);
+      cube.transform!.position.set(i - 4, 0, 6);
+      cubes.push(cube.addBehavior(MeshRenderer, { mesh: CUBE, material: GREEN }));
+    }
+    made.scene.needsPreviousWorldMatrices = true;
+    const shots: Shot[] = [{ visibility: viewAt("a/camera", 0, 0), camera: null }];
+    const views: FeatureView[] = [{ camera: null, visibility: shots[0]!.visibility, result: null }];
+    for (let f = 0; f < 6; f++) await made.step(views, shots);
+    expect(made.early).toBe(4);
+    const greenCube = (key: string): boolean => key.includes("cube/") && key.includes("green");
+    const sources = [...made.read(shots).sources].filter(([key]) => greenCube(key)).flatMap(([, list]) => list);
+    expect(sources.map((source) => source.thinInstanceCount), "the view's source and the casters'").toEqual([8, 8]);
+    const matrix = 16 * 4;
+    // A cube in the middle of the range moves: each source's matrices and previous matrices are written for it alone.
+    cubes[4]!.node.transform!.position.set(0, 0.5, 6);
+    made.written.length = made.writtenBytes.length = 0;
+    made.frame(views, shots);
+    expect(made.writtenBytes, "the frame it moved: two sources, matrices and previous matrices").toEqual([matrix, matrix, matrix, matrix]);
+    // the frame after, its previous matrix catches up: once more, then nothing
+    made.written.length = made.writtenBytes.length = 0;
+    made.frame(views, shots);
+    expect(made.writtenBytes, "the frame after").toEqual([matrix, matrix, matrix, matrix]);
+    made.written.length = made.writtenBytes.length = 0;
+    made.frame(views, shots);
+    expect(made.writtenBytes, "two frames after").toEqual([]);
     expect(warnings).toEqual([]);
   }, 120_000);
 
