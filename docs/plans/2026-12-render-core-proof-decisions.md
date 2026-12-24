@@ -4,32 +4,28 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 [the log](2026-12-render-core-proof-log.md); what is merged is in
 [the status document](../architecture/implementation-status.md) (rows 0827 to 0830).
 
-## Where the build is (2026-12-24, morning)
+## Where the build is (2026-12-24, afternoon)
 
 - **Milestone 1 (Foundations)** is on your local `master` (not pushed).
-- **Milestone 2 (the extraction check): every piece is merged, and the first real measurement does not pass yet.**
-  On Night City High (5 loads, quiet machine, TypeScript and core paired in one page) the core arm is **1.88 ms
-  slower** in renderer CPU where the rule needs it 1.0 ms faster. A profile attributes it to three defects, none
-  the design's: (1) the core's lists were drawn as 200 extra draws a frame (about 2.4 ms of draw encoding, more
-  than the 2.3 ms of TypeScript list work the switch removes); (2) the core's `plan` costs about 1.5 ms because a
-  moving camera makes it walk every row of every pass; (3) a per-instance loop left in the feed (0.5 ms). And
-  the virtual shadow maps' caster table (1.5 ms of TypeScript) is not moved yet. **Building now:** a fix for each
-  (three agents), then the measurement again. The table and the diagnosis are in the log under "Check 1, the
-  first reading".
-- **The stop rules, on a quiet machine:** culling meets its 1.3 times (5.5 to 11 times the TypeScript with SIMD;
-  1.8 to 3.4 without, 1.29 in one cell). The write-time rule holds by its own measure (the writer is faster than
-  an in-place write, 0.67 to 0.90) and not by the wider one (the adapter's whole path, 1.36 to 2.58): your item
-  below, with these figures.
-- **Milestone 3 (the seam check):** the core's half is merged. On the GPU (Edge, this machine) the core draws
-  three shadow cascades into Babylon's own shadow map and they equal Babylon's **bit for bit**, and Babylon's
-  material samples what the core wrote (I reran both proofs at the merge). The measurement station is merged and
-  smoke-run. Left: the Babylon-side switch, which starts when the fixes above are merged (same files).
-- **Milestone 4 (the worker and pacing):** both halves merged and measured idle. Pacing: under a GPU load of 1.5
-  refresh periods, frame interval p99 40 ms paced against 80 ms unpaced at the same 31 frames a second. The
-  packet: 10,000 changed rows cost the page **0.15 ms at the median (target 0.3) and 0.37 to 0.39 ms at p99**,
-  under Tauri and in Edge; through shared memory instead, 0.13 ms less. **Nobody watched the screen:** tearing
-  and how the two modes look are yours to judge (`node spikes/render-core/worker/run.mjs`). These are the numbers
-  for your stability gate (O3).
+- **Milestone 2 (the extraction check): close, not yet met.** Night City High, 5 paired loads on a quiet machine:
+  the core arm is **0.94 ms faster** in renderer CPU (rule: 1.0) and its list time is **1.43 times** shorter
+  (rule: 1.8). The first reading was 1.88 ms *slower*. What changed it: the stray 200 draws removed, the shadow
+  caster table fed from the core, the core's lists updated instead of rebuilt under a moving camera, and your
+  write-window change (a moved object's matrix is written once; the adapter's whole write path went from 1.36 to
+  2.58 times an in-place write to 0.78 to 0.87 at 10,000 objects). **Building now:** the per-instance JavaScript
+  still left in the feed (about 0.6 ms by the profile), then the measurement again, with and without SIMD.
+- **The stop rules, on a quiet machine:** culling meets its 1.3 times (5.5 to 11 times the TypeScript with SIMD).
+  The write-time rule holds at 10,000 objects in every case; at 100,000 two cases are over 1.5 (2.41, 2.04), and
+  there an in-place write made at the same point of the engine's loop costs as much: it is the order the engine
+  visits its objects in, not the write.
+- **Milestone 3 (the seam check):** the core's half is merged and proven on the GPU (its shadow cascades equal
+  Babylon's bit for bit). **Building now:** the Babylon-side switch. Then the measurement on Night City Low and
+  High with cascaded shadows.
+- **Milestone 4 (the worker and pacing):** built and measured idle. Pacing: under a GPU load of 1.5 refresh
+  periods, frame interval p99 40 ms paced against 80 ms unpaced. The packet: 10,000 changed rows cost the page
+  0.15 ms at the median (target 0.3) and 0.37 to 0.39 ms at p99. **Nobody watched the screen:** tearing and how
+  the two modes look are yours to judge (`node spikes/render-core/worker/run.mjs`).
+- **Models:** agents run on Opus since your instruction; surveys and lookups on Sonnet.
 
 ## Needs you
 
