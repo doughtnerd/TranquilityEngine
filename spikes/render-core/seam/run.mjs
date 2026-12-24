@@ -31,10 +31,10 @@ if (!has("skip-build")) {
   if (built.status !== 0) process.exit(built.status ?? 1);
 }
 
-/** A layer the page read back: `{ name, format, width, height, step, a, b }`, the two images as base64 of f32. */
+/** An image the page read back, as it crosses to the runner: base64 of its f32 texels. */
 function floats(base64) {
   const bytes = Buffer.from(base64, "base64");
-  return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+  return new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 }
 
 const KEEP_DRAWING = ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"];
@@ -59,13 +59,38 @@ try {
   console.log(text);
   failed = result !== "pass";
 
-  // G2's layers, compared here, outside the page.
+  // G2's layers, compared here, outside the page. The page lists pairs, `{ name, format, width, height, step, a, b,
+  // expectDifferent }`, where `a` and `b` are keys of the images it read back (`__seamProofDepthImages`); each image
+  // is fetched once.
   const pairs = await page.evaluate(() => globalThis.__seamProofDepthPairs ?? []);
+  const images = new Map();
+  const image = async (key) => {
+    if (!images.has(key)) {
+      const base64 = await page.evaluate((name) => {
+        const texels = globalThis.__seamProofDepthImages?.[name];
+        if (!texels) return null;
+        const bytes = new Uint8Array(texels.buffer, texels.byteOffset, texels.byteLength);
+        let text = "";
+        for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+        return btoa(text);
+      }, key);
+      if (base64 === null) throw new Error(`the page read back no image "${key}"`);
+      images.set(key, floats(base64));
+    }
+    return images.get(key);
+  };
+  let texels = 0;
   for (const pair of pairs) {
-    const verdict = depthCompare({ format: pair.format, width: pair.width, height: pair.height, step: pair.step, a: floats(pair.a), b: floats(pair.b) });
-    console.log(`${verdict.equal ? "ok  " : "FAIL"}  runner, depthCompare: ${pair.name}: ${describeDepthCompare(verdict)}`);
-    if (!verdict.equal && !pair.expectDifferent) failed = true;
-    if (verdict.equal && pair.expectDifferent) failed = true;
+    const verdict = depthCompare({ format: pair.format, width: pair.width, height: pair.height, step: pair.step ?? undefined, a: await image(pair.a), b: await image(pair.b) });
+    texels += verdict.texels;
+    const asExpected = verdict.equal !== !!pair.expectDifferent;
+    console.log(`${asExpected ? "ok  " : "FAIL"}  runner, depthCompare${pair.expectDifferent ? " (these must differ)" : ""}: ${pair.name}: ${describeDepthCompare(verdict)}`);
+    if (!asExpected) failed = true;
+  }
+  console.log(`runner: ${pairs.length} pairs of layers compared, ${texels} texels, from ${images.size} images`);
+  if (pairs.length === 0) {
+    console.log("FAIL  runner: the page handed over no layers to compare");
+    failed = true;
   }
   console.log(failed ? "RUNNER: FAIL" : "RUNNER: PASS");
   if (has("keep-open")) await page.waitForEvent("close", { timeout: 0 });

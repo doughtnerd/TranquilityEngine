@@ -7,6 +7,8 @@
 
 use std::cell::RefCell;
 
+mod g2;
+
 use render_device::{
     ColorAttachment, ColorLoad, ColorTarget, CompareFunction, CullMode, DepthAttachment, DepthLoad,
     DepthState, Device, FrontFace, PassCommand, PipelineId, PipelineState, RenderPassDesc,

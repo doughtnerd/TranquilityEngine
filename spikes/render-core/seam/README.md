@@ -15,7 +15,64 @@ reach into Babylon's private fields.**
 - With `runSeam`'s `flushFramebuffer()` taken out, the three left-half checks fail (the pass recorded before the
   seam shows the second draw): the flush rule is what the left half tests.
 
-## Run it
+## The cascade proofs (task P7b): G1 and G2
+
+After P7a's checks the same page runs two more, on the same device, and one command runs all of it in Edge:
+
+```
+node spikes/render-core/seam/run.mjs
+```
+
+(Node 22; it builds `proof/`, serves the page on a port of its own, opens Edge, prints the page's lines, compares
+the layers the page read back with `tools/render-core-proof/depthCompare.mjs`, and closes what it opened.)
+
+**Result: PASS**, 2026-12-24, Edge 159.0.4402.78, adapter vendor `amd`, architecture `rdna-3`: 80 checks of the page
+and 21 comparisons of the runner, no validation error.
+
+- **G1 (`g1.ts`): the core writes into Babylon's own cascade map and Babylon's material shows it.** The core imports
+  the generator's `depth32float` array map (512 x 512 x 2), draws a depth pattern into layer 0 between Babylon's
+  shadow pass and its main pass, and Babylon's standard material shades the ground from it: 733 of 733 ground points
+  are in shadow exactly where the layer's dark cells are sampled (166 dark, 306 left alone, 261 in the other
+  cascade); without the core all 733 are lit. Layer 0 read back holds depth 0 in every dark cell's texel and in no
+  other, of 262,144; layer 1 was not written.
+- **G2 (`g2.ts`, `proof/src/g2.rs`): the core's cascade pass draws what Babylon's generator draws.** 128 seeded thin
+  instances in 7 batches (46 boxes, 18 torus knots, 9 mirrored knots, 19 two-sided planes, 16 cutout boxes with an
+  alpha texture and a UV transform, 12 crossfading knots, 8 boxes with no normals; 30 of the instances mirrored),
+  three cascades of 1024 x 1024 with Babylon's own matrices, a depth bias of 0.0015 and a normal bias for each
+  cascade (0.01, 0.02, 0.045, set before each layer is drawn as `cascadeBias.ts` does). Babylon's
+  `CascadedShadowGenerator` draws them into its map; the core draws the same instances into the same layers of a map
+  of its own (`render_core::passes` on the real wgpu backend, 54 draws, 481,476 triangles). Both are read back with
+  the page's own `copyTextureToBuffer` calls.
+  - **Every texel is equal, bit for bit**: 3 layers of 1,048,576 texels, largest difference 0 depth steps, with the
+    generator's depth clamp on (the engine's setting: the fragment stage writes the depth) and again with it off
+    (the rasteriser's depth; other pipelines). Babylon covered 84,986, 59,965 and 12,213 texels of the layers.
+  - **Not ready draws nothing**: in the frame whose 9 pipelines were asked for, both seams answer 8 (not ready) and
+    all 6 layers of the core's two maps still hold the 0.25 the page put there (6,291,456 texels): no draw and no
+    clear. When the generator's setting changes, the frames until the 9 new pipelines are made are not ready again.
+  - **Two seams equal one pass**: a second map gets the still casters with a clear at the first seam and the moving
+    casters with a load at the second. Between the seams it differs from the one-pass map (1,188, 1,161 and 203
+    texels); after the second it equals it exactly, in all 3 layers.
+  - **The comparison can fail**: with a normal bias 1% larger than Babylon's the core's layers differ from Babylon's
+    in 80,721, 56,449 and 11,362 texels.
+
+What G2 drives is the real pass and the real backend, but not the product module: batching (`render-core`'s
+`batch/`) is a stub in this branch, so the product's `plan` makes no draw ranges. `proof/` builds the pass's own test
+host (`render-core/tests/passes_host`, which fakes what batching will publish and runs the real casters stage) and
+gives the page calls to fill its rows.
+
+Where the cascade proofs reach into Babylon (the product does none of this; the feed of part 2 needs its own way):
+the generator's map (`getShadowMap().depthStencilTexture._hardwareTexture.underlyingResource`), the light direction
+as the generator's shader gets it (`_cachedDirection`), and the alpha texture's GPU texture
+(`getInternalTexture()._hardwareTexture.underlyingResource`).
+
+**Mirrored instances.** Babylon picks a mesh's winding from the mesh's own world matrix and never from a thin
+instance's, so a mirrored thin instance in an ordinary thin batch is drawn with its back faces. The core flips the
+winding for instances whose matrix mirrors (R48). G2's Babylon side therefore puts the mirrored instances of a kind
+in a second mesh whose world matrix is a mirror (as `clusterDraws.ts`'s carriers are), with thin matrices that give
+the same product; against that the layers are equal. The engine's thin batches (`meshBatches.ts`) have no such
+carrier today.
+
+## Run P7a's page by hand
 
 From the repository root, on a machine with WebGPU (Edge or Chrome):
 
@@ -68,8 +125,8 @@ queue at the end of the frame, after both of the core's draws, and the left half
 
 ## Why the page has its own module
 
-The product module can't draw yet: `execute_seam` and the cascade passes are task P7b's, and the product module gets
-no export that exists only for a proof. `proof/` is a wasm crate of some 200 lines that calls nothing but the render
+When P7a's page was written the product module could not draw (`execute_seam` and the cascade passes came with task
+P7b), and the product module gets no export that exists only for a proof. `proof/` is a wasm crate of some 200 lines that calls nothing but the render
 core's real device interface (`render-device`'s `Device` trait) on its real wgpu backend (`render-wgpu`,
 `web::attach`): attach, `texture_import` with no descriptor, a view, a shader, a pipeline made asynchronously and
 polled, a pass, a submit. The page makes no WebGPU draw call of its own on the core's behalf.
@@ -98,6 +155,7 @@ Two things about Babylon that P7b needs, found while writing it:
 
 ## What it does not show
 
-- The cascade passes, `execute_seam`, or anything of the scene: P7b.
+- The engine's own scene through the product module's `plan` and `execute_seam`, with Babylon's frame graph switched
+  to leave the core's casters out: part 2 of P7b, once batching is in.
 - Recovery after a lost device on a GPU (the host's part and Babylon's are unit-tested with stand-ins).
 - A surface of the core's own on a canvas: P8.

@@ -22,6 +22,7 @@ import { runSeam, sharedDeviceOf } from "../../../src/engine/render/babylon/shar
 import { Graphics } from "../../../src/engine/render/Graphics";
 import initCore, * as core from "../../../src/engine/render/core/wasm/myco_render.js";
 import { g1, type Page, type PatternModule } from "./g1";
+import { g2, type CascadeModule } from "./g2";
 
 /** Whether the page gets from Babylon only what Babylon documents. True for the page as written (see the top). */
 const NO_PRIVATE_REACH = true;
@@ -43,7 +44,7 @@ const TRIANGLE = [255, 153, 0];
 const TOLERANCE = 3;
 
 /** render-abi's `Status`, for the product module's answers. */
-const STATUS = ["Ok", "NotImplemented", "NotInitialised", "AlreadyInitialised", "BadArgument", "MemoryRefused", "NoDevice", "Device"];
+const STATUS = ["Ok", "NotImplemented", "NotInitialised", "AlreadyInitialised", "BadArgument", "MemoryRefused", "NoDevice", "Device", "NotReady"];
 
 const out = document.getElementById("out") as HTMLPreElement;
 const lines: string[] = [];
@@ -215,6 +216,7 @@ async function run(): Promise<void> {
   // reach into Babylon for the generator's map: `g1.ts` and `g2.ts` say where.
   const page: Page = { engine, canvas, device, say, check, during, until };
   await g1(page, proof as unknown as PatternModule);
+  await g2(page, proof as unknown as CascadeModule);
 
   // 8. Nothing was invalid on the device: a texture of another device, a pass over a texture in use, would be.
   const scoped: Gpu = await during("popErrorScope", () => device.popErrorScope());

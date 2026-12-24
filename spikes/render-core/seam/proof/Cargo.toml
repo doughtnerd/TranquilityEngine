@@ -11,6 +11,9 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+# G2 drives the core's own cascade pass (src/g2.rs says why it is driven from here).
+render-abi = { path = "../../../../native/render/crates/render-abi" }
+render-core = { path = "../../../../native/render/crates/render-core" }
 render-device = { path = "../../../../native/render/crates/render-device" }
 render-wgpu = { path = "../../../../native/render/crates/render-wgpu" }
 wasm-bindgen = "=0.2.130"
