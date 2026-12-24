@@ -69,6 +69,7 @@ const CUBE = "builtin:cube";
 const GREEN = "asset:materials/green.material.json";
 const RED = "asset:materials/red.material.json";
 const BLUE = "asset:materials/blue.material.json";
+const SOLO = "asset:materials/solo.material.json";
 
 const node = (id: string, position: number[], components: object[]) => ({ id, name: id, components: [{ type: "engine.Transform", data: { position } }, ...components] });
 /** Two walls with a bake (ADR 0690): a lightmapped batch of two instances, each with its own scale and offset. */
@@ -104,6 +105,8 @@ interface Snapshot {
   own: number;
   /** Every source that drew, by pass and draw: the Babylon meshes. */
   sources: Map<string, Mesh[]>;
+  /** The meshes a pass draws that are no batch's: each renderer's own, with its place. */
+  alone: string[];
 }
 /** One view of a frame. */
 interface Shot {
@@ -249,8 +252,12 @@ class Rig {
     const out = new Map<string, Instance[]>();
     for (const drawn of meshes) {
       const mesh = drawn as Mesh;
-      // a mesh that is not a thin batch's source draws itself
-      if (!mesh.hasThinInstances || !mesh.name.startsWith("batch:")) continue;
+      // a mesh that is not a thin batch's source draws itself: a renderer whose material batches nothing
+      if (!mesh.name.startsWith("batch:")) {
+        into.alone.push(`${pass}: ${mesh.name} at ${Array.from(mesh.computeWorldMatrix(true).m.slice(12, 15)).join(",")}`);
+        continue;
+      }
+      if (!mesh.hasThinInstances) continue;
       // Babylon draws a mesh in a camera's view when their layers meet
       if (layerMask !== null && (mesh.layerMask & layerMask) === 0) continue;
       const count = mesh.thinInstanceCount;
@@ -280,7 +287,7 @@ class Rig {
 
   /** The frame just run: every view's pass and the casters'. */
   read(shots: readonly Shot[]): Snapshot {
-    const snapshot: Snapshot = { passes: new Map(), core: 0, own: 0, sources: new Map() };
+    const snapshot: Snapshot = { passes: new Map(), core: 0, own: 0, sources: new Map(), alone: [] };
     const drawing = this.drawing!;
     shots.forEach((shot, k) => {
       const meshes: AbstractMesh[] = [];
@@ -301,6 +308,8 @@ interface Tally {
   fading: number;
   lightmapped: number;
   moving: number;
+  /** Meshes drawn by no batch, the same in both runs. */
+  alone: number;
   /** Instances that differ only in their previous matrix, where the switch-off run gives the instance no motion (R53). */
   noMotion: number;
   /** The frames where the switch-on run gives an instance no motion and the switch-off run does: frames it listed anew. */
@@ -311,6 +320,9 @@ interface Tally {
 /** One frame of both runs, pass by pass and batch by batch, the instances of a batch as a set. */
 function compare(what: string, off: Snapshot, on: Snapshot, tally: Tally): void {
   expect([...on.passes.keys()], `${what}: the passes`).toEqual([...off.passes.keys()]);
+  // what no batch draws is the feature's to list in both runs: the same meshes at the same places
+  expect([...on.alone].sort(), `${what}: the meshes no batch draws`).toEqual([...off.alone].sort());
+  tally.alone += on.alone.length;
   for (const [pass, theirs] of off.passes) {
     const ours = on.passes.get(pass)!;
     for (const id of ours.keys()) if (!theirs.has(id)) tally.different.push(`${what}, ${pass}: ${id} draws ${ours.get(id)!.length} with the switch on, nothing with it off`);
@@ -351,7 +363,7 @@ function compare(what: string, off: Snapshot, on: Snapshot, tally: Tally): void 
   }
 }
 
-const tallyOf = (): Tally => ({ batches: 0, instances: 0, fading: 0, lightmapped: 0, moving: 0, noMotion: 0, relisted: new Set(), different: [] });
+const tallyOf = (): Tally => ({ batches: 0, instances: 0, fading: 0, lightmapped: 0, moving: 0, alone: 0, noMotion: 0, relisted: new Set(), different: [] });
 
 describe("the batch feed: thin batches drawn from the render core's lists (ADR 0827, the proof's task P5)", () => {
   let rig: Rig | null = null;
@@ -377,6 +389,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
         "materials/green.material.json": { format: "myco.material@1", color: "#00ff00" },
         "materials/red.material.json": { format: "myco.material@1", color: "#ff0000" },
         "materials/blue.material.json": { format: "myco.material@1", color: "#0000ff" },
+        "materials/solo.material.json": { format: "myco.material@1", color: "#ffff00", instancing: "off" },
       }),
     );
   });
@@ -426,6 +439,14 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
       cube.transform!.position.set(i - 0.5, 0, 7);
       reds.push(cube.addBehavior(MeshRenderer, { mesh: CUBE, material: RED }));
     }
+    // renderers whose material batches nothing: each draws its own mesh, which the core lists none of; one moves
+    const solos: GameObject[] = [];
+    for (let i = 0; i < 2; i++) {
+      const cube = GameObject.create(`solo-${i}`);
+      cube.transform!.position.set(i * 2 - 1, 0, 5);
+      cube.addBehavior(MeshRenderer, { mesh: CUBE, material: SOLO });
+      solos.push(cube);
+    }
     const wanderer = loose[1]!.node;
     // a group that moves every frame, through its levels: its members change level, and crossfade, while they move
     const runner = group("runner", -1, 3, [0.5, 0.25, 0.12, 0.06, 0.03], [{ mesh: ROCK }, { mesh: TREE }])[0]!.node.parent!;
@@ -435,6 +456,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     for (let f = 0; f < frames; f++) {
       const z = f < 40 ? -3 + f * 0.2 : 5 - (f - 40) * 0.25;
       wanderer.transform!.position.set(Math.sin(f * 0.3) * 3, 0, 6);
+      solos[0]!.transform!.position.set(-1, Math.sin(f * 0.2), 5);
       runner.transform!.position.set(-1, 0, 6 + 5 * Math.sin(f * 0.17));
       // the red batch empties (its renderers are its only ones) and fills again
       if (f === 20) for (const r of reds) r.enabled = false;
@@ -484,6 +506,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     expect(tally.fading, "instances of crossfading batches").toBeGreaterThan(1000);
     expect(tally.lightmapped, "lightmap rectangles").toBe(480);
     expect(tally.moving, "instances that moved").toBeGreaterThan(700);
+    expect(tally.alone, "meshes of renderers no batch draws, listed by the feature beside the core's").toBeGreaterThan(200);
     const drawn = new Set<string>();
     for (const shot of on.shots) for (const key of shot.sources.keys()) drawn.add(key);
     for (const needed of ["a/camera Rock/", "b/camera Tree/", "casters Rock/", "casters cube/", "Impostor/", " fading", " lightmapped", "layers 1000", "blue", "red"])
@@ -570,6 +593,25 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     expect(made.written.length, "the moved cube's batch was written").toBeGreaterThan(0);
     expect(made.written.filter((buffer) => !green.has(buffer)).length, "buffers written that are not the green cube batch's").toBe(0);
     expect(moved.passes.get("a/camera")!.size).toBe(settled.passes.get("a/camera")!.size);
+    // A casters source is tested whole by a shadow map, by its box: around every instance it draws, the moved one too.
+    let boxed = 0;
+    for (const [key, sources] of moved.sources) {
+      if (!key.startsWith("casters ")) continue;
+      for (const source of sources) {
+        const { minimumWorld: lo, maximumWorld: hi } = source.getBoundingInfo().boundingBox;
+        for (const instance of moved.passes.get("casters")!.get(key.slice("casters ".length))!) {
+          const m = instance.world.split(",").map(Number);
+          for (const [axis, at] of [["x", 12], ["y", 13], ["z", 14]] as const) {
+            expect(lo[axis], `${key}: the box reaches under an instance at ${axis} ${m[at]}`).toBeLessThanOrEqual(m[at]! - 0.5);
+            expect(hi[axis], `${key}: the box reaches over an instance at ${axis} ${m[at]}`).toBeGreaterThanOrEqual(m[at]! + 0.5);
+          }
+          boxed++;
+        }
+        // and no wider than the instances' places and the mesh's size ask for
+        expect(hi.x - lo.x).toBeLessThan(12);
+      }
+    }
+    expect(boxed).toBeGreaterThanOrEqual(7);
     // the frame after, the cube's previous matrix is its matrix: the same batch once more, then nothing
     made.written.length = 0;
     made.frame(views, shots);

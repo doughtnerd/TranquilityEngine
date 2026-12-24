@@ -312,6 +312,11 @@ function keepAt(list: unknown[], i: number, v: unknown): boolean {
 
 /** `Chosen.slot` of a renderer that draws in no view, whatever they choose. */
 const NOWHERE = -2;
+/**
+ * `Chosen.slot` of a renderer the render core lists (ADR 0827, task P5): all its meshes thin, none with a cluster
+ * instance. While its record stands, a frame the core lists has nothing to do for it.
+ */
+const IN_CORE = -3;
 
 /** Whether some view has a visibility result. */
 function anyResult(views: readonly FeatureView[]): boolean {
@@ -761,11 +766,15 @@ export class BabylonMeshes implements BabylonFeature {
     for (let ei = 0; ei < entries.length; ei++) {
       const e = entries[ei]!;
       const r = e.renderer;
-      if (core && allThin(e.keys)) {
-        this.besideCore(e, views, clusterViews, fadeFrom, casters, frame);
-        continue;
-      }
       const was = e.chosen;
+      if (core) {
+        // Kept from the last frame the core listed (the sync drops the record of a renderer whose draws changed).
+        if (was !== null && was.slot === IN_CORE && was.occlusion === r.occlusion) continue;
+        if (allThin(e.keys)) {
+          this.besideCore(e, views, clusterViews, fadeFrom, casters, frame);
+          continue;
+        }
+      }
       if (kept && was) {
         if (was.slot !== NOWHERE && was.membership !== membership) {
           was.slot = service.slotOf(r);
@@ -1022,7 +1031,10 @@ export class BabylonMeshes implements BabylonFeature {
     const clusters = e.clusters;
     let any = false;
     for (let i = 0; i < clusters.length; i++) if (clusters[i]) any = true;
-    if (!any) return;
+    if (!any) {
+      e.chosen = choose(e, IN_CORE, -1, r.occlusion); // nothing more for it while the core lists it
+      return;
+    }
     const sources = e.sources;
     const n = sources?.length ?? 0;
     if (!n || !r.isActiveAndEnabled) {

@@ -33,7 +33,7 @@
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
-import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
+import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Sink } from "./refill";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
@@ -560,6 +560,8 @@ export class MeshBatches implements CascadeExpander {
   private readonly corePrevious = new Float32Array(16);
   private readonly coreSt = new Float32Array(4);
   private readonly coreBox = new Float32Array(6);
+  private readonly coreLow = new Vector3();
+  private readonly coreHigh = new Vector3();
 
   constructor(private readonly scene: Scene) {}
 
@@ -1296,7 +1298,35 @@ export class MeshBatches implements CascadeExpander {
     }
     if (p.count === 0) source.setEnabled(true);
     p.count = count;
-    if (t.key === CASTERS_PASS) source.thinInstanceRefreshBoundingInfo(false);
+    if (t.key === CASTERS_PASS) this.boundCore(t, buffer, count);
+  }
+
+  /**
+   * The casters' source gets a box around its `count` instances in `matrices`: nothing lists it by instance, so a
+   * shadow map tests the source whole, by this box. One pass over the matrices (the one step an instance costs here
+   * outside a pass the GPU culls): each instance's place, widened by a sphere around the mesh's own box at the
+   * instance's scale (its matrix's norm, never less than its largest axis scale), so the box is never too small.
+   * Babylon's own refresh moves eight corners an instance, through its vector objects.
+   */
+  private boundCore(t: CoreFed, matrices: Float32Array, count: number): void {
+    const b = meshBounds(t.batch.draw.src);
+    const reach = Math.sqrt(
+      Math.max(b[0]! * b[0]!, b[3]! * b[3]!) + Math.max(b[1]! * b[1]!, b[4]! * b[4]!) + Math.max(b[2]! * b[2]!, b[5]! * b[5]!),
+    );
+    let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+    for (let at = 0, end = count * 16; at < end; at += 16) {
+      const a = matrices[at]!, c = matrices[at + 1]!, d = matrices[at + 2]!, e = matrices[at + 4]!, f = matrices[at + 5]!, g = matrices[at + 6]!, h = matrices[at + 8]!, i = matrices[at + 9]!, j = matrices[at + 10]!;
+      const r = reach * Math.sqrt(a * a + c * c + d * d + e * e + f * f + g * g + h * h + i * i + j * j);
+      const x = matrices[at + 12]!, y = matrices[at + 13]!, z = matrices[at + 14]!;
+      if (x - r < lx) lx = x - r;
+      if (y - r < ly) ly = y - r;
+      if (z - r < lz) lz = z - r;
+      if (x + r > hx) hx = x + r;
+      if (y + r > hy) hy = y + r;
+      if (z + r > hz) hz = z + r;
+    }
+    const source = t.pass.source;
+    source.getBoundingInfo().reConstruct(this.coreLow.set(lx, ly, lz), this.coreHigh.set(hx, hy, hz), source.getWorldMatrix());
   }
 
   private fillCulled(t: CoreFed, streams: CoreStreams, first: number, count: number): void {
