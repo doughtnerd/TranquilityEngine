@@ -1306,3 +1306,28 @@ files; their timings are indicative, the coordinator measures quiet after the me
   module): whether the core draws casters Babylon culls from a cascade; what the pass after seam 1 pays for; the
   core's frame with `cascades` alone, split, and the work nobody uses removed; the fit-guard test; the labels.
 
+**P5e merged 2026-12-24** (`proof/p5e-startup`, merge `4e5898821`; one Opus agent, 27 min). **The coordinator's
+reading of the start-up defect was wrong, and the three entries above that say "29 frames in a row" are
+corrected here:** there is no run of 29 frames. Check 1's station turns both switches off every 30 frames, and a
+host in an engine that does not share its device is disposed then (R56), so one load made **75 hosts**; the
+split's timers summed one first frame a host over about 30 blocks. By a probe a frame (3 loads, reverted):
+- **A host's first frame** runs from `coreFrame` (the batch feed learns of the host in that frame's `prepare`),
+  builds and writes all 16,032 rows once and the TypeScript lists too: 21 to 31 ms at the median. **From the next
+  frame** nothing is pending, the lists are the core's, prepare 0.02 ms, writes 0.2 ms. Nothing was refused,
+  `createRefused` 0, `reslot` queued nothing.
+- **The frames with no host** (2 to 3 a host, not 70): `loadCore` imported the host's module again, and an import
+  of a loaded module still settles in a task the page ran 60 to 106 ms later. **Fixed:** the renderer keeps the
+  module, and `CoreHost.create` loads the module and the feeds' code side by side; after it, 0 frames without a
+  host over 75 hosts.
+- **The first frame's cost stands** (real work, once a host; a product makes one host). Drawing that frame from
+  the core's lists too was tried and reverted by the agent: a host's first planned frame gives moving instances no
+  motion vector where the TypeScript lists give theirs (the 80-frame equality test caught it).
+- **The readings of record are not touched by it:** the station drops 5 frames after every swap
+  (`--settle 5`), which covers the frames with no host and the first frame. But each core block of 30 frames
+  starts from a new host, which a product never does; to weigh with R56 (keep the host in every engine) when the
+  station is next changed.
+- **Test:** 3,000 cubes through a real renderer, a first host and a second one after the switch went off: the
+  first frame writes all rows, the next four write none. It passes on the old code (the defect it was written for
+  was not there); shown to have teeth by mutation (rows written again every frame: fails).
+- **Checks at the merge (two agents working):** typecheck; Vitest `render/babylon`, `render/core`, the extraction
+  test, `domainImports` (90 files, 550 pass, the known `crowdDraws` failure).
