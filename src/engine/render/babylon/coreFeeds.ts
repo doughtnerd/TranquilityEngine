@@ -1,0 +1,104 @@
+/**
+ * The render core's feeds of a scene (ADR 0827, ADR 0829; seam S4 of the proof's plan): where the adapter's features
+ * put the feeds they run the core with, and where they find each other's.
+ *
+ * The renderer makes the core's host for its scene with this list (`CoreHost.create(coreFeedsOf(scene))`), and the
+ * host runs the feeds in it every frame, in the order they were offered. A feature offers its feed when it is made,
+ * whether a host exists or not: offering loads nothing and runs nothing, and with every switch of
+ * `Graphics.renderCore` off no host is ever made. This file imports only types, so it is in the product with the
+ * switches off at the cost of two WeakMaps; what a feed needs of the core it imports when a host first asks it to
+ * load (`CoreFeed.load`).
+ *
+ * **What a later feed reads.** The mesh feature's feed ({@link offerMeshFeed}) is offered first (the feature is made
+ * with the renderer), so by the time any other feed runs in a frame the scene's rows, the view rows, the view inputs
+ * and the pass rows are written. That feed's two objects are found here once its code has loaded:
+ * {@link coreMeshRowsOf} (which batch row is which draw, which model mesh has which mesh row) and
+ * {@link coreViewRowsOf} (which view and pass has which row).
+ *
+ * Internal: never part of the public API.
+ */
+import type { CoreFeed } from "../core/feeds";
+import type { CoreMeshRows, RowSource } from "./coreMeshRows";
+import type { CoreViewRows, ViewSource } from "./coreViewRows";
+
+/** By scene, weakly: a list goes with its scene. */
+const offered = new WeakMap<object, CoreFeed[]>();
+const rows = new WeakMap<object, { meshes: CoreMeshRows; views: CoreViewRows }>();
+
+/** The feeds offered for `scene`, in the order they were offered: the list itself, which a host of the scene runs. */
+export function coreFeedsOf(scene: object): readonly CoreFeed[] {
+  let feeds = offered.get(scene);
+  if (!feeds) offered.set(scene, (feeds = []));
+  return feeds;
+}
+
+/** Offers `feed` to the host of `scene`, now or whenever there is one. Returns the call that takes it back. */
+export function offerCoreFeed(scene: object, feed: CoreFeed): () => void {
+  (coreFeedsOf(scene) as CoreFeed[]).push(feed);
+  return () => {
+    const list = offered.get(scene);
+    const at = list ? list.indexOf(feed) : -1;
+    if (at >= 0) list!.splice(at, 1);
+  };
+}
+
+/**
+ * The mesh feature's rows of `scene` in the core (`coreMeshRows.ts`), or null while their code has not loaded (no
+ * host was ever made for the scene) or the feature is gone.
+ */
+export function coreMeshRowsOf(scene: object): CoreMeshRows | null {
+  return rows.get(scene)?.meshes ?? null;
+}
+
+/** The frame's view and pass rows of `scene` in the core (`coreViewRows.ts`), or null as {@link coreMeshRowsOf}. */
+export function coreViewRowsOf(scene: object): CoreViewRows | null {
+  return rows.get(scene)?.views ?? null;
+}
+
+/**
+ * The mesh feature's feed: the scene's rows and the frame's views and passes, from what `source` answers. Offers it
+ * for `scene` and returns the call that takes it back (the feature is disposed). `loaded` is given the two objects
+ * the feature reports its changes to once a host has had the feed load them, and nulls when the feed is taken back;
+ * until then the feature has nothing to report to, and pays a null check.
+ */
+export function offerMeshFeed(scene: object, source: RowSource & ViewSource, loaded: (meshes: CoreMeshRows | null, views: CoreViewRows | null) => void): () => void {
+  let meshes: CoreMeshRows | null = null;
+  let views: CoreViewRows | null = null;
+  let loading: Promise<void> | null = null;
+  let gone = false;
+  const load = (): Promise<void> =>
+    (loading ??= Promise.all([import("./coreMeshRows"), import("./coreViewRows")]).then(([m, v]) => {
+      if (gone) return;
+      meshes = new m.CoreMeshRows(source);
+      views = new v.CoreViewRows(source, meshes);
+      rows.set(scene, { meshes, views });
+      loaded(meshes, views);
+    }));
+  const take = offerCoreFeed(scene, {
+    part: null,
+    load,
+    prepare(host, capacities, settings) {
+      if (meshes === null) return void load(); // offered to a host made before it: its rows start a frame later
+      meshes.prepare(host, capacities);
+      views!.prepare(host, capacities, settings);
+    },
+    write(host) {
+      meshes?.write(host);
+      views?.write(host);
+    },
+    apply() {},
+    detach(host) {
+      meshes?.detach(host);
+      views?.detach();
+    },
+  });
+  return () => {
+    gone = true;
+    take();
+    meshes?.detach(null);
+    views?.detach();
+    meshes = views = null;
+    rows.delete(scene);
+    loaded(null, null);
+  };
+}

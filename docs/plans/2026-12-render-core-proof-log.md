@@ -535,3 +535,124 @@ The same picture as the agent's reading under load. **Not judged:** tearing and 
 watched); when a frame reached the glass (a worker's WebGPU canvas has no presentation feedback). These are the
 numbers for owner item O3 (the stability gate); the packet's cost (part B) is still to come.
 
+## Wave 4
+
+**Launched together, 2026-12-24, on disjoint files:** P3b (the review's 15 findings: the rows as the layout has
+them, the view feed, the first layout revision as additions), P4a (culling) and P8 part B (packets).
+
+**P4a merged 2026-12-24** (`proof/p4a-cull`, merge `fe19c57f7`; one strong agent, 38 min, 4 commits; no leaf, the
+lead wrote `bounds.rs` and `frustum.rs`). Built: world bounds for logged rows whose mask has TRANSFORM or MESH
+(every live row on a whole-table frame, and the live rows of a mesh written after its drawables), and the cull of
+every row up to the high-water against up to 32 views, four rows a step, in place; `run` allocates nothing.
+`vis_mask` is live and in the frustum; `visible` and `layer_mask` are the list rule's (P4b). `CullOut`: `rows`,
+`views`, `live`, `bounds_written`, `bounds_beyond_log`.
+
+- **The equality rule with TypeScript** (doubles against 32-bit floats): the core's box contains TypeScript's and
+  is larger by at most 2^-19 of the summed terms a face, so every row TypeScript keeps the core keeps, and the core
+  keeps extra rows only within about 2 mm a kilometre of a plane. **For P4b and P5:** a list can hold a row
+  TypeScript culled when its box is that close to a plane; check 1's comparison of lists must allow exactly that
+  and nothing else. `world_bounds` is not bit-equal to TypeScript's (P4c reads it).
+- **Module:** 117,762 to 126,207 B.
+- **Checks at the merge (two agents compiling):** `test:render` (cargo 114, Node 33, hash ok); Vitest
+  `render/core`, `render/visibility`, `reproducibleWasm` (16 files, 178 tests). Fails-before, by the coordinator:
+  with the outward rounding set to 0, all four tests of `tests/cull_rule.rs` fail.
+- **The speed-up (the plan's stop rule: under 1.3 times, stop for the owner). The agent's reading, the machine
+  idle when sampled, two runs agreeing; the coordinator's quiet rerun is below when made.** Microseconds a frame,
+  TypeScript / core SIMD / core scalar, by the core's stage timers:
+
+  | Rows | Cull, 1 view | Cull, 5 views | Bounds, 1 % moved | 10 % | 100 % |
+  |---|---|---|---|---|---|
+  | 10,000 | 154 / 22 / 75 (7.0, 2.1) | 908 / 83 / 274 (10.9, 3.3) | 2.5 / 2.0 / 3.0 (1.24, 0.83) | 18 / 7.4 / 15 (2.5, 1.2) | 181 / 51 / 127 (3.5, 1.4) |
+  | 20,000 | 326 / 44 / 144 (7.5, 2.3) | 1,807 / 166 / 551 (10.9, 3.3) | 3.9 / 2.5 / 4.0 (1.6, 0.97) | 37 / 11 / 27 (3.3, 1.4) | 368 / 105 / 260 (3.5, 1.4) |
+  | 100,000 | 1,694 / 215 / 724 (7.9, 2.3) | 9,079 / 828 / 2,746 (11.0, 3.3) | 22 / 7.2 / 15 (3.1, 1.5) | 282 / 63 / 136 (4.5, 2.1) | 2,063 / 500 / 1,281 (4.1, 1.6) |
+
+  Both stages together against wall time around `plan`: SIMD 3.9 to 10.8 times, scalar 1.6 to 3.3 times. **The
+  rule is met** for the stage and for the cull in both arms. Under 1.3 in one corner: the bounds of 100 to 200
+  moved rows (2 to 4 microseconds either way: scattered rows, about 20 ns a row on both sides) and the scalar
+  arm's bounds at 10 % of 10,000. The TypeScript side is the equivalent work only (the box transform and the
+  six-plane test as the product's functions do them); left out of it: change detection, the sphere, the camera's
+  sphere test in level selection.
+- **Left for others:** the scene publishes no high-water and its group bits are private, so the cull keeps its own
+  high-water and reads the bits from the descriptors (a scene accessor at the next touch of `scene/`); the render
+  workspace has no scalar feature of its own (the scalar arm is `node native/render/build.mjs --scalar`, into
+  `test-results/render-core/scalar/`); the stage timers are whole microseconds.
+
+**The contract between batching and the casters stage, 2026-12-24 (the coordinator; wave 1's review, finding 10).**
+Rulings R46 (batching builds the view and casters passes; the casters stage builds the caster rows and then the
+cascade passes' ranges, appended to the same lists) and R47 (the cull's equality rule, from P4a). `BatchOut` and
+`PassSpan` are in `render-core/src/batch/mod.rs` with final signatures; the module was rebuilt for the hash
+(126,323 B). With it **P4c's Rust half started a wave early**, beside P3b and P8 part B: batching is still a stub,
+so its tests drive `casters::run` on a frame the test fills as batching will; an end-to-end case through `plan`
+is owed at P4b's merge. P4b waits for P3b (the row's rule and the layout additions).
+
+**P3b merged 2026-12-24** (`proof/p3b-rows`, merge `5e95fc5ae`; one strong agent, 71 min, 5 commits; the wave 3
+review's 15 findings). Built:
+
+- **The row is the layout's.** One drawable row a `MeshRenderer` and model mesh, made in the first core frame after
+  the feature's sync resolves the renderer and freed on release; no view or sweep touches it. `level_batch[k]` is
+  the batch of the group's level `k` for that mesh (its own level, its last level beyond that, the impostor where
+  the group's level is the impostor's); `visible` is the renderer's enabled state. A batch row is interned by
+  `DrawKey` and needs no Babylon batch. A non-thin renderer gets `PER_OBJECT` with no batch, and the adapter draws
+  it (R17). Materials: one row a slot, polled each frame and rewritten on change.
+- **The view feed** (`render/babylon/coreViewRows.ts`): a view row a planned view, the view inputs by block copy
+  at the `vis_slots` the host sent, a pass row a view pass and casters pass with a key hash.
+- **Layout revision 2, additions only** (`ABI_VERSION` 0xa7e73eb5): drawable `caster_batch` u32×8 and flag
+  `CLUSTERED`; batch `fade_batch`, `material_count` and flag `IMPOSTOR`; caster flag `CLUSTERED`.
+  `proof-layouts.md` §3.2 has the list rules in full (crossfades without extra rows or per-view copies, rows not
+  seen, the null slot, clusters, the casters pass, order).
+- **The host:** the sent capacities readable by feeds; the error ring drained and warned once a kind; freshness by
+  the memory's buffer in every build; `frame_begin` refuses counts above its capacities; the test-only members
+  gone; nothing of `render/core/` but types loaded with the switch off; `coreFrame` timed into `drawListsMs`.
+- **Not covered:** static blocks, cluster instances, crowds and HLOD have no rows (the adapter draws them); tinted
+  scene views get a view row and no pass row; `jitter` 0 and `dr_scale` 1 in the view row.
+- **Module** after the merge with P4a's: 127,271 B (42,437 B brotli).
+- **Checks at the merge (two agents compiling):** `test:render` (cargo 117, Node 33, hash ok); Vitest `render/core`,
+  `render/babylon`, `render/visibility`, the extraction test, the import guards, `myco.test.ts`,
+  `reproducibleWasm` (99 files, 662 pass, the one failure the baseline `crowdDraws` one); typecheck.
+
+**The write time, again (finding 12; the agent's reading at 17 to 26 % CPU load, the quiet rerun is owed).** The
+writer's call against an in-place write: 0.73 to 0.88. **The adapter's whole path against the same in-place write:
+1.43 to 1.93, over 1.5 in part of its range.** Where it goes: a moved renderer's matrix is written twice, once
+into the writer's queue when the feature moves it (about 20 ns a row) and once into the table when the write
+window opens (about 20 ns). The queue is there because the feature moves renderers while the World is synced,
+before `frame_begin`, and `frame_begin` is what copies `prev_world` and sizes the tables.
+**The coordinator's reading of the stop rule:** its measure is the design's, "the writer with a mask and a log in
+the loop" against an in-place write (api §3.1), and that holds (1.28 to 1.35 on a quiet machine before the rework,
+under 1 after it). Its fallback, a ring for the mesh table, would not remove the second copy: a ring is the same
+queue. So the track goes on, and the owner sees the wider figure at the top of the decisions file with the remedy:
+open the write window before the World's sync (`frame_begin` takes the capacities at the end of the previous
+frame, and the frame's settings move to `plan`), which removes the queue; about a day, and it changes
+`frame_begin`'s signature, so it is not made mid-wave. In milliseconds: 40 ns a moved row is 0.04 ms for 1,000
+moved rows and 0.8 ms for 20,000.
+
+**P4b launched** on `5e95fc5ae` (batching; its oracle is `render/babylon/batchOracle.test.ts`). In flight beside
+it: P4c's Rust half, P8 part B.
+
+**P4c's Rust half merged 2026-12-24** (`proof/p4c-casters`, merge `2823e20c9`; one strong agent, 35 min, 3
+commits). Built in `render-core/src/casters/` (`mod.rs`, `ids.rs`, `owners.rs`, `cascades.rs`): the caster rows,
+instance-major, built when `frame_flags::CASTER_FEED` is set; stable ids (each drawable row heads a chain of ids,
+one a submesh; a freed row's ids cool until the frame ends; no hash, and no matrix read for a row outside the
+log); the moved list; the cascade passes' ranges by calling `vis_cull::Casters::cull` itself, one cull a cascade
+view, split by `which`. `CastersOut` has the two lists' final totals, the counts left out, and every pass's span.
+Summary fields filled: `range_count`, `instance_count`, `caster_count`, `moved_count`, the stage's timer.
+
+- **Against the oracle:** ADR 0739's 2,000 boxes: 669 kept by planes and 485 with the size rule, by both, no
+  difference; 100,000 seeded casters against three views: equal to the rule.
+- **Module** after the merge: 150,818 B (51,055 B brotli); `vis-cull` linked in is most of the growth.
+- **Checks at the merge (two agents compiling):** `test:render` (cargo 148, Node 33, hash ok); Vitest `render/core`,
+  `reproducibleWasm`, `coreRows`, the extraction test (9 files, 78 tests). Fails-before, by the coordinator: with
+  the still/moving split removed, `a_pass_takes_the_still_casters_or_the_moving_ones` fails.
+- **A first reading of its cost** (the agent's, a native development build under load): about 0.32 ms for 20,000
+  casters with 200 moved and no cascades. Not a figure of record.
+- **Owed, by whom:**
+  - *At P4b's merge (coordinator):* an end-to-end case through `plan` with batching's real casters pass; the
+    cascade stage reads "casts through clusters" from the batch's `CLUSTERED` flag, which TypeScript never sets:
+    revision 2 put that flag on the drawable, so the stage reads the drawable's.
+  - *P4c's feed:* `CoreHost` sets `settleFrames` and `capacities.casters` (0 today, so nothing moves by
+    motion and no caster row fits); `CASTER_FEED`; a batch names one material, so `cutout` and `hidden` are right
+    only for submeshes of slot 0; no morph-target flag; nothing lists the rows that left; `moved` and `version`
+    are supersets of the layout's (also set on a mesh write and for rows absent last frame); the mover rule is
+    TypeScript's doubling rule, not plain settle frames; a range's `changed` is always set; the size rule runs on
+    the outward-rounded boxes (R47), so a caster at the threshold could differ from TypeScript (none did).
+  - *Layout, at the next revision:* `Diagnostics` has no field for the counts left out.
+

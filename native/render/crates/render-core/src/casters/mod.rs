@@ -1,31 +1,856 @@
-//! Stage 4, the caster rows (ADR 0827; `proof-layouts.md` sections 2.7 and 3.3, `architecture.md` section 8): one row
-//! a casting instance and submesh, with an id that stays the same while its drawable lives, and the list of the rows
-//! that moved, taken from the dirty log, so the virtual shadow maps' caster table needs no hash and no second matrix
-//! product. The cascades' caster culling is `vis-cull`'s rule (ADR 0739), linked into this module. Timed as
-//! [`crate::Stage::Casters`].
+//! Stage 4, the caster rows (ADR 0827; `proof-layouts.md` sections 2.6, 2.7, 3.2 and 3.3, `architecture.md` section
+//! 8; rulings R46 and R47): one row a casting instance and submesh, with an id that stays the same while its drawable
+//! lives, the list of the rows that moved, taken from the dirty log, so the virtual shadow maps' caster table needs
+//! no hash and no second matrix product, and the cascade passes' ranges, culled by `vis-cull`'s rule (ADR 0739),
+//! which is linked into this module. Timed as [`crate::Stage::Casters`].
 //!
-//! **Stub (proof task P1).** Task P4c fills this folder. The signatures below are what `frame.rs` calls; they stay
-//! as they are.
+//! # What it reads and writes
+//!
+//! Batching ran before and published [`crate::batch::BatchOut`]. The **casters pass** is the first pass row of kind
+//! 1; its ranges (table 10) and its entries of the instance streams (table 13) say which drawable casts with which
+//! batch: `inst_row` is the drawable's row, `inst_world` its matrix. [`run`] makes:
+//!
+//! 1. **The caster rows** (table 11), instance-major: for each instance of the casters pass, in its order, one row
+//!    for each submesh of its batch (`Batch.submesh_count`; `submesh` counts from 0 inside the batch). Built on a
+//!    frame whose settings have `frame_flags::CASTER_FEED` (ADR 0829's switch); without it the table is empty.
+//! 2. **The moved list** (table 12): the rows whose `moved` flag is set.
+//! 3. **The cascade passes** (kind 2), whether or not the rows are built: see [`cascades`].
+//!
+//! # A row
+//!
+//! - `caster_id`: below `Capacities.casters`, kept by drawable row and submesh ([`ids`]). It is the drawable's while
+//!   the drawable lives, also over frames it does not cast in, and goes back to the supply the frame after its row
+//!   is freed. Only when the supply is empty are the ids of drawables that are not listed this frame taken back.
+//! - `version`: a new number whenever anything else the row holds, but `instance` and the `moved` flag, may differ
+//!   from the frame before: every row with `moved`; a row whose batch row changed (another caster level), or whose
+//!   batch, batch's mesh or batch's material was written this frame; and a row whose other flags changed (a mover
+//!   that settled). The feed compares it with the one it holds for the id and reads the rest of the row only then.
+//! - `flags`:
+//!   - `moved`: the matrix or the box may be new, so the feed reads `inst_world[instance]` and `bounds` again. Set
+//!     for a drawable the frame's log names with `TRANSFORM` or `MESH` (every row, on a frame read whole); for one
+//!     whose mesh row was written this frame (`CullOut.bounds_beyond_log`: its box was computed again though its
+//!     own row is not in the log); and for a row that was not in the last frame's list (new, or casting again), so
+//!     a feed that holds only what it was told has every row's matrix.
+//!   - `moving`: [`owners`]' rule (moved within its settle frames), or the drawable is `skinned`, `fade` or
+//!     `shadow_moves`, or its batch has `fade`, a skinned mesh or a material with `shadow_moves`.
+//!   - `mirrored`: the matrix's upper 3 × 3 has a negative determinant; computed when the log names the row.
+//!   - `cutout`, `hidden`: the batch's material is a cutout; it does not cast (`material_flags::CASTS`). A batch
+//!     row names one material (the proof's subset), a multi-material's first, so only the submeshes of material
+//!     slot 0 take these two; the others are left opaque and shown, and the feed, which knows their materials,
+//!     decides.
+//! - `bounds`: the drawable's `world_bounds`, which the cull stage rounds outwards (R47).
+//! - `instance`, `batch`, `drawable`, `submesh`: where its matrix is in the streams, and what it draws.
+//!
+//! # Work the log removes
+//!
+//! A drawable that is not in the frame's log costs no matrix read and no comparison of matrices: its row is its kept
+//! id, version and flags, its box copied from `world_bounds`, and its place in the streams. The determinant and the
+//! comparison with the matrix it had ([`owners::read`]) run for the rows the log names, and nothing is hashed.
+//!
+//! # Full lists (R44)
+//!
+//! Caster rows past `Capacities.casters`, and rows no id is left for, are left out and counted
+//! ([`CastersOut::casters_left_out`]); an instance is left out from its first submesh that does not fit. Cascade
+//! ranges and instances that do not fit are left out and counted too ([`cascades`]). Nothing is written past a list.
+//!
+//! # Memory
+//!
+//! [`reserve`] grows the kept columns and the scratch; [`run`] allocates nothing. `vis-cull`'s own reserve cannot
+//! refuse, so `reserve` first asks for as many bytes itself and refuses when that fails. For capacities with no
+//! pass row or no instance the stage has nothing to make, and `reserve` keeps nothing: a core that is only a scene
+//! pays nothing for casters. The first frame that has both reads every live drawable once, since the logs of the
+//! frames before were not read into rows the stage did not have.
 
-use render_abi::Status;
+use alloc::vec::Vec;
+use core::{fmt, mem, ptr, slice};
 
-use crate::{Capacities, FrameContext};
+use render_abi::tables::{batch_flags, caster_flags, material_flags, material_surface, mesh_flags};
+use render_abi::{
+    frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Material, Mesh, Moved, Pass,
+    PassRange, Status, Submesh, CONSTS,
+};
 
-/// The casters' own state: the ids kept between frames. The caster rows (table 11) and the moved list (table 12) are
-/// the scene's memory (R38): this stage takes them from the scene as accessors and owns what it writes there.
+use crate::batch::PassSpan;
+use crate::scene::handles::index_of;
+use crate::scene::Written;
+use crate::{Capacities, FrameContext, Stage};
+
+mod cascades;
+mod ids;
+mod owners;
+
+use cascades::{Source, Stream};
+use ids::{grow, Ids, NONE};
+use owners::Owner;
+
+/// The ids of the row tables whose logs the stage reads.
+const DRAWABLES: u32 = Drawable::DESC.id;
+const BATCHES: u32 = Batch::DESC.id;
+const MESHES: u32 = Mesh::DESC.id;
+const MATERIALS: u32 = Material::DESC.id;
+/// The pass rows, the cascade views and the four lists.
+const PASSES: u32 = Pass::DESC.id;
+const CASCADE_VIEWS: u32 = CascadeView::DESC.id;
+const RANGES: u32 = PassRange::DESC.id;
+const CASTERS: u32 = Caster::DESC.id;
+const MOVED: u32 = Moved::DESC.id;
+const INSTANCES: u32 = Instance::DESC.id;
+
+/// Whether two names are the same, at compile time.
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The layout's constant `name` (`pass_kind` is in `CONSTS` alone).
+const fn constant(name: &str) -> u32 {
+    let mut i = 0;
+    while i < CONSTS.len() {
+        if same(CONSTS[i].name, name) {
+            return CONSTS[i].value;
+        }
+        i += 1;
+    }
+    panic!("the layout has no such constant")
+}
+
+/// The mask bit of the dirty group a write of the drawable's column `column` sets.
+const fn group_of(column: usize) -> u8 {
+    let groups = Drawable::DESC.groups;
+    let Some(group) = Drawable::DESC.columns[column].group else {
+        panic!("the column has no dirty group")
+    };
+    let mut bit = 0;
+    while bit < groups.len() {
+        if same(groups[bit], group) {
+            return 1 << bit;
+        }
+        bit += 1;
+    }
+    panic!("the column's dirty group is not declared")
+}
+
+const PASS_CASTERS: u8 = constant("PASS_KIND_CASTERS") as u8;
+const PASS_CASCADE: u8 = constant("PASS_KIND_CASCADE") as u8;
+const TRANSFORM: u8 = group_of(Drawable::world.index());
+const MESH: u8 = group_of(Drawable::mesh.index());
+const FLAGS: u8 = group_of(Drawable::flags.index());
+
+/// How many bytes `vis-cull` holds for a caster: six box columns, an owner, and two answers of a byte.
+const CULL_BYTES: usize = 6 * 4 + 4 + 2;
+
+/// One bit a row of a small table (batch, mesh, material): written this frame.
 #[derive(Debug, Default)]
-pub struct CastersState {}
+struct Marks {
+    words: Vec<u32>,
+    /// Some row was written.
+    any: bool,
+    /// Every row counts as written: the table was read whole, or a written row has no bit here.
+    all: bool,
+}
 
-/// What [`run`] publishes for the later stages: where the caster rows and the moved list are. Valid until the next
-/// `frame_begin`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CastersOut {}
+impl Marks {
+    fn reserve(&mut self, rows: u32) -> Status {
+        grow(&mut self.words, (rows as usize).div_ceil(32), 0)
+    }
+
+    /// # Safety
+    /// Called between the scene's `run` that published `written` and the next `frame_begin`.
+    unsafe fn set(&mut self, written: &Written) {
+        let rows = written.rows();
+        self.any = !rows.is_empty();
+        self.all = self.any && written.whole;
+        if self.all {
+            return;
+        }
+        for &row in rows {
+            match self.words.get_mut((row >> 5) as usize) {
+                Some(word) => *word |= 1 << (row & 31),
+                None => self.all = true,
+            }
+        }
+    }
+
+    #[inline]
+    fn has(&self, row: u32) -> bool {
+        self.any
+            && (self.all
+                || self
+                    .words
+                    .get((row >> 5) as usize)
+                    .is_some_and(|word| word & (1 << (row & 31)) != 0))
+    }
+
+    /// # Safety
+    /// As [`Self::set`], with the same `written`.
+    unsafe fn clear(&mut self, written: &Written) {
+        if self.any && !(self.all && written.whole) {
+            for &row in written.rows() {
+                if let Some(word) = self.words.get_mut((row >> 5) as usize) {
+                    *word = 0;
+                }
+            }
+        }
+        self.any = false;
+        self.all = false;
+    }
+}
+
+/// The casters' own state: what is kept for a drawable and for an id between frames, and the frame's scratch. The
+/// caster rows (table 11) and the moved list (table 12) are the scene's memory (R38): this stage takes them from the
+/// scene as accessors and owns what it writes there.
+#[derive(Default)]
+pub struct CastersState {
+    /// How many frames the stage ran: its clock for "last frame" and for the settle frames.
+    tick: u32,
+    /// The render origin of the frame before, once there was one.
+    origin: [f64; 3],
+    placed: bool,
+    /// The last [`reserve`] kept nothing, for capacities without pass rows or instances.
+    idle: bool,
+    /// Rows were written on a frame the stage kept nothing for: [`run`] reads every live row once.
+    behind: bool,
+    /// By drawable row.
+    owners: Vec<Owner>,
+    /// By drawable row: the frame count when the row was found among the casters pass's instances. Written only on
+    /// a frame the id supply ran out.
+    present: Vec<u32>,
+    ids: Ids,
+    batch_marks: Marks,
+    mesh_marks: Marks,
+    material_marks: Marks,
+    /// `vis-cull`'s columns and its answer, for `slots` casting instances.
+    cull: vis_cull::Casters,
+    slots: u32,
+    /// By casting instance, in the casters pass's order: [`cascades::MOVING`], [`cascades::CLUSTERED`].
+    split: Vec<u8>,
+    /// The instances of one range a cascade pass takes.
+    picks: Vec<u32>,
+    /// One span a pass row: what [`CastersOut::spans`] names.
+    spans: Vec<PassSpan>,
+}
+
+impl fmt::Debug for CastersState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CastersState")
+            .field("tick", &self.tick)
+            .field("ids", &self.ids.high())
+            .field("slots", &self.slots)
+            .finish_non_exhaustive()
+    }
+}
+
+/// [`CastersOut::casters_pass`] on a frame without one.
+pub const NO_PASS: u32 = u32::MAX;
+
+/// What [`run`] publishes for the later stages (ruling R46): the final totals of the pass ranges and of the instance
+/// streams, the caster rows and the moved list, and every pass's span. Valid until the next `frame_begin`.
+#[derive(Clone, Copy, Debug)]
+pub struct CastersOut {
+    /// Rows `0..ranges` of table 10 are this frame's: batching's, then the cascade passes'.
+    pub ranges: u32,
+    /// Entries `0..instances` of the instance streams are this frame's: batching's, then the cascade passes'.
+    pub instances: u32,
+    /// Rows `0..casters` of table 11 are this frame's.
+    pub casters: u32,
+    /// Entries `0..moved` of table 12 are this frame's.
+    pub moved: u32,
+    /// The casters pass's row: the first pass row of kind 1. [`NO_PASS`]: the frame has none.
+    pub casters_pass: u32,
+    /// How many passes of kind 2 the frame has.
+    pub cascade_passes: u32,
+    /// Caster rows left out: table 11 was full, or no id was left.
+    pub casters_left_out: u32,
+    /// Cascade ranges left out: table 10 was full, or the streams were.
+    pub ranges_left_out: u32,
+    /// Cascade instances left out: the streams were full, or their range was left out.
+    pub instances_left_out: u32,
+    /// Something was left out, here or by batching.
+    pub truncated: bool,
+    spans: *const PassSpan,
+    passes: u32,
+}
+
+impl Default for CastersOut {
+    fn default() -> Self {
+        CastersOut {
+            ranges: 0,
+            instances: 0,
+            casters: 0,
+            moved: 0,
+            casters_pass: NO_PASS,
+            cascade_passes: 0,
+            casters_left_out: 0,
+            ranges_left_out: 0,
+            instances_left_out: 0,
+            truncated: false,
+            spans: ptr::null(),
+            passes: 0,
+        }
+    }
+}
+
+impl CastersOut {
+    /// Every pass's part of the pass ranges and of the instance streams, by pass row: batching's spans for the
+    /// passes of kinds 0 and 1, this stage's for the cascade passes. Empty before the first [`run`] and on a skipped
+    /// frame.
+    pub fn spans(&self) -> &[PassSpan] {
+        if self.spans.is_null() {
+            return &[];
+        }
+        // SAFETY: the stage's scratch holds `passes` spans from the `run` that published this until the next
+        // `frame_begin`, and this value is only read by the stages that run after it in the same `plan` (a skipped
+        // frame resets it).
+        unsafe { slice::from_raw_parts(self.spans, self.passes as usize) }
+    }
+}
 
 /// Grows the stage's own state to `capacities`. The only place the casters allocate in a frame; the scene's `reserve`
 /// sizes the caster rows and the moved list (`capacities.casters` rows each), R38 and R44.
-pub fn reserve(_state: &mut CastersState, _capacities: &Capacities) -> Status {
+///
+/// The kept columns are as long as the drawable table (`drawables`), the ids as many as the caster rows
+/// (`casters`), and the cascades' scratch as long as the instance streams (`instances`).
+pub fn reserve(state: &mut CastersState, capacities: &Capacities) -> Status {
+    let c = capacities;
+    // without a pass row there is no casters pass, and without instances it lists nothing: the stage keeps nothing
+    // for such a frame, and reads the rows written meanwhile when it is first asked for more
+    state.idle = c.passes == 0 || c.instances == 0;
+    if state.idle {
+        state.behind = true;
+        return Status::Ok;
+    }
+    let steps: [&mut dyn FnMut(&mut CastersState) -> Status; 9] = [
+        &mut |s| grow(&mut s.owners, c.drawables as usize, owners::EMPTY),
+        &mut |s| grow(&mut s.present, c.drawables as usize, 0),
+        &mut |s| s.ids.reserve(c.casters),
+        &mut |s| s.batch_marks.reserve(c.batches),
+        &mut |s| s.mesh_marks.reserve(c.meshes),
+        &mut |s| s.material_marks.reserve(c.materials),
+        &mut |s| grow(&mut s.spans, c.passes as usize, PassSpan::default()),
+        &mut |s| grow(&mut s.split, c.instances as usize, 0),
+        &mut |s| grow(&mut s.picks, c.instances as usize, 0),
+    ];
+    for step in steps {
+        if !step(state).is_ok() {
+            return Status::MemoryRefused;
+        }
+    }
+    if c.instances > state.slots {
+        // `vis-cull` grows with `resize`, which ends the program where it cannot: ask for the bytes first
+        let Some(bytes) = (c.instances as usize)
+            .checked_mul(CULL_BYTES)
+            .and_then(|bytes| bytes.checked_add(1024))
+        else {
+            return Status::MemoryRefused;
+        };
+        let mut probe = Vec::<u8>::new();
+        if probe.try_reserve_exact(bytes).is_err() {
+            return Status::MemoryRefused;
+        }
+        drop(probe);
+        state.cull.reserve(c.instances as usize, 1);
+        // the one answer the stage keeps: made here, so `run` finds it
+        state.cull.cull(0, 0, &[], None);
+        state.slots = c.instances;
+    }
     Status::Ok
 }
 
-/// The caster rows and the moved list. Allocates nothing.
-pub fn run(_state: &mut CastersState, _frame: &mut FrameContext) {}
+/// The ids of the drawables that are not among the casters pass's instances this frame go back to the supply. Run
+/// once a frame at most, and only when the supply is empty.
+fn take_back(
+    ids: &mut Ids,
+    owners: &mut [Owner],
+    present: &mut [u32],
+    tick: u32,
+    source: &Source<'_>,
+    inst_row: &[u32],
+) {
+    let mut slot = 0u32;
+    for at in 0..source.len() {
+        let (_, first, count) = source.range(at, slot);
+        slot += count;
+        for &row in &inst_row[first as usize..(first + count) as usize] {
+            if let Some(stamp) = present.get_mut(row as usize) {
+                *stamp = tick;
+            }
+        }
+    }
+    for id in 0..ids.high() {
+        let owner = ids.owner(id) as usize;
+        if owner == 0 || present.get(owner) == Some(&tick) {
+            continue;
+        }
+        if let Some(owner) = owners.get_mut(owner) {
+            ids.give_back(mem::replace(&mut owner.head, NONE), false);
+        }
+    }
+}
+
+/// The caster rows, the moved list and the cascade passes. Allocates nothing.
+pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
+    let started = frame.now_micros();
+    let scene = frame.scene;
+    let settings = frame.settings;
+    let batch = frame.batch;
+    let beyond_log = frame.cull.bounds_beyond_log;
+    state.tick = state.tick.wrapping_add(1);
+    let tick = state.tick;
+
+    let drawables = scene.drawables();
+    let batches = scene.batches();
+    let materials = scene.materials();
+    let written = scene.written(DRAWABLES);
+    let small = [
+        scene.written(BATCHES),
+        scene.written(MESHES),
+        scene.written(MATERIALS),
+    ];
+    // SAFETY (every slice of the scene's below): made between the scene's `run` and the next `frame_begin`, inside
+    // the `plan` that published them; each column's row type is the layout's; a column this stage writes (tables 11
+    // and 12, and the rows of tables 10 and 13 after batching's) has one mutable slice and no other; and the host
+    // does not write inside a call into the core.
+    let (log_rows, log_masks, freed) =
+        unsafe { (written.rows(), written.masks(), written.freed()) };
+    let (d_flags, d_world, d_prev, d_bounds, d_mesh) = unsafe {
+        (
+            drawables.column(Drawable::flags),
+            drawables.column(Drawable::world),
+            drawables.column(Drawable::prev_world),
+            drawables.column(Drawable::world_bounds),
+            drawables.column(Drawable::mesh),
+        )
+    };
+
+    // 1. The rows freed this frame give their ids back, to cool until the rows below are written.
+    for &row in freed {
+        if let Some(owner) = state.owners.get_mut(row as usize) {
+            state.ids.give_back(owner.head, true);
+            *owner = owners::EMPTY;
+        }
+    }
+
+    // 2. The log: which rows moved, mirror, always move, or had their matrix or mesh written. First, once, the rows
+    // written on frames the stage kept nothing for.
+    if state.behind && !state.idle {
+        owners::catch_up(&mut state.owners, d_flags, d_world);
+        state.behind = false;
+    }
+    let origin = settings.render_origin;
+    let shift = [
+        origin[0] - state.origin[0],
+        origin[1] - state.origin[1],
+        origin[2] - state.origin[2],
+    ];
+    let rebased = state.placed && shift != [0.0; 3];
+    state.origin = origin;
+    state.placed = true;
+    owners::read(
+        &mut state.owners,
+        &owners::Log {
+            rows: log_rows,
+            masks: log_masks,
+            flags: d_flags,
+            world: d_world,
+            prev_world: d_prev,
+            transform: TRANSFORM,
+            mesh: MESH,
+            flag_group: FLAGS,
+        },
+        tick,
+        settings.settle_frames,
+        rebased.then_some(&shift),
+    );
+
+    // 3. The passes, and batching's part of the two lists.
+    let pass_count = u32::from(settings.pass_count).min(scene.rows(PASSES)) as usize;
+    let cascade_count = u32::from(settings.cascade_count).min(scene.rows(CASCADE_VIEWS)) as usize;
+    let passes = scene.passes();
+    let cascade_views = scene.cascade_views();
+    // SAFETY: as above.
+    let (p_kind, p_which, p_flags, p_view) = unsafe {
+        (
+            &passes.column(Pass::kind)[..pass_count],
+            &passes.column(Pass::which)[..pass_count],
+            &passes.column(Pass::flags)[..pass_count],
+            &passes.column(Pass::view)[..pass_count],
+        )
+    };
+    let casters_pass = p_kind.iter().position(|&kind| kind == PASS_CASTERS);
+    let any_cascade = p_kind.contains(&PASS_CASCADE);
+    let rows_on = settings.flags & frame_flags::CASTER_FEED != 0;
+
+    let span_count = pass_count.min(state.spans.len());
+    let spans_in = batch.spans();
+    for (pass, span) in state.spans[..span_count].iter_mut().enumerate() {
+        *span = spans_in.get(pass).copied().unwrap_or_default();
+    }
+    let span = casters_pass
+        .and_then(|pass| spans_in.get(pass).copied())
+        .unwrap_or_default();
+
+    let (range_rows, entry_rows) = (scene.rows(RANGES), scene.rows(INSTANCES));
+    let caster_rows = scene.rows(CASTERS).min(scene.rows(MOVED));
+    let (Some(ranges), Some(instances), Some(casters), Some(moved)) = (
+        scene.pass_ranges(range_rows),
+        scene.instances(entry_rows),
+        scene.casters(caster_rows),
+        scene.moved(caster_rows),
+    ) else {
+        // each list was asked for the rows it has, so this is not reached
+        return;
+    };
+    let base_ranges = batch.ranges.min(range_rows);
+    let base_entries = batch.instances.min(entry_rows);
+    // SAFETY: as above. Batching's rows and entries are read, the ones after them written.
+    let (r_pass, r_flags, r_batch, r_first, r_count) = unsafe {
+        (
+            ranges.column_mut(PassRange::pass),
+            ranges.column_mut(PassRange::flags),
+            ranges.column_mut(PassRange::batch),
+            ranges.column_mut(PassRange::first),
+            ranges.column_mut(PassRange::count),
+        )
+    };
+    let (i_world, i_prev, i_fade, i_st, i_row) = unsafe {
+        (
+            instances.column_mut(Instance::inst_world),
+            instances.column_mut(Instance::inst_prev),
+            instances.column_mut(Instance::inst_fade),
+            instances.column_mut(Instance::inst_st),
+            instances.column_mut(Instance::inst_row),
+        )
+    };
+    let at = base_ranges as usize;
+    let (r_batch_in, r_batch) = r_batch.split_at_mut(at);
+    let (r_first_in, r_first) = r_first.split_at_mut(at);
+    let (r_count_in, r_count) = r_count.split_at_mut(at);
+    let at = base_entries as usize;
+    let (world_in, world_out) = i_world.split_at_mut(at);
+    let (prev_in, prev_out) = i_prev.split_at_mut(at);
+    let (fade_in, fade_out) = i_fade.split_at_mut(at);
+    let (st_in, st_out) = i_st.split_at_mut(at);
+    let (row_in, row_out) = i_row.split_at_mut(at);
+    let inst_row: &[u32] = row_in;
+
+    // the casters pass's ranges
+    let lo = span.first_range.min(base_ranges) as usize;
+    let hi = span
+        .first_range
+        .saturating_add(span.ranges)
+        .min(base_ranges) as usize;
+    let slots = state
+        .slots
+        .min(state.split.len() as u32)
+        .min(state.picks.len() as u32);
+    let source = Source {
+        batch: &r_batch_in[lo..hi],
+        first: &r_first_in[lo..hi],
+        count: &r_count_in[lo..hi],
+        entries: base_entries,
+        slots,
+    };
+
+    // 4. The caster rows and the moved list; each casting instance's box and bits for the cascades.
+    // SAFETY: as above.
+    unsafe {
+        state.batch_marks.set(&small[0]);
+        state.mesh_marks.set(&small[1]);
+        state.material_marks.set(&small[2]);
+    }
+    let (mut row_count, mut moved_count, mut left_out, mut slot) = (0u32, 0u32, 0u32, 0u32);
+    if casters_pass.is_some() && (rows_on || any_cascade) {
+        let meshes = scene.meshes();
+        let submeshes = scene.submeshes();
+        // SAFETY: as above.
+        let (b_flags, b_mesh, b_material, b_sub_first, b_sub_count) = unsafe {
+            (
+                batches.column(Batch::flags),
+                batches.column(Batch::mesh),
+                batches.column(Batch::material),
+                batches.column(Batch::submesh_first),
+                batches.column(Batch::submesh_count),
+            )
+        };
+        let (mesh_bits, surface, material_bits, material_slot) = unsafe {
+            (
+                meshes.column(Mesh::flags),
+                materials.column(Material::surface),
+                materials.column(Material::flags),
+                submeshes.column(Submesh::material_slot),
+            )
+        };
+        let (c_id, c_drawable, c_submesh, c_flags, c_instance, c_bounds, c_version, c_batch) = unsafe {
+            (
+                casters.column_mut(Caster::caster_id),
+                casters.column_mut(Caster::drawable),
+                casters.column_mut(Caster::submesh),
+                casters.column_mut(Caster::flags),
+                casters.column_mut(Caster::instance),
+                casters.column_mut(Caster::bounds),
+                casters.column_mut(Caster::version),
+                casters.column_mut(Caster::batch),
+            )
+        };
+        let moved_rows = unsafe { moved.column_mut(Moved::caster) };
+        let room = if rows_on { caster_rows } else { 0 };
+
+        // `vis-cull`'s six columns: min x, y, z, then max x, y, z, each as long as its room
+        let column = (state.slots as usize).max(1);
+        let mut columns = state.cull.boxes.chunks_exact_mut(column);
+        let mut boxes: [&mut [f32]; 6] =
+            core::array::from_fn(|_| columns.next().unwrap_or_default());
+        let fill_boxes = any_cascade && boxes.iter().all(|column| column.len() >= slots as usize);
+
+        let CastersState {
+            owners,
+            present,
+            ids,
+            batch_marks,
+            mesh_marks,
+            material_marks,
+            split,
+            ..
+        } = state;
+        let mut swept = false;
+
+        for range in 0..source.len() {
+            let (batch_row, first, count) = source.range(range, slot);
+            let at = batch_row as usize;
+            let batch_bits = b_flags.get(at).copied().unwrap_or(0);
+            let mesh_row = index_of(b_mesh.get(at).copied().unwrap_or(0));
+            let material_row = index_of(b_material.get(at).copied().unwrap_or(0));
+            let sub_first = b_sub_first.get(at).copied().unwrap_or(0) as usize;
+            let sub_count = u32::from(b_sub_count.get(at).copied().unwrap_or(0));
+            // no material: an opaque one that casts
+            let (surface, material) = match (
+                surface.get(material_row as usize),
+                material_bits.get(material_row as usize),
+            ) {
+                (Some(&surface), Some(&bits)) if material_row != 0 => (surface, bits),
+                _ => (material_surface::OPAQUE, material_flags::CASTS),
+            };
+            let mut of_material = 0u16;
+            if surface == material_surface::CUTOUT {
+                of_material |= caster_flags::CUTOUT;
+            }
+            if material & material_flags::CASTS == 0 {
+                of_material |= caster_flags::HIDDEN;
+            }
+            let always = batch_bits & batch_flags::FADE != 0
+                || material & material_flags::SHADOW_MOVES != 0
+                || mesh_bits
+                    .get(mesh_row as usize)
+                    .is_some_and(|bits| bits & mesh_flags::SKINNED != 0);
+            let clustered = if batch_bits & batch_flags::CLUSTERED != 0 {
+                cascades::CLUSTERED
+            } else {
+                0
+            };
+            let rewritten = batch_marks.has(batch_row)
+                || mesh_marks.has(mesh_row)
+                || material_marks.has(material_row);
+
+            for (j, &drawable) in inst_row[first as usize..(first + count) as usize]
+                .iter()
+                .enumerate()
+            {
+                let at = drawable as usize;
+                let kept = owners.get(at).copied();
+                let owner = kept.unwrap_or(owners::EMPTY);
+                let moving = always || owner.bits & owners::ALWAYS != 0 || tick < owner.quiet_from;
+                let bounds = d_bounds.get(at).copied().unwrap_or([0.0; 8]);
+                if fill_boxes {
+                    let s = slot as usize + j;
+                    for (axis, column) in boxes.iter_mut().enumerate() {
+                        column[s] = bounds[axis + axis / 3];
+                    }
+                    split[s] = u8::from(moving) | clustered;
+                }
+                if !rows_on {
+                    continue;
+                }
+                if kept.is_none() {
+                    // a row past the kept columns has nowhere to keep an id
+                    left_out += sub_count;
+                    continue;
+                }
+                let moved = owner.changed == tick
+                    || (beyond_log
+                        && d_mesh
+                            .get(at)
+                            .is_some_and(|&mesh| mesh_marks.has(index_of(mesh))));
+                let mut flags = 0u16;
+                if moving {
+                    flags |= caster_flags::MOVING;
+                }
+                if owner.bits & owners::MIRRORED != 0 {
+                    flags |= caster_flags::MIRRORED;
+                }
+                let (mut id, mut last) = (owner.head, NONE);
+                for sub in 0..sub_count {
+                    if row_count >= room {
+                        left_out += sub_count - sub;
+                        break;
+                    }
+                    let mut fresh = false;
+                    if id == NONE {
+                        let mut taken = ids.take(drawable);
+                        if taken.is_none() && !swept {
+                            swept = true;
+                            take_back(ids, owners, present, tick, &source, inst_row);
+                            taken = ids.take(drawable);
+                        }
+                        let Some(taken) = taken else {
+                            left_out += sub_count - sub;
+                            break;
+                        };
+                        id = taken;
+                        fresh = true;
+                        if last == NONE {
+                            owners[at].head = id;
+                        } else if let Some(before) = ids.kept(last) {
+                            before.next = id;
+                        }
+                    }
+                    let Some(kept) = ids.kept(id) else {
+                        left_out += sub_count - sub;
+                        break;
+                    };
+                    let slot_zero = material_slot.get(sub_first + sub as usize) == Some(&0);
+                    let row_flags = flags | if slot_zero { of_material } else { 0 };
+                    let touched = moved || fresh || kept.listed.wrapping_add(1) != tick;
+                    if touched || rewritten || kept.batch != batch_row || kept.flags != row_flags {
+                        kept.version = kept.version.wrapping_add(1);
+                        kept.batch = batch_row;
+                        kept.flags = row_flags;
+                    }
+                    kept.listed = tick;
+                    let n = row_count as usize;
+                    c_id[n] = id;
+                    c_drawable[n] = drawable;
+                    c_submesh[n] = sub as u16;
+                    c_flags[n] = row_flags | if touched { caster_flags::MOVED } else { 0 };
+                    c_instance[n] = first + j as u32;
+                    c_bounds[n] = [
+                        bounds[0], bounds[1], bounds[2], bounds[4], bounds[5], bounds[6],
+                    ];
+                    c_version[n] = kept.version;
+                    c_batch[n] = batch_row;
+                    if touched {
+                        moved_rows[moved_count as usize] = row_count;
+                        moved_count += 1;
+                    }
+                    row_count += 1;
+                    last = id;
+                    id = kept.next;
+                }
+            }
+            slot += count;
+        }
+    }
+    state.ids.end_frame();
+    // SAFETY: as above.
+    unsafe {
+        state.batch_marks.clear(&small[0]);
+        state.mesh_marks.clear(&small[1]);
+        state.material_marks.clear(&small[2]);
+    }
+
+    // 5. The cascade passes: their ranges and instances after batching's.
+    let built = if any_cascade {
+        // SAFETY: as above.
+        let (plane_count, planes, caster_size, batch_bits) = unsafe {
+            (
+                &cascade_views.column(CascadeView::plane_count)[..cascade_count],
+                &cascade_views.column(CascadeView::planes)[..cascade_count],
+                &cascade_views.column(CascadeView::caster_size)[..cascade_count],
+                batches.column(Batch::flags),
+            )
+        };
+        let at = base_ranges as usize;
+        let mut tables = cascades::Tables {
+            kind: p_kind,
+            which: p_which,
+            flags: p_flags,
+            view: p_view,
+            plane_count,
+            planes,
+            caster_size,
+            batch_flags: batch_bits,
+            range_pass: &mut r_pass[at..],
+            range_flags: &mut r_flags[at..],
+            range_batch: r_batch,
+            range_first: r_first,
+            range_count: r_count,
+            world: Stream {
+                from: world_in,
+                to: world_out,
+            },
+            prev: Stream {
+                from: prev_in,
+                to: prev_out,
+            },
+            fade: Stream {
+                from: fade_in,
+                to: fade_out,
+            },
+            st: Stream {
+                from: st_in,
+                to: st_out,
+            },
+            row: Stream {
+                from: inst_row,
+                to: row_out,
+            },
+        };
+        cascades::build(
+            PASS_CASCADE,
+            &mut tables,
+            source,
+            (base_ranges, base_entries),
+            if casters_pass.is_some() { slot } else { 0 },
+            &mut state.cull,
+            &state.split,
+            &mut state.picks,
+            &mut state.spans[..span_count],
+        )
+    } else {
+        cascades::Built::default()
+    };
+
+    // 6. What the later stages and the host read.
+    let out = CastersOut {
+        ranges: base_ranges + built.ranges,
+        instances: base_entries + built.instances,
+        casters: row_count,
+        moved: moved_count,
+        casters_pass: casters_pass.map_or(NO_PASS, |pass| pass as u32),
+        cascade_passes: built.passes,
+        casters_left_out: left_out,
+        ranges_left_out: built.ranges_left_out,
+        instances_left_out: built.instances_left_out,
+        truncated: batch.truncated
+            || left_out != 0
+            || built.ranges_left_out != 0
+            || built.instances_left_out != 0,
+        spans: state.spans.as_ptr(),
+        passes: span_count as u32,
+    };
+    frame.summary.range_count = out.ranges;
+    frame.summary.instance_count = out.instances;
+    frame.summary.caster_count = out.casters;
+    frame.summary.moved_count = out.moved;
+    frame.casters = out;
+    frame.stage_end(Stage::Casters, started);
+}

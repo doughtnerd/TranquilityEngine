@@ -4,7 +4,32 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 [the log](2026-12-render-core-proof-log.md); what is merged is in
 [the status document](../architecture/implementation-status.md) (rows 0827 to 0830).
 
+## Where the build is (2026-12-24, during the night)
+
+- **Milestone 1 (Foundations)** is on your local `master` (not pushed).
+- **Milestone 2 (the extraction check)** is in progress on the branch: the scene tables and the host are merged; the
+  writer's rows are being rebuilt to the design's (decision 8); culling is being built.
+- **The write-time stop rule holds:** writing a moved row through the log costs 1.28 to 1.35 times an in-place
+  write (the limit is 1.5), on a quiet machine. The figure covers the writer's call, not yet the adapter's whole
+  path to it; that is being added.
+- **Milestone 4 (the worker and pacing), first half measured on the idle machine:** presenting from a worker works
+  under Tauri and in Edge with one frame of latency added; under a GPU load of 1.5 refresh periods, pacing holds the
+  frame interval's p99 at 40 ms against 80 ms unpaced, at the same 31 frames a second, and keeps the page's own
+  thread at 50 a second (unpaced it falls to 40). The table is in the log. **Nobody watched the screen:** tearing
+  and how the two modes look are yours to judge (`node spikes/render-core/worker/run.mjs`). The packet half is being
+  built. These are the numbers for your stability gate (item O3).
+
 ## Needs you
+
+- **The write-time stop rule: read this one.** The rule's own measure holds: writing a moved row through the mask
+  and the log costs no more than 1.35 times an in-place write (limit 1.5). A wider measure, added after a review,
+  does not hold everywhere: the adapter's whole path costs 1.43 to 1.93 times an in-place write (measured on a busy
+  machine; a quiet rerun is owed), because a moved renderer's matrix is copied twice, once into a queue when the
+  engine moves it and once into the table when the frame's write window opens. I did not stop the track
+  (decision 12): the design's fallback for this rule, a ring, is the same queue and would cost the same copy. The
+  remedy is to open the write window before the World is synced, which removes the queue; about a day (est.), and
+  it changes one function of the core's interface. In time: 0.04 ms a frame for 1,000 moved renderers, 0.8 ms for
+  20,000. **Your call:** make the change now, at the next stage, or not at all.
 
 - **`npm run build` fails on master, before this work:** its last step, the engine library's type declarations, gives
   641 errors in four Babylon UI files (`uiDrawnControl.ts`, `uiControls.ts`, `uiCanvasControl.ts`,
@@ -57,4 +82,13 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 10. **The plan's first layout revision is made inside P3b, additions only,** instead of by the coordinator at the
     start of wave 5. *Why:* the agent rewriting the writer is the one who learns which columns are missing (how a
     crossfade's batch is named, the cluster flag). *Undo:* revert its commit to `render-abi/src/tables.rs`.
+11. **Who builds the shadow cascades' draw ranges (ruling R46), and the caster task started early.** The batch stage
+    builds the lists of the camera views and of all shadow casters; the caster stage, which runs after it, builds
+    the per-cascade lists, because their split into still and moving casters needs flags only that stage has.
+    *Why:* an open question from the first review, and settling it lets two tasks run side by side. *Undo:* a
+    later ruling before either task merges; after that, a move of one function between two stages.
+12. **The track went on past the wider write-time figure** (see "Needs you"). *Why:* the rule as the design wrote
+    it is met; the overage is a second copy that the rule's own fallback would not remove; stopping would have
+    held batching, the draw lists and check 1 for a cost of microseconds at Night City's counts. *Undo:* nothing
+    to undo; say stop, and the tasks after P4b wait for the write-window change.
 

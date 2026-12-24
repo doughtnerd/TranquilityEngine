@@ -7,15 +7,28 @@
  *
  * **Views.** The core's tables are columns in the module's linear memory; TypeScript reads and writes them through
  * typed arrays over that memory ({@link CoreMemory.views}, {@link CoreMemory.log}). Two things end a view's life:
- * the memory grows (its buffer is replaced and every view over the old one is detached: it reads as empty and a
- * write through it is lost without an error), or the core moves a table to a larger block. Both can happen only
- * inside a call on the generated may-grow list (`MAY_GROW`), which includes `frame_begin`, **refused or not**
- * (ruling R42). So every such call is made through {@link CoreMemory.call}, which looks at every table's addresses
- * again when the call returns and makes new views where one changed. {@link CoreMemory.epoch} counts those changes:
- * whoever keeps views in fields of its own (a writer's hot path) keeps the epoch with them, takes them again when it
- * differs, and in development builds checks it before a write ({@link CoreMemory.assertFresh}).
  *
- * Looking again costs about 120 calls into the module and allocates nothing while no address changed.
+ * - **The core moves a table to a larger block.** That happens only inside a call on the generated may-grow list
+ *   (`MAY_GROW`), which includes `frame_begin`, **refused or not** (ruling R42). Every such call is made through
+ *   {@link CoreMemory.call}, which looks at every table's addresses again when the call returns and makes new views
+ *   where one changed.
+ * - **The memory grows**: its buffer is replaced and every view over the old one is detached (it reads as empty and
+ *   a write through it is lost without an error). A call on the may-grow list is where the core grows it on purpose,
+ *   but anything that allocates in the module can (the glue's own strings, a device call, a caller of
+ *   `memory.grow`), so the list is not the test. The test is the memory itself: {@link CoreMemory.sync}
+ *   compares `memory.buffer` with the buffer the views were made over, in every build, and makes them again when it
+ *   is another. The host calls it at every point of a frame where views are taken.
+ *
+ * {@link CoreMemory.epoch} counts the times views were made again: whoever keeps views in fields of its own (a
+ * writer's hot path) keeps the epoch with them and takes them again when it differs. A stale view is never an error
+ * to throw each frame: it is taken again and the write goes on.
+ *
+ * **How long a view holds.** From when it is taken until the next call on the may-grow list, or the next growth of
+ * the memory: so within `write` (between `frame_begin` and `plan`) and within `apply` (after `plan`) unless the feed
+ * itself calls something that grows.
+ *
+ * Looking again costs about 120 calls into the module and allocates nothing while no address changed; `sync` alone
+ * is one comparison.
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
@@ -43,9 +56,6 @@ export type RowTableId = 1 | 2 | 3 | 4 | 5;
 const ROW_TABLES = 5;
 
 const NO_LOG = new Uint32Array(0);
-
-/** Whether this is a development build: the stale-view check of a writer's hot path runs only there. */
-export const DEV_CHECKS: boolean = !!import.meta.env?.DEV;
 
 let loading: Promise<CoreMemory> | null = null;
 
@@ -134,8 +144,10 @@ export class CoreMemory {
   }
 
   /**
-   * The current views of `table`: one typed array a column, by the column's name (`makeViews`). Empty while the core
-   * has not reserved the table. Take them again whenever {@link epoch} has changed.
+   * The views of `table` as of the last look: one typed array a column, by the column's name (`makeViews`). Empty
+   * while the core has not reserved the table. They hold until the next call on the may-grow list or the next growth
+   * of the memory: take them again whenever {@link epoch} has changed, and call {@link sync} first where the memory
+   * may have grown since.
    */
   views<T extends CoreTable>(table: T): TableViews<T> {
     return this.tables[table.id - 1] as unknown as TableViews<T>;
@@ -170,15 +182,11 @@ export class CoreMemory {
   }
 
   /**
-   * Throws when `epoch` is not the current one: the caller's views were taken before a call that moved memory. A
-   * check for development builds, where a write through a dead view would otherwise be lost in silence.
+   * Makes every view again when the memory's buffer is not the one they were made over: the memory grew outside a
+   * call this object wraps. One comparison when it did not. Every build runs it; nothing is thrown.
    */
-  assertFresh(epoch: number): void {
-    if (epoch === this.count) return;
-    throw new Error(
-      `A write to the render core's tables went through views taken at epoch ${epoch}; the tables moved since (epoch ${this.count}). ` +
-        "Take the views again after every call on the may-grow list and after every frame_begin (CoreMemory.views).",
-    );
+  sync(): void {
+    if (this.memory.buffer !== this.buffer) this.refresh();
   }
 
   /** Looks at every table's addresses again and makes new views where the memory or a table moved. */

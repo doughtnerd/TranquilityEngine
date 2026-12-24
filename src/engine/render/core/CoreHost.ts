@@ -3,21 +3,31 @@
  * drives the core. It owns the frame's calls, the handles and the records; the tables' memory is `CoreMemory`'s and
  * the scene's rows are `MeshWriter`'s.
  *
- * **One host a page.** The module holds one core, so one renderer has the host: {@link CoreHost.create} rejects
- * while another host lives, and {@link CoreHost.dispose} drops the core so the next one can be made.
+ * **One host a page.** The module holds one core, so one renderer has the host: {@link CoreHost.create} rejects with
+ * a {@link CoreBusyError} while another host lives, whose `released` promise settles when that host is disposed, so
+ * the renderer that was refused asks again then. {@link CoreHost.dispose} drops the core.
  *
- * **A frame** is {@link CoreHost.frame}: each feed offered for the host's owner (`feeds.ts`) prepares, then
- * `frame_begin`, then the feeds write, then `plan`, then the feeds read the lists. The two halves are also public
+ * **A frame** is {@link CoreHost.frame}: each feed of the host's list (`feeds.ts`) prepares, then `frame_begin`, then
+ * the feeds write, then `plan`, then the feeds read the lists. The two halves are also public
  * ({@link CoreHost.beginFrame}, {@link CoreHost.plan}) for a caller that writes rows itself.
  *
  * **Handles.** A row of tables 1 to 5 is made with {@link CoreHost.alloc} and given back with {@link CoreHost.free}.
- * `alloc` takes from a pool of {@link POOL_ROWS} handles a table, filled again in `beginFrame` (`table_alloc_batch`),
- * so a frame's creates cost no call into the module; past the pool it asks the core for one (`table_try_alloc`), and
- * when the table is full it returns 0, counts the refusal and warns once. `beginFrame` reserves each row table for
- * the objects the caller says it holds or will make, the pool, and the rows freed in the last two frames, which the
- * core has not returned to its supply yet (ruling R41); it grows by half as much again at least, and never shrinks.
+ * `alloc` takes from a pool of handles a table, filled again in `beginFrame` (`table_alloc_batch`), so a frame's
+ * creates cost no call into the module; past the pool it asks the core for one (`table_try_alloc`), and when the
+ * table is full it returns 0 (the core counts the refusal: `diagnostics().createRefused`) and warns once.
+ * `beginFrame` reserves each row table for the objects the caller says it holds or will make, the pool, and the rows
+ * freed in the last two frames, which the core has not returned to its supply yet (ruling R41); it grows by half as
+ * much again at least, and never shrinks. What it asked the core for is in {@link CoreHost.sent}.
  *
  * **The logs** hold as many rows as the drawable table, so no log overflows (R40) at four bytes a row.
+ *
+ * **The rings.** The error ring is read after every call that can put an error in it, and each kind of error is
+ * warned of once. The results ring is the feeds' to read ({@link CoreHost.readResults}); the host acknowledges its
+ * records at the next `beginFrame`.
+ *
+ * **How long a view or a list holds.** Until the next call on the core's may-grow list (`frame_begin` is one,
+ * refused or not; so are `alloc` past the pool, `importSeamTexture` and `executeSeam`) or the next growth of the
+ * memory. Take it again after any of those; don't keep it across frames.
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
@@ -26,6 +36,7 @@ import {
   CASTER,
   CORE_CONFIG,
   DIAGNOSTICS,
+  ERROR,
   FRAME_FLAGS,
   FRAME_SETTINGS,
   INSTANCE,
@@ -33,17 +44,19 @@ import {
   PASS_RANGE,
   PLAN_FLAGS,
   PLAN_SUMMARY,
+  STATUS_BAD_ARGUMENT,
   STATUS_OK,
   WIRE_HEADER,
   type TableViews,
 } from "./abi";
 import { CoreMemory, type CoreTable, type RowTableId } from "./CoreMemory";
-import { FEED_STUBS, feedsOf, type CoreFeed, type CorePart } from "./feeds";
+import type { CoreFeed, CorePart } from "./feeds";
 import { renderCoreSwitches } from "./flags";
 import { HANDLE_INDEX_MASK, MeshWriter } from "./MeshWriter";
+import { readRing, type RingVisitor } from "./rings";
 
 /** Handles each row table's pool holds after `beginFrame`. */
-export const POOL_ROWS = 256;
+const POOL_ROWS = 256;
 
 /**
  * What a frame may hold (`Capacities`, `proof-layouts.md` 2.8). For the row tables (`drawables` to `materials`) the
@@ -76,7 +89,10 @@ export interface FrameInputs {
   dt: number;
   /** Seconds. */
   time: number;
-  /** Rows of the view, pass and cascade-view tables written this frame. */
+  /**
+   * Rows of the view, pass and cascade-view tables written this frame, from row 0. A feed that writes rows takes the
+   * count as its first row and adds its own, so feeds that run later write after it.
+   */
   viewCount: number;
   passCount: number;
   cascadeCount: number;
@@ -134,11 +150,23 @@ export interface CoreDiagnostics {
 
 /**
  * One of the core's lists after `plan`: its first `count` rows are this frame's, in `columns` (one typed array a
- * column). Valid until the next `beginFrame`; the object is the host's and is filled again by the next call.
+ * column). It holds until the next call on the core's may-grow list (the next `beginFrame` at the latest) or the
+ * next growth of the memory; the object is the host's and is filled again by the next call.
  */
 export interface CoreList<T extends CoreTable> {
   count: number;
   columns: TableViews<T>;
+}
+
+/**
+ * Why {@link CoreHost.create} refused: another host has the page's one core. `released` settles when that host is
+ * disposed: the one refused asks again then.
+ */
+export class CoreBusyError extends Error {
+  constructor(readonly released: Promise<void>) {
+    super("The render core is already in use: its module holds one core, so one renderer a page has it. It is free again when that renderer's host is disposed.");
+    this.name = "CoreBusyError";
+  }
 }
 
 const ROW_TABLES = 5;
@@ -147,49 +175,68 @@ const ROW_FIELDS = [null, "drawables", "batches", "meshes", "submeshes", "materi
 const LIST_FIELDS = ["views", "passes", "cascades", "visSlots", "instances", "ranges", "casters", "arenaBytes"] as const;
 const PARTS: readonly CorePart[] = ["extraction", "casterFeed", "cascades"];
 
+/** What a part's task is called in the proof's plan, and what happens while its feed is not built. */
+const TASK: Record<CorePart, string> = { extraction: "P5", casterFeed: "P4c", cascades: "P7b" };
+const WHAT: Record<CorePart, string> = {
+  extraction: "the core plans the frame's lists and nothing draws from them",
+  casterFeed: "the virtual shadow maps keep their own caster table",
+  cascades: "the renderer draws the cascades itself",
+};
+
+/** The page's host, and what settles when it goes. */
 let current: CoreHost | null = null;
+let released: Promise<void> | null = null;
+let release: (() => void) | null = null;
 
 /** See the file's header. */
 export class CoreHost {
-  /** The page's host, or null. */
-  static get current(): CoreHost | null {
-    return current;
-  }
-
   /**
-   * Loads the module if nothing has yet, and makes the core for `owner`: the object its feeds are offered for
-   * (`offerFeed`). The feeds offered by now are asked to load their own code first (`CoreFeed.load`), so they run
-   * from the host's first frame. Rejects when a feed's load does, while another host lives, when the module does not
-   * match this engine's layout, and when the core refuses to start.
+   * Loads the module if nothing has yet, and makes the core. `feeds` is the list the host runs every frame, in
+   * order, as it then is: it is not copied, so a feed may join or leave between frames. The feeds in it by now are
+   * asked to load their own code first (`CoreFeed.load`), so they run from the host's first frame. Rejects when a
+   * feed's load does, with a {@link CoreBusyError} while another host lives, when the module does not match this
+   * engine's layout, and when the core refuses to start.
    */
-  static async create(owner: object): Promise<CoreHost> {
+  static async create(feeds: readonly CoreFeed[]): Promise<CoreHost> {
     const memory = await CoreMemory.load();
-    const feeds = feedsOf(owner), loads: Promise<void>[] = [];
+    const loads: Promise<void>[] = [];
     for (let i = 0; i < feeds.length; i++) {
       const load = feeds[i]!.load?.();
       if (load) loads.push(load);
     }
     await Promise.all(loads);
-    if (current) throw new Error("The render core is already in use: its module holds one core, so one renderer a page has it. Dispose that host first.");
+    if (current) throw new CoreBusyError(released!);
     const config = memory.call.args_ptr() >>> 0;
+    memory.sync();
     memory.u32.fill(0, config >>> 2, (config + CORE_CONFIG.stride + 3) >>> 2); // every field 0: the defaults
     writeHeader(memory.data, config, CORE_CONFIG);
     const status = memory.call.core_init(config, CORE_CONFIG.stride);
     if (status !== STATUS_OK) throw new Error(`The render core did not start: core_init returned status ${status}.`);
-    return (current = new CoreHost(owner, memory));
+    released = new Promise((done) => (release = done));
+    return (current = new CoreHost(feeds, memory));
   }
 
   /** The scene's rows: tables 1 to 5. */
   readonly meshes: MeshWriter;
   /** The capacities `frame` hands the feeds: zero at the start of each frame. */
-  readonly capacities: FrameCapacities = { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0 };
+  readonly capacities: FrameCapacities = noCapacities();
   /** The settings `frame` hands the feeds. */
   readonly settings: FrameInputs = { frame: 0, dt: 0, time: 0, viewCount: 0, passCount: 0, cascadeCount: 0, renderOrigin: new Float64Array(3), settleFrames: 0, fullResync: false };
+  /**
+   * What the last `beginFrame` asked the core for, which is what the tables hold from then on (a refused frame
+   * aside): the **rows** of each row table (the objects asked, the pool, the rows the core has yet to take back, and
+   * row 0), and each list's capacity as asked, which is the largest any frame gave. A feed that places rows by a
+   * capacity reads it here: view `v`'s inputs start at row `v × sent.visSlots`.
+   */
+  readonly sent: Readonly<FrameCapacities> = noCapacities();
 
   private disposed = false;
   private refused = false;
   private warned = false;
-  private refusals = 0;
+  /** The kinds of error (their codes) already warned of. */
+  private readonly errorsSaid = new Set<number>();
+  /** The parts whose missing feed was already said. */
+  private readonly partsSaid = new Set<CorePart>();
   /** By table id: the pool's handles, of which `[next, filled)` are not yet handed out. */
   private readonly pools: Uint32Array[] = [];
   private readonly next = new Uint32Array(ROW_TABLES + 1);
@@ -213,8 +260,8 @@ export class CoreHost {
   private readonly moved: CoreList<typeof MOVED>;
 
   private constructor(
-    /** What this host's feeds are offered for. */
-    readonly owner: object,
+    /** The feeds this host runs, in order: the list it was made with, as it now is. */
+    readonly feeds: readonly CoreFeed[],
     /** The module and the tables' views. */
     readonly memory: CoreMemory,
   ) {
@@ -227,8 +274,8 @@ export class CoreHost {
   }
 
   /**
-   * One frame of the core: the feeds of this host's owner prepare, `frame_begin`, the feeds write, `plan`, the feeds
-   * read. A part whose switch is on and has no feed says once that it is not built. Returns the plan's summary.
+   * One frame of the core: the feeds prepare, `frame_begin`, the feeds write, `plan`, the feeds read. A part whose
+   * switch is on and has no feed says once that it is not built. Returns the plan's summary.
    */
   frame(clock: FrameClock): PlanResult {
     const c = this.capacities, s = this.settings;
@@ -240,9 +287,9 @@ export class CoreHost {
     s.viewCount = s.passCount = s.cascadeCount = s.settleFrames = 0;
     s.fullResync = false;
     for (let i = 0; i < 3; i++) s.renderOrigin[i] = clock.origin[i]!;
-    const feeds = feedsOf(this.owner);
+    const feeds = this.feeds;
     for (let i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.prepare(this, c, s);
-    for (let p = 0; p < PARTS.length; p++) if (renderCoreSwitches[PARTS[p]!] && !has(feeds, PARTS[p]!)) FEED_STUBS[PARTS[p]!].prepare(this, c, s);
+    for (let p = 0; p < PARTS.length; p++) if (renderCoreSwitches[PARTS[p]!] && !has(feeds, PARTS[p]!)) this.notBuilt(PARTS[p]!);
     if (this.beginFrame(c, s)) for (let i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.write(this);
     const summary = this.plan();
     if (!summary.refused) for (let i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.apply(this, summary);
@@ -251,17 +298,25 @@ export class CoreHost {
 
   /**
    * `frame_begin`: reserves the tables for `capacities` and starts the frame `settings` describes. Rows are written
-   * from here until `plan`. False when the core refused the memory (R35): the frame is skipped, nothing was touched,
-   * and no row should be written until a later `beginFrame` returns true. Either way the tables may have moved; the
-   * host's own writer has its views again, and whoever else keeps views takes them again (`CoreMemory.epoch`).
+   * from here until `plan`. False when the core refused the frame, for its memory (R35) or for any other reason (the
+   * error ring says which, and it is warned of): the frame is skipped, nothing was touched, and no row should be
+   * written until a later `beginFrame` returns true. Either way the tables may have moved: views taken before this
+   * call are not the tables' any more.
    */
   beginFrame(capacities: FrameCapacities, settings: FrameInputs): boolean {
     const memory = this.memory;
+    // What the feeds read of the last frame's results is done with.
+    const results = memory.call.results_ptr() >>> 0;
+    memory.sync();
+    const read = readRing(memory.data, results, null);
+    if (read) memory.call.results_ack(read);
+
     const at = memory.call.args_ptr() >>> 0;
     // `FrameSettings` holds f64 fields: it starts on an 8-byte boundary.
     const settingsAt = at + Math.ceil(CAPACITIES.stride / 8) * 8;
     memory.u32.fill(0, at >>> 2, (settingsAt + FRAME_SETTINGS.stride + 3) >>> 2);
     const data = memory.data;
+    const sent = this.sent as FrameCapacities;
     writeHeader(data, at, CAPACITIES);
     const fields = CAPACITIES.fields;
     for (let t = 1; t <= ROW_TABLES; t++) {
@@ -269,14 +324,17 @@ export class CoreHost {
       const rows = 1 + objects + POOL_ROWS + this.freedNow[t]! + this.freedBefore[t]!;
       if (rows > this.reserved[t]!) this.reserved[t] = Math.max(rows, this.reserved[t]! + (this.reserved[t]! >>> 1));
       data.setUint32(at + fields[ROW_FIELDS[t]!].offset, this.reserved[t]!, true);
+      sent[ROW_FIELDS[t]!] = this.reserved[t]!;
     }
     for (let i = 0; i < LIST_FIELDS.length; i++) {
       const name = LIST_FIELDS[i]!;
       if (capacities[name] > this.asked[i]!) this.asked[i] = capacities[name];
       data.setUint32(at + fields[name].offset, this.asked[i]!, true);
+      sent[name] = this.asked[i]!;
     }
     this.logRows = Math.max(this.logRows, capacities.logRows, this.reserved[1]!);
     data.setUint32(at + fields.logRows.offset, this.logRows, true);
+    sent.logRows = this.logRows;
 
     writeHeader(data, settingsAt, FRAME_SETTINGS);
     const f = FRAME_SETTINGS.fields;
@@ -294,6 +352,7 @@ export class CoreHost {
     for (let i = 0; i < 3; i++) data.setFloat64(settingsAt + f.renderOrigin.offset + i * 8, settings.renderOrigin[i]!, true);
     data.setUint16(settingsAt + f.settleFrames.offset, settings.settleFrames, true);
 
+    // Every status but Ok is a frame the core skipped, not only a refusal of memory.
     this.refused = memory.call.frame_begin(at, settingsAt) !== STATUS_OK;
     if (!this.refused) {
       // What was freed two frames ago is back in the core's supply by now (R41).
@@ -301,6 +360,7 @@ export class CoreHost {
       this.freedNow.fill(0);
       for (let t = 1; t <= ROW_TABLES; t++) this.refill(t as RowTableId, at);
     }
+    this.readErrors();
     this.meshes.bind();
     return !this.refused;
   }
@@ -316,6 +376,7 @@ export class CoreHost {
       if (stale) memory.call.table_stale(t, stale);
     }
     const at = memory.call.plan() >>> 0;
+    memory.sync();
     const data = memory.data;
     const f = PLAN_SUMMARY.fields;
     const out = this.summary;
@@ -332,23 +393,20 @@ export class CoreHost {
     out.drawCalls = data.getUint32(at + f.drawCalls.offset, true);
     out.triangles = data.getUint32(at + f.triangles.offset, true);
     for (let i = 0; i < out.stageUs.length; i++) out.stageUs[i] = data.getUint32(at + f.stageUs.offset + i * 4, true);
+    this.readErrors();
     return out;
   }
 
   /**
-   * A new row of `table`: its handle, or 0 when the table is full (counted, and warned of once; the next
-   * `beginFrame` reserves more when its capacities say more objects are wanted). The row is not live in the core
-   * until it is first written.
+   * A new row of `table`: its handle, or 0 when the table is full (the core counts it, and it is warned of once; the
+   * next `beginFrame` reserves more when its capacities say more objects are wanted). The row is not live in the core
+   * until it is first written. Past the pool this is a call on the may-grow list: views taken before it may be stale.
    */
   alloc(table: RowTableId): number {
     let handle: number;
     if (this.next[table]! < this.filled[table]!) handle = this.pools[table]![this.next[table]++]!;
-    else {
-      handle = this.memory.call.table_try_alloc(table) >>> 0;
-      this.meshes.bind();
-    }
+    else handle = this.memory.call.table_try_alloc(table) >>> 0;
     if (handle === 0) {
-      this.refusals++;
       if (!this.warned) {
         this.warned = true;
         console.warn(`[myco] the render core's table ${table} is full: a row was not made. The next frame reserves more; until then what it stood for is missing from the core.`);
@@ -360,8 +418,9 @@ export class CoreHost {
   }
 
   /**
-   * `count` new rows of `table` one after another (a mesh's submeshes): the handles, in row order, in an array that
-   * is the host's and is overwritten by the next call; empty when the table has no such run left.
+   * `count` new rows of `table` one after another (a mesh's submeshes, a multi-material's materials): the handles,
+   * in row order, in an array that is the host's and is overwritten by the next call; empty when the table has no
+   * such run left.
    */
   allocRun(table: RowTableId, count: number): readonly number[] {
     const run = this.run, aside = this.aside;
@@ -392,17 +451,19 @@ export class CoreHost {
     this.freedNow[table]++;
   }
 
-  /** Rows `alloc` could not make, so far. */
-  get createRefused(): number {
-    return this.refusals;
-  }
-
-  /** The current views of a table, to write the frame's rows of the tables the feeds own (views, passes, cascade views, view inputs). */
+  /**
+   * The views of a table as they now are, to write the frame's rows of the tables the feeds own (views, passes,
+   * cascade views, view inputs) in `write`. They hold until the next call on the may-grow list.
+   */
   table<T extends CoreTable>(table: T): TableViews<T> {
+    this.memory.sync();
     return this.memory.views(table);
   }
 
-  /** Task P5: this frame's pass ranges, sorted by pass and then by batch row; a range's entries are in {@link instanceStreams}. */
+  /**
+   * Task P5: this frame's pass ranges, sorted by pass and then by batch row; a range's entries are in
+   * {@link instanceStreams}. Like every list, it holds until the next call on the may-grow list.
+   */
   batchRanges(): CoreList<typeof PASS_RANGE> {
     return this.list(this.ranges, PASS_RANGE, this.summary.rangeCount);
   }
@@ -423,19 +484,34 @@ export class CoreHost {
   }
 
   /**
+   * The results ring's records the core produced and the host has not acknowledged, oldest first: pass times,
+   * pipelines done, frames done, counters (`rings.ts` says what `visit` is given). Returns how many there are. For a
+   * feed's `apply`; several feeds may read the same records, since the host acknowledges them only at the next
+   * `beginFrame`. `diagnostics().resultsLost` counts the records the ring dropped to make room.
+   */
+  readResults(visit: RingVisitor): number {
+    const ring = this.memory.call.results_ptr() >>> 0;
+    this.memory.sync();
+    return readRing(this.memory.data, ring, visit);
+  }
+
+  /**
    * Task P7b: makes texture slot `slot` hold `texture`, a `GPUTexture` the renderer made on the device it shares
-   * with the core (`seam_texture_import`). Returns the core's status code (0: done).
+   * with the core (`seam_texture_import`). Returns the core's status code (0: done). A call on the may-grow list.
    */
   importSeamTexture(slot: number, texture: unknown): number {
     const status = this.memory.call.seam_texture_import(slot, texture, 0) >>> 0;
-    this.meshes.bind();
+    this.readErrors();
     return status;
   }
 
-  /** Task P7b: the core draws its passes of seam `seam` (`execute_seam`). Returns the core's status code (0: done). */
+  /**
+   * Task P7b: the core draws its passes of seam `seam` (`execute_seam`). Returns the core's status code (0: done). A
+   * call on the may-grow list.
+   */
   executeSeam(seam: number): number {
     const status = this.memory.call.execute_seam(seam) >>> 0;
-    this.meshes.bind();
+    this.readErrors();
     return status;
   }
 
@@ -444,6 +520,7 @@ export class CoreHost {
     const memory = this.memory;
     const at = memory.call.args_ptr() >>> 0;
     memory.call.diagnostics(at, DIAGNOSTICS.stride);
+    memory.sync();
     const data = memory.data;
     const f = DIAGNOSTICS.fields;
     const out = this.report;
@@ -461,14 +538,21 @@ export class CoreHost {
     return out;
   }
 
-  /** Drops the core and tells the owner's feeds. Every handle and view taken from this host is dead. */
+  /** Drops the core and tells the feeds. Every handle and view taken from this host is dead. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    const feeds = feedsOf(this.owner);
+    const feeds = this.feeds;
     for (let i = 0; i < feeds.length; i++) feeds[i]!.detach(this);
+    this.meshes.dropWorlds();
     this.memory.call.core_dispose();
-    if (current === this) current = null;
+    if (current === this) {
+      current = null;
+      released = null;
+      const done = release;
+      release = null;
+      done?.();
+    }
   }
 
   /** Fills `table`'s pool again from the core; `scratch` is an address the core may write the handles at. */
@@ -478,6 +562,7 @@ export class CoreHost {
     if (kept === POOL_ROWS) return;
     pool.copyWithin(0, this.next[table]!, this.filled[table]!);
     const given = this.memory.call.table_alloc_batch(table, POOL_ROWS - kept, scratch) >>> 0;
+    this.memory.sync();
     const words = this.memory.u32;
     for (let i = 0; i < given; i++) pool[kept + i] = words[(scratch >>> 2) + i]!;
     this.next[table] = 0;
@@ -485,10 +570,49 @@ export class CoreHost {
   }
 
   private list<T extends CoreTable>(out: CoreList<T>, table: T, count: number): CoreList<T> {
+    this.memory.sync();
     out.columns = this.memory.views(table);
     out.count = this.refused ? 0 : count;
     return out;
   }
+
+  /**
+   * Reads the error ring to its head and acknowledges what it read, so the ring never fills with errors already
+   * seen. Each kind of error (its code) is warned of once for this host; `diagnostics().errorsLost` counts those the
+   * ring could not hold.
+   */
+  private readErrors(): void {
+    const memory = this.memory;
+    const ring = memory.call.errors_ptr() >>> 0;
+    memory.sync();
+    const read = readRing(memory.data, ring, this.sayError);
+    if (read) memory.call.errors_ack(read);
+  }
+
+  private readonly sayError: RingVisitor = (opcode, data, at) => {
+    if (opcode !== ERROR.opcode) return;
+    const f = ERROR.fields;
+    const code = data.getUint16(at + f.code.offset, true);
+    if (this.errorsSaid.has(code)) return;
+    this.errorsSaid.add(code);
+    const arg = data.getUint32(at + f.arg.offset, true);
+    const what =
+      code === STATUS_BAD_ARGUMENT
+        ? `frame ${arg} was skipped: its settings count more view, pass or cascade rows than its capacities hold (a feed raised a count and not the capacity)`
+        : `code ${code}, severity ${data.getUint8(at + f.severity.offset)}, text ${data.getUint32(at + f.textId.offset, true)}, argument ${arg}`;
+    console.warn(`[myco] the render core reported an error: ${what}. An error of this kind is reported once.`);
+  };
+
+  /** Says once that `part`'s switch is on and its feed is not built. */
+  private notBuilt(part: CorePart): void {
+    if (this.partsSaid.has(part)) return;
+    this.partsSaid.add(part);
+    console.warn(`[myco] Graphics.renderCore.${part} is on and its feed is not built (task ${TASK[part]}): ${WHAT[part]}.`);
+  }
+}
+
+function noCapacities(): FrameCapacities {
+  return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0 };
 }
 
 function writeHeader(data: DataView, at: number, record: { readonly opcode: number; readonly version: number }): void {
