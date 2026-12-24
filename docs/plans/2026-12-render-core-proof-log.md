@@ -1441,3 +1441,35 @@ switch alone.
 - **A caveat for check 1, for the report:** with crossfades on the real-time clock the faster arm draws slightly
   more (more groups mid-fade), which counts against the core by a little.
 
+**Readings of record, night of 2026-12-24 to 25** (quiet; commit `e342cbf87`; data in `proof-data/`).
+
+*Check 1, fourth reading* (Night City High, 5 paired loads, SIMD): `cpuMs` p50 core − ts **−0.98 ms** (loads −1.10
+to −0.81, sd 0.13); `drawListsMs` p50 4.00 / 2.57 (**1.56 times**); `gpuMs` 14.10 / 14.05. **The picture passes
+over 5 loads, all four views** (core against ts: MAE 0.82, 0.85, 0.74, 0.07; ts against itself: 0.98, 1.00, 0.88,
+0.07). The four quiet readings of the CPU difference since the caster feed: −0.94, −1.18, −1.16 (scalar), −0.98:
+**at the rule's line (1.0), not clearly past it.**
+
+*Check 2, third reading, and the three switches together* (5 loads each; on − off, medians):
+
+| | Low, `cascades` | Low, all three | High, `cascades` | High, all three |
+|---|---|---|---|---|
+| picture | pass | pass | pass | pass |
+| `cpuMs` p50 | −1.01 (pass) | **+0.71 (fail)** | −0.30 (pass) | −0.31 (pass) |
+| passes / prepare | −1.78 / +1.11 | −0.63 / +1.28 | −1.75 / +1.33 | −0.99 / +0.62 |
+| draw calls off → on | 1739 → **1490** | 1739 → 1650 | 613 → 461 | 613 → 494 |
+| shadow passes' `passMs` | +0.120 (fail) | +0.123 (fail) | +0.029 | +0.031 |
+| all passes' `passMs` | +0.037 | +0.058 | **+0.324 (fail)** | +0.154 (fail) |
+| `gpuMs` p50 | +0.032 | +0.075 | **+0.312 (fail)** | +0.181 (fail) |
+
+- **A regression from P7e on Low, found by this reading:** with `cascades` alone the on side drew 1370 calls at the
+  second reading and draws 1490 now, and the CPU saving fell from 2.52 ms to 1.01. Read from the code: R58's mark
+  as built (`coreCascades.ts` `claim`) makes a batch whose count differs for one frame Babylon's for at least two
+  more (marked the next frame, where `claim` refuses it whatever the counts; unmarked a frame after they agree).
+  The mark was to save 5 doubled draws; it costs 120 held ones. **The coordinator's ruling R58 was too blunt:**
+  it should mark only a batch that stays unheld. Task P7f.
+- **All three switches on Low is slower than all off (+0.71 ms):** the core's frame adds 1.28 ms of lists (Low's
+  TypeScript lists are 1.2 ms in all; extraction was only ever measured on High) and the passes give back 0.63,
+  because 29 % of frames fall back whole (P7e) and the marks hold less. On High it is 0.31 ms faster.
+- **High's GPU time stays over (+0.18 to +0.31 ms):** the submit boundary (R57 declined).
+- Vitest, quiet: the three render folders, 667 pass, the known `crowdDraws` failure; `lightingVirtualSteadyFrame`
+  passes (its one failure was under load).
