@@ -601,7 +601,7 @@ fn a_draws_pipeline_follows_its_mesh_material_batch_and_handedness() {
 }
 
 #[test]
-fn a_blended_surface_that_casts_is_left_to_the_host() {
+fn a_blended_or_self_moving_surface_is_left_to_the_host() {
     let mut device = NullDevice::new();
     import(&mut device, u32::from(MAP_SLOT));
     let mut scene = Scene::new(capacities(32, 8, 64, 64, 256));
@@ -625,6 +625,14 @@ fn a_blended_surface_that_casts_is_left_to_the_host() {
         0,
         [1.0; 4],
     );
+    // and an opaque one whose vertices move in the host's own shadow-depth shader
+    let swaying = scene.material(
+        material_surface::OPAQUE,
+        material_flags::CASTS | material_flags::SHADOW_MOVES,
+        0.0,
+        0,
+        [1.0; 4],
+    );
     let at = |x: f32| translation(x, 0.0, 0.0);
     let b0 = scene.batch(0, full, blended, 1, &WHOLE);
     scene.instance(b0, at(0.0), 0, 0.0);
@@ -632,6 +640,8 @@ fn a_blended_surface_that_casts_is_left_to_the_host() {
     scene.instance(b1, at(1.0), 0, 0.0);
     let b2 = scene.batch(0, full, transmissive, 1, &WHOLE);
     scene.instance(b2, at(2.0), 0, 0.0);
+    let b3 = scene.batch(0, full, swaying, 1, &WHOLE);
+    scene.instance(b3, at(3.0), 0, 0.0);
     scene.plan();
     warm(&mut scene, &mut device);
     assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);

@@ -5,7 +5,8 @@
 //! each a batch and a run of the instance streams (table 13). A range is drawn once for each submesh of its batch
 //! whose material casts and is opaque or a cutout: the batch's mesh (its committed geometry, [`super::geometry`]),
 //! the submesh's indices, the run's instances. A blended surface that casts (its depth prepass, which the host
-//! dithers by its alpha) is the host's to draw (R48), so the core leaves it out.
+//! dithers by its alpha) and a material whose shadow moves by itself (`SHADOW_MOVES`: its vertices move in the host's
+//! own shadow-depth shader) are the host's to draw (R48), so the core leaves them out.
 //!
 //! **Which pipeline** (`render_abi`'s `caster_key`): the mesh's vertex layout (`NORMAL`, `UV`); the cascade view's
 //! `DEPTH_CLAMP` and `FLIP_Y`; a cutout material with an alpha texture, on a mesh with a UV set (`CUTOUT`; a cutout
@@ -433,6 +434,11 @@ fn each_draw(
                 if surface != material_surface::OPAQUE && surface != material_surface::CUTOUT {
                     // a blended surface casts through its depth prepass, dithered by its alpha: the host's own
                     // shadow pass draws it (R48), and the host keeps the batch
+                    continue;
+                }
+                if bits & material_flags::SHADOW_MOVES != 0 {
+                    // its vertices move with the time in the host's own shadow-depth shader, which the core's
+                    // caster shader is not: the host draws it (R48)
                     continue;
                 }
                 if bits & material_flags::DOUBLE_SIDED != 0 {
