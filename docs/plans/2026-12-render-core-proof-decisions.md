@@ -21,6 +21,16 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 
 ## Needs you
 
+- **The write-time stop rule: read this one.** The rule's own measure holds: writing a moved row through the mask
+  and the log costs no more than 1.35 times an in-place write (limit 1.5). A wider measure, added after a review,
+  does not hold everywhere: the adapter's whole path costs 1.43 to 1.93 times an in-place write (measured on a busy
+  machine; a quiet rerun is owed), because a moved renderer's matrix is copied twice, once into a queue when the
+  engine moves it and once into the table when the frame's write window opens. I did not stop the track
+  (decision 12): the design's fallback for this rule, a ring, is the same queue and would cost the same copy. The
+  remedy is to open the write window before the World is synced, which removes the queue; about a day (est.), and
+  it changes one function of the core's interface. In time: 0.04 ms a frame for 1,000 moved renderers, 0.8 ms for
+  20,000. **Your call:** make the change now, at the next stage, or not at all.
+
 - **`npm run build` fails on master, before this work:** its last step, the engine library's type declarations, gives
   641 errors in four Babylon UI files (`uiDrawnControl.ts`, `uiControls.ts`, `uiCanvasControl.ts`,
   `uiTextBlock.ts`). Checked on `origin/master` in a scratch checkout: the same errors. Left alone: it is outside
@@ -77,4 +87,8 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
     the per-cascade lists, because their split into still and moving casters needs flags only that stage has.
     *Why:* an open question from the first review, and settling it lets two tasks run side by side. *Undo:* a
     later ruling before either task merges; after that, a move of one function between two stages.
+12. **The track went on past the wider write-time figure** (see "Needs you"). *Why:* the rule as the design wrote
+    it is met; the overage is a second copy that the rule's own fallback would not remove; stopping would have
+    held batching, the draw lists and check 1 for a cost of microseconds at Night City's counts. *Undo:* nothing
+    to undo; say stop, and the tasks after P4b wait for the write-window change.
 

@@ -585,3 +585,46 @@ cascade passes' ranges, appended to the same lists) and R47 (the cull's equality
 so its tests drive `casters::run` on a frame the test fills as batching will; an end-to-end case through `plan`
 is owed at P4b's merge. P4b waits for P3b (the row's rule and the layout additions).
 
+**P3b merged 2026-12-24** (`proof/p3b-rows`, merge `5e95fc5ae`; one strong agent, 71 min, 5 commits; the wave 3
+review's 15 findings). Built:
+
+- **The row is the layout's.** One drawable row a `MeshRenderer` and model mesh, made in the first core frame after
+  the feature's sync resolves the renderer and freed on release; no view or sweep touches it. `level_batch[k]` is
+  the batch of the group's level `k` for that mesh (its own level, its last level beyond that, the impostor where
+  the group's level is the impostor's); `visible` is the renderer's enabled state. A batch row is interned by
+  `DrawKey` and needs no Babylon batch. A non-thin renderer gets `PER_OBJECT` with no batch, and the adapter draws
+  it (R17). Materials: one row a slot, polled each frame and rewritten on change.
+- **The view feed** (`render/babylon/coreViewRows.ts`): a view row a planned view, the view inputs by block copy
+  at the `vis_slots` the host sent, a pass row a view pass and casters pass with a key hash.
+- **Layout revision 2, additions only** (`ABI_VERSION` 0xa7e73eb5): drawable `caster_batch` u32×8 and flag
+  `CLUSTERED`; batch `fade_batch`, `material_count` and flag `IMPOSTOR`; caster flag `CLUSTERED`.
+  `proof-layouts.md` §3.2 has the list rules in full (crossfades without extra rows or per-view copies, rows not
+  seen, the null slot, clusters, the casters pass, order).
+- **The host:** the sent capacities readable by feeds; the error ring drained and warned once a kind; freshness by
+  the memory's buffer in every build; `frame_begin` refuses counts above its capacities; the test-only members
+  gone; nothing of `render/core/` but types loaded with the switch off; `coreFrame` timed into `drawListsMs`.
+- **Not covered:** static blocks, cluster instances, crowds and HLOD have no rows (the adapter draws them); tinted
+  scene views get a view row and no pass row; `jitter` 0 and `dr_scale` 1 in the view row.
+- **Module** after the merge with P4a's: 127,271 B (42,437 B brotli).
+- **Checks at the merge (two agents compiling):** `test:render` (cargo 117, Node 33, hash ok); Vitest `render/core`,
+  `render/babylon`, `render/visibility`, the extraction test, the import guards, `myco.test.ts`,
+  `reproducibleWasm` (99 files, 662 pass, the one failure the baseline `crowdDraws` one); typecheck.
+
+**The write time, again (finding 12; the agent's reading at 17 to 26 % CPU load, the quiet rerun is owed).** The
+writer's call against an in-place write: 0.73 to 0.88. **The adapter's whole path against the same in-place write:
+1.43 to 1.93, over 1.5 in part of its range.** Where it goes: a moved renderer's matrix is written twice, once
+into the writer's queue when the feature moves it (about 20 ns a row) and once into the table when the write
+window opens (about 20 ns). The queue is there because the feature moves renderers while the World is synced,
+before `frame_begin`, and `frame_begin` is what copies `prev_world` and sizes the tables.
+**The coordinator's reading of the stop rule:** its measure is the design's, "the writer with a mask and a log in
+the loop" against an in-place write (api §3.1), and that holds (1.28 to 1.35 on a quiet machine before the rework,
+under 1 after it). Its fallback, a ring for the mesh table, would not remove the second copy: a ring is the same
+queue. So the track goes on, and the owner sees the wider figure at the top of the decisions file with the remedy:
+open the write window before the World's sync (`frame_begin` takes the capacities at the end of the previous
+frame, and the frame's settings move to `plan`), which removes the queue; about a day, and it changes
+`frame_begin`'s signature, so it is not made mid-wave. In milliseconds: 40 ns a moved row is 0.04 ms for 1,000
+moved rows and 0.8 ms for 20,000.
+
+**P4b launched** on `5e95fc5ae` (batching; its oracle is `render/babylon/batchOracle.test.ts`). In flight beside
+it: P4c's Rust half, P8 part B.
+
