@@ -38,7 +38,7 @@
 //! | `packet_pack`, `packet_apply` | `worker.rs` (P8) |
 //! | `panic_ptr` | `panic.rs` |
 //!
-//! Not in section 5.1 and added here: `args_ptr` and `table_capacity` (below). In section 5.1 and not here:
+//! Not in section 5.1 and added here: `args_ptr`, `table_capacity` and `table_stale` (below). In section 5.1 and not here:
 //! `device_attach_native`, which is the native host's (`render-capi`, section 5.3), not this module's.
 
 use std::cell::{RefCell, UnsafeCell};
@@ -250,10 +250,19 @@ pub extern "C" fn table_try_alloc(table: u32) -> u32 {
     with(0, |i| scene::try_alloc(&mut i.core.scene, table))
 }
 
-/// `table_free(table, handle)` (A0): queues the handle to be freed.
+/// `table_free(table, handle)` (A0): queues the handle to be freed. The free takes effect at the start of the next
+/// `plan` (R41).
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn table_free(table: u32, handle: u32) {
     with((), |i| scene::free(&mut i.core.scene, table, handle));
+}
+
+/// `table_stale(table, n)` (A0; **not in section 5.1**, added by proof task P3): the host's writer skipped `n` writes
+/// through stale handles of `table`. The check is the host's (it compares a handle's generation with the row's `gen`
+/// before it writes); this is how the core counts what it skipped in `Diagnostics.stale_writes` (section 3.2).
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn table_stale(table: u32, n: u32) {
+    with((), |i| scene::stale(&mut i.core.scene, table, n));
 }
 
 /// `scene_reserve(table, rows) -> u32` (A1): grows a table ahead of a load. Returns a status.

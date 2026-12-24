@@ -21,17 +21,23 @@
 //!
 //! | Order | Module | Does | Proof task |
 //! |---|---|---|---|
-//! | 1 | [`scene`] | the tables, handles and logs; the log and `prev_world` | P3 |
+//! | 1 | [`scene`] | the memory of all 13 tables (R38), the handles and the logs; the frees, the log and `prev_world` | P3 |
 //! | 2 | [`cull`] | world bounds of written rows; each view's frustum cull | P4a |
 //! | 3 | [`batch`] | every pass's instance lists, then the instance streams | P4b |
 //! | 4 | [`casters`] | caster rows and the list of the ones that moved | P4c |
 //! | 5 | [`passes`] | what the core draws (the main light's cascades), and drawing it | P7b |
 //!
 //! A stage's state is its own: plain structs over columns, no trait object, no heap object for a drawable and no
-//! hash lookup for a drawable (architecture.md section 1.2). What a later stage needs of an earlier one is
-//! **published** in the [`FrameContext`]: each stage has an `<Stage>Out` struct there, defined in the stage's own
-//! file, holding the addresses and counts of what it wrote. So a task fills its own module's files and opens neither
-//! this file nor `frame.rs`.
+//! hash lookup for a drawable (architecture.md section 1.2). **The tables' memory is the scene's** (ruling R38): all
+//! 13 tables, the lists the later stages fill included, are sized in [`scene::reserve`] and answered by
+//! `table_column_ptr`; a stage keeps only its scratch. What a later stage needs of an earlier one is **published** in
+//! the [`FrameContext`]: each stage has an `<Stage>Out` struct there, defined in the stage's own file. The scene's
+//! ([`scene::SceneOut`]) holds the tables, the frame's written rows, and each list's columns for the stage that fills
+//! it; the others hold the counts of what their stage wrote. So a task fills its own module's files and opens
+//! neither this file nor `frame.rs`.
+//!
+//! [`frame::frame_begin`] also calls [`scene::open`] once every reserve has succeeded (R42), and a free the host
+//! queued takes effect in [`scene::run`], at the start of `plan` (R41).
 
 #![no_std]
 
@@ -53,6 +59,8 @@ pub use render_abi::{frame_flags, plan_flags, Capacities, CoreConfig, FrameSetti
 /// One core: every stage's state and the frame they share. `render-wasm` keeps one a module instance.
 #[derive(Debug)]
 pub struct Core {
+    /// What `core_init` was given (R45), with the defaults for an empty one. The rings are sized from it.
+    pub config: CoreConfig,
     pub scene: scene::SceneState,
     pub cull: cull::CullState,
     pub batch: batch::BatchState,
@@ -69,21 +77,25 @@ impl Core {
     /// version) are refused with [`Status::BadArgument`], as `frame_begin` refuses a bad record. `clock` is the
     /// host's clock, which the stage timers read.
     ///
-    /// The record is read and checked here and nothing is sized from it yet: the rings are task P3's
-    /// (`results.rs`), which takes `result_ring_bytes` and `error_ring_bytes` from it here.
+    /// The record is kept ([`Core::config`]). The rings take their sizes from it (`result_ring_bytes`,
+    /// `error_ring_bytes`) and are made by the first `frame_begin`. `initial_arena_bytes` and `tier` are kept and
+    /// not used yet.
     pub fn new(config: &[u8], clock: Clock) -> Result<Core, Status> {
-        let _config = if config.is_empty() {
+        let config = if config.is_empty() {
             CoreConfig::default()
         } else {
             CoreConfig::decode(config).map_err(|_| Status::BadArgument)?
         };
+        let mut frame = FrameContext::new(clock);
+        frame.results = results::Results::new(&config);
         Ok(Core {
+            config,
             scene: scene::SceneState::default(),
             cull: cull::CullState::default(),
             batch: batch::BatchState::default(),
             casters: casters::CastersState::default(),
             passes: passes::PassesState::default(),
-            frame: FrameContext::new(clock),
+            frame,
         })
     }
 }

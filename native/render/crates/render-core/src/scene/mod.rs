@@ -1,84 +1,721 @@
 //! Stage 1, the scene store (ADR 0827; `api-and-models.md` sections 3.1 to 3.3, `proof-layouts.md` section 2): the
-//! tables as columns the host writes in place, the handles (first-in-first-out free list, retirement, section 3.2),
-//! each table's dirty masks and log of written rows, and the record blocks a frame's views, passes and cascades are
-//! written into.
+//! memory of **all 13 tables** (ruling R38), the handles of the row tables (first-in-first-out free list,
+//! retirement, section 3.2; [`handles`]), and each row table's dirty masks and log of written rows.
 //!
-//! In a frame (ruling R36): [`reserve`] (in `frame_begin`) grows the tables to the capacities, applies queued frees,
-//! and copies `world` to `prev_world` for the rows the last [`run`] kept, before the host writes again; the host then
-//! writes `world` in place; [`run`] (in `plan`) reads this frame's log and keeps its rows for that next [`reserve`],
-//! gives a row created this frame `prev_world = world` (timed as [`crate::Stage::Log`]), and publishes the tables'
-//! addresses in [`SceneOut`] for the stages after it. `run` cannot copy `prev_world` for a written row itself: by
-//! `plan` the host has overwritten the value the copy needs.
+//! # Who owns what
 //!
-//! **Stub (proof task P1).** Task P3 fills this folder. The signatures below are what `frame.rs` and `render-wasm`
-//! call; they stay as they are.
+//! The scene owns every table's block and sizes it in [`reserve`] from the frame's `Capacities`: the row tables 1 to
+//! 5 and the record tables 7 to 9 by their own counts, and the lists by R44 (view inputs `views × vis_slots`, pass
+//! ranges `ranges`, casters and moved `casters`, instances `instances`). A table never shrinks. Row 0 of a row table
+//! is the null handle's and is never handed out, so a table of `n` rows holds `n − 1` objects.
+//!
+//! The stages after this one never see [`SceneState`]. They read the tables through [`SceneOut`], which [`run`]
+//! publishes in the frame context: an accessor for each table, the rows written this frame with their dirty masks
+//! ([`Written`]), and, for the stages that fill a list, the list's columns for the rows they are about to write
+//! ([`SceneOut::pass_ranges`], [`SceneOut::casters`], [`SceneOut::moved`], [`SceneOut::instances`]). A stage owns
+//! what it writes in its list, not the list's memory.
+//!
+//! # A frame (rulings R36 and R40 to R42)
+//!
+//! 1. `frame_begin`: [`reserve`] grows the tables, the logs and the handle lists. It touches no row. A refusal
+//!    leaves every row as it was, and the tables that had already grown stay grown.
+//! 2. `frame_begin`, after **every** stage's reserve succeeded: [`open`] returns the rows the last plan freed to the
+//!    supply (R41), and copies `world` to `prev_world` for the drawables the last plan read from the log (R36), before
+//!    the host writes again.
+//! 3. The host writes rows in place. A write sets the row's group bit in the hidden `dirty` byte and, when the byte
+//!    was zero, appends the row to the table's log (`u32 count, u32 rows[]` at [`log_ptr`]). A writer that finds the
+//!    log full still counts the row.
+//! 4. `plan`: [`run`] applies the queued frees (the generation is bumped and the row zeroed, which clears `live`),
+//!    then reads each log into the frame's written rows, clears the dirty bytes and empties the log. A log whose
+//!    count passed its capacity marks its table **written whole**: every live row is read as written with every
+//!    group, and the overflow is counted. `FrameSettings.flags`' `FULL_RESYNC` does the same for every table without
+//!    counting. A row written for the first time gets `prev_world = world`.
+//!
+//! After a refused `frame_begin` `plan` runs no stage (R35), so the logs keep their rows for the next frame that
+//! fits.
+//!
+//! [`run`] is timed as [`crate::Stage::Log`]. Nothing here allocates outside [`reserve`] and [`reserve_rows`].
 
-use render_abi::Status;
+use alloc::vec::Vec;
+use core::ptr;
 
-use crate::{Capacities, FrameContext};
+use render_abi::{
+    frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Material, Mesh, Moved, Pass,
+    PassRange, Status, Submesh, View, ViewInputs, FAMILY,
+};
 
-/// The scene's own state: the tables' memory, the handle pools, the logs.
-#[derive(Debug, Default)]
-pub struct SceneState {}
+use crate::{Capacities, FrameContext, Stage};
 
-/// What [`run`] publishes for the later stages: the addresses and capacities of the tables and the frame's written
-/// rows. Valid until the next `frame_begin`.
+pub mod handles;
+mod storage;
+
+use handles::{Handles, Slot};
+use storage::{Log, Store};
+
+/// How many tables the scene owns: ids 1 to [`TABLES`].
+pub const TABLES: usize = 13;
+/// How many of them are row tables with handles, dirty groups and a log: ids 1 to [`ROW_TABLES`].
+pub const ROW_TABLES: usize = 5;
+
+/// The hidden `dirty` column's index in a row table.
+const DIRTY: usize = 0;
+/// The hidden `gen` column's index in a row table.
+const GEN: usize = 1;
+
+const _: () = assert!(FAMILY.tables.len() == TABLES);
+const _: () = assert!(Drawable::dirty.index() == DIRTY && Drawable::gen.index() == GEN);
+const _: () = {
+    let mut i = 0;
+    while i < TABLES {
+        assert!(FAMILY.tables[i].id as usize == i + 1);
+        assert!(FAMILY.tables[i].columns.len() <= storage::MAX_COLUMNS);
+        i += 1;
+    }
+};
+
+/// The mask bit of the dirty group a write of `world` sets.
+const TRANSFORM: u8 = {
+    let groups = Drawable::DESC.groups;
+    let Some(group) = Drawable::DESC.columns[Drawable::world.index()].group else {
+        panic!("`world` has no dirty group")
+    };
+    let mut bit = 0;
+    let mut found = 0u8;
+    while bit < groups.len() {
+        let (a, b) = (groups[bit].as_bytes(), group.as_bytes());
+        let mut same = a.len() == b.len();
+        let mut i = 0;
+        while same && i < a.len() {
+            same = a[i] == b[i];
+            i += 1;
+        }
+        if same {
+            found = 1 << bit;
+        }
+        bit += 1;
+    }
+    assert!(found != 0);
+    found
+};
+
+/// One row table's handles, log, and the rows the last plan read from the log.
+#[derive(Debug)]
+struct RowTable {
+    handles: Handles,
+    log: Log,
+    /// The rows the last [`run`] read as written, and each one's dirty mask.
+    written: Vec<u32>,
+    masks: Vec<u8>,
+    /// The last [`run`] read the table as written whole.
+    whole: bool,
+    /// Every dirty group of the table.
+    all: u8,
+}
+
+impl RowTable {
+    fn new(table: usize) -> Self {
+        RowTable {
+            handles: Handles::default(),
+            log: Log::new(),
+            written: Vec::new(),
+            masks: Vec::new(),
+            whole: false,
+            all: ((1u32 << FAMILY.tables[table].groups.len()) - 1) as u8,
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        self.handles.bytes()
+            + self.log.bytes()
+            + 4 * self.written.capacity()
+            + self.masks.capacity()
+    }
+}
+
+/// The scene's own state: the tables' memory, the handles, the logs.
+#[derive(Debug)]
+pub struct SceneState {
+    /// Every table's block, by id minus one.
+    stores: [Store; TABLES],
+    /// The row tables' handles and logs, by id minus one.
+    rows: [RowTable; ROW_TABLES],
+    /// The drawables the last [`run`] read are still to be copied to `prev_world` (R36).
+    kept: bool,
+    stale_writes: u32,
+    create_refused: u32,
+    log_overflows: u32,
+    grow_count: u32,
+}
+
+impl Default for SceneState {
+    fn default() -> Self {
+        SceneState {
+            stores: core::array::from_fn(|i| Store::new(i as u32 + 1)),
+            rows: core::array::from_fn(RowTable::new),
+            kept: false,
+            stale_writes: 0,
+            create_refused: 0,
+            log_overflows: 0,
+            grow_count: 0,
+        }
+    }
+}
+
+/// The rows of one row table that the frame's [`run`] read as written, each once, with the dirty groups written; and
+/// the rows it freed. Live rows only: a row written and freed in the same frame is among the freed, not the written.
+#[derive(Clone, Copy, Debug)]
+pub struct Written {
+    rows: *const u32,
+    masks: *const u8,
+    count: u32,
+    freed: *const u32,
+    freed_count: u32,
+    /// The table was read as written whole (its log overflowed, or the frame is a full resync): the written rows are
+    /// every live row, each with every group.
+    pub whole: bool,
+}
+
+impl Default for Written {
+    fn default() -> Self {
+        Written {
+            rows: ptr::null(),
+            masks: ptr::null(),
+            count: 0,
+            freed: ptr::null(),
+            freed_count: 0,
+            whole: false,
+        }
+    }
+}
+
+impl Written {
+    /// How many rows were written.
+    #[inline]
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+
+    /// The written rows.
+    ///
+    /// # Safety
+    /// Called between the [`run`] that published this and the next `frame_begin`.
+    #[inline]
+    pub unsafe fn rows<'a>(&self) -> &'a [u32] {
+        span(self.rows, self.count)
+    }
+
+    /// Each written row's dirty groups, index for index with [`Self::rows`].
+    ///
+    /// # Safety
+    /// As [`Self::rows`].
+    #[inline]
+    pub unsafe fn masks<'a>(&self) -> &'a [u8] {
+        span(self.masks, self.count)
+    }
+
+    /// The rows this plan freed (R41). Their generation is already bumped and their columns are zero.
+    ///
+    /// # Safety
+    /// Called inside the `plan` that published this.
+    #[inline]
+    pub unsafe fn freed<'a>(&self) -> &'a [u32] {
+        span(self.freed, self.freed_count)
+    }
+}
+
+/// `count` values at `at`; empty for a null address.
+///
+/// # Safety
+/// `at` is null or valid for `count` values that nothing writes meanwhile.
+#[inline]
+unsafe fn span<'a, T>(at: *const T, count: u32) -> &'a [T] {
+    if at.is_null() || count == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(at, count as usize)
+    }
+}
+
+/// What [`run`] publishes for the later stages: the tables and the frame's written rows. Valid from that [`run`]
+/// until the next `frame_begin`, which may move every table.
+#[derive(Clone, Copy, Debug)]
+pub struct SceneOut {
+    /// Each table's block and reserved rows, by id (entry 0 is no table's).
+    blocks: [*mut u8; TABLES + 1],
+    rows: [u32; TABLES + 1],
+    /// Each row table's written rows, by id (entry 0 is no table's).
+    written: [Written; ROW_TABLES + 1],
+}
+
+impl Default for SceneOut {
+    fn default() -> Self {
+        SceneOut {
+            blocks: [ptr::null_mut(); TABLES + 1],
+            rows: [0; TABLES + 1],
+            written: [Written::default(); ROW_TABLES + 1],
+        }
+    }
+}
+
+/// The accessor of table `$id` over the published block, for `$rows` rows of it.
+macro_rules! accessor {
+    ($out:expr, $table:ident, $id:expr, $rows:expr) => {{
+        let reserved = $out.rows[$id];
+        let mut bases = [ptr::null_mut::<u8>(); $table::COLUMNS];
+        if reserved != 0 {
+            // SAFETY: the scene published this block for `reserved` rows of the table, laid out by the layout rule.
+            let whole = unsafe { $table::from_block($out.blocks[$id], reserved) };
+            for (column, base) in bases.iter_mut().enumerate() {
+                *base = whole.ptr_at(column);
+            }
+        }
+        // SAFETY: each address holds at least `reserved` rows of its column, and `$rows` is no more.
+        unsafe { $table::from_bases(bases, $rows) }
+    }};
+}
+
+macro_rules! tables {
+    ($( $(#[$doc:meta])* $name:ident: $table:ident = $id:expr; )*) => {
+        impl SceneOut {
+            $(
+                $(#[$doc])*
+                ///
+                /// The accessor holds every row reserved. Its `column` and `column_mut` are the generated accessor's:
+                /// a stage makes its slices once, before its loop.
+                pub fn $name(&self) -> $table {
+                    accessor!(self, $table, $id, self.rows[$id])
+                }
+            )*
+        }
+    };
+}
+
+tables! {
+    /// The drawable table (id 1).
+    drawables: Drawable = 1;
+    /// The batch table (id 2).
+    batches: Batch = 2;
+    /// The mesh table (id 3).
+    meshes: Mesh = 3;
+    /// The submesh table (id 4).
+    submeshes: Submesh = 4;
+    /// The material table (id 5).
+    materials: Material = 5;
+    /// The view inputs (id 6): `views × vis_slots` rows, view `v`'s block from row `v × vis_slots` (R43).
+    view_inputs: ViewInputs = 6;
+    /// The view rows (id 7).
+    views: View = 7;
+    /// The pass rows (id 8).
+    passes: Pass = 8;
+    /// The cascade view rows (id 9).
+    cascade_views: CascadeView = 9;
+}
+
+macro_rules! lists {
+    ($( $(#[$doc:meta])* $name:ident: $table:ident = $id:expr; )*) => {
+        impl SceneOut {
+            $(
+                $(#[$doc])*
+                ///
+                /// The stage that fills the list calls this with the rows it is about to write and gets the list's
+                /// columns for exactly those rows: each `column_mut` of the accessor is `rows` long. `None` when the
+                /// list was reserved for fewer (R44), and after a refused `frame_begin`; the stage then writes what
+                /// fits and reports the rest. The stage owns what it writes here until the next `frame_begin`; the
+                /// host reads the same columns at `table_column_ptr`, and how many rows are filled in the plan
+                /// summary.
+                pub fn $name(&self, rows: u32) -> Option<$table> {
+                    if rows > self.rows[$id] {
+                        return None;
+                    }
+                    Some(accessor!(self, $table, $id, rows))
+                }
+            )*
+        }
+    };
+}
+
+lists! {
+    /// The pass ranges (id 10), filled by the batching stage. Reserved for `Capacities.ranges` rows.
+    pass_ranges: PassRange = 10;
+    /// The caster rows (id 11), filled by the caster stage. Reserved for `Capacities.casters` rows.
+    casters: Caster = 11;
+    /// The moved list (id 12), filled by the caster stage. Reserved for `Capacities.casters` rows.
+    moved: Moved = 12;
+    /// The instance streams (id 13), filled by the batching stage. Reserved for `Capacities.instances` rows.
+    instances: Instance = 13;
+}
+
+impl SceneOut {
+    /// The rows reserved for table `table`: how many each of its columns holds. 0 for a table that does not exist.
+    #[inline]
+    pub fn rows(&self, table: u32) -> u32 {
+        self.rows.get(table as usize).copied().unwrap_or(0)
+    }
+
+    /// The rows of row table `table` (1 to 5) written this frame; nothing for any other table.
+    #[inline]
+    pub fn written(&self, table: u32) -> Written {
+        self.written
+            .get(table as usize)
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
+/// What the scene counted, for the diagnostics record.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct SceneOut {}
+pub struct SceneCounts {
+    /// Writes and frees through stale handles.
+    pub stale_writes: u32,
+    /// `table_try_alloc` calls that found no reserved row left.
+    pub create_refused: u32,
+    /// Logs that overflowed, a table a frame.
+    pub log_overflows: u32,
+    /// The bytes the tables, logs and handle lists hold.
+    pub bytes: usize,
+    /// How many times a table or a log grew.
+    pub grow_count: u32,
+    /// Live rows of each row table, by id (entry 0 is no table's).
+    pub live: [u32; ROW_TABLES + 1],
+}
 
-/// Grows the tables, their logs and the record blocks to `capacities`. The only place the scene allocates in a frame.
-pub fn reserve(_state: &mut SceneState, _capacities: &Capacities) -> Status {
+/// What the scene counted since the core was made.
+pub fn counts(state: &SceneState) -> SceneCounts {
+    let mut live = [0; ROW_TABLES + 1];
+    for (table, rows) in state.rows.iter().enumerate() {
+        live[table + 1] = rows.handles.live();
+    }
+    SceneCounts {
+        stale_writes: state.stale_writes,
+        create_refused: state.create_refused,
+        log_overflows: state.log_overflows,
+        bytes: state.stores.iter().map(Store::bytes).sum::<usize>()
+            + state.rows.iter().map(RowTable::bytes).sum::<usize>(),
+        grow_count: state.grow_count,
+        live,
+    }
+}
+
+/// Makes row table `table` (0-based) hold handles and written rows for the rows its store has.
+fn reserve_row_table(state: &mut SceneState, table: usize, log_rows: Option<u32>) -> Status {
+    let rows = state.stores[table].rows();
+    let row_table = &mut state.rows[table];
+    let status = row_table.handles.reserve(rows);
+    if !status.is_ok() {
+        return status;
+    }
+    let more = (rows as usize).saturating_sub(row_table.written.len());
+    if row_table.written.try_reserve_exact(more).is_err()
+        || row_table.masks.try_reserve_exact(more).is_err()
+    {
+        return Status::MemoryRefused;
+    }
+    // a log exists once its table has a row, so a writer always has a count to raise
+    let log_rows = match log_rows {
+        Some(log_rows) if log_rows > 0 || rows > 0 => log_rows,
+        None if rows > 0 => row_table.log.capacity(),
+        _ => return Status::Ok,
+    };
+    match row_table.log.grow(log_rows) {
+        Ok(moved) => {
+            state.grow_count += u32::from(moved);
+            Status::Ok
+        }
+        Err(status) => status,
+    }
+}
+
+/// Grows the tables, their logs and the handle lists to `capacities`. The only place the scene allocates in a
+/// frame. It touches no row (R42): what the last plan left to do at the start of a frame is [`open`]'s.
+pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
+    let c = capacities;
+    // by table id minus one (R44 for the lists)
+    let wanted: [u32; TABLES] = [
+        c.drawables,
+        c.batches,
+        c.meshes,
+        c.submeshes,
+        c.materials,
+        c.views.saturating_mul(c.vis_slots),
+        c.views,
+        c.passes,
+        c.cascades,
+        c.ranges,
+        c.casters,
+        c.casters,
+        c.instances,
+    ];
+    for (table, rows) in wanted.into_iter().enumerate() {
+        match state.stores[table].grow(rows) {
+            Ok(moved) => state.grow_count += u32::from(moved),
+            Err(status) => return status,
+        }
+        if table < ROW_TABLES {
+            let status = reserve_row_table(state, table, Some(c.log_rows));
+            if !status.is_ok() {
+                return status;
+            }
+        }
+    }
     Status::Ok
 }
 
-/// The log and `prev_world`. Allocates nothing.
-pub fn run(_state: &mut SceneState, _frame: &mut FrameContext) {}
+/// The start of a frame's writes: called by `frame_begin` after every stage's reserve succeeded (R42), so a refused
+/// frame changes no row. Returns the rows the last plan freed to the supply (R41) and copies `world` to `prev_world`
+/// for the drawables the last plan read from the log (R36). Allocates nothing.
+pub fn open(state: &mut SceneState) {
+    for table in &mut state.rows {
+        table.handles.release_cooled();
+    }
+    if !state.kept {
+        return;
+    }
+    state.kept = false;
+    let store = &state.stores[0];
+    let table = &state.rows[0];
+    if store.rows() == 0 {
+        return;
+    }
+    // SAFETY: the columns' row types are the layout's, and the host does not write inside a call into the core.
+    let (world, prev_world) = unsafe {
+        (
+            store.slice::<[f32; 16]>(Drawable::world.index()),
+            store.slice::<[f32; 16]>(Drawable::prev_world.index()),
+        )
+    };
+    if table.whole {
+        let end = (table.handles.high_water() as usize).min(world.len());
+        prev_world[..end].copy_from_slice(&world[..end]);
+        return;
+    }
+    for (&row, &mask) in table.written.iter().zip(&table.masks) {
+        if mask & TRANSFORM != 0 {
+            if let (Some(to), Some(from)) =
+                (prev_world.get_mut(row as usize), world.get(row as usize))
+            {
+                *to = *from;
+            }
+        }
+    }
+}
+
+/// The frees, the log and `prev_world` of the rows created (see the module's doc). Allocates nothing.
+pub fn run(state: &mut SceneState, frame: &mut FrameContext) {
+    let started = frame.now_micros();
+    let resync = frame.settings.flags & frame_flags::FULL_RESYNC != 0;
+    let mut out = SceneOut::default();
+    let mut overflows = 0;
+
+    for (table, (store, rows)) in state.stores.iter_mut().zip(&mut state.rows).enumerate() {
+        // SAFETY (the slices below): the columns' row types are the layout's, each slice is the only one of its
+        // column, and the host does not write inside a call into the core.
+        let gens = unsafe { store.slice::<u16>(GEN) };
+
+        // R41: the frees first, so a row freed this frame is not read from the log
+        let freed = rows.handles.apply_frees(gens);
+        let (freed_at, freed_count) = (freed.as_ptr(), freed.len() as u32);
+        for &row in freed {
+            store.clear_row(row, GEN);
+        }
+
+        let dirty = unsafe { store.slice::<u8>(DIRTY) };
+        // a drawable written for the first time: `prev_world = world` (R36)
+        let (world, prev_world) = if table == 0 {
+            unsafe {
+                (
+                    store.slice::<[f32; 16]>(Drawable::world.index()),
+                    store.slice::<[f32; 16]>(Drawable::prev_world.index()),
+                )
+            }
+        } else {
+            Default::default()
+        };
+
+        rows.written.clear();
+        rows.masks.clear();
+        let logged = rows.log.count();
+        let overflowed = logged > rows.log.capacity();
+        overflows += u32::from(overflowed);
+        let whole = resync || overflowed;
+        if whole {
+            let end = (rows.handles.high_water() as usize).min(dirty.len());
+            for row in 1..end {
+                let created = dirty[row] != 0 && rows.handles.first_write(row as u32);
+                if created && table == 0 {
+                    prev_world[row] = world[row];
+                }
+                if created || rows.handles.slot(row as u32) == Slot::Live {
+                    rows.written.push(row as u32);
+                    rows.masks.push(rows.all);
+                }
+            }
+            dirty[..end].fill(0);
+        } else {
+            // SAFETY: the host is not writing the log inside this call.
+            for &row in unsafe { rows.log.rows() } {
+                let at = row as usize;
+                // a row the table does not have, or one already read (or freed, which zeroed it): not a written row
+                let mask = match dirty.get_mut(at) {
+                    Some(mask) if *mask != 0 => core::mem::take(mask),
+                    _ => continue,
+                };
+                let created = rows.handles.first_write(row);
+                if created && table == 0 {
+                    prev_world[at] = world[at];
+                }
+                if created {
+                    rows.written.push(row);
+                    rows.masks.push(rows.all);
+                } else if rows.handles.slot(row) == Slot::Live {
+                    rows.written.push(row);
+                    rows.masks.push(mask);
+                }
+            }
+        }
+        rows.log.clear();
+        rows.whole = whole;
+        debug_assert_eq!(rows.log.count(), 0);
+
+        out.written[table + 1] = Written {
+            rows: rows.written.as_ptr(),
+            masks: rows.masks.as_ptr(),
+            count: rows.written.len() as u32,
+            freed: freed_at,
+            freed_count,
+            whole,
+        };
+    }
+    state.log_overflows += overflows;
+    state.kept = true;
+
+    for (table, store) in state.stores.iter().enumerate() {
+        out.blocks[table + 1] = store.block();
+        out.rows[table + 1] = store.rows();
+    }
+    frame.scene = out;
+    frame.stage_end(Stage::Log, started);
+}
 
 /// `scene_create` (class A1): a new scene of `kind`. Returns its handle, 0 when refused.
+///
+/// Not built in the proof: a core holds one scene, the tables above, and this always answers 0.
 pub fn create_scene(_state: &mut SceneState, _kind: u32) -> u32 {
     0
 }
 
 /// `surface_create` (class A1): a new surface of `kind`. Returns its handle, 0 when refused.
+///
+/// Not built in the proof (the surface is the device's, tasks P7a and P7b): this always answers 0.
 pub fn create_surface(_state: &mut SceneState, _kind: u32) -> u32 {
     0
 }
 
-/// `table_column_ptr` (class A0): the base address of `column` of `table`, or null for one that does not exist. The
-/// host reads it again after any call that can grow memory.
-pub fn column_ptr(_state: &mut SceneState, _table: u32, _column: u32) -> *mut u8 {
-    core::ptr::null_mut()
+/// `table_column_ptr` (class A0): the base address of `column` of `table`, or null for one that does not exist and
+/// before the table has a row. The host reads it again after any call that can grow memory.
+pub fn column_ptr(state: &mut SceneState, table: u32, column: u32) -> *mut u8 {
+    match state.stores.get((table as usize).wrapping_sub(1)) {
+        Some(store) => store.column(column as usize),
+        None => ptr::null_mut(),
+    }
 }
 
 /// `table_capacity` (class A0, R38): the rows reserved for `table`, which is how many rows each of its columns holds
 /// at the address [`column_ptr`] gives; 0 for a table that does not exist, and before the first `frame_begin`. A list
 /// answers the rows it was sized for (R44: view inputs `views × vis_slots`, pass ranges `ranges`, casters and moved
 /// `casters`, instances `instances`). The host reads it again after any call that can grow memory.
-pub fn capacity(_state: &SceneState, _table: u32) -> u32 {
-    0
+pub fn capacity(state: &SceneState, table: u32) -> u32 {
+    state
+        .stores
+        .get((table as usize).wrapping_sub(1))
+        .map_or(0, Store::rows)
 }
 
-/// `table_alloc_batch` (class A1): fills `out` with fresh handles of `table` (the host's pool refill). Returns how
-/// many it wrote.
-pub fn alloc_batch(_state: &mut SceneState, _table: u32, _out: &mut [u32]) -> u32 {
-    0
+/// The row table `table` (1 to 5) and its `gen` column.
+fn row_table(state: &mut SceneState, table: u32) -> Option<(&mut RowTable, &mut [u16])> {
+    let at = (table as usize).wrapping_sub(1);
+    let rows = state.rows.get_mut(at)?;
+    // SAFETY: `gen` is a `u16` column, this is its only slice, and the host does not write inside a call.
+    let gens = unsafe { state.stores[at].slice::<u16>(GEN) };
+    Some((rows, gens))
 }
 
-/// `table_try_alloc` (class A0): one handle of `table` from the rows already reserved, or 0 when they are used up.
-/// Never grows memory (R7).
-pub fn try_alloc(_state: &mut SceneState, _table: u32) -> u32 {
-    0
+/// `table_alloc_batch` (class A1): fills `out` with fresh handles of `table` (the host's pool refill), from the rows
+/// already reserved. Returns how many it wrote: fewer than `out` holds when the reserved rows ran out, which is not a
+/// refused create. It never grows the table: `frame_begin` and [`reserve_rows`] do.
+pub fn alloc_batch(state: &mut SceneState, table: u32, out: &mut [u32]) -> u32 {
+    let Some((rows, gens)) = row_table(state, table) else {
+        return 0;
+    };
+    let mut written = 0;
+    for slot in out.iter_mut() {
+        let handle = rows.handles.alloc(gens);
+        if handle == 0 {
+            break;
+        }
+        *slot = handle;
+        written += 1;
+    }
+    written
 }
 
-/// `table_free` (class A0): queues `handle` of `table` to be freed. Applied at the start of the next frame.
-pub fn free(_state: &mut SceneState, _table: u32, _handle: u32) {}
-
-/// `scene_reserve` (class A1): grows `table` to at least `rows` ahead of a load.
-pub fn reserve_rows(_state: &mut SceneState, _table: u32, _rows: u32) -> Status {
-    Status::NotImplemented
+/// `table_try_alloc` (class A0): one handle of `table` from the rows already reserved, or 0 when they are used up,
+/// which is counted as a refused create (`Diagnostics.create_refused`). Never grows memory (R7).
+pub fn try_alloc(state: &mut SceneState, table: u32) -> u32 {
+    let handle = match row_table(state, table) {
+        Some((rows, gens)) => rows.handles.alloc(gens),
+        None => return 0,
+    };
+    if handle == 0 {
+        state.create_refused += 1;
+    }
+    handle
 }
 
-/// `log_ptr` (class A0): the address of `table`'s log of written rows (`u32 count, u32 rows[]`), or null.
-pub fn log_ptr(_state: &mut SceneState, _table: u32) -> *mut u8 {
-    core::ptr::null_mut()
+/// `table_free` (class A0): queues `handle` of `table` to be freed. Applied at the start of the next `plan` (R41):
+/// until then the row is as it was, and its handle still names it. A stale handle, or one already freed, queues
+/// nothing and is counted (`Diagnostics.stale_writes`).
+pub fn free(state: &mut SceneState, table: u32, handle: u32) {
+    let queued = match row_table(state, table) {
+        Some((rows, gens)) => rows.handles.queue_free(handle, gens),
+        None => return,
+    };
+    if !queued {
+        state.stale_writes += 1;
+    }
+}
+
+/// `table_stale` (class A0): the host skipped `count` writes through stale handles of row table `table` (a handle
+/// whose generation is not its row's `gen`). The host's writer makes the check and skips the write; this is how the
+/// core counts it (`Diagnostics.stale_writes`, `api-and-models.md` section 3.2). Nothing for a table without handles.
+pub fn stale(state: &mut SceneState, table: u32, count: u32) {
+    if (1..=ROW_TABLES as u32).contains(&table) {
+        state.stale_writes = state.stale_writes.saturating_add(count);
+    }
+}
+
+/// `scene_reserve` (class A1): grows `table` to at least `rows` ahead of a load. The stages size their own scratch in
+/// `frame_begin`, so the host passes capacities no smaller than a table's reserved rows from then on.
+pub fn reserve_rows(state: &mut SceneState, table: u32, rows: u32) -> Status {
+    let at = (table as usize).wrapping_sub(1);
+    let Some(store) = state.stores.get_mut(at) else {
+        return Status::BadArgument;
+    };
+    match store.grow(rows) {
+        Ok(moved) => state.grow_count += u32::from(moved),
+        Err(status) => return status,
+    }
+    if at < ROW_TABLES {
+        return reserve_row_table(state, at, None);
+    }
+    Status::Ok
+}
+
+/// `log_ptr` (class A0): the address of `table`'s log of written rows (`u32 count, u32 rows[]`), or null for a table
+/// that has no log (any but 1 to 5) and before the table has a row. The log holds `Capacities.log_rows` rows, the
+/// largest a `frame_begin` was given.
+pub fn log_ptr(state: &mut SceneState, table: u32) -> *mut u8 {
+    match state.rows.get((table as usize).wrapping_sub(1)) {
+        Some(rows) => rows.log.ptr(),
+        None => ptr::null_mut(),
+    }
 }
