@@ -18,7 +18,8 @@
  *    (below). On `Ok` the core has cleared each layer the decision clears and drawn its still (or all) casters; the
  *    cache skips Babylon's clears, and the expander holds every batch the core drew whole (`claimCascades`), so
  *    Babylon's task draws only the rest: still casters, then (saving, restoring) movers, where the core's movers count
- *    with Babylon's. Seam 1 (a pass after the task) runs `execute_seam(1)`: the core's movers over what the layers hold.
+ *    with Babylon's. Seam 1 (a pass after the task) runs `execute_seam(1)`: the core's movers over what the layers hold;
+ *    in a frame whose core lists no mover it is not run at all, so Babylon's encoders are not flushed there.
  *
  * **The fallback rule, decided in one place** ({@link CoreCascades.before}): seam 0 runs only when this feed wrote the
  * frame's rows for this engine frame and this generator, the core planned the frame (not refused, no list cut short),
@@ -112,6 +113,8 @@ interface Written {
   /** The pass rows of the moving casters, whose instances `apply` reads. */
   readonly moving: number[];
   planned: boolean;
+  /** Whether the core listed a moving caster to draw: without one, seam 1 has nothing to draw and is not run. */
+  movers: boolean;
 }
 
 /** A Babylon `Texture`'s GPU texture, as `clusterShadows.ts` reads a map's (Babylon 9.32 internals). */
@@ -286,7 +289,7 @@ export class CoreCascades implements CascadeFeed {
     const frame = this.source.engine.frameId;
     const moving: number[] = [];
     for (let p = 0; p < this.passWhich.length; p++) if (this.passWhich[p] === PASS_WHICH_MOVING) moving.push(this.firstPass + p);
-    this.written = { frame, frameOf: target.frame, decisions: [...target.frame.decisions], map, moving, planned: false };
+    this.written = { frame, frameOf: target.frame, decisions: [...target.frame.decisions], map, moving, planned: false, movers: false };
   }
 
   apply(host: CoreHost, summary: PlanResult): void {
@@ -308,9 +311,11 @@ export class CoreCascades implements CascadeFeed {
     const ranges = host.batchRanges(), streams = host.instanceStreams();
     const { pass, batch, first, count } = ranges.columns;
     const world = streams.columns.instWorld;
+    let drawsMovers = false;
     for (let r = 0; r < ranges.count; r++) {
       const p = pass[r]!;
       if (p !== castersPass && !w.moving.includes(p)) continue;
+      if (p !== castersPass && count[r]! > 0) drawsMovers = true; // seam 1 draws it, whatever its key
       const key = meshes.batchKey(batch[r]!);
       if (!key) continue;
       if (p === castersPass) {
@@ -325,6 +330,7 @@ export class CoreCascades implements CascadeFeed {
         for (let a = 0; a < 6; a++) movers.push(box[a]!);
       }
     }
+    w.movers = drawsMovers;
     w.planned = true;
   }
 
@@ -373,10 +379,14 @@ export class CoreCascades implements CascadeFeed {
     return true;
   }
 
-  /** Seam 1, after Babylon's shadow task: the core's movers over the layers, in a frame seam 0 drew. */
+  /**
+   * Seam 1, after Babylon's shadow task: the core's movers over the layers, in a frame seam 0 drew. Run only when the
+   * core listed a moving caster: a seam flushes Babylon's encoders, and the pass after a flush costs the GPU about
+   * 0.3 ms more (check 2, a seam that flushes and draws nothing), which a seam with nothing to draw would pay for no draw.
+   */
   after(): void {
-    const host = this.host;
-    if (host && this.drewAt === this.source.engine.frameId) {
+    const host = this.host, frame = this.source.engine.frameId, w = this.written;
+    if (host && this.drewAt === frame && w && w.frame === frame && w.movers) {
       const status = runSeam(this.source.engine, () => host.executeSeam(SEAM_CASCADES_AFTER));
       if (status !== STATUS_OK && !this.warned) {
         this.warned = true;
