@@ -64,13 +64,16 @@ const GEN: usize = 1;
 
 const _: () = assert!(FAMILY.tables.len() == TABLES);
 const _: () = assert!(Drawable::dirty.index() == DIRTY && Drawable::gen.index() == GEN);
-const _: () = {
-    let mut i = 0;
-    while i < TABLES {
-        assert!(FAMILY.tables[i].id as usize == i + 1);
-        assert!(FAMILY.tables[i].columns.len() <= storage::MAX_COLUMNS);
-        i += 1;
+
+/// Every dirty group of each row table, by id minus one.
+const ALL_GROUPS: [u8; ROW_TABLES] = {
+    let mut all = [0; ROW_TABLES];
+    let mut table = 0;
+    while table < ROW_TABLES {
+        all[table] = ((1u32 << FAMILY.tables[table].groups.len()) - 1) as u8;
+        table += 1;
     }
+    all
 };
 
 /// The mask bit of the dirty group a write of `world` sets.
@@ -120,7 +123,7 @@ impl RowTable {
             written: Vec::new(),
             masks: Vec::new(),
             whole: false,
-            all: ((1u32 << FAMILY.tables[table].groups.len()) - 1) as u8,
+            all: ALL_GROUPS[table],
         }
     }
 
@@ -263,10 +266,13 @@ macro_rules! accessor {
         let reserved = $out.rows[$id];
         let mut bases = [ptr::null_mut::<u8>(); $table::COLUMNS];
         if reserved != 0 {
-            // SAFETY: the scene published this block for `reserved` rows of the table, laid out by the layout rule.
-            let whole = unsafe { $table::from_block($out.blocks[$id], reserved) };
+            // The layout rule from the scene's table of numbers, not `from_block`: that reads the table's descriptor
+            // at run time, which keeps every column's name and documentation in the module.
+            let layout = &storage::LAYOUTS[$id - 1];
             for (column, base) in bases.iter_mut().enumerate() {
-                *base = whole.ptr_at(column);
+                // SAFETY: the scene published this block for `reserved` rows of the table, so the column's offset
+                // by the layout rule is inside it.
+                *base = unsafe { $out.blocks[$id].add(layout.offset(column, reserved) as usize) };
             }
         }
         // SAFETY: each address holds at least `reserved` rows of its column, and `$rows` is no more.

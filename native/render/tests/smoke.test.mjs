@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const wasmDir = new URL("../../../src/engine/render/core/wasm/", import.meta.url);
 // The boundary's layouts as the TypeScript side has them (render-abi-gen's output; Node strips its types).
-const { ABI_VERSION, CAPACITIES, CORE_CONFIG, FRAME_FLAGS, FRAME_SETTINGS, PLAN_FLAGS, PLAN_SUMMARY, TABLES, WIRE_HEADER } = await import(new URL("../abi.generated.ts", wasmDir).href);
+const { ABI_VERSION, CAPACITIES, CORE_CONFIG, DIAGNOSTICS, DRAWABLE, EXPORT_CLASS, FRAME_FLAGS, FRAME_SETTINGS, MAY_GROW, PLAN_FLAGS, PLAN_SUMMARY, RING_HEADER, TABLES, WIRE_HEADER, makeViews } = await import(new URL("../abi.generated.ts", wasmDir).href);
 const glue = await import(new URL("myco_render.js", wasmDir).href);
 const bytes = readFileSync(fileURLToPath(new URL("myco_render.wasm", wasmDir)));
 const recorded = JSON.parse(readFileSync(fileURLToPath(new URL("hash.json", wasmDir)), "utf8"));
@@ -24,7 +24,10 @@ const wasm = glue.initSync({ module: bytes });
 /** render-abi's status codes (`Status`). */
 const Status = { Ok: 0, NotImplemented: 1, NotInitialised: 2, AlreadyInitialised: 3, BadArgument: 4, MemoryRefused: 5, NoDevice: 6, Device: 7 };
 
-/** The plain exports of section 5.1 (`device_attach_native` is the native host's, section 5.3), `args_ptr`, and `table_capacity` (ruling R38). */
+/**
+ * The plain exports of section 5.1 (`device_attach_native` is the native host's, section 5.3), `args_ptr`,
+ * `table_capacity` (ruling R38) and `table_stale` (task P3).
+ */
 const PLAIN_EXPORTS = [
   "abi_version",
   "core_init",
@@ -35,6 +38,7 @@ const PLAIN_EXPORTS = [
   "table_alloc_batch",
   "table_try_alloc",
   "table_free",
+  "table_stale",
   "scene_reserve",
   "log_ptr",
   "frame_begin",
@@ -98,14 +102,18 @@ function writeConfig({ resultRingBytes = 0, errorRingBytes = 0, initialArenaByte
   return [config, CORE_CONFIG.stride];
 }
 
-/** Writes the two records `frame_begin` reads into the argument block and returns their addresses. */
-function writeFrameRecords({ frame, arenaBytes, flags = 0 }) {
+/**
+ * Writes the two records `frame_begin` reads into the argument block and returns their addresses. `rows` gives
+ * other capacities by field name (`drawables`, `logRows`, ...).
+ */
+function writeFrameRecords({ frame, arenaBytes, flags = 0, rows = {} }) {
   const capacities = wasm.args_ptr();
   // FrameSettings holds f64 fields: it starts on an 8-byte boundary.
   const settings = capacities + Math.ceil(CAPACITIES.stride / 8) * 8;
   writeHeader(CAPACITIES, capacities);
   writeHeader(FRAME_SETTINGS, settings);
   view().setUint32(capacities + CAPACITIES.fields.arenaBytes.offset, arenaBytes, true);
+  for (const [name, count] of Object.entries(rows)) view().setUint32(capacities + CAPACITIES.fields[name].offset, count, true);
   view().setUint32(settings + FRAME_SETTINGS.fields.frame.offset, frame, true);
   view().setUint32(settings + FRAME_SETTINGS.fields.flags.offset, flags, true);
   return [capacities, settings];
@@ -257,6 +265,126 @@ test("core_init with a length of 0 takes the defaults: the record with every fie
   wasm.core_dispose();
   // whatever the address: no byte is read
   assert.equal(wasm.core_init(wasm.args_ptr(), 0), Status.Ok);
+  wasm.core_dispose();
+  assert.equal(view().getUint32(wasm.panic_ptr(), true), 0, "no panic was recorded");
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The scene store through the raw exports (task P3): the tables' memory, handles, the log, `prev_world`, the rings and
+// the diagnostics record. The rules themselves are tested in render-core (`tests/scene*.rs`, `tests/results.rs`); here
+// the built module answers the same through the addresses a host reads.
+
+test("the generated export list is the module's: every export has a class, and MAY_GROW names real exports", () => {
+  const listed = Object.keys(EXPORT_CLASS).sort();
+  assert.deepEqual(listed, [...PLAIN_EXPORTS, ...GLUE_EXPORTS].sort());
+  for (const name of MAY_GROW) assert.notEqual(EXPORT_CLASS[name], "A0", name);
+  assert.deepEqual([...MAY_GROW].sort(), listed.filter((name) => EXPORT_CLASS[name] !== "A0"));
+  // the calls of a frame
+  assert.ok(MAY_GROW.includes("frame_begin") && MAY_GROW.includes("execute") && !MAY_GROW.includes("plan"));
+});
+
+/** The views of one table over the module's memory as it is now. */
+function tableViews(table) {
+  const ptr = table.columns.map((_, column) => wasm.table_column_ptr(table.id, column));
+  return makeViews(wasm.memory, table, { ptr, capacity: wasm.table_capacity(table.id) });
+}
+
+/** The diagnostics record, read into the frame arena: a reader of its `u32` fields by name. */
+function readDiagnostics() {
+  const at = wasm.arena_ptr();
+  assert.equal(wasm.diagnostics(at, DIAGNOSTICS.stride), DIAGNOSTICS.stride);
+  assert.equal(view().getUint16(at + WIRE_HEADER.opcode, true), DIAGNOSTICS.opcode);
+  return (name, lane = 0) => view().getUint32(at + DIAGNOSTICS.fields[name].offset + lane * 4, true);
+}
+
+const SCENE_ROWS = { drawables: 64, batches: 8, meshes: 8, submeshes: 8, materials: 8, views: 2, passes: 4, cascades: 4, visSlots: 32, instances: 128, ranges: 16, casters: 24, logRows: 16 };
+
+test("frame_begin reserves every table at its capacity, and the columns are where the layout rule puts them", () => {
+  assert.equal(wasm.core_init(...writeConfig({ resultRingBytes: 4096, errorRingBytes: 1024 })), Status.Ok);
+  assert.equal(wasm.results_ptr(), 0, "no ring before the first frame_begin");
+  const [capacities, settings] = writeFrameRecords({ frame: 1, arenaBytes: 65536, rows: SCENE_ROWS });
+  assert.equal(wasm.frame_begin(capacities, settings), Status.Ok);
+  // by table id: R44 for the lists
+  const rows = [0, 64, 8, 8, 8, 8, 2 * 32, 2, 4, 4, 16, 24, 24, 128];
+  for (const table of TABLES) {
+    assert.equal(wasm.table_capacity(table.id), rows[table.id], table.name);
+    // makeViews checks each address against the column's alignment and the memory's size
+    const views = tableViews(table);
+    for (const column of table.columns) assert.equal(views[column.name].length, rows[table.id] * column.lanes, `${table.name}.${column.name}`);
+    assert.equal(wasm.table_column_ptr(table.id, table.columns.length), 0, `${table.name}: no column past the last`);
+    assert.equal(wasm.log_ptr(table.id) !== 0, table.id <= 5, `${table.name}: a log for a row table only`);
+  }
+  // the rings: the header is in bytes
+  for (const [ring, bytes] of [[wasm.results_ptr(), 4096], [wasm.errors_ptr(), 1024]]) {
+    assert.notEqual(ring, 0);
+    assert.equal(view().getUint16(ring + WIRE_HEADER.opcode, true), RING_HEADER.opcode);
+    assert.equal(view().getUint32(ring + RING_HEADER.fields.capacity.offset, true), bytes);
+    assert.equal(view().getUint32(ring + RING_HEADER.fields.head.offset, true), view().getUint32(ring + RING_HEADER.fields.tail.offset, true));
+  }
+  wasm.plan();
+});
+
+test("handles, the log and prev_world through the exports", () => {
+  const before = memoryBytes();
+  // a pool refill: handles as u32 in the frame arena
+  const pool = wasm.arena_ptr();
+  assert.equal(wasm.table_alloc_batch(DRAWABLE.id, 4, pool), 4);
+  const handles = [...new Uint32Array(wasm.memory.buffer, pool, 4)];
+  assert.deepEqual(handles, [1, 2, 3, 4], "rows 1 to 4 at generation 0: row 0 is the null handle's");
+  assert.equal(wasm.table_try_alloc(DRAWABLE.id), 5);
+
+  // the writer's protocol (R40): the value in place, the group's bit, the row in the log when the byte was zero
+  const drawables = tableViews(DRAWABLE);
+  const log = new Uint32Array(wasm.memory.buffer, wasm.log_ptr(DRAWABLE.id), 1 + SCENE_ROWS.logRows);
+  const writeWorld = (row, value) => {
+    drawables.world.fill(value, row * 16, row * 16 + 16);
+    const old = drawables.dirty[row];
+    drawables.dirty[row] = old | DRAWABLE.groups.TRANSFORM;
+    if (old === 0) log[1 + log[0]++] = row;
+  };
+  writeWorld(1, 1.5);
+  writeWorld(2, 2.5);
+  writeWorld(1, 1.75);
+  assert.equal(log[0], 2, "a row is in the log once");
+  wasm.plan();
+  assert.equal(log[0], 0, "plan emptied the log");
+  assert.equal(drawables.dirty[1], 0);
+  assert.equal(drawables.prevWorld[16], 1.75, "a row written for the first time: prev_world = world");
+  assert.equal(readDiagnostics()("rowsLive", DRAWABLE.id), 2);
+
+  // the next frame: prev_world is the frame before's world, taken before this frame's write
+  const [capacities, settings] = writeFrameRecords({ frame: 2, arenaBytes: 65536, rows: SCENE_ROWS });
+  assert.equal(wasm.frame_begin(capacities, settings), Status.Ok);
+  assert.equal(memoryBytes(), before, "a frame at the same capacities grew the memory");
+  writeWorld(1, 9);
+  wasm.table_free(DRAWABLE.id, handles[1]);
+  wasm.plan();
+  assert.equal(drawables.world[16], 9);
+  assert.equal(drawables.prevWorld[16], 1.75);
+  // the free took effect at plan: the generation is bumped and the row is zero
+  assert.equal(drawables.gen[2], 1);
+  assert.equal(drawables.world[32], 0);
+  // a free through the stale handle, and the writes the host's writer skipped, are counted
+  wasm.table_free(DRAWABLE.id, handles[1]);
+  wasm.table_stale(DRAWABLE.id, 2);
+  const diagnostics = readDiagnostics();
+  assert.equal(diagnostics("staleWrites"), 3);
+  assert.equal(diagnostics("rowsLive", DRAWABLE.id), 1);
+  assert.equal(diagnostics("logOverflows"), 0);
+  assert.ok(diagnostics("memoryBytes") > 0 && diagnostics("memoryBytes") <= memoryBytes());
+  assert.equal(memoryBytes(), before);
+});
+
+test("scene_reserve grows a table, and a table_try_alloc past the reserve is refused and counted", () => {
+  assert.equal(wasm.scene_reserve(2, 4000), Status.Ok);
+  assert.equal(wasm.table_capacity(2), 4000);
+  assert.equal(wasm.scene_reserve(99, 1), Status.BadArgument);
+  // the material table has 8 rows: 7 objects
+  for (let i = 0; i < 7; i++) assert.notEqual(wasm.table_try_alloc(5), 0);
+  assert.equal(wasm.table_try_alloc(5), 0);
+  assert.equal(readDiagnostics()("createRefused"), 1);
+  wasm.results_ack(1);
+  wasm.errors_ack(1);
   wasm.core_dispose();
   assert.equal(view().getUint32(wasm.panic_ptr(), true), 0, "no panic was recorded");
 });

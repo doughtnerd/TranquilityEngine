@@ -1426,3 +1426,90 @@ export const TABLES = [
   MOVED,
   INSTANCE,
 ] as const;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The module's exports by allocation class (native/render/crates/render-abi/src/exports.rs; api-and-models.md
+// sections 4.4 and 5.1).
+
+/**
+ * Every export of the module and its allocation class: A0 never allocates; A1 may allocate; A2 may allocate and calls
+ * the device.
+ */
+export const EXPORT_CLASS = {
+  abi_version: "A0",
+  core_init: "A1",
+  device_attach_web: "A2",
+  scene_create: "A1",
+  surface_create: "A1",
+  table_column_ptr: "A0",
+  table_alloc_batch: "A1",
+  table_try_alloc: "A0",
+  table_free: "A0",
+  scene_reserve: "A1",
+  log_ptr: "A0",
+  frame_begin: "A1",
+  plan_views: "A0",
+  plan: "A0",
+  arena_ptr: "A0",
+  execute: "A2",
+  execute_seam: "A2",
+  packet_pack: "A0",
+  packet_apply: "A1",
+  results_ptr: "A0",
+  results_ack: "A0",
+  errors_ptr: "A0",
+  errors_ack: "A0",
+  panic_ptr: "A0",
+  asset_declare: "A1",
+  mesh_alloc: "A1",
+  mesh_commit: "A2",
+  texture_alloc: "A2",
+  texture_write: "A2",
+  texture_import: "A2",
+  shader_register: "A1",
+  shader_layout: "A0",
+  pipeline_request: "A1",
+  pipeline_stats: "A0",
+  query_ray: "A0",
+  query_bounds: "A0",
+  query_rect: "A0",
+  query_probe_ray_down: "A0",
+  diagnostics: "A0",
+  core_dispose: "A1",
+  args_ptr: "A0",
+  table_capacity: "A0",
+  table_stale: "A0",
+  seam_texture_import: "A2",
+  source_hash: "A1",
+} as const;
+
+/** The name of an export of the module. */
+export type ExportName = keyof typeof EXPORT_CLASS;
+
+/**
+ * The exports that may grow the module's memory (classes A1 and A2; ruling R2): a typed-array view made before one of
+ * these calls may be detached after it, so the host makes its views again after each.
+ */
+export const MAY_GROW = [
+  "core_init",
+  "device_attach_web",
+  "scene_create",
+  "surface_create",
+  "table_alloc_batch",
+  "scene_reserve",
+  "frame_begin",
+  "execute",
+  "execute_seam",
+  "packet_apply",
+  "asset_declare",
+  "mesh_alloc",
+  "mesh_commit",
+  "texture_alloc",
+  "texture_write",
+  "texture_import",
+  "shader_register",
+  "pipeline_request",
+  "core_dispose",
+  "seam_texture_import",
+  "source_hash",
+] as const satisfies readonly ExportName[];

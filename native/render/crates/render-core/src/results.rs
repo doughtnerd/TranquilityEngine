@@ -45,6 +45,21 @@ pub const ERROR_RING_BYTES: u32 = 16 * 1024;
 /// The smallest ring: room for the largest record several times over.
 const SMALLEST_RING_BYTES: u32 = 256;
 
+/// How many records the family has.
+const RECORDS: usize = FAMILY.records.len();
+
+/// Every record's opcode and stride. A table of numbers made at compile time: reading [`FAMILY`] at run time would
+/// keep every field's name and documentation in the module.
+const STRIDES: [(u16, u32); RECORDS] = {
+    let mut strides = [(0, 0); RECORDS];
+    let mut i = 0;
+    while i < RECORDS {
+        strides[i] = (FAMILY.records[i].opcode, FAMILY.records[i].stride);
+        i += 1;
+    }
+    strides
+};
+
 /// One ring: the header and the data in one block.
 #[derive(Debug)]
 struct Ring {
@@ -152,11 +167,10 @@ impl Ring {
                 self.tail = 0;
                 continue;
             }
-            let Some(stride) = FAMILY
-                .records
+            let Some(stride) = STRIDES
                 .iter()
-                .find(|record| record.opcode == opcode)
-                .map(|record| record.stride)
+                .find(|record| record.0 == opcode)
+                .map(|record| record.1)
             else {
                 // not a record of this family: the ring's contents are not the core's any more, so it starts anew
                 self.head = 0;

@@ -17,10 +17,103 @@ const BLOCK_ALIGN: usize = 64;
 /// The most columns a table has (`myco-wire`'s own limit, which its macro checks).
 pub const MAX_COLUMNS: usize = 32;
 
+/// How many tables the family has.
+const TABLES: usize = FAMILY.tables.len();
+
+/// The numbers of one table's layout: what the layout rule needs and nothing else.
+///
+/// The stores read these, not [`FAMILY`], at run time: a descriptor read at run time keeps every column's name and
+/// documentation in the module (about 38 KB of it), and a table of numbers made at compile time does not.
+#[derive(Clone, Copy, Debug)]
+pub struct TableLayout {
+    /// How many columns, a row table's hidden ones included.
+    pub columns: u8,
+    /// A row's bytes in each column.
+    strides: [u16; MAX_COLUMNS],
+    /// The multiple of bytes each column's base is at.
+    aligns: [u8; MAX_COLUMNS],
+}
+
+impl TableLayout {
+    /// Where column `column` starts, in bytes from the start of the block, for `rows` rows: the layout rule
+    /// (`TableDesc::column_offset`).
+    pub const fn offset(&self, column: usize, rows: u32) -> u64 {
+        let mut at = 0u64;
+        let mut i = 0;
+        while i <= column {
+            at = at.div_ceil(self.aligns[i] as u64) * self.aligns[i] as u64;
+            if i == column {
+                break;
+            }
+            at += rows as u64 * self.strides[i] as u64;
+            i += 1;
+        }
+        at
+    }
+
+    /// The block's bytes for `rows` rows: the end of the last column.
+    pub const fn bytes(&self, rows: u32) -> u64 {
+        if self.columns == 0 {
+            return 0;
+        }
+        let last = self.columns as usize - 1;
+        self.offset(last, rows) + rows as u64 * self.strides[last] as u64
+    }
+}
+
+/// Every table's layout, by id minus one.
+pub const LAYOUTS: [TableLayout; TABLES] = {
+    let mut layouts = [TableLayout {
+        columns: 0,
+        strides: [0; MAX_COLUMNS],
+        aligns: [1; MAX_COLUMNS],
+    }; TABLES];
+    let mut table = 0;
+    while table < TABLES {
+        let desc = &FAMILY.tables[table];
+        assert!(desc.id as usize == table + 1);
+        assert!(desc.columns.len() <= MAX_COLUMNS);
+        assert!(desc.block_align() as usize <= BLOCK_ALIGN);
+        layouts[table].columns = desc.columns.len() as u8;
+        let mut column = 0;
+        while column < desc.columns.len() {
+            assert!(desc.columns[column].stride() <= u16::MAX as u32);
+            assert!(desc.columns[column].base_align() <= u8::MAX as u32);
+            layouts[table].strides[column] = desc.columns[column].stride() as u16;
+            layouts[table].aligns[column] = desc.columns[column].base_align() as u8;
+            column += 1;
+        }
+        table += 1;
+    }
+    layouts
+};
+
+// The table of numbers follows the layout rule: the same offsets as the descriptors, checked when this compiles.
+const _: () = {
+    let rows = [1u32, 7, 1000, 4_194_304];
+    let mut table = 0;
+    while table < TABLES {
+        let desc = &FAMILY.tables[table];
+        let mut at = 0;
+        while at < rows.len() {
+            let mut column = 0;
+            while column < desc.columns.len() {
+                assert!(
+                    LAYOUTS[table].offset(column, rows[at]) == desc.column_offset(column, rows[at])
+                );
+                column += 1;
+            }
+            assert!(LAYOUTS[table].bytes(rows[at]) == desc.block_bytes(rows[at]));
+            at += 1;
+        }
+        table += 1;
+    }
+};
+
 /// One table's block.
 #[derive(Debug)]
 pub struct Store {
-    /// The table's index in [`FAMILY`]'s tables: its id minus one.
+    /// The table's index in [`LAYOUTS`]: its id minus one.
     table: usize,
     block: *mut u8,
     bytes: usize,
@@ -44,13 +137,13 @@ impl Store {
     /// How many columns the table has, a row table's hidden ones included.
     #[inline]
     pub fn columns(&self) -> usize {
-        FAMILY.tables[self.table].columns.len()
+        LAYOUTS[self.table].columns as usize
     }
 
     /// A row's bytes in column `column`.
     #[inline]
     pub fn stride(&self, column: usize) -> usize {
-        FAMILY.tables[self.table].columns[column].stride() as usize
+        LAYOUTS[self.table].strides[column] as usize
     }
 
     /// The rows reserved: how many each column holds.
@@ -104,26 +197,26 @@ impl Store {
         if rows <= self.rows {
             return Ok(false);
         }
-        let desc = &FAMILY.tables[self.table];
-        let Ok(bytes) = usize::try_from(desc.block_bytes(rows)) else {
+        let layout = &LAYOUTS[self.table];
+        let columns = layout.columns as usize;
+        let Ok(bytes) = usize::try_from(layout.bytes(rows)) else {
             return Err(Status::MemoryRefused);
         };
         // the offsets are `u32`: a block the host could not address is refused like one the allocator has no room for
         if bytes > u32::MAX as usize {
             return Err(Status::MemoryRefused);
         }
-        let Ok(layout) = Layout::from_size_align(bytes, BLOCK_ALIGN) else {
+        let Ok(block_layout) = Layout::from_size_align(bytes, BLOCK_ALIGN) else {
             return Err(Status::MemoryRefused);
         };
-        debug_assert!(desc.block_align() as usize <= BLOCK_ALIGN);
         // SAFETY: `bytes` is not zero: `rows` is at least 1 and every table has a column.
-        let block = unsafe { alloc_zeroed(layout) };
+        let block = unsafe { alloc_zeroed(block_layout) };
         if block.is_null() {
             return Err(Status::MemoryRefused);
         }
         let mut offsets = [0u32; MAX_COLUMNS];
-        for (column, offset) in offsets.iter_mut().enumerate().take(desc.columns.len()) {
-            *offset = desc.column_offset(column, rows) as u32;
+        for (column, offset) in offsets.iter_mut().enumerate().take(columns) {
+            *offset = layout.offset(column, rows) as u32;
             if !self.block.is_null() {
                 // SAFETY: both ranges are inside their blocks (the layout rule, for each block's row count), and the
                 // blocks are different allocations.
@@ -131,7 +224,7 @@ impl Store {
                     ptr::copy_nonoverlapping(
                         self.block.add(self.offsets[column] as usize),
                         block.add(*offset as usize),
-                        self.rows as usize * desc.columns[column].stride() as usize,
+                        self.rows as usize * layout.strides[column] as usize,
                     );
                 }
             }
