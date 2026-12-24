@@ -368,6 +368,26 @@ impl Host {
         )
     }
 
+    /// Entry `at` of `inst_from` (layout revision 4).
+    pub fn inst_from(&mut self, at: u32) -> u32 {
+        common::read(
+            &mut self.core,
+            INSTANCES,
+            Instance::inst_from.index(),
+            at as usize,
+        )
+    }
+
+    /// Entry `at` of `inst_run` (layout revision 4).
+    pub fn inst_run(&mut self, at: u32) -> u32 {
+        common::read(
+            &mut self.core,
+            INSTANCES,
+            Instance::inst_run.index(),
+            at as usize,
+        )
+    }
+
     /// Writes `value` over entry `at` of the world stream. The streams are the core's to write: a test marks an
     /// entry to see whether a later frame wrote it again.
     pub fn mark_world(&mut self, at: u32, value: [f32; 16]) {

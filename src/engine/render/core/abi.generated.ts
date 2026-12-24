@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0xb127c2e8;
+export const ABI_VERSION = 0x4be2b1e0;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -255,6 +255,12 @@ export const PASS_NAME_CASCADES_AFTER = 2;
 
 /** Revision 3. The texture a material row's `alpha_texture` names (1 and up) is the one imported into slot `IMPORT_SLOT_ALPHA_FIRST + alpha_texture - 1` (`seam_texture_import`). The slots below are for the maps the core draws into (`CascadeView.texture_slot`). */
 export const IMPORT_SLOT_ALPHA_FIRST = 64;
+
+/** Revision 4. `Instance.inst_from` of an instance last frame's range of the same pass row and batch row did not have. */
+export const INST_NEW = 4294967295;
+
+/** Revision 4. The bit of `Instance.inst_from` set when the instance's values may not be the ones it had in last frame's range; the other bits are its place there. */
+export const INST_WRITTEN = 2147483648;
 
 /** A camera view. */
 export const VIEW_KIND_CAMERA = 0;
@@ -1546,6 +1552,19 @@ export const INSTANCE = {
     { name: "instSt", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["upload"] },
     /** The drawable's row: the caster feed's map, and picking. */
     { name: "instRow", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["feed", "pick"] },
+    /**
+     * Revision 4 (appended). Written for the entries of a range flagged `changed` only: where the instance was
+     * in last frame's range of the same pass row and batch row (counted from that range's first entry), with
+     * [`INST_WRITTEN`] set when its values may not be the ones it had there; [`INST_NEW`] for an instance that
+     * range did not have. What lets the adapter rewrite only what changed.
+     */
+    { name: "instFrom", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["feed"] },
+    /**
+     * Revision 4 (appended; written where `inst_from` is): for an instance whose values are the ones it had,
+     * the end (counted from its range's first entry, exclusive) of the run of such instances it is in whose
+     * `inst_from` values follow one another; for any other, its own place plus one.
+     */
+    { name: "instRun", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["feed"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -1554,9 +1573,11 @@ export const INSTANCE = {
     instFade: 2,
     instSt: 3,
     instRow: 4,
+    instFrom: 5,
+    instRun: 6,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 64000, 128000, 132000, 148000], bytes: 152000 },
+  check: { capacity: 1000, offsets: [0, 64000, 128000, 132000, 148000, 152000, 156000], bytes: 160000 },
 } as const;
 
 /** Every table, in declaration order; a table's id is its `id`, which `table_column_ptr` takes. */

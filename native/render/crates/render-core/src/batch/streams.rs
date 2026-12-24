@@ -15,9 +15,11 @@
 //! - [`shift_pieces`]: the same for the runs of a range ([`Piece`]), when its lists were made from last frame's: a
 //!   range with an edit keeps the runs between its edits, and only the instances put in are written.
 //!
+//! Then, for the adapter, [`carry`]: which entries of a changed range hold the values they had last frame.
+//!
 //! Nothing here computes: every value is copied, and the scalar and the SIMD build write the same bits.
 
-use render_abi::tables::batch_flags;
+use render_abi::tables::{batch_flags, INST_NEW, INST_WRITTEN};
 
 use super::{Placed, Range};
 
@@ -35,6 +37,66 @@ pub(super) struct Streams<'a> {
     pub fade: &'a mut [f32],
     pub st: &'a mut [[f32; 4]],
     pub row: &'a mut [u32],
+    /// What [`carry`] writes.
+    pub from: &'a mut [u32],
+    pub run: &'a mut [u32],
+}
+
+/// Writes `inst_from` and `inst_run` (layout revision 4) of the changed range that starts at entry `first`, whose
+/// instances are `now`, against last frame's range of the same pass row and batch row (`before`; empty when it had
+/// none). An instance of both (the same `sort_id` and drawable row, and copy) holds the values it had there unless
+/// its fade value is another, its row's bit of `dirty` is set (a row past the bits reads as set) or `rewritten` says
+/// the batch's row was written (its flags may say other streams). Both lists are in the ranges' order, so one merge
+/// of them finds every instance; then one walk from the end finds the runs. Only integers are compared or written:
+/// the scalar and the SIMD build write the same bits.
+pub(super) fn carry(
+    out: &mut Streams,
+    now: &[Placed],
+    before: &[Placed],
+    first: usize,
+    dirty: &[u32],
+    rewritten: bool,
+) {
+    let count = now.len();
+    let from = &mut out.from[first..first + count];
+    let mut was = 0;
+    for (to, instance) in from.iter_mut().zip(now) {
+        let key = (instance.sort_id, instance.row);
+        while was < before.len() && (before[was].sort_id, before[was].row) < key {
+            was += 1;
+        }
+        *to = match before.get(was) {
+            Some(had) if (had.sort_id, had.row) == key => {
+                let row = instance.row() as usize;
+                let moved = match dirty.get(row >> 5) {
+                    Some(word) => word >> (row & 31) & 1 != 0,
+                    None => true,
+                };
+                let at = was as u32;
+                was += 1;
+                if rewritten || moved || had.fade != instance.fade {
+                    at | INST_WRITTEN
+                } else {
+                    at
+                }
+            }
+            _ => INST_NEW,
+        };
+    }
+    // the runs, from the end: a kept instance whose next one is kept and was next to it ends where that one does
+    let run = &mut out.run[first..first + count];
+    let mut end = count as u32;
+    for at in (0..count).rev() {
+        let kept = from[at] & INST_WRITTEN == 0;
+        let joins = kept
+            && at + 1 < count
+            && from[at + 1] & INST_WRITTEN == 0
+            && from[at + 1] == from[at] + 1;
+        if !joins {
+            end = at as u32 + 1;
+        }
+        run[at] = end;
+    }
 }
 
 /// Writes the streams of the range that starts at entry `first`, whose instances are `placed`. `fade` and `st` are

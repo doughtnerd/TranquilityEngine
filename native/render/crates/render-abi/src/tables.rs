@@ -15,6 +15,10 @@
 //! `SEAM_CASCADES_*`, `PASS_NAME_CASCADES_*` and `IMPORT_SLOT_ALPHA_FIRST`; and the GPU-side structs of [`gpu`], which
 //! are the shader's and no part of the boundary's hash.
 //!
+//! **Revision 4** (proof task P5d) only adds `Instance.inst_from` and `Instance.inst_run` after the instance streams'
+//! last column, and the constants `INST_NEW` and `INST_WRITTEN`: which entries of a changed range are new to it and
+//! which hold the values they had, so the adapter rewrites only the others.
+//!
 //! **Row tables and lists** (R39). Tables 1 to 5 (drawable, batch, mesh, submesh, material) and 7 to 9 (view, pass,
 //! cascade view) are row tables: the hidden `dirty` and `gen` columns come first, so their declared columns count from
 //! 2. Tables 6 (view inputs), 10 (pass ranges), 11 (casters), 12 (moved) and 13 (instances) are lists, rewritten whole
@@ -353,6 +357,12 @@ pub mod seam {
 /// The first import slot of the alpha textures (revision 3): a material row's `alpha_texture` `t` (1 and up) is the
 /// texture imported into slot `IMPORT_SLOT_ALPHA_FIRST + t - 1`. `IMPORT_SLOT_ALPHA_FIRST` in `CONSTS`.
 pub const IMPORT_SLOT_ALPHA_FIRST: u32 = 64;
+
+/// `Instance.inst_from` of an instance last frame's range did not have (revision 4). `INST_NEW` in `CONSTS`.
+pub const INST_NEW: u32 = u32::MAX;
+/// The bit of `Instance.inst_from` set when the instance's values may not be the ones it had in last frame's range
+/// (revision 4); the other bits are its place there. `INST_WRITTEN` in `CONSTS`.
+pub const INST_WRITTEN: u32 = 1 << 31;
 
 /// The GPU-side structs of the cascade pass (`proof-layouts.md` section 6, revision 3): what the pass writes into
 /// uniform and storage buffers, laid out as `native/render/shaders/caster.wgsl` declares them. They never cross the
@@ -758,6 +768,15 @@ wire_columns! {
         hot   inst_st:    [f32; 4]  @ Core, loop(upload);
         /// The drawable's row: the caster feed's map, and picking.
         hot   inst_row:   u32       @ Core, loop(feed, pick);
+        /// Revision 4 (appended). Written for the entries of a range flagged `changed` only: where the instance was
+        /// in last frame's range of the same pass row and batch row (counted from that range's first entry), with
+        /// [`INST_WRITTEN`] set when its values may not be the ones it had there; [`INST_NEW`] for an instance that
+        /// range did not have. What lets the adapter rewrite only what changed.
+        hot   inst_from:  u32       @ Core, loop(feed);
+        /// Revision 4 (appended; written where `inst_from` is): for an instance whose values are the ones it had,
+        /// the end (counted from its range's first entry, exclusive) of the run of such instances it is in whose
+        /// `inst_from` values follow one another; for any other, its own place plus one.
+        hot   inst_run:   u32       @ Core, loop(feed);
     }
 }
 
@@ -1238,6 +1257,16 @@ pub const CONSTS: &[Const] = &[
         name: "IMPORT_SLOT_ALPHA_FIRST",
         value: IMPORT_SLOT_ALPHA_FIRST,
         doc: "Revision 3. The texture a material row's `alpha_texture` names (1 and up) is the one imported into slot `IMPORT_SLOT_ALPHA_FIRST + alpha_texture - 1` (`seam_texture_import`). The slots below are for the maps the core draws into (`CascadeView.texture_slot`).",
+    },
+    Const {
+        name: "INST_NEW",
+        value: INST_NEW,
+        doc: "Revision 4. `Instance.inst_from` of an instance last frame's range of the same pass row and batch row did not have.",
+    },
+    Const {
+        name: "INST_WRITTEN",
+        value: INST_WRITTEN,
+        doc: "Revision 4. The bit of `Instance.inst_from` set when the instance's values may not be the ones it had in last frame's range; the other bits are its place there.",
     },
     Const {
         name: "VIEW_KIND_CAMERA",

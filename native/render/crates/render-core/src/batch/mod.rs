@@ -56,6 +56,15 @@
 //! has `fade`, and `inst_st` vec4 0 of the row's `params` for a range whose batch has `lightmap`. `inst_fade` and
 //! `inst_st` are not written for any other range.
 //!
+//! **What the adapter may keep** (layout revision 4). For every entry of a range flagged `changed`, `inst_from` says
+//! where the instance was in last frame's range of the same pass row and batch row (counted from that range's
+//! first entry), with `INST_WRITTEN` set when its values may be others than it had there (its row's "dirty" bit
+//! below, another fade value, or a batch row written this frame), and `INST_NEW` when that range did not have it (or
+//! there was none, or the frame reads a table whole); `inst_run` says where the run of instances that hold their
+//! values, with `inst_from` values one after another, ends. Neither is written for a range that is not `changed`, nor
+//! for the casters stage's entries. An adapter that keeps one record an instance (the GPU's cull table) then rewrites
+//! only the entries new or written, and carries a run as one block, without reading the others.
+//!
 //! # `changed`, and what a frame that changes nothing costs
 //!
 //! A range's `changed` flag (table 10's `flags`) says that the adapter must upload it: it is clear only when last
@@ -173,6 +182,11 @@ const WRITE_ROWS: u16 = 0x4000;
 /// A scratch range's private flag: the range's entries are its pieces' (`BatchState::pieces`, made from last frame's
 /// lists): runs of last frame's entries, moved, and runs of new instances, written. Never published.
 const PIECES: u16 = 0x2000;
+/// A scratch range's private flag: its batch row was written this frame, so none of its entries is said to hold the
+/// values it had (`streams::carry`). Never published.
+const REWRITTEN: u16 = 0x1000;
+/// The private flags, which table 10 never holds.
+const PRIVATE: u16 = WRITE | WRITE_ROWS | PIECES | REWRITTEN;
 
 /// `counts`, by batch row, while a pass's instances are placed: the batch has no range (table 10 was full).
 const NO_RANGE: u32 = u32::MAX;
@@ -863,7 +877,12 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                 }
             }
             any_changed |= changed;
-            range.flags = write | if changed { range_flags::CHANGED } else { 0 };
+            let rewritten = if marked & BATCH_WRITTEN != 0 {
+                REWRITTEN
+            } else {
+                0
+            };
+            range.flags = write | rewritten | if changed { range_flags::CHANGED } else { 0 };
         }
         state.spans[pass].ranges = (range_count - first_range) as u32;
         state.spans[pass].instances = instance_count as u32 - span.first_instance;
@@ -887,7 +906,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         };
         for (at, range) in ranges[..range_count].iter().enumerate() {
             passes[at] = range.pass;
-            flags[at] = range.flags & !(WRITE | WRITE_ROWS | PIECES);
+            flags[at] = range.flags & !PRIVATE;
             batch[at] = range.batch;
             first[at] = range.first;
             count[at] = range.count;
@@ -912,6 +931,8 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                     fade: table.column_mut(Instance::inst_fade),
                     st: table.column_mut(Instance::inst_st),
                     row: table.column_mut(Instance::inst_row),
+                    from: table.column_mut(Instance::inst_from),
+                    run: table.column_mut(Instance::inst_run),
                 },
             )
         };
@@ -965,6 +986,34 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                     &state.dirty,
                 );
             }
+        }
+        // For the adapter: which entries of each changed range hold the values they had (revision 4). Last frame's
+        // ranges are in the same order, so one walk of them finds each one's.
+        let mut before = 0usize;
+        for range in &mut ranges[..range_count] {
+            let rewritten = range.flags & REWRITTEN != 0;
+            range.flags &= !REWRITTEN;
+            if range.flags & range_flags::CHANGED == 0 {
+                continue;
+            }
+            let key = (range.pass, range.batch);
+            while before < ranges_before.len()
+                && (ranges_before[before].pass, ranges_before[before].batch) < key
+            {
+                before += 1;
+            }
+            let had = match ranges_before.get(before) {
+                Some(was) if (was.pass, was.batch) == key => {
+                    let first = was.first as usize;
+                    placed_before
+                        .get(first..first + was.count as usize)
+                        .unwrap_or(&[])
+                }
+                _ => &[],
+            };
+            let first = range.first as usize;
+            let now = &placed[first..first + range.count as usize];
+            streams::carry(&mut out, now, had, first, &state.dirty, rewritten);
         }
     }
     frame.stage_end(Stage::Streams, started);
