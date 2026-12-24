@@ -318,8 +318,9 @@ export class VsmCasterFeed {
       }
       e.at = frame;
       if (!fed || !this.followCore(e, core!)) {
-        if (e.held) this.unhold(e);
+        const was = e.held;
         this.follow(e, frame);
+        if (was) console.log("HELD", frame, mesh.name, e.held === was, e.held?.count, e.casters.length, e.instances);
       }
       if (e.page) {
         this.pageCasters.push(e.page);
