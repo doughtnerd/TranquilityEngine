@@ -1,0 +1,33 @@
+# The seam proof's own module (spikes/render-core/seam/README.md): a throwaway. It draws a triangle through the render
+# core's real device interface (render-device) and its real wgpu backend (render-wgpu), which the product module has
+# no export for yet (`execute_seam` is task P7b's). Never shipped, never imported from src/.
+[package]
+name = "seam-proof"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+render-device = { path = "../../../../native/render/crates/render-device" }
+render-wgpu = { path = "../../../../native/render/crates/render-wgpu" }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+
+# Its own workspace, so the render core's workspace does not grow a member. What a workspace sets for the build is
+# not inherited through a path dependency, so the two entries below repeat native/render/Cargo.toml: keep them equal.
+[workspace]
+
+[patch.crates-io]
+wgpu = { git = "https://github.com/doughtnerd/wgpu.git", rev = "572386141d498821ceefde9d134a6e3cc5ba49a7" }
+wgpu-types = { git = "https://github.com/doughtnerd/wgpu.git", rev = "572386141d498821ceefde9d134a6e3cc5ba49a7" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
