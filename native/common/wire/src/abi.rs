@@ -2,7 +2,8 @@
 //! them (`api-and-models.md` section 4.1 "Version").
 //!
 //! The hash is a 32-bit FNV-1a over the descriptors in declaration order: names, scalar types, lane counts,
-//! alignments, strides, dirty groups, heat, writers, opcodes, versions, constants and flag bits. It is a `const fn`,
+//! alignments, strides, a table's kind (row table or list), dirty groups, heat, writers, opcodes, versions,
+//! constants and flag bits. It is a `const fn`,
 //! so a crate holds it as a constant and the host compares it with the one the generated TypeScript holds before any
 //! other call. **Doc comments and the loops a column lists are not in it**: they cannot change what a byte means. A
 //! layout change cannot keep the old number, and no hand-bumped number exists to forget.
@@ -94,6 +95,7 @@ const fn table(mut hash: u32, t: &TableDesc) -> u32 {
     hash = int(hash, t.family as u32);
     hash = int(hash, t.version as u32);
     hash = int(hash, t.id);
+    hash = int(hash, t.kind as u32);
     hash = int(hash, t.rows as u32);
     hash = int(hash, t.align);
     let mut i = 0;

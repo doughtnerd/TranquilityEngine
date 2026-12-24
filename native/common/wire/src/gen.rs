@@ -2,10 +2,10 @@
 //!
 //! Given an [`AbiDesc`] (records, tables, constants and flag bits) it writes one file, committed:
 //! `src/engine/render/core/abi.generated.ts` for the render core. The file holds `ABI_VERSION`, the constants and flag
-//! bits, every record's opcode, stride and field offsets, every table's columns (`name`, scalar, lanes, stride,
-//! alignment, writer, heat, group, loops), a `makeViews` that builds one typed array a column from the addresses the
-//! core exports, and `columnOffsets`, the layout rule of [`TableDesc::column_offset`] in TypeScript, with the offsets
-//! Rust computes at capacity 1,000 so a test can compare the two.
+//! bits, every record's opcode, stride and field offsets, every table's kind (a row table or a list, R39) and columns
+//! (`name`, scalar, lanes, stride, alignment, writer, heat, group, loops), a `makeViews` that builds one typed array a
+//! column from the addresses the core exports, and `columnOffsets`, the layout rule of [`TableDesc::column_offset`] in
+//! TypeScript, with the offsets Rust computes at capacity 1,000 so a test can compare the two.
 //!
 //! The output is deterministic: declaration order, no timestamps or paths, LF line endings. The C header of
 //! `api-and-models.md` section 4.1 (`render.h`) is not generated yet.
@@ -13,12 +13,12 @@
 //! `anim-wire`'s own generator is untouched; its output stays byte-identical.
 
 use std::fmt::Write as _;
-use std::prelude::v1::*;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::prelude::v1::*;
 
 use crate::abi::AbiDesc;
-use crate::columns::TableDesc;
+use crate::columns::{TableDesc, TableKind};
 use crate::record::{RecordDesc, HEADER_BYTES, HEADER_OPCODE, HEADER_VERSION};
 
 /// Where the render core's file goes, relative to the repository root.
@@ -79,7 +79,7 @@ pub fn write_or_check(root: &Path, outputs: &[Output], check: bool) -> Result<Ve
 }
 
 /// Where two texts first differ, in a line.
-pub fn diff_summary(old: &str, new: &str) -> String {
+fn diff_summary(old: &str, new: &str) -> String {
     let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
     let first = (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i));
     let cut = |s: Option<&&str>| -> String {
@@ -157,10 +157,18 @@ pub fn camel(name: &str) -> String {
 fn jsdoc(out: &mut String, indent: &str, doc: &str) {
     let lines: Vec<String> = doc
         .lines()
-        .map(|l| l.strip_prefix(' ').unwrap_or(l).trim_end().replace("*/", "* /"))
+        .map(|l| {
+            l.strip_prefix(' ')
+                .unwrap_or(l)
+                .trim_end()
+                .replace("*/", "* /")
+        })
         .skip_while(|l| l.is_empty())
         .collect();
-    let end = lines.iter().rposition(|l| !l.is_empty()).map_or(0, |i| i + 1);
+    let end = lines
+        .iter()
+        .rposition(|l| !l.is_empty())
+        .map_or(0, |i| i + 1);
     let lines = &lines[..end];
     if lines.is_empty() {
         return;
@@ -281,9 +289,18 @@ fn table_ts(out: &mut String, table: &TableDesc) {
     let _ = writeln!(out, "export const {} = {{", screaming(table.name));
     let _ = writeln!(out, "  name: \"{}\",", table.name);
     let _ = writeln!(out, "  id: {},", table.id);
+    let _ = writeln!(out, "  kind: \"{}\",", table.kind.ts_name());
     let _ = writeln!(out, "  rows: \"{}\",", table.rows.ts_name());
     let _ = writeln!(out, "  alignment: {},", table.block_align());
-    let _ = writeln!(out, "  /** Dirty groups: the bit a write of a column sets in `dirty`. */");
+    let _ = writeln!(
+        out,
+        "{}",
+        match table.kind {
+            TableKind::Row => "  /** Dirty groups: the bit a write of a column sets in `dirty`. */",
+            TableKind::List =>
+                "  /** A list has no dirty group: one writer rewrites it whole each frame. */",
+        }
+    );
     let _ = writeln!(out, "  groups: {{");
     for (i, group) in table.groups.iter().enumerate() {
         let _ = writeln!(out, "    {group}: 0x{:x},", 1u32 << i);
@@ -311,7 +328,10 @@ fn table_ts(out: &mut String, table: &TableDesc) {
         );
     }
     let _ = writeln!(out, "  ],");
-    let _ = writeln!(out, "  /** A column's index: what `table_column_ptr` takes. */");
+    let _ = writeln!(
+        out,
+        "  /** A column's index: what `table_column_ptr` takes. */"
+    );
     let _ = writeln!(out, "  column: {{");
     for (i, column) in table.columns.iter().enumerate() {
         let _ = writeln!(out, "    {}: {},", camel(column.name), i);
@@ -367,9 +387,17 @@ export const ARRAY_CONSTRUCTORS: { [K in ScalarName]: new (buffer: ArrayBufferLi
   f64: Float64Array,
 };
 
+/**
+ * What a table is: a `row` table is written a row at a time through handles, so its first two columns are the hidden
+ * `dirty` and `gen` and it has dirty groups and a log of written rows; a `list` is rewritten whole each frame by one
+ * writer, so it has neither hidden column, no group and no log, and its columns count from 0.
+ */
+export type TableKind = "row" | "list";
+
 /** What `makeViews` and `columnOffsets` read of a generated table. */
 export interface TableShape {
   readonly name: string;
+  readonly kind: TableKind;
   readonly alignment: number;
   readonly columns: readonly {
     readonly name: string;
@@ -380,10 +408,16 @@ export interface TableShape {
   }[];
 }
 
-/** One typed array a column, by the column's name. A column of `lanes` scalars is `lanes` elements a row. */
+/**
+ * One typed array a column, by the column's name. A column of `lanes` scalars is `lanes` elements a row. A row
+ * table's views include its hidden `dirty` and `gen`; a list has neither.
+ */
 export type TableViews<T extends TableShape> = { readonly [C in T["columns"][number] as C["name"]]: ScalarArrays[C["scalar"]] };
 
-/** Where the core put a table's columns: one address a column, by column index (`table_column_ptr`), and the row capacity. */
+/**
+ * Where the core put a table's columns: one address a column, by column index (`table_column_ptr`), and the row
+ * capacity (`table_capacity`).
+ */
 export interface ColumnPlacement {
   readonly ptr: ArrayLike<number>;
   readonly capacity: number;
@@ -407,8 +441,10 @@ export function columnOffsets(table: TableShape, capacity: number): { offsets: n
 }
 
 /**
- * One typed array a column over the core's memory, from the addresses it exports. **Views are stale after any call
- * that can grow the memory** (api-and-models.md section 4.4): make them again from the new `memory.buffer`.
+ * One typed array a column over the core's memory, from the addresses it exports, for a row table or a list: every
+ * column of `table.columns` gets a view, so a row table's `dirty` and `gen` are among them and a list has none.
+ * **Views are stale after any call that can grow the memory** (api-and-models.md section 4.4): make them again from
+ * the new `memory.buffer`.
  * Throws a `RangeError` when a column is misaligned or ends past the buffer.
  */
 export function makeViews<T extends TableShape>(

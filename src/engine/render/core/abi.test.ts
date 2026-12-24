@@ -2,7 +2,27 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { initSync } from "./wasm/myco_render.js";
-import { ABI_VERSION, columnOffsets, checkAbiVersion, DRAWABLE, FRAME_SETTINGS, makeViews, TABLES } from "./abi";
+import {
+  ABI_VERSION,
+  BATCH,
+  columnOffsets,
+  checkAbiVersion,
+  CORE_CONFIG,
+  DIAGNOSTICS,
+  DRAWABLE,
+  FRAME_SETTINGS,
+  INSTANCE,
+  makeViews,
+  MATERIAL_SURFACE_TRANSPARENT,
+  MESH_INDEX_FORMAT_U32,
+  PACKET_SECTION,
+  PASS_RANGE,
+  PASS_WHICH_MOVING,
+  RING_HEADER,
+  SECTION_FLAGS,
+  TABLES,
+  VIEW_INPUTS,
+} from "./abi";
 
 describe("the version check (api-and-models.md section 4.3)", () => {
   it("accepts the module that was generated for", () => {
@@ -24,10 +44,49 @@ describe("the generated layout", () => {
   it("has the drawable table first, with the hidden columns in front", () => {
     expect(TABLES[0]).toBe(DRAWABLE);
     expect(DRAWABLE.id).toBe(1);
+    expect(DRAWABLE.kind).toBe("row");
     expect(DRAWABLE.columns[0].name).toBe("dirty");
     expect(DRAWABLE.columns[1].name).toBe("gen");
     expect(DRAWABLE.column.worldBounds).toBe(3);
     expect(FRAME_SETTINGS.stride).toBe(520);
+  });
+
+  it("says which tables are lists: no hidden column, no dirty group, columns from 0 (ruling R39)", () => {
+    expect(TABLES.filter((table) => table.kind === "list").map((table) => table.id)).toEqual([6, 10, 11, 12, 13]);
+    for (const table of TABLES) {
+      const names: string[] = table.columns.map((column) => column.name);
+      if (table.kind === "row") {
+        expect(names.slice(0, 2), table.name).toEqual(["dirty", "gen"]);
+      } else {
+        expect(names, table.name).not.toContain("dirty");
+        expect(names, table.name).not.toContain("gen");
+        expect(Object.keys(table.groups), table.name).toEqual([]);
+        expect(table.columns.every((column) => column.group === null), table.name).toBe(true);
+      }
+      // `column` gives each column the index `table_column_ptr` takes: its place in `columns`.
+      expect(Object.values(table.column), table.name).toEqual(names.map((_, index) => index));
+    }
+    expect(PASS_RANGE.column.pass).toBe(0);
+    expect(VIEW_INPUTS.column.levels).toBe(0);
+    expect(INSTANCE.column.instWorld).toBe(0);
+    // A small row table has one dirty group; the drawable's cold columns have their own.
+    expect(BATCH.groups).toEqual({ ALL: 0x1 });
+    expect(DRAWABLE.groups.IDENTITY).toBe(0x20);
+    expect(DRAWABLE.columns[DRAWABLE.column.owner].group).toBe("IDENTITY");
+  });
+
+  it("carries the records and constants of ABI revision 1 (ruling R45)", () => {
+    expect(RING_HEADER.opcode & 0xff).toBe(12);
+    expect(Object.keys(RING_HEADER.fields)).toEqual(["head", "tail", "capacity", "lost"]);
+    expect(CORE_CONFIG.opcode & 0xff).toBe(13);
+    expect(Object.keys(CORE_CONFIG.fields)).toEqual(["resultRingBytes", "errorRingBytes", "initialArenaBytes", "tier"]);
+    expect(PACKET_SECTION.fields.flags.type).toBe("u32");
+    expect(SECTION_FLAGS.WHOLE).toBe(0x1);
+    // One slot of `rowsLive` a table id.
+    expect(DIAGNOSTICS.fields.rowsLive.lanes).toBe(16);
+    expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes);
+    expect(DIAGNOSTICS.stride).toBe(132);
+    expect([PASS_WHICH_MOVING, MATERIAL_SURFACE_TRANSPARENT, MESH_INDEX_FORMAT_U32]).toEqual([2, 3, 1]);
   });
 
   it("columnOffsets is the layout Rust computed at 1,000 rows", () => {
@@ -56,6 +115,35 @@ describe("the generated layout", () => {
     expect(views.world.every((v) => v === 0)).toBe(true);
   });
 
+  it("makeViews builds a list's views from its own columns: no dirty and no gen view", () => {
+    const capacity = 6;
+    const { offsets, bytes } = columnOffsets(PASS_RANGE, capacity);
+    expect(offsets[0]).toBe(0);
+    const memory = new ArrayBuffer(bytes);
+    const views = makeViews(memory, PASS_RANGE, { ptr: offsets, capacity });
+    expect(Object.keys(views)).toEqual(["pass", "flags", "batch", "first", "count"]);
+    // @ts-expect-error a list has no hidden column, so its views have no `dirty`
+    expect(views.dirty).toBeUndefined();
+    // @ts-expect-error nor a `gen`
+    expect(views.gen).toBeUndefined();
+    expect(views.pass).toBeInstanceOf(Uint16Array);
+    expect(views.count).toBeInstanceOf(Uint32Array);
+    expect(views.count.length).toBe(capacity);
+    // The first declared column is the block's first byte.
+    views.pass[0] = 0xbeef;
+    expect(new Uint16Array(memory, 0, 1)[0]).toBe(0xbeef);
+    // The same call on a row table gives the hidden columns their views.
+    const rows = columnOffsets(BATCH, capacity);
+    const batch = makeViews(new ArrayBuffer(rows.bytes), BATCH, { ptr: rows.offsets, capacity });
+    expect(batch.dirty).toBeInstanceOf(Uint8Array);
+    expect(batch.gen).toBeInstanceOf(Uint16Array);
+    // A wide list: the instance streams, a matrix a row.
+    const streams = columnOffsets(INSTANCE, capacity);
+    const instance = makeViews(new ArrayBuffer(streams.bytes), INSTANCE, { ptr: streams.offsets, capacity });
+    expect(instance.instWorld.length).toBe(capacity * 16);
+    expect(instance.instRow.length).toBe(capacity);
+  });
+
   it("makeViews refuses a column that is misaligned, past the memory, or a placement of the wrong size", () => {
     const capacity = 4;
     const { offsets, bytes } = columnOffsets(DRAWABLE, capacity);
@@ -71,6 +159,9 @@ describe("the committed module", () => {
     const wasm = initSync({ module: readFileSync(fileURLToPath(new URL("./wasm/myco_render.wasm", import.meta.url))) });
     expect(wasm.abi_version() >>> 0).toBe(ABI_VERSION);
     expect(() => checkAbiVersion(wasm.abi_version())).not.toThrow();
+    // What `makeViews` takes of the module: an address a column, and the table's reserved rows (ruling R38).
+    expect(typeof wasm.table_column_ptr).toBe("function");
+    expect(typeof wasm.table_capacity).toBe("function");
   });
 });
 

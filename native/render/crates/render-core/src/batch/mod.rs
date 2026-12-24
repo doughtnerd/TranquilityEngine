@@ -11,7 +11,8 @@ use render_abi::Status;
 
 use crate::{Capacities, FrameContext};
 
-/// Batching's own state: the ranges, the streams and the sort's scratch.
+/// Batching's own state: the sort's scratch. The pass ranges (table 10) and the instance streams (table 13) are the
+/// scene's memory (R38): batching takes them from the scene as accessors and owns what it writes there.
 #[derive(Debug, Default)]
 pub struct BatchState {}
 
@@ -20,7 +21,8 @@ pub struct BatchState {}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BatchOut {}
 
-/// Grows the ranges, the streams and the scratch to `capacities`. The only place batching allocates in a frame.
+/// Grows the scratch to `capacities`. The only place batching allocates in a frame; the scene's `reserve` sizes the
+/// ranges (`capacities.ranges` rows) and the streams (`capacities.instances`), R38 and R44.
 pub fn reserve(_state: &mut BatchState, _capacities: &Capacities) -> Status {
     Status::Ok
 }
