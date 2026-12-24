@@ -22,6 +22,8 @@ Quoted where a brief must state them as requirements.
   each milestone to master as it passes its checks, the owner answered "Both items are fine. Start building".
   So: ADR 0829 is accepted; **each milestone is merged to master when its exit check and the milestone checks pass**
   (a standing instruction: no further ask for PM1 to PM5). Pushing was not asked for and is not covered.
+- **2026-12-23, browser specs:** "You don't need to run browser specs until milestone end". So: Playwright runs
+  once a milestone, before its merge to master, and not at wave reviews or for a single task.
 
 ## Gates
 

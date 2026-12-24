@@ -50,8 +50,9 @@ Every merge into the branch passes:
   render core's once it exists);
 - `cargo test` in every Cargo workspace it touched (`native/render`, `native/common/wire`, `native/common/simd`,
   `native/visibility`; `native/anim` and `native/tween` when `myco-wire` changed);
-- at each milestone merge, run by the coordinator alone: the full Vitest suite, `npm run build`, and the e2e specs
-  compared against wave 0's baseline (the same failures or fewer).
+- at each wave merge, run by the coordinator alone: the full Vitest suite and `npm run build`;
+- **at each milestone's end only** (the owner's rule, 2026-12-23): the e2e specs, compared against wave 0's baseline
+  (the same failures or fewer). They take 19 minutes and are not run at wave reviews or for a single task.
 
 **What keeps working in between.** Babylon draws every frame and the TypeScript extraction feeds it, exactly as today.
 Everything the proof adds is **off by default** behind one developer switch (owner item O2):
