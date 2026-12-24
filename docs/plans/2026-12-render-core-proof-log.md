@@ -360,3 +360,17 @@ first); no Babylon import outside `render/babylon/`; every committed module's ha
 No finding blocks the Foundations milestone: 1, 2, 3, 6 and 7 are the contract step of wave 3, made by the coordinator
 before P3 branches.
 
+**The A/A runs repeated with the cold pass** (2026-12-24, same machine and settings, 0.2 to 0.3 cores busy, one load
+at 1.0; `aa2-high`, `aa2-high-cascades`). The bias is gone:
+
+| Run | Paired CPU p50, a load | Mean, sd | Paired CPU p99, a load | Mean, sd | Paired draw lists p50 |
+|---|---|---|---|---|---|
+| virtual shadow maps | −0.43, −0.21, −0.17, +0.26, +0.04 | −0.11, 0.26 | −0.08, +0.68, −1.29, −0.28, −0.53 | −0.30, 0.71 | −0.04 to +0.10 |
+| cascades | −0.40, +0.03, +0.23, −0.34, −0.04 | −0.10, 0.27 | +0.82, −1.51, +0.09, +0.86, −0.41 | −0.03, 0.98 | −0.01 to +0.05 |
+
+**The harness's noise floor, as the checks will use it:** paired CPU p50 within ±0.45 ms a load, sd 0.27 ms, so the
+median of five loads carries about ±0.25 ms against check 1a's 1.0 ms; paired p99 within ±1.5 ms a load (it was 2 to
+14 ms one-sided before the cold pass); draw-list p50 within ±0.1 ms. p99 of an arm is now 30 to 32 ms (was 33 to 40).
+Still open (review finding 8): no swap in an A/A run changes anything, so the floor holds no swap transient; a run
+with the core path on both sides is wave 7's first step.
+
