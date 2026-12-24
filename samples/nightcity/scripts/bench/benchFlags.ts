@@ -24,6 +24,13 @@
 //   station=crowds       the crowd station (ADR 0786 §4.10) on the city: the walkers as a Crowd at 1,000, 2,500 and 5,000
 //                        agents, 60 s at 5,000 (pool misses, hero refusals), the plaza from above, the street walk, and
 //                        250 agents against the 250 walker entities (CrowdStation.ts; `still` is each still view's frames)
+//   station=core         the render core's proof stage (ADR 0827, 0829): the path's frames drawn with the TypeScript path
+//                        (`Graphics.renderCore` all false) and with the core's extraction and caster feed (both true),
+//                        the sides swapping every `block` frames inside the one page (CoreStation.ts); `shadows=vsm|cascades`
+//                        here is a fixed setting for both sides, `frames` the path's frames, `pairs` the passes of it
+//   station=seam         the proof's seam check (SeamStation.ts): registered, reports "not implemented" until it is filled
+//   block=N, arms=ab|aa|cc  station=core: frames an arm holds before the sides swap (default 30), and which sides run: ab,
+//                        ts then core (default); aa, the TypeScript path on both (the harness's A/A run); cc, the core's on both
 //   laps=N               station=partition: the drive's laps (default 2: the first warms the pool, the gates read the rest)
 //   pairs=N              station: how many on/off pairs to run (default 3; each pair alternates which side goes first)
 //   clusters=ab|on|off   station=clusters: both sides (default), or only one (no A/B gate then)
@@ -49,7 +56,9 @@
 //   report=post          also POST the report to the server that served the page (tools/nightcity-bench/run.mjs --serve)
 
 export type BenchKind = "path" | "poses";
-export type StationKind = "clusters" | "shadows" | "lights" | "gi" | "partition" | "crowds";
+export type StationKind = "clusters" | "shadows" | "lights" | "gi" | "partition" | "crowds" | "core" | "seam";
+/** station=core: which sides run (`arms=`). */
+export type CoreArms = "ab" | "aa" | "cc";
 export type ClustersSide = "ab" | "on" | "off";
 export type ShadowsFlag = "ab" | "vsm" | "cascades";
 export type LightsFlag = "ab" | "sampled" | "clustered";
@@ -90,6 +99,10 @@ export interface BenchFlags {
   readonly turn: number;
   /** station=partition: the drive's laps. */
   readonly laps: number;
+  /** station=core: frames an arm holds before the sides swap (`block=`). */
+  readonly block: number;
+  /** station=core: which sides run (`arms=`, default ab). */
+  readonly arms: CoreArms;
 }
 
 /** The 8 fixed poses of bench=poses (ADR 0780 §3.2). */
@@ -101,8 +114,8 @@ export function readBenchFlags(search: string): BenchFlags | null {
   const kind = q.get("bench");
   if (kind === null) return null;
   const station = q.get("station");
-  const stationKind = station === "clusters" || station === "shadows" || station === "lights" || station === "gi" || station === "partition" || station === "crowds" ? station : null;
-  if (station !== null && !stationKind) console.warn(`[nightcity-bench] station=${station} isn't a station: use station=clusters, shadows, lights, gi, partition or crowds.`);
+  const stationKind = station === "clusters" || station === "shadows" || station === "lights" || station === "gi" || station === "partition" || station === "crowds" || station === "core" || station === "seam" ? station : null;
+  if (station !== null && !stationKind) console.warn(`[nightcity-bench] station=${station} isn't a station: use station=clusters, shadows, lights, gi, partition, crowds, core or seam.`);
   const choice = <T extends string>(key: string, options: readonly T[]): T | null => {
     const v = q.get(key);
     if (v === null) return null;
@@ -151,5 +164,7 @@ export function readBenchFlags(search: string): BenchFlags | null {
     still: count("still", 120, 2),
     turn: count("turn", 90, 2),
     laps: count("laps", 2, 1),
+    block: count("block", 30, 2),
+    arms: choice<CoreArms>("arms", ["ab", "aa", "cc"]) ?? "ab",
   };
 }

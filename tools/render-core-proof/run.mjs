@@ -1,0 +1,353 @@
+#!/usr/bin/env node
+// The render core proof's runner (seam S5, S7): `node tools/render-core-proof/run.mjs [options]`.
+//
+// It measures the proof's first check in the way the project trusts: the two paths (the TypeScript renderer's extraction
+// and caster feed, and the core's) INSIDE ONE PAGE, interleaved every --block frames by scripts/bench/CoreStation.ts
+// through the public `Graphics.renderCore` switches, because separate page loads differ by 0.4 to 0.6 ms at the median on
+// the reference machine and the pass rule is 1.0 ms. It calls into tools/nightcity-bench/run.mjs (export, server, browser,
+// flags) and adds what that does not do: N page loads, an idle check before each, the page served cross-origin isolated,
+// the result file of schema.mjs, a profiled run, a trace, and the scalar export.
+//
+// HEADLINE RUN (default): --runs N (5) page loads of the built player in a fresh browser each, one report each, written
+// with their raw columns to <out>/raw/run-<k>.json and summarised into <out>/result.json (validated against schema.mjs).
+// The profiler is off. --arms aa is the A/A run: both sides run the TypeScript path through exactly the same code, so the
+// paired difference is the harness's noise floor (and, today, while the core does nothing, so is the ab run's).
+//
+//   node tools/render-core-proof/run.mjs --tier High --size 1920x1080 --browser msedge --arms aa
+//   node tools/render-core-proof/run.mjs --tier High --size 1920x1080 --browser msedge --arms aa --shadows cascades
+//   node tools/render-core-proof/run.mjs --tier High --size 1920x1080 --browser msedge --core-build scalar
+//
+// PROFILED RUN: --profile [ts|core|both] (default both): one page load per arm, the arm on both sides (arms=aa for ts,
+// cc for core), with the CPU profiler on (a player built unminified with source maps, in its own export folder), writing
+// <out>/profile-<arm>.json (PROFILE_SCHEMA: renderer CPU per frame-graph task, from the call tree) and the .cpuprofile
+// beside it. The profiler's cost is in those numbers: they say where renderer CPU goes, never how much. It rebuilds
+// dist/player/ as a profiling player (the next headline run rebuilds it back).
+//
+// TRACE: --trace records one page load's measured window as a Chromium trace (<out>/trace.json, open in Perfetto or
+// chrome://tracing). The existing bench could not record one; this uses Playwright's own browser tracing, started at the
+// first measured frame and stopped at the report. It covers the whole window, not just the p99 frame: the p99 frames are
+// the longest main-thread tasks in it. Tracing changes the timing: its numbers are never used.
+//
+// SCALAR AGAINST SIMD (S7): --core-build scalar exports the player a second time into its own folder and replaces the
+// core's wasm in it with test-results/render-core/scalar/ (built by `node native/render/build.mjs --scalar`). The result
+// records which module the player carried (coreBuild) and its hash. Nothing loads the core's module today, so the export
+// has none to replace: a scalar run then stops with that message.
+//
+// The idle check (idle.mjs) refuses a busy machine (exit 3). Isolation (--isolation auto): COOP same-origin + COEP
+// require-corp from this server, falling back to none, recorded in the result, when the page can't load with it.
+//
+// Options: --runs N (5), --station core|seam, --tier NAME (High), --size WxH (1920x1080), --browser msedge|chrome|chromium
+// (msedge), --headless, --shadows vsm|cascades, --arms ab|aa, --core-build simd|scalar, --frames N (900: a pass of the
+// path), --warmup N (120), --pairs N (4: passes of the path a page; even, so every frame is drawn by both arms), --block N
+// (30), --settle N (5), --label NAME, --out DIR, --reuse (keep the export), --port N, --isolation on|off|auto,
+// --idle-warn / --idle-refuse BUSY_CORES, --no-idle-check, --profile, --trace, --timeout MIN, --scalar-dir DIR.
+import { spawnSync } from "node:child_process";
+import { cpus, platform, release, totalmem } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isMainModule } from "../isMainModule.mjs";
+import { benchQuery, contextOptions, exportBuild, launchBrowser, parseArgs, serve, stageProject } from "../nightcity-bench/run.mjs";
+import { PROFILE_ENV, isMeasureStart, isReport, recordCpuProfile } from "../nightcity-bench/profile.mjs";
+import { ISOLATION_HEADERS, benchArgv, buildResult, parseProofArgs, summaryLines, threadBusy } from "./lib.mjs";
+import { idleCheck } from "./idle.mjs";
+import { PASS_METHOD, attributePasses } from "./passProfile.mjs";
+import { validate, validateProfile } from "./schema.mjs";
+import { applyScalarSwap, shippedCoreModule } from "./scalarSwap.mjs";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const PREFIX = "[render-core-proof]";
+const BENCH_PREFIX = "[nightcity-bench]";
+/** Chromium trace categories: the main thread's tasks and V8, the GPU process's work. */
+const TRACE_CATEGORIES = ["-*", "devtools.timeline", "disabled-by-default-devtools.timeline", "v8", "blink.user_timing", "gpu"];
+/** The isolation fallback: no report line at all after this long means the page never started. */
+const FIRST_LINE_MS = 120_000;
+
+class IsolationError extends Error {}
+
+function git(args) {
+  const r = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
+/** The commit the run measured. */
+function commitFacts() {
+  const sha = git(["rev-parse", "HEAD"]);
+  const status = git(["status", "--porcelain"]);
+  return { sha, dirty: status === null ? null : status.length > 0 };
+}
+
+function machineFacts() {
+  return { os: platform(), osRelease: release(), cpu: cpus()[0]?.model ?? "unknown", logicalCores: cpus().length, memoryGB: Math.round((totalmem() / 2 ** 30) * 10) / 10, node: process.version };
+}
+
+/** Export the player for this run into its own folder, with the scalar module swapped in for `--core-build scalar`. */
+function prepareExport(o, kind) {
+  const { dir: project } = stageProject("nightcity");
+  const out = join(root, "test-results/render-core", `player-${kind}`);
+  exportBuild(project, out, o.reuse);
+  let swap = null;
+  if (kind === "scalar") {
+    swap = applyScalarSwap(out, o.scalarDir);
+    if (swap.problems.length) throw new Error(`the scalar export can't be made: ${swap.problems.join("; ")}`);
+    console.log(`${PREFIX} scalar: replaced ${swap.replaced.map((r) => r.file).join(", ")} with ${o.scalarDir}'s module`);
+  }
+  return { out, coreModule: shippedCoreModule(out), swap };
+}
+
+function coreModuleFacts(found) {
+  return found ? { shipped: true, file: found.file, sha256: found.sha256, bytes: found.bytes } : { shipped: false, file: null, sha256: null, bytes: null };
+}
+
+/**
+ * One page load: open the bench page in a fresh browser, wait for the station's report. Returns the report and, for a
+ * headline run, the main thread's busy time over the measured window (Performance.getMetrics, no profiler).
+ * `extras`: `{ profile: file | null, trace: file | null, mapDirs }`.
+ */
+async function runPage(o, url, { profile = null, trace = null, mapDirs = [], isolated }) {
+  const bench = parseArgs(benchArgv(o)); // for the browser and the context's size
+  const browser = await launchBrowser(bench);
+  try {
+    const context = await browser.newContext(contextOptions(bench));
+    const page = await context.newPage();
+    const cdp = profile || trace ? null : await context.newCDPSession(page);
+    if (cdp) await cdp.send("Performance.enable");
+    const rec = profile ? recordCpuProfile(page, profile, { mapDirs, log: (line) => console.log(line.replace(/^/gm, "  ")) }) : null;
+    let startMetrics = null, endMetrics = null, tracing = null;
+    let blocked = null;
+    let sawLine = false;
+    const report = new Promise((ok) => {
+      page.on("console", (msg) => {
+        const text = msg.text();
+        if (text.startsWith(BENCH_PREFIX)) sawLine = true;
+        if (text.startsWith(`${BENCH_PREFIX} {`)) {
+          if (cdp && !endMetrics) endMetrics = cdp.send("Performance.getMetrics").then((r) => r.metrics, () => null);
+          const r = JSON.parse(text.slice(BENCH_PREFIX.length + 1));
+          if (trace && tracing) tracing = tracing.then(() => browser.stopTracing());
+          ok(r);
+        } else if (text.startsWith(BENCH_PREFIX) || msg.type() === "error") console.log(`  page: ${text}`);
+        if (isMeasureStart(text)) {
+          if (cdp && !startMetrics) startMetrics = cdp.send("Performance.getMetrics").then((r) => r.metrics, () => null);
+          if (trace && !tracing) tracing = browser.startTracing(page, { path: trace, categories: TRACE_CATEGORIES });
+        }
+      });
+    });
+    page.on("pageerror", (err) => console.log(`  page error: ${err.message}`));
+    const failed = new Promise((_, fail) => {
+      page.on("requestfailed", (req) => {
+        const why = req.failure()?.errorText ?? "";
+        if (isolated && /BLOCKED_BY_RESPONSE|COEP|CORP|CROSS_ORIGIN/i.test(why)) fail(new IsolationError(`${req.url()} was blocked: ${why}`));
+      });
+    });
+    failed.catch(() => {}); // the race below handles it; keep Node from calling an early failure unhandled
+    const hearing = new Promise((_, fail) => setTimeout(() => !sawLine && fail(new IsolationError(`no line from the bench page in ${FIRST_LINE_MS / 1000} s`)), FIRST_LINE_MS).unref());
+    hearing.catch(() => {});
+    const timeout = new Promise((_, fail) => setTimeout(() => fail(new Error(`no report after ${o.timeoutMin} minutes`)), o.timeoutMin * 60_000).unref());
+    console.log(`${PREFIX} opening ${url.replace(/\?.*/, "")}?… ${isolated ? "(cross-origin isolated)" : "(not isolated)"}`);
+    await page.goto(url);
+    const r = await Promise.race([report, failed, timeout, isolated ? hearing : new Promise(() => {})]);
+    let profiled = null;
+    if (rec) profiled = await rec.finish({ modes: { core: { samples: r.pairs * r.framesPerPair } } });
+    if (tracing) await tracing;
+    const busy = cdp ? threadBusy(await startMetrics, await endMetrics, r.pairs * r.framesPerPair) : { msPerFrame: null, fraction: null };
+    return { report: r, busy, profiled, version: browser.version() };
+  } finally {
+    await browser.close();
+  }
+}
+
+/** The idle check before a run; exits the process (3) on a refusal. */
+async function checkIdle(o) {
+  if (!o.idleCheck) return { level: "skipped", busyCores: null, message: "the idle check was skipped (--no-idle-check)" };
+  const idle = await idleCheck({ warnAt: o.idleWarn, refuseAt: o.idleRefuse });
+  console.log(`${PREFIX} ${idle.message}`);
+  if (idle.level === "refuse") {
+    console.error(`${PREFIX} not starting: ${idle.message}`);
+    process.exit(3);
+  }
+  return { level: idle.level, busyCores: idle.busyCores, message: idle.message };
+}
+
+/** The served bench page for these options. */
+function pageUrl(base, o, arms) {
+  return `${base}index.html?${benchQuery(parseArgs(benchArgv(o, arms)).page)}`;
+}
+
+async function headline(o) {
+  const { out, coreModule } = prepareExport(o, o.coreBuild === "scalar" ? "scalar" : "simd");
+  mkdirSync(join(o.out, "raw"), { recursive: true });
+  let isolated = o.isolation !== "off";
+  let fellBack = false, fallbackReason = null;
+  let server = await serve(out, o.port, null, null, isolated ? ISOLATION_HEADERS : null);
+  const runs = [];
+  let version = "unknown";
+  try {
+    for (let k = 0; k < o.runs; k++) {
+      const idle = await checkIdle(o);
+      console.log(`${PREFIX} run ${k + 1} / ${o.runs} (arms ${o.arms}, core build ${o.coreBuild})`);
+      let page;
+      for (;;) {
+        try {
+          page = await runPage(o, pageUrl(server.url, o, o.arms), { isolated });
+          break;
+        } catch (err) {
+          // Isolation broke the page on the very first load: say so, and measure without it, for every run.
+          if (!(err instanceof IsolationError) || !isolated || o.isolation !== "auto" || k > 0) throw err;
+          fellBack = true;
+          fallbackReason = err.message;
+          isolated = false;
+          console.warn(`${PREFIX} cross-origin isolation broke the page (${err.message}): measuring without it`);
+          await server.close();
+          server = await serve(out, o.port, null, null, null);
+        }
+      }
+      version = page.version;
+      const file = `raw/run-${k}.json`;
+      writeFileSync(join(o.out, file), JSON.stringify(page.report));
+      if (page.report.software) console.warn(`${PREFIX} warning: the browser drew in SOFTWARE: these are not the GPU's numbers`);
+      runs.push({ report: page.report, file, idle, busy: page.busy });
+    }
+  } finally {
+    await server.close().catch(() => {});
+  }
+  return finishHeadline(o, runs, version, coreModule, { requested: o.isolation, fellBack, reason: fallbackReason });
+}
+
+function finishHeadline(o, runs, version, found, isolation) {
+  const result = buildResult(
+    {
+      label: o.label,
+      generated: new Date().toISOString(),
+      commit: commitFacts(),
+      machine: machineFacts(),
+      browser: { name: o.browser, version, headless: o.headless },
+      options: o,
+      coreBuild: o.coreBuild,
+      coreModule: coreModuleFacts(found),
+      isolation,
+    },
+    runs,
+  );
+  const file = join(o.out, "result.json");
+  writeFileSync(file, JSON.stringify(result, null, 2) + "\n");
+  console.log(`\n${summaryLines(result).join("\n")}\n${PREFIX} result written: ${file}`);
+  const problems = validate(result);
+  if (problems.length) {
+    console.error(`${PREFIX} the result does not fit schema.mjs:\n  ${problems.join("\n  ")}`);
+    return 1;
+  }
+  if (o.arms === "aa") console.log(`${PREFIX} A/A run: the paired difference above is the harness's noise floor (both sides ran the TypeScript path).`);
+  return 0;
+}
+
+/** The profiled run(s): one page load per arm with the profiler on; writes profile-<arm>.json and the .cpuprofile. */
+async function profiled(o) {
+  process.env[PROFILE_ENV] = "1"; // an unminified player with source maps (profile.mjs), exported to its own folder
+  const { out } = prepareExport(o, o.coreBuild === "scalar" ? "scalar" : "profile");
+  mkdirSync(o.out, { recursive: true });
+  const arms = o.profile === "both" ? ["ts", "core"] : [o.profile];
+  const server = await serve(out, o.port, null, null, o.isolation !== "off" ? ISOLATION_HEADERS : null);
+  try {
+    for (const arm of arms) {
+      await checkIdle(o);
+      const armsMode = arm === "ts" ? "aa" : "cc";
+      const cpuprofile = `profile-${arm}.cpuprofile`;
+      console.log(`${PREFIX} profiled run: the ${arm} arm on both sides (arms=${armsMode}), profiler ON: these numbers are not headline numbers`);
+      const page = await runPage(o, pageUrl(server.url, o, armsMode), { profile: join(o.out, cpuprofile), mapDirs: [out, join(root, "dist/player")], isolated: o.isolation !== "off" });
+      const profile = JSON.parse(readFileSync(join(o.out, cpuprofile), "utf8"));
+      const frames = page.report.pairs * page.report.framesPerPair;
+      const attributed = attributePasses(profile, frames);
+      const nulls = {};
+      if (!attributed.roots) nulls.frameGraphMsPerFrame = nulls.outsideMsPerFrame = "FrameGraph.execute was not found in the profile: the player was not built with source maps, or the frame graph's loop moved";
+      const file = {
+        schema: "render-core-proof-profile",
+        version: 1,
+        generated: new Date().toISOString(),
+        label: o.label,
+        profiler: "on",
+        armsMode,
+        tier: page.report.tier,
+        frames,
+        commit: commitFacts(),
+        cpuprofile,
+        method: PASS_METHOD,
+        perPass: attributed.perPass,
+        frameGraphMsPerFrame: attributed.frameGraphMsPerFrame,
+        outsideMsPerFrame: attributed.outsideMsPerFrame,
+        nulls,
+      };
+      const problems = validateProfile(file);
+      writeFileSync(join(o.out, `profile-${arm}.json`), JSON.stringify(file, null, 2) + "\n");
+      console.log(`${PREFIX} profile written: ${join(o.out, `profile-${arm}.json`)}${problems.length ? `\n  does not fit PROFILE_SCHEMA: ${problems.join("; ")}` : ""}`);
+      for (const p of attributed.perPass.slice(0, 12)) console.log(`  ${p.msPerFrame.toFixed(3).padStart(8)} ms/frame  ${(p.share * 100).toFixed(1).padStart(5)} %  ${p.task}`);
+      if (problems.length) return 1;
+    }
+  } finally {
+    await server.close();
+  }
+  return 0;
+}
+
+/** The trace run: one page load with the browser's own tracing on the measured window. */
+async function traced(o) {
+  const { out } = prepareExport(o, o.coreBuild === "scalar" ? "scalar" : "simd");
+  mkdirSync(o.out, { recursive: true });
+  const server = await serve(out, o.port, null, null, o.isolation !== "off" ? ISOLATION_HEADERS : null);
+  try {
+    await checkIdle(o);
+    const trace = join(o.out, "trace.json");
+    console.log(`${PREFIX} trace run (the browser's tracing is on: not a headline run)`);
+    const page = await runPage(o, pageUrl(server.url, o, o.arms), { trace, isolated: o.isolation !== "off" });
+    writeFileSync(join(o.out, "trace-run-report.json"), JSON.stringify(page.report));
+    console.log(`${PREFIX} trace written: ${trace} (open in Perfetto or chrome://tracing; the long main-thread tasks in it are the p99 frames)`);
+  } finally {
+    await server.close();
+  }
+  return 0;
+}
+
+/** The seam station: one page load, the raw report saved (the station is not implemented yet and says so). */
+async function seam(o) {
+  const { out } = prepareExport(o, "simd");
+  mkdirSync(o.out, { recursive: true });
+  const server = await serve(out, o.port, null, null, o.isolation !== "off" ? ISOLATION_HEADERS : null);
+  try {
+    await checkIdle(o);
+    const page = await runPage(o, pageUrl(server.url, o, o.arms), { isolated: o.isolation !== "off" });
+    writeFileSync(join(o.out, "seam-report.json"), JSON.stringify(page.report, null, 2) + "\n");
+    console.log(`${PREFIX} seam report written: ${join(o.out, "seam-report.json")}`);
+  } finally {
+    await server.close();
+  }
+  return 0;
+}
+
+export async function main(argv) {
+  let o;
+  try {
+    o = parseProofArgs(argv, root);
+    parseArgs(benchArgv(o)); // the bench's own check of the page flags
+  } catch (err) {
+    console.error(`${PREFIX} ${err.message} (--help lists the options)`);
+    return 2;
+  }
+  if (o.help) {
+    console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\nimport ")[0].replace(/^#!.*\n/, "").replace(/^\/\/ ?/gm, ""));
+    return 0;
+  }
+  rmSync(join(o.out, "result.json"), { force: true });
+  if (o.station === "seam") return seam(o);
+  if (o.mode === "profile") return profiled(o);
+  if (o.mode === "trace") return traced(o);
+  return headline(o);
+}
+
+if (isMainModule(import.meta.url)) {
+  main(process.argv.slice(2)).then(
+    (code) => (process.exitCode = code),
+    (err) => {
+      console.error(`${PREFIX} ${err.message}`);
+      process.exitCode = 1;
+    },
+  );
+}

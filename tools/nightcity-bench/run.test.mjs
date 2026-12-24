@@ -18,7 +18,7 @@ test("--station shadows and lights open a real browser and pass their side flag 
 });
 
 test("the flags are checked: a station's own side flag only, ab only on a station", () => {
-  assert.throws(() => parseArgs(["--station", "fog"]), /--station is clusters, shadows, lights, gi, partition or crowds/);
+  assert.throws(() => parseArgs(["--station", "fog"]), /--station is clusters, shadows, lights, gi, partition, crowds, core or seam/);
   assert.throws(() => parseArgs(["--shadows", "maybe"]), /--shadows is vsm or cascades/);
   assert.throws(() => parseArgs(["--lights", "ab"]), /belong to --station shadows, lights and gi/);
   assert.throws(() => parseArgs(["--station", "shadows", "--lights", "sampled"]), /drop --lights/);
