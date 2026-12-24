@@ -464,6 +464,7 @@ RefJSON: type
 RefTarget: type
 RefType: type
 ReflectionProbe: value
+RenderCoreSwitches: type
 Replicated: value
 ReplicatedSettings: type
 ReplicationMode: type
