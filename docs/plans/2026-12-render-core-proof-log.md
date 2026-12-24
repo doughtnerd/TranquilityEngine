@@ -83,3 +83,13 @@ minus the smallest p50. Raw reports and the runner: `docs/design/0827-render-cor
 Wave 0 is complete.
 
 ## Wave 1 (the pilot)
+
+**Before the wave's task returned (coordinator):**
+
+- `Graphics.renderCore` (ADR 0829) is in: three fields, all false, state in `render/core/flags.ts`, inert.
+- `Graphics.frameStats.drawListsMs` (ADR 0830) is in. Its test fails with the stat's write removed (checked: 2 of 3
+  cases fail) and passes with it.
+- **A fact for P5's and P6's briefs:** a World chooses drawables per view (`prepareViews`) only when it runs the
+  visibility stage, and it runs that stage only when it has an `LODGroup` (`visibility/service.ts:578`). Without one,
+  every view lists every mesh and `drawListsMs` reads 0 for the per-view part. The core's `extraction` path must cover
+  the same condition, or state that it does not.
