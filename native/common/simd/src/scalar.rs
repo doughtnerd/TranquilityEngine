@@ -157,81 +157,81 @@ impl F4 {
     /// Lane-wise `self - o`, correctly rounded; `x - x` is `+0.0` for finite `x`; `inf - inf` is NaN.
     #[inline(always)]
     pub fn sub(self, o: F4) -> F4 {
-        todo!("P2b-L1")
+        F4([self.0[0] - o.0[0], self.0[1] - o.0[1], self.0[2] - o.0[2], self.0[3] - o.0[3]])
     }
     /// Lane-wise `self / o`, correctly rounded (not a reciprocal estimate): `x / 0.0` is a signed infinity for non-zero
     /// finite `x` (sign = sign of `x` times sign of the zero), `0.0 / 0.0` and `inf / inf` are NaN, no trap.
     #[inline(always)]
     pub fn div(self, o: F4) -> F4 {
-        todo!("P2b-L1")
+        F4([self.0[0] / o.0[0], self.0[1] / o.0[1], self.0[2] / o.0[2], self.0[3] / o.0[3]])
     }
     /// Lane-wise absolute value by clearing bit 31 of each lane: exact for every input, `-0.0` becomes `+0.0`,
     /// `-inf` becomes `+inf`, a NaN keeps its payload and loses its sign.
     #[inline(always)]
     pub fn abs(self) -> F4 {
-        todo!("P2b-L1")
+        let mut r = [0f32; 4]; for i in 0..4 { r[i] = f32::from_bits(self.0[i].to_bits() & 0x7FFF_FFFF); } F4(r)
     }
     /// Lane-wise negation by flipping bit 31 of each lane: exact for every input, `0.0` becomes `-0.0` and back, and
     /// a NaN keeps its payload and has its sign flipped.
     #[inline(always)]
     pub fn neg(self) -> F4 {
-        todo!("P2b-L1")
+        let mut r = [0f32; 4]; for i in 0..4 { r[i] = f32::from_bits(self.0[i].to_bits() ^ 0x8000_0000); } F4(r)
     }
     /// All-ones lanes where `self < o`, all-zero elsewhere (so false for a lane with a NaN, and for `-0.0 < +0.0`).
     /// The ordered, quiet comparison: a NaN raises no exception.
     #[inline(always)]
     pub fn lt(self, o: F4) -> F4 {
-        todo!("P2b-L1")
+        F4([m(self.0[0] < o.0[0]), m(self.0[1] < o.0[1]), m(self.0[2] < o.0[2]), m(self.0[3] < o.0[3])])
     }
     /// All-ones lanes where `self <= o`, all-zero elsewhere (false for a lane with a NaN; `-0.0 <= +0.0` is true).
     #[inline(always)]
     pub fn le(self, o: F4) -> F4 {
-        todo!("P2b-L1")
+        F4([m(self.0[0] <= o.0[0]), m(self.0[1] <= o.0[1]), m(self.0[2] <= o.0[2]), m(self.0[3] <= o.0[3])])
     }
     /// Bitwise OR of the 128 bits (any bit patterns, NaN included).
     #[inline(always)]
     pub fn or(self, o: F4) -> F4 {
-        todo!("P2b-L1")
+        let mut r = [0f32; 4]; for i in 0..4 { r[i] = f32::from_bits(self.0[i].to_bits() | o.0[i].to_bits()); } F4(r)
     }
     /// Bitwise `!self & o` of the 128 bits (the *first* operand is the one inverted, as SSE's `andnot`; any bit
     /// patterns). With a canonical mask, `mask.andnot(x)` keeps `x` where the mask is false.
     #[inline(always)]
     pub fn andnot(self, o: F4) -> F4 {
-        todo!("P2b-L1")
+        let mut r = [0f32; 4]; for i in 0..4 { r[i] = f32::from_bits(!self.0[i].to_bits() & o.0[i].to_bits()); } F4(r)
     }
     /// Bit `i` (0 to 3) of the result is bit 31 of lane `i`; bits 4 and up are 0. Defined for every bit pattern (it
     /// reads sign bits, so `-0.0`, `-1.0` and a negative NaN set their bit, and a canonical mask gives its lanes).
     #[inline(always)]
     pub fn bitmask(self) -> u32 {
-        todo!("P2b-L1")
+        let mut r = 0u32; for i in 0..4 { r |= (self.0[i].to_bits() >> 31) << i; } r
     }
     /// True when all four lanes of a canonical mask are set: `self.bitmask() == 0b1111`.
     #[inline(always)]
     pub fn all(self) -> bool {
-        todo!("P2b-L1")
+        self.bitmask() == 0b1111
     }
     /// The largest of the four lanes, the mirror of `hmin`. No NaN lane; not both zero signs (see the module docs).
     #[inline(always)]
     pub fn hmax(self) -> f32 {
-        todo!("P2b-L1")
+        self.0[0].max(self.0[1]).max(self.0[2].max(self.0[3]))
     }
     /// Interleaves the low halves: `[self[0], o[0], self[1], o[1]]`. A bit copy: NaN and zero signs are kept.
     /// (SSE `unpacklo_ps`, wasm `i32x4_shuffle::<0, 4, 1, 5>`.)
     #[inline(always)]
     pub fn unpack_lo(self, o: F4) -> F4 {
-        todo!("P2b-L1")
+        F4([self.0[0], o.0[0], self.0[1], o.0[1]])
     }
     /// Interleaves the high halves: `[self[2], o[2], self[3], o[3]]`. A bit copy.
     /// (SSE `unpackhi_ps`, wasm `i32x4_shuffle::<2, 6, 3, 7>`.)
     #[inline(always)]
     pub fn unpack_hi(self, o: F4) -> F4 {
-        todo!("P2b-L1")
+        F4([self.0[2], o.0[2], self.0[3], o.0[3]])
     }
     /// The two low lanes of each: `[self[0], self[1], o[0], o[1]]`. A bit copy.
     /// (SSE `movelh_ps`, wasm `i32x4_shuffle::<0, 1, 4, 5>`.)
     #[inline(always)]
     pub fn movelh(self, o: F4) -> F4 {
-        todo!("P2b-L1")
+        F4([self.0[0], self.0[1], o.0[0], o.0[1]])
     }
     /// The two high lanes, `o`'s first: `[o[2], o[3], self[2], self[3]]`. A bit copy.
     /// (SSE `movehl_ps(self, o)`, wasm `i32x4_shuffle::<6, 7, 2, 3>`.)
@@ -242,7 +242,7 @@ impl F4 {
     /// `t3.movehl(t2)`.
     #[inline(always)]
     pub fn movehl(self, o: F4) -> F4 {
-        todo!("P2b-L1")
+        F4([o.0[2], o.0[3], self.0[2], self.0[3]])
     }
     /// Broadcasts lane `I` to all four lanes (`I` is 0 to 3; anything else is a compile error). A bit copy. The
     /// building block of a column-major 4x4 product: column `j` of `A * B` is
@@ -252,7 +252,7 @@ impl F4 {
     #[inline(always)]
     pub fn dup<const I: usize>(self) -> F4 {
         const { assert!(I < 4) };
-        todo!("P2b-L1")
+        F4([self.0[I]; 4])
     }
     /// Converts two `f64` to `f32` for a moved row: `[lo as f32, hi as f32, 0.0, 0.0]`, each conversion correctly
     /// rounded to nearest, ties to even (Rust's `as`), overflow to a signed infinity, an `f64` NaN to an `f32` NaN
@@ -261,6 +261,6 @@ impl F4 {
     /// (SSE `_mm_cvtpd_ps(_mm_set_pd(hi, lo))`, wasm `f32x4_demote_f64x2_zero(f64x2(lo, hi))`.)
     #[inline(always)]
     pub fn from_f64_pair(lo: f64, hi: f64) -> F4 {
-        todo!("P2b-L1")
+        F4([lo as f32, hi as f32, 0.0, 0.0])
     }
 }
