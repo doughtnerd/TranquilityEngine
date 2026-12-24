@@ -319,3 +319,44 @@ cross-origin isolated, no agent running (0.2 to 0.4 cores busy; one load at 1.0)
   with cascades. At exactly 1.8 times faster the moved code saves about 2.2 ms with virtual shadow maps and 1.0 ms
   with cascades: with cascades, check 1a (1.0 ms lower) is passed only if the moved code does better than 1.8.
 
+**The cold pass (harness), merged 2026-12-24** (`proof/p6-cold-pass`, Sonnet, 7 min): `--cold N` (default 1) runs
+whole unrecorded passes first, with the arm order continued backwards so measured pass 0 starts as any later pass
+does; the schedule is its own module (`coreSchedule.ts`) with tests; the result's schema is version 2 (`fixed.cold`).
+Changed at merge: the profile, trace and thread-busy windows start at the first measured frame (the agent had them
+cover the cold passes, which diluted the per-frame numbers with compile time).
+
+**Full Vitest suite on the merged wave:** 19,316 pass. Six failed: the two of the baseline (`crowdDraws`,
+`gi/viewCutFrame`), one baseline file that does not load (`src/editor/messages.test.ts`), and three from this wave,
+all fixed:
+- **The rebuilt animation modules carried a home path** (`reproducibleWasm.test.ts`). Cause: this machine's toolchain
+  has the `rust-src` component, with which rustc names the standard library's files by their place on the machine,
+  not `/rustc/<commit>/`. The rustc wrapper now remaps that folder; animation and the render core were rebuilt from
+  clean (869,067 B, 1,037,009 B, 94,625 B), the tween module is byte-identical, and the render core's module joined
+  the test. **Lesson:** a module rebuilt in a wave is checked by `reproducibleWasm.test.ts` at its merge, not at the
+  milestone's end.
+- **The shader conversion tag** names the Babylon patch's hash, which P7a changed: set to the new value (kept shader
+  code from the old patch is dropped once, as designed).
+- **The recorded export list** gained `RenderCoreSwitches` (the type of `Graphics.renderCore`, ADR 0829), added in
+  wave 1 and not recorded then.
+
+### Wave 2 review (fresh agent, read only), 2026-12-24
+
+Sound: all 13 tables and 11 records match the layouts; every export of api §5.1 is present; the core never names
+wgpu; the product default is unchanged (the shared device needs `worldSurface` and a switch, and nothing passes the
+first); no Babylon import outside `render/babylon/`; every committed module's hash covers the crates it links.
+
+| # | Finding | Answer |
+|---|---|---|
+| 1 | `table_column_ptr` has one route (the scene) while the batch and caster stubs claim tables 10 to 13 | **ABI revision 1, before wave 3:** the scene module owns all 13 tables' memory and hands the stages accessors; the two stub comments corrected |
+| 2 | The result rings have no header record and `results.rs` says no task owns them (the plan gives it to P3) | **ABI revision 1:** the ring header record; the comment corrected |
+| 3 | Scene-table rules left open: how table 6 is addressed, whether `log_rows` is per table, no export of a table's capacity, when frees happen, a refused reserve after tables grew, sizing of tables 10 to 13, the core's config record | **ABI revision 1 and rulings, before P3's brief** |
+| 4 | Resource ids alias after a re-attach (pools restart at generation 0) | P7b's brief: an attach epoch in the ids or on the trait |
+| 5 | `pipeline_error` is not on the trait; a seam-only frame never polls; bind groups survive a re-import unchecked | P7b's brief |
+| 6 | Only the drawable table declares dirty groups, and the packet section has no flags field | **ABI revision 1** (P8 reads it) |
+| 7 | Hidden `dirty`/`gen` columns on the core-written lists; four cold columns read per row; `rows_live` has 8 slots for 13 tables; no constants for three enumerations | **ABI revision 1:** one layout change, since each changes the version hash |
+| 8 | Harness: odd `--pairs` and a short last block accepted; fixed settings taken from the first run only; the A/A floor contains no swap transient | First two fixed at once (refused, with tests). The third stands until the core path exists: a `cc` run (core on both sides) and a check of the settle count against a real swap are wave 7's first step |
+| 9 | Minor: `gen::diff_summary` is public for its test; no automated test draws through the web backend; no generated may-grow list | `diff_summary` goes private in revision 1 (tested through the check's message); the draw test is the proof page until P7b's browser spec; the may-grow list goes to P3 |
+
+No finding blocks the Foundations milestone: 1, 2, 3, 6 and 7 are the contract step of wave 3, made by the coordinator
+before P3 branches.
+
