@@ -59,6 +59,7 @@ import { setMeshLayer } from "./layerMasks";
 import { markThinInstancesChanged } from "./localShadows";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 import { queueOfMaterial, setSortingOffset } from "./queues";
+import { CoreMeshRows, ROW_FLAGS, ROW_IDENTITY, ROW_MESH, ROW_PARAMS, ROW_TRANSFORM } from "./coreMeshRows";
 import { isBlendedQueue } from "../renderQueue";
 import { setMeshGeometryFlag } from "./geometryFlags";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../geometryFlags";
@@ -110,6 +111,13 @@ export interface Drawable {
   setLightmapST(st: ArrayLike<number>): void;
   /** Whether what's in front of it may keep it from being drawn (`MeshRenderer.occlusion`, ADR 0543 §3), where the GPU tests that. */
   setOccludable(on: boolean): void;
+  /**
+   * For the render core's rows (ADR 0827, `coreMeshRows.ts`), a thin drawable only: the LOD level of its model mesh
+   * it draws, its renderer's slot in the visibility service (-1: none) and its entity.
+   */
+  setCoreIdentity?(level: number, visSlot: number, entity: number): void;
+  /** For the render core's rows: its renderer's slot in the visibility service changed. */
+  setVisSlot?(visSlot: number): void;
 }
 
 /** A pass a thin batch draws in (ADR 0542 §3): a view's key, `CASTERS_PASS`, a probe capture's key. */
@@ -218,6 +226,9 @@ interface ThinBatch {
   movers: number;
   /** Its per-pass sources (ADR 0542 §3). */
   passes: Map<PassKey, ThinPass>;
+  /** Its row in the render core's batch table (ADR 0827): a handle, or 0, kept by `CoreMeshRows` for the host of `coreEpoch`. */
+  row: number;
+  coreEpoch: number;
 }
 
 /** Numbers the contents of thin drawables: no two drawables, nor one before and after a change, share one. */
@@ -283,11 +294,20 @@ class ThinDrawable implements Drawable {
   /** Its lightmap scale-offset in a lightmapped batch. */
   readonly st = new Float32Array([1, 1, 0, 0]);
   occludable = true;
+  /** Its row in the render core's drawable table (ADR 0827): a handle, or 0, kept by `CoreMeshRows` with the two below. */
+  row = 0;
+  coreEpoch = -1;
+  pending = 0;
+  mirrored = false;
+  /** What its row says of it beside what the batch knows (`setCoreIdentity`). */
+  level = 0;
+  visSlot = -1;
+  entity = 0;
   constructor(
     readonly key: string,
     readonly draw: DrawKey,
     readonly batch: ThinBatch,
-    private readonly owner: { readonly frame: number; readonly touched: Set<ThinPass>; readonly rewritten: Set<ThinDrawable>; readonly stirred: Set<ThinDrawable>; readonly casters: CasterScene },
+    private readonly owner: { readonly frame: number; readonly touched: Set<ThinPass>; readonly rewritten: Set<ThinDrawable>; readonly stirred: Set<ThinDrawable>; readonly casters: CasterScene; readonly core: CoreMeshRows },
   ) {
     transformAabb(meshBounds(draw.src), this.matrix, 0, this.box);
   }
@@ -301,15 +321,18 @@ class ThinDrawable implements Drawable {
     if (value === this.fade) return;
     this.fade = value;
     this.changed();
+    this.owner.core.touch(this, ROW_PARAMS);
   }
   setOccludable(on: boolean): void {
     if (on === this.occludable) return;
     this.occludable = on;
+    this.owner.core.touch(this, ROW_FLAGS);
     if (this.instance >= 0) this.owner.rewritten.add(this);
   }
   setLightmapST(st: ArrayLike<number>): void {
     for (let i = 0; i < 4; i++) this.st[i] = st[i]!;
     this.changed();
+    this.owner.core.touch(this, ROW_PARAMS);
     const b = this.batch;
     if (this.index >= 0 && b.sts) {
       b.sts.set(this.st, this.index * 4);
@@ -325,6 +348,7 @@ class ThinDrawable implements Drawable {
     this.placed = true;
     this.changed();
     m.copyToArray(this.matrix);
+    this.owner.core.touch(this, ROW_TRANSFORM);
     transformAabb(meshBounds(this.draw.src), this.matrix, 0, this.box);
     if (this.caster >= 0) {
       this.owner.casters.setBox(this.caster, this.box);
@@ -334,6 +358,17 @@ class ThinDrawable implements Drawable {
       this.batch.buffer.set(this.matrix, this.index * 16);
       this.batch.dirty = true;
     }
+  }
+  setCoreIdentity(level: number, visSlot: number, entity: number): void {
+    this.level = level;
+    this.visSlot = visSlot;
+    this.entity = entity;
+    this.owner.core.touch(this, ROW_MESH | ROW_FLAGS | ROW_IDENTITY);
+  }
+  setVisSlot(visSlot: number): void {
+    if (visSlot === this.visSlot) return;
+    this.visSlot = visSlot;
+    this.owner.core.touch(this, ROW_FLAGS);
   }
   private changed(): void {
     this.contents = ++contentsMade;
@@ -370,6 +405,7 @@ class ThinDrawable implements Drawable {
     const b = this.batch;
     if (!on) this.leave();
     if (on === this.index >= 0) return;
+    this.owner.core.touch(this, ROW_FLAGS); // after the change below: `touch` only queues it
     if (on) {
       if ((b.slots.length + 1) * 16 > b.buffer.length) {
         const grown = new Float32Array(Math.max(16 * 16, b.buffer.length * 2));
@@ -511,7 +547,14 @@ export class MeshBatches implements CascadeExpander {
   /** The sources that draw something, by pass; null: to be found again. */
   private drawing: Map<PassKey, AbstractMesh[]> | null = null;
 
-  constructor(private readonly scene: Scene) {}
+  /** The render core's rows of the thin drawables (ADR 0827): inert until a core host runs for the scene. */
+  readonly core: CoreMeshRows;
+
+  constructor(private readonly scene: Scene) {
+    this.core = new CoreMeshRows(scene, (visit) => {
+      for (const b of this.batches.values()) if (b.kind === "thin") for (let i = 0; i < b.slots.length; i++) visit(b.slots[i]!);
+    });
+  }
 
   /** A frame starts, at `now` seconds (the feature's frame clock): retention is measured against it. */
   setTime(now: number): void {
@@ -655,7 +698,7 @@ export class MeshBatches implements CascadeExpander {
         if (sts) markLightmapSource(source, k.lightmap!, sts);
         source.thinInstanceCount = 0;
         source.setEnabled(false);
-        batch = { kind: "thin", key, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, sts, dirty: true, castShadows: k.castShadows, owner: -1, casters: 0, listed: 0, movers: 0, passes: new Map() };
+        batch = { kind: "thin", key, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, sts, dirty: true, castShadows: k.castShadows, owner: -1, casters: 0, listed: 0, movers: 0, passes: new Map(), row: 0, coreEpoch: -1 };
       } else {
         source.isVisible = false; // only its instances draw
         source.isPickable = false;
@@ -683,6 +726,7 @@ export class MeshBatches implements CascadeExpander {
       if (d.instance >= 0) this.gpu?.culling.removeInstance(d.instance);
       d.instance = -1;
       this.rewritten.delete(d);
+      this.core.released(d);
     } else if (d.mesh) {
       if (retain && batch?.kind === "auto" && !d.mesh.isDisposed()) {
         // Kept for the batch's next drawable (a level switch elsewhere), disabled meanwhile.
@@ -1065,6 +1109,7 @@ export class MeshBatches implements CascadeExpander {
     }
     this.batches.clear();
     this.casters.dispose();
+    this.core.dispose();
     this.gpu?.dispose();
   }
 
@@ -1233,6 +1278,7 @@ export class MeshBatches implements CascadeExpander {
     if (b.kind === "thin") {
       this.disposePasses(b);
       if (b.owner >= 0) this.casters.removeOwner(b.owner);
+      this.core.batchGone(b);
     }
     b.source.dispose();
     this.batches.delete(b.key);

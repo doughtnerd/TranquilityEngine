@@ -389,6 +389,10 @@ function leaveAll(ld: LevelDrawable, to: { batches: MeshBatches; occludable: boo
   to.batches.leave(ld.d);
   ld.d.setOccludable(to.occludable);
 }
+/** The renderer's slot in the visibility service, for the drawable's row in the render core (ADR 0827). */
+function setCoreSlot(ld: LevelDrawable, slot: number): void {
+  ld.d.setVisSlot?.(slot);
+}
 /** Enabled while its renderer is and a pass drew it this frame (`sweep`). */
 function enableIfDrawn(ld: LevelDrawable, now: { on: boolean; frame: number }): void {
   ld.d.setEnabled(now.on && ld.frame === now.frame);
@@ -707,6 +711,7 @@ export class BabylonMeshes implements BabylonFeature {
         if (was.slot !== NOWHERE && was.membership !== membership) {
           was.slot = service.slotOf(r);
           was.membership = membership;
+          if (this.batches.core.live) eachDrawable(e, setCoreSlot, was.slot);
         }
         if (was.occlusion === r.occlusion && (was.slot === NOWHERE || this.choices.same(was.slot))) continue;
       }
@@ -728,6 +733,7 @@ export class BabylonMeshes implements BabylonFeature {
         continue;
       }
       const slot = service.slotOf(r);
+      if (this.batches.core.live) eachDrawable(e, setCoreSlot, slot);
       this.reserveFades(e, slot >= 0 && service.crossfades(r));
       for (let k = 0; k < views.length; k++) {
         const result = views[k].result;
@@ -929,6 +935,7 @@ export class BabylonMeshes implements BabylonFeature {
     if (level > 0) key.src = src.lods!.levels[level].mesh;
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, `${r.node.name}:${src.name}:lod${level}:tint`, e.matrix ? tmpMatrix : undefined);
+    d.setCoreIdentity?.(level, this.coreSlot(r), r.node.entity);
     e.tints.set(id, (ld = { d, used: this.now, frame: -1 }));
     return ld;
   }
@@ -1269,6 +1276,11 @@ export class BabylonMeshes implements BabylonFeature {
     return key;
   }
 
+  /** The renderer's slot in the visibility service (-1: none), for its drawables' rows in the render core (ADR 0827). */
+  private coreSlot(r: MeshRenderer): number {
+    return (this.world ? visibilityService(this.world)?.slotOf(r) : undefined) ?? -1;
+  }
+
   /** A renderer mesh's drawable at `level` (of its model mesh), acquired on first use at its matrix. */
   private levelDrawable(r: MeshRenderer, e: MeshEntry, i: number, level: number): LevelDrawable {
     const part = (e.levels[i] ??= []);
@@ -1278,6 +1290,7 @@ export class BabylonMeshes implements BabylonFeature {
     const key = this.levelKey({ ...e.keys[i] }, src, level);
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, level > 0 ? `${r.node.name}:${src.name}:lod${level}` : `${r.node.name}:${src.name}`, e.matrix ? tmpMatrix : undefined);
+    d.setCoreIdentity?.(level, this.coreSlot(r), r.node.entity);
     d.setOccludable(e.occludable);
     if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset); // LOD levels share LOD0's UV2 (ADR 0690 §2)
     part[level] = ld = { d, used: this.now, frame: -1 };
@@ -1295,6 +1308,7 @@ export class BabylonMeshes implements BabylonFeature {
     const key = this.levelKey({ ...e.keys[i], fade: true }, src, level);
     if (e.matrix) Matrix.FromArrayToRef(e.matrix as unknown as number[], 0, tmpMatrix);
     const d = this.batches.acquire(key, `${r.node.name}:${src.name}:lod${level}:fade`, e.matrix ? tmpMatrix : undefined);
+    d.setCoreIdentity?.(level, this.coreSlot(r), r.node.entity);
     d.setOccludable(e.occludable);
     if (key.lightmap) d.setLightmapST(e.lightmaps[i]!.scaleOffset);
     part[level] = ld = { d, used: this.now, frame: -1 };

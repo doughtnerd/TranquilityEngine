@@ -234,8 +234,8 @@ export class CoreHost {
     s.fullResync = false;
     for (let i = 0; i < 3; i++) s.renderOrigin[i] = clock.origin[i]!;
     const feeds = feedsOf(this.owner);
-    for (let i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.prepare(c, s);
-    for (let p = 0; p < PARTS.length; p++) if (renderCoreSwitches[PARTS[p]!] && !has(feeds, PARTS[p]!)) FEED_STUBS[PARTS[p]!].prepare(c, s);
+    for (let i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.prepare(this, c, s);
+    for (let p = 0; p < PARTS.length; p++) if (renderCoreSwitches[PARTS[p]!] && !has(feeds, PARTS[p]!)) FEED_STUBS[PARTS[p]!].prepare(this, c, s);
     if (this.beginFrame(c, s)) for (let i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.write(this);
     const summary = this.plan();
     if (!summary.refused) for (let i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.apply(this, summary);

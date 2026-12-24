@@ -105,6 +105,8 @@ import { manyLightsCounters, setManyLightsDebug, setManyLightsEnergy } from "./m
 import { benchLightsReference } from "../lights/manyLightsBench";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
+import type { CoreHost } from "../core/CoreHost";
+import { renderCoreWanted } from "../core/flags";
 import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameStats";
 import { PartTimes } from "../partTimes";
 import { DynamicResolutionFeed } from "../dynamicResolution";
@@ -248,7 +250,61 @@ export class BabylonRenderer {
   static async create(canvas: HTMLCanvasElement, settings: ProjectSettings): Promise<BabylonRenderer> {
     const engine = await createEngine(canvas);
     await useKeptShaderCode(); // ADR 0821 (gap 12): converted shader code from earlier runs, before the first shader
-    return new BabylonRenderer(engine, settings, await loadPluginFeatures());
+    const renderer = new BabylonRenderer(engine, settings, await loadPluginFeatures());
+    if (renderCoreWanted()) await renderer.loadCore(); // ADR 0829: the core's module, only when a switch asks for it
+    return renderer;
+  }
+
+  /**
+   * ADR 0827, 0829: the render core's host for this renderer's scene, made when `Graphics.renderCore` first wants any
+   * part of the core and dropped when it no longer does. Null: none; undefined: its module is loading. With every
+   * switch off nothing of the core is imported or run.
+   */
+  private core: CoreHost | null | undefined = null;
+  /** The core could not be made (its module holds one core a page, and another renderer has it): not asked again until the switches go off. */
+  private coreRefused = false;
+  private readonly coreClock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0] };
+
+  private loadCore(): Promise<void> {
+    this.core = undefined;
+    return import("../core/CoreHost")
+      .then((m) => m.CoreHost.create(this.scene))
+      .then((host) => {
+        if (this.disposed || !renderCoreWanted()) {
+          host.dispose();
+          this.core = null;
+        } else this.core = host;
+      })
+      .catch((err) => {
+        this.core = null;
+        this.coreRefused = true;
+        console.warn("[myco] Graphics.renderCore is on, and the render core could not start for this renderer; it draws without it:", err);
+      });
+  }
+
+  /** The core's frame (`CoreHost.frame`: its feeds write the scene's rows, and the core plans), once the views are prepared. */
+  private coreFrame(world: World): void {
+    if (!renderCoreWanted()) {
+      if (this.core) {
+        this.core.dispose();
+        this.core = null;
+      }
+      this.coreRefused = false;
+      return;
+    }
+    const host = this.core;
+    if (!host) {
+      if (host === null && !this.coreRefused) void this.loadCore();
+      return;
+    }
+    const clock = this.coreClock, time = world.time, origin = renderSpace(world).frame;
+    clock.frame = time.frameCount;
+    clock.dt = time.deltaTime;
+    clock.time = time.time;
+    clock.origin[0] = origin.x;
+    clock.origin[1] = origin.y;
+    clock.origin[2] = origin.z;
+    host.frame(clock);
   }
 
   private constructor(
@@ -775,6 +831,7 @@ export class BabylonRenderer {
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
     // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
     const probeList = this.visibility.apply(world, planned, views);
+    this.coreFrame(world); // ADR 0829: nothing unless a switch of `Graphics.renderCore` is on
     this.frame.shadowsReadElsewhere = this.probes.capturing;
     if (views.length) this.probes.capture(views[0].camera, probeList); // before the frame graph runs
     const readiness = this.readiness;
@@ -919,6 +976,8 @@ export class BabylonRenderer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.core?.dispose();
+    this.core = null;
     if (Graphics._resolution === this.resolution) Graphics._resolution = null;
     this.readiness?.dispose();
     this.listed?.dispose();

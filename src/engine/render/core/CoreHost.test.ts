@@ -283,7 +283,7 @@ describe("a frame and its feeds", () => {
   function feed(part: CoreFeed["part"], said: string[], name: string): CoreFeed {
     return {
       part,
-      prepare(c, s) {
+      prepare(_host, c, s) {
         said.push(`${name}:prepare`);
         c.drawables = Math.max(c.drawables, 8);
         s.viewCount = 0;

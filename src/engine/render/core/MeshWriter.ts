@@ -45,7 +45,7 @@ const IDENTITY = DRAWABLE.groups.IDENTITY;
 /** Tables 2 to 5 have one group: a written row travels whole (R39). */
 const ALL = 0x1;
 
-const NO_ROWS = new Uint32Array(0);
+const NO_ROWS: Uint32Array = new Uint32Array(0);
 
 /** See the file's header. */
 export class MeshWriter {
@@ -55,20 +55,20 @@ export class MeshWriter {
   private readonly stale = new Uint32Array(6);
 
   // The drawable's columns this writer writes, and its hidden two.
-  private dirty = new Uint8Array(0);
-  private gen = new Uint16Array(0);
-  private log = NO_ROWS;
-  private world = new Float32Array(0);
-  private flags = new Uint16Array(0);
-  private layerMask = NO_ROWS;
-  private visSlot = NO_ROWS;
-  private sortId = NO_ROWS;
-  private sortOffset = new Float32Array(0);
-  private renderLayer = new Uint8Array(0);
-  private levelBatch = NO_ROWS;
-  private mesh = NO_ROWS;
-  private params = new Float32Array(0);
-  private owner = NO_ROWS;
+  private dirty: Uint8Array = new Uint8Array(0);
+  private gen: Uint16Array = new Uint16Array(0);
+  private log: Uint32Array = NO_ROWS;
+  private world: Float32Array = new Float32Array(0);
+  private flags: Uint16Array = new Uint16Array(0);
+  private layerMask: Uint32Array = NO_ROWS;
+  private visSlot: Uint32Array = NO_ROWS;
+  private sortId: Uint32Array = NO_ROWS;
+  private sortOffset: Float32Array = new Float32Array(0);
+  private renderLayer: Uint8Array = new Uint8Array(0);
+  private levelBatch: Uint32Array = NO_ROWS;
+  private mesh: Uint32Array = NO_ROWS;
+  private params: Float32Array = new Float32Array(0);
+  private owner: Uint32Array = NO_ROWS;
 
   private batches!: TableViews<typeof BATCH>;
   private meshes!: TableViews<typeof MESH>;

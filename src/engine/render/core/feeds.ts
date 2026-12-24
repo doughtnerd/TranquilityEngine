@@ -30,7 +30,7 @@ export interface CoreFeed {
   /** The switch this feed runs under; `null`: whenever the core runs (the scene's own rows). */
   readonly part: CorePart | null;
   /** Before `frame_begin`: raise (never lower) the capacities and counts this feed needs this frame. */
-  prepare(capacities: FrameCapacities, settings: FrameInputs): void;
+  prepare(host: CoreHost, capacities: FrameCapacities, settings: FrameInputs): void;
   /** Between `frame_begin` and `plan`: write this feed's rows. */
   write(host: CoreHost): void;
   /** After `plan`, for a frame that was not refused: read the core's lists. */
@@ -60,7 +60,8 @@ export interface CascadeFeed extends CoreFeed {
   readonly part: "cascades";
 }
 
-const offered = new Map<object, CoreFeed[]>();
+/** By owner, weakly: a feed that is never taken back goes with its owner. */
+const offered = new WeakMap<object, CoreFeed[]>();
 const NONE: readonly CoreFeed[] = [];
 
 /** Offers `feed` to the host of `owner`, now or whenever there is one. Returns the call that takes it back. */
