@@ -418,3 +418,21 @@ browser's FXC. If they fail again at PM2's end they are compared with master in 
 `4a3879736`, behind `origin/master`); not pushed. The branch `claude/zen-neumann-0c5df7` carries on from the same
 commit for PM2.
 
+## Wave 3
+
+**ABI revision 1, merged 2026-12-24** (`proof/abi-rev1`, one strong agent, 22 min; the contract step before P3).
+Rulings R38 to R45 as built: `wire_columns!` has a `list` form (no hidden columns, columns from 0); tables 6 and
+10 to 13 are lists; tables 2 to 5 have one dirty group `ALL`, the drawable's cold columns the group `IDENTITY`;
+four columns are hot; records `RingHeader` (kind 12) and `CoreConfig` (kind 13); `PacketSection.flags` (appended,
+stride 24); `Diagnostics.rows_live` by table id; constants for `Pass.which`, the material's surface and the mesh's
+index format; the export `table_capacity(table)`; `core_init` decodes `CoreConfig` (length 0: defaults);
+`gen::diff_summary` private. `ABI_VERSION` 0xd1a16922. Modules: render core 94,625 to 95,030 B; tween, animation
+and the animation editor the same size (only the embedded source hash differs). Checks at the merge:
+`test:render` (cargo 58, Node 25, hash ok), the six hash guards, `reproducibleWasm`, `render/core` Vitest (62).
+Left for P3 by name (files the revision did not own): `CoreConfig` is checked but not kept (a field on `Core`
+needs `..` in `frame.rs`'s two exhaustive patterns); the ring header's units; three comments that R41 and R38
+make stale (`frame.rs`'s `FrameContext`, the module doc of `render-core/src/lib.rs`, `scene::free`).
+
+**P3-L1 not run as a leaf:** `handles.rs` is one file of half a day, and a leaf's round trip (skeleton, brief,
+merge) costs more than that; the lead writes it. A departure from the tree, noted here.
+
