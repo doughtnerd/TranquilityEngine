@@ -25,31 +25,10 @@ type Subject = myco_simd::sse::F4;
 )))]
 type Subject = myco_simd::scalar::F4;
 
-/// Operations whose wasm backend has no body yet ("P2b-L2"): their known answers are skipped.
-const KNOWN_SKIPPED: &[&str] = &[
-    "sub",
-    "div",
-    "abs",
-    "neg",
-    "lt",
-    "le",
-    "or",
-    "andnot",
-    "bitmask",
-    "all",
-    "hmax",
-    "unpack_lo",
-    "unpack_hi",
-    "movelh",
-    "movehl",
-    "dup0",
-    "dup1",
-    "dup2",
-    "dup3",
-    "from_f64_pair",
-];
+/// Operations whose wasm backend has no body yet: their known answers are skipped. None today.
+const KNOWN_SKIPPED: &[&str] = &[];
 
-/// Operations whose scalar or wasm backend has no body yet ("P2b-L1+L2"): their equality check is skipped.
+/// Operations whose scalar or wasm backend has no body yet: their equality check is skipped. None today.
 const EQUALITY_SKIPPED: &[&str] = KNOWN_SKIPPED;
 
 /// The first failure's record: `[kind (1 equality, 2 known), operation index, a x4, b x4, c x4, expected x4, got x4]`,
