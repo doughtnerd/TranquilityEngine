@@ -604,6 +604,48 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     expect(on.shots[75]!.walks).toBeGreaterThan(4);
   }, 240_000);
 
+  it("lets a batch of one go whole when the switch goes off while it moves, and holds it anew when it comes back on", async () => {
+    // A batch whose source has one instance (the only renderer of its mesh and material) that moves every frame, beside
+    // a batch of several and a still batch of one. While the switch is off the sources the core fills stay in the
+    // caster list and the table follows them itself; a holder it kept there would leave the core's row where the
+    // mover stood when the switch went off.
+    const flipped = (f: number): boolean => f < 14 || f >= 26;
+    const run = async (feed: (f: number) => boolean): Promise<Shot[]> => {
+      Graphics.renderCore.casterFeed = feed(0);
+      const made = (rig = await Rig.make());
+      for (let i = 0; i < 4; i++) {
+        const cube = GameObject.create(`cube-${i}`);
+        cube.transform!.position.set(i - 2, 0, 6);
+        cube.addBehavior(MeshRenderer, { mesh: CUBE, material: GREEN });
+      }
+      const lone = GameObject.create("lone");
+      lone.addBehavior(MeshRenderer, { mesh: CUBE, material: BLUE });
+      const still = GameObject.create("still");
+      still.transform!.position.set(0, 0, 9);
+      still.addBehavior(MeshRenderer, { mesh: CUBE, material: RED });
+      const shots: Shot[] = [];
+      for (let f = 0; f < 40; f++) {
+        lone.transform!.position.set(Math.sin(f * 0.3) * 2, 0, 4);
+        Graphics.renderCore.casterFeed = feed(f);
+        const shot = [viewAt("a/camera", 0, 0)];
+        await made.step(shot.map((visibility) => ({ camera: null, visibility, result: null })), shot);
+        shots.push(made.read());
+      }
+      return shots;
+    };
+    const off = await run(() => false);
+    rig!.dispose();
+    rig = null;
+    const on = await run(flipped);
+    const tally = tallyOf();
+    compare(off, on, tally, [3, 15, 27]);
+    expect(tally.different.slice(0, 5)).toEqual([]);
+    // the lone mover's flag may differ only on the frames the sources change hands (a first sight to the taker)
+    expect([...tally.keptMoving, ...tally.wentStill].filter((d) => !/^frame (3|15|27) /.test(d))).toEqual([]);
+    for (let f = 2; f < 40; f++) expect([f + 1, on[f]!.walks], `frame ${f + 1}`).toEqual([f + 1, flipped(f) ? 3 : 0]);
+    expect(on.slice(2).every((shot) => shot.coreSources === 3 && shot.rows.length === 6)).toBe(true);
+  }, 240_000);
+
   it("writes nothing and allocates nothing in a frame where nothing changed", async () => {
     Graphics.renderCore.casterFeed = true;
     const made = (rig = await Rig.make());
