@@ -1096,3 +1096,32 @@ ok; module 334,036 B, 109,965 B brotli); typecheck; Vitest `render/babylon`, `re
 `domainImports`, `reproducibleWasm` (89 files, 552 pass, the known `crowdDraws` failure). Check 1's second
 reading of record is running (5 paired loads, idle check on).
 
+**Check 1, the second reading of record (2026-12-24, commit `0d615344e`, quiet, 5 paired loads, Night City High
+1920x1080, Edge; idle check 0.42, 1.13 (warned), 0.55 cores): NOT MET, close.** Result file:
+`docs/design/0827-render-core/proof-data/check1-second-ab-2026-12-24.json`.
+
+| | ts | core | paired core − ts | rule |
+|---|---|---|---|---|
+| `cpuMs` p50 / p99 | 17.32 / 29.39 | 16.49 / 29.02 | **−0.94 ms** (loads −0.73, −0.95, −1.32, −0.86, −0.95; sd 0.22) | ≤ −1.0 |
+| `drawListsMs` p50 / mean | 3.97 / 4.19 | 2.77 / 2.98 | −1.18 (sd 0.06); **ratio 1.43** | ≥ 1.8 |
+| sync / prepare / passes | 4.28 / 2.38 / 10.33 | 4.29 / 2.23 / 9.52 | | |
+| draws p50 | 448 | 446 | | |
+| `gpuMs` p50 | 14.16 | 14.02 | | |
+
+From +1.88 ms and a ratio of 0.89 at the first reading. For the ratio the core arm's list time has to come down
+to 2.2 ms: another 0.57 ms.
+
+**Where the core arm's list time goes (a profiled load an arm, ms a frame with the profiler's cost):**
+`listInCore` 1.98 inclusive: `plan` 0.61 (one wasm function; the casters stage is its largest part by P5c's
+timers); the batch feed's `apply` 1.15, of it **`fillCulled` 0.54** (0.48 self: each instance of a changed range
+of a GPU-culled pass is copied, its box transformed and `culling.setInstance` called, in JavaScript), `fillPlain`
+0.40 (0.03 self, the rest `writeBuffer`: +0.29 against the TypeScript arm), **`castCore` 0.19** (the expander's
+columns for the casters' range, one step an entry: it works out again what the core's caster rows already hold),
+`apply` 0.10 self, `readClusters` 0.06, `settlePass` 0.04; **`readMaterials` 0.06 and `readPart` 0.06** (the
+rows polled every frame); the caster feed's `walk` 0.10 and `followCore` 0.19 inclusive. Gone from the TypeScript
+arm's side: `resize` 0.78, `write` 0.56, `upload` 0.52, `leave` 0.23, `replace` 0.22, `eachDrawable` 0.15,
+`upload` (vsm) 0.14, `put` 0.12, `settle` 0.11, `add` 0.11. Still in both arms: `prepareViews` 0.33 self,
+`expire` 0.23.
+**So the next cuts are the per-instance JavaScript left in the feed** (P5b's items 4 and 5, which its agent did
+not reach, and `castCore`): task P5d.
+
