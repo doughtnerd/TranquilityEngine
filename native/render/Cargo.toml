@@ -39,7 +39,8 @@ myco-wire = { path = "../common/wire" }
 # workspace's toolchain and profile, and take their own workspace's dependency versions (native/visibility/Cargo.toml).
 vis-cull = { path = "../visibility/crates/vis-cull" }
 vis-raster = { path = "../visibility/crates/vis-raster" }
-# coordinator, wave 2's merge (seam S3): myco-simd = { path = "../common/simd" }
+# The shared 4-wide vector type (seam S3; architecture.md section 1.2): every per-frame loop over columns uses it.
+myco-simd = { path = "../common/simd" }
 
 # wgpu 31.0.1 from the owner's fork (see [patch.crates-io] below and README.md). Web: the `webgpu` backend only, so no
 # WebGL backend, no wgpu-core and no naga in the module; `wgsl` lets a shader module be made from WGSL text, which the

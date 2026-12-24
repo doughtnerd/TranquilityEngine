@@ -290,8 +290,7 @@ function buildWasm(dir, { scalar }) {
   // The scalar build has its own target directory, so neither build throws the other's cache away.
   const targetDir = scalar ? "target/scalar" : (process.env.CARGO_TARGET_DIR ?? "target");
   const cargo = ["build", "-p", CRATE, "--target", TARGET, "--release", "--locked", "--target-dir", targetDir];
-  // coordinator, wave 2's merge (seam S3): the scalar build also selects myco-simd's array backend, here:
-  // if (scalar) cargo.push("--features", "myco-simd/scalar");
+  // The scalar build needs no cargo feature: without +simd128, myco-simd selects its array backend by itself (seam S3).
   const started = performance.now();
   run("cargo", cargo, wasmBuildEnv(flags));
   console.log(`[build:render] cargo build: ${((performance.now() - started) / 1000).toFixed(1)} s`);

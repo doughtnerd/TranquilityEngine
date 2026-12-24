@@ -300,6 +300,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
+name = "myco-simd"
+version = "0.1.0"
+
+[[package]]
 name = "myco-wire"
 version = "0.1.0"
 
@@ -455,6 +459,7 @@ name = "render-core"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "myco-simd",
  "render-abi",
  "render-device",
  "render-null",
@@ -684,6 +689,7 @@ name = "vis-raster"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "myco-simd",
 ]
 
 [[package]]

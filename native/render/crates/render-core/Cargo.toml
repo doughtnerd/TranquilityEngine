@@ -13,7 +13,8 @@ render-device.workspace = true
 vis-cull.workspace = true
 vis-raster.workspace = true
 libm.workspace = true
-# coordinator, wave 2's merge (seam S3): myco-simd.workspace = true
+# The shared vector type (seam S3): the stage loops use it; no stage task edits it.
+myco-simd.workspace = true
 
 [dev-dependencies]
 # Tests draw through the recording device.
