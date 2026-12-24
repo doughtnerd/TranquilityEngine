@@ -265,7 +265,7 @@ travel as a packet (§3.7). Reasons from SM:
 - In-place (a) was never slower than copying: at 1M entities, 1 / 10 / 100 % changed, total 11.4 / 12.3 / 16.9 ms against copy-all 14.7 / 15.6 / 20.3 and TypeScript 21.6 / 23.8 / 28.5 (R, second run).
 - A change stream is the copy-only-changed variant (`bd`). It was the worst at 10 % and 100 %: 27.9 and 27.0 ms at 1M (SM Q1). A command ring adds a serialise pass and a decode pass for the same bytes.
 - The engine's own counts are 116 to 1,036 draws (R). At 10k entities every variant is within 0.3 ms (SM). The choice buys design, not time, at today's size: no encoding, one layout, and a log that a worker packet needs anyway (§3.7).
-- Structural events (create, free) go through the same columns: a row's `gen` and `flags.live` say what happened; frees are applied at `beginFrame`.
+- Structural events (create, free) go through the same columns: a row's `gen` and `flags.live` say what happened; frees are applied at the start of `plan()` (ruling R41; this line said `beginFrame`).
 
 Not measured: the writer with a mask and a log in the loop (SM's variant a had neither and scanned all rows), simd128, and any
 engine-scale frame. **P3 measures the writer on Night City** (acceptance: at most 1.5 times SM's in-place write of the same rows);
