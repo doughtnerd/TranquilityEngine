@@ -977,4 +977,10 @@ code implementation, lookups, or questions." Applied from here on (the tree's ti
 names its model; leads are on Opus; a Fable agent needs a stated reason; leaves, lookups and simple edits go to
 Sonnet or Haiku. The two restarted tasks (P5c, P4c's feed) are on Opus already. Up to this point every lead of the
 night but three (the casters join, P7c's station, and the two restarts) had run on the coordinator's model.
+- **A reading after P5b** (2 paired loads, commit `d76055ec3`, two agents working, so the milliseconds are not of
+  record): draw calls p50 **448 (ts) and 446 (core)**, where they were 448 and 648; `cpuMs` p50 core − ts **+1.02
+  ms** (loads +1.00 and +1.04), where it was +1.88; `drawListsMs` p50 +0.60. The extra draws are gone and with
+  them about 0.9 ms; what remains is the list time itself (`plan`: P5c) and the caster table (P4c's feed).
+  **Open:** the core arm draws 2 fewer calls than the TypeScript arm at the median; which two, and whether
+  anything is missing from the picture, is for the wave's review and the picture check.
 
