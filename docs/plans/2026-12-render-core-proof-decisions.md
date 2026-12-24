@@ -10,6 +10,10 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
   641 errors in four Babylon UI files (`uiDrawnControl.ts`, `uiControls.ts`, `uiCanvasControl.ts`,
   `uiTextBlock.ts`). Checked on `origin/master` in a scratch checkout: the same errors. Left alone: it is outside
   this build. Typecheck, the player and the editor build.
+- **A global-illumination shader does not compile in the test browser:** `gi.reflectionTrace` (a compute pipeline)
+  fails under Playwright Chromium's FXC, on master as on this branch. The validation errors repeat every frame, the
+  editor's 3D view crawls, and `three-d.spec.ts` and `cameras.spec.ts:52` fail about a third of the time. Outside
+  this build; not touched.
 - **After this branch reaches your checkout:** delete `node_modules/@babylonjs/core` and run `npm install` once. The
   Babylon patch changed, and the patch tool cannot apply it over the already-patched package.
 

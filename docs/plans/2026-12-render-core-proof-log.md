@@ -379,3 +379,38 @@ median of five loads carries about ±0.25 ms against check 1a's 1.0 ms; paired p
 Still open (review finding 8): no swap in an A/A run changes anything, so the floor holds no swap transient; a run
 with the core path on both sides is wave 7's first step.
 
+## Milestone PM1 (Foundations): exit, 2026-12-24
+
+**Exit check, item by item.** `npm run build:render` writes the module (94,625 B, 31.6 KB brotli) and
+`npm run test:render` passes (cargo 54, Node 23: natively and against the wasm). The visibility, animation and
+tween modules are rebuilt and their suites pass. A layout mismatch throws at start (`abi.test.ts`). With the
+`cascades` switch and a world surface the engine is made on the shared device, and the core draws into a texture
+Babylon samples (the seam proof page, 20 of 20 on the GPU). The A/A runs give the noise floor (above).
+
+**Milestone checks.**
+- Typecheck passes. Full Vitest: 19,316 pass; after the three fixes above the failures are the baseline's
+  (`crowdDraws`, `gi/viewCutFrame`, and `src/editor/messages.test.ts` which does not load).
+- `npm run build`: typecheck, player and editor build. Its last step (the engine library's declarations) fails
+  with 641 errors in four Babylon UI files; **the same on `origin/master`** (run there in a scratch checkout), so
+  not this build's. Reported to the owner in the decisions file.
+- Browser specs, once (Chromium, 19 min): 251 pass, 58 fail, against the baseline's 254 and 56. Seven failed that
+  the baseline passed (`three-d.spec.ts` ×5, `cameras.spec.ts:52`, `audio-spatial-play.spec.ts:95`) and five of the
+  baseline's passed. The seven were rerun alone (three pass), then `three-d.spec.ts` and `cameras.spec.ts:52`
+  three times each on this branch and on `origin/master`: **9 of 24 fail here, 6 of 24 on master**, the same tests
+  (`three-d.spec.ts:103` three of three on both). So they are flakes of the test browser, not this branch. What
+  the trace shows: the `gi.reflectionTrace` compute pipeline fails to compile under the test browser's FXC, the
+  validation errors repeat every frame, and the editor draws under one frame a second until a test's 20 s wait
+  runs out. That is the global-illumination code on master, outside this build: noted for the owner.
+- Gap audit: no skipped test in the wave's code; every stub left is a later task's (scene tables P3, the stages
+  P4a to P4c, the seam's execute P7b, the seam station P7c).
+
+**Human-day equivalents (estimates).** The source gave PM1 10 days (P1 3, P2 3, P2b 2, P7a 2). What a person would
+have taken, judged from what was built and what integration found: P1 about 3 (as estimated, with its fixes); P2
+about 4 (the array-field change to the wire macro cost a regression in two other modules, found at the merge);
+P2b about 2; P7a about 3 (the Babylon patch, the adapter shim and the proof page's readback); the bench harness
+(P6's first part, not counted in PM1's 10) about 2, with the cold pass. About 12 against 10. Agent wall time for
+the leads was 13 to 45 minutes each; the coordinator's integration and checks took most of the calendar.
+
+**Recurring across milestone ends (to watch):** `three-d.spec.ts` and `cameras.spec.ts:52` under the test
+browser's FXC. If they fail again at PM2's end they are compared with master in the same way, not rerun until green.
+
