@@ -8,8 +8,10 @@
 //! | 2..4 | the family's version (`u16`) |
 //! | 4.. | the fields, in declaration order, each aligned to its own size |
 //!
-//! The stride is rounded up to 4 bytes, so records pack back to back in a buffer and every field
-//! stays aligned. A reader refuses a record whose opcode or version isn't the one it was built
+//! A field is a scalar or an array of one scalar (`[f32; 16]`, R34): the array is aligned to its
+//! element and takes `lanes × size` bytes. The stride is rounded up to the widest field's alignment
+//! and at least 4 (8 with a `u64` or `f64` field), so records pack back to back in a buffer and every
+//! field stays aligned. A reader refuses a record whose opcode or version isn't the one it was built
 //! for ([`WireError`]); a family bumps its version whenever a record's layout changes.
 //!
 //! Records are declared with [`wire_record!`](crate::wire_record), which writes the Rust struct, its
@@ -36,6 +38,10 @@ pub enum Scalar {
     U32,
     I32,
     F32,
+    /// Added for the render core (R34): batch keys, ids.
+    U64,
+    /// Added for the render core (R34): the frame time and the render origin.
+    F64,
 }
 
 impl Scalar {
@@ -45,6 +51,7 @@ impl Scalar {
             Scalar::U8 | Scalar::I8 => 1,
             Scalar::U16 | Scalar::I16 => 2,
             Scalar::U32 | Scalar::I32 | Scalar::F32 => 4,
+            Scalar::U64 | Scalar::F64 => 8,
         }
     }
 
@@ -58,33 +65,46 @@ impl Scalar {
             Scalar::U32 => "u32",
             Scalar::I32 => "i32",
             Scalar::F32 => "f32",
+            Scalar::U64 => "u64",
+            Scalar::F64 => "f64",
         }
     }
 }
 
-/// A field value, as vectors carry it.
+/// A field value, as vectors carry it. A `u64` is carried as its bits cast to `i64`, and an `f64` narrowed to `f32`:
+/// vectors are for the animation and tween families, which have neither; a render record's bytes are the truth.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Value {
     Int(i64),
     Float(f32),
 }
 
-/// A Rust type that can be a record field.
+/// A Rust type that can be a record field or a table column: a scalar, or an array of one (`[f32; 16]`).
 pub trait WireScalar: Copy {
-    /// Its wire type.
+    /// Its wire type (an array's element type).
     const SCALAR: Scalar;
+    /// How many scalars it holds: 1, or the array's length.
+    const LANES: u32 = 1;
+    /// All bits zero.
+    const ZERO: Self;
     /// Writes `self` little-endian at `out[at..]`. The caller has checked the length.
     fn put(self, out: &mut [u8], at: usize);
     /// Reads a value little-endian from `bytes[at..]`. The caller has checked the length.
     fn get(bytes: &[u8], at: usize) -> Self;
-    /// The value for a vector.
+    /// The value for a vector (an array's first lane).
     fn value(self) -> Value;
+    /// Lane `lane`'s value for a vector (`value()` for a scalar).
+    #[inline]
+    fn lane_value(self, _lane: usize) -> Value {
+        self.value()
+    }
 }
 
 macro_rules! scalar {
-    ($ty:ty, $scalar:ident, $n:literal, $value:ident, $as:ty) => {
+    ($ty:ty, $scalar:ident, $n:literal, $value:ident, $as:ty, $zero:expr) => {
         impl WireScalar for $ty {
             const SCALAR: Scalar = Scalar::$scalar;
+            const ZERO: Self = $zero;
             #[inline]
             fn put(self, out: &mut [u8], at: usize) {
                 out[at..at + $n].copy_from_slice(&self.to_le_bytes());
@@ -102,13 +122,51 @@ macro_rules! scalar {
     };
 }
 
-scalar!(u8, U8, 1, Int, i64);
-scalar!(i8, I8, 1, Int, i64);
-scalar!(u16, U16, 2, Int, i64);
-scalar!(i16, I16, 2, Int, i64);
-scalar!(u32, U32, 4, Int, i64);
-scalar!(i32, I32, 4, Int, i64);
-scalar!(f32, F32, 4, Float, f32);
+scalar!(u8, U8, 1, Int, i64, 0);
+scalar!(i8, I8, 1, Int, i64, 0);
+scalar!(u16, U16, 2, Int, i64, 0);
+scalar!(i16, I16, 2, Int, i64, 0);
+scalar!(u32, U32, 4, Int, i64, 0);
+scalar!(i32, I32, 4, Int, i64, 0);
+scalar!(f32, F32, 4, Float, f32, 0.0);
+scalar!(u64, U64, 8, Int, i64, 0);
+scalar!(f64, F64, 8, Float, f32, 0.0);
+
+/// An array of scalars (R34): `lanes × size` bytes, aligned to its element.
+impl<T: WireScalar, const N: usize> WireScalar for [T; N] {
+    const SCALAR: Scalar = T::SCALAR;
+    const LANES: u32 = N as u32;
+    const ZERO: Self = [T::ZERO; N];
+    #[inline]
+    fn put(self, out: &mut [u8], at: usize) {
+        let size = T::SCALAR.size() as usize;
+        let mut i = 0;
+        while i < N {
+            self[i].put(out, at + i * size);
+            i += 1;
+        }
+    }
+    #[inline]
+    fn get(bytes: &[u8], at: usize) -> Self {
+        let size = T::SCALAR.size() as usize;
+        let mut out = [T::ZERO; N];
+        let mut i = 0;
+        while i < N {
+            out[i] = T::get(bytes, at + i * size);
+            i += 1;
+        }
+        out
+    }
+    fn value(self) -> Value {
+        self.lane_value(0)
+    }
+    fn lane_value(self, lane: usize) -> Value {
+        match self.get(lane) {
+            Some(v) => v.value(),
+            None => Value::Int(0),
+        }
+    }
+}
 
 /// The opcode of record `kind` in family `family_id`.
 pub const fn opcode(family_id: u8, kind: u8) -> u16 {
@@ -118,25 +176,64 @@ pub const fn opcode(family_id: u8, kind: u8) -> u16 {
 /// The offset of field `index` in a record whose fields have `types`: after the header and the
 /// fields before it, aligned to its own size.
 pub const fn offset(types: &[Scalar], index: usize) -> u32 {
-    let mut at = HEADER_BYTES;
-    let mut i = 0;
-    while i < index {
-        at = align(at, types[i].size()) + types[i].size();
-        i += 1;
-    }
-    align(at, types[index].size())
+    offset_lanes(types, &[], index)
 }
 
 /// The stride of a record whose fields have `types`.
 #[inline]
 pub const fn stride(types: &[Scalar]) -> u32 {
+    stride_lanes(types, &[])
+}
+
+/// How many scalars field `index` holds: `lanes[index]`, or 1 when `lanes` is empty (a record with no array field).
+#[inline]
+const fn lanes_of(lanes: &[u32], index: usize) -> u32 {
+    if lanes.is_empty() {
+        1
+    } else {
+        lanes[index]
+    }
+}
+
+/// [`offset`] for a record with array fields (R34): field `index` is `lanes[index]` scalars of `types[index]`, aligned
+/// to one scalar. An empty `lanes` means every field is a single scalar.
+pub const fn offset_lanes(types: &[Scalar], lanes: &[u32], index: usize) -> u32 {
     let mut at = HEADER_BYTES;
     let mut i = 0;
-    while i < types.len() {
-        at = align(at, types[i].size()) + types[i].size();
+    while i < index {
+        at = align(at, types[i].size()) + types[i].size() * lanes_of(lanes, i);
         i += 1;
     }
-    align(at, STRIDE_ALIGN)
+    align(at, types[index].size())
+}
+
+/// [`stride`] for a record with array fields: the end of the last field, rounded up to the widest field's alignment
+/// and at least [`STRIDE_ALIGN`] (so 8 with a `u64` or `f64` field).
+pub const fn stride_lanes(types: &[Scalar], lanes: &[u32]) -> u32 {
+    let mut at = HEADER_BYTES;
+    let mut widest = STRIDE_ALIGN;
+    let mut i = 0;
+    while i < types.len() {
+        at = align(at, types[i].size()) + types[i].size() * lanes_of(lanes, i);
+        if types[i].size() > widest {
+            widest = types[i].size();
+        }
+        i += 1;
+    }
+    align(at, widest)
+}
+
+/// What a record stores in [`RecordDesc::lanes`]: nothing when every field is a single scalar (so a record
+/// without arrays carries no more descriptor data than before), else the lane counts.
+pub const fn compact_lanes(lanes: &'static [u32]) -> &'static [u32] {
+    let mut i = 0;
+    while i < lanes.len() {
+        if lanes[i] != 1 {
+            return lanes;
+        }
+        i += 1;
+    }
+    &[]
 }
 
 #[inline]
@@ -170,12 +267,19 @@ pub struct RecordDesc {
     pub fields: &'static [&'static str],
     pub docs: &'static [&'static str],
     pub types: &'static [Scalar],
+    /// Scalars in each field (R34): empty when every field is one scalar, else one count a field.
+    pub lanes: &'static [u32],
 }
 
 impl RecordDesc {
     /// The offset of field `index`.
     pub const fn offset(&self, index: usize) -> u32 {
-        offset(self.types, index)
+        offset_lanes(self.types, self.lanes, index)
+    }
+
+    /// How many scalars field `index` holds (1 unless it is an array).
+    pub const fn lanes(&self, index: usize) -> u32 {
+        lanes_of(self.lanes, index)
     }
 }
 
@@ -246,8 +350,8 @@ pub fn put_header(desc: &RecordDesc, out: &mut [u8]) -> Result<(), WireError> {
     Ok(())
 }
 
-/// Declares a wire record: a struct of scalar fields, its [`WireRecord`] implementation and its
-/// layout.
+/// Declares a wire record: a struct of scalar fields (or arrays of one scalar, R34), its [`WireRecord`]
+/// implementation and its layout.
 ///
 /// ```
 /// use myco_wire::wire_record;
@@ -264,6 +368,27 @@ pub fn put_header(desc: &RecordDesc, out: &mut [u8]) -> Result<(), WireError> {
 /// }
 /// assert_eq!(<Example as myco_wire::WireRecord>::DESC.stride, 12);
 /// ```
+///
+/// A field may be an array, which has no `Default` derive past 32 elements, so `Default` is written by hand
+/// (all zero):
+///
+/// ```
+/// use myco_wire::{wire_record, WireRecord};
+/// wire_record! {
+///     /// With arrays and a 64-bit field.
+///     pub struct Wide: family(0x7e, 1), kind(1) {
+///         /// A matrix.
+///         matrix: [f32; 16],
+///         /// A time.
+///         time: f64,
+///     }
+/// }
+/// // header 4, the matrix at 4..68, the time at 72..80, stride 80 (a multiple of 8).
+/// assert_eq!(Wide::DESC.offset(0), 4);
+/// assert_eq!(Wide::DESC.offset(1), 72);
+/// assert_eq!(Wide::STRIDE, 80);
+/// assert_eq!(Wide::default().matrix, [0.0; 16]);
+/// ```
 #[macro_export]
 macro_rules! wire_record {
     (
@@ -273,17 +398,25 @@ macro_rules! wire_record {
         }
     ) => {
         $(#[doc = $doc])*
-        #[derive(Clone, Copy, Debug, Default, PartialEq)]
+        #[derive(Clone, Copy, Debug, PartialEq)]
         $vis struct $name {
             $( $(#[doc = $fdoc])* pub $field: $ty, )*
         }
 
+        impl ::core::default::Default for $name {
+            /// All fields zero.
+            fn default() -> Self {
+                Self { $($field: <$ty as $crate::WireScalar>::ZERO),* }
+            }
+        }
+
         impl $name {
             const TYPES: &'static [$crate::Scalar] = &[$(<$ty as $crate::WireScalar>::SCALAR),*];
+            const LANES: &'static [u32] = $crate::record::compact_lanes(&[$(<$ty as $crate::WireScalar>::LANES),*]);
             /// The record's opcode.
             pub const OPCODE: u16 = $crate::opcode($fid, $kind);
             /// The record's stride in bytes.
-            pub const STRIDE: u32 = $crate::record::stride(Self::TYPES);
+            pub const STRIDE: u32 = $crate::record::stride_lanes(Self::TYPES, Self::LANES);
         }
 
         impl $crate::WireRecord for $name {
@@ -292,10 +425,11 @@ macro_rules! wire_record {
                 doc: concat!($($doc, "\n"),*),
                 opcode: $crate::opcode($fid, $kind),
                 version: $fver,
-                stride: $crate::record::stride(Self::TYPES),
+                stride: $crate::record::stride_lanes(Self::TYPES, Self::LANES),
                 fields: &[$(stringify!($field)),*],
                 docs: &[$(concat!($($fdoc, "\n"),*)),*],
                 types: Self::TYPES,
+                lanes: Self::LANES,
             };
 
             #[allow(unused_assignments, unused_mut, unused_variables)]
@@ -303,7 +437,7 @@ macro_rules! wire_record {
                 $crate::record::put_header(&Self::DESC, out)?;
                 let mut i = 0usize;
                 $(
-                    $crate::WireScalar::put(self.$field, out, $crate::record::offset(Self::TYPES, i) as usize);
+                    $crate::WireScalar::put(self.$field, out, $crate::record::offset_lanes(Self::TYPES, Self::LANES, i) as usize);
                     i += 1;
                 )*
                 Ok(())
@@ -314,14 +448,21 @@ macro_rules! wire_record {
                 $crate::record::check_header(&Self::DESC, bytes)?;
                 let mut i = 0usize;
                 $(
-                    let $field = <$ty as $crate::WireScalar>::get(bytes, $crate::record::offset(Self::TYPES, i) as usize);
+                    let $field = <$ty as $crate::WireScalar>::get(bytes, $crate::record::offset_lanes(Self::TYPES, Self::LANES, i) as usize);
                     i += 1;
                 )*
                 Ok(Self { $($field),* })
             }
 
+            #[allow(unused_mut)]
             fn values(&self) -> $crate::__alloc::vec::Vec<(&'static str, $crate::Value)> {
-                $crate::__alloc::vec![$((stringify!($field), $crate::WireScalar::value(self.$field))),*]
+                let mut out = $crate::__alloc::vec::Vec::new();
+                $(
+                    for lane in 0..<$ty as $crate::WireScalar>::LANES as usize {
+                        out.push((stringify!($field), $crate::WireScalar::lane_value(self.$field, lane)));
+                    }
+                )*
+                out
             }
         }
     };
