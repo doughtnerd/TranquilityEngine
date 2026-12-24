@@ -4,38 +4,39 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 [the log](2026-12-render-core-proof-log.md); what is merged is in
 [the status document](../architecture/implementation-status.md) (rows 0827 to 0830).
 
-## Where the build is (2026-12-24, later in the night)
+## Where the build is (2026-12-24, morning)
 
 - **Milestone 1 (Foundations)** is on your local `master` (not pushed).
-- **Milestone 2 (the extraction check)** is in progress on the branch. Merged: the scene tables and the host; the
-  writer's rows rebuilt to the design's (decision 8); culling (it meets its 1.3 times stop rule: 7 to 11 times
-  the TypeScript with SIMD, 2 to 3 times without; a quiet rerun for the record is owed); the shadow caster rows
-  (equal to the existing oracle on 100,000 casters). Batching is merged too (bit-equal instances, matrices and fades against
-  the adapter on 6,881 instances; decision 14 for the two named differences). **Building now:** the adapter's
-  switch to the core's lists (P5), the task check 1 is measured on.
-- **The write-time stop rule: one item for you,** at the top of "Needs you" below. By the rule's own measure it
-  holds (1.28 to 1.35 times an in-place write; the limit is 1.5); by a wider measure added after review it does
-  not everywhere (1.43 to 1.93, measured on a busy machine).
+- **Milestone 2 (the extraction check): every piece is merged, and the first real measurement does not pass yet.**
+  On Night City High (5 loads, quiet machine, TypeScript and core paired in one page) the core arm is **1.88 ms
+  slower** in renderer CPU where the rule needs it 1.0 ms faster. A profile attributes it to three defects, none
+  the design's: (1) the core's lists were drawn as 200 extra draws a frame (about 2.4 ms of draw encoding, more
+  than the 2.3 ms of TypeScript list work the switch removes); (2) the core's `plan` costs about 1.5 ms because a
+  moving camera makes it walk every row of every pass; (3) a per-instance loop left in the feed (0.5 ms). And
+  the virtual shadow maps' caster table (1.5 ms of TypeScript) is not moved yet. **Building now:** a fix for each
+  (three agents), then the measurement again. The table and the diagnosis are in the log under "Check 1, the
+  first reading".
+- **The stop rules, on a quiet machine:** culling meets its 1.3 times (5.5 to 11 times the TypeScript with SIMD;
+  1.8 to 3.4 without, 1.29 in one cell). The write-time rule holds by its own measure (the writer is faster than
+  an in-place write, 0.67 to 0.90) and not by the wider one (the adapter's whole path, 1.36 to 2.58): your item
+  below, with these figures.
 - **Milestone 3 (the seam check):** the core's half is merged. On the GPU (Edge, this machine) the core draws
   three shadow cascades into Babylon's own shadow map and they equal Babylon's **bit for bit**, and Babylon's
-  material samples what the core wrote (I reran both proofs at the merge). Left: the Babylon-side switch, which
-  waits for the task below because they edit the same files.
-- **Milestone 4 (the worker and pacing):** both halves are merged. First half, measured idle: presenting from a
-  worker works under Tauri and in Edge with one frame of latency added; under a GPU load of 1.5 refresh periods,
-  pacing holds the frame interval's p99 at 40 ms against 80 ms unpaced, at the same 31 frames a second. Second
-  half (the packets): 10,000 changed rows cost the page 0.145 ms at the median against a 0.3 ms target, and 0.39
-  to 0.47 ms at p99 **while other agents were compiling**; the idle rerun is owed and decides. A defect in the
-  resync was found at the merge and fixed. **Nobody watched the screen:** tearing and how the two modes look are
-  yours to judge (`node spikes/render-core/worker/run.mjs`). These are the numbers for your stability gate (O3).
-- **Measurements owed on a quiet machine** (they wait until no agent is compiling): the culling speed-up, the
-  write time by both measures, the packet cost.
+  material samples what the core wrote (I reran both proofs at the merge). The measurement station is merged and
+  smoke-run. Left: the Babylon-side switch, which starts when the fixes above are merged (same files).
+- **Milestone 4 (the worker and pacing):** both halves merged and measured idle. Pacing: under a GPU load of 1.5
+  refresh periods, frame interval p99 40 ms paced against 80 ms unpaced at the same 31 frames a second. The
+  packet: 10,000 changed rows cost the page **0.15 ms at the median (target 0.3) and 0.37 to 0.39 ms at p99**,
+  under Tauri and in Edge; through shared memory instead, 0.13 ms less. **Nobody watched the screen:** tearing
+  and how the two modes look are yours to judge (`node spikes/render-core/worker/run.mjs`). These are the numbers
+  for your stability gate (O3).
 
 ## Needs you
 
 - **The write-time stop rule: read this one.** The rule's own measure holds: writing a moved row through the mask
   and the log costs no more than 1.35 times an in-place write (limit 1.5). A wider measure, added after a review,
-  does not hold everywhere: the adapter's whole path costs 1.43 to 1.93 times an in-place write (measured on a busy
-  machine; a quiet rerun is owed), because a moved renderer's matrix is copied twice, once into a queue when the
+  does not hold everywhere: the adapter's whole path costs 1.36 to 2.58 times an in-place write (quiet machine, three
+  runs; 11 of 18 cells over 1.5), because a moved renderer's matrix is copied twice, once into a queue when the
   engine moves it and once into the table when the frame's write window opens. I did not stop the track
   (decision 12): the design's fallback for this rule, a ring, is the same queue and would cost the same copy. The
   remedy is to open the write window before the World is synced, which removes the queue; about a day (est.), and

@@ -940,3 +940,13 @@ p99 is in all three parts, the post's alone being 0.17. Every checksum matched (
 refused, no frame skipped. Against shared memory the packet costs the page 0.13 ms more at the median for 10,000
 rows (0.33 against 0.20 with the writes).
 
+**Launched on `43edb604d`, three strong agents on disjoint files:** **P5b** (`proof/p5b-draws`: the switch-on
+frame encodes the same draws as the switch-off frame; the steady state shared; `fillCulled` by block; the rows'
+per-frame polling; `meshBatches.ts`, `coreBatchFeed.ts`, `meshes.ts`, `coreMeshRows.ts`), **P5c**
+(`proof/p5c-plan`: attribute `plan` by stage on Night City, then cut it, results bit-identical: work nobody
+reads, a cheaper walk, an incremental frame under a moving camera; `render-core` `batch/`, `cull/`, `frame.rs`),
+**P4c's feed** (`proof/p4c-feed`: the virtual shadow maps' caster table from the core's caster rows;
+`coreCasterFeed.ts`, `virtualShadowCasters.ts`, `virtualShadowTask.ts`, `casters/`). P5b and P5c may each run
+single harness loads for attribution (their own ports); their milliseconds are not readings. P7b's part 2 waits
+for these (it shares `CoreHost.ts`, `coreMeshRows.ts`, `coreViewRows.ts`).
+
