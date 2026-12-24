@@ -134,6 +134,9 @@ const AFTER_PHASE: Record<SyncPhase, string> = { content: "cameras and shadow ca
 
 const GPU_TIMING_LINGER_MS = 1000;
 
+/** ADR 0829: the render core's host module, once a renderer first imported it (`loadCore`); null until a switch asks for it. */
+let coreModule: typeof import("../core/CoreHost") | null = null;
+
 /** How many shader effects `engine` has compiled and holds (Babylon keeps them by key). */
 function compiledEffects(engine: AbstractEngine): number {
   const effects = (engine as unknown as { _compiledEffects?: Record<string, unknown> })._compiledEffects;
@@ -276,7 +279,11 @@ export class BabylonRenderer {
 
   private loadCore(): Promise<void> {
     this.core = undefined;
-    return import("../core/CoreHost")
+    // The host's module once imported is kept: an import of a module already loaded still settles in a task of its
+    // own, which a busy page ran two or three frames later, so a host made again (each time a switch goes on after
+    // all were off) waited that long. A kept module, and the host's own loads, which are settled promises by then,
+    // make it before the next frame.
+    return (coreModule ? Promise.resolve(coreModule) : import("../core/CoreHost").then((m) => (coreModule = m)))
       .then((m) =>
         m.CoreHost.create(coreFeedsOf(this.scene)).then(
           (host) => {
