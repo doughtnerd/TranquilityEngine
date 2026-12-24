@@ -72,6 +72,8 @@
 //! - **A range that is not changed and starts where it did** is not written again: its entries of the streams still
 //!   hold it. Batching owns entries `0..BatchOut::instances` of the streams from one `plan` to the next; the casters
 //!   stage appends after them and the host only reads.
+//! - **A range with the same instances where it was, some of whose rows' values changed**, has those rows' entries
+//!   written and no other: one bit a row is tested for each instance, and the rest of the range is not read.
 //! - **A frame with nothing new** (no drawable or batch row written or freed in this frame or the last, the same
 //!   pass rows, and view inputs equal to last frame's, which batching keeps a copy of to compare) runs no walk, no
 //!   sort and no stream write: it compares the view inputs (8 bytes a slot a view), clears the `changed` flags the
@@ -149,6 +151,9 @@ const BATCH_WRITTEN: u8 = 2;
 
 /// A scratch range's private flag: the streams step writes the range. Never published.
 const WRITE: u16 = 0x8000;
+/// A scratch range's private flag: the streams step writes the range's entries whose row has new values, and no
+/// other (the range has last frame's instances where they were). Never published.
+const WRITE_ROWS: u16 = 0x4000;
 
 /// `counts`, by batch row, while a pass's instances are placed: the batch has no range (table 10 was full).
 const NO_RANGE: u32 = u32::MAX;
@@ -655,7 +660,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             }
             ranges[range_count] = Range {
                 pass: pass as u16,
-                flags: u16::from(marks[batch] != 0),
+                flags: u16::from(marks[batch]),
                 batch: batch as u32,
                 first: at as u32,
                 count,
@@ -696,20 +701,26 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             {
                 before += 1;
             }
-            let (mut changed, mut write) = (true, true);
+            // (`range.flags` holds the batch's marks until here)
+            let marked = range.flags as u8;
+            let (mut changed, mut write) = (true, WRITE);
             if let Some(was) = ranges_before.get(before) {
                 if (was.pass, was.batch) == key && was.count == range.count {
                     let was_first = was.first as usize;
-                    changed = range.flags != 0
-                        || instances[..] != placed_before[was_first..was_first + count];
-                    write = changed || was_first != first;
+                    let same = instances[..] == placed_before[was_first..was_first + count];
+                    // (the same instances somewhere else are the same range to the adapter)
+                    changed = marked != 0 || !same;
+                    write = if !same || was_first != first || marked & BATCH_WRITTEN != 0 {
+                        WRITE
+                    } else if marked != 0 {
+                        WRITE_ROWS
+                    } else {
+                        0
+                    };
                 }
             }
             any_changed |= changed;
-            range.flags = if changed { range_flags::CHANGED } else { 0 };
-            if write {
-                range.flags |= WRITE;
-            }
+            range.flags = write | if changed { range_flags::CHANGED } else { 0 };
         }
         state.spans[pass].ranges = (range_count - first_range) as u32;
         state.spans[pass].instances = instance_count as u32 - span.first_instance;
@@ -733,7 +744,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         };
         for (at, range) in ranges[..range_count].iter().enumerate() {
             passes[at] = range.pass;
-            flags[at] = range.flags & !WRITE;
+            flags[at] = range.flags & !(WRITE | WRITE_ROWS);
             batch[at] = range.batch;
             first[at] = range.first;
             count[at] = range.count;
@@ -762,20 +773,28 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             )
         };
         for range in &mut ranges[..range_count] {
-            if range.flags & WRITE == 0 {
+            let write = range.flags & (WRITE | WRITE_ROWS);
+            if write == 0 {
                 continue;
             }
-            range.flags &= !WRITE;
+            range.flags &= !(WRITE | WRITE_ROWS);
             let (first, count) = (range.first as usize, range.count as usize);
             let flags = columns.batch_flags[range.batch as usize];
-            streams::write(
-                &mut out,
-                &source,
-                &placed[first..first + count],
-                first,
-                flags & batch_flags::FADE != 0,
-                flags & batch_flags::LIGHTMAP != 0,
-            );
+            let instances = &placed[first..first + count];
+            let lightmapped = flags & batch_flags::LIGHTMAP != 0;
+            if write & WRITE != 0 {
+                let fades = flags & batch_flags::FADE != 0;
+                streams::write(&mut out, &source, instances, first, fades, lightmapped);
+            } else {
+                streams::write_rows(
+                    &mut out,
+                    &source,
+                    instances,
+                    first,
+                    lightmapped,
+                    &state.dirty,
+                );
+            }
         }
     }
     frame.stage_end(Stage::Streams, started);

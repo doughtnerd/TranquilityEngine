@@ -67,3 +67,32 @@ pub(super) fn write(
         at += run;
     }
 }
+
+/// Writes, of a range that holds last frame's instances where they were, the entries whose row has new values:
+/// its matrix, its previous matrix and (for a `lightmapped` batch) its rectangle. `dirty` has one bit a drawable
+/// row; a row past its bits reads as changed. The entry's row and fade value are the ones it had.
+pub(super) fn write_rows(
+    out: &mut Streams,
+    source: &Source,
+    placed: &[Placed],
+    first: usize,
+    lightmapped: bool,
+    dirty: &[u32],
+) {
+    for (at, instance) in placed.iter().enumerate() {
+        let row = instance.row() as usize;
+        let changed = match dirty.get(row >> 5) {
+            Some(word) => word >> (row & 31) & 1 != 0,
+            None => true,
+        };
+        if !changed {
+            continue;
+        }
+        out.world[first + at] = source.world[row];
+        out.prev[first + at] = source.prev_world[row];
+        if lightmapped {
+            let params = &source.params[row];
+            out.st[first + at] = [params[0], params[1], params[2], params[3]];
+        }
+    }
+}

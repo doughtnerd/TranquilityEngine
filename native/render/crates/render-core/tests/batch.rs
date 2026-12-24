@@ -602,6 +602,63 @@ fn a_range_is_changed_only_when_its_instances_or_their_values_differ_from_last_f
 }
 
 #[test]
+fn a_range_whose_rows_only_moved_has_those_rows_entries_written_and_no_other() {
+    let mut host = host(1, 1);
+    host.pass(0, KIND_VIEW, SEEN_ONLY, 0, ALL_LAYERS);
+    let x = host.batch(batch_flags::LIGHTMAP);
+    let a = host.drawable(DRAWN, x, at(1.0));
+    let b = host.drawable(DRAWN, x, at(2.0));
+    let c = host.drawable(DRAWN, x, at(3.0));
+    host.frame();
+    assert_eq!(host.rows_of(0, x), rows(&[a, b, c]));
+    let first = host.range(0, x).unwrap().first;
+
+    // A mark in an entry shows whether a later frame wrote the entry again.
+    let mark = at(-99.0);
+    for entry in 0..3 {
+        host.mark_world(first + entry, mark);
+    }
+    // nothing written: no entry is written again
+    host.frame();
+    assert_eq!(changed(&mut host, &[x]), [Some(false)]);
+    for entry in 0..3 {
+        assert_eq!(host.inst_world(first + entry), mark);
+    }
+
+    // one row moved, and its rectangle with it: its entry, and no other
+    host.set_world(b, at(20.0));
+    let mut params = [0.0; 16];
+    params[..4].copy_from_slice(&[0.5, 0.5, 0.25, 0.75]);
+    host.set_params(b, params);
+    host.frame();
+    assert_eq!(changed(&mut host, &[x]), [Some(true)]);
+    assert_eq!(host.range(0, x).unwrap().first, first);
+    assert_eq!(host.inst_world(first), mark);
+    assert_eq!(host.inst_world(first + 1), at(20.0));
+    assert_eq!(host.inst_prev(first + 1), at(2.0));
+    assert_eq!(host.inst_st(first + 1), [0.5, 0.5, 0.25, 0.75]);
+    assert_eq!(host.inst_world(first + 2), mark);
+
+    // the frame after: its previous matrix caught up, and still only its entry is written
+    host.mark_world(first + 1, mark);
+    host.frame();
+    assert_eq!(changed(&mut host, &[x]), [Some(true)]);
+    assert_eq!(host.inst_world(first), mark);
+    assert_eq!(host.inst_world(first + 1), at(20.0));
+    assert_eq!(host.inst_prev(first + 1), at(20.0));
+    assert_eq!(host.inst_world(first + 2), mark);
+
+    // a row joins the range: every entry is written
+    let d = host.drawable(DRAWN, x, at(4.0));
+    host.frame();
+    assert_eq!(host.rows_of(0, x), rows(&[a, b, c, d]));
+    assert_eq!(host.inst_world(first), at(1.0));
+    assert_eq!(host.inst_world(first + 1), at(20.0));
+    assert_eq!(host.inst_world(first + 2), at(3.0));
+    assert_eq!(host.inst_world(first + 3), at(4.0));
+}
+
+#[test]
 fn what_does_not_fit_is_left_out_and_counted() {
     // room for five instances in two ranges
     let mut host = Host::new(capacities(16, 16, 1, 1, 16, 5, 2), 1, 1);
@@ -760,6 +817,15 @@ fn a_seeded_scene_equals_the_rules_written_the_slow_way_frame_after_frame() {
     seeded.host.plan();
     compared += assert_model(&mut seeded, "a frame with nothing new");
     assert!(seeded.host.ranges().iter().all(|range| range.flags == 0));
+    // only rows moved, with the same inputs: the ranges hold the same instances, and some of their entries are new
+    seeded.host.begin();
+    seeded.move_rows(1, 3);
+    seeded.host.plan();
+    compared += assert_model(&mut seeded, "rows moved and nothing else");
+    seeded.host.begin();
+    seeded.move_rows(2, 11);
+    seeded.host.plan();
+    compared += assert_model(&mut seeded, "other rows moved, the frame after");
     // rows freed and rows hidden
     seeded.host.begin();
     for at in (0..seeded.specs.len()).step_by(7) {
@@ -819,7 +885,7 @@ fn a_frame_read_whole_lists_the_same_and_every_range_is_changed() {
 
 /// Every bit the stage wrote for one seeded scene over three frames, hashed (FNV-1a over table 10, then each
 /// stream's entries where the range's batch has that stream).
-const BITS: u64 = 0x9099_bbb2_6e14_b463;
+const BITS: u64 = 0xdfbc_a9f2_3860_0ccb;
 
 #[test]
 fn the_scalar_and_the_simd_backend_write_the_same_bits() {

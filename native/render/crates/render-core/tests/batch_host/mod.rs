@@ -368,6 +368,19 @@ impl Host {
         )
     }
 
+    /// Writes `value` over entry `at` of the world stream. The streams are the core's to write: a test marks an
+    /// entry to see whether a later frame wrote it again.
+    pub fn mark_world(&mut self, at: u32, value: [f32; 16]) {
+        let cell = common::cell::<[f32; 16]>(
+            &mut self.core,
+            INSTANCES,
+            Instance::inst_world.index(),
+            at as usize,
+        );
+        // SAFETY: `cell` checked the entry.
+        unsafe { cell.write(value) };
+    }
+
     pub fn inst_world(&mut self, at: u32) -> [f32; 16] {
         common::read(
             &mut self.core,

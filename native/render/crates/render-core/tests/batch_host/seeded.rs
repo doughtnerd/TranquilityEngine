@@ -138,12 +138,20 @@ impl Seeded {
             let mut params = [0.0; 16];
             params[..4].copy_from_slice(&[0.5, 0.25, sequence.next(), sequence.next()]);
             host.set_params(handle, params);
+            // most rows count up as they are made, as the mesh feed numbers them; one in sixteen counts down, and
+            // pairs of those share a number, so ranges need their sort and its tie-break
+            let sort_id = if at % 16 == 5 {
+                (rows - at) / 32 + 1
+            } else {
+                at + 1
+            };
+            host.set_sort_id(handle, sort_id);
             specs.push(Spec {
                 handle,
                 flags,
                 layers,
                 slot,
-                sort_id: at + 1,
+                sort_id,
                 levels,
                 casters,
             });
