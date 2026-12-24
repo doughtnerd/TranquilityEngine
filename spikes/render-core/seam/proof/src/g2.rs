@@ -56,13 +56,15 @@ pub async fn g2_attach(
     let device = render_wgpu::web::attach(device, queue, JsValue::UNDEFINED)
         .await
         .map_err(|error| JsValue::from_str(&format!("G2: attach refused with {error:?}")))?;
-    let scene = Scene::new(capacities(
+    let mut scene = Scene::new(capacities(
         drawables,
         batches,
         4 * drawables,
         ranges,
         instances,
     ));
+    // a caster the page moves is a moving caster for the frames after (`FrameSettings.settle_frames`)
+    scene.host.settle = 4;
     G2.with(|cell| *cell.borrow_mut() = Some(G2 { device, scene }));
     Ok(())
 }
@@ -99,7 +101,11 @@ fn view_of(numbers: &[f32], layer: u32, flags: u32, slot: u32) -> Result<View, J
 /// A cascade view row. Returns its row.
 #[wasm_bindgen]
 pub fn g2_view(layer: u32, flags: u32, slot: u32, numbers: &[f32]) -> Result<u32, JsValue> {
-    with(|g2| Ok(u32::from(g2.scene.view(view_of(numbers, layer, flags, slot)?))))
+    with(|g2| {
+        Ok(u32::from(
+            g2.scene.view(view_of(numbers, layer, flags, slot)?),
+        ))
+    })
 }
 
 /// Writes cascade view row `row` again (the host writes its views every frame).

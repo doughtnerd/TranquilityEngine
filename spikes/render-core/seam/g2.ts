@@ -166,6 +166,10 @@ const KINDS: Kind[] = [
   { name: "cutout boxes", geometry: "box", material: "cutout", plain: 12, mirrored: 4, size: 3 },
   { name: "fading knots", geometry: "knot", material: "solid", plain: 12, mirrored: 0, fade: true, size: 2.2 },
   { name: "boxes without normals", geometry: "bare", material: "solid", plain: 8, mirrored: 0, size: 2 },
+  // An open mesh with one side, of both handednesses in one batch: a plane that faces away from the light is not
+  // drawn. Were an instance drawn with both windings, a closed mesh would hide it (its front faces are the nearer);
+  // this one would not.
+  { name: "one-sided planes", geometry: "plane", material: "solid", plain: 14, mirrored: 10, size: 3 },
 ];
 
 /** One instance: its matrix as the core takes it, and whether the two-seam map draws it as a moving caster. */
