@@ -45,6 +45,8 @@ import { Plane } from "@babylonjs/core/Maths/math.plane.js";
 import type { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import {
+  BATCH,
+  BATCH_FLAGS,
   CASCADE_FLAGS,
   CASCADE_VIEW,
   IMPORT_SLOT_ALPHA_FIRST,
@@ -210,17 +212,40 @@ export class CoreCascades implements CascadeFeed {
 
   /** A batch the core lists would be drawn unlike Babylon (set by `claim`). */
   private wrong = false;
+  /** The batch row each batch key of the casters pass has this frame (with `counts`). */
+  private readonly keyRows = new Map<string, number>();
+  /**
+   * Ruling R58, the batches Babylon keeps: by batch row, whether this frame's rows mark it (`BATCH_FLAGS.HOST_CASTS`:
+   * the core's cascade passes leave it out), and the key it was marked for; the rows marked; and the rows `claim`
+   * marks for the next frame's rows (`claimedAt`: the engine frame it last ran in).
+   */
+  private readonly marked: boolean[] = [];
+  private readonly markedKeys: (DrawKey | undefined)[] = [];
+  private marks: number[] = [];
+  private nextMarks: number[] = [];
+  private claimedAt = -1;
+  /** The `claimedAt` the rows' marks were chosen from. */
+  private marksFrom = -1;
   /**
    * Whether the core holds a batch this frame (`claimCascades`): every caster its casters pass lists is the core's
    * (the counts match: a streamed cell's static rows or a row not yet written leave it Babylon's), and the core draws
-   * each of its material slots as Babylon does.
+   * each of its material slots as Babylon does. A batch it does not hold is marked in the next frame's rows (R58), so
+   * the core's cascades stop drawing what Babylon's task draws too; a batch marked in this frame's rows the core did
+   * not draw, so it is Babylon's whatever it says now, and its mark comes off when the core could hold it.
    */
   private readonly claim = (key: string, listed: number, draw: DrawKey): boolean => {
     const count = this.counts.get(key);
     if (count === undefined) return false;
+    const row = this.keyRows.get(key)!;
     const kind = casterKind(draw);
+    const holds = kind === Kind.Core && count === listed;
+    if (this.marked[row] === true) {
+      if (!holds) this.nextMarks.push(row);
+      return false;
+    }
     if (kind === Kind.Wrong) this.wrong = true;
-    return kind === Kind.Core && count === listed;
+    if (!holds) this.nextMarks.push(row);
+    return holds;
   };
 
   constructor(private readonly source: CascadeSource) {}
@@ -283,6 +308,7 @@ export class CoreCascades implements CascadeFeed {
     this.written = null;
     if (!target) return;
     const meshes = this.source.meshRows()!;
+    this.writeMarks(host, meshes);
     // What the core lacks on this device: the geometry of the rows made so far (this frame's included), the textures.
     this.geometry.sync(host, meshes.geometryRows(), this.deviceNumber);
     this.importTextures(host, meshes);
@@ -309,6 +335,7 @@ export class CoreCascades implements CascadeFeed {
     if (!meshes || !views) return;
     const counts = this.counts, movers = w.frameOf.cache.coreMovers, box = this.box;
     counts.clear();
+    this.keyRows.clear();
     movers.length = 0;
     const castersPass = views.castersPass;
     const ranges = host.batchRanges(), streams = host.instanceStreams();
@@ -332,6 +359,7 @@ export class CoreCascades implements CascadeFeed {
         }
         const k = texts[row]!;
         counts.set(k, (counts.get(k) ?? 0) + count[r]!);
+        this.keyRows.set(k, row);
         continue;
       }
       // The core's movers: where each stands, so the cache takes it away next frame (R49; extra boxes are safe).
@@ -356,6 +384,9 @@ export class CoreCascades implements CascadeFeed {
     this.imported.clear();
     this.written = null;
     this.target = null;
+    // Another host's rows: nothing is marked in them.
+    this.marks.length = this.nextMarks.length = this.marked.length = this.markedKeys.length = 0;
+    this.claimedAt = this.marksFrom = -1;
   }
 
   /**
@@ -375,11 +406,16 @@ export class CoreCascades implements CascadeFeed {
     if (map !== w.map) return false;
     // A batch the core would draw unlike Babylon: the frame is Babylon's.
     this.wrong = false;
+    this.nextMarks.length = 0;
+    this.claimedAt = frame;
     batches.claimCascades(this.claim);
     if (this.wrong) {
       batches.claimCascades(null);
       return false;
     }
+    // Always after a flush. Ruling R57 (no flush where nothing Babylon holds unsubmitted touches what the core uses) was
+    // built and measured in task P7e: the cost moved to the core's own pass, which then starts its own submission
+    // ahead of Babylon's (cascades/casters 0.49 to 0.81 ms against 0.37 to 0.42 after a flush), so it was taken out.
     const status = runSeam(engine, () => host.executeSeam(SEAM_CASCADES_BEFORE));
     if (status !== STATUS_OK) {
       batches.claimCascades(null);
@@ -405,6 +441,43 @@ export class CoreCascades implements CascadeFeed {
       }
     }
     this.batches?.claimCascades(null);
+  }
+
+  /**
+   * Ruling R58: marks in this frame's batch rows the batches `claim` found Babylon keeps when it last ran (and takes the
+   * mark off the rest), and marks again those already marked (a batch row the mesh feed wrote again this frame lost
+   * its mark). A row that holds another batch than the one it was marked for is not marked.
+   */
+  private writeMarks(host: CoreHost, meshes: CoreMeshRows): void {
+    const flags = host.table(BATCH).flags;
+    const { marked, markedKeys } = this;
+    if (this.claimedAt !== this.marksFrom) {
+      this.marksFrom = this.claimedAt;
+      const old = this.marks;
+      for (let i = 0; i < old.length; i++) {
+        const row = old[i]!;
+        marked[row] = false;
+        if (row < flags.length) flags[row]! &= ~BATCH_FLAGS.HOST_CASTS;
+      }
+      this.marks = this.nextMarks;
+      this.nextMarks = old;
+      old.length = 0;
+      for (let i = 0; i < this.marks.length; i++) markedKeys[this.marks[i]!] = meshes.batchKey(this.marks[i]!) ?? undefined;
+    }
+    const marks = this.marks;
+    let kept = 0;
+    for (let i = 0; i < marks.length; i++) {
+      const row = marks[i]!;
+      const key = meshes.batchKey(row);
+      if (key === null || key !== markedKeys[row] || row >= flags.length) {
+        marked[row] = false;
+        continue;
+      }
+      flags[row]! |= BATCH_FLAGS.HOST_CASTS;
+      marked[row] = true;
+      marks[kept++] = row;
+    }
+    marks.length = kept;
   }
 
   /** A new host: nothing of the one before is on its device. */

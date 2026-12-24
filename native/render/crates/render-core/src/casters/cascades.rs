@@ -14,7 +14,8 @@
 //! **Which instances a pass takes** (`meshBatches.ts`'s `wanted`): the ones the cascade keeps; of those, with `which`
 //! still or moving, the ones that are (the caster rows' `moving`: moved within their settle frames, skinned, fading
 //! or `shadow_moves`); and with the `clusters` flag, not the drawables flagged `clustered` (unless their batch is an impostor), which the cluster
-//! passes draw.
+//! passes draw. A batch flagged `host_casts` (R58: the host's own shadow pass draws its casters this frame) gives a
+//! cascade pass none of its instances; the casters pass still lists them.
 //!
 //! **Order.** Passes in row order (the host writes kinds 0 and 1 before any of kind 2, so the list stays sorted by
 //! pass); inside a pass the casters pass's ranges in their order (by batch row), and inside a range the casters
@@ -181,6 +182,11 @@ pub(super) fn build(
             let (batch, first, count) = source.range(at, slot);
             let from = slot as usize;
             slot += count;
+            let flags = tables.batch_flags.get(batch as usize).copied().unwrap_or(0);
+            if flags & batch_flags::HOST_CASTS != 0 {
+                // the host's own shadow pass draws this batch's casters (R58): a cascade lists none of them
+                continue;
+            }
             // the instances of the range the pass takes, in the range's order
             let mut kept = 0usize;
             for (i, (&inside, &bits)) in inside[from..from + count as usize]
@@ -204,7 +210,6 @@ pub(super) fn build(
                 continue;
             }
             let picks = &picks[..fits];
-            let flags = tables.batch_flags.get(batch as usize).copied().unwrap_or(0);
             tables.world.copy(picks, entry);
             tables.prev.copy(picks, entry);
             tables.row.copy(picks, entry);

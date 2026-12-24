@@ -79,9 +79,13 @@ export class CasterWatch {
   private readonly seen = new Map<AbstractMesh, Seen>();
   private frame = 0;
 
-  /** Read this frame's casters, adding to `changed` the boxes where still ones aren't as they were. */
-  read(meshes: readonly AbstractMesh[], expander: CascadeExpander | null, changed: Sink<number>): void {
-    const frame = ++this.frame;
+  /**
+   * Read this frame's casters, adding to `changed` the boxes where still ones aren't as they were. `again`: a second read
+   * in the same frame (the list as it stands later in it), which counts no frame: it adds only what changed since the
+   * first, a caster gone from the list or new to it among them.
+   */
+  read(meshes: readonly AbstractMesh[], expander: CascadeExpander | null, changed: Sink<number>, again = false): void {
+    const frame = again ? this.frame : ++this.frame;
     for (let k = 0; k < meshes.length; k++) {
       const mesh = meshes[k]!;
       if (!mesh || expander?.claims(mesh) || !mesh.isEnabled() || !mesh.isVisible) continue;
@@ -203,7 +207,11 @@ export class CascadeCache {
     };
   }
 
-  /** Each frame, before the map draws: where still casters changed, and what else the map is drawn with (`settings`). */
+  /**
+   * Each frame, before the map draws: where still casters changed, and what else the map is drawn with (`settings`).
+   * Called again in a frame whose first draws were decided already (`decide`), with what changed since: each cascade it
+   * makes stale is decided again, and the map's draw goes by the new decision.
+   */
   update(changed: readonly number[], settings: string): void {
     const map = this.generator.getShadowMap();
     if (map && map !== this.map) this.hook(map);
@@ -212,6 +220,10 @@ export class CascadeCache {
       else c.changed(changed);
     }
     this.settings = settings;
+    if (this.decidedAt === this.engine.frameId) {
+      const n = Math.min(this.cascades.length, this.firsts.length);
+      for (let layer = 0; layer < n; layer++) this.firsts[layer] = this.firstOf(this.cascades[layer]!);
+    }
   }
 
   /**

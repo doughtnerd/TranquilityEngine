@@ -332,6 +332,36 @@ fn the_clusters_flag_leaves_out_the_drawables_drawn_through_clusters() {
 }
 
 #[test]
+fn a_batch_the_host_casts_gives_a_cascade_none_of_its_instances() {
+    // R58: the cascade feed marks a batch Babylon's shadow pass keeps; the core's cascades leave it out, the casters
+    // pass lists it as ever, and the mark taken off gives it back
+    let mut host = Host::new(capacities(16, 4, 16, 32, 64));
+    host.cascades = vec![everything()];
+    let all = host.cascade_pass(0, pass_which::ALL, 0);
+    let still = host.cascade_pass(0, pass_which::STILL, 0);
+    host.begin();
+    let kept = host.plain_batch(cube(0.5));
+    let given = host.plain_batch(cube(0.5));
+    host.set_batch_flags(given, batch_flags::HOST_CASTS);
+    let a = host.caster(kept, translation(0.0, 0.0, 0.0), 0);
+    let b = host.caster(given, translation(1.0, 0.0, 0.0), 0);
+    let c = host.caster(kept, translation(2.0, 0.0, 0.0), 0);
+    host.run();
+    assert_eq!(host.drawn(all), [row(a) as u32, row(c) as u32]);
+    assert_eq!(host.drawn(still), [row(a) as u32, row(c) as u32]);
+    let spans = host.core.frame.casters.spans().to_vec();
+    assert_eq!((spans[all].ranges, spans[all].instances), (1, 2));
+    // the casters pass still lists the marked batch's caster
+    let batch = host.core.frame.batch;
+    assert_eq!(batch.instances, 3);
+
+    host.begin();
+    host.set_batch_flags(given, 0);
+    host.run();
+    assert_eq!(host.drawn(all), [row(a) as u32, row(c) as u32, row(b) as u32]);
+}
+
+#[test]
 fn the_ranges_and_the_instances_follow_batchings() {
     let mut host = Host::new(capacities(16, 4, 16, 32, 64));
     host.cascades = vec![left_of(2.6), everything()];

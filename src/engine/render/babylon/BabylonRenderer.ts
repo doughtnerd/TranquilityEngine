@@ -106,7 +106,8 @@ import { benchLightsReference } from "../lights/manyLightsBench";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 import type { CoreHost } from "../core/CoreHost";
-import { coreFeedsOf, coreFramePlannedAt, coreMeshRowsOf, coreViewRowsOf, offerCascadeFeed } from "./coreFeeds";
+import { coreBatchesOf, coreFeedsOf, coreFramePlannedAt, coreMeshRowsOf, coreViewRowsOf, offerCascadeFeed } from "./coreFeeds";
+import type { CascadeExpander } from "./shadowCulling";
 import type { CascadeSource } from "./coreCascades";
 import { MeshBatches } from "./meshBatches";
 import { sharedDeviceOf, type SeamHost } from "./sharedDevice";
@@ -350,18 +351,26 @@ export class BabylonRenderer {
   /** The number of views of the frame being drawn, for the core's cascades (ADR 0733's one-view rule). */
   private frameViews = 0;
 
+  /**
+   * The frame's cascade expander, for the render core's cascades. With `Graphics.renderCore.extraction` on the core's
+   * frame runs while the mesh feature lists its views (`listInCore`), before the visibility stage hands the frame its
+   * expander (it has none while the features list): the mesh feature's batches are that expander (it is the only
+   * feature that gives one), and the batch feed has them (`coreBatchesOf`).
+   */
+  private readonly cascadeExpander = (): CascadeExpander | null => this.frame.cascades ?? coreBatchesOf(this.scene);
+
   /** What the render core's cascades ask of the renderer (`coreCascades.ts`). */
   private cascadeSource(): CascadeSource {
     const scene = this.scene;
     return {
       engine: this.engine as AbstractEngine & SeamHost,
       batches: () => {
-        const expander = this.frame.cascades;
+        const expander = this.cascadeExpander();
         return expander instanceof MeshBatches ? expander : null;
       },
       meshRows: () => coreMeshRowsOf(scene),
       viewRows: () => coreViewRowsOf(scene),
-      cascades: () => this.frame.coreCascades(this.lighting.shadows(), this.casters.items, this.frameViews),
+      cascades: () => this.frame.coreCascades(this.lighting.shadows(), this.casters.items, this.frameViews, this.cascadeExpander),
     };
   }
 
@@ -887,12 +896,13 @@ export class BabylonRenderer {
     const planarDebug = this.policy.sceneView && first && isPlanarDebugView(this.policy.debugView) ? (this.planarDebug ??= PlanarDebugView.of(this.scene)) : null;
     this.cameraPreviewDrawn = previewShown && this.frame.ready;
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
-    // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
-    const probeList = this.visibility.apply(world, planned, views);
     // Before the core's frame: the core's cascades do the cascaded map's frame ahead with them (task P7b, ruling R50).
+    // Before the views are listed too: with `Graphics.renderCore.extraction` on, the core's frame runs while they are.
     this.frame.shadowsReadElsewhere = this.probes.capturing;
     this.frameViews = views.length;
     this.frame.drawUndrawnShadows = this.readiness?.warming ?? false; // set again as the frame draws (`beforeFrame` may start the warm-up)
+    // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
+    const probeList = this.visibility.apply(world, planned, views);
     this.coreFrame(world); // ADR 0829: nothing unless a switch of `Graphics.renderCore` is on
     if (views.length) this.probes.capture(views[0].camera, probeList); // before the frame graph runs
     const readiness = this.readiness;

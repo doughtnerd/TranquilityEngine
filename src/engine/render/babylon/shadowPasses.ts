@@ -136,9 +136,10 @@ class CascadeSeamTask extends FrameGraphTask {
  * Each frame: every light's filter and bias, its cascades' reach, and each cascade's casters (only those that reach it,
  * compacted by `expander`'s casters that stand for many); a point or spot light's map is drawn only when it changed
  * (`localShadows.ts`), its casters that stand for many by their instances within its reach (ADR 0821 gap 23). `oneView`: only the camera the cascades follow reads them this frame, so a caster whose shadow
- * can't fall in its view is left out (ADR 0733).
+ * can't fall in its view is left out (ADR 0733). `castersChanged`: the casters' list changed since the render core's
+ * cascades read it earlier in the frame (`prepareCascades`), so a cascaded map's casters are read again.
  */
-export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[], shadows: readonly ShadowRequest[], expander: () => CascadeExpander | null, drawUndrawn = false, oneView = false): void {
+export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[], shadows: readonly ShadowRequest[], expander: () => CascadeExpander | null, drawUndrawn = false, oneView = false, castersChanged = false): void {
   // An indexed loop and lists kept from frame to frame: nothing here allocates on a steady frame (CPU pass 3).
   let read: readonly AbstractMesh[] | null = null; // the list `localCasters` holds
   let news: BatchNews | null = null; // the expander's news of this frame, read once (it tells its changes once)
@@ -154,7 +155,7 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
       if (read !== task.objectList.meshes) localCasters.read((read = task.objectList.meshes));
       // ADR 0781 wave 5: the scene's cluster casters drawn into the map too, when they can be (`clusterShadows.ts`).
       const clusters = clusterShadowsOf(s.light.getScene());
-      news ??= newsOf(expander(), frame);
+      news ??= newsOf(expander(), frame, true);
       drawn = localShadowFrame(task.shadowGenerator as ShadowGenerator, s.light, localCasters, drawUndrawn, clusters, news) || drawUndrawn;
     }
     if (task && task.disabled === drawn) task.disabled = !drawn;
@@ -168,7 +169,7 @@ export function updateShadowTasks(tasks: readonly FrameGraphShadowGeneratorTask[
       const generator = (task as unknown as { _shadowGenerator?: CascadedShadowGenerator })._shadowGenerator;
       if (!generator || !task.objectList?.meshes) continue;
       // What the render core's cascades did ahead in this frame (`prepareCascades`) is not done again.
-      prepareCascades(task, s, expander, drawUndrawn, oneView, false);
+      prepareCascades(task, s, expander, drawUndrawn, oneView, false, castersChanged);
       const clusterShadows = clusterShadowsOf(generator.getLight().getScene());
       if (clusterShadows) {
         const eye = task.camera?.globalPosition;
@@ -195,9 +196,12 @@ const localCasters = new LocalCasters();
 class BatchNews implements LocalBatchCasters {
   private readonly changed = new Refill<number>();
   private readonly moved = new Refill<number>();
+  /** What the frame's late read added to `changes` (`more`): told to a cascade cache that heard the early read. */
+  readonly late = new Refill<number>();
   serial = -1;
-  /** The engine frame it was read in. */
+  /** The engine frame it was read in, and whether it was read again late in that frame (`more`). */
   frame = -1;
+  readLate = false;
 
   constructor(readonly expander: CascadeExpander) {}
 
@@ -214,6 +218,28 @@ class BatchNews implements LocalBatchCasters {
     this.changed.begin();
     this.expander.changes(this.changed);
     this.changed.end();
+    this.late.begin();
+    this.late.end();
+    this.moved.begin();
+    this.expander.movingBoxes(this.moved);
+    this.moved.end();
+    return this;
+  }
+
+  /**
+   * The frame read again, as its shadow maps are about to draw: what the expander noted since the first read is added
+   * to `changes` (and kept in `late`), and where its movers stand is read anew. A frame whose first read came before
+   * the expander's lists were made (the render core's frame runs while the mesh feature lists its views, with
+   * `Graphics.renderCore.extraction` on) hears the rest of its news here.
+   */
+  more(): this {
+    this.serial++;
+    const at = this.changed.count;
+    this.expander.changes(this.changed);
+    const items = this.changed.end();
+    this.late.begin();
+    for (let i = at; i < items.length; i++) this.late.push(items[i]!);
+    this.late.end();
     this.moved.begin();
     this.expander.movingBoxes(this.moved);
     this.moved.end();
@@ -222,19 +248,32 @@ class BatchNews implements LocalBatchCasters {
 }
 const batchNews = new WeakMap<CascadeExpander, BatchNews>();
 
-/** This frame's news of `expander` (engine frame `frame`), read the first time it is asked for in the frame; null without one. */
-function newsOf(expander: CascadeExpander | null, frame: number): BatchNews | null {
+/**
+ * This frame's news of `expander` (engine frame `frame`), read the first time it is asked for in the frame; null without
+ * one. `late`: asked as the shadow maps draw, after the frame's lists were made: a frame read earlier is read again
+ * then, once (`BatchNews.more`).
+ */
+function newsOf(expander: CascadeExpander | null, frame: number, late = false): BatchNews | null {
   if (!expander) return null;
   let news = batchNews.get(expander);
   if (!news) batchNews.set(expander, (news = new BatchNews(expander)));
-  if (news.frame === frame) return news;
+  if (news.frame === frame) {
+    if (!late || news.readLate) return news;
+    news.readLate = true;
+    return news.more();
+  }
   news.frame = frame;
+  news.readLate = late;
   return news.read();
 }
-/** By scene: where still casters changed this frame (ADR 0741), refilled in place, and the engine frame it was read in. */
-const changes = new WeakMap<object, { readonly changed: Refill<number>; at: number }>();
-/** The engine frame each cache was told of the frame in (`CascadeCache.update`). */
+/**
+ * By scene: where still casters changed this frame (ADR 0741), refilled in place, and the engine frame it was read in;
+ * and what changed after a read ahead of the maps' draw (`late`), read once as they draw, and the frame it was read in.
+ */
+const changes = new WeakMap<object, { readonly changed: Refill<number>; at: number; readonly late: Refill<number>; lateAt: number }>();
+/** The engine frame each cache was told of the frame in (`CascadeCache.update`), and told what came late in it. */
 const updatedAt = new WeakMap<CascadeCache, number>();
+const lateTold = new WeakMap<CascadeCache, number>();
 
 /** What the render core's cascades take of a cascaded map's frame (task P7b; `coreCascades.ts`). */
 export interface CascadeFrame {
@@ -259,8 +298,13 @@ const cascadeFrames = new WeakMap<CascadedShadowGenerator, { -readonly [K in key
  * steps only with `ahead` (the core's call): without the core they happen as the map draws, as before. Returns what
  * the core's cascades read, or null without `ahead`, when the map keeps no cascades (no WebGPU) or has no generator
  * or map yet.
+ *
+ * **Done ahead, then told the rest.** With `Graphics.renderCore.extraction` on, the core's frame (and this call with
+ * it) runs while the mesh feature lists its views, before the expander's lists say where still casters changed this
+ * frame. The call without `ahead` then reads what came since (the expander's news read again, the casters read again
+ * when `castersChanged`) and tells the cache, which decides again each cascade it makes stale (`CascadeCache.update`).
  */
-export function prepareCascades(task: FrameGraphCascadedShadowGeneratorTask, s: ShadowRequest, expander: () => CascadeExpander | null, drawUndrawn: boolean, oneView: boolean, ahead = true): CascadeFrame | null {
+export function prepareCascades(task: FrameGraphCascadedShadowGeneratorTask, s: ShadowRequest, expander: () => CascadeExpander | null, drawUndrawn: boolean, oneView: boolean, ahead = true, castersChanged = false): CascadeFrame | null {
   task.shadowMaxZ = s.shadowMaxZ;
   const generator = (task as unknown as { _shadowGenerator?: CascadedShadowGenerator })._shadowGenerator;
   const casters = task.objectList?.meshes;
@@ -270,22 +314,51 @@ export function prepareCascades(task: FrameGraphCascadedShadowGeneratorTask, s: 
   const cache = cacheOf(generator);
   // ADR 0781 §7: the scene's cluster casters, drawn into each cascade from their own culling (`clusterShadows.ts`).
   const clusterShadows = clusterShadowsOf(scene);
-  if (cache && updatedAt.get(cache) !== frame) {
-    updatedAt.set(cache, frame);
+  if (cache) {
     let seen = changes.get(scene);
-    if (!seen) changes.set(scene, (seen = { changed: new Refill<number>(), at: -1 }));
-    const changed = seen.changed;
+    if (!seen) changes.set(scene, (seen = { changed: new Refill<number>(), at: -1, late: new Refill<number>(), lateAt: -1 }));
     if (seen.at !== frame) {
       seen.at = frame;
+      const changed = seen.changed;
       changed.begin();
-      const news = newsOf(expander(), frame);
+      const news = newsOf(expander(), frame, !ahead);
       if (news) for (let j = 0, list = news.changes; j < list.length; j++) changed.push(list[j]!);
       watchOf(casters).read(casters, expander(), changed);
       clusterShadows?.changes(changed);
       changed.end();
+      if (!ahead) {
+        // Read as the maps draw: nothing comes later in this frame.
+        seen.lateAt = frame;
+        seen.late.begin();
+        seen.late.end();
+      }
     }
-    cache.whole = drawUndrawn;
-    cache.update(changed.items, settingsOf(task, s));
+    if (!ahead && seen.lateAt !== frame) {
+      // Read ahead in this frame, maybe before the frame's lists were made (with `Graphics.renderCore.extraction` on
+      // the render core's frame, and this call with it, runs while the mesh feature lists its views): what changed since.
+      seen.lateAt = frame;
+      const late = seen.late;
+      late.begin();
+      const news = newsOf(expander(), frame, true);
+      if (news) for (let j = 0, list = news.late.items; j < list.length; j++) late.push(list[j]!);
+      if (castersChanged) watchOf(casters).read(casters, expander(), late, true);
+      clusterShadows?.changes(late);
+      late.end();
+    }
+    const settings = settingsOf(task, s);
+    if (updatedAt.get(cache) !== frame) {
+      updatedAt.set(cache, frame);
+      lateTold.set(cache, ahead ? -1 : frame);
+      cache.whole = drawUndrawn;
+      cache.update(seen.changed.items, settings);
+      if (!ahead && seen.late.items.length) cache.update(seen.late.items, settings);
+    } else if (!ahead && lateTold.get(cache) !== frame) {
+      // Told ahead in this frame: the cache hears the rest now, and decides again each cascade it makes stale. The
+      // core's seam then finds a decision unlike the one its rows were written for, and the frame is Babylon's
+      // (`coreCascades.ts`'s fallback rule).
+      lateTold.set(cache, frame);
+      if (seen.late.items.length) cache.update(seen.late.items, settings);
+    }
   }
   const size = sizeFor(task, s);
   const camera = oneView && !drawUndrawn ? task.camera : null;

@@ -327,4 +327,52 @@ describe("the cascades fitted and decided ahead of the map's draw (task P7b, rul
     expect(next()).toEqual(["nothing", "nothing", "nothing"]);
     expect(drawn).toEqual([]);
   });
+
+  it("decides again, in a frame decided ahead, each cascade a change told after makes stale, and the map's draw goes by it", async () => {
+    // With `Graphics.renderCore.extraction` on the cascades are decided ahead while the views are listed, before the
+    // mesh feature's lists say where its still casters changed this frame (`prepareCascades`): told then, the cache
+    // decides again, so the frame's draw never keeps a layer that holds a caster's old shadow.
+    const w = world();
+    const drawn: Casters[] = [];
+    const target = w.map as unknown as { _renderToTarget(face: number, postProcess: boolean, dump: boolean, layer?: number): void };
+    target._renderToTarget = () => void drawn.push(w.cache.wanted());
+    const draw = () => {
+      drawn.length = 0;
+      for (let layer = 0; layer < 3; layer++) target._renderToTarget(0, false, false, layer);
+    };
+    // Fitted ahead each frame (the cascades are placed, so a box can reach them), the camera standing still; a ground
+    // under everything, so the casters reach past each cascade's ball and its box can stay where it is.
+    const ground = CreateBox("ground", { width: 2000, height: 1, depth: 2000 }, w.scene);
+    ground.position.y = -1;
+    w.map.renderList!.push(ground);
+    const ahead = (): string[] => {
+      w.pose();
+      w.cache.update([], "settings");
+      w.cache.fit();
+      return [...w.cache.decide()];
+    };
+    ahead();
+    draw();
+    await new Promise((r) => setTimeout(r, 0)); // the copy is ready
+    for (let frame = 0; frame < 3; frame++) {
+      w.engine.endFrame();
+      ahead();
+      draw();
+    }
+    // A frame decided ahead keeps every layer; then a still caster at the origin changes (told after the decision).
+    w.engine.endFrame();
+    const decided = ahead();
+    expect(decided).toEqual(["nothing", "nothing", "nothing"]);
+    w.cache.update([-2, -2, -2, 2, 2, 2], "settings");
+    const now = [...w.cache.decide()];
+    expect(now).toContain("still");
+    expect(now.every((d) => d === "still" || d === "nothing")).toBe(true);
+    draw();
+    expect(drawn).toEqual(now.filter((d) => d === "still"));
+    // A change told after that reaches no cascade decides nothing again.
+    w.engine.endFrame();
+    const kept = ahead();
+    w.cache.update([5000, 5000, 5000, 5001, 5001, 5001], "settings");
+    expect([...w.cache.decide()]).toEqual(kept);
+  });
 });
