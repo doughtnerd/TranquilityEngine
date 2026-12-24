@@ -1473,3 +1473,9 @@ over 5 loads, all four views** (core against ts: MAE 0.82, 0.85, 0.74, 0.07; ts 
 - **High's GPU time stays over (+0.18 to +0.31 ms):** the submit boundary (R57 declined).
 - Vitest, quiet: the three render folders, 667 pass, the known `crowdDraws` failure; `lightingVirtualSteadyFrame`
   passes (its one failure was under load).
+
+**Launched 2026-12-25, early** (two agents on Opus, own worktrees from `8fbeebe84`):
+- **P7f** (`proof/p7f-fallback`): R59: the mark only for a batch unheld 30 frames in a row (Low's 120 held draws
+  back), the fallback by cascade (a layer mask to the core before seam 0); a report on the early fit's bounds.
+- **P5g** (`proof/p5g-apply`): the JavaScript in the core arm's list time: the casters' pass uploads (240 KB a
+  frame), the instance buffers written again, the material poll, `apply`'s loop, the casters stage of `plan`.
