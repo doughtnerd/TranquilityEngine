@@ -3,9 +3,12 @@
 //! each table's dirty masks and log of written rows, and the record blocks a frame's views, passes and cascades are
 //! written into.
 //!
-//! In a frame: [`reserve`] grows the tables to the capacities and applies queued frees; [`run`] reads the logs and
-//! keeps `prev_world` (timed as [`crate::Stage::Log`]) and publishes the tables' addresses in [`SceneOut`] for the
-//! stages after it.
+//! In a frame (ruling R36): [`reserve`] (in `frame_begin`) grows the tables to the capacities, applies queued frees,
+//! and copies `world` to `prev_world` for the rows the last [`run`] kept, before the host writes again; the host then
+//! writes `world` in place; [`run`] (in `plan`) reads this frame's log and keeps its rows for that next [`reserve`],
+//! gives a row created this frame `prev_world = world` (timed as [`crate::Stage::Log`]), and publishes the tables'
+//! addresses in [`SceneOut`] for the stages after it. `run` cannot copy `prev_world` for a written row itself: by
+//! `plan` the host has overwritten the value the copy needs.
 //!
 //! **Stub (proof task P1).** Task P3 fills this folder. The signatures below are what `frame.rs` and `render-wasm`
 //! call; they stay as they are.

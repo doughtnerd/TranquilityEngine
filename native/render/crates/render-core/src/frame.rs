@@ -3,11 +3,20 @@
 //! that calls their `reserve` and `run` (seam S2 of the proof's build plan), so a stage's task never opens it.
 //!
 //! **The fixed order**, for `reserve` in [`frame_begin`] and for `run` in [`plan`]:
-//! [`scene`] (the log and `prev_world`), [`cull`] (bounds, then the cull), [`batch`] (lists, then streams),
-//! [`casters`], [`passes`].
+//! [`scene`], [`cull`] (bounds, then the cull), [`batch`] (lists, then streams), [`casters`], [`passes`].
+//!
+//! **`prev_world` spans two frames** (ruling R36). The host writes `world` in place between `frame_begin` and
+//! `plan`, so by `plan` the value before the write is gone. [`scene::run`] (in `plan`) therefore only reads this
+//! frame's log and keeps its rows; the next [`scene::reserve`] (in `frame_begin`) copies `world` to `prev_world` for
+//! those rows, before the host writes again. A row created this frame gets `prev_world = world` in `scene::run`.
 //!
 //! **Memory.** `frame_begin` is the only call here that allocates: it grows the frame arena and has every stage
 //! reserve its columns and scratch from the capacities. `plan` allocates nothing (class A0, section 5.1).
+//!
+//! **A refused `frame_begin` skips the frame** (ruling R35; `architecture.md` section 9). It stops at the first
+//! refused `reserve`, so the stages are left at different sizes; [`plan`] then runs no stage, publishes nothing and
+//! returns the empty summary flagged [`plan_flags::MEMORY_REFUSED`]. The next `frame_begin` that fits is a frame
+//! again.
 
 use alloc::vec::Vec;
 
@@ -27,7 +36,7 @@ pub type Clock = fn() -> u64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Stage {
-    /// Reading the log; `prev_world`.
+    /// Reading the log and keeping its rows; `prev_world` of the rows created this frame (R36).
     Log = 0,
     /// World bounds of written rows.
     Bounds = 1,
@@ -71,17 +80,8 @@ impl FrameArena {
         Status::Ok
     }
 
-    /// The block's size in bytes: a multiple of 64, at least the last capacities' `arena_bytes`.
-    pub fn len(&self) -> usize {
-        self.lines.len() * 64
-    }
-
-    /// Whether nothing is reserved yet.
-    pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
-    }
-
-    /// The block's first byte, or null while nothing is reserved. Stale after the next [`frame_begin`].
+    /// The block's first byte, or null while nothing is reserved. The block is whole 64-byte lines, at least the
+    /// largest `arena_bytes` a [`frame_begin`] was given. Stale after the next [`frame_begin`].
     pub fn ptr(&mut self) -> *mut u8 {
         if self.lines.is_empty() {
             core::ptr::null_mut()
@@ -163,8 +163,8 @@ impl FrameContext {
 /// `frame_begin` (class A1, R1): latches the capacities and the settings, grows the frame arena and the rings, then
 /// has every stage reserve, in the fixed order. The only call of a frame that grows memory on purpose.
 ///
-/// Returns the first refusal; the stages after it are not asked, the core keeps what it had, and the next `plan`
-/// says so in the summary's flags.
+/// Returns the first refusal; the stages after it are not asked, and what was reserved before it stays reserved. The
+/// frame is then skipped (R35): the next [`plan`] runs no stage and says so in the summary's flags.
 pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSettings) -> Status {
     let Core {
         scene,
@@ -203,6 +203,12 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
 
 /// `plan` (class A0): runs every stage, in the fixed order, over what the host wrote since [`frame_begin`], and
 /// returns the summary. **Allocates nothing**: every stage works in what its `reserve` grew.
+///
+/// After a refused [`frame_begin`] the frame is skipped (R35): no stage runs, because the stages were left at
+/// different sizes. What the stages published is cleared (its addresses are of a frame before, and a reserve that
+/// did succeed may have moved what they name), and the summary holds the frame number and
+/// [`plan_flags::MEMORY_REFUSED`] and nothing else: no counts, no addresses, no timers, and no
+/// [`plan_flags::FULL_RESYNC_DONE`], since no resync was done.
 pub fn plan(core: &mut Core) -> &PlanSummary {
     let Core {
         scene,
@@ -213,10 +219,21 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
         frame,
     } = core;
     let settings = frame.settings;
-    let mut flags = 0;
     if frame.refused {
-        flags |= plan_flags::MEMORY_REFUSED;
+        frame.scene = scene::SceneOut::default();
+        frame.cull = cull::CullOut::default();
+        frame.batch = batch::BatchOut::default();
+        frame.casters = casters::CastersOut::default();
+        frame.passes = passes::PassesOut::default();
+        frame.summary = PlanSummary {
+            frame: settings.frame,
+            flags: plan_flags::MEMORY_REFUSED,
+            ..PlanSummary::default()
+        };
+        return &frame.summary;
     }
+
+    let mut flags = 0;
     if settings.flags & frame_flags::FULL_RESYNC != 0 {
         flags |= plan_flags::FULL_RESYNC_DONE;
     }
