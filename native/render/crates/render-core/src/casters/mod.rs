@@ -56,7 +56,10 @@
 //! # Memory
 //!
 //! [`reserve`] grows the kept columns and the scratch; [`run`] allocates nothing. `vis-cull`'s own reserve cannot
-//! refuse, so `reserve` first asks for as many bytes itself and refuses when that fails.
+//! refuse, so `reserve` first asks for as many bytes itself and refuses when that fails. For capacities with no
+//! pass row or no instance the stage has nothing to make, and `reserve` keeps nothing: a core that is only a scene
+//! pays nothing for casters. The first frame that has both reads every live drawable once, since the logs of the
+//! frames before were not read into rows the stage did not have.
 
 use alloc::vec::Vec;
 use core::{fmt, mem, ptr, slice};
@@ -213,6 +216,10 @@ pub struct CastersState {
     /// The render origin of the frame before, once there was one.
     origin: [f64; 3],
     placed: bool,
+    /// The last [`reserve`] kept nothing, for capacities without pass rows or instances.
+    idle: bool,
+    /// Rows were written on a frame the stage kept nothing for: [`run`] reads every live row once.
+    behind: bool,
     /// By drawable row.
     owners: Vec<Owner>,
     /// By drawable row: the frame count when the row was found among the casters pass's instances. Written only on
@@ -315,6 +322,13 @@ impl CastersOut {
 /// (`casters`), and the cascades' scratch as long as the instance streams (`instances`).
 pub fn reserve(state: &mut CastersState, capacities: &Capacities) -> Status {
     let c = capacities;
+    // without a pass row there is no casters pass, and without instances it lists nothing: the stage keeps nothing
+    // for such a frame, and reads the rows written meanwhile when it is first asked for more
+    state.idle = c.passes == 0 || c.instances == 0;
+    if state.idle {
+        state.behind = true;
+        return Status::Ok;
+    }
     let steps: [&mut dyn FnMut(&mut CastersState) -> Status; 9] = [
         &mut |s| grow(&mut s.owners, c.drawables as usize, owners::EMPTY),
         &mut |s| grow(&mut s.present, c.drawables as usize, 0),
@@ -426,7 +440,12 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
         }
     }
 
-    // 2. The log: which rows moved, mirror, always move, or had their matrix or mesh written.
+    // 2. The log: which rows moved, mirror, always move, or had their matrix or mesh written. First, once, the rows
+    // written on frames the stage kept nothing for.
+    if state.behind && !state.idle {
+        owners::catch_up(&mut state.owners, d_flags, d_world);
+        state.behind = false;
+    }
     let origin = settings.render_origin;
     let shift = [
         origin[0] - state.origin[0],

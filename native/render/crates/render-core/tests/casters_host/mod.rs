@@ -655,14 +655,13 @@ impl Host {
 /// threshold is above 0.
 pub fn kept(b: &[f32; 6], planes: &[f32], size: [f32; 4]) -> bool {
     const SLACK: f32 = 1e-3;
-    for p in planes.chunks_exact(4) {
+    let mut inside = true;
+    for p in planes.as_chunks::<4>().0 {
         let x = if p[0] >= 0.0 { b[3] } else { b[0] };
         let y = if p[1] >= 0.0 { b[4] } else { b[1] };
         let z = if p[2] >= 0.0 { b[5] } else { b[2] };
         let d = p[3] + SLACK;
-        if !(p[0] * x + p[1] * y + p[2] * z + d >= 0.0) {
-            return false;
-        }
+        inside &= p[0] * x + p[1] * y + p[2] * z + d >= 0.0;
     }
     if size[3] > 0.0 {
         let (ex, ey, ez) = (
@@ -676,9 +675,7 @@ pub fn kept(b: &[f32; 6], planes: &[f32], size: [f32; 4]) -> bool {
             b[2] + ez - size[2],
         );
         let t = size[3] * size[3];
-        if !(ex * ex + ey * ey + ez * ez >= t * (dx * dx + dy * dy + dz * dz)) {
-            return false;
-        }
+        inside &= ex * ex + ey * ey + ez * ez >= t * (dx * dx + dy * dy + dz * dz);
     }
-    true
+    inside
 }

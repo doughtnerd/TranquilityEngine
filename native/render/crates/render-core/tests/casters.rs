@@ -473,12 +473,10 @@ fn the_moved_list_is_the_rows_flagged() {
     let mut r = Sequence::new(11);
     for frame in 0..8 {
         host.begin();
-        for i in 0..casters.len() {
+        for &caster in &casters {
             if r.next() < 0.1 {
-                host.set_world(
-                    casters[i],
-                    translation(r.between(-50.0, 50.0), frame as f32, 0.0),
-                );
+                let at = translation(r.between(-50.0, 50.0), frame as f32, 0.0);
+                host.set_world(caster, at);
             }
         }
         if frame % 3 == 1 {
@@ -641,6 +639,33 @@ fn without_a_casters_pass_there_are_no_rows() {
     assert_eq!(out.moved, 0);
     assert_eq!(out.casters_pass, render_core::casters::NO_PASS);
     assert!(!out.truncated);
+}
+
+#[test]
+fn rows_written_while_the_stage_kept_nothing_are_read_when_it_has_passes() {
+    // capacities without a pass row: the stage keeps nothing, and the frame's log is not read into its rows
+    let mut host = host(8);
+    host.settle = 3;
+    let passes = std::mem::take(&mut host.passes);
+    let reserved = std::mem::take(&mut host.capacities.passes);
+    host.begin();
+    let (_, casters) = line(&mut host, 3);
+    let mut flipped = translation(4.0, 0.0, 0.0);
+    flipped[5] = -1.0;
+    host.set_world(casters[1], flipped);
+    host.set_flags(casters[2], casters_host::CASTS | drawable_flags::SKINNED);
+    assert_eq!(host.run().casters, 0);
+
+    // the first frame with passes writes none of the rows, and still knows them
+    host.passes = passes;
+    host.capacities.passes = reserved;
+    let out = host.frame(|_| {});
+    assert_eq!(out.casters, 3);
+    assert_eq!(host.moved(), [0, 1, 2]);
+    let flags = |host: &mut Host, i: usize| host.row_of(casters[i], 0).unwrap().flags;
+    assert_eq!(flags(&mut host, 0), MOVED);
+    assert_eq!(flags(&mut host, 1), MOVED | caster_flags::MIRRORED);
+    assert_eq!(flags(&mut host, 2), MOVED | MOVING);
 }
 
 /// A reading for the build log, not a check: the stage's own timer over frames of 20,000 casters. Printed with

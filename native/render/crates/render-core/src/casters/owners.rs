@@ -153,3 +153,20 @@ pub(super) fn read(
         owner.bits |= SEEN;
     }
 }
+
+/// Reads every live row the log was never read for: whether it mirrors and whether it always moves. Such a row
+/// counts as first seen, so as settled.
+pub(super) fn catch_up(owners: &mut [Owner], flags: &[u16], world: &[[f32; 16]]) {
+    for ((owner, &flags), world) in owners.iter_mut().zip(flags).zip(world).skip(1) {
+        if flags & drawable_flags::LIVE == 0 || owner.bits & SEEN != 0 {
+            continue;
+        }
+        owner.bits = SEEN;
+        if flags & ALWAYS_FLAGS != 0 {
+            owner.bits |= ALWAYS;
+        }
+        if mirrors(world) {
+            owner.bits |= MIRRORED;
+        }
+    }
+}
