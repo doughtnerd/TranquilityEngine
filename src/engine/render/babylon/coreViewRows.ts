@@ -120,6 +120,15 @@ export class CoreViewRows {
     return -1;
   }
 
+  /**
+   * The key of the pass at `row` in the frame last prepared (a view's key, or `CASTERS_PASS`), or null for a row that
+   * is none of this frame's view and casters passes: {@link passRowOf} the other way, for whoever walks the core's
+   * ranges (task P5).
+   */
+  passKey(row: number): string | null {
+    return this.passKeys[row - this.firstPass] ?? null;
+  }
+
   /** The casters pass's row in the frame last prepared, or -1; and the row of the view its caster levels are of. */
   get castersPass(): number {
     return this.castersAt < 0 ? -1 : this.firstPass + this.castersAt;

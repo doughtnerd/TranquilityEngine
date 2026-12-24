@@ -18,12 +18,16 @@
  * Internal: never part of the public API.
  */
 import type { CoreFeed } from "../core/feeds";
+import type { CoreBatchFeed } from "./coreBatchFeed";
 import type { CoreMeshRows, RowSource } from "./coreMeshRows";
 import type { CoreViewRows, ViewSource } from "./coreViewRows";
+import type { MeshBatches } from "./meshBatches";
 
 /** By scene, weakly: a list goes with its scene. */
 const offered = new WeakMap<object, CoreFeed[]>();
 const rows = new WeakMap<object, { meshes: CoreMeshRows; views: CoreViewRows }>();
+/** By scene: the number of the frame whose core frame the mesh feature ran itself ({@link coreFramePlanned}). */
+const planned = new WeakMap<object, { frame: number }>();
 
 /** The feeds offered for `scene`, in the order they were offered: the list itself, which a host of the scene runs. */
 export function coreFeedsOf(scene: object): readonly CoreFeed[] {
@@ -101,4 +105,60 @@ export function offerMeshFeed(scene: object, source: RowSource & ViewSource, loa
     rows.delete(scene);
     loaded(null, null);
   };
+}
+
+/**
+ * The mesh feature's batch feed (the proof's task P5, `coreBatchFeed.ts`): the instances of `batches`' thin batches
+ * from the core's lists, while `Graphics.renderCore.extraction` is on. Offers it for `scene` and returns the call that
+ * takes it back. As {@link offerMeshFeed}, its code is loaded when a host first asks, and `loaded` is given the feed
+ * then (null when it is taken back): the feature runs the core's frame through it while it lists its views.
+ */
+export function offerBatchFeed(scene: object, batches: MeshBatches, loaded: (feed: CoreBatchFeed | null) => void): () => void {
+  let feed: CoreBatchFeed | null = null;
+  let loading: Promise<void> | null = null;
+  let gone = false;
+  const load = (): Promise<void> =>
+    (loading ??= import("./coreBatchFeed").then((m) => {
+      if (gone) return;
+      feed = new m.CoreBatchFeed(scene, batches);
+      loaded(feed);
+    }));
+  const take = offerCoreFeed(scene, {
+    part: "extraction",
+    load,
+    prepare(host, capacities) {
+      if (feed === null) return void load(); // offered to a host made before it: it feeds a frame later
+      feed.prepare(host, capacities);
+    },
+    write() {},
+    apply(host, summary) {
+      feed?.apply(host, summary);
+    },
+    detach(host) {
+      feed?.detach(host);
+    },
+  });
+  return () => {
+    gone = true;
+    take();
+    feed?.detach(null);
+    feed = null;
+    loaded(null);
+  };
+}
+
+/**
+ * The mesh feature ran the core's frame `frame` of `scene` itself, while it listed its views (the batch feed: the
+ * core's lists are needed before the feature's own would be built). The renderer, which runs the core's frame after
+ * the views are listed, asks {@link coreFramePlannedAt} and leaves that frame alone.
+ */
+export function coreFramePlanned(scene: object, frame: number): void {
+  const record = planned.get(scene);
+  if (record) record.frame = frame;
+  else planned.set(scene, { frame });
+}
+
+/** The number of the last frame the mesh feature ran the core's frame of `scene` for itself, or -1. */
+export function coreFramePlannedAt(scene: object): number {
+  return planned.get(scene)?.frame ?? -1;
 }

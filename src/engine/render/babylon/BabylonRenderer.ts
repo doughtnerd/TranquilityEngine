@@ -106,7 +106,7 @@ import { benchLightsReference } from "../lights/manyLightsBench";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 import type { CoreHost } from "../core/CoreHost";
-import { coreFeedsOf } from "./coreFeeds";
+import { coreFeedsOf, coreFramePlannedAt } from "./coreFeeds";
 import { renderCoreWanted } from "../core/flags";
 import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameStats";
 import { PartTimes } from "../partTimes";
@@ -313,6 +313,9 @@ export class BabylonRenderer {
       return;
     }
     const clock = this.coreClock, time = world.time, origin = renderSpace(world).frame;
+    // The proof's task P5: with `extraction` on, the mesh feature ran this frame's core frame while it listed its
+    // views (it draws from the core's lists, `coreBatchFeed.ts`); its time is in the views' list time.
+    if (coreFramePlannedAt(this.scene) === time.frameCount) return;
     clock.frame = time.frameCount;
     clock.dt = time.deltaTime;
     clock.time = time.time;
