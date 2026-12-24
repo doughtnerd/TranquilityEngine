@@ -535,3 +535,45 @@ The same picture as the agent's reading under load. **Not judged:** tearing and 
 watched); when a frame reached the glass (a worker's WebGPU canvas has no presentation feedback). These are the
 numbers for owner item O3 (the stability gate); the packet's cost (part B) is still to come.
 
+## Wave 4
+
+**Launched together, 2026-12-24, on disjoint files:** P3b (the review's 15 findings: the rows as the layout has
+them, the view feed, the first layout revision as additions), P4a (culling) and P8 part B (packets).
+
+**P4a merged 2026-12-24** (`proof/p4a-cull`, merge `fe19c57f7`; one strong agent, 38 min, 4 commits; no leaf, the
+lead wrote `bounds.rs` and `frustum.rs`). Built: world bounds for logged rows whose mask has TRANSFORM or MESH
+(every live row on a whole-table frame, and the live rows of a mesh written after its drawables), and the cull of
+every row up to the high-water against up to 32 views, four rows a step, in place; `run` allocates nothing.
+`vis_mask` is live and in the frustum; `visible` and `layer_mask` are the list rule's (P4b). `CullOut`: `rows`,
+`views`, `live`, `bounds_written`, `bounds_beyond_log`.
+
+- **The equality rule with TypeScript** (doubles against 32-bit floats): the core's box contains TypeScript's and
+  is larger by at most 2^-19 of the summed terms a face, so every row TypeScript keeps the core keeps, and the core
+  keeps extra rows only within about 2 mm a kilometre of a plane. **For P4b and P5:** a list can hold a row
+  TypeScript culled when its box is that close to a plane; check 1's comparison of lists must allow exactly that
+  and nothing else. `world_bounds` is not bit-equal to TypeScript's (P4c reads it).
+- **Module:** 117,762 to 126,207 B.
+- **Checks at the merge (two agents compiling):** `test:render` (cargo 114, Node 33, hash ok); Vitest
+  `render/core`, `render/visibility`, `reproducibleWasm` (16 files, 178 tests). Fails-before, by the coordinator:
+  with the outward rounding set to 0, all four tests of `tests/cull_rule.rs` fail.
+- **The speed-up (the plan's stop rule: under 1.3 times, stop for the owner). The agent's reading, the machine
+  idle when sampled, two runs agreeing; the coordinator's quiet rerun is below when made.** Microseconds a frame,
+  TypeScript / core SIMD / core scalar, by the core's stage timers:
+
+  | Rows | Cull, 1 view | Cull, 5 views | Bounds, 1 % moved | 10 % | 100 % |
+  |---|---|---|---|---|---|
+  | 10,000 | 154 / 22 / 75 (7.0, 2.1) | 908 / 83 / 274 (10.9, 3.3) | 2.5 / 2.0 / 3.0 (1.24, 0.83) | 18 / 7.4 / 15 (2.5, 1.2) | 181 / 51 / 127 (3.5, 1.4) |
+  | 20,000 | 326 / 44 / 144 (7.5, 2.3) | 1,807 / 166 / 551 (10.9, 3.3) | 3.9 / 2.5 / 4.0 (1.6, 0.97) | 37 / 11 / 27 (3.3, 1.4) | 368 / 105 / 260 (3.5, 1.4) |
+  | 100,000 | 1,694 / 215 / 724 (7.9, 2.3) | 9,079 / 828 / 2,746 (11.0, 3.3) | 22 / 7.2 / 15 (3.1, 1.5) | 282 / 63 / 136 (4.5, 2.1) | 2,063 / 500 / 1,281 (4.1, 1.6) |
+
+  Both stages together against wall time around `plan`: SIMD 3.9 to 10.8 times, scalar 1.6 to 3.3 times. **The
+  rule is met** for the stage and for the cull in both arms. Under 1.3 in one corner: the bounds of 100 to 200
+  moved rows (2 to 4 microseconds either way: scattered rows, about 20 ns a row on both sides) and the scalar
+  arm's bounds at 10 % of 10,000. The TypeScript side is the equivalent work only (the box transform and the
+  six-plane test as the product's functions do them); left out of it: change detection, the sphere, the camera's
+  sphere test in level selection.
+- **Left for others:** the scene publishes no high-water and its group bits are private, so the cull keeps its own
+  high-water and reads the bits from the descriptors (a scene accessor at the next touch of `scene/`); the render
+  workspace has no scalar feature of its own (the scalar arm is `node native/render/build.mjs --scalar`, into
+  `test-results/render-core/scalar/`); the stage timers are whole microseconds.
+
