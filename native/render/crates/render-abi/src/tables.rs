@@ -8,6 +8,13 @@
 //! `drawable_flags::CLUSTERED`, `batch_flags::IMPOSTOR` and `caster_flags::CLUSTERED`. No column or field of revision
 //! 1 changed its name, type, place or index.
 //!
+//! **Revision 3** (proof task P7b, rulings R48 to R51; `proof-layouts.md`, the lines marked "(rev 3)") only adds, for the
+//! cascade pass the core draws: `CascadeView.light_dir` and `PlanSummary.pass_us` after their last column and field;
+//! the flag bits `cascade_flags::DEPTH_CLAMP` and `FLIP_Y`, and `material_flags::ALPHA_CLAMP_U`, `ALPHA_CLAMP_V` and
+//! `ALPHA_NEAREST`; the flag set [`caster_key`]; the constants `STATUS_NOT_READY`, `MESH_VERTEX_LAYOUT_*`,
+//! `SEAM_CASCADES_*`, `PASS_NAME_CASCADES_*` and `IMPORT_SLOT_ALPHA_FIRST`; and the GPU-side structs of [`gpu`], which
+//! are the shader's and no part of the boundary's hash.
+//!
 //! **Row tables and lists** (R39). Tables 1 to 5 (drawable, batch, mesh, submesh, material) and 7 to 9 (view, pass,
 //! cascade view) are row tables: the hidden `dirty` and `gen` columns come first, so their declared columns count from
 //! 2. Tables 6 (view inputs), 10 (pass ranges), 11 (casters), 12 (moved) and 13 (instances) are lists, rewritten whole
@@ -151,6 +158,13 @@ wire_flags! {
         SHADOW_MOVES = 2;
         /// Casts shadows.
         CASTS = 3;
+        /// Revision 3. The alpha texture is not repeated along u: its edge texel goes on.
+        ALPHA_CLAMP_U = 4;
+        /// Revision 3. The alpha texture is not repeated along v.
+        ALPHA_CLAMP_V = 5;
+        /// Revision 3. The alpha texture is read at its nearest texel, with no mip levels; clear: filtered between
+        /// texels and between mip levels.
+        ALPHA_NEAREST = 6;
     }
 }
 
@@ -183,6 +197,12 @@ wire_flags! {
         CACHED = 0;
         /// Reverse-Z depth.
         REVERSE_Z = 1;
+        /// Revision 3. A caster nearer the light than the cascade's near plane is drawn at depth 0 instead of being
+        /// cut away (Babylon's `depthClamp`, which percentage-closer soft shadows turn off).
+        DEPTH_CLAMP = 2;
+        /// Revision 3. The map is drawn upside down, as Babylon draws every render target on WebGPU: clip y is
+        /// negated after `view_projection`, and the winding with it.
+        FLIP_Y = 3;
     }
 }
 
@@ -210,6 +230,31 @@ wire_flags! {
         /// A view pass drew the instance through its clusters this frame (revision 2): a cascade pass flagged
         /// `clusters` leaves the row out, every other shadow map draws it.
         CLUSTERED = 5;
+    }
+}
+
+wire_flags! {
+    /// Revision 3. Bits of a caster pipeline's key (`proof-layouts.md` section 6): what `pipeline_request` takes, one
+    /// `u32` a key, to have the cascade pass's pipelines made before a frame needs them. The pass works out the same
+    /// key for each draw.
+    pub mod caster_key: u32 {
+        /// The mesh has normals and the cascade a normal bias: vertices move against their normal.
+        NORMAL = 0;
+        /// The mesh has a UV set (read only with `CUTOUT`).
+        UV = 1;
+        /// The cascade's `DEPTH_CLAMP`: the fragment stage writes the depth.
+        CLAMP = 2;
+        /// The material is a cutout with an alpha texture: fragments under its cutoff are discarded.
+        CUTOUT = 3;
+        /// The batch crossfades: each instance discards its share of a 4 by 4 Bayer pattern.
+        FADE = 4;
+        /// Back faces are drawn too (the material's `DOUBLE_SIDED`).
+        DOUBLE_SIDED = 5;
+        /// The draw takes the instances whose matrix mirrors (a negative determinant), with the winding turned;
+        /// clear: the others. Not with `DOUBLE_SIDED`, which takes both.
+        MIRRORED = 6;
+        /// The cascade's `FLIP_Y`.
+        FLIP_Y = 7;
     }
 }
 
@@ -256,6 +301,89 @@ pub mod mesh_index_format {
     pub const U16: u8 = 0;
     /// 32-bit indices.
     pub const U32: u8 = 1;
+}
+
+/// Values of `Mesh.vertex_layout` (`proof-layouts.md` section 2.3; revision 3 added the two with a normal).
+/// `MESH_VERTEX_LAYOUT_*` in `CONSTS`. A vertex is 32-bit floats, interleaved, in the order named: the position
+/// (3), the normal (3), one UV set (2).
+pub mod mesh_vertex_layout {
+    /// Position: 12 bytes a vertex.
+    pub const POSITION: u16 = 0;
+    /// Position and one UV set: 20 bytes.
+    pub const POSITION_UV: u16 = 1;
+    /// Position and normal: 24 bytes.
+    pub const POSITION_NORMAL: u16 = 2;
+    /// Position, normal and one UV set: 32 bytes.
+    pub const POSITION_NORMAL_UV: u16 = 3;
+
+    /// Bytes a vertex of `layout` takes, or `None` for a value that is no layout.
+    pub const fn stride(layout: u16) -> Option<u32> {
+        match layout {
+            POSITION => Some(12),
+            POSITION_UV => Some(20),
+            POSITION_NORMAL => Some(24),
+            POSITION_NORMAL_UV => Some(32),
+            _ => None,
+        }
+    }
+
+    /// Whether a vertex of `layout` has a normal, after its position.
+    pub const fn has_normal(layout: u16) -> bool {
+        matches!(layout, POSITION_NORMAL | POSITION_NORMAL_UV)
+    }
+
+    /// Whether a vertex of `layout` has a UV set, last.
+    pub const fn has_uv(layout: u16) -> bool {
+        matches!(layout, POSITION_UV | POSITION_NORMAL_UV)
+    }
+}
+
+/// The seams `execute_seam` takes (revision 3; ruling R49). `SEAM_*` in `CONSTS`.
+pub mod seam {
+    /// Before the host's own shadow pass: the cascade passes whose `which` is all or still, each layer cleared first.
+    pub const CASCADES_BEFORE: u32 = 0;
+    /// After the host's own shadow pass: the cascade passes whose `which` is moving, over what the layers hold.
+    pub const CASCADES_AFTER: u32 = 1;
+}
+
+/// The first import slot of the alpha textures (revision 3): a material row's `alpha_texture` `t` (1 and up) is the
+/// texture imported into slot `IMPORT_SLOT_ALPHA_FIRST + t - 1`. `IMPORT_SLOT_ALPHA_FIRST` in `CONSTS`.
+pub const IMPORT_SLOT_ALPHA_FIRST: u32 = 64;
+
+/// The GPU-side structs of the cascade pass (`proof-layouts.md` section 6, revision 3): what the pass writes into
+/// uniform and storage buffers, laid out as `native/render/shaders/caster.wgsl` declares them. They never cross the
+/// boundary, so they are not in [`FAMILY`] and not in the version hash; `tests/layout.rs` holds their sizes.
+pub mod gpu {
+    /// A cascade view's uniforms (bind group 0), 96 bytes.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    #[repr(C)]
+    pub struct CascadeUniforms {
+        /// `CascadeView.view_projection`.
+        pub view_projection: [f32; 16],
+        /// x, y, z: the direction the light travels, normalised (`CascadeView.light_dir`). w: 1, or -1 where the
+        /// map is drawn upside down (`cascade_flags::FLIP_Y`); clip y is multiplied by it.
+        pub light: [f32; 4],
+        /// Depth bias, normal bias, `min_z`, `min_z + max_z`: with the clamp a fragment's depth is
+        /// `(z + min_z) / (min_z + max_z) + depth bias`, kept in 0..1.
+        pub bias: [f32; 4],
+    }
+
+    /// A material's cutout values (bind group 1), 32 bytes, beside its alpha texture and sampler.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    #[repr(C)]
+    pub struct CasterMaterial {
+        /// x: the alpha cutoff; a fragment whose alpha is under it is discarded. The rest is unused.
+        pub alpha: [f32; 4],
+        /// Scale x, y, then offset x, y, of the UV set (`Material.alpha_uv`).
+        pub uv: [f32; 4],
+    }
+
+    /// Bytes of one instance's world matrix in the pass's instance buffer (bind group 2, binding 0): a `mat4x4f`,
+    /// the stream's `inst_world` as it is. The fades (binding 1) are the stream's `inst_fade`, one `f32` an
+    /// instance.
+    pub const INSTANCE_WORLD_BYTES: u32 = 64;
+    /// Bytes of one instance's fade.
+    pub const INSTANCE_FADE_BYTES: u32 = 4;
 }
 
 // `submesh_flags` has no bits in the spec: an empty set for now.
@@ -553,6 +681,10 @@ wire_columns! {
         cold  min_z:         f32      @ Ts;
         /// Maximum depth.
         cold  max_z:         f32      @ Ts;
+        /// Revision 3. The direction the light travels, normalised (x, y, z; the fourth is unused): the normal bias
+        /// moves a vertex against its normal by `normal_bias` times the sine of the angle between the normal and the
+        /// way to the light.
+        cold  light_dir:     [f32; 4] @ Ts;
     }
 }
 
@@ -719,6 +851,9 @@ wire_record! {
         triangles: u32,
         /// Microseconds of each stage of `plan()` (`log`, `bounds`, `cull`, `lists`, `streams`, `casters`), by index.
         stage_us: [u32; 6],
+        /// Revision 3. Microseconds of the passes' part of `plan()`: the cascade pass's draws worked out from the
+        /// ranges. What a seam takes on the device is a `PassTime` record in the results ring.
+        pass_us: u32,
     }
 }
 
@@ -926,6 +1061,11 @@ pub const CONSTS: &[Const] = &[
         doc: "The device refused a call (the error ring says which).",
     },
     Const {
+        name: "STATUS_NOT_READY",
+        value: Status::NotReady.code(),
+        doc: "Revision 3. `execute_seam`: the core drew nothing this frame, in either seam, because something a draw needs is not there yet (a pipeline still being made, a mesh's geometry, an imported texture). The host draws the frame's cascades itself.",
+    },
+    Const {
         name: "TABLE_DRAWABLE",
         value: Drawable::DESC.id,
         doc: "The drawable table's id.",
@@ -1051,6 +1191,51 @@ pub const CONSTS: &[Const] = &[
         doc: "`Mesh.index_format`: 32-bit indices.",
     },
     Const {
+        name: "MESH_VERTEX_LAYOUT_POSITION",
+        value: mesh_vertex_layout::POSITION as u32,
+        doc: "`Mesh.vertex_layout`: position (3 floats), 12 bytes a vertex.",
+    },
+    Const {
+        name: "MESH_VERTEX_LAYOUT_POSITION_UV",
+        value: mesh_vertex_layout::POSITION_UV as u32,
+        doc: "`Mesh.vertex_layout`: position, then one UV set (2 floats), 20 bytes a vertex.",
+    },
+    Const {
+        name: "MESH_VERTEX_LAYOUT_POSITION_NORMAL",
+        value: mesh_vertex_layout::POSITION_NORMAL as u32,
+        doc: "Revision 3. `Mesh.vertex_layout`: position, then the normal (3 floats), 24 bytes a vertex.",
+    },
+    Const {
+        name: "MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV",
+        value: mesh_vertex_layout::POSITION_NORMAL_UV as u32,
+        doc: "Revision 3. `Mesh.vertex_layout`: position, the normal, then one UV set, 32 bytes a vertex.",
+    },
+    Const {
+        name: "SEAM_CASCADES_BEFORE",
+        value: seam::CASCADES_BEFORE,
+        doc: "Revision 3. `execute_seam`: before the host's own shadow pass. The core clears the layers of the cascade passes whose `which` is all or still, and draws them.",
+    },
+    Const {
+        name: "SEAM_CASCADES_AFTER",
+        value: seam::CASCADES_AFTER,
+        doc: "Revision 3. `execute_seam`: after the host's own shadow pass. The core draws the cascade passes whose `which` is moving over what the layers hold.",
+    },
+    Const {
+        name: "PASS_NAME_CASCADES_BEFORE",
+        value: 1,
+        doc: "Revision 3. `PassTime.pass_name`: the seam before the host's shadow pass; the record's microseconds are the call's, on the host's clock.",
+    },
+    Const {
+        name: "PASS_NAME_CASCADES_AFTER",
+        value: 2,
+        doc: "Revision 3. `PassTime.pass_name`: the seam after the host's shadow pass.",
+    },
+    Const {
+        name: "IMPORT_SLOT_ALPHA_FIRST",
+        value: IMPORT_SLOT_ALPHA_FIRST,
+        doc: "Revision 3. The texture a material row's `alpha_texture` names (1 and up) is the one imported into slot `IMPORT_SLOT_ALPHA_FIRST + alpha_texture - 1` (`seam_texture_import`). The slots below are for the maps the core draws into (`CascadeView.texture_slot`).",
+    },
+    Const {
         name: "VIEW_KIND_CAMERA",
         value: 0,
         doc: "A camera view.",
@@ -1159,5 +1344,6 @@ pub const FAMILY: AbiDesc = AbiDesc {
         range_flags::DESC,
         caster_flags::DESC,
         section_flags::DESC,
+        caster_key::DESC,
     ],
 };

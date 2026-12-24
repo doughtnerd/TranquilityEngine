@@ -5,21 +5,35 @@ import { initSync } from "./wasm/myco_render.js";
 import {
   ABI_VERSION,
   BATCH,
+  CASCADE_FLAGS,
+  CASCADE_VIEW,
+  CASTER_KEY,
   columnOffsets,
   checkAbiVersion,
   CORE_CONFIG,
   DIAGNOSTICS,
   DRAWABLE,
   FRAME_SETTINGS,
+  IMPORT_SLOT_ALPHA_FIRST,
   INSTANCE,
   makeViews,
+  MATERIAL_FLAGS,
   MATERIAL_SURFACE_TRANSPARENT,
   MESH_INDEX_FORMAT_U32,
+  MESH_VERTEX_LAYOUT_POSITION,
+  MESH_VERTEX_LAYOUT_POSITION_NORMAL,
+  MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV,
+  MESH_VERTEX_LAYOUT_POSITION_UV,
   PACKET_SECTION,
   PASS_RANGE,
   PASS_WHICH_MOVING,
+  PLAN_SUMMARY,
   RING_HEADER,
+  SEAM_CASCADES_AFTER,
+  SEAM_CASCADES_BEFORE,
   SECTION_FLAGS,
+  STATUS_DEVICE,
+  STATUS_NOT_READY,
   TABLES,
   VIEW_INPUTS,
 } from "./abi";
@@ -87,6 +101,26 @@ describe("the generated layout", () => {
     expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes);
     expect(DIAGNOSTICS.stride).toBe(132);
     expect([PASS_WHICH_MOVING, MATERIAL_SURFACE_TRANSPARENT, MESH_INDEX_FORMAT_U32]).toEqual([2, 3, 1]);
+  });
+
+  it("carries what ABI revision 3 added for the cascade pass, after what revision 2 had (rulings R48 to R51)", () => {
+    // The cascade view's new column is its last; the ones before it kept their index.
+    expect(CASCADE_VIEW.columns.at(-1)?.name).toBe("lightDir");
+    expect(CASCADE_VIEW.index.lightDir).toBe(CASCADE_VIEW.index.maxZ + 1);
+    expect(CASCADE_VIEW.columns.at(-1)).toMatchObject({ scalar: "f32", lanes: 4, writer: "ts" });
+    // The summary's new field follows the six stage timers.
+    expect(Object.keys(PLAN_SUMMARY.fields).at(-1)).toBe("passUs");
+    expect(PLAN_SUMMARY.fields.passUs.offset).toBe(PLAN_SUMMARY.fields.stageUs.offset + 6 * 4);
+    expect(PLAN_SUMMARY.stride).toBe(72);
+    // New bits sit above the old ones.
+    expect([CASCADE_FLAGS.CACHED, CASCADE_FLAGS.REVERSE_Z, CASCADE_FLAGS.DEPTH_CLAMP, CASCADE_FLAGS.FLIP_Y]).toEqual([1, 2, 4, 8]);
+    expect([MATERIAL_FLAGS.CASTS, MATERIAL_FLAGS.ALPHA_CLAMP_U, MATERIAL_FLAGS.ALPHA_CLAMP_V, MATERIAL_FLAGS.ALPHA_NEAREST]).toEqual([8, 16, 32, 64]);
+    expect(Object.values(CASTER_KEY)).toEqual([1, 2, 4, 8, 16, 32, 64, 128]);
+    // The vertex layouts: 0 and 1 are what the mesh rows already wrote (no UV set, one).
+    expect([MESH_VERTEX_LAYOUT_POSITION, MESH_VERTEX_LAYOUT_POSITION_UV, MESH_VERTEX_LAYOUT_POSITION_NORMAL, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV]).toEqual([0, 1, 2, 3]);
+    expect([SEAM_CASCADES_BEFORE, SEAM_CASCADES_AFTER]).toEqual([0, 1]);
+    expect([STATUS_DEVICE, STATUS_NOT_READY]).toEqual([7, 8]);
+    expect(IMPORT_SLOT_ALPHA_FIRST).toBe(64);
   });
 
   it("columnOffsets is the layout Rust computed at 1,000 rows", () => {

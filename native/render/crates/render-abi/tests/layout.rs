@@ -236,7 +236,11 @@ fn the_version_is_the_hash_of_the_family_and_not_zero() {
 fn the_generated_strides_are_the_truth() {
     // R34: a record is its 4-byte header and its payload, rounded up to its widest field (8 with an f64).
     assert_eq!(Capacities::STRIDE, 68, "4 + 64");
-    assert_eq!(PlanSummary::STRIDE, 68, "4 + 64");
+    assert_eq!(
+        PlanSummary::STRIDE,
+        72,
+        "4 + 64, and revision 3's pass_us (4)"
+    );
     assert_eq!(
         FrameSettings::STRIDE,
         520,
@@ -284,8 +288,8 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     );
     assert_eq!(
         row_bytes(&CascadeView::DESC),
-        364 + 3,
-        "the spec's 400 B is 364 of columns: see the report"
+        364 + 16 + 3,
+        "the spec's 400 B is 364 of columns: see the report; revision 3 added light_dir (16)"
     );
     assert_eq!(row_bytes(&PassRange::DESC), 16, "the spec's 16 B");
     assert_eq!(row_bytes(&Caster::DESC), 48, "the spec's 48 B");
@@ -370,11 +374,13 @@ fn frame_settings_offsets() {
 #[test]
 fn plan_summary_has_counts_and_timers_and_no_addresses() {
     let d = &PlanSummary::DESC;
-    assert_eq!(d.fields.len(), 11);
+    assert_eq!(d.fields.len(), 12, "revision 3 added pass_us, last");
     assert!(d.fields.iter().all(|f| !f.ends_with("_ptr")));
     assert_eq!(d.fields[10], "stage_us");
     assert_eq!(d.lanes(10), 6);
     assert_eq!(d.offset(10), 44);
+    assert_eq!(d.fields[11], "pass_us");
+    assert_eq!(d.offset(11), 68);
 }
 
 #[test]
@@ -645,4 +651,101 @@ fn the_drawable_accessor_reads_and_writes_in_place() {
     assert_eq!(t.ptr_at(Drawable::world.index()) as usize % 64, 0);
     // SAFETY: allocated above with this layout.
     unsafe { dealloc(block, layout) };
+}
+
+/// Revision 3 (task P7b) only adds: every column, field, bit and constant of revision 2 is where it was.
+#[test]
+fn revision_three_only_adds() {
+    use render_abi::tables::{
+        cascade_flags, caster_key, gpu, material_flags, mesh_vertex_layout, seam,
+        IMPORT_SLOT_ALPHA_FIRST,
+    };
+    use render_abi::{CascadeView, Status};
+    let value = |name: &str| {
+        CONSTS
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("no constant {name}"))
+            .value
+    };
+    // The cascade view: the new column is the last, and the ones before it kept their index.
+    let d = &CascadeView::DESC;
+    assert_eq!(d.columns.last().unwrap().name, "light_dir");
+    assert_eq!(CascadeView::max_z.index() + 1, CascadeView::light_dir.index());
+    assert_eq!(CascadeView::view_projection.index(), 8);
+    // The summary: after the stage timers.
+    assert_eq!(PlanSummary::DESC.fields.last().copied(), Some("pass_us"));
+    let n = PlanSummary::DESC.fields.len();
+    assert_eq!(PlanSummary::DESC.fields[n - 2], "stage_us");
+    // The flag bits: after the ones revision 2 had.
+    assert_eq!(
+        (cascade_flags::CACHED, cascade_flags::REVERSE_Z),
+        (1 << 0, 1 << 1)
+    );
+    assert_eq!(
+        (cascade_flags::DEPTH_CLAMP, cascade_flags::FLIP_Y),
+        (1 << 2, 1 << 3)
+    );
+    assert_eq!(material_flags::CASTS, 1 << 3);
+    assert_eq!(
+        (
+            material_flags::ALPHA_CLAMP_U,
+            material_flags::ALPHA_CLAMP_V,
+            material_flags::ALPHA_NEAREST
+        ),
+        (1 << 4, 1 << 5, 1 << 6)
+    );
+    // The caster key's bits are the last flag set of the family.
+    assert_eq!(FAMILY.flags.last().unwrap().name, "caster_key");
+    assert_eq!(
+        [
+            caster_key::NORMAL,
+            caster_key::UV,
+            caster_key::CLAMP,
+            caster_key::CUTOUT,
+            caster_key::FADE,
+            caster_key::DOUBLE_SIDED,
+            caster_key::MIRRORED,
+            caster_key::FLIP_Y
+        ],
+        [1, 2, 4, 8, 16, 32, 64, 128]
+    );
+    // The vertex layouts: 0 and 1 are what the adapter already wrote (no UV set, one).
+    assert_eq!(value("MESH_VERTEX_LAYOUT_POSITION"), 0);
+    assert_eq!(value("MESH_VERTEX_LAYOUT_POSITION_UV"), 1);
+    assert_eq!(value("MESH_VERTEX_LAYOUT_POSITION_NORMAL"), 2);
+    assert_eq!(value("MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV"), 3);
+    assert_eq!(
+        [0u16, 1, 2, 3, 4].map(mesh_vertex_layout::stride),
+        [Some(12), Some(20), Some(24), Some(32), None]
+    );
+    assert_eq!(
+        [0u16, 1, 2, 3].map(mesh_vertex_layout::has_normal),
+        [false, false, true, true]
+    );
+    assert_eq!(
+        [0u16, 1, 2, 3].map(mesh_vertex_layout::has_uv),
+        [false, true, false, true]
+    );
+    // The seams, the status a seam answers while it cannot draw, and the alpha textures' slots.
+    assert_eq!((seam::CASCADES_BEFORE, seam::CASCADES_AFTER), (0, 1));
+    assert_eq!(value("SEAM_CASCADES_BEFORE"), 0);
+    assert_eq!(value("SEAM_CASCADES_AFTER"), 1);
+    assert_eq!(Status::NotReady.code(), 8);
+    assert_eq!(value("STATUS_NOT_READY"), 8);
+    assert_eq!(value("STATUS_DEVICE"), 7);
+    assert_eq!(value("IMPORT_SLOT_ALPHA_FIRST"), IMPORT_SLOT_ALPHA_FIRST);
+    assert_eq!(IMPORT_SLOT_ALPHA_FIRST, 64);
+    assert_eq!(value("PASS_NAME_CASCADES_BEFORE"), 1);
+    assert_eq!(value("PASS_NAME_CASCADES_AFTER"), 2);
+    // The GPU-side structs are the sizes the shader declares (WGSL: a mat4x4f is 64 bytes, a vec4f 16).
+    assert_eq!(core::mem::size_of::<gpu::CascadeUniforms>(), 96);
+    assert_eq!(core::mem::offset_of!(gpu::CascadeUniforms, light), 64);
+    assert_eq!(core::mem::offset_of!(gpu::CascadeUniforms, bias), 80);
+    assert_eq!(core::mem::size_of::<gpu::CasterMaterial>(), 32);
+    assert_eq!(core::mem::offset_of!(gpu::CasterMaterial, uv), 16);
+    assert_eq!(
+        (gpu::INSTANCE_WORLD_BYTES, gpu::INSTANCE_FADE_BYTES),
+        (64, 4)
+    );
 }
