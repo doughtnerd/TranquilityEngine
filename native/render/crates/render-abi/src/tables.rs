@@ -130,6 +130,9 @@ wire_flags! {
         /// The batch draws a model's impostor card (revision 2): a `clusters` view pass lists it for a clustered
         /// drawable, whose clusters draw only its mesh levels.
         IMPOSTOR = 8;
+        /// The host's own shadow pass draws this batch's casters into the cascades (R58: the cascade feed's mark for a
+        /// batch Babylon keeps): a cascade pass (kind 2) lists none of its instances; the casters pass still does.
+        HOST_CASTS = 9;
     }
 }
 

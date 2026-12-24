@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x4be2b1e0;
+export const ABI_VERSION = 0x08612d4d;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -384,6 +384,11 @@ export const BATCH_FLAGS = {
    * drawable, whose clusters draw only its mesh levels.
    */
   IMPOSTOR: 0x100,
+  /**
+   * The host's own shadow pass draws this batch's casters into the cascades (R58: the cascade feed's mark for a
+   * batch Babylon keeps): a cascade pass (kind 2) lists none of its instances; the casters pass still does.
+   */
+  HOST_CASTS: 0x200,
 } as const;
 
 /** Bits of `Mesh.flags` (`proof-layouts.md` section 2.3). */

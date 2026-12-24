@@ -350,22 +350,25 @@ export class BabylonFrame implements SceneFrame {
   dynamicMaxScale = 0;
   /** ADR 0780 §3.3: after a frame, the first camera's internal viewport when it upscales (its sizes and scale), else null. */
   upscaledViewport: ViewportScale | null = null;
+  /** The engine frame `render` found the casters' list changed in. */
+  private castersChangedAt = -1;
   /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
   private buildShadows: ShadowRequest[] = [];
 
   /**
    * Task P7b (rulings R49, R50): the first cascaded map's frame done ahead of the graph (`prepareCascades`), for the
    * render core's cascades, which run before the graph does: with this frame's `shadows`, `casters` and number of
-   * views. Null when no cascaded map of the built graph draws this frame (none, or the graph is to be rebuilt for
-   * other maps), so the core draws no cascade.
+   * views, and its cascade expander (`expander`: the frame's is not set yet while the views are listed, where the core's
+   * frame runs with `Graphics.renderCore.extraction` on). Null when no cascaded map of the built graph draws this frame
+   * (none, or the graph is to be rebuilt for other maps), so the core draws no cascade.
    */
-  coreCascades(shadows: readonly ShadowRequest[], casters: readonly AbstractMesh[], viewCount: number): CascadeTarget | null {
+  coreCascades(shadows: readonly ShadowRequest[], casters: readonly AbstractMesh[], viewCount: number, expander: () => CascadeExpander | null = this.expander): CascadeTarget | null {
     if (!this.graph || this.building || shadows.length !== this.shadowTasks.length) return null;
     refillIfChanged(this.casterMeshes, casters);
     for (let i = 0; i < shadows.length; i++) {
       const s = shadows[i]!, task = this.shadowTasks[i]!;
       if (!s.cascaded || !(task instanceof FrameGraphCascadedShadowGeneratorTask) || task.light !== s.light) continue;
-      const frame = prepareCascades(task, s, this.expander, this.drawUndrawnShadows, viewCount === 1 && !this.shadowsReadElsewhere);
+      const frame = prepareCascades(task, s, expander, this.drawUndrawnShadows, viewCount === 1 && !this.shadowsReadElsewhere);
       return frame && task.camera ? { frame, request: s, camera: task.camera } : null;
     }
     return null;
@@ -514,7 +517,9 @@ export class BabylonFrame implements SceneFrame {
 
   /** Draw a frame: rebuild the graph if its layout changed, update every value, run it. */
   render(views: CameraView[], shadows: ShadowRequest[], casters: readonly AbstractMesh[], samples: number, lights2D: BabylonLights2D | null = null): void {
-    refillIfChanged(this.casterMeshes, casters);
+    // The render core's cascades may have read the list earlier in the frame (`coreCascades`): a list that changed
+    // since is read again as the maps draw (`updateShadowTasks`).
+    if (refillIfChanged(this.casterMeshes, casters)) this.castersChangedAt = this.scene.getEngine().frameId;
     const depth = this.depthConsumers.size > 0;
     const layout = lights2D?.layout() ?? null;
     this.lights2D = lights2D;
@@ -837,7 +842,8 @@ export class BabylonFrame implements SceneFrame {
   /** Values that change without changing the graph's layout. */
   private update(views: CameraView[], shadows: ShadowRequest[]): void {
     this.current = views;
-    updateShadowTasks(this.shadowTasks, shadows, this.expander, this.drawUndrawnShadows, views.length === 1 && !this.shadowsReadElsewhere);
+    const castersChanged = this.castersChangedAt === this.scene.getEngine().frameId;
+    updateShadowTasks(this.shadowTasks, shadows, this.expander, this.drawUndrawnShadows, views.length === 1 && !this.shadowsReadElsewhere, castersChanged);
     const engine = this.scene.getEngine();
     this.dynamicMaxScale = 0;
     this.upscaledViewport = null;
