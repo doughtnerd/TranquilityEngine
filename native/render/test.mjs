@@ -2,7 +2,8 @@
 // `npm run test:render` (ADR 0827; api-and-models.md section 7.4): the render core's own tests.
 //   1. `cargo test` in native/render for the host (every crate; render-null's draw log among them).
 //   2. The committed module is the one these sources build (`build.mjs --check`), so step 3 tests this code.
-//   3. The wasm-target smoke test: the built module in Node (tests/smoke.test.mjs).
+//   3. The built module in Node: the frame's contract (tests/smoke.test.mjs) and the device exports against stand-ins of
+//      the browser's GPU objects (tests/device.test.mjs).
 // Run from native/render, so rustup takes the toolchain rust-toolchain.toml pins.
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -21,4 +22,4 @@ function step(name, cmd, args) {
 
 step("cargo test (host)", "cargo", ["test", "--locked"]);
 step("the committed module matches the sources", process.execPath, ["build.mjs", "--check"]);
-step("the built module in Node", process.execPath, ["--test", "tests/smoke.test.mjs"]);
+step("the built module in Node", process.execPath, ["--test", "tests/smoke.test.mjs", "tests/device.test.mjs"]);

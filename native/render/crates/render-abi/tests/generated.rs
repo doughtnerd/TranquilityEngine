@@ -31,9 +31,17 @@ fn two_runs_are_byte_identical_and_carry_the_version() {
     assert_eq!(outputs(&FAMILY)[0].path, Path::new(RENDER_TS));
     // Every table and record of the family is in the file.
     for table in FAMILY.tables {
-        assert!(first.contains(&format!("\"{}\"", table.name)), "{}", table.name);
+        assert!(
+            first.contains(&format!("\"{}\"", table.name)),
+            "{}",
+            table.name
+        );
     }
     for record in FAMILY.records {
-        assert!(first.contains(&format!("opcode: 0x{:04x},", record.opcode)), "{}", record.name);
+        assert!(
+            first.contains(&format!("opcode: 0x{:04x},", record.opcode)),
+            "{}",
+            record.name
+        );
     }
 }

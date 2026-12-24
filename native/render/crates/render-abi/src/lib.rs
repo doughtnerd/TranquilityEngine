@@ -18,9 +18,10 @@ pub mod tables;
 
 pub use status::Status;
 pub use tables::{
-    drawable_flags, frame_flags, plan_flags, Batch, Capacities, CascadeView, Caster, Counters, Diagnostics, Drawable,
-    Error, FrameDone, FrameSettings, Instance, Material, Mesh, Moved, PacketHeader, PacketSection, Pass, PassRange,
-    PassTime, PipelineDone, PlanSummary, Submesh, View, ViewInputs, CONSTS, FAMILY,
+    drawable_flags, frame_flags, plan_flags, Batch, Capacities, CascadeView, Caster, Counters,
+    Diagnostics, Drawable, Error, FrameDone, FrameSettings, Instance, Material, Mesh, Moved,
+    PacketHeader, PacketSection, Pass, PassRange, PassTime, PipelineDone, PlanSummary, Submesh,
+    View, ViewInputs, CONSTS, FAMILY,
 };
 
 /// The record trait (`decode`, `encode_into`) and its error, for the crates that read and write the records.

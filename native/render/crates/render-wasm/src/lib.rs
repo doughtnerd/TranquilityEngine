@@ -530,7 +530,7 @@ mod web {
     }
 
     /// `seam_texture_import(slot, texture, desc_ptr) -> u32` (A2; architecture.md section 3.2): makes a slot hold a
-    /// `GPUTexture` that Babylon created on the shared device, described by the record at `desc_ptr`. The host calls
+    /// `GPUTexture` that Babylon created on the shared device, read from the texture itself (size, format, usage; R37): `desc_ptr` is 0 on the web. The host calls
     /// it only when the texture a slot should hold has changed. Returns a status.
     #[wasm_bindgen]
     pub fn seam_texture_import(slot: u32, texture: JsValue, desc_ptr: u32) -> u32 {

@@ -46,8 +46,8 @@ pub mod results;
 pub mod scene;
 
 pub use frame::{Clock, FrameArena, FrameContext, Stage};
-pub use render_abi::{frame_flags, plan_flags, Capacities, FrameSettings, PlanSummary};
 pub use render_abi::Status;
+pub use render_abi::{frame_flags, plan_flags, Capacities, FrameSettings, PlanSummary};
 
 /// One core: every stage's state and the frame they share. `render-wasm` keeps one a module instance.
 #[derive(Debug)]

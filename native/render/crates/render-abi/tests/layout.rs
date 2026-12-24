@@ -5,8 +5,8 @@ use std::alloc::{alloc_zeroed, dealloc, Layout};
 
 use myco_wire::{Heat, Scalar, WireRecord, Writer};
 use render_abi::{
-    drawable_flags, frame_flags, plan_flags, Capacities, Drawable, FrameSettings, PlanSummary, ABI_VERSION, FAMILY,
-    RENDER, RENDER_VERSION,
+    drawable_flags, frame_flags, plan_flags, Capacities, Drawable, FrameSettings, PlanSummary,
+    ABI_VERSION, FAMILY, RENDER, RENDER_VERSION,
 };
 
 #[test]
@@ -30,7 +30,12 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
         ]
     );
     for (i, r) in FAMILY.records.iter().enumerate() {
-        assert_eq!(r.opcode, ((RENDER as u16) << 8) | (i as u16 + 1), "{}: opcodes follow declaration order from 1", r.name);
+        assert_eq!(
+            r.opcode,
+            ((RENDER as u16) << 8) | (i as u16 + 1),
+            "{}: opcodes follow declaration order from 1",
+            r.name
+        );
         assert_eq!(r.version, RENDER_VERSION);
     }
     let tables: Vec<(&str, u32)> = FAMILY.tables.iter().map(|t| (t.name, t.id)).collect();
@@ -53,7 +58,12 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
         ]
     );
     for t in FAMILY.tables {
-        assert_eq!((t.family, t.version), (RENDER, RENDER_VERSION), "{}", t.name);
+        assert_eq!(
+            (t.family, t.version),
+            (RENDER, RENDER_VERSION),
+            "{}",
+            t.name
+        );
         assert_eq!(t.columns[0].name, "dirty");
         assert_eq!(t.columns[1].name, "gen");
     }
@@ -70,7 +80,11 @@ fn the_generated_strides_are_the_truth() {
     // R34: a record is its 4-byte header and its payload, rounded up to its widest field (8 with an f64).
     assert_eq!(Capacities::STRIDE, 68, "4 + 64");
     assert_eq!(PlanSummary::STRIDE, 68, "4 + 64");
-    assert_eq!(FrameSettings::STRIDE, 520, "4, padding to 8, and 512 payload bytes");
+    assert_eq!(
+        FrameSettings::STRIDE,
+        520,
+        "4, padding to 8, and 512 payload bytes"
+    );
     assert_eq!(Capacities::DESC.stride, 68);
     // PacketHeader: a 4-byte header, then 24 bytes of payload.
     assert_eq!(render_abi::PacketHeader::STRIDE, 28);
@@ -84,27 +98,58 @@ fn row_bytes(d: &myco_wire::TableDesc) -> u32 {
 #[test]
 fn the_proof_tables_have_the_rows_the_layouts_give() {
     use render_abi::{
-        Batch, Caster, CascadeView, Instance, Material, Mesh, Moved, Pass, PassRange, Submesh, View, ViewInputs,
+        Batch, CascadeView, Caster, Instance, Material, Mesh, Moved, Pass, PassRange, Submesh,
+        View, ViewInputs,
     };
     // Payload plus the 3 hidden bytes, from the columns of proof-layouts.md sections 2 and 3.
     assert_eq!(row_bytes(&Batch::DESC), 16 + 3);
-    assert_eq!(row_bytes(&Submesh::DESC), 12 + 3, "the spec's 12 B is the payload");
+    assert_eq!(
+        row_bytes(&Submesh::DESC),
+        12 + 3,
+        "the spec's 12 B is the payload"
+    );
     assert_eq!(row_bytes(&Material::DESC), 30 + 3);
     assert_eq!(row_bytes(&ViewInputs::DESC), 8 + 3);
-    assert_eq!(row_bytes(&View::DESC), 248 + 3, "the spec's 256 B less the 4 B header is 252: see the report");
-    assert_eq!(row_bytes(&Pass::DESC), 14 + 3, "the spec's 16 B is 14 of columns, 2 of padding");
-    assert_eq!(row_bytes(&CascadeView::DESC), 364 + 3, "the spec's 400 B is 364 of columns: see the report");
-    assert_eq!(row_bytes(&PassRange::DESC), 16 + 3, "the spec's 16 B is the payload");
-    assert_eq!(row_bytes(&Caster::DESC), 48 + 3, "the spec's 48 B is the payload");
+    assert_eq!(
+        row_bytes(&View::DESC),
+        248 + 3,
+        "the spec's 256 B less the 4 B header is 252: see the report"
+    );
+    assert_eq!(
+        row_bytes(&Pass::DESC),
+        14 + 3,
+        "the spec's 16 B is 14 of columns, 2 of padding"
+    );
+    assert_eq!(
+        row_bytes(&CascadeView::DESC),
+        364 + 3,
+        "the spec's 400 B is 364 of columns: see the report"
+    );
+    assert_eq!(
+        row_bytes(&PassRange::DESC),
+        16 + 3,
+        "the spec's 16 B is the payload"
+    );
+    assert_eq!(
+        row_bytes(&Caster::DESC),
+        48 + 3,
+        "the spec's 48 B is the payload"
+    );
     assert_eq!(row_bytes(&Moved::DESC), 4 + 3);
     assert_eq!(row_bytes(&Instance::DESC), 152 + 3);
     // The spec's 96 B mesh row is 92 of columns; this is the one row the spec and the columns disagree on.
-    assert_eq!(row_bytes(&Mesh::DESC), 92 + 3, "the spec says 96 B: see the report");
+    assert_eq!(
+        row_bytes(&Mesh::DESC),
+        92 + 3,
+        "the spec says 96 B: see the report"
+    );
 }
 
 #[test]
 fn the_proof_records_have_the_strides_the_layouts_give() {
-    use render_abi::{Counters, Diagnostics, Error, FrameDone, PacketSection, PassTime, PipelineDone};
+    use render_abi::{
+        Counters, Diagnostics, Error, FrameDone, PacketSection, PassTime, PipelineDone,
+    };
     assert_eq!(PacketSection::STRIDE, 20, "4 + 16");
     assert_eq!(PassTime::STRIDE, 16, "4 + 12");
     assert_eq!(PipelineDone::STRIDE, 16, "4 + 12");
@@ -128,7 +173,10 @@ fn frame_settings_offsets() {
     assert_eq!(at("render_origin"), 32);
     assert_eq!(at("settle_frames"), 56);
     assert_eq!(at("reserved"), 60);
-    assert_eq!(d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()), 114);
+    assert_eq!(
+        d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()),
+        114
+    );
     // 60 + 114 * 4 = 516 = 4 + 512.
     assert_eq!(60 + 114 * 4, 4 + 512);
 }
@@ -211,7 +259,10 @@ fn flag_bits_are_the_ones_the_plan_names() {
 fn the_drawable_table_is_the_design_row() {
     let d = &Drawable::DESC;
     assert_eq!((d.id, d.rows), (1, Scalar::U32));
-    assert_eq!(d.groups, ["TRANSFORM", "MESH", "MATERIAL", "FLAGS", "PARAMS"]);
+    assert_eq!(
+        d.groups,
+        ["TRANSFORM", "MESH", "MATERIAL", "FLAGS", "PARAMS"]
+    );
     // The row's bytes: the design's 296 B plus vis_slot, sort_id and level_batch (40 B), counting the hidden `dirty`
     // and `gen`: the sum of every column's stride.
     let row: u32 = d.columns.iter().map(|c| c.stride()).sum();
@@ -223,9 +274,16 @@ fn the_drawable_table_is_the_design_row() {
         .filter(|c| c.heat == Heat::Hot && c.loops.contains(&"cull"))
         .map(|c| c.stride())
         .sum();
-    assert_eq!(cull_hot, 2 + 32 + 4 + 4, "flags, world_bounds, layer_mask, vis_mask (the hidden dirty is read by the log)");
+    assert_eq!(
+        cull_hot,
+        2 + 32 + 4 + 4,
+        "flags, world_bounds, layer_mask, vis_mask (the hidden dirty is read by the log)"
+    );
     // Writers: the core owns the derived columns.
-    assert_eq!(d.columns[Drawable::world_bounds.index()].writer, Writer::Core);
+    assert_eq!(
+        d.columns[Drawable::world_bounds.index()].writer,
+        Writer::Core
+    );
     assert_eq!(d.columns[Drawable::world.index()].writer, Writer::Ts);
     assert_eq!(d.columns[Drawable::prev_world.index()].writer, Writer::Core);
     assert_eq!(d.columns[Drawable::batch_key.index()].scalar, Scalar::U64);
@@ -245,7 +303,10 @@ fn the_drawable_column_offsets_at_a_thousand_rows() {
         .collect();
     // dirty, gen, flags, world_bounds, layer_mask, vis_slot, sort_id, vis_mask, level, fade_in, fade_out, batch_key,
     // sort_offset, level_batch, world, prev_world, mesh, ...
-    assert_eq!(&offsets[..8], &[0, 1008, 3008, 5008, 37008, 41008, 45008, 49008]);
+    assert_eq!(
+        &offsets[..8],
+        &[0, 1008, 3008, 5008, 37008, 41008, 45008, 49008]
+    );
     assert_eq!(offsets[Drawable::world.index()], 106_048);
     assert_eq!(offsets[Drawable::world.index()] % 64, 0);
     assert_eq!(offsets[Drawable::prev_world.index()], 170_048);
