@@ -91,6 +91,7 @@ export { CameraViewOffset } from "./render/cameraViewOffset";
 export { Material, type MaterialValue } from "./render/Material";
 export type { WaterWave } from "./render/water/gerstner";
 export type { FrameStats } from "./render/frameStats";
+export type { RenderCoreSwitches } from "./render/core/flags";
 export { CUBEMAP_FORMAT, parseCubemap, formatCubemap, type CubemapFaces, type CubeFace } from "./sky/cubemapFormat";
 
 export type { NavAgentType, NavArea, NavigationSettings } from "./nav/settings";

@@ -7,6 +7,7 @@
 import { defaultGraphics, detectPlatform, UPSCALE_MODES, type Platform, type GraphicsSettings, type QualityTier, type UpscaleMode } from "../core/graphics";
 import { Storage } from "../platform/Storage";
 import { detectedTier } from "./autoQuality";
+import { renderCoreSwitches, type RenderCoreSwitches } from "./core/flags";
 import { createFrameStats, type FrameStats, type MutableFrameStats } from "./frameStats";
 
 /** The Storage key (namespace "settings") holding the player's chosen tier. */
@@ -191,6 +192,17 @@ export class Graphics {
    * clusters. Not saved.
    */
   static clusters = true;
+
+  /**
+   * Which parts of a frame the Rust render core does in place of this renderer, during the core's proof stage (ADR 0827,
+   * ADR 0829): `extraction` (the per-pass instance lists), `casterFeed` (the virtual shadow maps' caster table) and
+   * `cascades` (the main light's shadow cascades). All `false` by default, and then the engine behaves exactly as
+   * before and never loads the core. A debugging and benchmarking switch like `clusters`: read every frame (`cascades`
+   * also when a World's renderer is created), not saved, not part of a tier.
+   *
+   * @experimental It may change or go without a deprecation period; it is removed when the core is the only renderer.
+   */
+  static readonly renderCore: RenderCoreSwitches = renderCoreSwitches;
 
   /**
    * Whether the sun and the shadowed local lights cast through virtual shadow maps where the tier has them
