@@ -1071,7 +1071,12 @@ export class BabylonMeshes implements BabylonFeature {
       const c = clusters[i];
       if (!c) continue;
       c.setHidden(c.drawnAt !== frame);
-      c.setCasts(casterLevel !== LOD_CULLED && c.drawnAt === frame);
+      const casts = casterLevel !== LOD_CULLED && c.drawnAt === frame;
+      c.setCasts(casts);
+      // Its classic caster, which the core lists by its row, is left out of cascades that draw cluster casters, as
+      // `add`'s `clustered` has one this feature lists left out.
+      const handle = casts && e.core ? e.core.handles[i] : 0;
+      if (handle) this.coreLists?.castsThroughClusters(handle);
     }
   }
 

@@ -843,13 +843,9 @@ fn check_whole(world: &mut World, frame: &Frame, track: &mut Track, facts: &mut 
         let rest = !caster_flags::MOVED;
         let touched = row.flags & caster_flags::MOVED != 0;
         let handle = key.0;
-        // the flags the layout names
-        let fades = world.infos[row.batch as usize].flags & batch_flags::FADE != 0
-            || world
-                .specs
-                .iter()
-                .find(|spec| spec.handle == handle)
-                .is_some_and(|spec| spec.flags & drawable_flags::FADE != 0);
+        // the flags the layout names: a row of a fading batch moves; a drawable that can crossfade
+        // (`drawable_flags::FADE`) and draws in no fading batch does not, for that alone
+        let fades = world.infos[row.batch as usize].flags & batch_flags::FADE != 0;
         if fades || world.moved_now.contains(&handle) {
             assert!(
                 row.flags & caster_flags::MOVING != 0,

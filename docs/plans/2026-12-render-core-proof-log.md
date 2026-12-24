@@ -940,3 +940,106 @@ p99 is in all three parts, the post's alone being 0.17. Every checksum matched (
 refused, no frame skipped. Against shared memory the packet costs the page 0.13 ms more at the median for 10,000
 rows (0.33 against 0.20 with the writes).
 
+**Launched on `43edb604d`, three strong agents on disjoint files:** **P5b** (`proof/p5b-draws`: the switch-on
+frame encodes the same draws as the switch-off frame; the steady state shared; `fillCulled` by block; the rows'
+per-frame polling; `meshBatches.ts`, `coreBatchFeed.ts`, `meshes.ts`, `coreMeshRows.ts`), **P5c**
+(`proof/p5c-plan`: attribute `plan` by stage on Night City, then cut it, results bit-identical: work nobody
+reads, a cheaper walk, an incremental frame under a moving camera; `render-core` `batch/`, `cull/`, `frame.rs`),
+**P4c's feed** (`proof/p4c-feed`: the virtual shadow maps' caster table from the core's caster rows;
+`coreCasterFeed.ts`, `virtualShadowCasters.ts`, `virtualShadowTask.ts`, `casters/`). P5b and P5c may each run
+single harness loads for attribution (their own ports); their milliseconds are not readings. P7b's part 2 waits
+for these (it shares `CoreHost.ts`, `coreMeshRows.ts`, `coreViewRows.ts`).
+
+**All three agents were cut off by the model's usage limit (2026-12-24), mid-task; nothing was lost.** Each had
+committed; the coordinator committed what was uncommitted as WIP on the agent's branch (P5c: the lists' delta
+walk, `4ddd0794c`; P4c's feed: a debugging probe, `dd92f0d22`). P5c and P4c's feed were restarted from those
+commits on another model (`proof/p5c-plan-2`, `proof/p4c-feed-2`), each briefed to establish the state it found
+before going on. P5b had finished its change and its tests and was about to take its own reading.
+**Lesson:** "commit early and often" in every brief is what made this a restart and not a redo.
+
+**P5b merged 2026-12-24** (`proof/p5b-draws`, merge `d76055ec3`; 4 commits; no report: verified by the
+coordinator from its commits and the checks). A pass now has **one instanced source a batch whoever listed its
+instances**: the core's range is a block at the front of the source's buffers and what the feature lists itself
+follows, so draw stamps, steady material values, replay records and the expander's claim are shared by both arms
+and the second set of sources is gone. **The 200 extra draws** were, by its commit, ranges of passes culled on
+the GPU none of whose instances the view sees: the TypeScript path makes no mesh for those, and the feed now
+reads the view's hidden block by the range's instances and makes none either (the core has no flag for it yet).
+The casters' list goes through the expander like the feature's own (caster number, box, still or moving, casts
+through clusters by entry), so cascades and faces cull it as before.
+- **Checks at the merge (two agents working):** typecheck; Vitest `render/babylon`, `render/core`, the
+  extraction test, `domainImports` (87 files, 526 pass, the known `crowdDraws` failure).
+- **Not known until a reading:** the draw counts on Night City; whether `fillCulled`'s loop and the rows'
+  per-frame polling (items 4 and 5 of its brief) were done. A paired load is running for the counts.
+
+**Owner, 2026-12-24, on models:** "Fable should be used for long term coordination, complex planning, or highly
+complicated implementation. Opus should be the default for most agents, and haiku or sonnet should be for simple
+code implementation, lookups, or questions." Applied from here on (the tree's tier table is amended): every launch
+names its model; leads are on Opus; a Fable agent needs a stated reason; leaves, lookups and simple edits go to
+Sonnet or Haiku. The two restarted tasks (P5c, P4c's feed) are on Opus already. Up to this point every lead of the
+night but three (the casters join, P7c's station, and the two restarts) had run on the coordinator's model.
+- **A reading after P5b** (2 paired loads, commit `d76055ec3`, two agents working, so the milliseconds are not of
+  record): draw calls p50 **448 (ts) and 446 (core)**, where they were 448 and 648; `cpuMs` p50 core − ts **+1.02
+  ms** (loads +1.00 and +1.04), where it was +1.88; `drawListsMs` p50 +0.60. The extra draws are gone and with
+  them about 0.9 ms; what remains is the list time itself (`plan`: P5c) and the caster table (P4c's feed).
+  **Open:** the core arm draws 2 fewer calls than the TypeScript arm at the median; which two, and whether
+  anything is missing from the picture, is for the wave's review and the picture check.
+
+**Owner, 2026-12-24, on the write-time stop rule:** "Yes, make the write-window change now". Task **P3c**: the
+core's write window opens before the World's sync, a moved renderer's matrix is written once into the table, and
+the adapter's queue is removed; `frame_begin`'s contract changes (a ruling will say how, after a survey of what
+`frame_begin` does and who reads the frame's settings). It waits for P5c and P4c's feed to merge (it changes
+`frame.rs` and `CoreHost.ts`, which they hold) and lands before check 1's reading of record. A read-only survey
+is running on a small model.
+
+**R55 (the write window), from the survey.** `frame_begin`'s capacities cannot be known before the World's sync
+(rows are made in it; views, passes and list sizes come from the views' preparation after it), so `frame_begin`
+stays where it is and keeps its signature. What moves is the one step the queue existed for: `scene::open` (the
+`prev_world` copy and the return of freed rows) becomes its own export, `frame_open`, class A0, run once a plan,
+and the host calls it before the first write after a `plan`. A moved renderer is then written once, into the
+table, during the sync. This is a smaller change than the log's first sketch (capacities at the end of the
+previous frame, settings at `plan`): no signature changes, the worker's packet path and the existing Rust tests
+keep their order. The survey also found the design text and the code apart in two places (api §5.1 says
+`frame_begin` "reads and clears the logs; applies frees": `plan` does; R36 says `scene::reserve` copies
+`prev_world`: `scene::open` does): corrected when P3c merges.
+
+**P3c launched** on `6499027c9` (`proof/p3c-window`, one lead on Opus; the survey before it on Sonnet). It was
+to wait for P5c and P4c's feed, but R55 keeps its hunks out of theirs (`frame_begin` and a new function in
+`frame.rs` against the body of `plan`; the window in `CoreHost.ts` against additive settings), so it runs beside
+them and merges the integration branch before it reports. Acceptance: the adapter's whole path at most 1.5 times
+an in-place write in every cell of `meshWriter.bench.ts` (quiet rerun by the coordinator), the queue gone, the
+existing suites unchanged in meaning.
+
+**P4c's feed merged 2026-12-24** (`proof/p4c-feed-2`, merge `8227b729c`; the first agent cut off, an Opus agent
+finished it in 20 min). With `Graphics.renderCore.casterFeed` on, a source of the frame's caster list that the
+core's lists filled has its casters from the core's caster rows, by the core's ids and versions
+(`coreCasterFeed.ts` `walk`, `virtualShadowCasters.ts` `followCore`, `putCore`): for those sources `follow`,
+`resize`, `write`, `settle` and `put` do not run. One per-row calculation is left: a box transform for a
+rewritten row that casts with another level's mesh.
+- **Stays in TypeScript:** per-object meshes, skinned or morphed meshes, crowds, HLOD proxies, terrain, materials
+  with their own shadow-depth shader, lines and trails, and any source that also holds feature-listed instances
+  (static blocks): such a source goes to TypeScript whole.
+- **Fallback:** a frame not planned, refused or cut short, and a switch-off frame, runs TypeScript whole. A source
+  never holds casters from both paths: on the way out the core's casters are removed (their pages dirtied) and
+  `follow` rebuilds; on the way back `followCore` removes TypeScript's and holds the run anew. A source that
+  changes hands is a first sight to the side that takes it, so for one frame a moving caster can be flagged
+  still: extra page invalidations, not wrong shadows.
+- **P5b had broken the first agent's feed** (the casters' pass draws from the passes' own sources now); the
+  restart adapted it (`keyOf` takes the source the expander claims; a run matches only when the source's instance
+  count is the run's). This is the lesson's case: it merged the integration branch before reporting and found it.
+- **The Rust half's owed list:** settle frames, the casters capacity, `CASTER_FEED`, the mover rule (the core
+  doubles now; a drawable that can crossfade is no mover for that alone): exact. `cutout`/`hidden` for material
+  slots above 0: taken from TypeScript's per-submesh parts instead of the core's flag; a per-row material column
+  is for the next layout revision. Morphed meshes excluded. Rows that left: found by `seenAt`. `moved`/`version`
+  supersets: a row reread, no extra page. Outward-rounded boxes: about a page at an edge.
+- **Checks at the merge (two agents working):** `test:render` (cargo 198, Node, hash ok; module 309,117 B);
+  typecheck; Vitest `render/babylon`, `render/core`, the extraction test, `domainImports` (88 files, 531 pass,
+  the known `crowdDraws` failure). **Fails-before, by the coordinator:** with `if (e.held) this.unhold(e)` taken
+  out, 2 of the 5 feed tests fail (the refused-frame test and the batch-of-one test).
+- **Not shown without a GPU:** the pages redrawn and the picture; cluster casters' hiding (none under NullEngine).
+  The picture check is the milestone's.
+- **A reading after the feed** (2 paired loads, commit `8227b729c`, two agents working: not of record): `cpuMs`
+  p50 ts 18.32 / core 18.12, core − ts **−0.20 ms** (loads −0.34 and −0.06), where it was +1.02 before the feed and
+  +1.88 at first; `drawListsMs` p50 4.18 / 3.78 (−0.40, a ratio of 1.11 where the rule asks 1.8); draws 448 / 446;
+  `gpuMs` 15.14 / 15.06. The core arm is ahead for the first time; the rule (−1.0 ms, 1.8 times) is not met. Still
+  to land: P5c (`plan`), P3c (the queue's second copy).
+
