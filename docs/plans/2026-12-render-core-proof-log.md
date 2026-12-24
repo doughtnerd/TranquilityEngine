@@ -628,3 +628,31 @@ moved rows and 0.8 ms for 20,000.
 **P4b launched** on `5e95fc5ae` (batching; its oracle is `render/babylon/batchOracle.test.ts`). In flight beside
 it: P4c's Rust half, P8 part B.
 
+**P4c's Rust half merged 2026-12-24** (`proof/p4c-casters`, merge `2823e20c9`; one strong agent, 35 min, 3
+commits). Built in `render-core/src/casters/` (`mod.rs`, `ids.rs`, `owners.rs`, `cascades.rs`): the caster rows,
+instance-major, built when `frame_flags::CASTER_FEED` is set; stable ids (each drawable row heads a chain of ids,
+one a submesh; a freed row's ids cool until the frame ends; no hash, and no matrix read for a row outside the
+log); the moved list; the cascade passes' ranges by calling `vis_cull::Casters::cull` itself, one cull a cascade
+view, split by `which`. `CastersOut` has the two lists' final totals, the counts left out, and every pass's span.
+Summary fields filled: `range_count`, `instance_count`, `caster_count`, `moved_count`, the stage's timer.
+
+- **Against the oracle:** ADR 0739's 2,000 boxes: 669 kept by planes and 485 with the size rule, by both, no
+  difference; 100,000 seeded casters against three views: equal to the rule.
+- **Module** after the merge: 150,818 B (51,055 B brotli); `vis-cull` linked in is most of the growth.
+- **Checks at the merge (two agents compiling):** `test:render` (cargo 148, Node 33, hash ok); Vitest `render/core`,
+  `reproducibleWasm`, `coreRows`, the extraction test (9 files, 78 tests). Fails-before, by the coordinator: with
+  the still/moving split removed, `a_pass_takes_the_still_casters_or_the_moving_ones` fails.
+- **A first reading of its cost** (the agent's, a native development build under load): about 0.32 ms for 20,000
+  casters with 200 moved and no cascades. Not a figure of record.
+- **Owed, by whom:**
+  - *At P4b's merge (coordinator):* an end-to-end case through `plan` with batching's real casters pass; the
+    cascade stage reads "casts through clusters" from the batch's `CLUSTERED` flag, which TypeScript never sets:
+    revision 2 put that flag on the drawable, so the stage reads the drawable's.
+  - *P4c's feed:* `CoreHost` sets `settleFrames` and `capacities.casters` (0 today, so nothing moves by
+    motion and no caster row fits); `CASTER_FEED`; a batch names one material, so `cutout` and `hidden` are right
+    only for submeshes of slot 0; no morph-target flag; nothing lists the rows that left; `moved` and `version`
+    are supersets of the layout's (also set on a mesh write and for rows absent last frame); the mover rule is
+    TypeScript's doubling rule, not plain settle frames; a range's `changed` is always set; the size rule runs on
+    the outward-rounded boxes (R47), so a caster at the threshold could differ from TypeScript (none did).
+  - *Layout, at the next revision:* `Diagnostics` has no field for the counts left out.
+
