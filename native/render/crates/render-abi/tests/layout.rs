@@ -706,9 +706,10 @@ fn revision_three_only_adds() {
             caster_key::FADE,
             caster_key::DOUBLE_SIDED,
             caster_key::MIRRORED,
-            caster_key::FLIP_Y
+            caster_key::FLIP_Y,
+            caster_key::SPLIT
         ],
-        [1, 2, 4, 8, 16, 32, 64, 128]
+        [1, 2, 4, 8, 16, 32, 64, 128, 256]
     );
     // The vertex layouts: 0 and 1 are what the adapter already wrote (no UV set, one).
     assert_eq!(value("MESH_VERTEX_LAYOUT_POSITION"), 0);

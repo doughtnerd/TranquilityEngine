@@ -403,13 +403,16 @@ pub extern "C" fn asset_declare(kind: u32, desc_ptr: u32) -> u32 {
     })
 }
 
-/// `mesh_alloc(vertex_bytes, index_bytes, layout) -> u32` (A1): the address the decoder writes a mesh's bytes at,
-/// 0 when refused.
+/// `mesh_alloc(mesh, vertex_bytes, index_bytes, layout) -> u32` (A1): the address the decoder writes the bytes of
+/// mesh row `mesh` (its handle) at, 0 when refused: `vertex_bytes` of vertices in vertex layout `layout`
+/// (`MESH_VERTEX_LAYOUT_*`), then `index_bytes` of indices from the next 4-byte boundary. (Section 5.1 gives it
+/// no mesh; without one `mesh_commit` could not tell which bytes are the mesh's.)
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
-pub extern "C" fn mesh_alloc(vertex_bytes: u32, index_bytes: u32, layout: u32) -> u32 {
+pub extern "C" fn mesh_alloc(mesh: u32, vertex_bytes: u32, index_bytes: u32, layout: u32) -> u32 {
     with(0, |i| {
         address(passes::mesh_alloc(
             &mut i.core.passes,
+            mesh,
             vertex_bytes,
             index_bytes,
             layout,

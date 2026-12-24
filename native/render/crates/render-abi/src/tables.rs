@@ -238,9 +238,10 @@ wire_flags! {
     /// `u32` a key, to have the cascade pass's pipelines made before a frame needs them. The pass works out the same
     /// key for each draw.
     pub mod caster_key: u32 {
-        /// The mesh has normals and the cascade a normal bias: vertices move against their normal.
+        /// The mesh's vertices have a normal (its `vertex_layout`): where the cascade has a normal bias they move
+        /// against it.
         NORMAL = 0;
-        /// The mesh has a UV set (read only with `CUTOUT`).
+        /// The mesh's vertices have a UV set (its `vertex_layout`), read only with `CUTOUT`.
         UV = 1;
         /// The cascade's `DEPTH_CLAMP`: the fragment stage writes the depth.
         CLAMP = 2;
@@ -250,11 +251,14 @@ wire_flags! {
         FADE = 4;
         /// Back faces are drawn too (the material's `DOUBLE_SIDED`).
         DOUBLE_SIDED = 5;
-        /// The draw takes the instances whose matrix mirrors (a negative determinant), with the winding turned;
-        /// clear: the others. Not with `DOUBLE_SIDED`, which takes both.
+        /// The draw is of instances whose matrix mirrors (a negative determinant): the winding is turned. Not with
+        /// `DOUBLE_SIDED`, which culls nothing.
         MIRRORED = 6;
         /// The cascade's `FLIP_Y`.
         FLIP_Y = 7;
+        /// The range holds instances of both handednesses and is drawn twice: this draw takes only its own
+        /// (`MIRRORED` says which) and leaves the others out in the vertex stage.
+        SPLIT = 8;
     }
 }
 
