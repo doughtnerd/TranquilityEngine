@@ -47,6 +47,7 @@ use render_core::{address, frame, passes, results, scene, Capacities, Core, Fram
 use wasm_bindgen::prelude::*;
 
 pub use render_abi::Status;
+use render_abi::WireRecord;
 
 mod device;
 mod panic;
@@ -258,16 +259,16 @@ pub extern "C" fn log_ptr(table: u32) -> u32 {
     with(0, |i| address(scene::log_ptr(&mut i.core.scene, table)))
 }
 
-/// `frame_begin(capacities_ptr, settings_ptr) -> u32` (A1, R1): reads the `Capacities` and `FrameSettings` records
-/// at the two addresses, latches them, and reserves the tables, the frame arena and `plan`'s scratch. The only call
+/// `frame_begin(capacities_ptr, settings_ptr) -> u32` (A1, R1): reads the `Capacities` and `FrameSettings` wire
+/// records (header and payload, R34) at the two addresses, latches them, and reserves the tables, the frame arena and `plan`'s scratch. The only call
 /// of a frame that grows memory on purpose. Returns a status.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn frame_begin(capacities_ptr: u32, settings_ptr: u32) -> u32 {
     // SAFETY: the boundary's contract (see `bytes`).
     let records = unsafe {
         (
-            Capacities::read(bytes(capacities_ptr, Capacities::BYTES as u32)),
-            FrameSettings::read(bytes(settings_ptr, FrameSettings::BYTES as u32)),
+            Capacities::decode(bytes(capacities_ptr, Capacities::STRIDE)).ok(),
+            FrameSettings::decode(bytes(settings_ptr, FrameSettings::STRIDE)).ok(),
         )
     };
     let (Some(capacities), Some(settings)) = records else {
@@ -286,10 +287,14 @@ pub extern "C" fn plan_views(requests_ptr: u32, n: u32) -> u32 {
 }
 
 /// `plan() -> u32` (A0): culling, batching, the instance streams and the caster rows, over what was written since
-/// `frame_begin`. **Allocates nothing.** Returns the address of the plan summary, 0 without a core.
+/// `frame_begin`. **Allocates nothing.** Returns the address of the plan summary's wire record (`PlanSummary`,
+/// header and payload, R34), 0 without a core.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn plan() -> u32 {
-    with(0, |i| address(frame::plan(&mut i.core)))
+    with(0, |i| {
+        frame::plan(&mut i.core);
+        address(i.core.frame.summary_bytes().as_ptr())
+    })
 }
 
 /// `arena_ptr() -> u32` (A0): the frame arena's address, 0 while nothing is reserved. Stale after the next

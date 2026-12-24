@@ -22,9 +22,16 @@ use alloc::vec::Vec;
 
 use render_device::Device;
 
-use crate::placeholders::plan_flags;
+use crate::plan_flags;
 use crate::{batch, casters, cull, passes, results, scene};
 use crate::{frame_flags, Capacities, Core, FrameSettings, PlanSummary, Status};
+use render_abi::WireRecord;
+
+/// The summary as the host reads it: the record's wire bytes (R34), on an 8-byte boundary so a typed array can sit
+/// on it. Written by [`plan`], which allocates nothing: the bytes live here.
+#[derive(Clone, Copy, Debug)]
+#[repr(C, align(8))]
+struct SummaryBytes([u8; PlanSummary::STRIDE as usize]);
 
 /// The host's clock, in microseconds from any fixed start. The stage timers are differences of two reads.
 pub type Clock = fn() -> u64;
@@ -106,6 +113,8 @@ pub struct FrameContext {
     pub settings: FrameSettings,
     /// What [`plan`] returns to the host. `plan` clears it; each stage fills its own fields.
     pub summary: PlanSummary,
+    /// [`FrameContext::summary`] as its wire record, encoded when [`plan`] returns.
+    summary_bytes: SummaryBytes,
     /// The frame arena.
     pub arena: FrameArena,
     /// The result and error rings the host drains.
@@ -126,12 +135,25 @@ pub struct FrameContext {
 }
 
 impl FrameContext {
+    /// The last plan's summary as its wire record (`PlanSummary::STRIDE` bytes): what the host reads at the address
+    /// `plan()` returns. All zero before the first [`plan`].
+    pub fn summary_bytes(&self) -> &[u8] {
+        &self.summary_bytes.0
+    }
+
+    fn publish_summary(&mut self) {
+        // The buffer is the record's stride, so the encode cannot come up short.
+        let written = self.summary.encode_into(&mut self.summary_bytes.0);
+        debug_assert!(written.is_ok());
+    }
+
     /// An empty frame with the host's clock.
     pub fn new(clock: Clock) -> Self {
         FrameContext {
             capacities: Capacities::default(),
             settings: FrameSettings::default(),
             summary: PlanSummary::default(),
+            summary_bytes: SummaryBytes([0; PlanSummary::STRIDE as usize]),
             arena: FrameArena::default(),
             results: results::Results::default(),
             scene: scene::SceneOut::default(),
@@ -230,6 +252,7 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
             flags: plan_flags::MEMORY_REFUSED,
             ..PlanSummary::default()
         };
+        frame.publish_summary();
         return &frame.summary;
     }
 
@@ -251,6 +274,7 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
     casters::run(casters, frame);
     passes::run(passes, frame);
 
+    frame.publish_summary();
     &frame.summary
 }
 

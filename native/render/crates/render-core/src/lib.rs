@@ -42,12 +42,11 @@ pub mod casters;
 pub mod cull;
 pub mod frame;
 pub mod passes;
-mod placeholders;
 pub mod results;
 pub mod scene;
 
 pub use frame::{Clock, FrameArena, FrameContext, Stage};
-pub use placeholders::{frame_flags, plan_flags, Capacities, FrameSettings, PlanSummary};
+pub use render_abi::{frame_flags, plan_flags, Capacities, FrameSettings, PlanSummary};
 pub use render_abi::Status;
 
 /// One core: every stage's state and the frame they share. `render-wasm` keeps one a module instance.

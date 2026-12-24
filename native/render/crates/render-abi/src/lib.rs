@@ -23,6 +23,9 @@ pub use tables::{
     PassTime, PipelineDone, PlanSummary, Submesh, View, ViewInputs, CONSTS, FAMILY,
 };
 
+/// The record trait (`decode`, `encode_into`) and its error, for the crates that read and write the records.
+pub use myco_wire::{WireError, WireRecord};
+
 /// The render family's id: the high byte of its records' opcodes (`myco-wire`'s rule: unique, never reused; the
 /// animation and tween families hold 1 to 10).
 pub const RENDER: u8 = 32;

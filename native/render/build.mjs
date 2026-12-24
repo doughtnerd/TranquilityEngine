@@ -391,7 +391,9 @@ async function main() {
     console.log(`[build:render] scalar build (no ${SIMD}), source hash ${embedded}; wrote ${dir} (not for committing)`);
     return;
   }
-  // P2 (render-abi-gen) regenerates src/engine/render/core/abi.generated.ts from here (api-and-models.md section 7.4).
+  // The TypeScript side of the boundary, from the same declarations the module was just built from (api-and-models.md
+  // section 7.4). render-abi's tests/generated.rs fails when the committed file differs (`npm run test:render`).
+  run("cargo", ["run", "--quiet", "--locked", "-p", "render-abi", "--bin", "render-abi-gen"]);
   const tools = toolsHash(root, lockedBinaryen());
   const moduleSha = sha256(wasm);
   const record = { sourceHash: embedded, toolsHash: tools, bytes: { [`${OUT_NAME}.wasm`]: bytes }, sha256: { [`${OUT_NAME}.wasm`]: moduleSha } };
