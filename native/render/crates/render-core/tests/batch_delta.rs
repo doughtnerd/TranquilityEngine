@@ -84,14 +84,21 @@ fn hold_carry(kept: &mut Kept, seeded: &mut Seeded, what: &str) -> usize {
         let had = kept.get(&(range.pass, range.batch));
         let place = format!("{what}, pass {} batch {}", range.pass, range.batch);
         if range.flags & range_flags::CHANGED == 0 {
-            assert_eq!(Some(&values), had, "{place}: a range not changed holds what it held");
+            assert_eq!(
+                Some(&values),
+                had,
+                "{place}: a range not changed holds what it held"
+            );
         } else {
             let mut made = Vec::with_capacity(values.len());
             let (mut at, mut used) = (0usize, None::<u32>);
             while at < values.len() {
                 let e = range.first + at as u32;
                 let (from, run) = (seeded.host.inst_from(e), seeded.host.inst_run(e));
-                assert!(run as usize > at && run <= range.count, "{place}, entry {at}: run {run}");
+                assert!(
+                    run as usize > at && run <= range.count,
+                    "{place}, entry {at}: run {run}"
+                );
                 if from == INST_NEW {
                     assert_eq!(run as usize, at + 1, "{place}, entry {at}: a new one's run");
                     made.push(values[at].clone());
@@ -99,12 +106,23 @@ fn hold_carry(kept: &mut Kept, seeded: &mut Seeded, what: &str) -> usize {
                     continue;
                 }
                 let was = from & !INST_WRITTEN;
-                let old = had.unwrap_or_else(|| panic!("{place}, entry {at}: from {from} of no range"));
+                let old =
+                    had.unwrap_or_else(|| panic!("{place}, entry {at}: from {from} of no range"));
                 // last frame's entries are named once each, in order
-                assert!(used.is_none_or(|used| was > used), "{place}, entry {at}: from {was} after {used:?}");
+                assert!(
+                    used.is_none_or(|used| was > used),
+                    "{place}, entry {at}: from {was} after {used:?}"
+                );
                 if from & INST_WRITTEN != 0 {
-                    assert_eq!(run as usize, at + 1, "{place}, entry {at}: a written one's run");
-                    assert_eq!(old[was as usize][0], values[at][0], "{place}, entry {at}: the same row");
+                    assert_eq!(
+                        run as usize,
+                        at + 1,
+                        "{place}, entry {at}: a written one's run"
+                    );
+                    assert_eq!(
+                        old[was as usize][0], values[at][0],
+                        "{place}, entry {at}: the same row"
+                    );
                     made.push(values[at].clone());
                     used = Some(was);
                     at += 1;
@@ -113,13 +131,19 @@ fn hold_carry(kept: &mut Kept, seeded: &mut Seeded, what: &str) -> usize {
                 // a run of kept ones: carried whole, from where they were, without reading the streams
                 let count = run as usize - at;
                 let end = was as usize + count;
-                assert!(end <= old.len(), "{place}, entry {at}: a run past last frame's range");
+                assert!(
+                    end <= old.len(),
+                    "{place}, entry {at}: a run past last frame's range"
+                );
                 made.extend(old[was as usize..end].iter().cloned());
                 carried += count;
                 used = Some(end as u32 - 1);
                 at = run as usize;
             }
-            assert!(made == values, "{place}: the records an adapter keeps are not the streams'");
+            assert!(
+                made == values,
+                "{place}: the records an adapter keeps are not the streams'"
+            );
         }
         now.insert((range.pass, range.batch), values);
     }
@@ -499,8 +523,16 @@ fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
         assert_eq!(out.spans().len(), from_last.passes.len());
         compared += bits.len();
         // what an adapter keeps of the streams, from `inst_from` and `inst_run`, is the streams, on both paths
-        carried += hold_carry(&mut kept[0], from_last, &format!("frame {frame} (kind {what}), from last frame's"));
-        carried += hold_carry(&mut kept[1], walked, &format!("frame {frame} (kind {what}), walked"));
+        carried += hold_carry(
+            &mut kept[0],
+            from_last,
+            &format!("frame {frame} (kind {what}), from last frame's"),
+        );
+        carried += hold_carry(
+            &mut kept[1],
+            walked,
+            &format!("frame {frame} (kind {what}), walked"),
+        );
         // (lists cut short are not the rules' lists: the slow rules list everything)
         if !out.truncated && (frame % 61 == 0 || what >= 5) {
             held += assert_model(from_last, &format!("frame {frame}, from last frame's"));

@@ -88,7 +88,10 @@ pub(super) fn carry(
     let mut end = count as u32;
     for at in (0..count).rev() {
         let kept = from[at] & INST_WRITTEN == 0;
-        let joins = kept && at + 1 < count && from[at + 1] & INST_WRITTEN == 0 && from[at + 1] == from[at] + 1;
+        let joins = kept
+            && at + 1 < count
+            && from[at + 1] & INST_WRITTEN == 0
+            && from[at + 1] == from[at] + 1;
         if !joins {
             end = at as u32 + 1;
         }
