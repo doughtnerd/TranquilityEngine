@@ -765,3 +765,39 @@ cascade pass), two undersized-capacity cases, and `plan` allocating nothing; the
   the coordinator: with `casters/` as before the merge, the join's test and the cluster test fail.
 - **Module:** 198,158 B.
 
+**P7b part 1 merged 2026-12-24** (`proof/p7b-pass`, merge `cc7bb0d70`; one strong agent, 82 min, 13 commits; it
+merged the integration branch and reran before reporting, as briefed). Built: layout revision 3 (additions:
+`CascadeView.light_dir`; cascade flags for the depth clamp and the flip; material flags for the alpha sampler;
+vertex layouts 0 to 3; the caster pipeline key; the seam number; `PlanSummary.pass_us`; alpha textures from
+import slot 64; `STATUS_NOT_READY = 8`; the GPU-side structs; `ABI_VERSION 0xb127c2e8`); on the device trait
+`epoch()` and `pipeline_error()`, with a new epoch a device so old ids cannot alias, and layer views keyed by
+texture so a re-import makes new ones; `render-core/src/passes/` (`cascades.rs`, `geometry.rs`, `shader.rs`):
+the cascade pass as two seams, not ready as a whole when a pipeline or a mesh is missing; `caster.wgsl` (depth
+from the fragment stage, bias, normal bias, clamp, cutout, the Bayer fade); `mesh_alloc(mesh, vertexBytes,
+indexBytes, layout)`; `tools/render-core-proof/depthCompare.mjs` with its test.
+
+- **The GPU proofs, rerun by the coordinator at the merge** (`node spikes/render-core/seam/run.mjs`, Edge, adapter
+  amd rdna-3; `RUNNER: PASS`, 21 pairs of layers, 22,020,096 texels):
+  - **G1:** the core imports Babylon's own `depth32float` 512×512×2 cascade map and writes layer 0 between
+    Babylon's shadow pass and its main pass; Babylon's material shows the pattern at 733 of 733 ground points;
+    the layer read back is exact over 262,144 texels and layer 1 is untouched. R51's first proof holds.
+  - **G2:** 152 seeded thin instances in 8 batches (boxes, knots, mirrored knots, two-sided and one-sided planes,
+    cutout boxes, fading knots, boxes without normals), 3 cascades of 1024², Babylon's matrices and per-cascade
+    normal bias: **the core's layers equal Babylon's bit for bit (largest difference 0 steps over 3 × 1,048,576
+    texels), with the depth clamp on and off.** Not ready: both seams answer 8 and 6,291,456 texels stay untouched.
+    Still casters with a clear then moving casters with a load leave exactly what one pass leaves. Controls: a
+    normal bias 1 % off differs in 95,085 texels of cascade 0.
+- **What G2 does not show:** it drives the real pass and backend from the spike's crate, not through the product
+  module's `plan` (a Rust test added after the merge of batching shows `plan` gives the pass the same draws);
+  a crossfade through real batching's fade twins on the GPU; Night City's own casters. Those are part 2's.
+- **Module** after the merge: 308,950 B (the caster shader, the pass and the web backend's new calls are about
+  110 KB). A tripwire, noted; nothing was traded for it.
+- **Checks at the merge (one agent building):** `test:render` (cargo 198, Node 37, hash ok); Vitest (11 files,
+  94 tests); `depthCompare`'s Node test (9).
+- **Ruled:** a mirrored thin instance (R54).
+- **Not built:** GPU timestamps for the pass (`pass_us` is CPU time); pipeline pacing. **Risks carried to part
+  2:** the core's alpha sampler has anisotropy 1 where Babylon's default may differ for cutouts; handedness is a
+  determinant scan of a range's instances each frame (a row flag the scene stage keeps would remove it).
+- **Part 2 (after P5 merges, since both edit `coreMeshRows.ts`, `coreViewRows.ts`, `CoreHost.ts` and
+  `BabylonRenderer.ts`):** the feed and the frame-graph switch, as the agent's list in its report has them.
+

@@ -16,9 +16,10 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 - **The write-time stop rule: one item for you,** at the top of "Needs you" below. By the rule's own measure it
   holds (1.28 to 1.35 times an in-place write; the limit is 1.5); by a wider measure added after review it does
   not everywhere (1.43 to 1.93, measured on a busy machine).
-- **Milestone 3 (the seam check)** has started early, beside batching: the core's half of drawing the shadow
-  cascades (decision 13). Its first step is a proof on the GPU that Babylon can sample a depth array the core
-  wrote; if that fails the task stops there.
+- **Milestone 3 (the seam check):** the core's half is merged. On the GPU (Edge, this machine) the core draws
+  three shadow cascades into Babylon's own shadow map and they equal Babylon's **bit for bit**, and Babylon's
+  material samples what the core wrote (I reran both proofs at the merge). Left: the Babylon-side switch, which
+  waits for the task below because they edit the same files.
 - **Milestone 4 (the worker and pacing):** both halves are merged. First half, measured idle: presenting from a
   worker works under Tauri and in Edge with one frame of latency added; under a GPU load of 1.5 refresh periods,
   pacing holds the frame interval's p99 at 40 ms against 80 ms unpaced, at the same 31 frames a second. Second
@@ -117,4 +118,8 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
     frame. Both stand as the core's. *Undo:* the rulings, before P5's picture check.
 15. **P5 went to a strong agent** where the plan's tree has a mid one. *Why:* the mid-level writer of wave 3 had to
     be reworked, and P5 edits the adapter's two hottest files. Cost only; nothing to undo.
+16. **A mirrored instance in a shadow cascade (ruling R54).** The core draws a mirrored instance (negative scale)
+    with its faces the right way round. **Noticed, not fixed:** Babylon's adapter draws mirrored thin instances
+    inside out today, in shadows and in the view, because Babylon takes the winding from the mesh and never from
+    an instance. Night City has none that were found. It is a defect outside this build; say if you want a ticket.
 
