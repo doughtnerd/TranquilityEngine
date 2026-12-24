@@ -703,3 +703,65 @@ a view that could would be public API (for the owner); the cache decides what is
 must decide before it. **Split:** (1) the device's growth, the pass, the shaders and the GPU proofs in the spike
 page, launched now beside P4b; (2) the feed and the frame-graph switch, after (1) and P4b merge.
 
+**P7b part 1 launched** on `ba39e8af4` (`proof/p7b-pass`, one strong agent): layout revision 3 (additions),
+the device's growth, the cascade pass as two seams, the caster shaders, and two proofs on the GPU in the seam
+spike's page (G1: Babylon samples a depth array layer the core wrote, first, before the pass is written; G2: the
+core's layers equal Babylon's within one depth step). It runs beside P4b; they share no source file (P4b:
+`batch/**`; this: `passes/**`, the device crates, `seam.rs`, the layout). Started ahead of the plan's wave 6
+because its inputs (P7a, the casters stage, the batch contract) are merged and the night is unattended.
+
+**P4b merged 2026-12-24** (`proof/p4b-batch`, merge `1908424d2`; one strong agent, 53 min, 3 commits). Built in
+`render-core/src/batch/` (`mod.rs`, `lists.rs`, `streams.rs`): the ranges of every view pass and the casters
+pass, by batch row and `sort_id`, in one walk of the hot columns a pass with a counting scatter (a sort only for a
+range found out of order); the instance streams, in the format the adapter uploads today; `changed` exact (a
+range's rows, copies, order and fade bits against last frame's, and the logs for moved rows); a frame in which
+nothing is new does no walk; what does not fit is left out and counted. The rules are written out at the head of
+`batch/mod.rs`, with three places where `MeshBatches` was followed over the letter of §3.2 (a fade from or to a
+culled level; the cluster rule by row; the casters pass fades only while its level is not culled).
+
+- **Against `MeshBatches`** (`batchOracle.test.ts`, 80 frames, 240 passes, 2,889 batches, 6,881 instances, with
+  2,398 part-way fades, 480 lightmap rectangles, 828 moving): instances, matrices, fades and rectangles bit-equal.
+  Two differences, each named in the test and ruled: the order inside a batch (R52: the core's stands) and the
+  previous matrix of an instance made while moving (R53: the core's stands, it is the correct one). **Not covered
+  by the oracle** (the null engine has neither): passes culled on the GPU and cluster views; Rust tests only.
+- **`vis_mask` is not read:** the lists follow the view inputs, which are TypeScript's answer for the view, so
+  R47's allowance does not reach the lists. The core's cull (P4a) is then not on check 1's path through the
+  lists; it serves the casters stage's own cull and the stage timers. To state in P9.
+- **Module** after the merge: 198,061 B (65,439 B brotli).
+- **Checks at the merge (one agent compiling):** `test:render` (cargo 176, Node 34, hash ok); Vitest `render/core`,
+  `reproducibleWasm`, `batchOracle`, `coreRows`, the extraction test (10 files, 79 tests). Fails-before, by the
+  coordinator: with the sort removed, three batch tests fail (the order test, the seeded scene, scalar against
+  SIMD).
+- **The agent's reading, under load (not a timing):** 20,000 rows, SIMD: 2 passes: nothing new 23 µs; crossfades
+  only 272 + 13 µs (lists + streams); 1 % moved 274 + 31; all moved 388 + 123. 5 passes: 87; 782 + 35; 787 + 74;
+  969 + 342. Scalar within 3 % for the lists; streams 1.5 to 1.7 times slower when all move. **Any change of a
+  view's inputs (a moving camera's levels, a running fade) forces the full walk.**
+- **Not filled:** `draw_calls`, `triangles`, `draws_per_queue` (the stage has no submesh data). **Did not fit:**
+  `BatchOut` gained `ranges_left_out` and `instances_left_out` (as the casters stage's, `Diagnostics` has no
+  field); `scene_refused.rs` forbids growth after a refused frame, so two bitsets are optional.
+- **For P5:** `inst_world`/`inst_prev` are Babylon's 16-float buffers; `inst_fade` is valid only for fading
+  batches and `inst_st` only for lightmapped ones; valid from `plan` to the next `frame_begin` or
+  `scene_reserve`; an unchanged range may have a new `first`.
+
+**Launched on `1ff17896a`, beside P7b part 1:** **P5** (`proof/p5-batch-feed`: `coreBatchFeed.ts`,
+`meshBatches.ts`, `meshes.ts`; a strong agent where the tree has a mid one, because the wave 3 review found the
+mid-level writer had departed from the layout and these are the adapter's two hottest files; decision 14), and a
+small follow-up (`proof/casters-join`, a mid agent): the casters stage reads the drawable's `CLUSTERED` flag,
+and an end-to-end test through `plan` with batching and casters both real. The three share no source file; each
+that changes Rust rebuilds the committed module, which the merges reconcile.
+
+**The casters join merged 2026-12-24** (`proof/casters-join`, merge `302b2c04c`; one mid agent, 11 min, 2
+commits). The casters stage reads the drawable's `CLUSTERED` flag (a clustered row is left out of a `clusters`
+cascade pass unless its batch is an impostor, batching's rule). New `tests/plan_casters_join.rs` (5 tests): 12
+frames through `frame_begin`, the host's writes and `plan` with nothing stubbed, each frame against slow
+references (the casters pass's lists, the caster rows, the ids, the moved rules, the range order and bounds, every
+cascade pass), two undersized-capacity cases, and `plan` allocating nothing; the seed's facts are asserted.
+- **A defect the join found, fixed:** a crossfading drawable's two instances shared their caster ids, and the
+  second was always flagged moved. Neither stage's own tests could see it (the casters host never listed a row
+  twice). The second copy now continues the drawable's id chain.
+- `BatchOut` needs nothing more. `caster_flags::CLUSTERED` is not set by the stage (it cannot know what a view
+  pass drew through clusters): for P4c's feed.
+- **Checks at the merge (two agents compiling):** `test:render` (cargo 181, Node 34, hash ok). Fails-before, by
+  the coordinator: with `casters/` as before the merge, the join's test and the cluster test fail.
+- **Module:** 198,158 B.
+

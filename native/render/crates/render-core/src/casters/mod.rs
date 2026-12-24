@@ -21,6 +21,8 @@
 //! - `caster_id`: below `Capacities.casters`, kept by drawable row and submesh ([`ids`]). It is the drawable's while
 //!   the drawable lives, also over frames it does not cast in, and goes back to the supply the frame after its row
 //!   is freed. Only when the supply is empty are the ids of drawables that are not listed this frame taken back.
+//!   A drawable listed twice in a frame (a crossfade: its two copies are instances of two batches) has an id for each
+//!   copy and submesh: the second copy's ids follow the first's in the drawable's chain, so no id names two rows.
 //! - `version`: a new number whenever anything else the row holds, but `instance` and the `moved` flag, may differ
 //!   from the frame before: every row with `moved`; a row whose batch row changed (another caster level), or whose
 //!   batch, batch's mesh or batch's material was written this frame; and a row whose other flags changed (a mover
@@ -66,8 +68,8 @@ use core::{fmt, mem, ptr, slice};
 
 use render_abi::tables::{batch_flags, caster_flags, material_flags, material_surface, mesh_flags};
 use render_abi::{
-    frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Material, Mesh, Moved, Pass,
-    PassRange, Status, Submesh, CONSTS,
+    drawable_flags, frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Material, Mesh,
+    Moved, Pass, PassRange, Status, Submesh, CONSTS,
 };
 
 use crate::batch::PassSpan;
@@ -652,11 +654,9 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
                 || mesh_bits
                     .get(mesh_row as usize)
                     .is_some_and(|bits| bits & mesh_flags::SKINNED != 0);
-            let clustered = if batch_bits & batch_flags::CLUSTERED != 0 {
-                cascades::CLUSTERED
-            } else {
-                0
-            };
+            // a clustered drawable's clusters draw its mesh levels, so a cascade pass that draws clusters leaves it
+            // out; its impostor card is still an instance (batching's rule 1 for a view pass, the same here)
+            let impostor = batch_bits & batch_flags::IMPOSTOR != 0;
             let rewritten = batch_marks.has(batch_row)
                 || mesh_marks.has(mesh_row)
                 || material_marks.has(material_row);
@@ -668,6 +668,15 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
                 let at = drawable as usize;
                 let kept = owners.get(at).copied();
                 let owner = kept.unwrap_or(owners::EMPTY);
+                let clustered = if !impostor
+                    && d_flags
+                        .get(at)
+                        .is_some_and(|&flags| flags & drawable_flags::CLUSTERED != 0)
+                {
+                    cascades::CLUSTERED
+                } else {
+                    0
+                };
                 let moving = always || owner.bits & owners::ALWAYS != 0 || tick < owner.quiet_from;
                 let bounds = d_bounds.get(at).copied().unwrap_or([0.0; 8]);
                 if fill_boxes {
@@ -698,6 +707,16 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
                     flags |= caster_flags::MIRRORED;
                 }
                 let (mut id, mut last) = (owner.head, NONE);
+                // a drawable listed already this frame (the other copy of a crossfade: two instances, in the batches
+                // of its two levels) goes on after the ids of its first copy, so no id names two rows of a frame
+                while id != NONE {
+                    let Some(kept) = ids.kept(id) else { break };
+                    if kept.listed != tick {
+                        break;
+                    }
+                    last = id;
+                    id = kept.next;
+                }
                 for sub in 0..sub_count {
                     if row_count >= room {
                         left_out += sub_count - sub;
