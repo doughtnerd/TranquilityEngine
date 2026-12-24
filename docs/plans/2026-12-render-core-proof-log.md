@@ -35,3 +35,22 @@ Quoted where a brief must state them as requirements.
 | The core's wasm size | a project tripwire, not a platform limit | recorded at each wave merge; raised with a reason |
 
 ## Wave 0
+
+Run 2026-12-23 on LudumVitae, branch at `3a73730cd` (no proof code yet). These are the failures a later run is
+compared with.
+
+| Check | Result | Notes |
+|---|---|---|
+| `npm run typecheck` | passes | 10,951 files, no case collisions |
+| Full Vitest suite (Node 26) | 19,272 pass, 2 fail, 2 files fail to load | `crowdDraws.test.ts` and `gi/viewCutFrame.test.ts` (the "allocates nothing" checks); `src/editor/messages.test.ts` and `src/export/serveRanges.test.ts` (load). Known from earlier sessions as Node-26-only or empty-file failures; not re-checked on Node 22 |
+| `cargo test`, `native/visibility` | 41 pass | |
+| `cargo test`, `native/common/wire` | 1 pass | |
+| `cargo test`, `native/tween` | 10 pass | |
+| `cargo test`, `native/anim` | 108 pass, **1 fails** | `anim-wasm --test fixtures`: "stale fixtures [expected.json]". Already there; cause not looked into. P2 changes `myco-wire`, which this workspace links, so the failure is compared by name, not by count |
+| `npm run test:e2e` (Node 22, Chromium on the GPU) | 254 pass, **56 fail**, 19.0 minutes | The same count master had before this work. The list: [`2026-12-render-core-proof-e2e-baseline.txt`](2026-12-render-core-proof-e2e-baseline.txt). Eight are `ui-css.spec.ts`, which has Linux snapshots only; the run wrote ten Windows snapshot images, which were deleted |
+| Rust targets | `wasm32-unknown-unknown` is installed for 1.97.0 and 1.99.1 | |
+| Record numbers | 0829 was free on every branch; taken by this build | |
+| Disk | 81 GB free; 71 worktrees | watch `target/` sizes |
+
+**Outside this build, noted and not fixed:** the 56 failing browser specs; the stale animation fixture; the four unit
+failures.

@@ -1,0 +1,56 @@
+tests/e2e/animation-graph.spec.ts:54:1 › the live debugger follows the Animator picked in the live Hierarchy, edits its parameters, and scrubs recorded poses 
+tests/e2e/animation-runtime.spec.ts:157:1 › an awaited tween resolves when its node has arrived @webkit 
+tests/e2e/animation-runtime.spec.ts:182:1 › a timeline drives two nodes at once @webkit 
+tests/e2e/animation-runtime.spec.ts:69:1 › a skinned model's Animator poses it differently over time in Play mode @webkit 
+tests/e2e/animation-runtime.spec.ts:91:1 › a clip keying a light's colour changes what it lights @webkit 
+tests/e2e/appearance.spec.ts:18:1 › switching the theme preset recolours the editor live, and is remembered 
+tests/e2e/appearance.spec.ts:42:1 › a colour override applies live, is remembered, and resets 
+tests/e2e/appearance.spec.ts:61:1 › font settings apply to the UI and the Code panel's font, and are remembered 
+tests/e2e/assetbrowser.spec.ts:148:1 › the list view shows kind and size; the view and tile size are remembered 
+tests/e2e/audio-mix-smoke.spec.ts:129:1 › M5-0 smoke: a fade lands through the lanes on its stamp 
+tests/e2e/audio-mix-smoke.spec.ts:15:1 › M5 smoke (today): the buses exist, effective gain is the tree's product, and a fadeTo moves the gain over audio frames 
+tests/e2e/audio-rhythm-latency.spec.ts:26:1 › rhythm mode: the context is made with latencyHint 0 and Audio.latency reads lower 
+tests/e2e/audio-spatial-play.spec.ts:36:1 › the occlusion overlay draws rays in the game view while the Audio popover's toggle is on 
+tests/e2e/audio-spatial-play.spec.ts:61:1 › a zone with a preset gets its kernel from the decoder worker in Play and goes active 
+tests/e2e/cameras.spec.ts:31:1 › a reflection probe from the Create menu goes in the scene, and the view draws it on every tier, Low's without probes 
+tests/e2e/cameras.spec.ts:63:1 › in play, a second camera in a corner viewport gets its own composer, drawn over the main view 
+tests/e2e/components.spec.ts:123:1 › components reorder by dragging the grip, or with Alt+arrow keys 
+tests/e2e/components.spec.ts:159:1 › on a plain node, data components reorder among the rest 
+tests/e2e/docks.spec.ts:25:1 › the Assets dock collapses to its header row from its chevron, and a tab click opens it again 
+tests/e2e/graphics.spec.ts:41:1 › the scene view's Quality menu previews a tier: resolution, shadows and texture filtering follow it 
+tests/e2e/hierarchy-create.spec.ts:133:1 › hidden nodes don't draw in the Scene view and locked ones can't be picked; both are remembered 
+tests/e2e/history.spec.ts:50:1 › Settings: history location is remembered, and the reference prompt checkbox follows the preference 
+tests/e2e/layout.spec.ts:122:1 › resizing with a handle is remembered across reloads, and Reset Layout restores the default 
+tests/e2e/lighting.spec.ts:46:1 › cascaded shadows follow the quality tier ────────
+tests/e2e/lines-and-decals.spec.ts:34:1 › a 3D line and a projected decal draw in Play; a spawned decal and a trail work through myco 
+tests/e2e/lod-fade.spec.ts:92:1 › a crossfade between levels leaves no holes in the object and finishes 
+tests/e2e/lod.spec.ts:226:3 › in play mode › a far camera draws a lower level and fewer triangles, and a group culled below its last height draws nothing 
+tests/e2e/lod.spec.ts:254:3 › in play mode › forceLevel pins the level whatever the distance 
+tests/e2e/lod.spec.ts:268:3 › in play mode › a culled group still casts its shadow 
+tests/e2e/navdebug.spec.ts:26:1 › Baking a NavChunk and toggling Navmesh draws its polygon outlines in the scene view 
+tests/e2e/occlusion.spec.ts:89:1 › in play mode a wall hides the object behind it: its LODGroup reads occluded and the game view stops drawing it 
+tests/e2e/particles.spec.ts:186:1 › a particle sub-graph is created from the Assets menu, opens as a graph, shows its ports on a Sub-graph node; Sort sets on an output 
+tests/e2e/physical.spec.ts:40:1 › a physical shader graph with every feature compiles and draws in the preview 
+tests/e2e/postprocessing.spec.ts:25:1 › the scene view previews the camera's effects on High, and Low draws directly with the same tone mapping 
+tests/e2e/postprocessing.spec.ts:40:1 › the scene view keeps the composed frame under the editor's helpers when fog colours the sky 
+tests/e2e/probes.spec.ts:14:1 › a probe captures the meshes that reflect it, and bakes to a file, without a WebGPU error 
+tests/e2e/recovery.spec.ts:23:1 › unsaved changes survive the editor closing, and can be restored 
+tests/e2e/recovery.spec.ts:37:1 › keeping the saved version leaves the unsaved changes reachable with redo 
+tests/e2e/recovery.spec.ts:52:1 › no prompt when there were no unsaved changes ────
+tests/e2e/scene-tools.spec.ts:55:1 › snap settings set the grid and steps; Always snap toggles; settings are remembered 
+tests/e2e/shaderassets.spec.ts:23:1 › the rim shader asset compiles and draws on a mesh 
+tests/e2e/shadergraph.spec.ts:203:1 › every node type compiles and draws in the preview 
+tests/e2e/shadergraph.spec.ts:52:1 › create a shader graph, wire a colour property to the output, and see the preview change; undo and redo 
+tests/e2e/shadersubgraph.spec.ts:58:1 › sub-graphs rebuild the materials using them; custom functions, copy and paste, groups, notes and previews save to the file 
+tests/e2e/sound-lab-touch.spec.ts:20:1 › L2: the tour's buttons open the music page, whose buttons start the eight-stem event and the A, B, C playlist 
+tests/e2e/sound-lab-touch.spec.ts:66:1 › L2: on the rhythm page a press on the view is a tap, a press on a button is not 
+tests/e2e/three-d.spec.ts:103:1 › the 3D Playground draws its models, shapes and lights 
+tests/e2e/three-d.spec.ts:161:1 › model import settings and materials save to their files 
+tests/e2e/ui-css.spec.ts:192:1 › captures › wave 1, layout: per-side edges, min/max sizes, wrapping, overflow clipping and z-index 
+tests/e2e/ui-css.spec.ts:239:1 › captures › wave 2, paint: box and text shadows, linear and radial gradients, per-corner radii 
+tests/e2e/ui-css.spec.ts:281:1 › captures › wave 3, transforms: rotate, scale, translate, nested transforms and origins, skew and matrix (0430), transformed clips 
+tests/e2e/ui-css.spec.ts:333:1 › captures › wave 4, animation: transitions and @keyframes sampled at fixed times by stepping the paused game 
+tests/e2e/ui-css.spec.ts:412:1 › captures › wave 5, selectors and values: structural, attribute and sibling selectors, calc(), and canvas @media across a resize 
+tests/e2e/ui-css.spec.ts:496:1 › captures › 0428 form elements: checkboxes, radios, sliders, progress and meters, text fields, a text area, a select 
+tests/e2e/ui-css.spec.ts:552:1 › captures › 0429 inline text: phrasing runs, styled runs, {@html} and alignment 
+tests/e2e/ui-css.spec.ts:610:1 › captures › 0430 filters and inline SVG: each filter function, a drop shadow, an SVG document with a gradient, and a filtered SVG 
