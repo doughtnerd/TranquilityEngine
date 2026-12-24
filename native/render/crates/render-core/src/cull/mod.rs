@@ -31,10 +31,10 @@
 //! `u` for 2⁻²⁴, and for a row `S` (one number an axis) for the size of the terms its bounds sum:
 //! `|m0|·(|cx| + ex) + |m1|·(|cy| + ey) + |m2|·(|cz| + ez) + |t|`.
 //!
-//! - **Bounds: the core's box contains TypeScript's, and is larger by at most 2⁻¹⁹·S a face.** The 32-bit sums are
-//!   within `6u·S` of the exact value, TypeScript's rounded result within `u·S`, and the core moves each face out by
-//!   `16u·S` ([`bounds::INFLATE`]), a step that itself rounds by at most `u·S`. So each face is outside TypeScript's
-//!   by at least `7.9u·S` and at most `24.1u·S`: `ts_min − 2⁻¹⁹·S ≤ core_min ≤ ts_min` and
+//! - **Bounds: the core's box contains TypeScript's, and is larger by at most 2⁻¹⁹·S a face.** The roundings of the
+//!   core's 32-bit sums come to at most `7u·S`, TypeScript's rounding of its result to at most `u·S`, and the core
+//!   moves each face out by `16u·S` ([`bounds::INFLATE`]). So each face is outside TypeScript's by at least
+//!   `7.9u·S` and at most `24.1u·S`: `ts_min − 2⁻¹⁹·S ≤ core_min ≤ ts_min` and
 //!   `ts_max ≤ core_max ≤ ts_max + 2⁻¹⁹·S`, on every axis.
 //! - **The cull never loses a row TypeScript keeps.** The test is `((a·x + b·y) + c·z) + d ≥ −SLACK` in 32 bits
 //!   ([`frustum::SLACK`], the nearest `f32` to TypeScript's 1e-3, which is above it). The three products and two sums

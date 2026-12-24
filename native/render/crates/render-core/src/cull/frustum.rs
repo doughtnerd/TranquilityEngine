@@ -180,49 +180,52 @@ pub fn run(
     rows: usize,
 ) -> u32 {
     let rows = rows.min(boxes.len()).min(flags.len()).min(vis.len());
+    let whole = rows & !3;
+    // The last one to three rows are a step of their own, beside rows that hold nothing.
+    let mut tail_boxes = [[0.0f32; 8]; 4];
+    let mut tail_flags = [0u16; 4];
+    let mut tail_vis = [0u32; 4];
+    for (lane, at) in (whole..rows).enumerate() {
+        tail_boxes[lane] = boxes[at];
+        tail_flags[lane] = flags[at];
+    }
+    // The columns' whole steps, then the tail's one, through one loop: the arithmetic is in the module once.
+    let spans = [
+        (boxes.as_ptr(), flags.as_ptr(), vis.as_mut_ptr(), whole / 4),
+        (
+            tail_boxes.as_ptr(),
+            tail_flags.as_ptr(),
+            tail_vis.as_mut_ptr(),
+            usize::from(whole < rows),
+        ),
+    ];
     let mut count = 0u32;
-    let mut row = 0;
-    while row + 4 <= rows {
-        let mask = [
-            alive(flags[row], live),
-            alive(flags[row + 1], live),
-            alive(flags[row + 2], live),
-            alive(flags[row + 3], live),
-        ];
-        if mask == [0; 4] {
-            // four rows that hold nothing: no arithmetic
-            vis[row..row + 4].fill(0);
-        } else {
-            count += (mask[0] & 1) + (mask[1] & 1) + (mask[2] & 1) + (mask[3] & 1);
-            // SAFETY: rows `row..row + 4` are inside `boxes` and `vis`; a row of `world_bounds` is 8 `f32`, and
-            // `vis`'s four `u32` are written as the four lanes' bits.
+    for (boxes, flags, vis, steps) in spans {
+        for at in 0..steps {
+            // SAFETY: a span holds `steps` steps of four rows in each of its three columns: the slices' first
+            // `whole` rows, and the three arrays of four. A row of `world_bounds` is 8 `f32`, and a step's four
+            // `u32` of `vis_mask` are written as the four lanes' bits.
             unsafe {
-                let seen = step(boxes.as_ptr().add(row).cast(), views);
-                seen.and(F4::load(mask.as_ptr().cast()))
-                    .store(vis.as_mut_ptr().add(row).cast());
+                let flags = flags.add(at * 4);
+                let mask = [
+                    alive(*flags, live),
+                    alive(*flags.add(1), live),
+                    alive(*flags.add(2), live),
+                    alive(*flags.add(3), live),
+                ];
+                let out = vis.add(at * 4);
+                if mask == [0; 4] {
+                    // four rows that hold nothing: no arithmetic
+                    out.cast::<[u32; 4]>().write(mask);
+                    continue;
+                }
+                count += (mask[0] & 1) + (mask[1] & 1) + (mask[2] & 1) + (mask[3] & 1);
+                step(boxes.add(at * 4).cast(), views)
+                    .and(F4::load(mask.as_ptr().cast()))
+                    .store(out.cast());
             }
         }
-        row += 4;
     }
-    if row < rows {
-        // the last one to three rows, beside boxes of zeros: the same step, and only their lanes are kept
-        let mut tail = [[0.0f32; 8]; 4];
-        let mut mask = [0u32; 4];
-        for (lane, at) in (row..rows).enumerate() {
-            tail[lane] = boxes[at];
-            mask[lane] = alive(flags[at], live);
-        }
-        let mut seen = [0u32; 4];
-        // SAFETY: `tail` is four rows, and `seen` four lanes.
-        unsafe {
-            step(tail.as_ptr().cast(), views)
-                .and(F4::load(mask.as_ptr().cast()))
-                .store(seen.as_mut_ptr().cast());
-        }
-        for (lane, at) in (row..rows).enumerate() {
-            vis[at] = seen[lane];
-            count += mask[lane] & 1;
-        }
-    }
+    vis[whole..rows].copy_from_slice(&tail_vis[..rows - whole]);
     count
 }

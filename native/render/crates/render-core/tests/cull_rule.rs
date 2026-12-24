@@ -249,7 +249,7 @@ fn boxes_on_a_plane_are_kept_wherever_typescript_keeps_them() {
 }
 
 /// Every bit the stage wrote for one seeded scene, hashed (FNV-1a over `world_bounds` then `vis_mask`, row by row).
-const BITS: u64 = 0xbe2d_d35f_a8ce_25f5;
+const BITS: u64 = 0x3f7f_bd1c_38bd_f468;
 
 #[test]
 fn the_scalar_and_the_simd_backend_write_the_same_bits() {

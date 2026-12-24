@@ -19,8 +19,9 @@
 use myco_simd::F4;
 
 /// The share of the summed terms' size each face moves out by: 2⁻²⁰, sixteen units of 32-bit rounding. The
-/// roundings here come to at most six of them, TypeScript's own to one, and the subtraction of the pad itself to
-/// one; the frustum loop needs three more. The other five are margin.
+/// roundings here come to at most seven of them (five in the centre's sums or four in the half-size's, one adding
+/// the pad to the half-size, one in the last sum), TypeScript's own to one, and the frustum loop needs three more.
+/// The other five are margin.
 pub const INFLATE: f32 = 1.0 / 1_048_576.0;
 
 /// Lanes `x`, `y`, `z` kept, the pad lane cleared.
@@ -72,7 +73,8 @@ pub unsafe fn world_box(local: &[f32; 6], world: *const f32, out: *mut f32) {
     // SAFETY: `XYZ` is four lanes, and `out` is the caller's.
     unsafe {
         let xyz = F4::load(XYZ.as_ptr().cast());
-        centre.sub(half).sub(pad).and(xyz).store(out);
-        centre.add(half).add(pad).and(xyz).store(out.add(4));
+        let reach = half.add(pad);
+        centre.sub(reach).and(xyz).store(out);
+        centre.add(reach).and(xyz).store(out.add(4));
     }
 }
