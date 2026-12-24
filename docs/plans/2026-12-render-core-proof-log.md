@@ -991,3 +991,14 @@ the adapter's queue is removed; `frame_begin`'s contract changes (a ruling will 
 `frame.rs` and `CoreHost.ts`, which they hold) and lands before check 1's reading of record. A read-only survey
 is running on a small model.
 
+**R55 (the write window), from the survey.** `frame_begin`'s capacities cannot be known before the World's sync
+(rows are made in it; views, passes and list sizes come from the views' preparation after it), so `frame_begin`
+stays where it is and keeps its signature. What moves is the one step the queue existed for: `scene::open` (the
+`prev_world` copy and the return of freed rows) becomes its own export, `frame_open`, class A0, run once a plan,
+and the host calls it before the first write after a `plan`. A moved renderer is then written once, into the
+table, during the sync. This is a smaller change than the log's first sketch (capacities at the end of the
+previous frame, settings at `plan`): no signature changes, the worker's packet path and the existing Rust tests
+keep their order. The survey also found the design text and the code apart in two places (api §5.1 says
+`frame_begin` "reads and clears the logs; applies frees": `plan` does; R36 says `scene::reserve` copies
+`prev_world`: `scene::open` does): corrected when P3c merges.
+
