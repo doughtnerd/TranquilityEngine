@@ -216,3 +216,28 @@ P3 to P5 move), paired difference −0.29 ms. The noise floor is measured at the
 One fault to fix with the next harness change: with one run, the report gives the missing spread the reason "no
 sampled frame carried a value"; it should say one run has no spread.
 
+**P2's skeleton merged** (`3a50e1944`; source estimate 3 days, M): `wire_columns!` with the layout rule as
+`const fn`s and a per-column lint that fails the build (E0080, naming the column), array fields and `U64`/`F64` in
+records, `wire_flags!`, the FNV-1a version hash, the generator (`render-abi-gen [--check]`), the drawable table and
+the three frame records, `abi.generated.ts` and `abi.ts`'s version check. Wire 25 tests (with `gen`), render
+workspace 36, tween and animation as the baseline (the animation fixtures failure is the old one). Strides as
+generated: `FrameSettings` 520 (header 4, padding 4 for its `f64`, 512 payload), `Capacities` 68, `PlanSummary` 68.
+The drawable row is 337 B, not the 336 the layouts file states: checked at the wave review.
+
+**The placeholder swap** (`3f85ec43f`, coordinator): `placeholders.rs` is gone. `frame_begin` decodes the two wire
+records and refuses another record's header; `plan()` returns the address of the summary's wire bytes, which live in
+the frame context (so `plan` still allocates nothing); `build.mjs` runs the generator after the build; the Node smoke
+test takes every offset, stride and flag from `abi.generated.ts` (Node strips its types) and gained the wrong-header
+case. Render workspace 36 pass, smoke 11 of 11, module 44,079 B.
+
+**P2-L3 was not run as a leaf.** Its five cases assumed a `record_roundtrip` export and tables behind
+`table_column_ptr`. The first would exist only for the test (the project's rule forbids it); the second is P3's.
+What replaced them: the lead's own tests (the version check's message, `columnOffsets` against the offsets Rust
+computed at 1,000 rows, `makeViews`), a new test that the committed module's `abi_version()` is the generated
+`ABI_VERSION`, and the smoke test's records, which now cross the boundary both ways by the generated offsets.
+**For P3's brief:** random values written through `makeViews` are read back by the core, and a view made before a
+call that grows the memory is detached while one made after is not.
+
+**Still to fix in `tables.rs` after P2-L1 merges:** `plan_flags::MEMORY_REFUSED`'s doc says "the lists hold what
+fitted"; under R35 the frame is skipped.
+

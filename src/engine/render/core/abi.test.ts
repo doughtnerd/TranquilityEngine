@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { initSync } from "./wasm/myco_render.js";
 import { ABI_VERSION, columnOffsets, checkAbiVersion, DRAWABLE, FRAME_SETTINGS, makeViews, TABLES } from "./abi";
 
 describe("the version check (api-and-models.md section 4.3)", () => {
@@ -63,13 +66,16 @@ describe("the generated layout", () => {
   });
 });
 
-// P2-L3: the property test and the round trips of api-and-models.md section 4.1 ("Tests"). Each case below is named and
-// skipped; leaf P2-L3 fills them in, with `it.skip` becoming `it`. They need the module (`render-wasm` exports
-// `table_column_ptr`, `record_roundtrip`) or a native stand-in: the leaf's brief says which.
-describe("P2-L3: random values through the generated views are read back equal in Rust", () => {
-  it.skip("P2-L3: every table's columns round-trip random values written through makeViews", () => {});
-  it.skip("P2-L3: every record decodes in Rust to the values encoded here from the generated offsets", () => {});
-  it.skip("P2-L3: the generated opcodes and strides equal the ones Rust reports for every record", () => {});
-  it.skip("P2-L3: a module built from other descriptors fails checkAbiVersion before any other call", () => {});
-  it.skip("P2-L3: a view made before a call that grows the memory is detached, and makeViews after it is not", () => {});
+describe("the committed module", () => {
+  it("was built from the descriptors this file was generated from", () => {
+    const wasm = initSync({ module: readFileSync(fileURLToPath(new URL("./wasm/myco_render.wasm", import.meta.url))) });
+    expect(wasm.abi_version() >>> 0).toBe(ABI_VERSION);
+    expect(() => checkAbiVersion(wasm.abi_version())).not.toThrow();
+  });
 });
+
+// Values through the boundary, both ways, are checked where they flow through the real exports: the records of a frame
+// (`Capacities`, `FrameSettings`, `PlanSummary`) in native/render/tests/smoke.test.mjs, written and read by these
+// generated offsets; the columns (random values written through `makeViews` and read back by the core, and views
+// detached by a call that grows the memory) in the scene tables' tests, with task P3, which gives
+// `table_column_ptr` its tables.
