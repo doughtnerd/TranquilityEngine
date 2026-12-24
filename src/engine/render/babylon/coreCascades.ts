@@ -398,33 +398,29 @@ export class CoreCascades implements CascadeFeed {
     batches?.claimCascades(null);
     const engine = this.source.engine, frame = engine.frameId;
     const w = this.written, host = this.host;
-    const DBG = (globalThis as { __dbg?: Record<string, number> }).__dbg ??= {};
-    const why = !host ? "host" : !batches ? "batches" : !w ? (this.target ? "nowritten" : "notarget") : w.frame !== frame ? "frame" : !w.planned ? "planned" : w.frameOf.generator !== generator ? "gen" : this.device !== "attached" ? "device" : "";
-    DBG[why || "ok0"] = (DBG[why || "ok0"] ?? 0) + 1;
-    if (frame % 300 === 0) console.error("DBGSEAM", JSON.stringify(DBG));
     if (!host || !batches || !w || w.frame !== frame || !w.planned || w.frameOf.generator !== generator || this.device !== "attached") return false;
     const cache = w.frameOf.cache;
     const now = cache.decide(); // the same array, unchanged, when decided ahead in this frame
-    for (let i = 0; i < w.decisions.length; i++) if (now[i] !== w.decisions[i]) { DBG.decision = (DBG.decision ?? 0) + 1; return false; }
+    for (let i = 0; i < w.decisions.length; i++) if (now[i] !== w.decisions[i]) return false;
     const map = gpuTextureOf((w.frameOf.generator.getShadowMap() as unknown as { depthStencilTexture?: unknown } | null)?.depthStencilTexture);
     if (map !== w.map) return false;
     // A batch the core would draw unlike Babylon: the frame is Babylon's.
     this.wrong = false;
     this.nextMarks.length = 0;
     this.claimedAt = frame;
-    DBG.held = (DBG.held ?? 0) + batches.claimCascades(this.claim);
+    batches.claimCascades(this.claim);
     if (this.wrong) {
-      DBG.wrong = (DBG.wrong ?? 0) + 1;
       batches.claimCascades(null);
       return false;
     }
+    // Always after a flush. Ruling R57 (no flush where nothing Babylon holds unsubmitted touches what the core uses) was
+    // built and measured in task P7e: the cost moved to the core's own pass, which then starts its own submission
+    // ahead of Babylon's (cascades/casters 0.49 to 0.81 ms against 0.37 to 0.42 after a flush), so it was taken out.
     const status = runSeam(engine, () => host.executeSeam(SEAM_CASCADES_BEFORE));
     if (status !== STATUS_OK) {
-      DBG["st" + status] = (DBG["st" + status] ?? 0) + 1;
       batches.claimCascades(null);
       return false;
     }
-    DBG.drew = (DBG.drew ?? 0) + 1;
     cache.coreDrew();
     this.drewAt = frame;
     return true;
