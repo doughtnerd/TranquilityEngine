@@ -120,7 +120,11 @@ interface Shot {
   /** Rows written to the GPU, and sources whose casters were the core's rows. */
   uploads: number;
   walks: number;
-  /** Sources of the caster list the mesh feature filled from the core's lists, and the list's other meshes. */
+  /**
+   * The casters pass's sources in the caster list (the core's lists fill them, but in a frame the feature lists itself;
+   * the seeded scenes have no static block, whose instances the feature would list beside the core's), and the list's
+   * other meshes.
+   */
   coreSources: number;
   others: number;
 }
@@ -282,7 +286,7 @@ class Rig {
     let coreSources = 0, others = 0;
     for (const mesh of this.casters) {
       if (!mesh.isEnabled()) continue;
-      if (mesh.name.endsWith(":core")) coreSources++;
+      if (mesh.name.endsWith(":casters")) coreSources++;
       else others++;
     }
     const shot: Shot = { rows, boxes: this.boxes, uploads: this.uploads, walks: this.walks, coreSources, others };
@@ -441,10 +445,12 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
       cube.transform!.position.set((next() - 0.5) * 10, 0, 2 + next() * 10);
       loose.push(cube.addBehavior(MeshRenderer, { mesh: CUBE, material: i < 4 ? GREEN : undefined }));
     }
+    // Cast from the second frame: see the wait below.
+    const leaves: MeshRenderer[] = [];
     for (let i = 0; i < 3; i++) {
       const leaf = GameObject.create(`leaf-${i}`);
       leaf.transform!.position.set(i - 1, 1, 6);
-      leaf.addBehavior(MeshRenderer, { mesh: CUBE, material: LEAF });
+      leaves.push(leaf.addBehavior(MeshRenderer, { mesh: CUBE, material: LEAF, castShadows: false }));
     }
     const solos: GameObject[] = [];
     for (let i = 0; i < 2; i++) {
@@ -461,6 +467,7 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     const shots: Shot[] = [];
     for (let f = 0; f < frames; f++) {
       const z = f < 40 ? -3 + f * 0.2 : 5 - (f - 40) * 0.25;
+      if (f === 1) for (const leaf of leaves) leaf.castShadows = true;
       if (f < 8) wanderer.transform!.position.set(Math.sin(f * 0.3) * 3, 0, 6);
       solos[0]!.transform!.position.set(-1, Math.sin(f * 0.2), 5);
       runner.transform!.position.set(-1, 0, 6 + 5 * Math.sin(f * 0.17));
@@ -493,8 +500,8 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
       await made.step(shot.map((visibility) => ({ camera: null, visibility, result: null })), shot);
       shots.push(made.read());
       // The cutout material is given its texture when the file is read, some turns after the material is made. The
-      // caster table reads a part's texture when it builds the part, so both runs wait for it here, before the first
-      // source the core's lists fill is built (the third frame).
+      // caster table reads a part's texture when it builds the part (and a pass's source is the same mesh whoever
+      // lists it), so both runs wait for it here, before the cutout renderers cast (the second frame).
       if (f === 0) for (let turn = 0; turn < 200 && !made.scene.materials.some((m) => !!(m as { albedoTexture?: unknown }).albedoTexture); turn++) await new Promise((done) => setTimeout(done, 0));
     }
     return { rig: made, shots };
@@ -525,9 +532,10 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     expect(tally.different.slice(0, 5)).toEqual([]);
     expect(warnings).toEqual([]);
     expect(on.rig.refused).toBe(0);
-    // From the third frame (the host is made after the first, and the feeds learn of it in the second) every source
-    // the core's lists fill has its casters from the core's rows, and nothing else of the list has.
-    for (let f = 2; f < 90; f++) expect([f + 1, on.shots[f]!.walks], `frame ${f + 1}: the sources fed by the core's rows`).toEqual([f + 1, on.shots[f]!.coreSources]);
+    // From the second frame (the host is made after the first, and plans the second) every casters pass's source has
+    // its casters from the core's rows, and nothing else of the list has.
+    expect(on.shots[0]!.walks).toBe(0);
+    for (let f = 1; f < 90; f++) expect([f + 1, on.shots[f]!.walks], `frame ${f + 1}: the sources fed by the core's rows`).toEqual([f + 1, on.shots[f]!.coreSources]);
     expect(on.shots[40]!.coreSources).toBeGreaterThan(4);
     // what the core has no rows for: two renderers whose material batches nothing, and the renderer's own mesh
     expect(on.shots.slice(2).every((shot) => shot.others === 3)).toBe(true);
@@ -538,7 +546,10 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     // and with its settle time forgotten; the core's rows keep it a mover. Its pages are composed either way.
     expect(tally.keptMoving.filter((kept) => !MOVES.test(kept))).toEqual([]);
     expect(tally.keptMoving.length).toBeLessThan(20);
-    expect(tally.wentStill).toEqual([]);
+    // The other way, only in the second frame, when the casters pass's sources change hands (the table's own walk
+    // had them in the first) and the host plans its first frame: the core has no motion of the frames before it, so
+    // a caster that moves is still to it for that frame; its place in the static pool is dirtied when it moves on.
+    expect(tally.wentStill.filter((still) => !/^frame 2 /.test(still) || !MOVES.test(still))).toEqual([]);
     expect(tally.sameFrames).toBeGreaterThan(80);
     expect(tally.boxFrames).toBeGreaterThan(70);
     expect(tally.boxes).toBeGreaterThan(700);
@@ -550,7 +561,7 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     // Frames 2 to 8, the host's first: the test's feed leaves room for three caster rows, so the caster rows are cut
     // short while the batch feed's lists are whole (a capacity never goes down, so only a host's first frames can be
     // short of room): the sources are the core's and the table walks them itself. Frames 31 to 33: the core refuses
-    // the frame, the mesh feature lists it itself, and the sources the core fills are gone from the caster list.
+    // the frame and the mesh feature lists it itself, into the same casters pass's sources, which the table walks.
     const meddle = (f: number): Rig["meddle"] =>
       f < 8
         ? (capacities) => void (capacities.casters = 3)
@@ -562,19 +573,21 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     rig = null;
     const on = await play(() => true, 60, meddle);
     const tally = tallyOf();
-    // frame 9: the sources the table walked itself while the rows were cut short become the core's
-    compare(off.shots, on.shots, tally, [9]);
+    // frame 9: the sources the table walked itself while the rows were cut short become the core's; frames 31 and 34:
+    // they become the table's, and the core's again
+    compare(off.shots, on.shots, tally, [9, 31, 34]);
     expect(tally.different.slice(0, 5)).toEqual([]);
-    // After the refused frames the table's own walk has forgotten that the wanderer is settling (its source is new
-    // to it); the core's rows have not. Nothing is still that the switch-off run has moving.
+    // A source that changes hands is a first sight to the taker: in the refused frames the table's walk does not know
+    // that the wanderer is settling (the switch-off run's walk, which kept the source, does), and after them it is
+    // the core's rows that know. Only on the scene's moving renderers, and the other way only in the refused frames.
     expect(tally.keptMoving.filter((kept) => !MOVES.test(kept))).toEqual([]);
-    expect(tally.wentStill).toEqual([]);
+    expect(tally.wentStill.filter((still) => !/^frame 3[123] /.test(still) || !MOVES.test(still))).toEqual([]);
     expect(tally.handed).toBeGreaterThan(0);
-    const fed =(f: number): [number, boolean, boolean] => [f, on.shots[f - 1]!.coreSources > 0, on.shots[f - 1]!.walks > 0];
+    const fed = (f: number): [number, boolean, boolean] => [f, on.shots[f - 1]!.coreSources > 0, on.shots[f - 1]!.walks > 0];
     // cut short: the core's sources, walked by the table; then the core's rows
     expect([fed(3), fed(8), fed(9), fed(10)]).toEqual([[3, true, false], [8, true, false], [9, true, true], [10, true, true]]);
-    // refused: no source of the core's; then the core's rows again
-    expect([fed(30), fed(31), fed(32), fed(33), fed(34)]).toEqual([[30, true, true], [31, false, false], [32, false, false], [33, false, false], [34, true, true]]);
+    // refused: the feature's lists in the same sources, walked by the table; then the core's rows again
+    expect([fed(30), fed(31), fed(32), fed(33), fed(34)]).toEqual([[30, true, true], [31, true, false], [32, true, false], [33, true, false], [34, true, true]]);
     for (let f = 9; f <= 60; f++) if (f < 31 || f > 33) expect([f, on.shots[f - 1]!.walks]).toEqual([f, on.shots[f - 1]!.coreSources]);
     // every frame before the refused ones (after them the wanderer's flag differs, as said above)
     expect(tally.sameFrames).toBeGreaterThan(28);
@@ -638,11 +651,11 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     rig = null;
     const on = await run(flipped);
     const tally = tallyOf();
-    compare(off, on, tally, [3, 15, 27]);
+    compare(off, on, tally, [2, 15, 27]);
     expect(tally.different.slice(0, 5)).toEqual([]);
     // the lone mover's flag may differ only on the frames the sources change hands (a first sight to the taker)
-    expect([...tally.keptMoving, ...tally.wentStill].filter((d) => !/^frame (3|15|27) /.test(d))).toEqual([]);
-    for (let f = 2; f < 40; f++) expect([f + 1, on[f]!.walks], `frame ${f + 1}`).toEqual([f + 1, flipped(f) ? 3 : 0]);
+    expect([...tally.keptMoving, ...tally.wentStill].filter((d) => !/^frame (2|15|27) /.test(d))).toEqual([]);
+    for (let f = 1; f < 40; f++) expect([f + 1, on[f]!.walks], `frame ${f + 1}`).toEqual([f + 1, flipped(f) ? 3 : 0]);
     expect(on.slice(2).every((shot) => shot.coreSources === 3 && shot.rows.length === 6)).toBe(true);
   }, 240_000);
 

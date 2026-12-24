@@ -262,7 +262,7 @@ export class VsmCasterFeed {
   /** What the core's feed asks of the table while it walks a run (`CoreCasterFeed.walk`, `drop`). */
   private readonly coreSink: CoreCasterSink = {
     addCoreCaster: () => this.shadows.addCaster(),
-    putCoreCaster: (caster, row) => this.putCore(caster, row),
+    putCoreCaster: (caster, row, instance) => this.putCore(caster, row, instance),
     removeCoreCaster: (caster) => this.shadows.removeCaster(caster),
   };
 
@@ -452,9 +452,12 @@ export class VsmCasterFeed {
       e.page = null;
       this.boundsStale = true;
     }
-    // Every row is written again when its part's answer may be new: a cutout's texture arrived. (The clusters port
-    // says nothing of a source the core's lists fill, `MeshBatches.castsThroughClusters`: no row of it is hidden for it.)
-    const all = remade || this.pending(e);
+    // Every row is written again when its part's answer may be new: a cutout's texture arrived, or the casters
+    // source's listing changed while cluster casters are drawn (a row of an instance that casts through clusters is
+    // hidden, `MeshBatches.castsThroughClusters` by its entry, as `put` hides one).
+    const clustered = this.clusters ? this.clusters.clusterVersion(mesh) : NO_CLUSTERS;
+    const all = remade || clustered !== e.clustered || this.pending(e);
+    e.clustered = clustered;
     this.coreEntry = e;
     this.coreGeometry = (geometry as { uniqueId?: number } | null)?.uniqueId ?? 0;
     this.coreMinLevel = sunLevelForTexel(hlodCasterTexel(mesh));
@@ -497,8 +500,11 @@ export class VsmCasterFeed {
     return true;
   }
 
-  /** Row `row` of the core's caster rows into the table's caster `caster`, for the entry being walked (`followCore`). */
-  private putCore(caster: VsmCasterId, row: number): void {
+  /**
+   * Row `row` of the core's caster rows, of the source's entry `instance`, into the table's caster `caster`, for the
+   * entry being walked (`followCore`).
+   */
+  private putCore(caster: VsmCasterId, row: number, instance: number): void {
     const e = this.coreEntry!, state = CORE_STATE;
     e.core!.read(row, state);
     const part = e.parts[e.partOf[state.submesh]!]!;
@@ -517,7 +523,8 @@ export class VsmCasterFeed {
     state.bin = bin ? bin.id : -1;
     state.cutout = part.cutout;
     state.mover = state.moving;
-    state.hidden = !bin || (part.cutout && !part.alpha);
+    const clusters = this.clusters;
+    state.hidden = !bin || (part.cutout && !part.alpha) || (clusters !== null && clusters.castsThroughClusters(e.mesh, instance));
     state.geometry = this.coreGeometry;
     state.material = part.material?.uniqueId ?? 0;
     state.version = part.alpha ? alphaVersion(part.alpha) : 0;

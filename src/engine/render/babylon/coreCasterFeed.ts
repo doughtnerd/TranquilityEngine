@@ -10,13 +10,15 @@
  * hash when a batch gains or loses an instance (`VsmCasterFeed.resize`), no matrix is multiplied or compared
  * (`write`), and a row that did not change costs one comparison of two numbers.
  *
- * **Which casters.** With `Graphics.renderCore.extraction` on, a batch's instances in the casters pass are drawn by a
- * source of their own that the batch feed fills with a block of the core's instance streams (`MeshBatches.corePass`),
- * and the frame's caster list has that source in place of the instances. The caster rows of the same batch are that
- * source's instances, in the same order, one row a submesh. {@link CoreCasterFeed.keyOf} says which batch a mesh of
- * the caster list is such a source of, and {@link CoreCasterFeed.runOf} the run of this frame's rows that are its
- * instances. Every other mesh of the list (a static block's source, a per-object mesh, a skinned mesh, a crowd, an
- * HLOD proxy, a terrain patch, a line or a trail) has no rows here, and the caster table follows it as it always did.
+ * **Which casters.** With `Graphics.renderCore.extraction` on, a batch's instances in the casters pass are drawn by
+ * the pass's own source (`MeshBatches.corePass`), whose buffers begin with a block of the core's instance streams, the
+ * batch's range of the casters pass; what the mesh feature lists itself there (static blocks) follows. The caster
+ * rows of the same batch are that block's instances, in the same order, one row a submesh. {@link CoreCasterFeed.keyOf}
+ * says which batch a mesh of the caster list is the casters pass's source of, and {@link CoreCasterFeed.runOf} the
+ * run of this frame's rows that are its instances, when the source draws those and nothing else: a source with
+ * instances of the feature's own beside the core's is followed by the caster table whole, as is every other mesh of
+ * the list (a per-object mesh, a skinned or morphed mesh, a crowd, an HLOD proxy, a terrain patch, a material with
+ * its own shadow-depth shader, a line or a trail).
  *
  * **Who holds what.** The caster table keeps, for each source it follows this way, the casters it made
  * ({@link CoreHeld}: the core's ids and the table's, side by side). {@link CoreCasterFeed.walk} goes through a
@@ -45,8 +47,11 @@ import { drawKey, type DrawKey } from "./meshBatches";
 export interface CoreCasterSink {
   /** A caster of the table for one that arrived, or null when the table is full. */
   addCoreCaster(): number | null;
-  /** Row `row` of the frame's caster rows into the table's caster `caster` ({@link CoreCasterFeed.read} reads it). */
-  putCoreCaster(caster: number, row: number): void;
+  /**
+   * Row `row` of the frame's caster rows into the table's caster `caster` ({@link CoreCasterFeed.read} reads it); the
+   * row's instance is `instance` of its run, which is its entry in the casters pass's source.
+   */
+  putCoreCaster(caster: number, row: number, instance: number): void;
   removeCoreCaster(caster: number): void;
 }
 
@@ -207,20 +212,20 @@ export class CoreCasterFeed {
   }
 
   /**
-   * The key of the batch whose instances in the casters pass `mesh` draws from the core's lists, or null: `mesh` is
-   * another's (or a pass's own source, which holds what the mesh feature listed itself). A mesh's answer is the same
-   * while the mesh lives.
+   * The key of the batch whose casters pass `mesh` is the source of (the expander claims its instances), or null: it is
+   * another mesh. A mesh's answer is the same while the mesh lives.
    */
   keyOf(mesh: AbstractMesh): string | null {
     const batches = coreBatchesOf(this.scene);
-    if (batches === null || !batches.owns(mesh) || batches.claims(mesh)) return null;
+    if (batches === null || !batches.owns(mesh) || !batches.claims(mesh)) return null;
     return batches.keyOf(mesh);
   }
 
   /**
    * The batch row whose run of this frame's caster rows is the `instances` instances of the source with key `key`
    * ({@link keyOf}), or -1: the batch has no rows this frame, or not that many instances' (the source was not filled
-   * from this frame's lists). After {@link begin} said true.
+   * from this frame's lists, or the feature listed instances of its own after the core's). After {@link begin} said
+   * true.
    */
   runOf(key: string, instances: number): number {
     const b = this.byKey.get(key);
@@ -279,7 +284,7 @@ export class CoreCasterFeed {
           slotOf[id] = slot;
         }
         versionOf[id] = version[row]!;
-        sink.putCoreCaster(held.table[slotOf[id]!]!, row);
+        sink.putCoreCaster(held.table[slotOf[id]!]!, row, (i - first) / each);
         changed = true;
       }
     }
