@@ -577,3 +577,11 @@ every row up to the high-water against up to 32 views, four rows a step, in plac
   workspace has no scalar feature of its own (the scalar arm is `node native/render/build.mjs --scalar`, into
   `test-results/render-core/scalar/`); the stage timers are whole microseconds.
 
+**The contract between batching and the casters stage, 2026-12-24 (the coordinator; wave 1's review, finding 10).**
+Rulings R46 (batching builds the view and casters passes; the casters stage builds the caster rows and then the
+cascade passes' ranges, appended to the same lists) and R47 (the cull's equality rule, from P4a). `BatchOut` and
+`PassSpan` are in `render-core/src/batch/mod.rs` with final signatures; the module was rebuilt for the hash
+(126,323 B). With it **P4c's Rust half started a wave early**, beside P3b and P8 part B: batching is still a stub,
+so its tests drive `casters::run` on a frame the test fills as batching will; an end-to-end case through `plan`
+is owed at P4b's merge. P4b waits for P3b (the row's rule and the layout additions).
+

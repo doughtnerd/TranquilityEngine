@@ -72,4 +72,9 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 10. **The plan's first layout revision is made inside P3b, additions only,** instead of by the coordinator at the
     start of wave 5. *Why:* the agent rewriting the writer is the one who learns which columns are missing (how a
     crossfade's batch is named, the cluster flag). *Undo:* revert its commit to `render-abi/src/tables.rs`.
+11. **Who builds the shadow cascades' draw ranges (ruling R46), and the caster task started early.** The batch stage
+    builds the lists of the camera views and of all shadow casters; the caster stage, which runs after it, builds
+    the per-cascade lists, because their split into still and moving casters needs flags only that stage has.
+    *Why:* an open question from the first review, and settling it lets two tasks run side by side. *Undo:* a
+    later ruling before either task merges; after that, a move of one function between two stages.
 
