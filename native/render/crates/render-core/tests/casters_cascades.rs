@@ -300,26 +300,35 @@ fn a_pass_takes_the_still_casters_or_the_moving_ones() {
 }
 
 #[test]
-fn the_clusters_flag_leaves_out_the_batches_drawn_through_clusters() {
+fn the_clusters_flag_leaves_out_the_drawables_drawn_through_clusters() {
     let mut host = Host::new(capacities(16, 4, 16, 32, 64));
     host.cascades = vec![everything()];
     let plain_pass = host.cascade_pass(0, pass_which::ALL, 0);
     let clusters_pass = host.cascade_pass(0, pass_which::ALL, pass_flags::CLUSTERS);
     host.begin();
-    let plain = host.plain_batch(cube(0.5));
-    let clustered = host.plain_batch(cube(0.5));
-    host.set_batch_flags(clustered, batch_flags::CLUSTERED);
-    let a = host.caster(plain, translation(0.0, 0.0, 0.0), 0);
-    let b = host.caster(clustered, translation(1.0, 0.0, 0.0), 0);
-    let c = host.caster(clustered, translation(2.0, 0.0, 0.0), 0);
+    let batch = host.plain_batch(cube(0.5));
+    let impostor = host.plain_batch(cube(0.5));
+    host.set_batch_flags(impostor, batch_flags::IMPOSTOR);
+    let clustered = drawable_flags::CLUSTERED;
+    let a = host.caster(batch, translation(0.0, 0.0, 0.0), 0);
+    let b = host.caster(batch, translation(1.0, 0.0, 0.0), clustered);
+    let c = host.caster(batch, translation(2.0, 0.0, 0.0), clustered);
+    // a clustered drawable that casts with an impostor card is still an instance
+    let d = host.caster(impostor, translation(3.0, 0.0, 0.0), clustered);
     host.run();
     assert_eq!(
         host.drawn(plain_pass),
-        [row(a) as u32, row(b) as u32, row(c) as u32]
+        [row(a) as u32, row(b) as u32, row(c) as u32, row(d) as u32]
     );
-    assert_eq!(host.drawn(clusters_pass), [row(a) as u32]);
+    assert_eq!(host.drawn(clusters_pass), [row(a) as u32, row(d) as u32]);
     let out = host.core.frame.casters;
-    assert_eq!(out.spans()[clusters_pass].ranges, 1);
+    assert_eq!(out.spans()[clusters_pass].ranges, 2);
+
+    // a batch row's own `clustered` bit says nothing: nothing writes it (layout revision 2)
+    host.begin();
+    host.set_batch_flags(batch, batch_flags::CLUSTERED);
+    host.run();
+    assert_eq!(host.drawn(clusters_pass), [row(a) as u32, row(d) as u32]);
 }
 
 #[test]

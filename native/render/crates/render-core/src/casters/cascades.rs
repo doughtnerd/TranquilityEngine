@@ -13,7 +13,7 @@
 //!
 //! **Which instances a pass takes** (`meshBatches.ts`'s `wanted`): the ones the cascade keeps; of those, with `which`
 //! still or moving, the ones that are (the caster rows' `moving`: moved within their settle frames, skinned, fading
-//! or `shadow_moves`); and with the `clusters` flag, not those of a batch flagged `clustered`, which the cluster
+//! or `shadow_moves`); and with the `clusters` flag, not the drawables flagged `clustered` (unless their batch is an impostor), which the cluster
 //! passes draw.
 //!
 //! **Order.** Passes in row order (the host writes kinds 0 and 1 before any of kind 2, so the list stays sorted by
