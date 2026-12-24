@@ -1479,3 +1479,35 @@ over 5 loads, all four views** (core against ts: MAE 0.82, 0.85, 0.74, 0.07; ts 
   back), the fallback by cascade (a layer mask to the core before seam 0); a report on the early fit's bounds.
 - **P5g** (`proof/p5g-apply`): the JavaScript in the core arm's list time: the casters' pass uploads (240 KB a
   frame), the instance buffers written again, the material poll, `apply`'s loop, the casters stage of `plan`.
+
+**P7f merged 2026-12-25** (`proof/p7f-fallback`, merge `ab01919e4`; one Opus agent, 33 min).
+- **The coordinator's reading of Low's regression was wrong, and the entry above that blames R58's mark is
+  corrected here.** By the agent's counters: the old mark held 3.0 to 3.6 batches a frame, all persistently
+  unheld (their counts agreed 0.0 times a frame; runs of 30 frames, the block's length); narrowing it changed no
+  draw. **The cause:** P7e's `BatchNews.more()` (`shadowPasses.ts`) advanced the news' serial a second time in
+  every frame the core read ahead, and every point and spot light's map then took a frame as missed and drew
+  every face again. Fixed (the serial stays): Low's on side draws **1370** again, CPU −2.2 to −2.4 ms in the
+  agent's loads. Fails before, by the coordinator: with the old `shadowPasses.ts`, the new test "is not drawn again
+  on a frame where nothing in its reach changed" fails.
+- **R59 (a) built as written** (a batch marked after 30 unheld claims in a row, unmarked when the counts agree,
+  held from its first unmarked frame); it changes nothing measurable on Night City, where the unheld batches are
+  persistent.
+- **R59 (b) built:** `execute_seam(seam, leave)`: an added argument, a mask of cascade layers the core neither
+  clears nor draws (no new export, no row written after `plan`); `before` is still the one place the rule is
+  decided (`leave` = the layers whose late decision is unlike the written one; all of them: Babylon's frame);
+  `MeshBatches.claimCascades(claim, leave)` gives Babylon's task a held batch's casters in a left layer;
+  `CascadeCache.coreDrew(left)` skips the task's clear only where the core drew. **With all three switches the
+  frames that are Babylon's whole: Low 0.8 %, High 1.2 % (were 29 %); 27 % are partial on Low.**
+- **The early fit's bounds (report):** the casters' union box sets only each cascade's depth range. With depth
+  clamp (Night City) a caster leaving last frame's box toward the light is clamped; one leaving it away from the
+  light, past every caster's far side, writes depth 1.0 and casts nothing for that frame; without clamp (PCSS) one
+  rising past the near side is cut for a frame. Rare (the box is the whole scene's), **but a wrong shadow for a
+  frame is a defect: queued as P7g** (extend the box with the rows written this frame before the fit; no later
+  refit).
+- **Checks at the merge (one agent working):** `test:render` (cargo 214, hash ok; module 335,236 B); typecheck;
+  Vitest (101 files, 690 pass, the known `crowdDraws` failure). The agent's: the seam spike PASS; its tests each
+  shown failing first. **Not covered:** the spike has no masked-layer case on a real device (the Rust null-device
+  test covers the skip).
+- **The agent's station loads, one each, under load (indicative):** Low default CPU −2.17; High default −0.33;
+  Low all three **−0.95** (was +0.71); High all three +0.43; picture pass on all four; GPU lines not readable
+  under load.

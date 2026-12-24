@@ -553,7 +553,7 @@ memory (`MAY_GROW`); **A2** also creates GPU objects (and so is in `MAY_GROW` to
 | `plan` | `() -> u32` | A0 | culling, LOD, batching, sorting, light and shadow lists; **allocates nothing** (scratch reserved by `frame_begin`); returns the summary pointer |
 | `arena_ptr` | `() -> u32` | A0 | the frame arena (§2.2 `FrameArena`): plugin features write `wire_record!`s into it after `plan` |
 | `execute` | `() -> u32` | A2 | runs the frame graph; encodes and submits; returns status |
-| `execute_seam` | `(seam: u32) -> u32` | A2 | stage (c): runs the core's passes up to seam `seam` while Babylon is the guest (§5.5) |
+| `execute_seam` | `(seam: u32, leave: u32) -> u32` | A2 | stage (c): runs the core's passes up to seam `seam` while Babylon is the guest (§5.5), but those of the cascade layers in the mask `leave` (ruling R59) |
 | `packet_pack`, `packet_apply` | `(out_ptr, cap) -> u32`, `(in_ptr, len)` | A0, A1 | worker transport T2 (§3.7); generated per table from the column descriptors |
 | `results_ptr`, `results_ack`, `errors_ptr`, `errors_ack` | `() -> u32`, `(n: u32)` | A0 | §3.6; `panic_ptr` returns the 4 KiB panic buffer |
 | `asset_declare` | `(kind: u32, desc_ptr: u32) -> u32` | A1 | mesh, texture; flags `keptForPicking`, `keptGenerated`, `refetch` (§5.4) |

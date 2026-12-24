@@ -25,11 +25,14 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
     cascade; each point where Babylon's commands are submitted early costs the next pass about 0.3 ms. Skipping
     the submit was built and measured: the cost moves onto the core's pass. One of the two points is skipped when
     unneeded; the other stays.
-  - *A regression of mine on Low:* a rule I added to stop 5 doubled draws (R58) cost 120 draws the core had
-    taken over; Low's CPU saving fell from 2.52 to 1.01 ms. Ruling R59 narrows it; being rebuilt.
+  - *A regression on Low, fixed; my first account of its cause was wrong:* Low's CPU saving fell from 2.52 to
+    1.01 ms after the three-switches work. I blamed my rule against doubled draws (R58). The agent's counts
+    showed it was a frame counter advanced twice a frame, which made every point and spot light's shadow map
+    redraw fully. Fixed; Low reads 2.2 to 2.4 ms lower again (single loads; the quiet reading follows).
   - *The three switches together (the product's case), first quiet reading:* High **0.31 ms faster** than all off;
-    Low **0.71 ms slower**. On Low the core's frame costs more than Babylon's own lists do there, and 29 % of
-    frames fall back to Babylon whole. R59 makes the fallback per cascade; being built.
+    Low **0.71 ms slower** (with the bug above, and 29 % of frames falling back to Babylon whole). Since then
+    the fallback is per cascade (about 1 % of frames whole); a single loaded run reads Low 0.95 ms faster. The
+    quiet reading follows.
 - **The start-up hitch I reported was misread, and is corrected:** it is one frame of 21 to 31 ms each time the
   core's host is made (all 16,032 rows of Night City built once), not 29 frames. The measurement station makes a
   new host every 30 frames, which is what my timers summed. A product makes one host. Fixed on the way: a host
