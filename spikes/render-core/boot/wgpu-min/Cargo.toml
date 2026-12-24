@@ -1,0 +1,22 @@
+[package]
+name = "rc_wgpu_min"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+extras = []
+# Needs wgpu with gfx-rs/wgpu#10438; the runner enables it only when the patched clone is given.
+async-pipelines = []
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bytemuck = "1"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Window", "Performance"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["webgpu", "wgsl"] }
+

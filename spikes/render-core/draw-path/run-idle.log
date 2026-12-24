@@ -1,0 +1,82 @@
+22:29:00 building wasm (wgpu-impl, websys-impl)
+    Finished `release` profile [optimized] target(s) in 1.17s
+warning: constant `COPY_SRC` is never used
+  --> websys-impl\src\lib.rs:53:7
+   |
+53 | const COPY_SRC: u32 = 4;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `websys-impl` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.08s
+22:29:01 building native wgpu-native (x86_64-pc-windows-msvc)
+    Finished `release` profile [optimized] target(s) in 1.39s
+22:29:04 adapter {"vendor":"amd","architecture":"rdna-3","device":"","description":"","isFallbackAdapter":false} isolated true timer res (ms) 0.004999995231628418
+22:29:18 per-draw-1000      js      p50 0.315 p99 1.015 max 78.69
+22:29:18 per-draw-1000      wgpu    p50 0.350 p99 0.990 max 70.75
+22:29:18 per-draw-1000      websys  p50 0.250 p99 1.010 max 78.64
+22:29:49 per-draw-5000      js      p50 2.930 p99 6.635 max 110.80
+22:29:49 per-draw-5000      wgpu    p50 2.765 p99 6.525 max 116.51
+22:29:49 per-draw-5000      websys  p50 2.810 p99 6.595 max 110.15
+22:30:41 per-draw-10000     js      p50 5.970 p99 12.995 max 13.60
+22:30:41 per-draw-10000     wgpu    p50 6.345 p99 13.095 max 13.59
+22:30:41 per-draw-10000     websys  p50 5.705 p99 13.140 max 13.99
+22:34:08 per-draw-50000     js      p50 27.465 p99 51.530 max 55.06
+22:34:08 per-draw-50000     wgpu    p50 28.590 p99 53.130 max 57.15
+22:34:08 per-draw-50000     websys  p50 26.740 p99 51.345 max 55.68
+22:34:38 instanced-0        js      p50 0.285 p99 3.025 max 3.45
+22:34:38 instanced-0        wgpu    p50 0.335 p99 3.065 max 3.59
+22:34:38 instanced-0        websys  p50 0.310 p99 3.120 max 3.59
+22:34:56 indirect-1000      js      p50 0.345 p99 1.565 max 88.27
+22:34:56 indirect-1000      wgpu    p50 0.400 p99 1.330 max 88.79
+22:34:56 indirect-1000      websys  p50 0.375 p99 1.645 max 88.53
+22:35:39 indirect-5000      js      p50 4.945 p99 9.735 max 204.00
+22:35:39 indirect-5000      wgpu    p50 4.840 p99 9.775 max 201.30
+22:35:39 indirect-5000      websys  p50 4.735 p99 9.815 max 169.45
+22:36:59 indirect-10000     js      p50 10.530 p99 18.925 max 19.52
+22:36:59 indirect-10000     wgpu    p50 10.360 p99 18.990 max 20.35
+22:36:59 indirect-10000     websys  p50 10.480 p99 19.075 max 19.95
+22:42:46 indirect-50000     js      p50 50.095 p99 64.880 max 67.73
+22:42:46 indirect-50000     wgpu    p50 49.090 p99 66.685 max 68.24
+22:42:46 indirect-50000     websys  p50 49.740 p99 65.035 max 68.70
+22:42:57 bundle-1000        js      p50 0.025 p99 0.590 max 49.36
+22:42:57 bundle-1000        wgpu    p50 0.035 p99 0.265 max 36.62
+22:42:57 bundle-1000        websys  p50 0.035 p99 0.575 max 42.40
+22:43:10 bundle-5000        js      p50 0.025 p99 0.080 max 47.43
+22:43:10 bundle-5000        wgpu    p50 0.030 p99 0.185 max 58.63
+22:43:10 bundle-5000        websys  p50 0.030 p99 0.160 max 35.26
+22:43:29 bundle-10000       js      p50 0.025 p99 0.065 max 42.66
+22:43:29 bundle-10000       wgpu    p50 0.030 p99 0.195 max 59.22
+22:43:29 bundle-10000       websys  p50 0.030 p99 0.175 max 38.08
+22:44:22 bundle-50000       js      p50 0.025 p99 0.110 max 23.70
+22:44:22 bundle-50000       wgpu    p50 0.030 p99 0.190 max 37.56
+22:44:22 bundle-50000       websys  p50 0.030 p99 0.165 max 14.66
+22:44:27 per-draw-1000      native-dx12    p50 0.241 p99 0.453 max 0.62
+22:44:27 instanced-0        native-dx12    p50 0.221 p99 0.382 max 0.44
+22:44:27 indirect-1000      native-dx12    p50 0.670 p99 1.085 max 1.55
+22:44:27 bundle-1000        native-dx12    p50 0.066 p99 0.176 max 0.29
+22:44:49 per-draw-5000      native-dx12    p50 1.406 p99 2.197 max 2.75
+22:44:49 indirect-5000      native-dx12    p50 6.359 p99 8.495 max 10.06
+22:44:49 bundle-5000        native-dx12    p50 0.259 p99 0.551 max 0.84
+22:45:46 per-draw-10000     native-dx12    p50 2.795 p99 4.092 max 4.46
+22:45:46 indirect-10000     native-dx12    p50 18.894 p99 24.646 max 26.77
+22:45:46 bundle-10000       native-dx12    p50 0.517 p99 1.209 max 1.60
+23:00:57 per-draw-50000     native-dx12    p50 15.213 p99 20.296 max 21.27
+23:00:57 indirect-50000     native-dx12    p50 367.722 p99 422.045 max 439.15
+23:00:57 bundle-50000       native-dx12    p50 2.440 p99 4.822 max 5.44
+23:01:01 per-draw-1000      native-vulkan  p50 0.359 p99 0.617 max 0.84
+23:01:01 instanced-0        native-vulkan  p50 0.420 p99 0.570 max 0.63
+23:01:01 indirect-1000      native-vulkan  p50 0.484 p99 0.865 max 1.00
+23:01:01 bundle-1000        native-vulkan  p50 0.084 p99 0.239 max 0.34
+23:01:14 per-draw-5000      native-vulkan  p50 1.947 p99 2.762 max 3.03
+23:01:14 indirect-5000      native-vulkan  p50 2.767 p99 3.711 max 4.00
+23:01:14 bundle-5000        native-vulkan  p50 0.272 p99 0.566 max 0.92
+23:01:42 per-draw-10000     native-vulkan  p50 4.499 p99 6.018 max 6.91
+23:01:42 indirect-10000     native-vulkan  p50 5.564 p99 7.410 max 8.18
+23:01:42 bundle-10000       native-vulkan  p50 0.513 p99 0.979 max 1.56
+23:04:10 per-draw-50000     native-vulkan  p50 26.692 p99 33.116 max 36.05
+23:04:10 indirect-50000     native-vulkan  p50 31.596 p99 38.563 max 42.80
+23:04:10 bundle-50000       native-vulkan  p50 2.438 p99 4.364 max 5.21
+23:04:10 pixel comparison
+23:04:13 wrote C:\Users\chris\git\tranquility_engine\.claude\worktrees\scripting-gaps-a49e1a\spikes\render-core\draw-path\results.json

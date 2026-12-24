@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>spike</title>
+<script type="module">
+const q = new URLSearchParams(location.search);
+const test = q.get("test"), args = JSON.parse(q.get("args") || "{}");
+try {
+  const mod = await import(`/web/${test}.js`);
+  window.__result = await mod.run(args);
+} catch (e) { window.__result = { error: String(e && e.stack || e) }; }
+window.__done = true;
+</script>

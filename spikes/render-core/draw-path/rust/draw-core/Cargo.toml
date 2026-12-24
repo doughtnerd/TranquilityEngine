@@ -1,0 +1,8 @@
+[package]
+name = "draw-core"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["wgsl"] }
+bytemuck = "1"

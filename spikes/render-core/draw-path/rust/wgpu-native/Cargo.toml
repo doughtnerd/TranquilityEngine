@@ -1,0 +1,9 @@
+[package]
+name = "wgpu-native"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[dependencies]
+draw-core = { path = "../draw-core" }
+wgpu = { version = "31.0.1", default-features = false, features = ["wgsl", "dx12", "vulkan"] }
+pollster = "0.4"

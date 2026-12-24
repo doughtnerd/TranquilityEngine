@@ -1,0 +1,30 @@
+[package]
+name = "rc_raw"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+extras = []
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+  "HtmlCanvasElement", "Window", "Navigator", "Performance",
+  "Gpu", "GpuAdapter", "GpuDevice", "GpuQueue", "GpuCanvasContext", "GpuCanvasConfiguration",
+  "GpuTexture", "GpuTextureView", "GpuTextureDescriptor", "GpuTextureFormat", "GpuTextureDimension",
+  "GpuBuffer", "GpuBufferDescriptor", "GpuBufferBinding",
+  "GpuShaderModule", "GpuShaderModuleDescriptor", "GpuRenderPipeline", "GpuRenderPipelineDescriptor",
+  "GpuVertexState", "GpuVertexBufferLayout", "GpuVertexAttribute", "GpuVertexFormat", "GpuVertexStepMode",
+  "GpuFragmentState", "GpuColorTargetState", "GpuDepthStencilState", "GpuPrimitiveState", "GpuCullMode",
+  "GpuCompareFunction", "GpuBindGroup", "GpuBindGroupDescriptor", "GpuBindGroupEntry", "GpuBindGroupLayout",
+  "GpuCommandEncoder", "GpuCommandBuffer", "GpuRenderPassEncoder", "GpuRenderPassDescriptor",
+  "GpuRenderPassColorAttachment", "GpuRenderPassDepthStencilAttachment", "GpuLoadOp", "GpuStoreOp",
+  "GpuIndexFormat", "GpuAutoLayoutMode", "GpuTextureViewDescriptor", "GpuExtent3dDict", "GpuColorDict",
+  "GpuRequestAdapterOptions", "GpuPowerPreference", "GpuDeviceDescriptor", "GpuCanvasAlphaMode",
+] }

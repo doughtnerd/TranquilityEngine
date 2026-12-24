@@ -1,0 +1,5 @@
+target/
+target-shared/
+node_modules/
+build/
+*.log

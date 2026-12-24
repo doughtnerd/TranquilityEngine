@@ -1,0 +1,12 @@
+[package]
+name = "rc_native"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# The same crate the wasm build uses (its wgpu dependency has default features: WebGPU on wasm, DX12/Vulkan here).
+rc_wgpu_default = { path = "../wgpu-default" }
+wgpu = "31.0.1"
+naga = { version = "31.0.1", features = ["wgsl-in"] }
+pollster = "0.4"

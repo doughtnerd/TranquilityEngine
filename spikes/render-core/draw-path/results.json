@@ -1,0 +1,2154 @@
+{
+ "meta": {
+  "date": "2026-12-23T22:29:03.204Z",
+  "host": "LudumVitae",
+  "cpu": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S          ",
+  "profile": "full",
+  "runs": 5,
+  "frames": 400,
+  "warmup": 60,
+  "ns": [
+   1000,
+   5000,
+   10000,
+   50000
+  ],
+  "wasmBytes": {
+   "wgpu": 293377,
+   "websys": 140856
+  },
+  "browserVersion": "159.0.4402.78",
+  "probe": {
+   "crossOriginIsolated": true,
+   "timerResolutionMs": 0.004999995231628418,
+   "adapter": {
+    "vendor": "amd",
+    "architecture": "rdna-3",
+    "device": "",
+    "description": "",
+    "isFallbackAdapter": false
+   },
+   "features": [
+    "depth32float-stencil8",
+    "rg11b10ufloat-renderable",
+    "bgra8unorm-storage",
+    "texture-formats-tier1",
+    "chromium-experimental-multi-draw-indirect",
+    "texture-compression-bc",
+    "dual-source-blending",
+    "core-features-and-limits",
+    "chromium-experimental-sampling-resource-table",
+    "chromium-experimental-timestamp-query-inside-passes",
+    "float32-filterable",
+    "indirect-first-instance",
+    "float32-blendable",
+    "atomic-vec2u-min-max",
+    "subgroup-size-control",
+    "texture-compression-unaligned",
+    "depth-clip-control",
+    "texture-compression-bc-sliced-3d",
+    "timestamp-query",
+    "shader-f16",
+    "texture-formats-tier2",
+    "clip-distances",
+    "primitive-index",
+    "texture-component-swizzle",
+    "subgroups"
+   ],
+   "maxBufferSize": 2147483648,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0"
+  },
+  "multiDrawIndirectFeatures": [
+   "chromium-experimental-multi-draw-indirect",
+   "indirect-first-instance"
+  ]
+ },
+ "browser": [
+  {
+   "id": "per-draw-1000",
+   "impl": "js",
+   "mode": "per-draw",
+   "n": 1000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.315000057220459,
+   "p99": 1.0149999856948853,
+   "p999": 66.85500001907349,
+   "max": 78.69000005722046,
+   "runP50": [
+    0.309999942779541,
+    0.2200000286102295,
+    0.315000057220459,
+    0.31999993324279785,
+    0.3200000524520874
+   ],
+   "medianRunP99": 0.9900000095367432,
+   "frameIntervalP50": 0.45999999999997954,
+   "prepareMs": 0.029999971389770508,
+   "uploadMs": 0.880000114440918,
+   "instanceBytes": 0,
+   "hashes": [
+    934806172
+   ],
+   "litPixels": 203208,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "per-draw-1000",
+   "impl": "wgpu",
+   "mode": "per-draw",
+   "n": 1000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.3500000238418579,
+   "p99": 0.9900000095367432,
+   "p999": 60.81000006198883,
+   "max": 70.75,
+   "runP50": [
+    0.2849999666213989,
+    0.24500000476837158,
+    0.36500000953674316,
+    0.38999998569488525,
+    0.25
+   ],
+   "medianRunP99": 0.9399999380111694,
+   "frameIntervalP50": 0.4449999999999932,
+   "prepareMs": 0.07999992370605469,
+   "uploadMs": 1.0200001001358032,
+   "instanceBytes": 0,
+   "hashes": [
+    934806172
+   ],
+   "litPixels": 203208,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "per-draw-1000",
+   "impl": "websys",
+   "mode": "per-draw",
+   "n": 1000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.25,
+   "p99": 1.0100001096725464,
+   "p999": 78.57499992847443,
+   "max": 78.63999998569489,
+   "runP50": [
+    0.28999996185302734,
+    0.22499990463256836,
+    0.34499990940093994,
+    0.2200000286102295,
+    0.2749999761581421
+   ],
+   "medianRunP99": 1.0099999904632568,
+   "frameIntervalP50": 0.4350000000000023,
+   "prepareMs": 0.0549999475479126,
+   "uploadMs": 1.0549999475479126,
+   "instanceBytes": 0,
+   "hashes": [
+    934806172
+   ],
+   "litPixels": 203208,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "per-draw-5000",
+   "impl": "js",
+   "mode": "per-draw",
+   "n": 5000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 2.9299999475479126,
+   "p99": 6.634999990463257,
+   "p999": 91.8400000333786,
+   "max": 110.80499994754791,
+   "runP50": [
+    2.90500009059906,
+    3.059999942779541,
+    2.709999918937683,
+    3.034999966621399,
+    3.0350000858306885
+   ],
+   "medianRunP99": 6.605000019073486,
+   "frameIntervalP50": 3.1000000000001364,
+   "prepareMs": 0.034999966621398926,
+   "uploadMs": 2.4800000190734863,
+   "instanceBytes": 0,
+   "hashes": [
+    2555428935
+   ],
+   "litPixels": 210831,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "per-draw-5000",
+   "impl": "wgpu",
+   "mode": "per-draw",
+   "n": 5000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 2.7649999856948853,
+   "p99": 6.524999976158142,
+   "p999": 83.12999999523163,
+   "max": 116.51499998569489,
+   "runP50": [
+    2.840000033378601,
+    2.899999976158142,
+    2.6399999856948853,
+    2.909999966621399,
+    2.4600000381469727
+   ],
+   "medianRunP99": 6.514999985694885,
+   "frameIntervalP50": 2.9600000000000364,
+   "prepareMs": 0.08500003814697266,
+   "uploadMs": 2.5449999570846558,
+   "instanceBytes": 0,
+   "hashes": [
+    2555428935
+   ],
+   "litPixels": 210831,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "per-draw-5000",
+   "impl": "websys",
+   "mode": "per-draw",
+   "n": 5000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 2.809999942779541,
+   "p99": 6.5950000286102295,
+   "p999": 100.88499999046326,
+   "max": 110.15000009536743,
+   "runP50": [
+    2.6950000524520874,
+    2.940000057220459,
+    2.6699999570846558,
+    2.850000023841858,
+    2.9199999570846558
+   ],
+   "medianRunP99": 6.539999961853027,
+   "frameIntervalP50": 2.9950000000001182,
+   "prepareMs": 0.05500006675720215,
+   "uploadMs": 2.674999952316284,
+   "instanceBytes": 0,
+   "hashes": [
+    2555428935
+   ],
+   "litPixels": 210831,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "per-draw-10000",
+   "impl": "js",
+   "mode": "per-draw",
+   "n": 10000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 5.96999990940094,
+   "p99": 12.995000004768372,
+   "p999": 13.575000047683716,
+   "max": 13.59500002861023,
+   "runP50": [
+    5.625,
+    5.465000033378601,
+    6.695000052452087,
+    6.139999985694885,
+    5.820000052452087
+   ],
+   "medianRunP99": 12.875,
+   "frameIntervalP50": 5.945000000000164,
+   "prepareMs": 0.034999966621398926,
+   "uploadMs": 3.6050000190734863,
+   "instanceBytes": 0,
+   "hashes": [
+    2470593513
+   ],
+   "litPixels": 211655,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "per-draw-10000",
+   "impl": "wgpu",
+   "mode": "per-draw",
+   "n": 10000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 6.34499990940094,
+   "p99": 13.09500002861023,
+   "p999": 13.465000033378601,
+   "max": 13.59499990940094,
+   "runP50": [
+    6.625,
+    6.679999947547913,
+    6.560000061988831,
+    6.235000014305115,
+    5.894999980926514
+   ],
+   "medianRunP99": 13.085000038146973,
+   "frameIntervalP50": 6.710000000000036,
+   "prepareMs": 0.08500003814697266,
+   "uploadMs": 3.9800000190734863,
+   "instanceBytes": 0,
+   "hashes": [
+    2470593513
+   ],
+   "litPixels": 211655,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "per-draw-10000",
+   "impl": "websys",
+   "mode": "per-draw",
+   "n": 10000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 5.704999923706055,
+   "p99": 13.139999985694885,
+   "p999": 13.475000023841858,
+   "max": 13.990000009536743,
+   "runP50": [
+    5.730000019073486,
+    5.620000004768372,
+    5.434999942779541,
+    5.765000104904175,
+    6.014999985694885
+   ],
+   "medianRunP99": 13.139999985694885,
+   "frameIntervalP50": 5.845000000000255,
+   "prepareMs": 0.06500005722045898,
+   "uploadMs": 4.054999947547913,
+   "instanceBytes": 0,
+   "hashes": [
+    2470593513
+   ],
+   "litPixels": 211655,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "per-draw-50000",
+   "impl": "js",
+   "mode": "per-draw",
+   "n": 50000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 27.4650000333786,
+   "p99": 51.52999997138977,
+   "p999": 54.06499993801117,
+   "max": 55.06000006198883,
+   "runP50": [
+    28.05999994277954,
+    26.615000009536743,
+    25.9099999666214,
+    27.75,
+    28.9650000333786
+   ],
+   "medianRunP99": 51.39999997615814,
+   "frameIntervalP50": 27.57499999999891,
+   "prepareMs": 0.04499995708465576,
+   "uploadMs": 11.100000023841858,
+   "instanceBytes": 0,
+   "hashes": [
+    3276328618
+   ],
+   "litPixels": 213715,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "per-draw-50000",
+   "impl": "wgpu",
+   "mode": "per-draw",
+   "n": 50000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 28.58999991416931,
+   "p99": 53.12999999523163,
+   "p999": 56.09500002861023,
+   "max": 57.15499997138977,
+   "runP50": [
+    28.924999952316284,
+    30.144999980926514,
+    27.985000014305115,
+    29.054999947547913,
+    27.460000038146973
+   ],
+   "medianRunP99": 53.47499990463257,
+   "frameIntervalP50": 29.074999999999818,
+   "prepareMs": 0.09500002861022949,
+   "uploadMs": 13.110000014305115,
+   "instanceBytes": 0,
+   "hashes": [
+    3276328618
+   ],
+   "litPixels": 213715,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "per-draw-50000",
+   "impl": "websys",
+   "mode": "per-draw",
+   "n": 50000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 26.740000009536743,
+   "p99": 51.34500002861023,
+   "p999": 54.894999980926514,
+   "max": 55.67999994754791,
+   "runP50": [
+    28.43499994277954,
+    26.805000066757202,
+    26.03000009059906,
+    27.604999899864197,
+    25.56499993801117
+   ],
+   "medianRunP99": 50.92999994754791,
+   "frameIntervalP50": 27.095000000000255,
+   "prepareMs": 0.08000004291534424,
+   "uploadMs": 12.949999928474426,
+   "instanceBytes": 0,
+   "hashes": [
+    3276328618
+   ],
+   "litPixels": 213715,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "instanced-0",
+   "impl": "js",
+   "mode": "instanced",
+   "n": 0,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.2850000858306885,
+   "p99": 3.0250000953674316,
+   "p999": 3.2050000429153442,
+   "max": 3.4549999237060547,
+   "runP50": [
+    0.2849999666213989,
+    0.2799999713897705,
+    0.2799999713897705,
+    0.2900000810623169,
+    0.315000057220459
+   ],
+   "medianRunP99": 3.0649999380111694,
+   "frameIntervalP50": 0.5299999999999727,
+   "prepareMs": 0.02499997615814209,
+   "uploadMs": 0.004999995231628418,
+   "instanceBytes": 8000000,
+   "hashes": [
+    3414086351,
+    710620421
+   ],
+   "litPixels": 851399,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "instanced-0",
+   "impl": "wgpu",
+   "mode": "instanced",
+   "n": 0,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.33500003814697266,
+   "p99": 3.065000057220459,
+   "p999": 3.375,
+   "max": 3.59499990940094,
+   "runP50": [
+    0.33500003814697266,
+    0.34499990940093994,
+    0.33500003814697266,
+    0.3450000286102295,
+    0.33000004291534424
+   ],
+   "medianRunP99": 3.055000066757202,
+   "frameIntervalP50": 0.5849999999999227,
+   "prepareMs": 0.07500004768371582,
+   "uploadMs": 0,
+   "instanceBytes": 8000000,
+   "hashes": [
+    3414086351
+   ],
+   "litPixels": 851399,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "instanced-0",
+   "impl": "websys",
+   "mode": "instanced",
+   "n": 0,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.309999942779541,
+   "p99": 3.1200000047683716,
+   "p999": 3.4100000858306885,
+   "max": 3.5850000381469727,
+   "runP50": [
+    0.309999942779541,
+    0.3049999475479126,
+    0.34999990463256836,
+    0.30500006675720215,
+    0.30000007152557373
+   ],
+   "medianRunP99": 3.1100000143051147,
+   "frameIntervalP50": 0.5599999999999454,
+   "prepareMs": 0.08000004291534424,
+   "uploadMs": 0.004999995231628418,
+   "instanceBytes": 8000000,
+   "hashes": [
+    3414086351,
+    3442160780
+   ],
+   "litPixels": 851399,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "indirect-1000",
+   "impl": "js",
+   "mode": "indirect",
+   "n": 1000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.3450000286102295,
+   "p99": 1.565000057220459,
+   "p999": 87.3400000333786,
+   "max": 88.26999998092651,
+   "runP50": [
+    0.33500003814697266,
+    0.3500000238418579,
+    0.3450000286102295,
+    0.32499992847442627,
+    0.3500000238418579
+   ],
+   "medianRunP99": 1.5499999523162842,
+   "frameIntervalP50": 0.5149999999999864,
+   "prepareMs": 0.014999985694885254,
+   "uploadMs": 0.8049999475479126,
+   "instanceBytes": 0,
+   "hashes": [
+    934806172
+   ],
+   "litPixels": 203208,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "indirect-1000",
+   "impl": "wgpu",
+   "mode": "indirect",
+   "n": 1000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.3999999761581421,
+   "p99": 1.3299999237060547,
+   "p999": 87.22500002384186,
+   "max": 88.79499995708466,
+   "runP50": [
+    0.38999998569488525,
+    0.4049999713897705,
+    0.38499999046325684,
+    0.38999998569488525,
+    0.40500009059906006
+   ],
+   "medianRunP99": 1.2450000047683716,
+   "frameIntervalP50": 0.5550000000000068,
+   "prepareMs": 0.08000004291534424,
+   "uploadMs": 1.0450000762939453,
+   "instanceBytes": 0,
+   "hashes": [
+    934806172
+   ],
+   "litPixels": 203208,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "indirect-1000",
+   "impl": "websys",
+   "mode": "indirect",
+   "n": 1000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.375,
+   "p99": 1.6450001001358032,
+   "p999": 72.42500007152557,
+   "max": 88.52999997138977,
+   "runP50": [
+    0.36500000953674316,
+    0.3799999952316284,
+    0.36500000953674316,
+    0.38499999046325684,
+    0.3450000286102295
+   ],
+   "medianRunP99": 1.5750000476837158,
+   "frameIntervalP50": 0.5299999999999727,
+   "prepareMs": 0.06499993801116943,
+   "uploadMs": 1.065000057220459,
+   "instanceBytes": 0,
+   "hashes": [
+    934806172
+   ],
+   "litPixels": 203208,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "indirect-5000",
+   "impl": "js",
+   "mode": "indirect",
+   "n": 5000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 4.945000052452087,
+   "p99": 9.735000014305115,
+   "p999": 159.52499997615814,
+   "max": 203.99500000476837,
+   "runP50": [
+    4.820000052452087,
+    4.950000047683716,
+    4.889999985694885,
+    5.014999985694885,
+    5
+   ],
+   "medianRunP99": 9.690000057220459,
+   "frameIntervalP50": 5.200000000000273,
+   "prepareMs": 0.034999966621398926,
+   "uploadMs": 2.53000009059906,
+   "instanceBytes": 0,
+   "hashes": [
+    2555428935
+   ],
+   "litPixels": 210831,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "indirect-5000",
+   "impl": "wgpu",
+   "mode": "indirect",
+   "n": 5000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 4.840000033378601,
+   "p99": 9.774999976158142,
+   "p999": 191.31499993801117,
+   "max": 201.29999995231628,
+   "runP50": [
+    4.835000038146973,
+    4.759999990463257,
+    4.879999995231628,
+    4.865000009536743,
+    4.889999985694885
+   ],
+   "medianRunP99": 9.704999923706055,
+   "frameIntervalP50": 5.070000000000164,
+   "prepareMs": 0.08000004291534424,
+   "uploadMs": 2.5199999809265137,
+   "instanceBytes": 0,
+   "hashes": [
+    2555428935
+   ],
+   "litPixels": 210831,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "indirect-5000",
+   "impl": "websys",
+   "mode": "indirect",
+   "n": 5000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 4.735000014305115,
+   "p99": 9.815000057220459,
+   "p999": 146.46000003814697,
+   "max": 169.45499992370605,
+   "runP50": [
+    4.560000061988831,
+    4.840000033378601,
+    4.319999933242798,
+    4.889999985694885,
+    4.799999952316284
+   ],
+   "medianRunP99": 9.715000033378601,
+   "frameIntervalP50": 5.024999999999864,
+   "prepareMs": 0.04500007629394531,
+   "uploadMs": 2.5700000524520874,
+   "instanceBytes": 0,
+   "hashes": [
+    2555428935
+   ],
+   "litPixels": 210831,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "indirect-10000",
+   "impl": "js",
+   "mode": "indirect",
+   "n": 10000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 10.52999997138977,
+   "p99": 18.924999952316284,
+   "p999": 19.325000047683716,
+   "max": 19.519999980926514,
+   "runP50": [
+    10.625,
+    10.465000033378601,
+    10.570000052452087,
+    10.489999890327454,
+    10.52999997138977
+   ],
+   "medianRunP99": 18.924999952316284,
+   "frameIntervalP50": 10.585000000000036,
+   "prepareMs": 0.03500008583068848,
+   "uploadMs": 3.819999933242798,
+   "instanceBytes": 0,
+   "hashes": [
+    2470593513
+   ],
+   "litPixels": 211655,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "indirect-10000",
+   "impl": "wgpu",
+   "mode": "indirect",
+   "n": 10000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 10.360000014305115,
+   "p99": 18.990000009536743,
+   "p999": 19.99500000476837,
+   "max": 20.34999990463257,
+   "runP50": [
+    10.534999966621399,
+    10.519999980926514,
+    10.430000066757202,
+    9.78000009059906,
+    10.34499990940094
+   ],
+   "medianRunP99": 18.924999952316284,
+   "frameIntervalP50": 10.489999999999782,
+   "prepareMs": 0.08000004291534424,
+   "uploadMs": 3.9950000047683716,
+   "instanceBytes": 0,
+   "hashes": [
+    2470593513
+   ],
+   "litPixels": 211655,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "indirect-10000",
+   "impl": "websys",
+   "mode": "indirect",
+   "n": 10000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 10.480000019073486,
+   "p99": 19.075000047683716,
+   "p999": 19.725000023841858,
+   "max": 19.954999923706055,
+   "runP50": [
+    10.5,
+    10.485000014305115,
+    10.514999985694885,
+    10.289999961853027,
+    10.490000009536743
+   ],
+   "medianRunP99": 19.049999952316284,
+   "frameIntervalP50": 10.559999999999945,
+   "prepareMs": 0.059999942779541016,
+   "uploadMs": 3.6799999475479126,
+   "instanceBytes": 0,
+   "hashes": [
+    2470593513
+   ],
+   "litPixels": 211655,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "indirect-50000",
+   "impl": "js",
+   "mode": "indirect",
+   "n": 50000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 50.09500002861023,
+   "p99": 64.87999999523163,
+   "p999": 66.27499997615814,
+   "max": 67.73000001907349,
+   "runP50": [
+    49.204999923706055,
+    51.25999999046326,
+    49.99500000476837,
+    50.049999952316284,
+    50.074999928474426
+   ],
+   "medianRunP99": 64.875,
+   "frameIntervalP50": 49.07500000000073,
+   "prepareMs": 0.04999995231628418,
+   "uploadMs": 11.325000047683716,
+   "instanceBytes": 0,
+   "hashes": [
+    3276328618
+   ],
+   "litPixels": 213715,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "indirect-50000",
+   "impl": "wgpu",
+   "mode": "indirect",
+   "n": 50000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 49.0900000333786,
+   "p99": 66.68500006198883,
+   "p999": 68.06499993801117,
+   "max": 68.23500001430511,
+   "runP50": [
+    50.81500005722046,
+    50.19500005245209,
+    47.24500000476837,
+    49.075000047683716,
+    47.794999957084656
+   ],
+   "medianRunP99": 66.82500004768372,
+   "frameIntervalP50": 48.01499999999942,
+   "prepareMs": 0.10500001907348633,
+   "uploadMs": 11.769999980926514,
+   "instanceBytes": 0,
+   "hashes": [
+    3276328618
+   ],
+   "litPixels": 213715,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "indirect-50000",
+   "impl": "websys",
+   "mode": "indirect",
+   "n": 50000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 49.74000000953674,
+   "p99": 65.03500008583069,
+   "p999": 67.30999994277954,
+   "max": 68.70000004768372,
+   "runP50": [
+    49.91500008106232,
+    48.80499994754791,
+    49.67999994754791,
+    48.6800000667572,
+    50.889999985694885
+   ],
+   "medianRunP99": 64.66000008583069,
+   "frameIntervalP50": 48.56500000000051,
+   "prepareMs": 0.07999992370605469,
+   "uploadMs": 12.730000019073486,
+   "instanceBytes": 0,
+   "hashes": [
+    3276328618
+   ],
+   "litPixels": 213715,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "bundle-1000",
+   "impl": "js",
+   "mode": "bundle",
+   "n": 1000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.02499997615814209,
+   "p99": 0.5899999141693115,
+   "p999": 46.93500006198883,
+   "max": 49.355000019073486,
+   "runP50": [
+    0.02499997615814209,
+    0.03000009059906006,
+    0.029999971389770508,
+    0.019999980926513672,
+    0.020000100135803223
+   ],
+   "medianRunP99": 0.5449999570846558,
+   "frameIntervalP50": 0.15499999999997272,
+   "prepareMs": 0.48500001430511475,
+   "uploadMs": 0.8199999332427979,
+   "instanceBytes": 0,
+   "hashes": [
+    934806172
+   ],
+   "litPixels": 203208,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "bundle-1000",
+   "impl": "wgpu",
+   "mode": "bundle",
+   "n": 1000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.03500008583068848,
+   "p99": 0.26499998569488525,
+   "p999": 28.274999976158142,
+   "max": 36.62000000476837,
+   "runP50": [
+    0.03500008583068848,
+    0.039999961853027344,
+    0.034999966621398926,
+    0.039999961853027344,
+    0.03500008583068848
+   ],
+   "medianRunP99": 0.21500003337860107,
+   "frameIntervalP50": 0.18499999999994543,
+   "prepareMs": 1.684999942779541,
+   "uploadMs": 0.9900000095367432,
+   "instanceBytes": 0,
+   "hashes": [
+    2613681605
+   ],
+   "litPixels": 0,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "bundle-1000",
+   "impl": "websys",
+   "mode": "bundle",
+   "n": 1000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.034999966621398926,
+   "p99": 0.5749999284744263,
+   "p999": 39.419999957084656,
+   "max": 42.40499997138977,
+   "runP50": [
+    0.034999966621398926,
+    0.040000081062316895,
+    0.039999961853027344,
+    0.029999971389770508,
+    0.039999961853027344
+   ],
+   "medianRunP99": 0.39499998092651367,
+   "frameIntervalP50": 0.18999999999999773,
+   "prepareMs": 1.4700000286102295,
+   "uploadMs": 1.0099999904632568,
+   "instanceBytes": 0,
+   "hashes": [
+    934806172
+   ],
+   "litPixels": 203208,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "bundle-5000",
+   "impl": "js",
+   "mode": "bundle",
+   "n": 5000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.02499997615814209,
+   "p99": 0.08000004291534424,
+   "p999": 40.10000002384186,
+   "max": 47.43499994277954,
+   "runP50": [
+    0.020000100135803223,
+    0.019999980926513672,
+    0.02499997615814209,
+    0.02499997615814209,
+    0.02499997615814209
+   ],
+   "medianRunP99": 0.07500004768371582,
+   "frameIntervalP50": 0.15999999999996817,
+   "prepareMs": 2.115000009536743,
+   "uploadMs": 2.5800000429153442,
+   "instanceBytes": 0,
+   "hashes": [
+    2555428935
+   ],
+   "litPixels": 210831,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "bundle-5000",
+   "impl": "wgpu",
+   "mode": "bundle",
+   "n": 5000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.029999971389770508,
+   "p99": 0.18499994277954102,
+   "p999": 45.33500003814697,
+   "max": 58.625,
+   "runP50": [
+    0.029999971389770508,
+    0.034999966621398926,
+    0.029999971389770508,
+    0.034999966621398926,
+    0.02500009536743164
+   ],
+   "medianRunP99": 0.1700000762939453,
+   "frameIntervalP50": 0.12999999999999545,
+   "prepareMs": 3.759999990463257,
+   "uploadMs": 2.6399999856948853,
+   "instanceBytes": 0,
+   "hashes": [
+    2613681605
+   ],
+   "litPixels": 0,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "bundle-5000",
+   "impl": "websys",
+   "mode": "bundle",
+   "n": 5000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.029999971389770508,
+   "p99": 0.15999996662139893,
+   "p999": 28.389999985694885,
+   "max": 35.25999999046326,
+   "runP50": [
+    0.029999971389770508,
+    0.029999971389770508,
+    0.02500009536743164,
+    0.02499997615814209,
+    0.034999966621398926
+   ],
+   "medianRunP99": 0.1499999761581421,
+   "frameIntervalP50": 0.17500000000001137,
+   "prepareMs": 3.5199999809265137,
+   "uploadMs": 2.5950000286102295,
+   "instanceBytes": 0,
+   "hashes": [
+    2555428935
+   ],
+   "litPixels": 210831,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "bundle-10000",
+   "impl": "js",
+   "mode": "bundle",
+   "n": 10000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.02499997615814209,
+   "p99": 0.06500005722045898,
+   "p999": 32.4099999666214,
+   "max": 42.66000008583069,
+   "runP50": [
+    0.02499997615814209,
+    0.02499997615814209,
+    0.02500009536743164,
+    0.019999980926513672,
+    0.02499997615814209
+   ],
+   "medianRunP99": 0.06500005722045898,
+   "frameIntervalP50": 0.15999999999996817,
+   "prepareMs": 3.924999952316284,
+   "uploadMs": 3.6549999713897705,
+   "instanceBytes": 0,
+   "hashes": [
+    2470593513
+   ],
+   "litPixels": 211655,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "bundle-10000",
+   "impl": "wgpu",
+   "mode": "bundle",
+   "n": 10000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.03000009059906006,
+   "p99": 0.1950000524520874,
+   "p999": 44.41499996185303,
+   "max": 59.2150000333786,
+   "runP50": [
+    0.034999966621398926,
+    0.029999971389770508,
+    0.03000009059906006,
+    0.03000009059906006,
+    0.029999971389770508
+   ],
+   "medianRunP99": 0.18000006675720215,
+   "frameIntervalP50": 0.1150000000000091,
+   "prepareMs": 5.259999990463257,
+   "uploadMs": 3.950000047683716,
+   "instanceBytes": 0,
+   "hashes": [
+    2613681605
+   ],
+   "litPixels": 0,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "bundle-10000",
+   "impl": "websys",
+   "mode": "bundle",
+   "n": 10000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.029999971389770508,
+   "p99": 0.17499995231628418,
+   "p999": 32.87999999523163,
+   "max": 38.079999923706055,
+   "runP50": [
+    0.029999971389770508,
+    0.03000009059906006,
+    0.029999971389770508,
+    0.02500009536743164,
+    0.029999971389770508
+   ],
+   "medianRunP99": 0.11500000953674316,
+   "frameIntervalP50": 0.160000000000025,
+   "prepareMs": 4.684999942779541,
+   "uploadMs": 3.850000023841858,
+   "instanceBytes": 0,
+   "hashes": [
+    2470593513
+   ],
+   "litPixels": 211655,
+   "adapterInfo": "web-sys raw WebGPU"
+  },
+  {
+   "id": "bundle-50000",
+   "impl": "js",
+   "mode": "bundle",
+   "n": 50000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.02499997615814209,
+   "p99": 0.11000001430511475,
+   "p999": 17.94000005722046,
+   "max": 23.695000052452087,
+   "runP50": [
+    0.02499997615814209,
+    0.029999971389770508,
+    0.029999971389770508,
+    0.02499997615814209,
+    0.020000100135803223
+   ],
+   "medianRunP99": 0.0849999189376831,
+   "frameIntervalP50": 0.15999999999996817,
+   "prepareMs": 13.420000076293945,
+   "uploadMs": 11.184999942779541,
+   "instanceBytes": 0,
+   "hashes": [
+    3276328618
+   ],
+   "litPixels": 213715,
+   "adapterInfo": "{\"vendor\":\"amd\",\"architecture\":\"rdna-3\",\"device\":\"\",\"description\":\"\"}"
+  },
+  {
+   "id": "bundle-50000",
+   "impl": "wgpu",
+   "mode": "bundle",
+   "n": 50000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.03000009059906006,
+   "p99": 0.18999993801116943,
+   "p999": 26.580000042915344,
+   "max": 37.5550000667572,
+   "runP50": [
+    0.03000009059906006,
+    0.034999966621398926,
+    0.029999971389770508,
+    0.03000009059906006,
+    0.034999966621398926
+   ],
+   "medianRunP99": 0.17500007152557373,
+   "frameIntervalP50": 0.125,
+   "prepareMs": 18.94000005722046,
+   "uploadMs": 12.944999933242798,
+   "instanceBytes": 0,
+   "hashes": [
+    2613681605
+   ],
+   "litPixels": 0,
+   "adapterInfo": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: None, limit_bucket: None }"
+  },
+  {
+   "id": "bundle-50000",
+   "impl": "websys",
+   "mode": "bundle",
+   "n": 50000,
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.029999971389770508,
+   "p99": 0.1650000810623169,
+   "p999": 14.440000057220459,
+   "max": 14.664999961853027,
+   "runP50": [
+    0.034999966621398926,
+    0.029999971389770508,
+    0.029999971389770508,
+    0.02500009536743164,
+    0.029999971389770508
+   ],
+   "medianRunP99": 0.13499999046325684,
+   "frameIntervalP50": 0.160000000000025,
+   "prepareMs": 18.519999980926514,
+   "uploadMs": 12.445000052452087,
+   "instanceBytes": 0,
+   "hashes": [
+    3276328618
+   ],
+   "litPixels": 213715,
+   "adapterInfo": "web-sys raw WebGPU"
+  }
+ ],
+ "native": [
+  {
+   "id": "per-draw-1000",
+   "impl": "native-dx12",
+   "mode": "per-draw",
+   "n": 1000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.2414,
+   "p99": 0.4527,
+   "p999": 0.6003000000000001,
+   "max": 0.6223,
+   "runP50": [
+    0.2437,
+    0.239,
+    0.2384,
+    0.2393,
+    0.2426
+   ],
+   "prepareMs": 0.003,
+   "hashes": [
+    904607953
+   ]
+  },
+  {
+   "id": "instanced-0",
+   "impl": "native-dx12",
+   "mode": "instanced",
+   "n": 0,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.221,
+   "p99": 0.3824,
+   "p999": 0.4255,
+   "max": 0.4378,
+   "runP50": [
+    0.2208,
+    0.2202,
+    0.2228,
+    0.2217,
+    0.2204
+   ],
+   "prepareMs": 0,
+   "hashes": [
+    3838058401
+   ]
+  },
+  {
+   "id": "indirect-1000",
+   "impl": "native-dx12",
+   "mode": "indirect",
+   "n": 1000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.6696,
+   "p99": 1.0848,
+   "p999": 1.3841,
+   "max": 1.5523,
+   "runP50": [
+    0.6681,
+    0.6744,
+    0.6618,
+    0.6782,
+    0.6646
+   ],
+   "prepareMs": 0,
+   "hashes": [
+    904607953
+   ]
+  },
+  {
+   "id": "bundle-1000",
+   "impl": "native-dx12",
+   "mode": "bundle",
+   "n": 1000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.0663,
+   "p99": 0.1756,
+   "p999": 0.2589,
+   "max": 0.2944,
+   "runP50": [
+    0.066,
+    0.0654,
+    0.0662,
+    0.109,
+    0.0655
+   ],
+   "prepareMs": 0.192,
+   "hashes": [
+    904607953
+   ]
+  },
+  {
+   "id": "per-draw-5000",
+   "impl": "native-dx12",
+   "mode": "per-draw",
+   "n": 5000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 1.4061,
+   "p99": 2.1971,
+   "p999": 2.5861,
+   "max": 2.7495000000000003,
+   "runP50": [
+    1.4516,
+    1.4215,
+    1.3292,
+    1.3968,
+    1.4191
+   ],
+   "prepareMs": 0.002,
+   "hashes": [
+    3270812330
+   ]
+  },
+  {
+   "id": "indirect-5000",
+   "impl": "native-dx12",
+   "mode": "indirect",
+   "n": 5000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 6.359100000000001,
+   "p99": 8.4954,
+   "p999": 9.0777,
+   "max": 10.0626,
+   "runP50": [
+    6.3628,
+    6.4137,
+    6.4006,
+    6.2189,
+    6.3654
+   ],
+   "prepareMs": 0,
+   "hashes": [
+    3270812330
+   ]
+  },
+  {
+   "id": "bundle-5000",
+   "impl": "native-dx12",
+   "mode": "bundle",
+   "n": 5000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.259,
+   "p99": 0.5509,
+   "p999": 0.8007,
+   "max": 0.8377,
+   "runP50": [
+    0.2591,
+    0.2612,
+    0.2558,
+    0.2591,
+    0.26
+   ],
+   "prepareMs": 0.801,
+   "hashes": [
+    3270812330
+   ]
+  },
+  {
+   "id": "per-draw-10000",
+   "impl": "native-dx12",
+   "mode": "per-draw",
+   "n": 10000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 2.7948,
+   "p99": 4.0917,
+   "p999": 4.4443,
+   "max": 4.4588,
+   "runP50": [
+    2.8714,
+    2.8449,
+    2.8192,
+    2.8058,
+    2.6561
+   ],
+   "prepareMs": 0.002,
+   "hashes": [
+    3752387286
+   ]
+  },
+  {
+   "id": "indirect-10000",
+   "impl": "native-dx12",
+   "mode": "indirect",
+   "n": 10000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 18.8936,
+   "p99": 24.645699999999998,
+   "p999": 26.2948,
+   "max": 26.7675,
+   "runP50": [
+    18.6343,
+    18.966,
+    18.9121,
+    18.916,
+    18.9737
+   ],
+   "prepareMs": 0,
+   "hashes": [
+    3752387286
+   ]
+  },
+  {
+   "id": "bundle-10000",
+   "impl": "native-dx12",
+   "mode": "bundle",
+   "n": 10000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.5165000000000001,
+   "p99": 1.2091999999999998,
+   "p999": 1.4403000000000001,
+   "max": 1.6002,
+   "runP50": [
+    0.5428,
+    0.8628,
+    0.5011,
+    0.5075,
+    0.5125
+   ],
+   "prepareMs": 1.549,
+   "hashes": [
+    3752387286
+   ]
+  },
+  {
+   "id": "per-draw-50000",
+   "impl": "native-dx12",
+   "mode": "per-draw",
+   "n": 50000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 15.2127,
+   "p99": 20.2964,
+   "p999": 21.073700000000002,
+   "max": 21.2693,
+   "runP50": [
+    15.2254,
+    15.1979,
+    15.3301,
+    15.2212,
+    14.8637
+   ],
+   "prepareMs": 0.003,
+   "hashes": [
+    3650699835
+   ]
+  },
+  {
+   "id": "indirect-50000",
+   "impl": "native-dx12",
+   "mode": "indirect",
+   "n": 50000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 367.7223,
+   "p99": 422.04540000000003,
+   "p999": 433.366,
+   "max": 439.14959999999996,
+   "runP50": [
+    369.8103,
+    367.5501,
+    366.0397,
+    364.9267,
+    368.4383
+   ],
+   "prepareMs": 0,
+   "hashes": [
+    3650699835
+   ]
+  },
+  {
+   "id": "bundle-50000",
+   "impl": "native-dx12",
+   "mode": "bundle",
+   "n": 50000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Dx12",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 2.4402999999999997,
+   "p99": 4.8217,
+   "p999": 5.0713,
+   "max": 5.4424,
+   "runP50": [
+    2.4424,
+    2.4544,
+    2.4274,
+    2.4647,
+    2.4266
+   ],
+   "prepareMs": 7.988,
+   "hashes": [
+    3650699835
+   ]
+  },
+  {
+   "id": "per-draw-1000",
+   "impl": "native-vulkan",
+   "mode": "per-draw",
+   "n": 1000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.3587,
+   "p99": 0.6169,
+   "p999": 0.7935000000000001,
+   "max": 0.8378,
+   "runP50": [
+    0.3587,
+    0.3591,
+    0.3543,
+    0.4019,
+    0.357
+   ],
+   "prepareMs": 0.002,
+   "hashes": [
+    3288298094
+   ]
+  },
+  {
+   "id": "instanced-0",
+   "impl": "native-vulkan",
+   "mode": "instanced",
+   "n": 0,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.4205,
+   "p99": 0.5696,
+   "p999": 0.6229,
+   "max": 0.6309,
+   "runP50": [
+    0.3985,
+    0.4258,
+    0.423,
+    0.4378,
+    0.3783
+   ],
+   "prepareMs": 0,
+   "hashes": [
+    202915205
+   ]
+  },
+  {
+   "id": "indirect-1000",
+   "impl": "native-vulkan",
+   "mode": "indirect",
+   "n": 1000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.4838,
+   "p99": 0.8652,
+   "p999": 0.9718,
+   "max": 0.9982000000000001,
+   "runP50": [
+    0.6109,
+    0.4786,
+    0.4731,
+    0.5154,
+    0.4745
+   ],
+   "prepareMs": 0,
+   "hashes": [
+    3288298094
+   ]
+  },
+  {
+   "id": "bundle-1000",
+   "impl": "native-vulkan",
+   "mode": "bundle",
+   "n": 1000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.0838,
+   "p99": 0.2387,
+   "p999": 0.3298,
+   "max": 0.3377,
+   "runP50": [
+    0.1329,
+    0.0847,
+    0.0828,
+    0.0827,
+    0.0836
+   ],
+   "prepareMs": 0.171,
+   "hashes": [
+    3288298094
+   ]
+  },
+  {
+   "id": "per-draw-5000",
+   "impl": "native-vulkan",
+   "mode": "per-draw",
+   "n": 5000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 1.9469,
+   "p99": 2.7620999999999998,
+   "p999": 2.9569,
+   "max": 3.0281000000000002,
+   "runP50": [
+    1.9548,
+    1.9458,
+    1.964,
+    1.9013,
+    1.9416
+   ],
+   "prepareMs": 0.002,
+   "hashes": [
+    169572532
+   ]
+  },
+  {
+   "id": "indirect-5000",
+   "impl": "native-vulkan",
+   "mode": "indirect",
+   "n": 5000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 2.7669,
+   "p99": 3.7113,
+   "p999": 3.9242,
+   "max": 3.9985999999999997,
+   "runP50": [
+    2.8066,
+    2.7305,
+    2.7633,
+    2.7505,
+    2.8067
+   ],
+   "prepareMs": 0,
+   "hashes": [
+    169572532
+   ]
+  },
+  {
+   "id": "bundle-5000",
+   "impl": "native-vulkan",
+   "mode": "bundle",
+   "n": 5000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.2719,
+   "p99": 0.5664999999999999,
+   "p999": 0.8423,
+   "max": 0.9246,
+   "runP50": [
+    0.2736,
+    0.2713,
+    0.2707,
+    0.2715,
+    0.2734
+   ],
+   "prepareMs": 0.624,
+   "hashes": [
+    169572532
+   ]
+  },
+  {
+   "id": "per-draw-10000",
+   "impl": "native-vulkan",
+   "mode": "per-draw",
+   "n": 10000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 4.4989,
+   "p99": 6.0181000000000004,
+   "p999": 6.7659,
+   "max": 6.907800000000001,
+   "runP50": [
+    4.6018,
+    4.293,
+    4.5586,
+    4.61,
+    4.438
+   ],
+   "prepareMs": 0.003,
+   "hashes": [
+    2500642444
+   ]
+  },
+  {
+   "id": "indirect-10000",
+   "impl": "native-vulkan",
+   "mode": "indirect",
+   "n": 10000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 5.5645,
+   "p99": 7.410299999999999,
+   "p999": 7.8637,
+   "max": 8.1809,
+   "runP50": [
+    5.6148,
+    5.6839,
+    5.3886,
+    5.4767,
+    5.5784
+   ],
+   "prepareMs": 0,
+   "hashes": [
+    2500642444
+   ]
+  },
+  {
+   "id": "bundle-10000",
+   "impl": "native-vulkan",
+   "mode": "bundle",
+   "n": 10000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 0.5127,
+   "p99": 0.9793000000000001,
+   "p999": 1.2406,
+   "max": 1.5616,
+   "runP50": [
+    0.5144,
+    0.5065,
+    0.5083,
+    0.514,
+    0.5156
+   ],
+   "prepareMs": 1.748,
+   "hashes": [
+    2500642444
+   ]
+  },
+  {
+   "id": "per-draw-50000",
+   "impl": "native-vulkan",
+   "mode": "per-draw",
+   "n": 50000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 26.6915,
+   "p99": 33.1161,
+   "p999": 34.5831,
+   "max": 36.0473,
+   "runP50": [
+    26.9194,
+    26.6522,
+    26.6368,
+    26.6514,
+    26.5809
+   ],
+   "prepareMs": 0.002,
+   "hashes": [
+    192549342
+   ]
+  },
+  {
+   "id": "indirect-50000",
+   "impl": "native-vulkan",
+   "mode": "indirect",
+   "n": 50000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 31.5963,
+   "p99": 38.563,
+   "p999": 40.3175,
+   "max": 42.796800000000005,
+   "runP50": [
+    34.3286,
+    31.7994,
+    30.2133,
+    31.2212,
+    30.037
+   ],
+   "prepareMs": 0,
+   "hashes": [
+    192549342
+   ]
+  },
+  {
+   "id": "bundle-50000",
+   "impl": "native-vulkan",
+   "mode": "bundle",
+   "n": 50000,
+   "adapter": "AMD Radeon(TM) 8060S Graphics",
+   "backend": "Vulkan",
+   "runs": 5,
+   "frames": 2000,
+   "p50": 2.4383,
+   "p99": 4.3643,
+   "p999": 5.1081,
+   "max": 5.2137,
+   "runP50": [
+    2.4419,
+    2.4503,
+    2.4356,
+    2.4282,
+    2.4458
+   ],
+   "prepareMs": 7.861,
+   "hashes": [
+    192549342
+   ]
+  }
+ ],
+ "verify": [
+  {
+   "n": 1000,
+   "mode": 0,
+   "litPixels": 203208,
+   "hashes": {
+    "js": 934806172,
+    "wgpu": 934806172,
+    "websys": 934806172
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 904607953,
+   "native_vs_js": {
+    "maxChannelDiff": 1,
+    "differingBytes": 55
+   }
+  },
+  {
+   "n": 0,
+   "mode": 1,
+   "litPixels": 851399,
+   "hashes": {
+    "js": 3414086351,
+    "wgpu": 3414086351,
+    "websys": 3414086351
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 3838058401,
+   "native_vs_js": {
+    "maxChannelDiff": 186,
+    "differingBytes": 260
+   }
+  },
+  {
+   "n": 1000,
+   "mode": 2,
+   "litPixels": 203208,
+   "hashes": {
+    "js": 934806172,
+    "wgpu": 934806172,
+    "websys": 934806172
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 904607953,
+   "native_vs_js": {
+    "maxChannelDiff": 1,
+    "differingBytes": 55
+   }
+  },
+  {
+   "n": 1000,
+   "mode": 3,
+   "litPixels": 203208,
+   "hashes": {
+    "js": 934806172,
+    "wgpu": 934806172,
+    "websys": 934806172
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 904607953,
+   "native_vs_js": {
+    "maxChannelDiff": 1,
+    "differingBytes": 55
+   }
+  },
+  {
+   "n": 5000,
+   "mode": 0,
+   "litPixels": 210831,
+   "hashes": {
+    "js": 2555428935,
+    "wgpu": 2555428935,
+    "websys": 2555428935
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 3270812330,
+   "native_vs_js": {
+    "maxChannelDiff": 146,
+    "differingBytes": 70
+   }
+  },
+  {
+   "n": 5000,
+   "mode": 2,
+   "litPixels": 210831,
+   "hashes": {
+    "js": 2555428935,
+    "wgpu": 2555428935,
+    "websys": 2555428935
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 3270812330,
+   "native_vs_js": {
+    "maxChannelDiff": 146,
+    "differingBytes": 70
+   }
+  },
+  {
+   "n": 5000,
+   "mode": 3,
+   "litPixels": 210831,
+   "hashes": {
+    "js": 2555428935,
+    "wgpu": 2555428935,
+    "websys": 2555428935
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 3270812330,
+   "native_vs_js": {
+    "maxChannelDiff": 146,
+    "differingBytes": 70
+   }
+  },
+  {
+   "n": 10000,
+   "mode": 0,
+   "litPixels": 211655,
+   "hashes": {
+    "js": 2470593513,
+    "wgpu": 2470593513,
+    "websys": 2470593513
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 3752387286,
+   "native_vs_js": {
+    "maxChannelDiff": 121,
+    "differingBytes": 53
+   }
+  },
+  {
+   "n": 10000,
+   "mode": 2,
+   "litPixels": 211655,
+   "hashes": {
+    "js": 2470593513,
+    "wgpu": 2470593513,
+    "websys": 2470593513
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 3752387286,
+   "native_vs_js": {
+    "maxChannelDiff": 121,
+    "differingBytes": 53
+   }
+  },
+  {
+   "n": 10000,
+   "mode": 3,
+   "litPixels": 211655,
+   "hashes": {
+    "js": 2470593513,
+    "wgpu": 2470593513,
+    "websys": 2470593513
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 3752387286,
+   "native_vs_js": {
+    "maxChannelDiff": 121,
+    "differingBytes": 53
+   }
+  },
+  {
+   "n": 50000,
+   "mode": 0,
+   "litPixels": 213715,
+   "hashes": {
+    "js": 3276328618,
+    "wgpu": 3276328618,
+    "websys": 3276328618
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 3650699835,
+   "native_vs_js": {
+    "maxChannelDiff": 192,
+    "differingBytes": 190
+   }
+  },
+  {
+   "n": 50000,
+   "mode": 2,
+   "litPixels": 213715,
+   "hashes": {
+    "js": 3276328618,
+    "wgpu": 3276328618,
+    "websys": 3276328618
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 3650699835,
+   "native_vs_js": {
+    "maxChannelDiff": 192,
+    "differingBytes": 190
+   }
+  },
+  {
+   "n": 50000,
+   "mode": 3,
+   "litPixels": 213715,
+   "hashes": {
+    "js": 3276328618,
+    "wgpu": 3276328618,
+    "websys": 3276328618
+   },
+   "wgpu_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "websys_vs_js": {
+    "maxChannelDiff": 0,
+    "differingBytes": 0
+   },
+   "native_hash": 3650699835,
+   "native_vs_js": {
+    "maxChannelDiff": 192,
+    "differingBytes": 190
+   }
+  }
+ ]
+}

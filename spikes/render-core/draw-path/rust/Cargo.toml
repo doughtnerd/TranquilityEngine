@@ -1,0 +1,18 @@
+# Throwaway spike: the same draw path through wgpu (browser and native) and through raw web-sys, in Rust.
+#   draw-core    platform-free wgpu drawing code (no web-sys)
+#   wgpu-impl    wasm wrapper: canvas surface (the one platform module for the browser)
+#   wgpu-native  Windows exe: offscreen texture, DX12/Vulkan
+#   websys-impl  wasm, raw web-sys WebGPU, no wgpu (comparison only: it cannot go native)
+[workspace]
+resolver = "2"
+members = ["draw-core", "wgpu-impl", "wgpu-native", "websys-impl"]
+
+[workspace.dependencies]
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false

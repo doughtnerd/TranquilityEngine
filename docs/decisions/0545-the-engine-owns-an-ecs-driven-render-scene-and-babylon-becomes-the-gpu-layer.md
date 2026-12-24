@@ -1,6 +1,6 @@
 # 0545. The engine owns an ECS-driven render scene, and Babylon becomes the GPU layer it draws through
 
-- **Status:** Accepted (owner, 2026-11-28; direction, each stage gets its own record)
+- **Status:** Accepted (owner, 2026-11-28; direction, each stage gets its own record); amended by 0827 (stage 5 takes path (b) without wgpu's WebGL2 backend; WebGL2 is the one feature a stage may remove, after a new device floor is accepted)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

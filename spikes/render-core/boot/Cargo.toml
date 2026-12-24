@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = ["wgpu-min", "wgpu-default", "wgpu-webgl", "raw-app", "native"]
+
+# The project's release profile (native/nav/Cargo.toml), then size variants of it.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[profile.o3-unwind]
+inherits = "release"
+panic = "unwind"
+
+[profile.os]
+inherits = "release"
+opt-level = "s"
+
+[profile.oz]
+inherits = "release"
+opt-level = "z"

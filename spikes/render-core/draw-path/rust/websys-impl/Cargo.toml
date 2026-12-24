@@ -1,0 +1,27 @@
+[package]
+name = "websys-impl"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+[dependencies.web-sys]
+version = "0.3"
+features = [
+ "HtmlCanvasElement","Window","Navigator","Gpu","GpuAdapter","GpuAdapterInfo","GpuDevice","GpuQueue","GpuCanvasContext","GpuCanvasConfiguration",
+ "GpuTexture","GpuTextureView","GpuTextureDescriptor","GpuTextureFormat","GpuTextureDimension","GpuExtent3dDict","GpuTextureViewDescriptor",
+ "GpuCommandEncoder","GpuCommandBuffer","GpuRenderPassEncoder","GpuRenderPassDescriptor","GpuRenderPassColorAttachment","GpuRenderPassDepthStencilAttachment",
+ "GpuColorDict","GpuLoadOp","GpuStoreOp","GpuRenderPipeline","GpuRenderPipelineDescriptor","GpuShaderModule","GpuShaderModuleDescriptor",
+ "GpuVertexState","GpuFragmentState","GpuColorTargetState","GpuBlendState","GpuBlendComponent","GpuBlendFactor","GpuBlendOperation",
+ "GpuPrimitiveState","GpuCullMode","GpuFrontFace","GpuPrimitiveTopology","GpuDepthStencilState","GpuCompareFunction",
+ "GpuVertexBufferLayout","GpuVertexAttribute","GpuVertexFormat","GpuVertexStepMode","GpuPipelineLayout","GpuPipelineLayoutDescriptor",
+ "GpuBindGroupLayout","GpuBindGroupLayoutDescriptor","GpuBindGroupLayoutEntry","GpuBufferBindingLayout","GpuBufferBindingType",
+ "GpuBindGroup","GpuBindGroupDescriptor","GpuBindGroupEntry","GpuBufferBinding","GpuBuffer","GpuBufferDescriptor","GpuIndexFormat",
+ "GpuRenderBundle","GpuRenderBundleEncoder","GpuRenderBundleEncoderDescriptor","GpuRenderBundleDescriptor",
+ "GpuTexelCopyTextureInfo","GpuTexelCopyBufferInfo","GpuTexelCopyBufferLayout","GpuRequestAdapterOptions","GpuPowerPreference",
+ "GpuCanvasAlphaMode","GpuProgrammableStage","GpuPipelineDescriptorBase","GpuObjectDescriptorBase","GpuMultisampleState","GpuStencilFaceState",
+]

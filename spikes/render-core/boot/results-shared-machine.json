@@ -1,0 +1,3563 @@
+{
+ "generatedAt": "2026-12-23T17:46:42.589Z",
+ "profile": "full",
+ "machine": {
+  "cpu": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S          ",
+  "cores": 32,
+  "memGB": 64,
+  "loadavg": [
+   0,
+   0,
+   0
+  ],
+  "platform": "win32 10.0.26300"
+ },
+ "note": "Timings taken while other work may have been running on the machine: provisional unless re-run idle.",
+ "sizes": {
+  "wasmBindgen": "wasm-bindgen 0.2.130",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "wgpu": "31.0.1",
+  "entries": [
+   {
+    "crate": "wgpu-min (webgpu+wgsl features)",
+    "pkg": "rc_wgpu_min",
+    "profile": "o3",
+    "wasmDefaultBindgen": {
+     "raw": 270493,
+     "gzip": 74270,
+     "brotli": 55707
+    },
+    "wasm": {
+     "raw": 146975,
+     "gzip": 54688,
+     "brotli": 45300
+    },
+    "js": {
+     "raw": 54812,
+     "gzip": 10834,
+     "brotli": 9267
+    },
+    "opt": {
+     "O3": {
+      "raw": 132217,
+      "gzip": 52975,
+      "brotli": 43701
+     },
+     "Os": {
+      "raw": 130981,
+      "gzip": 52913,
+      "brotli": 43599
+     },
+     "Oz": {
+      "raw": 130194,
+      "gzip": 52967,
+      "brotli": 43786
+     }
+    }
+   },
+   {
+    "crate": "wgpu-min (webgpu+wgsl features)",
+    "pkg": "rc_wgpu_min",
+    "profile": "os",
+    "wasmDefaultBindgen": {
+     "raw": 341071,
+     "gzip": 81514,
+     "brotli": 61342
+    },
+    "wasm": {
+     "raw": 151156,
+     "gzip": 56156,
+     "brotli": 47127
+    },
+    "js": {
+     "raw": 54812,
+     "gzip": 10837,
+     "brotli": 9268
+    },
+    "opt": {
+     "O3": {
+      "raw": 132227,
+      "gzip": 54745,
+      "brotli": 45547
+     },
+     "Os": {
+      "raw": 130436,
+      "gzip": 54554,
+      "brotli": 45322
+     },
+     "Oz": {
+      "raw": 128945,
+      "gzip": 54676,
+      "brotli": 45592
+     }
+    }
+   },
+   {
+    "crate": "wgpu-min (webgpu+wgsl features)",
+    "pkg": "rc_wgpu_min",
+    "profile": "oz",
+    "wasmDefaultBindgen": {
+     "raw": 371403,
+     "gzip": 83871,
+     "brotli": 62531
+    },
+    "wasm": {
+     "raw": 146373,
+     "gzip": 54792,
+     "brotli": 45874
+    },
+    "js": {
+     "raw": 54937,
+     "gzip": 10856,
+     "brotli": 9291
+    },
+    "opt": {
+     "O3": {
+      "raw": 128021,
+      "gzip": 53111,
+      "brotli": 43933
+     },
+     "Os": {
+      "raw": 126324,
+      "gzip": 52997,
+      "brotli": 43786
+     },
+     "Oz": {
+      "raw": 124831,
+      "gzip": 53122,
+      "brotli": 44002
+     }
+    }
+   },
+   {
+    "crate": "wgpu-min (webgpu+wgsl features)",
+    "pkg": "rc_wgpu_min",
+    "profile": "o3-unwind",
+    "wasmDefaultBindgen": {
+     "raw": 269950,
+     "gzip": 74243,
+     "brotli": 55753
+    },
+    "wasm": {
+     "raw": 146964,
+     "gzip": 54679,
+     "brotli": 45267
+    },
+    "js": {
+     "raw": 54803,
+     "gzip": 10833,
+     "brotli": 9279
+    },
+    "opt": {
+     "O3": {
+      "raw": 132207,
+      "gzip": 52975,
+      "brotli": 43734
+     },
+     "Os": {
+      "raw": 130971,
+      "gzip": 52913,
+      "brotli": 43599
+     },
+     "Oz": {
+      "raw": 130184,
+      "gzip": 52966,
+      "brotli": 43849
+     }
+    }
+   },
+   {
+    "crate": "wgpu-default (wgpu default features)",
+    "pkg": "rc_wgpu_default",
+    "profile": "o3",
+    "wasmDefaultBindgen": {
+     "raw": 278051,
+     "gzip": 76785,
+     "brotli": 57692
+    },
+    "wasm": {
+     "raw": 152502,
+     "gzip": 56822,
+     "brotli": 46871
+    },
+    "js": {
+     "raw": 54820,
+     "gzip": 10832,
+     "brotli": 9267
+    },
+    "opt": {
+     "O3": {
+      "raw": 136572,
+      "gzip": 54561,
+      "brotli": 44886
+     },
+     "Oz": {
+      "raw": 134546,
+      "gzip": 54590,
+      "brotli": 45121
+     }
+    }
+   },
+   {
+    "crate": "wgpu-webgl (webgpu+webgl: adds wgpu-core and naga)",
+    "pkg": "rc_wgpu_webgl",
+    "profile": "o3",
+    "wasmDefaultBindgen": {
+     "raw": 3579164,
+     "gzip": 1103716,
+     "brotli": 796121
+    },
+    "wasm": {
+     "raw": 2813015,
+     "gzip": 995659,
+     "brotli": 734983
+    },
+    "js": {
+     "raw": 105967,
+     "gzip": 16937,
+     "brotli": 14207
+    },
+    "opt": {
+     "O3": {
+      "raw": 2657668,
+      "gzip": 1001947,
+      "brotli": 744229
+     },
+     "Oz": {
+      "raw": 2581967,
+      "gzip": 1000295,
+      "brotli": 745114
+     }
+    }
+   },
+   {
+    "crate": "wgpu-webgl (webgpu+webgl: adds wgpu-core and naga)",
+    "pkg": "rc_wgpu_webgl",
+    "profile": "oz",
+    "wasmDefaultBindgen": {
+     "raw": 4090316,
+     "gzip": 999132,
+     "brotli": 718714
+    },
+    "wasm": {
+     "raw": 2174806,
+     "gzip": 769324,
+     "brotli": 605464
+    },
+    "js": {
+     "raw": 105916,
+     "gzip": 16937,
+     "brotli": 14232
+    },
+    "opt": {
+     "O3": {
+      "raw": 2045488,
+      "gzip": 800653,
+      "brotli": 623009
+     },
+     "Oz": {
+      "raw": 1970070,
+      "gzip": 800249,
+      "brotli": 625733
+     }
+    }
+   },
+   {
+    "crate": "raw web-sys (no wgpu)",
+    "pkg": "rc_raw",
+    "profile": "o3",
+    "wasmDefaultBindgen": {
+     "raw": 116881,
+     "gzip": 32508,
+     "brotli": 24545
+    },
+    "wasm": {
+     "raw": 59612,
+     "gzip": 23153,
+     "brotli": 19149
+    },
+    "js": {
+     "raw": 37186,
+     "gzip": 7861,
+     "brotli": 6860
+    },
+    "opt": {
+     "O3": {
+      "raw": 50984,
+      "gzip": 21393,
+      "brotli": 17857
+     },
+     "Os": {
+      "raw": 50937,
+      "gzip": 21394,
+      "brotli": 17848
+     },
+     "Oz": {
+      "raw": 50909,
+      "gzip": 21416,
+      "brotli": 17840
+     }
+    }
+   },
+   {
+    "crate": "raw web-sys (no wgpu)",
+    "pkg": "rc_raw",
+    "profile": "os",
+    "wasmDefaultBindgen": {
+     "raw": 115420,
+     "gzip": 32212,
+     "brotli": 24496
+    },
+    "wasm": {
+     "raw": 54991,
+     "gzip": 22338,
+     "brotli": 18743
+    },
+    "js": {
+     "raw": 37228,
+     "gzip": 7863,
+     "brotli": 6840
+    },
+    "opt": {
+     "O3": {
+      "raw": 46792,
+      "gzip": 20478,
+      "brotli": 17195
+     },
+     "Os": {
+      "raw": 46757,
+      "gzip": 20446,
+      "brotli": 17202
+     },
+     "Oz": {
+      "raw": 46630,
+      "gzip": 20521,
+      "brotli": 17272
+     }
+    }
+   },
+   {
+    "crate": "raw web-sys (no wgpu)",
+    "pkg": "rc_raw",
+    "profile": "oz",
+    "wasmDefaultBindgen": {
+     "raw": 118355,
+     "gzip": 33216,
+     "brotli": 25462
+    },
+    "wasm": {
+     "raw": 54835,
+     "gzip": 22967,
+     "brotli": 19275
+    },
+    "js": {
+     "raw": 37004,
+     "gzip": 7860,
+     "brotli": 6857
+    },
+    "opt": {
+     "O3": {
+      "raw": 47181,
+      "gzip": 21256,
+      "brotli": 17928
+     },
+     "Os": {
+      "raw": 46815,
+      "gzip": 21168,
+      "brotli": 17857
+     },
+     "Oz": {
+      "raw": 46727,
+      "gzip": 21240,
+      "brotli": 17941
+     }
+    }
+   }
+  ],
+  "asyncPatchSize": {
+   "commit": "572386141d498821ceefde9d134a6e3cc5ba49a7",
+   "unpatched": {
+    "wasm": {
+     "raw": 146975,
+     "gzip": 54688,
+     "brotli": 45300
+    },
+    "js": {
+     "raw": 54812,
+     "gzip": 10834,
+     "brotli": 9267
+    },
+    "opt": {
+     "O3": {
+      "raw": 132217,
+      "gzip": 52975,
+      "brotli": 43701
+     }
+    }
+   },
+   "patched": {
+    "wasm": {
+     "raw": 146633,
+     "gzip": 54653,
+     "brotli": 45298
+    },
+    "js": {
+     "raw": 54812,
+     "gzip": 10833,
+     "brotli": 9250
+    },
+    "opt": {
+     "O3": {
+      "raw": 131876,
+      "gzip": 52996,
+      "brotli": 43778
+     }
+    }
+   },
+   "pagesBuildWithExtras": {
+    "unpatched": {
+     "raw": 151921,
+     "gzip": 60966,
+     "brotli": 49938
+    },
+    "patchedAndUsingAsync": {
+     "raw": 172070,
+     "gzip": 69093,
+     "brotli": 56560
+    },
+    "note": "both wasm-opt -O3"
+   }
+  },
+  "defaultEqualsMin": false
+ },
+ "edge": "159.0.4402.78",
+ "gpu": {
+  "vendor": "amd",
+  "architecture": "rdna-3",
+  "device": "",
+  "description": ""
+ },
+ "adapterFeatures": [
+  "depth32float-stencil8",
+  "rg11b10ufloat-renderable",
+  "bgra8unorm-storage",
+  "texture-formats-tier1",
+  "texture-compression-bc",
+  "dual-source-blending",
+  "core-features-and-limits",
+  "float32-filterable",
+  "indirect-first-instance",
+  "float32-blendable",
+  "atomic-vec2u-min-max",
+  "subgroup-size-control",
+  "texture-compression-unaligned",
+  "depth-clip-control",
+  "texture-compression-bc-sliced-3d",
+  "shader-f16",
+  "clip-distances",
+  "timestamp-query",
+  "texture-formats-tier2",
+  "primitive-index",
+  "texture-component-swizzle",
+  "subgroups"
+ ],
+ "boot": {
+  "js": {
+   "load1": {
+    "glueLoaded": null,
+    "wasmReady": null,
+    "adapterReady": {
+     "n": 5,
+     "min": 261.3,
+     "p50": 278.8,
+     "max": 310.6
+    },
+    "deviceReady": {
+     "n": 5,
+     "min": 270.2,
+     "p50": 288.1,
+     "max": 320.9
+    },
+    "rendererReady": {
+     "n": 5,
+     "min": 272.4,
+     "p50": 290.3,
+     "max": 323.5
+    },
+    "frameSubmitted": {
+     "n": 5,
+     "min": 272.9,
+     "p50": 290.7,
+     "max": 324
+    },
+    "firstSubmitDone": {
+     "n": 5,
+     "min": 296.3,
+     "p50": 314.1,
+     "max": 351.2
+    },
+    "firstFramePresented": {
+     "n": 5,
+     "min": 300.5,
+     "p50": 313.2,
+     "max": 360.3
+    },
+    "wasmInstantiateMs": null,
+    "gpuInitMs": {
+     "n": 5,
+     "min": 233.7,
+     "p50": 252.3,
+     "max": 283.7
+    }
+   },
+   "load2": {
+    "glueLoaded": null,
+    "wasmReady": null,
+    "adapterReady": {
+     "n": 5,
+     "min": 109.9,
+     "p50": 127.5,
+     "max": 159.7
+    },
+    "deviceReady": {
+     "n": 5,
+     "min": 118.1,
+     "p50": 135.9,
+     "max": 167.3
+    },
+    "rendererReady": {
+     "n": 5,
+     "min": 120.3,
+     "p50": 138,
+     "max": 169.7
+    },
+    "frameSubmitted": {
+     "n": 5,
+     "min": 120.8,
+     "p50": 138.5,
+     "max": 170.1
+    },
+    "firstSubmitDone": {
+     "n": 5,
+     "min": 144.8,
+     "p50": 160.6,
+     "max": 192.6
+    },
+    "firstFramePresented": {
+     "n": 5,
+     "min": 150.3,
+     "p50": 169.6,
+     "max": 207.1
+    },
+    "wasmInstantiateMs": null,
+    "gpuInitMs": {
+     "n": 5,
+     "min": 93.3,
+     "p50": 112,
+     "max": 137.8
+    }
+   },
+   "load3": {
+    "glueLoaded": null,
+    "wasmReady": null,
+    "adapterReady": {
+     "n": 5,
+     "min": 113.8,
+     "p50": 117.2,
+     "max": 140.1
+    },
+    "deviceReady": {
+     "n": 5,
+     "min": 121.9,
+     "p50": 125.6,
+     "max": 147.9
+    },
+    "rendererReady": {
+     "n": 5,
+     "min": 124.5,
+     "p50": 128,
+     "max": 150
+    },
+    "frameSubmitted": {
+     "n": 5,
+     "min": 125,
+     "p50": 128.5,
+     "max": 150.5
+    },
+    "firstSubmitDone": {
+     "n": 5,
+     "min": 148.3,
+     "p50": 150.5,
+     "max": 173.5
+    },
+    "firstFramePresented": {
+     "n": 5,
+     "min": 144.3,
+     "p50": 150.3,
+     "max": 183.6
+    },
+    "wasmInstantiateMs": null,
+    "gpuInitMs": {
+     "n": 5,
+     "min": 97.4,
+     "p50": 100.4,
+     "max": 121.4
+    }
+   }
+  },
+  "raw": {
+   "load1": {
+    "glueLoaded": {
+     "n": 5,
+     "min": 41.1,
+     "p50": 43.7,
+     "max": 47.9
+    },
+    "wasmReady": {
+     "n": 5,
+     "min": 52.6,
+     "p50": 56.2,
+     "max": 58.6
+    },
+    "adapterReady": {
+     "n": 5,
+     "min": 260.9,
+     "p50": 272.9,
+     "max": 302.3
+    },
+    "deviceReady": {
+     "n": 5,
+     "min": 269.3,
+     "p50": 281.9,
+     "max": 312.6
+    },
+    "rendererReady": {
+     "n": 5,
+     "min": 270.7,
+     "p50": 283.7,
+     "max": 314.5
+    },
+    "frameSubmitted": {
+     "n": 5,
+     "min": 271.3,
+     "p50": 284.3,
+     "max": 315.2
+    },
+    "firstSubmitDone": {
+     "n": 5,
+     "min": 295,
+     "p50": 307.2,
+     "max": 341.9
+    },
+    "firstFramePresented": {
+     "n": 5,
+     "min": 299.7,
+     "p50": 317.4,
+     "max": 341.4
+    },
+    "wasmInstantiateMs": {
+     "n": 5,
+     "min": 9.3,
+     "p50": 11.5,
+     "max": 16.3
+    },
+    "gpuInitMs": {
+     "n": 5,
+     "min": 215.3,
+     "p50": 223.3,
+     "max": 254.4
+    }
+   },
+   "load2": {
+    "glueLoaded": {
+     "n": 5,
+     "min": 26.1,
+     "p50": 29.3,
+     "max": 34.1
+    },
+    "wasmReady": {
+     "n": 5,
+     "min": 36.6,
+     "p50": 39.6,
+     "max": 43
+    },
+    "adapterReady": {
+     "n": 5,
+     "min": 121.1,
+     "p50": 125.5,
+     "max": 146.2
+    },
+    "deviceReady": {
+     "n": 5,
+     "min": 128.6,
+     "p50": 133.4,
+     "max": 155.1
+    },
+    "rendererReady": {
+     "n": 5,
+     "min": 130.5,
+     "p50": 135,
+     "max": 156.8
+    },
+    "frameSubmitted": {
+     "n": 5,
+     "min": 131.1,
+     "p50": 135.4,
+     "max": 157.4
+    },
+    "firstSubmitDone": {
+     "n": 5,
+     "min": 155.7,
+     "p50": 158.3,
+     "max": 180.7
+    },
+    "firstFramePresented": {
+     "n": 5,
+     "min": 150.7,
+     "p50": 164.2,
+     "max": 191
+    },
+    "wasmInstantiateMs": {
+     "n": 5,
+     "min": 8.9,
+     "p50": 10.2,
+     "max": 10.5
+    },
+    "gpuInitMs": {
+     "n": 5,
+     "min": 89.6,
+     "p50": 93.8,
+     "max": 118.5
+    }
+   },
+   "load3": {
+    "glueLoaded": {
+     "n": 5,
+     "min": 27.9,
+     "p50": 29.3,
+     "max": 30.7
+    },
+    "wasmReady": {
+     "n": 5,
+     "min": 36.7,
+     "p50": 38.4,
+     "max": 39.4
+    },
+    "adapterReady": {
+     "n": 5,
+     "min": 120.1,
+     "p50": 123.7,
+     "max": 131.1
+    },
+    "deviceReady": {
+     "n": 5,
+     "min": 128.2,
+     "p50": 131.9,
+     "max": 139.1
+    },
+    "rendererReady": {
+     "n": 5,
+     "min": 129.9,
+     "p50": 134.1,
+     "max": 140.7
+    },
+    "frameSubmitted": {
+     "n": 5,
+     "min": 130.5,
+     "p50": 134.6,
+     "max": 141.3
+    },
+    "firstSubmitDone": {
+     "n": 5,
+     "min": 152.6,
+     "p50": 158,
+     "max": 163.8
+    },
+    "firstFramePresented": {
+     "n": 5,
+     "min": 161.7,
+     "p50": 163.9,
+     "max": 165.6
+    },
+    "wasmInstantiateMs": {
+     "n": 5,
+     "min": 8.4,
+     "p50": 9.1,
+     "max": 10
+    },
+    "gpuInitMs": {
+     "n": 5,
+     "min": 91.2,
+     "p50": 92.5,
+     "max": 100
+    }
+   }
+  },
+  "wgpu": {
+   "load1": {
+    "glueLoaded": {
+     "n": 5,
+     "min": 38.1,
+     "p50": 38.8,
+     "max": 46.3
+    },
+    "wasmReady": {
+     "n": 5,
+     "min": 51.6,
+     "p50": 52.2,
+     "max": 60.6
+    },
+    "adapterReady": {
+     "n": 5,
+     "min": 264.5,
+     "p50": 282.9,
+     "max": 298.6
+    },
+    "deviceReady": {
+     "n": 5,
+     "min": 273.1,
+     "p50": 291.3,
+     "max": 309.9
+    },
+    "rendererReady": {
+     "n": 5,
+     "min": 274.9,
+     "p50": 293.1,
+     "max": 312.1
+    },
+    "frameSubmitted": {
+     "n": 5,
+     "min": 275.6,
+     "p50": 293.8,
+     "max": 312.8
+    },
+    "firstSubmitDone": {
+     "n": 5,
+     "min": 299.5,
+     "p50": 318.4,
+     "max": 338
+    },
+    "firstFramePresented": {
+     "n": 5,
+     "min": 295.5,
+     "p50": 312.7,
+     "max": 345.3
+    },
+    "wasmInstantiateMs": {
+     "n": 5,
+     "min": 12.6,
+     "p50": 13.7,
+     "max": 16
+    },
+    "gpuInitMs": {
+     "n": 5,
+     "min": 212.5,
+     "p50": 236.5,
+     "max": 258.3
+    }
+   },
+   "load2": {
+    "glueLoaded": {
+     "n": 5,
+     "min": 27.6,
+     "p50": 30.9,
+     "max": 37.1
+    },
+    "wasmReady": {
+     "n": 5,
+     "min": 37.2,
+     "p50": 39,
+     "max": 41.9
+    },
+    "adapterReady": {
+     "n": 5,
+     "min": 123.9,
+     "p50": 128,
+     "max": 151.1
+    },
+    "deviceReady": {
+     "n": 5,
+     "min": 132.4,
+     "p50": 140.3,
+     "max": 161.5
+    },
+    "rendererReady": {
+     "n": 5,
+     "min": 134.3,
+     "p50": 142.2,
+     "max": 163.5
+    },
+    "frameSubmitted": {
+     "n": 5,
+     "min": 135.1,
+     "p50": 142.9,
+     "max": 164.5
+    },
+    "firstSubmitDone": {
+     "n": 5,
+     "min": 158.6,
+     "p50": 166.1,
+     "max": 188.5
+    },
+    "firstFramePresented": {
+     "n": 5,
+     "min": 168.1,
+     "p50": 171.9,
+     "max": 192.2
+    },
+    "wasmInstantiateMs": {
+     "n": 5,
+     "min": 4.8,
+     "p50": 8.1,
+     "max": 11.2
+    },
+    "gpuInitMs": {
+     "n": 5,
+     "min": 93.3,
+     "p50": 98.4,
+     "max": 122.7
+    }
+   },
+   "load3": {
+    "glueLoaded": {
+     "n": 5,
+     "min": 27.9,
+     "p50": 28.2,
+     "max": 29.1
+    },
+    "wasmReady": {
+     "n": 5,
+     "min": 36.1,
+     "p50": 38.4,
+     "max": 38.8
+    },
+    "adapterReady": {
+     "n": 5,
+     "min": 122.9,
+     "p50": 133.2,
+     "max": 137.2
+    },
+    "deviceReady": {
+     "n": 5,
+     "min": 132,
+     "p50": 142,
+     "max": 146.3
+    },
+    "rendererReady": {
+     "n": 5,
+     "min": 133.8,
+     "p50": 143.8,
+     "max": 148.1
+    },
+    "frameSubmitted": {
+     "n": 5,
+     "min": 134.5,
+     "p50": 144.5,
+     "max": 149.4
+    },
+    "firstSubmitDone": {
+     "n": 5,
+     "min": 156.7,
+     "p50": 168.2,
+     "max": 172.5
+    },
+    "firstFramePresented": {
+     "n": 5,
+     "min": 156.8,
+     "p50": 169.5,
+     "max": 179.4
+    },
+    "wasmInstantiateMs": {
+     "n": 5,
+     "min": 8,
+     "p50": 9.7,
+     "max": 10.5
+    },
+    "gpuInitMs": {
+     "n": 5,
+     "min": 93.2,
+     "p50": 103.6,
+     "max": 107.9
+    }
+   }
+  }
+ },
+ "pipelines": {
+  "js-sync|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53982,
+   "usableMs": {
+    "n": 5,
+    "min": 9131.3,
+    "p50": 14850.1,
+    "max": 18587.8
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 12.3,
+    "p50": 13.3,
+    "max": 14.3
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 9082.9,
+    "p50": 14784.6,
+    "max": 18525.8
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20.1
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 20.2
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 4,
+    "p50": 5,
+    "max": 5
+   },
+   "extra": {},
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "js-async|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53978,
+   "usableMs": {
+    "n": 5,
+    "min": 2293.8,
+    "p50": 2368.3,
+    "max": 2593.6
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 12.5,
+    "p50": 13.4,
+    "max": 14.1
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 1600.5,
+    "p50": 1720.5,
+    "max": 1860.6
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.2,
+    "max": 20.6
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 33,
+    "p50": 34,
+    "max": 38
+   },
+   "extra": {
+    "asyncResolvedMs": {
+     "n": 5,
+     "min": 2291.2,
+     "p50": 2366,
+     "max": 2591.3
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "wgpu-sync|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53979,
+   "usableMs": {
+    "n": 5,
+    "min": 15045.8,
+    "p50": 15278.4,
+    "max": 18687
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 11.9,
+    "p50": 13.5,
+    "max": 14.5
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 14944.7,
+    "p50": 15184.6,
+    "max": 18605.9
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20.1,
+    "max": 20.2
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.2,
+    "max": 20.3
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 5,
+    "p50": 6,
+    "max": 6
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 11.6,
+     "p50": 12.2,
+     "max": 12.5
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 50,
+     "p50": 50,
+     "max": 50
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "raw-sync|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53977,
+   "usableMs": {
+    "n": 5,
+    "min": 9124.3,
+    "p50": 14717.2,
+    "max": 20353.1
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 12.1,
+    "p50": 12.2,
+    "max": 15.2
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 9042.8,
+    "p50": 14644.7,
+    "max": 20246.6
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20.1,
+    "max": 20.1
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 20.7
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 5,
+    "p50": 6,
+    "max": 6
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 9.6,
+     "p50": 10.4,
+     "max": 11.6
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 50,
+     "p50": 50,
+     "max": 50
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "raw-async|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53976,
+   "usableMs": {
+    "n": 5,
+    "min": 1765.7,
+    "p50": 2390.8,
+    "max": 2961.1
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 12.1,
+    "p50": 12.9,
+    "max": 17.2
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 1380.5,
+    "p50": 1700.5,
+    "max": 2040.5
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 20.3
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 21,
+    "p50": 35,
+    "max": 47
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 9.8,
+     "p50": 10,
+     "max": 16.1
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 50,
+     "p50": 50,
+     "max": 50
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "hybrid|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53984,
+   "usableMs": {
+    "n": 5,
+    "min": 1909.4,
+    "p50": 2715.7,
+    "max": 3252.9
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 9.8,
+    "p50": 10.6,
+    "max": 14.8
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 1480.6,
+    "p50": 1900.5,
+    "max": 2120.7
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 20.2
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 22,
+    "p50": 40,
+    "max": 54
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 11.9,
+     "p50": 13.7,
+     "max": 21.1
+    },
+    "jsAsyncWarmMs": {
+     "n": 5,
+     "min": 1819.3,
+     "p50": 2609.9,
+     "max": 3105.4
+    },
+    "wgpuBlockingAfterWarmMs": {
+     "n": 5,
+     "min": 17.2,
+     "p50": 17.9,
+     "max": 27.1
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 50,
+     "p50": 50,
+     "max": 50
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "js-sync|200": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53980,
+   "usableMs": {
+    "n": 5,
+    "min": 35383.3,
+    "p50": 62634.7,
+    "max": 66679.7
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 39.8,
+    "p50": 42.2,
+    "max": 42.9
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 35311.2,
+    "p50": 62560,
+    "max": 66621.5
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20.1,
+    "max": 40
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 20.6
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 5,
+    "p50": 5,
+    "max": 6
+   },
+   "extra": {},
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "js-async|200": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53973,
+   "usableMs": {
+    "n": 5,
+    "min": 8975.6,
+    "p50": 9183.9,
+    "max": 9313.5
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 38.1,
+    "p50": 41.2,
+    "max": 42
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 8182.6,
+    "p50": 8302.6,
+    "max": 8382.6
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.7,
+    "max": 40
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 27,
+    "p50": 29,
+    "max": 31
+   },
+   "extra": {
+    "asyncResolvedMs": {
+     "n": 5,
+     "min": 8972.9,
+     "p50": 9181.3,
+     "max": 9311.1
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "wgpu-sync|200": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53981,
+   "usableMs": {
+    "n": 5,
+    "min": 59520.3,
+    "p50": 59957.5,
+    "max": 69663.7
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 40.9,
+    "p50": 41.4,
+    "max": 46.6
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 59439,
+    "p50": 59879.2,
+    "max": 69562.4
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 39.9,
+    "max": 60.1
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.4,
+    "max": 20.6
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 1,
+    "p50": 1,
+    "max": 1
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 63,
+    "p50": 64,
+    "max": 73
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 4,
+    "p50": 4,
+    "max": 7
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 12.1,
+     "p50": 12.3,
+     "max": 14.4
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 200,
+     "p50": 200,
+     "max": 200
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "raw-async|200": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53981,
+   "usableMs": {
+    "n": 5,
+    "min": 8694.1,
+    "p50": 9306.9,
+    "max": 9850
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 43.4,
+    "p50": 45.5,
+    "max": 47.5
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 8002.4,
+    "p50": 8522.7,
+    "max": 8882.8
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.2,
+    "max": 40
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 1,
+    "p50": 1,
+    "max": 1
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 63,
+    "p50": 66,
+    "max": 72
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 30,
+    "p50": 35,
+    "max": 39
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 9.3,
+     "p50": 9.9,
+     "max": 10.8
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 200,
+     "p50": 200,
+     "max": 200
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "hybrid|200": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53977,
+   "usableMs": {
+    "n": 5,
+    "min": 45136.1,
+    "p50": 48592,
+    "max": 60532.9
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 36.7,
+    "p50": 40.3,
+    "max": 43.1
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 33370.8,
+    "p50": 36871.9,
+    "max": 50276.1
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.7,
+    "max": 40.1
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 1,
+    "p50": 1,
+    "max": 1
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 57,
+    "p50": 63,
+    "max": 77
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 33,
+    "p50": 34,
+    "max": 40
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 12.5,
+     "p50": 12.9,
+     "max": 14.1
+    },
+    "jsAsyncWarmMs": {
+     "n": 5,
+     "min": 9399.7,
+     "p50": 9666.7,
+     "max": 10147.6
+    },
+    "wgpuBlockingAfterWarmMs": {
+     "n": 5,
+     "min": 55.9,
+     "p50": 61.8,
+     "max": 76.5
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 200,
+     "p50": 200,
+     "max": 200
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "js-async|50|repeat1": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53982,
+   "usableMs": {
+    "n": 5,
+    "min": 2258.8,
+    "p50": 2383.8,
+    "max": 2708.2
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 11.1,
+    "p50": 12.1,
+    "max": 12.9
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 1640.6,
+    "p50": 1720.6,
+    "max": 1900.6
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.2,
+    "max": 20.7
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 32,
+    "p50": 35,
+    "max": 40
+   },
+   "extra": {
+    "asyncResolvedMs": {
+     "n": 5,
+     "min": 2256.6,
+     "p50": 2381.9,
+     "max": 2705.3
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "js-async|50|repeat2": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53982,
+   "usableMs": {
+    "n": 5,
+    "min": 1782.8,
+    "p50": 1911.3,
+    "max": 2105
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 11.4,
+    "p50": 12.6,
+    "max": 14.2
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 1420.4,
+    "p50": 1540.4,
+    "max": 1720.5
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 20.2
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 23
+   },
+   "extra": {
+    "asyncResolvedMs": {
+     "n": 5,
+     "min": 1780.1,
+     "p50": 1908.9,
+     "max": 2102.7
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "wgpu-sync|50|repeat1": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53977,
+   "usableMs": {
+    "n": 5,
+    "min": 14898.6,
+    "p50": 17952.9,
+    "max": 21707.7
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 11.3,
+    "p50": 13.9,
+    "max": 15
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 14824.7,
+    "p50": 17865.7,
+    "max": 21627
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20.2
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 20.2
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 5,
+    "p50": 5,
+    "max": 6
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 12.3,
+     "p50": 12.7,
+     "max": 14.1
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 50,
+     "p50": 50,
+     "max": 50
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "wgpu-sync|50|repeat2": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53977,
+   "usableMs": {
+    "n": 5,
+    "min": 8902.8,
+    "p50": 9319.8,
+    "max": 12487.2
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 12.4,
+    "p50": 13.2,
+    "max": 15.3
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 8822.9,
+    "p50": 9242.9,
+    "max": 12404
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20.1
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 40.1
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 5,
+    "p50": 6,
+    "max": 6
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 12,
+     "p50": 12.6,
+     "max": 17.3
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 50,
+     "p50": 50,
+     "max": 50
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "js-modules|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53982,
+   "usableMs": {
+    "n": 5,
+    "min": 615.5,
+    "p50": 713.6,
+    "max": 772.6
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 12,
+    "p50": 12.7,
+    "max": 13.4
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 560.1,
+    "p50": 680.2,
+    "max": 740.2
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20.1
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 20.3
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 4,
+    "p50": 4,
+    "max": 5
+   },
+   "extra": {},
+   "validationErrors": []
+  },
+  "js-async-paced|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53978,
+   "usableMs": {
+    "n": 5,
+    "min": 1570.7,
+    "p50": 2317.4,
+    "max": 2374.7
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 1206.6,
+    "p50": 1570.5,
+    "max": 1580
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 100,
+    "p50": 100.1,
+    "max": 160.1
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 40
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 20.7
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 41,
+    "p50": 57,
+    "max": 59
+   },
+   "extra": {},
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "js-modules|200": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53975,
+   "usableMs": {
+    "n": 5,
+    "min": 2549.7,
+    "p50": 2798.7,
+    "max": 2854.5
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 35.7,
+    "p50": 36.1,
+    "max": 36.1
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 2480.9,
+    "p50": 2740.9,
+    "max": 2800.8
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20.1
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.2,
+    "max": 20.6
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 4,
+    "p50": 4,
+    "max": 5
+   },
+   "extra": {},
+   "validationErrors": []
+  },
+  "js-async-paced|200": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53977,
+   "usableMs": {
+    "n": 5,
+    "min": 7885.6,
+    "p50": 8409,
+    "max": 8590.3
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 7193.6,
+    "p50": 7617.3,
+    "max": 7822.3
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 180,
+    "p50": 200,
+    "max": 200.1
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 60.1,
+    "p50": 79.9,
+    "max": 80
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 40
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 129,
+    "p50": 134,
+    "max": 135
+   },
+   "extra": {},
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "wgpu-sync-paced|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53973,
+   "usableMs": {
+    "n": 5,
+    "min": 14208.3,
+    "p50": 14704.4,
+    "max": 15287.1
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 13605.9,
+    "p50": 13999.5,
+    "max": 14614
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 540.1,
+    "p50": 560.1,
+    "max": 580.3
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 280.1,
+    "p50": 280.2,
+    "max": 300.1
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.2,
+    "max": 20.6
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 53,
+    "p50": 54,
+    "max": 54
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 11.7,
+     "p50": 12.5,
+     "max": 12.8
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 50,
+     "p50": 50,
+     "max": 50
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "wgpu-sync-paced|200": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53976,
+   "usableMs": {
+    "n": 5,
+    "min": 55710,
+    "p50": 56508.6,
+    "max": 56869.4
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 55143.3,
+    "p50": 55937.1,
+    "max": 56287.9
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 560,
+    "p50": 580.1,
+    "max": 620.2
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 280.1,
+    "p50": 280.1,
+    "max": 280.1
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.2,
+    "max": 20.3
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 203,
+    "p50": 203,
+    "max": 203
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 11.4,
+     "p50": 11.8,
+     "max": 12.4
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 200,
+     "p50": 200,
+     "max": 200
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "wgpu-async|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53983,
+   "usableMs": {
+    "n": 5,
+    "min": 2270.8,
+    "p50": 2280.1,
+    "max": 2394
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 15.6,
+    "p50": 18.3,
+    "max": 19.7
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 1580.6,
+    "p50": 1600.6,
+    "max": 1660.5
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.5,
+    "max": 21.2
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 34,
+    "p50": 35,
+    "max": 35
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 11.3,
+     "p50": 13.3,
+     "max": 14.1
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 50,
+     "p50": 50,
+     "max": 50
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "wgpu-async-2|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53970,
+   "usableMs": {
+    "n": 5,
+    "min": 2294.5,
+    "p50": 2331.3,
+    "max": 2444.9
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 1503.6,
+    "p50": 1540,
+    "max": 1708.6
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 80.1,
+    "p50": 100,
+    "max": 100.1
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.1,
+    "max": 20.1
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.3,
+    "max": 21.1
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 58,
+    "p50": 59,
+    "max": 60
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 12,
+     "p50": 12.4,
+     "max": 13
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 50,
+     "p50": 50,
+     "max": 50
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "js-async-2|50": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53971,
+   "usableMs": {
+    "n": 5,
+    "min": 2421.2,
+    "p50": 2454.8,
+    "max": 2625.9
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 1622,
+    "p50": 1656,
+    "max": 1853.1
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 100.1,
+    "p50": 100.2,
+    "max": 120.1
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20.1,
+    "max": 20.1
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.2,
+    "max": 21
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 58,
+    "p50": 60,
+    "max": 61
+   },
+   "extra": {},
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "wgpu-async|200": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53976,
+   "usableMs": {
+    "n": 5,
+    "min": 8684,
+    "p50": 8785.1,
+    "max": 8907.8
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 57.8,
+    "p50": 60.2,
+    "max": 63.2
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 7902.6,
+    "p50": 7942.6,
+    "max": 8122.6
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 20,
+    "p50": 20,
+    "max": 20
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.3,
+    "max": 20.6
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 1,
+    "p50": 1,
+    "max": 1
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 62,
+    "p50": 64,
+    "max": 69
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 27,
+    "p50": 27,
+    "max": 29
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 11.9,
+     "p50": 13,
+     "max": 14.3
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 200,
+     "p50": 200,
+     "max": 200
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "wgpu-async-2|200": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53973,
+   "usableMs": {
+    "n": 5,
+    "min": 9110.5,
+    "p50": 9228.4,
+    "max": 9286
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 8293.5,
+    "p50": 8403.1,
+    "max": 8467
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 199.8,
+    "p50": 240,
+    "max": 240.1
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 80,
+    "p50": 80,
+    "max": 80
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.1,
+    "p50": 20.6,
+    "max": 20.7
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 132,
+    "p50": 136,
+    "max": 137
+   },
+   "extra": {
+    "wasmReadyMs": {
+     "n": 5,
+     "min": 12.2,
+     "p50": 12.6,
+     "max": 13.4
+    },
+    "pipelineCount": {
+     "n": 5,
+     "min": 200,
+     "p50": 200,
+     "max": 200
+    }
+   },
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  },
+  "js-async-2|200": {
+   "runs": 5,
+   "shaderLines": 1518,
+   "shaderBytes": 53978,
+   "usableMs": {
+    "n": 5,
+    "min": 9096,
+    "p50": 9192.6,
+    "max": 9272.1
+   },
+   "issueMs": {
+    "n": 5,
+    "min": 8232.2,
+    "p50": 8349.9,
+    "max": 8460.7
+   },
+   "maxRafGapMs": {
+    "n": 5,
+    "min": 200.2,
+    "p50": 220.1,
+    "max": 240.2
+   },
+   "p50RafGapMs": {
+    "n": 5,
+    "min": 80,
+    "p50": 80,
+    "max": 80
+   },
+   "baselineMaxRafGapMs": {
+    "n": 5,
+    "min": 20.2,
+    "p50": 20.3,
+    "max": 20.6
+   },
+   "longTasks": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "maxLongTaskMs": {
+    "n": 5,
+    "min": 0,
+    "p50": 0,
+    "max": 0
+   },
+   "framesDuring": {
+    "n": 5,
+    "min": 134,
+    "p50": 136,
+    "max": 137
+   },
+   "extra": {},
+   "validationErrors": [
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n",
+    "[Invalid CommandBuffer] is invalid due to a previous error.\n - While calling [Queue].Submit([[Invalid CommandBuffer]])\n",
+    "Vertex buffer slot 1 required by [RenderPipeline (unlabeled)] was not set.\n - While encoding [RenderPassEncoder (unlabeled)].Draw(3, 0, 0, 0).\n - While finishing [CommandEncoder (unlabeled)].\n"
+   ]
+  }
+ },
+ "share": {
+  "steps": [
+   {
+    "s": "wgpu: Rust sees the same GPUDevice object",
+    "ok": true,
+    "d": "device_handle() === device"
+   },
+   {
+    "s": "wgpu: JS clear, Rust draws into the JS texture",
+    "ok": true,
+    "d": {
+     "before": {
+      "magenta": 921600,
+      "other": 0,
+      "corner": [
+       255,
+       0,
+       255,
+       255
+      ]
+     },
+     "after": {
+      "magenta": 593801,
+      "other": 327799,
+      "corner": [
+       255,
+       0,
+       255,
+       255
+      ]
+     },
+     "note": "magenta stays where Rust drew nothing (it loaded, did not clear); other = pixels Rust drew"
+    }
+   },
+   {
+    "s": "wgpu: JS presents the shared texture on its own canvas",
+    "ok": true,
+    "d": "copyTextureToTexture into getCurrentTexture(), no validation error raised"
+   },
+   {
+    "s": "raw: JS clear, Rust draws into the JS texture",
+    "ok": true,
+    "d": {
+     "before": {
+      "magenta": 921600,
+      "other": 0,
+      "corner": [
+       255,
+       0,
+       255,
+       255
+      ]
+     },
+     "after": {
+      "magenta": 593801,
+      "other": 327799,
+      "corner": [
+       255,
+       0,
+       255,
+       255
+      ]
+     },
+     "note": "magenta stays where Rust drew nothing (it loaded, did not clear); other = pixels Rust drew"
+    }
+   },
+   {
+    "s": "raw: JS presents the shared texture on its own canvas",
+    "ok": true,
+    "d": "copyTextureToTexture into getCurrentTexture(), no validation error raised"
+   },
+   {
+    "s": "wgpu: Rust renders to the canvas context JS had configured",
+    "ok": true,
+    "d": {
+     "corner": [
+      13,
+      18,
+      31,
+      255
+     ],
+     "centre": [
+      53,
+      83,
+      55,
+      255
+     ],
+     "note": "corner is expected near (13,18,31) = Rust clear colour"
+    }
+   }
+  ]
+ },
+ "timestamps": {
+  "adapterHasTimestampQuery": true,
+  "features": [
+   "depth32float-stencil8",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "texture-formats-tier1",
+   "texture-compression-bc",
+   "dual-source-blending",
+   "core-features-and-limits",
+   "float32-filterable",
+   "indirect-first-instance",
+   "float32-blendable",
+   "atomic-vec2u-min-max",
+   "subgroup-size-control",
+   "texture-compression-unaligned",
+   "depth-clip-control",
+   "texture-compression-bc-sliced-3d",
+   "clip-distances",
+   "shader-f16",
+   "timestamp-query",
+   "texture-formats-tier2",
+   "primitive-index",
+   "texture-component-swizzle",
+   "subgroups"
+  ],
+  "info": {
+   "vendor": "amd",
+   "architecture": "rdna-3",
+   "device": "",
+   "description": ""
+  },
+  "jsEmptyPassNs": 0,
+  "wgpuHasTimestamps": true,
+  "wgpuScenePassMs_x1": {
+   "min": 0,
+   "p50": 0,
+   "max": 0.065536,
+   "distinct": 2
+  },
+  "wgpuScenePassMs_x100": {
+   "min": 0.786432,
+   "p50": 0.786432,
+   "max": 1.507328,
+   "distinct": 5
+  },
+  "wgpuScenePassMs_x1000": {
+   "min": 8.978432,
+   "p50": 9.240576,
+   "max": 9.961472,
+   "distinct": 8
+  }
+ },
+ "timestampsDevFeatures": {
+  "adapterHasTimestampQuery": true,
+  "features": [
+   "depth32float-stencil8",
+   "rg11b10ufloat-renderable",
+   "bgra8unorm-storage",
+   "texture-formats-tier1",
+   "texture-compression-bc",
+   "dual-source-blending",
+   "core-features-and-limits",
+   "float32-filterable",
+   "indirect-first-instance",
+   "float32-blendable",
+   "atomic-vec2u-min-max",
+   "subgroup-size-control",
+   "texture-compression-unaligned",
+   "depth-clip-control",
+   "texture-compression-bc-sliced-3d",
+   "clip-distances",
+   "shader-f16",
+   "timestamp-query",
+   "texture-formats-tier2",
+   "primitive-index",
+   "texture-component-swizzle",
+   "subgroups"
+  ],
+  "info": {
+   "vendor": "amd",
+   "architecture": "rdna-3",
+   "device": "0x1586",
+   "description": "AMD Radeon(TM) 8060S Graphics"
+  },
+  "jsEmptyPassNs": 200,
+  "wgpuHasTimestamps": true,
+  "wgpuScenePassMs_x1": {
+   "min": 0.01316,
+   "p50": 0.016,
+   "max": 0.07536,
+   "distinct": 15
+  },
+  "wgpuScenePassMs_x100": {
+   "min": 0.80164,
+   "p50": 0.83044,
+   "max": 1.78504,
+   "distinct": 15
+  },
+  "wgpuScenePassMs_x1000": {
+   "min": 9.01696,
+   "p50": 9.19984,
+   "max": 9.96684,
+   "distinct": 15
+  }
+ },
+ "wgsl": {
+  "edge": [
+   {
+    "name": "variant-0",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-1",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-2",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-3",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-4",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-5",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-6",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-7",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-8",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-9",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-10",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-11",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-12",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-13",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-14",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-15",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-16",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-17",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-18",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "variant-19",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 1518
+   },
+   {
+    "name": "scene",
+    "errors": [],
+    "warnings": 0,
+    "scopeError": null,
+    "lines": 18
+   },
+   {
+    "name": "bad-syntax(expected reject)",
+    "errors": [
+     "1:10 expected ')' for function declaration"
+    ],
+    "warnings": 0,
+    "scopeError": "Error while parsing WGSL: :1:10 error: expected ')' for function declaration\nfn main( { }\n         ^\n\n\n - While calling [Device].CreateShaderModule([ShaderModuleDescriptor]).\n",
+    "lines": 1
+   },
+   {
+    "name": "bad-type(expected reject)",
+    "errors": [
+     "1:54 cannot convert value of type 'abstract-float' to type 'vec4<f32>'"
+    ],
+    "warnings": 0,
+    "scopeError": "Error while parsing WGSL: :1:54 error: cannot convert value of type 'abstract-float' to type 'vec4<f32>'\n@fragment fn fs() -> @location(0) vec4<f32> { return 1.0; }\n                                   ",
+    "lines": 1
+   }
+  ]
+ },
+ "native": {},
+ "naga": {
+  "checked": 23,
+  "nagaAccepted": 21,
+  "edgeAccepted": 21,
+  "disagreements": [],
+  "nagaMsPerShader": [
+   5.95,
+   5.72,
+   5.4,
+   5.49,
+   5.45,
+   5.35,
+   5.38,
+   5.23,
+   5.84,
+   5.7,
+   5.37,
+   5.75,
+   5.35,
+   5.37,
+   5.47,
+   5.53,
+   5.46,
+   5.12,
+   5.33,
+   5.47
+  ]
+ },
+ "nativePipelines": {
+  "dx12|50": [
+   {
+    "backend": "Dx12",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "32.0.32031.5009",
+    "n": 50,
+    "initMs": 109.4,
+    "coreMs": 4.6,
+    "offscreenFrameMs": 2.15,
+    "singleThreadTotalMs": 32550.1,
+    "perPipelineP50Ms": 655.3,
+    "perPipelineMaxMs": 811.7,
+    "threads": 8,
+    "multiThreadTotalMs": 6947.6
+   },
+   {
+    "backend": "Dx12",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "32.0.32031.5009",
+    "n": 50,
+    "initMs": 122.3,
+    "coreMs": 4.8,
+    "offscreenFrameMs": 1.57,
+    "singleThreadTotalMs": 35598.8,
+    "perPipelineP50Ms": 708,
+    "perPipelineMaxMs": 909,
+    "threads": 8,
+    "multiThreadTotalMs": 8007.9
+   },
+   {
+    "backend": "Dx12",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "32.0.32031.5009",
+    "n": 50,
+    "initMs": 98,
+    "coreMs": 5,
+    "offscreenFrameMs": 1.4,
+    "singleThreadTotalMs": 34503.5,
+    "perPipelineP50Ms": 675.6,
+    "perPipelineMaxMs": 978.6,
+    "threads": 8,
+    "multiThreadTotalMs": 6725.5
+   },
+   {
+    "backend": "Dx12",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "32.0.32031.5009",
+    "n": 50,
+    "initMs": 92.7,
+    "coreMs": 4.3,
+    "offscreenFrameMs": 1.45,
+    "singleThreadTotalMs": 34384.4,
+    "perPipelineP50Ms": 665.2,
+    "perPipelineMaxMs": 928.2,
+    "threads": 8,
+    "multiThreadTotalMs": 6518.7
+   },
+   {
+    "backend": "Dx12",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "32.0.32031.5009",
+    "n": 50,
+    "initMs": 91.3,
+    "coreMs": 4.8,
+    "offscreenFrameMs": 1.47,
+    "singleThreadTotalMs": 32790.3,
+    "perPipelineP50Ms": 667.2,
+    "perPipelineMaxMs": 805.8,
+    "threads": 8,
+    "multiThreadTotalMs": 6611.6
+   }
+  ],
+  "dx12|200": [
+   {
+    "backend": "Dx12",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "32.0.32031.5009",
+    "n": 200,
+    "initMs": 93.6,
+    "coreMs": 4.8,
+    "offscreenFrameMs": 1.54,
+    "singleThreadTotalMs": 131093,
+    "perPipelineP50Ms": 657.1,
+    "perPipelineMaxMs": 912.7,
+    "threads": 8,
+    "multiThreadTotalMs": 23937.3
+   },
+   {
+    "backend": "Dx12",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "32.0.32031.5009",
+    "n": 200,
+    "initMs": 121.2,
+    "coreMs": 4.3,
+    "offscreenFrameMs": 1.45,
+    "singleThreadTotalMs": 129042.2,
+    "perPipelineP50Ms": 648.4,
+    "perPipelineMaxMs": 950,
+    "threads": 8,
+    "multiThreadTotalMs": 24077.9
+   },
+   {
+    "backend": "Dx12",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "32.0.32031.5009",
+    "n": 200,
+    "initMs": 112.8,
+    "coreMs": 4.3,
+    "offscreenFrameMs": 1.47,
+    "singleThreadTotalMs": 129598.1,
+    "perPipelineP50Ms": 654.8,
+    "perPipelineMaxMs": 850.9,
+    "threads": 8,
+    "multiThreadTotalMs": 24141.2
+   },
+   {
+    "backend": "Dx12",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "32.0.32031.5009",
+    "n": 200,
+    "initMs": 136,
+    "coreMs": 4.3,
+    "offscreenFrameMs": 1.42,
+    "singleThreadTotalMs": 127235.7,
+    "perPipelineP50Ms": 638.1,
+    "perPipelineMaxMs": 1063.8,
+    "threads": 8,
+    "multiThreadTotalMs": 25197.1
+   },
+   {
+    "backend": "Dx12",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "32.0.32031.5009",
+    "n": 200,
+    "initMs": 117.9,
+    "coreMs": 4.7,
+    "offscreenFrameMs": 1.47,
+    "singleThreadTotalMs": 127585.9,
+    "perPipelineP50Ms": 646.2,
+    "perPipelineMaxMs": 853.8,
+    "threads": 8,
+    "multiThreadTotalMs": 24398.4
+   }
+  ],
+  "vulkan|50": [
+   {
+    "backend": "Vulkan",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "AMD proprietary driver",
+    "n": 50,
+    "initMs": 19.7,
+    "coreMs": 0.8,
+    "offscreenFrameMs": 1.63,
+    "singleThreadTotalMs": 5379.3,
+    "perPipelineP50Ms": 131.5,
+    "perPipelineMaxMs": 146,
+    "threads": 8,
+    "multiThreadTotalMs": 880.7
+   },
+   {
+    "backend": "Vulkan",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "AMD proprietary driver",
+    "n": 50,
+    "initMs": 18.7,
+    "coreMs": 0.9,
+    "offscreenFrameMs": 1.65,
+    "singleThreadTotalMs": 6399.9,
+    "perPipelineP50Ms": 127.9,
+    "perPipelineMaxMs": 139.2,
+    "threads": 8,
+    "multiThreadTotalMs": 1297.8
+   },
+   {
+    "backend": "Vulkan",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "AMD proprietary driver",
+    "n": 50,
+    "initMs": 19.2,
+    "coreMs": 0.7,
+    "offscreenFrameMs": 1.44,
+    "singleThreadTotalMs": 6422.7,
+    "perPipelineP50Ms": 127.9,
+    "perPipelineMaxMs": 142.5,
+    "threads": 8,
+    "multiThreadTotalMs": 1160.3
+   },
+   {
+    "backend": "Vulkan",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "AMD proprietary driver",
+    "n": 50,
+    "initMs": 19.3,
+    "coreMs": 0.7,
+    "offscreenFrameMs": 1.9,
+    "singleThreadTotalMs": 6381.3,
+    "perPipelineP50Ms": 127.1,
+    "perPipelineMaxMs": 134.4,
+    "threads": 8,
+    "multiThreadTotalMs": 1187
+   },
+   {
+    "backend": "Vulkan",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "AMD proprietary driver",
+    "n": 50,
+    "initMs": 19.3,
+    "coreMs": 0.6,
+    "offscreenFrameMs": 1.77,
+    "singleThreadTotalMs": 6418.1,
+    "perPipelineP50Ms": 127.6,
+    "perPipelineMaxMs": 148.6,
+    "threads": 8,
+    "multiThreadTotalMs": 1181.3
+   }
+  ],
+  "vulkan|200": [
+   {
+    "backend": "Vulkan",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "AMD proprietary driver",
+    "n": 200,
+    "initMs": 18.5,
+    "coreMs": 0.7,
+    "offscreenFrameMs": 1.56,
+    "singleThreadTotalMs": 19218.3,
+    "perPipelineP50Ms": 123.7,
+    "perPipelineMaxMs": 147.4,
+    "threads": 8,
+    "multiThreadTotalMs": 3471
+   },
+   {
+    "backend": "Vulkan",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "AMD proprietary driver",
+    "n": 200,
+    "initMs": 21.7,
+    "coreMs": 0.7,
+    "offscreenFrameMs": 1.69,
+    "singleThreadTotalMs": 19021,
+    "perPipelineP50Ms": 123,
+    "perPipelineMaxMs": 136.5,
+    "threads": 8,
+    "multiThreadTotalMs": 3250.7
+   },
+   {
+    "backend": "Vulkan",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "AMD proprietary driver",
+    "n": 200,
+    "initMs": 19.4,
+    "coreMs": 0.6,
+    "offscreenFrameMs": 1.77,
+    "singleThreadTotalMs": 19123.5,
+    "perPipelineP50Ms": 123.9,
+    "perPipelineMaxMs": 146.7,
+    "threads": 8,
+    "multiThreadTotalMs": 3243
+   },
+   {
+    "backend": "Vulkan",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "AMD proprietary driver",
+    "n": 200,
+    "initMs": 19.3,
+    "coreMs": 0.7,
+    "offscreenFrameMs": 1.87,
+    "singleThreadTotalMs": 19104.8,
+    "perPipelineP50Ms": 123.3,
+    "perPipelineMaxMs": 138.6,
+    "threads": 8,
+    "multiThreadTotalMs": 3282.7
+   },
+   {
+    "backend": "Vulkan",
+    "adapter": "AMD Radeon(TM) 8060S Graphics",
+    "driver": "AMD proprietary driver",
+    "n": 200,
+    "initMs": 18,
+    "coreMs": 0.6,
+    "offscreenFrameMs": 1.81,
+    "singleThreadTotalMs": 19119.9,
+    "perPipelineP50Ms": 123,
+    "perPipelineMaxMs": 140.7,
+    "threads": 8,
+    "multiThreadTotalMs": 3412.2
+   }
+  ]
+ },
+ "asyncCheck": {
+  "pixels": 921600,
+  "differingPixels": 0,
+  "nonBackgroundPixels": 287581,
+  "asyncErrorReturnedByFuture": "Err: [Invalid ShaderModule (unlabeled)] is invalid due to a previous error.\n - While validating vertex stage ([Invalid ShaderModule (unlabeled)], entryPoint: \"vs\").\n",
+  "errorAlsoInScope": "Error while parsing WGSL: :1:12 error: expected ')' for function declaration\nfn broken( {\n           ^\n\n:1:13 error: exp",
+  "uncaptured": []
+ }
+}
