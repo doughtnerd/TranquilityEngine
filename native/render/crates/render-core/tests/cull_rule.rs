@@ -92,15 +92,9 @@ fn band(size: &[f64; 3], planes: &[f32; 24]) -> f64 {
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|p| f64::from(p[0].abs()) + f64::from(p[1].abs()) + f64::from(p[2].abs()))
+        .map(|p| f64::from(p[0].abs().max(p[1].abs()).max(p[2].abs())))
         .fold(0.0, f64::max);
-    let offset = planes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| f64::from(p[3].abs()))
-        .fold(0.0, f64::max);
-    (normal * (size[0] + size[1] + size[2]) + offset) / f64::from(1u32 << 18)
+    normal * (size[0] + size[1] + size[2]) / f64::from(1u32 << 19) + 1e-9
 }
 
 /// Checks the rule for every row of `vectors` in `host`, after its `plan`. Returns how many rows are in at least one

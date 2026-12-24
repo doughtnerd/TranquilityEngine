@@ -11,14 +11,16 @@
 //! step is 32-bit. So each face is moved out by [`INFLATE`] times `S`, where
 //! `S = |m0|·(|cx| + ex) + |m1|·(|cy| + ey) + |m2|·(|cz| + ez) + |t|` is the size of the terms that were summed
 //! (not of the result: terms that cancel still lose their own digits). That is more than both roundings can come
-//! to, so the box written here always contains TypeScript's (the module's equality rule).
+//! to, so the box written here always contains TypeScript's, with room to spare: the frustum loop's 32-bit plane
+//! test counts on that room (the module's equality rule).
 //!
 //! **One answer in every backend:** products, sums, differences, `abs` and a bit mask; no `min` or `max`.
 
 use myco_simd::F4;
 
 /// The share of the summed terms' size each face moves out by: 2⁻²⁰, sixteen units of 32-bit rounding. The
-/// roundings here come to at most six of them, TypeScript's own to one, and the subtraction of the pad itself to one.
+/// roundings here come to at most six of them, TypeScript's own to one, and the subtraction of the pad itself to
+/// one; the frustum loop needs three more. The other five are margin.
 pub const INFLATE: f32 = 1.0 / 1_048_576.0;
 
 /// Lanes `x`, `y`, `z` kept, the pad lane cleared.

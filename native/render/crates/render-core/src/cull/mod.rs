@@ -32,19 +32,21 @@
 //! `|m0|·(|cx| + ex) + |m1|·(|cy| + ey) + |m2|·(|cz| + ez) + |t|`.
 //!
 //! - **Bounds: the core's box contains TypeScript's, and is larger by at most 2⁻¹⁹·S a face.** The 32-bit sums are
-//!   within `6u·S` of the exact value, TypeScript's rounded result within `u·S`; the core moves each face out by
-//!   `16u·S` ([`bounds::INFLATE`]), which is more than both and the rounding of that step. So
-//!   `ts_min − 2⁻¹⁹·S ≤ core_min ≤ ts_min` and `ts_max ≤ core_max ≤ ts_max + 2⁻¹⁹·S`, on every axis.
-//! - **The cull never loses a row TypeScript keeps.** The core's box contains TypeScript's, so its furthest corner is
-//!   at least as far along every plane's normal; the 32-bit `s` is within `4u·T` of the exact one, where
-//!   `T = |a·x| + |b·y| + |c·z| + |d|`; and the core's slack is `SLACK + REL·(N·g + D)`
-//!   ([`frustum::SLACK`], [`frustum::REL`] = `8u`; `g` the sum of the box's six coordinates' sizes, `N` the largest
-//!   `|a| + |b| + |c|` and `D` the largest `|d|` of the view's planes), which is at least `1e-3 + 4u·T` after its own
-//!   rounding. **Identical:** every row TypeScript keeps is kept, and every row TypeScript puts further outside a
-//!   plane than the band below is culled.
+//!   within `6u·S` of the exact value, TypeScript's rounded result within `u·S`, and the core moves each face out by
+//!   `16u·S` ([`bounds::INFLATE`]), a step that itself rounds by at most `u·S`. So each face is outside TypeScript's
+//!   by at least `7.9u·S` and at most `24.1u·S`: `ts_min − 2⁻¹⁹·S ≤ core_min ≤ ts_min` and
+//!   `ts_max ≤ core_max ≤ ts_max + 2⁻¹⁹·S`, on every axis.
+//! - **The cull never loses a row TypeScript keeps.** The test is `((a·x + b·y) + c·z) + d ≥ −SLACK` in 32 bits
+//!   ([`frustum::SLACK`], the nearest `f32` to TypeScript's 1e-3, which is above it). The three products and two sums
+//!   before `d` are within `3.01u·A` of the exact value, `A = |a|·Sx + |b|·Sy + |c|·Sz`; the last sum rounds to the
+//!   nearest, which cannot carry a number at or above `−SLACK` below it. The core's furthest corner is further
+//!   along the normal than TypeScript's by at least `7.9u·A` (the bounds, above), which is more than the `3.01u·A`.
+//!   **Identical:** every row TypeScript keeps is kept, and every row TypeScript puts further outside a plane than
+//!   the band below is culled.
 //! - **Allowed to differ, one way only:** the core may keep a row TypeScript culls when, for every plane, TypeScript's
-//!   value `s + 1e-3` is above `−δ`, with `δ = 2⁻¹⁸·(N·(Sx + Sy + Sz) + D)`: about 4 millionths of the scene's
-//!   size (4 mm a kilometre). That is conservative: such a row is drawn or tested again later, never dropped.
+//!   value `s + 1e-3` is above `−δ`, with `δ = 2⁻¹⁹·N·(Sx + Sy + Sz) + 10⁻⁹` (`N` the largest `|a|`, `|b|` or `|c|`
+//!   of the view's planes): about 2 millionths of the scene's size (2 mm a kilometre). That is conservative: such a
+//!   row is drawn or tested again later, never dropped.
 //! - **Excluded:** a NaN or an infinity in a matrix, a local box or a plane, and numbers so large or so small that a
 //!   32-bit product or sum overflows or underflows. For those nothing is promised beyond what the loops' notes say
 //!   (a NaN is outside, in both).
