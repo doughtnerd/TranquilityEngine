@@ -80,7 +80,7 @@ export function parseProofArgs(argv, root = ".") {
   if (o.station === "core" && o.frames < o.block) throw new Error("--frames (a pass of the path) must be at least --block");
   if (o.frames % o.block !== 0) throw new Error("--frames is a whole number of --block: a short last block would give one arm more of the path's end");
   o.mode = o.profile !== null ? "profile" : o.trace ? "trace" : "headline";
-  o.label ??= [o.station === "seam" ? "seam" : o.arms, o.tier, ...(o.shadows ? [o.shadows] : []), o.coreBuild, o.size].join("-");
+  o.label ??= [o.station === "seam" ? `seam-${o.arms}` : o.arms, o.tier, ...(o.shadows ? [o.shadows] : []), o.coreBuild, o.size].join("-");
   o.out = o.out ?? join(root, "test-results/render-core/p6", o.label);
   return o;
 }
@@ -96,7 +96,15 @@ export function benchArgv(o, arms = o.arms) {
   if (o.headless) args.push("--headless");
   if (o.shadows) args.push("--shadows", o.shadows);
   if (o.station === "core") args.push("--frames", String(o.frames), "--warmup", String(o.warmup), "--pairs", String(o.pairs), "--cold", String(o.cold), "--block", String(o.block), "--settle", String(o.settle), "--arms", arms);
+  // The seam station's `block`, `cold` and `arms` are not the bench runner's flags for it (they belong to --station core there):
+  // run.mjs's seam path appends them to the page's query itself (`seamQuery`).
+  else if (o.station === "seam") args.push("--frames", String(o.frames), "--warmup", String(o.warmup), "--pairs", String(o.pairs), "--settle", String(o.settle));
   return args;
+}
+
+/** The seam station's page flags the bench runner's own `parseArgs` does not take: appended to the query it builds. */
+export function seamQuery(o) {
+  return `&block=${o.block}&cold=${o.cold}&arms=${o.arms}`;
 }
 
 // --- Thread-busy time ------------------------------------------------------------------------------------------------------

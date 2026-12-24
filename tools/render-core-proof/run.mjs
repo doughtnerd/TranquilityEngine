@@ -43,6 +43,15 @@
 // The idle check (idle.mjs) refuses a busy machine (exit 3). Isolation (--isolation auto): COOP same-origin + COEP
 // require-corp from this server, falling back to none, recorded in the result, when the page can't load with it.
 //
+// SEAM STATION (check 2): --station seam runs --runs N page loads of scripts/bench/SeamStation.ts, which alternates
+// `Graphics.renderCore.cascades` off and on in balanced blocks inside the page (same options as above: --tier Low, or High
+// with --shadows cascades; --arms aa pairs off against off, the A/A run), reads the three captures of each load, writes
+// <out>/result.json (seam.mjs) and prints a line per criterion of check 2 with its number (PASS, FAIL or "not measurable yet").
+//
+//   node tools/render-core-proof/run.mjs --station seam --tier Low --size 1920x1080 --browser msedge --arms aa --runs 2
+//   node tools/render-core-proof/run.mjs --station seam --tier Low --size 1920x1080 --browser msedge
+//   node tools/render-core-proof/run.mjs --station seam --tier High --shadows cascades --size 1920x1080 --browser msedge
+//
 // Options: --runs N (5), --station core|seam, --tier NAME (High), --size WxH (1920x1080), --browser msedge|chrome|chromium
 // (msedge), --headless, --shadows vsm|cascades, --arms ab|aa, --core-build simd|scalar, --frames N (900: a pass of the
 // path), --warmup N (120), --pairs N (4: measured passes of the path a page; even, so every frame is drawn by both arms), --cold N (1: unrecorded passes
@@ -56,7 +65,8 @@ import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
 import { benchQuery, contextOptions, exportBuild, launchBrowser, parseArgs, serve, stageProject } from "../nightcity-bench/run.mjs";
 import { PROFILE_ENV, isMeasureStart, isReport, recordCpuProfile } from "../nightcity-bench/profile.mjs";
-import { ISOLATION_HEADERS, benchArgv, buildResult, parseProofArgs, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
+import { ISOLATION_HEADERS, benchArgv, buildResult, parseProofArgs, seamQuery, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
+import { buildSeamResult, criteriaLines, pictureOf, validateSeam } from "./seam.mjs";
 import { idleCheck } from "./idle.mjs";
 import { PASS_METHOD, attributePasses } from "./passProfile.mjs";
 import { validate, validateProfile } from "./schema.mjs";
@@ -65,6 +75,8 @@ import { applyScalarSwap, shippedCoreModule } from "./scalarSwap.mjs";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const PREFIX = "[render-core-proof]";
 const BENCH_PREFIX = "[nightcity-bench]";
+/** The seam station sends each capture as `[nightcity-capture] <label> <PNG data URL>` (SeamStation.ts). */
+const CAPTURE_PREFIX = "[nightcity-capture]";
 /** Chromium trace categories: the main thread's tasks and V8, the GPU process's work. */
 const TRACE_CATEGORIES = ["-*", "devtools.timeline", "disabled-by-default-devtools.timeline", "v8", "blink.user_timing", "gpu"];
 /** The isolation fallback: no report line at all after this long means the page never started. */
@@ -111,7 +123,7 @@ function coreModuleFacts(found) {
  * headline run, the main thread's busy time over the measured window (Performance.getMetrics, no profiler).
  * `extras`: `{ profile: file | null, trace: file | null, mapDirs }`.
  */
-async function runPage(o, url, { profile = null, trace = null, mapDirs = [], isolated }) {
+async function runPage(o, url, { profile = null, trace = null, mapDirs = [], isolated, lines = null }) {
   const bench = parseArgs(benchArgv(o)); // for the browser and the context's size
   const browser = await launchBrowser(bench);
   try {
@@ -127,6 +139,11 @@ async function runPage(o, url, { profile = null, trace = null, mapDirs = [], iso
       page.on("console", (msg) => {
         const text = msg.text();
         if (text.startsWith(BENCH_PREFIX)) sawLine = true;
+        // The seam path (`lines`): its own console lines (the captures) and its own end of the measured window.
+        if (lines) {
+          if (lines.onLine(text)) sawLine = true;
+          if (cdp && !endMetrics && lines.isEnd(text)) endMetrics = cdp.send("Performance.getMetrics").then((r) => r.metrics, () => null);
+        }
         if (text.startsWith(`${BENCH_PREFIX} {`)) {
           if (cdp && !endMetrics) endMetrics = cdp.send("Performance.getMetrics").then((r) => r.metrics, () => null);
           const r = JSON.parse(text.slice(BENCH_PREFIX.length + 1));
@@ -313,18 +330,117 @@ async function traced(o) {
   return 0;
 }
 
-/** The seam station: one page load, the raw report saved (the station is not implemented yet and says so). */
-async function seam(o) {
-  const { out } = prepareExport(o, "simd");
-  mkdirSync(o.out, { recursive: true });
-  const server = await serve(out, o.port, null, null, o.isolation !== "off" ? ISOLATION_HEADERS : null);
+/** Decode a PNG file to raw 8-bit colour pixels for seam.mjs's comparison (sharp, a dev dependency the repository already has). */
+async function decodePng(file) {
+  const { default: sharp } = await import("sharp");
+  const { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { width: info.width, height: info.height, channels: info.channels, data };
+}
+
+/** One seam page load: the report, the captures it sent saved as <out>/raw/run-<k>-<label>.png, and the picture numbers. */
+async function seamLoad(o, k, url, isolated) {
+  const shots = new Map();
+  const lines = {
+    onLine(text) {
+      if (!text.startsWith(`${CAPTURE_PREFIX} `)) return false;
+      const rest = text.slice(CAPTURE_PREFIX.length + 1);
+      const at = rest.indexOf(" ");
+      shots.set(rest.slice(0, at), rest.slice(at + 1));
+      return true;
+    },
+    isEnd: (text) => text === `${BENCH_PREFIX} seam: measured`,
+  };
+  const page = await runPage(o, url, { isolated, lines });
+  const images = {};
+  for (const label of ["off", "on", "off2"]) {
+    const data = shots.get(label);
+    if (!data?.startsWith("data:image/png;base64,")) {
+      images[label] = null;
+      continue;
+    }
+    const file = join(o.out, "raw", `run-${k}-${label}.png`);
+    writeFileSync(file, Buffer.from(data.split(",")[1], "base64"));
+    images[label] = await decodePng(file).catch((err) => {
+      console.warn(`${PREFIX} ${file} could not be decoded: ${err.message}`);
+      return null;
+    });
+  }
+  let picture;
   try {
-    await checkIdle(o);
-    const page = await runPage(o, pageUrl(server.url, o, o.arms), { isolated: o.isolation !== "off" });
-    writeFileSync(join(o.out, "seam-report.json"), JSON.stringify(page.report, null, 2) + "\n");
-    console.log(`${PREFIX} seam report written: ${join(o.out, "seam-report.json")}`);
+    picture = pictureOf(images);
+  } catch (err) {
+    picture = { ok: false, why: err.message, onVsOff: null, baseline: null };
+  }
+  return { page, picture };
+}
+
+/**
+ * The seam station (check 2): --runs page loads of the built player, each running SeamStation.ts's schedule (the switch
+ * `Graphics.renderCore.cascades` off and on in balanced blocks inside the page), the raw reports and the three captures of
+ * each saved under <out>/raw/, the result in <out>/result.json (seam.mjs: check 1's shape with a `seam` section), and a
+ * line a criterion on the terminal. `--arms aa` runs off against off (the A/A run: the noise floor).
+ */
+async function seam(o) {
+  const { out, coreModule } = prepareExport(o, "simd");
+  mkdirSync(join(o.out, "raw"), { recursive: true });
+  let isolated = o.isolation !== "off";
+  let fellBack = false, fallbackReason = null;
+  let server = await serve(out, o.port, null, null, isolated ? ISOLATION_HEADERS : null);
+  const runs = [];
+  let version = "unknown";
+  try {
+    for (let k = 0; k < o.runs; k++) {
+      const idle = await checkIdle(o);
+      console.log(`${PREFIX} seam load ${k + 1} / ${o.runs} (arms ${o.arms}, tier ${o.tier}${o.shadows ? `, shadows=${o.shadows}` : ""})`);
+      let loaded;
+      for (;;) {
+        try {
+          loaded = await seamLoad(o, k, `${pageUrl(server.url, o, "ab")}${seamQuery(o)}`, isolated);
+          break;
+        } catch (err) {
+          if (!(err instanceof IsolationError) || !isolated || o.isolation !== "auto" || k > 0) throw err;
+          fellBack = true;
+          fallbackReason = err.message;
+          isolated = false;
+          console.warn(`${PREFIX} cross-origin isolation broke the page (${err.message}): measuring without it`);
+          await server.close();
+          server = await serve(out, o.port, null, null, null);
+        }
+      }
+      const { page, picture } = loaded;
+      version = page.version;
+      const file = `raw/run-${k}.json`;
+      writeFileSync(join(o.out, file), JSON.stringify(page.report));
+      if (page.report.implemented === false) throw new Error(`the page ran an old seam station: ${page.report.reason}`);
+      if (page.report.software) console.warn(`${PREFIX} warning: the browser drew in SOFTWARE: these are not the GPU's numbers`);
+      if (!page.report.cascadesAtCreation) console.warn(`${PREFIX} warning: the page did not turn the cascades switch on before the World was made: the on side may be off`);
+      runs.push({ report: page.report, file, idle, busy: page.busy, picture });
+    }
   } finally {
-    await server.close();
+    await server.close().catch(() => {});
+  }
+  const result = buildSeamResult(
+    {
+      label: o.label,
+      generated: new Date().toISOString(),
+      commit: commitFacts(),
+      machine: machineFacts(),
+      browser: { name: o.browser, version, headless: o.headless },
+      options: o,
+      coreBuild: o.coreBuild,
+      coreModule: coreModuleFacts(coreModule),
+      isolation: { requested: o.isolation, fellBack, reason: fallbackReason },
+    },
+    runs,
+  );
+  const file = join(o.out, "result.json");
+  writeFileSync(file, JSON.stringify(result, null, 2) + "\n");
+  console.log(`\n${criteriaLines(result).join("\n")}\n${PREFIX} result written: ${file}`);
+  if (o.arms === "aa") console.log(`${PREFIX} A/A run: the differences above are the harness's noise floor (both sides ran with the switch off).`);
+  const problems = [...validateSeam(result)];
+  if (problems.length) {
+    console.error(`${PREFIX} the result does not fit seam.mjs:\n  ${problems.join("\n  ")}`);
+    return 1;
   }
   return 0;
 }
