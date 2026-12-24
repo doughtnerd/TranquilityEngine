@@ -12,11 +12,17 @@
 //! One frame is [`frame`], and it is one task of the worker: the surface's texture is acquired, drawn into,
 //! submitted and presented inside that one call (a browser takes a canvas's texture back when the task ends).
 //!
-//! **Where part B's packets go:** before `frame::frame_begin` in [`frame`], marked there.
+//! **Part B, the worker transport's packets (T2):** the page's packet of a frame's written rows is copied into this
+//! module's memory ([`packet_buffer`]), and the core's frame for it is three calls the worker times one by one:
+//! [`packet_begin`] (`frame_begin` with the packet's own records), [`packet_apply`] (the rows into the core's tables)
+//! and [`packet_plan`]. Once a packet has arrived, [`frame`] no longer begins a frame of its own: it draws and
+//! presents, and the core's frame is the last packet's.
 
 use std::cell::RefCell;
 
-use render_core::{frame, Capacities, Core, FrameSettings, Status};
+use render_abi::Drawable;
+use render_core::scene::packet;
+use render_core::{frame, scene, Capacities, Core, FrameSettings, Status};
 use render_device::{
     buffer_usage, shader_stage, BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc,
     BindGroupLayoutEntry, BindingResource, BindingType, BufferDesc, BufferId, ColorAttachment,
@@ -31,6 +37,8 @@ use wasm_bindgen::prelude::*;
 const SHADER: &str = include_str!("load.wgsl");
 /// The bytes of the shader's `Frame` uniform.
 const UNIFORM_BYTES: usize = 32;
+/// The drawable table's id.
+const DRAWABLE: u32 = Drawable::DESC.id;
 /// The most draws a frame's pass holds.
 const MAX_DRAWS: u32 = 4096;
 
@@ -67,6 +75,10 @@ struct Proof {
     number: u32,
     /// The pass's commands, kept so a frame allocates nothing for them.
     commands: Vec<PassCommand>,
+    /// The page's packet, copied here by the worker before the calls that read it.
+    packet: Vec<u8>,
+    /// A packet has arrived: the core's frames are the page's from now on, and [`frame`] begins none of its own.
+    packets: bool,
 }
 
 thread_local! {
@@ -196,6 +208,8 @@ pub async fn attach(device: JsValue, queue: JsValue, canvas: JsValue) -> Result<
             pipeline,
             number: 0,
             commands: Vec::new(),
+            packet: Vec::new(),
+            packets: false,
         });
     });
     Ok(name_of(format).to_owned())
@@ -259,19 +273,21 @@ pub fn frame(stamp: u32, draws: u32, iterations: u32, seconds: f64) -> Result<u3
             .desc
             .ok_or_else(|| JsValue::from_str("frame: configure was not called"))?;
 
-        // --- The core's frame begins. Part B: the worker applies the page's packet to the core's tables here,
-        // --- before `frame_begin` reads their logs (`packet_apply`; api-and-models.md section 3.7).
-        proof.number = proof.number.wrapping_add(1);
-        let settings = FrameSettings {
-            frame: proof.number,
-            time: seconds,
-            ..FrameSettings::default()
-        };
-        let begun = frame::frame_begin(&mut proof.core, &Capacities::default(), &settings);
-        if !begun.is_ok() {
-            return Err(JsValue::from_str(&format!("frame_begin: {begun:?}")));
+        // --- The core's frame. With packets (part B) it is the page's: `packet_begin`, `packet_apply` and
+        // --- `packet_plan` ran it when the packet arrived, and this call draws it. Without, it is an empty one.
+        if !proof.packets {
+            proof.number = proof.number.wrapping_add(1);
+            let settings = FrameSettings {
+                frame: proof.number,
+                time: seconds,
+                ..FrameSettings::default()
+            };
+            let begun = frame::frame_begin(&mut proof.core, &Capacities::default(), &settings);
+            if !begun.is_ok() {
+                return Err(JsValue::from_str(&format!("frame_begin: {begun:?}")));
+            }
+            frame::plan(&mut proof.core);
         }
-        frame::plan(&mut proof.core);
 
         // --- The proof's pass, where the core's own passes will be.
         let view = match proof.device.surface_acquire(proof.surface) {
@@ -354,4 +370,90 @@ pub fn frame(stamp: u32, draws: u32, iterations: u32, seconds: f64) -> Result<u3
             status => Err(JsValue::from_str(&format!("execute: {status:?}"))),
         }
     })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Part B: the worker transport's packets
+
+/// Room for a packet of `length` bytes in this module's memory: the address the worker copies the packet to. The
+/// buffer grows when a packet is longer than any before it, and is kept.
+#[wasm_bindgen]
+pub fn packet_buffer(length: u32) -> Result<u32, JsValue> {
+    with(|proof| {
+        if proof.packet.len() < length as usize {
+            proof.packet.resize(length as usize, 0);
+        }
+        Ok(proof.packet.as_mut_ptr() as u32)
+    })
+}
+
+/// The first of a packet's three calls: `frame_begin` with the page's own `Capacities` and `FrameSettings`, read
+/// from the first `length` bytes of the buffer. Answers the status' code (0: begun).
+#[wasm_bindgen]
+pub fn packet_begin(length: u32) -> Result<u32, JsValue> {
+    with(|proof| {
+        let bytes = proof
+            .packet
+            .get(..length as usize)
+            .ok_or_else(|| JsValue::from_str("packet_begin: longer than the buffer"))?;
+        let (capacities, settings) = packet::frame_records(bytes).ok_or_else(|| {
+            JsValue::from_str("packet_begin: not a packet of this layout version")
+        })?;
+        proof.packets = true;
+        proof.number = settings.frame;
+        Ok(frame::frame_begin(&mut proof.core, &capacities, &settings).code())
+    })
+}
+
+/// The second: the packet's rows into the core's tables (`packet_apply`). Answers whether the packet was applied.
+#[wasm_bindgen]
+pub fn packet_apply(length: u32) -> Result<bool, JsValue> {
+    with(|proof| {
+        let Proof { core, packet, .. } = proof;
+        let bytes = packet
+            .get(..length as usize)
+            .ok_or_else(|| JsValue::from_str("packet_apply: longer than the buffer"))?;
+        Ok(packet::apply(core, bytes))
+    })
+}
+
+/// The third: `plan`. Answers how many drawable rows the plan read as written.
+#[wasm_bindgen]
+pub fn packet_plan() -> Result<u32, JsValue> {
+    with(|proof| {
+        frame::plan(&mut proof.core);
+        Ok(proof.core.frame.scene.written(DRAWABLE).count())
+    })
+}
+
+/// A checksum of `rows` rows of the drawables' `world` column from row `first`, as the page computes it over its own
+/// table: each 32-bit word folded into a rotated, multiplied sum. 0 for rows the table does not hold.
+#[wasm_bindgen]
+pub fn world_checksum(first: u32, rows: u32) -> Result<u32, JsValue> {
+    with(|proof| {
+        let table = DRAWABLE;
+        let reserved = scene::capacity(&proof.core.scene, table);
+        let base = scene::column_ptr(&mut proof.core.scene, table, Drawable::world.index() as u32);
+        if base.is_null() || first.checked_add(rows).is_none_or(|end| end > reserved) {
+            return Ok(0);
+        }
+        // SAFETY: the rows are inside the column, whose rows are 16 `f32` on a 64-byte boundary.
+        let words = unsafe {
+            core::slice::from_raw_parts(
+                base.cast::<u32>().add(first as usize * 16),
+                rows as usize * 16,
+            )
+        };
+        let mut sum = 0u32;
+        for &word in words {
+            sum = (sum.rotate_left(5) ^ word).wrapping_mul(0x9E37_79B1);
+        }
+        Ok(sum)
+    })
+}
+
+/// What the core counted of refused rows and dropped packets (`Diagnostics.stale_writes`).
+#[wasm_bindgen]
+pub fn stale_writes() -> Result<u32, JsValue> {
+    with(|proof| Ok(scene::counts(&proof.core.scene).stale_writes))
 }

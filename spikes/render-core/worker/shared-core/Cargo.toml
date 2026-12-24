@@ -1,0 +1,27 @@
+# The worker proof's shared-memory module (spikes/render-core/worker/README.md, "Part B": transport T1 beside the
+# packets): a throwaway. The render core alone (render-core: frame_begin and plan, no device), built with the
+# atomics target feature on stable Rust and an imported shared memory, so the page writes the core's tables in place
+# and a worker's core reads them. Built as the shared-memory spike's consumer is (build.mjs). Never shipped, never
+# imported from src/.
+[package]
+name = "worker-proof-shared-core"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+render-abi = { path = "../../../../native/render/crates/render-abi" }
+render-core = { path = "../../../../native/render/crates/render-core" }
+
+# Its own workspace, so the render core's workspace does not grow a member.
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false

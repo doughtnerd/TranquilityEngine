@@ -3,8 +3,11 @@
 // page thread only says what to draw.
 //
 // One session, in order: warm-up, the display's refresh as this worker sees it, the load's calibration and its check,
-// the latency phase, then the pacing blocks. Every time kept is `performance.now()` of this worker in milliseconds
-// unless it says "absolute" (then `performance.timeOrigin` is added, so the page's clock and this one compare).
+// the latency phase, the pacing blocks, the resize and device-loss checks, then the packet phase (part B: the page
+// packs its frame's written rows, and this worker's core applies each packet). With `phases=packets` only the
+// warm-up, the refresh and the packet phase run. Every time kept is `performance.now()` of this worker in
+// milliseconds unless it says "absolute" (then `performance.timeOrigin` is added, so the page's clock and this one
+// compare).
 import init, * as proof from "./pkg/worker_proof.js";
 import { median, round3 } from "./stats.js";
 
@@ -27,14 +30,124 @@ let deepest = 0;
 let waiters = [];
 /** Called when a stamp arrives, in the latency phase that draws then. */
 let onStamp = null;
+/** The proof module's raw exports: its memory, which a packet is copied into. */
+let wasm = null;
+/** Called when the page says the packet phase is over. */
+let onPacketsEnd = null;
+let packetsApplied = 0;
+
+/**
+ * A packet from the page (part B): the core's frame for it, timed step by step. The packet is copied into the
+ * module's memory, the core begins the frame the packet's own records describe, takes the packet's rows, and plans.
+ * Packets are handled as they arrive and in the order they arrive, one whole frame of the core each: none is dropped
+ * for a newer one. The buffer goes back to the page with the times, to be used again.
+ */
+function applyPacket(message) {
+  const t0 = performance.now();
+  const at = proof.packet_buffer(message.length);
+  new Uint8Array(wasm.memory.buffer, at, message.length).set(new Uint8Array(message.buffer, 0, message.length));
+  const t1 = performance.now();
+  const begun = proof.packet_begin(message.length);
+  const t2 = performance.now();
+  const applied = proof.packet_apply(message.length);
+  const t3 = performance.now();
+  const written = proof.packet_plan();
+  const t4 = performance.now();
+  packetsApplied++;
+  // the frame the next draw presents is this packet's: its stamp is the one drawn into the picture
+  latest = { id: message.id, t: message.t };
+  const reply = { type: "applied", id: message.id, buffer: message.buffer, begun, applied: begun === 0 && applied, written, copyMs: t1 - t0, beginMs: t2 - t1, applyMs: t3 - t2, planMs: t4 - t3 };
+  if (message.check) {
+    // rows 1 to `check` of the drawables' `world`, as this core holds them now
+    reply.checksum = proof.world_checksum(1, message.check) >>> 0;
+    reply.stale = proof.stale_writes();
+  }
+  self.postMessage(reply, [message.buffer]);
+}
+
+/** Transport T1 beside the packets: the render core alone on a shared memory (shared-core/), which the page writes. */
+let shared = null;
+let sharedFrames = 0;
+
+function beginShared() {
+  shared.frame++;
+  new DataView(shared.memory.buffer).setUint32(shared.frameAt, shared.frame, true);
+  const status = shared.core.frame_begin();
+  if (status !== 0) throw new Error(`the shared core's frame_begin answered ${status}`);
+}
+
+/**
+ * Makes the shared memory and the core on it, begins its first frame with the page's two records, takes the handles
+ * of `rows` drawables, and sends the page the memory and where the drawables' columns and log are in it.
+ */
+async function startShared(message) {
+  const memory = new WebAssembly.Memory({ initial: 256, maximum: 16384, shared: true });
+  const { instance } = await WebAssembly.instantiateStreaming(fetch(new URL("./core/shared_core.wasm", import.meta.url)), { env: { memory } });
+  const core = instance.exports;
+  if (core.init() !== 0) throw new Error("the shared core's init was refused");
+  const args = core.args_ptr();
+  new Uint8Array(memory.buffer, args, message.capacities.length).set(message.capacities);
+  new Uint8Array(memory.buffer, args + 128, message.settings.length).set(message.settings);
+  shared = { core, memory, frameAt: args + 128 + message.frameAt, frame: 0 };
+  beginShared();
+  const got = core.table_alloc_batch(message.table, message.rows, core.arena_ptr());
+  const handles = new Uint32Array(memory.buffer, core.arena_ptr(), got).slice();
+  self.postMessage({
+    type: "t1Ready",
+    memory,
+    abiVersion: core.abi_version() >>> 0,
+    ptr: Array.from({ length: message.columns }, (_, column) => core.table_column_ptr(message.table, column)),
+    capacity: core.table_capacity(message.table),
+    log: core.log_ptr(message.table),
+    handles,
+  });
+}
+
+/**
+ * A frame the page wrote in place (T1): `plan` reads the rows, then the next frame begins, so that the page's next
+ * writes fall between a `frame_begin` and a `plan` as they do on one thread. The page waits for this answer.
+ */
+function sharedFrame(message) {
+  const t0 = performance.now();
+  const written = shared.core.plan();
+  const t1 = performance.now();
+  const reply = { type: "applied", id: message.id, applied: true, written, copyMs: 0, applyMs: 0, planMs: t1 - t0 };
+  if (message.check) {
+    reply.checksum = shared.core.world_checksum(1, message.check) >>> 0;
+    reply.stale = shared.core.stale_writes();
+  }
+  const t2 = performance.now();
+  beginShared();
+  reply.beginMs = performance.now() - t2;
+  sharedFrames++;
+  latest = { id: message.id, t: message.t };
+  self.postMessage(reply);
+}
 
 self.onmessage = (event) => {
   const message = event.data;
   if (message.type === "stamp") {
-    // Part B: the page's packet of changed rows arrives here, with the frame it belongs to. The newest stamp replaces
-    // an unread one; packets must not be dropped that way, they queue until the next frame applies them in order.
+    // The newest stamp replaces an unread one. A packet is not dropped that way (`applyPacket`).
     latest = message;
     onStamp?.();
+  } else if (message.type === "packet") {
+    try {
+      applyPacket(message);
+    } catch (error) {
+      self.postMessage({ type: "error", error: `a packet failed in the worker: ${String(error?.stack ?? error)}` });
+    }
+  } else if (message.type === "t1Start") {
+    startShared(message).catch((error) => self.postMessage({ type: "t1Ready", error: `the shared core did not start: ${String(error?.stack ?? error)}` }));
+  } else if (message.type === "t1") {
+    try {
+      sharedFrame(message);
+    } catch (error) {
+      self.postMessage({ type: "error", error: `a shared frame failed in the worker: ${String(error?.stack ?? error)}` });
+    }
+  } else if (message.type === "t1End") {
+    shared = null;
+  } else if (message.type === "packetsEnd") {
+    onPacketsEnd?.();
   } else if (message.type === "resize") {
     resizeTo = { width: message.width, height: message.height };
   } else if (message.type === "start") {
@@ -278,7 +391,7 @@ async function run({ canvas, width, height, params }) {
   const say = (text) => self.postMessage({ type: "progress", text });
   if (typeof self.requestAnimationFrame !== "function") throw new Error("this worker has no requestAnimationFrame");
   if (!navigator.gpu) throw new Error("this worker has no navigator.gpu");
-  await init();
+  wasm = await init();
 
   const { adapter, timestamps, format } = await attach(canvas, width, height);
   let lost = null;
@@ -300,6 +413,37 @@ async function run({ canvas, width, height, params }) {
   await drained();
   const tickDeltas = ticks.slice(1).map((tick, i) => tick - ticks[i]);
   const refreshMs = median(tickDeltas);
+
+  /**
+   * The packet phase (part B): the page drives it, and this worker applies each packet as it arrives (`applyPacket`)
+   * while it draws and presents a light frame at every animation frame, as a worker that renders does. Ends when the
+   * page says so.
+   */
+  const packetPhase = async () => {
+    say("packet phase");
+    let over = false;
+    onPacketsEnd = () => (over = true);
+    packetsApplied = 0;
+    sharedFrames = 0;
+    let drawn = 0;
+    self.postMessage({ type: "phase", phase: "packets", on: true });
+    while (!over) {
+      const tick = await nextTick();
+      if (inFlight < 2) {
+        draw(tick, light);
+        drawn++;
+      }
+    }
+    onPacketsEnd = null;
+    await drained();
+    return { packets: packetsApplied, sharedFrames, framesDrawn: drawn, staleWrites: proof.stale_writes() };
+  };
+  const adapterInfo = { vendor: adapter.info?.vendor ?? "", architecture: adapter.info?.architecture ?? "", device: adapter.info?.device ?? "", description: adapter.info?.description ?? "" };
+  if (params.phases === "packets") {
+    const packets = await packetPhase();
+    if (lost) throw new Error(`the device was lost: ${lost}`);
+    return { checks: {}, abiVersion: proof.abi_version() >>> 0, format, adapter: adapterInfo, timestampQuery: timestamps, crossOriginIsolated: self.crossOriginIsolated, surface: { width, height }, refreshMs: round3(refreshMs), tickDeltas: tickDeltas.map(round3), load: null, latency: {}, blocks: [], resizes, gpuErrors, packets };
+  }
 
   // Latency, with a light load: how old the page's newest stamp is when the worker starts the frame that draws it.
   // The page reads the canvas back meanwhile. Twice: a frame every animation frame of the worker (what the blocks
@@ -385,11 +529,14 @@ async function run({ canvas, width, height, params }) {
   device.addEventListener("uncapturederror", onGpuError);
   checks.reattached = { width, height, frameOnTheLostDevice: refusal, ...presented(await readFrames("reattached", 60, light)) };
 
+  // The packets last, on the core the replacement device came with.
+  const packets = params.packetFrames > 0 ? await packetPhase() : null;
+
   return {
     checks,
     abiVersion: proof.abi_version() >>> 0,
     format,
-    adapter: { vendor: adapter.info?.vendor ?? "", architecture: adapter.info?.architecture ?? "", device: adapter.info?.device ?? "", description: adapter.info?.description ?? "" },
+    adapter: adapterInfo,
     timestampQuery: timestamps,
     crossOriginIsolated: self.crossOriginIsolated,
     surface: { width, height },
@@ -417,5 +564,6 @@ async function run({ canvas, width, height, params }) {
     blocks,
     resizes,
     gpuErrors,
+    packets,
   };
 }

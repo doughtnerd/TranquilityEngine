@@ -1,4 +1,4 @@
-# Worker proof (render core proof stage, task P8, part A)
+# Worker proof (render core proof stage, task P8, parts A and B)
 
 A throwaway page that runs the render core's frame **in a worker, on a surface of its own**: the page transfers its
 canvas to a worker; the worker makes the GPU device, hands it to the core, and every frame runs the core's
@@ -6,8 +6,12 @@ canvas to a worker; the worker makes the GPU device, hands it to the core, and e
 
 It answers the third check of the proof stage (plan section 3, "P8"): can the core present from a worker under
 Tauri's WebView2, with at most one frame of added latency, cross-origin isolated; and what does frame pacing buy
-(ADR 0828). Part B (the page's packets of changed rows, and their cost) is a separate task; where it plugs in is
-marked below.
+(ADR 0828). That is part A, and everything down to "Part B" below is about it.
+
+**Part B** is the rest of the check: the worker transport's packets (T2). The page packs the rows it wrote in a frame
+into one packet, the core in the worker applies it to its own tables, and the page's cost of that packet is measured
+(the acceptance: at most 0.3 ms at 10,000 changed rows a frame), with the same rows through shared memory (T1) beside
+it. It has its own section, "Part B: the worker transport's packets", after part A's.
 
 ## Result
 
@@ -79,12 +83,12 @@ set from.
 ### Who does what
 
 - **The page** (`web/page.js`) transfers the canvas (`transferControlToOffscreen`) and, every animation frame, posts
-  a **stamp** to the worker: a frame id and the time. It never touches the GPU. *Part B: the frame's packet of changed
-  rows is posted with the stamp, at the line marked in `page.js`.*
+  a **stamp** to the worker: a frame id and the time. It never touches the GPU. *In part B's packet phase the stamp
+  travels with the frame's packet of changed rows (`web/packets.js`).*
 - **The worker** (`web/worker.js`) makes the `GPUDevice` on its own `navigator.gpu`, gives it and the canvas to the
   proof's module, and runs the frames. It keeps the newest stamp (a newer one replaces an unread one) and draws its id
-  into the picture. *Part B: the packet arrives in the same `onmessage` branch, and is applied in the module's
-  `frame`, before `frame_begin`, at the line marked in `proof/src/lib.rs`.*
+  into the picture. *In part B's packet phase a packet is a whole frame of the core, handled when it arrives
+  (`applyPacket`): the module's `packet_begin`, `packet_apply` and `packet_plan`; `frame` then only draws.*
 - **The proof's module** (`proof/`, a crate of its own) holds a `render_core::Core` and the product's backend
   (`render_wgpu::WgpuDevice`, attached with the canvas). One frame is one call, one task of the worker:
   `frame::frame_begin`, `frame::plan`, then a pass with the GPU load drawn through the device interface into the
@@ -415,7 +419,7 @@ full tables.
 - **Loss with frames in flight, and a surface lost on its own.** The device is destroyed between frames. `SurfaceLost`
   and `SurfaceOutdated` never came back from a real browser here; the module's answer to them (configure again) ran
   only in the null backend's tests.
-- **The packets (part B)**, and anything about the scene tables.
+- **The packets**: part B, below.
 
 ## Where the design did not fit
 
@@ -463,14 +467,16 @@ node spikes/render-core/worker/run.mjs --browser msedge   # 5 runs in Edge
 node spikes/render-core/worker/run.mjs --report           # the tables again, from results/
 ```
 
-About 100 s a run (the set-up phases, 60 s of blocks, the checks, the launch), so about 9 minutes for five; the
+About 100 s a run (the set-up phases, 60 s of blocks, the checks, the launch), so about 9 minutes for five; part B's
+packet phase, which is now the last phase of every run, adds about 30 s a run (`--packets 0` leaves it out). The
 first Tauri build adds the shell's compile (a minute and a half here with the dependencies already downloaded;
 4.1 GB in `src-tauri/target`, which this task deleted from its worktree when it was done) and later ones a few
 seconds.
 
 - `--runs N` (5), `--mode paced|unpaced|both|all` (both; `all` adds "eager"), `--load X` (1.5 refresh periods),
   `--blocks N` (3 a mode), `--block-seconds S` (10), `--in-flight N` (2), `--skip-build`, `--allow-busy`,
-  `--no-idle-check`, `--idle-warn X`, `--idle-refuse X`, `--port N`, `--debug-port N`.
+  `--no-idle-check`, `--idle-warn X`, `--idle-refuse X`, `--port N`, `--debug-port N`; and part B's `--packets N`,
+  `--packet-rows A,B,C` and `--only-packets` ("Run it (part B)" below).
 - One result file a run in `results/` (`<host>-<time>-run<N>.json`, raw per-frame times included), then the tables on
   the console. The files of the runs reported above are committed.
 - Both hosts are started with `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding` and
@@ -482,4 +488,301 @@ seconds.
 - The page's parameters are in the head of `web/page.js`.
 
 Files: `proof/` (the module: `src/lib.rs`, `src/load.wgsl`), `web/` (`index.html`, `page.js`, `worker.js`,
-`stats.js`), `build.mjs` (makes `dist/`, not committed), `run.mjs`, `results/`.
+`stats.js`, and part B's `packets.js`), `shared-core/` (part B), `build.mjs` (makes `dist/`, not committed),
+`run.mjs`, `results/`.
+
+## Part B: the worker transport's packets (T2), and T1 beside them
+
+### Result (part B)
+
+**2026-12-24, on the reference machine** (as part A: Radeon 8060S, Windows 11, a 50 Hz display, WebView2 and Edge
+159), five runs in each host, 600 measured frames a configuration after 30 of warm-up: 3,000 frames a number.
+
+**Every number here is under load, not a timing.** Two other tasks were compiling on the machine while these ran:
+the idle check read 0.35 to 8.5 busy cores before the runs under Tauri and 1.1 to 5.3 before the runs in Edge
+(1.0 is its warning line), and a reading before a run says little about the two minutes after it. They are
+functional checks and a first reading; the commands for the idle rerun are in "Run it (part B)".
+
+- **The transport works, in both hosts.** The page's core (the product module) packs, the worker's core applies and
+  plans. In every one of 3,950 checked frames the worker's checksum of `world` equalled the page's; every packet was
+  applied (31,750), every plan read exactly the rows the page wrote, no write was refused on either side, and the
+  page never had to skip a frame for the worker. The worker went on presenting at the display's rate.
+- **The page's cost of a 10,000-row packet: 0.145 ms at the median in both hosts** (`packet_pack` 0.08, the copy out
+  of the module's memory 0.02, the `postMessage` 0.035 to 0.04), for 710,664 bytes. **0.3 ms holds at the median with
+  half to spare; it did not hold at p99 on this busy machine:** 0.39 ms under Tauri and 0.47 ms in Edge (longest
+  0.72 and 0.60), with 4.6 % of the frames under Tauri over 0.3 ms. Run by run under Tauri the median was 0.14 to
+  0.15 ms and p99 0.29 to 0.58 ms. Whether p99 holds is the idle rerun's to say; the median leaves room for it.
+- **Where the time goes:** the pack is about 60 % of the packet's cost (a gather of 64 bytes a row, 8 ns a row), the
+  post a quarter (it does not grow with the packet: 0.035 to 0.05 ms from 72 KB to 7.1 MB), the copy the rest. At
+  100,000 rows the packet costs 0.72 to 0.73 ms (7.1 MB); at 1,000 rows 0.07 ms, most of it the post.
+- **The writes cost more than the packet.** 10,000 matrices through the generated views are 0.185 ms at the median
+  (0.36 to 0.45 ms in a shuffled order), in either transport. Writes and packet together are 0.33 ms at 10,000 rows.
+- **The worker's side** of a 10,000-row packet: 0.025 ms to copy it in, 0.04 ms `frame_begin`, **0.11 ms
+  `packet_apply`**, 0.035 ms `plan` (the proof's plan has nothing to cull).
+- **T1 beside it** (the same loop into a core on a shared memory, cross-origin isolated, both hosts): the page's
+  cost is the writes and the post of the stamp, 0.205 to 0.21 ms at 10,000 rows against T2's 0.33. **What T1 saves
+  the page is the packet: 0.12 to 0.13 ms a frame at 10,000 rows**, and on the worker the apply (0.11 ms) and the
+  copy. Writing into a shared memory costs what writing into the page's own does. T1 here is the core alone and a
+  handoff by message; see "What part B does not prove".
+
+### Method (part B)
+
+**What it asks.** The design's worker transport T2: the page thread writes its rows into a core of its own and sends
+the worker one packet a frame; the worker's core applies it and plans. The acceptance is the page's cost of that
+packet: at most 0.3 ms at 10,000 changed rows a frame.
+
+**The page** (`web/packets.js`) holds an instance of the **product's render module** as it is committed
+(`src/engine/render/core/wasm/`, copied into `dist/core/` with the generated layouts), not a proof module. It calls
+`core_init`, and every frame `frame_begin` with capacities for the largest row count (drawables, `log_rows` and an
+arena of the size `packet_pack`'s rule gives). It fills the table first, 4,096 created rows a frame, each frame's
+packet applied before the next. Then, for each configuration, 30 frames of warm-up and N measured frames, one in
+each animation frame of the page:
+
+1. `frame_begin` on the page's core (timed, reported apart: any transport has it).
+2. **The writes** (timed): N drawables' world matrices through the generated views (`makeViews`), with the loop of
+   the product's `MeshWriter.setWorld` copied into the page: the handle's generation check, 16 floats, the dirty byte
+   (`TRANSFORM`), the log. The values change every frame; computing them is outside the timed part.
+3. **`packet_pack`** (timed) into the page core's frame arena.
+4. **The copy** (timed) of the packet's bytes out of the module's memory into an `ArrayBuffer`.
+5. **The `postMessage`** (timed) of that buffer, transferred, with the frame's stamp (id and time).
+
+"The page's cost of a packet" in the tables is 3 + 4 + 5, summed frame by frame. Times are `performance.now()`
+differences; in these hosts, cross-origin isolated, the clock steps 5 microseconds.
+
+**Buffers.** A WebAssembly memory cannot be transferred, so the packet is copied once into a buffer the page owns.
+The buffers are pooled: the worker sends each back (transferred) with its answer, and the page takes one from the
+pool for the next packet, making a new one only when the pool is empty or its buffer is too short. A session here
+made two (the first, and a longer one for the 100,000-row packets), because the worker answered every packet before
+the page's next frame. The page lets the worker hold three unanswered packets and then skips an animation frame
+(counted: "page frames skipped").
+
+**The worker** (`web/worker.js`, `applyPacket`) handles a packet when it arrives, each a whole frame of its core, in
+four timed steps: the copy into the proof module's memory, `frame_begin` with the packet's own `Capacities` and
+`FrameSettings`, `packet_apply`, `plan`. It answers with the times, how many drawable rows its plan read as written,
+and for every eighth frame a checksum of rows 1 to N of its `world` column. Meanwhile it goes on presenting: a light
+frame at every animation frame, with the newest packet's stamp drawn in it. Once a packet has arrived the proof
+module's `frame` begins no frame of its own.
+
+**The checks.** The page computes the same checksum over its own `world` right after its writes and compares
+(the matrices change every frame, so a packet that was not applied, or was applied to other rows, does not match).
+Every frame the plan's count of written rows must be N, every packet must be applied, and neither side may count a
+stale write.
+
+**Configurations.** 1,000, 10,000 and 100,000 rows a frame, in ascending row order, group `TRANSFORM`; and beside
+the 10,000: the rows in a fixed shuffled order (the cache-unfriendly case), and with `flags` written too (groups
+`TRANSFORM` and `FLAGS`, so the packet carries a second column). Every row of a frame has the same mask, which is the
+packer's one-section path.
+
+**T1 as measured.** Where the page is cross-origin isolated, the same configurations run again with no packet: the
+worker makes a shared `WebAssembly.Memory`, instantiates **the render core alone** on it (`shared-core/`: `frame_begin`
+and `plan`, no device, no `wasm-bindgen`), takes the handles, and sends the page the memory and the addresses of the
+drawables' columns and log. The page writes through the same loop, now into views of the shared memory, and posts
+the frame's stamp; the worker runs `plan`, then the next `frame_begin`, and answers with the same checks. The page
+writes a frame only when the worker has answered the one before, so that its writes fall between a `frame_begin` and
+a `plan` as on one thread. That handoff by message is the proof's, not the design's (see below).
+
+### Results (part B)
+
+The runner's tables (`run.mjs --report`), every run's frames of a configuration pooled; times in milliseconds. The
+result files are in `results/`. The whole proof (part A's phases, then the packet phase in its short form) also
+ran once in each host after the change, without a failure: sessions `tauri-2026-12-24T11-20-36` and
+`msedge-2026-12-24T11-24-39`.
+
+#### Under Tauri's WebView2: five runs, 600 measured frames a configuration (session `tauri-2026-12-24T11-27-02`)
+
+**T2, the packets: 5 runs pooled.**
+
+| run | isolated | refresh ms | packets | frames the worker drew | buffers made | stale writes (worker) | busy cores |        engine |
+| --- | -------: | ---------: | ------: | ---------------------: | -----------: | --------------------: | ---------: | ------------: |
+| 1   |     true |      20.01 |    3175 |                   6328 |            2 |                     0 |       8.53 | Edg/159.0.0.0 |
+| 2   |     true |      20.00 |    3175 |                   6328 |            2 |                     0 |       0.36 | Edg/159.0.0.0 |
+| 3   |     true |      20.00 |    3175 |                   6327 |            2 |                     0 |       2.12 | Edg/159.0.0.0 |
+| 4   |     true |      20.00 |    3175 |                   6327 |            2 |                     0 |       0.35 | Edg/159.0.0.0 |
+| 5   |     true |      20.00 |    3175 |                   6327 |            2 |                     0 |       0.42 | Edg/159.0.0.0 |
+
+The page's cost of a packet (ms): `packet_pack`, the copy out of the module's memory, the `postMessage`; and their sum, frame by frame, which is what the acceptance of 0.3 ms at 10,000 rows is about. The writes are beside it: they are the same in any transport.
+
+| rows a frame |     order |          groups | frames |   bytes | pack p50 |   p99 |   max | copy p50 |   p99 |   max | post p50 |   p99 |   max | packet p50 |   p99 |   max | writes p50 |   p99 |   max | writes + packet p50 |   p99 |   max |
+| ------------ | --------: | --------------: | -----: | ------: | -------: | ----: | ----: | -------: | ----: | ----: | -------: | ----: | ----: | ---------: | ----: | ----: | ---------: | ----: | ----: | ------------------: | ----: | ----: |
+| 1000         | ascending |       TRANSFORM |   3000 |   71664 |    0.015 | 0.050 | 0.455 |    0.005 | 0.025 | 0.380 |    0.040 | 0.170 | 0.500 |      0.065 | 0.240 | 0.535 |      0.025 | 0.065 | 0.475 |               0.090 | 0.285 | 0.560 |
+| 10000        | ascending |       TRANSFORM |   3000 |  710664 |    0.085 | 0.195 | 0.640 |    0.020 | 0.075 | 0.305 |    0.035 | 0.135 | 0.295 |      0.145 | 0.390 | 0.720 |      0.185 | 0.270 | 0.650 |               0.335 | 0.700 | 0.910 |
+| 100000       | ascending |       TRANSFORM |   3000 | 7100664 |    0.495 | 1.010 | 1.555 |    0.180 | 0.600 | 0.960 |    0.050 | 0.080 | 0.170 |      0.730 | 1.565 | 2.395 |      1.385 | 1.975 | 2.440 |               2.115 | 3.215 | 3.805 |
+| 10000        |  shuffled |       TRANSFORM |   3000 |  710664 |    0.085 | 0.405 | 0.575 |    0.020 | 0.070 | 0.135 |    0.035 | 0.105 | 0.405 |      0.140 | 0.490 | 0.660 |      0.360 | 1.355 | 1.560 |               0.515 | 1.650 | 1.910 |
+| 10000        | ascending | TRANSFORM+FLAGS |   3000 |  900664 |    0.120 | 0.265 | 0.610 |    0.025 | 0.085 | 0.220 |    0.040 | 0.115 | 0.315 |      0.190 | 0.440 | 0.715 |      0.205 | 0.315 | 0.650 |               0.390 | 0.710 | 1.040 |
+
+The worker's side of the same packets (ms): the copy into its module's memory, `frame_begin` with the packet's records, `packet_apply`, `plan`; and the page's own `frame_begin`:
+
+| rows a frame |     order |          groups | copy in p50 |   p99 |   max | frame_begin p50 |   p99 |   max | apply p50 |   p99 |   max | plan p50 |   p99 |   max | page frame_begin p50 |   p99 |   max |
+| ------------ | --------: | --------------: | ----------: | ----: | ----: | --------------: | ----: | ----: | --------: | ----: | ----: | -------: | ----: | ----: | -------------------: | ----: | ----: |
+| 1000         | ascending |       TRANSFORM |       0.010 | 0.040 | 0.195 |           0.010 | 0.055 | 0.180 |     0.015 | 0.055 | 0.255 |    0.010 | 0.045 | 0.925 |                0.015 | 0.055 | 0.140 |
+| 10000        | ascending |       TRANSFORM |       0.025 | 0.095 | 0.335 |           0.040 | 0.410 | 0.505 |     0.110 | 0.160 | 0.240 |    0.035 | 0.060 | 0.220 |                0.010 | 0.045 | 0.715 |
+| 100000       | ascending |       TRANSFORM |       0.265 | 0.385 | 1.105 |           0.390 | 0.520 | 1.095 |     0.870 | 1.340 | 1.535 |    0.200 | 0.325 | 0.495 |                0.015 | 0.040 | 0.140 |
+| 10000        |  shuffled |       TRANSFORM |       0.025 | 0.075 | 0.170 |           0.135 | 0.535 | 0.695 |     0.120 | 0.240 | 0.380 |    0.035 | 0.070 | 0.145 |                0.010 | 0.040 | 0.395 |
+| 10000        | ascending | TRANSFORM+FLAGS |       0.030 | 0.090 | 0.210 |           0.040 | 0.340 | 0.455 |     0.135 | 0.210 | 0.330 |    0.035 | 0.065 | 0.135 |                0.010 | 0.040 | 0.525 |
+
+Checks: frames whose `world` checksum the worker returned and that matched the page's; packets not applied; frames in which the worker's plan read another number of rows than the page wrote; writes refused for a stale handle; animation frames the page skipped because the worker held 3 unanswered packets; whether a configuration's packets were all the same length:
+
+| rows a frame |     order |          groups | checked | matched | not applied | other row count | stale (page) | stale (worker) | page frames skipped | same length |
+| ------------ | --------: | --------------: | ------: | ------: | ----------: | --------------: | -----------: | -------------: | ------------------: | ----------: |
+| 1000         | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |        true |
+| 10000        | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |        true |
+| 100000       | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |        true |
+| 10000        |  shuffled |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |        true |
+| 10000        | ascending | TRANSFORM+FLAGS |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |        true |
+
+**T1 beside it: the same rows written in place in a core on a shared memory.**
+
+The page's cost (ms) is the writes and the post of the frame's stamp: there is no packet. The worker's is `plan` and the next `frame_begin`. The page wrote a frame only when the worker had answered the one before (README, "T1 as measured"); the last column counts the animation frames it skipped for that.
+
+| rows a frame |     order |          groups | frames | writes p50 |   p99 |   max | post p50 |   p99 |   max | writes + post p50 |   p99 |   max | worker plan p50 |   p99 |   max | worker frame_begin p50 |   p99 |   max |
+| ------------ | --------: | --------------: | -----: | ---------: | ----: | ----: | -------: | ----: | ----: | ----------------: | ----: | ----: | --------------: | ----: | ----: | ---------------------: | ----: | ----: |
+| 1000         | ascending |       TRANSFORM |   3000 |      0.025 | 0.045 | 0.185 |    0.020 | 0.075 | 0.475 |             0.045 | 0.115 | 0.510 |           0.010 | 0.030 | 0.190 |                  0.010 | 0.045 | 0.185 |
+| 10000        | ascending |       TRANSFORM |   3000 |      0.185 | 0.260 | 0.545 |    0.020 | 0.085 | 0.285 |             0.205 | 0.300 | 0.565 |           0.040 | 0.100 | 0.310 |                  0.030 | 0.310 | 0.670 |
+| 100000       | ascending |       TRANSFORM |   3000 |      1.400 | 1.970 | 3.095 |    0.025 | 0.065 | 0.210 |             1.420 | 2.000 | 3.120 |           0.210 | 0.435 | 0.815 |                  0.240 | 0.560 | 1.075 |
+| 10000        |  shuffled |       TRANSFORM |   3000 |      0.345 | 1.350 | 1.505 |    0.020 | 0.110 | 0.305 |             0.370 | 1.410 | 1.555 |           0.040 | 0.075 | 0.340 |                  0.085 | 0.265 | 0.500 |
+| 10000        | ascending | TRANSFORM+FLAGS |   3000 |      0.200 | 0.295 | 0.660 |    0.020 | 0.080 | 0.335 |             0.220 | 0.345 | 0.690 |           0.035 | 0.085 | 0.360 |                  0.030 | 0.310 | 0.470 |
+
+| rows a frame |     order |          groups | checked | matched | not applied | other row count | stale (page) | stale (worker) | page frames skipped |
+| ------------ | --------: | --------------: | ------: | ------: | ----------: | --------------: | -----------: | -------------: | ------------------: |
+| 1000         | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |
+| 10000        | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |
+| 100000       | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |
+| 10000        |  shuffled |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |
+| 10000        | ascending | TRANSFORM+FLAGS |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |
+
+#### In Edge: five runs, 600 measured frames a configuration (session `msedge-2026-12-24T11-39-06`)
+
+**T2, the packets: 5 runs pooled.**
+
+| run | isolated | refresh ms | packets | frames the worker drew | buffers made | stale writes (worker) | busy cores |        engine |
+| --- | -------: | ---------: | ------: | ---------------------: | -----------: | --------------------: | ---------: | ------------: |
+| 1   |     true |      20.00 |    3175 |                   6327 |            2 |                     0 |       1.12 | Edg/159.0.0.0 |
+| 2   |     true |      20.00 |    3175 |                   6327 |            2 |                     0 |       4.48 | Edg/159.0.0.0 |
+| 3   |     true |      20.01 |    3175 |                   6327 |            2 |                     0 |       2.19 | Edg/159.0.0.0 |
+| 4   |     true |      20.00 |    3175 |                   6327 |            2 |                     0 |       5.27 | Edg/159.0.0.0 |
+| 5   |     true |      20.00 |    3175 |                   6327 |            2 |                     0 |       2.36 | Edg/159.0.0.0 |
+
+The page's cost of a packet (ms): `packet_pack`, the copy out of the module's memory, the `postMessage`; and their sum, frame by frame, which is what the acceptance of 0.3 ms at 10,000 rows is about. The writes are beside it: they are the same in any transport.
+
+| rows a frame |     order |          groups | frames |   bytes | pack p50 |   p99 |   max | copy p50 |   p99 |   max | post p50 |   p99 |   max | packet p50 |   p99 |   max | writes p50 |   p99 |   max | writes + packet p50 |   p99 |   max |
+| ------------ | --------: | --------------: | -----: | ------: | -------: | ----: | ----: | -------: | ----: | ----: | -------: | ----: | ----: | ---------: | ----: | ----: | ---------: | ----: | ----: | ------------------: | ----: | ----: |
+| 1000         | ascending |       TRANSFORM |   3000 |   71664 |    0.020 | 0.045 | 0.115 |    0.005 | 0.025 | 0.040 |    0.050 | 0.125 | 0.195 |      0.075 | 0.190 | 0.250 |      0.025 | 0.060 | 0.315 |               0.100 | 0.230 | 0.510 |
+| 10000        | ascending |       TRANSFORM |   3000 |  710664 |    0.080 | 0.390 | 0.530 |    0.020 | 0.070 | 0.110 |    0.040 | 0.115 | 0.185 |      0.145 | 0.470 | 0.595 |      0.185 | 0.265 | 0.485 |               0.330 | 0.680 | 0.790 |
+| 100000       | ascending |       TRANSFORM |   3000 | 7100664 |    0.490 | 0.990 | 1.505 |    0.175 | 0.410 | 0.835 |    0.050 | 0.080 | 0.125 |      0.720 | 1.545 | 2.210 |      1.390 | 1.950 | 2.310 |               2.125 | 3.200 | 3.735 |
+| 10000        |  shuffled |       TRANSFORM |   3000 |  710664 |    0.090 | 0.235 | 0.385 |    0.020 | 0.045 | 0.150 |    0.045 | 0.085 | 0.230 |      0.155 | 0.325 | 0.540 |      0.445 | 0.725 | 1.525 |               0.605 | 1.040 | 1.965 |
+| 10000        | ascending | TRANSFORM+FLAGS |   3000 |  900664 |    0.120 | 0.220 | 0.565 |    0.030 | 0.075 | 0.130 |    0.045 | 0.100 | 0.225 |      0.190 | 0.410 | 0.640 |      0.205 | 0.305 | 0.745 |               0.395 | 0.685 | 0.985 |
+
+The worker's side of the same packets (ms): the copy into its module's memory, `frame_begin` with the packet's records, `packet_apply`, `plan`; and the page's own `frame_begin`:
+
+| rows a frame |     order |          groups | copy in p50 |   p99 |   max | frame_begin p50 |   p99 |   max | apply p50 |   p99 |   max | plan p50 |   p99 |   max | page frame_begin p50 |   p99 |   max |
+| ------------ | --------: | --------------: | ----------: | ----: | ----: | --------------: | ----: | ----: | --------: | ----: | ----: | -------: | ----: | ----: | -------------------: | ----: | ----: |
+| 1000         | ascending |       TRANSFORM |       0.010 | 0.035 | 0.195 |           0.010 | 0.045 | 0.270 |     0.015 | 0.055 | 0.205 |    0.010 | 0.035 | 0.930 |                0.020 | 0.060 | 0.165 |
+| 10000        | ascending |       TRANSFORM |       0.025 | 0.080 | 0.305 |           0.045 | 0.380 | 0.505 |     0.110 | 0.170 | 0.230 |    0.035 | 0.065 | 0.135 |                0.015 | 0.045 | 0.530 |
+| 100000       | ascending |       TRANSFORM |       0.270 | 0.360 | 1.165 |           0.390 | 0.510 | 0.995 |     0.895 | 1.400 | 1.580 |    0.210 | 0.335 | 0.545 |                0.015 | 0.045 | 0.080 |
+| 10000        |  shuffled |       TRANSFORM |       0.030 | 0.060 | 0.125 |           0.160 | 0.250 | 0.600 |     0.135 | 0.250 | 0.335 |    0.035 | 0.070 | 0.130 |                0.010 | 0.035 | 0.565 |
+| 10000        | ascending | TRANSFORM+FLAGS |       0.030 | 0.095 | 0.210 |           0.045 | 0.155 | 0.525 |     0.145 | 0.215 | 0.475 |    0.040 | 0.070 | 0.195 |                0.015 | 0.035 | 0.125 |
+
+Checks: frames whose `world` checksum the worker returned and that matched the page's; packets not applied; frames in which the worker's plan read another number of rows than the page wrote; writes refused for a stale handle; animation frames the page skipped because the worker held 3 unanswered packets; whether a configuration's packets were all the same length:
+
+| rows a frame |     order |          groups | checked | matched | not applied | other row count | stale (page) | stale (worker) | page frames skipped | same length |
+| ------------ | --------: | --------------: | ------: | ------: | ----------: | --------------: | -----------: | -------------: | ------------------: | ----------: |
+| 1000         | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |        true |
+| 10000        | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |        true |
+| 100000       | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |        true |
+| 10000        |  shuffled |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |        true |
+| 10000        | ascending | TRANSFORM+FLAGS |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |        true |
+
+**T1 beside it: the same rows written in place in a core on a shared memory.**
+
+The page's cost (ms) is the writes and the post of the frame's stamp: there is no packet. The worker's is `plan` and the next `frame_begin`. The page wrote a frame only when the worker had answered the one before (README, "T1 as measured"); the last column counts the animation frames it skipped for that.
+
+| rows a frame |     order |          groups | frames | writes p50 |   p99 |   max | post p50 |   p99 |   max | writes + post p50 |   p99 |   max | worker plan p50 |   p99 |   max | worker frame_begin p50 |   p99 |   max |
+| ------------ | --------: | --------------: | -----: | ---------: | ----: | ----: | -------: | ----: | ----: | ----------------: | ----: | ----: | --------------: | ----: | ----: | ---------------------: | ----: | ----: |
+| 1000         | ascending |       TRANSFORM |   3000 |      0.025 | 0.050 | 0.570 |    0.025 | 0.075 | 1.205 |             0.050 | 0.165 | 1.320 |           0.010 | 0.025 | 0.515 |                  0.015 | 0.035 | 0.250 |
+| 10000        | ascending |       TRANSFORM |   3000 |      0.190 | 0.585 | 1.060 |    0.025 | 0.060 | 0.125 |             0.210 | 0.615 | 1.100 |           0.045 | 0.095 | 0.185 |                  0.040 | 0.155 | 0.650 |
+| 100000       | ascending |       TRANSFORM |   3000 |      1.465 | 2.030 | 3.195 |    0.025 | 0.055 | 0.160 |             1.495 | 2.065 | 3.240 |           0.245 | 0.485 | 1.045 |                  0.330 | 0.510 | 0.805 |
+| 10000        |  shuffled |       TRANSFORM |   3000 |      0.430 | 1.260 | 1.475 |    0.025 | 0.070 | 0.255 |             0.455 | 1.310 | 1.530 |           0.050 | 0.075 | 0.265 |                  0.100 | 0.215 | 0.385 |
+| 10000        | ascending | TRANSFORM+FLAGS |   3000 |      0.210 | 0.525 | 0.930 |    0.025 | 0.055 | 0.320 |             0.235 | 0.555 | 0.965 |           0.045 | 0.065 | 0.165 |                  0.040 | 0.085 | 0.235 |
+
+| rows a frame |     order |          groups | checked | matched | not applied | other row count | stale (page) | stale (worker) | page frames skipped |
+| ------------ | --------: | --------------: | ------: | ------: | ----------: | --------------: | -----------: | -------------: | ------------------: |
+| 1000         | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |
+| 10000        | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |
+| 100000       | ascending |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |
+| 10000        |  shuffled |       TRANSFORM |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |
+| 10000        | ascending | TRANSFORM+FLAGS |     395 |     395 |           0 |               0 |            0 |              0 |                   0 |
+
+### What part B does not prove
+
+- **A timing.** See the note at the head of the results: the machine was busy. The coordinator's idle rerun is in
+  "Run it".
+- **T1 with the module that presents.** The proof's own module (`proof/`: the standard library, `wasm-bindgen`, the
+  wgpu backend) was not built for a shared memory, so the T1 arm has the core's frame and draws nothing from it.
+  What that build needs, and was not tried: the `atomics` target feature through wgpu and `wasm-bindgen` (wgpu's web
+  types stop being `Send` and `Sync` under it, and `wasm-bindgen`'s glue must take an imported shared memory), and
+  either a standard library built with atomics (nightly `-Z build-std`) or the decision that one thread only ever
+  calls into the module, which is what `shared-core/` relies on with the toolchain's standard library.
+- **T1's handoff.** The design has the worker read "behind an atomic generation counter at the frame boundary".
+  Here the page waits for the worker's answer before it writes the next frame. What the page does while the worker is
+  inside `plan` (wait, write a second copy, or write under a rule that makes the race harmless) is not designed in
+  the plan and decides T1's real cost; the writes themselves cost what the table says.
+- **Frames that are not all one mask.** Created rows, freed rows and several masks in one table take the packer's
+  grouping path. The Rust tests check that path; the page did not time it, apart from the setup's frames of created
+  rows.
+- **The view inputs.** They travel whole in every packet (`view_count * vis_slots * 8` bytes). The proof has one
+  view and no visibility slots, so they cost nothing here.
+- **A worker that falls behind.** The worker answered every packet before the page's next frame. Merging an unread
+  packet into the next (`api-and-models.md` section 3.7) is not built: a worker that falls behind plans once for
+  every packet. A packet that does not fit, or is dropped, costs a `FULL_RESYNC` packet (every row of every table);
+  that packet's cost was not measured.
+- **The product's writers.** The write loop is a copy of `MeshWriter.setWorld` over the generated views, not the
+  writer classes themselves, and only the drawables' `world` (and `flags`) are written.
+- **The page's side of the rest of T2.** A page under T2 has no plan of its own, so whatever reads the plan on the
+  page today (queries, picking) is not covered; the design counts that work in the worker build.
+- **Other refresh rates and machines.** One packet every 20 ms on this display.
+
+### Where the design did not fit (part B)
+
+- **The worker's order is `frame_begin`, `packet_apply`, `plan`**, not "apply before `frame_begin`": `frame_begin`
+  makes the `prev_world` copy (R36), which must happen before the frame's values arrive, and it may move the memory
+  a packet is copied to. The packet carries the page's `Capacities` and `FrameSettings` for that call.
+- **`packet_pack` is the page's end of frame, in place of `plan`.** It reads the logs as `plan`'s first stage does,
+  so the page runs no cull and no batching. A page that also wanted a plan of its own would read the logs twice.
+- **A packet that does not fit loses the frame's log**, so the page must send a `FULL_RESYNC` next. The host sizes
+  the buffer from its capacities (the rule is in `proof-layouts.md` section 5).
+- **`Diagnostics` has no field for a dropped packet.** A dropped packet and a refused row add to `stale_writes`. A
+  field of its own is a layout change (`render-abi`), which was another task's.
+- **Several sections a table**, one for each dirty mask (`proof-layouts.md` section 5 has the reason).
+- **The generated export classes say `packet_apply` is A1** (may allocate). As built it allocates nothing (tested);
+  the table is `render-abi`'s.
+- **The module grew by 21.7 KB** (117,762 to 139,463 bytes): `packet_apply`'s checks and its three paths are 9.5 KB
+  of it before `wasm-opt`. The column lists are constant tables read from the descriptors when the core compiles,
+  about 0.8 KB of data.
+- **A WebAssembly memory cannot be transferred**, so T2 has a copy the design's sentence does not mention: out of the
+  page module's memory into the posted buffer, and into the worker module's memory on the other side.
+
+### Run it (part B)
+
+The packet phase is the last phase of every run (120 measured frames a configuration by default: about 30 s more a
+run). For the numbers a decision is made from, on the idle machine, run it alone and longer, from the repository
+root with Node 22:
+
+```
+node spikes/render-core/worker/run.mjs --only-packets --packets 600                    # 5 runs under Tauri's WebView2
+node spikes/render-core/worker/run.mjs --only-packets --packets 600 --browser msedge   # 5 runs in Edge
+node spikes/render-core/worker/run.mjs --report                                        # the tables again, from results/
+```
+
+A run is ten series (five configurations, T2 then T1) of 630 frames, one a refresh: 126 s on this 50 Hz display, and
+about 2 min 20 s with the launch and the setup: five runs in a host took 11 min 30 s here. The Tauri command
+builds the shell first when `src-tauri/target` is not there (a minute and a half here with the dependencies
+downloaded; several minutes cold). The runner refuses to start on a busy machine (exit 3); the sessions reported
+here were run with `--allow-busy`.
+
+- `--packets N`: measured frames a configuration (120; 0 leaves the phase out). `--packet-rows A,B,C`: the row
+  counts (1000,10000,100000). `--only-packets`: no latency phase, no pacing blocks, no resize or loss checks.
+- The result file's `packets` holds every frame's times (`configs[].page`, `configs[].worker`, and the same under
+  `t1.configs`), rounded to the microsecond.
+
+Files added by part B: `web/packets.js` (the page's half), `shared-core/` (the core for a shared memory), the packet
+exports at the end of `proof/src/lib.rs`, and `dist/core/` in the build (the product module and its layouts).

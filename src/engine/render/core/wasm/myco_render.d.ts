@@ -47,7 +47,9 @@ export interface InitOutput {
     readonly mesh_alloc: (a: number, b: number, c: number) => number;
     readonly mesh_commit: (a: number) => void;
     readonly packet_apply: (a: number, b: number) => void;
+    readonly packet_pack: (a: number, b: number) => number;
     readonly panic_ptr: () => number;
+    readonly pipeline_request: (a: number, b: number) => void;
     readonly pipeline_stats: () => number;
     readonly plan: () => number;
     readonly plan_views: (a: number, b: number) => number;
@@ -71,8 +73,6 @@ export interface InitOutput {
     readonly texture_write: (a: number, b: number, c: number, d: number) => void;
     readonly shader_layout: (a: number, b: number, c: number) => number;
     readonly query_probe_ray_down: (a: number, b: number) => number;
-    readonly packet_pack: (a: number, b: number) => number;
-    readonly pipeline_request: (a: number, b: number) => void;
     readonly query_rect: (a: number, b: number, c: number, d: number) => number;
     readonly surface_create: (a: number) => number;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;

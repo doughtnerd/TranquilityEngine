@@ -388,3 +388,138 @@ test("scene_reserve grows a table, and a table_try_alloc past the reserve is ref
   wasm.core_dispose();
   assert.equal(view().getUint32(wasm.panic_ptr(), true), 0, "no panic was recorded");
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The worker packet through the raw exports (task P8; proof-layouts.md section 5): a page instance packs its frame,
+// a second instance of the module, the worker's, applies the packet to its own tables. What a packet holds and what
+// a worker refuses is tested in render-core (`tests/packet.rs`); here the built module does it through the addresses
+// a host passes.
+
+const { PACKET_HEADER, PACKET_SECTION, PACKET_MAGIC, SECTION_FLAGS } = await import(new URL("../abi.generated.ts", wasmDir).href);
+/** Where a packet holds the page's `Capacities` and `FrameSettings` records: after its header and the frame section's. */
+const PACKET_CAPACITIES_AT = PACKET_HEADER.stride + PACKET_SECTION.stride;
+const PACKET_SETTINGS_AT = PACKET_CAPACITIES_AT + CAPACITIES.stride;
+
+test("a frame packed on the page is applied in a worker: packet_pack, packet_apply", async () => {
+  // the worker's instance: the same module, its own memory and its own core
+  const workerGlue = await import(`${new URL("myco_render.js", wasmDir).href}?worker`);
+  const worker = workerGlue.initSync({ module: bytes });
+  assert.notEqual(worker.memory, wasm.memory);
+  const workerView = () => new DataView(worker.memory.buffer);
+  const u8 = (instance, at, length) => new Uint8Array(instance.memory.buffer, at, length);
+  const viewsOf = (instance, table) => makeViews(instance.memory, table, { ptr: table.columns.map((_, column) => instance.table_column_ptr(table.id, column)), capacity: instance.table_capacity(table.id) });
+  const staleWrites = (instance) => {
+    const at = instance.arena_ptr();
+    assert.equal(instance.diagnostics(at, DIAGNOSTICS.stride), DIAGNOSTICS.stride);
+    return new DataView(instance.memory.buffer).getUint32(at + DIAGNOSTICS.fields.staleWrites.offset, true);
+  };
+
+  assert.equal(wasm.core_init(...writeConfig()), Status.Ok);
+  const config = worker.args_ptr();
+  u8(worker, config, CORE_CONFIG.stride).fill(0);
+  workerView().setUint16(config + WIRE_HEADER.opcode, CORE_CONFIG.opcode, true);
+  workerView().setUint16(config + WIRE_HEADER.version, CORE_CONFIG.version, true);
+  assert.equal(worker.core_init(config, CORE_CONFIG.stride), Status.Ok);
+
+  const ARENA = 65536;
+  /** The page's frame: `frame_begin`, the writes, the packet. Returns the packet's bytes, copied out of the arena. */
+  const pageFrame = (frame, writes, cap = ARENA) => {
+    const [capacities, settings] = writeFrameRecords({ frame, arenaBytes: ARENA, rows: SCENE_ROWS });
+    assert.equal(wasm.frame_begin(capacities, settings), Status.Ok);
+    const drawables = viewsOf(wasm, DRAWABLE);
+    const log = new Uint32Array(wasm.memory.buffer, wasm.log_ptr(DRAWABLE.id), 1 + SCENE_ROWS.logRows);
+    writes((row, value) => {
+      drawables.world.fill(value, row * 16, row * 16 + 16);
+      const old = drawables.dirty[row];
+      drawables.dirty[row] = old | DRAWABLE.groups.TRANSFORM;
+      if (old === 0) log[1 + log[0]++] = row;
+    });
+    const before = memoryBytes();
+    const length = wasm.packet_pack(wasm.arena_ptr(), cap);
+    assert.equal(memoryBytes(), before, "packet_pack grew the memory");
+    assert.equal(log[0], 0, "packet_pack is the page's end of frame: it emptied the log");
+    return u8(wasm, wasm.arena_ptr(), length).slice();
+  };
+  /** The worker's frame: `frame_begin` with the packet's own records, the packet in the arena, `packet_apply`, `plan`. */
+  const workerFrame = (packet, records = packet) => {
+    const capacities = worker.args_ptr();
+    const settings = capacities + Math.ceil(CAPACITIES.stride / 8) * 8;
+    u8(worker, capacities, CAPACITIES.stride).set(records.subarray(PACKET_CAPACITIES_AT, PACKET_CAPACITIES_AT + CAPACITIES.stride));
+    u8(worker, settings, FRAME_SETTINGS.stride).set(records.subarray(PACKET_SETTINGS_AT, PACKET_SETTINGS_AT + FRAME_SETTINGS.stride));
+    assert.equal(worker.frame_begin(capacities, settings), Status.Ok);
+    u8(worker, worker.arena_ptr(), packet.length).set(packet);
+    worker.packet_apply(worker.arena_ptr(), packet.length);
+    return readSummaryOf(worker, worker.plan());
+  };
+  const readSummaryOf = (instance, at) => (name) => new DataView(instance.memory.buffer).getUint32(at + PLAN_SUMMARY.fields[name].offset, true);
+
+  // frame 1: four drawables created
+  const handles = [];
+  const first = pageFrame(1, (writeWorld) => {
+    for (let i = 0; i < 4; i++) {
+      handles.push(wasm.table_try_alloc(DRAWABLE.id));
+      writeWorld(handles[i], 1 + i);
+    }
+  });
+  const header = new DataView(first.buffer);
+  assert.equal(header.getUint16(WIRE_HEADER.opcode, true), PACKET_HEADER.opcode);
+  assert.equal(header.getUint32(PACKET_HEADER.fields.magic.offset, true), PACKET_MAGIC);
+  assert.equal(header.getUint32(PACKET_HEADER.fields.abiVersion.offset, true), ABI_VERSION);
+  assert.equal(header.getUint32(PACKET_HEADER.fields.frame.offset, true), 1);
+  assert.equal(header.getUint32(PACKET_HEADER.fields.byteLength.offset, true), first.length);
+  // the frame section, then the drawables': the page's records travel in the first
+  assert.equal(header.getUint16(PACKET_HEADER.fields.sectionCount.offset, true), 2);
+  assert.equal(header.getUint32(PACKET_HEADER.stride + PACKET_SECTION.fields.table.offset, true), 0);
+  assert.equal(header.getUint32(PACKET_HEADER.stride + PACKET_SECTION.fields.flags.offset, true), SECTION_FLAGS.WHOLE);
+  assert.equal(header.getUint16(PACKET_CAPACITIES_AT + WIRE_HEADER.opcode, true), CAPACITIES.opcode);
+  assert.equal(header.getUint16(PACKET_SETTINGS_AT + WIRE_HEADER.opcode, true), FRAME_SETTINGS.opcode);
+  const section = PACKET_SETTINGS_AT + FRAME_SETTINGS.stride;
+  assert.equal(header.getUint32(section + PACKET_SECTION.fields.table.offset, true), DRAWABLE.id);
+  assert.equal(header.getUint32(section + PACKET_SECTION.fields.rows.offset, true), 4);
+
+  let summary = workerFrame(first);
+  assert.equal(summary("frame"), 1);
+  assert.equal(worker.table_capacity(DRAWABLE.id), SCENE_ROWS.drawables, "the worker's tables are the page's size");
+  let rows = viewsOf(worker, DRAWABLE);
+  for (let i = 0; i < 4; i++) {
+    assert.equal(rows.world[handles[i] * 16], 1 + i);
+    assert.equal(rows.prevWorld[handles[i] * 16], 1 + i, "a row created on the worker: prev_world = world");
+  }
+  assert.equal(staleWrites(worker), 0);
+
+  // frame 2: two rows move and one is freed
+  const second = pageFrame(2, (writeWorld) => {
+    writeWorld(handles[0], 10);
+    writeWorld(handles[2], 30);
+    wasm.table_free(DRAWABLE.id, handles[1]);
+  });
+  const workerMemory = worker.memory.buffer.byteLength;
+  summary = workerFrame(second);
+  assert.equal(worker.memory.buffer.byteLength, workerMemory, "a frame at the same capacities grew the worker's memory");
+  rows = viewsOf(worker, DRAWABLE);
+  const page = viewsOf(wasm, DRAWABLE);
+  assert.deepEqual([...rows.world.subarray(0, 5 * 16)], [...page.world.subarray(0, 5 * 16)]);
+  assert.deepEqual([...rows.gen.subarray(0, 5)], [0, 0, 1, 0, 0], "the freed row's generation is bumped on the worker too");
+  assert.deepEqual([...page.gen.subarray(0, 5)], [0, 0, 1, 0, 0]);
+  assert.equal(rows.prevWorld[handles[0] * 16], 1, "R36 on the worker: the frame before's matrix");
+  assert.equal(rows.prevWorld[handles[2] * 16], 3);
+
+  // a packet of another layout version is dropped and counted; the same bytes with the version put back are applied
+  const third = pageFrame(3, (writeWorld) => writeWorld(handles[3], 40));
+  const wrong = third.slice();
+  wrong[PACKET_HEADER.fields.abiVersion.offset] ^= 1;
+  workerFrame(wrong);
+  assert.equal(staleWrites(worker), 1);
+  assert.equal(viewsOf(worker, DRAWABLE).world[handles[3] * 16], 4);
+  workerFrame(third);
+  assert.equal(staleWrites(worker), 1);
+  assert.equal(viewsOf(worker, DRAWABLE).world[handles[3] * 16], 40);
+
+  // a packet that does not fit is not written
+  assert.equal(pageFrame(4, (writeWorld) => writeWorld(handles[0], 11), 600).length, 0);
+
+  for (const instance of [wasm, worker]) {
+    instance.core_dispose();
+    assert.equal(new DataView(instance.memory.buffer).getUint32(instance.panic_ptr(), true), 0, "no panic was recorded");
+  }
+});

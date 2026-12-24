@@ -49,6 +49,7 @@ use render_abi::{
 use crate::{Capacities, FrameContext, Stage};
 
 pub mod handles;
+pub mod packet;
 mod storage;
 
 use handles::{Handles, Slot};

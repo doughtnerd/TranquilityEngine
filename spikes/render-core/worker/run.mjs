@@ -11,6 +11,9 @@
 //   --load X               the GPU load, in refresh periods (default 1.5; the task's range is 1.2 to 2.5)
 //   --blocks N             blocks of each mode in a session (default 3), --block-seconds S each (default 10)
 //   --in-flight N          the paced modes' limit of frames in flight (default 2)
+//   --packets N            the packet phase (part B): N frames measured for each row count (default 120, a short form;
+//                          0: no packet phase). --packet-rows A,B,C: the row counts (default 1000,10000,100000)
+//   --only-packets         nothing but the packet phase: no latency phase, no pacing blocks (a session takes seconds)
 //   --skip-build           use the dist/ and the Tauri app already built
 //   --allow-busy           run on a busy machine; every result is marked "under load, not a timing"
 //   --no-idle-check        do not sample the machine at all (recorded as skipped)
@@ -48,6 +51,9 @@ const options = {
   blocks: Number(opt("blocks", "3")),
   blockSeconds: Number(opt("block-seconds", "10")),
   inFlight: Number(opt("in-flight", "2")),
+  packets: Number(opt("packets", "120")),
+  packetRows: opt("packet-rows", "1000,10000,100000"),
+  onlyPackets: has("only-packets"),
   port: Number(opt("port", "3937")),
   debugPort: Number(opt("debug-port", "9337")),
 };
@@ -89,7 +95,118 @@ function report(results, title) {
   if (good.some((result) => result.runner?.underLoad)) out.push("**Under load, not a timing:** the machine was busy while these ran (the idle check's readings are in the first table).", "");
   for (const result of results.filter((result) => result.error)) out.push(`Run ${result.runner?.run}: FAILED: ${result.error.split("\n")[0]}`, "");
   if (good.length === 0) return out.join("\n");
+  const paced = good.filter((result) => result.load);
+  if (paced.length) out.push(pacingReport(paced));
+  const packed = good.filter((result) => result.packets);
+  if (packed.length) out.push(packetReport(packed));
+  return out.join("\n");
+}
 
+/** The busy cores the idle check read before a run, as the tables show them. */
+const busyCores = (result) => (result.runner.idle.busyCores === null || result.runner.idle.busyCores === undefined ? "not sampled" : result.runner.idle.busyCores.toFixed(2));
+
+/**
+ * Part B's tables: the packet phase of each run, pooled by configuration (rows a frame, their order, the groups
+ * written). Times in milliseconds: p50, p99 and the longest of the frames measured, every run's frames together.
+ */
+function packetReport(good) {
+  const out = [];
+  const failed = good.filter((result) => result.packets.error);
+  for (const result of failed) out.push(`Run ${result.runner.run}: the packet phase FAILED: ${result.packets.error.split("\n")[0]}`, "");
+  const runs = good.filter((result) => !result.packets.error);
+  if (runs.length === 0) return out.join("\n");
+  const three = (values) => {
+    const s = summarize(values);
+    return [us(s.p50), us(s.p99), us(s.max)];
+  };
+  const us = (value) => (Number.isFinite(value) ? value.toFixed(3) : "-");
+  /** Every run's frames of each configuration together; `configsOf(result)` is a run's list (T2's, or T1's). */
+  const pool = (configsOf) => {
+    const keys = [...new Set(runs.flatMap((result) => configsOf(result).map((config) => `${config.rows}|${config.order}|${config.groups}`)))];
+    return keys.map((key) => {
+      const configs = runs.flatMap((result) => configsOf(result).filter((config) => `${config.rows}|${config.order}|${config.groups}` === key));
+      const all = (side, name) => configs.flatMap((config) => config[side][name]);
+      const sum = (config, names) => config.page[names[0]].map((_, frame) => names.reduce((total, name) => total + config.page[name][frame], 0));
+      return {
+        label: [configs[0].rows, configs[0].order, configs[0].groups],
+        configs,
+        bytes: [...new Set(configs.map((config) => config.bytes))].join(" / "),
+        writes: all("page", "writesMs"),
+        pack: all("page", "packMs"),
+        copy: all("page", "copyMs"),
+        post: all("page", "postMs"),
+        begin: all("page", "beginMs"),
+        packet: configs.flatMap((config) => sum(config, ["packMs", "copyMs", "postMs"])),
+        withWrites: configs.flatMap((config) => sum(config, ["writesMs", "packMs", "copyMs", "postMs"])),
+        workerCopy: all("worker", "copyMs"),
+        workerBegin: all("worker", "beginMs"),
+        workerApply: all("worker", "applyMs"),
+        workerPlan: all("worker", "planMs"),
+      };
+    });
+  };
+  const pooled = pool((result) => result.packets.configs);
+  const checkRows = (rows) =>
+    rows.map((row) => {
+      const total = (name) => row.configs.reduce((sum, config) => sum + config.checks[name], 0);
+      return [...row.label, total("checked"), total("matched"), total("notApplied"), total("otherRowCount"), total("staleOnThePage"), Math.max(...row.configs.map((config) => config.checks.staleOnTheWorker)), row.configs.reduce((sum, config) => sum + config.held, 0)];
+    });
+
+  out.push(`### Packets (part B): ${runs.length} run${runs.length === 1 ? "" : "s"} pooled`, "");
+  out.push(
+    table(
+      ["run", "isolated", "refresh ms", "packets", "frames the worker drew", "buffers made", "stale writes (worker)", "busy cores", "engine"],
+      runs.map((result) => [result.runner.run, String(result.crossOriginIsolated), ms(result.refreshMs), result.packets.frames, result.packets.worker?.framesDrawn ?? "-", result.packets.buffersMade, result.packets.worker?.staleWrites ?? "-", busyCores(result), /Edg\/[\d.]+/.exec(result.userAgent)?.[0] ?? "?"]),
+    ),
+  );
+  out.push("");
+  out.push("The page's cost of a packet (ms): `packet_pack`, the copy out of the module's memory, the `postMessage`; and their sum, frame by frame, which is what the acceptance of 0.3 ms at 10,000 rows is about. The writes are beside it: they are the same in any transport.", "");
+  out.push(
+    table(
+      ["rows a frame", "order", "groups", "frames", "bytes", "pack p50", "p99", "max", "copy p50", "p99", "max", "post p50", "p99", "max", "packet p50", "p99", "max", "writes p50", "p99", "max", "writes + packet p50", "p99", "max"],
+      pooled.map((row) => [...row.label, row.pack.length, row.bytes, ...three(row.pack), ...three(row.copy), ...three(row.post), ...three(row.packet), ...three(row.writes), ...three(row.withWrites)]),
+    ),
+  );
+  out.push("");
+  out.push("The worker's side of the same packets (ms): the copy into its module's memory, `frame_begin` with the packet's records, `packet_apply`, `plan`; and the page's own `frame_begin`:", "");
+  out.push(
+    table(
+      ["rows a frame", "order", "groups", "copy in p50", "p99", "max", "frame_begin p50", "p99", "max", "apply p50", "p99", "max", "plan p50", "p99", "max", "page frame_begin p50", "p99", "max"],
+      pooled.map((row) => [...row.label, ...three(row.workerCopy), ...three(row.workerBegin), ...three(row.workerApply), ...three(row.workerPlan), ...three(row.begin)]),
+    ),
+  );
+  out.push("");
+  out.push("Checks: frames whose `world` checksum the worker returned and that matched the page's; packets not applied; frames in which the worker's plan read another number of rows than the page wrote; writes refused for a stale handle; animation frames the page skipped because the worker held 3 unanswered packets; whether a configuration's packets were all the same length:", "");
+  out.push(
+    table(
+      ["rows a frame", "order", "groups", "checked", "matched", "not applied", "other row count", "stale (page)", "stale (worker)", "page frames skipped", "same length"],
+      checkRows(pooled).map((row, index) => [...row, String(pooled[index].configs.every((config) => config.bytesTheSameEveryFrame))]),
+    ),
+  );
+  out.push("");
+
+  const shared = pool((result) => (result.packets.t1?.ran ? result.packets.t1.configs : []));
+  const notRun = runs.filter((result) => !result.packets.t1?.ran);
+  out.push("### Transport T1 beside it: the same rows written in place in a core on a shared memory", "");
+  for (const result of notRun) out.push(`Run ${result.runner.run}: T1 not run: ${result.packets.t1?.why ?? "the page did not say why"}`, "");
+  if (shared.length) {
+    out.push("The page's cost (ms) is the writes and the post of the frame's stamp: there is no packet. The worker's is `plan` and the next `frame_begin`. The page wrote a frame only when the worker had answered the one before (README, \"T1 as measured\"); the last column counts the animation frames it skipped for that.", "");
+    out.push(
+      table(
+        ["rows a frame", "order", "groups", "frames", "writes p50", "p99", "max", "post p50", "p99", "max", "writes + post p50", "p99", "max", "worker plan p50", "p99", "max", "worker frame_begin p50", "p99", "max"],
+        shared.map((row) => [...row.label, row.writes.length, ...three(row.writes), ...three(row.post), ...three(row.withWrites), ...three(row.workerPlan), ...three(row.workerBegin)]),
+      ),
+    );
+    out.push("");
+    out.push(table(["rows a frame", "order", "groups", "checked", "matched", "not applied", "other row count", "stale (page)", "stale (worker)", "page frames skipped"], checkRows(shared)));
+    out.push("");
+  }
+  return out.join("\n");
+}
+
+/** Part A's tables: the pacing blocks, the latency phases, the resize and device-loss checks. */
+function pacingReport(good) {
+  const out = [];
   out.push(
     table(
       ["run", "first", "isolated", "shared memory", "surface", "refresh ms", "load by", "GPU ms", "= periods", "GPU after ms", "= periods", "frame alone ms", "after ms", "busy cores", "engine"],
@@ -107,7 +224,7 @@ function report(results, title) {
         ms(result.load.gpuAfterMs / result.refreshMs),
         ms(result.load.submitToDoneMs),
         ms(result.load.submitToDoneAfterMs),
-        result.runner.idle.busyCores === null || result.runner.idle.busyCores === undefined ? "not sampled" : result.runner.idle.busyCores.toFixed(2),
+        busyCores(result),
         /Edg\/[\d.]+/.exec(result.userAgent)?.[0] ?? "?",
       ]),
     ),
@@ -218,7 +335,7 @@ if (has("report")) {
     groups.get(key).push(result);
   }
   if (groups.size === 0) console.log(`no result files in ${RESULTS}`);
-  for (const [session, results] of groups) console.log(report(results, `${session} (${results[0].runner?.host ?? "?"}, load ${results[0].params?.load ?? "?"})`), "\n");
+  for (const [session, results] of groups) console.log(report(results, `${session} (${results[0].runner?.host ?? "?"}, ${results[0].params?.phases === "packets" ? "packets only" : `load ${results[0].params?.load ?? "?"}`})`), "\n");
   process.exit(0);
 }
 
@@ -228,6 +345,8 @@ if (has("report")) {
 if (!["tauri", "msedge"].includes(options.browser)) throw new Error(`--browser is tauri or msedge, not ${options.browser}`);
 if (!["paced", "unpaced", "both", "all"].includes(options.mode)) throw new Error(`--mode is paced, unpaced, both or all, not ${options.mode}`);
 if (!(options.load > 0) || !(options.runs >= 1)) throw new Error("--load and --runs are positive numbers");
+if (!(options.packets >= 0)) throw new Error("--packets is a number of frames, 0 for none");
+if (options.onlyPackets && !(options.packets > 0)) throw new Error("--only-packets needs --packets above 0");
 if (options.load < 1.2 || options.load > 2.5) console.warn(`[worker proof] a load of ${options.load} refresh periods is outside the task's range (1.2 to 2.5)`);
 
 const { chromium } = createRequire(join(repo, "package.json"))("playwright");
@@ -387,7 +506,9 @@ async function main() {
   const session = `${options.browser}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`;
   const server = options.browser === "msedge" ? await serveDist(options.port) : null;
   const modesInARun = options.mode === "all" ? 3 : options.mode === "both" ? 2 : 1;
-  const seconds = 120 + options.blocks * modesInARun * (options.blockSeconds + 5) * 2;
+  // the packet phase: five configurations through two transports, of frames at the display's rate, with room for a slow one
+  const packetSeconds = options.packets > 0 ? 60 + 10 * ((options.packets + 30) / 30) : 0;
+  const seconds = (options.onlyPackets ? 60 : 120 + options.blocks * modesInARun * (options.blockSeconds + 5) * 2) + packetSeconds;
   const results = [];
   try {
     for (let run = 1; run <= options.runs; run++) {
@@ -408,6 +529,9 @@ async function main() {
         blocks: String(options.blocks),
         blockSeconds: String(options.blockSeconds),
         inFlight: String(options.inFlight),
+        phases: options.onlyPackets ? "packets" : "all",
+        packets: String(options.packets),
+        packetRows: options.packetRows,
       }).toString();
       console.log(`[worker proof] run ${run} of ${options.runs} (${options.browser}; ${idle.message})`);
       let result;
@@ -435,7 +559,7 @@ async function main() {
   }
 
   console.log("");
-  console.log(report(results, `${session} (${options.browser}, load ${options.load}, ${options.blocks} x ${options.blockSeconds} s a mode)`));
+  console.log(report(results, `${session} (${options.browser}, ${options.onlyPackets ? "packets only" : `load ${options.load}, ${options.blocks} x ${options.blockSeconds} s a mode`}${options.packets > 0 ? `, ${options.packets} packets a row count` : ""})`));
   const good = results.filter((result) => !result.error);
   if (good.length) console.log(`refresh as the worker saw it: ${ms(median(good.map((result) => result.refreshMs)))} ms (${ms(1000 / median(good.map((result) => result.refreshMs)))} Hz)`);
   if (results.some((result) => result.error) && !process.exitCode) process.exitCode = 1;
