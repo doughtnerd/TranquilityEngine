@@ -28,6 +28,10 @@ import type { Sink } from "./refill";
 /** The parts of Babylon 9.32's cascaded generator this drives. */
 interface Cascades {
   _computeMatrices(): void;
+  _computeShadowCastersBoundingInfo(): void;
+  _splitFrustum(): void;
+  _breaksAreDirty: boolean;
+  freezeShadowCastersBoundingInfo: boolean;
   _computeCascadeFrustum(cascade: number): void;
   _cascadeMinExtents: Vector3[];
   _cascadeMaxExtents: Vector3[];
@@ -153,6 +157,24 @@ export class CascadeCache {
    * mover, and where they stood is taken away the next frame, as a classic mover's.
    */
   moreMovers: ((layer: number, out: number[]) => void) | null = null;
+  /**
+   * The render core's movers (ADR 0827, task P7b): the boxes (six numbers each) of the casters the core draws over the
+   * map after Babylon's task, in a frame the core drew (`coreDrew`). Like `moreMovers`, where they stood is taken away
+   * the next frame. Extra boxes cost a little texture copying; a missing one would leave a trail.
+   */
+  readonly coreMovers: number[] = [];
+
+  /**
+   * Ruling R50: the engine frame (`frameId`) the cascades were fitted in ahead of the map's draw (`fit`), and the one
+   * the cascades' first draws were decided in (`decide`); and what was decided.
+   */
+  private fittedAt = -1;
+  private fitting = false;
+  private decidedAt = -1;
+  private readonly firsts: ("all" | "still" | "nothing")[] = [];
+  /** Ruling R49: the engine frame in which the render core drew the still (or all) casters of every cascade first. */
+  private coreDrewAt = -1;
+  private readonly engine: AbstractEngine;
 
   /** Whether `engine` can keep cascades. */
   static supported(engine: AbstractEngine): boolean {
@@ -161,6 +183,7 @@ export class CascadeCache {
 
   constructor(private readonly generator: CascadedShadowGenerator) {
     const g = generator as unknown as Cascades;
+    this.engine = generator.getLight().getScene().getEngine();
     const fit = g._computeCascadeFrustum, compute = g._computeMatrices, isReady = g.isReady;
     g._computeCascadeFrustum = (i) => {
       fit.call(g, i);
@@ -168,6 +191,8 @@ export class CascadeCache {
       g._cascadeMaxExtents[i]!.scaleInPlace(1 + CASCADE_GUARD);
     };
     g._computeMatrices = () => {
+      // Fitted ahead in this frame (`fit`): the map's own call, when it draws, keeps what was fitted, so `place` runs once.
+      if (!this.fitting && this.fittedAt === this.engine.frameId) return;
       compute.call(g);
       for (let i = 0; i < this.cascades.length; i++) this.place(g, i);
     };
@@ -187,6 +212,60 @@ export class CascadeCache {
       else c.changed(changed);
     }
     this.settings = settings;
+  }
+
+  /**
+   * Ruling R50: fits this frame's cascades now, ahead of the map's draw, as the generator fits them when the map binds
+   * (the casters' bounds, the split if it changed, the matrices, and each cascade placed by the cache): the render core
+   * draws with these matrices before Babylon's task does. The generator's own fit in the same frame then keeps them.
+   * Call after `update`. Once a frame; a second call in the frame does nothing.
+   */
+  fit(): void {
+    const frame = this.engine.frameId;
+    if (this.fittedAt === frame) return;
+    const g = this.generator as unknown as Cascades;
+    if (!g.freezeShadowCastersBoundingInfo) g._computeShadowCastersBoundingInfo();
+    if (g._breaksAreDirty) g._splitFrustum();
+    this.fitting = true;
+    try {
+      g._computeMatrices();
+    } finally {
+      this.fitting = false;
+    }
+    this.fittedAt = frame;
+  }
+
+  /**
+   * Ruling R49: decides now, for this frame, what each cascade's draw starts with: every caster on a cleared layer
+   * ("all"), the still casters on a cleared layer ("still"), or nothing, the layer kept ("nothing"), as the map's draw
+   * decides it. The draw then takes what was decided here, so the render core and Babylon's task go by one decision.
+   * Call after `fit`. Once a frame: the same array, a cascade a value, until the next frame.
+   */
+  decide(): readonly ("all" | "still" | "nothing")[] {
+    const frame = this.engine.frameId;
+    if (this.decidedAt === frame) return this.firsts;
+    const n = this.cascades.length;
+    for (let layer = 0; layer < n; layer++) this.firsts[layer] = this.firstOf(this.cascades[layer]!);
+    this.firsts.length = n;
+    this.decidedAt = frame;
+    return this.firsts;
+  }
+
+  /**
+   * Ruling R49: the render core drew this frame's still (or all) casters into every cascade the decision clears, before
+   * Babylon's task: the task's clears are skipped, and the core's movers (`coreMovers`) are taken away next frame.
+   */
+  coreDrew(): void {
+    this.coreDrewAt = this.engine.frameId;
+  }
+
+  /** In a warm-up, and while the map can't be copied yet, the cascade is drawn whole. */
+  private firstOf(c: CachedCascade): "all" | "still" | "nothing" {
+    if (this.whole || !this.copy?.ready()) {
+      c.forget();
+      return "all";
+    }
+    return c.first();
   }
 
   /** What the list being made is for (`cascadeCasterList`). */
@@ -230,7 +309,7 @@ export class CascadeCache {
     });
     // First: it can skip the generator's clear.
     map.onClearObservable.add((_engine: unknown, event: EventState) => {
-      if (!this.cleared) event.skipNextObservers = true;
+      if (!this.cleared || this.coreDrewAt === this.engine.frameId) event.skipNextObservers = true;
     }, undefined, true);
     const target = map as unknown as Target;
     const draw = target._renderToTarget;
@@ -239,10 +318,9 @@ export class CascadeCache {
 
   private draw(layer: number, draw: () => void): void {
     const map = this.map!, c = this.cascades[layer]!, scene = map.getScene()!, engine = scene.getEngine();
-    // In a warm-up, and while the map can't be copied yet, the cascade is drawn whole.
-    const copy = !this.whole && this.copy?.ready() ? this.copy : null;
-    if (!copy) c.forget();
-    const first = copy ? c.first() : "all";
+    // What was decided ahead in this frame (`decide`), else decided now.
+    const first = this.decidedAt === engine.frameId ? (this.firsts[layer] ?? "all") : this.firstOf(c);
+    const copy = this.copy;
     if (first === "all") {
       this.which = "all";
       draw();
@@ -261,6 +339,7 @@ export class CascadeCache {
     const list = map.renderList ? (map.getCustomRenderList?.(layer, map.renderList, map.renderList.length) as AbstractMesh[] | null) : null;
     const listed = this.movers.length;
     this.moreMovers?.(layer, this.movers);
+    if (this.coreDrewAt === engine.frameId) pushAll(this.movers, this.coreMovers);
     const any = !!list?.length || this.movers.length > listed;
     const { save, restore } = c.movers(any ? this.movers : NONE);
     if (save) copy!.save(layer);

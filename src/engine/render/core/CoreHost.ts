@@ -526,6 +526,38 @@ export class CoreHost {
   }
 
   /**
+   * Task P7b: gives the core the renderer's `GPUDevice` and its queue (`device_attach_web`; the renderer presents, so
+   * the core gets no canvas). Resolves to the core's status code (0: attached). Asked again after the device is lost
+   * and replaced: the core forgets everything of the device before (its geometry, its imported textures, its
+   * pipelines), which the caller hands over again. A call on the may-grow list, when it resolves.
+   */
+  async attachDevice(device: unknown, queue: unknown): Promise<number> {
+    const status = (await this.memory.call.device_attach_web(device, queue, undefined)) >>> 0;
+    if (!this.disposed) this.readErrors();
+    return status;
+  }
+
+  /**
+   * Task P7b: room for mesh row `mesh`'s vertex and index bytes in vertex layout `layout` (`mesh_alloc`). Returns the
+   * address the bytes go at in the core's memory (the indices from the next 4-byte boundary), or 0 when refused. A
+   * call on the may-grow list: take the memory's buffer after it.
+   */
+  meshAlloc(mesh: number, vertexBytes: number, indexBytes: number, layout: number): number {
+    return this.memory.call.mesh_alloc(mesh, vertexBytes, indexBytes, layout) >>> 0;
+  }
+
+  /** Task P7b: mesh row `mesh`'s bytes to the device, and their room given back (`mesh_commit`). */
+  meshCommit(mesh: number): void {
+    this.memory.call.mesh_commit(mesh);
+    this.readErrors();
+  }
+
+  /** The core's memory as it is now: what `meshAlloc`'s address is in. */
+  buffer(): ArrayBufferLike {
+    return this.memory.memory.buffer;
+  }
+
+  /**
    * Task P7b: makes texture slot `slot` hold `texture`, a `GPUTexture` the renderer made on the device it shares
    * with the core (`seam_texture_import`). Returns the core's status code (0: done). A call on the may-grow list.
    */
