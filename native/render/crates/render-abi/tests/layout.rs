@@ -1,0 +1,253 @@
+//! The render family's declarations, through the crate's public interface: the generated strides and offsets, the
+//! drawable table's layout, record round trips, and the ids the plan fixes.
+
+use std::alloc::{alloc_zeroed, dealloc, Layout};
+
+use myco_wire::{Heat, Scalar, WireRecord, Writer};
+use render_abi::{
+    drawable_flags, frame_flags, plan_flags, Capacities, Drawable, FrameSettings, PlanSummary, ABI_VERSION, FAMILY,
+    RENDER, RENDER_VERSION,
+};
+
+#[test]
+fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
+    assert_eq!((FAMILY.id, FAMILY.version), (RENDER, RENDER_VERSION));
+    let records: Vec<&str> = FAMILY.records.iter().map(|r| r.name).collect();
+    assert_eq!(
+        records,
+        [
+            "FrameSettings",
+            "Capacities",
+            "PlanSummary",
+            "PacketHeader",
+            "PacketSection",
+            "PassTime",
+            "PipelineDone",
+            "FrameDone",
+            "Counters",
+            "Error",
+            "Diagnostics"
+        ]
+    );
+    for (i, r) in FAMILY.records.iter().enumerate() {
+        assert_eq!(r.opcode, ((RENDER as u16) << 8) | (i as u16 + 1), "{}: opcodes follow declaration order from 1", r.name);
+        assert_eq!(r.version, RENDER_VERSION);
+    }
+    let tables: Vec<(&str, u32)> = FAMILY.tables.iter().map(|t| (t.name, t.id)).collect();
+    assert_eq!(
+        tables,
+        [
+            ("Drawable", 1),
+            ("Batch", 2),
+            ("Mesh", 3),
+            ("Submesh", 4),
+            ("Material", 5),
+            ("ViewInputs", 6),
+            ("View", 7),
+            ("Pass", 8),
+            ("CascadeView", 9),
+            ("PassRange", 10),
+            ("Caster", 11),
+            ("Moved", 12),
+            ("Instance", 13),
+        ]
+    );
+    for t in FAMILY.tables {
+        assert_eq!((t.family, t.version), (RENDER, RENDER_VERSION), "{}", t.name);
+        assert_eq!(t.columns[0].name, "dirty");
+        assert_eq!(t.columns[1].name, "gen");
+    }
+}
+
+#[test]
+fn the_version_is_the_hash_of_the_family_and_not_zero() {
+    assert_eq!(ABI_VERSION, FAMILY.version_hash());
+    assert_ne!(ABI_VERSION, 0);
+}
+
+#[test]
+fn the_generated_strides_are_the_truth() {
+    // R34: a record is its 4-byte header and its payload, rounded up to its widest field (8 with an f64).
+    assert_eq!(Capacities::STRIDE, 68, "4 + 64");
+    assert_eq!(PlanSummary::STRIDE, 68, "4 + 64");
+    assert_eq!(FrameSettings::STRIDE, 520, "4, padding to 8, and 512 payload bytes");
+    assert_eq!(Capacities::DESC.stride, 68);
+    // The stubs wait for P2-L1: just the header.
+    assert_eq!(render_abi::PacketHeader::STRIDE, 4);
+}
+
+#[test]
+fn frame_settings_offsets() {
+    let d = &FrameSettings::DESC;
+    let at = |name: &str| d.offset(d.fields.iter().position(|f| *f == name).unwrap());
+    assert_eq!(at("frame"), 4);
+    assert_eq!(at("flags"), 8);
+    assert_eq!(at("dt"), 12);
+    assert_eq!(at("view_count"), 16);
+    assert_eq!(at("pass_count"), 18);
+    assert_eq!(at("cascade_count"), 20);
+    assert_eq!(at("time"), 24);
+    assert_eq!(at("render_origin"), 32);
+    assert_eq!(at("settle_frames"), 56);
+    assert_eq!(at("reserved"), 60);
+    assert_eq!(d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()), 114);
+    // 60 + 114 * 4 = 516 = 4 + 512.
+    assert_eq!(60 + 114 * 4, 4 + 512);
+}
+
+#[test]
+fn plan_summary_has_counts_and_timers_and_no_addresses() {
+    let d = &PlanSummary::DESC;
+    assert_eq!(d.fields.len(), 11);
+    assert!(d.fields.iter().all(|f| !f.ends_with("_ptr")));
+    assert_eq!(d.fields[10], "stage_us");
+    assert_eq!(d.lanes(10), 6);
+    assert_eq!(d.offset(10), 44);
+}
+
+#[test]
+fn the_records_round_trip_and_default_to_zero() {
+    let capacities = Capacities {
+        drawables: 100_000,
+        batches: 2,
+        meshes: 3,
+        submeshes: 4,
+        materials: 5,
+        views: 6,
+        passes: 7,
+        cascades: 8,
+        vis_slots: 9,
+        instances: 10,
+        ranges: 11,
+        casters: 12,
+        arena_bytes: 13,
+        log_rows: 14,
+        reserved: [15, 16],
+    };
+    assert_eq!(Capacities::decode(&capacities.encode()), Ok(capacities));
+    assert_eq!(Capacities::default().drawables, 0);
+
+    let mut settings = FrameSettings {
+        frame: 77,
+        flags: frame_flags::FULL_RESYNC | frame_flags::CASCADES,
+        dt: 1.0 / 60.0,
+        view_count: 3,
+        pass_count: 9,
+        cascade_count: 4,
+        time: 1.0e9 + 0.125,
+        render_origin: [123_456_789.5, -2.0, 0.25],
+        settle_frames: 6,
+        ..FrameSettings::default()
+    };
+    settings.reserved[113] = 0xFFFF_FFFF;
+    let bytes = settings.encode();
+    assert_eq!(bytes.len(), 520);
+    assert_eq!(FrameSettings::decode(&bytes), Ok(settings));
+    assert_eq!(&bytes[24..32], &(1.0e9f64 + 0.125).to_le_bytes());
+
+    let summary = PlanSummary {
+        frame: 5,
+        flags: plan_flags::MEMORY_REFUSED,
+        draw_calls: 116,
+        triangles: 9_000_000,
+        stage_us: [1, 2, 3, 4, 5, 6],
+        ..PlanSummary::default()
+    };
+    assert_eq!(PlanSummary::decode(&summary.encode()), Ok(summary));
+}
+
+#[test]
+fn flag_bits_are_the_ones_the_plan_names() {
+    assert_eq!(frame_flags::FULL_RESYNC, 1);
+    assert_eq!(frame_flags::EXTRACTION, 2);
+    assert_eq!(frame_flags::CASTER_FEED, 4);
+    assert_eq!(frame_flags::CASCADES, 8);
+    assert_eq!(plan_flags::MEMORY_REFUSED, 1);
+    assert_eq!(plan_flags::FULL_RESYNC_DONE, 2);
+    assert_eq!(drawable_flags::LIVE, 1);
+    assert_eq!(drawable_flags::MIRRORED, 1 << 13);
+    assert_eq!(drawable_flags::DESC.bits.len(), 14);
+}
+
+#[test]
+fn the_drawable_table_is_the_design_row() {
+    let d = &Drawable::DESC;
+    assert_eq!((d.id, d.rows), (1, Scalar::U32));
+    assert_eq!(d.groups, ["TRANSFORM", "MESH", "MATERIAL", "FLAGS", "PARAMS"]);
+    // The row's bytes: the design's 296 B plus vis_slot, sort_id and level_batch (40 B), counting the hidden `dirty`
+    // and `gen`: the sum of every column's stride.
+    let row: u32 = d.columns.iter().map(|c| c.stride()).sum();
+    assert_eq!(row, 337);
+    // The hot working set of the cull loop: flags, dirty, world_bounds, layer_mask, vis_mask.
+    let cull_hot: u32 = d
+        .columns
+        .iter()
+        .filter(|c| c.heat == Heat::Hot && c.loops.contains(&"cull"))
+        .map(|c| c.stride())
+        .sum();
+    assert_eq!(cull_hot, 2 + 32 + 4 + 4, "flags, world_bounds, layer_mask, vis_mask (the hidden dirty is read by the log)");
+    // Writers: the core owns the derived columns.
+    assert_eq!(d.columns[Drawable::world_bounds.index()].writer, Writer::Core);
+    assert_eq!(d.columns[Drawable::world.index()].writer, Writer::Ts);
+    assert_eq!(d.columns[Drawable::prev_world.index()].writer, Writer::Core);
+    assert_eq!(d.columns[Drawable::batch_key.index()].scalar, Scalar::U64);
+    // The matrices sit on 64.
+    assert_eq!(d.columns[Drawable::world.index()].base_align(), 64);
+    assert_eq!(d.columns[Drawable::prev_world.index()].base_align(), 64);
+    assert_eq!(d.block_align(), 64);
+    // A write to `world` sets the TRANSFORM bit.
+    assert_eq!(d.columns[Drawable::world.index()].group, Some("TRANSFORM"));
+    assert_eq!(d.columns[Drawable::level_batch.index()].lanes, 8);
+}
+
+#[test]
+fn the_drawable_column_offsets_at_a_thousand_rows() {
+    let offsets: Vec<u64> = (0..Drawable::COLUMNS)
+        .map(|i| Drawable::DESC.column_offset(i, 1000))
+        .collect();
+    // dirty, gen, flags, world_bounds, layer_mask, vis_slot, sort_id, vis_mask, level, fade_in, fade_out, batch_key,
+    // sort_offset, level_batch, world, prev_world, mesh, ...
+    assert_eq!(&offsets[..8], &[0, 1008, 3008, 5008, 37008, 41008, 45008, 49008]);
+    assert_eq!(offsets[Drawable::world.index()], 106_048);
+    assert_eq!(offsets[Drawable::world.index()] % 64, 0);
+    assert_eq!(offsets[Drawable::prev_world.index()], 170_048);
+    assert_eq!(Drawable::block_bytes(1000), 337_056);
+    // Every column starts on 16, and no column overlaps the next.
+    for i in 0..offsets.len() - 1 {
+        assert_eq!(offsets[i] % 16, 0);
+        assert!(offsets[i] + 1000 * Drawable::DESC.columns[i].stride() as u64 <= offsets[i + 1]);
+    }
+}
+
+#[test]
+fn the_drawable_accessor_reads_and_writes_in_place() {
+    let capacity = 64u32;
+    let layout = Layout::from_size_align(
+        Drawable::block_bytes(capacity) as usize,
+        Drawable::DESC.block_align() as usize,
+    )
+    .unwrap();
+    // SAFETY: the layout has a non-zero size.
+    let block = unsafe { alloc_zeroed(layout) };
+    assert!(!block.is_null());
+    // SAFETY: `block` is `block_bytes(capacity)` long, aligned to the block alignment.
+    let t = unsafe { Drawable::from_block(block, capacity) };
+    // SAFETY: each column is borrowed once at a time and columns do not overlap.
+    unsafe {
+        let flags = t.column_mut(Drawable::flags);
+        flags[3] = drawable_flags::LIVE | drawable_flags::VISIBLE;
+        let world = t.column_mut(Drawable::world);
+        world[3][12..15].copy_from_slice(&[1.0, 2.0, 3.0]);
+        t.column_mut(Drawable::batch_key)[3] = u64::MAX - 5;
+        t.column_mut(Drawable::dirty)[3] = 0x1;
+        assert_eq!(t.column(Drawable::flags)[3], 3);
+        assert_eq!(t.column(Drawable::world)[3][13], 2.0);
+        assert_eq!(t.column(Drawable::world)[2], [0.0; 16]);
+        assert_eq!(t.column(Drawable::batch_key)[3], u64::MAX - 5);
+        assert_eq!(t.column(Drawable::level_batch).len(), 64);
+        assert_eq!(t.column(Drawable::world_bounds)[3], [0.0; 8]);
+    }
+    assert_eq!(t.ptr_at(Drawable::world.index()) as usize % 64, 0);
+    // SAFETY: allocated above with this layout.
+    unsafe { dealloc(block, layout) };
+}
