@@ -2,13 +2,17 @@
 // with the core (Babylon's NullEngine, as any engine made while the switch was off): no cascade rows, and every seam
 // leaves the frame to Babylon's task, which draws every caster.
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Graphics } from "../../index";
+import { SEAM_CASCADES_AFTER, SEAM_CASCADES_BEFORE, STATUS_OK } from "../core/abi";
 import { CoreHost } from "../core/CoreHost";
 import type { CoreFeed } from "../core/feeds";
+import { CoreCascades } from "./coreCascades";
 import { coreCascadeSeamsOf, coreFeedsOf, offerCascadeFeed, offerCoreFeed } from "./coreFeeds";
 import { MeshBatches } from "./meshBatches";
+import { bindSharedDevice } from "./sharedDevice";
 
 describe("the render core's cascades without a shared device (task P7b)", () => {
   let engine: NullEngine, scene: Scene, batches: MeshBatches, host: CoreHost | null;
@@ -58,5 +62,85 @@ describe("the render core's cascades without a shared device (task P7b)", () => 
     const drop = offerCascadeFeed(scene, { engine: engine as never, batches: () => batches, meshRows: () => null, viewRows: () => null, cascades: () => null });
     expect(coreCascadeSeamsOf(scene)).toBeNull(); // the frame graph's seams find nothing: Babylon's task alone
     drop();
+  });
+});
+
+describe("the render core's cascade seams in an engine that shares its device (task P7d)", () => {
+  /**
+   * The feed between a host and an engine of the test's own: the host lists what the test says (its pass ranges), and
+   * answers every seam Ok; the engine counts its flushes. One cascade, its still casters drawn again (`still`), so the
+   * frame has a still pass and a moving pass. Returns a frame's run: what it flushed and which seams the core ran.
+   */
+  const rig = async () => {
+    const engine = { frameId: 0, useReverseDepthBuffer: false, flushFramebuffer: vi.fn(), onDisposeObservable: { addOnce() {} } };
+    bindSharedDevice(engine, { state: "ready", grant: null, provide: async () => Promise.reject(new Error("unused")), attachCore: async () => STATUS_OK, onStateChange: () => () => {}, dispose() {} });
+    const map = { depthStencilTexture: { _hardwareTexture: { underlyingResource: { format: "depth32float" } } } };
+    const generator = {
+      bias: 0,
+      depthClamp: false,
+      filter: 0,
+      _cachedDirection: { x: 0, y: -1, z: 0 },
+      getShadowMap: () => map,
+      getCascadeTransformMatrix: () => Matrix.Identity(),
+      getCascadeProjectionMatrix: () => ({ m: [1] }),
+      getLight: () => ({ getDepthMinZ: () => 0, getDepthMaxZ: () => 100 }),
+    };
+    const decisions = ["still"] as const;
+    const cache = { decide: () => decisions, coreDrew: vi.fn(), coreMovers: [] as number[] };
+    const frame = { generator, cache, decisions, size: null, view: null, clustered: false };
+    const batches = { claimCascades: vi.fn(() => 0) };
+    const feed = new CoreCascades({
+      engine: engine as never,
+      batches: () => batches as never,
+      meshRows: () => ({ drawables: 4, fading: 0, batchCount: 1, textureCount: 0, geometryRows: () => [], alphaTexture: () => null, batchKey: () => null }) as never,
+      viewRows: () => ({ castersPass: 0 }) as never,
+      cascades: () => ({ frame: frame as never, request: { drawn: true, mapSize: 1024, normalBias: 0, kernel: "low" } as never, camera: {} as never }),
+    });
+    const columns = () => new Proxy({} as Record<string, Float64Array>, { get: (o, k: string) => (o[k] ??= new Float64Array(4096)) });
+    const tables = new Map<number, Record<string, Float64Array>>();
+    /** The ranges the host lists in a frame: a pass row and a count each (pass 1: the still casters, 2: the movers). */
+    let listed: { pass: number; count: number }[] = [];
+    const seams: number[] = [];
+    const host = {
+      sent: { ranges: 4096, instances: 4096 },
+      table: (id: number) => tables.get(id) ?? tables.set(id, columns()).get(id)!,
+      importSeamTexture: () => STATUS_OK,
+      executeSeam: (seam: number) => (seams.push(seam), STATUS_OK),
+      batchRanges: () => ({
+        count: listed.length,
+        columns: { pass: listed.map((r) => r.pass), batch: listed.map(() => 0), first: listed.map(() => 0), count: listed.map((r) => r.count) },
+      }),
+      instanceStreams: () => ({ columns: { instWorld: new Float32Array(16 * 64) } }),
+    };
+    const capacities = { cascades: 0, passes: 0, instances: 0, ranges: 0 };
+    const run = (ranges: { pass: number; count: number }[]) => {
+      engine.frameId++;
+      listed = ranges;
+      seams.length = 0;
+      engine.flushFramebuffer.mockClear();
+      const settings = { cascadeCount: 0, passCount: 1 }; // pass row 0 is the casters pass
+      feed.prepare(host as never, capacities as never, settings as never);
+      feed.write(host as never);
+      feed.apply(host as never, { refused: false, rangeCount: ranges.length, instanceCount: 0 } as never);
+      const drew = feed.before(generator);
+      feed.after();
+      return { drew, flushes: engine.flushFramebuffer.mock.calls.length, seams: [...seams] };
+    };
+    run([]); // the device is asked for
+    await Promise.resolve();
+    await Promise.resolve();
+    return run;
+  };
+
+  it("runs seam 1, and flushes Babylon's encoders for it, only in a frame whose core lists a moving caster", async () => {
+    const run = await rig();
+    // Still casters, no mover: seam 0 draws; seam 1 has nothing to draw and flushes nothing.
+    expect(run([{ pass: 1, count: 3 }])).toEqual({ drew: true, flushes: 1, seams: [SEAM_CASCADES_BEFORE] });
+    // A moving pass listed with no instance in it: still nothing for seam 1.
+    expect(run([{ pass: 1, count: 3 }, { pass: 2, count: 0 }])).toEqual({ drew: true, flushes: 1, seams: [SEAM_CASCADES_BEFORE] });
+    // A mover: seam 1 flushes and draws it over the layer.
+    expect(run([{ pass: 1, count: 3 }, { pass: 2, count: 1 }])).toEqual({ drew: true, flushes: 2, seams: [SEAM_CASCADES_BEFORE, SEAM_CASCADES_AFTER] });
+    // And the frame after, without one, none again.
+    expect(run([{ pass: 1, count: 2 }])).toEqual({ drew: true, flushes: 1, seams: [SEAM_CASCADES_BEFORE] });
   });
 });

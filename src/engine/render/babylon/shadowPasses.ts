@@ -99,7 +99,13 @@ export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, ca
   return task;
 }
 
-/** A pass of the frame graph that runs `run` (the render core's cascade seams, `coreCascades.ts`). */
+/**
+ * A task of the frame graph that runs `run` (the render core's cascade seams, `coreCascades.ts`) in its place in the
+ * graph, before Babylon opens the task's debug group: the seam's flush makes Babylon record work it held until its next
+ * flush (the GPU culling's kernels, `gpuDraws.ts`), and inside the group the pass timer (ADR 0825) would name that work
+ * for the seam (`shadow0_core0 / mycoCull`, counted as a shadow pass). Outside it each pass is named by its own label:
+ * `mycoCull` for the culling, `cascades/casters` for the core's passes.
+ */
 class CascadeSeamTask extends FrameGraphTask {
   private failed = false;
 
@@ -109,11 +115,7 @@ class CascadeSeamTask extends FrameGraphTask {
     private readonly run: () => void,
   ) {
     super(name, graph);
-  }
-
-  record(): void {
-    const pass = this._frameGraph.addPass(this.name);
-    pass.setExecuteFunc(() => {
+    this.onBeforeTaskExecute.add(() => {
       try {
         this.run();
       } catch (err) {
@@ -121,8 +123,12 @@ class CascadeSeamTask extends FrameGraphTask {
         this.failed = true;
       }
     });
-    const disabled = this._frameGraph.addPass(this.name + "_disabled", true);
-    disabled.setExecuteFunc(() => {});
+  }
+
+  record(): void {
+    // The task's passes do nothing: the seam has run (above) by the time they do.
+    this._frameGraph.addPass(this.name).setExecuteFunc(() => {});
+    this._frameGraph.addPass(this.name + "_disabled", true).setExecuteFunc(() => {});
   }
 }
 

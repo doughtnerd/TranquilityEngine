@@ -223,7 +223,13 @@ describe("the cascades fitted and decided ahead of the map's draw (task P7b, rul
     const transforms = () => [0, 1, 2].map((i) => Array.from(generator.getCascadeTransformMatrix(i)!.m));
     /** What the map's bind does as Babylon draws it: the split if it changed, and the matrices. */
     const bind = () => map.onBeforeBindObservable.notifyObservers(map);
-    return { engine, scene, camera, light, caster, generator, map, cache, transforms, bind };
+    /** What the scene does before it draws: the camera's matrices (its projection too, which the fit reads) and the caster's. */
+    const pose = () => {
+      camera.computeWorldMatrix();
+      camera.getProjectionMatrix(true);
+      caster.computeWorldMatrix(true);
+    };
+    return { engine, scene, camera, light, caster, generator, map, cache, transforms, bind, pose };
   };
 
   it("fits ahead the matrices the map's own fit gives in the same frame, frame after frame, and the map's fit keeps them", () => {
@@ -236,12 +242,12 @@ describe("the cascades fitted and decided ahead of the map's draw (task P7b, rul
         w.camera.rotation.y = frame * 0.05;
         w.light.direction.set(0.3 + frame * 0.01, -1, 0.2);
         if (frame % 9 === 0) w.caster.position.x = frame;
-        w.camera.computeWorldMatrix();
-        w.caster.computeWorldMatrix(true);
+        w.pose();
         w.cache.update([], "settings");
       }
       ahead.cache.fit();
       const early = ahead.transforms();
+      expect(early.flat().filter((x) => !Number.isFinite(x))).toEqual([]); // real matrices: NaN would equal NaN below
       ahead.bind();
       expect(ahead.transforms()).toEqual(early); // the draw's own fit keeps what was fitted
       own.generator.getShadowMap()!; // (no early fit)
@@ -250,6 +256,47 @@ describe("the cascades fitted and decided ahead of the map's draw (task P7b, rul
       expect(early).toEqual(own.transforms());
       for (const w of [ahead, own]) w.engine.endFrame();
     }
+  });
+
+  it("places each cascade once a frame when fitted ahead: the map's own fit in that frame leaves the cache's count of frames alone", async () => {
+    // Two identical worlds, both fitted and decided ahead each frame; only one has its map bound after (as Babylon's
+    // task binds it), which fits the cascades again. That second fit must not place them again: a cascade placed twice
+    // a frame would count each frame twice, and redraw its still casters twice as often as the other world.
+    const bound = world(), alone = world();
+    const decided: Record<"bound" | "alone", string[]> = { bound: [], alone: [] };
+    const draw = (w: ReturnType<typeof world>): void => {
+      const target = w.map as unknown as { _renderToTarget(face: number, postProcess: boolean, dump: boolean, layer?: number): void };
+      for (let layer = 0; layer < 3; layer++) target._renderToTarget(0, false, false, layer);
+    };
+    for (const w of [bound, alone]) {
+      // A ground under everything, so the casters reach past each cascade's ball and its box can stay where it is.
+      const ground = CreateBox("ground", { width: 2000, height: 1, depth: 2000 }, w.scene);
+      ground.position.y = -1;
+      w.map.renderList!.push(ground);
+      (w.map as unknown as { _renderToTarget(): void })._renderToTarget = () => {};
+      w.cache.update([], "settings");
+      w.cache.fit();
+      w.cache.decide();
+      draw(w);
+    }
+    await new Promise((r) => setTimeout(r, 0)); // the copies are ready
+    for (let frame = 0; frame < 300; frame++) {
+      for (const [name, w] of [["bound", bound], ["alone", alone]] as const) {
+        w.engine.endFrame();
+        // The camera stands still but for a step now and then: the cascades stay, are kept, and refresh.
+        w.camera.position.set(frame % 97 === 0 ? frame * 0.5 : Math.floor(frame / 97) * 48.5, 5, -20);
+        w.pose();
+        w.cache.update([], "settings");
+        w.cache.fit();
+        decided[name].push(w.cache.decide().join(" "));
+        if (w === bound) w.bind();
+        draw(w);
+      }
+    }
+    expect(decided.bound).toEqual(decided.alone);
+    // The run meets every decision, the refresh of still casters included.
+    expect(decided.alone.some((d) => d.includes("still"))).toBe(true);
+    expect(decided.alone.some((d) => d.includes("nothing"))).toBe(true);
   });
 
   it("decides each cascade's first draw once a frame, and the map's draw goes by it", async () => {

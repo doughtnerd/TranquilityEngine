@@ -16,9 +16,13 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js"
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Graphics } from "../../index";
 import { allocationsIn } from "../../tests/allocationProfile";
 import { framesUntil, halfFloatCubeMaps, inEveryFace, mapDraws } from "../../tests/splitShadowMaps";
+import { CoreHost } from "../core/CoreHost";
+import { coreCascadeSeamsOf, coreFeedsOf, offerCascadeFeed } from "./coreFeeds";
+import { MeshBatches } from "./meshBatches";
 import { addShadowTask, updateShadowTasks, type ShadowRequest } from "./shadowPasses";
 import { markWarmDraw } from "./warmDraws";
 
@@ -161,5 +165,52 @@ describe("the shadow maps while the warm-up draws (ADR 0699 §3, 0816 §3)", () 
     // A background batch's draw (ADR 0698 §4): over the map the lit light keeps.
     frame(false);
     expect(drawn[0]).toEqual(both);
+  });
+});
+
+// Task P7d: a seam's flush makes Babylon record the GPU culling it held (`gpuDraws.ts`); inside the seam task's debug
+// group the pass timer (ADR 0825) named that work for the seam (`shadow0_core0 / mycoCull`, a shadow pass by name).
+describe("the render core's cascade seams in the frame graph (task P7d)", () => {
+  let engine: NullEngine, scene: Scene;
+  beforeEach(() => {
+    engine = new NullEngine();
+    scene = new Scene(engine);
+    (engine as unknown as { _features: { supportCSM: boolean } })._features.supportCSM = true;
+    Object.assign(engine, { createDepthStencilTexture: () => ({ dispose: () => {}, incrementReferences: () => {} }) });
+  });
+  afterEach(() => {
+    Graphics.renderCore.cascades = false;
+    engine.dispose();
+  });
+
+  it("run in their place before Babylon opens the seam task's debug group, so each pass of theirs is named by its own label", async () => {
+    Graphics.renderCore.cascades = true;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const batches = new MeshBatches(scene);
+    const drop = offerCascadeFeed(scene, { engine: engine as never, batches: () => batches, meshRows: () => null, viewRows: () => null, cascades: () => null });
+    const host = await CoreHost.create(coreFeedsOf(scene));
+    const seams = coreCascadeSeamsOf(scene)!;
+    // The debug groups open when each seam runs (the pass timer names a pass by the outermost open group).
+    let open = 0;
+    Object.assign(engine, { _debugPushGroup: () => void open++, _debugPopGroup: () => void open-- });
+    const ran: string[] = [];
+    vi.spyOn(seams, "before").mockImplementation(() => (ran.push(`before, ${open} open`), false));
+    vi.spyOn(seams, "after").mockImplementation(() => void ran.push(`after, ${open} open`));
+    const camera = new FreeCamera("camera", new Vector3(0, 5, -10), scene);
+    const sun = new DirectionalLight("sun", new Vector3(-1, -2, 1), scene);
+    const casters = { meshes: [CreateBox("b", { size: 1 }, scene)], particleSystems: [] } as unknown as FrameGraphObjectList;
+    const graph = new FrameGraph(scene);
+    addShadowTask(graph, request(sun), 0, camera, casters, true);
+    await graph.buildAsync(false); // seam 0 asks for the generator the shadow task makes as it records
+    for (const name of ["shadow0_core0", "shadow0_core1"]) (graph.getTaskByName(name) as unknown as { _execute(): void })._execute();
+    expect(ran).toEqual(["before, 0 open", "after, 0 open"]);
+    host.dispose();
+    drop();
+    batches.dispose();
+  });
+
+  const request = (light: ShadowRequest["light"]): ShadowRequest => ({
+    light, drawn: true, cascaded: true, mapSize: 256, numCascades: 2, shadowMaxZ: 100, filter: "pcf", kernel: "medium",
+    bias: 0.001, normalBias: 0.02, lightSizeUV: 0, casterThreshold: 0,
   });
 });

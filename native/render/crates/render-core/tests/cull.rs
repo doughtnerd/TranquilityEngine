@@ -216,14 +216,17 @@ fn a_frame_drawn_from_the_lists_does_not_cull_and_the_next_frame_that_does_is_ri
     let drawn_from_lists = [
         frame_flags::EXTRACTION,
         frame_flags::EXTRACTION | frame_flags::CASTER_FEED | frame_flags::CASCADES,
+        // the core draws the cascades alone: the host's lists cull with its own visibility
+        frame_flags::CASCADES,
+        frame_flags::CASCADES | frame_flags::CASTER_FEED,
     ];
-    for (step, x) in [(1, 20.0), (2, -20.0)] {
+    for (step, x) in [(1, 20.0), (2, -20.0), (3, 20.0), (4, -20.0)] {
         assert_eq!(
             host.begin_with(2, drawn_from_lists[step - 1]),
             render_core::Status::Ok
         );
         host.set_world(rows[0], translation(x, 0.0, 0.0));
-        host.set_flags(rows[2], if step == 1 { 0 } else { DRAWN });
+        host.set_flags(rows[2], if step % 2 == 1 { 0 } else { DRAWN });
         host.plan();
         assert_box(host.bounds(rows[0]), boxed(x, 0.0, 0.0, 0.5), 1e-4);
         let out = host.core.frame.cull;
