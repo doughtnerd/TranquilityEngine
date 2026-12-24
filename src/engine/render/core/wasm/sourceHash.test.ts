@@ -2,8 +2,13 @@
 // sources. This test recomputes the source hash of native/render/ and of its path dependencies with node:crypto, by the
 // rule in native/render/crates/render-wasm/source_hash.rs, and compares it with hash.json and with the hash the wasm
 // embeds (read through its glue's `source_hash`). Skipped when native/render is absent (an exported project, a package).
+//
+// The source hash covers what cargo compiles. What else makes the module (the build script, the rustflags and rustc
+// wrapper it uses, and the binaryen version, whose wasm-opt rewrites the module) is hashed by the rule in
+// native/render/build.mjs ("the tools hash"), which this test recomputes too; and the committed module's own SHA-256
+// is in hash.json, so a module of another build is noticed even at the same size.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -68,11 +73,13 @@ function normalise(contents: Buffer): Buffer {
   return Buffer.concat(parts);
 }
 
-/** The source hash of `root` as 32 lowercase hex digits. */
-function sourceHash(root: string): string {
+/**
+ * The digest of `entries` (`[key, contents]`, already in order) as 32 lowercase hex digits: for each, the key, a zero
+ * byte, the contents' length as a little-endian u64, then the contents; the SHA-256's first 16 bytes.
+ */
+function digest(entries: [string, Buffer][]): string {
   const hash = createHash("sha256");
-  for (const [key, path] of hashedFiles(root)) {
-    const contents = normalise(readFileSync(path));
+  for (const [key, contents] of entries) {
     const length = Buffer.alloc(8);
     length.writeBigUInt64LE(BigInt(contents.length));
     hash.update(Buffer.from(key, "utf8"));
@@ -81,6 +88,39 @@ function sourceHash(root: string): string {
     hash.update(contents);
   }
   return hash.digest().subarray(0, 16).toString("hex");
+}
+
+/** The source hash of `root` as 32 lowercase hex digits. */
+function sourceHash(root: string): string {
+  return digest(hashedFiles(root).map(([key, path]) => [key, normalise(readFileSync(path))]));
+}
+
+/** The scripts a build runs, relative to the root (build.mjs's TOOL_FILES). */
+const TOOL_FILES: readonly string[] = ["build.mjs", "../rustflags.mjs", "../rustc-wrapper.mjs", "../rustc-wrapper.cmd"];
+/** The key of the binaryen version's entry. */
+const BINARYEN_KEY = "npm:binaryen";
+
+/** The tools hash of `root` with binaryen at version `binaryen`, by the rule in native/render/build.mjs. */
+function toolsHash(root: string, binaryen: string): string {
+  const entries = TOOL_FILES.map((key): [string, Buffer] => [key, normalise(readFileSync(join(root, ...key.split("/"))))]);
+  entries.push([BINARYEN_KEY, Buffer.from(binaryen, "utf8")]);
+  return digest(entries.sort((a, b) => Buffer.compare(Buffer.from(a[0], "utf8"), Buffer.from(b[0], "utf8"))));
+}
+
+/** The binaryen version package-lock.json resolves to. */
+function lockedBinaryen(): string {
+  const lock = JSON.parse(readFileSync(join(nativeRender, "..", "..", "package-lock.json"), "utf8")) as { packages?: Record<string, { version?: string }> };
+  const version = lock.packages?.["node_modules/binaryen"]?.version;
+  if (version === undefined) throw new Error("package-lock.json resolves no binaryen package");
+  return version;
+}
+
+/** What hash.json records. */
+interface Recorded {
+  sourceHash: string;
+  toolsHash: string;
+  bytes: Record<string, number>;
+  sha256: Record<string, string>;
 }
 
 const OWN_KEYS = [
@@ -132,6 +172,10 @@ function withFixture(body: (root: string) => void, options: { lf?: boolean; alon
       ["visibility/Cargo.toml", "[workspace]\n"],
       ["visibility/crates/vis-cull/src/lib.rs", "pub fn cull() {}\n"],
       ["visibility/crates/vis-raster/Cargo.toml", '[package]\nname = "vis-raster"\n'],
+      // The build's tools beside the root: in the tools hash, never in the source hash.
+      ["rustflags.mjs", "export const flags = [];\n"],
+      ["rustc-wrapper.mjs", "export {};\n"],
+      ["rustc-wrapper.cmd", fix("@echo off\r\nnode wrapper\r\n")],
       // Left out: skipped directories, what is not a listed dependency, and (absent) common/simd.
       ["common/wire/tests/t.rs", "fn t() {}\n"],
       ["common/wire/target/x.rs", "fn x() {}\n"],
@@ -184,19 +228,62 @@ describe.skipIf(!existsSync(nativeRender))("render core source hash", () => {
     expect(lf).toBe(FIXTURE_HASH);
   });
 
+  it("hashes the build's tools: a line more in any of its scripts, or another binaryen, is another hash", () => {
+    withFixture((root) => {
+      const before = toolsHash(root, "134.0.0");
+      expect(toolsHash(root, "134.0.1")).not.toBe(before);
+      let last = before;
+      for (const tool of TOOL_FILES) {
+        appendFileSync(join(root, ...tool.split("/")), "// one more line\n");
+        const now = toolsHash(root, "134.0.0");
+        expect(now, tool).not.toBe(last);
+        expect(now, tool).not.toBe(before);
+        last = now;
+      }
+      // The tools are no part of the source hash, which is the one the module embeds.
+      expect(sourceHash(root)).toBe(FIXTURE_HASH);
+    });
+  });
+
+  it("hashes the tools of CRLF and LF checkouts the same", () => {
+    const hashes: string[] = [];
+    for (const lf of [false, true]) {
+      withFixture(
+        (root) => {
+          hashes.push(toolsHash(root, "134.0.0"));
+        },
+        { lf },
+      );
+    }
+    expect(hashes[1]).toBe(hashes[0]);
+  });
+
   const hashFile = join(wasmDir, "hash.json");
   const wasmFile = join(wasmDir, WASM);
+  /** hash.json, or an error that says how to make it. */
+  const recorded = (): Recorded => {
+    if (!existsSync(hashFile) || !existsSync(wasmFile)) throw new Error(`${hashFile} or ${WASM} is missing: ${REBUILD}`);
+    return JSON.parse(readFileSync(hashFile, "utf8")) as Recorded;
+  };
 
   it(`matches the module's hash.json (else: ${REBUILD})`, () => {
-    if (!existsSync(hashFile)) throw new Error(`${hashFile} is missing: ${REBUILD}`);
-    const recorded = (JSON.parse(readFileSync(hashFile, "utf8")) as { sourceHash: string }).sourceHash;
-    expect(sourceHash(nativeRender), `hash.json is stale: ${REBUILD}`).toBe(recorded);
+    expect(sourceHash(nativeRender), `hash.json is stale: ${REBUILD}`).toBe(recorded().sourceHash);
+  });
+
+  it(`matches the tools hash in hash.json: the build script, its helpers and binaryen (else: ${REBUILD})`, () => {
+    expect(toolsHash(nativeRender, lockedBinaryen()), `hash.json is stale: ${REBUILD}`).toBe(recorded().toolsHash);
   });
 
   it(`matches the hash ${WASM} embeds`, () => {
-    if (!existsSync(hashFile) || !existsSync(wasmFile)) throw new Error(`${hashFile} or ${WASM} is missing: ${REBUILD}`);
-    const recorded = (JSON.parse(readFileSync(hashFile, "utf8")) as { sourceHash: string }).sourceHash;
+    const { sourceHash: source } = recorded();
     initSync({ module: readFileSync(wasmFile) });
-    expect(source_hash(), `${WASM} embeds a stale hash: ${REBUILD}`).toBe(recorded);
+    expect(source_hash(), `${WASM} embeds a stale hash: ${REBUILD}`).toBe(source);
+  });
+
+  it(`finds ${WASM} to be the bytes hash.json records`, () => {
+    const { bytes, sha256 } = recorded();
+    const module = readFileSync(wasmFile);
+    expect(module.length, `${WASM} and hash.json are not of one build: ${REBUILD}`).toBe(bytes[WASM]);
+    expect(createHash("sha256").update(module).digest("hex"), `${WASM} and hash.json are not of one build: ${REBUILD}`).toBe(sha256[WASM]);
   });
 });

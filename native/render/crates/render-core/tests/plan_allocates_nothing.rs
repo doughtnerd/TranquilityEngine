@@ -1,9 +1,11 @@
+//! Tests of the frame's own contract. A stage's task writes its own test file; it does not edit this one.
+//!
 //! `plan` is class A0 (`api-and-models.md` section 5.1): it allocates nothing, because `frame_begin` reserved
 //! everything it works in. This test binary counts the allocations its own thread makes, with its own global
-//! allocator, around the calls a host makes.
+//! allocator, around the calls a host makes, for a frame with no rows. A stage's own test file counts the same
+//! way over the rows it gives the stage to work on.
 //!
-//! One test in the file, so no other test's allocations are in the count. A stage's task adds rows to it when the
-//! stage has work to do.
+//! One test in the file, so no other test's allocations are in the count.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
