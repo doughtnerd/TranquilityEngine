@@ -3,21 +3,25 @@
 //!
 //! Two cores are given the same seeded scene and the same changes for thousands of frames: a camera's (a few slots
 //! of a view with another level, a crossfade that starts, goes on or ends, a row seen or not, a caster level),
-//! rows that move or get other parameters, frames with nothing, frames with new inputs for every slot, rows whose
-//! flags, slot, order or batches are written, rows freed, and frames read whole. The second core is also written
-//! one row's `flags` with the value it has in every frame, which names a group of the columns the list rules read:
-//! it makes its lists from every row each time, and the first where it can from last frame's. After every `plan`
-//! the two must have published the same ranges (table 10, flags and all) with the same entries of every stream a
-//! range's batch has; and every so often both are held against the rules written the slow way.
+//! rows that move or get other parameters (a few, or more than the lists are made from last frame's with), frames
+//! with nothing, frames with new inputs for every slot or for about as many slots as the threshold, rows whose
+//! flags, slot, order or batches are written, rows freed and made again, the casters pass gone and back, the last
+//! view's block of inputs gone and back, refused frames, and frames read whole; once with room for everything and
+//! once with about as much room as the scene lists, so that lists are cut short and made from last frame's run out
+//! of room. The second core is also written one row's `flags` with the value it has in every frame, which names a
+//! group of the columns the list rules read: it makes its lists from every row each time, and the first where it
+//! can from last frame's. After every `plan` the two must have published the same ranges (table 10, flags and all)
+//! with the same entries of every stream a range's batch has, the same counts, spans and left-out counts; and
+//! every so often both are held against the rules written the slow way.
 //!
 //! That the first core does make its lists from last frame's was shown by breaking that path and no other: with a
-//! change of only a fade value left out of the edits, the third frame's table 10 differs; with the ranges that
-//! keep their instances not moved in the streams, the second frame's streams do.
+//! change of only a fade value left out of the edits, the first camera frame's table 10 differs (in both tests);
+//! with the room check of that path loosened, the test with little room fails.
 
 mod batch_host;
 
-use batch_host::seeded::{assert_model, Seeded, LEVELS};
-use batch_host::{translation, Range, Sequence, NONE, NO_SLOT};
+use batch_host::seeded::{assert_model, Seeded, Spec, LEVELS};
+use batch_host::{translation, Range, Sequence, DRAWN, NONE, NO_SLOT};
 use render_abi::tables::{batch_flags, drawable_flags};
 use render_core::{frame_flags, Status};
 
@@ -85,11 +89,36 @@ fn camera(scenes: &mut [Seeded; 2], random: &mut Sequence) {
     });
 }
 
-#[test]
-fn lists_made_from_last_frames_are_the_walks_bit_for_bit_frame_after_frame() {
-    const ROWS: u32 = 480;
-    const FRAMES: u32 = 3000;
-    let mut scenes = [Seeded::new(77, ROWS, 5, 3), Seeded::new(77, ROWS, 5, 3)];
+/// What one run of [`hold`] saw.
+struct Seen {
+    /// Words of table 10 and the streams compared, and instances held against the slow rules.
+    compared: usize,
+    held: usize,
+    /// Frames of each kind of change.
+    kinds: [u32; 17],
+    /// Frames the lists can be made from last frame's on (only view inputs, and few, or a few rows' values,
+    /// changed since a frame that was not cut short), and frames that change too many slots or rows for that to be
+    /// the cheaper start.
+    shaped: u32,
+    too_many: u32,
+    /// Frames whose lists had no room for all they list.
+    truncated: u32,
+}
+
+const ROWS: u32 = 480;
+/// Room in the lists about what the seeded scene lists.
+const ROOM_INSTANCES: u32 = 1250;
+const ROOM_RANGES: u32 = 150;
+
+/// Two cores, one made to walk every row each frame, given the same scene (with room in the lists for
+/// `instances` in `ranges`, or for everything) and the same changes for `frames` frames; every frame, both must have
+/// published the same.
+fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
+    let scene = || match room {
+        Some((instances, ranges)) => Seeded::with_room(77, ROWS, 5, 3, instances, ranges),
+        None => Seeded::new(77, ROWS, 5, 3),
+    };
+    let mut scenes = [scene(), scene()];
     // some rows share their neighbour's slot, as the meshes of one renderer do
     both(&mut scenes, |seeded| {
         for at in (3..ROWS as usize).step_by(9) {
@@ -104,9 +133,47 @@ fn lists_made_from_last_frames_are_the_walks_bit_for_bit_frame_after_frame() {
     const WRITTEN: usize = 1;
     let mut compared = 0usize;
     let mut held = 0usize;
-    let mut kinds = [0u32; 10];
-    for frame in 0..FRAMES {
-        let kind = if frame == 0 { 9 } else { random.below(100) };
+    let mut kinds = [0u32; 17];
+    let all_passes = scenes[0].passes.clone();
+    let (mut shaped, mut too_many) = (0u32, 0u32);
+    let mut truncated_before = false;
+    let mut truncations = 0u32;
+    // the fewest and most instances listed, and the most ranges
+    let mut listed = (u32::MAX, 0u32, 0u32);
+    for frame in 0..frames {
+        let kind = if frame == 0 { 9 } else { random.below(120) };
+        if kind >= 117 {
+            // a refused frame: more passes than the capacities hold; its `plan` does nothing
+            both(&mut scenes, |seeded| {
+                let passes = seeded.host.passes;
+                seeded.host.passes = seeded.host.capacities.passes as u16 + 1;
+                assert_eq!(seeded.host.begin_with(0), Status::BadArgument);
+                seeded.host.passes = passes;
+                seeded.host.plan();
+            });
+        }
+        if kind == 110 || kind == 111 {
+            // the casters pass gone, or back
+            both(&mut scenes, |seeded| {
+                if seeded.passes.len() == all_passes.len() {
+                    seeded.passes.pop();
+                } else {
+                    seeded.passes = all_passes.clone();
+                }
+                seeded.host.passes = seeded.passes.len() as u16;
+            });
+        }
+        if kind == 112 || kind == 113 {
+            // the last view's block of the inputs gone (its pass lists every row as one without a slot), or back
+            both(&mut scenes, |seeded| {
+                let views = seeded.inputs.len() as u16;
+                seeded.host.views = if seeded.host.views == views {
+                    views - 1
+                } else {
+                    views
+                };
+            });
+        }
         if frame > 0 {
             let flags = if kind == 99 {
                 frame_flags::FULL_RESYNC
@@ -220,6 +287,76 @@ fn lists_made_from_last_frames_are_the_walks_bit_for_bit_frame_after_frame() {
                 });
                 8
             }
+            // many slots: about as many as the lists are made from last frame's with, some more, some fewer
+            100..=103 => {
+                for _ in 0..60 + random.below(200) {
+                    camera(&mut scenes, &mut random);
+                }
+                10
+            }
+            // many rows move: about as many as the lists are made from last frame's with, or more
+            104..=106 => {
+                let (offset, step) = (random.below(8) as usize, 3 + random.below(10) as usize);
+                let moved: Vec<(usize, [f32; 16])> = (offset..ROWS as usize)
+                    .step_by(step)
+                    .map(|at| (at, translation(random.next(), random.next(), random.next())))
+                    .collect();
+                both(&mut scenes, |seeded| {
+                    for &(at, world) in &moved {
+                        if seeded.specs[at].flags != 0 {
+                            seeded.host.set_world(seeded.specs[at].handle, world);
+                        }
+                    }
+                });
+                camera(&mut scenes, &mut random);
+                11
+            }
+            // a freed row made again, as it was
+            107..=109 => {
+                let world = translation(random.next(), random.next(), random.next());
+                both(&mut scenes, |seeded| {
+                    let spec = seeded.specs[row];
+                    if spec.flags != 0 {
+                        return;
+                    }
+                    let flags = DRAWN | drawable_flags::FADE | drawable_flags::CAST_SHADOW;
+                    let handle = seeded.host.drawable(flags, 0, world);
+                    seeded.host.set_level_rows(handle, spec.levels);
+                    seeded.host.set_caster_rows(handle, spec.casters);
+                    seeded.host.set_layers(handle, spec.layers);
+                    seeded.host.set_slot(handle, spec.slot);
+                    seeded.host.set_sort_id(handle, spec.sort_id);
+                    seeded.specs[row] = Spec {
+                        handle,
+                        flags,
+                        ..spec
+                    };
+                });
+                camera(&mut scenes, &mut random);
+                12
+            }
+            // the casters pass gone or back, above
+            110..=111 => {
+                camera(&mut scenes, &mut random);
+                13
+            }
+            // the last view's block of the inputs gone or back, above
+            112..=113 => {
+                camera(&mut scenes, &mut random);
+                14
+            }
+            // crossfades start in many slots: two copies listed each, more than a tight room holds
+            114..=116 => {
+                for _ in 0..20 + random.below(60) {
+                    camera(&mut scenes, &mut random);
+                }
+                15
+            }
+            // after a refused frame
+            117..=119 => {
+                camera(&mut scenes, &mut random);
+                16
+            }
             // read whole, with a moved row
             _ => {
                 let world = translation(random.next(), random.next(), random.next());
@@ -250,14 +387,104 @@ fn lists_made_from_last_frames_are_the_walks_bit_for_bit_frame_after_frame() {
             bits == walked_bits,
             "frame {frame} (kind {what}): the streams differ"
         );
+        // the rest of what batching publishes: counts, each pass's span, what was left out
+        let (out, walked_out) = (
+            from_last.host.core.frame.batch,
+            walked.host.core.frame.batch,
+        );
+        assert_eq!(
+            (out.ranges, out.instances, out.truncated),
+            (
+                walked_out.ranges,
+                walked_out.instances,
+                walked_out.truncated
+            ),
+            "frame {frame} (kind {what}): counts"
+        );
+        assert_eq!(
+            (out.ranges_left_out, out.instances_left_out),
+            (walked_out.ranges_left_out, walked_out.instances_left_out),
+            "frame {frame} (kind {what}): left out"
+        );
+        assert_eq!(
+            out.spans(),
+            walked_out.spans(),
+            "frame {frame} (kind {what}): spans"
+        );
+        assert_eq!(out.spans().len(), from_last.passes.len());
         compared += bits.len();
-        if frame % 61 == 0 || what >= 5 {
+        // (lists cut short are not the rules' lists: the slow rules list everything)
+        if !out.truncated && (frame % 61 == 0 || what >= 5) {
             held += assert_model(from_last, &format!("frame {frame}, from last frame's"));
             held += assert_model(walked, &format!("frame {frame}, walked"));
         }
+        // what the seed gave: frames shaped for the lists from last frame's, frames with too much for that
+        shaped += u32::from(matches!(what, 0 | 2 | 3 | 15 | 16) && !truncated_before);
+        too_many += u32::from(matches!(what, 4 | 10 | 11));
+        truncated_before = out.truncated;
+        truncations += u32::from(out.truncated);
+        listed = (
+            listed.0.min(out.instances),
+            listed.1.max(out.instances),
+            listed.2.max(out.ranges),
+        );
     }
-    assert!(kinds.iter().all(|&count| count > 10), "{kinds:?}");
-    println!("{compared} words compared, {held} instances held against the rules, {kinds:?}");
-    assert!(compared > 50_000_000, "{compared} words compared");
-    assert!(held > 500_000, "{held} instances held against the rules");
+    let seen = Seen {
+        compared,
+        held,
+        kinds,
+        shaped,
+        too_many,
+        truncated: truncations,
+    };
+    println!(
+        "{} words compared, {} instances held against the rules, kinds {:?}, {} frames shaped for the lists from \
+         last frame's, {} with too much changed, {} cut short; {} to {} instances, up to {} ranges",
+        seen.compared,
+        seen.held,
+        seen.kinds,
+        seen.shaped,
+        seen.too_many,
+        seen.truncated,
+        listed.0,
+        listed.1,
+        listed.2
+    );
+    assert!(
+        seen.kinds.iter().all(|&count| count > 10),
+        "{:?}",
+        seen.kinds
+    );
+    seen
+}
+
+#[test]
+fn lists_made_from_last_frames_are_the_walks_bit_for_bit_frame_after_frame() {
+    let seen = hold(4000, None);
+    assert!(
+        seen.compared > 50_000_000,
+        "{} words compared",
+        seen.compared
+    );
+    assert!(seen.held > 500_000, "{} instances held", seen.held);
+    assert!(seen.shaped > 2000, "{} frames shaped", seen.shaped);
+    assert!(
+        seen.too_many > 300,
+        "{} frames with too much",
+        seen.too_many
+    );
+    assert_eq!(seen.truncated, 0);
+}
+
+#[test]
+fn lists_made_from_last_frames_are_the_walks_with_too_little_room() {
+    // about as much room as the seeded scene lists: frames with more crossfades or more rows shown have too little
+    let seen = hold(2000, Some((ROOM_INSTANCES, ROOM_RANGES)));
+    assert!(seen.truncated > 100, "{} frames cut short", seen.truncated);
+    assert!(
+        seen.truncated < 1900,
+        "{} frames cut short: nothing fit",
+        seen.truncated
+    );
+    assert!(seen.shaped > 600, "{} frames shaped", seen.shaped);
 }

@@ -115,17 +115,38 @@ pub struct Seeded {
 
 impl Seeded {
     pub fn new(seed: u64, rows: u32, groups: u32, view_passes: usize) -> Seeded {
-        let passes = view_passes + 1;
+        let passes = (view_passes + 1) as u32;
         let batches = groups * LEVELS as u32 * 2;
         // room for every row twice in every pass (a crossfade lists two copies)
+        Seeded::with_room(
+            seed,
+            rows,
+            groups,
+            view_passes,
+            rows * 2 * passes,
+            batches * passes,
+        )
+    }
+
+    /// [`Seeded::new`] with room in the lists for `instances` instances in `ranges` ranges.
+    pub fn with_room(
+        seed: u64,
+        rows: u32,
+        groups: u32,
+        view_passes: usize,
+        instances: u32,
+        ranges: u32,
+    ) -> Seeded {
+        let passes = view_passes + 1;
+        let batches = groups * LEVELS as u32 * 2;
         let capacities = capacities(
             rows,
             batches,
             view_passes as u32,
             passes as u32,
             rows,
-            rows * 2 * passes as u32,
-            batches * passes as u32,
+            instances,
+            ranges,
         );
         let mut host = Host::new(capacities, view_passes as u16, passes as u16);
         let mut sequence = Sequence::new(seed);
@@ -309,8 +330,14 @@ impl Seeded {
         };
         let flags = |batch: u32| self.batch_flags[batch as usize];
         let twin = |batch: u32| self.twins[batch as usize];
+        // a view past the frame's count has no block: its rows read as rows without a slot
+        let block: &[Input] = if spec.view < self.host.views as usize {
+            &self.inputs[spec.view]
+        } else {
+            &[]
+        };
         for of in &self.specs {
-            let input = match self.inputs[spec.view].get(of.slot as usize) {
+            let input = match block.get(of.slot as usize) {
                 Some(input) => *input,
                 None => Input::at(0),
             };
