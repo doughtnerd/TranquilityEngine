@@ -984,3 +984,28 @@ night but three (the casters join, P7c's station, and the two restarts) had run 
   **Open:** the core arm draws 2 fewer calls than the TypeScript arm at the median; which two, and whether
   anything is missing from the picture, is for the wave's review and the picture check.
 
+**Owner, 2026-12-24, on the write-time stop rule:** "Yes, make the write-window change now". Task **P3c**: the
+core's write window opens before the World's sync, a moved renderer's matrix is written once into the table, and
+the adapter's queue is removed; `frame_begin`'s contract changes (a ruling will say how, after a survey of what
+`frame_begin` does and who reads the frame's settings). It waits for P5c and P4c's feed to merge (it changes
+`frame.rs` and `CoreHost.ts`, which they hold) and lands before check 1's reading of record. A read-only survey
+is running on a small model.
+
+**R55 (the write window), from the survey.** `frame_begin`'s capacities cannot be known before the World's sync
+(rows are made in it; views, passes and list sizes come from the views' preparation after it), so `frame_begin`
+stays where it is and keeps its signature. What moves is the one step the queue existed for: `scene::open` (the
+`prev_world` copy and the return of freed rows) becomes its own export, `frame_open`, class A0, run once a plan,
+and the host calls it before the first write after a `plan`. A moved renderer is then written once, into the
+table, during the sync. This is a smaller change than the log's first sketch (capacities at the end of the
+previous frame, settings at `plan`): no signature changes, the worker's packet path and the existing Rust tests
+keep their order. The survey also found the design text and the code apart in two places (api §5.1 says
+`frame_begin` "reads and clears the logs; applies frees": `plan` does; R36 says `scene::reserve` copies
+`prev_world`: `scene::open` does): corrected when P3c merges.
+
+**P3c launched** on `6499027c9` (`proof/p3c-window`, one lead on Opus; the survey before it on Sonnet). It was
+to wait for P5c and P4c's feed, but R55 keeps its hunks out of theirs (`frame_begin` and a new function in
+`frame.rs` against the body of `plan`; the window in `CoreHost.ts` against additive settings), so it runs beside
+them and merges the integration branch before it reports. Acceptance: the adapter's whole path at most 1.5 times
+an in-place write in every cell of `meshWriter.bench.ts` (quiet rerun by the coordinator), the queue gone, the
+existing suites unchanged in meaning.
+
