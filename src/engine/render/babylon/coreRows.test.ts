@@ -332,6 +332,89 @@ describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
     expect(host.diagnostics().staleWrites).toBe(0);
   });
 
+  describe("the write window (ruling R55)", () => {
+    /** The first half of `frame`: the World stepped and synced, which is where renderers move. */
+    const sync = (): void => {
+      engine.step(1 / 60);
+      feature.sync(engine.world);
+    };
+    /** The second half: the views listed and the core's frame. */
+    const coreFrame = (): PlanResult => {
+      const visibility = viewAt("a/camera", 0);
+      const listed: FeatureView[] = [{ camera: null, visibility, result: service.select(visibility) }];
+      feature.prepareViews(listed, listed[0]!.result);
+      frames++;
+      return host.frame({ frame: frames, dt: 1 / 60, time: frames / 60, origin: [0, 0, 0] });
+    };
+    const x = (row: number): number => host.table(DRAWABLE).world[row * 16 + 12]!;
+    const prevX = (row: number): number => host.table(DRAWABLE).prevWorld[row * 16 + 12]!;
+
+    it("a renderer moved while the World is synced is in the core's table when the sync ends, and its matrix before is prev_world after the frame", () => {
+      const [mover] = group("mover", 3, [{ mesh: CUBE }]) as [MeshRenderer];
+      frame();
+      frame();
+      const [row] = rowsOf(mover);
+      expect(x(row!)).toBe(0);
+      const open = vi.spyOn(host.memory.call, "frame_open");
+
+      mover.node.parent!.transform!.position.set(1, 0, 3);
+      sync();
+      // written at the sync, once, straight into the row: before frame_begin
+      expect(x(row!)).toBe(1);
+      expect(prevX(row!)).toBe(0);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(host.memory.log(DRAWABLE.id)[0]).toBe(1);
+      expect(coreFrame().refused).toBe(false);
+      expect(x(row!)).toBe(1);
+      expect(prevX(row!)).toBe(0);
+      expect(open).toHaveBeenCalledTimes(1);
+
+      // the frame after, with no move: prev_world catches up
+      frame();
+      expect(prevX(row!)).toBe(1);
+      expect(host.diagnostics().staleWrites).toBe(0);
+    });
+
+    it("a renderer moved and then destroyed in one sync: its row is freed with nothing stale", () => {
+      const [mover] = group("mover", 3, [{ mesh: CUBE }]) as [MeshRenderer];
+      const [still] = group("still", 5, [{ mesh: ROCK }]) as [MeshRenderer];
+      frame();
+      frame();
+      const [row] = rowsOf(mover), [staying] = rowsOf(still);
+      mover.node.parent!.transform!.position.set(1, 0, 3);
+      sync();
+      expect(x(row!)).toBe(1);
+      GameObject.destroy(mover.node.parent!);
+      feature.release(mover);
+      coreFrame();
+      frame();
+      expect(rowsOf(mover)).toEqual([]);
+      expect(rowsOf(still)).toEqual([staying]);
+      expect(live(DRAWABLE)).toBe(1);
+      // the freed row starts clean
+      expect([...host.table(DRAWABLE).world.subarray(row! * 16, row! * 16 + 16)]).toEqual(new Array(16).fill(0));
+      expect(host.diagnostics().staleWrites).toBe(0);
+    });
+
+    it("a renderer made and moved before its first frame takes its last matrix when its row is made", () => {
+      const [made] = group("made", 3, [{ mesh: CUBE }]) as [MeshRenderer];
+      made.node.parent!.transform!.position.set(2, 0, 3);
+      sync();
+      expect(rowsOf(made)).toEqual([]); // no row yet: rows are made after frame_begin
+      coreFrame();
+      const [row] = rowsOf(made);
+      expect(x(row!)).toBe(2);
+      expect(prevX(row!)).toBe(2); // a row written for the first time
+      // moved again in the next sync: written then
+      made.node.parent!.transform!.position.set(4, 0, 3);
+      sync();
+      expect(x(row!)).toBe(4);
+      coreFrame();
+      expect(prevX(row!)).toBe(2);
+      expect(host.diagnostics().staleWrites).toBe(0);
+    });
+  });
+
   it("writes a row a view with the view's own planes, and a pass for each view and for the casters", () => {
     group("near", 3);
     const a = viewAt("a/camera", 0), b = viewAt("b/camera", -20);

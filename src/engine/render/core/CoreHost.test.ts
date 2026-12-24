@@ -7,7 +7,7 @@ import { CoreBusyError, CoreHost, type FrameCapacities, type FrameInputs } from 
 import { CoreMemory } from "./CoreMemory";
 import type { CoreFeed } from "./feeds";
 import { renderCoreSwitches } from "./flags";
-import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, MeshWriter, NO_VIS_SLOT, type MovedRows } from "./MeshWriter";
+import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, MeshWriter, NO_VIS_SLOT } from "./MeshWriter";
 
 const T = DRAWABLE.groups.TRANSFORM, F = DRAWABLE.groups.FLAGS, P = DRAWABLE.groups.PARAMS;
 
@@ -149,7 +149,7 @@ describe("views over the core's memory", () => {
     const host = await makeHost();
     host.beginFrame(capacities({ drawables: 4 }), settings(1));
     const handle = host.alloc(DRAWABLE.id);
-    const writer = new MeshWriter(host.memory); // a writer the host does not keep bound
+    const writer = new MeshWriter(host.memory, () => undefined); // a writer the host does not keep bound; the frame opened the window
     writer.setWorld(handle, matrix(1));
     host.memory.call.scene_reserve(DRAWABLE.id, 5000); // the table moves to a larger block
     writer.setWorld(handle, matrix(2));
@@ -338,61 +338,160 @@ describe("the mesh writer", () => {
     expect([live[DRAWABLE.id], live[BATCH.id], live[MESH.id], live[SUBMESH.id], live[MATERIAL.id]]).toEqual([1, 2, 1, 2, 2]);
   });
 
-  it("writes the renderers queued as moved when the window opens: each once, with its last matrix, into every row it has", async () => {
+});
+
+describe("the write window (ruling R55)", () => {
+  /** A host with two drawables written in frame 1 (worlds 10 and 50) and planned. */
+  async function twoRows(drawables = 8): Promise<{ host: CoreHost; a: number; b: number }> {
     const host = await makeHost();
-    const w = host.meshes;
-    host.beginFrame(capacities({ drawables: 8 }), settings(1));
-    const one: MovedRows = { handles: [host.alloc(DRAWABLE.id), host.alloc(DRAWABLE.id)], matrix: matrix(1), queue: 0, at: 0 };
-    const two: MovedRows = { handles: [host.alloc(DRAWABLE.id), 0], matrix: matrix(2), queue: 0, at: 0 }; // its second row is not made yet
-    const gone: MovedRows = { handles: [host.alloc(DRAWABLE.id)], matrix: matrix(3), queue: 0, at: 0 };
-    const unplaced: MovedRows = { handles: [host.alloc(DRAWABLE.id)], matrix: null, queue: 0, at: 0 };
-    w.flushWorlds(); // nothing queued: nothing written
-    expect(host.memory.log(DRAWABLE.id)[0]).toBe(0);
+    host.beginFrame(capacities({ drawables }), settings(1));
+    const a = host.alloc(DRAWABLE.id), b = host.alloc(DRAWABLE.id);
+    host.meshes.setWorld(a, matrix(10));
+    host.meshes.setWorld(b, matrix(50));
     host.plan();
+    return { host, a, b };
+  }
 
-    // the World is synced outside the window: moves are queued
-    w.queueWorld(one);
-    w.queueWorld(two);
-    one.matrix = matrix(10); // it moved again before the frame: its last matrix is the one written
-    w.queueWorld(one);
-    w.queueWorld(gone);
-    w.queueWorld(unplaced); // no matrix: nothing to write
-    // released before the frame: its move is taken back, and its row freed
-    w.unqueueWorld(gone);
-    host.free(DRAWABLE.id, gone.handles[0]!);
-    one.matrix = matrix(77); // changed with no word to the writer: the queue has the matrix it was told of
-    host.beginFrame(capacities({ drawables: 8 }), settings(2));
-    w.flushWorlds();
-    // the rows in the order they were first queued, each once
+  it("a move written before beginFrame lands in the table once, and after plan the frame before's world is its prev_world", async () => {
+    const { host, a } = await twoRows();
+    const open = vi.spyOn(host.memory.call, "frame_open");
+    // the World is synced: the first write opens the window, and goes straight into the row
+    host.meshes.setWorld(a, matrix(20));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(worldOf(host, a)).toEqual([...matrix(20)]);
+    expect(prevOf(host, a)).toEqual([...matrix(10)]);
     const log = host.memory.log(DRAWABLE.id);
-    expect([...log.subarray(1, 1 + log[0]!)]).toEqual([row(one.handles[0]!), row(one.handles[1]!), row(two.handles[0]!)]);
-    expect(worldOf(host, one.handles[0]!)).toEqual([...matrix(10)]);
-    expect(worldOf(host, one.handles[1]!)).toEqual([...matrix(10)]);
-    expect(worldOf(host, two.handles[0]!)).toEqual([...matrix(2)]);
-    expect(worldOf(host, gone.handles[0]!)).toEqual(new Array(16).fill(0));
-    expect(worldOf(host, unplaced.handles[0]!)).toEqual(new Array(16).fill(0));
-    host.plan();
-    expect(host.diagnostics().staleWrites).toBe(0); // the freed row was not written to
+    expect([...log.subarray(0, 2)]).toEqual([1, row(a)]);
+    // it moves again in the same sync: the same row, once in the log, its last matrix; the window is open already
+    host.meshes.setWorld(a, matrix(30));
+    expect(log[0]).toBe(1);
+    expect(open).toHaveBeenCalledTimes(1);
 
-    // a frame in which none moved writes none
-    host.beginFrame(capacities({ drawables: 8 }), settings(3));
-    w.flushWorlds();
-    expect(host.memory.log(DRAWABLE.id)[0]).toBe(0);
+    expect(host.beginFrame(capacities({ drawables: 8 }), settings(2))).toBe(true);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(prevOf(host, a)).toEqual([...matrix(10)]);
     host.plan();
-
-    // queued again in a later frame, and more rows in a frame than the queue began with
-    w.queueWorld(two);
-    const many: MovedRows[] = [];
-    host.beginFrame(capacities({ drawables: 700 }), settings(4));
-    for (let i = 0; i < 600; i++) many.push({ handles: [host.alloc(DRAWABLE.id)], matrix: matrix(100 + i), queue: 0, at: 0 });
-    for (const rows of many) w.queueWorld(rows);
-    w.flushWorlds();
-    expect(host.memory.log(DRAWABLE.id)[0]).toBe(601);
-    expect(worldOf(host, two.handles[0]!)).toEqual([...matrix(2)]);
-    expect(worldOf(host, many[0]!.handles[0]!)).toEqual([...matrix(100)]);
-    expect(worldOf(host, many[599]!.handles[0]!)).toEqual([...matrix(699)]);
-    host.plan();
+    expect(worldOf(host, a)).toEqual([...matrix(30)]);
+    expect(prevOf(host, a)).toEqual([...matrix(10)]);
     expect(host.diagnostics().staleWrites).toBe(0);
+
+    // the next plan's window opens again: prev_world catches up then
+    host.meshes.setWorld(a, matrix(40));
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(prevOf(host, a)).toEqual([...matrix(30)]);
+    host.beginFrame(capacities({ drawables: 8 }), settings(3));
+    host.plan();
+  });
+
+  it("a move, then a beginFrame that grows the table, then plan: the write moved with the table", async () => {
+    const { host, a, b } = await twoRows(4);
+    host.meshes.setWorld(a, matrix(20));
+    const before = host.memory.views(DRAWABLE).world;
+    const epoch = host.memory.epoch;
+    expect(host.beginFrame(capacities({ drawables: 5000 }), settings(2))).toBe(true);
+    expect(host.memory.epoch).not.toBe(epoch);
+    expect(host.memory.views(DRAWABLE).world).not.toBe(before);
+    expect(host.memory.log(DRAWABLE.id)[0]).toBe(1);
+    expect(worldOf(host, a)).toEqual([...matrix(20)]);
+    // a row made in the frame takes its matrix after frame_begin, as before
+    const c = host.alloc(DRAWABLE.id);
+    host.meshes.setWorld(c, matrix(70));
+    host.plan();
+    expect(worldOf(host, a)).toEqual([...matrix(20)]);
+    expect(prevOf(host, a)).toEqual([...matrix(10)]);
+    expect(prevOf(host, c)).toEqual([...matrix(70)]);
+    expect(worldOf(host, b)).toEqual([...matrix(50)]);
+    expect(host.diagnostics().rowsLive[DRAWABLE.id]).toBe(3);
+    expect(host.diagnostics().logOverflows).toBe(0);
+  });
+
+  it("moves in a frame the core refuses are kept: prev_world stays the last planned frame's, and the next frame reads them", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { host, a, b } = await twoRows();
+    host.meshes.setWorld(a, matrix(20));
+    host.beginFrame(capacities({ drawables: 8 }), settings(2));
+    host.plan();
+
+    // frame 3: moves at the sync, then a frame the core refuses (two views counted, room for one)
+    host.meshes.setWorld(a, matrix(30));
+    host.meshes.setWorld(b, matrix(60));
+    expect(host.beginFrame(capacities({ drawables: 8, views: 1 }), settings(3, { viewCount: 2 }))).toBe(false);
+    expect(host.plan().refused).toBe(true);
+    expect(prevOf(host, a)).toEqual([...matrix(20)]);
+
+    // frame 4: a moves again; b does not
+    host.meshes.setWorld(a, matrix(40));
+    expect(prevOf(host, a)).toEqual([...matrix(20)]);
+    expect(host.beginFrame(capacities({ drawables: 8 }), settings(4))).toBe(true);
+    expect(host.plan().refused).toBe(false);
+    expect(worldOf(host, a)).toEqual([...matrix(40)]);
+    expect(prevOf(host, a)).toEqual([...matrix(20)]);
+    // b's move of the refused frame was read in frame 4: the next open makes it b's prev_world
+    host.meshes.setWorld(a, matrix(41));
+    expect(prevOf(host, b)).toEqual([...matrix(60)]);
+    expect(prevOf(host, a)).toEqual([...matrix(40)]);
+    host.beginFrame(capacities({ drawables: 8 }), settings(5));
+    host.plan();
+  });
+
+  it("moves in a frame with no core frame at all are read by the next, which keeps the last planned world as prev_world", async () => {
+    const { host, a, b } = await twoRows();
+    const open = vi.spyOn(host.memory.call, "frame_open");
+    // a frame the renderer skipped the core: moves at the sync, no beginFrame, no plan
+    host.meshes.setWorld(a, matrix(20));
+    host.meshes.setWorld(b, matrix(55));
+    // the next frame
+    host.meshes.setWorld(a, matrix(30));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(host.beginFrame(capacities({ drawables: 8 }), settings(3))).toBe(true);
+    host.plan();
+    expect(worldOf(host, a)).toEqual([...matrix(30)]);
+    expect(prevOf(host, a)).toEqual([...matrix(10)]);
+    expect(worldOf(host, b)).toEqual([...matrix(55)]);
+    // both were read as written in that plan: the next open copies them
+    host.meshes.setWorld(a, matrix(31));
+    expect(prevOf(host, b)).toEqual([...matrix(55)]);
+    expect(prevOf(host, a)).toEqual([...matrix(30)]);
+  });
+
+  it("a move and then a free of the same renderer before beginFrame: the row is freed, not live, and starts clean", async () => {
+    const { host, a, b } = await twoRows();
+    host.meshes.setWorld(a, matrix(20));
+    host.free(DRAWABLE.id, a); // no move is taken back: the core frees the row before it reads the log
+    expect(host.beginFrame(capacities({ drawables: 8 }), settings(2))).toBe(true);
+    host.plan();
+    expect(host.diagnostics().rowsLive[DRAWABLE.id]).toBe(1);
+    expect(host.diagnostics().staleWrites).toBe(0);
+    expect(worldOf(host, a)).toEqual(new Array(16).fill(0));
+    expect(prevOf(host, a)).toEqual(new Array(16).fill(0));
+    expect(host.memory.views(DRAWABLE).dirty[row(a)]).toBe(0);
+    expect(worldOf(host, b)).toEqual([...matrix(50)]);
+    // a write through the freed handle now is stale, and skipped
+    host.meshes.setWorld(a, matrix(21));
+    expect(worldOf(host, a)).toEqual(new Array(16).fill(0));
+    host.beginFrame(capacities({ drawables: 8 }), settings(3));
+    host.plan();
+    expect(host.diagnostics().staleWrites).toBe(1);
+  });
+
+  it("a call on the may-grow list between two moves inside the window: both moves land", async () => {
+    const { host, a, b } = await twoRows();
+    host.meshes.setWorld(a, matrix(20));
+    const epoch = host.memory.epoch;
+    // the tables move to larger blocks while the window is open
+    expect(host.memory.call.scene_reserve(DRAWABLE.id, 50_000)).toBe(STATUS_OK);
+    expect(host.memory.epoch).not.toBe(epoch);
+    host.meshes.setWorld(b, matrix(60));
+    expect(worldOf(host, a)).toEqual([...matrix(20)]);
+    expect(worldOf(host, b)).toEqual([...matrix(60)]);
+    expect([...host.memory.log(DRAWABLE.id).subarray(0, 3)]).toEqual([2, row(a), row(b)]);
+    expect(host.beginFrame(capacities({ drawables: 8 }), settings(2))).toBe(true);
+    host.plan();
+    expect(prevOf(host, a)).toEqual([...matrix(10)]);
+    expect(prevOf(host, b)).toEqual([...matrix(50)]);
+    expect(host.diagnostics().staleWrites).toBe(0);
+    host.meshes.setWorld(a, matrix(21));
+    expect(prevOf(host, b)).toEqual([...matrix(60)]);
   });
 });
 
