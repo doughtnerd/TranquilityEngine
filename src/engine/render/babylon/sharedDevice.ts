@@ -22,9 +22,9 @@
  *
  * **A lost device** (section 3.4). The state becomes `"lost"` and a replacement is requested at once, then after 1 s,
  * then after 5 s. When one arrives the state is `"ready"` again, Babylon's waiting `provide` call resolves with it and
- * Babylon rebuilds itself on it; the core's host, told through {@link SharedDevice.onStateChange}, attaches the core
- * again and declares its scene again. After the third failure the state is `"unavailable"` and `provide` rejects. A
- * device that was destroyed on purpose is not replaced.
+ * Babylon rebuilds itself on it. The core's host is told through {@link SharedDevice.onStateChange}; attaching the
+ * core again and declaring its scene again from there is its part, and is not built yet. After the third failure the
+ * state is `"unavailable"` and `provide` rejects. A device that was destroyed on purpose is not replaced.
  *
  * # The flush rule at a seam (section 3.2)
  *
@@ -48,8 +48,11 @@
  *   the seam;
  * - the core's call can grow the core's memory, so typed-array views over it are made again afterwards
  *   (`api-and-models.md` section 4.4);
- * - a texture both sides use is imported into the core (`seam_texture_import`) before the seam, and again only when
- *   Babylon has replaced it (a resize, a tier change): compare the `GPUTexture` by identity.
+ * - a texture both sides use is made by the host on this device, wrapped for Babylon (`wrapWebGPUTexture`, then
+ *   `updateWrappedWebGPUTexture` with the same texture, which makes the view Babylon samples through; Babylon has no
+ *   public way to hand out the `GPUTexture` of a texture it made itself), and imported into the core
+ *   (`seam_texture_import`) before the seam, and again only when it was replaced (a resize, a tier change, a new
+ *   device): compare the `GPUTexture` by identity.
  *
  * A write made straight on the queue (`writeBuffer`, `writeTexture`) by either side takes effect where it is called,
  * in order with the submits around it.
@@ -278,8 +281,8 @@ export function sharedDeviceOf(engine: object): SharedDevice | null {
   return bound.get(engine) ?? null;
 }
 
-/** What draws the passes around a seam: Babylon's engine. */
-export interface SeamGuest {
+/** What hosts the frame and draws the passes around a seam: Babylon's engine. */
+export interface SeamHost {
   /** Ends the open render pass, submits everything recorded so far, and starts new encoders. */
   flushFramebuffer(): void;
 }
@@ -289,8 +292,8 @@ export interface SeamGuest {
  * then `core` records and submits its own command buffer, and its result is returned. `core` must have submitted by
  * the time it returns, so it can't be asynchronous.
  */
-export function runSeam<T>(guest: SeamGuest, core: () => T): T {
-  guest.flushFramebuffer();
+export function runSeam<T>(host: SeamHost, core: () => T): T {
+  host.flushFramebuffer();
   const result = core();
   if (result instanceof Promise) throw new Error("[myco] a seam's core passes must be submitted before the call returns; it returned a promise");
   return result;
