@@ -1,8 +1,17 @@
 //! The device's glue (`api-and-models.md` sections 5.1 and 7.3, `architecture.md` section 2.2): where the instance
 //! keeps its backend, `device_attach_web`, and `texture_import`.
 //!
-//! **Stub (proof task P1).** Task P7a fills this file: the attach through the `requestAdapter` shim and the gate of
-//! the build plan's section 3. The signatures below are what `lib.rs` calls; they stay as they are.
+//! The device is the host's `GPUDevice`, the one Babylon draws with while it is the guest's host (ADR 0827, ruling
+//! R14): `render_wgpu::web::attach` wraps it, and the instance keeps the backend in its [`Slot`]. Whether a device is
+//! shared at all is the host's decision (`sharedDevice.ts`, behind the cascades switch of ADR 0829); this module is
+//! never reached when it is not.
+//!
+//! **Device loss.** A lost device is dropped from the slot the next time something asks for it, so the exports that
+//! draw answer "no device" until the host has attached its replacement. Declaring the core's GPU resources again on
+//! the new device is not built: an id the core kept from the old device means nothing on the new one.
+//!
+//! `texture_import` (copying a canvas or an `ImageBitmap` into a texture) is still a stub; no task of the proof
+//! stage needs it yet.
 
 use render_wgpu::WgpuDevice;
 
@@ -13,8 +22,11 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
-    /// The attached device, for the exports that draw.
+    /// The attached device, for the exports that draw. A device the browser has reported lost is dropped here.
     pub(crate) fn device_mut(&mut self) -> Option<&mut WgpuDevice> {
+        if self.device.as_ref().is_some_and(WgpuDevice::is_lost) {
+            self.device = None;
+        }
         self.device.as_mut()
     }
 }
@@ -28,19 +40,32 @@ mod web {
     use crate::Instance;
 
     /// The status an export reports for a device call that was refused.
-    fn status_of(error: DeviceError) -> Status {
+    pub(crate) fn status_of(error: DeviceError) -> Status {
         match error {
             DeviceError::NotImplemented => Status::NotImplemented,
             DeviceError::OutOfMemory => Status::MemoryRefused,
-            _ => Status::Device,
+            DeviceError::BadHandle | DeviceError::BadDescriptor => Status::BadArgument,
+            DeviceError::Lost | DeviceError::Unsupported => Status::Device,
         }
     }
 
     /// `device_attach_web` (class A2): hands the host's `GPUDevice`, its queue and a canvas (or `undefined`) to the
     /// backend. Attaching through wgpu is asynchronous, so the answer is a promise of the status code; the device is
-    /// in the instance's slot when it resolves to `Status::Ok`.
+    /// in the instance's slot when it resolves to `Status::Ok`. The promise never rejects.
+    ///
+    /// Attaching again replaces the device: that is how the host gives the core the replacement of a lost one. The
+    /// backend that is dropped destroys the buffers and textures it made (never an imported texture).
+    ///
+    /// The statuses: `NotInitialised` before `core_init` (or when the core was disposed while the attach was under
+    /// way), `NotImplemented` for a canvas (the surface is task P8's), `BadArgument` for a `device` that is not an
+    /// object or a `queue` that is not its queue, and `Device` when the page has no WebGPU or wgpu did not end up
+    /// with the given device.
     pub(crate) fn attach_web(device: JsValue, queue: JsValue, canvas: JsValue) -> js_sys::Promise {
         wasm_bindgen_futures::future_to_promise(async move {
+            // Asked before the page is touched: a module without a core has nothing to attach to.
+            if !crate::with(false, |_| true) {
+                return Ok(JsValue::from(Status::NotInitialised.code()));
+            }
             let status = match render_wgpu::web::attach(device, queue, canvas).await {
                 Ok(attached) => crate::with(Status::NotInitialised, |instance| {
                     instance.device.device = Some(attached);
@@ -58,4 +83,4 @@ mod web {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use web::{attach_web, texture_import};
+pub(crate) use web::{attach_web, status_of, texture_import};

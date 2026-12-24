@@ -261,7 +261,7 @@ impl Device for NullDevice {
         &mut self,
         slot: u32,
         _source: &dyn Any,
-        _desc: &TextureDesc<'_>,
+        _desc: Option<&TextureDesc<'_>>,
     ) -> DeviceResult<TextureId> {
         let texture = TextureId(self.next_id());
         match self.imported.iter_mut().find(|(s, _)| *s == slot) {
