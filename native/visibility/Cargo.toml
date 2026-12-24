@@ -26,6 +26,8 @@ publish = false
 vis-raster = { path = "crates/vis-raster" }
 vis-trim = { path = "crates/vis-trim" }
 vis-cull = { path = "crates/vis-cull" }
+# The 4-wide f32 vector (ADR 0827 section 1.2), shared with the render core; moved out of vis-raster. Hashed into the source hash.
+myco-simd = { path = "../common/simd" }
 # sqrt for the no_std core: core has no f32 maths (floor and ceil are done with casts in the raster setup).
 libm = { version = "0.2", default-features = false }
 # The boundary's glue for setup calls; build.mjs checks wasm-bindgen-cli against this pin.

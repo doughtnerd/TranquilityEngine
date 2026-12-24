@@ -26,7 +26,14 @@ fn main() {
             println!("cargo:rerun-if-changed={}", path.display());
         }
     }
-    let hash = source_hash::source_hash(&root);
+    // The shared vector crate is compiled in too: re-run when its sources change (its `target/` is not watched).
+    let shared = root.join(source_hash::SHARED_RELATIVE_PATH);
+    println!("cargo:rerun-if-changed={}", shared.join("src").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        shared.join("Cargo.toml").display()
+    );
+    let hash = source_hash::source_hash_with_shared(&root);
     let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     fs::write(out.join("source_hash.bin"), hash).expect("OUT_DIR is writable");
 }

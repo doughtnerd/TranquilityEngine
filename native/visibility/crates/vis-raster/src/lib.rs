@@ -9,7 +9,7 @@
 //! [`buffer`] (the buffer, the rasterisers, the coarse level), [`view`] (the camera), [`setup`] (clip, project, edge
 //! setup), [`frame`] (a whole view), [`geom`] (small vector maths).
 //!
-//! `no_std` with `alloc`; simd128 (or SSE natively) sits behind [`f4`], with a scalar reference that gives bit-identical
+//! `no_std` with `alloc`; simd128 (or SSE natively) sits behind `myco_simd::F4` (`native/common/simd/`), with a scalar reference that gives bit-identical
 //! output.
 // Comparisons that must be false for NaN are written as negations (`!(x > 0.0)`) on purpose: they reject NaN input.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
@@ -17,7 +17,6 @@
 extern crate alloc;
 
 pub mod buffer;
-pub mod f4;
 pub mod frame;
 pub mod geom;
 pub mod setup;
