@@ -25,7 +25,8 @@
 //!   row's generation at the end of the page's frame. A row with a zero mask is a row the page freed this frame.
 //! - A row table read whole (its log overflowed, or the frame is a full resync) is one section flagged `WHOLE`:
 //!   every row below the page's high-water mark, no indices, the columns `dirty` (every group for a live row, 0 for
-//!   any other), `gen`, and every column TypeScript writes.
+//!   any other), `gen`, and every column TypeScript writes. The page holds no row at or above that mark, so the
+//!   worker frees any it holds live there.
 //! - The view inputs and the view, pass and cascade rows (tables 6 to 9): one `WHOLE` section each, the frame's rows
 //!   of every column TypeScript writes.
 //!
@@ -816,6 +817,18 @@ fn apply_whole_rows(
                     .queue_free(handle(row as u32, generation - 1), gens);
             }
             Slot::Fresh | Slot::Free | Slot::Retired => gens[row] = generation,
+        }
+    }
+    // The section ends at the page's high-water mark: the page has handed out no row at or above it, so it holds
+    // none there. A row this core holds live there came from another page's packets (a page made anew resyncs the
+    // worker it found) or from a damaged one. Its own plan frees it, so that after a whole table the live rows are
+    // the page's and no others. A row handed out there and never written is read by nothing, and stays.
+    let held = row_table.handles.high_water().min(store.rows()) as usize;
+    for row in rows.max(1)..held {
+        if row_table.handles.slot(row as u32) == Slot::Live {
+            row_table
+                .handles
+                .queue_free(handle(row as u32, gens[row]), gens);
         }
     }
 

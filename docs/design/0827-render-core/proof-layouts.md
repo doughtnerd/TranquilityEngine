@@ -487,7 +487,9 @@ differs from the text above). Every number is little-endian and every part start
 - **(P8) A row table read whole** (its log overflowed, R40, or the frame is `FULL_RESYNC`) is one `WHOLE` section:
   every row below the page's high-water mark, no indices, and the columns `dirty` (every group for a live row, 0 for
   any other), `gen`, and every column TypeScript writes. The worker takes the generations as given, frees what the
-  page no longer holds, and reads the table whole in its own `plan`. A `FULL_RESYNC` packet fills a new worker.
+  page no longer holds, and reads the table whole in its own `plan`. The page holds no row at or above its high-water
+  mark, so the worker also frees every row it holds live there (a page made anew that resyncs the worker it found
+  has a lower mark than the page before it). A `FULL_RESYNC` packet fills a new worker.
 - **(P8) Tables 6 to 9** (view inputs, views, passes, cascades): one `WHOLE` section each, the frame's rows
   (`view_count * vis_slots`, `view_count`, `pass_count`, `cascade_count`) of every column TypeScript writes. The view
   inputs are therefore in every packet whole, whatever changed.

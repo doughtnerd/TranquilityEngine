@@ -326,6 +326,23 @@ fn assert_plans_equal(worker: &mut Core, direct: &mut Core, what: &str) {
 
 // --- Random frames ---------------------------------------------------------------------------------------------------
 
+/// The columns layout revision 2 added for TypeScript to write, by table and name. The packet's column lists are
+/// read from the descriptors, so these travel without a line of the packet's code naming them.
+const REVISION_2: [(u32, &str); 3] = [
+    (DRAWABLE, "caster_batch"),
+    (BATCH, "fade_batch"),
+    (BATCH, "material_count"),
+];
+
+/// The index of the column of `table` named `name`.
+fn column_named(table: u32, name: &str) -> usize {
+    FAMILY.tables[table as usize - 1]
+        .columns
+        .iter()
+        .position(|column| column.name == name)
+        .unwrap_or_else(|| panic!("table {table} has no column {name}"))
+}
+
 #[test]
 fn random_frames_through_a_packet_leave_the_worker_equal_to_a_core_written_directly() {
     for seed in [1u64, 2, 3, 4] {
@@ -333,6 +350,7 @@ fn random_frames_through_a_packet_leave_the_worker_equal_to_a_core_written_direc
         let mut direct = Host::new(seed);
         let mut worker = core();
         let mut kinds = (0, 0, 0);
+        let mut carried = [false; REVISION_2.len()];
         for number in 1..=60u32 {
             let flags = if number % 17 == 0 {
                 frame_flags::FULL_RESYNC
@@ -367,7 +385,19 @@ fn random_frames_through_a_packet_leave_the_worker_equal_to_a_core_written_direc
             assert_tables_equal(&mut worker, &mut direct.core, &what);
             assert_plans_equal(&mut worker, &mut direct.core, &what);
             assert_eq!(diagnostics(&mut worker).stale_writes, 0, "{what}");
+            // by name: the columns revision 2 added arrive with the page's values
+            for (at, &(table, name)) in REVISION_2.iter().enumerate() {
+                let column = column_named(table, name);
+                assert!(ts_writes(table, column), "{name} is TypeScript's to write");
+                let on_the_page = column_bytes(&mut page.core, table, column);
+                assert!(
+                    on_the_page == column_bytes(&mut worker, table, column),
+                    "{what}: {name} did not travel"
+                );
+                carried[at] |= on_the_page.iter().any(|&byte| byte != 0);
+            }
         }
+        assert_eq!(carried, [true; REVISION_2.len()], "seed {seed}");
         // the frames held whole tables, drawable sections of several masks, and the other tables' sections
         assert!(kinds.0 > 0 && kinds.1 > 60 && kinds.2 > 0, "{kinds:?}");
     }
@@ -604,6 +634,55 @@ fn a_full_resync_fills_a_new_worker() {
 }
 
 #[test]
+fn a_full_resync_from_a_page_made_anew_frees_the_rows_the_worker_holds_above_the_pages_mark() {
+    // the worker holds 40 drawables of a page that is then made anew (its core disposed and made again)
+    let (_, mut worker, old) = page_and_worker(40);
+    assert_eq!(diagnostics(&mut worker).rows_live[DRAWABLE as usize], 40);
+
+    // the new page has handed out 5 rows: its whole table ends at row 6, below 35 rows the worker holds live
+    let mut page = Host::new(0);
+    let mut handles = Vec::new();
+    let bytes = page_frame(&mut page, &settings(2, frame_flags::FULL_RESYNC), |host| {
+        for i in 0..5 {
+            handles.push(create(&mut host.core, 100.0 + i as f32));
+        }
+    });
+    let drawables = sections(&bytes)[1];
+    assert_eq!((drawables.table, drawables.rows), (DRAWABLE, 6));
+    assert!(worker_frame(&mut worker, &bytes));
+
+    // the worker's live rows are the page's and no others, and its plan freed the rest
+    let (rows, freed, whole) = read_rows(&worker, DRAWABLE);
+    assert!(whole);
+    assert_eq!(rows, read_rows(&page.core, DRAWABLE).0);
+    assert_eq!(
+        freed,
+        old[5..].iter().map(|&h| index_of(h)).collect::<Vec<_>>()
+    );
+    assert_eq!(diagnostics(&mut worker).rows_live[DRAWABLE as usize], 5);
+    assert_eq!(diagnostics(&mut worker).stale_writes, 0);
+    for &handle in &handles {
+        assert_eq!(world(&mut worker, handle), world(&mut page.core, handle));
+    }
+
+    // a row above the old mark that the new page hands out later arrives as any new row does
+    let mut new = 0;
+    let bytes = page_frame(&mut page, &settings(3, 0), |host| {
+        new = create(&mut host.core, 7.0);
+    });
+    assert_eq!((index_of(new), generation_of(new)), (6, 0));
+    assert!(worker_frame(&mut worker, &bytes));
+    assert_eq!(world(&mut worker, new), matrix(7.0));
+    assert_eq!(read::<u16>(&mut worker, DRAWABLE, 1, row(new)), 0);
+    assert_eq!(diagnostics(&mut worker).rows_live[DRAWABLE as usize], 6);
+    assert_eq!(diagnostics(&mut worker).stale_writes, 0);
+    assert_eq!(
+        read_rows(&worker, DRAWABLE).0,
+        read_rows(&page.core, DRAWABLE).0
+    );
+}
+
+#[test]
 fn the_frame_tables_travel_whole() {
     let mut page = Host::new(0);
     let mut worker = core();
@@ -796,7 +875,8 @@ fn core_columns(core: &mut Core) -> Vec<Vec<u8>> {
 
 #[test]
 fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
-    // packets of three kinds from one page: rows of several masks with frees, a whole table, a full resync
+    // packets of three kinds from one page: rows of several masks with frees, a whole table (frame 7 writes more
+    // rows than the log holds, whatever the seed draws), a full resync
     let mut page = Host::new(11);
     let mut packets = Vec::new();
     for number in 1..=12u32 {
@@ -805,19 +885,34 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
         } else {
             0
         };
-        packets.push(page_frame(
-            &mut page,
-            &settings(number, flags),
-            Host::writes,
-        ));
+        packets.push(page_frame(&mut page, &settings(number, flags), |host| {
+            host.writes();
+            if number == 7 {
+                for i in 0..LOG_ROWS + 4 {
+                    let handle = create(&mut host.core, i as f32);
+                    host.live[DRAWABLE as usize - 1].push(handle);
+                }
+            }
+        }));
     }
-    assert!(packets.iter().any(|bytes| sections(bytes)[1..]
-        .iter()
-        .any(|s| s.table == 1 && s.flags & section_flags::WHOLE != 0)));
+    let whole_drawables = |bytes: &Vec<u8>| {
+        sections(bytes)[1..]
+            .iter()
+            .any(|s| s.table == DRAWABLE && s.flags & section_flags::WHOLE != 0)
+    };
+    assert!(whole_drawables(&packets[6]) && whole_drawables(&packets[11]));
+    // the page's drawables end well below the table's last row, so a damaged row index can name a row the page has
+    // never handed out: the resync at the end has to free what such a packet made live
+    let mark = sections(&packets[11])[1].rows;
+    assert!(
+        mark > LOG_ROWS && mark < capacities().drawables - 8,
+        "{mark}"
+    );
 
     let mut random = Random::new(99);
     let mut worker = core();
     let (mut dropped, mut applied) = (0, 0);
+    let mut above_the_mark = 0;
     for round in 0..4000u32 {
         let good = &packets[random.below(packets.len() as u64) as usize];
         let mut bytes = good.clone();
@@ -880,16 +975,30 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
         assert_row_zero_untouched(&mut worker, &what);
         frame::plan(&mut worker);
         assert_row_zero_untouched(&mut worker, &what);
+        above_the_mark += written(&worker, DRAWABLE)
+            .iter()
+            .filter(|(row, _)| *row >= mark)
+            .count();
     }
     // both happened: packets refused whole, and packets taken with their bad rows skipped
     assert!(dropped > 500 && applied > 500, "{dropped} {applied}");
 
-    // a worker that took all that is brought back by a resync like any other
+    // and the damage made rows live that the page has never handed out
+    assert!(above_the_mark > 0);
+
+    // a worker that took all that is brought back by a resync like any other: its live rows are the page's
     let bytes = page_frame(&mut page, &settings(13, frame_flags::FULL_RESYNC), |_| {});
     assert!(worker_frame(&mut worker, &bytes));
     assert_eq!(
         read_rows(&worker, DRAWABLE).0,
         read_rows(&page.core, DRAWABLE).0
     );
+    for table in 1..=ROW_TABLES {
+        assert_eq!(
+            diagnostics(&mut worker).rows_live[table as usize],
+            diagnostics(&mut page.core).rows_live[table as usize],
+            "table {table}'s live rows after the resync"
+        );
+    }
     let _ = handle(1, 0);
 }
