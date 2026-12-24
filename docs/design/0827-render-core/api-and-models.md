@@ -761,7 +761,8 @@ becomes a number for this code. What SIMD buys: loops over bounds, matrices and 
 
 ### 7.3 The wgpu fork
 `[patch.crates-io]` points `wgpu` and `wgpu-types` at a repository the owner controls, branch `myco/v<N>-async-pipelines`, pinned by
-`rev = "<sha>"`, `Cargo.lock` committed. B's patched build is wgpu 31.0.1 plus gfx-rs/wgpu#10438 (re-based as #11548). The README beside
+`rev = "<sha>"`, `Cargo.lock` committed. **The pin (owner, 2026-12-23):** `https://github.com/doughtnerd/wgpu.git`, branch `myco/v31-async-pipelines`,
+`rev = "572386141d498821ceefde9d134a6e3cc5ba49a7"` (v31.0.1 plus the backport of gfx-rs/wgpu#10438, the build every spike number was measured on); proof task P1 writes it into `native/render/Cargo.toml`. B's patched build is wgpu 31.0.1 plus gfx-rs/wgpu#10438 (re-based as #11548). The README beside
 it states the base tag, the patch list and the rebase date; `npm run build:render` fails if `cargo metadata` shows a different revision.
 Rebase per wgpu major (3 to 5 months, R) is 2 to 4 days (est.) and sits in the reserve (§11.7). Decision gate at the end of stage (c) (ADR item 7): if #11548 is not
 merged, task C4's second half switches the web build to `render-webgpu-raw` (about 24 KB brotli, B §1), 4 person-weeks (est.), wgpu kept for native.
@@ -799,6 +800,14 @@ rounding is documented in the editor's Stats help (B §5).
 | (c) | `render/core/gpu/` (device creation, texture wrap, re-wrap on resize), `render-null` and `diagnostics().draws` | `createEngine.ts` takes an external device | none (Babylon draws everything but the moved passes) |
 | (d) | per content kind: writers (`render/core/content/*`) and WGSL under `render/shaders/` | each kind's Babylon drawer is rewritten | `drawStamps.ts`, `replayedDraws.ts`, `drawBundles.ts`, `steadyDraws.ts`, `steadyMaterials.ts` (1,762 lines with the draw-keeping glue, SH), `pbrInjection.ts` (511), `mycoMaterialPlugin.ts` (93), `materialLibrary.ts` Babylon parts, `frameGraph.ts` (955), `framePasses.ts` and per kind |
 | (e) | `render/core/ui/`, `render/core/editor/`, `render/core/previews/` | UI, editor, previews | `render/babylon/` (75,963 lines without tests, SURF), the 1,426-line patch, `babylonImports.test.ts` |
+
+**The proof's files, as its build plan places them** ([plan](../../plans/2026-12-render-core-proof.md) §7 and §10). The plan adds seam files this table did not name, and corrects two placements:
+
+- Under `render/core/` (no Babylon import): `CoreHost.ts`, `CoreMemory.ts`, `MeshWriter.ts`, `feeds.ts` (the interfaces the adapter implements), `flags.ts` (the developer switch's live state), `abi.ts`, `abi.generated.ts`, `casterGeometry.ts`, and `wasm/` (committed from the proof's first wave, not only at its end).
+- Under `render/babylon/`, because they import Babylon and the guard test allows that nowhere else: `coreBatchFeed.ts`, `coreCasterFeed.ts`, `coreCascades.ts`, `sharedDevice.ts`. The external-device provider is used only for a World's surface created with the `cascades` switch on; previews, thumbnails and the WebGL2 fallback keep Babylon's own device.
+- In `native/render/`: `render-core/src/frame.rs` (calls each module's `reserve` and `run` in a fixed order), modules `scene/`, `cull/`, `batch/`, `casters/`, `passes/`; `render-wasm/src/{device,seam,worker}.rs`; `render-device` and `render-null` exist from the proof (this table named them at stage (c)).
+- Outside the engine: `tools/render-core-proof/` (the report and the comparison tools), `samples/nightcity/scripts/bench/{CoreStation,SeamStation}.ts`, `spikes/render-core/worker/`, `src-tauri/tauri.proof.conf.json`, and `docs/design/0827-render-core/proof-layouts.md` (the field tables §3.3 leaves open).
+- A developer switch on `Graphics` (experimental, off by default, removed in stage (e)) carries the proof's three switches so the bench can pair sides in one page. It is a public API addition and needs its own record (0829); ruling R23's "no new public field before stage (c)" is amended by that record if the owner accepts it.
 
 ## 9. Editor integration
 
@@ -881,7 +890,7 @@ already draws it through the raw device, so it proves the seam but shows no per-
 | P6 | Interleaved A/B harness (reuse the spike runner): renderer CPU, whole-thread busy time, profiler off, p99 trace; **the scalar-against-SIMD arm** | `spikes` runner, `tools/` | P5 | M | 4 | report with 5 runs per arm; extraction speed-up in place for both arms; P1's check: at least 1.0 ms lower, at least 1.8 times the TS; **renderer CPU attributed per pass** (the profile's call tree under each frame-graph task), so `architecture.md` §7.7's candidates can be ranked (R30) |
 | P7a | Babylon patch: external-device provider; the host makes the device; wgpu through the shim; flush rule | `createEngine.ts`, the Babylon patch, `render-wgpu` | P1 | S | 2 | the core draws into a Babylon texture with no private-field reach |
 | P7b | **The core draws the main light's cascades** (depth and cutout shader, one asynchronous pipeline, the caster lists P4b/P4c build) in place of Babylon's task; Babylon's materials sample the result | `render-core/passes`, `babylon/` cascade task | P7a, P4b | S | 5 | same cascade contents; shared texture sampled by Babylon; **buffer export from wgpu answered** (§5.5) |
-| P7c | Seam check, interleaved before and after: renderer CPU, `passMs`, GPU time, picture (§10.2); scalar and SIMD | harness | P7b, P6 | M | 2 | image within §10.2; renderer CPU lower (the pass's Babylon cost is gone); one seam at most 0.1 ms; `passMs` not worse |
+| P7c | Seam check, interleaved before and after: renderer CPU, `passMs`, GPU time, picture (§10.2); scalar and SIMD. **Measured where cascades are drawn** (R32): Night City Low, and Night City High with `shadows=cascades`; High's default settings draw virtual shadow maps and no cascades | harness | P7b, P6 | M | 2 | image within §10.2; renderer CPU lower (the pass's Babylon cost is gone); one seam at most 0.1 ms; `passMs` not worse |
 | P8 | Worker check under Tauri's WebView2: OffscreenCanvas WebGPU; **T2 packets** (10,000 changed rows a frame) and **T1** with COOP/COEP | `src-tauri`, spike page (SM) | P1 | S | 5 | frames present at the display rate with at most one frame of added latency; page cost of a T2 packet at most 0.3 ms; `crossOriginIsolated` under Tauri (T1); **frame pacing measured** (ADR 0828): frame intervals with the worker waiting on GPU completion (two frames in flight) against unpaced, under a GPU load longer than the refresh: p50, p99, p99.9 and the share of time in frames over twice the median |
 | P9 | Go/no-go report | `docs/design/0827-render-core/proof.md` | all | M | 2 | the three ADR checks with numbers, against the proof gate of `architecture.md`'s cost table |
 

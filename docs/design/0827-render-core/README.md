@@ -14,7 +14,7 @@ the proof stage is next.
    failure modes, and the per-stage cost table (§11.1).
 3. [api-and-models.md](api-and-models.md): the public API (unchanged), the plugin render interface, the tables field by
    field, byte layouts, the wasm and native ABI, the shader contract, crates, tests, and the task table (§11).
-4. [rulings.md](rulings.md): R1 to R31, where the two documents differed and what was decided.
+4. [rulings.md](rulings.md): R1 to R33, where the two documents differed and what was decided.
 5. Reference: the contracts each author asked of the other ([architect's](contracts-from-architect.md),
    [engineer's](contracts-from-engineer.md)) and the cross-reviews ([architect's](review-round2-architect.md),
    [engineer's](review-round2-engineer.md)).
@@ -35,7 +35,9 @@ the proof stage is next.
   |---:|---:|---:|---:|---:|---:|
   | 18.3 | 17.1 | 16.4 | 16.1 | 15.0 | 8.9 |
 
-  The large step is (d): most of Babylon's cost goes only when Babylon stops drawing the lit colour pass. At the end
+  The "both tracks" figure assumes the frame draws shadow cascades. Night City High draws virtual shadow maps by
+  default, so on its default settings it stays at 17.1 after the proof, and (b) and (c) are up to 0.7 ms higher than
+  shown (R32). The large step is (d): most of Babylon's cost goes only when Babylon stops drawing the lit colour pass. At the end
   the page thread is about 13.4 ms on Night City High (budget 15), or about 7.5 ms with the worker build.
 - **Size.** 128.1 person-weeks in the task table (proof 9.4; (a) 10.6; (b) 15.4; (c) 14.2; (d) 62.5; (e) 16.0), plus a
   named reserve of 21: about 149. With the worker build and frame pacing it is about 136 before the reserve. The longest

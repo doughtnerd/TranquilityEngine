@@ -175,7 +175,7 @@ It has fourteen operations (`splat`, `new`, `load`, `store`, `add`, `mul`, `min`
 - **Extend** it with what the core's loops need and the raster didn't: `sub`, `div`, `abs`, `lt`, `le`, `or`, lane
   shuffles for 4×4 matrix products and transposes, and the `f64`-pair to `f32` conversion for moved rows
   (`f32x4_demote_f64x2_zero` in wasm, `_mm_cvtpd_ps` on SSE). Each operation in every backend, with the
-  backend-equality tests the crate already has. About 2 to 3 days (est.), in proof task P1.
+  backend-equality tests. **The crate has none today** (R33): proof task P2b writes the harness and a `scalar` feature with the move. About 2 to 3 days (est.), carried by P2b's leaves in the proof's build plan.
 - **Add NEON** (`core::arch::aarch64`: `vdupq_n_f32`, `vld1q_f32`/`vst1q_f32`, `vaddq_f32`, `vmulq_f32`, `vminq_f32`,
   `vmaxq_f32`, `vcgeq_f32`, `vandq_u32`, `vbslq_f32`, `vmaxvq_u32` for `any`, `vminvq_f32` for `hmin`, `vcvt_f32_f64`):
   about 90 lines and 2 days (est.), with the equality tests run on an ARM runner or under emulation. `min` and `max`
@@ -879,8 +879,12 @@ only depth and cutout shaders and one pipeline per kind, and test the direction 
 samples). `replayedDraws.ts` already replays Babylon's steady draws as bundles, so what moving a pass removes is
 Babylon's per-pass cost (the first full draw of each pass, the render target's list and culling work, the view
 values) and its bridging for those draws, which is what this check measures.
+- *Where it is measured* (R32, found when the build was planned): Night City High draws virtual shadow maps and no
+  cascades (its recorded pass list has `virtualShadows0` and no shadow-map task), so on High's default settings this
+  check would move nothing. It is measured on **Night City Low**, whose shadows are cascades, and on **Night City
+  High with cascades switched on** (the bench's `shadows=cascades`, `Graphics.virtualShadows = false`).
 - *Pass:* renderer CPU, `passMs`, GPU time and picture compared interleaved before and after: renderer CPU lower by
-  the cascades' share (est. 0.5 to 0.9 ms on Night City High, section 11.1), `passMs` and GPU time for the cascades no higher, the
+  the cascades' share (est. 0.5 to 0.9 ms on Night City High with cascades on, section 11.1; unmeasured), `passMs` and GPU time for the cascades no higher, the
   atlas contents equal for the same inputs (tolerance one depth step), frame captures within noise; one seam costs at
   most 0.1 ms of CPU.
 - *Fail, seam cost over 0.3 ms:* stages (c) and (d) move passes in contiguous groups, fewer seams.
@@ -1073,6 +1077,12 @@ row is the upper end of its band**; the proof gates only on Night City High.
 | Tech demo, Low | 8.4 | 8.5 (8.4–8.5) | 8.0 (7.8–8.1) | 7.9 (7.8–8.1) | 7.2 (6.8–7.4) | 3.8 (3.5–3.9) |
 | Tech demo, High | 14.7 | 14.5 (14.5–14.6) | 13.8 (13.5–14.0) | 13.7 (13.4–14.0) | 12.5 (12.0–12.9) | 7.4 (6.8–7.7) |
 | Tech demo, Ultra | 17.2 | 17.1 (17.0–17.1) | 16.2 (15.8–16.4) | 16.1 (15.7–16.4) | 14.6 (14.0–15.1) | 8.5 (7.8–8.9) |
+
+**Correction (R32).** The "Proof, both tracks" column assumes the frame draws the main light's cascades. Night City
+High and Ultra draw virtual shadow maps by default, so on their default settings that column equals "Proof, in place"
+(17.1 and 19.7), and the seam's saving shows on Low and on High with cascades switched on. The (b), (c) and end-of-(d)
+columns for High and Ultra were computed with the cascades' share included in (c)'s pool, so their (b) and (c) figures
+are up to 0.7 ms low on default settings; the end of (d) is unaffected. P7c's measurement replaces the estimate.
 
 These agree with R18's Night City High points (at most 17.3 at the proof; about 16.5 at (b); 14 to 15 at (c); 8.5
 to 10 at the end of (d)). Night City Low has no virtual shadow maps, so its proof in place moves little; the tech demo's
