@@ -36,4 +36,14 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
    `origin/master`, so the fast-forward also brought those in. Your uncommitted change (`.claude/launch.json`) and
    untracked files are as they were; nothing was running from that checkout. *Undo:* in the main checkout,
    `git reset --keep 4a3879736`. *To do there once:* delete `node_modules/@babylonjs/core`, then `npm install`.
+5. **ABI revision 1 before the scene tables** (rulings R38 to R45 as layouts; one new version hash). *Why:* the
+   plan's first layout revision was set for wave 5; the review showed the scene-tables task could not start without
+   it. *Undo:* revert the merge `f9716523c`.
+6. **The worker check (P8) started a wave early, split in two.** Part A (the surface on an `OffscreenCanvas`,
+   presenting from a worker, cross-origin isolation under Tauri, the pacing measurement) runs beside the scene
+   tables; part B (packets of changed rows) waits for them, as the plan's dotted edge says. *Why:* part A touches no
+   file the scene tables touch, and the night is long. *Undo:* nothing to undo; the branch `proof/p8-worker` merges
+   only after review.
+7. **One leaf not run as a leaf** (`handles.rs`, half a day): the lead writes it. *Why:* a leaf's round trip costs
+   more than the file.
 
