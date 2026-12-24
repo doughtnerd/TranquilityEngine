@@ -1391,3 +1391,35 @@ switch alone.
 - **P5f** (`proof/p5f-batch`): the batch the core's lists leave out in a fifth of the frames, which side is
   right, the fix if it is the core; the towers view's pixels.
 
+**P7e merged 2026-12-24** (`proof/p7e-together`, merge `f81b38288`; one Opus agent, 48 min).
+- **The three switches together now draw.** Cause of the fallback: with `extraction` on the core's frame runs
+  inside `listInCore`, while the views are listed, and the frame had no cascade expander yet (`frame.cascades`
+  null), so no rows were written. The renderer now takes the expander from the batch feed there
+  (`coreBatchesOf`), and sets what the cascades read before the views are listed. The expander's news of changed
+  casters settle after the lists (`endPasses`), so the early decision is told the rest as the maps draw
+  (`BatchNews.more`, `prepareCascades(ahead = false)`, `CascadeCache.update` deciding again in the frame); **when
+  the late decision is unlike the early one the frame is Babylon's: about 29 % of frames on Night City** (the
+  agent's counters, removed).
+- **Two weaknesses of that path, logged, not accepted as the design:** (a) the 29 % of fallback frames; (b) in an
+  extraction frame the early fit reads the instanced casters' bounds as the last frame's lists left them (the
+  core and Babylon still draw with the same matrices; the station's picture passes; a fast caster's depth range
+  could lag a frame). Both come from the cache hearing of changed casters from Babylon's expander after the
+  lists. **The data-oriented answer** is the core's own write log: the feed knows which casters were written this
+  frame before `plan`. Task P7f, if the three-switch reading is worth it.
+- **R57 built, measured and taken out** (the ruling stands as declined, by its own last sentence): with no flush
+  at seam 0 the cost moved onto the core's pass, which then opens the frame's first submission: the shadow
+  passes' delta on High +0.30 to +0.44 ms without the flush against +0.02 to +0.04 with it; `cascades/casters`
+  0.49 to 0.81 ms against 0.37 to 0.42. **The submit boundary's cost is the hybrid's, and stays while Babylon
+  hosts the frame.** Why a boundary costs the GPU 0.3 ms is still not known.
+- **R58 built:** `batch_flags::HOST_CASTS` (`Batch.flags` bit 9; no layout revision): the cascade feed marks a
+  batch it does not hold in the next frame's rows (dropped when the key changes, or a frame after the counts
+  agree), and `casters/cascades.rs` gives a marked batch no instance.
+- **The mesh feed's write with `cascades` alone** is 0.13 to 0.15 ms, nearly all the material poll, as with every
+  switch on (0.15): nothing is rewritten a frame. P7d's 0.44 to 0.55 was a reading under load.
+- **Checks at the merge (one agent working):** `test:render` (cargo 213, hash ok; module 335,250 B); typecheck;
+  Vitest (101 files, 684 pass; the known `crowdDraws` failure; **`lightingVirtualSteadyFrame` failed once in the
+  full run and passes alone three times**: watched, to rerun quiet). The agent's fails-before: the decide-again
+  test, the mark's test, the Rust skip test. **No test of the renderer's wiring** (it needs a device); the
+  station's `cascades/casters` pass with `--flip all` is the evidence (draws 608 → 489 on High).
+- **The agent's `--flip all` runs, one load each, under load (indicative only):** High CPU +0.12 ms, Low +1.10 ms,
+  picture pass on both. To be read quiet.
