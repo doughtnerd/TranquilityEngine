@@ -801,3 +801,18 @@ indexBytes, layout)`; `tools/render-core-proof/depthCompare.mjs` with its test.
 - **Part 2 (after P5 merges, since both edit `coreMeshRows.ts`, `coreViewRows.ts`, `CoreHost.ts` and
   `BabylonRenderer.ts`):** the feed and the frame-graph switch, as the agent's list in its report has them.
 
+**P7c's station merged 2026-12-24** (`proof/p7c-station`, merge `b52dbe3cb`; one mid agent, 10 min, 1 commit).
+`SeamStation.ts` with `seamPlan.ts`: on the boulevard and wet street stretch of the path (fractions 0.05 to 0.30,
+the camera moving, since a still camera would measure a cache that redraws nothing), after a warm-up that ends on
+60 frames with no shader or pipeline made, it alternates `cascades` off and on in balanced blocks of 30 frames
+(settle 5) by the core station's schedule and reports per side `cpuMs`, `frameMs`, `drawListsMs`, `gpuMs`, the
+shadow passes' `passMs`, draw calls and triangles, with paired differences by unit; three captures a load (off,
+on, off again: the second off is the picture rule's baseline). The harness's `--station seam` path
+(`tools/render-core-proof/seam.mjs`) writes the result file and a line per criterion of check 2.
+- **Missing from the public stats** (the report says so in a `missing` field): the seam's own cost and the core's
+  pass time (the 0.1 ms criterion reads "not measurable yet"); frames the core was not ready; which casters each
+  side drew; CPU attributed to the shadow pass. A new frame stat is public API: put to the owner ("Needs you").
+- **Not verified by the agent:** nothing was run in a browser; the capture's timing; whether the switch is set
+  before the renderer is made; how many casters the placement holds. The coordinator's smoke run answers these.
+- **Checks at the merge:** `node --test tools/render-core-proof` (78); Vitest (3 files, 24 tests).
+

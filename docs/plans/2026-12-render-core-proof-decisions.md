@@ -42,6 +42,13 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
   it changes one function of the core's interface. In time: 0.04 ms a frame for 1,000 moved renderers, 0.8 ms for
   20,000. **Your call:** make the change now, at the next stage, or not at all.
 
+- **A frame stat for the seam (a yes or no).** Check 2 has a criterion the public frame stats cannot show: "one
+  seam costs at most 0.1 ms". The core measures it, but nothing public carries it, and a new field on
+  `Graphics.frameStats` is public API, so I did not add one. *Proposal:* one field, `coreSeamMs` (the CPU time of
+  the core's passes inside Babylon's frame, 0 when the core draws nothing), under a record like 0830's. Until
+  then the seam's cost is read from a CPU profile run, which is less exact, and the station prints "not measurable
+  yet" for that line. The same goes for a count of which casters each side drew.
+
 - **`npm run build` fails on master, before this work:** its last step, the engine library's type declarations, gives
   641 errors in four Babylon UI files (`uiDrawnControl.ts`, `uiControls.ts`, `uiCanvasControl.ts`,
   `uiTextBlock.ts`). Checked on `origin/master` in a scratch checkout: the same errors. Left alone: it is outside
