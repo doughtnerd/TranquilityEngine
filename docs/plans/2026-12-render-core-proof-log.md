@@ -515,3 +515,23 @@ public API, no timing assertion, no new dependency.
 | 14 | In production a stale view is not caught | P3b: the buffer comparison of finding 7, in every build |
 | 15 | `MIRRORED` is set by TypeScript where the layout says the core does | P3b |
 
+**P8 part A, the idle rerun (the coordinator, 2026-12-24; no agent running, the runner's idle check read 0.4 to 0.7
+cores; sessions `tauri-2026-12-24T10-11-49` and the `msedge` one after it, result files beside the agent's in
+`spikes/render-core/worker/results/`).** Radeon 8060S, WebView2 and Edge 159, the display seen as 20.00 ms, a GPU
+load of 1.5 refresh periods, five runs pooled (about 4,200 frames a mode), intervals in ms:
+
+| Host | Mode | Frames/s | p50 | p99 | p99.9 | max | Time in frames over twice the median |
+|---|---|---|---|---|---|---|---|
+| Tauri | unpaced | 31.27 | 20.49 | 80.11 | 101.19 | 139.55 | 24.75 % |
+| Tauri | paced (two in flight) | 31.20 | 39.99 | 40.11 | 40.36 | 79.97 | 0.00 % |
+| Edge | unpaced | 31.13 | 20.46 | 80.24 | 100.24 | 120.94 | 28.64 % |
+| Edge | paced | 30.90 | 39.99 | 40.11 | 40.28 | 40.38 | 0.00 % |
+
+GPU completions: unpaced p99 99.4 ms (Tauri) and 97.4 ms (Edge), paced 35.6 and 35.0 ms. The page thread's own
+animation frames under Tauri: 39.85 a second unpaced (p99 79.5 ms), 49.98 paced (p99 20.3 ms). Latency with a
+light load: the stamp drawn is 18.4 to 18.9 ms old (p50; max 22.0 ms; the refresh is 20.0 ms), none drawn twice,
+none skipped, in all five runs: one frame added, never two. Resize and re-attach: 60 of 60 frames in every run.
+The same picture as the agent's reading under load. **Not judged:** tearing and how the two modes look (nobody
+watched); when a frame reached the glass (a worker's WebGPU canvas has no presentation feedback). These are the
+numbers for owner item O3 (the stability gate); the packet's cost (part B) is still to come.
+
