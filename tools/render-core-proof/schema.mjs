@@ -3,7 +3,7 @@
 // description (`RESULT_SCHEMA`) and a checker (`validate`), so the report's author needs nothing else.
 //
 // THE DESCRIPTION is a tree of nodes:
-//   { t: "number" | "string" | "boolean", nullable?, enum?, const? }   a scalar
+//   { t: "number" | "string" | "boolean", nullable?, enum?, const?, integer?, min? }   a scalar
 //   { t: "array", of: node, length? }                                  a list
 //   { t: "object", fields: { name: node, ... } }                       a record with these keys (extra keys are problems)
 //   { t: "record", of: node }                                          a record with any string keys
@@ -80,7 +80,8 @@ const PAIRED_ENTRY = object({ perRun: { t: "array", of: nullableNumber }, n: num
 /** The headline result file. */
 export const RESULT_SCHEMA = object({
   schema: string({ const: "render-core-proof-result" }),
-  version: number({ const: 1 }),
+  /** 2: `fixed.cold` (the unrecorded first passes) joined `fixed.pairs`, `block` and `settle`. */
+  version: number({ const: 2 }),
   /** When the run finished (ISO 8601) and the label the run directory carries. */
   generated: string(),
   label: string(),
@@ -104,7 +105,9 @@ export const RESULT_SCHEMA = object({
     settle: number(),
     /** Frames an arm holds before the sides swap. */
     block: number(),
-    /** Passes of the path in a page, and the path's frames in each. */
+    /** Whole passes of the path run first in a page and recorded by nobody (the page's `cold=`); `pairs` and the per-frame `pair` indexes count only the measured ones. */
+    cold: number({ integer: true, min: 0 }),
+    /** Measured passes of the path in a page, and the path's frames in each. */
     pairs: number(),
     framesPerPair: number(),
   }),
@@ -189,6 +192,8 @@ function check(node, value, at, path, nulls, problems, seen = null) {
     case "number":
       if (typeof value !== "number" || !Number.isFinite(value)) problems.push(`${at}: is ${kindOf(value)}, not a finite number`);
       else if ("const" in node && value !== node.const) problems.push(`${at}: is ${value}, not ${node.const}`);
+      else if (node.integer && !Number.isInteger(value)) problems.push(`${at}: is ${value}, not a whole number`);
+      else if (node.min !== undefined && value < node.min) problems.push(`${at}: is ${value}, below ${node.min}`);
       return;
     case "string":
       if (typeof value !== "string") problems.push(`${at}: is ${kindOf(value)}, not a string`);

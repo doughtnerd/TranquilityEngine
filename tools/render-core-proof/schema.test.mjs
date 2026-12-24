@@ -46,17 +46,33 @@ test("a wrong type, a bad enum, a missing field and an extra field are each name
   assert.ok(problems.includes("extra: is not in the schema"));
 });
 
-test("the profiler must be off, the version 1, the arms ts and core, and the runs counted", () => {
+test("the profiler must be off, the version 2, the arms ts and core, and the runs counted", () => {
   const r = clone(made());
   r.profiler = "on";
-  r.version = 2;
+  r.version = 1;
   r.runs = 5;
   r.arms.fast = r.arms.ts;
   const problems = validate(r);
   assert.ok(problems.includes('profiler: is "on", not "off"'));
-  assert.ok(problems.includes("version: is 2, not 1"));
+  assert.ok(problems.includes("version: is 1, not 2"));
   assert.ok(problems.includes("perRun has 2 runs, runs says 5"));
   assert.ok(problems.includes("arms.fast: is not an arm (ts or core)"));
+});
+
+test("the cold passes are recorded: a result without them, or with a fraction of a pass, is a problem", () => {
+  assert.equal(made().fixed.cold, 1);
+  const without = clone(made());
+  delete without.fixed.cold;
+  assert.deepEqual(validate(without), ["fixed.cold: is missing"]);
+  const fraction = clone(made());
+  fraction.fixed.cold = 0.5;
+  assert.deepEqual(validate(fraction), ["fixed.cold: is 0.5, not a whole number"]);
+  const negative = clone(made());
+  negative.fixed.cold = -1;
+  assert.deepEqual(validate(negative), ["fixed.cold: is -1, below 0"]);
+  const none = clone(made());
+  none.fixed.cold = 0;
+  assert.deepEqual(validate(none), []);
 });
 
 test("a non-finite number is not a number", () => {

@@ -20,7 +20,7 @@ export const DEFAULT_RUNS = 5;
 export function parseProofArgs(argv, root = ".") {
   const o = {
     runs: DEFAULT_RUNS, station: "core", tier: "High", size: "1920x1080", browser: "msedge", headless: false, shadows: null, arms: "ab", coreBuild: "simd",
-    frames: 900, warmup: 120, pairs: 4, block: 30, settle: 5, label: null, out: null, reuse: false, port: 0, isolation: "auto",
+    frames: 900, warmup: 120, pairs: 4, cold: 1, block: 30, settle: 5, label: null, out: null, reuse: false, port: 0, isolation: "auto",
     idleWarn: IDLE_WARN_CORES, idleRefuse: IDLE_REFUSE_CORES, idleCheck: true, profile: null, trace: false, timeoutMin: 30, scalarDir: join(root, "test-results/render-core/scalar"), help: false,
   };
   const whole = (a, v, min) => {
@@ -47,6 +47,7 @@ export function parseProofArgs(argv, root = ".") {
     else if (a === "--frames") o.frames = whole(a, value(), 2);
     else if (a === "--warmup") o.warmup = whole(a, value(), 0);
     else if (a === "--pairs") o.pairs = whole(a, value(), 1);
+    else if (a === "--cold") o.cold = whole(a, value(), 0);
     else if (a === "--block") o.block = whole(a, value(), 2);
     else if (a === "--settle") o.settle = whole(a, value(), 0);
     else if (a === "--label") o.label = value();
@@ -82,12 +83,17 @@ export function parseProofArgs(argv, root = ".") {
   return o;
 }
 
+/** The frames of a page's whole window (the cold passes and the measured ones): what the profile, the trace and the thread-busy time cover. */
+export function windowFrames(report) {
+  return ((report.cold ?? 0) + report.pairs) * report.framesPerPair;
+}
+
 /** The arguments for tools/nightcity-bench/run.mjs's `parseArgs` for one page of the run (`arms`: ab, aa or cc). */
 export function benchArgv(o, arms = o.arms) {
   const args = ["--open", "--browser", o.browser, "--station", o.station, "--tier", o.tier, "--size", o.size, "--modes", "native", "--no-compare", "--port", String(o.port), "--timeout", String(o.timeoutMin)];
   if (o.headless) args.push("--headless");
   if (o.shadows) args.push("--shadows", o.shadows);
-  if (o.station === "core") args.push("--frames", String(o.frames), "--warmup", String(o.warmup), "--pairs", String(o.pairs), "--block", String(o.block), "--settle", String(o.settle), "--arms", arms);
+  if (o.station === "core") args.push("--frames", String(o.frames), "--warmup", String(o.warmup), "--pairs", String(o.pairs), "--cold", String(o.cold), "--block", String(o.block), "--settle", String(o.settle), "--arms", arms);
   return args;
 }
 
@@ -133,6 +139,8 @@ const NULL_REASONS = {
   "isolation.reason": "isolation held: there was nothing to explain",
 };
 const NO_VALUE = "no sampled frame carried a value";
+/** The reason of a spread's standard deviation when the result has one run: one value has no spread. */
+const SINGLE_RUN = "a single run has no spread (--runs 1): a standard deviation needs at least two runs";
 
 /**
  * The result file from the runs. `ctx`: `{ label, generated (ISO), commit: { sha, dirty }, machine, browser, options (the
@@ -150,7 +158,7 @@ export function buildResult(ctx, runs) {
   });
   const result = {
     schema: "render-core-proof-result",
-    version: 1,
+    version: 2,
     generated: ctx.generated,
     label: ctx.label,
     station: "core",
@@ -161,7 +169,7 @@ export function buildResult(ctx, runs) {
     tier: first.tier,
     size: first.size ?? null,
     scene: first.scene ?? null,
-    fixed: { shadows: first.shadows ?? null, upscaling: first.upscaling, dynamic: first.dynamic, path: first.path, warmup: first.warmup, settle: first.settle, block: first.block, pairs: first.pairs, framesPerPair: first.framesPerPair },
+    fixed: { shadows: first.shadows ?? null, upscaling: first.upscaling, dynamic: first.dynamic, path: first.path, warmup: first.warmup, settle: first.settle, block: first.block, cold: first.cold, pairs: first.pairs, framesPerPair: first.framesPerPair },
     armsMode: first.arms,
     coreBuild: ctx.coreBuild,
     coreModule: ctx.coreModule,
@@ -174,7 +182,7 @@ export function buildResult(ctx, runs) {
     paired: aggregatePaired(perRun),
     nulls: {},
   };
-  for (const path of nullPaths(result)) result.nulls[path] = NULL_REASONS[path] ?? NO_VALUE;
+  for (const path of nullPaths(result)) result.nulls[path] = NULL_REASONS[path] ?? (path.endsWith(".sd") && runs.length === 1 ? SINGLE_RUN : NO_VALUE);
   return result;
 }
 

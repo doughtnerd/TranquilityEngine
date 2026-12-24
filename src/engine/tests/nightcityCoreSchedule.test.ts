@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { armOf, planFrame, totalFrames, type PassPlan } from "./coreSchedule";
+import { armOf, planFrame, totalFrames, type PassPlan } from "../../../samples/nightcity/scripts/bench/coreSchedule";
+import { readBenchFlags } from "../../../samples/nightcity/scripts/bench/benchFlags";
 
 const plan: PassPlan = { cold: 1, pairs: 4, frames: 120, block: 30, settle: 5 };
+
+describe("the core station's cold passes", () => {
+  it("are read from `cold=`, one by default, and 0 turns them off", () => {
+    expect(readBenchFlags("?bench=path&station=core")?.cold).toBe(1);
+    expect(readBenchFlags("?bench=path&station=core&cold=3")?.cold).toBe(3);
+    expect(readBenchFlags("?bench=path&station=core&cold=0")?.cold).toBe(0);
+  });
+});
 
 describe("the core station's schedule", () => {
   it("counts the cold passes in the run's frames", () => {
