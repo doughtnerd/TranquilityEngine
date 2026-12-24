@@ -402,7 +402,9 @@ fn what_moves_without_its_matrix_is_always_a_mover() {
     let plain = host.plain_batch(cube(0.5));
     let still = host.caster(plain, translation(0.0, 0.0, 0.0), 0);
     let skinned = host.caster(plain, translation(1.0, 0.0, 0.0), drawable_flags::SKINNED);
-    let fading = host.caster(plain, translation(2.0, 0.0, 0.0), drawable_flags::FADE);
+    // a drawable's `fade` says it can crossfade (the layout's revision 2), which nearly every drawable can: it is a
+    // mover only while it draws in a fading batch
+    let can_fade = host.caster(plain, translation(2.0, 0.0, 0.0), drawable_flags::FADE);
     let waving = host.caster(
         plain,
         translation(3.0, 0.0, 0.0),
@@ -434,7 +436,8 @@ fn what_moves_without_its_matrix_is_always_a_mover() {
     host.run();
     for frame in 0..5 {
         assert!(!flag(host.row_of(still, 0), MOVING));
-        for &mover in [skinned, fading, waving].iter().chain(&by_batch) {
+        assert!(!flag(host.row_of(can_fade, 0), MOVING), "frame {frame}");
+        for &mover in [skinned, waving].iter().chain(&by_batch) {
             assert!(flag(host.row_of(mover, 0), MOVING), "frame {frame}");
         }
         host.frame(|_| {});

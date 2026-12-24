@@ -64,6 +64,7 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
+import type { CoreCasterFeed, CoreCasterRow, CoreCasterSink, CoreHeld } from "./coreCasterFeed";
 import type { CascadeExpander } from "./shadowCulling";
 import { FNV1A_OFFSET, fnv1aWord } from "../../core/hash";
 import { casterMotion, resetCasterMotion, stepCasterMotion, type CasterMotion } from "../lights/casterMotion";
@@ -167,6 +168,24 @@ interface Entry {
   /** A heightfield's mesh (ADR 0823): the heights texture its casters were made with, and the version its rows hold. */
   heights: BaseTexture | null;
   fieldVersion: number;
+  /**
+   * While the render core's caster rows feed it (ADR 0827, `followCore`): the feed and the casters it holds there. It
+   * then has no `rows` and no `casters`, and `instances` is 1 (one use of each bin).
+   */
+  core: CoreCasterFeed | null;
+  held: CoreHeld | null;
+  /** The feed `coreKey` was asked of, and its answer (`CoreCasterFeed.keyOf`: null, not a source the core's lists fill). */
+  coreAsked: CoreCasterFeed | null;
+  coreKey: string | null;
+  /** The materials and geometry it had when it was found to be one the rows can't feed (`coverable`); `NEVER`: not found so. */
+  uncovered: unknown;
+  uncoveredGeometry: unknown;
+  /** The core's submeshes an instance of its batch has, the part each is (-1: none casts), and the ones with a part as bits. */
+  coreEach: number;
+  partOf: number[];
+  coreMask: number;
+  /** How far past the core's box a row's own box has reached, a face (`putCore`): `box` is the core's boxes with it. */
+  slack: Float32Array | null;
 }
 
 /**
@@ -235,6 +254,17 @@ export class VsmCasterFeed {
   /** Scratch for matching a mesh's instances when their count changes (`resize`), grown to the most needed. */
   private slots = new Int32Array(0);
   private matched = new Int32Array(0);
+  /** The entry whose run of the core's caster rows is being walked (`followCore`), and what every row of it has. */
+  private coreEntry: Entry | null = null;
+  private coreGeometry = 0;
+  private coreMinLevel = 0;
+  private coreLocal: { minimum: Vector3; maximum: Vector3 } | null = null;
+  /** What the core's feed asks of the table while it walks a run (`CoreCasterFeed.walk`, `drop`). */
+  private readonly coreSink: CoreCasterSink = {
+    addCoreCaster: () => this.shadows.addCaster(),
+    putCoreCaster: (caster, row, instance) => this.putCore(caster, row, instance),
+    removeCoreCaster: (caster) => this.shadows.removeCaster(caster),
+  };
 
   constructor(
     private readonly shadows: VsmFeedShadows,
@@ -256,9 +286,17 @@ export class VsmCasterFeed {
    * This frame's casters (`meshes`, the cascades' caster list), seen from `eye` (the frame's camera; none: every
    * distance is 0), with the tier's `shadowMovesDistance` (T26: past it a moving graph caster draws raw, rigid). `clusters`
    * says which instances cast through clusters this frame (their rows hidden); null when cluster casters aren't drawn.
+   *
+   * `core` is the render core's caster feed while `Graphics.renderCore.casterFeed` is on (ADR 0827, the proof's task
+   * P4c; null otherwise). On a frame it says its rows are whole (`CoreCasterFeed.begin`), a mesh of `meshes` that is a
+   * source the core's lists fill has its casters from the core's rows (`followCore`) and is not walked here; every
+   * other mesh is followed as without it. On any other frame every mesh is followed here. A mesh that changes hands,
+   * either way, has its casters removed and made again by the other, so the table dirties where they stood and where
+   * they stand: no row of one is left beside the other's, and its pages are drawn again.
    */
-  update(meshes: readonly AbstractMesh[], eye?: { readonly x: number; readonly y: number; readonly z: number }, movesDistance = Infinity, clusters: VsmClusteredCasters | null = null): void {
+  update(meshes: readonly AbstractMesh[], eye?: { readonly x: number; readonly y: number; readonly z: number }, movesDistance = Infinity, clusters: VsmClusteredCasters | null = null, core: CoreCasterFeed | null = null): void {
     const frame = ++this.frame;
+    const fed = core !== null && core.begin();
     this.clusters = clusters;
     this.eye[0] = eye ? eye.x : NaN;
     this.eye[1] = eye ? eye.y : NaN;
@@ -274,12 +312,17 @@ export class VsmCasterFeed {
       if (!mesh || !mesh.isEnabled() || !mesh.isVisible) continue;
       let e = this.entries.get(mesh);
       if (!e) {
-        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, always: false, settling: NO_ROWS, settlingCount: 0, at: frame, index: this.live.length, clustered: NO_CLUSTERS, box: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), page: null, heights: null, fieldVersion: -1 };
+        e = { mesh, geometry: null, materials: null, parts: [], subMeshes: -1, casters: [], rows: [], instances: 0, flag: -1, thin: -1, always: false, settling: NO_ROWS, settlingCount: 0, at: frame, index: this.live.length, clustered: NO_CLUSTERS, box: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), page: null, heights: null, fieldVersion: -1, core: null, held: null, coreAsked: null, coreKey: null, uncovered: NEVER, uncoveredGeometry: null, coreEach: 0, partOf: NO_PARTS, coreMask: 0, slack: null };
         this.entries.set(mesh, e);
         this.live.push(e);
       }
       e.at = frame;
-      this.follow(e, frame);
+      if (!fed || !this.followCore(e, core!)) {
+        // A source the core's rows held is let go whole before it is followed here: `follow` alone keeps a holder
+        // whose count of instances it finds the same (a batch of one), so the core's casters would stay unwritten.
+        if (e.held) this.unhold(e);
+        this.follow(e, frame);
+      }
       if (e.page) {
         this.pageCasters.push(e.page);
         this.pageEntries.push(e);
@@ -330,7 +373,7 @@ export class VsmCasterFeed {
     let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
     for (let i = 0; i < this.live.length; i++) {
       const e = this.live[i]!;
-      if (e.casters.length === 0 || !(e.box[0]! <= e.box[3]!)) continue;
+      if ((e.held ? e.held.count === 0 : e.casters.length === 0) || !(e.box[0]! <= e.box[3]!)) continue;
       const x = e.box;
       if (x[0]! < lx) lx = x[0]!;
       if (x[1]! < ly) ly = x[1]!;
@@ -354,6 +397,160 @@ export class VsmCasterFeed {
     for (const e of this.live) this.release(e);
     this.live.length = 0;
     this.entries.clear();
+  }
+
+  /**
+   * `e`'s casters from the render core's caster rows (ADR 0827, the proof's task P4c), on a frame `core` said its rows
+   * are whole. True when `e`'s mesh is a source the core's lists fill, the frame's rows have a run that is its
+   * instances, and its parts are ones the rows can feed (`coverable`): its casters are then the run's rows, by the
+   * core's ids (`CoreCasterFeed.walk`), and nothing here reads its instance buffer. A row gives its matrix, its box
+   * and whether it moves and is mirrored; its part gives the bin, the cutout and whether it is hidden, as `put` has
+   * them. False: the caller follows the mesh itself.
+   *
+   * An entry that comes here from `follow`, or whose geometry, materials or holder changed, is made again: its
+   * casters are removed, and the walk adds one for every row.
+   */
+  private followCore(e: Entry, core: CoreCasterFeed): boolean {
+    const mesh = e.mesh as AbstractMesh & BabylonInternals;
+    const store = mesh._thinInstanceDataStorage;
+    if (e.coreAsked !== core) {
+      e.coreAsked = core;
+      // Only a batch's source has thin instances and a key: a mesh without them is never asked about.
+      e.coreKey = store?.matrixData ? core.keyOf(mesh) : null;
+    }
+    const key = e.coreKey;
+    if (key === null || !store || store.instancesCount <= 0) return false;
+    const batch = core.runOf(key, store.instancesCount);
+    if (batch < 0) return false;
+    const geometry = mesh.geometry ?? null, materials = mesh.material, subMeshes = mesh.subMeshes?.length ?? 0;
+    if (e.uncovered === materials && e.uncoveredGeometry === geometry) return false;
+    const each = core.submeshesOf(batch);
+    let held = e.held;
+    const remade = held === null || e.core !== core || !core.holds(held) || e.geometry !== geometry || e.materials !== materials || e.subMeshes !== subMeshes || e.coreEach !== each;
+    if (remade) {
+      this.release(e);
+      e.geometry = geometry;
+      e.materials = materials;
+      e.subMeshes = subMeshes;
+      e.instances = 1;
+      e.heights = null;
+      this.buildParts(e, mesh, null);
+      if (!this.coverable(e, mesh, each)) {
+        this.forget(e);
+        e.uncovered = materials;
+        e.uncoveredGeometry = geometry;
+        return false;
+      }
+      e.uncovered = NEVER;
+      e.core = core;
+      e.held = held = core.hold();
+      e.coreEach = each;
+      (e.slack ??= new Float32Array(6)).fill(0);
+      e.settling = NO_ROWS;
+      e.settlingCount = 0;
+      e.always = false;
+      e.page = null;
+      this.boundsStale = true;
+    }
+    // Every row is written again when its part's answer may be new: a cutout's texture arrived, or the casters
+    // source's listing changed while cluster casters are drawn (a row of an instance that casts through clusters is
+    // hidden, `MeshBatches.castsThroughClusters` by its entry, as `put` hides one).
+    const clustered = this.clusters ? this.clusters.clusterVersion(mesh) : NO_CLUSTERS;
+    const all = remade || clustered !== e.clustered || this.pending(e);
+    e.clustered = clustered;
+    this.coreEntry = e;
+    this.coreGeometry = (geometry as { uniqueId?: number } | null)?.uniqueId ?? 0;
+    this.coreMinLevel = sunLevelForTexel(hlodCasterTexel(mesh));
+    this.coreLocal = (geometry as BabylonInternals["geometry"])?.extend ?? mesh.getBoundingInfo().boundingBox;
+    if (core.walk(held!, batch, e.coreMask, all, this.coreSink)) {
+      // Its box: the core's boxes of its run, and as far past them as a row's own box has reached.
+      const box = e.box, slack = e.slack!;
+      core.boxOf(batch, box);
+      for (let k = 0; k < 3; k++) {
+        box[k]! -= slack[k]!;
+        box[3 + k]! += slack[3 + k]!;
+      }
+      this.boundsStale = true;
+    }
+    this.coreEntry = null;
+    return true;
+  }
+
+  /**
+   * Whether the core's rows can feed `e`, built for the core (`buildParts`), whose batch has `each` submeshes an
+   * instance: its submeshes are the batch's one for one, or it is one submesh over a mesh of several index groups (one
+   * material: its caster is the first group's row); and none of its parts is drawn in a way the rows don't say (a
+   * material with its own shadow-depth shader, which the renderer draws into pages by the mesh's instances; a
+   * skinned or morphed mesh, whose casters the mesh feature keeps per object). Sets `partOf` and `coreMask`.
+   */
+  private coverable(e: Entry, mesh: AbstractMesh & BabylonInternals, each: number): boolean {
+    const subMeshes = mesh.subMeshes ?? [];
+    if (e.parts.length === 0 || each > 31 || (subMeshes.length !== each && subMeshes.length !== 1)) return false;
+    if (mesh.skeleton || mesh.morphTargetManager) return false;
+    const partOf: number[] = [];
+    let mask = 0, p = 0;
+    for (let s = 0; s < each; s++) {
+      const part = s < subMeshes.length && p < e.parts.length && e.parts[p]!.subMesh === subMeshes[s] ? e.parts[p]! : null;
+      if (part && (part.wrapped || part.field || this.skinned(part))) return false;
+      partOf.push(part ? p++ : -1);
+      if (part) mask |= 1 << s;
+    }
+    e.partOf = partOf;
+    e.coreMask = mask;
+    return true;
+  }
+
+  /**
+   * Row `row` of the core's caster rows, of the source's entry `instance`, into the table's caster `caster`, for the
+   * entry being walked (`followCore`).
+   */
+  private putCore(caster: VsmCasterId, row: number, instance: number): void {
+    const e = this.coreEntry!, state = CORE_STATE;
+    e.core!.read(row, state);
+    const part = e.parts[e.partOf[state.submesh]!]!;
+    if (!state.boxed) {
+      // It casts with another level's mesh than the one the core boxed: its box is this mesh's through its world.
+      const local = this.coreLocal!, low = CORE_LOW, high = CORE_HIGH, slack = e.slack!;
+      transformBox(state.world, local.minimum, local.maximum, low, high);
+      for (let k = 0; k < 3; k++) {
+        if (state.boxMin[k]! - low[k]! > slack[k]!) slack[k] = state.boxMin[k]! - low[k]!;
+        if (high[k]! - state.boxMax[k]! > slack[3 + k]!) slack[3 + k] = high[k]! - state.boxMax[k]!;
+      }
+      state.boxMin.set(low);
+      state.boxMax.set(high);
+    }
+    const bin = this.binOf(e, part, state.moving ? 1 : 0);
+    state.bin = bin ? bin.id : -1;
+    state.cutout = part.cutout;
+    state.mover = state.moving;
+    const clusters = this.clusters;
+    state.hidden = !bin || (part.cutout && !part.alpha) || (clusters !== null && clusters.castsThroughClusters(e.mesh, instance));
+    state.geometry = this.coreGeometry;
+    state.material = part.material?.uniqueId ?? 0;
+    state.version = part.alpha ? alphaVersion(part.alpha) : 0;
+    state.minLevel = this.coreMinLevel;
+    this.shadows.setCaster(caster, state);
+  }
+
+  /**
+   * `e` leaves the core's rows (`followCore`) for `follow`: on a frame the core did not plan whole, or one its run is
+   * not this frame's. Its casters there are removed (the table dirties where they stood, so their pages are drawn
+   * again), it is built as new, and `follow` makes its casters; the frame it is the core's again, `followCore` finds
+   * no holder, removes those and holds the run's rows anew. So one source never has casters of both at once.
+   */
+  private unhold(e: Entry): void {
+    this.forget(e);
+    this.boundsStale = true;
+  }
+
+  /** `e` with no casters, bins or parts, and nothing `follow` or `followCore` would take as built. */
+  private forget(e: Entry): void {
+    this.release(e);
+    e.geometry = null;
+    e.materials = null;
+    e.subMeshes = -1;
+    e.instances = 0;
+    e.box.set(EMPTY_BOX);
   }
 
   private follow(e: Entry, frame: number): void {
@@ -495,17 +692,7 @@ export class VsmCasterFeed {
 
   /** The parts and caster ids of `e` (its rows' boxes and worlds are written by `write`). */
   private build(e: Entry, source: AbstractMesh, field: HeightfieldCaster | null): void {
-    e.parts = [];
-    const subMeshes = source.subMeshes ?? [];
-    for (let s = 0; s < subMeshes.length; s++) {
-      const subMesh = subMeshes[s]!;
-      const material = subMesh.getMaterial() ?? null;
-      if (material && !drawTakesPart(e.mesh, material, "castShadows")) continue;
-      const cutout = !field && !!material && queueOfDraw(e.mesh, material) === "cutout"; // ADR 0779 §1: the queue decides, as `clusterShadows.ts`
-      const wrapped = !!material?.shadowDepthWrapper;
-      // A wrapped material's alpha is its graph's (its shadow shader clips by it): no texture for the raw raster to read.
-      e.parts.push({ subMesh, material, bins: [null, null], cutout, wrapped, moves: !field && shadowMoves(material), babylon: false, alpha: null, alphaTexture: cutout && !wrapped ? alphaTextureOf(material) : null, field, fieldReady: false });
-    }
+    this.buildParts(e, source, field);
     const count = e.instances * e.parts.length;
     e.casters = [];
     e.rows = [];
@@ -517,6 +704,21 @@ export class VsmCasterFeed {
     }
     e.settling = e.casters.length > 0 ? new Int32Array(e.casters.length) : NO_ROWS;
     e.settlingCount = 0;
+  }
+
+  /** The parts of `e`: one for each submesh of `source` that casts. */
+  private buildParts(e: Entry, source: AbstractMesh, field: HeightfieldCaster | null): void {
+    e.parts = [];
+    const subMeshes = source.subMeshes ?? [];
+    for (let s = 0; s < subMeshes.length; s++) {
+      const subMesh = subMeshes[s]!;
+      const material = subMesh.getMaterial() ?? null;
+      if (material && !drawTakesPart(e.mesh, material, "castShadows")) continue;
+      const cutout = !field && !!material && queueOfDraw(e.mesh, material) === "cutout"; // ADR 0779 §1: the queue decides, as `clusterShadows.ts`
+      const wrapped = !!material?.shadowDepthWrapper;
+      // A wrapped material's alpha is its graph's (its shadow shader clips by it): no texture for the raw raster to read.
+      e.parts.push({ subMesh, material, bins: [null, null], cutout, wrapped, moves: !field && shadowMoves(material), babylon: false, alpha: null, alphaTexture: cutout && !wrapped ? alphaTextureOf(material) : null, field, fieldReady: false });
+    }
   }
 
   /**
@@ -782,6 +984,11 @@ export class VsmCasterFeed {
 
   /** Removes `e`'s casters and its parts' uses of their bins. */
   private release(e: Entry): void {
+    if (e.held) {
+      e.core!.drop(e.held, this.coreSink);
+      e.held = null;
+      e.core = null;
+    }
     for (const id of e.casters) this.shadows.removeCaster(id);
     e.casters = [];
     e.rows = [];
@@ -866,6 +1073,26 @@ function newRow(frame: number): Row {
 
 /** An entry's settling list while it has no rows. */
 const NO_ROWS = new Int32Array(0);
+
+/** An entry's `partOf` before the core's rows feed it, and its `uncovered` while nothing was found of it. */
+const NO_PARTS: number[] = [];
+const NEVER = Symbol("never");
+
+/** A row of the core's caster rows as `putCore` reads it and gives it to the caster table. */
+interface CoreState extends CoreCasterRow {
+  bin: VsmBinId;
+  readonly casts: boolean;
+  cutout: boolean;
+  mover: boolean;
+  hidden: boolean;
+  geometry: number;
+  material: number;
+  version: number;
+  minLevel: number;
+}
+const CORE_STATE: CoreState = { world: new Float32Array(16), boxMin: new Float32Array(3), boxMax: new Float32Array(3), submesh: 0, moving: false, mirrored: false, boxed: true, bin: -1, casts: true, cutout: false, mover: false, hidden: false, geometry: 0, material: 0, version: 0, minLevel: 0 };
+const CORE_LOW = new Float32Array(3);
+const CORE_HIGH = new Float32Array(3);
 
 const WORLD_ORIGIN: RenderOriginFrame = { x: 0, y: 0, z: 0, rebased: false, dx: 0, dy: 0, dz: 0, epoch: 0 };
 
