@@ -15,8 +15,8 @@
 //! names the row under another handle (the row was freed and given out again) finds no geometry until the host
 //! allocates and commits for the new handle. The buffers of the handle before are destroyed by that commit.
 //!
-//! **A new device.** Every buffer is the device's that made it. When the passes see another device
-//! ([`Geometry::forget`]) each mesh is as it was before its commit, without its bytes: the host allocates and
+//! **A new device.** Every buffer is the device's that made it. When a commit or a seam is handed another device
+//! ([`Geometry::attach`]) each mesh is as it was before its commit, without its bytes: the host allocates and
 //! commits its meshes again, as it did for the first device.
 
 use alloc::vec::Vec;
@@ -55,6 +55,8 @@ pub(super) struct Mesh {
 #[derive(Debug, Default)]
 pub(super) struct Geometry {
     entries: Vec<Entry>,
+    /// The epoch of the device the buffers are of; 0 before the first.
+    epoch: u32,
 }
 
 /// `bytes` up to the next multiple of 4, in 4-byte words.
@@ -111,6 +113,7 @@ impl Geometry {
     /// `mesh_commit`: `mesh`'s bytes to the device. False when nothing was allocated for the handle, or the device
     /// refused a buffer; the bytes then stay, for another try.
     pub fn commit<D: Device>(&mut self, device: &mut D, mesh: u32) -> bool {
+        self.attach(device.epoch());
         let Some(entry) = self.entries.get_mut(index_of(mesh) as usize) else {
             return false;
         };
@@ -175,9 +178,15 @@ impl Geometry {
         })
     }
 
-    /// Another device: no buffer made on the one before is this one's, and none is destroyed here (its id may
-    /// name something else now).
-    pub fn forget(&mut self) {
+    /// Says which device the buffers are asked of from now on (its `Device::epoch`). When it is another than the
+    /// one before, no buffer made on that one is this one's, and none is destroyed here (its id may name something
+    /// else now): every mesh is uncommitted again. A commit and a seam both say it, whichever comes first on a
+    /// device.
+    pub fn attach(&mut self, epoch: u32) {
+        if epoch == self.epoch {
+            return;
+        }
+        self.epoch = epoch;
         for entry in &mut self.entries {
             entry.vertex = BufferId::NULL;
             entry.index = BufferId::NULL;

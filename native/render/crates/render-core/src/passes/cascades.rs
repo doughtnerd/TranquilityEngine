@@ -724,7 +724,7 @@ impl Cascades {
     }
 
     /// Forgets everything that is a device's: called when the device is another one.
-    fn forget(&mut self, geometry: &mut Geometry) {
+    fn forget(&mut self) {
         self.gpu = None;
         self.modules = [ShaderId::NULL; MODULES];
         self.layers.clear();
@@ -735,7 +735,6 @@ impl Cascades {
             key.state = KeyState::Wanted;
             key.pipeline = PipelineId::NULL;
         }
-        geometry.forget();
         self.decided = 0;
     }
 
@@ -749,9 +748,10 @@ impl Cascades {
         device: &mut D,
     ) -> DeviceResult<()> {
         if device.epoch() != self.epoch {
-            self.forget(geometry);
+            self.forget();
             self.epoch = device.epoch();
         }
+        geometry.attach(device.epoch());
         if source.version() != self.shader_version {
             // another text: every module and pipeline of the one before goes
             for module in &mut self.modules {
