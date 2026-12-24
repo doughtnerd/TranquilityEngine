@@ -414,3 +414,7 @@ the leads was 13 to 45 minutes each; the coordinator's integration and checks to
 **Recurring across milestone ends (to watch):** `three-d.spec.ts` and `cameras.spec.ts:52` under the test
 browser's FXC. If they fail again at PM2's end they are compared with master in the same way, not rerun until green.
 
+**Merged to master, 2026-12-24:** local `master` fast-forwarded to `3b9dfaa97` in the main checkout (it was at
+`4a3879736`, behind `origin/master`); not pushed. The branch `claude/zen-neumann-0c5df7` carries on from the same
+commit for PM2.
+

@@ -14,7 +14,7 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
   fails under Playwright Chromium's FXC, on master as on this branch. The validation errors repeat every frame, the
   editor's 3D view crawls, and `three-d.spec.ts` and `cameras.spec.ts:52` fail about a third of the time. Outside
   this build; not touched.
-- **After this branch reaches your checkout:** delete `node_modules/@babylonjs/core` and run `npm install` once. The
+- **Your main checkout's `master` moved (decision 4):** delete `node_modules/@babylonjs/core` and run `npm install` once. The
   Babylon patch changed, and the patch tool cannot apply it over the already-patched package.
 
 ## Decisions
@@ -30,3 +30,10 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 3. **The rustc wrapper remaps the standard library's sources** (`native/rustc-wrapper.mjs`). *Why:* this machine's
    toolchain has `rust-src`, and the modules rebuilt this wave carried a home path. *Undo:* revert commit
    `6d0917c34` and rebuild the animation and render core modules on a toolchain without the component.
+4. **Milestone PM1 (Foundations) is on your local `master`**, by a fast-forward in the main checkout
+   (`C:\Users\chris\git\tranquility_engine`) to `3b9dfaa97`, under your standing instruction (each milestone is
+   merged when its checks pass). Nothing was pushed. Your local `master` was at `4a3879736`, 115 commits behind
+   `origin/master`, so the fast-forward also brought those in. Your uncommitted change (`.claude/launch.json`) and
+   untracked files are as they were; nothing was running from that checkout. *Undo:* in the main checkout,
+   `git reset --keep 4a3879736`. *To do there once:* delete `node_modules/@babylonjs/core`, then `npm install`.
+
