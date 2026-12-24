@@ -99,6 +99,37 @@ describe("GPU culling's lists (ADR 0740)", () => {
     expect(writes[0]!.bytes + writes[1]!.bytes).toBeLessThan(writes[1]!.offset / 20);
   });
 
+  it("changes one item of a draw, the others as they are, and uploads only that item; nothing when it is already so", () => {
+    const { culling, frame, writes, u32, place } = setup();
+    const view = culling.addView();
+    culling.setView(view, PLANES, null, null);
+    const draw = culling.addDraw(view, [{ start: 0, count: 3 }]);
+    const instances = Array.from({ length: 40 }, () => culling.addInstance());
+    instances.forEach((i) => place(i));
+    culling.setItems(draw, [...instances.slice(0, 30), 0xffffffff, 0xffffffff]);
+    culling.encode(frame.encoder);
+
+    writes.length = 0;
+    culling.setItem(draw, 30, instances[35]!); // into a hole
+    culling.setItem(draw, 4, 0xffffffff); // one that leaves
+    culling.setItem(draw, 7, instances[7]!); // as it is
+    culling.encode(frame.encoder);
+    expect(frame.passes).toHaveLength(2);
+    expect(writes.map((w) => [w.label, w.bytes])).toEqual([
+      ["culling items", 8],
+      ["culling items", 8],
+    ]);
+    const items = u32("culling items"), at = draw.items.offset * 2;
+    const listed = Array.from({ length: 32 }, (_, i) => items[at + i * 2]);
+    expect(listed).toEqual([...instances.slice(0, 4), 0xffffffff, ...instances.slice(5, 30), instances[35], 0xffffffff]);
+
+    writes.length = 0;
+    culling.setItem(draw, 30, instances[35]!);
+    culling.encode(frame.encoder);
+    expect([frame.passes.length, writes.length], "nothing changed: nothing recorded").toEqual([2, 0]);
+    expect(() => culling.setItem(draw, draw.items.size, instances[0]!)).toThrow(RangeError);
+  });
+
   it("moves a list that outgrew its place, and replaces the buffers draws read when they are full", () => {
     const { culling, later, place, replaced } = setup();
     const view = culling.addView();
