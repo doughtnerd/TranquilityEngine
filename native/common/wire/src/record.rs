@@ -207,6 +207,21 @@ pub const fn offset_lanes(types: &[Scalar], lanes: &[u32], index: usize) -> u32 
     align(at, types[index].size())
 }
 
+/// Every field's [`offset_lanes`], as one constant array: what a record's `encode_into` and `decode` index, so no
+/// offset is computed while a record is read or written. `N` is the field count.
+pub const fn offsets_lanes<const N: usize>(types: &[Scalar], lanes: &[u32]) -> [u32; N] {
+    assert!(types.len() == N);
+    let mut out = [0u32; N];
+    let mut at = HEADER_BYTES;
+    let mut i = 0;
+    while i < N {
+        out[i] = align(at, types[i].size());
+        at = out[i] + types[i].size() * lanes_of(lanes, i);
+        i += 1;
+    }
+    out
+}
+
 /// [`stride`] for a record with array fields: the end of the last field, rounded up to the widest field's alignment
 /// and at least [`STRIDE_ALIGN`] (so 8 with a `u64` or `f64` field).
 pub const fn stride_lanes(types: &[Scalar], lanes: &[u32]) -> u32 {
@@ -413,6 +428,8 @@ macro_rules! wire_record {
         impl $name {
             const TYPES: &'static [$crate::Scalar] = &[$(<$ty as $crate::WireScalar>::SCALAR),*];
             const LANES: &'static [u32] = $crate::record::compact_lanes(&[$(<$ty as $crate::WireScalar>::LANES),*]);
+            /// Each field's byte offset: a constant, so reading and writing a record computes none.
+            const OFFSETS: [u32; Self::TYPES.len()] = $crate::record::offsets_lanes(Self::TYPES, Self::LANES);
             /// The record's opcode.
             pub const OPCODE: u16 = $crate::opcode($fid, $kind);
             /// The record's stride in bytes.
@@ -437,7 +454,7 @@ macro_rules! wire_record {
                 $crate::record::put_header(&Self::DESC, out)?;
                 let mut i = 0usize;
                 $(
-                    $crate::WireScalar::put(self.$field, out, $crate::record::offset_lanes(Self::TYPES, Self::LANES, i) as usize);
+                    $crate::WireScalar::put(self.$field, out, Self::OFFSETS[i] as usize);
                     i += 1;
                 )*
                 Ok(())
@@ -448,7 +465,7 @@ macro_rules! wire_record {
                 $crate::record::check_header(&Self::DESC, bytes)?;
                 let mut i = 0usize;
                 $(
-                    let $field = <$ty as $crate::WireScalar>::get(bytes, $crate::record::offset_lanes(Self::TYPES, Self::LANES, i) as usize);
+                    let $field = <$ty as $crate::WireScalar>::get(bytes, Self::OFFSETS[i] as usize);
                     i += 1;
                 )*
                 Ok(Self { $($field),* })
