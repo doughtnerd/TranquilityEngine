@@ -41,7 +41,7 @@ export interface InitOutput {
     readonly errors_ack: (a: number) => void;
     readonly errors_ptr: () => number;
     readonly execute: () => number;
-    readonly execute_seam: (a: number) => number;
+    readonly execute_seam: (a: number, b: number) => number;
     readonly frame_begin: (a: number, b: number) => number;
     readonly frame_open: () => void;
     readonly log_ptr: (a: number) => number;

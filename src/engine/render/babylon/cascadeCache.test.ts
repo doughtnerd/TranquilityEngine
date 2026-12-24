@@ -328,6 +328,29 @@ describe("the cascades fitted and decided ahead of the map's draw (task P7b, rul
     expect(drawn).toEqual([]);
   });
 
+  it("skips the task's clear of each layer the render core drew, and lets it clear a layer the core left to it (R49, R59)", () => {
+    const w = world();
+    const cleared: number[] = [];
+    const target = w.map as unknown as { _renderToTarget(face: number, postProcess: boolean, dump: boolean, layer?: number): void };
+    // A layer's draw clears it first, as Babylon's does; the clear's observers after the cache's are the generator's.
+    target._renderToTarget = (_face, _pp, _dump, layer = 0) => void w.map.onClearObservable.notifyObservers(w.engine as never, -1, undefined, undefined, layer);
+    w.cache.update([], "settings");
+    w.map.onClearObservable.add((_e, state) => void cleared.push(state.userInfo as number));
+    const frame = (core: number | null): number[] => {
+      w.engine.endFrame();
+      w.cache.update([], "settings");
+      w.cache.decide(); // every cascade whole: the copy isn't ready
+      if (core !== null) w.cache.coreDrew(core);
+      cleared.length = 0;
+      for (let layer = 0; layer < 3; layer++) target._renderToTarget(0, false, false, layer);
+      return [...cleared];
+    };
+    expect(frame(null)).toEqual([0, 1, 2]); // the core drew nothing: the task clears every layer
+    expect(frame(0)).toEqual([]); // the core drew every layer first
+    expect(frame(1 << 1)).toEqual([1]); // it left cascade 1 to the task, which draws that layer whole
+    expect(frame(null)).toEqual([0, 1, 2]);
+  });
+
   it("decides again, in a frame decided ahead, each cascade a change told after makes stale, and the map's draw goes by it", async () => {
     // With `Graphics.renderCore.extraction` on the cascades are decided ahead while the views are listed, before the
     // mesh feature's lists say where its still casters changed this frame (`prepareCascades`): told then, the cache

@@ -11,7 +11,7 @@ fn before_core_init_a_status_says_so_and_an_address_or_a_count_is_zero() {
     let not_initialised = Status::NotInitialised.code();
     assert_eq!(render_wasm::scene_reserve(1, 64), not_initialised);
     assert_eq!(render_wasm::execute(), not_initialised);
-    assert_eq!(render_wasm::execute_seam(0), not_initialised);
+    assert_eq!(render_wasm::execute_seam(0, 0), not_initialised);
 
     assert_eq!(render_wasm::plan(), 0);
     assert_eq!(render_wasm::arena_ptr(), 0);

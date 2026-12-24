@@ -636,7 +636,7 @@ export class MeshBatches implements CascadeExpander {
   /** What `expand` fills now (`begin`). */
   private readonly planes: number[] = [];
   private readonly items: number[] = [];
-  private cascade: { pass: PassKey; which: Casters; answer: CasterAnswer; clustered: boolean } | null = null;
+  private cascade: { pass: PassKey; layer: number; which: Casters; answer: CasterAnswer; clustered: boolean } | null = null;
   /** The planes and caster size a cascade's GPU view culls by (`begin`), refilled each time. */
   private readonly seenBy: number[] = [];
   /** Mesh drawables' meshes whose instances cast through clusters (`add`'s `clustered`), left out of cascades that draw them. */
@@ -1187,18 +1187,22 @@ export class MeshBatches implements CascadeExpander {
 
   /** Task P7b: the thin batches the render core draws into the sun's cascades while `claimCascades` holds them. */
   private readonly coreClaimed = new Set<ThinBatch>();
+  /** The cascade layers (bit `n`: layer `n`) the render core leaves to Babylon's task this frame (`claimCascades`). */
+  private coreLeaves = 0;
 
   /**
    * Task P7b (ruling R49): the thin batches whose casters the render core draws into the sun's cascades in this frame,
    * around Babylon's shadow task. `claim` is asked of every thin batch that casts, with its key, how many casters its
    * casters pass lists and its draw, and says whether the core draws them all; while they are held, `expand` gives a
    * held batch nothing to draw in any cascade (its moving casters' boxes are still noted by `begin`, so where they stood
-   * is taken away the frame after, as when Babylon draws them). Null lets go of every batch: Babylon draws them all
-   * again. Returns how many batches are held.
+   * is taken away the frame after, as when Babylon draws them), but in the cascades of `leave` (bit `n`: layer `n`;
+   * ruling R59), which Babylon's task draws whole this frame: there a held batch's casters are given as if not held.
+   * Null lets go of every batch: Babylon draws them all again. Returns how many batches are held.
    */
-  claimCascades(claim: ((key: string, listed: number, draw: DrawKey) => boolean) | null): number {
+  claimCascades(claim: ((key: string, listed: number, draw: DrawKey) => boolean) | null, leave = 0): number {
     const held = this.coreClaimed;
     held.clear();
+    this.coreLeaves = claim ? leave : 0;
     if (!claim) return 0;
     for (const b of this.batches.values()) {
       if (b.kind !== "thin" || !b.castShadows) continue;
@@ -1302,8 +1306,9 @@ export class MeshBatches implements CascadeExpander {
       this.planes.push(p.normal.x, p.normal.y, p.normal.z, p.d);
     }
     const answer = this.casters.cull(q.query, this.planes, size);
-    const c = (this.cascade ??= { pass, which, answer, clustered });
+    const c = (this.cascade ??= { pass, layer, which, answer, clustered });
     c.pass = pass;
+    c.layer = layer;
     c.which = which;
     c.answer = answer;
     c.clustered = clustered;
@@ -1342,7 +1347,8 @@ export class MeshBatches implements CascadeExpander {
     const { pass, which, answer, clustered } = this.cascade;
     const b = this.casterOwner.get(mesh);
     if (!b) return clustered && this.clusteredMeshes.has(mesh);
-    if (this.coreClaimed.size && this.coreClaimed.has(b)) return true; // the render core draws it (`claimCascades`)
+    // The render core draws it (`claimCascades`), but in a layer it leaves to Babylon (ruling R59).
+    if (this.coreClaimed.size && this.coreClaimed.has(b) && ((this.coreLeaves >>> this.cascade.layer) & 1) === 0) return true;
     if (which === "moving" && b.movers === 0) return true;
     if (!answer.counts[b.owner] && !b.passes.has(pass)) return true; // nothing to draw: no source made for it
     const p = this.pass(b, pass, true);

@@ -176,8 +176,14 @@ export class CascadeCache {
   private fitting = false;
   private decidedAt = -1;
   private readonly firsts: ("all" | "still" | "nothing")[] = [];
-  /** Ruling R49: the engine frame in which the render core drew the still (or all) casters of every cascade first. */
+  /**
+   * Ruling R49: the engine frame in which the render core drew the still (or all) casters of the cascades first; and
+   * the layers it left to Babylon's task in that frame (ruling R59, bit `n`: layer `n`), which the task draws whole.
+   */
   private coreDrewAt = -1;
+  private coreLeft = 0;
+  /** The layer being drawn (`draw`), which the clear's observer asks after. */
+  private drawing = 0;
   private readonly engine: AbstractEngine;
 
   /** Whether `engine` can keep cascades. */
@@ -265,10 +271,18 @@ export class CascadeCache {
 
   /**
    * Ruling R49: the render core drew this frame's still (or all) casters into every cascade the decision clears, before
-   * Babylon's task: the task's clears are skipped, and the core's movers (`coreMovers`) are taken away next frame.
+   * Babylon's task: the task's clears are skipped, and the core's movers (`coreMovers`) are taken away next frame. But
+   * the cascades of `left` (ruling R59, bit `n`: layer `n`), which the core neither cleared nor drew: the task draws
+   * those whole, clears included, as in a frame the core did not draw.
    */
-  coreDrew(): void {
+  coreDrew(left = 0): void {
     this.coreDrewAt = this.engine.frameId;
+    this.coreLeft = left;
+  }
+
+  /** Whether the render core drew cascade `layer` first this frame (`coreDrew`). */
+  private coreDrewInto(layer: number): boolean {
+    return this.coreDrewAt === this.engine.frameId && ((this.coreLeft >>> layer) & 1) === 0;
   }
 
   /** In a warm-up, and while the map can't be copied yet, the cascade is drawn whole. */
@@ -321,7 +335,7 @@ export class CascadeCache {
     });
     // First: it can skip the generator's clear.
     map.onClearObservable.add((_engine: unknown, event: EventState) => {
-      if (!this.cleared || this.coreDrewAt === this.engine.frameId) event.skipNextObservers = true;
+      if (!this.cleared || this.coreDrewInto(this.drawing)) event.skipNextObservers = true;
     }, undefined, true);
     const target = map as unknown as Target;
     const draw = target._renderToTarget;
@@ -330,6 +344,7 @@ export class CascadeCache {
 
   private draw(layer: number, draw: () => void): void {
     const map = this.map!, c = this.cascades[layer]!, scene = map.getScene()!, engine = scene.getEngine();
+    this.drawing = layer;
     // What was decided ahead in this frame (`decide`), else decided now.
     const first = this.decidedAt === engine.frameId ? (this.firsts[layer] ?? "all") : this.firstOf(c);
     const copy = this.copy;
@@ -351,7 +366,8 @@ export class CascadeCache {
     const list = map.renderList ? (map.getCustomRenderList?.(layer, map.renderList, map.renderList.length) as AbstractMesh[] | null) : null;
     const listed = this.movers.length;
     this.moreMovers?.(layer, this.movers);
-    if (this.coreDrewAt === engine.frameId) pushAll(this.movers, this.coreMovers);
+    // The core's movers, in a layer it drew: in one it left, Babylon's task draws them and its list notes where.
+    if (this.coreDrewInto(layer)) pushAll(this.movers, this.coreMovers);
     const any = !!list?.length || this.movers.length > listed;
     const { save, restore } = c.movers(any ? this.movers : NONE);
     if (save) copy!.save(layer);

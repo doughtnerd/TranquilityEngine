@@ -318,9 +318,15 @@ impl Scene {
         self.plan();
     }
 
-    /// `execute_seam`.
+    /// `execute_seam`, every layer drawn.
     pub fn seam<D: Device>(&mut self, device: &mut D, which: u32) -> Status {
-        frame::execute_seam(&mut self.host.core, device, which)
+        frame::execute_seam(&mut self.host.core, device, which, 0)
+    }
+
+    /// `execute_seam`, the layers in `leave` left to the host (ruling R59).
+    #[allow(dead_code)] // not every test crate that includes this module leaves a layer
+    pub fn seam_leaving<D: Device>(&mut self, device: &mut D, which: u32, leave: u32) -> Status {
+        frame::execute_seam(&mut self.host.core, device, which, leave)
     }
 }
 

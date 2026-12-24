@@ -569,11 +569,12 @@ export class CoreHost {
   }
 
   /**
-   * Task P7b: the core draws its passes of seam `seam` (`execute_seam`). Returns the core's status code (0: done). A
-   * call on the may-grow list.
+   * Task P7b: the core draws its passes of seam `seam` (`execute_seam`), but those of the cascade layers in the mask
+   * `leave` (bit `n`: layer `n`; ruling R59), which the host draws whole this frame. Returns the core's status code
+   * (0: done). A call on the may-grow list.
    */
-  executeSeam(seam: number): number {
-    const status = this.memory.call.execute_seam(seam) >>> 0;
+  executeSeam(seam: number, leave = 0): number {
+    const status = this.memory.call.execute_seam(seam, leave >>> 0) >>> 0;
     this.readErrors();
     return status;
   }
