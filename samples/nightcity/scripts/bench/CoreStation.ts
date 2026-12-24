@@ -22,7 +22,7 @@
 // syncMs, prepareMs, passesMs, submitMs, frameMs, gpuMs, drawCalls, and passMs by pass name. The report is one console
 // line, `[nightcity-bench] {json}`, a `CoreStationReport` of raw columns: the statistics (percentiles, the paired
 // difference) are tools/render-core-proof/'s, in Node, where they are tested. The line `[nightcity-bench] core: frame 0 / N`
-// marks the first measured frame (tools/nightcity-bench/profile.mjs starts its CPU profile there).
+// marks the first measured frame, after the cold passes (tools/nightcity-bench/profile.mjs starts its CPU profile there).
 //
 // Public `myco` API and the browser's own only; like BenchPath.ts it is a system that runs after every script's
 // lateUpdate and needs no node in the scene.
@@ -280,7 +280,11 @@ export class CoreStationSystem implements ISystem {
     // A cold pass records nothing.
     this.pending = plan.sampled ? plan.slot : -1;
     this.pendingPair = plan.pair;
-    if (this.frame % 30 === 0) this.status(`core: frame ${this.frame} / ${total}`, this.frame % 300 === 0);
+    // The runner's profile, trace and thread-busy windows start at `core: frame 0 / N`: the first measured frame, after the cold passes.
+    const done = this.frame - f.cold * f.frames;
+    if (done < 0) {
+      if (this.frame % 30 === 0) this.status(`core: cold pass, ${this.frame} of ${f.cold * f.frames} frames`, this.frame % 300 === 0);
+    } else if (done % 30 === 0) this.status(`core: frame ${done} / ${f.pairs * f.frames}`, done % 300 === 0);
     this.frame++;
   }
 

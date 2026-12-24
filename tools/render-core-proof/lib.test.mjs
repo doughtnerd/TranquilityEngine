@@ -101,7 +101,7 @@ test("--cold reaches the page as a flag, is a whole number from 0, and the resul
   assert.throws(() => parseArgs(["--open", "--station", "clusters", "--cold", "1"]), /--cold .*belongs to --station core/);
   const entries = runEntries(2);
   assert.equal(buildResult(context(2), entries).fixed.cold, entries[0].report.cold);
-  assert.equal(windowFrames({ cold: 1, pairs: 4, framesPerPair: 900 }), 4500);
+  assert.equal(windowFrames({ cold: 1, pairs: 4, framesPerPair: 900 }), 3600);
 });
 
 test("buildResult makes the schema's result: the arms' medians, the paired difference and its spread, and the nulls explained", () => {
@@ -135,4 +135,21 @@ test("summaryLines names the arms mode, the build and the paired difference", ()
   const text = summaryLines(buildResult(context(2), runEntries(2, { arms: "aa" }))).join("\n");
   assert.match(text, /arms aa, core build simd, cross-origin isolated true/);
   assert.match(text, /core - ts, cpu p50: median -1\.05 ms/);
+});
+
+test("the schedule's options keep the arms on equal halves of the path", () => {
+  assert.throws(() => parseProofArgs(["--pairs", "3"], "/repo"), /--pairs is even/);
+  assert.throws(() => parseProofArgs(["--frames", "100", "--block", "30"], "/repo"), /--frames is a whole number of --block/);
+  assert.equal(parseProofArgs(["--frames", "120", "--block", "30", "--pairs", "2"], "/repo").pairs, 2);
+});
+
+test("a result is one configuration: a run on another adapter or schedule is refused, and runs counts the runs made", () => {
+  const made = buildResult({ ...context(5), options: { ...context(5).options, runs: 5 } }, runEntries(2));
+  assert.equal(made.runs, 2);
+  const other = runEntries(3);
+  other[2].report.adapter = { ...other[2].report.adapter, description: "another adapter" };
+  assert.throws(() => buildResult(context(3), other), /run 2 ran another configuration than run 0/);
+  const shorter = runEntries(2);
+  shorter[1].report.framesPerPair = shorter[1].report.framesPerPair + 30;
+  assert.throws(() => buildResult(context(2), shorter), /run 1 ran another configuration/);
 });

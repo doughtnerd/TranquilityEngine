@@ -37,8 +37,8 @@
 // against about 30 ms later), and its slow frames land on whichever arm it started on, which showed in the A/A run as a p99
 // difference of 2 to 14 ms and a p50 bias up to 0.3 ms. So the page runs --cold N whole passes (default 1) first, exactly
 // as a measured pass runs and recorded by nobody, then the --pairs measured ones. The raw report says how many ran (`cold`);
-// its columns and the result's per-pass numbers cover the measured passes only. The page's progress lines, the CPU profile,
-// the trace and the thread-busy window span every pass, cold ones included (they start at the first frame after the warm-up).
+// its columns and the result's per-pass numbers cover the measured passes only, and so do the CPU profile, the trace and the
+// thread-busy window: they start at the page's line `core: frame 0 / N`, the first measured frame.
 //
 // The idle check (idle.mjs) refuses a busy machine (exit 3). Isolation (--isolation auto): COOP same-origin + COEP
 // require-corp from this server, falling back to none, recorded in the result, when the page can't load with it.

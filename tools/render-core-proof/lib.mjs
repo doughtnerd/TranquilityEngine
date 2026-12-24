@@ -76,16 +76,18 @@ export function parseProofArgs(argv, root = ".") {
   if ((o.profile !== null || o.trace) && o.arms === "aa") throw new Error("--arms aa belongs to the headline run: --profile picks the arm itself");
   if (!(o.idleWarn > 0) || !(o.idleRefuse >= o.idleWarn)) throw new Error("--idle-warn and --idle-refuse are busy cores, the refusal at least the warning");
   if (o.block <= o.settle) throw new Error("--block must be larger than --settle: every block would be discarded");
+  if (o.pairs % 2 !== 0) throw new Error("--pairs is even: the arms swap halves of the path each pass, so an odd count leaves one arm a half more");
   if (o.station === "core" && o.frames < o.block) throw new Error("--frames (a pass of the path) must be at least --block");
+  if (o.frames % o.block !== 0) throw new Error("--frames is a whole number of --block: a short last block would give one arm more of the path's end");
   o.mode = o.profile !== null ? "profile" : o.trace ? "trace" : "headline";
   o.label ??= [o.station === "seam" ? "seam" : o.arms, o.tier, ...(o.shadows ? [o.shadows] : []), o.coreBuild, o.size].join("-");
   o.out = o.out ?? join(root, "test-results/render-core/p6", o.label);
   return o;
 }
 
-/** The frames of a page's whole window (the cold passes and the measured ones): what the profile, the trace and the thread-busy time cover. */
+/** The frames of a page's measured window (every measured pass; the cold passes come before it): what the profile, the trace and the thread-busy time cover. */
 export function windowFrames(report) {
-  return ((report.cold ?? 0) + report.pairs) * report.framesPerPair;
+  return report.pairs * report.framesPerPair;
 }
 
 /** The arguments for tools/nightcity-bench/run.mjs's `parseArgs` for one page of the run (`arms`: ab, aa or cc). */
@@ -151,6 +153,10 @@ const SINGLE_RUN = "a single run has no spread (--runs 1): a standard deviation 
 export function buildResult(ctx, runs) {
   if (!runs.length) throw new Error("no run to make a result of");
   const first = runs[0].report;
+  // One result is one configuration: a page that came up on another adapter, tier, size or schedule is another result.
+  const same = (r) => JSON.stringify([r.backend, r.adapter, r.software, r.tier, r.size ?? null, r.scene ?? null, r.shadows ?? null, r.upscaling, r.dynamic, r.path, r.warmup, r.settle, r.block, r.cold, r.pairs, r.framesPerPair, r.arms]);
+  const odd = runs.findIndex(({ report }) => same(report) !== same(first));
+  if (odd > 0) throw new Error(`run ${odd} ran another configuration than run 0 (adapter, tier, size, fixed settings or schedule): ${same(runs[odd].report)} against ${same(first)}`);
   const perRun = runs.map(({ report, file, idle, busy }, index) => {
     const ts = summarizeArm(report.slots.ts);
     const core = summarizeArm(report.slots.core);
@@ -176,7 +182,7 @@ export function buildResult(ctx, runs) {
     crossOriginIsolated: perRun.every((r) => r.crossOriginIsolated),
     isolation: ctx.isolation,
     profiler: "off",
-    runs: ctx.options.runs,
+    runs: perRun.length,
     perRun,
     arms: { ts: aggregateArm(perRun.map((r) => r.arms.ts)), core: aggregateArm(perRun.map((r) => r.arms.core)) },
     paired: aggregatePaired(perRun),
