@@ -1,0 +1,329 @@
+# The proof stage's layouts
+
+Seam S0 of [the proof's build plan](../../plans/2026-12-render-core-proof.md). `api-and-models.md` §3.3 gives the
+drawable table column by column and the other layouts in prose. This file writes down every table and record the proof
+needs, so task P2 transcribes it into `render-abi` and no later task designs a layout in passing.
+
+- **Authority.** Where this file and `api-and-models.md` §3 and §4 differ on a layout the proof uses, this file wins
+  until the proof ends; the differences are listed in section 9. The layout rule (§3.3), the handle rule (§3.2), the
+  change protocol (§3.1) and the declaration macros (§4.1) are unchanged.
+- **Provisional.** Two revisions are planned, at the start of waves 5 and 6, through the coordinator. Fields marked
+  **(rev)** are the ones most likely to change. A revision changes `ABI_VERSION`, so nothing breaks silently.
+- **Unused in the proof** means declared, zero, and not read: it holds the column's place for stage (b).
+- Types: `u8 u16 u32 u64 f32 f64`. A handle is a `u32` (22-bit index, 10-bit generation; 0 is null). Matrices are 16
+  `f32`, column-major, translation at `[12..14]`, left-handed, +Y up, +Z forward, relative to the render origin.
+
+## 1. What the proof's frame does with them
+
+The facts below were read from the adapter (`meshBatches.ts`, `meshes.ts`, `visibility/`, `virtualShadowCasters.ts`,
+`shadowPasses.ts`, `cascadeCache.ts`) on 2026-12-23.
+
+**Today.** A batch is keyed by a mesh's data, a Babylon material and eight draw settings (`DrawKey`,
+`meshBatches.ts:66`). A LOD level is a different mesh, so a different batch. Each frame `prepareViews`
+(`meshes.ts:640`) walks every renderer once a view: it reads the visibility service's answer for the renderer's slot
+(`levels`, `hidden`, `fade`, `fadeLevels`; `casterLevels` for shadow casters), and inserts the drawable into a pass's
+list, kept sorted by the drawable's id. `endPasses` then copies each instance's matrix, previous matrix, fade and
+lightmap rectangle into the pass's buffers. The virtual shadow maps' caster table then reads those buffers back,
+hashes every instance's matrix to find which row it was last frame, and multiplies and transforms each one again.
+
+**In the proof.** Selection, LOD and occlusion stay in the TypeScript visibility service. What moves is everything
+after its answer:
+
+1. TypeScript writes a drawable's row when it changes (matrix, flags, the batch of each LOD level), through the log.
+2. Each frame TypeScript copies the service's per-view answer arrays into the core as they are (four byte arrays and
+   one float array a view: a block copy, no loop over renderers) and writes one row a view and a pass.
+3. `plan()` computes world bounds for written rows, culls each view's rows against its planes, and builds every pass's
+   instance lists and instance streams, in the order and the format the Babylon adapter uploads today.
+4. The adapter points each batch's thin-instance buffers at a range of the core's streams (P5).
+5. The caster rows come out of the same plan, with a stable id a caster and a list of the ones that moved, so the
+   caster table needs no hash and no second multiply (P4c).
+6. The cascade passes' ranges are what the core draws (P7b).
+
+## 2. Tables written by TypeScript, read by the core
+
+### 2.1 Drawable (columns; `wire_columns!`, id 1)
+
+As `api-and-models.md` §3.3, 296 B, with these additions and one change. Hidden columns `dirty: u8` and `gen: u16`
+come first, as in every table.
+
+| Column | Type | Writer | Heat | Dirty group | Notes |
+|---|---|---|---|---|---|
+| `flags` | u16 | Ts | hot | FLAGS | bits below |
+| `world_bounds` | f32×8 | Core | hot | | min xyz, pad, max xyz, pad |
+| `layer_mask` | u32 | Ts | hot | FLAGS | |
+| `vis_slot` | u32 | Ts | hot | FLAGS | **added.** The renderer's slot in the visibility service; indexes the view inputs (2.5). `0xFFFFFFFF`: none, always drawn at level 0 |
+| `sort_id` | u32 | Ts | hot | FLAGS | **added.** The order key inside a pass list (today `ThinDrawable.id`), so blended instances keep their order |
+| `vis_mask` | u32 | Core | hot | | one bit a view: in that view's lists this frame |
+| `level` | u8 | Core | hot | | unused in the proof (the level comes from the view inputs) |
+| `fade_in`, `fade_out` | f32, f32 | Core | hot | | unused in the proof |
+| `batch_key` | u64 | Core | hot | | unused in the proof (TypeScript assigns batches, 2.2) |
+| `level_batch` | u32×8 | Ts | dirty | MESH | **added.** The batch row (2.2) of each LOD level; index 0 is the full mesh; a level's impostor is one more level; 0: no such level **(rev)** |
+| `world` | f32×16, align 64 | Ts | dirty | TRANSFORM | |
+| `prev_world` | f32×16 | Core | dirty | | copied from `world` in `frame_begin` for rows in the log |
+| `mesh` | u32 | Ts | dirty | MESH | `MeshId` of level 0 |
+| `mat_first`, `mat_count` | u32, u16 | Ts | dirty | MATERIAL | unused in the proof |
+| `lod_group`, `lod_bias` | u32, f32 | Ts | dirty | MESH | unused in the proof |
+| `render_layer` | u8 | Ts | dirty | FLAGS | |
+| `sort_offset` | f32 | Ts | hot | FLAGS | unused in the proof |
+| `params` | f32×16 | Ts | dirty | PARAMS | vec4 0: lightmap scale and offset; vec4 1: tint; vec4 2: `x` fade; vec4 3: user data |
+| `lightmap`, `probe` | u32, u32 | Ts | dirty | MATERIAL | unused in the proof |
+| `skin_palette`, `skin_mesh_instance` | u32, u32 | Ts | cold | | unused in the proof |
+| `owner` | u32 | Ts | cold | | ECS entity id |
+
+`flags` bits, from bit 0: `live`, `visible`, `cast_shadow`, `receive_shadow`, `static`, `per_object`, `pickable`,
+`fade`, `tint`, `lightmap_debug`, `occludable` (**added**: the GPU-culled passes pass it on), `shadow_moves`
+(**added**: its material animates the silhouette, so it is always a moving caster), `skinned` (**added**), `mirrored`
+(**added**, core-written copy is in the caster row; here TypeScript does not set it).
+
+Dirty groups: `TRANSFORM`, `MESH`, `MATERIAL`, `FLAGS`, `PARAMS` (§3.1).
+
+### 2.2 Batch (columns; id 2) — added for the proof
+
+One row for each distinct draw today's `MeshBatches` makes (`DrawKey`). TypeScript interns the key when a drawable is
+acquired, not each frame, and writes the row once. In stage (b) the core derives batches itself (`batch_key`) and this
+table goes.
+
+| Column | Type | Writer | Heat | Notes |
+|---|---|---|---|---|
+| `flags` | u16 | Ts | hot | `live`, `thin` (instanced), `cast_shadow`, `receive_shadow`, `fade`, `lightmap`, `clustered`, `gpu_culled` |
+| `mesh` | u32 | Ts | cold | `MeshId` of this batch's mesh (a LOD level's own mesh) |
+| `material` | u32 | Ts | cold | `MaterialId` (2.4); P7b reads its cutout state |
+| `submesh_first`, `submesh_count` | u32, u16 | Ts | cold | the batch's primitives in the submesh table |
+
+### 2.3 Mesh (columns; id 3) and Submesh (columns; id 4)
+
+Mesh, 96 B. Written when a mesh is created or its geometry changes.
+
+| Column | Type | Notes |
+|---|---|---|
+| `flags` | u16 | `live`, `has_cpu_copy`, `skinned` |
+| `vertex_layout` | u16 | index into the generated layout table; the proof has two: position only, and position with one UV set |
+| `index_format` | u8 | 0: 16-bit, 1: 32-bit |
+| `residency` | u8 | unused in the proof |
+| `vertex_count`, `index_count` | u32, u32 | |
+| `local_bounds` | f32×6 | min xyz, max xyz, model space |
+| `submesh_first`, `submesh_count` | u32, u16 | |
+| `lod_level` | u32×8 | unused in the proof |
+| `gpu_vertex`, `gpu_index` | u32, u32 | Core. Core-private buffer ids; 0 until uploaded (P7b) |
+| `cpu_geom_offset`, `cpu_geom_len` | u32, u32 | unused in the proof |
+
+Submesh, 12 B: `index_start: u32`, `index_count: u32`, `material_slot: u16`, `flags: u16`.
+
+### 2.4 Material (columns; id 5): the proof's subset
+
+The design's header is 160 B; the proof reads only what a caster pass needs. The rest is declared and zero.
+
+| Column | Type | Notes |
+|---|---|---|
+| `surface` | u8 | 0 opaque, 1 cutout, 2 transmissive, 3 transparent (ADR 0779) |
+| `flags` | u8 | `double_sided`, `depth_prepass`, `shadow_moves`, `casts` |
+| `alpha_cutoff` | f32 | cutout only |
+| `alpha_texture` | u32 | `TextureId` of the texture whose alpha is tested; 0: none **(rev)** |
+| `alpha_uv` | f32×4 | scale xy, offset xy **(rev)** |
+| `version` | u32 | bumped by TypeScript on any change |
+| the design's remaining header | | unused in the proof |
+
+### 2.5 View (records) and view inputs (a block)
+
+`ViewRow` (`wire_record!`; 256 B with its header; one a planned view, written by **TypeScript** in the proof, by
+`plan_views` from stage (b)):
+
+| Field | Type | Notes |
+|---|---|---|
+| `view_id`, `key_hash` | u32, u32 | |
+| `kind` | u8 | 0 camera, 1 texture, 2 scene view, 3 preview, 4 probe |
+| `cascade_count` | u8 | |
+| `flags` | u16 | `main`, `casters` (this view's inputs carry `caster_levels`) |
+| `width`, `height` | u16, u16 | drawn size |
+| `dr_scale`, `near`, `far`, `fov_y` | f32×4 | |
+| `jitter` | f32×2 | |
+| `view_projection` | f32×16 | depth 0..1 |
+| `planes` | f32×24 | six planes of four floats: near, far, left, right, bottom, top; a point is inside where the value is at least 0 (`visibility/views.ts`) |
+| `draws_per_queue` | u32×8 | Core |
+| `lod_counts` | u32×4 | unused in the proof |
+
+**View inputs.** One block a view of `capacities.vis_slots` entries each, indexed by `vis_slot`. TypeScript fills them
+with `TypedArray.set` from the service's result arrays (`visibility/types.ts:83`); the core only reads them.
+
+| Array | Type | From | Meaning |
+|---|---|---|---|
+| `levels` | u8 | `VisibilityResult.levels` | the LOD level to draw; 255: culled by LOD |
+| `hidden` | u8 | `.hidden` | 0 seen; 1 off screen; 2 occluded |
+| `fade_levels` | u8 | `service.fadeLevels(result)` | the outgoing level while a crossfade runs; 255: none |
+| `caster_levels` | u8 | `.casterLevels` | the level to cast with; 255: does not cast. Only for a view with the `casters` flag |
+| `fade` | f32 | `.fade` | the crossfade's progress |
+
+The core exports each array's address (`table_column_ptr` with the view-input table id 6 and the view's index), so
+this is a column table whose row is a visibility slot and whose capacity is `vis_slots × views`.
+
+### 2.6 Pass (records): what lists to build
+
+`PassRow` (16 B; one a pass, written by TypeScript each frame; a pass's index is its row):
+
+| Field | Type | Notes |
+|---|---|---|
+| `kind` | u8 | 0 view (a view's drawn instances); 1 casters (every instance that casts, at its caster level); 2 cascade |
+| `which` | u8 | cascade only: 0 all, 1 still, 2 moving |
+| `flags` | u16 | `clusters` (the cluster-mesh variant of a cascade pass), `seen_only` (leave out instances kept but not seen) |
+| `view` | u16 | kind 0 and 1: the view's row. Kind 2: the cascade view's row (2.7) |
+| `layer_mask_lo`, `layer_mask_hi` | u16, u16 | the layers this pass draws |
+| `key_hash` | u32 | the adapter's pass key, hashed, so the adapter matches ranges to its own passes |
+
+### 2.7 Cascade view (records)
+
+`CascadeView` (400 B; one a cascade of a shadowed light, written by TypeScript in the proof from Babylon's generator
+and the cascade cache):
+
+| Field | Type | Notes |
+|---|---|---|
+| `light` | u32 | the list index today's cascade keys use |
+| `layer` | u8 | the texture array layer |
+| `plane_count` | u8 | at most 16 |
+| `flags` | u16 | `cached` (still casters are kept between frames), `reverse_z` |
+| `map_size` | u16 | |
+| `texture_slot` | u16 | the imported texture's slot (architecture §3.2) **(rev)** |
+| `view_projection` | f32×16 | the cascade's transform matrix |
+| `planes` | f32×64 | 16 planes of four floats, pointing inwards (`casterCulling.ts`) |
+| `caster_size` | f32×4 | x, y, z, threshold: the small-caster rule |
+| `depth_bias`, `normal_bias`, `min_z`, `max_z` | f32×4 | **(rev)** |
+
+### 2.8 `FrameSettings` and `Capacities` (records)
+
+`FrameSettings` (512 B, one row, written once a frame). The proof reads the fields named; the rest is reserved.
+
+| Field | Type | Notes |
+|---|---|---|
+| `frame` | u32 | |
+| `flags` | u32 | bit 0 `full_resync`; bits 1 to 3 the switches `extraction`, `caster_feed`, `cascades` (ADR 0829) |
+| `dt` | f32 | |
+| `view_count`, `pass_count`, `cascade_count` | u16×3 | rows written this frame |
+| `time` | f64 | |
+| `render_origin` | f64×3 | the writer has already subtracted it; the core keeps it for queries |
+| `settle_frames` | u16 | how long a moved caster stays "moving" (today `ThinDrawable.settle`) |
+| reserved | | to 512 B |
+
+`Capacities` (64 B): `drawables, batches, meshes, submeshes, materials, views, passes, cascades, vis_slots, instances,
+ranges, casters, arena_bytes, log_rows`, each `u32`; two reserved. `frame_begin` grows the tables, the frame arena and
+`plan`'s scratch to at least these.
+
+## 3. What the core writes each frame
+
+All of it lives in the frame arena or in scratch reserved by `frame_begin`. `plan()` allocates nothing.
+
+### 3.1 `PlanSummary` (record, 96 B)
+
+`frame, flags (memory_refused, full_resync_done), view_count, pass_count, range_count, instance_count, caster_count,
+moved_count, draw_calls, triangles: u32`; then the addresses, each `u32`: `ranges_ptr, inst_world_ptr, inst_prev_ptr,
+inst_fade_ptr, inst_st_ptr, inst_row_ptr, casters_ptr, moved_ptr`; then `stage_us: u32×6` (3.4).
+
+### 3.2 Pass ranges and instance streams
+
+`PassRange` (16 B), sorted by pass, then by batch row:
+
+| Field | Type | Notes |
+|---|---|---|
+| `pass` | u16 | the pass's row |
+| `flags` | u16 | `changed` (the range's instances or their values differ from last frame, so the adapter uploads) |
+| `batch` | u32 | the batch's row |
+| `first`, `count` | u32, u32 | a range of the instance streams |
+
+Instance streams, one entry an instance, all ranges back to back:
+
+| Stream | Type | Notes |
+|---|---|---|
+| `inst_world` | f32×16 | the format Babylon's thin-instance `matrix` buffer takes |
+| `inst_prev` | f32×16 | `previousMatrix` |
+| `inst_fade` | f32 | only where the batch has `fade` |
+| `inst_st` | f32×4 | only where the batch has `lightmap` |
+| `inst_row` | u32 | the drawable's row: the caster feed's map, and picking |
+
+**Order inside a range:** ascending `sort_id`, as today (`meshBatches.ts:241`). **Which instances:** a view pass takes
+a live, visible row whose `hidden` is 0 (or any value, without `seen_only`) and whose `levels` is not 255, at
+`level_batch[levels]`; while a crossfade runs it also takes `level_batch[fade_levels]`, with the complement fade. A
+casters pass takes `cast_shadow` rows at `level_batch[caster_levels]`. A cascade pass takes the casters pass's rows
+that pass the cascade's planes and its small-caster rule, split by `which`.
+
+### 3.3 Caster rows (P4c)
+
+`CasterRow` (48 B), one a casting instance and submesh, instance-major:
+
+| Field | Type | Notes |
+|---|---|---|
+| `caster_id` | u32 | **stable** while the drawable lives: the core assigns it, so nothing is matched by hash |
+| `drawable` | u32 | the row |
+| `submesh` | u16 | |
+| `flags` | u16 | `moved` (in this frame's log with TRANSFORM), `moving` (moved within `settle_frames`, skinned, fading or `shadow_moves`), `mirrored` (negative determinant), `hidden`, `cutout` |
+| `instance` | u32 | index into the instance streams (its world matrix is `inst_world[instance]`) |
+| `bounds` | f32×6 | world min xyz, max xyz |
+| `version` | u32 | bumped when the row's matrix or mesh changes |
+| `batch` | u32 | **(rev)** |
+
+`moved`: a `u32` list of the indices of caster rows whose `moved` flag is set, so the feed touches only those.
+
+### 3.4 Stage timers
+
+`stage_us` in the summary, microseconds from the core's own clock reads around each stage of `plan()`: `log` (reading
+the log, `prev_world`), `bounds`, `cull`, `lists` (batching and sorting), `streams` (writing the instance streams),
+`casters`. They are the core side of the "moved code" time (the bench contract, seam S5); the TypeScript side has
+timers of the same names around the code they replace.
+
+## 4. Rings and diagnostics (records)
+
+As `api-and-models.md` §3.6. The proof produces `Counters`, `PassTime`, `PipelineDone`, `FrameDone` and `Error`.
+
+- Ring header (16 B): `head, tail, capacity, lost: u32`.
+- A record: the 4-byte `wire_record!` header, then: `PassTime { pass_name: u32, micros: u32, frame: u32 }`;
+  `PipelineDone { key_hash: u32, status: u32, micros: u32 }`; `FrameDone { frame: u32, gpu_micros: u32 }`;
+  `Counters { frame: u32, kind: u32, values: u32×8 }`; `Error { severity: u8, code: u16, text_id: u32, arg: u32 }`.
+- `Diagnostics` (128 B): `stale_writes, create_refused, log_overflows, memory_bytes, grow_count, rows_live: u32×8 (a
+  table), pipelines_pending, pipelines_done, pipelines_failed, results_lost, errors_lost: u32`; reserved to 128 B.
+
+## 5. The worker packet (P8)
+
+`PacketHeader` (24 B): `magic: u32` (`0x4D52504B`), `abi_version: u32`, `frame: u32`, `flags: u32` (`full_resync`),
+`section_count: u16`, `reserved: u16`, `byte_length: u32`.
+
+A section a table that has written rows: `table: u32`, `rows: u32`, `column_mask: u32` (bit `i`: column `i` of the
+table follows), `byte_length: u32`; then `row_index: u32[rows]`; then `dirty: u8[rows]`, padded to 4; then, for each
+column in the mask in declaration order, `rows` values of the column's stride, padded to 4. A column is in the mask
+when any written row's dirty mask names its group. `packet_pack` and `packet_apply` are generated from the column
+descriptors. The view inputs, the view, pass and cascade rows and the settings travel as whole sections, flagged
+`whole`, since they are rewritten each frame.
+
+## 6. GPU-side structs (P7b)
+
+Fixed at the second revision (wave 6). Provisional shapes, WGSL rules (std140 for uniforms):
+
+- `CascadeUniforms` (80 B): `view_projection: mat4x4f`, `bias: vec4f` (depth bias, normal bias, min z, max z).
+- A caster's instance: one `mat4x4f` (64 B), read from a storage buffer by instance index.
+- The cutout variant adds `alpha: vec4f` (cutoff, three reserved) and `uv: vec4f` (scale, offset).
+
+## 7. Ids
+
+Families and table ids are in `render-abi`: family `RENDER`, version 1. Tables: 1 drawable, 2 batch, 3 mesh,
+4 submesh, 5 material, 6 view inputs. Records take opcodes in declaration order from 1: `FrameSettings`, `Capacities`,
+`ViewRow`, `PassRow`, `CascadeView`, `PlanSummary`, `PassRange`, `CasterRow`, `PacketHeader`, `PacketSection`,
+`PassTime`, `PipelineDone`, `FrameDone`, `Counters`, `Error`, `Diagnostics`.
+
+## 8. Checks P2's tests make
+
+- Every table and record here round-trips: random values written through the generated TypeScript views are read back
+  equal in Rust.
+- Sizes: the drawable row sums to 296 B plus the added columns (`vis_slot` 4, `sort_id` 4, `level_batch` 32: 336 B);
+  mesh 96 B; submesh 12 B; `ViewRow` 256 B; `PassRow` 16 B; `CascadeView` 400 B; `FrameSettings` 512 B;
+  `Capacities` 64 B; `PlanSummary` 96 B; `PassRange` 16 B; `CasterRow` 48 B; `PacketHeader` 24 B. A size that
+  the macro's alignment rule makes different is reported to the coordinator, not adjusted silently.
+- A column marked hot that no declared loop reads fails the build (§4.1).
+
+## 9. Differences from `api-and-models.md`
+
+1. **The batch table is new, and `batch_key` is unused.** The design has the core hash (mesh, material slots, casting,
+   queue, per-object) into a key. In the proof a batch is still Babylon's (a mesh and a Babylon material object), so
+   TypeScript assigns the batch and the core builds lists by batch row.
+2. **`level_batch`, `vis_slot` and `sort_id` are added to the drawable** (40 B a row). The design's LOD columns
+   (`level`, `fade_in/out`, `lod_group`) wait for stage (b), when LOD moves into the core.
+3. **The view row is written by TypeScript,** not by `plan_views`, which is a stage (b) task; its layout is the one
+   `plan_views` will write.
+4. **View inputs, pass rows, pass ranges, instance streams, caster rows and cascade views** are not in §3.3. They are
+   the proof's interface to code that stays in TypeScript, and most of them go when their consumer moves.
+5. **Stage timers** are added to the plan summary, for the bench contract.
