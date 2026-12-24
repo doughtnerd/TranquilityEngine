@@ -62,7 +62,8 @@ import { type VisibilityService, visibilityService } from "../visibility/service
 import { outgoingOf } from "../visibility/select";
 import { LOD_CULLED, type OcclusionRole, type ViewKey, type VisibilityResult } from "../visibility/types";
 import { canFade } from "./lodFade";
-import { offerMeshFeed } from "./coreFeeds";
+import type { CoreBatchFeed } from "./coreBatchFeed";
+import { offerBatchFeed, offerMeshFeed } from "./coreFeeds";
 import type { CoreMeshRows, EntryRows, RowSource } from "./coreMeshRows";
 import type { CoreViewRows, ViewSource } from "./coreViewRows";
 import { impostorMaterial } from "./impostorMaterial";
@@ -548,6 +549,16 @@ export class BabylonMeshes implements BabylonFeature {
   private coreRows: CoreMeshRows | null = null;
   private coreViews: CoreViewRows | null = null;
   private readonly dropCoreFeed: () => void;
+  /**
+   * ADR 0827, the proof's task P5: the feed that draws the thin renderers from the core's lists while
+   * `Graphics.renderCore.extraction` is on (`coreBatchFeed.ts`), once its code is loaded; and whether the last
+   * `prepareViews` took the frame's lists from it (`listInCore`), so the thin renderers were not listed here.
+   */
+  private coreLists: CoreBatchFeed | null = null;
+  private coreListed = false;
+  private readonly dropCoreLists: () => void;
+  /** The frame as the core is told of it (`CoreHost.frame`), filled again each frame. */
+  private readonly coreClock = { frame: 0, dt: 0, time: 0, origin: new Float64Array(3) };
 
   constructor(private readonly host: BabylonMeshHost) {
     this.dropCoreFeed = offerMeshFeed(host.scene, this.coreSource(), (rows, views) => {
@@ -555,6 +566,9 @@ export class BabylonMeshes implements BabylonFeature {
       this.coreViews = views;
     });
     this.batches = new MeshBatches(host.scene);
+    this.dropCoreLists = offerBatchFeed(host.scene, this.batches, (feed) => {
+      this.coreLists = feed;
+    });
     this.leaving = { batches: this.batches, occludable: true };
     this.clusters = ClusterDraws.create(host.scene, () => {}); // renderers move to it at the sync after it's ready
     this.crowds = CrowdDraws.create(host.scene, host.materials);
@@ -718,6 +732,14 @@ export class BabylonMeshes implements BabylonFeature {
     const occluding = tools?.debug === "occlusion" ? new Set(service.occlusionDebug()?.occluders ?? []) : null;
     // Lists made for other views, or tinted, start empty.
     service.setDepthTested(this.batches.setViews(views));
+    // ADR 0827, the proof's task P5: with `Graphics.renderCore.extraction` on, the core lists the thin renderers'
+    // instances for this frame (`listInCore`), and the loop below lists none of them. A frame it cannot list whole is
+    // listed here as ever. Going from one to the other, every pass is emptied and listed again.
+    const core = Graphics.renderCore.extraction ? this.listInCore(views, casters, clusterViews, tinting) : this.coreListed && this.leaveCore();
+    if (core !== this.coreListed) {
+      this.coreListed = core;
+      this.listedFor.length = 0;
+    }
     // What the views' lists were made for, compared in place.
     const listedFor = this.listedFor;
     let other = keepAt(listedFor, 0, this.epoch);
@@ -730,13 +752,20 @@ export class BabylonMeshes implements BabylonFeature {
     const kept = !tinting && !other;
     if (!kept) this.batches.beginPasses();
     const membership = service.membership;
-    // Slots numbered anew: what they chose last frame was another renderer's.
-    this.choices.update(results, casters, membership !== this.choicesMembership);
-    this.choicesMembership = membership;
+    // Slots numbered anew: what they chose last frame was another renderer's. (Nothing asks in a frame the core
+    // lists: a renderer the loop below still lists has no kept choice.)
+    if (!core) {
+      this.choices.update(results, casters, membership !== this.choicesMembership);
+      this.choicesMembership = membership;
+    }
     const entries = this.entries;
     for (let ei = 0; ei < entries.length; ei++) {
       const e = entries[ei]!;
       const r = e.renderer;
+      if (core && allThin(e.keys)) {
+        this.besideCore(e, views, clusterViews, fadeFrom, casters, frame);
+        continue;
+      }
       const was = e.chosen;
       if (kept && was) {
         if (was.slot !== NOWHERE && was.membership !== membership) {
@@ -923,9 +952,103 @@ export class BabylonMeshes implements BabylonFeature {
       occ.ms += o.ms;
     }
     this.occlusion = occ;
-    // ADR 0827: the render core's frame takes the same views, casters and passes.
-    this.coreViews?.record(views, casters, clusterViews, tinting);
+    // ADR 0827: the render core's frame takes the same views, casters and passes (`listInCore` gave them already
+    // where this frame's core frame has run).
+    if (!core) this.coreViews?.record(views, casters, clusterViews, tinting);
     return this.drawing;
+  }
+
+  /**
+   * ADR 0827, the proof's task P5: has the render core list this frame's thin renderers. The core's frame runs here,
+   * from the views `prepareViews` is listing (the renderer, which runs it after the views are listed, leaves this one
+   * alone: `coreFramePlannedAt`), and the batch feed fills the batches' core sources from its lists. True when it did:
+   * `prepareViews` then lists no thin renderer. False when the frame is this feature's to list whole: the feed's code
+   * or the core's host is not there yet, the core refused the frame or cut a list short, a renderer's rows are not
+   * written, or a view is tinted (a tinted view has no pass in the core).
+   */
+  private listInCore(views: readonly FeatureView[], casters: VisibilityResult | null, clusterViews: readonly boolean[], tinting: readonly boolean[] | null): boolean {
+    const feed = this.coreLists, viewRows = this.coreViews, world = this.world;
+    if (feed === null || viewRows === null || world === null) return false;
+    viewRows.record(views, casters, clusterViews, tinting);
+    const clock = this.coreClock, time = world.time, origin = renderSpace(world).frame;
+    clock.frame = time.frameCount;
+    clock.dt = time.deltaTime;
+    clock.time = time.time;
+    clock.origin[0] = origin.x;
+    clock.origin[1] = origin.y;
+    clock.origin[2] = origin.z;
+    // Every view's pass and the casters': a frame with a tinted view keeps the core's rows current and is listed here.
+    return feed.frame(clock, tinting ? 0 : views.length + 1);
+  }
+
+  /** The switch went off after frames the core listed: its sources draw nothing, and this feature lists again. */
+  private leaveCore(): boolean {
+    this.coreLists?.rest();
+    return false;
+  }
+
+  /**
+   * What `prepareViews` still does for a renderer whose meshes the core lists this frame (all of them thin: a
+   * renderer's meshes share one instancing mode). It lists nothing and keeps no choice, so a frame this feature lists
+   * again lists it whole. Two things the core has no rows for stay here: whether the renderer may be hidden by what
+   * is in front of it, which only this loop notices a change of (its rows are written again), and its cluster
+   * instances, which a view that draws clusters shows in place of its levels and which cast through clusters while
+   * one does (ADR 0781 §5, §7), decided as `prepareViews` decides them.
+   */
+  private besideCore(e: MeshEntry, views: readonly FeatureView[], clusterViews: readonly boolean[], fadeFrom: readonly (Uint8Array | null)[], casters: VisibilityResult | null, frame: number): void {
+    const r = e.renderer;
+    e.chosen = null;
+    if (e.shown.count) {
+      e.shown.begin();
+      e.shown.end();
+    }
+    const occludable = r.occlusion !== "none";
+    if (occludable !== e.occludable) {
+      this.coreRows?.changed(e, false);
+      e.occludable = occludable;
+    }
+    const clusters = e.clusters;
+    let any = false;
+    for (let i = 0; i < clusters.length; i++) if (clusters[i]) any = true;
+    if (!any) return;
+    const sources = e.sources;
+    const n = sources?.length ?? 0;
+    if (!n || !r.isActiveAndEnabled) {
+      for (let i = 0; i < clusters.length; i++) {
+        clusters[i]?.setHidden(true);
+        clusters[i]?.setCasts(false);
+      }
+      return;
+    }
+    // The slot its rows were written with: the one the core lists it by this frame.
+    const slot = e.core ? e.core.slot : -1;
+    for (let k = 0; k < views.length; k++) {
+      if (!clusterViews[k]) continue;
+      const result = views[k]!.result;
+      let level = 0, from = LOD_CULLED;
+      if (result && slot >= 0 && slot < result.levels.length) {
+        if (result.hidden[slot]) continue;
+        level = result.levels[slot]!;
+        const outgoing = fadeFrom[k];
+        if (result.fade[slot] !== 0 && outgoing && slot < outgoing.length) from = outgoing[slot]!;
+      }
+      const shown = level !== LOD_CULLED ? level : from;
+      if (shown === LOD_CULLED) continue;
+      for (let i = 0; i < n; i++) {
+        const cluster = clusters[i];
+        if (!cluster) continue;
+        const at = meshLevel(sources!, i, shown);
+        if (at >= 0 && at < (sources![i]!.lods?.levels.length ?? 1)) cluster.drawnAt = frame;
+      }
+    }
+    let casterLevel = r.castShadows ? 0 : LOD_CULLED;
+    if (casters && slot >= 0 && slot < casters.casterLevels.length) casterLevel = casters.casterLevels[slot]!;
+    for (let i = 0; i < clusters.length; i++) {
+      const c = clusters[i];
+      if (!c) continue;
+      c.setHidden(c.drawnAt !== frame);
+      c.setCasts(casterLevel !== LOD_CULLED && c.drawnAt === frame);
+    }
   }
 
   /** A drawable a view (or the casters) draws this frame: marked used now. */
@@ -1025,6 +1148,7 @@ export class BabylonMeshes implements BabylonFeature {
 
   dispose(): void {
     const world = this.world;
+    this.dropCoreLists();
     this.dropCoreFeed();
     this.statics.dispose();
     if (world && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);

@@ -333,6 +333,15 @@ export class CoreMeshRows {
     return this.mostSubmeshes;
   }
 
+  /**
+   * Whether every renderer's rows say what the renderer now draws: false while a changed renderer still waits for a
+   * row (the table was full, or a batch or mesh it names has no row yet), so a frame's lists may show it as it was.
+   * Read after `write`. The batch feed (task P5) draws a frame from the core's lists only when this holds.
+   */
+  get settled(): boolean {
+    return this.pending.length === 0;
+  }
+
   /** The texture a material row's `alpha_texture` names (0: none), or null. The numbers start again with a new host. */
   alphaTexture(id: number): BaseTexture | null {
     return this.textures[id - 1] ?? null;
