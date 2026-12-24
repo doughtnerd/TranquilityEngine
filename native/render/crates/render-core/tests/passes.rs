@@ -601,6 +601,48 @@ fn a_draws_pipeline_follows_its_mesh_material_batch_and_handedness() {
 }
 
 #[test]
+fn a_blended_surface_that_casts_is_left_to_the_host() {
+    let mut device = NullDevice::new();
+    import(&mut device, u32::from(MAP_SLOT));
+    let mut scene = Scene::new(capacities(32, 8, 64, 64, 256));
+    let near = scene.view(view(0));
+    scene.pass(near, pass_which::ALL);
+    scene.begin();
+    let full = cube_mesh(&mut scene, &mut device, FULL);
+    let material = solid(&mut scene);
+    // a transparent surface whose depth prepass casts, and a transmissive one: the host dithers both by their alpha
+    let blended = scene.material(
+        material_surface::TRANSPARENT,
+        material_flags::CASTS | material_flags::DEPTH_PREPASS,
+        0.0,
+        0,
+        [1.0; 4],
+    );
+    let transmissive = scene.material(
+        material_surface::TRANSMISSIVE,
+        material_flags::CASTS | material_flags::DEPTH_PREPASS,
+        0.0,
+        0,
+        [1.0; 4],
+    );
+    let at = |x: f32| translation(x, 0.0, 0.0);
+    let b0 = scene.batch(0, full, blended, 1, &WHOLE);
+    scene.instance(b0, at(0.0), 0, 0.0);
+    let b1 = scene.batch(0, full, material, 1, &WHOLE);
+    scene.instance(b1, at(1.0), 0, 0.0);
+    let b2 = scene.batch(0, full, transmissive, 1, &WHOLE);
+    scene.instance(b2, at(2.0), 0, 0.0);
+    scene.plan();
+    warm(&mut scene, &mut device);
+    assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);
+    // the layer is cleared, and only the opaque batch is drawn into it
+    let pass = &device.log().passes[0];
+    assert_eq!(pass.draws.len(), 1);
+    assert_eq!(pass.draws[0].instance_count, 1);
+    assert_eq!(scene.host.summary().draw_calls, 1);
+}
+
+#[test]
 fn pipelines_are_asked_for_ahead_and_a_failed_one_keeps_the_pass_not_ready() {
     let mut device = NullDevice::new();
     import(&mut device, u32::from(MAP_SLOT));
