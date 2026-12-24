@@ -6,11 +6,22 @@
  * **What it does.** After `plan` it walks the core's pass ranges once (`CoreHost.batchRanges`: one range for each
  * pass and batch that draws something, sorted by pass and then by batch row). A range names its pass by row
  * (`CoreViewRows.passKey` gives the pass's key) and its batch by row (`CoreMeshRows.batchKey` gives its draw), and
- * `MeshBatches.corePass` gives the source that draws that batch in that pass from the core's lists. A range flagged
- * `changed` has its block of the instance streams copied into the source's buffers (`MeshBatches.fillCore`); one that
- * is not costs three comparisons; a source whose range was there last frame and is not now draws nothing
- * (`MeshBatches.emptyCore`). Nothing here loops over instances, and a frame in which no range changed allocates
- * nothing.
+ * `MeshBatches.corePass` gives the source that draws that batch in that pass: the one source the feature's own lists
+ * fill with the switch off, so a frame draws the same meshes whoever listed it. A range flagged `changed` has its
+ * block of the instance streams copied into the source's buffers (`MeshBatches.fillCore`); one that is not costs
+ * three comparisons; a source whose range was there last frame and is not now draws none of it
+ * (`MeshBatches.emptyCore`). A frame in which no range changed allocates nothing.
+ *
+ * **A range nothing sees.** In a pass the GPU culls, the core lists the instances the pass's view does not see too
+ * (so that nothing is uploaded when the camera turns to them), and a range may hold only such instances. The feature
+ * draws no mesh for those: it makes no source for a batch until the view sees one of its instances, and a source the
+ * view sees nothing of is not drawn (`MeshBatches.add`, `upload`). So this feed finds, for each range of such a pass,
+ * whether the view sees one of its instances (`sees`), makes no source for a range it sees none of, and tells the
+ * source (`MeshBatches.seeCore`). The core does not say this of a range, so `sees` reads the view's `hidden` block
+ * by the range's instances until it finds one seen: the one loop over instances here, every frame, which ends at
+ * the first instance for a range that is seen where it was last frame and reads a whole range only when nothing of
+ * it is seen. A flag on the range would replace it (table 10's `flags`: set while an instance of the range has
+ * `hidden` 0, current in every frame, not only in one that sets `changed`).
  *
  * **When a range is copied though the core did not flag it.** The flag compares a range with last frame's range of
  * the same pass row and batch row. So a range is copied whatever it says when its pass had another row last frame
@@ -32,8 +43,9 @@
  *
  * Loaded with the core (`offerBatchFeed`), never with every switch off. Internal: never part of the public API.
  */
-import { BATCH, DRAWABLE, DRAWABLE_FLAGS, RANGE_FLAGS } from "../core/abi";
+import { BATCH, DRAWABLE, DRAWABLE_FLAGS, PASS, RANGE_FLAGS, VIEW_INPUTS } from "../core/abi";
 import type { CoreHost, FrameCapacities, FrameClock, PlanResult } from "../core/CoreHost";
+import { HANDLE_INDEX_MASK } from "../core/MeshWriter";
 import { coreFramePlanned, coreMeshRowsOf, coreViewRowsOf } from "./coreFeeds";
 import type { CoreMeshRows } from "./coreMeshRows";
 import type { CorePass, CoreStreams, DrawKey, MeshBatches } from "./meshBatches";
@@ -43,6 +55,8 @@ import { Refill } from "./refill";
 interface Held {
   readonly fed: CorePass;
   at: number;
+  /** In a pass the GPU culls: which of its range's instances the view was last found to see (`CoreBatchFeed.sees`). */
+  seenAt: number;
 }
 
 /** One pass's sources, by batch row. */
@@ -113,6 +127,14 @@ export class CoreBatchFeed {
     this.stamp++;
   }
 
+  /**
+   * The mesh feature's, after a frame whose lists were applied: the instance whose drawable row has handle `handle`
+   * casts through clusters into the sun's cascades in this frame (`MeshBatches.castThroughClusters`).
+   */
+  castsThroughClusters(handle: number): void {
+    this.batches.castThroughClusters(handle & HANDLE_INDEX_MASK);
+  }
+
   prepare(host: CoreHost, capacities: FrameCapacities): void {
     if (host !== this.host) {
       this.forget();
@@ -150,9 +172,13 @@ export class CoreBatchFeed {
     streams.flags = host.table(DRAWABLE).flags;
     const fadeOf = host.table(BATCH).fadeBatch;
     const { pass, flags, batch, first, count } = ranges.columns;
+    // What `sees` reads: a view's block of `hidden` is `visSlots` entries from its row's.
+    this.visSlot = host.table(DRAWABLE).visSlot;
+    this.hidden = host.table(VIEW_INPUTS).hidden;
+    const viewOf = host.table(PASS).view, slots = (this.slots = host.sent.visSlots);
     const next = this.next;
     next.begin();
-    let row = -1, column: Column | null = null, moved = false;
+    let row = -1, column: Column | null = null, moved = false, culled = false, block = 0;
     for (let r = 0; r < ranges.count; r++) {
       const p = pass[r]!;
       if (p !== row) {
@@ -163,6 +189,9 @@ export class CoreBatchFeed {
           moved = column.row !== p || column.at !== stamp - 1;
           column.row = p;
           column.at = stamp;
+          // A pass the GPU culls lists what its view does not see too; a view with no block sees every row.
+          block = viewOf[p]! * slots;
+          culled = batches.culledOnGpu(column.key) && block + slots <= this.hidden.length;
         }
       }
       if (column === null) continue; // not a view's pass or the casters': a cascade's range (task P4c)
@@ -170,19 +199,31 @@ export class CoreBatchFeed {
       const draw = rows.batchKey(b);
       if (draw === null) continue;
       let h = column.held[b];
+      const fresh = h === undefined || column.draws[b] !== draw || h.fed.gone;
+      const seenAt = culled ? this.sees(first[r]!, count[r]!, block, fresh ? 0 : h!.seenAt) : 0;
       let found = false;
-      if (h === undefined || column.draws[b] !== draw || h.fed.gone) {
+      if (fresh) {
+        if (seenAt < 0) {
+          // Nothing of it is seen: no source is made for it, as the feature makes none (the file's header).
+          column.held[b] = undefined;
+          continue;
+        }
         const fed = batches.corePass(draw, column.key);
         h = this.helds.get(fed);
-        if (h === undefined) this.helds.set(fed, (h = { fed, at: 0 }));
+        if (h === undefined) this.helds.set(fed, (h = { fed, at: 0, seenAt: 0 }));
         column.held[b] = h;
         column.draws[b] = draw;
         found = true;
         this.reserveFade(rows, fadeOf[b]!);
       }
-      if (found || moved || (flags[r]! & RANGE_FLAGS.CHANGED) !== 0 || h.at !== stamp - 1 || h.fed.stale) batches.fillCore(h.fed, streams, first[r]!, count[r]!);
-      h.at = stamp;
-      next.push(h);
+      const held = h!;
+      if (found || moved || (flags[r]! & RANGE_FLAGS.CHANGED) !== 0 || held.at !== stamp - 1 || held.fed.stale) batches.fillCore(held.fed, streams, first[r]!, count[r]!);
+      if (culled) {
+        if (seenAt >= 0) held.seenAt = seenAt;
+        batches.seeCore(held.fed, seenAt >= 0);
+      }
+      held.at = stamp;
+      next.push(held);
     }
     next.end();
     // The sources whose range is gone since the last walk.
@@ -200,6 +241,29 @@ export class CoreBatchFeed {
     this.rest();
     this.forget();
     this.host = null;
+  }
+
+  /** `sees` reads these: views of the core's memory, taken in `apply` and good until it ends. */
+  private visSlot: Uint32Array = new Uint32Array(0);
+  private hidden: Uint8Array = new Uint8Array(0);
+  private slots = 0;
+
+  /**
+   * Which instance of the range (`count` entries of the streams from `first`) the view whose block of `hidden` starts
+   * at `block` sees: its place in the range, or -1 when it sees none. `hint` is tried first. A row with no slot, or
+   * one past the block, is seen (the core's rule for the same inputs).
+   */
+  private sees(first: number, count: number, block: number, hint: number): number {
+    const rows = this.streams.rows, visSlot = this.visSlot, hidden = this.hidden, slots = this.slots;
+    if (hint < count) {
+      const s = visSlot[rows[first + hint]!]!;
+      if (s >= slots || hidden[block + s] === 0) return hint;
+    }
+    for (let i = 0; i < count; i++) {
+      const s = visSlot[rows[first + i]!]!;
+      if (s >= slots || hidden[block + s] === 0) return i;
+    }
+    return -1;
   }
 
   private column(key: string): Column {

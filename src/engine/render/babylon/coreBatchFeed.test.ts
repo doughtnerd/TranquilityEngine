@@ -11,8 +11,15 @@
 // difference is allowed by name (ruling R53: an instance the feature made this frame for a moving renderer has no
 // motion there; the core gives it the row's).
 //
-// Not covered, for NullEngine has neither: passes the GPU culls and views that draw clusters. The picture itself is
-// the GPU's to show.
+//
+// A pass has one source for a batch whoever listed its instances, so nothing in a frame's meshes says who did. Who
+// did is read from what it costs: going from the feature's lists to the core's, or back, gives the engine every
+// source's instances again (`Snapshot.rewritten`), and the feature runs the core's frame itself only in a frame it
+// asks the core to list (`Rig.early`).
+//
+// Passes the GPU culls are covered for which meshes they draw (a fake GPU device: `Rig.make`'s `gpu`), not for the
+// instances' values, which go to the GPU's own table. Not covered: views that draw clusters. The picture itself is the
+// GPU's to show.
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
@@ -39,6 +46,14 @@ import { LIGHTMAP_ST_ATTRIBUTE } from "./lightmapPlugin";
 import { LOD_FADE_ATTRIBUTE } from "./lodFade";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
+import { fakeGpu } from "../manyLights/fakeGpu.testSupport";
+import type { Casters, ReachPlane } from "./shadowCulling";
+
+/** The frames (from 1) in which the engine was given every drawing source again: the lists are new, or changed hands. */
+const handovers = (shots: readonly Snapshot[]): number[] => shots.flatMap((shot, f) => (shot.rewritten ? [f + 1] : []));
+
+/** The slab `lo ≤ x ≤ hi` as a shadow map's planes. */
+const slab = (lo: number, hi: number): ReachPlane[] => [{ normal: { x: 1, y: 0, z: 0 }, d: -lo }, { normal: { x: -1, y: 0, z: 0 }, d: hi }];
 
 /** A bumpy sphere as an OBJ (latitude-longitude grid with normals and UVs): a model the import pipeline gives levels. */
 function bumpyObj(rows = 16, columns = 24): string {
@@ -100,9 +115,8 @@ interface Instance {
 /** One frame: each pass's thin sources that draw, by what the source shows of its draw. */
 interface Snapshot {
   passes: Map<string, Map<string, Instance[]>>;
-  /** Sources filled from the core's lists, and by the feature itself. */
-  core: number;
-  own: number;
+  /** Whether the engine was given every drawing source's matrices again in this frame: the lists changed hands, or are new. */
+  rewritten: boolean;
   /** Every source that drew, by pass and draw: the Babylon meshes. */
   sources: Map<string, Mesh[]>;
   /** The meshes a pass draws that are no batch's: each renderer's own, with its place. */
@@ -147,13 +161,17 @@ class Rig {
   /** The floats last given to the engine for each of its buffers, and every buffer written since `written` was emptied. */
   readonly uploads = new Map<unknown, Float32Array>();
   readonly written: unknown[] = [];
+  /** The frame (counted here) each buffer was last written in. */
+  private readonly given = new Map<unknown, number>();
+  private frames = 0;
   /** The frames whose core frame the feature ran itself, and those the core refused. */
   early = 0;
   refused = 0;
   /** What the test's own feed does to a frame before `frame_begin`: null, nothing. */
   meddle: ((capacities: FrameCapacities, settings: FrameInputs) => void) | null = null;
 
-  static async make(on: boolean, meddle: Rig["meddle"] = null): Promise<Rig> {
+  /** With `gpu`, the engine has a (fake) GPU device, so the batches cull camera views there (ADR 0740) once `settleGpu` ran. */
+  static async make(on: boolean, meddle: Rig["meddle"] = null, gpu = false): Promise<Rig> {
     const rig = new Rig();
     rig.meddle = meddle;
     Graphics.renderCore.extraction = on;
@@ -164,6 +182,20 @@ class Rig {
     await loadMeshes(TREE);
     await loadMeshes(CUBE);
     rig.nullEngine = new NullEngine();
+    if (gpu) {
+      const fake = fakeGpu();
+      Object.defineProperty(rig.nullEngine, "isWebGPU", { value: true });
+      rig.nullEngine.getCaps().supportComputeShaders = true;
+      Object.assign(rig.nullEngine, {
+        _device: fake.device,
+        _uploadEncoder: fake.encoder(),
+        _renderEncoder: fake.encoder(),
+        _endCurrentRenderPass: () => {},
+        flushFramebuffer: () => {},
+        _bufferManager: { releaseBuffer: () => true },
+        createStorageBuffer: (size: number, _flags: number, label: string) => ({ underlyingResource: fake.device.createBuffer({ size, usage: 0x80, label }), capacity: size, references: 1 }),
+      });
+    }
     rig.watchUploads();
     rig.scene = new BabylonScene(rig.nullEngine);
     rig.lib = new BabylonMaterialLibrary(rig.scene, { editorPicking: () => false });
@@ -190,6 +222,7 @@ class Rig {
     const { nullEngine, uploads, written } = this;
     const keep = (buffer: unknown, data: unknown, byteOffset = 0, byteLength?: number): void => {
       written.push(buffer);
+      this.given.set(buffer, this.frames);
       if (!(data instanceof Float32Array)) return;
       const count = byteLength === undefined ? data.length : byteLength / 4, at = byteOffset / 4;
       let held = uploads.get(buffer);
@@ -227,6 +260,7 @@ class Rig {
   /** One frame as the renderer runs it. */
   frame(views: readonly FeatureView[], shots: readonly Shot[]): void {
     const { engine, feature, service } = this;
+    this.frames++;
     engine.step(1 / 60);
     feature.sync(engine.world);
     for (let k = 0; k < shots.length; k++) (views[k] as { result: FeatureView["result"] }).result = service.select(shots[k]!.visibility);
@@ -263,8 +297,7 @@ class Rig {
       const count = mesh.thinInstanceCount;
       if (count === 0) continue;
       expect(mesh.isEnabled(), `${pass}: ${mesh.name} is listed, so it draws`).toBe(true);
-      if (mesh.name.endsWith(":core")) into.core++;
-      else into.own++;
+      if (this.given.get(mesh.getVertexBuffer("world0")?.getBuffer()) !== this.frames) into.rewritten = false;
       const world = this.uploaded(mesh, "world0"), previous = this.uploaded(mesh, "previousWorld0"), fades = this.uploaded(mesh, LOD_FADE_ATTRIBUTE), sts = this.uploaded(mesh, LIGHTMAP_ST_ATTRIBUTE);
       expect(world, `${pass}: ${mesh.name} gave the engine its matrices`).not.toBeNull();
       const id = `${mesh.name.split(":")[1]}/${mesh.getTotalVertices()}v/${mesh.getTotalIndices() / 3}t ${mesh.material?.name}${fades ? " fading" : ""}${sts ? " lightmapped" : ""}${mesh.receiveShadows ? "" : " no-receive"} layers ${(mesh.layerMask >>> 0).toString(2)}`;
@@ -287,7 +320,7 @@ class Rig {
 
   /** The frame just run: every view's pass and the casters'. */
   read(shots: readonly Shot[]): Snapshot {
-    const snapshot: Snapshot = { passes: new Map(), core: 0, own: 0, sources: new Map(), alone: [] };
+    const snapshot: Snapshot = { passes: new Map(), rewritten: true, sources: new Map(), alone: [] };
     const drawing = this.drawing!;
     shots.forEach((shot, k) => {
       const meshes: AbstractMesh[] = [];
@@ -297,7 +330,62 @@ class Rig {
     const casters: AbstractMesh[] = [];
     this.feature.casters(casters);
     this.readPass("casters", casters, null, snapshot);
+    if (snapshot.sources.size === 0) snapshot.rewritten = false;
     return snapshot;
+  }
+
+  /** The frame just run: the batch sources each view's pass draws, as the scene would draw them (enabled, in the view's list), by name and material. */
+  drawn(shots: readonly Shot[]): string[] {
+    const out: string[] = [];
+    const drawing = this.drawing!;
+    shots.forEach((shot, k) => {
+      const meshes: AbstractMesh[] = [];
+      drawing.meshes(k, meshes);
+      for (const mesh of meshes) if (mesh.name.startsWith("batch:") && mesh.isEnabled()) out.push(`${mesh.name} ${mesh.material?.name} ×${(mesh as Mesh).thinInstanceCount}`);
+    });
+    return out.sort();
+  }
+
+  /**
+   * What a shadow map is given of the frame just run, as the shadow passes ask (`CascadeExpander`): for the casters
+   * inside `planes`, list `list`'s layer `layer`, each batch's instances by what its source shows of its draw. A
+   * casters source of a batch that the expander does not claim is listed under `unclaimed`: a shadow map would draw
+   * it whole, wherever its instances are.
+   */
+  cascade(list: number, layer: number, which: Casters, planes: readonly ReachPlane[]): { batches: Map<string, string[]>; unclaimed: string[] } {
+    const expander = this.drawing!.cascades!;
+    const casters: AbstractMesh[] = [];
+    this.feature.casters(casters);
+    const batches = new Map<string, string[]>(), unclaimed: string[] = [];
+    expander.begin(list, layer, which, planes, null, null, false);
+    for (const caster of casters) {
+      if (!caster.name.startsWith("batch:")) continue;
+      if (!expander.claims(caster)) {
+        unclaimed.push(caster.name);
+        continue;
+      }
+      const out: AbstractMesh[] = [];
+      expect(expander.expand(caster, out), `${caster.name} is the expander's to draw`).toBe(true);
+      for (const drawn of out) {
+        const mesh = drawn as Mesh;
+        const world = this.uploaded(mesh, "world0");
+        const id = `${mesh.name.split(":")[1]}/${mesh.getTotalIndices() / 3}t ${mesh.material?.name}`;
+        if (!world) {
+          // a source the GPU culls: its instances are in the GPU's table, and the engine was given none
+          batches.set(id, ["on the GPU"]);
+          continue;
+        }
+        const listed = batches.get(id) ?? [];
+        for (let i = 0; i < mesh.thinInstanceCount; i++) listed.push(world.subarray(i * 16, i * 16 + 16).join(","));
+        batches.set(id, listed.sort());
+      }
+    }
+    return { batches, unclaimed };
+  }
+
+  /** The (fake) GPU's culling becomes ready: its shaders "compile" between frames. */
+  async settleGpu(): Promise<void> {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
   }
 }
 
@@ -323,6 +411,9 @@ function compare(what: string, off: Snapshot, on: Snapshot, tally: Tally): void 
   // what no batch draws is the feature's to list in both runs: the same meshes at the same places
   expect([...on.alone].sort(), `${what}: the meshes no batch draws`).toEqual([...off.alone].sort());
   tally.alone += on.alone.length;
+  // the same draws: each pass draws the same batch sources, as many meshes for each
+  const meshes = (shot: Snapshot): string[] => [...shot.sources].map(([key, sources]) => `${key}: ${sources.map((mesh) => mesh.name).sort().join(" + ")}`).sort();
+  expect(meshes(on), `${what}: the meshes each pass draws`).toEqual(meshes(off));
   for (const [pass, theirs] of off.passes) {
     const ours = on.passes.get(pass)!;
     for (const id of ours.keys()) if (!theirs.has(id)) tally.different.push(`${what}, ${pass}: ${id} draws ${ours.get(id)!.length} with the switch on, nothing with it off`);
@@ -408,7 +499,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
    * that do not cast, one on a layer the second view's camera does not draw, a batch that empties and fills again, a
    * renderer whose material changes, one destroyed and one made late.
    */
-  const play = async (on: boolean, frames: number, meddle: (f: number) => Rig["meddle"] = () => null): Promise<{ rig: Rig; shots: Snapshot[] }> => {
+  const play = async (on: boolean, frames: number, meddle: (f: number) => Rig["meddle"] = () => null, each: (rig: Rig) => void = () => {}): Promise<{ rig: Rig; shots: Snapshot[] }> => {
     rig = await Rig.make(on);
     const made = rig;
     made.scene.needsPreviousWorldMatrices = true; // previous matrices are kept only while something needs them: on, so they are compared
@@ -478,13 +569,14 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
       made.meddle = meddle(f);
       await made.step(frame.map((shot) => ({ camera: shot.camera, visibility: shot.visibility, result: null })), frame);
       shots.push(made.read(frame));
+      each(made);
     }
     return { rig: made, shots };
   };
 
   it("gives the engine, with the switch on, the instances it is given with it off: every pass and batch of a seeded scene, 80 frames", async () => {
     const off = await play(false, 80);
-    expect(off.shots.every((shot) => shot.core === 0), "switch off: no source is the core's").toBe(true);
+    expect(handovers(off.shots), "switch off: the lists are the feature's from the first frame").toEqual([1]);
     off.rig.dispose();
     rig = null;
     const on = await play(true, 80);
@@ -495,12 +587,10 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     expect(on.rig.host!.diagnostics().createRefused).toBe(0);
     // The first two frames are the feature's own (the host is made after the first, and the feed learns of it in the
     // frame the renderer runs after the second); from the third on the feature runs the core's frame while it lists,
-    // and every thin source is filled from the core.
+    // and the lists change hands once, in the third: every source is given to the engine again there, and never after.
     expect(on.rig.early).toBe(78);
     expect(on.rig.refused).toBe(0);
-    expect([on.shots[0]!.core, on.shots[1]!.core]).toEqual([0, 0]);
-    for (let f = 2; f < 80; f++) expect([f + 1, on.shots[f]!.own], `frame ${f + 1}: no source is filled by the feature's own lists`).toEqual([f + 1, 0]);
-    expect(on.shots[79]!.core).toBeGreaterThan(0);
+    expect(handovers(on.shots)).toEqual([1, 3]);
     // What the scene covered.
     expect(tally.instances).toBeGreaterThan(6000);
     expect(tally.fading, "instances of crossfading batches").toBeGreaterThan(1000);
@@ -535,7 +625,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     // lists and pools grow; once-a-frame code reaches V8's optimising tier (earlier tiers box values and iterators)
     for (let f = 0; f < 6000; f++) made.frame(views, shots);
     const before = made.read(shots);
-    expect([before.own, before.core > 0]).toEqual([0, true]);
+    expect(before.sources.size).toBeGreaterThan(4);
     made.written.length = 0;
     const early = made.early;
     // Everything of the adapter and the core's host, but two places that are neither the feed's nor the batches': the
@@ -566,7 +656,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     const views: FeatureView[] = [{ camera: null, visibility: shots[0]!.visibility, result: null }];
     for (let f = 0; f < 6; f++) await made.step(views, shots);
     const settled = made.read(shots);
-    expect([settled.own, settled.core > 0]).toEqual([0, true]);
+    expect([made.early, settled.sources.size > 0], "the lists are the core's from the third frame").toEqual([4, true]);
 
     // Nothing changes: no buffer is written.
     made.written.length = 0;
@@ -593,25 +683,6 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     expect(made.written.length, "the moved cube's batch was written").toBeGreaterThan(0);
     expect(made.written.filter((buffer) => !green.has(buffer)).length, "buffers written that are not the green cube batch's").toBe(0);
     expect(moved.passes.get("a/camera")!.size).toBe(settled.passes.get("a/camera")!.size);
-    // A casters source is tested whole by a shadow map, by its box: around every instance it draws, the moved one too.
-    let boxed = 0;
-    for (const [key, sources] of moved.sources) {
-      if (!key.startsWith("casters ")) continue;
-      for (const source of sources) {
-        const { minimumWorld: lo, maximumWorld: hi } = source.getBoundingInfo().boundingBox;
-        for (const instance of moved.passes.get("casters")!.get(key.slice("casters ".length))!) {
-          const m = instance.world.split(",").map(Number);
-          for (const [axis, at] of [["x", 12], ["y", 13], ["z", 14]] as const) {
-            expect(lo[axis], `${key}: the box reaches under an instance at ${axis} ${m[at]}`).toBeLessThanOrEqual(m[at]! - 0.5);
-            expect(hi[axis], `${key}: the box reaches over an instance at ${axis} ${m[at]}`).toBeGreaterThanOrEqual(m[at]! + 0.5);
-          }
-          boxed++;
-        }
-        // and no wider than the instances' places and the mesh's size ask for
-        expect(hi.x - lo.x).toBeLessThan(12);
-      }
-    }
-    expect(boxed).toBeGreaterThanOrEqual(7);
     // the frame after, the cube's previous matrix is its matrix: the same batch once more, then nothing
     made.written.length = 0;
     made.frame(views, shots);
@@ -629,7 +700,6 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     for (const source of redSources) expect([source.name, source.thinInstanceCount, source.isEnabled()]).toEqual([source.name, 0, false]);
     const after = made.read(shots);
     expect([...after.sources.keys()].some((key) => key.includes("red"))).toBe(false);
-    expect(after.own).toBe(0);
     expect(warnings).toEqual([]);
   }, 120_000);
 
@@ -655,17 +725,123 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     // from the core again, whose rows' previous matrices are of the last frame it planned, four frames back.
     expect([...tally.relisted]).toEqual(["frame 31", "frame 34"]);
     expect(on.rig.refused).toBe(0); // the feature ran them, and listed the frame itself
-    const mine = (f: number): [number, boolean, boolean] => [f, on.shots[f - 1]!.own > 0, on.shots[f - 1]!.core > 0];
-    // whole frames: never a source of each kind in one frame
-    for (let f = 1; f <= 60; f++) expect(on.shots[f - 1]!.own === 0 || on.shots[f - 1]!.core === 0, `frame ${f} is one's or the other's`).toBe(true);
-    expect([mine(3), mine(8), mine(9), mine(10)]).toEqual([[3, true, false], [8, true, false], [9, false, true], [10, false, true]]);
-    expect([mine(30), mine(31), mine(32), mine(33), mine(34)]).toEqual([[30, false, true], [31, true, false], [32, true, false], [33, true, false], [34, false, true]]);
+    // The lists change hands where the core's become whole and stop being: the feature's until frame 8, the core's
+    // from 9, the feature's again from 31 to 33, the core's from 34. (The feature asked the core in every frame from 3.)
+    expect(on.rig.early).toBe(58);
+    expect(handovers(on.shots)).toEqual([1, 9, 31, 34]);
+  }, 120_000);
+
+  it("gives a shadow map the casters the core listed as it is given the feature's: by cascade, the still ones and the moving ones apart", async () => {
+    // What the shadow passes ask of the casters each frame: those inside a slab of the scene, all of them, the ones
+    // standing still and the ones moving.
+    const reach = slab(-2.5, 1.5);
+    type Asked = Record<Casters, ReturnType<Rig["cascade"]>>;
+    const watch = async (on: boolean): Promise<Asked[]> => {
+      const asked: Asked[] = [];
+      const played = await play(on, 60, () => null, (made) => asked.push({ all: made.cascade(1, 0, "all", reach), still: made.cascade(1, 1, "still", reach), moving: made.cascade(1, 2, "moving", reach) }));
+      played.rig.dispose();
+      rig = null;
+      return asked;
+    };
+    const off = await watch(false), on = await watch(true);
+    const flat = (asked: ReturnType<Rig["cascade"]>): string[] => [...asked.batches].flatMap(([id, listed]) => listed.map((world) => `${id} at ${world}`)).sort();
+    let all = 0, still = 0, moving = 0;
+    for (let f = 0; f < 60; f++) {
+      const what = `frame ${f + 1}`;
+      // every batch's casters source is the expander's, never a mesh a shadow map would draw whole
+      expect([what, ...on[f]!.all.unclaimed]).toEqual([what]);
+      expect([what, ...off[f]!.all.unclaimed]).toEqual([what]);
+      // the same casters reach the slab, batch by batch
+      expect(flat(on[f]!.all), `${what}: the casters inside the slab`).toEqual(flat(off[f]!.all));
+      // and each is still or moving, never both or neither
+      expect([...flat(on[f]!.still), ...flat(on[f]!.moving)].sort(), `${what}: still and moving casters are the casters`).toEqual(flat(on[f]!.all));
+      all += flat(on[f]!.all).length;
+      still += flat(on[f]!.still).length;
+      moving += flat(on[f]!.moving).length;
+    }
+    expect(all).toBeGreaterThan(600);
+    expect(moving).toBeGreaterThan(30);
+    expect(still).toBeGreaterThan(moving);
+    // Once the lists have been the core's for longer than a caster takes to settle, the two runs sort them alike, but
+    // for one case, as R53's: an instance a moving renderer's new level brings is new to the feature's lists, which
+    // sort it as still until it moves again; the core's row knows it moves.
+    let sooner = 0, sorted = 0;
+    for (let f = 30; f < 60; f++) {
+      const ours = flat(on[f]!.moving), theirs = flat(off[f]!.moving), theirStill = flat(off[f]!.still);
+      for (const caster of theirs) expect(ours, `frame ${f + 1}: a caster the feature sorts as moving`).toContain(caster);
+      for (const caster of ours) {
+        sorted++;
+        if (theirs.includes(caster)) continue;
+        sooner++;
+        expect(theirStill, `frame ${f + 1}: a caster only the core's lists sort as moving`).toContain(caster);
+      }
+    }
+    expect(sorted).toBeGreaterThan(30);
+    expect(sooner).toBeLessThan(sorted / 5);
+    expect(warnings).toEqual([]);
+  }, 120_000);
+
+  it("draws, in a pass the GPU culls, the meshes the feature draws there: none for a batch its view sees nothing of", async () => {
+    // Cubes ahead of the view and rocks behind it. The GPU culls the view's pass, so the core lists the rocks there
+    // too (unseen); the feature draws no mesh for them until the view turns, and none again once it has turned back.
+    const turned = (key: string): VisibilityView =>
+      makeView({ key, kind: "camera", position: [0, 0, 0], right: [-1, 0, 0], up: [0, 1, 0], forward: [0, 0, -1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: false });
+    const watch = async (on: boolean): Promise<{ frames: string[][]; early: number }> => {
+      const made = (rig = await Rig.make(on, null, true));
+      for (let i = 0; i < 6; i++) {
+        const cube = GameObject.create(`cube-${i}`);
+        cube.transform!.position.set(i - 3, 0, 6);
+        cube.addBehavior(MeshRenderer, { mesh: CUBE, material: GREEN });
+      }
+      for (let i = 0; i < 5; i++) {
+        const rock = GameObject.create(`rock-${i}`);
+        rock.transform!.position.set(i - 2, 0, -8);
+        rock.addBehavior(MeshRenderer, { mesh: ROCK, material: RED });
+      }
+      const eye = new TargetCamera("eye", Vector3.Zero(), made.scene);
+      const frames: string[][] = [];
+      const run = async (visibility: VisibilityView, count: number): Promise<void> => {
+        const shots: Shot[] = [{ visibility, camera: eye }];
+        const views: FeatureView[] = [{ camera: eye, visibility, result: null }];
+        for (let f = 0; f < count; f++) {
+          await made.step(views, shots);
+          // and what a cascade over the whole scene is given, the rocks behind the view too: each batch's source there
+          const cascade = made.cascade(1, 0, "all", slab(-10, 10));
+          frames.push([...made.drawn(shots), ...[...cascade.batches].map(([id, listed]) => `a cascade's ${id}: ${listed.join(" ")}`).sort(), ...cascade.unclaimed.map((name) => `unclaimed ${name}`)]);
+        }
+      };
+      await run(viewAt("a/camera", 0, 0), 2);
+      await made.settleGpu();
+      await run(viewAt("a/camera", 0, 0), 8); // frames 3 to 10: ahead
+      await run(turned("a/camera"), 4); // 11 to 14: the rocks
+      await run(viewAt("a/camera", 0, 0), 4); // 15 to 18: ahead again
+      await run(viewAt("a/camera", 0, 0), 220); // past the seconds a source that draws nothing is kept
+      await run(turned("a/camera"), 3); // 239 to 241
+      const early = made.early;
+      made.dispose();
+      rig = null;
+      return { frames, early };
+    };
+    const off = await watch(false), on = await watch(true);
+    // (from the third frame: when the GPU's culling becomes ready in the first two is the event loop's to say)
+    for (let f = 2; f < off.frames.length; f++) expect([f + 1, ...on.frames[f]!]).toEqual([f + 1, ...off.frames[f]!]);
+    // What the scene covered: the GPU culls the pass (a source there is one instance to Babylon, whatever it draws),
+    // the rocks' batch draws only while the view is turned to them, and the lists were the core's.
+    const of = (frame: readonly string[], what: string): string[] => frame.filter((name) => name.includes(what));
+    expect(of(on.frames[9]!, "a/camera material:materials/green")).toEqual(["batch:cube:a/camera material:materials/green.material.json ×1"]);
+    expect([10, 12, 14, 16, 238, 240].map((f) => of(on.frames[f - 1]!, "batch:Rock").length)).toEqual([0, 1, 1, 0, 0, 1]);
+    // the rocks cast all along, through a cascade's source the GPU culls
+    expect(of(on.frames[9]!, "a cascade's Rock")).toEqual([expect.stringContaining("red.material.json: on the GPU")]);
+    expect(on.frames.flat().filter((name) => name.startsWith("unclaimed"))).toEqual([]);
+    expect(on.early).toBeGreaterThan(230);
+    expect(warnings).toEqual([]);
   }, 120_000);
 
   it("offers nothing to draw from with the switch off: no host, no core source, and the feature's own lists", async () => {
     const off = await play(false, 12);
     expect(off.rig.host).toBeNull();
-    expect(off.shots.every((shot) => shot.core === 0 && shot.own > 0)).toBe(true);
+    expect(off.shots.every((shot) => shot.sources.size > 0)).toBe(true);
+    expect(handovers(off.shots)).toEqual([1]);
     // the feature offered no batch feed for its scene, and ran no frame of the core
     expect(coreFeedsOf(off.rig.scene).some((feed) => feed.part === "extraction")).toBe(false);
     expect(coreFramePlannedAt(off.rig.scene)).toBe(-1);

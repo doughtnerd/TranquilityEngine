@@ -950,3 +950,37 @@ reads, a cheaper walk, an incremental frame under a moving camera; `render-core`
 single harness loads for attribution (their own ports); their milliseconds are not readings. P7b's part 2 waits
 for these (it shares `CoreHost.ts`, `coreMeshRows.ts`, `coreViewRows.ts`).
 
+**All three agents were cut off by the model's usage limit (2026-12-24), mid-task; nothing was lost.** Each had
+committed; the coordinator committed what was uncommitted as WIP on the agent's branch (P5c: the lists' delta
+walk, `4ddd0794c`; P4c's feed: a debugging probe, `dd92f0d22`). P5c and P4c's feed were restarted from those
+commits on another model (`proof/p5c-plan-2`, `proof/p4c-feed-2`), each briefed to establish the state it found
+before going on. P5b had finished its change and its tests and was about to take its own reading.
+**Lesson:** "commit early and often" in every brief is what made this a restart and not a redo.
+
+**P5b merged 2026-12-24** (`proof/p5b-draws`, merge `d76055ec3`; 4 commits; no report: verified by the
+coordinator from its commits and the checks). A pass now has **one instanced source a batch whoever listed its
+instances**: the core's range is a block at the front of the source's buffers and what the feature lists itself
+follows, so draw stamps, steady material values, replay records and the expander's claim are shared by both arms
+and the second set of sources is gone. **The 200 extra draws** were, by its commit, ranges of passes culled on
+the GPU none of whose instances the view sees: the TypeScript path makes no mesh for those, and the feed now
+reads the view's hidden block by the range's instances and makes none either (the core has no flag for it yet).
+The casters' list goes through the expander like the feature's own (caster number, box, still or moving, casts
+through clusters by entry), so cascades and faces cull it as before.
+- **Checks at the merge (two agents working):** typecheck; Vitest `render/babylon`, `render/core`, the
+  extraction test, `domainImports` (87 files, 526 pass, the known `crowdDraws` failure).
+- **Not known until a reading:** the draw counts on Night City; whether `fillCulled`'s loop and the rows'
+  per-frame polling (items 4 and 5 of its brief) were done. A paired load is running for the counts.
+
+**Owner, 2026-12-24, on models:** "Fable should be used for long term coordination, complex planning, or highly
+complicated implementation. Opus should be the default for most agents, and haiku or sonnet should be for simple
+code implementation, lookups, or questions." Applied from here on (the tree's tier table is amended): every launch
+names its model; leads are on Opus; a Fable agent needs a stated reason; leaves, lookups and simple edits go to
+Sonnet or Haiku. The two restarted tasks (P5c, P4c's feed) are on Opus already. Up to this point every lead of the
+night but three (the casters join, P7c's station, and the two restarts) had run on the coordinator's model.
+- **A reading after P5b** (2 paired loads, commit `d76055ec3`, two agents working, so the milliseconds are not of
+  record): draw calls p50 **448 (ts) and 446 (core)**, where they were 448 and 648; `cpuMs` p50 core − ts **+1.02
+  ms** (loads +1.00 and +1.04), where it was +1.88; `drawListsMs` p50 +0.60. The extra draws are gone and with
+  them about 0.9 ms; what remains is the list time itself (`plan`: P5c) and the caster table (P4c's feed).
+  **Open:** the core arm draws 2 fewer calls than the TypeScript arm at the median; which two, and whether
+  anything is missing from the picture, is for the wave's review and the picture check.
+
