@@ -26,8 +26,13 @@
  * data or its residency changed, and again, every mesh, for another device (a number the caller changes with each
  * device the core is given; 0 while the core has none). A mesh no longer listed is forgotten.
  *
- * **What it counts** ({@link MeshAssets.measure}): the bytes committed on the current device, the CPU copies the core
- * keeps, and the bytes the core still stages for want of a device (`mesh_commit` without a device takes no room back).
+ * **What it counts** ({@link MeshAssets.measure}): the bytes committed on the current device and the CPU copies the
+ * core keeps. A commit without a device stages nothing: the core takes its copy for the queries and gives the room
+ * back (task C8b, `Geometry::unstage`).
+ *
+ * **Only the row's flag** ({@link MeshAssets.mark}): where another hands a mesh's bytes over (the cascades' geometry on
+ * the core's device, `babylon/casterGeometry.ts`), the row's `HAS_CPU_COPY` and `residency` are still the residency's,
+ * written before that commit reads them.
  *
  * **With `extraction` alone** the core has no device, and no mesh's bytes reached it before this task (only the
  * cascades' feed hands geometry over, on a device): {@link PickingGeometryFeed} hands the positions of every mesh
@@ -40,6 +45,7 @@
 import { MESH, MESH_FLAGS, MESH_INDEX_FORMAT_U32, MESH_VERTEX_LAYOUT_POSITION } from "./abi";
 import type { CoreHost } from "./CoreHost";
 import type { CoreFeed } from "./feeds";
+import { renderCoreSwitches } from "./flags";
 import { HANDLE_INDEX_MASK } from "./MeshWriter";
 
 /** What the core keeps of a mesh's bytes on the CPU after upload (§5.4, R12): `feature/services.ts`'s `MeshResidency`. */
@@ -96,8 +102,6 @@ export interface MeshMemory {
   gpuBytes: number;
   /** The CPU copies the core keeps for its queries (12 bytes a vertex, 4 an index). */
   keptBytes: number;
-  /** Bytes the core holds staged because there was no device to commit them to. */
-  stagedBytes: number;
 }
 
 /** The core's calls a hand-over makes (`CoreHost`). */
@@ -120,6 +124,8 @@ const padded = (bytes: number): number => Math.ceil(bytes / 4) * 4;
 export class MeshAssets<D extends MeshPositions = MeshPositions> {
   /** By mesh row handle: what was handed over for it. */
   private readonly sent = new Map<number, Sent<D>>();
+  /** By mesh row handle: the residency {@link mark} wrote its row with. */
+  private readonly marked = new Map<number, AssetResidency>();
   private readonly seen = new Set<number>();
   private readonly bounds = new Float32Array(6);
   private missing = 0;
@@ -159,7 +165,35 @@ export class MeshAssets<D extends MeshPositions = MeshPositions> {
     return handed;
   }
 
-  /** Whether every mesh of the last {@link sync} was handed over. */
+  /**
+   * Writes the row of every mesh in `meshes` whose residency its row was not last written with here: `HAS_CPU_COPY`
+   * and `residency` as the residency says, and nothing handed over. For a core whose meshes' bytes another hands over
+   * (the cascades' geometry on its device): its commit keeps the copy or drops it by the flag written here, so this
+   * runs before it in the frame. Returns how many rows it wrote; a freed row's handle is tried again the next time.
+   * Between `frame_begin` and `plan`.
+   */
+  mark(port: MeshPort, meshes: Iterable<MeshAsset<D>>): number {
+    const seen = this.seen;
+    seen.clear();
+    this.missing = 0;
+    let written = 0;
+    for (const { handle, residency } of meshes) {
+      if (handle === 0) continue;
+      seen.add(handle);
+      if (this.marked.get(handle) === residency) continue;
+      if (this.writeRow(port, handle, residency) === 0) {
+        this.marked.delete(handle);
+        this.missing++;
+        continue;
+      }
+      this.marked.set(handle, residency);
+      written++;
+    }
+    for (const handle of this.marked.keys()) if (!seen.has(handle)) this.marked.delete(handle);
+    return written;
+  }
+
+  /** Whether every mesh of the last {@link sync} or {@link mark} was handed over or written. */
   get complete(): boolean {
     return this.missing === 0;
   }
@@ -175,6 +209,7 @@ export class MeshAssets<D extends MeshPositions = MeshPositions> {
   /** The core was dropped: it holds nothing. */
   forget(): void {
     this.sent.clear();
+    this.marked.clear();
     this.seen.clear();
     this.missing = 0;
   }
@@ -182,11 +217,9 @@ export class MeshAssets<D extends MeshPositions = MeshPositions> {
   /** Adds what the meshes take to `out` (see {@link MeshMemory}). */
   measure(out: MeshMemory): void {
     for (const sent of this.sent.values()) {
-      const bytes = sent.vertexBytes + sent.indexBytes;
-      if (sent.device > 0) out.gpuBytes += bytes;
-      else if (sent.device === 0) out.stagedBytes += bytes;
+      if (sent.device > 0) out.gpuBytes += sent.vertexBytes + sent.indexBytes;
       out.keptBytes += sent.kept;
-      if (sent.device >= 0 || sent.kept > 0) out.meshes++;
+      if (sent.device > 0 || sent.kept > 0) out.meshes++;
     }
   }
 
@@ -257,16 +290,24 @@ export interface MeshRowSource<D extends MeshPositions = MeshPositions> {
 /**
  * With `extraction` on and no device in the core: the positions of every mesh `residencyOf` marks `keptForPicking`
  * (or `keptGenerated`) go to the core's geometry store, so its ray query answers on triangles. A mesh marked
- * `gpuOnly` is handed nothing (there is no GPU to hand it to), and a copy it had is dropped. While `device()` is not 0
- * the feed hands nothing: the cascades' geometry (`casterGeometry.ts`) goes to the core then, in its own layout, and
- * its rows' `HAS_CPU_COPY` decides the copy. Runs in `write`, after the scene's rows (its source's rows are made in the
- * same `write`, so it is offered after the mesh feed).
+ * `gpuOnly` is handed nothing (there is no GPU to hand it to), and a copy it had is dropped.
+ *
+ * **While `device()` is not 0** (the core may hold a device: the cascades' feed gives it one) the feed hands no bytes:
+ * the cascades' geometry (`casterGeometry.ts`) goes to the core then, in its own layout, and a commit of positions
+ * alone would put buffers the cascade pass cannot draw in its place. It still writes each mesh row's `HAS_CPU_COPY` as
+ * the residency says ({@link MeshAssets.mark}), so the cascades' commit keeps the copy of a kept mesh and none of a
+ * `gpuOnly` one (task C8b). So does it with `extraction` off, whoever commits.
+ *
+ * It runs whichever switch is on (`part` null), in `write`, after the scene's rows and before the cascades' feed (its
+ * source's rows are made in the same `write`: it is offered right after the mesh feed, `babylon/coreFeeds.ts`).
  */
 export class PickingGeometryFeed<D extends MeshPositions = MeshPositions> implements CoreFeed {
-  readonly part = "extraction" as const;
+  readonly part = null;
   private readonly assets = new MeshAssets<D>(POSITIONS);
   private host: CoreHost | null = null;
   private at = -1;
+  /** Whether the last look handed bytes over (else it wrote the rows' flags alone). */
+  private sending = false;
   /** The asset object handed to `sync`, filled for each row (read before the next row is). */
   private readonly asset: { data: D; handle: number; residency: AssetResidency } = { data: null as unknown as D, handle: 0, residency: "gpuOnly" };
 
@@ -292,16 +333,18 @@ export class PickingGeometryFeed<D extends MeshPositions = MeshPositions> implem
   prepare(): void {}
 
   write(host: CoreHost): void {
-    if (this.device() !== 0) return;
     if (host !== this.host) {
       this.assets.forget();
       this.host = host;
       this.at = -1;
     }
+    const sending = renderCoreSwitches.extraction && this.device() === 0;
     const version = this.source.geometryVersion;
-    if (version === this.at && this.assets.complete) return;
+    if (version === this.at && sending === this.sending && this.assets.complete) return;
     this.at = version;
-    this.assets.sync(host, this.rows(), 0);
+    this.sending = sending;
+    if (sending) this.assets.sync(host, this.rows(), 0);
+    else this.assets.mark(host, this.rows());
   }
 
   apply(): void {}

@@ -1033,7 +1033,7 @@ export class CoreMeshRows {
       this.meshChanges++;
       if (groups.length) for (let g = 0; g < count; g++) w.writeSubmesh(run[g]!, groups[g]!.start, groups[g]!.count, groups[g]!.materialIndex, 0);
       else w.writeSubmesh(run[0]!, 0, data.indices.length, 0, 0);
-      let flags = MESH_FLAGS.LIVE | MESH_FLAGS.HAS_CPU_COPY;
+      let flags = MESH_FLAGS.LIVE; // no CPU copy (`gpuOnly`) until its residency says one: the picking feed then sets `HAS_CPU_COPY` (task C8b, `coreFeeds.ts`)
       if (src.skin) flags |= MESH_FLAGS.SKINNED;
       // Position and normal, with the UV set when it has one: the layout the cascades' geometry is handed over in
       // (`casterGeometry.ts`, task P7b), which the core's cascade pass draws a mesh in only when its row says the same.
