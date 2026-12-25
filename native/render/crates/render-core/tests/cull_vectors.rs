@@ -116,6 +116,7 @@ fn the_cull_holds_to_the_typescripts_rule_over_every_vector_scene() {
                 broken.push(text);
             }
         };
+        #[allow(clippy::needless_range_loop)]
         for i in 0..draws {
             let local = &v.locals[v.mesh_of[i]];
             let m = &v.worlds[i];
@@ -170,7 +171,7 @@ fn the_cull_holds_to_the_typescripts_rule_over_every_vector_scene() {
                 }
                 // kept where TypeScript culls: only inside the band
                 let (mut margin, mut normal) = (f64::INFINITY, 0f64);
-                for p in planes.chunks_exact(4) {
+                for p in planes.as_chunks::<4>().0 {
                     let (a, b, c, d) = (
                         f64::from(p[0]),
                         f64::from(p[1]),
