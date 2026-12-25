@@ -8,10 +8,13 @@
 #[path = "../common/mod.rs"]
 pub mod common;
 pub mod seeded;
+pub mod stages;
 
 use render_abi::tables::{batch_flags, drawable_flags, pass_flags};
 use render_abi::{Batch, Drawable, Instance, Pass, PassRange, ViewInputs};
-use render_core::{frame, scene, Capacities, Core, FrameSettings, PlanSummary, Status};
+use render_core::lod::LodOut;
+use render_core::occlusion::OcclusionOut;
+use render_core::{batch, cull, frame, scene, Capacities, Core, FrameSettings, PlanSummary, Status};
 
 pub const DRAWABLE: u32 = 1;
 pub const BATCH: u32 = 2;
@@ -162,6 +165,30 @@ impl Host {
 
     pub fn plan(&mut self) -> PlanSummary {
         *frame::plan(&mut self.core)
+    }
+
+    /// `plan` as `frame::plan` runs it as far as batching, with `lod` and `occlusion` as what the level-of-detail
+    /// and occlusion stages publish (tasks B4 and B5; their stubs publish the defaults until then): the scene, the
+    /// cull, then batching, through each stage's `run` and the frame they share. Returns the summary's lists' counts.
+    /// The columns `lod` and `occlusion` name must stay where they are until the next `frame_begin`.
+    pub fn plan_with(&mut self, lod: LodOut, occlusion: OcclusionOut) -> (u32, u32) {
+        let core = &mut self.core;
+        let settings = core.frame.settings;
+        core.frame.summary = PlanSummary {
+            frame: settings.frame,
+            view_count: u32::from(settings.view_count),
+            pass_count: u32::from(settings.pass_count),
+            ..PlanSummary::default()
+        };
+        scene::run(&mut core.scene, &mut core.frame);
+        cull::run(&mut core.cull, &mut core.frame);
+        core.frame.occlusion = occlusion;
+        core.frame.lod = lod;
+        batch::run(&mut core.batch, &mut core.frame);
+        (
+            core.frame.summary.range_count,
+            core.frame.summary.instance_count,
+        )
     }
 
     /// `plan`, then the next frame's `frame_begin`: the tables' addresses hold until then, so read before the call
