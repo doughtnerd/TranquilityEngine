@@ -376,7 +376,7 @@ pub fn ray(
                             }
                         }
                     }
-                    if nearest <= far {
+                    if nearest.is_finite() && nearest <= far {
                         let hit = RayHit {
                             drawable: handle,
                             submesh,
