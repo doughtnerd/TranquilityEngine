@@ -1,17 +1,35 @@
-//! The shader composer (ADR 0827; `api-and-models.md` section 7.1 and section 11's task C5, "Composer v0: includes
-//! and defines on plain WGSL; shader pack loader"): what turns the engine's WGSL sources into the modules the core
-//! hands the device.
+//! The shader composer and the shader pack (ADR 0827; `api-and-models.md` sections 6 and 7.1, task C5, "Composer v0:
+//! includes and defines on plain WGSL; shader pack loader"): what turns the engine's WGSL sources into the modules the
+//! core hands the device.
 //!
-//! **Empty (seam T3).** The crate exists so task C5 fills files of its own; nothing depends on it yet. C5 brings:
+//! - [`compose`]: a root module's text, a variant's [`Define`]s and the modules it may [`Includes`], to one WGSL text
+//!   ([`Composed`]) with its line map (an error of naga or Tint names the source file and line) and its hash (the
+//!   pipeline cache's key, section 6.5). The directives and the choices where the design is silent are in
+//!   [`compose`'s module](mod@compose). Deterministic: the same inputs give the same bytes.
+//! - [`Pack`]: the shader pack `build:shaders` writes ([`write_pack`], and the `shader-pack` tool in `src/bin`),
+//!   checked on load (version, stamp, counts, offsets, hashes), read in place; a module looked up by name and composed
+//!   for a variant's defines ([`Pack::compose`]).
+//! - [`check`](mod@check): the composer's own check of what it gives out, short of a WGSL validator.
+//! - [`slots`]: the slot table of `src/engine/render/feature/slots.ts` (the contract), for the `//@slot` markers and
+//!   the pack's stamp.
 //!
-//! - the composer: `#include` of a named source and `#define`/`#if` over a module's defines, on **plain WGSL** (no
-//!   shading language of its own), resolved to one WGSL text a variant;
-//! - the shader pack's loader: the pack `build:shaders` writes (sources and their variants' keys, section 3.4's
-//!   `ShaderKey`), loaded once at start (section 6.6) and read by the pipeline cache;
-//! - its test: the 23 spike files compile and the pack builds.
-//!
-//! `no_std` (with `alloc` when C5 needs it), with **no GPU dependency**: it composes text, and the device compiles it,
-//! so it builds and is tested on the host like `render-plan`. Its users are `render-core` (the pipeline cache, task
-//! C4a) and the build tool that writes the pack.
+//! `no_std` with `alloc`, and **no GPU dependency**: it composes text, the device compiles it. Composition and loading
+//! are not per-frame paths (section 6.6: at start, and when a pipeline is first asked for). Its users are the core's
+//! pipeline cache (task C4a adds the dependency line) and the build tool that writes the pack.
 
 #![no_std]
+
+extern crate alloc;
+
+pub mod check;
+pub mod compose;
+mod expr;
+pub mod pack;
+pub mod slots;
+mod text;
+
+pub use compose::{compose, is_module_name, ComposeError, ComposeErrorKind, Composed, Define, Includes, LineRun, NoIncludes, SourceLine};
+pub use expr::ExprError;
+pub use pack::{write_pack, Pack, PackError, PackModule, PackWriteError, Stamp, PACK_VERSION};
+pub use slots::slot_table_hash;
+pub use text::{fnv1a64, normalise, text_hash};
