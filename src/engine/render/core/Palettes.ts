@@ -66,7 +66,7 @@ export class Palettes implements DrawablePalettes {
   private freeLength = new Uint32Array(16);
   private freeCount = 0;
   /** The memory as floats, over the buffer it was made over. */
-  private floats = new Float32Array(0);
+  private floats: Float32Array = new Float32Array(0);
   /** Joints the block held at the last {@link locate}. */
   private held = 0;
   private copied = 0;
@@ -289,7 +289,7 @@ export class Palettes implements DrawablePalettes {
 }
 
 /** `values` in an array at least `length` long (twice as long as it was, at least). */
-function grown(values: Uint32Array, length: number): Uint32Array {
+function grown(values: Uint32Array, length: number): Uint32Array<ArrayBuffer> {
   const out = new Uint32Array(Math.max(length, values.length * 2));
   out.set(values);
   return out;
