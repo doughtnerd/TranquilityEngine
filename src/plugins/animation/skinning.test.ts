@@ -12,6 +12,7 @@ import type { SkinnedMeshSource } from "../../engine/render/skinning/skinData";
 import type { DrawableId, PaletteId, SkinHost, SkinnedDrawable } from "../../engine/render/feature";
 import type { Box6 } from "../../engine/render/skinning/skinBounds";
 import { SkinningSync, type SkinningMatrixSource } from "./runtime/features/skinning/sync";
+import { skinnedScene } from "./runtime/features/skinning/scene";
 
 const engines: Engine[] = [];
 afterEach(() => {
@@ -143,7 +144,7 @@ describe("SkinnedMeshRenderer sync (ADR 0370)", () => {
     const meshes = new Map([[body.mesh, [source("Body")]], [hat.mesh, [source("Hat")]]]);
     const rec = recordingDraws();
     const m = fakeMatrices();
-    const sync = new SkinningSync(rec.backend, m.source, (r) => meshes.get(r.mesh) ?? null);
+    const sync = new SkinningSync(rec.backend, skinnedScene(m.source), (r) => meshes.get(r.mesh) ?? null);
     m.pose(rig, palette3(4));
 
     sync.sync(w);
@@ -198,7 +199,7 @@ describe("SkinnedMeshRenderer sync (ADR 0370)", () => {
     r.node.transform!.position = new Vector3(2, 0, 0);
     let loaded: SkinnedMeshSource[] | null = null;
     const rec = recordingDraws();
-    const sync = new SkinningSync(rec.backend, fakeMatrices().source, () => loaded);
+    const sync = new SkinningSync(rec.backend, skinnedScene(fakeMatrices().source), () => loaded);
     sync.sync(w);
     expect(rec.draws).toHaveLength(0);
     expect(sync.loaded()).toBe(false);
@@ -214,7 +215,7 @@ describe("SkinnedMeshRenderer sync (ADR 0370)", () => {
     // A Skeleton without a pose yet: identities too; then its first pose replaces them.
     const rig = r.node.addComponent(Skeleton).node;
     const m = fakeMatrices();
-    const sync2 = new SkinningSync(rec.backend, m.source, () => loaded);
+    const sync2 = new SkinningSync(rec.backend, skinnedScene(m.source), () => loaded);
     sync2.sync(w);
     expect(rec.uploads.at(-1)?.label).toBe("skeleton Prop");
     expect(rec.uploads.at(-1)?.joints).toBe(3);
@@ -236,7 +237,7 @@ describe("SkinnedMeshRenderer sync (ADR 0370)", () => {
     r.boundsCenter = new Vector3(0, 1, 0);
     r.boundsSize = new Vector3(2, 2, 2);
     const rec = recordingDraws();
-    const sync = new SkinningSync(rec.backend, fakeMatrices().source, () => [source("B")]);
+    const sync = new SkinningSync(rec.backend, skinnedScene(fakeMatrices().source), () => [source("B")]);
     sync.sync(w);
     expect(rec.draws[0].bounds?.map((x) => Math.round(x * 1e6) / 1e6)).toEqual([0, 0, -1, 2, 2, 1]);
   });
@@ -247,7 +248,7 @@ describe("SkinnedMeshRenderer sync (ADR 0370)", () => {
     r.mesh = "asset:a.glb";
     const rec = recordingDraws();
     const models = new Map([["asset:a.glb", [source("A")]], ["asset:b.glb", [source("B1"), source("B2")]]]);
-    const sync = new SkinningSync(rec.backend, fakeMatrices().source, (x) => models.get(x.mesh) ?? null);
+    const sync = new SkinningSync(rec.backend, skinnedScene(fakeMatrices().source), (x) => models.get(x.mesh) ?? null);
     sync.sync(w);
     rec.draws[0].lostNow = true;
     sync.sync(w);

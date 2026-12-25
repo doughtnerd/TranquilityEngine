@@ -6,8 +6,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameObject, SceneManager, SkinnedMeshRenderer } from "../../../../../myco";
 import type { World } from "../../../../../engine/core/World";
-import type { DrawableId, PaletteId, RenderFeature, RenderFeatureFactory, RenderHost, SkinHost, SkinnedDrawable, SkinningBuiltinOptions } from "../../../../../engine/render/feature";
+import type { DrawableId, PaletteId, RenderFeature, RenderHost, SkinHost, SkinnedDrawable, SkinningBuiltinOptions } from "../../../../../engine/render/feature";
 import { createSkinningFeature } from "./renderFeature";
+import { SKINNED_SCENE } from "./scene";
 
 const engines: Engine[] = [];
 afterEach(() => {
@@ -72,7 +73,7 @@ function build(skin: SkinHost): RenderFeature {
       };
     },
   });
-  return (createSkinningFeature as RenderFeatureFactory)(host);
+  return createSkinningFeature(SKINNED_SCENE)(host);
 }
 
 const ctx = { view: null, viewInfo: null, ready: true };

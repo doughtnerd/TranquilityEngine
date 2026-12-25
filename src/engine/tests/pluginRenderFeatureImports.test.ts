@@ -135,7 +135,11 @@ describe("the Decals, Lines and Tilemaps render features use the render interfac
 // drawer is the engine's (`makeBuiltin("skinning")`), driven through the interface's `SkinHost`.
 describe("the skinning render feature uses the render interface only (ADR 0827 stage (a), A8)", () => {
   const skinningDir = fileURLToPath(new URL("../../plugins/animation/runtime/features/skinning/", import.meta.url));
-  const factory = async () => (await import("../../plugins/animation/runtime/features/skinning/renderFeature")).createSkinningFeature;
+  // The factory as the plugin's registration loads it: over the plugin's side of skinned drawing (`scene.ts`).
+  const factory = async () => {
+    const [m, s] = await Promise.all([import("../../plugins/animation/runtime/features/skinning/renderFeature"), import("../../plugins/animation/runtime/features/skinning/scene")]);
+    return m.createSkinningFeature(s.SKINNED_SCENE);
+  };
 
   it("no file of the skinning folder, tests included, imports Babylon or render/babylon", () => {
     const files = sources(skinningDir);

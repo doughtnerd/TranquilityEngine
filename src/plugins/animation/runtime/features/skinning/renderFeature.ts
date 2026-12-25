@@ -36,8 +36,7 @@ import { visibilityService } from "../../../../../engine/render/visibility/servi
 import { LOD_CULLED, type VisibilityResult } from "../../../../../engine/render/visibility/types";
 import { warmMeshKey } from "../../../../../engine/scene/warmRecording";
 import { warmSkinnedOf, type WarmContent } from "../../../../../engine/scene/warmUp";
-import { SkinnedMeshRenderer } from "../../components/SkinnedMeshRenderer";
-import { skinnedSourcesOf, SkinningSync } from "./sync";
+import { skinnedSourcesOf, SkinningSync, type SkinnedRenderer, type SkinnedScene } from "./sync";
 
 const NONE = NULL_HANDLE as DrawableId;
 
@@ -68,7 +67,7 @@ class SkinningFeature implements RenderFeature {
   /** Per model mesh of the renderer being placed: the levels some pass draws (bit i = level i). */
   private readonly masks: number[] = [];
   /** The first view's drawables per renderer (picking, framing, outlines), valid when `at` is `shownStamp`. */
-  private readonly shown = new Map<SkinnedMeshRenderer, Shown>();
+  private readonly shown = new Map<SkinnedRenderer, Shown>();
   private shownStamp = 0;
   private readonly drawing: ViewDrawing;
 
@@ -76,6 +75,8 @@ class SkinningFeature implements RenderFeature {
     private readonly skinning: SkinningSync,
     /** The drawer `skinning` draws with: a warm-up's draws are made by it too, so they are play's draws. */
     private readonly skin: SkinHost,
+    /** The Animation plugin's side: which components are SkinnedMeshRenderers. */
+    private readonly scene: SkinnedScene,
   ) {
     this.drawing = {
       owns: (d) => this.skinning.owns(d),
@@ -177,7 +178,7 @@ class SkinningFeature implements RenderFeature {
   }
 
   /** Adds `drawable` to what `r` shows in the first view this `prepareViews` (`stamp`). */
-  private show(r: SkinnedMeshRenderer, drawable: DrawableId, stamp: number): void {
+  private show(r: SkinnedRenderer, drawable: DrawableId, stamp: number): void {
     let own = this.shown.get(r);
     if (!own) this.shown.set(r, (own = { drawables: [], count: 0, at: stamp }));
     if (own.at !== stamp) {
@@ -189,7 +190,7 @@ class SkinningFeature implements RenderFeature {
   }
 
   release(c: Component): void {
-    if (c instanceof SkinnedMeshRenderer) {
+    if (this.scene.isRenderer(c)) {
       this.skinning.release(c);
       this.shown.delete(c);
     }
@@ -261,5 +262,10 @@ function anyResult(views: readonly FeatureView[]): boolean {
   return false;
 }
 
-/** @internal Builds the feature over the renderer's skinning drawer: matrices from the skeleton instances, meshes from the models. */
-export const createSkinningFeature: RenderFeatureFactory = defineRenderFeature((host) => host.makeBuiltin("skinning", { feature: (skin) => new SkinningFeature(new SkinningSync(skin), skin) }));
+/**
+ * @internal The feature's factory over `scene` (the plugin's renderers, skeletons and their matrices, `scene.ts`): it draws
+ * through the renderer's skinning drawer, meshes from the models.
+ */
+export function createSkinningFeature(scene: SkinnedScene): RenderFeatureFactory {
+  return defineRenderFeature((host) => host.makeBuiltin("skinning", { feature: (skin) => new SkinningFeature(new SkinningSync(skin, scene), skin, scene) }));
+}

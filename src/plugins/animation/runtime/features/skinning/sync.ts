@@ -15,7 +15,12 @@
 //   (`skinBounds.ts`), `fixed` takes `boundsCenter`/`boundsSize` around the renderer's node.
 // - Draws sit in the skeleton's model space, placed by the skeleton node's world matrix (glTF: a skinned mesh's own node
 //   transform is ignored; joints place it).
-import { Mat4 } from "../../../../../engine/core/math";
+//
+// The Animation plugin's side (its SkinnedMeshRenderers and Skeletons, and the skeleton instances' matrices) comes in as a
+// `SkinnedScene` (`scene.ts`): this module and the render feature import none of the plugin's runtime, which reaches the
+// audio plugin and its backend (ADR 0827 stage (a): a plugin's render feature reaches no backend through its imports).
+import type { Component } from "../../../../../engine/core/Component";
+import { Mat4, type Vector3 } from "../../../../../engine/core/math";
 import type { World } from "../../../../../engine/core/World";
 import { meshesIfLoaded, type ModelMesh } from "../../../../../engine/scene/models";
 import type { GameObject } from "../../../../../engine/core/GameObject";
@@ -23,9 +28,7 @@ import { morphedBox, morphReach, restBox, skinnedBox, transformBox, type Box6 } 
 import { jointsNeeded, skinnedSourceOf, usedJoints, type SkinnedMeshSource } from "../../../../../engine/render/skinning/skinData";
 import { paletteFor } from "../../../../../engine/render/skinning/skinKernel";
 import type { DrawableId, PaletteId, SkinHost, SkinnedDrawable } from "../../../../../engine/render/feature";
-import { Skeleton } from "../../components/Skeleton";
-import { SkinnedMeshRenderer } from "../../components/SkinnedMeshRenderer";
-import { skinningMatrices, skinningVersion } from "../../skeletonInstances";
+import type { LodMember } from "../../../../../engine/render/visibility/types";
 import { renderSpace } from "../../../../../engine/render/renderOrigin";
 
 /** @internal Where a skeleton's skinning matrices come from (row-major 3×4, 12 floats a bone, model × inverse bind). */
@@ -35,16 +38,39 @@ export interface SkinningMatrixSource {
   version(world: World, skeleton: GameObject): number;
 }
 
-/** @internal The model meshes a renderer draws skinned, or null while its model loads. */
-export type SkinnedMeshResolver = (renderer: SkinnedMeshRenderer) => readonly SkinnedMeshSource[] | null;
+/** @internal What the sync and the render feature read of a SkinnedMeshRenderer (the Animation plugin's component). */
+export interface SkinnedRenderer extends Component, LodMember {
+  readonly mesh: string;
+  readonly material: string;
+  readonly materials: readonly string[];
+  readonly receiveShadows: boolean;
+  /** The node whose Skeleton deforms it, when named. */
+  readonly skeleton: GameObject | null;
+  readonly morphWeights: readonly number[];
+  /** `bones` or `fixed`. */
+  readonly boundsMode: string;
+  readonly boundsCenter: Vector3;
+  readonly boundsSize: Vector3;
+}
 
-/** @internal The skeleton instances' matrices (T17's `skeletonInstances.ts`). */
-export const SKELETON_MATRICES: SkinningMatrixSource = { matrices: skinningMatrices, version: skinningVersion };
+/** @internal The Animation plugin's side of skinned drawing: its renderers and skeletons, and the skeletons' matrices. */
+export interface SkinnedScene {
+  /** The World's SkinnedMeshRenderers (the World's own list: read it, keep nothing). */
+  renderers(world: World): readonly SkinnedRenderer[];
+  /** Whether `c` is a SkinnedMeshRenderer. */
+  isRenderer(c: Component): c is SkinnedRenderer;
+  /** The node whose Skeleton deforms `r`: its `skeleton` field, else the nearest ancestor (or itself) with one; null for none. */
+  skeletonOf(r: SkinnedRenderer): GameObject | null;
+  readonly matrices: SkinningMatrixSource;
+}
+
+/** @internal The model meshes a renderer draws skinned, or null while its model loads. */
+export type SkinnedMeshResolver = (renderer: SkinnedRenderer) => readonly SkinnedMeshSource[] | null;
 
 const sources = new WeakMap<ModelMesh, SkinnedMeshSource>();
 
 /** The model meshes a renderer's sources were last made from, and those sources (asked once a frame per renderer). */
-const resolved = new WeakMap<SkinnedMeshRenderer, { meshes: readonly ModelMesh[]; sources: readonly SkinnedMeshSource[] }>();
+const resolved = new WeakMap<SkinnedRenderer, { meshes: readonly ModelMesh[]; sources: readonly SkinnedMeshSource[] }>();
 
 /** A model mesh's skinned source: one per model mesh, so every draw of it (a renderer's, a warm-up's) shares its tables. */
 function sourceOf(m: ModelMesh): SkinnedMeshSource {
@@ -131,7 +157,7 @@ interface DrawState {
 
 /** @internal One renderer as {@link SkinningSync.list} gives it (read-only; current as of the latest sync). */
 export interface SkinnedRendererState {
-  readonly renderer: SkinnedMeshRenderer;
+  readonly renderer: SkinnedRenderer;
   /** Its draws' level-0 drawables (empty until its model has loaded). */
   readonly drawables: readonly DrawableId[];
   /** Its model meshes with their levels (empty until its model has loaded). */
@@ -176,7 +202,7 @@ const NO_LEVELS: readonly LevelDraw[] = [];
 
 /** @internal Mirrors SkinnedMeshRenderers into `skin` (the renderer's skinning drawer). */
 export class SkinningSync {
-  private readonly entries = new Map<SkinnedMeshRenderer, Entry>();
+  private readonly entries = new Map<SkinnedRenderer, Entry>();
   /** The entries in the order they were made (what the per-frame walks index). */
   private readonly entryList: Entry[] = [];
   private readonly palettes = new Map<object, PaletteUse>();
@@ -188,7 +214,7 @@ export class SkinningSync {
 
   constructor(
     private readonly skin: SkinHost,
-    private readonly matrices: SkinningMatrixSource = SKELETON_MATRICES,
+    private readonly scene: SkinnedScene,
     private readonly resolve: SkinnedMeshResolver = modelSkinnedMeshes,
   ) {}
 
@@ -197,7 +223,7 @@ export class SkinningSync {
     const frame = ++this.frame;
     const palettes = this.paletteList;
     for (let i = 0; i < palettes.length; i++) palettes[i]!.want = 0;
-    const renderers = world._componentsOfType(SkinnedMeshRenderer);
+    const renderers = this.scene.renderers(world);
     for (let i = 0; i < renderers.length; i++) this.prepare(renderers[i]!, frame);
     for (let i = 0; i < palettes.length; i++) if (palettes[i]!.seenAt === frame) this.upload(world, palettes[i]!, frame);
     let dispatched = false;
@@ -210,7 +236,7 @@ export class SkinningSync {
   }
 
   /** A SkinnedMeshRenderer went: its draws and its share of the palette go. */
-  release(r: SkinnedMeshRenderer): void {
+  release(r: SkinnedRenderer): void {
     const e = this.entries.get(r);
     if (!e) return;
     this.disposeDraws(e);
@@ -220,7 +246,7 @@ export class SkinningSync {
   }
 
   /** Each renderer with its drawables, and whether it shows now. */
-  *renderers(): Iterable<{ renderer: SkinnedMeshRenderer; drawables: DrawableId[]; visible: boolean }> {
+  *renderers(): Iterable<{ renderer: SkinnedRenderer; drawables: DrawableId[]; visible: boolean }> {
     for (const e of this.entryList) yield { renderer: e.renderer, drawables: e.drawables.slice(), visible: e.shows };
   }
 
@@ -233,12 +259,12 @@ export class SkinningSync {
   }
 
   /** A renderer's model meshes with their levels (empty until its model has loaded). */
-  levelDraws(r: SkinnedMeshRenderer): readonly LevelDraw[] {
+  levelDraws(r: SkinnedRenderer): readonly LevelDraw[] {
     return this.entries.get(r)?.levels ?? NO_LEVELS;
   }
 
   /** The renderer drawing `drawable` at any level, or null. */
-  rendererOf(drawable: DrawableId): SkinnedMeshRenderer | null {
+  rendererOf(drawable: DrawableId): SkinnedRenderer | null {
     for (const [r, e] of this.entries) if (e.draws.some((d) => d.all.includes(drawable))) return r;
     return null;
   }
@@ -264,7 +290,7 @@ export class SkinningSync {
   // --- steps -----------------------------------------------------------------------------------------------
 
   /** Draws, palette, visibility, shadows and materials of one renderer. */
-  private prepare(r: SkinnedMeshRenderer, frame: number): void {
+  private prepare(r: SkinnedRenderer, frame: number): void {
     let e = this.entries.get(r);
     if (!e) {
       e = { renderer: r, sources: null, draws: [], drawables: [], levels: [], shows: false, palette: null, weights: [], placed: null, visible: false, fixed: [0, 0, 0, 0, 0, 0] };
@@ -284,7 +310,7 @@ export class SkinningSync {
       e.drawables = e.draws.map((d) => d.draw.drawable);
       e.levels = e.draws.map((d) => d.level);
     }
-    const skeleton = this.skeletonOf(r);
+    const skeleton = this.scene.skeletonOf(r);
     const key = skeleton ?? r;
     if (!e.palette || e.palette.key !== key) {
       this.releasePalette(e);
@@ -312,9 +338,9 @@ export class SkinningSync {
 
   /** Write a palette when its skeleton's matrices changed, or its draws read more joints than it holds. */
   private upload(world: World, p: PaletteUse, frame: number): void {
-    const version = p.skeleton ? this.matrices.version(world, p.skeleton) : 0;
+    const version = p.skeleton ? this.scene.matrices.version(world, p.skeleton) : 0;
     if (p.version === version && p.want <= p.joints) return;
-    const m = p.skeleton ? this.matrices.matrices(world, p.skeleton) : null;
+    const m = p.skeleton ? this.scene.matrices.matrices(world, p.skeleton) : null;
     const joints = Math.max(p.want, m ? Math.floor(m.length / 12) : 0, 1);
     const data = paletteFor(m, joints, p.padded);
     if (data !== m) p.padded = data;
@@ -326,7 +352,7 @@ export class SkinningSync {
   }
 
   /** Dispatch, place and bound a visible renderer's draws. Returns whether any dispatched. */
-  private update(world: World, r: SkinnedMeshRenderer, e: Entry): boolean {
+  private update(world: World, r: SkinnedRenderer, e: Entry): boolean {
     const p = e.palette!;
     const weights = r.morphWeights;
     const weightsChanged = !sameWeights(e.weights, weights);
@@ -367,7 +393,7 @@ export class SkinningSync {
   }
 
   /** `boundsCenter`/`boundsSize` around the renderer's node, in the skeleton's model space, into `out`. */
-  private fixedBox(world: World, r: SkinnedMeshRenderer, skeleton: GameObject | null, out: Box6): Box6 {
+  private fixedBox(world: World, r: SkinnedRenderer, skeleton: GameObject | null, out: Box6): Box6 {
     const c = r.boundsCenter;
     const s = r.boundsSize;
     const local = fixedLocal;
@@ -424,11 +450,6 @@ export class SkinningSync {
     }
     e.shows = false;
     e.placed = null;
-  }
-
-  /** The node whose Skeleton deforms `r`: its `skeleton` field, else the nearest ancestor (or itself) with one. */
-  private skeletonOf(r: SkinnedMeshRenderer): GameObject | null {
-    return r.skeleton ?? r.node.getComponentInParent(Skeleton)?.node ?? null;
   }
 
   private acquirePalette(key: object, skeleton: GameObject | null): PaletteUse {
