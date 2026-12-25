@@ -23,12 +23,12 @@ const MESH_ALL: u8 = 1;
 /// A drawable that is drawn: `live` and `visible`.
 pub const DRAWN: u16 = drawable_flags::LIVE | drawable_flags::VISIBLE;
 
-/// Capacities for `drawables` objects (each with a mesh of its own, and as many LOD groups), `views` views and `slots`
-/// visibility slots.
+/// Capacities for `drawables` objects (each with a mesh of its own, and as many LOD groups; twice as many meshes, for
+/// drawables made again), `views` views and `slots` visibility slots.
 pub fn capacities(drawables: u32, views: u32, slots: u32) -> Capacities {
     Capacities {
         drawables: drawables + 1,
-        meshes: drawables + 1,
+        meshes: 2 * drawables + 1,
         views,
         vis_slots: slots,
         log_rows: drawables + 1,
@@ -369,6 +369,25 @@ pub fn looking_z(eye: [f64; 3], aspect: f64) -> ([f32; 16], [f32; 24], Occlusion
             sy,
         },
     )
+}
+
+/// A fixed sequence of numbers in 0..1 (the Park-Miller generator the core's seeded tests use).
+pub struct Sequence(u64);
+
+impl Sequence {
+    pub fn new(seed: u64) -> Sequence {
+        Sequence(seed)
+    }
+
+    pub fn next(&mut self) -> f32 {
+        self.0 = self.0 * 16807 % 2147483647;
+        (self.0 as f64 / 2147483647.0) as f32
+    }
+
+    /// A number in `lo..hi`.
+    pub fn between(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.next()
+    }
 }
 
 fn add(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
