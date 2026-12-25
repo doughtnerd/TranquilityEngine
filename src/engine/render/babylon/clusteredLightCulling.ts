@@ -174,11 +174,11 @@ export function cullClusteredLights(container: ClusteredLightContainer): void {
 
   const core = new CoreLights(c);
   const take = offerCoreFeed(c._scene, core);
-  const dispose = c.dispose.bind(c);
-  c.dispose = (doNotRecurse?: boolean, disposeMaterialAndTextures?: boolean) => {
+  const dispose = c.dispose;
+  c.dispose = function (this: ContainerInternals, doNotRecurse?: boolean, disposeMaterialAndTextures?: boolean) {
     take();
     core.detach(null);
-    dispose(doNotRecurse, disposeMaterialAndTextures);
+    dispose?.call(this, doNotRecurse, disposeMaterialAndTextures);
   };
 
   c._updateLightData = function (this: ContainerInternals) {
