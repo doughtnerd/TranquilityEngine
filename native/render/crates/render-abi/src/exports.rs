@@ -3,7 +3,7 @@
 //! its views are stale is never written by hand.
 //!
 //! An export is listed here when `render-wasm` has it, or when a layout revision declares it ahead of the task that
-//! gives it a body (revision 6's `seam_texture_release`, task B20). `render-wasm`'s own documentation gives each
+//! gives it a body. `render-wasm`'s own documentation gives each
 //! export's class beside its body; the smoke test of the built module (`native/render/tests/smoke.test.mjs`) checks
 //! that the list and the module agree on which exports there are.
 //!
@@ -99,7 +99,7 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("seam_texture_import", Class::A2),
     // layout revision 6 (`api-and-models.md` sections 4.5 and 5.1): ends the core's hold on an import slot's texture;
     // A2, since dropping a wgpu texture can push onto wgpu's deferred-destroy list, which allocates. Declared here by
-    // task B1 (seam T1); `render-wasm`'s body is task B20's, and until it lands the module lacks the export
+    // task B1 (seam T1); `render-wasm`'s body (`seam.rs`) is seam T3's, and what is left of it task B20's
     export("seam_texture_release", Class::A2),
     // the write window (R55): never grows, so the host's views stay good across it
     export("frame_open", Class::A0),
