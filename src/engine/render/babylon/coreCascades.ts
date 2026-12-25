@@ -25,6 +25,17 @@
  * **A steady frame allocates nothing**, and walks neither the meshes nor the alpha textures: they are gone through when
  * the mesh rows' versions say a mesh row or a texture id changed, or the device did.
  *
+ * **Import slots** (layout revision 6, task B20). The map and every alpha texture get their slot from the host's table
+ * (`CoreHost.textureSlot`, `ImportSlots.ts`), asked again each frame with the `GPUTexture` Babylon holds then: that
+ * counts as the frame's use, so a texture the rows stop naming is released before the next frame, and one Babylon made
+ * again (a reload; the old `GPUTexture` destroyed) takes another slot in the same frame, before the seams. A material
+ * row's `alpha_slot` is that slot. The mesh rows (`coreMeshRows.ts`) write their own number for the texture there (an
+ * id: `alphaTexture(id)`), so this feed, in its `write`, after theirs and before `plan`, puts the slot in its place: in
+ * the rows the material log says were written this frame (all the written rows when the log overflowed), in every row
+ * naming an id whose slot changed, and, after a frame whose rows it did not see (a feed before it threw, a refused
+ * frame), in every row whose value or version is not what it last wrote. A texture without a slot is named by
+ * `NO_IMPORT`, so its frame is Babylon's.
+ *
  * **The fallback rule, decided in one place** ({@link CoreCascades.before}): seam 0 runs only when this feed wrote the
  * frame's rows for this engine frame and this generator, the core planned the frame (not refused, no list cut short),
  * every renderer's rows said what it draws (`CoreMeshRows.settled`: else the core's passes may list a caster as it
@@ -60,6 +71,7 @@ import {
   BATCH_FLAGS,
   CASCADE_FLAGS,
   CASCADE_VIEW,
+  MATERIAL,
   PASS,
   PASS_FLAGS,
   PASS_KIND_CASCADE,
@@ -71,6 +83,7 @@ import {
   STATUS_OK,
 } from "../core/abi";
 import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../core/CoreHost";
+import type { RowTableId } from "../core/CoreMemory";
 import type { CascadeFeed } from "../core/feeds";
 import { cascadeNormalBias } from "../lights/lightRules";
 import { meshBounds, transformAabb } from "../visibility/bounds";
@@ -86,13 +99,11 @@ import { shadowedSides } from "./shadowCulling";
 import { runSeam, sharedDeviceOf, type SeamHost } from "./sharedDevice";
 
 /**
- * The first import slot of the textures material rows name: id `n` is in slot `IMPORT_SLOT_ALPHA_FIRST + n - 1`. Layout
- * revision 6 took the constant out of the boundary (`api-and-models.md` section 4.5); task B20 gives each texture its
- * own slot and removes this.
+ * What a material row's `alpha_slot` holds while its texture has no import slot (not ready, a format the core can't
+ * read as Babylon does, no device yet): a slot no texture is ever imported into, so a frame that draws the material
+ * is not ready and Babylon's, as before revision 6. (0 would mean "no texture": the core would draw the cutout solid.)
  */
-const IMPORT_SLOT_ALPHA_FIRST = 64;
-/** The import slot the cascade map is in (the slots below `IMPORT_SLOT_ALPHA_FIRST` are for maps). */
-const MAP_SLOT = 0;
+const NO_IMPORT = 0xffffffff;
 /** Every layer a node can be on, and the editor's: a cascade pass culls by none. */
 const EVERY_LAYER = 0xffff;
 /**
@@ -220,8 +231,20 @@ export class CoreCascades implements CascadeFeed {
   /** The mesh rows' geometry version and the device the geometry was last synced for (`write`). */
   private geometryAt = -1;
   private geometryDevice = -1;
-  /** By import slot: the GPU texture imported there, and on which device. */
-  private readonly imported = new Map<number, { texture: unknown; device: number }>();
+  /** By texture id (the mesh rows' number): the value its material rows' `alpha_slot` holds (`NO_IMPORT`: no slot). */
+  private slotOfId = new Uint32Array(16);
+  /** By texture id: the `translations` count of the write in which its slot last changed. */
+  private changedAt = new Uint32Array(16);
+  /** Counts the writes that put slots in the material rows; whether an id's slot changed in this one. */
+  private translations = 0;
+  private slotsChanged = false;
+  /** By material row: the texture id the mesh rows wrote there, and the `alpha_slot` and `version` this feed left. */
+  private rowId = new Uint32Array(16);
+  private rowWrote = new Uint32Array(16);
+  private rowVersion = new Uint32Array(16);
+  /** A frame was prepared whose `write` did not run (or none has run with this host): every row is looked at again. */
+  private rescan = true;
+  private unwritten = false;
   /** The mesh rows' texture version and the device the alpha textures were listed for; the ids the rows name then. */
   private texturesAt = -1;
   private texturesDevice = -1;
@@ -336,6 +359,10 @@ export class CoreCascades implements CascadeFeed {
 
   prepare(host: CoreHost, capacities: FrameCapacities, settings: FrameInputs): void {
     if (host !== this.host) this.adopt(host);
+    // The frame before was prepared and never written (a feed threw, the frame was refused): rows the mesh rows wrote
+    // then were not given their slots, and the log that named them is gone.
+    if (this.unwritten) this.rescan = true;
+    this.unwritten = true;
     this.target = null;
     this.viewCount = this.passCount = 0;
     if (this.device === "none") this.ensureDevice(host);
@@ -382,8 +409,15 @@ export class CoreCascades implements CascadeFeed {
   write(host: CoreHost): void {
     const target = this.target;
     this.written = null;
+    this.unwritten = false;
+    const rows = this.source.meshRows();
+    // The material rows name slots, every frame, whatever else the frame draws (task B20).
+    if (rows && host === this.host) {
+      this.importTextures(host, rows);
+      this.slotRows(host);
+    }
     if (!target) return;
-    const meshes = this.source.meshRows()!;
+    const meshes = rows!;
     this.writeMarks(host, meshes);
     // What the core lacks on this device: the geometry of the rows made so far (this frame's included), gone through
     // only when a mesh row was made or freed (the rows' version), the device changed, or a row was refused room.
@@ -393,10 +427,10 @@ export class CoreCascades implements CascadeFeed {
       this.geometryAt = version;
       this.geometryDevice = this.deviceNumber;
     }
-    this.importTextures(host, meshes);
     const map = gpuTextureOf((target.frame.generator.getShadowMap() as unknown as { depthStencilTexture?: unknown } | null)?.depthStencilTexture);
-    if (!map || !this.importAt(host, MAP_SLOT, map)) return;
-    this.writeRows(host, target);
+    const mapSlot = map ? host.textureSlot(map) : 0;
+    if (mapSlot === 0) return;
+    this.writeRows(host, target, mapSlot);
     const w = this.record, decisions = target.frame.decisions;
     w.frame = this.source.engine.frameId;
     w.frameOf = target.frame;
@@ -479,8 +513,14 @@ export class CoreCascades implements CascadeFeed {
     this.device = "none";
     this.geometry.forget();
     this.geometryAt = this.geometryDevice = this.texturesAt = this.texturesDevice = -1;
-    this.imported.clear();
     this.namedTextures.length = 0;
+    // Another host's rows and slots: nothing this feed wrote is in them.
+    this.slotOfId.fill(0);
+    this.rowId.fill(0);
+    this.rowWrote.fill(0);
+    this.rowVersion.fill(0);
+    this.rescan = true;
+    this.unwritten = false;
     this.failedOn = 0;
     this.written = null;
     this.target = null;
@@ -694,27 +734,16 @@ export class CoreCascades implements CascadeFeed {
     );
   }
 
-  /** Imports `texture` into `slot` unless it is there on this device already. False when the core refused it. */
-  private importAt(host: CoreHost, slot: number, texture: unknown): boolean {
-    const had = this.imported.get(slot);
-    if (had && had.texture === texture && had.device === this.deviceNumber) return true;
-    if (host.importSeamTexture(slot, texture) !== STATUS_OK) {
-      this.imported.delete(slot);
-      return false;
-    }
-    this.imported.set(slot, { texture, device: this.deviceNumber });
-    return true;
-  }
-
   /**
-   * The alpha textures the material rows name, each into its slot. One the core can't read as Babylon does (block
-   * compressed, turned, not ready) is not imported: a frame that draws it is then not ready, and Babylon's.
+   * The alpha textures the material rows name, each given its slot (`CoreHost.textureSlot`, which imports it on its
+   * first use and counts the frame's use). One the core can't read as Babylon does (block compressed, turned, not
+   * ready), or any while the core has no device, has none: its rows name `NO_IMPORT`, so a frame that draws it is not
+   * ready, and Babylon's.
    *
    * The ids the rows name are listed again only when the rows named or let go of a texture (their version) or the
-   * device changed; an id let go has its slot forgotten here. Each frame goes through the ids named now (the rows give a
-   * freed id out again, so these are at most as many as the textures named at once): a texture still loading is
-   * imported when ready, and one whose GPU texture Babylon made again (a reload) is imported again. A texture imported
-   * already costs a comparison.
+   * device changed. Each frame goes through the ids named now (the rows give a freed id out again, so these are at most
+   * as many as the textures named at once): a texture still loading gets its slot when ready, and one whose GPU texture
+   * Babylon made again (a reload) another slot. A texture that has its slot costs an identity lookup in the table.
    */
   private importTextures(host: CoreHost, meshes: CoreMeshRows): void {
     const named = this.namedTextures;
@@ -723,22 +752,98 @@ export class CoreCascades implements CascadeFeed {
       this.texturesAt = version;
       this.texturesDevice = this.deviceNumber;
       named.length = 0;
-      for (let id = 1; id <= meshes.textureCount; id++) {
-        if (meshes.alphaTexture(id)) named.push(id);
-        else this.imported.delete(IMPORT_SLOT_ALPHA_FIRST + id - 1); // an id let go: its texture is not kept here
-      }
+      for (let id = 1; id <= meshes.textureCount; id++) if (meshes.alphaTexture(id)) named.push(id);
+      this.fitIds(meshes.textureCount + 1);
     }
+    const attached = this.device === "attached";
+    const translation = ++this.translations;
+    const slotOfId = this.slotOfId;
+    this.slotsChanged = false;
     for (let i = 0; i < named.length; i++) {
       const id = named[i]!;
-      const t = meshes.alphaTexture(id) as { isReady(): boolean; getInternalTexture(): unknown; uAng?: number; vAng?: number; wAng?: number } | null;
-      if (!t) continue;
-      const gpu = t.isReady() ? gpuTextureOf(t.getInternalTexture()) : null;
-      if (gpu && !COMPRESSED.test(gpu.format ?? "") && !t.uAng && !t.vAng && !t.wAng) this.importAt(host, IMPORT_SLOT_ALPHA_FIRST + id - 1, gpu);
+      const t = attached ? (meshes.alphaTexture(id) as { isReady(): boolean; getInternalTexture(): unknown; uAng?: number; vAng?: number; wAng?: number } | null) : null;
+      const gpu = t && t.isReady() ? gpuTextureOf(t.getInternalTexture()) : null;
+      const slot = gpu && !COMPRESSED.test(gpu.format ?? "") && !t!.uAng && !t!.vAng && !t!.wAng ? host.textureSlot(gpu) : 0;
+      const value = slot === 0 ? NO_IMPORT : slot;
+      if (slotOfId[id] !== value) {
+        slotOfId[id] = value;
+        this.changedAt[id] = translation;
+        this.slotsChanged = true;
+      }
     }
   }
 
+  /**
+   * Puts each material row's slot in its `alpha_slot` (the file's header, "Import slots"): in the rows the mesh rows
+   * wrote this frame, which hold their texture id, and in the rows naming an id whose slot changed. After every
+   * `textureSlot` call of the frame, since one may grow the memory. A row this feed wrote and nobody since keeps its
+   * value: a steady frame reads an empty log and writes nothing.
+   */
+  private slotRows(host: CoreHost): void {
+    const table = host.table(MATERIAL);
+    const alpha = table.alphaSlot, version = table.version, rows = alpha.length;
+    if (rows === 0) return;
+    this.fitRows(rows);
+    const { rowWrote, rowVersion } = this;
+    const log = host.memory.log(MATERIAL.id as RowTableId);
+    const logged = log.length > 0 ? log[0]! : 0;
+    if (this.rescan) {
+      // Rows written while this feed did not look: any whose value or version is not what it left holds an id.
+      this.rescan = false;
+      for (let r = 1; r < rows; r++) if (alpha[r] !== rowWrote[r] || version[r] !== rowVersion[r]) this.readRow(r, alpha, version);
+    } else if (logged > host.memory.logRows) {
+      // The log overflowed (the writer only counted past it): the rows written this frame are those marked dirty.
+      const dirty = table.dirty;
+      for (let r = 1; r < rows; r++) if (dirty[r] !== 0) this.readRow(r, alpha, version);
+    } else {
+      for (let i = 1; i <= logged; i++) {
+        const r = log[i]!;
+        if (r > 0 && r < rows) this.readRow(r, alpha, version);
+      }
+    }
+    if (!this.slotsChanged) return;
+    const { rowId, changedAt } = this, translation = this.translations;
+    for (let r = 1; r < rows; r++) {
+      const id = rowId[r]!;
+      if (id !== 0 && id < changedAt.length && changedAt[id] === translation) this.writeRow(r, alpha, version);
+    }
+  }
+
+  /** Row `r` was written by the mesh rows: it holds their texture id, which it is to name by slot. */
+  private readRow(r: number, alpha: Uint32Array, version: Uint32Array): void {
+    this.rowId[r] = alpha[r]!;
+    this.writeRow(r, alpha, version);
+  }
+
+  private writeRow(r: number, alpha: Uint32Array, version: Uint32Array): void {
+    const id = this.rowId[r]!;
+    const value = id === 0 ? 0 : id < this.slotOfId.length && this.slotOfId[id] !== 0 ? this.slotOfId[id]! : NO_IMPORT;
+    alpha[r] = value;
+    this.rowWrote[r] = value;
+    this.rowVersion[r] = version[r]!;
+  }
+
+  /** The by-id arrays hold ids below `ids` (grown by doubling: an allocation only when more ids are named). */
+  private fitIds(ids: number): void {
+    if (ids <= this.slotOfId.length) return;
+    let size = this.slotOfId.length;
+    while (size < ids) size *= 2;
+    this.slotOfId = grown(this.slotOfId, size);
+    this.changedAt = grown(this.changedAt, size);
+  }
+
+  /** The by-row arrays hold the material table's rows (grown with the table). */
+  private fitRows(rows: number): void {
+    if (rows <= this.rowId.length) return;
+    let size = this.rowId.length;
+    while (size < rows) size *= 2;
+    this.rowId = grown(this.rowId, size);
+    this.rowWrote = grown(this.rowWrote, size);
+    this.rowVersion = grown(this.rowVersion, size);
+  }
+
   /** The frame's cascade view rows and pass rows. */
-  private writeRows(host: CoreHost, target: CascadeTarget): void {
+  private writeRows(host: CoreHost, target: CascadeTarget, mapSlot: number): void {
     const { frame, request, camera } = target;
     const generator = frame.generator as unknown as {
       bias: number;
@@ -777,7 +882,7 @@ export class CoreCascades implements CascadeFeed {
       views.planeCount[row] = tested.length;
       views.flags[row] = flags;
       views.mapSize[row] = request.mapSize;
-      views.textureSlot[row] = MAP_SLOT;
+      views.textureSlot[row] = mapSlot;
       views.viewProjection.set(transform, row * 16);
       for (let i = 0; i < 16; i++) {
         const p = tested[i];
@@ -817,4 +922,11 @@ export class CoreCascades implements CascadeFeed {
       passes.keyHash[row] = passHashes[at]!;
     }
   }
+}
+
+/** `from`'s values in a new array of `size` (the rest 0). */
+function grown(from: Uint32Array, size: number): Uint32Array<ArrayBuffer> {
+  const to = new Uint32Array(size);
+  to.set(from);
+  return to;
 }

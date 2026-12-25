@@ -7,10 +7,11 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Graphics } from "../../index";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
-import { BATCH, BATCH_FLAGS, SEAM_CASCADES_AFTER, SEAM_CASCADES_BEFORE, STATUS_DEVICE, STATUS_OK } from "../core/abi";
+import { BATCH, BATCH_FLAGS, CASCADE_VIEW, MATERIAL, SEAM_CASCADES_AFTER, SEAM_CASCADES_BEFORE, STATUS_DEVICE, STATUS_OK } from "../core/abi";
 import { allocationsIn } from "../../tests/allocationProfile";
 import { CoreHost } from "../core/CoreHost";
 import type { CoreFeed } from "../core/feeds";
+import { ImportSlots } from "../core/ImportSlots";
 import { CoreCascades } from "./coreCascades";
 import { coreCascadeSeamsOf, coreFeedsOf, offerCascadeFeed, offerCoreFeed } from "./coreFeeds";
 import { drawKey, MeshBatches, type DrawKey } from "./meshBatches";
@@ -73,7 +74,11 @@ describe("the render core's cascade seams in an engine that shares its device (t
    * answers every seam Ok; the engine counts its flushes. One cascade, its still casters drawn again (`still`), so the
    * frame has a still pass and a moving pass. Returns a frame's run: what it flushed and which seams the core ran.
    */
-  const rig = async (thin: { key: DrawKey; row: number; listed: () => number } | null = null, written: readonly ("all" | "still" | "nothing")[] = ["still"]) => {
+  const rig = async (
+    thin: { key: DrawKey; row: number; listed: () => number } | null = null,
+    written: readonly ("all" | "still" | "nothing")[] = ["still"],
+    alpha: { count: number; texture: (id: number) => unknown } = { count: 2, texture: () => null },
+  ) => {
     // Everything the feed calls each frame answers with objects made once: a steady frame's allocations are the feed's.
     const engine = { frameId: 0, useReverseDepthBuffer: false, flushes: 0, flushFramebuffer: () => void engine.flushes++, onDisposeObservable: { addOnce() {} } };
     bindSharedDevice(engine, { state: "ready", grant: null, provide: async () => Promise.reject(new Error("unused")), attachCore: async () => STATUS_OK, onStateChange: () => () => {}, dispose() {} });
@@ -113,7 +118,7 @@ describe("the render core's cascade seams in an engine that shares its device (t
       fading: 0,
       batchCount: 1,
       settled: true,
-      textureCount: 2, // two ids named, neither texture there now
+      textureCount: alpha.count, // ids named; unless a test says otherwise, two, neither texture there now
 
       textureVersion: 0,
       geometryVersion: 0,
@@ -122,9 +127,9 @@ describe("the render core's cascade seams in an engine that shares its device (t
         this.walks.geometry++;
         return [];
       },
-      alphaTexture(): null {
+      alphaTexture(id: number): unknown {
         this.walks.textures++;
-        return null;
+        return alpha.texture(id);
       },
       batchKey: (row: number) => (thin && row === thin.row ? thin.key : null),
     };
@@ -154,15 +159,33 @@ describe("the render core's cascade seams in an engine that shares its device (t
     const leaves: number[] = [];
     let ran = 0;
     /** What the core answers a seam (Ok unless a test says otherwise). */
-    const answers = { status: (_seam: number): number => STATUS_OK, laterFeedThrew: false };
+    const answers = { status: (_seam: number): number => STATUS_OK, laterFeedThrew: false, refused: false };
     const streams = { columns: { instWorld: new Float32Array(16 * 64) } };
+    /**
+     * The host's import slots (task B20), the real table over a core that answers Ok and keeps what it was asked, in
+     * order with the seams (`calls`): `import <slot>`, `release <slot>`, `seam <n>`.
+     */
+    const calls: string[] = [];
+    const record = { on: false };
+    const slots = new ImportSlots({
+      call: {
+        seam_texture_import: (slot: number) => (record.on && calls.push(`import ${slot}`), STATUS_OK),
+        seam_texture_release: (slot: number) => (record.on && calls.push(`release ${slot}`), STATUS_OK),
+      },
+    } as never);
+    /** The material table's log of rows written this frame (the core empties it at `plan`), and its length. */
+    const log = new Uint32Array(17);
+    const memory = { log: () => log, logRows: 16 };
     const host = {
       sent: { ranges: 4096, instances: 4096 },
+      memory,
       table: (id: number) => tables.get(id) ?? tables.set(id, columns()).get(id)!,
-      importSeamTexture: () => STATUS_OK,
+      textureSlot: (texture: unknown) => slots.acquire(texture),
+      useTextureSlot: (slot: number) => slots.use(slot),
       executeSeam: (seam: number, leave = 0) => {
         seams[ran] = seam;
         leaves[ran++] = leave;
+        if (record.on) calls.push(`seam ${seam}`);
         return answers.status(seam);
       },
       batchRanges: () => ranges,
@@ -182,7 +205,16 @@ describe("the render core's cascade seams in an engine that shares its device (t
       cache.coreDrew.mockClear();
       const settings = { cascadeCount: 0, passCount: 1 }; // pass row 0 is the casters pass
       feed.prepare(host as never, capacities as never, settings as never);
+      slots.beforeFrame(); // `CoreHost.beginFrame`, between the feeds' prepare and write
+      if (answers.refused) {
+        // The frame is refused at `frame_begin`: no feed writes; `plan` empties the logs.
+        log[0] = 0;
+        return null;
+      }
       feed.write(host as never);
+      // `plan` read the log and the dirty bytes
+      log[0] = 0;
+      host.table(MATERIAL as never).dirty!.fill(0);
       const summary = { refused: false, rangeCount: list.length, instanceCount: 0 };
       feed.apply(host as never, summary as never);
       // A feed after this one threw in its `apply`: the host marks the frame's summary refused (`CoreHost.frame`).
@@ -229,7 +261,18 @@ describe("the render core's cascade seams in an engine that shares its device (t
       cache.redraw.mockClear();
       return run(ranges, late, second);
     };
-    return Object.assign(step, { meshRows, answers, cache });
+    /** What the mesh rows write in material row `row` this frame: texture id `id`, a new version, the row logged. */
+    const material = (row: number, id: number) => {
+      const t = host.table(MATERIAL as never);
+      t.alphaSlot![row] = id;
+      t.version![row] = (t.version![row] ?? 0) + 1;
+      t.dirty![row] = 1;
+      if (log[0]! < memory.logRows) log[1 + log[0]!] = row;
+      log[0]!++;
+    };
+    const rows = () => host.table(MATERIAL as never);
+    const mapSlot = () => host.table(CASCADE_VIEW as never).textureSlot![0]!;
+    return Object.assign(step, { meshRows, answers, cache, slots, calls, record, material, rows, mapSlot, log });
   };
 
   it("runs the core's movers once a frame with two cascaded lights, whichever light's task comes first", async () => {
@@ -301,6 +344,136 @@ describe("the render core's cascade seams in an engine that shares its device (t
     expect(run.meshRows.walks.textures).toBe(walks.textures + run.meshRows.textureCount);
     scene.dispose();
     engine.dispose();
+  });
+
+  /** An alpha texture as Babylon holds one: ready or not, its GPU texture (`_hardwareTexture.underlyingResource`). */
+  const alphaTexture = (format = "rgba8unorm") => {
+    // Babylon's internal texture is one object, its hardware texture replaced on a reload: made once here too.
+    const hardware = { underlyingResource: { format } as object };
+    const internal = { _hardwareTexture: hardware };
+    const t = {
+      ready: true,
+      get gpu(): object {
+        return hardware.underlyingResource;
+      },
+      set gpu(to: object) {
+        hardware.underlyingResource = to;
+      },
+      isReady: () => t.ready,
+      getInternalTexture: () => internal,
+    };
+    return t;
+  };
+
+  it("names each alpha texture and the map by the import slot the host's table gives it (task B20)", async () => {
+    const a = alphaTexture(), b = alphaTexture(), packed = alphaTexture("bc7-rgba-unorm");
+    b.ready = false;
+    const textures: (ReturnType<typeof alphaTexture> | null)[] = [null, a, b, packed];
+    const run = await rig(null, ["still"], { count: 3, texture: (id) => textures[id] ?? null });
+    const still = [{ pass: 1, count: 3 }];
+    run.record.on = true;
+    // The mesh rows write their texture ids: row 5 names a, row 6 b (loading), row 7 a compressed one, row 8 none.
+    run.material(5, 1);
+    run.material(6, 2);
+    run.material(7, 3);
+    run.material(8, 0);
+    expect(run(still)).toMatchObject({ drew: true });
+    const alpha = () => [5, 6, 7, 8].map((r) => run.rows().alphaSlot![r]);
+    const slotA = run.rows().alphaSlot![5]!;
+    expect(run.slots.texture(slotA)).toBe(a.gpu);
+    expect(alpha()).toEqual([slotA, 0xffffffff, 0xffffffff, 0]); // no slot: named by one no texture is in
+    expect(run.slots.texture(run.mapSlot())).toEqual({ format: "depth32float" }); // the map's own slot
+    expect(run.mapSlot()).not.toBe(0);
+    expect(run.mapSlot()).not.toBe(slotA);
+    expect(run.calls).toEqual([`import ${slotA}`, `import ${run.mapSlot()}`, `seam ${SEAM_CASCADES_BEFORE}`]);
+    // b is ready: its row is given its slot with no write of the mesh rows; a steady frame imports nothing more.
+    b.ready = true;
+    run.calls.length = 0;
+    run(still);
+    const slotB = run.rows().alphaSlot![6]!;
+    expect(run.slots.texture(slotB)).toBe(b.gpu);
+    expect(run.calls).toEqual([`import ${slotB}`, `seam ${SEAM_CASCADES_BEFORE}`]);
+    run.calls.length = 0;
+    run(still);
+    expect(run.calls).toEqual([`seam ${SEAM_CASCADES_BEFORE}`]);
+    expect(alpha()).toEqual([slotA, slotB, 0xffffffff, 0]);
+  });
+
+  it("gives a texture Babylon made again another slot before the frame's seams, and releases the old one only after them", async () => {
+    const a = alphaTexture();
+    const run = await rig(null, ["still"], { count: 1, texture: (id) => (id === 1 ? a : null) });
+    const still = [{ pass: 1, count: 3 }];
+    run.material(5, 1);
+    run(still);
+    const old = run.rows().alphaSlot![5]!;
+    const destroyed = a.gpu;
+    // A reload: Babylon destroys the GPU texture and makes another. The core still holds the old one in its slot.
+    a.gpu = { format: "rgba8unorm" };
+    run.record.on = true;
+    run(still);
+    const now = run.rows().alphaSlot![5]!;
+    expect(now).not.toBe(old);
+    expect(run.slots.texture(now)).toBe(a.gpu);
+    // The row names the new slot before the seam runs, and the old slot is not released inside the frame.
+    expect(run.calls).toEqual([`import ${now}`, `seam ${SEAM_CASCADES_BEFORE}`]);
+    expect(run.slots.texture(old)).toBe(destroyed);
+    // The next frame's `beforeFrame`, before its seams, releases it: nothing named it in the frame before.
+    run.calls.length = 0;
+    run(still);
+    expect(run.calls).toEqual([`release ${old}`, `seam ${SEAM_CASCADES_BEFORE}`]);
+    expect(run.slots.texture(old)).toBeNull();
+    // A reload that is not ready yet: the row names no slot (Babylon draws that frame), and the core never draws with
+    // the destroyed texture; the old slot goes at the next frame.
+    a.ready = false;
+    a.gpu = { format: "rgba8unorm" };
+    run.calls.length = 0;
+    run(still);
+    expect(run.rows().alphaSlot![5]).toBe(0xffffffff);
+    run(still);
+    expect(run.calls).toEqual([`seam ${SEAM_CASCADES_BEFORE}`, `release ${now}`, `seam ${SEAM_CASCADES_BEFORE}`]);
+  });
+
+  it("gives the rows their slots after a frame it did not write, and when the material log overflowed", async () => {
+    const a = alphaTexture();
+    const ID = 3; // the mesh rows' number for a, unlike any slot here
+    const run = await rig(null, ["still"], { count: 3, texture: (id) => (id === ID ? a : null) });
+    const still = [{ pass: 1, count: 3 }];
+    run.material(5, ID);
+    run(still);
+    expect(run.slots.texture(run.rows().alphaSlot![5]!)).toBe(a.gpu);
+    // A refused frame: the mesh rows wrote row 9 and row 5 again (their id) and the log was emptied unread.
+    run.answers.refused = true;
+    run.material(9, ID);
+    run.material(5, ID);
+    run(still);
+    run.answers.refused = false;
+    expect([run.rows().alphaSlot![5], run.rows().alphaSlot![9]]).toEqual([ID, ID]);
+    // The next frame gives them their slot. (No row named a's slot in the refused frame: the table released it before
+    // this frame and imports a again, maybe into another slot.)
+    run(still);
+    const slot = run.rows().alphaSlot![5]!;
+    expect(run.slots.texture(slot)).toBe(a.gpu);
+    expect(run.rows().alphaSlot![9]).toBe(slot);
+    // More rows written in one frame than the log holds: the dirty bytes say which.
+    const table = run.rows();
+    for (let r = 20; r < 40; r++) run.material(r, ID);
+    run.material(41, 0);
+    run(still);
+    for (let r = 20; r < 40; r++) expect(table.alphaSlot![r]).toBe(slot);
+    expect(table.alphaSlot![41]).toBe(0);
+  });
+
+  it("allocates nothing in a steady frame whose rows name alpha textures", async () => {
+    const textures = [null, alphaTexture(), alphaTexture()];
+    const run = await rig(null, ["still"], { count: 2, texture: (id) => textures[id] ?? null });
+    const frame = [{ pass: 1, count: 3 }, { pass: 2, count: 1 }];
+    run.material(5, 1);
+    run.material(6, 2);
+    for (let f = 0; f < 8; f++) run(frame);
+    const allocated = await allocationsIn(/render\/(babylon\/coreCascades|core\/ImportSlots)\.ts/, () => {
+      for (let f = 0; f < 400; f++) run(frame);
+    }, { tries: 20 });
+    expect(allocated).toEqual([]);
   });
 
   it("runs seam 1, and flushes Babylon's encoders for it, only in a frame whose core lists a moving caster", async () => {

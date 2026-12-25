@@ -16,6 +16,7 @@
 //!
 //! The files:
 //! - `pool.rs`: the objects behind the interface's ids.
+//! - `slots.rs`: which texture each import slot holds, sized from `Capacities.import_slots` (task B20).
 //! - `checks.rs`: what is refused before wgpu sees it, because wgpu or the browser would panic or throw.
 //! - `backend.rs` (wasm32): [`WgpuDevice`] on wgpu.
 //! - `web.rs` (wasm32): [`web::attach`], the only code that touches the page's `navigator.gpu`.
@@ -25,6 +26,10 @@
 mod checks;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod pool;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod slots;
+
+pub use slots::DEFAULT_IMPORT_SLOTS;
 
 #[cfg(target_arch = "wasm32")]
 mod backend;
