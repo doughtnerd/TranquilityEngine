@@ -18,6 +18,12 @@
 //! **A new device.** Every buffer is the device's that made it. When a commit or a seam is handed another device
 //! ([`Geometry::attach`]) each mesh is as it was before its commit, without its bytes: the host allocates and
 //! commits its meshes again, as it did for the first device.
+//!
+//! **A commit with no device** ([`Geometry::unstage`], task C8b): the bytes are given back, not kept for a device
+//! that may never come. The queries have taken their copy by then (`mesh_commit` copies a mesh marked for picking
+//! first), and no caller counts on staged bytes: the cascades' upload commits only once the core has its device, and
+//! after a lost device it allocates and commits every mesh again for the next (`babylon/casterGeometry.ts`). A
+//! commit with a device after that finds nothing to send, as for a mesh never allocated.
 
 use alloc::vec::Vec;
 
@@ -173,6 +179,19 @@ impl Geometry {
         true
     }
 
+    /// `mesh_commit` with no device: gives back the room `mesh_alloc` made for `mesh`. False when nothing was
+    /// allocated for the handle. The row has no geometry after it until the host allocates and commits again.
+    pub fn unstage(&mut self, mesh: u32) -> bool {
+        let Some(entry) = self.entries.get_mut(index_of(mesh) as usize) else {
+            return false;
+        };
+        if entry.handle != mesh || entry.staged.is_empty() {
+            return false;
+        }
+        entry.staged = Vec::new();
+        true
+    }
+
     /// The committed geometry of mesh row `row`, if it is the one of `handle`.
     pub fn get(&self, row: u32, handle: u32) -> Option<Mesh> {
         let entry = self.entries.get(row as usize)?;
@@ -198,5 +217,87 @@ impl Geometry {
             entry.index = BufferId::NULL;
             entry.old = [BufferId::NULL; 2];
         }
+    }
+}
+
+impl super::PassesState {
+    /// `mesh_commit` with no device (class A2): gives back the room `mesh_alloc` made for `mesh`
+    /// ([`Geometry::unstage`]). Returns whether there was any.
+    pub fn mesh_unstage(&mut self, mesh: u32) -> bool {
+        self.geometry.unstage(mesh)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Geometry;
+    use render_abi::tables::mesh_vertex_layout::POSITION;
+    use render_null::{MadeKind, NullDevice};
+
+    use crate::scene::handles::handle;
+
+    /// A mesh of one triangle: 36 vertex bytes and three 32-bit indices.
+    const VERTEX_BYTES: u32 = 36;
+    const INDEX_BYTES: u32 = 12;
+
+    fn stage(geometry: &mut Geometry, mesh: u32) {
+        let at = geometry.alloc(mesh, VERTEX_BYTES, INDEX_BYTES, u32::from(POSITION));
+        assert!(!at.is_null());
+    }
+
+    #[test]
+    fn a_commit_with_no_device_leaves_nothing_staged() {
+        let mut geometry = Geometry::default();
+        let mesh = handle(3, 1);
+        stage(&mut geometry, mesh);
+        assert!(geometry.unstage(mesh));
+        assert!(geometry.entries[3].staged.is_empty());
+        assert_eq!(
+            geometry.entries[3].staged.capacity(),
+            0,
+            "the room is given back, not kept"
+        );
+        // nothing is left to give back, nor to send to a device that comes later
+        assert!(!geometry.unstage(mesh));
+        let mut device = NullDevice::new();
+        assert!(!geometry.commit(&mut device, mesh));
+        assert!(device.log().writes.is_empty());
+        assert_eq!(device.log().made_of(MadeKind::Buffer).count(), 0);
+        assert!(geometry.get(3, mesh).is_none());
+    }
+
+    #[test]
+    fn unstaging_leaves_other_handles_and_rows_alone() {
+        let mut geometry = Geometry::default();
+        let (a, b) = (handle(1, 1), handle(2, 1));
+        stage(&mut geometry, a);
+        stage(&mut geometry, b);
+        // another generation of the row, and a row never allocated: nothing to give back
+        assert!(!geometry.unstage(handle(1, 2)));
+        assert!(!geometry.unstage(handle(9, 1)));
+        assert!(geometry.unstage(a));
+        let mut device = NullDevice::new();
+        assert!(!geometry.commit(&mut device, a));
+        assert!(geometry.commit(&mut device, b));
+        let sizes: alloc::vec::Vec<u64> = device
+            .log()
+            .writes
+            .iter()
+            .map(|write| write.bytes)
+            .collect();
+        assert_eq!(sizes, [u64::from(VERTEX_BYTES), u64::from(INDEX_BYTES)]);
+        assert!(geometry.get(2, b).is_some());
+    }
+
+    #[test]
+    fn a_mesh_allocated_again_after_an_unstage_commits() {
+        let mut geometry = Geometry::default();
+        let mesh = handle(4, 1);
+        stage(&mut geometry, mesh);
+        assert!(geometry.unstage(mesh));
+        stage(&mut geometry, mesh);
+        let mut device = NullDevice::new();
+        assert!(geometry.commit(&mut device, mesh));
+        assert_eq!(device.log().made_of(MadeKind::Buffer).count(), 2);
     }
 }

@@ -506,7 +506,8 @@ pub extern "C" fn mesh_alloc(mesh: u32, vertex_bytes: u32, index_bytes: u32, lay
     })
 }
 
-/// `mesh_commit(mesh)` (A2): uploads a mesh's bytes. Does nothing without a device.
+/// `mesh_commit(mesh)` (A2): uploads a mesh's bytes. Without a device it gives their room back (C8b): a mesh kept
+/// for picking has its copy by then, and the host allocates again for a device that comes later.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn mesh_commit(mesh: u32) {
     with((), |i| {
@@ -514,6 +515,8 @@ pub extern "C" fn mesh_commit(mesh: u32) {
         exports::queries::mesh_committing(i, mesh);
         if let Some(device) = i.device.device_mut() {
             passes::mesh_commit(&mut i.core.passes, device, mesh);
+        } else {
+            i.core.passes.mesh_unstage(mesh);
         }
     });
 }
