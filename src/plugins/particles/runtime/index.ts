@@ -34,6 +34,6 @@ export const particlesRuntimePlugin: RuntimePlugin = {
     context.registerComponents([ParticleSystem]);
     // Its phase keeps today's order (after content and lighting, before probes); no `after` is needed
     // while it's the phase's only feature.
-    context.registerRenderFeature({ spec: PARTICLES_SPEC, load: () => import("./particlesFeature").then((m) => m.createParticlesFeature) });
+    context.registerRenderFeature({ spec: PARTICLES_SPEC, builtins: ["particles"], load: () => import("./particlesFeature").then((m) => m.createParticlesFeature) });
   },
 };
