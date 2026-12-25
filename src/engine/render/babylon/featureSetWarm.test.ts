@@ -59,6 +59,8 @@ describe("a lazy feature's warm path and its declared built-in drawers (ADR 0154
   }
 
   /** Whether `key`'s drawer is loaded, asked as a feature that declares it would: `makeBuiltin` throws while it isn't. */
+  // The keys used below are drawers whose own plugin features are lazy (water, probe volumes): `loadPluginFeatures` loads an
+  // eager feature's drawers (sprites, particles, meshes) at once, which would hide what the warm path does.
   function drawerLoaded(key: BuiltinFeatureKey): boolean {
     let loaded = true;
     const factory = defineRenderFeature<RenderFeatureFactory>((h) => {
@@ -78,8 +80,8 @@ describe("a lazy feature's warm path and its declared built-in drawers (ADR 0154
   it("leaves the declared drawer unloaded when the warm factory is the backend's own (the light path)", async () => {
     let ran = false;
     const light: BabylonWarmFactory = () => ((ran = true), { warm: () => [] });
-    await warmed("warm.light", "sprites", light, () => ran);
-    expect(drawerLoaded("sprites")).toBe(false);
+    await warmed("warm.light", "water", light, () => ran);
+    expect(drawerLoaded("water")).toBe(false);
   });
 
   it("loads the declared drawer when the warm factory is written against the render interface", async () => {
@@ -87,11 +89,11 @@ describe("a lazy feature's warm path and its declared built-in drawers (ADR 0154
     let built: RenderFeature | null = null;
     const neutral = defineRenderFeature<RenderWarmFactory>((h) => {
       ran = true;
-      built = h.makeBuiltin("particles", {} as never); // the drawer is there to build with: it loaded first
+      built = h.makeBuiltin("probeVolumes", {} as never); // the drawer is there to build with: it loaded first
       return { warm: () => [] };
     });
-    await warmed("warm.neutral", "particles", neutral, () => ran);
+    await warmed("warm.neutral", "probeVolumes", neutral, () => ran);
     expect(built).not.toBeNull();
-    expect(drawerLoaded("particles")).toBe(true);
+    expect(drawerLoaded("probeVolumes")).toBe(true);
   });
 });

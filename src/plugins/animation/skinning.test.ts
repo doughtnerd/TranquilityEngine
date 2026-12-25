@@ -9,10 +9,10 @@ import type { World } from "../../engine/core/World";
 import type { ModelMesh } from "../../engine/scene/models";
 import { _registeredRenderFeatures } from "../../engine/render/renderFeatures";
 import type { SkinnedMeshSource } from "../../engine/render/skinning/skinData";
-import type { SkinPalette } from "../../engine/render/skinning/skinRuns";
-import type { SkinnedDraw, SkinnedDraws } from "../../engine/render/skinning/skinnedDraws";
+import type { DrawableId, PaletteId, SkinHost, SkinnedDrawable } from "../../engine/render/feature";
 import type { Box6 } from "../../engine/render/skinning/skinBounds";
 import { SkinningSync, type SkinningMatrixSource } from "./runtime/features/skinning/sync";
+import { skinnedScene } from "./runtime/features/skinning/scene";
 
 const engines: Engine[] = [];
 afterEach(() => {
@@ -33,9 +33,11 @@ function source(name: string): SkinnedMeshSource {
   return { model, geometry: { positions, normals: null, tangents: null, skin: { influences: 4, joints: [0, 0, 0, 0, 2, 0, 0, 0], weights: [1, 0, 0, 0, 1, 0, 0, 0] }, morphTargets: [{ name: "m", positions: new Float32Array([0, 1, 0, 0, 0, 0]), normals: null }] } };
 }
 
-interface FakeDraw extends SkinnedDraw<string> {
+interface FakeDraw extends SkinnedDrawable {
+  /** The name it was made with. */
+  name: string;
   log: string[];
-  palette: SkinPalette | null;
+  palette: PaletteId | null;
   bounds: Box6 | null;
   placed: number[] | null;
   enabled: boolean;
@@ -49,17 +51,28 @@ function recordingDraws() {
   const draws: FakeDraw[] = [];
   const palettes: { label: string; disposed: boolean }[] = [];
   let ends = 0;
-  const backend: SkinnedDraws<string> = {
-    executor: "js",
+  // Palettes and drawables are handles: their index in `palettes` and `draws`, plus one.
+  const backend: SkinHost = {
     palette(label) {
-      const rec = { label, disposed: false };
-      palettes.push(rec);
-      return { upload: (data) => uploads.push({ label, joints: data.length / 12, data }), dispose: () => (rec.disposed = true) };
+      palettes.push({ label, disposed: false });
+      return palettes.length as PaletteId;
+    },
+    writePalette: (p, data) => void uploads.push({ label: palettes[p - 1]!.label, joints: data.length / 12, data }),
+    freePalette: (p) => void (palettes[p - 1]!.disposed = true),
+    drawableOf: () => null,
+    warmItem: () => {
+      throw new Error("not warmed here");
     },
     create(src, name) {
       const d: FakeDraw = {
-        mesh: name,
+        drawable: (draws.length + 1) as DrawableId,
+        name,
         source: src,
+        levelCount: 1,
+        level() {
+          return this.drawable;
+        },
+        showLevels() {},
         log: [],
         palette: null,
         bounds: null,
@@ -100,7 +113,6 @@ function recordingDraws() {
       return d;
     },
     endDispatches: () => void ends++,
-    dispose() {},
   };
   return { backend, uploads, draws, palettes, ends: () => ends };
 }
@@ -132,11 +144,11 @@ describe("SkinnedMeshRenderer sync (ADR 0370)", () => {
     const meshes = new Map([[body.mesh, [source("Body")]], [hat.mesh, [source("Hat")]]]);
     const rec = recordingDraws();
     const m = fakeMatrices();
-    const sync = new SkinningSync(rec.backend, m.source, (r) => meshes.get(r.mesh) ?? null);
+    const sync = new SkinningSync(rec.backend, skinnedScene(m.source), (r) => meshes.get(r.mesh) ?? null);
     m.pose(rig, palette3(4));
 
     sync.sync(w);
-    expect(rec.draws.map((d) => d.mesh)).toEqual(["Body:Body", "Hat:Hat"]);
+    expect(rec.draws.map((d) => d.name)).toEqual(["Body:Body", "Hat:Hat"]);
     expect(rec.uploads).toHaveLength(1); // one skeleton: one upload for both meshes
     expect(rec.uploads[0].label).toBe("skeleton Rig");
     expect(rec.draws[0].palette).toBe(rec.draws[1].palette);
@@ -187,7 +199,7 @@ describe("SkinnedMeshRenderer sync (ADR 0370)", () => {
     r.node.transform!.position = new Vector3(2, 0, 0);
     let loaded: SkinnedMeshSource[] | null = null;
     const rec = recordingDraws();
-    const sync = new SkinningSync(rec.backend, fakeMatrices().source, () => loaded);
+    const sync = new SkinningSync(rec.backend, skinnedScene(fakeMatrices().source), () => loaded);
     sync.sync(w);
     expect(rec.draws).toHaveLength(0);
     expect(sync.loaded()).toBe(false);
@@ -203,7 +215,7 @@ describe("SkinnedMeshRenderer sync (ADR 0370)", () => {
     // A Skeleton without a pose yet: identities too; then its first pose replaces them.
     const rig = r.node.addComponent(Skeleton).node;
     const m = fakeMatrices();
-    const sync2 = new SkinningSync(rec.backend, m.source, () => loaded);
+    const sync2 = new SkinningSync(rec.backend, skinnedScene(m.source), () => loaded);
     sync2.sync(w);
     expect(rec.uploads.at(-1)?.label).toBe("skeleton Prop");
     expect(rec.uploads.at(-1)?.joints).toBe(3);
@@ -225,7 +237,7 @@ describe("SkinnedMeshRenderer sync (ADR 0370)", () => {
     r.boundsCenter = new Vector3(0, 1, 0);
     r.boundsSize = new Vector3(2, 2, 2);
     const rec = recordingDraws();
-    const sync = new SkinningSync(rec.backend, fakeMatrices().source, () => [source("B")]);
+    const sync = new SkinningSync(rec.backend, skinnedScene(fakeMatrices().source), () => [source("B")]);
     sync.sync(w);
     expect(rec.draws[0].bounds?.map((x) => Math.round(x * 1e6) / 1e6)).toEqual([0, 0, -1, 2, 2, 1]);
   });
@@ -236,7 +248,7 @@ describe("SkinnedMeshRenderer sync (ADR 0370)", () => {
     r.mesh = "asset:a.glb";
     const rec = recordingDraws();
     const models = new Map([["asset:a.glb", [source("A")]], ["asset:b.glb", [source("B1"), source("B2")]]]);
-    const sync = new SkinningSync(rec.backend, fakeMatrices().source, (x) => models.get(x.mesh) ?? null);
+    const sync = new SkinningSync(rec.backend, skinnedScene(fakeMatrices().source), (x) => models.get(x.mesh) ?? null);
     sync.sync(w);
     rec.draws[0].lostNow = true;
     sync.sync(w);
@@ -246,8 +258,8 @@ describe("SkinnedMeshRenderer sync (ADR 0370)", () => {
     r.mesh = "asset:b.glb";
     sync.sync(w);
     expect(rec.draws[1].disposed).toBe(true);
-    expect(rec.draws.slice(2).map((d) => d.mesh)).toEqual(["A:B1", "A:B2"]);
-    expect([...sync.renderers()].map((e) => [e.renderer, e.meshes, e.visible])).toEqual([[r, ["A:B1", "A:B2"], true]]);
+    expect(rec.draws.slice(2).map((d) => d.name)).toEqual(["A:B1", "A:B2"]);
+    expect([...sync.renderers()].map((e) => [e.renderer, e.drawables.map((id) => rec.draws[id - 1]!.name), e.visible])).toEqual([[r, ["A:B1", "A:B2"], true]]);
     sync.dispose();
     expect(rec.draws.every((d) => d.disposed)).toBe(true);
   });

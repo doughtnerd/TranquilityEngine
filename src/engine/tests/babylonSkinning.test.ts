@@ -28,6 +28,20 @@ import { PipelineWarmer, WARM_PREFIX, type WarmCustom } from "../render/babylon/
 import type { WarmContent, WarmSkinnedMesh } from "../scene/warmUp";
 import { meshesInto, meshesOfIds } from "../render/babylon/featureIds.testSupport";
 import { drawableOf } from "../render/babylon/drawableIds";
+import { BabylonRenderHost, buildFeature } from "../render/babylon/featureHost";
+import { loadBuiltins } from "../render/babylon/hostBuiltins";
+import type { RenderFeatureFactory } from "../render/feature";
+
+/**
+ * The skinning feature's factory, through its registration as the renderer loads it (its built-in drawer loaded first),
+ * and a builder of the feature over a core host, as the renderer's feature set builds it (ADR 0827 A8: through the render
+ * interface's adapter).
+ */
+async function skinningFactory(): Promise<(host: BabylonFeatureHost) => BabylonFeature> {
+  const reg = _registeredRenderFeatures().find((f) => f.spec.name === "skinning")!;
+  const [factory] = await Promise.all([reg.load(), loadBuiltins(reg.builtins)]);
+  return (host) => buildFeature(factory as RenderFeatureFactory, new BabylonRenderHost(host), reg);
+}
 
 const engines: Engine[] = [];
 afterEach(() => {
@@ -40,8 +54,7 @@ describe("the skinning render feature on Babylon", () => {
     engines.push(engine);
     await SceneManager.load("s.scene.json");
     const w = engine.world as unknown as World;
-    const reg = _registeredRenderFeatures().find((f) => f.spec.name === "skinning")!;
-    const factory = (await reg.load()) as unknown as (host: BabylonFeatureHost) => BabylonFeature;
+    const factory = await skinningFactory();
     const scene = new Scene(new NullEngine());
     const feature = factory({ scene, materials: { slotMaterials: () => () => null } } as unknown as BabylonFeatureHost);
     const r = GameObject.create("Crate").addComponent(SkinnedMeshRenderer);
@@ -115,8 +128,7 @@ describe("skinned LOD levels per view (ADR 0542 §6)", () => {
     [rock] = await loadMeshes(ROCK);
     nullEngine = new NullEngine();
     scene = new Scene(nullEngine);
-    const reg = _registeredRenderFeatures().find((f) => f.spec.name === "skinning")!;
-    const factory = (await reg.load()) as unknown as (host: BabylonFeatureHost) => BabylonFeature;
+    const factory = await skinningFactory();
     feature = factory({ scene, materials: { slotMaterials: () => () => null } } as unknown as BabylonFeatureHost);
     const eye = GameObject.create("eye").addComponent(Camera);
     eye.projection = "perspective";
@@ -245,8 +257,7 @@ describe("warming skinned meshes (ADR 0816 §4)", () => {
     scene = new Scene(nullEngine);
     camera = new TargetCamera("view", new BVector3(0, 0, -5), scene);
     requests = [];
-    const reg = _registeredRenderFeatures().find((f) => f.spec.name === "skinning")!;
-    factory = (await reg.load()) as unknown as (host: BabylonFeatureHost) => BabylonFeature;
+    factory = await skinningFactory();
     const slotMaterials = (request: { mesh: string; material: string; materials?: readonly string[] }) => {
       requests.push({ mesh: request.mesh, material: request.material, ...(request.materials?.length ? { materials: [...request.materials] } : {}) });
       return () => null;
