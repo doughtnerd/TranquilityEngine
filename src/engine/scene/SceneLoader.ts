@@ -21,6 +21,8 @@ import { assetRefs } from "./resolvedScene";
 import { fieldNodeRefs, nodeRefId } from "./nodeReferences";
 import { foldNodes, type FoldAdapter, type FoldPath, type FoldScope, type NodeStep } from "./overrideFold";
 import { normalizeAssetPath } from "./assetPath";
+import { meshesIfLoaded } from "./models";
+import { drawableRows } from "./modelRows";
 import { sceneNodeName } from "./scenePath";
 
 export const SCENE_FORMAT = "myco.scene";
@@ -537,33 +539,34 @@ export function applyTransform(node: GameObject, data: Record<string, unknown>):
 const MESH_RENDERER_ID = "engine.MeshRenderer";
 
 /**
- * How many of `file`'s own nodes carry a MeshRenderer: the drawable rows the render core is asked to reserve before the
- * file's nodes are made (`RenderSurface.reserveObjects`, ADR 0827). The nodes of a prefab the file instances are not
- * counted (their file is read when they are made): the core's next `frame_begin` reserves for what the writers then hold.
- * One pass over the file's flat node list; allocates nothing.
+ * The drawable rows `file`'s own mesh renderers make (`RenderSurface.reserveObjects`, ADR 0827): one a model mesh each
+ * draws (`modelRows.ts`), as the model is now; a renderer whose model has not loaded yet counts one, and the core's
+ * `frame_begin` reserves for the rest when its rows are made. The nodes of a prefab the file instances are not counted
+ * (their file is read when they are made). Called by the renderer only while a render core runs.
  */
-function meshRendererNodes(file: SceneFile): number {
+function fileDrawables(file: SceneFile): { drawables: number } {
   const nodes = file.nodes;
-  let count = 0;
+  let drawables = 0;
   for (let i = 0; i < nodes.length; i++) {
     const components = nodes[i]!.components;
     if (components === undefined) continue;
     for (let c = 0; c < components.length; c++) {
-      if (resolveComponentId(components[c]!.type) === MESH_RENDERER_ID) {
-        count++;
-        break;
-      }
+      const component = components[c]!;
+      if (resolveComponentId(component.type) !== MESH_RENDERER_ID) continue;
+      const mesh = (component.data as { mesh?: unknown } | undefined)?.mesh;
+      const sources = meshesIfLoaded(typeof mesh === "string" ? mesh : DEFAULT_MESH);
+      drawables += sources === null ? 1 : drawableRows(sources);
     }
   }
-  return count;
+  return { drawables };
 }
 
-/** Tells the World's renderer, if it takes the word, how many drawables `file` is about to make. */
+/** A MeshRenderer's `mesh` when its data names none (the field's default). */
+const DEFAULT_MESH = "builtin:cube";
+
+/** Tells the World's renderer, if it takes the word, that `file` is about to make its drawables: counted only if a core runs. */
 function reserveFor(world: World, file: SceneFile): void {
-  const render = world.render;
-  if (render?.reserveObjects === undefined) return;
-  const drawables = meshRendererNodes(file);
-  if (drawables > 0) render.reserveObjects({ drawables });
+  world.render?.reserveObjects?.(fileDrawables, file);
 }
 
 /** @internal Instantiate every node of `file` under `parent`, then run awake/onEnable in tree order. */

@@ -59,6 +59,7 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 import type { ModelMesh } from "../../scene/models";
+import { drawableRows, submeshRows } from "../../scene/modelRows";
 import {
   BATCH,
   BATCH_FLAGS,
@@ -229,11 +230,6 @@ const NO_LEVELS = new Uint32Array(DRAWABLE_LEVELS);
 function writeWorld(w: DrawableWriter, handles: readonly number[], entity: number, m: Float32Array | null): void {
   if (m === null) return;
   for (let i = 0; i < handles.length; i++) w.setTransform(handles[i]!, entity, m, 0);
-}
-
-/** The rows a model mesh has in the submesh table: one a group, or one for the whole mesh. */
-function submeshesOf(src: ModelMesh): number {
-  return Math.max(1, src.data.groups.length);
 }
 
 /** A material's slots: a multi-material's sub-materials, else itself. */
@@ -476,7 +472,7 @@ export class CoreMeshRows {
     // A mesh's submeshes and a multi-material's slots are runs of rows next to each other, which the rows the core
     // reuses one at a time may not be: room for the runs still to be made beside every row held.
     let submeshRuns = 0, slotRuns = 0;
-    for (let i = 0; i < this.newMeshes.length; i++) submeshRuns += submeshesOf(this.newMeshes[i]!.src);
+    for (let i = 0; i < this.newMeshes.length; i++) submeshRuns += submeshRows(this.newMeshes[i]!.src);
     for (let i = 0; i < this.newMaterials.length; i++) slotRuns += this.newMaterials[i]!.parts.length;
     capacities.drawables = Math.max(capacities.drawables, this.held);
     capacities.batches = Math.max(capacities.batches, this.batches.size);
@@ -546,7 +542,7 @@ export class CoreMeshRows {
     const s = e.core;
     if (s === null || s.epoch !== this.epoch) return;
     const sources = e.sources, keys = e.keys;
-    const n = sources ? Math.min(sources.length, keys.length) : 0;
+    const n = Math.min(drawableRows(sources), keys.length);
     this.held += n - s.count;
     s.count = n;
     for (let i = 0; i < n; i++) {
@@ -739,7 +735,7 @@ export class CoreMeshRows {
     let mesh = this.meshes.get(src);
     if (!mesh) {
       this.meshes.set(src, (mesh = { id: ++this.meshIds, src, handle: 0, submeshes: [], users: 0 }));
-      const count = submeshesOf(src);
+      const count = submeshRows(src);
       this.submeshes += count;
       if (count > this.mostSubmeshes) this.mostSubmeshes = count;
       this.newMeshes.push(mesh);
@@ -789,7 +785,7 @@ export class CoreMeshRows {
   private dropMesh(mesh: MeshRows): void {
     if (--mesh.users > 0) return;
     this.meshes.delete(mesh.src);
-    this.submeshes -= submeshesOf(mesh.src);
+    this.submeshes -= submeshRows(mesh.src);
     const host = this.host!;
     if (mesh.handle !== 0) {
       host.free(MESH.id, mesh.handle);
@@ -948,7 +944,7 @@ export class CoreMeshRows {
       const src = mesh.src;
       const data = src.data;
       const groups = data.groups;
-      const count = submeshesOf(src);
+      const count = submeshRows(src);
       const handle = host.alloc(MESH.id);
       const run = handle === 0 ? NO_RUN : host.allocRun(SUBMESH.id, count);
       if (run.length < count) {

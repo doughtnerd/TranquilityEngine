@@ -523,12 +523,13 @@ export class BabylonRenderer {
 
   /**
    * `RenderSurface.reserveObjects` (ADR 0827, task B15): a loader's count of the objects it is about to make, reserved in
-   * the core's tables now. Nothing without a core host (every `Graphics.renderCore` switch off, or its module still
-   * loading): the module is not loaded for it.
+   * the core's tables now. Without a core host (every `Graphics.renderCore` switch off, or its module still loading)
+   * nothing: `count` is not called, so the load counts nothing, and the module is not loaded for it.
    */
-  reserveObjects(counts: { drawables?: number; meshes?: number; submeshes?: number; materials?: number }): void {
+  reserveObjects<T>(count: (source: T) => { readonly drawables?: number; readonly meshes?: number; readonly submeshes?: number; readonly materials?: number }, source: T): void {
     const host = this.core;
     if (!host) return;
+    const counts = count(source);
     if (counts.drawables) host.reserve(TABLE_DRAWABLE, counts.drawables);
     if (counts.meshes) host.reserve(TABLE_MESH, counts.meshes);
     if (counts.submeshes) host.reserve(TABLE_SUBMESH, counts.submeshes);
