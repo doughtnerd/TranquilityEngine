@@ -1,4 +1,4 @@
-record FRAME_SETTINGS 8193 1 520 32
+record FRAME_SETTINGS 8193 1 520 44
 field 0 frame 4 u32 1
 field 1 flags 8 u32 1
 field 2 dt 12 f32 1
@@ -30,22 +30,34 @@ field 27 volumetricFog 160 f32 4
 field 28 fogAlbedo 176 f32 4
 field 29 fogWind 192 f32 4
 field 30 environment 208 f32 4
-field 31 reserved 224 u32 73
-hash 74f1620
+field 31 lodBias 224 f64 1
+field 32 shadowDistance 232 f64 1
+field 33 overlayVertexCount 240 u32 1
+field 34 overlayRangeCount 244 u32 1
+field 35 occluderBudget 248 u32 1
+field 36 lodFirstLevel 252 u8 1
+field 37 tierFlags 253 u8 1
+field 38 occlusionBuffer 254 u8 1
+field 39 occlusionViews 255 u8 1
+field 40 particleQuality 256 u8 1
+field 41 reservedBytes 257 u8 3
+field 42 fogLight 260 f32 4
+field 43 reserved 276 u32 60
+hash e2f4bf8f
 w 2 0 85015a45
-w 30 3 7c4f46c6
-w 15 0 54bd69c4
-w 3 0 dc02
-w 26 2 0d3409c1
-w 20 0 17c294ba
-w 15 0 6bd2943e
-w 14 0 48
-w 27 1 82547140
-w 28 2 4645b1c0
-w 8 0 4038
-w 31 2 e3b3b4c1
+w 42 3 7c4f46c6
+w 20 0 bc495308
+w 25 0 8c5b00bf
+w 36 0 12
+w 14 0 76
+w 32 0 01fcc4bc508c60c1
+w 5 0 dc8e
+w 12 0 42
+w 30 1 bb79eb45
+w 9 0 45
+w 25 0 81ab7a3f
 end
-record CAPACITIES 8194 1 88 21
+record CAPACITIES 8194 1 96 23
 field 0 drawables 4 u32 1
 field 1 batches 8 u32 1
 field 2 meshes 12 u32 1
@@ -67,21 +79,23 @@ field 17 probes 72 u32 1
 field 18 fogVolumes 76 u32 1
 field 19 overlayVertices 80 u32 1
 field 20 overlayRanges 84 u32 1
-hash 4a68b4ed
+field 21 lodGroups 88 u32 1
+field 22 paletteJoints 92 u32 1
+hash 7bc8698d
 w 1 0 c223156e
-w 3 0 2479cd26
-w 10 0 88a89d27
-w 18 0 94520619
-w 19 0 38168c10
-w 7 0 c2443514
-w 14 0 75934ce1
-w 8 0 a3a723ff
-w 10 0 8fcb708f
+w 4 0 2479cd26
+w 11 0 88a89d27
+w 20 0 94520619
+w 21 0 38168c10
+w 8 0 c2443514
+w 16 0 75934ce1
+w 9 0 a3a723ff
+w 11 0 8fcb708f
 w 4 0 ff60448e
 w 3 0 ed4d328a
-w 19 0 07a61e8d
+w 21 0 07a61e8d
 end
-record PLAN_SUMMARY 8195 1 72 12
+record PLAN_SUMMARY 8195 1 96 13
 field 0 frame 4 u32 1
 field 1 flags 8 u32 1
 field 2 viewCount 12 u32 1
@@ -94,19 +108,20 @@ field 8 drawCalls 36 u32 1
 field 9 triangles 40 u32 1
 field 10 stageUs 44 u32 6
 field 11 passUs 68 u32 1
-hash e175829e
+field 12 stageUsMore 72 u32 6
+hash 5898f0fe
 w 0 0 767d842f
-w 7 0 b42edb5e
+w 8 0 b42edb5e
 w 6 0 0f0784d5
-w 9 0 3fcbfe9d
+w 10 4 3fcbfe9d
 w 9 0 9ebf3b1e
-w 10 0 e4c62d16
+w 11 0 e4c62d16
 w 1 0 d4ef2c4c
 w 1 0 afbd54ed
 w 4 0 65cefba6
-w 10 0 0e9bc541
-w 0 0 7d6c62cd
-w 11 0 89ce25e1
+w 11 0 0e9bc541
+w 1 0 7d6c62cd
+w 12 1 89ce25e1
 end
 record PACKET_HEADER 8196 1 28 7
 field 0 magic 4 u32 1
@@ -240,7 +255,7 @@ w 1 0 4e2a
 w 1 0 b3a3
 w 1 0 572d
 end
-record DIAGNOSTICS 8203 1 196 15
+record DIAGNOSTICS 8203 1 200 18
 field 0 staleWrites 4 u32 1
 field 1 createRefused 8 u32 1
 field 2 logOverflows 12 u32 1
@@ -254,21 +269,24 @@ field 9 resultsLost 100 u32 1
 field 10 errorsLost 104 u32 1
 field 11 packetsDropped 108 u32 1
 field 12 packetsMerged 112 u32 1
-field 13 reserved 116 u32 4
-field 14 rowsLiveHigh 132 u32 16
-hash c9d2a38d
-w 0 0 124bff3a
-w 4 0 38db481f
-w 13 2 4afbb644
-w 4 0 9790c2c5
-w 6 0 cf0ab98b
-w 1 0 f4d7f125
+field 13 seamsLastFrame 116 u32 1
+field 14 groupPassesLeftLastFrame 120 u32 1
+field 15 reserved 124 u32 2
+field 16 rowsLiveHigh 132 u32 16
+field 17 shadersMade 196 u32 1
+hash dac30dcc
+w 1 0 124bff3a
+w 5 4 38db481f
+w 16 11 4afbb644
+w 5 13 9790c2c5
+w 7 0 cf0ab98b
+w 2 0 f4d7f125
 w 2 0 cbd22fa3
-w 8 0 0e6edd5e
+w 10 0 0e6edd5e
 w 1 0 16e55363
 w 1 0 896bcfdd
-w 5 4 0161e3e6
-w 5 1 9f125f81
+w 6 0 0161e3e6
+w 6 0 9f125f81
 end
 record RING_HEADER 8204 1 20 4
 field 0 head 4 u32 1
@@ -414,4 +432,45 @@ w 12 0 ddbcab45
 w 12 0 e7146b40
 w 15 0 d2f693c2
 w 8 0 e3bc
+end
+record OCCLUDER_GEOMETRY 8211 1 40 7
+field 0 positions 4 u32 1
+field 1 vertexCount 8 u32 1
+field 2 indices 12 u32 1
+field 3 triangleCount 16 u32 1
+field 4 errors 20 u32 1
+field 5 neighbors 24 u32 1
+field 6 diagonal 32 f64 1
+hash 8717fc06
+w 0 0 ae187a46
+w 6 0 203c5623105e8740
+w 1 0 631f6cc3
+w 6 0 52a99ad3f48500c2
+w 6 0 be84b93e5fc24e40
+w 1 0 c1b532fa
+w 0 0 6d1e66d0
+w 6 0 06899c07838487c0
+w 5 0 1b69f3a4
+w 2 0 9dd02abb
+w 6 0 94131e8f5b65dc41
+w 2 0 f2adb06f
+end
+record OCCLUDER 8212 1 40 4
+field 0 geometries 4 u32 1
+field 1 geometryCount 8 u32 1
+field 2 local 12 f32 6
+field 3 opaque 36 u32 1
+hash c375d420
+w 0 0 6272e907
+w 1 0 4c3dc417
+w 1 0 0c4ed061
+w 2 1 10da24c6
+w 3 0 1385e2e5
+w 1 0 59a8fc9b
+w 3 0 b7260bc7
+w 2 4 50d8e33e
+w 0 0 f0c7cc2f
+w 0 0 b6e7982b
+w 1 0 89ee55b4
+w 1 0 8fca95a4
 end

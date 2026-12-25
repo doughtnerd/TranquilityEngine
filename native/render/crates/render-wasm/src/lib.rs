@@ -62,12 +62,21 @@ mod seam;
 
 /// The export groups' glue, one file a group (seam T3; see the module's documentation).
 mod exports {
+    pub(crate) mod group;
     pub(crate) mod lights;
     pub(crate) mod lists;
+    pub(crate) mod occlusion;
     pub(crate) mod packets;
     pub(crate) mod queries;
     pub(crate) mod skin;
 }
+
+// Layout revision 7's exports, whose bodies sit in their groups' files (the native tests call them as the others).
+pub use exports::group::{execute_group, seam_masks_ptr};
+pub use exports::lights::lights_block;
+pub use exports::lists::{batch_writes, batch_written, local_casters};
+pub use exports::occlusion::{occlusion_block, occlusion_geometry, occlusion_occluder};
+pub use exports::skin::skin_palette_ptr;
 
 /// The source hash `build.rs` embedded.
 static SOURCE_HASH: [u8; 16] = *include_bytes!(concat!(env!("OUT_DIR"), "/source_hash.bin"));

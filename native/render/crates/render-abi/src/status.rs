@@ -27,6 +27,10 @@ pub enum Status {
     /// needs is not there yet (a pipeline still being made, a mesh's geometry, an imported texture). Not an error:
     /// the host draws the frame's cascades itself and asks again next frame.
     NotReady = 8,
+    /// `execute_group` (layout revision 7, `api-and-models.md` section 4.5, ruling R62): the core decided, before
+    /// encoding anything, that some chains the host did not leave could not be encoded; the `done` bitset names the
+    /// rows it encoded, and the host has Babylon draw the others whole.
+    Partial = 9,
 }
 
 impl Status {

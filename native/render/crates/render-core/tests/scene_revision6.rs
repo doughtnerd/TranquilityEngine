@@ -45,12 +45,14 @@ fn the_ids_are_the_layouts() {
     assert_eq!(FogVolume::DESC.id, FOG_VOLUME);
     assert_eq!(OverlayVertex::DESC.id, OVERLAY_VERTEX);
     assert_eq!(OverlayRange::DESC.id, OVERLAY_RANGE);
-    assert_eq!(FAMILY.tables.len(), 18);
+    // layout revision 7 added tables 19 (a row table) and 20 after these
+    assert_eq!(FAMILY.tables.len(), 20);
     assert_eq!(scene::TABLES, FAMILY.tables.len());
     assert_eq!(
-        scene::ROW_TABLE_IDS,
+        scene::ROW_TABLE_IDS[..8],
         [1, 2, 3, 4, 5, LIGHT, PROBE, FOG_VOLUME]
     );
+    assert_eq!(scene::ROW_TABLE_IDS[8], 19);
 }
 
 #[test]
@@ -91,12 +93,12 @@ fn frame_begin_sizes_tables_14_to_18_from_the_capacities_and_the_columns_are_whe
             "table {table}"
         );
     }
-    // a table past the last declared one does not exist
-    assert_eq!(scene::capacity(&core.scene, 19), 0);
-    assert!(scene::column_ptr(&mut core.scene, 19, 0).is_null());
-    assert!(scene::log_ptr(&mut core.scene, 19).is_null());
+    // a table past the last declared one (20 from layout revision 7) does not exist
+    assert_eq!(scene::capacity(&core.scene, 21), 0);
+    assert!(scene::column_ptr(&mut core.scene, 21, 0).is_null());
+    assert!(scene::log_ptr(&mut core.scene, 21).is_null());
     assert_eq!(
-        scene::reserve_rows(&mut core.scene, 19, 1),
+        scene::reserve_rows(&mut core.scene, 21, 1),
         Status::BadArgument
     );
 

@@ -71,8 +71,9 @@ fn the_light_table_is_a_row_table_whose_culling_columns_are_hot() {
     let d = &Light::DESC;
     assert_eq!((d.id, d.kind, d.rows), (14, TableKind::Row, Scalar::U32));
     assert_eq!(d.groups, ["ALL"]);
+    // revision 7 appended `shadow_caster_budget` after these (revision7.rs)
     assert_eq!(
-        names(d),
+        names(d)[..27],
         [
             "dirty",
             "gen",
@@ -159,6 +160,8 @@ fn the_light_table_is_a_row_table_whose_culling_columns_are_hot() {
             + 4
             + 4
             + 4
+            + 4
+            // revision 7's shadow_caster_budget
             + 4
     );
     assert_layout_rule(d);
@@ -383,9 +386,10 @@ fn capacities_take_the_first_reserved_word_and_grow_after_their_last() {
     assert_eq!(at(d, "reserved"), 64);
     assert_eq!(at(d, "lights"), 68);
     assert_eq!(at(d, "overlay_ranges"), 84);
-    assert_eq!(Capacities::STRIDE, 88);
+    // revision 7 appended two capacities after them (revision7.rs)
+    let lights = d.fields.iter().position(|f| *f == "lights").unwrap();
     assert_eq!(
-        &d.fields[d.fields.len() - 5..],
+        &d.fields[lights..lights + 5],
         [
             "lights",
             "probes",
@@ -408,21 +412,21 @@ fn diagnostics_take_two_reserved_words_and_grow_after_their_last() {
     let d = &Diagnostics::DESC;
     assert_eq!(at(d, "rows_live"), 24);
     assert_eq!(at(d, "errors_lost"), 104);
-    // section 4.5: two of the six reserved words; four stay, revision 7 takes two
+    // section 4.5: two of the six reserved words; four stayed, and revision 7 took two of those (revision7.rs)
     assert_eq!(at(d, "packets_dropped"), 108);
     assert_eq!(at(d, "packets_merged"), 112);
-    assert_eq!(at(d, "reserved"), 116);
+    assert_eq!(at(d, "seams_last_frame"), 116);
+    assert_eq!(at(d, "reserved"), 124);
     assert_eq!(
         d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()),
-        4
+        2
     );
     assert_eq!(
-        116 + 4 * 4,
+        124 + 2 * 4,
         4 + 128,
-        "the payload before the appended field is still 128 bytes"
+        "the payload before the appended fields is still 128 bytes"
     );
     assert_eq!(at(d, "rows_live_high"), 132);
-    assert_eq!(Diagnostics::STRIDE, 196);
     let mut record = Diagnostics {
         packets_dropped: 3,
         packets_merged: 4,
@@ -468,7 +472,9 @@ fn frame_settings_keep_their_size_and_the_fields_before() {
         ("fog_albedo", 176),
         ("fog_wind", 192),
         ("environment", 208),
-        ("reserved", 224),
+        // revision 7 took 13 words from 224, where revision 6's reserved words began (revision7.rs)
+        ("lod_bias", 224),
+        ("reserved", 276),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }
@@ -585,8 +591,9 @@ fn the_new_bits_are_the_ones_section_4_5_and_the_tables_name() {
     assert_eq!(view_request_flags::DYNAMIC_RESOLUTION, 1 << 5);
     // revision 5's sets come first, in their order
     let flags: Vec<&str> = FAMILY.flags.iter().map(|f| f.name).collect();
+    // (revision 7's two sets come after these)
     assert_eq!(
-        flags[14..],
+        flags[14..23],
         [
             "packet_flags",
             "fog_flags",

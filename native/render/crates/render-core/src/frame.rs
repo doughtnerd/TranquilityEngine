@@ -104,6 +104,58 @@ impl FrameArena {
     }
 }
 
+/// The group call's masks block (layout revision 7; `docs/plans/2026-12-render-core-stages-rev7.md` section 2): two
+/// bit sets of the group's pass rows, `leave` (the host's, written after `plan` and before `execute_group`) then
+/// `done` (the core's), each `ceil(Capacities.passes / 32)` words; bit `i` is the group's `i`-th pass row in row
+/// order. Not a table: no row is written after `plan` (R59).
+#[derive(Debug, Default)]
+pub struct SeamMasks {
+    words: Vec<u32>,
+    half: usize,
+}
+
+impl SeamMasks {
+    /// Grows the block for `passes` pass rows (never shrinks) and zeroes both halves. On a refusal it keeps what it
+    /// had.
+    fn reserve(&mut self, passes: u32) -> Status {
+        let half = (passes as usize).div_ceil(32);
+        if 2 * half > self.words.len() {
+            if self
+                .words
+                .try_reserve_exact(2 * half - self.words.len())
+                .is_err()
+            {
+                return Status::MemoryRefused;
+            }
+            self.words.resize(2 * half, 0);
+        }
+        self.half = self.half.max(half);
+        self.words.fill(0);
+        Status::Ok
+    }
+
+    /// Words in each half.
+    pub fn words(&self) -> usize {
+        self.half
+    }
+
+    /// The block's first word (`leave`'s), or null while nothing is reserved. Stale after the next [`frame_begin`].
+    pub fn ptr(&mut self) -> *mut u32 {
+        if self.words.is_empty() {
+            core::ptr::null_mut()
+        } else {
+            self.words.as_mut_ptr()
+        }
+    }
+
+    /// The `leave` and `done` halves.
+    pub fn halves(&mut self) -> (&mut [u32], &mut [u32]) {
+        let half = self.half;
+        let (leave, done) = self.words.split_at_mut(half);
+        (leave, &mut done[..half])
+    }
+}
+
 /// What a frame's stages share. `frame_begin` latches the inputs; each stage's `run` reads what the stages before it
 /// published and publishes its own.
 ///
@@ -145,6 +197,9 @@ pub struct FrameContext {
     pub skin: skin::SkinOut,
     /// What [`passes::run`] published.
     pub passes: passes::PassesOut,
+    /// The group call's masks block (layout revision 7, `seam_masks_ptr`): `leave` then `done`, each
+    /// [`SeamMasks::words`] `u32`. Grown and zeroed by [`frame_begin`].
+    pub masks: SeamMasks,
     clock: Clock,
     /// The last `frame_begin` returned a status other than `Ok`.
     refused: bool,
@@ -181,6 +236,7 @@ impl FrameContext {
             casters: casters::CastersOut::default(),
             skin: skin::SkinOut::default(),
             passes: passes::PassesOut::default(),
+            masks: SeamMasks::default(),
             clock,
             refused: false,
         }
@@ -256,6 +312,9 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
     }
     if status.is_ok() {
         status = results::reserve(&mut frame.results, capacities);
+    }
+    if status.is_ok() {
+        status = frame.masks.reserve(capacities.passes);
     }
     if status.is_ok() {
         status = scene::reserve(scene, capacities);
@@ -397,4 +456,16 @@ pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
 pub fn execute_seam<D: Device>(core: &mut Core, device: &mut D, seam: u32, leave: u32) -> Status {
     device.poll();
     passes::execute_seam(&mut core.passes, &mut core.frame, device, seam, leave)
+}
+
+/// `execute_group` (class A2; layout revision 7, `api-and-models.md` section 4.5, rulings R59 to R63): encodes the
+/// pass rows of group `group` (`Pass.group`, `GROUP_DEPTH`) but those the host set in the masks block's `leave`, in
+/// row order, into one command buffer, submits it, and sets `done` for each row it encoded. Returns `Ok`,
+/// [`Status::Partial`] or [`Status::NotReady`] (section 4.5).
+///
+/// **Not built** (task C2 fills it): returns [`Status::NotImplemented`], the design's status for an export whose body
+/// does not exist yet, and draws nothing, so the host draws every pass of the group itself.
+pub fn execute_group<D: Device>(core: &mut Core, device: &mut D, group: u32) -> Status {
+    let _ = (core, device, group);
+    Status::NotImplemented
 }

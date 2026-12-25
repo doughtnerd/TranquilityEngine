@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0xb789e2e7u
+#define RENDER_ABI_VERSION 0x6ef91016u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -400,6 +400,114 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /** Revision 6. `Light.position_range` w: a light whose reach has no limit. */
 #define RENDER_LIGHT_RANGE_UNLIMITED 0u
 
+/** Revision 7. `execute_group`: the core found, before encoding anything, that some chains not left could not be encoded; the `done` bitset names the rows it encoded, and the host draws the others whole. */
+#define RENDER_STATUS_PARTIAL 9u
+
+/** Revision 7. `Pass.group` and `execute_group`'s argument: the depth group (the shadow passes). */
+#define RENDER_GROUP_DEPTH 1u
+
+/** Revision 7. `Pass.group`: in no group. */
+#define RENDER_GROUP_NONE 0u
+
+/** Revision 7. A spot light's shadow map. */
+#define RENDER_PASS_KIND_LOCAL_SPOT 3u
+
+/** Revision 7. One face of a point light's shadow map. */
+#define RENDER_PASS_KIND_LOCAL_POINT_FACE 4u
+
+/** Revision 7. A cached layer's or face's still casters copied back into the target. */
+#define RENDER_PASS_KIND_CACHE_RESTORE 5u
+
+/** Revision 7. The target's still casters copied into the cache. */
+#define RENDER_PASS_KIND_CACHE_SAVE 6u
+
+/** Revision 7. The LOD group table's id. */
+#define RENDER_TABLE_LOD_GROUP 19u
+
+/** Revision 7. The view parameters' id. */
+#define RENDER_TABLE_VIEW_PARAMS 20u
+
+/** Revision 7. `ViewParams.lod_parent`: the view selects its own levels. */
+#define RENDER_LOD_PARENT_NONE 0u
+
+/** Revision 7. `Drawable.occlusion_role`: occludes when it can, and is tested. */
+#define RENDER_OCCLUSION_ROLE_AUTO 0u
+
+/** Revision 7. `Drawable.occlusion_role`: occludes whatever its width, and is tested. */
+#define RENDER_OCCLUSION_ROLE_OCCLUDER 1u
+
+/** Revision 7. `Drawable.occlusion_role`: tested only. */
+#define RENDER_OCCLUSION_ROLE_OCCLUDEE 2u
+
+/** Revision 7. `Drawable.occlusion_role`: neither; its group is never hidden. */
+#define RENDER_OCCLUSION_ROLE_NONE 3u
+
+/** Revision 7. `FrameSettings.occlusion_buffer`: no occlusion. */
+#define RENDER_OCCLUSION_BUFFER_OFF 0u
+
+/** Revision 7. `FrameSettings.occlusion_buffer`: 256 by 128. */
+#define RENDER_OCCLUSION_BUFFER_LOW 1u
+
+/** Revision 7. `FrameSettings.occlusion_buffer`: 320 by 180. */
+#define RENDER_OCCLUSION_BUFFER_HIGH 2u
+
+/** Revision 7. `FrameSettings.particle_quality`: high. */
+#define RENDER_PARTICLE_QUALITY_HIGH 0u
+
+/** Revision 7. `FrameSettings.particle_quality`: medium. */
+#define RENDER_PARTICLE_QUALITY_MEDIUM 1u
+
+/** Revision 7. `FrameSettings.particle_quality`: low. */
+#define RENDER_PARTICLE_QUALITY_LOW 2u
+
+/** Revision 7. `lights_block`: eight u32, views, the main light, the grid's x, y, z, lights listed, cluster entries dropped, 0. */
+#define RENDER_LIGHTS_BLOCK_COUNTS 0u
+
+/** Revision 7. `lights_block`: offsets into the lights, views + 1 u32. */
+#define RENDER_LIGHTS_BLOCK_LIGHT_FIRST 1u
+
+/** Revision 7. `lights_block`: each view's lights (u32 rows). */
+#define RENDER_LIGHTS_BLOCK_LIGHTS 2u
+
+/** Revision 7. `lights_block`: each view's clustered lights (u32). */
+#define RENDER_LIGHTS_BLOCK_CLUSTERED 3u
+
+/** Revision 7. `lights_block`: each view's depth slicing, scale and bias (f32 x 2). */
+#define RENDER_LIGHTS_BLOCK_SLICES 4u
+
+/** Revision 7. `lights_block`: each view's slices' first and last places (u32 x 2). */
+#define RENDER_LIGHTS_BLOCK_SLICE_RANGES 5u
+
+/** Revision 7. `lights_block`: each cluster's first and count (u32 x 2). */
+#define RENDER_LIGHTS_BLOCK_CLUSTER_RANGES 6u
+
+/** Revision 7. `lights_block`: each cluster's lights, places in its view's list (u16). */
+#define RENDER_LIGHTS_BLOCK_CLUSTER_LIGHTS 7u
+
+/** Revision 7. `lights_block`: offsets into the fog volumes, views + 1 u32. */
+#define RENDER_LIGHTS_BLOCK_FOG_FIRST 8u
+
+/** Revision 7. `lights_block`: each view's fog volumes, nearest first (u32 rows). */
+#define RENDER_LIGHTS_BLOCK_FOG_VOLUMES 9u
+
+/** Revision 7. `lights_block`: each drawable row's probe row (u32). */
+#define RENDER_LIGHTS_BLOCK_PROBE_OF 10u
+
+/** Revision 7. `lights_block`: each drawable row's blend probe row (u32). */
+#define RENDER_LIGHTS_BLOCK_PROBE_BLEND 11u
+
+/** Revision 7. `lights_block`: each drawable row's primary probe's share (f32). */
+#define RENDER_LIGHTS_BLOCK_PROBE_WEIGHT 12u
+
+/** Revision 7. Bytes of one face list in the block `local_casters` names. */
+#define RENDER_LOCAL_FACE_STRIDE 24u
+
+/** Revision 7. Bytes of one range in the block `local_casters` names. */
+#define RENDER_LOCAL_RANGE_STRIDE 12u
+
+/** Revision 7. The most runs `batch_written` writes for a stream. */
+#define RENDER_BATCH_RUNS_MOST 64u
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Flag bits
  */
@@ -441,6 +549,11 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * mesh levels of its batches, and lists it only where its level's batch is the impostor's.
  */
 #define RENDER_DRAWABLE_FLAGS_CLUSTERED 0x4000u
+/**
+ * Revision 7. Its bounds are not known yet (`RendererBounds.hasLocal` is false: its model has not loaded):
+ * the core's occlusion neither occludes with it nor tests it. Clear: known, the occlusion stage's default.
+ */
+#define RENDER_DRAWABLE_FLAGS_BOUNDS_PENDING 0x8000u
 
 /** Bits of `FrameSettings.flags` (ADR 0829's switches are bits 1 to 3). */
 /** Treat every live row as written (recovery after a new instance). */
@@ -461,6 +574,29 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * carries it, and the game's screen UI goes after that view instead of after the last.
  */
 #define RENDER_FRAME_FLAGS_OVERLAY 0x20u
+/**
+ * Revision 7. The core selects each view's LOD levels (`render_core::lod`): from the LOD group table (19),
+ * the view rows with their `ViewParams` (20) and the tier values here. Clear: the host's levels in the view
+ * inputs, as in the proof.
+ */
+#define RENDER_FRAME_FLAGS_LOD_SELECT 0x40u
+/**
+ * Revision 7. The core finds each view's occluded drawables (`render_core::occlusion`), from the drawables'
+ * `occlusion_role` and `occluder`, the views flagged `OCCLUDE`, the tier values here and the occluders
+ * `occlusion_occluder` declared. Clear: nothing occluded by the core.
+ */
+#define RENDER_FRAME_FLAGS_OCCLUSION 0x80u
+/**
+ * Revision 7. The core builds each view's light lists, cluster grid, fog volumes and probes
+ * (`render_core::lights`) from tables 14 to 16. Clear: none.
+ */
+#define RENDER_FRAME_FLAGS_LIGHTS 0x100u
+/**
+ * Revision 7. The core lists the shadowed local lights' casters a face (`render_core::casters`' local
+ * lists), from the light table's `SHADOW_*` bits and `shadow_caster_budget`. Read with `LIGHTS` (the lists
+ * need the light stage's run). Clear: none.
+ */
+#define RENDER_FRAME_FLAGS_LOCAL_CASTERS 0x200u
 
 /** Bits of `PlanSummary.flags`. */
 /** A reserve of this frame's `frame_begin` was refused; the frame is skipped: no stage ran and the lists are empty (R35). */
@@ -546,6 +682,21 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_VIEW_FLAGS_EDITOR_CONTENT 0x20u
 /** Revision 6. The projection is orthographic. */
 #define RENDER_VIEW_FLAGS_ORTHOGRAPHIC 0x40u
+/**
+ * Revision 7. The view keeps no LOD hysteresis and no crossfade from frame to frame (a probe face, a
+ * thumbnail). Clear: it does (a camera, the scene view).
+ */
+#define RENDER_VIEW_FLAGS_TRANSIENT 0x80u
+/**
+ * Revision 7. The view asks for the core's occlusion (`VisibilityView.occlusion`, and a perspective
+ * projection).
+ */
+#define RENDER_VIEW_FLAGS_OCCLUDE 0x100u
+/**
+ * Revision 7. The row's `post` is the scene view's post settings (`planFrame()`'s scene post): the host
+ * turns depth of field and motion blur off for it (ADR 0685).
+ */
+#define RENDER_VIEW_FLAGS_SCENE_POST 0x200u
 
 /** Bits of `Pass.flags` (`proof-layouts.md` section 2.6). */
 /**
@@ -574,6 +725,13 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * negated after `view_projection`, and the winding with it.
  */
 #define RENDER_CASCADE_FLAGS_FLIP_Y 0x8u
+/** Revision 7. The row is a shadow view of a spot light's map (pass kind 3), not a cascade. */
+#define RENDER_CASCADE_FLAGS_LOCAL_SPOT 0x10u
+/**
+ * Revision 7. The row is a shadow view of one face of a point light's map (pass kind 4): depth is the
+ * distance to `light_pos`, over its range.
+ */
+#define RENDER_CASCADE_FLAGS_LOCAL_POINT 0x20u
 
 /** Bits of `PassRange.flags` (`proof-layouts.md` section 3.2). */
 /** The range's instances or their values differ from last frame, so the adapter uploads. */
@@ -686,6 +844,21 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_LIGHT_FLAGS_MAIN 0x10u
 /** Baked into the lightmaps: the bake carries its light, so a lightmapped surface does not add it again. */
 #define RENDER_LIGHT_FLAGS_BAKED 0x20u
+/**
+ * Revision 7. Its map is split into still casters and movers this frame (`localShadows.ts`' `split`): its
+ * local caster lists have a still and a moving list a face.
+ */
+#define RENDER_LIGHT_FLAGS_SHADOW_SPLIT 0x40u
+/**
+ * Revision 7. Its map draws the scene's cluster casters this frame: the instances drawn through clusters
+ * are left out of its local caster lists.
+ */
+#define RENDER_LIGHT_FLAGS_SHADOW_CLUSTERS 0x80u
+/**
+ * Revision 7. It has no local map of Babylon's to list for (a virtual-shadow tier, or traced by the
+ * many-lights pass): no local caster list.
+ */
+#define RENDER_LIGHT_FLAGS_SHADOW_LEFT 0x100u
 
 /** Revision 6. Bits of `Probe.flags` (`api-and-models.md` section 3.3, probe table). */
 /** The row holds a probe. */
@@ -743,6 +916,20 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /** The view's drawn size follows the dynamic-resolution controller. */
 #define RENDER_VIEW_REQUEST_FLAGS_DYNAMIC_RESOLUTION 0x20u
 
+/** Revision 7. Bits of `FrameSettings.tier_flags`: the quality tier's switches the stages read. */
+/** `lodCrossfade`: level changes may crossfade (read with `frame_flags::LOD_SELECT`). */
+#define RENDER_TIER_FLAGS_LOD_CROSSFADE 0x1u
+/** The tier draws contact shadows (`Light.contactShadows` takes effect). */
+#define RENDER_TIER_FLAGS_CONTACT_SHADOWS 0x2u
+/** The tier draws light cookies. */
+#define RENDER_TIER_FLAGS_COOKIES 0x4u
+/** The many-lights pass runs (ADR 0785): lights past the shadow maps are traced. */
+#define RENDER_TIER_FLAGS_MANY_LIGHTS 0x8u
+
+/** Revision 7. Bits of `LodGroup.flags`. */
+/** The row holds a LOD group. */
+#define RENDER_LOD_GROUP_FLAGS_LIVE 0x1u
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Records
  */
@@ -754,7 +941,7 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_OPCODE 0x2001u
 #define RENDER_FRAME_SETTINGS_VERSION 1u
 #define RENDER_FRAME_SETTINGS_STRIDE 520u
-#define RENDER_FRAME_SETTINGS_FIELD_COUNT 32u
+#define RENDER_FRAME_SETTINGS_FIELD_COUNT 44u
 #define RENDER_FRAME_SETTINGS_FRAME_OFFSET 4u
 #define RENDER_FRAME_SETTINGS_FRAME_SIZE 4u
 #define RENDER_FRAME_SETTINGS_FRAME_LANES 1u
@@ -879,9 +1066,57 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_ENVIRONMENT_SIZE 16u
 #define RENDER_FRAME_SETTINGS_ENVIRONMENT_LANES 4u
 #define RENDER_FRAME_SETTINGS_ENVIRONMENT_TYPE RENDER_SCALAR_F32
-#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 224u
-#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 292u
-#define RENDER_FRAME_SETTINGS_RESERVED_LANES 73u
+#define RENDER_FRAME_SETTINGS_LOD_BIAS_OFFSET 224u
+#define RENDER_FRAME_SETTINGS_LOD_BIAS_SIZE 8u
+#define RENDER_FRAME_SETTINGS_LOD_BIAS_LANES 1u
+#define RENDER_FRAME_SETTINGS_LOD_BIAS_TYPE RENDER_SCALAR_F64
+#define RENDER_FRAME_SETTINGS_SHADOW_DISTANCE_OFFSET 232u
+#define RENDER_FRAME_SETTINGS_SHADOW_DISTANCE_SIZE 8u
+#define RENDER_FRAME_SETTINGS_SHADOW_DISTANCE_LANES 1u
+#define RENDER_FRAME_SETTINGS_SHADOW_DISTANCE_TYPE RENDER_SCALAR_F64
+#define RENDER_FRAME_SETTINGS_OVERLAY_VERTEX_COUNT_OFFSET 240u
+#define RENDER_FRAME_SETTINGS_OVERLAY_VERTEX_COUNT_SIZE 4u
+#define RENDER_FRAME_SETTINGS_OVERLAY_VERTEX_COUNT_LANES 1u
+#define RENDER_FRAME_SETTINGS_OVERLAY_VERTEX_COUNT_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_OVERLAY_RANGE_COUNT_OFFSET 244u
+#define RENDER_FRAME_SETTINGS_OVERLAY_RANGE_COUNT_SIZE 4u
+#define RENDER_FRAME_SETTINGS_OVERLAY_RANGE_COUNT_LANES 1u
+#define RENDER_FRAME_SETTINGS_OVERLAY_RANGE_COUNT_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_OCCLUDER_BUDGET_OFFSET 248u
+#define RENDER_FRAME_SETTINGS_OCCLUDER_BUDGET_SIZE 4u
+#define RENDER_FRAME_SETTINGS_OCCLUDER_BUDGET_LANES 1u
+#define RENDER_FRAME_SETTINGS_OCCLUDER_BUDGET_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_LOD_FIRST_LEVEL_OFFSET 252u
+#define RENDER_FRAME_SETTINGS_LOD_FIRST_LEVEL_SIZE 1u
+#define RENDER_FRAME_SETTINGS_LOD_FIRST_LEVEL_LANES 1u
+#define RENDER_FRAME_SETTINGS_LOD_FIRST_LEVEL_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_TIER_FLAGS_OFFSET 253u
+#define RENDER_FRAME_SETTINGS_TIER_FLAGS_SIZE 1u
+#define RENDER_FRAME_SETTINGS_TIER_FLAGS_LANES 1u
+#define RENDER_FRAME_SETTINGS_TIER_FLAGS_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_OCCLUSION_BUFFER_OFFSET 254u
+#define RENDER_FRAME_SETTINGS_OCCLUSION_BUFFER_SIZE 1u
+#define RENDER_FRAME_SETTINGS_OCCLUSION_BUFFER_LANES 1u
+#define RENDER_FRAME_SETTINGS_OCCLUSION_BUFFER_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_OCCLUSION_VIEWS_OFFSET 255u
+#define RENDER_FRAME_SETTINGS_OCCLUSION_VIEWS_SIZE 1u
+#define RENDER_FRAME_SETTINGS_OCCLUSION_VIEWS_LANES 1u
+#define RENDER_FRAME_SETTINGS_OCCLUSION_VIEWS_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_PARTICLE_QUALITY_OFFSET 256u
+#define RENDER_FRAME_SETTINGS_PARTICLE_QUALITY_SIZE 1u
+#define RENDER_FRAME_SETTINGS_PARTICLE_QUALITY_LANES 1u
+#define RENDER_FRAME_SETTINGS_PARTICLE_QUALITY_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_OFFSET 257u
+#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_SIZE 3u
+#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_LANES 3u
+#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_FOG_LIGHT_OFFSET 260u
+#define RENDER_FRAME_SETTINGS_FOG_LIGHT_SIZE 16u
+#define RENDER_FRAME_SETTINGS_FOG_LIGHT_LANES 4u
+#define RENDER_FRAME_SETTINGS_FOG_LIGHT_TYPE RENDER_SCALAR_F32
+#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 276u
+#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 240u
+#define RENDER_FRAME_SETTINGS_RESERVED_LANES 60u
 #define RENDER_FRAME_SETTINGS_RESERVED_TYPE RENDER_SCALAR_U32
 typedef struct RenderFrameSettings {
     /** RENDER_FRAME_SETTINGS_OPCODE. */
@@ -976,8 +1211,54 @@ typedef struct RenderFrameSettings {
      * and its rotation about +Y in radians.
      */
     float environment[4];
-    /** Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words). */
-    uint32_t reserved[73];
+    /**
+     * Revision 7. The tier's `lodBias` (1: none), read with `frame_flags::LOD_SELECT`. A double, as the
+     * TypeScript computes heights.
+     */
+    double lod_bias;
+    /**
+     * Revision 7. The tier's `shadowDistance`: how far, in metres, groups LOD culls keep casting at their
+     * coarsest level. Read with `LOD_SELECT`.
+     */
+    double shadow_distance;
+    /** Revision 7. Rows of the overlay's vertices (table 17) the editor filled this frame. */
+    uint32_t overlay_vertex_count;
+    /** Revision 7. Rows of the overlay's ranges (table 18) filled this frame. */
+    uint32_t overlay_range_count;
+    /**
+     * Revision 7. The tier's `occluderBudget`: occluder triangles a view, at most 200,000. Read with
+     * `frame_flags::OCCLUSION`.
+     */
+    uint32_t occluder_budget;
+    /** Revision 7. The tier's `lodFirstLevel`. Read with `LOD_SELECT`. */
+    uint8_t lod_first_level;
+    /** Revision 7. Bits of `tier_flags`: the tier's switches. */
+    uint8_t tier_flags;
+    /**
+     * Revision 7. The tier's `occlusionBuffer`, one of the `OCCLUSION_BUFFER_*` constants: 0 off, 1 low (256 x
+     * 128), 2 high (320 x 180). Read with `OCCLUSION`.
+     */
+    uint8_t occlusion_buffer;
+    /**
+     * Revision 7. The tier's `occlusionViews`: views the core's occlusion runs for a frame. Read with
+     * `OCCLUSION`.
+     */
+    uint8_t occlusion_views;
+    /**
+     * Revision 7. The tier's particle quality, one of the `PARTICLE_QUALITY_*` constants: 0 high, 1 medium, 2
+     * low (low applies at most four fog volumes a view).
+     */
+    uint8_t particle_quality;
+    /** Revision 7. Reserved, to the next word. */
+    uint8_t reserved_bytes[3];
+    /**
+     * Revision 7. The fog's light: rgb the light reaching the fog in the `lit` colour mode (0 to 1, as
+     * `fog_flags::LIT` reads it; all zero: none given, the fog's colour stays constant); w one minus the camera's
+     * `IndoorFog` share (0: outside every zone, the fog whole).
+     */
+    float fog_light[4];
+    /** Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more). */
+    uint32_t reserved[60];
     uint8_t pad_1_[4];
 } RenderFrameSettings;
 typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_FRAME_SETTINGS_STRIDE) ? 1 : -1];
@@ -988,8 +1269,8 @@ typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_
  */
 #define RENDER_CAPACITIES_OPCODE 0x2002u
 #define RENDER_CAPACITIES_VERSION 1u
-#define RENDER_CAPACITIES_STRIDE 88u
-#define RENDER_CAPACITIES_FIELD_COUNT 21u
+#define RENDER_CAPACITIES_STRIDE 96u
+#define RENDER_CAPACITIES_FIELD_COUNT 23u
 #define RENDER_CAPACITIES_DRAWABLES_OFFSET 4u
 #define RENDER_CAPACITIES_DRAWABLES_SIZE 4u
 #define RENDER_CAPACITIES_DRAWABLES_LANES 1u
@@ -1074,6 +1355,14 @@ typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_
 #define RENDER_CAPACITIES_OVERLAY_RANGES_SIZE 4u
 #define RENDER_CAPACITIES_OVERLAY_RANGES_LANES 1u
 #define RENDER_CAPACITIES_OVERLAY_RANGES_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_LOD_GROUPS_OFFSET 88u
+#define RENDER_CAPACITIES_LOD_GROUPS_SIZE 4u
+#define RENDER_CAPACITIES_LOD_GROUPS_LANES 1u
+#define RENDER_CAPACITIES_LOD_GROUPS_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_PALETTE_JOINTS_OFFSET 92u
+#define RENDER_CAPACITIES_PALETTE_JOINTS_SIZE 4u
+#define RENDER_CAPACITIES_PALETTE_JOINTS_LANES 1u
+#define RENDER_CAPACITIES_PALETTE_JOINTS_TYPE RENDER_SCALAR_U32
 typedef struct RenderCapacities {
     /** RENDER_CAPACITIES_OPCODE. */
     uint16_t wire_opcode;
@@ -1115,7 +1404,7 @@ typedef struct RenderCapacities {
     uint32_t import_slots;
     /** Reserved. */
     uint32_t reserved;
-    /** Revision 6, appended. Light table rows (table 14). 0 until the scene holds the table. */
+    /** Revision 6, appended. Light table rows (table 14). */
     uint32_t lights;
     /** Revision 6. Probe table rows (table 15). */
     uint32_t probes;
@@ -1125,6 +1414,10 @@ typedef struct RenderCapacities {
     uint32_t overlay_vertices;
     /** Revision 6. Overlay range rows (table 18). */
     uint32_t overlay_ranges;
+    /** Revision 7, appended. LOD group table rows (table 19). */
+    uint32_t lod_groups;
+    /** Revision 7. Joints the skin palette arena holds (`skin_palette_ptr`; 12 floats a joint, task B8). */
+    uint32_t palette_joints;
 } RenderCapacities;
 typedef char render_check_capacities[(sizeof(RenderCapacities) == RENDER_CAPACITIES_STRIDE) ? 1 : -1];
 
@@ -1135,8 +1428,8 @@ typedef char render_check_capacities[(sizeof(RenderCapacities) == RENDER_CAPACIT
  */
 #define RENDER_PLAN_SUMMARY_OPCODE 0x2003u
 #define RENDER_PLAN_SUMMARY_VERSION 1u
-#define RENDER_PLAN_SUMMARY_STRIDE 72u
-#define RENDER_PLAN_SUMMARY_FIELD_COUNT 12u
+#define RENDER_PLAN_SUMMARY_STRIDE 96u
+#define RENDER_PLAN_SUMMARY_FIELD_COUNT 13u
 #define RENDER_PLAN_SUMMARY_FRAME_OFFSET 4u
 #define RENDER_PLAN_SUMMARY_FRAME_SIZE 4u
 #define RENDER_PLAN_SUMMARY_FRAME_LANES 1u
@@ -1185,6 +1478,10 @@ typedef char render_check_capacities[(sizeof(RenderCapacities) == RENDER_CAPACIT
 #define RENDER_PLAN_SUMMARY_PASS_US_SIZE 4u
 #define RENDER_PLAN_SUMMARY_PASS_US_LANES 1u
 #define RENDER_PLAN_SUMMARY_PASS_US_TYPE RENDER_SCALAR_U32
+#define RENDER_PLAN_SUMMARY_STAGE_US_MORE_OFFSET 72u
+#define RENDER_PLAN_SUMMARY_STAGE_US_MORE_SIZE 24u
+#define RENDER_PLAN_SUMMARY_STAGE_US_MORE_LANES 6u
+#define RENDER_PLAN_SUMMARY_STAGE_US_MORE_TYPE RENDER_SCALAR_U32
 typedef struct RenderPlanSummary {
     /** RENDER_PLAN_SUMMARY_OPCODE. */
     uint16_t wire_opcode;
@@ -1217,6 +1514,11 @@ typedef struct RenderPlanSummary {
      * ranges. What a seam takes on the device is a `PassTime` record in the results ring.
      */
     uint32_t pass_us;
+    /**
+     * Revision 7, appended. Microseconds of the stages `stage_us` has no slot for, by index: 0 `occlusion`,
+     * 1 `lod`, 2 `lights`, 3 `skin`, 4 `gpu`, 5 `pipeline` (`render_core::frame::Stage` 6 to 11).
+     */
+    uint32_t stage_us_more[6];
 } RenderPlanSummary;
 typedef char render_check_plan_summary[(sizeof(RenderPlanSummary) == RENDER_PLAN_SUMMARY_STRIDE) ? 1 : -1];
 
@@ -1481,8 +1783,8 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 /** `Diagnostics` (kind 11): the counters the host reads (`proof-layouts.md` section 4). Payload 128 B. */
 #define RENDER_DIAGNOSTICS_OPCODE 0x200bu
 #define RENDER_DIAGNOSTICS_VERSION 1u
-#define RENDER_DIAGNOSTICS_STRIDE 196u
-#define RENDER_DIAGNOSTICS_FIELD_COUNT 15u
+#define RENDER_DIAGNOSTICS_STRIDE 200u
+#define RENDER_DIAGNOSTICS_FIELD_COUNT 18u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_OFFSET 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_SIZE 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_LANES 1u
@@ -1535,14 +1837,26 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_PACKETS_MERGED_SIZE 4u
 #define RENDER_DIAGNOSTICS_PACKETS_MERGED_LANES 1u
 #define RENDER_DIAGNOSTICS_PACKETS_MERGED_TYPE RENDER_SCALAR_U32
-#define RENDER_DIAGNOSTICS_RESERVED_OFFSET 116u
-#define RENDER_DIAGNOSTICS_RESERVED_SIZE 16u
-#define RENDER_DIAGNOSTICS_RESERVED_LANES 4u
+#define RENDER_DIAGNOSTICS_SEAMS_LAST_FRAME_OFFSET 116u
+#define RENDER_DIAGNOSTICS_SEAMS_LAST_FRAME_SIZE 4u
+#define RENDER_DIAGNOSTICS_SEAMS_LAST_FRAME_LANES 1u
+#define RENDER_DIAGNOSTICS_SEAMS_LAST_FRAME_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_GROUP_PASSES_LEFT_LAST_FRAME_OFFSET 120u
+#define RENDER_DIAGNOSTICS_GROUP_PASSES_LEFT_LAST_FRAME_SIZE 4u
+#define RENDER_DIAGNOSTICS_GROUP_PASSES_LEFT_LAST_FRAME_LANES 1u
+#define RENDER_DIAGNOSTICS_GROUP_PASSES_LEFT_LAST_FRAME_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_RESERVED_OFFSET 124u
+#define RENDER_DIAGNOSTICS_RESERVED_SIZE 8u
+#define RENDER_DIAGNOSTICS_RESERVED_LANES 2u
 #define RENDER_DIAGNOSTICS_RESERVED_TYPE RENDER_SCALAR_U32
 #define RENDER_DIAGNOSTICS_ROWS_LIVE_HIGH_OFFSET 132u
 #define RENDER_DIAGNOSTICS_ROWS_LIVE_HIGH_SIZE 64u
 #define RENDER_DIAGNOSTICS_ROWS_LIVE_HIGH_LANES 16u
 #define RENDER_DIAGNOSTICS_ROWS_LIVE_HIGH_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_SHADERS_MADE_OFFSET 196u
+#define RENDER_DIAGNOSTICS_SHADERS_MADE_SIZE 4u
+#define RENDER_DIAGNOSTICS_SHADERS_MADE_LANES 1u
+#define RENDER_DIAGNOSTICS_SHADERS_MADE_TYPE RENDER_SCALAR_U32
 typedef struct RenderDiagnostics {
     /** RENDER_DIAGNOSTICS_OPCODE. */
     uint16_t wire_opcode;
@@ -1584,14 +1898,22 @@ typedef struct RenderDiagnostics {
      * 0 until then.
      */
     uint32_t packets_merged;
-    /** Reserved, to 128 B (revision 7 takes two of these four words, section 4.5). */
-    uint32_t reserved[4];
+    /**
+     * Revision 7 (section 4.5; the first of the four reserved words). Hand-over pairs this frame (R63): one
+     * `execute_group` call is one pair (Babylon to the core and back). The gates read it.
+     */
+    uint32_t seams_last_frame;
+    /** Revision 7. Pass rows of the last group call the host left to Babylon (`leave` bits set). */
+    uint32_t group_passes_left_last_frame;
+    /** Reserved, to 128 B. */
+    uint32_t reserved[2];
     /**
      * Revision 6, appended: live rows of the tables whose id is 16 to 31, by id less 16 (`rows_live` holds ids
-     * 0 to 15). As `rows_live`: a row table's live handles, a list's rows filled in the last frame. 0 while the
-     * scene does not hold the table.
+     * 0 to 15). As `rows_live`: a row table's live handles, a list's rows filled in the last frame.
      */
     uint32_t rows_live_high[16];
+    /** Revision 7, appended. Shader modules the core has made since start. */
+    uint32_t shaders_made;
 } RenderDiagnostics;
 typedef char render_check_diagnostics[(sizeof(RenderDiagnostics) == RENDER_DIAGNOSTICS_STRIDE) ? 1 : -1];
 
@@ -1965,6 +2287,112 @@ typedef struct RenderViewRequest {
 } RenderViewRequest;
 typedef char render_check_view_request[(sizeof(RenderViewRequest) == RENDER_VIEW_REQUEST_STRIDE) ? 1 : -1];
 
+/**
+ * Revision 7. `OccluderGeometry` (kind 19): one mesh's occluder geometry, model space, which
+ * `occlusion_geometry(id, desc_ptr)` reads at `desc_ptr` (`render_core::occlusion::set_geometry`). The arrays are
+ * addresses in the core's memory, read only during the call.
+ */
+#define RENDER_OCCLUDER_GEOMETRY_OPCODE 0x2013u
+#define RENDER_OCCLUDER_GEOMETRY_VERSION 1u
+#define RENDER_OCCLUDER_GEOMETRY_STRIDE 40u
+#define RENDER_OCCLUDER_GEOMETRY_FIELD_COUNT 7u
+#define RENDER_OCCLUDER_GEOMETRY_POSITIONS_OFFSET 4u
+#define RENDER_OCCLUDER_GEOMETRY_POSITIONS_SIZE 4u
+#define RENDER_OCCLUDER_GEOMETRY_POSITIONS_LANES 1u
+#define RENDER_OCCLUDER_GEOMETRY_POSITIONS_TYPE RENDER_SCALAR_U32
+#define RENDER_OCCLUDER_GEOMETRY_VERTEX_COUNT_OFFSET 8u
+#define RENDER_OCCLUDER_GEOMETRY_VERTEX_COUNT_SIZE 4u
+#define RENDER_OCCLUDER_GEOMETRY_VERTEX_COUNT_LANES 1u
+#define RENDER_OCCLUDER_GEOMETRY_VERTEX_COUNT_TYPE RENDER_SCALAR_U32
+#define RENDER_OCCLUDER_GEOMETRY_INDICES_OFFSET 12u
+#define RENDER_OCCLUDER_GEOMETRY_INDICES_SIZE 4u
+#define RENDER_OCCLUDER_GEOMETRY_INDICES_LANES 1u
+#define RENDER_OCCLUDER_GEOMETRY_INDICES_TYPE RENDER_SCALAR_U32
+#define RENDER_OCCLUDER_GEOMETRY_TRIANGLE_COUNT_OFFSET 16u
+#define RENDER_OCCLUDER_GEOMETRY_TRIANGLE_COUNT_SIZE 4u
+#define RENDER_OCCLUDER_GEOMETRY_TRIANGLE_COUNT_LANES 1u
+#define RENDER_OCCLUDER_GEOMETRY_TRIANGLE_COUNT_TYPE RENDER_SCALAR_U32
+#define RENDER_OCCLUDER_GEOMETRY_ERRORS_OFFSET 20u
+#define RENDER_OCCLUDER_GEOMETRY_ERRORS_SIZE 4u
+#define RENDER_OCCLUDER_GEOMETRY_ERRORS_LANES 1u
+#define RENDER_OCCLUDER_GEOMETRY_ERRORS_TYPE RENDER_SCALAR_U32
+#define RENDER_OCCLUDER_GEOMETRY_NEIGHBORS_OFFSET 24u
+#define RENDER_OCCLUDER_GEOMETRY_NEIGHBORS_SIZE 4u
+#define RENDER_OCCLUDER_GEOMETRY_NEIGHBORS_LANES 1u
+#define RENDER_OCCLUDER_GEOMETRY_NEIGHBORS_TYPE RENDER_SCALAR_U32
+#define RENDER_OCCLUDER_GEOMETRY_DIAGONAL_OFFSET 32u
+#define RENDER_OCCLUDER_GEOMETRY_DIAGONAL_SIZE 8u
+#define RENDER_OCCLUDER_GEOMETRY_DIAGONAL_LANES 1u
+#define RENDER_OCCLUDER_GEOMETRY_DIAGONAL_TYPE RENDER_SCALAR_F64
+typedef struct RenderOccluderGeometry {
+    /** RENDER_OCCLUDER_GEOMETRY_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_OCCLUDER_GEOMETRY_VERSION. */
+    uint16_t wire_version;
+    /** The address of `3 x vertex_count` `f32`: the positions, model space. */
+    uint32_t positions;
+    /** Vertices. */
+    uint32_t vertex_count;
+    /** The address of `3 x triangle_count` `u32`: the triangles, as indices into the positions. */
+    uint32_t indices;
+    /** Triangles. */
+    uint32_t triangle_count;
+    /** The address of `triangle_count` `f32`: each triangle's error, a share of `diagonal`, before doubling. */
+    uint32_t errors;
+    /**
+     * The address of `3 x triangle_count` `u32`: the triangle across edge a to b, b to c, c to a (an index into
+     * this geometry's triangles), or `0xFFFFFFFF` for none.
+     */
+    uint32_t neighbors;
+    uint8_t pad_0_[4];
+    /** The mesh's diagonal, metres: what the errors are shares of. */
+    double diagonal;
+} RenderOccluderGeometry;
+typedef char render_check_occluder_geometry[(sizeof(RenderOccluderGeometry) == RENDER_OCCLUDER_GEOMETRY_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 7. `Occluder` (kind 20): what a renderer occludes with, which `occlusion_occluder(id, desc_ptr)` reads
+ * at `desc_ptr` (`render_core::occlusion::set_occluder`). A drawable names it in `Drawable.occluder`.
+ */
+#define RENDER_OCCLUDER_OPCODE 0x2014u
+#define RENDER_OCCLUDER_VERSION 1u
+#define RENDER_OCCLUDER_STRIDE 40u
+#define RENDER_OCCLUDER_FIELD_COUNT 4u
+#define RENDER_OCCLUDER_GEOMETRIES_OFFSET 4u
+#define RENDER_OCCLUDER_GEOMETRIES_SIZE 4u
+#define RENDER_OCCLUDER_GEOMETRIES_LANES 1u
+#define RENDER_OCCLUDER_GEOMETRIES_TYPE RENDER_SCALAR_U32
+#define RENDER_OCCLUDER_GEOMETRY_COUNT_OFFSET 8u
+#define RENDER_OCCLUDER_GEOMETRY_COUNT_SIZE 4u
+#define RENDER_OCCLUDER_GEOMETRY_COUNT_LANES 1u
+#define RENDER_OCCLUDER_GEOMETRY_COUNT_TYPE RENDER_SCALAR_U32
+#define RENDER_OCCLUDER_LOCAL_OFFSET 12u
+#define RENDER_OCCLUDER_LOCAL_SIZE 24u
+#define RENDER_OCCLUDER_LOCAL_LANES 6u
+#define RENDER_OCCLUDER_LOCAL_TYPE RENDER_SCALAR_F32
+#define RENDER_OCCLUDER_OPAQUE_OFFSET 36u
+#define RENDER_OCCLUDER_OPAQUE_SIZE 4u
+#define RENDER_OCCLUDER_OPAQUE_LANES 1u
+#define RENDER_OCCLUDER_OPAQUE_TYPE RENDER_SCALAR_U32
+typedef struct RenderOccluder {
+    /** RENDER_OCCLUDER_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_OCCLUDER_VERSION. */
+    uint16_t wire_version;
+    /**
+     * The address of `geometry_count` `u32`: the geometries of the renderer's meshes, in order (ids
+     * `occlusion_geometry` declared; one not declared counts no triangles).
+     */
+    uint32_t geometries;
+    /** Geometries. */
+    uint32_t geometry_count;
+    /** The model-space box of every mesh it draws: min x, y, z, max x, y, z. */
+    float local[6];
+    /** Non-zero when its material is opaque (only an opaque occluder occludes). */
+    uint32_t opaque;
+} RenderOccluder;
+typedef char render_check_occluder[(sizeof(RenderOccluder) == RENDER_OCCLUDER_STRIDE) ? 1 : -1];
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Tables
  */
@@ -2000,7 +2428,7 @@ static inline uint64_t render_column_offset(const uint32_t *stride, const uint32
 #define RENDER_DRAWABLE_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_DRAWABLE_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_DRAWABLE_ALIGNMENT 64u
-#define RENDER_DRAWABLE_COLUMN_COUNT 29u
+#define RENDER_DRAWABLE_COLUMN_COUNT 31u
 #define RENDER_DRAWABLE_GROUP_TRANSFORM 0x1u
 #define RENDER_DRAWABLE_GROUP_MESH 0x2u
 #define RENDER_DRAWABLE_GROUP_MATERIAL 0x4u
@@ -2343,12 +2771,38 @@ typedef uint32_t RenderDrawableOwner;
 #define RENDER_DRAWABLE_COL_CASTER_BATCH_HEAT RENDER_HEAT_DIRTY
 #define RENDER_DRAWABLE_COL_CASTER_BATCH_CHECK_OFFSET 337056u
 typedef uint32_t RenderDrawableCasterBatch[8];
-#define RENDER_DRAWABLE_CHECK_BYTES 369056u
+/**
+ * Revision 7. Its occlusion role, one of the `OCCLUSION_ROLE_*` constants (`render_core::occlusion::role`):
+ * 0 auto (occludes when it can, and is tested), 1 occluder, 2 occludee, 3 none (its group is never hidden).
+ * Read with `frame_flags::OCCLUSION`.
+ */
+/*   hot, written by ts, read by: occlusion; dirty group: FLAGS. */
+#define RENDER_DRAWABLE_COL_OCCLUSION_ROLE 29u
+#define RENDER_DRAWABLE_COL_OCCLUSION_ROLE_TYPE RENDER_SCALAR_U8
+#define RENDER_DRAWABLE_COL_OCCLUSION_ROLE_LANES 1u
+#define RENDER_DRAWABLE_COL_OCCLUSION_ROLE_SIZE 1u
+#define RENDER_DRAWABLE_COL_OCCLUSION_ROLE_ALIGN 16u
+#define RENDER_DRAWABLE_COL_OCCLUSION_ROLE_WRITER RENDER_WRITER_TS
+#define RENDER_DRAWABLE_COL_OCCLUSION_ROLE_HEAT RENDER_HEAT_HOT
+#define RENDER_DRAWABLE_COL_OCCLUSION_ROLE_CHECK_OFFSET 369056u
+typedef uint8_t RenderDrawableOcclusionRole;
+/** Revision 7. The occluder it occludes with (an id `occlusion_occluder` declared); 0: none. */
+/*   hot, written by ts, read by: occlusion; dirty group: FLAGS. */
+#define RENDER_DRAWABLE_COL_OCCLUDER 30u
+#define RENDER_DRAWABLE_COL_OCCLUDER_TYPE RENDER_SCALAR_U32
+#define RENDER_DRAWABLE_COL_OCCLUDER_LANES 1u
+#define RENDER_DRAWABLE_COL_OCCLUDER_SIZE 4u
+#define RENDER_DRAWABLE_COL_OCCLUDER_ALIGN 16u
+#define RENDER_DRAWABLE_COL_OCCLUDER_WRITER RENDER_WRITER_TS
+#define RENDER_DRAWABLE_COL_OCCLUDER_HEAT RENDER_HEAT_HOT
+#define RENDER_DRAWABLE_COL_OCCLUDER_CHECK_OFFSET 370064u
+typedef uint32_t RenderDrawableOccluder;
+#define RENDER_DRAWABLE_CHECK_BYTES 374064u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_DRAWABLE_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_drawable_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[29] = {1u, 2u, 2u, 32u, 4u, 4u, 4u, 4u, 1u, 4u, 4u, 8u, 4u, 32u, 64u, 64u, 4u, 4u, 2u, 4u, 4u, 1u, 64u, 4u, 4u, 4u, 4u, 4u, 32u};
-    static const uint32_t align[29] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 64u, 64u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 29u, column, capacity);
+    static const uint32_t stride[31] = {1u, 2u, 2u, 32u, 4u, 4u, 4u, 4u, 1u, 4u, 4u, 8u, 4u, 32u, 64u, 64u, 4u, 4u, 2u, 4u, 4u, 1u, 64u, 4u, 4u, 4u, 4u, 4u, 32u, 1u, 4u};
+    static const uint32_t align[31] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 64u, 64u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 31u, column, capacity);
 }
 
 /** The batch table (id 2): one row for each distinct draw today's `MeshBatches` makes (`proof-layouts.md` 2.2). */
@@ -3232,7 +3686,7 @@ static inline uint64_t render_view_column_offset(uint32_t column, uint32_t capac
 #define RENDER_PASS_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_PASS_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_PASS_ALIGNMENT 16u
-#define RENDER_PASS_COLUMN_COUNT 9u
+#define RENDER_PASS_COLUMN_COUNT 15u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
 #define RENDER_PASS_COL_DIRTY 0u
@@ -3332,12 +3786,87 @@ typedef uint16_t RenderPassLayerMaskHi;
 #define RENDER_PASS_COL_KEY_HASH_HEAT RENDER_HEAT_COLD
 #define RENDER_PASS_COL_KEY_HASH_CHECK_OFFSET 13024u
 typedef uint32_t RenderPassKeyHash;
-#define RENDER_PASS_CHECK_BYTES 17024u
+/**
+ * Revision 7. The import slot (`seam_texture_import`) of the texture the pass draws into (a shadow map, a
+ * cache layer's target); 0: none.
+ */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_PASS_COL_TARGET_SLOT 9u
+#define RENDER_PASS_COL_TARGET_SLOT_TYPE RENDER_SCALAR_U16
+#define RENDER_PASS_COL_TARGET_SLOT_LANES 1u
+#define RENDER_PASS_COL_TARGET_SLOT_SIZE 2u
+#define RENDER_PASS_COL_TARGET_SLOT_ALIGN 16u
+#define RENDER_PASS_COL_TARGET_SLOT_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_TARGET_SLOT_HEAT RENDER_HEAT_COLD
+#define RENDER_PASS_COL_TARGET_SLOT_CHECK_OFFSET 17024u
+typedef uint16_t RenderPassTargetSlot;
+/** Revision 7. The array layer of `target_slot` the pass draws into. */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_PASS_COL_TARGET_LAYER 10u
+#define RENDER_PASS_COL_TARGET_LAYER_TYPE RENDER_SCALAR_U16
+#define RENDER_PASS_COL_TARGET_LAYER_LANES 1u
+#define RENDER_PASS_COL_TARGET_LAYER_SIZE 2u
+#define RENDER_PASS_COL_TARGET_LAYER_ALIGN 16u
+#define RENDER_PASS_COL_TARGET_LAYER_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_TARGET_LAYER_HEAT RENDER_HEAT_COLD
+#define RENDER_PASS_COL_TARGET_LAYER_CHECK_OFFSET 19024u
+typedef uint16_t RenderPassTargetLayer;
+/** Revision 7. A cache copy's (kinds 5 and 6) source texture's import slot; 0: none. */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_PASS_COL_SOURCE_SLOT 11u
+#define RENDER_PASS_COL_SOURCE_SLOT_TYPE RENDER_SCALAR_U16
+#define RENDER_PASS_COL_SOURCE_SLOT_LANES 1u
+#define RENDER_PASS_COL_SOURCE_SLOT_SIZE 2u
+#define RENDER_PASS_COL_SOURCE_SLOT_ALIGN 16u
+#define RENDER_PASS_COL_SOURCE_SLOT_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_SOURCE_SLOT_HEAT RENDER_HEAT_COLD
+#define RENDER_PASS_COL_SOURCE_SLOT_CHECK_OFFSET 21024u
+typedef uint16_t RenderPassSourceSlot;
+/** Revision 7. The array layer of `source_slot` it copies from. */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_PASS_COL_SOURCE_LAYER 12u
+#define RENDER_PASS_COL_SOURCE_LAYER_TYPE RENDER_SCALAR_U16
+#define RENDER_PASS_COL_SOURCE_LAYER_LANES 1u
+#define RENDER_PASS_COL_SOURCE_LAYER_SIZE 2u
+#define RENDER_PASS_COL_SOURCE_LAYER_ALIGN 16u
+#define RENDER_PASS_COL_SOURCE_LAYER_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_SOURCE_LAYER_HEAT RENDER_HEAT_COLD
+#define RENDER_PASS_COL_SOURCE_LAYER_CHECK_OFFSET 23024u
+typedef uint16_t RenderPassSourceLayer;
+/**
+ * Revision 7. Bit 0 the depth target, bits 1 to 6 the colour targets: 1 loads what the target holds, 0
+ * clears it.
+ */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_PASS_COL_LOAD_MASK 13u
+#define RENDER_PASS_COL_LOAD_MASK_TYPE RENDER_SCALAR_U8
+#define RENDER_PASS_COL_LOAD_MASK_LANES 1u
+#define RENDER_PASS_COL_LOAD_MASK_SIZE 1u
+#define RENDER_PASS_COL_LOAD_MASK_ALIGN 16u
+#define RENDER_PASS_COL_LOAD_MASK_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_LOAD_MASK_HEAT RENDER_HEAT_COLD
+#define RENDER_PASS_COL_LOAD_MASK_CHECK_OFFSET 25024u
+typedef uint8_t RenderPassLoadMask;
+/**
+ * Revision 7. The group the pass runs in: 0 none (the proof's seams or `execute`), `GROUP_DEPTH` (1) the
+ * depth group, run by `execute_group(GROUP_DEPTH)` in row order.
+ */
+/*   hot, written by ts, read by: lists; dirty group: none. */
+#define RENDER_PASS_COL_GROUP 14u
+#define RENDER_PASS_COL_GROUP_TYPE RENDER_SCALAR_U8
+#define RENDER_PASS_COL_GROUP_LANES 1u
+#define RENDER_PASS_COL_GROUP_SIZE 1u
+#define RENDER_PASS_COL_GROUP_ALIGN 16u
+#define RENDER_PASS_COL_GROUP_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_GROUP_HEAT RENDER_HEAT_HOT
+#define RENDER_PASS_COL_GROUP_CHECK_OFFSET 26032u
+typedef uint8_t RenderPassGroup;
+#define RENDER_PASS_CHECK_BYTES 27032u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_PASS_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_pass_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[9] = {1u, 2u, 1u, 1u, 2u, 2u, 2u, 2u, 4u};
-    static const uint32_t align[9] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 9u, column, capacity);
+    static const uint32_t stride[15] = {1u, 2u, 1u, 1u, 2u, 2u, 2u, 2u, 4u, 2u, 2u, 2u, 2u, 1u, 1u};
+    static const uint32_t align[15] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 15u, column, capacity);
 }
 
 /**
@@ -3348,7 +3877,7 @@ static inline uint64_t render_pass_column_offset(uint32_t column, uint32_t capac
 #define RENDER_CASCADE_VIEW_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_CASCADE_VIEW_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_CASCADE_VIEW_ALIGNMENT 16u
-#define RENDER_CASCADE_VIEW_COLUMN_COUNT 16u
+#define RENDER_CASCADE_VIEW_COLUMN_COUNT 17u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_DIRTY 0u
@@ -3529,12 +4058,27 @@ typedef float RenderCascadeViewMaxZ;
 #define RENDER_CASCADE_VIEW_COL_LIGHT_DIR_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_LIGHT_DIR_CHECK_OFFSET 367024u
 typedef float RenderCascadeViewLightDir[4];
-#define RENDER_CASCADE_VIEW_CHECK_BYTES 383024u
+/**
+ * Revision 7 (the row read as a **shadow view**, `cascade_flags::LOCAL_SPOT` or `LOCAL_POINT`): x, y, z the
+ * light's position, origin-relative metres; w its range in metres (a point map's depth is the distance to
+ * the light over it). Zero for a cascade.
+ */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_CASCADE_VIEW_COL_LIGHT_POS 16u
+#define RENDER_CASCADE_VIEW_COL_LIGHT_POS_TYPE RENDER_SCALAR_F32
+#define RENDER_CASCADE_VIEW_COL_LIGHT_POS_LANES 4u
+#define RENDER_CASCADE_VIEW_COL_LIGHT_POS_SIZE 16u
+#define RENDER_CASCADE_VIEW_COL_LIGHT_POS_ALIGN 16u
+#define RENDER_CASCADE_VIEW_COL_LIGHT_POS_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_LIGHT_POS_HEAT RENDER_HEAT_COLD
+#define RENDER_CASCADE_VIEW_COL_LIGHT_POS_CHECK_OFFSET 383024u
+typedef float RenderCascadeViewLightPos[4];
+#define RENDER_CASCADE_VIEW_CHECK_BYTES 399024u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_CASCADE_VIEW_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_cascade_view_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[16] = {1u, 2u, 4u, 1u, 1u, 2u, 2u, 2u, 64u, 256u, 16u, 4u, 4u, 4u, 4u, 16u};
-    static const uint32_t align[16] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 16u, column, capacity);
+    static const uint32_t stride[17] = {1u, 2u, 4u, 1u, 1u, 2u, 2u, 2u, 64u, 256u, 16u, 4u, 4u, 4u, 4u, 16u, 16u};
+    static const uint32_t align[17] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 17u, column, capacity);
 }
 
 /**
@@ -3858,7 +4402,7 @@ static inline uint64_t render_instance_column_offset(uint32_t column, uint32_t c
 #define RENDER_LIGHT_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_LIGHT_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_LIGHT_ALIGNMENT 16u
-#define RENDER_LIGHT_COLUMN_COUNT 27u
+#define RENDER_LIGHT_COLUMN_COUNT 28u
 #define RENDER_LIGHT_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -4181,12 +4725,26 @@ typedef float RenderLightContactShadowLength;
 #define RENDER_LIGHT_COL_OWNER_HEAT RENDER_HEAT_COLD
 #define RENDER_LIGHT_COL_OWNER_CHECK_OFFSET 156064u
 typedef uint32_t RenderLightOwner;
-#define RENDER_LIGHT_CHECK_BYTES 160064u
+/**
+ * Revision 7, appended. The most instances one face list of the light's local map holds (the rest is left
+ * out from its end and counted); 0: no limit. Read with `frame_flags::LOCAL_CASTERS`.
+ */
+/*   dirty, written by ts, read by: shadows; dirty group: ALL. */
+#define RENDER_LIGHT_COL_SHADOW_CASTER_BUDGET 27u
+#define RENDER_LIGHT_COL_SHADOW_CASTER_BUDGET_TYPE RENDER_SCALAR_U32
+#define RENDER_LIGHT_COL_SHADOW_CASTER_BUDGET_LANES 1u
+#define RENDER_LIGHT_COL_SHADOW_CASTER_BUDGET_SIZE 4u
+#define RENDER_LIGHT_COL_SHADOW_CASTER_BUDGET_ALIGN 16u
+#define RENDER_LIGHT_COL_SHADOW_CASTER_BUDGET_WRITER RENDER_WRITER_TS
+#define RENDER_LIGHT_COL_SHADOW_CASTER_BUDGET_HEAT RENDER_HEAT_DIRTY
+#define RENDER_LIGHT_COL_SHADOW_CASTER_BUDGET_CHECK_OFFSET 160064u
+typedef uint32_t RenderLightShadowCasterBudget;
+#define RENDER_LIGHT_CHECK_BYTES 164064u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_LIGHT_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_light_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[27] = {1u, 2u, 2u, 1u, 16u, 4u, 4u, 16u, 16u, 4u, 1u, 8u, 16u, 1u, 8u, 4u, 1u, 1u, 1u, 1u, 16u, 4u, 16u, 4u, 4u, 4u, 4u};
-    static const uint32_t align[27] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 27u, column, capacity);
+    static const uint32_t stride[28] = {1u, 2u, 2u, 1u, 16u, 4u, 4u, 16u, 16u, 4u, 1u, 8u, 16u, 1u, 8u, 4u, 1u, 1u, 1u, 1u, 16u, 4u, 16u, 4u, 4u, 4u, 4u, 4u};
+    static const uint32_t align[28] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 28u, column, capacity);
 }
 
 /**
@@ -4647,9 +5205,330 @@ static inline uint64_t render_overlay_range_column_offset(uint32_t column, uint3
     return render_column_offset(stride, align, 5u, column, capacity);
 }
 
+/**
+ * Revision 7. The LOD group table (id 19; task B4's input): one row a `LODGroup`, written by TypeScript, as the
+ * visibility service's selection input holds it (`SelectionGroups`, a row). A row table with handles and one dirty
+ * group, `ALL`, as the light table. Row 0 is "no group". A drawable names its group in `Drawable.lod_group`, by
+ * **row** (the handle's index, not the handle). `Capacities.lod_groups` rows. Read with `frame_flags::LOD_SELECT`.
+ */
+#define RENDER_LOD_GROUP_TABLE_ID 19u
+#define RENDER_LOD_GROUP_KIND RENDER_TABLE_KIND_ROW
+#define RENDER_LOD_GROUP_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_LOD_GROUP_ALIGNMENT 16u
+#define RENDER_LOD_GROUP_COLUMN_COUNT 10u
+#define RENDER_LOD_GROUP_GROUP_ALL 0x1u
+/** Mask of the dirty groups written since the log was last read; the core clears it. */
+/*   hot, written by both, read by: log; dirty group: none. */
+#define RENDER_LOD_GROUP_COL_DIRTY 0u
+#define RENDER_LOD_GROUP_COL_DIRTY_TYPE RENDER_SCALAR_U8
+#define RENDER_LOD_GROUP_COL_DIRTY_LANES 1u
+#define RENDER_LOD_GROUP_COL_DIRTY_SIZE 1u
+#define RENDER_LOD_GROUP_COL_DIRTY_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_DIRTY_WRITER RENDER_WRITER_BOTH
+#define RENDER_LOD_GROUP_COL_DIRTY_HEAT RENDER_HEAT_HOT
+#define RENDER_LOD_GROUP_COL_DIRTY_CHECK_OFFSET 0u
+typedef uint8_t RenderLodGroupDirty;
+/** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+/*   cold, written by core, read by: write_check; dirty group: none. */
+#define RENDER_LOD_GROUP_COL_GEN 1u
+#define RENDER_LOD_GROUP_COL_GEN_TYPE RENDER_SCALAR_U16
+#define RENDER_LOD_GROUP_COL_GEN_LANES 1u
+#define RENDER_LOD_GROUP_COL_GEN_SIZE 2u
+#define RENDER_LOD_GROUP_COL_GEN_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_GEN_WRITER RENDER_WRITER_CORE
+#define RENDER_LOD_GROUP_COL_GEN_HEAT RENDER_HEAT_COLD
+#define RENDER_LOD_GROUP_COL_GEN_CHECK_OFFSET 1008u
+typedef uint16_t RenderLodGroupGen;
+/** Bit set of `lod_group_flags`: live. */
+/*   hot, written by ts, read by: lod; dirty group: ALL. */
+#define RENDER_LOD_GROUP_COL_FLAGS 2u
+#define RENDER_LOD_GROUP_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_LOD_GROUP_COL_FLAGS_LANES 1u
+#define RENDER_LOD_GROUP_COL_FLAGS_SIZE 2u
+#define RENDER_LOD_GROUP_COL_FLAGS_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_LOD_GROUP_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_LOD_GROUP_COL_FLAGS_CHECK_OFFSET 3008u
+typedef uint16_t RenderLodGroupFlags;
+/** World bounding sphere: x, y, z origin-relative metres, radius. */
+/*   hot, written by ts, read by: lod; dirty group: ALL. */
+#define RENDER_LOD_GROUP_COL_SPHERE 3u
+#define RENDER_LOD_GROUP_COL_SPHERE_TYPE RENDER_SCALAR_F32
+#define RENDER_LOD_GROUP_COL_SPHERE_LANES 4u
+#define RENDER_LOD_GROUP_COL_SPHERE_SIZE 16u
+#define RENDER_LOD_GROUP_COL_SPHERE_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_SPHERE_WRITER RENDER_WRITER_TS
+#define RENDER_LOD_GROUP_COL_SPHERE_HEAT RENDER_HEAT_HOT
+#define RENDER_LOD_GROUP_COL_SPHERE_CHECK_OFFSET 5008u
+typedef float RenderLodGroupSphere[4];
+/** World size, the measure a level's height is taken of. */
+/*   hot, written by ts, read by: lod; dirty group: ALL. */
+#define RENDER_LOD_GROUP_COL_SIZE 4u
+#define RENDER_LOD_GROUP_COL_SIZE_TYPE RENDER_SCALAR_F32
+#define RENDER_LOD_GROUP_COL_SIZE_LANES 1u
+#define RENDER_LOD_GROUP_COL_SIZE_SIZE 4u
+#define RENDER_LOD_GROUP_COL_SIZE_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_SIZE_WRITER RENDER_WRITER_TS
+#define RENDER_LOD_GROUP_COL_SIZE_HEAT RENDER_HEAT_HOT
+#define RENDER_LOD_GROUP_COL_SIZE_CHECK_OFFSET 21008u
+typedef float RenderLodGroupSize;
+/**
+ * The transition heights (a share of the view's height), one a level, descending; entries from `count` on
+ * are not read.
+ */
+/*   hot, written by ts, read by: lod; dirty group: ALL. */
+#define RENDER_LOD_GROUP_COL_HEIGHTS 5u
+#define RENDER_LOD_GROUP_COL_HEIGHTS_TYPE RENDER_SCALAR_F32
+#define RENDER_LOD_GROUP_COL_HEIGHTS_LANES 8u
+#define RENDER_LOD_GROUP_COL_HEIGHTS_SIZE 32u
+#define RENDER_LOD_GROUP_COL_HEIGHTS_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_HEIGHTS_WRITER RENDER_WRITER_TS
+#define RENDER_LOD_GROUP_COL_HEIGHTS_HEAT RENDER_HEAT_HOT
+#define RENDER_LOD_GROUP_COL_HEIGHTS_CHECK_OFFSET 25008u
+typedef float RenderLodGroupHeights[8];
+/** Levels: 1 to 8. */
+/*   hot, written by ts, read by: lod; dirty group: ALL. */
+#define RENDER_LOD_GROUP_COL_COUNT 6u
+#define RENDER_LOD_GROUP_COL_COUNT_TYPE RENDER_SCALAR_U8
+#define RENDER_LOD_GROUP_COL_COUNT_LANES 1u
+#define RENDER_LOD_GROUP_COL_COUNT_SIZE 1u
+#define RENDER_LOD_GROUP_COL_COUNT_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_COUNT_WRITER RENDER_WRITER_TS
+#define RENDER_LOD_GROUP_COL_COUNT_HEAT RENDER_HEAT_HOT
+#define RENDER_LOD_GROUP_COL_COUNT_CHECK_OFFSET 57008u
+typedef uint8_t RenderLodGroupCount;
+/** -1 chooses; `n >= 0` always draws level `n`. */
+/*   hot, written by ts, read by: lod; dirty group: ALL. */
+#define RENDER_LOD_GROUP_COL_FORCE_LEVEL 7u
+#define RENDER_LOD_GROUP_COL_FORCE_LEVEL_TYPE RENDER_SCALAR_I16
+#define RENDER_LOD_GROUP_COL_FORCE_LEVEL_LANES 1u
+#define RENDER_LOD_GROUP_COL_FORCE_LEVEL_SIZE 2u
+#define RENDER_LOD_GROUP_COL_FORCE_LEVEL_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_FORCE_LEVEL_WRITER RENDER_WRITER_TS
+#define RENDER_LOD_GROUP_COL_FORCE_LEVEL_HEAT RENDER_HEAT_HOT
+#define RENDER_LOD_GROUP_COL_FORCE_LEVEL_CHECK_OFFSET 58016u
+typedef int16_t RenderLodGroupForceLevel;
+/** Seconds a level change crossfades over; 0 snaps. */
+/*   hot, written by ts, read by: lod; dirty group: ALL. */
+#define RENDER_LOD_GROUP_COL_FADE_DURATION 8u
+#define RENDER_LOD_GROUP_COL_FADE_DURATION_TYPE RENDER_SCALAR_F32
+#define RENDER_LOD_GROUP_COL_FADE_DURATION_LANES 1u
+#define RENDER_LOD_GROUP_COL_FADE_DURATION_SIZE 4u
+#define RENDER_LOD_GROUP_COL_FADE_DURATION_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_FADE_DURATION_WRITER RENDER_WRITER_TS
+#define RENDER_LOD_GROUP_COL_FADE_DURATION_HEAT RENDER_HEAT_HOT
+#define RENDER_LOD_GROUP_COL_FADE_DURATION_CHECK_OFFSET 60016u
+typedef float RenderLodGroupFadeDuration;
+/** The ECS entity id of the group's node (the TypeScript side owns it). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_LOD_GROUP_COL_OWNER 9u
+#define RENDER_LOD_GROUP_COL_OWNER_TYPE RENDER_SCALAR_U32
+#define RENDER_LOD_GROUP_COL_OWNER_LANES 1u
+#define RENDER_LOD_GROUP_COL_OWNER_SIZE 4u
+#define RENDER_LOD_GROUP_COL_OWNER_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_OWNER_WRITER RENDER_WRITER_TS
+#define RENDER_LOD_GROUP_COL_OWNER_HEAT RENDER_HEAT_COLD
+#define RENDER_LOD_GROUP_COL_OWNER_CHECK_OFFSET 64016u
+typedef uint32_t RenderLodGroupOwner;
+#define RENDER_LOD_GROUP_CHECK_BYTES 68016u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_LOD_GROUP_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_lod_group_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[10] = {1u, 2u, 2u, 16u, 4u, 32u, 1u, 2u, 4u, 4u};
+    static const uint32_t align[10] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 10u, column, capacity);
+}
+
+/**
+ * Revision 7. The views' parameters (id 20; a list): row `v` is view row `v` of table 7, `Capacities.views` rows,
+ * rewritten whole each frame by TypeScript with the view rows (`plan_views` writes the columns it knows). What the
+ * stages read of a camera in doubles (as the TypeScript computes: task B4 selects another level in `f32`), and
+ * what the view table has no room for (a packet section names at most 32 columns, and revision 8 takes six of the
+ * view table's eight left).
+ */
+#define RENDER_VIEW_PARAMS_TABLE_ID 20u
+#define RENDER_VIEW_PARAMS_KIND RENDER_TABLE_KIND_LIST
+#define RENDER_VIEW_PARAMS_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_VIEW_PARAMS_ALIGNMENT 16u
+#define RENDER_VIEW_PARAMS_COLUMN_COUNT 15u
+/** The camera's position, origin-relative metres: LOD's distance, occlusion's eye, the lights' camera. */
+/*   hot, written by ts, read by: lod, occlusion, lights; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_EYE 0u
+#define RENDER_VIEW_PARAMS_COL_EYE_TYPE RENDER_SCALAR_F64
+#define RENDER_VIEW_PARAMS_COL_EYE_LANES 3u
+#define RENDER_VIEW_PARAMS_COL_EYE_SIZE 24u
+#define RENDER_VIEW_PARAMS_COL_EYE_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_EYE_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_EYE_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_EYE_CHECK_OFFSET 0u
+typedef double RenderViewParamsEye[3];
+/** The vertical field of view of a perspective camera, radians (`View.fov_y` in doubles). */
+/*   hot, written by ts, read by: lod; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_FOV_Y 1u
+#define RENDER_VIEW_PARAMS_COL_FOV_Y_TYPE RENDER_SCALAR_F64
+#define RENDER_VIEW_PARAMS_COL_FOV_Y_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_FOV_Y_SIZE 8u
+#define RENDER_VIEW_PARAMS_COL_FOV_Y_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_FOV_Y_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_FOV_Y_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_FOV_Y_CHECK_OFFSET 24000u
+typedef double RenderViewParamsFovY;
+/** Half the view's height of an orthographic camera, metres. */
+/*   hot, written by ts, read by: lod; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_ORTHO_HALF_HEIGHT 2u
+#define RENDER_VIEW_PARAMS_COL_ORTHO_HALF_HEIGHT_TYPE RENDER_SCALAR_F64
+#define RENDER_VIEW_PARAMS_COL_ORTHO_HALF_HEIGHT_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_ORTHO_HALF_HEIGHT_SIZE 8u
+#define RENDER_VIEW_PARAMS_COL_ORTHO_HALF_HEIGHT_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_ORTHO_HALF_HEIGHT_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_ORTHO_HALF_HEIGHT_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_ORTHO_HALF_HEIGHT_CHECK_OFFSET 32000u
+typedef double RenderViewParamsOrthoHalfHeight;
+/** The near plane's distance, metres (`View.near` in doubles). */
+/*   hot, written by ts, read by: occlusion; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_NEAR 3u
+#define RENDER_VIEW_PARAMS_COL_NEAR_TYPE RENDER_SCALAR_F64
+#define RENDER_VIEW_PARAMS_COL_NEAR_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_NEAR_SIZE 8u
+#define RENDER_VIEW_PARAMS_COL_NEAR_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_NEAR_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_NEAR_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_NEAR_CHECK_OFFSET 40000u
+typedef double RenderViewParamsNear;
+/** The far plane's distance, metres. */
+/*   hot, written by ts, read by: occlusion; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_FAR 4u
+#define RENDER_VIEW_PARAMS_COL_FAR_TYPE RENDER_SCALAR_F64
+#define RENDER_VIEW_PARAMS_COL_FAR_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_FAR_SIZE 8u
+#define RENDER_VIEW_PARAMS_COL_FAR_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_FAR_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_FAR_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_FAR_CHECK_OFFSET 48000u
+typedef double RenderViewParamsFar;
+/** The projection's x scale, `cot(fovY / 2) / aspect`. */
+/*   hot, written by ts, read by: occlusion; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_SX 5u
+#define RENDER_VIEW_PARAMS_COL_SX_TYPE RENDER_SCALAR_F64
+#define RENDER_VIEW_PARAMS_COL_SX_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_SX_SIZE 8u
+#define RENDER_VIEW_PARAMS_COL_SX_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_SX_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_SX_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_SX_CHECK_OFFSET 56000u
+typedef double RenderViewParamsSx;
+/** The projection's y scale, `cot(fovY / 2)`. */
+/*   hot, written by ts, read by: occlusion; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_SY 6u
+#define RENDER_VIEW_PARAMS_COL_SY_TYPE RENDER_SCALAR_F64
+#define RENDER_VIEW_PARAMS_COL_SY_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_SY_SIZE 8u
+#define RENDER_VIEW_PARAMS_COL_SY_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_SY_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_SY_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_SY_CHECK_OFFSET 64000u
+typedef double RenderViewParamsSy;
+/** The layers the camera draws (its culling mask). */
+/*   hot, written by ts, read by: lights; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_LAYER_MASK 7u
+#define RENDER_VIEW_PARAMS_COL_LAYER_MASK_TYPE RENDER_SCALAR_U32
+#define RENDER_VIEW_PARAMS_COL_LAYER_MASK_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_LAYER_MASK_SIZE 4u
+#define RENDER_VIEW_PARAMS_COL_LAYER_MASK_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_LAYER_MASK_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_LAYER_MASK_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_LAYER_MASK_CHECK_OFFSET 72000u
+typedef uint32_t RenderViewParamsLayerMask;
+/** LOD levels coarser than the height chooses (a planar reflection's mirrored view: 1). */
+/*   hot, written by ts, read by: lod; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_LEVEL_OFFSET 8u
+#define RENDER_VIEW_PARAMS_COL_LEVEL_OFFSET_TYPE RENDER_SCALAR_U8
+#define RENDER_VIEW_PARAMS_COL_LEVEL_OFFSET_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_LEVEL_OFFSET_SIZE 1u
+#define RENDER_VIEW_PARAMS_COL_LEVEL_OFFSET_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_LEVEL_OFFSET_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_LEVEL_OFFSET_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_LEVEL_OFFSET_CHECK_OFFSET 76000u
+typedef uint8_t RenderViewParamsLevelOffset;
+/**
+ * 0: the view selects its own levels; `n`: it takes view row `n - 1`'s levels this frame (`levelsFrom:
+ * "parent"`). Only an earlier row: a later one (or its own) selects for itself.
+ */
+/*   hot, written by ts, read by: lod; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_LOD_PARENT 9u
+#define RENDER_VIEW_PARAMS_COL_LOD_PARENT_TYPE RENDER_SCALAR_U8
+#define RENDER_VIEW_PARAMS_COL_LOD_PARENT_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_LOD_PARENT_SIZE 1u
+#define RENDER_VIEW_PARAMS_COL_LOD_PARENT_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_LOD_PARENT_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_LOD_PARENT_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_LOD_PARENT_CHECK_OFFSET 77008u
+typedef uint8_t RenderViewParamsLodParent;
+/** The scene view's previewed LOD group (its row; 0: none). */
+/*   hot, written by ts, read by: lod; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_GROUP 10u
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_GROUP_TYPE RENDER_SCALAR_U32
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_GROUP_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_GROUP_SIZE 4u
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_GROUP_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_GROUP_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_GROUP_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_GROUP_CHECK_OFFSET 78016u
+typedef uint32_t RenderViewParamsPreviewGroup;
+/** The level the previewed group draws; -1: culled. */
+/*   hot, written by ts, read by: lod; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_LEVEL 11u
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_LEVEL_TYPE RENDER_SCALAR_I16
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_LEVEL_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_LEVEL_SIZE 2u
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_LEVEL_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_LEVEL_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_LEVEL_HEAT RENDER_HEAT_HOT
+#define RENDER_VIEW_PARAMS_COL_PREVIEW_LEVEL_CHECK_OFFSET 82016u
+typedef int16_t RenderViewParamsPreviewLevel;
+/** The target's width in pixels (the canvas's, or the render texture's): what the view is shown at. */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_TARGET_WIDTH 12u
+#define RENDER_VIEW_PARAMS_COL_TARGET_WIDTH_TYPE RENDER_SCALAR_U16
+#define RENDER_VIEW_PARAMS_COL_TARGET_WIDTH_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_TARGET_WIDTH_SIZE 2u
+#define RENDER_VIEW_PARAMS_COL_TARGET_WIDTH_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_TARGET_WIDTH_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_TARGET_WIDTH_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_PARAMS_COL_TARGET_WIDTH_CHECK_OFFSET 84016u
+typedef uint16_t RenderViewParamsTargetWidth;
+/** The target's height in pixels. */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_TARGET_HEIGHT 13u
+#define RENDER_VIEW_PARAMS_COL_TARGET_HEIGHT_TYPE RENDER_SCALAR_U16
+#define RENDER_VIEW_PARAMS_COL_TARGET_HEIGHT_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_TARGET_HEIGHT_SIZE 2u
+#define RENDER_VIEW_PARAMS_COL_TARGET_HEIGHT_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_TARGET_HEIGHT_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_TARGET_HEIGHT_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_PARAMS_COL_TARGET_HEIGHT_CHECK_OFFSET 86016u
+typedef uint16_t RenderViewParamsTargetHeight;
+/** The ECS entity id of the camera's node (the TypeScript side owns it). */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_PARAMS_COL_OWNER 14u
+#define RENDER_VIEW_PARAMS_COL_OWNER_TYPE RENDER_SCALAR_U32
+#define RENDER_VIEW_PARAMS_COL_OWNER_LANES 1u
+#define RENDER_VIEW_PARAMS_COL_OWNER_SIZE 4u
+#define RENDER_VIEW_PARAMS_COL_OWNER_ALIGN 16u
+#define RENDER_VIEW_PARAMS_COL_OWNER_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_PARAMS_COL_OWNER_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_PARAMS_COL_OWNER_CHECK_OFFSET 88016u
+typedef uint32_t RenderViewParamsOwner;
+#define RENDER_VIEW_PARAMS_CHECK_BYTES 92016u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_VIEW_PARAMS_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_view_params_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[15] = {24u, 8u, 8u, 8u, 8u, 8u, 8u, 4u, 1u, 1u, 4u, 2u, 2u, 2u, 4u};
+    static const uint32_t align[15] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 15u, column, capacity);
+}
+
 /** Every table's id, in declaration order. */
-#define RENDER_TABLE_COUNT 18u
-#define RENDER_TABLE_IDS RENDER_DRAWABLE_TABLE_ID, RENDER_BATCH_TABLE_ID, RENDER_MESH_TABLE_ID, RENDER_SUBMESH_TABLE_ID, RENDER_MATERIAL_TABLE_ID, RENDER_VIEW_INPUTS_TABLE_ID, RENDER_VIEW_TABLE_ID, RENDER_PASS_TABLE_ID, RENDER_CASCADE_VIEW_TABLE_ID, RENDER_PASS_RANGE_TABLE_ID, RENDER_CASTER_TABLE_ID, RENDER_MOVED_TABLE_ID, RENDER_INSTANCE_TABLE_ID, RENDER_LIGHT_TABLE_ID, RENDER_PROBE_TABLE_ID, RENDER_FOG_VOLUME_TABLE_ID, RENDER_OVERLAY_VERTEX_TABLE_ID, RENDER_OVERLAY_RANGE_TABLE_ID
+#define RENDER_TABLE_COUNT 20u
+#define RENDER_TABLE_IDS RENDER_DRAWABLE_TABLE_ID, RENDER_BATCH_TABLE_ID, RENDER_MESH_TABLE_ID, RENDER_SUBMESH_TABLE_ID, RENDER_MATERIAL_TABLE_ID, RENDER_VIEW_INPUTS_TABLE_ID, RENDER_VIEW_TABLE_ID, RENDER_PASS_TABLE_ID, RENDER_CASCADE_VIEW_TABLE_ID, RENDER_PASS_RANGE_TABLE_ID, RENDER_CASTER_TABLE_ID, RENDER_MOVED_TABLE_ID, RENDER_INSTANCE_TABLE_ID, RENDER_LIGHT_TABLE_ID, RENDER_PROBE_TABLE_ID, RENDER_FOG_VOLUME_TABLE_ID, RENDER_OVERLAY_VERTEX_TABLE_ID, RENDER_OVERLAY_RANGE_TABLE_ID, RENDER_LOD_GROUP_TABLE_ID, RENDER_VIEW_PARAMS_TABLE_ID
 
 #ifdef __cplusplus
 }

@@ -73,6 +73,17 @@ const PLAIN_EXPORTS = [
   "diagnostics",
   "core_dispose",
   "args_ptr",
+  // layout revision 7 (`docs/plans/2026-12-render-core-stages-rev7.md` section 2)
+  "execute_group",
+  "seam_masks_ptr",
+  "occlusion_geometry",
+  "occlusion_occluder",
+  "occlusion_block",
+  "lights_block",
+  "local_casters",
+  "batch_writes",
+  "batch_written",
+  "skin_palette_ptr",
 ];
 /** The exports that take a browser object, through the glue; and `source_hash`. */
 const GLUE_EXPORTS = ["device_attach_web", "texture_import", "seam_texture_import", "source_hash"];
@@ -158,6 +169,11 @@ test("before core_init: the version and the static blocks answer, and nothing el
   assert.equal(wasm.frame_begin(capacities, settings), Status.NotInitialised);
   assert.equal(wasm.execute(), Status.NotInitialised);
   assert.equal(wasm.seam_texture_release(0), Status.NotInitialised);
+  // layout revision 7's: a status export answers NotInitialised, an address or a count 0
+  for (const name of ["execute_group", "occlusion_geometry", "occlusion_occluder", "occlusion_block", "lights_block", "local_casters"]) {
+    assert.equal(wasm[name](1, 0), Status.NotInitialised, name);
+  }
+  for (const name of ["seam_masks_ptr", "batch_writes", "batch_written", "skin_palette_ptr"]) assert.equal(wasm[name](0, 0), 0, name);
 });
 
 test("core_init refuses a configuration that is not its record, and makes no core", () => {

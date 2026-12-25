@@ -62,6 +62,37 @@ fn a_core_is_made_once_and_can_be_made_again_after_it_is_disposed() {
 }
 
 #[test]
+fn layout_revision_7s_exports_answer_what_not_built_answers() {
+    // before a core: a status export says so, an address or a count is 0
+    let not_initialised = Status::NotInitialised.code();
+    assert_eq!(render_wasm::execute_group(1), not_initialised);
+    assert_eq!(render_wasm::occlusion_geometry(1, 0), not_initialised);
+    assert_eq!(render_wasm::occlusion_occluder(1, 0), not_initialised);
+    assert_eq!(render_wasm::occlusion_block(0), not_initialised);
+    assert_eq!(render_wasm::lights_block(0, 0), not_initialised);
+    assert_eq!(render_wasm::local_casters(0), not_initialised);
+    assert_eq!(render_wasm::seam_masks_ptr(), 0);
+    assert_eq!(render_wasm::batch_writes(), 0);
+    assert_eq!(render_wasm::batch_written(0, 0), 0);
+    assert_eq!(render_wasm::skin_palette_ptr(), 0);
+
+    // with a core: the stubs answer `NotImplemented` (the design's status for a body that does not exist yet), the
+    // group call first wants a device, and the masks block waits for a `frame_begin` with a pass
+    assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
+    let not_implemented = Status::NotImplemented.code();
+    assert_eq!(render_wasm::execute_group(1), Status::NoDevice.code());
+    assert_eq!(render_wasm::occlusion_geometry(1, 0), not_implemented);
+    assert_eq!(render_wasm::occlusion_occluder(1, 0), not_implemented);
+    assert_eq!(render_wasm::occlusion_block(0), not_implemented);
+    assert_eq!(render_wasm::lights_block(0, 0), not_implemented);
+    assert_eq!(render_wasm::local_casters(0), not_implemented);
+    assert_eq!(render_wasm::seam_masks_ptr(), 0);
+    assert_eq!(render_wasm::batch_writes(), 0);
+    assert_eq!(render_wasm::skin_palette_ptr(), 0);
+    render_wasm::core_dispose();
+}
+
+#[test]
 fn a_texture_slot_is_released_inside_the_capacity_and_only_with_a_device() {
     // Layout revision 6, task B20: `seam_texture_release`'s statuses in the order they are decided.
     assert_eq!(
