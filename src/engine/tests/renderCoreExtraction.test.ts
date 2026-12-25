@@ -94,6 +94,7 @@ describe("Graphics.renderCore: the renderer meshes in the render core's memory (
   });
   afterEach(() => {
     Graphics.renderCore.extraction = false;
+    Graphics.renderCore.cascades = false;
     for (const w of watches.splice(0)) w.stop();
     for (const r of renderers.splice(0)) r.dispose();
     for (const e of engines.splice(0)) e.dispose();
@@ -335,6 +336,32 @@ describe("Graphics.renderCore: the renderer meshes in the render core's memory (
     frame(other);
     expect(second.host!.diagnostics().rowsLive[DRAWABLE.id]).toBe(3);
     expect(warn.mock.calls.filter(([message]) => String(message).includes("could not start")).length).toBe(0);
+  });
+
+  // `cascades` asks a renderer to draw the cascades on the core's device, and whether its engine draws on that device
+  // was decided when the engine was made (ADR 0829). One made with the switch off can't, so the switch alone gives it no
+  // use for the page's one core: it leaves it to the World that can (the editor's scene view, beside a game made with
+  // the switch on).
+  it("takes no core for the cascades switch alone when its engine doesn't draw on the core's device, and takes it for a switch it can serve", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    renderer = await makeRenderer(); // a NullEngine: no device shared with the core
+    const seen = watch();
+    await scene();
+    Graphics.renderCore.cascades = true;
+    for (let i = 0; i < 30; i++) {
+      frame();
+      await new Promise((resolve) => setTimeout(resolve, 10)); // a host, if one were asked for, would be made by now
+    }
+    expect(seen.host).toBeNull();
+    expect(seen.frames).toBe(0);
+    expect(warn.mock.calls.filter(([message]) => String(message).includes("render core"))).toEqual([]);
+
+    Graphics.renderCore.extraction = true;
+    await vi.waitFor(() => {
+      frame();
+      expect(seen.host !== null).toBe(true);
+    });
+    warn.mockRestore();
   });
 
   // The host's first frame makes and writes every row, and is run by the renderer after the feature listed the frame

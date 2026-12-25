@@ -114,7 +114,7 @@ import type { CascadeSource } from "./coreCascades";
 import { MeshBatches } from "./meshBatches";
 import { sharedDeviceOf, type SeamHost } from "./sharedDevice";
 import { TABLE_DRAWABLE, TABLE_MATERIAL, TABLE_MESH, TABLE_SUBMESH } from "../core/abi";
-import { renderCoreSwitches, renderCoreWanted } from "../core/flags";
+import { renderCoreSwitches } from "../core/flags";
 import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameStats";
 import { PartTimes } from "../partTimes";
 import { DynamicResolutionFeed } from "../dynamicResolution";
@@ -263,7 +263,7 @@ export class BabylonRenderer {
     const engine = await createEngine(surface, { worldSurface: true });
     await useKeptShaderCode(); // ADR 0821 (gap 12): converted shader code from earlier runs, before the first shader
     const renderer = new BabylonRenderer(engine, settings, await loadPluginFeatures());
-    if (renderCoreWanted()) await renderer.loadCore(); // ADR 0829: the core's module, only when a switch asks for it
+    if (renderer.coreWanted()) await renderer.loadCore(); // ADR 0829: the core's module, only when a switch asks for it
     return renderer;
   }
 
@@ -281,6 +281,15 @@ export class BabylonRenderer {
   /** Milliseconds the core's frames took since the frame's statistics last read them (ADR 0830: part of `drawListsMs`). */
   private coreMs = 0;
 
+  /**
+   * Whether a switch is on that this renderer can serve (ADR 0829). `cascades` alone is not one for an engine that
+   * doesn't draw on the core's device (made while the switch was off: it waits for the next World): its renderer has no
+   * use for the page's one core, and taking it would keep it from the World that can draw its cascades with it.
+   */
+  private coreWanted(): boolean {
+    return renderCoreSwitches.extraction || renderCoreSwitches.casterFeed || (renderCoreSwitches.cascades && sharedDeviceOf(this.engine) !== null);
+  }
+
   private loadCore(): Promise<void> {
     this.core = undefined;
     // The host's module once imported is kept: an import of a module already loaded still settles in a task of its
@@ -291,7 +300,7 @@ export class BabylonRenderer {
       .then((m) =>
         m.CoreHost.create(coreFeedsOf(this.scene)).then(
           (host) => {
-            if (this.disposed || !renderCoreWanted()) {
+            if (this.disposed || !this.coreWanted()) {
               host.dispose();
               this.core = null;
             } else this.core = host;
@@ -319,7 +328,7 @@ export class BabylonRenderer {
     // every drawn frame, so that no answer outlives its frame: not the World's frame number, which an edit while paused
     // draws again and again (`World.redraw`), nor a host that was dropped since.
     const taken = coreFrameTaken(this.scene);
-    if (!renderCoreWanted()) {
+    if (!this.coreWanted()) {
       // In an engine that shares its device with the core (made with the cascades switch on, task P7b), the host is
       // kept, idle, while every switch is off: the switch flips at run time (the seam station swaps it every few dozen
       // frames), and a new host would load its geometry and make its pipelines again each time, its frames not ready
@@ -1051,7 +1060,7 @@ export class BabylonRenderer {
     // While Babylon draws passes of the frame too, the frame's draws, triangles, pipelines and GPU time are Babylon's
     // plus the core's (the core counts only what it draws itself), and the pass times stay Babylon's record.
     const core = this.core, world = this.owner;
-    if (drew && core && world && renderCoreWanted() && core.settings.frame === world.time.frameCount) {
+    if (drew && core && world && this.coreWanted() && core.settings.frame === world.time.frameCount) {
       const lists = s.drawListsMs, calls = s.drawCalls, triangles = s.triangles, pipelines = s.pipelinesMade, passMs = s.passMs;
       s.gpuMs = 0;
       core.frameStats(s);

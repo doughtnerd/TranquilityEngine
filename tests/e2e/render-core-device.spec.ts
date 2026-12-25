@@ -74,9 +74,12 @@ async function afterPresented(page: Page, n: number): Promise<void> {
 
 /**
  * Open a sample, set the cascades switch before play (it decides who makes a World's device), play it, and wait until it
- * draws. A page has one render core, and the first renderer that draws a frame with a switch on takes it: the switch goes
- * on and Play is pressed in one task of the page, so no frame of the editor's scene view comes between and the game's
- * World is the one that takes the core.
+ * draws. The switch goes on and Play is pressed in one task of the page, so the game's World is the only surface made
+ * with it on: the owner's devices the spec counts are the game's.
+ *
+ * A page has one render core. The editor's scene view was made with the switch off, so its engine doesn't draw on the
+ * core's device and the switch alone gives it no use for the core: it leaves it to the game's World, however many frames
+ * it draws before the game's first (`renderCoreExtraction.test.ts` has that rule's test).
  */
 async function playSample(page: Page, sample: string, cascades: boolean): Promise<Locator> {
   await openEditor(page, { sample, timeout: 120_000 });
