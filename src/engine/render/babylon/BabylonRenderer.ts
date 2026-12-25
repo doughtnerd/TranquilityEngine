@@ -31,6 +31,7 @@
  * feature, for one, hands the frame graph its screen layer, drawn after the game's camera (in the
  * editor, over its overlay).
  */
+import type { SurfaceHandle } from "../feature/surfaceHandle";
 import "./register";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -256,9 +257,9 @@ export class BabylonRenderer {
   private readonly layered: DefaultLayerSweep;
 
   /** Creates the engine (the engine factory: WebGPU, else, or when it can't start, WebGL2; ADR 0244) and the scene. */
-  static async create(canvas: HTMLCanvasElement, settings: ProjectSettings): Promise<BabylonRenderer> {
+  static async create(surface: SurfaceHandle, settings: ProjectSettings): Promise<BabylonRenderer> {
     // A World's surface: its device is the render core's too while `Graphics.renderCore.cascades` is on (task P7b).
-    const engine = await createEngine(canvas, { worldSurface: true });
+    const engine = await createEngine(surface, { worldSurface: true });
     await useKeptShaderCode(); // ADR 0821 (gap 12): converted shader code from earlier runs, before the first shader
     const renderer = new BabylonRenderer(engine, settings, await loadPluginFeatures());
     if (renderCoreWanted()) await renderer.loadCore(); // ADR 0829: the core's module, only when a switch asks for it
