@@ -14,6 +14,17 @@
  * - draws only those lights' proxies (`thinInstanceCount`).
  * The light data, the depth slices and the flush before the data changes are Babylon's own (`_updateLightData` in
  * `clusteredLightContainer.pure.js`, 8.x), so the materials' light loop reads what it always did. Allocation-free per frame.
+ *
+ * **The render core's lists** (ADR 0827 stage (b), task B24). While `Graphics.renderCore.extraction` is on and a core
+ * host runs for the scene, the container offers the host a feed ({@link CoreLights}) that writes one row of the core's
+ * light table for each light the container holds (`LightWriter`: its position and reach, a point or spot light that
+ * lights every layer, casts nothing and has no cookie, so the core clusters it), asks for the core's `LIGHTS` stage,
+ * and writes the view matrix and projection of each view row whose camera drew the tile mask (the core's light lists
+ * read them; the mesh feature's view rows give the planes, near and far). Then, for a camera whose view has a row and
+ * lists, the view's lights, their order, the depth slicing and the slices' ranges are the core's (`lights_block`) in
+ * place of the culling above: the light data still holds each light's 20 floats as above, in the core's order. The
+ * TypeScript culling is the off arm, and draws any view the core has no list for (no row for its camera, a light the
+ * core has no row for yet, a frame whose core frame did not run before it drew). Off, nothing of this runs.
  */
 import type { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/clusteredLightContainer.js";
 import type { Light } from "@babylonjs/core/Lights/light.js";
@@ -21,6 +32,11 @@ import type { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { Plane } from "@babylonjs/core/Maths/math.plane.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import type { CoreHost, FrameCapacities } from "../core/CoreHost";
+import type { CoreFeed } from "../core/feeds";
+import type { LightRow, LightWriter } from "../core/LightWriter";
+import { LIGHT_FLAGS, LIGHT_KIND_POINT, LIGHT_KIND_SPOT, VIEW } from "../core/abi";
+import { coreViewRowsOf, offerCoreFeed } from "./coreFeeds";
 
 /** Floats per light in Babylon's light data (`vLightData`, diffuse, specular, direction, falloff: five vec4s). */
 const FLOATS = 20;
@@ -46,6 +62,7 @@ interface ContainerInternals {
   maxRange: number;
   _updateLightData(): void;
   _updateBatches(camera?: Camera | null): { render(): void };
+  dispose(doNotRecurse?: boolean, disposeMaterialAndTextures?: boolean): void;
 }
 
 interface Engine {
@@ -155,6 +172,15 @@ export function cullClusteredLights(container: ClusteredLightContainer): void {
     return updateBatches(camera);
   };
 
+  const core = new CoreLights(c);
+  const take = offerCoreFeed(c._scene, core);
+  const dispose = c.dispose.bind(c);
+  c.dispose = (doNotRecurse?: boolean, disposeMaterialAndTextures?: boolean) => {
+    take();
+    core.detach(null);
+    dispose(doNotRecurse, disposeMaterialAndTextures);
+  };
+
   c._updateLightData = function (this: ContainerInternals) {
     const scene = this._scene;
     const camera = this._camera || scene.activeCamera;
@@ -169,6 +195,8 @@ export function cullClusteredLights(container: ClusteredLightContainer): void {
       valuesFrame = frame;
       valuesCount = n;
     }
+    core.saw(camera);
+    if (core.lists(this, camera, n, values)) return publish(this, scene, core.listed);
     // The view's lights: those whose range sphere reaches inside every plane of its frustum.
     const cam = camera as Camera & { _updateFrustumPlanes(): void; _frustumPlanes: Plane[] };
     cam._updateFrustumPlanes();
@@ -216,15 +244,281 @@ export function cullClusteredLights(container: ClusteredLightContainer): void {
         this._sliceRanges[s * 2 + 1] = j;
       }
     }
-    this._proxyMesh.thinInstanceCount = count;
-    const engine = scene.getEngine() as Engine;
-    // Babylon's: previous passes keep the old data, later ones read the new.
-    if (engine.isWebGPU) engine.flushFramebuffer();
-    this._lightDataTexture.update(buf);
-    if (this._lastBoundLightIndex !== null && engine.snapshotRendering && engine.snapshotRenderingMode === 1) {
-      this._uniformBuffer.updateFloat2("vSliceData", this._sliceScale, this._sliceBias, this._lastBoundLightIndex);
-      this._uniformBuffer.updateFloatArray("vSliceRanges", this._sliceRanges, this._lastBoundLightIndex);
-      this._uniformBuffer.update();
-    }
+    publish(this, scene, count);
   };
+}
+
+/** The view's `count` lights are in the light data and the slices: draw their proxies and hand Babylon the data. */
+function publish(c: ContainerInternals, scene: ContainerInternals["_scene"], count: number): void {
+  c._proxyMesh.thinInstanceCount = count;
+  const engine = scene.getEngine() as Engine;
+  // Babylon's: previous passes keep the old data, later ones read the new.
+  if (engine.isWebGPU) engine.flushFramebuffer();
+  c._lightDataTexture.update(c._lightDataBuffer);
+  if (c._lastBoundLightIndex !== null && engine.snapshotRendering && engine.snapshotRenderingMode === 1) {
+    c._uniformBuffer.updateFloat2("vSliceData", c._sliceScale, c._sliceBias, c._lastBoundLightIndex);
+    c._uniformBuffer.updateFloatArray("vSliceRanges", c._sliceRanges, c._lastBoundLightIndex);
+    c._uniformBuffer.update();
+  }
+}
+
+/** The core's slices a view (`render_core::lights::list::SLICES`): its slice ranges replace Babylon's only when the container has as many. */
+const CORE_SLICES = 16;
+/** The core's largest reach (`list::MAX_RANGE`): a container that reaches further keeps the TypeScript culling. */
+const CORE_MAX_RANGE = 16383;
+/** Rows a camera's view may have and still have its matrices written (more views than this draw on the off arm). */
+const MATRIX_ROWS = 64;
+
+/**
+ * The container's feed of the render core (see the head of this file): its lights' rows, the `LIGHTS` stage, the view
+ * matrices of the cameras that draw its mask, and, at the draw, the core's lists in place of the culling. One a
+ * container, offered to the scene's host (`coreFeeds.ts`); its writer is loaded when a host first asks.
+ */
+class CoreLights implements CoreFeed {
+  readonly part = "extraction" as const;
+  private writer: LightWriter | null = null;
+  /** Makes a writer, once the module is loaded: each host starts with a writer that has reserved nothing. */
+  private make: (() => LightWriter) | null = null;
+  private loading: Promise<void> | null = null;
+  private gone = false;
+  private host: CoreHost | null = null;
+  /** By the container's place: the light whose row it is, the row's handle and row, and what was written (x, y, z, reach, kind). */
+  private owners: (Light | null)[] = [];
+  private handles = new Uint32Array(0);
+  private rows = new Uint32Array(0);
+  private written = new Float32Array(0);
+  /** By light row: the container's place of the light it holds, −1 for none. */
+  private placeOf = new Int32Array(0);
+  /** Lights the last `write` gave rows, and whether every one of them has its row this frame. */
+  private mirrored = 0;
+  private complete = false;
+  /** The core's lists are this frame's: set by `apply`, taken by the first draw of the next Babylon frame. */
+  private pending = false;
+  private listFrame = -1;
+  /** The cameras that drew the mask, and the view rows whose matrices the last `write` wrote. */
+  private readonly cameras: Camera[] = [];
+  private readonly matrixRows = new Uint8Array(MATRIX_ROWS);
+  /** The lights of the view the last {@link lists} filled. */
+  listed = 0;
+  /** The row written, refilled for each light. */
+  private row: LightRow | null = null;
+  /** A light's handle by light, while the container's order changes (lights removed): the slow path only. */
+  private readonly handleOf = new WeakMap<Light, number>();
+
+  constructor(private readonly c: ContainerInternals) {}
+
+  load(): Promise<void> {
+    return (this.loading ??= import("../core/LightWriter").then((m) => {
+      if (this.gone) return;
+      this.make = () => new m.LightWriter();
+      this.writer = this.make();
+      this.row = m.lightRow();
+    }));
+  }
+
+  prepare(host: CoreHost, capacities: FrameCapacities): void {
+    this.pending = false;
+    if (this.gone) return;
+    if (this.writer === null) return void this.load(); // offered to a host made before it: it feeds a frame later
+    const n = this.c._sortedLights.length;
+    this.writer.request(host);
+    capacities.lights = Math.max(capacities.lights ?? 0, n);
+    this.writer.reserve(host, n);
+  }
+
+  write(host: CoreHost): void {
+    const writer = this.writer, row = this.row;
+    if (writer === null || row === null || this.gone) return;
+    const lights = this.c._sortedLights;
+    const n = lights.length;
+    if (!this.sameOrder(lights)) this.reorder(host, lights);
+    this.grow(n);
+    let complete = true;
+    const max = this.c.maxRange;
+    for (let i = 0; i < n; i++) {
+      const light = lights[i] as unknown as LightInternals;
+      if (this.handles[i] === 0) {
+        const handle = writer.alloc(host);
+        if (handle === 0) {
+          complete = false;
+          continue;
+        }
+        this.handles[i] = handle;
+        this.handleOf.set(lights[i]!, handle);
+        this.written[i * 5 + 4] = -1; // new: written below
+      }
+      const p = light.computeTransformedInformation() ? light.transformedPosition : light.position;
+      const reach = Math.min(light.range, max);
+      const kind = light.getTypeID() === SPOT ? LIGHT_KIND_SPOT : LIGHT_KIND_POINT;
+      const w = this.written, o = i * 5;
+      const x = Math.fround(p.x), y = Math.fround(p.y), z = Math.fround(p.z), r = Math.fround(reach);
+      if (w[o] === x && w[o + 1] === y && w[o + 2] === z && w[o + 3] === r && w[o + 4] === kind) continue;
+      row.kind = kind;
+      row.flags = LIGHT_FLAGS.ENABLED;
+      row.x = p.x;
+      row.y = p.y;
+      row.z = p.z;
+      row.range = reach;
+      const at = writer.write(host, this.handles[i]!, row);
+      if (at === 0) {
+        // A stale handle (the host was replaced under it): a new row the next frame.
+        this.handles[i] = 0;
+        complete = false;
+        continue;
+      }
+      if (this.rows[i] !== at) {
+        if (this.rows[i] !== 0 && this.placeOf[this.rows[i]!] === i) this.placeOf[this.rows[i]!] = -1;
+        this.rows[i] = at;
+        this.growRows(at);
+        this.placeOf[at] = i;
+      }
+      w[o] = x;
+      w[o + 1] = y;
+      w[o + 2] = z;
+      w[o + 3] = r;
+      w[o + 4] = kind;
+    }
+    this.mirrored = n;
+    this.complete = complete;
+    this.writeMatrices(host);
+  }
+
+  apply(host: CoreHost): void {
+    this.host = host;
+    this.pending = this.complete && !this.gone;
+  }
+
+  detach(host: CoreHost | null): void {
+    if (host === null) this.gone = true;
+    this.host = null;
+    this.pending = false;
+    this.listFrame = -1;
+    // The host's handles die with it: every light is given a new row by the next host.
+    this.handles.fill(0);
+    this.rows.fill(0);
+    this.placeOf.fill(-1);
+    this.owners.length = 0;
+    this.mirrored = 0;
+    this.complete = false;
+    this.writer = this.make !== null && !this.gone ? this.make() : null;
+  }
+
+  /** The draw: `camera` drew the mask, so its view's matrices are written from the next frame on. */
+  saw(camera: Camera): void {
+    const cameras = this.cameras;
+    for (let i = 0; i < cameras.length; i++) if (cameras[i] === camera) return;
+    cameras.push(camera);
+  }
+
+  /**
+   * The draw, for `camera`'s view: fills the light data and the slices from the core's lists when it has this frame's
+   * for the view, and every light it lists is one of the container's `n` (whose 20 floats are in `values`, by place).
+   * False: the TypeScript culling draws the view.
+   */
+  lists(c: ContainerInternals, camera: Camera, n: number, values: Float32Array): boolean {
+    const frame = c._scene.getFrameId();
+    if (this.pending) {
+      this.pending = false;
+      this.listFrame = frame;
+    }
+    const host = this.host, writer = this.writer;
+    if (host === null || writer === null || this.listFrame !== frame || n !== this.mirrored) return false;
+    if (c._depthSlices !== CORE_SLICES || c.maxRange > CORE_MAX_RANGE) return false;
+    const rows = coreViewRowsOf(c._scene);
+    const view = rows ? rows.viewRowOf(camera.id) : -1;
+    if (view < 0 || view >= MATRIX_ROWS || this.matrixRows[view] === 0) return false;
+    if (!writer.read(host) || view >= writer.views) return false;
+    const count = writer.clustered(view);
+    const buf = c._lightDataBuffer;
+    if (count * FLOATS > buf.length) return false;
+    const placeOf = this.placeOf;
+    for (let j = 0; j < count; j++) {
+      const lightRow = writer.light(view, j);
+      const i = lightRow < placeOf.length ? placeOf[lightRow]! : -1;
+      if (i < 0 || i >= n) return false;
+      const from = i * FLOATS, to = j * FLOATS;
+      for (let k = 0; k < FLOATS; k++) buf[to + k] = values[from + k]!;
+    }
+    c._sliceScale = writer.sliceScale(view);
+    c._sliceBias = writer.sliceBias(view);
+    writer.sliceRanges(view, c._sliceRanges, CORE_SLICES);
+    this.listed = count;
+    return true;
+  }
+
+  /** The view rows of the cameras that drew the mask: their view matrix and projection, as Babylon draws them. */
+  private writeMatrices(host: CoreHost): void {
+    const flags = this.matrixRows;
+    flags.fill(0);
+    const rows = coreViewRowsOf(this.c._scene);
+    if (rows === null || this.cameras.length === 0) return;
+    const t = host.table(VIEW);
+    const capacity = t.viewMatrix.length / 16;
+    for (let i = 0; i < this.cameras.length; i++) {
+      const camera = this.cameras[i]!;
+      const row = rows.viewRowOf(camera.id);
+      if (row < 0 || row >= capacity || row >= MATRIX_ROWS) continue;
+      t.viewMatrix.set(camera.getViewMatrix().m, row * 16);
+      t.projection.set(camera.getProjectionMatrix().m, row * 16);
+      flags[row] = 1;
+    }
+  }
+
+  /** Whether the container holds the lights it held at the last write, in the same places (more may follow). */
+  private sameOrder(lights: readonly Light[]): boolean {
+    const owners = this.owners;
+    if (lights.length < owners.length) return false;
+    for (let i = 0; i < owners.length; i++) if (owners[i] !== lights[i]) return false;
+    for (let i = owners.length; i < lights.length; i++) owners[i] = lights[i]!;
+    return true;
+  }
+
+  /**
+   * The container's lights moved or went (Babylon's `removeLight`): each light keeps its row by light, the rows of the
+   * lights gone are given back. Not per frame: only when the order changed.
+   */
+  private reorder(host: CoreHost, lights: readonly Light[]): void {
+    const writer = this.writer!;
+    const kept = new Set<Light>(lights);
+    for (let i = 0; i < this.owners.length; i++) {
+      const old = this.owners[i];
+      if (old && !kept.has(old)) {
+        const handle = this.handleOf.get(old) ?? 0;
+        writer.free(host, handle);
+        this.handleOf.delete(old);
+      }
+    }
+    this.grow(lights.length);
+    this.placeOf.fill(-1);
+    this.rows.fill(0);
+    for (let i = 0; i < lights.length; i++) {
+      this.owners[i] = lights[i]!;
+      this.handles[i] = this.handleOf.get(lights[i]!) ?? 0;
+      this.written[i * 5 + 4] = -1; // its place changed: written again below
+    }
+    this.owners.length = lights.length;
+  }
+
+  /** Room for `n` lights by place (grown by half again; never per frame once the container's largest is seen). */
+  private grow(n: number): void {
+    if (this.handles.length >= n) return;
+    const size = Math.max(16, n + (n >> 1));
+    const handles = new Uint32Array(size), rows = new Uint32Array(size), written = new Float32Array(size * 5);
+    handles.set(this.handles);
+    rows.set(this.rows);
+    written.set(this.written);
+    written.fill(-1, this.written.length);
+    this.handles = handles;
+    this.rows = rows;
+    this.written = written;
+  }
+
+  /** Room for light row `row` in {@link placeOf}. */
+  private growRows(row: number): void {
+    if (row < this.placeOf.length) return;
+    const size = Math.max(64, row + 1 + (row >> 1));
+    const placeOf = new Int32Array(size).fill(-1);
+    placeOf.set(this.placeOf);
+    this.placeOf = placeOf;
+  }
 }
