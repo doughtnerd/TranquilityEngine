@@ -1,0 +1,275 @@
+{
+  "about": "Seam T6 (render core stages, plan section 8): the 43 files that name MycoMaterialPlugin, in three disjoint lists for tasks A12, A13 and A14. Written by `node tools/render-core-stages/movePlugin.mjs --make-lists <files>`; the rule is makeLists' in that script.",
+  "rule": "A file's weight is its lines times its difficulty by the move script's dry run (none 0.25, clean 1, reads 1.5, hand 2.5). Families (a file and the one whose code it changes at the same point, or its other half) are dealt as one. Heaviest first, each goes to the list with the least weight so far, ties to the earlier task. mycoMaterialPlugin.ts, the adapter, is on A14's list: its row ends the class's use outside the adapter.",
+  "totals": {
+    "A12": 8838,
+    "A13": 8831,
+    "A14": 8821
+  },
+  "lists": {
+    "A12": [
+      {
+        "file": "src/engine/render/babylon/clusterVertexPull.ts",
+        "lines": 210,
+        "status": "none",
+        "weight": 53
+      },
+      {
+        "file": "src/engine/render/babylon/cookieLights.ts",
+        "lines": 277,
+        "status": "clean",
+        "weight": 277
+      },
+      {
+        "file": "src/engine/render/babylon/crowdVertexPull.ts",
+        "lines": 185,
+        "status": "none",
+        "weight": 46
+      },
+      {
+        "file": "src/engine/render/babylon/giMaterial.ts",
+        "lines": 239,
+        "status": "clean",
+        "weight": 239
+      },
+      {
+        "file": "src/engine/render/babylon/heightFog.ts",
+        "lines": 713,
+        "status": "hand",
+        "weight": 1783
+      },
+      {
+        "file": "src/engine/render/babylon/layeredQuads.ts",
+        "lines": 356,
+        "status": "hand",
+        "weight": 890
+      },
+      {
+        "file": "src/engine/render/babylon/lightmapPlugin.ts",
+        "lines": 421,
+        "status": "clean",
+        "weight": 421
+      },
+      {
+        "file": "src/engine/render/babylon/lights2DMaterial.ts",
+        "lines": 343,
+        "status": "hand",
+        "weight": 858
+      },
+      {
+        "file": "src/engine/render/babylon/lodFade.ts",
+        "lines": 196,
+        "status": "clean",
+        "weight": 196
+      },
+      {
+        "file": "src/engine/render/babylon/manyLightsMaterial.ts",
+        "lines": 458,
+        "status": "clean",
+        "weight": 458
+      },
+      {
+        "file": "src/engine/render/babylon/mipBias.ts",
+        "lines": 163,
+        "status": "hand",
+        "weight": 408
+      },
+      {
+        "file": "src/engine/render/babylon/probeBlend.ts",
+        "lines": 179,
+        "status": "clean",
+        "weight": 179
+      },
+      {
+        "file": "src/engine/render/babylon/probeVolumePlugin.ts",
+        "lines": 341,
+        "status": "clean",
+        "weight": 341
+      },
+      {
+        "file": "src/engine/render/babylon/shadowBudget.ts",
+        "lines": 115,
+        "status": "none",
+        "weight": 29
+      },
+      {
+        "file": "src/engine/render/babylon/skinMaterial.ts",
+        "lines": 1064,
+        "status": "hand",
+        "weight": 2660
+      }
+    ],
+    "A13": [
+      {
+        "file": "src/engine/render/babylon/areaLightShapes.ts",
+        "lines": 194,
+        "status": "reads",
+        "weight": 291
+      },
+      {
+        "file": "src/engine/render/babylon/babylonShaderFixes.ts",
+        "lines": 139,
+        "status": "hand",
+        "weight": 348
+      },
+      {
+        "file": "src/engine/render/babylon/cloudShadowMaterial.ts",
+        "lines": 204,
+        "status": "clean",
+        "weight": 204
+      },
+      {
+        "file": "src/engine/render/babylon/decals.ts",
+        "lines": 840,
+        "status": "hand",
+        "weight": 2100
+      },
+      {
+        "file": "src/engine/render/babylon/decalSurface.ts",
+        "lines": 166,
+        "status": "hand",
+        "weight": 415
+      },
+      {
+        "file": "src/engine/render/babylon/depthPrepassAlpha.ts",
+        "lines": 87,
+        "status": "clean",
+        "weight": 87
+      },
+      {
+        "file": "src/engine/render/babylon/drawStamps.ts",
+        "lines": 535,
+        "status": "none",
+        "weight": 134
+      },
+      {
+        "file": "src/engine/render/babylon/kernelMaterial.ts",
+        "lines": 242,
+        "status": "clean",
+        "weight": 242
+      },
+      {
+        "file": "src/engine/render/babylon/materialClone.ts",
+        "lines": 120,
+        "status": "none",
+        "weight": 30
+      },
+      {
+        "file": "src/engine/render/babylon/overdrawView.ts",
+        "lines": 181,
+        "status": "clean",
+        "weight": 181
+      },
+      {
+        "file": "src/engine/render/babylon/parallax.ts",
+        "lines": 477,
+        "status": "hand",
+        "weight": 1193
+      },
+      {
+        "file": "src/engine/render/babylon/terrain/detailMaterial.ts",
+        "lines": 260,
+        "status": "hand",
+        "weight": 650
+      },
+      {
+        "file": "src/engine/render/babylon/terrain/terrainMaterial.ts",
+        "lines": 337,
+        "status": "hand",
+        "weight": 843
+      },
+      {
+        "file": "src/engine/render/babylon/water.ts",
+        "lines": 845,
+        "status": "hand",
+        "weight": 2113
+      }
+    ],
+    "A14": [
+      {
+        "file": "src/engine/render/babylon/ambientOcclusionMaterial.ts",
+        "lines": 182,
+        "status": "clean",
+        "weight": 182
+      },
+      {
+        "file": "src/engine/render/babylon/contactShadowMaterial.ts",
+        "lines": 214,
+        "status": "reads",
+        "weight": 321
+      },
+      {
+        "file": "src/engine/render/babylon/cutout.ts",
+        "lines": 333,
+        "status": "hand",
+        "weight": 833
+      },
+      {
+        "file": "src/engine/render/babylon/eyeMaterial.ts",
+        "lines": 411,
+        "status": "hand",
+        "weight": 1028
+      },
+      {
+        "file": "src/engine/render/babylon/geometryFlags.ts",
+        "lines": 148,
+        "status": "clean",
+        "weight": 148
+      },
+      {
+        "file": "src/engine/render/babylon/graphMaterial.ts",
+        "lines": 996,
+        "status": "hand",
+        "weight": 2490
+      },
+      {
+        "file": "src/engine/render/babylon/hairMaterial.ts",
+        "lines": 574,
+        "status": "hand",
+        "weight": 1435
+      },
+      {
+        "file": "src/engine/render/babylon/impostorMaterial.ts",
+        "lines": 317,
+        "status": "hand",
+        "weight": 793
+      },
+      {
+        "file": "src/engine/render/babylon/mycoMaterialPlugin.ts",
+        "lines": 129,
+        "status": "adapter",
+        "weight": 0
+      },
+      {
+        "file": "src/engine/render/babylon/planarReceiver.ts",
+        "lines": 268,
+        "status": "reads",
+        "weight": 402
+      },
+      {
+        "file": "src/engine/render/babylon/previews/impostorBaker.ts",
+        "lines": 235,
+        "status": "hand",
+        "weight": 588
+      },
+      {
+        "file": "src/engine/render/babylon/refraction.ts",
+        "lines": 208,
+        "status": "clean",
+        "weight": 208
+      },
+      {
+        "file": "src/engine/render/babylon/ribbonPlugin.ts",
+        "lines": 110,
+        "status": "hand",
+        "weight": 275
+      },
+      {
+        "file": "src/engine/render/babylon/softParticles.ts",
+        "lines": 118,
+        "status": "clean",
+        "weight": 118
+      }
+    ]
+  }
+}
