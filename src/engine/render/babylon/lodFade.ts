@@ -29,6 +29,7 @@ import "./instancedBufferGuard"; // its per-pass WebGPU buffers follow the array
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstanceSetBuffer
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
+import type { SlotContribution } from "../feature/slots";
 
 /** The per-instance attribute (and instanced-buffer kind) holding each instance's fade value. */
 export const LOD_FADE_ATTRIBUTE = "mycoLodFade";
@@ -150,11 +151,18 @@ export class MycoLodFadePlugin extends MycoMaterialPlugin {
     if (fadeSources.has(mesh)) attributes.push(LOD_FADE_ATTRIBUTE);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    const code = lodFadeCode(shaderLanguage);
-    if (shaderType === "vertex") return { CUSTOM_VERTEX_DEFINITIONS: code.vertexDefinitions, CUSTOM_VERTEX_MAIN_END: code.vertexEnd };
-    if (shaderType !== "fragment") return null;
-    return { CUSTOM_FRAGMENT_DEFINITIONS: code.fragmentDefinitions, CUSTOM_FRAGMENT_MAIN_BEGIN: code.fragmentBegin };
+  override slotContribution(): SlotContribution {
+    const codeWgsl = lodFadeCode(ShaderLanguage.WGSL);
+    const codeGlsl = lodFadeCode(ShaderLanguage.GLSL);
+    return {
+      owner: this.name,
+      slots: [
+        { slot: "vertex.definitions", wgsl: codeWgsl.vertexDefinitions, glsl: codeGlsl.vertexDefinitions },
+        { slot: "vertex.end", wgsl: codeWgsl.vertexEnd, glsl: codeGlsl.vertexEnd },
+        { slot: "fragment.definitions", wgsl: codeWgsl.fragmentDefinitions, glsl: codeGlsl.fragmentDefinitions },
+        { slot: "fragment.begin", wgsl: codeWgsl.fragmentBegin, glsl: codeGlsl.fragmentBegin },
+      ],
+    };
   }
 }
 

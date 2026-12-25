@@ -33,7 +33,6 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
@@ -42,8 +41,8 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections } from "./pbrInjection";
 import { drawTakesPart } from "./queues";
+import type { SlotContribution } from "../feature/slots";
 
 /** A camera's gather outputs this frame. */
 export interface GiViewTextures {
@@ -205,10 +204,6 @@ export class MycoGiPlugin extends MycoMaterialPlugin {
     return (defines as unknown as GiDefines).MYCO_GI ? 2 : 0;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(DIFFUSE, SPECULAR);
-  }
-
   /** Every draw: the camera's outputs (a draw whose camera lost the gather reads black until it compiles without it). */
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
     const d = subMesh?.materialDefines as GiDefines | null;
@@ -219,15 +214,19 @@ export class MycoGiPlugin extends MycoMaterialPlugin {
     ubo.setTexture(SPECULAR, t ? t.specular : none);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
-    const lang = wgsl ? "wgsl" : "glsl";
+  override slotContribution(): SlotContribution {
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS : GLSL_DEFINITIONS,
-      ...pbrInjections(lang, "fragment", { irradiance: wgsl ? GI_IRRADIANCE_WGSL : GI_IRRADIANCE_GLSL }, { layer: 2 }),
-      ...pbrInjections(lang, "fragment", { probeReflection: wgsl ? GI_RADIANCE_WGSL : GI_RADIANCE_GLSL }, { layer: 2 }),
-      ...pbrInjections(lang, "fragment", { clearcoatRadiance: wgsl ? GI_CLEARCOAT_WGSL : GI_CLEARCOAT_GLSL }),
+      owner: this.name,
+      textures: [
+        { name: DIFFUSE, dim: "2d" },
+        { name: SPECULAR, dim: "2d" },
+      ],
+      slots: [
+        { slot: "fragment.definitions", wgsl: WGSL_DEFINITIONS, glsl: GLSL_DEFINITIONS },
+        { slot: "irradiance", wgsl: GI_IRRADIANCE_WGSL, glsl: GI_IRRADIANCE_GLSL, layer: 2, reads: ["frag_coord", "env_irradiance"] },
+        { slot: "probeReflection", wgsl: GI_RADIANCE_WGSL, glsl: GI_RADIANCE_GLSL, layer: 2, reads: ["frag_coord", "env_radiance"] },
+        { slot: "clearcoatRadiance", wgsl: GI_CLEARCOAT_WGSL, glsl: GI_CLEARCOAT_GLSL, reads: ["frag_coord", "coat_radiance"] },
+      ],
     };
   }
 }

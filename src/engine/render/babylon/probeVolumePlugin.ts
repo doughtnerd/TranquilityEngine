@@ -30,7 +30,6 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
 import { PBRBaseMaterial } from "@babylonjs/core/Materials/PBR/pbrBaseMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { RawTexture3D } from "@babylonjs/core/Materials/Textures/rawTexture3D.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
@@ -40,7 +39,7 @@ import { PROBE_NORMALISE_GLSL, PROBE_NORMALISE_WGSL } from "../probeVolume/norma
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW, type ProbeVolumeSource } from "../probeVolume/selection";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections } from "./pbrInjection";
+import type { SlotContribution } from "../feature/slots";
 
 /** A scene's volumes as the shaders read them: how many (0–4), their packed vec4s and their textures. */
 interface ProbeVolumesState {
@@ -296,10 +295,6 @@ export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
     return n;
   }
 
-  override getSamplers(samplers: string[]): void {
-    for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) samplers.push(sampler(i));
-  }
-
   override getUniforms(): { ubo: { name: string; size: number; type: string; arraySize?: number }[]; fragment: string } {
     return { ubo: [{ name: "mycoProbeVolumes", size: 4, type: "vec4", arraySize: PROBE_VOLUMES_PER_VIEW * PROBE_VOLUME_VEC4S }], fragment: "" };
   }
@@ -315,12 +310,14 @@ export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
     }
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+  override slotContribution(): SlotContribution {
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: definitions(wgsl),
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { irradiance: wgsl ? APPLY_WGSL : APPLY_GLSL }, { layer: 1 }), // ADR 0222; layer 1: the lightmap plugin is at layer 0 of the same point
+      owner: this.name,
+      textures: Array.from({ length: PROBE_VOLUMES_PER_VIEW }, (_, i) => ({ name: sampler(i), dim: "3d" as const })),
+      slots: [
+        { slot: "fragment.definitions", wgsl: definitions(true), glsl: definitions(false) },
+        { slot: "irradiance", wgsl: APPLY_WGSL, glsl: APPLY_GLSL, layer: 1 /* the lightmap plugin is at layer 0 of the same slot */, reads: ["normal_w", "view_dir", "pos_w", "env_irradiance", "env_radiance"] },
+      ],
     };
   }
 }

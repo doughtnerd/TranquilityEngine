@@ -12,14 +12,13 @@
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { BlendBox } from "../probeBoxes";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections } from "./pbrInjection";
+import type { SlotContribution } from "../feature/slots";
 
 /** What a probe copy blends towards. */
 export interface ProbeBlendState {
@@ -129,21 +128,6 @@ export class MycoProbeBlendPlugin extends MycoMaterialPlugin {
     return (defines as unknown as Record<string, unknown>).MYCO_PROBE_BLEND ? 1 : 0;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push("mycoBlendSampler");
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return {
-      ubo: [
-        { name: "mycoBlend", size: 4, type: "vec4" },
-        { name: "mycoBlendBoxSize", size: 4, type: "vec4" },
-        { name: "mycoBlendBoxPos", size: 4, type: "vec4" },
-      ],
-      fragment: "",
-    };
-  }
-
   /** ADR 0735: what `bindForSubMesh` binds, so a draw whose blend hasn't changed keeps its values. */
   override keptValues(put: (value: unknown) => void): void {
     const s = this.state, b = s.box;
@@ -166,14 +150,19 @@ export class MycoProbeBlendPlugin extends MycoMaterialPlugin {
     if (s.texture) ubo.setTexture("mycoBlendSampler", s.texture);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+  override slotContribution(): SlotContribution {
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: wgsl
-        ? "#ifdef MYCO_PROBE_BLEND\nvar mycoBlendSamplerSampler: sampler;\nvar mycoBlendSampler: texture_cube<f32>;\n#endif\n"
-        : "#ifdef MYCO_PROBE_BLEND\nuniform samplerCube mycoBlendSampler;\n#endif\n",
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { probeReflection: wgsl ? WGSL : GLSL }), // ADR 0222
+      owner: this.name,
+      uniforms: [
+        { name: "mycoBlend", type: "vec4f" },
+        { name: "mycoBlendBoxSize", type: "vec4f" },
+        { name: "mycoBlendBoxPos", type: "vec4f" },
+      ],
+      textures: [{ name: "mycoBlendSampler", dim: "cube" }],
+      slots: [
+        { slot: "fragment.definitions", wgsl: "#ifdef MYCO_PROBE_BLEND\nvar mycoBlendSamplerSampler: sampler;\nvar mycoBlendSampler: texture_cube<f32>;\n#endif\n", glsl: "#ifdef MYCO_PROBE_BLEND\nuniform samplerCube mycoBlendSampler;\n#endif\n" },
+        { slot: "probeReflection", wgsl: WGSL, glsl: GLSL, reads: ["normal_w", "roughness", "pos_w", "env_radiance"] },
+      ],
     };
   }
 }

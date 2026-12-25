@@ -32,7 +32,6 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 import { PBRBaseMaterial } from "@babylonjs/core/Materials/PBR/pbrBaseMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
@@ -48,8 +47,8 @@ import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { compiledWith } from "./effectDefines";
-import { pbrInjections } from "./pbrInjection";
 import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
+import type { SlotContribution } from "../feature/slots";
 
 /** The per-instance attribute (and instanced-buffer kind) holding each instance's `[sx, sy, ox, oy]`. */
 export const LIGHTMAP_ST_ATTRIBUTE = "mycoLightmapST";
@@ -282,10 +281,6 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     return d.MYCO_LIGHTMAP ? (d.MYCO_LIGHTMAP_DIR ? 2 : 1) : 0;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(LIGHT_SAMPLER, DIR_SAMPLER);
-  }
-
   override isReadyForSubMesh(_defines: MaterialDefines, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): boolean {
     const atlas = MycoLightmapPlugin.lit(subMesh.getRenderingMesh());
     if (!atlas) return true;
@@ -318,13 +313,19 @@ export class MycoLightmapPlugin extends MycoMaterialPlugin {
     }
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
-    if (shaderType === "vertex") return { CUSTOM_VERTEX_DEFINITIONS: wgsl ? WGSL_VERTEX_DEFINITIONS : GLSL_VERTEX_DEFINITIONS, CUSTOM_VERTEX_MAIN_END: wgsl ? WGSL_VERTEX_END : GLSL_VERTEX_END };
-    if (shaderType !== "fragment") return null;
+  override slotContribution(): SlotContribution {
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_FRAGMENT_DEFINITIONS : GLSL_FRAGMENT_DEFINITIONS,
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { irradiance: wgsl ? APPLY_WGSL : APPLY_GLSL }), // ADR 0222
+      owner: this.name,
+      textures: [
+        { name: LIGHT_SAMPLER, dim: "2d" },
+        { name: DIR_SAMPLER, dim: "2d" },
+      ],
+      slots: [
+        { slot: "vertex.definitions", wgsl: WGSL_VERTEX_DEFINITIONS, glsl: GLSL_VERTEX_DEFINITIONS },
+        { slot: "vertex.end", wgsl: WGSL_VERTEX_END, glsl: GLSL_VERTEX_END },
+        { slot: "fragment.definitions", wgsl: WGSL_FRAGMENT_DEFINITIONS, glsl: GLSL_FRAGMENT_DEFINITIONS },
+        { slot: "irradiance", /* ADR 0222 */ wgsl: APPLY_WGSL, glsl: APPLY_GLSL, reads: ["normal_w", "env_irradiance"] },
+      ],
     };
   }
 }

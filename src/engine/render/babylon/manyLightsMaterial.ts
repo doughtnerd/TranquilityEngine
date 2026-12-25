@@ -55,7 +55,6 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
@@ -66,8 +65,8 @@ import type { ManyLightsVolume } from "../manyLights/index";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MANY_LIGHTS_FROXEL, MANY_LIGHTS_FROXELS as FROXELS } from "./manyLightsFroxel";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections } from "./pbrInjection";
 import { drawTakesPart } from "./queues";
+import type { SlotContribution } from "../feature/slots";
 
 /** The textures a camera's draws read: the pass's outputs as the renderer's textures. */
 export interface ManyLightsViewTextures {
@@ -417,14 +416,6 @@ export class MycoManyLightsPlugin extends MycoMaterialPlugin {
     return d.MYCO_MANY_LIGHTS ? 2 : d.MYCO_MANY_LIGHTS_RATIO || d.MYCO_MANY_LIGHTS_FROXEL ? 1 : 0;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(DIFFUSE, SPECULAR, FROXELS);
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return { ubo: FROXEL_UNIFORMS.map((name) => ({ name, size: 4, type: "vec4" })), fragment: "" };
-  }
-
   /** Every draw: the camera's textures (a draw whose camera lost the pass reads black until it compiles without it). */
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
     const d = subMesh?.materialDefines as ManyLightsDefines | null;
@@ -440,13 +431,21 @@ export class MycoManyLightsPlugin extends MycoMaterialPlugin {
     if (d.MYCO_MANY_LIGHTS) ubo.setTexture(SPECULAR, t ? t.specular : none);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+  override slotContribution(): SlotContribution {
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS + FROXEL_WGSL : GLSL_DEFINITIONS + FROXEL_GLSL,
-      CUSTOM_FRAGMENT_BEFORE_LIGHTS: wgsl ? WGSL_BEFORE_LIGHTS : GLSL_BEFORE_LIGHTS,
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { lightSkip: SKIP, lightTotals: wgsl ? WGSL_TOTALS : GLSL_TOTALS }),
+      owner: this.name,
+      uniforms: FROXEL_UNIFORMS.map((name) => ({ name, type: "vec4f" as const })),
+      textures: [
+        { name: DIFFUSE, dim: "2d" },
+        { name: SPECULAR, dim: "2d" },
+        { name: FROXELS, dim: "2d" },
+      ],
+      slots: [
+        { slot: "fragment.definitions", wgsl: WGSL_DEFINITIONS + FROXEL_WGSL, glsl: GLSL_DEFINITIONS + FROXEL_GLSL },
+        { slot: "fragment.beforeLights", wgsl: WGSL_BEFORE_LIGHTS, glsl: GLSL_BEFORE_LIGHTS },
+        { slot: "lightSkip", wgsl: SKIP, reads: ["index"] },
+        { slot: "lightTotals", wgsl: WGSL_TOTALS, glsl: GLSL_TOTALS, reads: ["frag_coord", "diffuse", "specular"] },
+      ],
     };
   }
 }
