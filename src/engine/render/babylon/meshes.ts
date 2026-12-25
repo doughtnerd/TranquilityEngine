@@ -617,6 +617,12 @@ export class BabylonMeshes implements BabylonFeature {
       level: meshLevel,
       levelKey: (key, src, level) => this.levelKey(key, src, level),
       slotOf: (e) => service()?.slotOf(e.renderer as MeshRenderer) ?? -1,
+      // Task B23: the row of the renderer's LOD group in the core (the view rows keep the groups' rows).
+      lodGroup: (e) => {
+        const index = service()?.lodGroupIndexOf(e.renderer as MeshRenderer) ?? -1;
+        return index < 0 ? 0 : (this.coreViews?.lodGroupRow(index) ?? -1);
+      },
+      lod: () => service(),
       membership: () => service()?.membership ?? -1,
       worldMatrix: (entity) => this.world!.worldMatrix64(entity), // a renderer has rows only once a sync gave a World
       culledOnGpu: (pass) => this.batches.culledOnGpu(pass),

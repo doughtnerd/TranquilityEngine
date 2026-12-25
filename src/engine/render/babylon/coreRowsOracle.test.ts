@@ -191,7 +191,12 @@ describe("the drawable writer's rows equal the proof's (ADR 0827, task B2)", () 
     const want = JSON.parse(readFileSync(ORACLE, "utf8")) as typeof got;
     for (const [when, state] of [["atMove", got.atMove], ["after", got.after]] as const) {
       for (const [table, columns] of Object.entries(want[when])) {
-        for (const [column, values] of Object.entries(columns)) expect(state[table]![column], `${when}: ${table}.${column}`).toEqual(values);
+        for (const [column, values] of Object.entries(columns)) {
+          // Revision 7's `lod_group` came after the proof (task B23 writes it; `coreLodSelect.test.ts` holds it): its LOD
+          // group's row for a drawable of a group, where the proof's writer left 0.
+          if (table === "Drawable" && column === "lodGroup") continue;
+          expect(state[table]![column], `${when}: ${table}.${column}`).toEqual(values);
+        }
       }
     }
     expect([got.staleWrites, got.createRefused]).toEqual([want.staleWrites, want.createRefused]);
