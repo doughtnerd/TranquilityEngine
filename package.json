@@ -59,7 +59,7 @@
     "test:e2e:install": "playwright install chromium webkit",
     "deps": "node tools/depmap/deps.mjs",
     "test:quick": "vitest --mode quick",
-    "typecheck": "npm run check:filenames && tsc --noEmit && tsc -p tsconfig.node.json",
+    "typecheck": "npm run check:filenames && tsc --noEmit && tsc -p tsconfig.node.json && tsc -p tsconfig.engine.json --noEmit",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
