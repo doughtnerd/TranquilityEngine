@@ -17,11 +17,11 @@ import { renderCoreSwitches } from "../core/flags";
 import { cullClusteredLights } from "./clusteredLightCulling";
 import { coreFeedsOf, offerCoreFeed } from "./coreFeeds";
 
-/** The view rows the mesh feature would have: by scene, camera id to row. */
+/** The view rows the mesh feature would have: by scene, the row each camera (by its id) draws. */
 const viewRows = new WeakMap<object, Map<string, number>>();
 vi.mock("./coreFeeds", async (importOriginal) => {
   const real = await importOriginal<typeof import("./coreFeeds")>();
-  return { ...real, coreViewRowsOf: (scene: object) => (viewRows.has(scene) ? { viewRowOf: (key: string) => viewRows.get(scene)!.get(key) ?? -1 } : null) };
+  return { ...real, coreViewRowsOf: (scene: object) => (viewRows.has(scene) ? { cameraRowOf: (camera: { id: string }) => viewRows.get(scene)!.get(camera.id) ?? -1 } : null) };
 });
 
 const VECTORS = fileURLToPath(new URL("../../../../native/render/testdata/lights/lights.vectors.txt", import.meta.url));
@@ -193,7 +193,8 @@ async function rig(k: Case) {
   const rows = new Map<string, number>();
   k.views.forEach((_, v) => rows.set(`cam${v}`, v));
   viewRows.set(scene, rows);
-  // The mesh feature's view rows: the planes, near and far of each view (its feed is offered first).
+  // The mesh feature's view rows: the planes, near, far, view matrix and projection of each view, the last two its
+  // camera's (`coreViewRows.ts` writes them; task B26 took the container's own writes out). Its feed is offered first.
   offerCoreFeed(scene, {
     part: null,
     prepare(_host, capacities, settings) {
@@ -207,6 +208,8 @@ async function rig(k: Case) {
         t.near[row] = v.near;
         t.far[row] = v.far;
         t.planes.set(v.planes, row * 24);
+        t.viewMatrix.set(v.view, row * 16);
+        t.projection.set(v.projection, row * 16);
       });
     },
     apply() {},
@@ -248,8 +251,7 @@ describe("cullClusteredLights with the render core's lists (B24)", () => {
   it.each(all.filter((k) => k.lamps.length > 0).map((k) => [k.name, k] as const))("case %s: the data, slices and count Babylon is handed are the culling's, every view", async (_, k) => {
     renderCoreSwitches.extraction = true;
     const { frame } = await rig(k);
-    frame(); // the cameras are seen drawing: their views' matrices are written from the next frame
-    for (let f = 0; f < 3; f++) {
+    for (let f = 0; f < 4; f++) {
       for (const { got, want } of frame()) expect(got).toEqual(want);
     }
   });

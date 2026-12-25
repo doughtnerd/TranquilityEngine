@@ -1,9 +1,10 @@
 // Task B25: the mesh rows' `occluder` column. A `BabylonMeshes` feature on Babylon's NullEngine, driven as the
 // renderer drives it, and a core host made with its scene's feeds, on the built module: once the occlusion stage is
-// asked for (`CoreMeshRows.occluders.request`, which the feed that asks writes in its `prepare`) and `extraction` is
-// on, each renderer's occluder (`rendererOccluder`: what the TypeScript pass occludes with) is declared to the core
-// and its first drawable row names it, the frame the renderer is made; a renderer gone gives its id back. Without the
-// stage, or with `extraction` off, the column stays 0 (`coreRowsParity.test.ts` holds that for the default).
+// asked for and `extraction` is on, each renderer's occluder (`rendererOccluder`: what the TypeScript pass occludes
+// with) is declared to the core and its first drawable row names it, the frame the renderer is made; a renderer gone
+// gives its id back. Without the stage, or with `extraction` off, the column stays 0 (`coreRowsParity.test.ts` holds
+// that for the default). Task B26: the view rows ask for the stage themselves, in a frame a view asks for occlusion
+// (`CoreViewRows.prepare`), so the test lists a view that occludes or one that does not.
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -28,7 +29,10 @@ import { BabylonMeshes } from "./meshes";
 const CUBE = "builtin:cube";
 const SPHERE = "builtin:sphere";
 const NO_TOOLS: SceneVisibilityTools = { occlusion: false, freeze: false, validator: false, debug: "none", colors: { levels: [0xff0000, 0x00ff00, 0x0000ff], occluded: 0xff00ff, occluder: 0xffff00 } };
-const VIEW: VisibilityView = makeView({ key: "a/camera", kind: "camera", position: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: true });
+const viewOf = (occlusion: boolean): VisibilityView => makeView({ key: "a/camera", kind: "camera", position: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion });
+/** A view that asks for occlusion, and one that does not. */
+const OCCLUDING = viewOf(true);
+const PLAIN = viewOf(false);
 
 describe("the mesh rows' occluder column (task B25)", () => {
   let engine: Engine;
@@ -80,13 +84,13 @@ describe("the mesh rows' occluder column (task B25)", () => {
     return meshes.map((mesh, i) => GameObject.create(`${name}-${i}`, { parent: node }).addBehavior(MeshRenderer, { mesh }));
   };
 
-  /** One frame as the renderer runs it; `occlude`: the feed that asks for the stage asks this frame. */
+  /** One frame as the renderer runs it; `occlude`: its view asks for occlusion, so the view rows ask for the stage. */
   const frame = (occlude: boolean): void => {
     engine.step(1 / 60);
     feature.sync(engine.world);
-    const listed: FeatureView[] = [{ view: viewFor(null), camera: null, visibility: VIEW, result: service.select(VIEW) }];
+    const view = occlude ? OCCLUDING : PLAIN;
+    const listed: FeatureView[] = [{ view: viewFor(null), camera: null, visibility: view, result: service.select(view) }];
     feature.prepareViews(listed, listed[0]!.result);
-    if (occlude) rows.occluders.request(host);
     frames++;
     expect(host.frame({ frame: frames, dt: 1 / 60, time: frames / 60, origin: [0, 0, 0] }).refused).toBe(false);
   };
