@@ -210,6 +210,32 @@ describe("the engine factory (ADR 0244)", () => {
       expect(devices[1].destroy).toHaveBeenCalledTimes(1);
     });
 
+    it("after a loss forced by destroy(), Babylon and the core both come back on the core's new device (task C1)", async () => {
+      renderCoreSwitches.cascades = true;
+      const { gpu, devices } = gpuThatStarts();
+      vi.stubGlobal("navigator", { ...globalThis.navigator, gpu });
+      vi.spyOn(console, "warn").mockImplementation(() => undefined); // Babylon's "context lost"
+      const engine = await createEngine(gpuCanvas(), { worldSurface: true });
+      const shared = sharedDeviceOf(engine)!;
+      // the core's host, as `coreCascades.ts` is: attached, and attached again when the device is ready after a loss
+      const attached: unknown[] = [];
+      const attach = (device: unknown) => (attached.push(device), Promise.resolve(0));
+      shared.onStateChange((state) => void (state === "ready" && shared.attachCore(attach)));
+      await shared.attachCore(attach);
+      const restored = new Promise<void>((resolve) => engine.onContextRestoredObservable.addOnce(() => resolve()));
+
+      (devices[0].device as { destroy(): void }).destroy(); // as a test forces a loss on a real device (R62)
+      await restored;
+
+      expect(devices.map((d) => d.label)).toEqual(["MycoSharedDevice", "MycoSharedDevice"]);
+      expect(devices[1].encoders).toHaveBeenCalled(); // Babylon started over on the new device
+      expect(attached).toEqual([devices[0].device, devices[1].device]); // and the core was attached to it
+      expect(shared.state).toBe("ready");
+      engine.dispose();
+      expect(devices[1].destroy).toHaveBeenCalledTimes(1);
+      expect(shared.state).toBe("disposed");
+    });
+
     it("falls back to WebGL2 when the host's device can't be made", async () => {
       renderCoreSwitches.cascades = true;
       const { gpu, device } = gpuThatFailsToStart();
