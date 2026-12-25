@@ -356,6 +356,33 @@ rules, the checks, the report). Local `master` is at `39b1112c4` (SM1).
 - **Not run:** the browser suite (milestone end, SM2). What the agents asked it to look at is listed under each task
   above.
 
+### Wave 2's independent review (a fresh Opus agent, read only, 2026-12-25)
+
+1. **Two drawable id tables share the `DrawableId` type** (confirmed; not live yet). A3's `hostDrawables.ts` hands
+   out `create`/`adopt` ids from its own `HandleTable`; A2's `featureSet.ts` resolves casters, `drawn` and `owns`
+   only through `drawableIds.ts`. Both start at row 1, generation 0, so A3's first id names A2's first mesh: a
+   neutral feature's casters would cast another feature's mesh, with no warning. It becomes live when skinning moves
+   (A8: `builtinSkinning.ts` already hands out A3 `adopt` ids). **Seam T11, before A5 to A8:** one table.
+2. **Occlusion reads the host's LOD levels, never the core's** (`occlusion/mod.rs` reads `ViewInputs::levels`;
+   `frame.rs` runs occlusion before lod). With both stages on and the host no longer selecting, a group the core's
+   LOD hid still occludes. **For revision 7 (seam T10):** occlusion after lod, or reading `LodOut`.
+3. **Minor:** `BabylonRenderHost.dispose()` is never called (T11). Exports used only by a test:
+   `hostHandles.ts` `INDEX_BITS`, `RETIRED_GENERATION` (T11) and `ResultsRing.ts` `resultStride` (T12).
+- **Found sound:** B16's request block and B20's slot numbers on both sides; B11's record strides; no view kept
+  across a call that can grow memory; no per-frame allocation in A2's sinks; "off" is the proof's frame for lod,
+  occlusion and lights; no navigation file touched, no Babylon in the interface or the public API; B17's scratch
+  reserve against B15's growth, and a merged packet larger than the worker's log.
+
+### Before wave 3: two seam tasks the wave's reports asked for
+
+- **T11** (Opus): one drawable id table on the Babylon backend; the host disposed with the feature set; a feature's
+  built-in drawers loaded before it is built; A2's and A3's leftovers in the adapter. A5 to A8 start after it merges.
+- **T12** (Sonnet): the glue B11 and B15 left with no owner: `RenderSurface.reserveObjects` and its four call sites,
+  `host.frameStats` called for frames the core drew, `createFrameStats()` out of dictionary mode, `rings.ts`
+  listing all eight kinds.
+- **Not taken now:** the view planner's switch and the `FrameInputs` it lacks (B16), the stages' inputs (B4, B5, B9):
+  revision 7.
+
 ## Lessons
 
 - **A new export is a single-writer edit.** Every wasm export is listed in `render-abi/src/exports.rs`, and the built
