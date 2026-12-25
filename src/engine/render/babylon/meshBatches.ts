@@ -29,6 +29,13 @@
  * key), whose sources compile the lightmapped variant (`lightmapPlugin.ts`). Each drawable carries its scale-offset into
  * the atlas (`setLightmapST`), as an instanced buffer (auto, and a mesh of its own for `off`, which Babylon then draws
  * as one instance) or a thin-instance buffer beside each pass's matrices (thin).
+ *
+ * **Mirrored thin instances (ruling R54 of the render core's design).** Babylon turns the front face for a whole mesh,
+ * from its own world matrix, never for a thin instance (`mirroredSources.ts`). A thin drawable whose matrix mirrors (a
+ * negative determinant) is therefore drawn in a second batch of its key, whose sources Babylon draws with the other front
+ * face, as Unreal draws the instances of each sign apart with the culling reversed for the mirrored ones. A drawable whose
+ * matrix changes sign moves between the two (`flush`, `endPasses`); a range the render core lists is split by the sign of
+ * its instances (`fillCore`). A key with no mirrored instance has no second batch and pays nothing for it.
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
@@ -63,6 +70,7 @@ import { queueOfMaterial, setSortingOffset } from "./queues";
 import { isBlendedQueue } from "../renderQueue";
 import { setMeshGeometryFlag } from "./geometryFlags";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../geometryFlags";
+import { drawMirrored, mirrors } from "./mirroredSources";
 
 /** What a drawable is drawn with: the batch it joins. */
 export interface DrawKey {
@@ -222,11 +230,24 @@ interface ThinPass extends CorePass {
    * render core proof's ticket 1), kept by the entries `upload` writes; else null.
    */
   readonly bounds: InstanceBounds | null;
+  /**
+   * A pass the render core's lists fill: the same pass of the batch's mirrored twin, which draws the range's mirrored
+   * entries (`MeshBatches.fillCore`), once one was; and whether the last fill split the range so (the buffers then hold
+   * the plain entries alone, not the range's places, so the next fill writes every entry).
+   */
+  twin: ThinPass | null;
+  split: boolean;
 }
 
 interface ThinBatch {
   kind: "thin";
+  /** Its key among the batches: `base`, and for the batch of a key's mirrored instances `MIRRORED_KEY` after it. */
   key: string;
+  /** The key of the drawables it draws (`drawKey`), and its twin's key among the batches. */
+  base: string;
+  twinKey: string;
+  /** It draws the mirrored instances of its key (its sources draw with the other front face, `mirroredSources.ts`). */
+  mirrored: boolean;
   draw: DrawKey;
   source: Mesh;
   members: number;
@@ -367,6 +388,12 @@ const coreCulled = (): CoreCulled => ({ slots: new Int32Array(16), items: new In
 /** The core's part of a culled draw's items for `count` entries: room to come and go without moving the feature's. */
 const roomFor = (count: number): number => (count === 0 ? 0 : count + Math.max(8, count >> 3));
 
+/** How many casters a thin batch's casters pass lists, the core's and the feature's. */
+function castersListed(b: ThinBatch): number {
+  const p = b.passes.get(CASTERS_PASS);
+  return p ? p.core + p.list.length : 0;
+}
+
 /** Numbers the contents of thin drawables: no two drawables, nor one before and after a change, share one. */
 let contentsMade = 0;
 let drawablesMade = 0;
@@ -433,8 +460,9 @@ class ThinDrawable implements Drawable {
   constructor(
     readonly key: string,
     readonly draw: DrawKey,
-    readonly batch: ThinBatch,
-    private readonly owner: { readonly frame: number; readonly touched: Set<ThinPass>; readonly rewritten: Set<ThinDrawable>; readonly stirred: Set<ThinDrawable>; readonly casters: CasterScene },
+    /** The batch of its key whose handedness its matrix has (`MeshBatches.move` changes it). */
+    public batch: ThinBatch,
+    private readonly owner: { readonly frame: number; readonly touched: Set<ThinPass>; readonly rewritten: Set<ThinDrawable>; readonly stirred: Set<ThinDrawable>; readonly flipped: Set<ThinDrawable>; readonly casters: CasterScene },
   ) {
     transformAabb(meshBounds(draw.src), this.matrix, 0, this.box);
   }
@@ -472,6 +500,8 @@ class ThinDrawable implements Drawable {
     this.placed = true;
     this.changed();
     m.copyToArray(this.matrix);
+    // Mirrored now and not before, or the other way: it goes to the batch of its handedness before the next upload.
+    if (mirrors(this.matrix) !== this.batch.mirrored) this.owner.flipped.add(this);
     transformAabb(meshBounds(this.draw.src), this.matrix, 0, this.box);
     if (this.caster >= 0) {
       this.owner.casters.setBox(this.caster, this.box);
@@ -604,6 +634,11 @@ const MOST_CHANGES = 256;
 const EVERYWHERE = [-1e30, -1e30, -1e30, 1e30, 1e30, 1e30] as const;
 
 const IDENTITY = Matrix.Identity();
+/** After a key: the key among the batches of the batch drawing its mirrored instances. */
+const MIRRORED_KEY = "|mirrored";
+/** Where `add` puts a mesh drawable's mesh when a thin drawable is listed again (`move`): nothing is put there. */
+const NO_MESHES: AbstractMesh[] = [];
+const NO_PLACES = new Uint32Array(0);
 /** The scale-offset a lightmapped drawable starts with: UV2 as it is. */
 const NO_SCALE_OFFSET = [1, 1, 0, 0] as const;
 
@@ -685,6 +720,11 @@ export class MeshBatches implements CascadeExpander {
   private clusterCastsFrame = -1;
   private clustersChanged = 0;
   private clustersRead = 0;
+  /** Thin drawables whose matrix changed sign since they were put in their batch (`ThinDrawable.setMatrix`). */
+  readonly flipped = new Set<ThinDrawable>();
+  /** A core range split by the sign of its instances (`fillSplit`): its plain and its mirrored entries, gathered. */
+  private plainEntries: CoreStreams | null = null;
+  private mirroredEntries: CoreStreams | null = null;
 
   constructor(private readonly scene: Scene) {}
 
@@ -779,7 +819,8 @@ export class MeshBatches implements CascadeExpander {
       if (matrix) d.setMatrix(matrix);
       return d;
     }
-    const batch = this.batchFor(k, key);
+    // A thin drawable starts in the batch of its matrix's handedness.
+    const batch = this.batchFor(k, key, k.mode === "thin" && matrix !== undefined && mirrors(matrix.m));
     batch.members++;
     batch.emptySince = -1;
     if (batch.kind === "thin") {
@@ -824,11 +865,12 @@ export class MeshBatches implements CascadeExpander {
     if (--b.reserved === 0 && b.members === 0) b.emptySince = this.now;
   }
 
-  /** The batch for `key`, made empty on first use. */
-  private batchFor(k: DrawKey, key: string): InstanceBatch | ThinBatch {
+  /** The batch for `key` (of a thin key's mirrored instances with `mirrored`), made empty on first use. */
+  private batchFor(k: DrawKey, base: string, mirrored = false): InstanceBatch | ThinBatch {
+    const key = mirrored ? base + MIRRORED_KEY : base;
     let batch = this.batches.get(key);
     if (!batch) {
-      const source = this.makeSource(k, `batch:${k.src.name}`);
+      const source = this.makeSource(k, `batch:${k.src.name}`, mirrored);
       if (k.mode === "thin") {
         source.freezeWorldMatrix(IDENTITY.clone());
         source.alwaysSelectAsActiveMesh = false;
@@ -838,7 +880,7 @@ export class MeshBatches implements CascadeExpander {
         if (sts) markLightmapSource(source, k.lightmap!, sts);
         source.thinInstanceCount = 0;
         source.setEnabled(false);
-        batch = { kind: "thin", key, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, sts, dirty: true, castShadows: k.castShadows, owner: -1, casters: 0, listed: 0, movers: 0, passes: new Map() };
+        batch = { kind: "thin", key, base, twinKey: mirrored ? base : base + MIRRORED_KEY, mirrored, draw: { ...k }, source, members: 0, reserved: 0, emptySince: -1, slots: [], buffer, sts, dirty: true, castShadows: k.castShadows, owner: -1, casters: 0, listed: 0, movers: 0, passes: new Map() };
       } else {
         source.isVisible = false; // only its instances draw
         source.isPickable = false;
@@ -860,8 +902,9 @@ export class MeshBatches implements CascadeExpander {
       d.source.dispose();
       return;
     }
-    const batch = this.batches.get(d.key);
+    const batch = d instanceof ThinDrawable ? d.batch : this.batches.get(d.key);
     if (d instanceof ThinDrawable) {
+      this.flipped.delete(d);
       d.setEnabled(false);
       if (d.instance >= 0) this.gpu?.culling.removeInstance(d.instance);
       d.instance = -1;
@@ -886,6 +929,7 @@ export class MeshBatches implements CascadeExpander {
   /** After syncing: dispose batches empty past their time, upload changed thin-instance buffers and refresh their bounds. */
   flush(): void {
     this.frames++;
+    if (this.flipped.size) this.reflip();
     for (const b of this.batches.values()) {
       if (b.kind !== "auto" || !b.free.length) continue;
       // The oldest are at the front.
@@ -919,6 +963,47 @@ export class MeshBatches implements CascadeExpander {
   /** Thin batches whose meshes cast shadows (the casters list takes their meshes), without per-pass sources. */
   *thinCasters(): Iterable<Mesh> {
     for (const b of this.batches.values()) if (b.kind === "thin" && b.castShadows && !b.draw.fade && b.slots.length) yield b.source;
+  }
+
+  // --- Mirrored thin instances (ruling R54) ------------------------------------------------------------------------
+
+  /** Each drawable whose matrix changed sign goes to the batch of its key with that handedness. */
+  private reflip(): void {
+    this.flipped.forEach(this.reflipOne);
+    this.flipped.clear();
+  }
+
+  private readonly reflipOne = (d: ThinDrawable): void => {
+    const from = d.batch;
+    if (mirrors(d.matrix) === from.mirrored) return; // (and back again before it was moved)
+    this.move(d, this.batchFor(d.draw, from.base, !from.mirrored) as ThinBatch);
+  };
+
+  /**
+   * `d` leaves its batch for `to`, its twin: out of its slot, its passes and the casters there, into the same ones of
+   * `to`, seen as it was. Its caster settles again in `to` (where it stood still in its old batch is a change there). A
+   * batch it leaves empty is kept `BATCH_RETAIN_SECONDS`, so an instance that flips back and forth makes no meshes.
+   */
+  private move(d: ThinDrawable, to: ThinBatch): void {
+    const from = d.batch, on = d.enabled;
+    const passes = d.passes.map((p) => p.key), seen = d.seen.slice();
+    if (d.casting === "moving") {
+      from.movers--;
+      this.movers.delete(d);
+    } else if (d.casting === "still") this.noteChange(d.stoodAt!);
+    d.casting = null;
+    d.setEnabled(false);
+    if (--from.members === 0 && from.reserved === 0) from.emptySince = this.now;
+    d.batch = to;
+    to.members++;
+    to.emptySince = -1;
+    if (!on) return;
+    d.setEnabled(true);
+    for (let i = 0; i < passes.length; i++) {
+      // Made first: a pass the GPU culls lists an instance its view does not see too.
+      this.pass(to, passes[i]!, false);
+      this.add(d, passes[i]!, NO_MESHES, seen[i]!, d.clustered);
+    }
   }
 
   // --- Per-pass thin sources (ADR 0542 §3) ----------------------------------------------------------------------
@@ -982,6 +1067,7 @@ export class MeshBatches implements CascadeExpander {
 
   /** Upload the instances of every pass that changed; sources of passes that drew nothing for a while are disposed. */
   endPasses(): void {
+    if (this.flipped.size) this.reflip(); // (a matrix set since `flush`)
     const { touched, moving } = this;
     const velocity = this.scene.needsPreviousWorldMatrices;
     if (velocity !== this.velocity) {
@@ -1017,7 +1103,8 @@ export class MeshBatches implements CascadeExpander {
 
   private readonly sweepPass = (p: ThinPass, key: PassKey, passes: Map<PassKey, ThinPass>): void => {
     // A cascade's source is filled while its shadow map draws (`expand`), which marks it used.
-    if ((!p.deferred && p.count > 0) || this.now - p.used <= (p.deferred ? CASCADE_RETAIN_SECONDS : PASS_RETAIN_SECONDS)) return;
+    // (A core range whose entries all mirror draws through its twin: the source the core's feed holds is kept with it.)
+    if ((!p.deferred && (p.count > 0 || (p.twin !== null && !p.twin.gone && p.twin.count > 0))) || this.now - p.used <= (p.deferred ? CASCADE_RETAIN_SECONDS : PASS_RETAIN_SECONDS)) return;
     this.disposePass(p);
     passes.delete(key);
   };
@@ -1213,13 +1300,20 @@ export class MeshBatches implements CascadeExpander {
     held.clear();
     this.coreLeaves = claim ? leave : 0;
     if (!claim) return 0;
+    let claimed = 0;
     for (const b of this.batches.values()) {
       if (b.kind !== "thin" || !b.castShadows) continue;
-      const p = b.passes.get(CASTERS_PASS);
-      const listed = p ? p.core + p.list.length : 0;
-      if (listed > 0 && claim(b.key, listed, b.draw)) held.add(b);
+      // A key's mirrored instances are a batch of their own here, but the core lists them with the others: the two are
+      // asked for once, under the key, with both counts, and held together.
+      const twin = this.batches.get(b.twinKey) as ThinBatch | undefined;
+      if (twin && b.mirrored) continue;
+      const listed = castersListed(b) + (twin ? castersListed(twin) : 0);
+      if (listed === 0 || !claim(b.base, listed, b.draw)) continue;
+      claimed++;
+      held.add(b);
+      if (twin) held.add(twin);
     }
-    return held.size;
+    return claimed;
   }
 
   changes(out: Sink<number>): void {
@@ -1421,7 +1515,7 @@ export class MeshBatches implements CascadeExpander {
 
   /** A source of `b` for pass `key`, drawing nothing yet. */
   private makePass(b: ThinBatch, key: PassKey, deferred: boolean): ThinPass {
-    const source = this.makeSource(b.draw, `batch:${b.draw.src.name}:${key}`);
+    const source = this.makeSource(b.draw, `batch:${b.draw.src.name}:${key}`, b.mirrored);
     source.freezeWorldMatrix(IDENTITY.clone());
     // Its instances are chosen for the pass already (frustum, level, cascade): no culling of the whole.
     source.alwaysSelectAsActiveMesh = true;
@@ -1453,7 +1547,7 @@ export class MeshBatches implements CascadeExpander {
       this.gpu!.bind(source, draw);
       source.setEnabled(deferred);
     }
-    return { gone: false, stale: true, batch: b, key, source, core: 0, culled: null, coreSeen: false, fed: false, cast: null, regrown: false, rebound: false, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1, draw, seen: 0, bounds };
+    return { gone: false, stale: true, batch: b, key, source, core: 0, culled: null, coreSeen: false, fed: false, cast: null, regrown: false, rebound: false, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1, draw, seen: 0, bounds, twin: null, split: false };
   }
 
   // --- Pass sources the render core's lists fill (ADR 0827, the proof's task P5) ---------------------------------------
@@ -1507,8 +1601,106 @@ export class MeshBatches implements CascadeExpander {
       this.emptyCore(fed);
       return;
     }
+    // The core's ranges carry no handedness (ruling R54): one with mirrored entries draws those through the pass's source
+    // of the batch's mirrored twin. A range with none, as last time, pays one look at each entry written.
+    if (p.split || this.anyMirrored(streams, first, count, kept)) this.fillSplit(p, streams, first, count);
+    else this.fillOne(p, streams, first, count, kept);
+  }
+
+  private fillOne(p: ThinPass, streams: CoreStreams, first: number, count: number, kept: boolean): void {
     if (p.draw) this.fillCulled(p, streams, first, count, kept);
     else this.fillPlain(p, streams, first, count, kept);
+  }
+
+  /**
+   * Whether an entry of the range mirrors. With `kept` (and last time's range had none mirrored), only the entries that
+   * may hold other values than they did are looked at: one a run of kept entries.
+   */
+  private anyMirrored(streams: CoreStreams, first: number, count: number, kept: boolean): boolean {
+    const world = streams.world;
+    if (!kept) {
+      for (let e = first; e < first + count; e++) if (mirrors(world, e * 16)) return true;
+      return false;
+    }
+    const { from, run, fresh, written } = streams;
+    for (let k = 0; k < count; ) {
+      const e = first + k, f = from[e]!;
+      if (f !== fresh && (f & written) === 0) {
+        k = run[e]!;
+        continue;
+      }
+      if (mirrors(world, e * 16)) return true;
+      k++;
+    }
+    return false;
+  }
+
+  /**
+   * A range with mirrored entries, or one after such a range: its plain entries fill `p` and its mirrored ones the same
+   * pass of the twin batch, each gathered in the range's order and written whole (the buffers no longer hold the range's
+   * places, which the core's `from` and `run` count by). Once none mirrors, `p` takes the range whole again.
+   */
+  private fillSplit(p: ThinPass, streams: CoreStreams, first: number, count: number): void {
+    const world = streams.world;
+    let mirrored = 0;
+    for (let e = first; e < first + count; e++) if (mirrors(world, e * 16)) mirrored++;
+    if (mirrored === 0) {
+      p.split = false;
+      if (p.twin && !p.twin.gone) this.emptyOwn(p.twin);
+      this.fillOne(p, streams, first, count, false);
+      return;
+    }
+    p.split = true;
+    const plain = count - mirrored;
+    const twin = this.twinOf(p);
+    twin.stale = false;
+    this.fillOne(twin, this.gather((this.mirroredEntries = this.entries(this.mirroredEntries, streams, mirrored)), streams, first, count, true), 0, mirrored, false);
+    if (plain === 0) this.emptyOwn(p);
+    else this.fillOne(p, this.gather((this.plainEntries = this.entries(this.plainEntries, streams, plain)), streams, first, count, false), 0, plain, false);
+  }
+
+  /** `into`, or larger streams, with room for `n` entries and the drawable table's columns of `streams`. */
+  private entries(into: CoreStreams | null, streams: CoreStreams, n: number): CoreStreams {
+    if (!into || into.rows.length < n) {
+      let room = into ? into.rows.length : 16;
+      while (room < n) room *= 2;
+      into = { world: new Float32Array(room * 16), previous: new Float32Array(room * 16), fade: new Float32Array(room), st: new Float32Array(room * 4), rows: new Uint32Array(room), flags: streams.flags, occludable: 0, from: NO_PLACES, run: NO_PLACES, fresh: 0, written: 0 };
+    }
+    into.flags = streams.flags;
+    into.occludable = streams.occludable;
+    into.fresh = streams.fresh;
+    into.written = streams.written;
+    return into;
+  }
+
+  /** The entries of the range whose handedness is `mirrored`, in its order, into the front of `into`. */
+  private gather(into: CoreStreams, streams: CoreStreams, first: number, count: number, mirrored: boolean): CoreStreams {
+    const { world, previous, fade, st, rows } = streams;
+    let k = 0;
+    for (let e = first; e < first + count; e++) {
+      if (mirrors(world, e * 16) !== mirrored) continue;
+      for (let a = 0; a < 16; a++) {
+        into.world[k * 16 + a] = world[e * 16 + a]!;
+        into.previous[k * 16 + a] = previous[e * 16 + a]!;
+      }
+      into.fade[k] = fade.length > e ? fade[e]! : 0;
+      if (st.length >= (e + 1) * 4) for (let a = 0; a < 4; a++) into.st[k * 4 + a] = st[e * 4 + a]!;
+      into.rows[k++] = rows[e]!;
+    }
+    return into;
+  }
+
+  /** The same pass of `p`'s batch's mirrored twin, made on first use, kept with its batch while it is. */
+  private twinOf(p: ThinPass): ThinPass {
+    if (p.twin && !p.twin.gone) return p.twin;
+    const b = p.batch, twin = this.batchFor(b.draw, b.base, !b.mirrored) as ThinBatch;
+    const t = this.pass(twin, p.key, false);
+    if (!t.fed) {
+      t.fed = true;
+      twin.reserved++;
+      twin.emptySince = -1;
+    }
+    return (p.twin = t);
   }
 
   /**
@@ -1517,6 +1709,14 @@ export class MeshBatches implements CascadeExpander {
    */
   emptyCore(fed: CorePass): void {
     const p = fed as ThinPass;
+    if (p.gone) return;
+    p.split = false;
+    if (p.twin && !p.twin.gone) this.emptyOwn(p.twin);
+    this.emptyOwn(p);
+  }
+
+  /** `emptyCore` of one source. */
+  private emptyOwn(p: ThinPass): void {
     if (p.gone || p.core === 0) return;
     if (p.cast) this.dropCasters(p, p.cast);
     if (p.draw) this.dropCulled(p);
@@ -1539,6 +1739,11 @@ export class MeshBatches implements CascadeExpander {
    */
   seeCore(fed: CorePass, seen: boolean): void {
     const p = fed as ThinPass;
+    if (p.twin && !p.twin.gone) this.seeOwn(p.twin, seen); // (the range's mirrored entries)
+    this.seeOwn(p, seen);
+  }
+
+  private seeOwn(p: ThinPass, seen: boolean): void {
     if (p.gone || !p.draw || p.coreSeen === seen) return;
     p.coreSeen = seen;
     this.showCulled(p);
@@ -2220,6 +2425,9 @@ export class MeshBatches implements CascadeExpander {
     const casters = this.casterOwner.has(p.source);
     // Whoever fills it from the core's lists sees it gone, and asks for another.
     p.gone = true;
+    // The range's mirrored entries go with it: whoever fills it gives the range again, to its next source.
+    if (p.twin && !p.twin.gone) this.emptyOwn(p.twin);
+    p.twin = null;
     if (p.cast) this.dropCasters(p, p.cast);
     if (p.draw && this.gpu) this.dropCulled(p);
     p.core = 0;
@@ -2257,8 +2465,9 @@ export class MeshBatches implements CascadeExpander {
     this.batches.delete(b.key);
   }
 
-  private makeSource(k: DrawKey, name: string): Mesh {
+  private makeSource(k: DrawKey, name: string, mirrored = false): Mesh {
     const mesh = meshOf(this.scene, name, k.src);
+    if (mirrored) drawMirrored(mesh); // a mirrored batch's: Babylon draws it with the other front face
     // The first fade batch drawing a material gives it the crossfade plugin (ADR 0542 §4).
     if (k.fade) addLodFade(k.material);
     mesh.material = k.material;
