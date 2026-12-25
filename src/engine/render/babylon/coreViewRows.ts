@@ -29,11 +29,26 @@
  *
  * The view table's `jitter` and `dr_scale` are written 0 and 1: a visibility view carries neither.
  *
+ * **The requests path** (task B16; on while {@link ViewSource.planViews} says so, off by default). When this feed's
+ * view rows start at row 0 and number at most `MAX_VIEW_REQUESTS`, `write` sends the core one view request a row
+ * (`CoreHost.requestView`) and has it plan them (`CoreHost.planViews`, `render-plan`'s `plan_views`) instead of writing
+ * the rows itself. Each request is a canvas camera at depth 0 drawing the row's own width and height whole, so the
+ * plan keeps the rows' order (a stable sort of equal depths) and writes `view_id` (the core's handle of the key, kept
+ * from frame to frame), `key_hash`, the drawn size, `near`, `far`, `fov_y`, `rect`, `view_matrix` and `projection`. Its
+ * world matrix is the view's axes as its arrays hold them: forward the near plane's normal, right and up the
+ * view-projection's first two rows normalised, the view's position. Then `kind` and `flags` are written over with this
+ * feed's (the plan's say what `planFrame()` would of cameras; these rows are the mesh feature's views, the casters' own
+ * among them), and so are `view_projection` and `planes`, with the visibility view's own: the lists must be the ones
+ * the renderer's own culling makes, and the axes read back from `f32` arrays give the same matrices within rounding,
+ * not to the bit. When the core refuses, or plans another count, the rows are written by hand and a warning says so,
+ * once.
+ *
  * Loaded with the core (`coreFeeds.ts`): never in the product while every switch of `Graphics.renderCore` is off.
  */
 import { PASS, PASS_FLAGS, PASS_KIND_CASTERS, PASS_KIND_VIEW, VIEW, VIEW_FLAGS, VIEW_INPUTS, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW, VIEW_KIND_PROBE, VIEW_KIND_SCENE, VIEW_KIND_TEXTURE } from "../core/abi";
 import { fnv1aUtf16 } from "../../core/hash";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../core/CoreHost";
+import { MAX_VIEW_REQUESTS, type ViewRequest } from "../core/ViewRequests";
 import { LOD_CULLED, type VisibilityResult, type VisibilityView } from "../visibility/types";
 import type { CoreMeshRows } from "./coreMeshRows";
 import type { FeatureView } from "./feature";
@@ -49,6 +64,11 @@ export interface ViewSource {
   fadeLevels(result: VisibilityResult): Uint8Array | null;
   /** The main camera's result this frame, or null. */
   main(): VisibilityResult | null;
+  /**
+   * Whether the view rows come from the core's plan (`CoreHost.planViews`, task B16) rather than being written here
+   * by hand: see "The requests path" in the file's header. Absent or false: by hand, as before B16.
+   */
+  planViews?(): boolean;
 }
 
 /** A drawable's `vis_mask` has a bit a view: the core takes no more views a frame. */
@@ -65,6 +85,33 @@ const hashKey = fnv1aUtf16;
 /** `from`'s first `n` values to `to` from `at`: the whole array where that is what it holds, so nothing is made. */
 function put<T extends Uint8Array | Float32Array>(to: T, from: T, at: number, n: number): void {
   to.set(from.length === n ? from : from.subarray(0, n), at);
+}
+
+/** The view's drawn width: its height over its projection's aspect. */
+function widthOf(v: VisibilityView): number {
+  return Math.min(0xffff, Math.round((v.heightPx * v.sy) / (v.sx || 1)));
+}
+
+/** Writes `v`'s axes and position into `world` (column-major) as columns: right, up, forward, position. */
+function axesOf(v: VisibilityView, world: Float32Array): void {
+  const m = v.viewProjection, p = v.planes;
+  const rl = Math.hypot(m[0]!, m[4]!, m[8]!) || 1, ul = Math.hypot(m[1]!, m[5]!, m[9]!) || 1;
+  world[0] = m[0]! / rl;
+  world[1] = m[4]! / rl;
+  world[2] = m[8]! / rl;
+  world[3] = 0;
+  world[4] = m[1]! / ul;
+  world[5] = m[5]! / ul;
+  world[6] = m[9]! / ul;
+  world[7] = 0;
+  world[8] = p[0]!;
+  world[9] = p[1]!;
+  world[10] = p[2]!;
+  world[11] = 0;
+  world[12] = v.position[0];
+  world[13] = v.position[1];
+  world[14] = v.position[2];
+  world[15] = 1;
 }
 
 /** See the file's header. */
@@ -89,6 +136,13 @@ export class CoreViewRows {
   private readonly passViews: number[] = [];
   private castersAt = -1;
   private warned = false;
+  private warnedPlan = false;
+  /** The one request the requests path fills again for each row. */
+  private readonly request: ViewRequest = {
+    keyHash: 0, owner: 0, target: 0, post: 0, layerMask: 0, kind: VIEW_KIND_CAMERA, projection: 0, flags: 0,
+    targetWidth: 0, targetHeight: 0, depth: 0, aspect: 0, fovY: 0, orthoSize: 0, near: 0, far: 0,
+    rect: new Float32Array([0, 0, 1, 1]), background: new Float32Array(4), world: new Float32Array(16),
+  };
 
   constructor(private readonly source: ViewSource, private readonly meshes: CoreMeshRows) {}
 
@@ -223,24 +277,27 @@ export class CoreViewRows {
     const view = host.table(VIEW), pass = host.table(PASS), inputs = host.table(VIEW_INPUTS);
     const slots = host.sent.visSlots;
     const { levels, hidden, fadeLevels, casterLevels, fade } = inputs;
+    const planned = this.plan(host);
     for (let i = 0; i < rowViews.length; i++) {
       const row = this.firstView + i;
       if (row >= view.viewId.length || (row + 1) * slots > levels.length) break; // the frame holds fewer than were asked for
       const v = rowViews[i]!;
-      view.viewId[row] = row;
-      view.keyHash[row] = hashKey(v.key);
       view.kind[row] = KINDS[v.kind];
-      view.cascadeCount[row] = 0;
       view.flags[row] = rowFlags[i]!;
-      view.width[row] = Math.min(0xffff, Math.round((v.heightPx * v.sy) / (v.sx || 1)));
-      view.height[row] = Math.min(0xffff, v.heightPx);
-      view.drScale[row] = 1;
-      view.near[row] = v.near;
-      view.far[row] = v.far;
-      view.fovY[row] = v.fovY;
-      view.jitter[row * 2] = view.jitter[row * 2 + 1] = 0;
       view.viewProjection.set(v.viewProjection, row * 16);
       view.planes.set(v.planes, row * 24);
+      if (!planned) {
+        view.viewId[row] = row;
+        view.keyHash[row] = hashKey(v.key);
+        view.cascadeCount[row] = 0;
+        view.width[row] = widthOf(v);
+        view.height[row] = Math.min(0xffff, v.heightPx);
+        view.drScale[row] = 1;
+        view.near[row] = v.near;
+        view.far[row] = v.far;
+        view.fovY[row] = v.fovY;
+        view.jitter[row * 2] = view.jitter[row * 2 + 1] = 0;
+      }
 
       // The view's block of the inputs: the service's arrays as they are, and past their end a renderer with no
       // answer, which draws whole at level 0 as one without a slot does.
@@ -299,6 +356,39 @@ export class CoreViewRows {
     this.castersAt = -1;
     this.views = null;
     this.casters = null;
+  }
+
+  /**
+   * The requests path (the file's header): one request a row, and the core plans them. Whether it planned this frame's
+   * rows; false (the rows are written by hand) while the switch is off, when the rows start past row 0 or are more
+   * than a frame's requests, and when the core refuses or plans another count.
+   */
+  private plan(host: CoreHost): boolean {
+    const rowViews = this.rowViews;
+    if (!this.source.planViews?.() || this.firstView !== 0 || rowViews.length > MAX_VIEW_REQUESTS) return false;
+    const r = this.request;
+    for (let i = 0; i < rowViews.length; i++) {
+      const v = rowViews[i]!;
+      r.keyHash = hashKey(v.key);
+      r.projection = v.projection === "orthographic" ? 1 : 0;
+      r.targetWidth = widthOf(v);
+      r.targetHeight = Math.min(0xffff, v.heightPx);
+      r.fovY = v.fovY;
+      r.orthoSize = v.orthoHalfHeight;
+      r.near = v.near;
+      r.far = v.far;
+      axesOf(v, r.world as Float32Array);
+      if (host.requestView(r) < 0) return this.notPlanned();
+    }
+    return host.planViews() === rowViews.length || this.notPlanned();
+  }
+
+  private notPlanned(): false {
+    if (!this.warnedPlan) {
+      this.warnedPlan = true;
+      console.warn("[myco] the render core did not plan this frame's views from their requests: their rows are written as before.");
+    }
+    return false;
   }
 
   private tooMany(): void {
