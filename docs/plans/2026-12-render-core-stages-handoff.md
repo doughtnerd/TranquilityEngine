@@ -11,12 +11,15 @@ Check the repository before you rely on anything here: a handoff is a claim.
   309 pass, 1 skipped, none flaky, 6.2 minutes. `npx tsc --noEmit` clean. All on `48f9ddb28`.
 - **Milestone SM1 (wave 1, the pilot) is done** and on local `master`: A1, B1 with layout revision 6, B22, seams T3
   and T4, and the smoke spec (T7). Its checks and readings are in [the build log](2026-12-render-core-stages-log.md).
+- **Milestone SM2 (waves 2 and 3, thirty tasks) is done** and on local `master`: `npm test` 1,982 files, 19,829
+  tests, none failing; the browser suite 314 pass, 1 skipped, none flaky, 6.4 minutes; both reviews' findings fixed or
+  answered in the log. What it built is in the status document's 0832 row.
 - **Branch:** `claude/zen-neumann-0c5df7`. Local `master` is fast-forwarded to the branch after each round (check with
   `git log master -1`). **Nothing is pushed**, and the owner has not asked for a push or a pull request.
 - **In the product:** every `Graphics.renderCore` switch is off by default (ADR 0829).
 - **The build plan for what is next is written and reviewed:** [the plan](2026-12-render-core-stages.md),
   [the tree](2026-12-render-core-stages-tree.md), [the ground rules](2026-12-render-core-stages-ground-rules.md).
-  **Wave 2 is next** (the log says what has been launched and merged since).
+  **Seam T10 (layout revision 7), then wave 4, is next** (the log says what has been launched and merged since).
 
 ## Read, in this order
 
@@ -32,9 +35,17 @@ Check the repository before you rely on anything here: a handoff is a claim.
 
 ## The next step
 
-`run-milestone-build` on the plan, from **wave 2** (fourteen tasks; the plan's section 10 gives their files and the
-launch order). The log's "Seams T3, T4 and T7" entry lists what each wave 2 task must know (the choices the seams made,
-the exports rule). The steps below were wave 1's and are done:
+`run-milestone-build` on the plan, from **seam T10** (layout revision 7, the coordinator's, before wave 4), then
+**wave 4** (B3, C2, B14's rows, B8, B10, B12, A10, C3; B8 edits the skinning folder after A8). Revision 7 carries what
+waves 2 and 3 asked for:
+
+- C18: `frame_flags::LOCAL_CASTERS`; `light_flags` `SHADOW_SPLIT`, `SHADOW_CLUSTERS`, `SHADOW_LEFT`;
+  `Light.shadow_caster_budget: u32`; an export `local_casters(out_ptr)`; pass kinds 3 and 4.
+- B6b: `batch_writes() -> *const Writes` and `batch_written(stream, out) -> u32`.
+- Wave 2's list in the log's "Wave 2's end checks" and review entries (B4, B6a, T3, B16, B11, B17, B9, B5, the stage
+  order with occlusion after LOD, B20's `alpha_slot`).
+
+The steps below were wave 1's and are done:
 
 1. Start the build log, `docs/plans/2026-12-render-core-stages-log.md`, with the baseline above.
 2. Write the three briefs from the tree's rows and the ground rules; name each agent's model (Opus for A1 and B1,
@@ -57,6 +68,16 @@ the exports rule). The steps below were wave 1's and are done:
 
 ## Open
 
+- **For the owner, found in SM2:**
+  - *A lost GPU device does not recover, with every switch off either.* Babylon's own rebuild throws. C22's 2 days in
+    SM4 is far too small: decide the approach before SM4.
+  - *One render core a page.* The editor's scene view and a played game can't both use it; settle before any switch
+    defaults on in the editor.
+  - *The UI's rich text loses the spaces between styled runs about one run in three* (`ui-css.spec.ts:552`; on SM1's
+    commit too). Not this build's; proposed as its own task.
+  - *The shader graph's preview makes a new GPU device for every graph opened* (154 in one test). An editor
+    improvement, not started.
+  - Whether agents' commits must carry one trailer (they sign with their own model's).
 - **For the owner** (plan §12): O-1, the lists on by default where B14 measures them faster (SM3); O-2, whether the
   desktop editor beside an exported desktop game freezes either (the two-browser stall below); O-3, an aarch64
   machine or CI job for C14's tests; O-4, record 0833.
@@ -79,9 +100,15 @@ the exports rule). The steps below were wave 1's and are done:
   typecheck: run it after every edit to editor or engine source.
 - **The browser suite** runs Playwright's full Chromium with DXC on this machine, 8 workers, one retry
   (`tests/e2e/README.md`). Give it its own `E2E_PORT`. It clears `test-results/`: copy a reading out first.
-- **Two browser processes of one executable that each play a 3D game at the High tier stop each other's GPU process
-  for good** on this machine (Radeon 8060S, driver 32.0.32031.5009). Chromium beside Edge does not. Run timed runs
-  and captures one browser at a time. A test that is "flaky" in the suite's report passed on its retry: look at why.
+- **Browser processes that each start a 3D scene at the High tier in the same moment can stop each other's frames
+  for good** on this machine (Radeon 8060S, driver 32.0.32031.5009): no animation frames, pages responsive, GPU
+  processes idle. It needs no shared executable and no engine code on the other side, and it is there on SM1's commit.
+  The suite loads pages without the HTTP cache, which took the stalls away (`playwright.config.ts` has the
+  measurements; the log's "Milestone SM2's exit" has what was ruled out). Run timed runs and captures one browser at a
+  time. A test that is "flaky" in the suite's report passed on its retry: look at why. **Before bisecting a flaky
+  failure, measure its rate on the baseline commit with a reproducer:** one clean suite run there is not a rate.
+- **Only this worktree's `node_modules` has the Babylon patch.** An agent's worktree resolves the main checkout's, so
+  tests that make a `BabylonRenderer` are the coordinator's, on the merged result.
 - **A wait loop needs a time limit.** One without ran for 11 hours in the proof.
 - **An allocation test that fails in a folder run and passes alone is a defect** in a lower V8 tier, not a flake.
 - **The main checkout** (`C:/Users/chris/git/tranquility_engine`, on `master`) holds the owner's untracked files
