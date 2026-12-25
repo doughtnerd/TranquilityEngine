@@ -902,6 +902,66 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     expect(warnings).toEqual([]);
   }, 120_000);
 
+  it("keeps the picture through forced growth mid-run: the core's memory grown under the lists, and the batches' buffers grown and pointed at again (task B7)", async () => {
+    // Frame 31: the test's feed asks for far more rows than the scene has, so `frame_begin` grows the core's memory
+    // and lays the tables out again; frame 41: it grows the memory itself before the frame. From frame 51, forty more
+    // green cubes: the green batches' sources outgrow their buffers, which Babylon is given again.
+    let grew = 0;
+    const meddle = (f: number): Rig["meddle"] =>
+      f === 30
+        ? (capacities) => {
+            capacities.instances += 200_000;
+            capacities.drawables += 50_000;
+          }
+        : f === 40
+          ? () => void (grew = rig!.host!.memory.memory.grow(64))
+          : null;
+    const more = (made: Rig): void => {
+      if (made.engine.world.time.frameCount !== 50) return;
+      for (let i = 0; i < 40; i++) {
+        const cube = GameObject.create(`more-${i}`);
+        cube.transform!.position.set((i % 8) - 4, 0.5 * (i >> 3), 9);
+        cube.addBehavior(MeshRenderer, { mesh: CUBE, material: GREEN });
+      }
+    };
+    const off = await play(false, 70, () => null, more);
+    off.rig.dispose();
+    rig = null;
+    let before = 0, after = 0;
+    const sizes = (f: number): Rig["meddle"] => {
+      const inner = meddle(f);
+      return (capacities, settings) => {
+        const bytes = rig!.host!.memory.memory.buffer.byteLength;
+        if (f === 29) before = bytes;
+        inner?.(capacities, settings);
+      };
+    };
+    const greenSources = new Map<Mesh, unknown>();
+    const watch = (made: Rig): void => {
+      more(made);
+      const frame = made.engine.world.time.frameCount;
+      if (frame === 45 || frame === 69) {
+        if (frame === 69) after = made.host!.memory.memory.buffer.byteLength;
+        for (const mesh of made.scene.meshes) if (mesh.name.startsWith("batch:cube") && (mesh as Mesh).material?.name.includes("green")) {
+          const buffer = (mesh as Mesh).getVertexBuffer("world0")?.getBuffer();
+          if (frame === 45) greenSources.set(mesh as Mesh, buffer);
+          else if (greenSources.has(mesh as Mesh)) greenSources.set(mesh as Mesh, greenSources.get(mesh as Mesh) === buffer ? "kept" : "pointed again");
+        }
+      }
+    };
+    const on = await play(true, 70, sizes, watch);
+    const tally = tallyOf();
+    for (let f = 0; f < 70; f++) compare(`frame ${f + 1}`, off.shots[f]!, on.shots[f]!, tally);
+    expect(tally.different.slice(0, 5)).toEqual([]);
+    expect([...tally.relisted]).toEqual([]);
+    expect(on.rig.refused).toBe(0);
+    expect(on.rig.early, "every frame from the third listed by the core").toBe(68);
+    expect(grew, "the memory's pages before frame 41's growth").toBeGreaterThan(0);
+    expect(after, "the core's memory grew").toBeGreaterThan(before);
+    expect([...greenSources.values()].includes("pointed again"), "a green source outgrew its buffers and was pointed at new ones").toBe(true);
+    expect(warnings).toEqual([]);
+  }, 120_000);
+
   it("lists a frame the core refused, and one whose list was cut short, whole in the feature, and draws from the core again the frame after", async () => {
     // Frames 2 to 8, the host's first: the test's feed leaves room for three instances, and the lists are cut short (a
     // capacity never goes down, so only a host's first frames can be short of room). Frames 31 to 33: it counts more
