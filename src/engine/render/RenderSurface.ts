@@ -149,8 +149,26 @@ export interface RenderDiagnostics {
    * (MeshRenderers report theirs; others none).
    */
   drawn: { node: GameObject; feature: string; materials: DrawnMaterial[] }[];
+  /**
+   * The draws the render core recorded in the last frame (ADR 0827, `api-and-models.md` §10.3), in call order. Present
+   * only on a surface whose core draws through the recording device (`render-null`'s draw log); absent on a GPU, which
+   * keeps no log, and while Babylon draws the frame.
+   */
+  draws?: readonly RenderDraw[];
   /** Each loaded render feature's own part, by feature name (ADR 0154). */
   features: RenderFeatureDiagnostics;
+}
+
+/**
+ * @internal One draw of the render core's draw log (ADR 0827, `api-and-models.md` §10.3): the pass it was drawn in and
+ * the pipeline it was drawn with, by their labels (`<pass>/<feature>/<asset-or-view>`), and the batch's instances (the
+ * range of the frame's instance buffer it drew).
+ */
+export interface RenderDraw {
+  readonly pass: string;
+  readonly pipeline: string;
+  readonly firstInstance: number;
+  readonly instances: number;
 }
 
 /**
