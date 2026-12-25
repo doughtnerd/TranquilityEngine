@@ -127,8 +127,11 @@ test("a Particle System from the Create menu gets an effect asset; the Particle 
   await page.locator(".dock-tab", { hasText: /^Scene$/ }).click();
   await overlay.getByRole("button", { name: "Pause" }).click();
   await expect(overlay.getByRole("button", { name: "Play" })).toBeVisible();
-  await page.waitForTimeout(400); // the overlay reads the preview every 200 ms
-  const paused = (await previewed(page))?.time;
+  // The overlay reads the preview every 200 ms, and has nothing to read while the effect restarts after the undo.
+  let paused: number | undefined;
+  await expect.poll(async () => (paused = (await previewed(page))?.time)).toBeDefined();
+  await page.waitForTimeout(400);
+  paused = (await previewed(page))?.time;
   await page.waitForTimeout(400);
   expect((await previewed(page))?.time).toBe(paused);
   await overlay.getByRole("button", { name: "Play" }).click();

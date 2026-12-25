@@ -226,9 +226,10 @@ test.describe("in play mode", () => {
   test("a far camera draws a lower level and fewer triangles, and a group culled below its last height draws nothing", async ({ page }) => {
     const errors = trackErrors(page);
     await playRock(page);
+    // The rock's mesh can arrive after the first steady frames (12 triangles without it, seen with other specs loading the machine).
+    await expect.poll(() => steadyTriangles(page), { timeout: 90_000 }).toBeGreaterThan(1_000);
     const near = await steadyTriangles(page);
     const nearLevel = (await groupOf(page))!.currentLevel;
-    expect(near).toBeGreaterThan(1_000);
 
     await moveCamera(page, -300);
     await expect.poll(async () => (await groupOf(page))?.currentLevel, { timeout: 60_000 }).toBeGreaterThan(nearLevel);
