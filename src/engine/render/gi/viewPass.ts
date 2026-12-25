@@ -77,6 +77,8 @@ class ViewState {
   readonly bound: unknown[] = [null, null, null, null, null, null];
   boundWorld = -1;
   readonly outputs: { diffuse: unknown; specular: unknown; version: number } = { diffuse: null, specular: null, version: 0 };
+  /** The output copies' descriptors (`GiViewPass.stable`), refilled each frame. */
+  readonly copy = { from: { texture: null as unknown }, into: { texture: null as unknown }, size: [0, 0] };
 
   constructor(device: GiDevice, id: number) {
     this.uniform = device.createBuffer({ label: `gi.view${id}`, size: GI_VIEW.WORDS * 4, usage: BUFFER.UNIFORM | BUFFER.COPY_DST });
@@ -200,7 +202,13 @@ export class GiViewPass {
   /** `from` copied into `into` (its handle), or `from`'s own handle where the maker gave no GPU textures to copy. */
   private stable(encoder: GpuEncoder, s: ViewState, from: GiViewTexture, into: GiViewTexture | undefined): unknown {
     if (!into?.gpu || !from.gpu || !encoder.copyTextureToTexture) return from.handle;
-    encoder.copyTextureToTexture({ texture: from.gpu }, { texture: into.gpu }, [s.width, s.height]);
+    // The view's own descriptors, refilled: a real encoder's call is never inlined, so literals here were a frame's objects.
+    const c = s.copy;
+    c.from.texture = from.gpu;
+    c.into.texture = into.gpu;
+    c.size[0] = s.width;
+    c.size[1] = s.height;
+    encoder.copyTextureToTexture(c.from, c.into, c.size);
     return into.handle;
   }
 
@@ -236,6 +244,15 @@ export class GiViewPass {
   /** The view's buffers and textures at its size; true when they were (re)made. */
   private ensure(s: ViewState, v: GiView): boolean {
     if (s.width === v.width && s.height === v.height && s.records) return false;
+    this.remake(s, v);
+    return true;
+  }
+
+  /**
+   * The view's buffers and textures made anew at its size. Apart from `ensure`: its closure captures `d` and `v`, so V8
+   * makes the function's context on entry, before any early return; a steady frame never enters it.
+   */
+  private remake(s: ViewState, v: GiView): void {
     const d = this.device;
     s.records?.destroy();
     s.maps?.destroy();
@@ -265,7 +282,6 @@ export class GiViewPass {
     s.textures = textures;
     s.hadFrame = false;
     s.boundWorld = -1;
-    return true;
   }
 
   /** Whether the caller's inputs are other views than the groups were made over. */
