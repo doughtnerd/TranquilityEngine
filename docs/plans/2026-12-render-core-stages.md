@@ -345,6 +345,20 @@ Wave 1 measures, and the log records:
 - **G5, B7's deletion** is moved to d4 (section 3), against the source's wording.
 - **G3, the proof's hand-over figures were High-tier readings.** B14 adds Ultra and the tech demo; a row measured for
   the first time has no expected figure to compare with, and the report says so.
+- **G6, a gap in the source, found at wave 4's end (2026-12-25): no task makes the core's LOD selection, occlusion or
+  light lists the product's path.** Stage (b) "adds light lists (clustered culling, many-lights feed) and LOD
+  selection" (`architecture.md` §11, the (b) rows); B4, B5 and B9 built those stages to "equals the TypeScript's
+  vectors" and nothing on the page feeds them or reads them: the host sets none of `LOD_SELECT`, `OCCLUSION`,
+  `LIGHTS`; the design's `LightWriter` (`api-and-models.md` §9's (b) row) does not exist; the page has no handles
+  for table 19; and seven exports revision 7 declared are stubs no task fills (`occlusion_geometry`,
+  `occlusion_occluder`, `occlusion_block`, `lights_block`, `local_casters`, `batch_writes`, `batch_written`).
+  Without them B14 would measure the proof's lists again, not (b)'s column. **This plan adds three tasks to wave 5,
+  each behind the `extraction` switch** (no new switch: ADR 0829's set is the owner's): **B23** the core's LOD
+  selection feeds the lists (3 days, est.), **B24** the light writer and the core's light lists feed Babylon's
+  clustered buffers (4 days, est.), **B25** the occluders reach the core and its occlusion feeds the lists (4 days,
+  est.). `batch_writes` and `batch_written` go to B7 (the upload of dirty ranges is its); `local_casters` to C17
+  (SM4: the group that draws them). **11 days (est.) more in SM3.** Also for SM4's plan: nothing calls the palette
+  arena B8 built (skinned drawables have no core rows until a core pass draws them: C7a's casters).
 - **The I-class tasks are where the proof overran** (3.4 and 3.75 times). In SM1 to SM3 they are B7, B20 and, beside
   them, C1 and C2. Each gets a coordinator read of its diff before merge, and B7 and C2 are candidates for the
   strongest model as lead (the tree).
