@@ -191,7 +191,7 @@ fn records<'a, T>(ptr: u32, cap: u32) -> &'a mut [T] {
     unsafe { core::slice::from_raw_parts_mut(at, cap as usize) }
 }
 
-/// `query_ray` (class A0): the hits of the `QueryRay` at `ray_ptr` among visible, pickable drawables whose layers meet
+/// `query_ray` (class A0): the hits of the `QueryRay` at `ray_ptr` among visible drawables whose layers meet
 /// `mask`, nearest first, into the `cap` `RayHit` records at `out_ptr`. Returns how many it wrote.
 pub(crate) fn ray(ray_ptr: u32, mask: u32, out_ptr: u32, cap: u32) -> u32 {
     let Some(r) = record::<QueryRay>(ray_ptr) else {
@@ -223,7 +223,7 @@ pub(crate) fn bounds(drawable: u32, out_ptr: u32) -> u32 {
     })
 }
 
-/// `query_rect` (class A0): the visible, pickable drawables whose layers meet `mask` inside the `QueryRect` at
+/// `query_rect` (class A0): the visible drawables whose layers meet `mask` inside the `QueryRect` at
 /// `rect_ptr` (box select), into the `cap` handles (`u32`) at `out_ptr`. Returns how many it wrote.
 pub(crate) fn rect(rect_ptr: u32, mask: u32, out_ptr: u32, cap: u32) -> u32 {
     let Some(r) = record::<QueryRect>(rect_ptr) else {

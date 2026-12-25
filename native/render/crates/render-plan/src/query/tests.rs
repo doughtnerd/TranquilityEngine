@@ -6,7 +6,7 @@ use super::alloc::vec::Vec;
 use super::*;
 use render_abi::tables::{mesh_index_format, mesh_vertex_layout};
 
-const ALL: u16 = LIVE | VISIBLE | PICKABLE;
+const ALL: u16 = LIVE | VISIBLE;
 const TRANSFORM: u8 = group_of(Drawable::world.index());
 
 /// A scene's columns, owned.
@@ -223,9 +223,11 @@ fn layers_flags_and_liveness_choose_the_rows() {
     let mut out = [RayHit::default(); 4];
     assert_eq!(ray(&r.scene(), &store, &ray_x(0.0), 0b10, &mut out), 1);
     assert_eq!(out[0].drawable, b);
-    r.flags[(a & ROW) as usize] = LIVE | VISIBLE; // not pickable
+    // `PICKABLE` is not read (the page writes none): a row without it is hit
+    assert_eq!(ray(&r.scene(), &store, &ray_x(0.0), u32::MAX, &mut out), 2);
+    r.flags[(a & ROW) as usize] = LIVE; // hidden
     assert_eq!(ray(&r.scene(), &store, &ray_x(0.0), u32::MAX, &mut out), 1);
-    r.flags[(b & ROW) as usize] = LIVE | PICKABLE; // hidden
+    r.flags[(b & ROW) as usize] = LIVE | drawable_flags::PICKABLE; // hidden
     assert_eq!(ray(&r.scene(), &store, &ray_x(0.0), u32::MAX, &mut out), 0);
     // bounds: a live handle answers, a stale one does not
     assert!(bounds(&r.scene(), a).is_some());

@@ -8,10 +8,10 @@
 //! loop's), instead of read from `world_bounds`, which the next `plan` writes. So a selection moved in a frame picks
 //! at its new place in that frame. Nothing is written: a query takes the rows by shared reference.
 //!
-//! **Which rows.** A live drawable (`drawable_flags::LIVE`) on a layer of the query's mask. A ray and a box select
-//! take the rows that are `VISIBLE` and `PICKABLE` (picking may return them); `castRaysDown` takes the `VISIBLE`
-//! ones (the bake asks for surfaces, not for what a click may select). A row's handle is its index and the row's
-//! generation (`gen`), as the host holds it.
+//! **Which rows.** A live drawable (`drawable_flags::LIVE`) that is `VISIBLE`, on a layer of the query's mask: what
+//! the TypeScript picker filters on. `PICKABLE` is not read: the page writes no such bit (`coreMeshRows.ts`), and
+//! whether a drawing may be picked stays the caller's to decide. A row's handle is its index and the row's generation
+//! (`gen`), as the host holds it.
 //!
 //! **Geometry.** A ray is tested against the triangles of the drawable's level-0 mesh (its `mesh` column) where the
 //! [`store::GeometryStore`] keeps a copy for that mesh's current handle, one hit per submesh (the nearest), and
@@ -181,7 +181,6 @@ const NO_BOX: [f32; 6] = [0.0; 6];
 
 const LIVE: u16 = drawable_flags::LIVE;
 const VISIBLE: u16 = drawable_flags::VISIBLE;
-const PICKABLE: u16 = drawable_flags::PICKABLE;
 
 impl<'a> Scene<'a> {
     /// The drawable rows there are (row 0, the null handle's, included).
@@ -310,7 +309,7 @@ fn insert(out: &mut [RayHit], count: &mut usize, hit: RayHit) {
     out[at] = hit;
 }
 
-/// `query_ray`: the hits of `ray` among the visible, pickable drawables on a layer of `mask`, nearest first, into
+/// `query_ray`: the hits of `ray` among the visible drawables on a layer of `mask`, nearest first, into
 /// `out` (at most its length, the nearest kept). Returns how many it wrote. A ray with a zero or non-finite direction
 /// hits nothing.
 pub fn ray(
@@ -337,7 +336,7 @@ pub fn ray(
     ];
     let mut count = 0usize;
     for row in 1..scene.rows() {
-        if !scene.takes(row, LIVE | VISIBLE | PICKABLE, mask) {
+        if !scene.takes(row, LIVE | VISIBLE, mask) {
             continue;
         }
         let [lo, hi] = scene.world_box(row);
@@ -404,7 +403,7 @@ pub fn ray(
     count as u32
 }
 
-/// `query_rect`: the visible, pickable drawables on a layer of `mask` whose world box meets the part of view
+/// `query_rect`: the visible drawables on a layer of `mask` whose world box meets the part of view
 /// `rect.view`'s volume inside the rectangle (box select), from row `rect.first_row` on, in row order, into `out`.
 /// Returns how many it wrote: `out.len()` when it filled, and the caller asks again from the row after the last.
 /// Nothing for a view the table does not have or a rectangle with no area.
@@ -458,7 +457,7 @@ pub fn rect(scene: &Scene, rect: &QueryRect, mask: u32, out: &mut [u32]) -> u32 
         if n == out.len() {
             break;
         }
-        if !scene.takes(row, LIVE | VISIBLE | PICKABLE, mask) {
+        if !scene.takes(row, LIVE | VISIBLE, mask) {
             continue;
         }
         let [lo, hi] = scene.world_box(row);
