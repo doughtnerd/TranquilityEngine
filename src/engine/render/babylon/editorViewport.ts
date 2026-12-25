@@ -34,7 +34,7 @@ import type { EditorColors, EditorOverlay, GizmoHandlers, GizmoOptions, ScreenRe
 import { readView } from "./editorBatches";
 import type { BabylonEditorContext, EditorDrawn } from "./editorContext";
 import { BabylonEditorGizmo } from "./editorGizmo";
-import { shapeWorldBox, type DrawnShape } from "./feature";
+import { shapeWorldBox, type MeshShape as DrawnShape } from "./feature";
 import { BabylonEditorGuides } from "./editorGuides";
 import { BabylonEditorIcons } from "./editorIcons";
 import { renderSpace } from "../renderOrigin";

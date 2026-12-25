@@ -1,4 +1,4 @@
-// ADR 0827 stage (a), task A1: the Babylon adapter for the plugin-facing render interface (`featureHost.ts`). Every
+// ADR 0827 stage (a), tasks A1 and A2: the Babylon adapter for the plugin-facing render interface (`featureHost.ts`). Every
 // plugin feature the engine registers loads through it into a renderer on Babylon's NullEngine and syncs; a factory
 // written against the interface gets a `RenderHost` whose neutral services reach the renderer's own; the services not
 // built yet say which task builds them.
@@ -8,14 +8,23 @@ import { World } from "../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../index";
 import { defineRenderFeature, type RenderFeature, type RenderFeatureFactory, type RenderHost, type RenderWarmFactory } from "../feature";
 import type { DrawableId, MaterialId, MeshId, PassId } from "../feature/ids";
+import type { PlanSummary } from "../feature/arena";
+import type { FeatureView, ViewDrawing, ViewInfo } from "../feature/view";
+import type { VisibilityView } from "../visibility/types";
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
+import { drawableOf } from "./drawableIds";
+import { BabylonFramePlan, cameraOfView } from "./featureViews";
 import type { LightingContribution } from "./lighting";
 import { _registeredRenderFeatures, type RenderFeatureSpec } from "../renderFeatures";
 import type { WarmContent } from "../../scene/warmUp";
 import { Camera } from "../components";
 import { BabylonRenderer } from "./BabylonRenderer";
-import type { BabylonFeature, BabylonFeatureFactory, BabylonFeatureHost, BabylonWarmFactory } from "./feature";
+import type { BabylonFeature, BabylonFeatureFactory, BabylonFeatureHost, BabylonWarmFactory, CameraFeatureView } from "./feature";
 import { BabylonRenderHost, buildFeature, buildWarm } from "./featureHost";
-import type { PluginFeature } from "./featureSet";
+import { RenderFeatureSet, type PluginFeature } from "./featureSet";
 
 /** The plugin features `registerRenderFeature` adds (ADR 0135): every one must load through the adapter. */
 const PLUGIN_FEATURES = ["decals", "lightProbeVolumes", "lights2dVolumes", "lines", "meshes", "particles", "skinnedSprites", "skinning", "sky", "sprites", "terrain", "tilemaps", "ui", "water"];
@@ -36,7 +45,7 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
   let renderer: BabylonRenderer | null = null;
   let world: World;
   const spec = (name: string): RenderFeatureSpec => ({ name, phase: "content", types: [], lazy: false });
-  const plugged = (s: RenderFeatureSpec, factory: BabylonFeatureFactory): PluginFeature => ({ registration: { spec: { ...s, lazy: false }, load: async () => factory }, factory });
+  const plugged = (s: RenderFeatureSpec, factory: RenderFeatureFactory | BabylonFeatureFactory): PluginFeature => ({ registration: { spec: { ...s, lazy: false }, load: async () => factory }, factory });
 
   beforeEach(async () => {
     Assets.clearSources();
@@ -53,12 +62,12 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
     nullEngine.dispose();
   });
 
-  /** A renderer on NullEngine whose plugin features are `plugins`, each built through the adapter from the renderer's own host. */
+  /** A renderer on NullEngine whose plugin features are `plugins`: its feature set builds each through the adapter (A2). */
   const renderWith = (plugins: readonly { name: string; spec?: RenderFeatureSpec; factory: RenderFeatureFactory | BabylonFeatureFactory }[]) =>
     (renderer = BabylonRenderer.forThumbnail(
       nullEngine,
       world.settings,
-      plugins.map((p) => plugged(p.spec ?? spec(p.name), (host) => buildFeature(p.factory, new BabylonRenderHost(host)))),
+      plugins.map((p) => plugged(p.spec ?? spec(p.name), p.factory)),
       { studio: null },
     ));
 
@@ -73,13 +82,13 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
     const registrations = _registeredRenderFeatures().filter((r) => PLUGIN_FEATURES.includes(r.spec.name));
     expect(registrations.map((r) => r.spec.name).sort()).toEqual(PLUGIN_FEATURES);
     const built = new Map<string, BabylonFeature>();
-    const factories = await Promise.all(registrations.map(async (r) => ({ name: r.spec.name, spec: r.spec, factory: (await r.load()) as BabylonFeatureFactory })));
+    const factories = await Promise.all(registrations.map(async (r) => ({ name: r.spec.name, spec: r.spec, factory: (await r.load()) as RenderFeatureFactory | BabylonFeatureFactory })));
     renderWith(
       factories.map(({ name, spec, factory }) => ({
         name,
         spec,
         factory: (host: BabylonFeatureHost) => {
-          const feature = factory(host);
+          const feature = buildFeature(factory, new BabylonRenderHost(host)); // as the feature set builds it
           built.set(name, feature);
           return feature;
         },
@@ -149,7 +158,7 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
     expect(() => host.setScreenLayer(null)).not.toThrow();
   });
 
-  it("runs a neutral feature's hooks through the renderer, and refuses hooks that carry drawables or views until they move", () => {
+  it("runs a neutral feature's hooks through the renderer", () => {
     const node = GameObject.create("drawn");
     const drawer = node.addBehavior(Camera); // the main view, and the Component whose node the drawing reports
     const box = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -163,23 +172,93 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
     };
     renderWith([{ name: "neutral", factory: defineRenderFeature<RenderFeatureFactory>(() => feature) }]);
     renderer!.sync(world);
-    expect(sync).toHaveBeenCalledWith(world, expect.objectContaining({ view: drawer, viewInfo: null })); // the main view reaches it; its ViewInfo comes with A2
+    expect(sync).toHaveBeenCalledWith(world, expect.objectContaining({ view: drawer })); // the main view reaches it
     expect(renderer!.diagnostics().features).toEqual({ neutral: { count: 2 } });
     expect(renderer!.diagnostics().drawn).toEqual([{ node, feature: "neutral", materials: [] }]);
     renderer!.dispose();
     renderer = null;
     expect(feature.dispose).toHaveBeenCalledTimes(1);
+  });
 
-    const host = new BabylonRenderHost(coreHost());
-    for (const hook of ["casters", "fit", "fitView", "prepareViews", "afterPlan"] as const) {
-      const f = { sync: () => {}, dispose: () => {}, [hook]: () => null } as RenderFeature;
-      expect(() => buildFeature(defineRenderFeature<RenderFeatureFactory>(() => f), host)).toThrow(new RegExp(`\`${hook}\` hook.*task A2`));
-    }
-    const drawsDrawables = buildFeature(
-      defineRenderFeature<RenderFeatureFactory>(() => ({ sync: () => {}, dispose: () => {}, drawn: () => [{ component: drawer, shape: { kind: "quad", drawable: 1 as DrawableId }, order: 0 }] })),
-      host,
+  it("routes the hooks that carry drawables and views (A2): ids and ViewInfos in, the meshes and cameras they name out", () => {
+    const babylon = coreHost();
+    const scene = babylon.scene;
+    const box = CreateBox("routed", {}, scene);
+    const other = CreateBox("other", {}, scene);
+    const camera = new FreeCamera("eye", new Vector3(0, 2, -10), scene);
+    camera.minZ = 0.25;
+    const drawer = GameObject.create("drawn").addBehavior(Camera);
+    const id = drawableOf(box); // the drawable the feature draws: its handle on this backend
+    const fitted: ViewInfo[] = [];
+    const prepared: (readonly FeatureView[])[] = [];
+    const plans: PlanSummary[] = [];
+    const drawing: ViewDrawing = { owns: (d) => d === id, meshes: (_i, out) => out.push(id), cascades: null };
+    const plain: RenderFeature = {
+      sync: () => {},
+      dispose: () => {},
+      casters: (out) => out.push(id),
+      fit: (view) => void fitted.push(view),
+      prepareViews: (views) => (prepared.push(views), drawing),
+      afterPlan: (plan) => void plans.push(plan),
+      drawn: () => [
+        { component: drawer, shape: { kind: "meshes", drawables: [id] }, order: 0 },
+        { component: drawer, shape: { kind: "quad", drawable: id }, order: 2 },
+      ],
+    };
+    const followed: FeatureView[] = [];
+    const follower: RenderFeature = { sync: () => {}, dispose: () => {}, fitView: (view) => void followed.push(view) };
+    const set = new RenderFeatureSet(
+      [],
+      [plugged(spec("plain"), defineRenderFeature<RenderFeatureFactory>(() => plain)), plugged(spec("follower"), defineRenderFeature<RenderFeatureFactory>(() => follower))],
+      babylon,
     );
-    expect(() => [...drawsDrawables.drawn!()]).toThrow(/drawing of drawables.*task A3/);
+
+    // fit: the camera's ViewInfo, one object a camera, filled from it; the view itself to a feature that follows views
+    set.fit(camera);
+    const info = fitted[0]!;
+    expect(info.id).not.toBe(0);
+    expect(info).toMatchObject({ key: camera.id, kind: "camera", near: 0.25 });
+    expect([...info.position].map((v) => v + 0)).toEqual([0, 2, -10]); // + 0: the view matrix gives -0
+    expect(cameraOfView(info)).toBe(camera);
+    const view: CameraFeatureView = { view: info, camera, visibility: { key: "eye" } as VisibilityView, result: null };
+    set.fit(camera, view);
+    expect(fitted[1]).toBe(info);
+    expect(followed).toEqual([view]);
+
+    // prepareViews: the views go in as they are; the drawing's ids come out as meshes
+    const [listed] = set.prepareViews([view], null);
+    expect(prepared[0]).toEqual([view]);
+    expect(listed!.owns(box)).toBe(true);
+    expect(listed!.owns(other)).toBe(false);
+    const meshes: AbstractMesh[] = [];
+    listed!.meshes(0, meshes);
+    expect(meshes).toEqual([box]);
+    expect(set.prepareViews([view], null)[0]).toBe(listed); // the same drawing again: the same adapter, nothing made
+
+    // afterPlan: the frame's views
+    const plan = new BabylonFramePlan();
+    plan.begin();
+    plan.view(info);
+    plan.end();
+    set.afterPlan(plan, plan.arena);
+    expect(plans[0]!.views).toEqual([info]);
+
+    // casters and drawn: the meshes the ids name
+    const casters: AbstractMesh[] = [];
+    set.casters(casters);
+    expect(casters).toEqual([box]);
+    expect([...set.drawn(() => null)].map((d) => d.shape)).toEqual([
+      { kind: "meshes", meshes: [box] },
+      { kind: "quad", mesh: box },
+    ]);
+
+    // a disposed mesh's id names nothing: dropped from the casters and the drawings
+    box.dispose();
+    casters.length = 0;
+    set.casters(casters);
+    expect(casters).toEqual([]);
+    expect([...set.drawn(() => null)].map((d) => d.shape)).toEqual([{ kind: "meshes", meshes: [] }, null]);
+    set.dispose();
   });
 
   it("builds warm factories the same way", () => {

@@ -42,6 +42,7 @@ import { LOD_FADE_ATTRIBUTE } from "./lodFade";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import type { DrawKey } from "./meshBatches";
 import { BabylonMeshes } from "./meshes";
+import { meshesInto, viewFor } from "./featureIds.testSupport";
 
 /** A bumpy sphere as an OBJ (latitude-longitude grid with normals and UVs): a model the import pipeline gives levels. */
 function bumpyObj(rows = 16, columns = 24): string {
@@ -396,7 +397,7 @@ describe("the render core's batch lists against MeshBatches' (ADR 0827, the proo
   const frame = (views: readonly { visibility: VisibilityView; camera: TargetCamera | null }[], tally: Tally): void => {
     engine.step(1 / 60);
     feature.sync(engine.world);
-    const listed: FeatureView[] = views.map((v) => ({ camera: v.camera, visibility: v.visibility, result: service.select(v.visibility) }));
+    const listed: FeatureView[] = views.map((v) => ({ view: viewFor(v.camera), camera: v.camera, visibility: v.visibility, result: service.select(v.visibility) }));
     const drawing = feature.prepareViews(listed, listed[0]!.result)!;
     expect(drawing).not.toBeNull();
     frames++;
@@ -406,7 +407,7 @@ describe("the render core's batch lists against MeshBatches' (ADR 0827, the proo
     const seen = new Set<number>();
     views.forEach((v, k) => {
       const meshes: AbstractMesh[] = [];
-      drawing.meshes(k, meshes);
+      drawing.meshes(k, meshesInto(meshes));
       const pass = viewRows.passRowOf(v.visibility.key);
       expect(pass, `view ${v.visibility.key} has a pass row`).toBeGreaterThanOrEqual(0);
       seen.add(pass);
@@ -414,7 +415,7 @@ describe("the render core's batch lists against MeshBatches' (ADR 0827, the proo
       comparePass(what, readPass(meshes, v.camera ? v.camera.layerMask >>> 0 : null, what), core.get(pass), tally);
     });
     const casters: AbstractMesh[] = [];
-    feature.casters(casters);
+    feature.casters(meshesInto(casters));
     const pass = viewRows.castersPass;
     expect(pass, "the casters have a pass row").toBeGreaterThanOrEqual(0);
     seen.add(pass);

@@ -97,6 +97,8 @@ import { markClusterCarrier, type ClusterDrawStorage } from "./clusterVertexPull
 import { depthPyramidOf, drawnRect, watchDrawnViewports } from "./gpuDraws";
 import { setMeshLayer } from "./layerMasks";
 import { markLightmapSource } from "./lightmapPlugin";
+import type { DrawableId } from "../feature/ids";
+import { meshOfDrawable } from "./drawableIds";
 
 /** GPUBufferUsage.INDIRECT. */
 const INDIRECT = 0x100;
@@ -623,9 +625,10 @@ export class ClusterDraws {
     this.stirred.push(drawn);
   }
 
-  /** Whether `mesh` is a carrier: views list carriers only where they draw clusters. */
-  owns(mesh: AbstractMesh): boolean {
-    return this.carrierBins.has(mesh);
+  /** Whether drawable `d` is a carrier: views list carriers only where they draw clusters (`ViewDrawing.owns`, ADR 0827 A2). */
+  owns(d: DrawableId): boolean {
+    const mesh = meshOfDrawable(d);
+    return mesh !== null && this.carrierBins.has(mesh);
   }
 
   /** Append the carriers, which a cluster view draws. */

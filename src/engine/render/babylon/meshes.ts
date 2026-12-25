@@ -67,7 +67,11 @@ import { offerBatchFeed, offerMeshFeed } from "./coreFeeds";
 import type { CoreMeshRows, EntryRows, RowSource } from "./coreMeshRows";
 import type { CoreViewRows, ViewSource } from "./coreViewRows";
 import { impostorMaterial } from "./impostorMaterial";
-import { PICK_ORDER, type BabylonFeature, type DrawnDescription, type DrawnNode, type FeatureSyncContext, type FeatureView, type ViewDrawing } from "./feature";
+import type { DrawableId } from "../feature/ids";
+import type { FeatureView, ViewDrawing } from "../feature/view";
+import { drawableOf, DrawableSink, idCascadesOf } from "./drawableIds";
+import { PICK_ORDER, type BabylonFeature, type CameraFeatureView, type DrawnDescription, type DrawnNode, type FeatureSyncContext } from "./feature";
+import { cameraOfView } from "./featureViews";
 import type { BabylonMaterialLibrary, MeshMaterials } from "./materialLibrary";
 import { matrixChanged } from "../changeDetection";
 import { CASTERS_PASS, MeshBatches, sameDraw, type DrawKey, type Drawable } from "./meshBatches";
@@ -407,7 +411,8 @@ function enableIfDrawn(ld: LevelDrawable, now: { on: boolean; frame: number }): 
 /** Whether view `v` draws clusters (ADR 0781 §7, wave 5): a camera's or render texture's, a probe capture's, a debug view's. */
 function drawsClusters(v: FeatureView, debugCamera: Camera | null): boolean {
   const kind = v.visibility.kind;
-  if (v.camera) return kind === "camera" || kind === "texture" || v.camera === debugCamera;
+  const camera = cameraOfView(v.view);
+  if (camera) return kind === "camera" || kind === "texture" || camera === debugCamera;
   return kind === "probe";
 }
 
@@ -483,6 +488,8 @@ export class BabylonMeshes implements BabylonFeature {
   /** The debug tints' materials by colour (0xRRGGBB, and whether flat). */
   private readonly tintMaterials = new Map<string, StandardMaterial>();
   private readonly drawing: ViewDrawing;
+  /** The casters, named by id as the `casters` hook names them (ADR 0827 A2), kept for every frame. */
+  private readonly casterIds = new DrawableSink();
   /** The lightmap asset generation the atlas textures were last released for. */
   private lightmapGeneration = -1;
   /** This sync's lightmap debug view (ADR 0690 §8), or null, and its materials (made the first time one is on). */
@@ -578,15 +585,17 @@ export class BabylonMeshes implements BabylonFeature {
     this.crowds = CrowdDraws.create(host.scene, host.materials);
     this.hlod = new BabylonHlodProxies(host.scene, host.materials);
     this.statics = new BabylonStaticBlocks({ batches: this.batches, clusters: this.clusters, materials: host.materials, decals: host.decals ?? null, capacity: STATIC_ROW_CAPACITY });
+    const listed = new DrawableSink(); // a view's meshes, named by id as the hook names them (ADR 0827 A2)
     this.drawing = {
-      owns: (mesh) => this.batches.owns(mesh) || !!this.clusters?.owns(mesh) || !!this.crowds?.owns(mesh),
-      meshes: (i, out) => {
+      owns: (d) => this.batches.owns(d) || !!this.clusters?.owns(d) || !!this.crowds?.owns(d),
+      meshes: (i, ids) => {
+        const out = listed.into(ids);
         const list = this.viewLists[i]?.items;
         if (list) for (let k = 0; k < list.length; k++) out.push(list[k]!);
         if (this.clusterViews[i]) this.clusters!.carriersInto(out);
         this.crowds?.carriersInto(this.viewCameras[i] ?? null, out); // ADR 0786 T19: the main view only
       },
-      cascades: this.batches,
+      cascades: idCascadesOf(this.batches),
     };
   }
 
@@ -709,13 +718,13 @@ export class BabylonMeshes implements BabylonFeature {
     clusterViews.length = views.length;
     const viewCameras = this.viewCameras;
     viewCameras.length = views.length;
-    for (let k = 0; k < views.length; k++) viewCameras[k] = views[k]!.camera;
+    for (let k = 0; k < views.length; k++) viewCameras[k] = cameraOfView(views[k]!.view);
     let anyClusters = false;
     const pixelError = 1 / Math.max(Graphics.tier.lodBias, 1e-3); // a finer tier refines further
     const debugCamera = clusters ? clusterDebugCamera(this.host.scene) : null; // the editor's cluster draw modes (0781 §5)
     for (let k = 0; k < views.length; k++) {
       const v = views[k]!;
-      clusterViews[k] = !!clusters && drawsClusters(v, debugCamera) && clusters.useView(v.camera, v.visibility, pixelError);
+      clusterViews[k] = !!clusters && drawsClusters(v, debugCamera) && clusters.useView(cameraOfView(v.view), v.visibility, pixelError);
       anyClusters ||= clusterViews[k]!;
     }
     // Each view's result, and its outgoing levels during fades (ADR 0542 §4), in lists kept from frame to frame.
@@ -735,7 +744,7 @@ export class BabylonMeshes implements BabylonFeature {
     // The occlusion debug view tints the renderers whose triangles went into the buffer it shows.
     const occluding = tools?.debug === "occlusion" ? new Set(service.occlusionDebug()?.occluders ?? []) : null;
     // Lists made for other views, or tinted, start empty.
-    service.setDepthTested(this.batches.setViews(views));
+    service.setDepthTested(this.batches.setViews(views as readonly CameraFeatureView[])); // the backend's view records (`viewVisibility.ts`)
     // ADR 0827, the proof's task P5: with `Graphics.renderCore.extraction` on, the core lists the thin renderers'
     // instances for this frame (`listInCore`), and the loop below lists none of them. A frame it cannot list whole is
     // listed here as ever. Going from one to the other, every pass is emptied and listed again.
@@ -962,7 +971,7 @@ export class BabylonMeshes implements BabylonFeature {
     this.occlusion = occ;
     // ADR 0827: the render core's frame takes the same views, casters and passes (`listInCore` gave them already
     // where this frame's core frame has run).
-    if (!core) this.coreViews?.record(views, casters, clusterViews, tinting);
+    if (!core) this.coreViews?.record(views as readonly CameraFeatureView[], casters, clusterViews, tinting); // the backend's view records
     return this.drawing;
   }
 
@@ -978,7 +987,7 @@ export class BabylonMeshes implements BabylonFeature {
     if (this.dropCoreLists === null) this.offerCoreLists();
     const feed = this.coreLists, viewRows = this.coreViews, world = this.world;
     if (feed === null || viewRows === null || world === null) return false;
-    viewRows.record(views, casters, clusterViews, tinting);
+    viewRows.record(views as readonly CameraFeatureView[], casters, clusterViews, tinting); // the backend's view records (`viewVisibility.ts`)
     const clock = this.coreClock, time = world.time, origin = renderSpace(world).frame;
     clock.frame = time.frameCount;
     clock.dt = time.deltaTime;
@@ -1198,7 +1207,8 @@ export class BabylonMeshes implements BabylonFeature {
    * ADR 0276: appends the meshes that cast shadows: enabled renderers' with castShadows, and thin batches' sources;
    * with levels per view, the casters `prepareViews` chose (ADR 0542 §3).
    */
-  casters(out: Sink<AbstractMesh>): void {
+  casters(ids: Sink<DrawableId>): void {
+    const out = this.casterIds.into(ids); // named by id as the hook names them (ADR 0827 A2)
     this.crowds?.castersInto(out); // ADR 0786 T25: the crowds' caster twins
     this.hlod.castersInto(out); // T22: the drawn HLOD proxies
     if (this.perView) {
@@ -1269,7 +1279,7 @@ export class BabylonMeshes implements BabylonFeature {
     for (const [component, e] of this.meshRenderers) {
       const shown = e.shown.items.filter((d) => d.enabled);
       if (!shown.length) continue;
-      yield { component, shape: { kind: "meshes", meshes: e.meshes }, order: PICK_ORDER.depthTested, materials: shown.map((d) => drawnMaterial(d.draw.material)) };
+      yield { component, shape: { kind: "meshes", drawables: e.meshes.map(drawableOf) }, order: PICK_ORDER.depthTested, materials: shown.map((d) => drawnMaterial(d.draw.material)) };
     }
   }
 

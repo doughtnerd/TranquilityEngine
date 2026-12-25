@@ -20,6 +20,7 @@ import { measureRunWidth, measureText } from "./uiText";
 import { CANVAS_PREFIX, worldCanvasWarm } from "./uiWorldCanvas";
 import type { WarmItem } from "./warmUp";
 import type { ScreenLayersHook } from "./screenLayers";
+import { drawableOf } from "./drawableIds";
 
 /** A UI core as the feature drives it, its components opaque (core `Component`s). */
 type Driver = UICoreDriver<Component, Component>;
@@ -151,7 +152,7 @@ export class BabylonUIFeature<D extends Driver = Driver> implements BabylonFeatu
    * not picked here: the UI core picks canvases and elements by its own rules (ADR 0117). It casts no shadow.
    */
   *drawn(): Iterable<DrawnNode> {
-    for (const d of this.draw.drawn()) yield { component: d.canvas, shape: { kind: "meshes", meshes: [d.mesh] }, order: PICK_ORDER.depthTested, pickable: false };
+    for (const d of this.draw.drawn()) yield { component: d.canvas, shape: { kind: "meshes", drawables: [drawableOf(d.mesh)] }, order: PICK_ORDER.depthTested, pickable: false };
   }
 
   /** ADR 0154: a world-space canvas's plane, for the variant report. */

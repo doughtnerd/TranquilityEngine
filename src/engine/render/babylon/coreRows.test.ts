@@ -46,6 +46,7 @@ import { CASTERS_PASS } from "./meshBatches";
 import { BabylonMeshes } from "./meshes";
 import { stampSurface } from "./queues";
 import { surfaceOf } from "../surfaceRules";
+import { viewFor } from "./featureIds.testSupport";
 
 /** A bumpy sphere as an OBJ (latitude-longitude grid with normals and UVs): a model the import pipeline gives levels. */
 function bumpyObj(rows = 16, columns = 24): string {
@@ -149,7 +150,7 @@ describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
   const frame = (views: readonly VisibilityView[] = [viewAt("a/camera", 0)]): { summary: PlanResult; results: VisibilityResult[] } => {
     engine.step(1 / 60);
     feature.sync(engine.world);
-    const listed: FeatureView[] = views.map((visibility) => ({ camera: null, visibility, result: service.select(visibility) }));
+    const listed: FeatureView[] = views.map((visibility) => ({ view: viewFor(null), camera: null, visibility, result: service.select(visibility) }));
     feature.prepareViews(listed, listed[0]?.result ?? null);
     frames++;
     const summary = host.frame({ frame: frames, dt: 1 / 60, time: frames / 60, origin: [0, 0, 0] });
@@ -388,7 +389,7 @@ describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
     /** The second half: the views listed and the core's frame. */
     const coreFrame = (): PlanResult => {
       const visibility = viewAt("a/camera", 0);
-      const listed: FeatureView[] = [{ camera: null, visibility, result: service.select(visibility) }];
+      const listed: FeatureView[] = [{ view: viewFor(null), camera: null, visibility, result: service.select(visibility) }];
       feature.prepareViews(listed, listed[0]!.result);
       frames++;
       return host.frame({ frame: frames, dt: 1 / 60, time: frames / 60, origin: [0, 0, 0] });

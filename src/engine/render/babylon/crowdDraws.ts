@@ -85,6 +85,8 @@ import { depthPyramidOf } from "./gpuDraws";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { meshOf } from "./modelVertices";
 import { markShadowMoves } from "./movingShadows";
+import type { DrawableId } from "../feature/ids";
+import { meshOfDrawable } from "./drawableIds";
 
 /** The most agent rows the draws hold (every running crowd's together). */
 export const CROWD_DRAW_CAPACITY = 16_384;
@@ -213,9 +215,10 @@ export class CrowdDraws {
     };
   }
 
-  /** Whether `mesh` is one of its carriers. */
-  owns(mesh: AbstractMesh): boolean {
-    return this.carrierOf.has(mesh);
+  /** Whether drawable `d` is one of its carriers (`ViewDrawing.owns`, ADR 0827 A2). */
+  owns(d: DrawableId): boolean {
+    const mesh = meshOfDrawable(d);
+    return mesh !== null && this.carrierOf.has(mesh);
   }
 
   /** Append its carriers to a view's list when `camera` draws that view and is the main view's (the only one crowds draw in). */

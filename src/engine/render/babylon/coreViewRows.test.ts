@@ -43,7 +43,7 @@ async function frame(plan: boolean, viewCount = 0) {
   const host = await CoreHost.create([]);
   made.push(host);
   const rows = new CoreViewRows(source(plan), meshes);
-  const listed: FeatureView[] = views().map((visibility) => ({ camera: null, visibility, result: null }));
+  const listed: FeatureView[] = views().map((visibility) => ({ view: null, camera: null, visibility, result: null }));
   rows.record(listed, null, [false, false], null);
   const c = capacities(), f = inputs(1, viewCount);
   c.views = f.viewCount;

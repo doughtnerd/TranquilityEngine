@@ -44,6 +44,7 @@ import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../core
 import { CASTER_SETTLE_FRAMES } from "../lights/casterMotion";
 import { coreBatchesOf, coreListsFilled, coreMeshRowsOf, coreViewRowsOf } from "./coreFeeds";
 import { drawKey, type DrawKey } from "./meshBatches";
+import { drawableOf } from "./drawableIds";
 
 /** What the caster table does for {@link CoreCasterFeed.walk} and {@link CoreCasterFeed.drop}. */
 export interface CoreCasterSink {
@@ -221,7 +222,7 @@ export class CoreCasterFeed {
    */
   keyOf(mesh: AbstractMesh): string | null {
     const batches = coreBatchesOf(this.scene);
-    if (batches === null || !batches.owns(mesh) || !batches.claims(mesh)) return null;
+    if (batches === null || !batches.owns(drawableOf(mesh)) || !batches.claims(mesh)) return null;
     return batches.keyOf(mesh);
   }
 

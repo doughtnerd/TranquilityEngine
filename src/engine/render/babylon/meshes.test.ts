@@ -32,6 +32,9 @@ import { LOD_FADE_ATTRIBUTE } from "./lodFade";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import { SCENE_VISIBILITY_OFF, type SceneVisibilityTools } from "../renderPolicy";
 import { loadOcclusionCore } from "../visibility/occlusion/core";
+import { meshesInto, meshesOfIds, viewFor } from "./featureIds.testSupport";
+import { drawableOf } from "./drawableIds";
+import type { DrawableId } from "../feature/ids";
 
 /** A bumpy sphere as an OBJ (latitude-longitude grid with normals and UVs). */
 function bumpyObj(rows = 16, columns = 24): string {
@@ -129,7 +132,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
   /** A view at z looking along +Z (as `eye`), 1080 pixels high. */
   const viewAt = (key: string, z: number): VisibilityView =>
     makeView({ key, kind: "camera", position: [0, 0, z], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: false });
-  const featureView = (s: VisibilityService, view: VisibilityView): FeatureView => ({ camera: null, visibility: view, result: s.select(view) });
+  const featureView = (s: VisibilityService, view: VisibilityView): FeatureView => ({ view: null, camera: null, visibility: view, result: s.select(view) });
   const frame = (dt = 1 / 60) => {
     engine.step(dt);
     feature.sync(engine.world);
@@ -138,7 +141,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
   const drawnTriangles = (list: readonly AbstractMesh[]) => list.map((m) => ((m instanceof InstancedMesh ? m.sourceMesh : (m as Mesh)).getTotalIndices() / 3));
   const listOf = (drawing: ReturnType<BabylonMeshes["prepareViews"]>, i: number) => {
     const out: AbstractMesh[] = [];
-    drawing!.meshes(i, out);
+    drawing!.meshes(i, meshesInto(out));
     return out;
   };
   const tris = (level: number) => rock.lods!.levels[level].triangles;
@@ -149,9 +152,9 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     r.node.transform!.position.set(0, 0, 4);
     frame();
     const view = viewAt("x/camera", 0);
-    expect(feature.prepareViews([{ camera: null, visibility: view, result: null }], null)).toBeNull();
+    expect(feature.prepareViews([{ view: null, visibility: view, result: null }], null)).toBeNull();
     const shape = [...feature.drawn()][0].shape;
-    expect(shape?.kind === "meshes" && drawnTriangles(shape.meshes)).toEqual([tris(0)]);
+    expect(shape?.kind === "meshes" && drawnTriangles(meshesOfIds(shape.drawables))).toEqual([tris(0)]);
     expect(feature.diagnostics()).toBeUndefined();
   });
 
@@ -166,7 +169,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     const meshOf = (r: MeshRenderer): AbstractMesh => {
       const shape = [...feature.drawn()].find((d) => d.component === r)!.shape;
       if (shape?.kind !== "meshes") throw new Error("drawn as meshes");
-      return shape.meshes[0]!;
+      return meshesOfIds(shape.drawables)[0]!;
     };
     const source = (m: AbstractMesh): Mesh => (m instanceof InstancedMesh ? m.sourceMesh : (m as Mesh));
     const [r, other] = [plain[29]!, plain[3]!];
@@ -239,7 +242,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     expect(proxy?.isEnabled()).toBe(true);
     expect(proxy!.position.z).toBe(64);
     const casters: AbstractMesh[] = [];
-    feature.casters({ push: (m: AbstractMesh) => void casters.push(m) } as never);
+    feature.casters(meshesInto(casters));
     expect(casters).toContain(proxy);
   });
 
@@ -263,7 +266,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     const drawing = feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
     const thin = listOf(drawing, 0).filter((m) => (m as Mesh).thinInstanceCount === 2);
     expect(thin).toHaveLength(1);
-    expect(drawing.owns(thin[0]!)).toBe(true);
+    expect(drawing.owns(drawableOf(thin[0]!))).toBe(true);
     route.blocks.hide(9);
     frame();
     const after = feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
@@ -289,14 +292,14 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     expect(listOf(drawing, 3)).toEqual([]);
     // Every mesh it listed is its own (left out of the scene's list), enabled; the editor tools see the first view's.
     for (const m of [...listOf(drawing, 0), ...listOf(drawing, 1)]) {
-      expect(drawing.owns(m)).toBe(true);
+      expect(drawing.owns(drawableOf(m))).toBe(true);
       expect(m.isEnabled()).toBe(true);
     }
     const shown = [...feature.drawn()].find((d) => d.component === renderer)!.shape;
-    expect(shown?.kind === "meshes" && shown.meshes).toEqual(listOf(drawing, 0));
+    expect(shown?.kind === "meshes" && meshesOfIds(shown.drawables)).toEqual(listOf(drawing, 0));
     // Casters follow the main view's level; the casters hook reports them.
     const casters: AbstractMesh[] = [];
-    feature.casters(casters);
+    feature.casters(meshesInto(casters));
     expect(drawnTriangles(casters)).toEqual([tris(2)]);
     expect(feature.diagnostics()).toEqual({ lod: { groups: 1, perLevel: [0, 0, 1], culled: 0, fading: 0 } });
   });
@@ -311,7 +314,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
       frame();
       const drawing = feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
       const casters: AbstractMesh[] = [];
-      feature.casters(casters);
+      feature.casters(meshesInto(casters));
       const z = (m: AbstractMesh) => (m instanceof InstancedMesh ? [] : Array.from({ length: (m as Mesh).thinInstanceCount }, (_, i) => (given.mock.calls.filter(([kind], c) => kind === "matrix" && given.mock.contexts[c] === m).at(-1)![1] as Float32Array)[i * 16 + 14]!));
       return { view: Object.fromEntries(listOf(drawing, 0).map((m) => [m.material!.name, z(m)])), casters: casters.flatMap(z).length };
     };
@@ -348,13 +351,13 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     const drawing = feature.prepareViews([main], s.main)!;
     expect(listOf(drawing, 0)).toEqual([]);
     const casters: AbstractMesh[] = [];
-    feature.casters(casters);
+    feature.casters(meshesInto(casters));
     expect(drawnTriangles(casters)).toEqual([tris(2)]); // the group's last level (three heights)
     renderer.castShadows = false;
     frame();
     feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main);
     casters.length = 0;
-    feature.casters(casters);
+    feature.casters(meshesInto(casters));
     expect(casters).toEqual([]);
   });
 
@@ -408,7 +411,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     const prepare = () => feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
     frame();
     prepare();
-    const meshesOf = (r: MeshRenderer) => ([...feature.drawn()].find((d) => d.component === r)!.shape as unknown as { meshes: InstancedMesh[] }).meshes;
+    const meshesOf = (r: MeshRenderer) => meshesOfIds(([...feature.drawn()].find((d) => d.component === r)!.shape as { drawables: readonly DrawableId[] }).drawables) as InstancedMesh[];
     const [aLevel2] = meshesOf(a.renderer);
     expect(drawnTriangles([aLevel2])).toEqual([tris(2)]);
     a.group.node.transform!.position.set(0, 0, 2); // a: level 1; its level 2 instance goes back to the batch
@@ -471,11 +474,11 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
     const drawing = feature.prepareViews([main, close], s.main)!;
     const counts = (list: readonly AbstractMesh[]) => list.map((m) => [(m as Mesh).getTotalIndices() / 3, (m as Mesh).thinInstanceCount]).sort((x, y) => x[0] - y[0]);
     expect(counts(listOf(drawing, 0))).toEqual([[tris(2), 2], [tris(1), 1]].sort((x, y) => x[0] - y[0]));
-    for (const m of listOf(drawing, 0)) expect(drawing.owns(m)).toBe(true);
+    for (const m of listOf(drawing, 0)) expect(drawing.owns(drawableOf(m))).toBe(true);
     const mainSources = new Set(listOf(drawing, 0));
     for (const m of listOf(drawing, 1)) expect(mainSources.has(m)).toBe(false); // the other view has sources of its own
     const casters: AbstractMesh[] = [];
-    feature.casters(casters);
+    feature.casters(meshesInto(casters));
     expect(counts(casters)).toEqual(counts(listOf(drawing, 0)));
     for (const m of casters) expect(mainSources.has(m)).toBe(false);
   });
@@ -542,7 +545,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
       frame();
       expect(passes(listOf(prepare(), 0)).reduce((n, [, k]) => n + k, 0)).toBe(2);
       const casters: AbstractMesh[] = [];
-      feature.casters(casters);
+      feature.casters(meshesInto(casters));
       expect(passes(casters)).toEqual([[tris(2), 1]]);
     });
   });
@@ -590,7 +593,7 @@ describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
       // midpoint); the steady level isn't drawn meanwhile.
       const casting = () => {
         const out: AbstractMesh[] = [];
-        feature.casters(out);
+        feature.casters(meshesInto(out));
         return out;
       };
       expect(fades(casting())).toEqual(fades(start));
@@ -690,7 +693,7 @@ describe("the scene view's debug tints and occlusion diagnostics in the mesh fea
     makeView({ key, kind, position: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion });
   const listOf = (drawing: ReturnType<BabylonMeshes["prepareViews"]>, i: number) => {
     const out: AbstractMesh[] = [];
-    drawing!.meshes(i, out);
+    drawing!.meshes(i, meshesInto(out));
     return out;
   };
   /** The tint each listed mesh draws with (0xRRGGBB of a debug material's diffuse colour), or null for its own material. */
@@ -709,7 +712,7 @@ describe("the scene view's debug tints and occlusion diagnostics in the mesh fea
     GameObject.create("rock-mesh", { parent: node }).addBehavior(MeshRenderer, { mesh: ROCK });
     const s = (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
     const views = (occlusion: boolean): FeatureView[] =>
-      [view("orbit/sceneView", "sceneView", occlusion), view("cam/camera", "camera")].map((v) => ({ camera: null, visibility: v, result: s.select(v) }));
+      [view("orbit/sceneView", "sceneView", occlusion), view("cam/camera", "camera")].map((v) => ({ view: null, camera: null, visibility: v, result: s.select(v) }));
     frame();
     // Off: both views draw the rock's own material.
     let drawing = feature.prepareViews(views(false), null);
@@ -720,7 +723,7 @@ describe("the scene view's debug tints and occlusion diagnostics in the mesh fea
     drawing = feature.prepareViews(views(false), null);
     expect([tints(listOf(drawing, 0)), tints(listOf(drawing, 1))]).toEqual([[LEVELS[2]], [null]]);
     const shown = [...feature.drawn()][0].shape;
-    expect(shown?.kind === "meshes" && shown.meshes).toEqual(listOf(drawing, 0)); // picking and outlines see the tint
+    expect(shown?.kind === "meshes" && meshesOfIds(shown.drawables)).toEqual(listOf(drawing, 0)); // picking and outlines see the tint
     // A wall between: the scene view with occlusion hides the rock; the validator draws it anyway, in red.
     const wall = GameObject.create("wall").addComponent(MeshRenderer);
     wall.node.transform!.scale.set(20, 20, 0.5);

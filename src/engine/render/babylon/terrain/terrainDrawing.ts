@@ -43,6 +43,8 @@ import { setSceneFieldTerrain } from "../distanceFieldTask";
 import { terrainAlbedo, type TerrainAlbedoSplat } from "../../gi/terrainAlbedo";
 import type { LightmapSlot } from "../../lightmaps/worldLightmaps";
 import { markTerrainLightmapSource } from "../lightmapPlugin";
+import type { DrawableId } from "../../feature/ids";
+import { drawableOf } from "../drawableIds";
 
 /** Texels a side of each layer's textures in the layer arrays. */
 export const LAYER_TEXTURE_SIZE = 1024;
@@ -500,10 +502,10 @@ export class BabylonTerrainDrawing {
     }
   }
 
-  /** Its meshes that cast shadows now. */
-  casters(out: Sink<AbstractMesh>): void {
+  /** Its meshes that cast shadows now, by id (the `casters` hook, ADR 0827 A2). */
+  casters(out: Sink<DrawableId>): void {
     if (!this.castShadows || !this.visible) return;
-    for (const mesh of this.meshes) if (mesh && mesh.isEnabled()) out.push(mesh);
+    for (const mesh of this.meshes) if (mesh && mesh.isEnabled()) out.push(drawableOf(mesh));
   }
 
   /** Whether its heights are uploaded, so what it draws is the terrain. */

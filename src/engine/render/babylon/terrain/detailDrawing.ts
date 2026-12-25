@@ -51,6 +51,8 @@ import { meshOf, modelSubMeshes } from "../modelVertices";
 import { setThinInstanceMatrices } from "../thinInstanceMatrices";
 import { WARM_PREFIX, type WarmCustom, type WarmParts } from "../warmUp";
 import { DETAIL_ATTRIBUTE, FAR_DENSITY, MycoWindPlugin, type DetailFrameState, type DetailShaderState } from "./detailMaterial";
+import type { DrawableId } from "../../feature/ids";
+import { drawableOf } from "../drawableIds";
 
 /** The reference of the generated grass clump. */
 export const BUILTIN_GRASS_MESH = "builtin:grass";
@@ -448,9 +450,9 @@ class KindDrawing {
       }
   }
 
-  casters(out: Sink<AbstractMesh>): void {
+  casters(out: Sink<DrawableId>): void {
     if (!this.kind.castShadows) return;
-    for (const c of this.chunks.values()) for (const m of c.meshes) if (m.isEnabled()) out.push(m);
+    for (const c of this.chunks.values()) for (const m of c.meshes) if (m.isEnabled()) out.push(drawableOf(m));
   }
 
   /** Free the shadow wrappers and the copies it made. */
@@ -593,7 +595,8 @@ export class BabylonTerrainDetails {
     for (const k of this.kinds) k.setVisible(visible);
   }
 
-  casters(out: Sink<AbstractMesh>): void {
+  /** Its kinds' meshes that cast shadows now, by id (the `casters` hook, ADR 0827 A2). */
+  casters(out: Sink<DrawableId>): void {
     if (!this.visible) return;
     for (const k of this.kinds) k.casters(out);
   }

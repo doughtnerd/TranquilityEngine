@@ -15,7 +15,7 @@ import type { ProjectSettings } from "../../core/settings";
 import type { World } from "../../core/World";
 import type { Camera, Light, ReflectionProbe } from "../components";
 import type { ViewportUI } from "../editorViewport";
-import type { DrawnCommon, DrawnQuads, DrawnShape } from "./feature";
+import type { DrawnCommon, DrawnQuads, MeshShape } from "./feature";
 
 /**
  * @internal What a render feature drew for a node (ADR 0276), as the editor tools read it: the renderer
@@ -23,7 +23,7 @@ import type { DrawnCommon, DrawnQuads, DrawnShape } from "./feature";
  * meshes or a canvas rectangle (or none), and every drawing has its pick order.
  */
 export interface EditorDrawn extends DrawnCommon {
-  readonly shape: Exclude<DrawnShape, DrawnQuads> | null;
+  readonly shape: Exclude<MeshShape, DrawnQuads> | null;
   /** Pick order, higher on top: layered 2D content its draw place, else a `PICK_ORDER`. Equal orders go nearest first. */
   readonly order: number;
 }

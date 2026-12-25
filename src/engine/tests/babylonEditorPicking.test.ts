@@ -22,6 +22,7 @@ import { PICK_ORDER } from "../render/babylon/feature";
 import { BabylonEditorViewport } from "../render/babylon/editorViewport";
 import { ViewportHandle } from "../render/editorViewport";
 import { FakeRenderPolicyPort } from "../render/fakeViewport";
+import { meshOfId } from "../render/babylon/featureIds.testSupport";
 
 describe("Babylon editor viewport picking and queries (ADR 0075 stage 8, 0128)", () => {
   let engine: Engine;
@@ -113,7 +114,7 @@ describe("Babylon editor viewport picking and queries (ADR 0075 stage 8, 0128)",
       });
       sprites.sync(world());
       drawn = [];
-      for (const d of sprites.drawn()) if (d.shape?.kind === "quad" && d.order !== undefined) drawn.push({ component: d.component, shape: d.shape, order: d.order });
+      for (const d of sprites.drawn()) if (d.shape?.kind === "quad" && d.order !== undefined) drawn.push({ component: d.component, shape: { kind: "quad", mesh: meshOfId(d.shape.drawable) }, order: d.order });
       const picked = queries.pick(400, 300);
       sprites.dispose();
       return picked;

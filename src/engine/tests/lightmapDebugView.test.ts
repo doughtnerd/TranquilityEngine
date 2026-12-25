@@ -15,6 +15,8 @@ import { lightmapAtlasOf } from "../render/babylon/lightmapPlugin";
 import { BabylonMaterialLibrary } from "../render/babylon/materialLibrary";
 import { BabylonMeshes } from "../render/babylon/meshes";
 import { chartColor, densityColor, LIGHTMAP_DEBUG_COLORS, type LightmapDebugSettings } from "../render/lightmaps/debugView";
+import { meshOfId } from "../render/babylon/featureIds.testSupport";
+import type { DrawableId } from "../render/feature/ids";
 
 const node = (id: string, components: object[]) => ({ id, name: id, components: [{ type: "engine.Transform", data: {} }, ...components] });
 const ROOM = {
@@ -70,7 +72,7 @@ describe("the lightmap debug views in the mesh feature (ADR 0690 §8)", () => {
     feature.sync(engine.world);
   };
   const renderer = (name: string) => engine.world._componentsOfType(MeshRenderer).find((r) => r.node.name === name)!;
-  const instanceOf = (name: string) => ([...feature.drawn()].find((d) => d.component === renderer(name))!.shape as unknown as { meshes: InstancedMesh[] }).meshes[0]!;
+  const instanceOf = (name: string) => ([...feature.drawn()].find((d) => d.component === renderer(name))!.shape as { drawables: readonly DrawableId[] }).drawables.map(meshOfId)[0] as InstancedMesh;
   const materialOf = (name: string) => instanceOf(name).sourceMesh.material!;
   const checker = (name: string) => (materialOf(name) as StandardMaterial).diffuseTexture as Texture | null;
 

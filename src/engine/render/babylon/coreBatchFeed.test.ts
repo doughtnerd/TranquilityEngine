@@ -50,6 +50,8 @@ import { BabylonMeshes } from "./meshes";
 import { fakeGpu } from "../manyLights/fakeGpu.testSupport";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import type { Casters, ReachPlane } from "./shadowCulling";
+import { meshesInto, viewFor } from "./featureIds.testSupport";
+import { drawableOf } from "./drawableIds";
 
 /** Whether a switch of `Graphics.renderCore` is on: the renderer wants the core's host then. */
 const anySwitch = (): boolean => Graphics.renderCore.extraction || Graphics.renderCore.casterFeed || Graphics.renderCore.cascades;
@@ -429,11 +431,11 @@ class Rig {
     const drawing = this.drawing!;
     shots.forEach((shot, k) => {
       const meshes: AbstractMesh[] = [];
-      drawing.meshes(k, meshes);
+      drawing.meshes(k, meshesInto(meshes));
       this.readPass(shot.visibility.key, meshes, shot.camera ? shot.camera.layerMask >>> 0 : null, snapshot);
     });
     const casters: AbstractMesh[] = [];
-    this.feature.casters(casters);
+    this.feature.casters(meshesInto(casters));
     this.readPass("casters", casters, null, snapshot);
     if (snapshot.sources.size === 0) snapshot.rewritten = false;
     return snapshot;
@@ -445,7 +447,7 @@ class Rig {
     const drawing = this.drawing!;
     shots.forEach((shot, k) => {
       const meshes: AbstractMesh[] = [];
-      drawing.meshes(k, meshes);
+      drawing.meshes(k, meshesInto(meshes));
       for (const mesh of meshes) if (mesh.name.startsWith("batch:") && mesh.isEnabled()) out.push(`${mesh.name} ${mesh.material?.name} ×${(mesh as Mesh).thinInstanceCount}`);
     });
     return out.sort();
@@ -460,17 +462,17 @@ class Rig {
   cascade(list: number, layer: number, which: Casters, planes: readonly ReachPlane[]): { batches: Map<string, string[]>; unclaimed: string[] } {
     const expander = this.drawing!.cascades!;
     const casters: AbstractMesh[] = [];
-    this.feature.casters(casters);
+    this.feature.casters(meshesInto(casters));
     const batches = new Map<string, string[]>(), unclaimed: string[] = [];
     expander.begin(list, layer, which, planes, null, null, false);
     for (const caster of casters) {
       if (!caster.name.startsWith("batch:")) continue;
-      if (!expander.claims(caster)) {
+      if (!expander.claims(drawableOf(caster))) {
         unclaimed.push(caster.name);
         continue;
       }
       const out: AbstractMesh[] = [];
-      expect(expander.expand(caster, out), `${caster.name} is the expander's to draw`).toBe(true);
+      expect(expander.expand(drawableOf(caster), meshesInto(out)), `${caster.name} is the expander's to draw`).toBe(true);
       for (const drawn of out) {
         const mesh = drawn as Mesh;
         const world = this.uploaded(mesh, "world0");
@@ -677,7 +679,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
         { visibility: viewAt("b/camera", 3, -2 + 3 * Math.sin(f * 0.11)), camera: side },
       ];
       made.meddle = meddle(f);
-      await made.step(frame.map((shot) => ({ camera: shot.camera, visibility: shot.visibility, result: null })), frame);
+      await made.step(frame.map((shot) => ({ view: viewFor(shot.camera), camera: shot.camera, visibility: shot.visibility, result: null })), frame);
       // (a pass the GPU culls gives Babylon one instance a source: what it draws is `culledDraws`)
       if (!gpu) shots.push(made.read(frame));
       each(made);
@@ -733,7 +735,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     }
     group("rocks", 0, 8, [0.5, 0.2, 0.05], [{ mesh: ROCK }, { mesh: TREE }]);
     const shots: Shot[] = [{ visibility: viewAt("a/camera", 0, 0), camera: null }, { visibility: viewAt("b/camera", 1, -1), camera: null }];
-    const views: FeatureView[] = shots.map((shot) => ({ camera: null, visibility: shot.visibility, result: null }));
+    const views: FeatureView[] = shots.map((shot) => ({ view: viewFor(null), camera: null, visibility: shot.visibility, result: null }));
     for (let f = 0; f < 4; f++) await made.step(views, shots);
     // lists and pools grow; once-a-frame code reaches V8's optimising tier (earlier tiers box values and iterators)
     for (let f = 0; f < 6000; f++) made.frame(views, shots);
@@ -766,7 +768,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     }
     group("rocks", 0, 8, [0.5, 0.2, 0.05], [{ mesh: ROCK }, { mesh: CUBE, material: GREEN }]);
     const shots: Shot[] = [{ visibility: viewAt("a/camera", 0, 0), camera: null }];
-    const views: FeatureView[] = [{ camera: null, visibility: shots[0]!.visibility, result: null }];
+    const views: FeatureView[] = [{ view: viewFor(null), camera: null, visibility: shots[0]!.visibility, result: null }];
     for (let f = 0; f < 6; f++) await made.step(views, shots);
     const settled = made.read(shots);
     expect([made.early, settled.sources.size > 0], "the lists are the core's from the third frame").toEqual([4, true]);
@@ -826,7 +828,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     }
     made.scene.needsPreviousWorldMatrices = true;
     const shots: Shot[] = [{ visibility: viewAt("a/camera", 0, 0), camera: null }];
-    const views: FeatureView[] = [{ camera: null, visibility: shots[0]!.visibility, result: null }];
+    const views: FeatureView[] = [{ view: viewFor(null), camera: null, visibility: shots[0]!.visibility, result: null }];
     for (let f = 0; f < 6; f++) await made.step(views, shots);
     expect(made.early).toBe(4);
     const greenCube = (key: string): boolean => key.includes("cube/") && key.includes("green");
@@ -999,7 +1001,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
       const frames: string[][] = [];
       const run = async (visibility: VisibilityView, count: number): Promise<void> => {
         const shots: Shot[] = [{ visibility, camera: eye }];
-        const views: FeatureView[] = [{ camera: eye, visibility, result: null }];
+        const views: FeatureView[] = [{ view: viewFor(eye), camera: eye, visibility, result: null }];
         for (let f = 0; f < count; f++) {
           await made.step(views, shots);
           // and what a cascade over the whole scene is given, the rocks behind the view too: each batch's source there
@@ -1090,7 +1092,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     }
     const eye = new TargetCamera("eye", Vector3.Zero(), made.scene);
     const shots: Shot[] = [{ visibility: viewAt("a/camera", 0, 0), camera: eye }];
-    const views: FeatureView[] = [{ camera: eye, visibility: shots[0]!.visibility, result: null }];
+    const views: FeatureView[] = [{ view: viewFor(eye), camera: eye, visibility: shots[0]!.visibility, result: null }];
     for (let f = 0; f < 2; f++) await made.step(views, shots);
     await made.settleGpu();
     for (let f = 0; f < 6; f++) await made.step(views, shots);
@@ -1145,7 +1147,7 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
         cube.addBehavior(MeshRenderer, { mesh: CUBE, material: i < 4 ? GREEN : RED });
       }
       const shots: Shot[] = [{ visibility: viewAt("a/camera", 0, 0), camera: null }];
-      const views: FeatureView[] = [{ camera: null, visibility: shots[0]!.visibility, result: null }];
+      const views: FeatureView[] = [{ view: viewFor(null), camera: null, visibility: shots[0]!.visibility, result: null }];
       const wrong: string[] = [];
       let drawn = 0;
       for (const c of combos) {

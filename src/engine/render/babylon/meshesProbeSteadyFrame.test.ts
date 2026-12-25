@@ -28,6 +28,7 @@ import type { FeatureView } from "./feature";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
 import { Refill } from "./refill";
+import { meshesInto } from "./featureIds.testSupport";
 
 /** A small sphere as an OBJ (latitude-longitude grid), so the import makes LOD levels. */
 function sphereObj(rows = 12, columns = 16): string {
@@ -130,9 +131,9 @@ describe("a steady frame of classic, decal-refusing, probe-reflecting and animat
     const s = (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
     const main = cameraView(camera, 1080, 1080);
     const side = makeView({ key: "side/camera", kind: "camera", position: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 540, heightPx: 540, persistent: true, occlusion: false });
-    const views: { camera: null; visibility: typeof main; result: FeatureView["result"] }[] = [
-      { camera: null, visibility: main, result: null },
-      { camera: null, visibility: side, result: null },
+    const views: { view: null; visibility: typeof main; result: FeatureView["result"] }[] = [
+      { view: null, visibility: main, result: null },
+      { view: null, visibility: side, result: null },
     ];
     const casterFill = new Refill<AbstractMesh>();
     const fills = [new Refill<AbstractMesh>(), new Refill<AbstractMesh>()];
@@ -147,11 +148,11 @@ describe("a steady frame of classic, decal-refusing, probe-reflecting and animat
       const drawing = feature.prepareViews(views, s.main)!;
       for (let k = 0; k < 2; k++) {
         fills[k]!.begin();
-        drawing.meshes(k, fills[k]!);
+        drawing.meshes(k, meshesInto(fills[k]!));
         fills[k]!.end();
       }
       casterFill.begin();
-      feature.casters(casterFill);
+      feature.casters(meshesInto(casterFill));
       casterFill.end();
     };
     const drawn = () => lists.map((l) => l.map((m) => `${m.name}:${(m as Mesh).thinInstanceCount ?? 0}`).sort().join(",")).join(" | ") + ` | casters ${casters.length}`;
@@ -220,7 +221,7 @@ describe("a steady frame of classic, decal-refusing, probe-reflecting and animat
     }
     const s = (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
     const main = cameraView(camera, 1080, 1080);
-    const views: { camera: null; visibility: typeof main; result: FeatureView["result"] }[] = [{ camera: null, visibility: main, result: null }];
+    const views: { view: null; visibility: typeof main; result: FeatureView["result"] }[] = [{ view: null, visibility: main, result: null }];
     const fill = new Refill<AbstractMesh>();
     let t = 0;
     const frame = (): void => {
@@ -232,7 +233,7 @@ describe("a steady frame of classic, decal-refusing, probe-reflecting and animat
       views[0]!.result = s.select(main);
       const drawing = feature.prepareViews(views, s.main)!;
       fill.begin();
-      drawing.meshes(0, fill);
+      drawing.meshes(0, meshesInto(fill));
       fill.end();
     };
     for (let i = 0; i < 20000; i++) frame();

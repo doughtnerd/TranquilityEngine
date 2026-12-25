@@ -11,6 +11,7 @@ import { MeshRenderer } from "../render/components";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import { BabylonMaterialLibrary } from "../render/babylon/materialLibrary";
 import { BabylonMeshes } from "../render/babylon/meshes";
+import { meshesOfIds } from "../render/babylon/featureIds.testSupport";
 
 const RED = "asset:materials/red.material.json";
 const THIN = "asset:materials/thin.material.json";
@@ -71,7 +72,7 @@ describe("GPU instancing in the Babylon mesh feature (ADR 0108)", () => {
   /** A renderer's own Babylon meshes (none in a thin batch), as the editor tools see them (ADR 0276 `drawn`). */
   const meshesOf = (r: MeshRenderer, feature = babylon): readonly AbstractMesh[] | undefined => {
     const shape = [...feature.drawn()].find((d) => d.component === r)?.shape;
-    return shape?.kind === "meshes" ? shape.meshes : undefined;
+    return shape?.kind === "meshes" ? meshesOfIds(shape.drawables) : undefined;
   };
 
   it("draws renderers of one mesh and material as instances of one hidden source", () => {

@@ -60,6 +60,8 @@ import { normalizeAssetPath } from "../../../scene/assetPath";
 import { EVERY_LAYER } from "../layerMasks";
 import { stampDrawRole } from "../queues";
 import { volumetricFogEnd } from "../heightFog";
+import type { ViewInfo } from "../../feature/view";
+import { cameraOfView } from "../featureViews";
 
 /** Samples per texel when prefiltering a bake: a sky is smooth, so far fewer than a photo's 4096. */
 const PREFILTER_QUALITY = 256;
@@ -612,8 +614,10 @@ export class BabylonSky implements BabylonFeature {
     this.scheduler.invalidate();
   }
 
-  /** Centre the sky on the camera about to draw. */
-  fit(camera: TargetCamera): void {
+  /** Centre the sky on the view about to draw: its camera, resolved from the view's id (ADR 0827 A2). */
+  fit(view: ViewInfo): void {
+    const camera = cameraOfView(view);
+    if (!camera) return;
     this.fitted = camera;
     if (this.path) this.drawable?.fit(camera);
   }

@@ -26,6 +26,8 @@ import { Matrix, Vector3 as BVector3 } from "@babylonjs/core/Maths/math.vector.j
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { PipelineWarmer, WARM_PREFIX, type WarmCustom } from "../render/babylon/warmUp";
 import type { WarmContent, WarmSkinnedMesh } from "../scene/warmUp";
+import { meshesInto, meshesOfIds } from "../render/babylon/featureIds.testSupport";
+import { drawableOf } from "../render/babylon/drawableIds";
 
 const engines: Engine[] = [];
 afterEach(() => {
@@ -46,7 +48,7 @@ describe("the skinning render feature on Babylon", () => {
     r.mesh = "builtin:cube"; // no skin: its rest pose, skinned by the kernel all the same
     feature.sync(w, { view: null, viewCamera: null, ready: true, probeMeshes: () => [] });
     const casters: AbstractMesh[] = [];
-    feature.casters!(casters);
+    feature.casters!(meshesInto(casters));
     expect(casters).toHaveLength(1);
     expect(scene.meshes).toContain(casters[0]);
     const drawn = [...feature.drawn!()];
@@ -55,7 +57,7 @@ describe("the skinning render feature on Babylon", () => {
     expect(feature.loaded!()).toBe(true);
     r.castShadows = false;
     const none: AbstractMesh[] = [];
-    feature.casters!(none);
+    feature.casters!(meshesInto(none));
     expect(none).toHaveLength(0);
     feature.release!(r);
     expect(scene.meshes).not.toContain(casters[0]);
@@ -146,7 +148,7 @@ describe("skinned LOD levels per view (ADR 0542 §6)", () => {
   };
   const listOf = (drawing: ReturnType<NonNullable<BabylonFeature["prepareViews"]>>, i: number) => {
     const out: AbstractMesh[] = [];
-    drawing!.meshes(i, out);
+    drawing!.meshes(i, meshesInto(out));
     return out;
   };
   const triangles = (list: readonly AbstractMesh[]) => list.map((m) => (m as Mesh).getTotalIndices() / 3);
@@ -164,7 +166,7 @@ describe("skinned LOD levels per view (ADR 0542 §6)", () => {
     frame();
     const near = viewAt("a/camera", 0), far = viewAt("b/camera", -4); // z 6: h 0.083 (level 2) from the first, 0.05 (2) from the second
     const closer = viewAt("c/camera", 5.5); // half a unit away: h 1 (level 0)
-    const views = [near, far, closer].map((v) => ({ camera: null, visibility: v, result: service.select(v) }));
+    const views = [near, far, closer].map((v) => ({ view: null, visibility: v, result: service.select(v) }));
     const drawing = feature.prepareViews!(views, service.main)!;
     expect(drawing).not.toBeNull();
     expect(triangles(listOf(drawing, 2))).toEqual([tris(0)]);
@@ -175,7 +177,7 @@ describe("skinned LOD levels per view (ADR 0542 §6)", () => {
     expect(lod2.getTotalVertices()).toBe(lod0.getTotalVertices());
     // Every mesh the views draw is enabled and owned; the level nobody draws is disabled.
     expect([lod0, lod2].map((m) => m.isEnabled(false))).toEqual([true, true]);
-    expect(drawing.owns(lod0) && drawing.owns(lod2)).toBe(true);
+    expect(drawing.owns(drawableOf(lod0)) && drawing.owns(drawableOf(lod2))).toBe(true);
     expect([...feature.drawn!()].map((d) => d.component)).toEqual([r]);
     expect(feature.describe!(lod2)?.node).toBe(r.node);
   });
@@ -185,19 +187,19 @@ describe("skinned LOD levels per view (ADR 0542 §6)", () => {
     frame();
     const view = viewAt("a/camera", 0);
     const result = service.select(view);
-    const drawing = feature.prepareViews!([{ camera: null, visibility: view, result }], service.main)!;
+    const drawing = feature.prepareViews!([{ view: null, visibility: view, result }], service.main)!;
     expect(listOf(drawing, 0)).toEqual([]);
     expect([...feature.drawn!()]).toEqual([]);
     const casters: AbstractMesh[] = [];
-    feature.casters!(casters);
+    feature.casters!(meshesInto(casters));
     // A culled group still casts, at its coarsest level, within the shadow distance.
     expect(triangles(casters)).toEqual([tris(2)]);
     r.castShadows = false;
     frame();
-    const again = feature.prepareViews!([{ camera: null, visibility: view, result: service.select(view) }], service.main)!;
+    const again = feature.prepareViews!([{ view: null, visibility: view, result: service.select(view) }], service.main)!;
     expect(again).not.toBeNull();
     const none: AbstractMesh[] = [];
-    feature.casters!(none);
+    feature.casters!(meshesInto(none));
     expect(none).toEqual([]);
   });
 
@@ -205,8 +207,8 @@ describe("skinned LOD levels per view (ADR 0542 §6)", () => {
     skinned("plain", 6);
     frame();
     const view = viewAt("a/camera", 0);
-    expect(feature.prepareViews!([{ camera: null, visibility: view, result: null }], null)).toBeNull();
-    const meshes = [...feature.drawn!()].flatMap((d) => (d.shape?.kind === "meshes" ? d.shape.meshes : []));
+    expect(feature.prepareViews!([{ view: null, visibility: view, result: null }], null)).toBeNull();
+    const meshes = [...feature.drawn!()].flatMap((d) => (d.shape?.kind === "meshes" ? meshesOfIds(d.shape.drawables) : []));
     expect(triangles(meshes as AbstractMesh[])).toEqual([tris(0)]);
   });
 });
@@ -286,7 +288,7 @@ describe("warming skinned meshes (ADR 0816 §4)", () => {
     const live = GameObject.create("Hero").addComponent(SkinnedMeshRenderer, { mesh: ROCK, material: RED, materials: ["", RED], receiveShadows: false });
     feature.sync(world, { view: null, viewCamera: null, ready: true, probeMeshes: () => [] });
     const played: AbstractMesh[] = [];
-    feature.casters!(played);
+    feature.casters!(meshesInto(played));
     expect(played).toHaveLength(1);
     const asked = requests.splice(0);
 
@@ -307,7 +309,7 @@ describe("warming skinned meshes (ADR 0816 §4)", () => {
 
     // It isn't content: not a caster of the feature's own, not drawn for a node, not described.
     const casters: AbstractMesh[] = [];
-    feature.casters!(casters);
+    feature.casters!(meshesInto(casters));
     expect(casters).toEqual(played);
     expect([...feature.drawn!()].map((d) => d.component)).toEqual([live]);
     expect(feature.describe!(warm)).toBeNull();
@@ -375,7 +377,7 @@ describe("warming skinned meshes (ADR 0816 §4)", () => {
     const r = GameObject.create("Hero").addComponent(SkinnedMeshRenderer, { mesh: ROCK, material: RED, castShadows: true, receiveShadows: false });
     feature.sync(world, { view: null, viewCamera: null, ready: true, probeMeshes: () => [] });
     const casters: AbstractMesh[] = [];
-    feature.casters!(casters);
+    feature.casters!(meshesInto(casters));
     expect(feature.describe!(casters[0]!)).toMatchObject({ node: r.node, warm: { skinned: { mesh: ROCK, material: RED, castShadows: true, receiveShadows: false } } });
   });
 });
