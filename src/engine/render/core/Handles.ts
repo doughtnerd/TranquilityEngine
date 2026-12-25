@@ -1,0 +1,158 @@
+/**
+ * The handle supply of the core's row tables (ADR 0827; `api-and-models.md` section 3.2, rulings R6, R7 and R41):
+ * moved out of `CoreHost.ts` unchanged (seam T4 of the stages' plan). Task B15 (the pools, the `table_try_alloc`
+ * fallback, `scene_reserve` in the loaders, the FIFO and retirement tests) works here.
+ *
+ * **What it holds.** For each row table (ids 1 to 5): a pool of {@link POOL_ROWS} handles, filled again after every
+ * `frame_begin` that returned Ok ({@link Handles.begun}, `table_alloc_batch`), so a frame's creates cost no call into
+ * the module; the count of handles the writers hold; the rows freed since the last `frame_begin` and in the frame
+ * before, which the core has not returned to its supply yet (R41); and the rows the host last asked the core to
+ * reserve. The core owns the free list, its first-in-first-out order and the retirement of a slot whose generation
+ * reaches 1,023: nothing here reorders or retires a handle.
+ *
+ * **What a frame asks.** {@link Handles.rowsFor} says how many rows `frame_begin` should reserve for a table: row 0,
+ * the objects asked or held (the larger), the pool and the rows not yet back; it grows by half as much again at
+ * least, and never shrinks.
+ *
+ * **The memory rule.** Past the pool {@link Handles.alloc} calls `table_try_alloc` (class A0, so it never grows the
+ * memory as built; the host's header still lists it among the calls after which a view is taken again), and
+ * {@link Handles.begun} reads the handles the core wrote through the memory as it is after `table_alloc_batch` (A1):
+ * no view is kept across either.
+ *
+ * Per frame it allocates nothing: its state is typed arrays and whole numbers.
+ *
+ * Internal to the render core: never part of the public API. Imports nothing of the renderer.
+ */
+import type { CoreMemory, RowTableId } from "./CoreMemory";
+import { HANDLE_INDEX_MASK } from "./MeshWriter";
+
+/** Handles each row table's pool holds after `frame_begin`. */
+export const POOL_ROWS = 256;
+
+const ROW_TABLES = 5;
+
+/** See the file's header. */
+export class Handles {
+  /** By table id: the pool's handles, of which `[next, filled)` are not yet handed out. */
+  private readonly pools: Uint32Array[] = [];
+  private readonly next = new Uint32Array(ROW_TABLES + 1);
+  private readonly filled = new Uint32Array(ROW_TABLES + 1);
+  /** By table id: handles the writers hold; rows freed since the last `frame_begin` and in the frame before; rows asked for. */
+  private readonly live = new Uint32Array(ROW_TABLES + 1);
+  private readonly freedNow = new Uint32Array(ROW_TABLES + 1);
+  private readonly freedBefore = new Uint32Array(ROW_TABLES + 1);
+  private readonly reserved = new Uint32Array(ROW_TABLES + 1);
+  private readonly run: number[] = [];
+  private readonly aside: number[] = [];
+  private warned = false;
+
+  constructor(private readonly memory: CoreMemory) {
+    for (let t = 0; t <= ROW_TABLES; t++) this.pools.push(new Uint32Array(t ? POOL_ROWS : 0));
+  }
+
+  /**
+   * The rows `frame_begin` should reserve for `table` when the writers say they hold or will make `objects` objects:
+   * row 0, the larger of `objects` and the handles held, the pool, and the rows freed in the last two frames, which
+   * the core has not taken back yet (R41). When that is more than last asked it grows to it, and by half as much again
+   * at least; it never shrinks. The number is kept as what was asked.
+   */
+  rowsFor(table: RowTableId, objects: number): number {
+    const held = Math.max(objects, this.live[table]!);
+    const rows = 1 + held + POOL_ROWS + this.freedNow[table]! + this.freedBefore[table]!;
+    if (rows > this.reserved[table]!) this.reserved[table] = Math.max(rows, this.reserved[table]! + (this.reserved[table]! >>> 1));
+    return this.reserved[table]!;
+  }
+
+  /**
+   * A `frame_begin` returned Ok: what was freed two frames ago is back in the core's supply (R41), and every table's
+   * pool is filled again. `scratch` is an address the core may write the handles at (the host's argument block).
+   */
+  begun(scratch: number): void {
+    this.freedBefore.set(this.freedNow);
+    this.freedNow.fill(0);
+    for (let t = 1; t <= ROW_TABLES; t++) this.refill(t as RowTableId, scratch);
+  }
+
+  /**
+   * A new row of `table`: its handle, or 0 when the table is full (the core counts it, and it is warned of once; the
+   * next `frame_begin` reserves more when its capacities say more objects are wanted). The row is not live in the core
+   * until it is first written. Past the pool this calls the core (`table_try_alloc`).
+   */
+  alloc(table: RowTableId): number {
+    let handle: number;
+    if (this.next[table]! < this.filled[table]!) handle = this.pools[table]![this.next[table]++]!;
+    else handle = this.memory.call.table_try_alloc(table) >>> 0;
+    if (handle === 0) {
+      if (!this.warned) {
+        this.warned = true;
+        console.warn(`[myco] the render core's table ${table} is full: a row was not made. The next frame reserves more; until then what it stood for is missing from the core.`);
+      }
+      return 0;
+    }
+    this.live[table]++;
+    return handle;
+  }
+
+  /**
+   * `count` new rows of `table` one after another: the handles, in row order, in an array that is this object's and
+   * is overwritten by the next call; empty when the table has no such run left. Handles taken that did not make a run
+   * are given back ({@link free}).
+   */
+  allocRun(table: RowTableId, count: number): readonly number[] {
+    const run = this.run, aside = this.aside;
+    run.length = aside.length = 0;
+    while (run.length < count) {
+      const handle = this.alloc(table);
+      if (handle === 0) break;
+      // A row the core reuses is not next to the one before: what was gathered so far is given back.
+      if (run.length && (handle & HANDLE_INDEX_MASK) !== (run[run.length - 1]! & HANDLE_INDEX_MASK) + 1) {
+        for (let i = 0; i < run.length; i++) aside.push(run[i]!);
+        run.length = 0;
+      }
+      run.push(handle);
+    }
+    if (run.length < count) {
+      for (let i = 0; i < run.length; i++) aside.push(run[i]!);
+      run.length = 0;
+    }
+    for (let i = 0; i < aside.length; i++) this.free(table, aside[i]!);
+    return run;
+  }
+
+  /** Gives a row back (`table_free`). The core frees it at the next `plan` and reuses it from the `frame_begin` after that (R41). */
+  free(table: RowTableId, handle: number): void {
+    if (handle === 0) return;
+    this.memory.call.table_free(table, handle);
+    if (this.live[table]! > 0) this.live[table]--;
+    this.freedNow[table]++;
+  }
+
+  /**
+   * Has the core reserve `table` now for `objects` more objects (`scene_reserve`, class A1: it can grow the memory, so
+   * views taken before it are stale), for a loader about to make a scene's objects before the frame that creates them
+   * (section 3.2, "Supply": a level of 20,000 drawables reserved once). True when the core reserved them; false when it
+   * refused (its error is in the error ring). Not inside a write window.
+   *
+   * Not built: throws until task B15 fills it, and calls nothing until then. B15 also decides how a reserve counts
+   * toward {@link rowsFor} (the design: the next `frame_begin` keeps at least what was reserved).
+   */
+  reserve(table: RowTableId, objects: number): boolean {
+    void table;
+    void objects;
+    throw new Error("The render core's scene reserve (scene_reserve) is not built until B15 (api-and-models.md section 3.2).");
+  }
+
+  /** Fills `table`'s pool again from the core; `scratch` is an address the core may write the handles at. */
+  private refill(table: RowTableId, scratch: number): void {
+    const pool = this.pools[table]!;
+    const kept = this.filled[table]! - this.next[table]!;
+    if (kept === POOL_ROWS) return;
+    pool.copyWithin(0, this.next[table]!, this.filled[table]!);
+    const given = this.memory.call.table_alloc_batch(table, POOL_ROWS - kept, scratch) >>> 0;
+    this.memory.sync();
+    const words = this.memory.u32;
+    for (let i = 0; i < given; i++) pool[kept + i] = words[(scratch >>> 2) + i]!;
+    this.next[table] = 0;
+    this.filled[table] = kept + given;
+  }
+}
