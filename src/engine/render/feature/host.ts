@@ -26,6 +26,7 @@ import type { DrawableId } from "./ids";
 import type { PassHost } from "./passes";
 import type { DrawableHost, LightingHost, MaterialHost, MeshHost, ProbeLookup, ScreenLayersHook, TextureHost } from "./services";
 import type { SlotRegistry } from "./slots";
+import type { TerrainDrawingHost, TerrainGrassGeometry, TerrainPatchGeometry } from "./terrain";
 import type { FeatureView, Sink, ViewDrawing, ViewInfo } from "./view";
 
 /**
@@ -114,7 +115,14 @@ export interface SpritesBuiltinOptions {}
 export interface SkinningBuiltinOptions {}
 export interface ProbeVolumesBuiltinOptions {}
 export interface ParticlesBuiltinOptions {}
-export interface TerrainBuiltinOptions {}
+export interface TerrainBuiltinOptions {
+  /** The patch grid every terrain shares (the plugin's own: `patchIndices.ts`). */
+  readonly geometry: TerrainPatchGeometry;
+  /** The grass clump `builtin:grass` details draw. */
+  readonly grass: TerrainGrassGeometry;
+  /** The plugin's feature over the backend's terrain drawing: what it chooses, uploads and builds, and what draws it. */
+  readonly feature: (drawing: TerrainDrawingHost) => RenderFeature;
+}
 export interface UIBuiltinOptions {}
 export interface WaterBuiltinOptions {}
 export interface SkyBuiltinOptions {

@@ -17,6 +17,6 @@ export const spritesRuntimePlugin: RuntimePlugin = {
   manifest: spritesManifest,
   activate(context) {
     context.registerComponents([SpriteRenderer]);
-    context.registerRenderFeature({ spec: SPRITES_SPEC, load: () => import("./spritesFeature").then((m) => m.createSpritesFeature) });
+    context.registerRenderFeature({ spec: SPRITES_SPEC, builtins: ["sprites"], load: () => import("./spritesFeature").then((m) => m.createSpritesFeature) });
   },
 };

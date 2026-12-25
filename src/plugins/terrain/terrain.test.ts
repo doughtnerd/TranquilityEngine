@@ -68,7 +68,7 @@ function fakeHost() {
       return port;
     },
     createDetails: () => ({ setKinds: () => {}, setChunk: () => {}, setMatrix: () => {}, setFrame: () => {}, setVisible: () => {}, casters: () => {}, dispose: () => {} }),
-    view: (_ctx, out) => {
+    view: (out) => {
       out.eye.set([20, 40, -10]);
       out.fovY = 1;
       out.heightPx = 720;
@@ -216,7 +216,7 @@ describe("Terrain tiles in the renderer (ADR 0786 §1.9)", () => {
       const create = host.create;
       host.create = (name) => ({ ...create(name), setPatches: (p) => void selections.set(name, p) });
       // The eye low over the shared edge, on the bumpy tile's side.
-      host.view = (_ctx, out) => {
+      host.view = (out) => {
         out.eye.set([124, 8, 64]);
         out.fovY = 1;
         out.heightPx = 1080;

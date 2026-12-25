@@ -1,16 +1,7 @@
-// The Sprites plugin's render feature (ADR 0140): `BabylonSprites` built from the renderer's shared
-// services. Loaded on demand (before the renderer starts: it's eager), so Babylon stays out of `myco`.
-import type { BabylonFeatureFactory } from "../../../engine/render/babylon/feature";
-import { BabylonSprites } from "../../../engine/render/babylon/sprites";
+// The Sprites plugin's render feature (ADR 0140): the host's `sprites` built-in drawer (ADR 0827 §2.3), which draws the
+// SpriteRenderers from the renderer's shared services (quad batches, 2D materials, the texture library). Loaded on demand
+// (before the renderer starts: it's eager), so no backend is in `myco`. Names no backend.
+import { defineRenderFeature, type RenderFeatureFactory } from "../../../engine/render/feature";
 
-/** @internal Builds the feature from the renderer's shared services. */
-export const createSpritesFeature: BabylonFeatureFactory = (host) =>
-  new BabylonSprites({
-    scene: host.scene,
-    pixelsPerUnit: () => host.settings.render.pixelsPerUnit,
-    quads: host.quads, // a lone sprite's batch, and every sprite's place (ADR 0450)
-    texture: (path, onReady) => host.materials.texture(path, "color", onReady && (() => onReady())),
-    materials2D: host.materials2D,
-    drawPolicy: () => host.policy().drawPolicy,
-    warnOnce: (key, message) => host.warnOnce(key, message),
-  });
+/** @internal Builds the feature from the host's `sprites` drawer. */
+export const createSpritesFeature: RenderFeatureFactory = defineRenderFeature((host) => host.makeBuiltin("sprites", {}));

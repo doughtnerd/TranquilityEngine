@@ -2,8 +2,8 @@
  * Terrain drawing (ADR 0689 §2), renderer-neutral: the Terrain plugin's render feature. Each frame, for each Terrain
  * with loaded data, it uploads what changed (heights, splat weights, layers), chooses the patches from the frame's
  * main view (`PatchSelection`: screen-space error against the tier's `terrainDetail`, scaled by the Terrain's
- * `lodBias`, balanced and stitched) and hands them to the backend's drawing (`TerrainDrawingPort`, the Babylon one in
- * `render/babylon/terrain/`). No Babylon here: it is unit-tested against a fake port.
+ * `lodBias`, balanced and stitched) and hands them to the backend's drawing (`TerrainDrawingPort`, the render interface's: `render/feature/terrain.ts`). No
+ * backend here: it is unit-tested against a fake port.
  *
  * Patches are chosen once a frame for every view (the backend's instance buffers serve all of a frame's views), and
  * not culled to a frustum: what a view doesn't see the GPU clips, and shadow maps need patches behind the camera.
@@ -17,9 +17,8 @@ import type { Component } from "../../../engine/core/Component";
 import { TERRAIN_PIXEL_ERROR } from "../../../engine/core/graphics";
 import { Mat4 } from "../../../engine/core/math";
 import type { World } from "../../../engine/core/World";
-import type { BabylonFeature, DrawnNode, FeatureSyncContext } from "../../../engine/render/babylon/feature";
-import { PICK_ORDER } from "../../../engine/render/babylon/feature";
-import type { TerrainCameraInfo, TerrainDrawLayer, TerrainDrawPatches } from "../../../engine/render/babylon/terrain/terrainDrawing";
+import { PICK_ORDER, type DrawableId, type DrawnNode, type RenderFeature, type Sink } from "../../../engine/render/feature";
+import type { TerrainCameraInfo, TerrainDrawingHost, TerrainDrawingPort } from "../../../engine/render/feature/terrain";
 import { Graphics } from "../../../engine/render/Graphics";
 import { sceneWind, stillWind } from "../../../engine/render/wind";
 import { DetailField, type DetailFrame, type TerrainDetailsPort } from "./detailField";
@@ -28,39 +27,15 @@ import { Terrain } from "./Terrain";
 import { isTileKey, TileSet } from "./tiles";
 import type { TerrainData } from "./terrainData";
 import { renderSpace } from "../../../engine/render/renderOrigin";
-import { worldLightmaps, type LightmapSlot } from "../../../engine/render/lightmaps/worldLightmaps";
+import { worldLightmaps } from "../../../engine/render/lightmaps/worldLightmaps";
 
-type Casters = Parameters<NonNullable<BabylonFeature["casters"]>>[0];
-
-/** What the terrain drawing asks of one terrain's backend objects. */
-export interface TerrainDrawingPort {
-  setShape(sizeX: number, sizeZ: number, height: number, minY: number, maxY: number): void;
-  setHeights(resolution: number, data: Uint16Array, z0?: number, z1?: number): void;
-  setSplat(resolution: number, maps: readonly Uint8Array[]): void;
-  setLayers(layers: readonly TerrainDrawLayer[], triplanarAngleDeg: number): void;
-  setMatrix(m: ArrayLike<number> | null, offset?: number): void;
-  /** ADR 0808: the baked lightmap it draws with, or none. */
-  setLightmap(slot: LightmapSlot | null): void;
-  setPatches(patches: TerrainDrawPatches, cells: number, skirt: (level: number) => number): void;
-  setVisible(visible: boolean): void;
-  setCastShadows(on: boolean): void;
-  casters(out: Casters): void;
-  loaded(): boolean;
-  dispose(): void;
-}
+export type { TerrainDrawingPort };
 
 /** Milliseconds a frame the details may spend building cells (at least one cell a frame is built). */
 export const DETAIL_BUILD_BUDGET_MS = 1;
 
-/** What the terrain drawing borrows from the renderer. */
-export interface TerrainRenderHost {
-  /** A new terrain's backend objects. */
-  create(name: string): TerrainDrawingPort;
-  /** A new terrain's details' backend objects (ADR 0761). */
-  createDetails(name: string): TerrainDetailsPort;
-  /** The frame's main view into `out`; false when there is none. */
-  view(ctx: FeatureSyncContext | undefined, out: TerrainCameraInfo): boolean;
-}
+/** What the terrain drawing borrows from the renderer: the render interface's `TerrainDrawingHost`. */
+export type TerrainRenderHost = TerrainDrawingHost;
 
 interface Entry {
   readonly terrain: Terrain;
@@ -93,7 +68,7 @@ const boxScale = [1, 1, 1];
 const ROOT_VIEW: TerrainView = { eye: [0, 1e12, 0], pixelsPerMetre: 1, orthographic: false, threshold: Infinity, planes: null };
 
 /** @internal The Terrain plugin's render feature. */
-export class TerrainRenderer implements BabylonFeature {
+export class TerrainRenderer implements RenderFeature {
   private readonly entries = new Map<Terrain, Entry>();
   private readonly camera: TerrainCameraInfo = { eye: new Float64Array(3), fovY: 1, orthographic: false, orthoHalfHeight: 1, heightPx: 1 };
   private readonly view: { eye: Float64Array; pixelsPerMetre: number; orthographic: boolean; threshold: number; planes: null } = { eye: eyeLocal, pixelsPerMetre: 1, orthographic: false, threshold: 4, planes: null };
@@ -111,9 +86,9 @@ export class TerrainRenderer implements BabylonFeature {
 
   constructor(private readonly host: TerrainRenderHost) {}
 
-  sync(world: World, ctx?: FeatureSyncContext): void {
+  sync(world: World): void {
     const pass = ++this.pass;
-    const haveView = this.host.view(ctx, this.camera);
+    const haveView = this.host.view(this.camera);
     const pixelError = TERRAIN_PIXEL_ERROR[Graphics.tier.terrainDetail] ?? 4;
     this.waiting = false;
     this.counts.terrains = 0;
@@ -319,7 +294,7 @@ export class TerrainRenderer implements BabylonFeature {
     for (const e of this.entries.values()) if (e.visible && e.data) yield e.drawn;
   }
 
-  casters(out: Casters): void {
+  casters(out: Sink<DrawableId>): void {
     for (const e of this.entries.values()) {
       if (!e.visible) continue;
       e.drawing.casters(out);

@@ -1,11 +1,10 @@
-// The Terrain plugin's render feature (ADR 0689 §2): `TerrainRenderer` (renderer-neutral: uploads and patch selection)
-// over `BabylonTerrainDrawing` (the Babylon objects, in `render/babylon/terrain/` with the rest of the Babylon code,
-// ADR 0075), and each terrain's details (ADR 0761: `DetailField` over `BabylonTerrainDetails`). Loaded the first time a World has a Terrain (ADR 0083), so neither is in the `myco` module.
-import type { BabylonFeatureFactory } from "../../../engine/render/babylon/feature";
-import { BabylonTerrainDetails, type DetailMeshSources } from "../../../engine/render/babylon/terrain/detailDrawing";
-import { BabylonTerrainDrawing, canvasImageLoader, terrainCameraInfo } from "../../../engine/render/babylon/terrain/terrainDrawing";
-import { Assets, normalizeAssetPath } from "../../../engine/scene/Assets";
-import { meshesIfLoaded } from "../../../engine/scene/models";
+// The Terrain plugin's render feature (ADR 0689 §2): `TerrainRenderer` (what to upload and which patches to draw) over the
+// backend's terrain drawing, which the host gives it through the `terrain` built-in drawer (ADR 0827 §2.3, `render/feature/
+// terrain.ts`). The plugin hands the drawer what is its own: the patch grid, the grass clump and the feature itself; the
+// drawer draws (`TerrainDrawingPort` for each terrain, `TerrainDetailsPort` for its details, ADR 0761). Loaded the first
+// time a World has a Terrain (ADR 0083), so neither is in the `myco` module. Names no backend.
+import { defineRenderFeature, type RenderFeatureFactory } from "../../../engine/render/feature";
+import type { TerrainBuiltinOptions } from "../../../engine/render/feature";
 import { grassClump } from "./grassClump";
 import { patchIndices, patchPositions } from "./patchIndices";
 import { TerrainRenderer } from "./terrainRenderer";
@@ -20,31 +19,22 @@ declare module "../../../engine/render/RenderSurface" {
   }
 }
 
-/** @internal Builds the feature from the renderer's shared services. */
-export const createTerrainFeature: BabylonFeatureFactory = (host) => {
+/** What the plugin hands the `terrain` drawer: the patch grid, the grass clump and its feature over the drawer's drawing. */
+export function terrainOptions(): TerrainBuiltinOptions {
   const indices = new Map<number, Uint16Array>();
-  const geometry = {
-    positions: patchPositions(),
-    indices(mask: number): Uint16Array {
-      let i = indices.get(mask);
-      if (!i) indices.set(mask, (i = patchIndices(mask)));
-      return i;
+  return {
+    geometry: {
+      positions: patchPositions(),
+      indices(mask: number): Uint16Array {
+        let i = indices.get(mask);
+        if (!i) indices.set(mask, (i = patchIndices(mask)));
+        return i;
+      },
     },
-  };
-  const images = canvasImageLoader((ref) => Assets.bytes(normalizeAssetPath(ref)));
-  // Detail meshes and materials as a MeshRenderer's (ADR 0761 §3): models through the model cache, materials through the
-  // library; each kind warmed up as it's made (ADR 0080).
-  const sources: DetailMeshSources = {
     grass: grassClump(),
-    meshes: meshesIfLoaded,
-    material: (path: string) => host.materials.material(path),
-    slotMaterials: (req, src) => host.materials.slotMaterials(req, src),
-    warm: (items) => host.warm(items),
-    warnOnce: (key, message) => host.warnOnce(key, message),
+    feature: (drawing) => new TerrainRenderer(drawing),
   };
-  return new TerrainRenderer({
-    create: (name) => new BabylonTerrainDrawing(host.scene, name, geometry, images),
-    createDetails: (name) => new BabylonTerrainDetails(host.scene, name, sources),
-    view: (ctx, out) => terrainCameraInfo(ctx?.viewCamera ?? (host.scene.activeCamera as Parameters<typeof terrainCameraInfo>[0]), out),
-  });
-};
+}
+
+/** @internal Builds the feature from the host's `terrain` drawer. */
+export const createTerrainFeature: RenderFeatureFactory = defineRenderFeature((host) => host.makeBuiltin("terrain", terrainOptions()));

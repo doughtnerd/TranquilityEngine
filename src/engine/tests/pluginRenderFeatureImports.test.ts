@@ -1,4 +1,4 @@
-// ADR 0827 stage (a), tasks A4, A5 and A7: the render features of the Decals, Lines and Tilemaps plugins (A4), the Lights 2D, Environment and Meshes plugins and the Animation plugin's skinned sprites (A5), and the Sky, Water and UI plugins (A7), are written against the
+// ADR 0827 stage (a), tasks A4 to A7: the render features of the Decals, Lines and Tilemaps plugins (A4), the Lights 2D, Environment and Meshes plugins and the Animation plugin's skinned sprites (A5), the Sprites, Particles and Terrain plugins (A6), and the Sky, Water and UI plugins (A7), are written against the
 // plugin-facing render interface (`render/feature`) and name no backend. No file of the three plugin folders (sources,
 // editor code and tests alike, plan finding G4) imports Babylon or anything under `render/babylon/`, and neither do the
 // modules a render feature imports, however far the chain goes. Each feature's factory is marked `defineRenderFeature`,
@@ -33,11 +33,14 @@ const PLUGINS = [
 ] as const;
 
 /**
- * Task A7's three plugins: sky, water and ui draw with the engine's own drawers, asked of the host by key
+ * Task A6's and A7's plugins: sprites, particles, terrain, sky, water and ui draw with the engine's own drawers, asked of the host by key
  * (`makeBuiltin`), so the features are built from a host that serves them (`skyWaterUiFeatures.test.ts` builds them
  * through the Babylon adapter). `exempt` names the files of a plugin that stay on the Babylon host for now, and why.
  */
 const BUILTIN_PLUGINS = [
+  { name: "sprites", feature: "spritesFeature.ts", factory: async () => (await import("../../plugins/sprites/runtime/spritesFeature")).createSpritesFeature, exempt: [] as string[] },
+  { name: "particles", feature: "particlesFeature.ts", factory: async () => (await import("../../plugins/particles/runtime/particlesFeature")).createParticlesFeature, exempt: [] as string[] },
+  { name: "terrain", feature: "terrainFeature.ts", factory: async () => (await import("../../plugins/terrain/runtime/terrainFeature")).createTerrainFeature, exempt: [] as string[] },
   { name: "sky", feature: "skyFeature.ts", factory: async () => (await import("../../plugins/sky/runtime/skyFeature")).createSkyFeature, exempt: [] as string[] },
   { name: "water", feature: "waterFeature.ts", factory: async () => (await import("../../plugins/water/runtime/waterFeature")).createWaterFeature, exempt: [] as string[] },
   {

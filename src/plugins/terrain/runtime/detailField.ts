@@ -1,7 +1,6 @@
 /**
  * One terrain's details near the camera (ADR 0761 §3), renderer-neutral: which cells are built, a few a frame, and the
- * 64 m chunks their instances are drawn in. It hands the backend plain arrays through `TerrainDetailsPort` (the Babylon
- * one in `render/babylon/terrain/detailDrawing.ts`); no Babylon here, so it is unit-tested against a fake port.
+ * 64 m chunks their instances are drawn in. It hands the backend plain arrays through `TerrainDetailsPort` (the backend's); no Babylon here, so it is unit-tested against a fake port.
  *
  * - **Kinds**: every detail of every layer, in layer order. A change of the terrain's settings or of the tier's
  *   `detailDensity` / `detailDistance` starts again from nothing.
@@ -19,6 +18,7 @@ import { DETAIL_CELL_SIZE, DETAIL_MATRIX_FLOATS, DETAIL_PARAM_FLOATS, detailCell
 import type { TerrainLayerDetail } from "./format";
 import type { DirtyRect } from "./brushes";
 import type { TerrainData } from "./terrainData";
+import type { DetailChunkBox, DetailFrame, TerrainDetailKind, TerrainDetailsPort } from "../../../engine/render/feature/terrain";
 
 /** Cells a side of a chunk: 4 × 16 m = 64 m. */
 export const DETAIL_CHUNK_CELLS = 4;
@@ -27,73 +27,7 @@ const KEEP_MARGIN = DETAIL_CELL_SIZE;
 /** The most kinds a terrain draws (8 layers, 8 details each). */
 export const MAX_DETAIL_KINDS = 64;
 
-/** One kind as the backend draws it: its mesh and material, and what its shader reads. */
-export interface TerrainDetailKind {
-  /** `builtin:grass` or a mesh reference. */
-  readonly mesh: string;
-  /** A material asset, or "" for the mesh's own. */
-  readonly material: string;
-  /** Local metres from the camera where it ends (faded over the last fifth). */
-  readonly distance: number;
-  /** The share of its instances drawn near the camera (the tier's `detailDensity`); fewer with distance. */
-  readonly density: number;
-  /** Linear rgb tints, healthy and dry. */
-  readonly healthy: readonly [number, number, number];
-  readonly dry: readonly [number, number, number];
-  readonly castShadows: boolean;
-  /** 0–1. */
-  readonly wind: number;
-  /** The largest instance scale it places (bounds). */
-  readonly maxScale: number;
-}
-
-/** A chunk's box in the terrain's local space: x, z extents and the instance origins' heights. */
-export interface DetailChunkBox {
-  x0: number;
-  z0: number;
-  x1: number;
-  z1: number;
-  minY: number;
-  maxY: number;
-}
-
-/** What the details ask of a terrain's backend objects. */
-export interface TerrainDetailsPort {
-  /** The kinds to draw from now on; every chunk drawn before is dropped. */
-  setKinds(kinds: readonly TerrainDetailKind[]): void;
-  /**
-   * Kind `kind`'s instances in chunk `chunk`: `count` of them (0 drops it), 16 matrix floats and 4 param floats each
-   * (`DetailInstances`). The arrays stay the drawing's until the next call for the same chunk and kind, which may pass
-   * the same arrays rewritten.
-   */
-  setChunk(chunk: number, kind: number, count: number, matrices: Float32Array, params: Float32Array, box: Readonly<DetailChunkBox>): void;
-  /** The terrain node's world matrix (column-major at `offset`; null: identity). */
-  setMatrix(m: ArrayLike<number> | null, offset?: number): void;
-  /** Once a frame: the main camera and the wind in the terrain's local space, and the time in seconds. */
-  setFrame(frame: Readonly<DetailFrame>): void;
-  setVisible(visible: boolean): void;
-  /** Appends the meshes that cast now to `out` (an array, or the renderer's list refilled in place). */
-  casters(out: { push(mesh: never): unknown }): void;
-  dispose(): void;
-}
-
-/** What the shaders read each frame, in world space. */
-export interface DetailFrame {
-  eyeX: number;
-  eyeY: number;
-  eyeZ: number;
-  /** The wind's horizontal direction, unit length (x, z). */
-  windX: number;
-  windZ: number;
-  /** Metres per second (0: still), 0–1, hertz. */
-  windStrength: number;
-  windTurbulence: number;
-  windPulse: number;
-  time: number;
-  /** The render origin's x and z (ADR 0786 §3.2): the eye is in render space, the gusts are read at render + origin. */
-  originX: number;
-  originZ: number;
-}
+export type { DetailChunkBox, DetailFrame, TerrainDetailKind, TerrainDetailsPort };
 
 /** The tier's settings the details follow. */
 export interface DetailTier {

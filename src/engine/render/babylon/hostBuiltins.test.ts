@@ -229,7 +229,7 @@ describe("the engine's drawers built through the render interface (ADR 0827 A3)"
     const factory = (h: BabylonFeatureHost): BabylonFeature => ((host = new BabylonRenderHost(h)), { sync: () => {}, dispose: () => {} });
     renderer = BabylonRenderer.forThumbnail(nullEngine, world.settings, [{ registration: { spec: { name: "probe", phase: "content", types: [], lazy: false }, load: async () => factory }, factory }], { studio: null });
     await loadBuiltin("terrain"); // nothing to load: resolves
-    expect(() => host!.makeBuiltin("terrain", {})).toThrow(/makeBuiltin\("terrain"\).*task A6/);
+    expect(() => host!.makeBuiltin("terrain", {} as never)).toThrow(/makeBuiltin\("terrain"\).*task A6/);
   });
 
   it("asks for its drawer to be loaded before a builtin is made", async () => {
