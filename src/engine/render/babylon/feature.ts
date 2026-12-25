@@ -23,7 +23,8 @@ import type { Camera } from "../components";
 import type { GameObject } from "../../core/GameObject";
 import type { ProjectSettings } from "../../core/settings";
 import type { UIViewportQueries } from "../../ui/draw/contract";
-import type { DrawnMaterial, PixelGrid, RenderDiagnostics } from "../RenderSurface";
+import type { PixelGrid } from "../RenderSurface";
+import type { DrawnCommon, DrawnDescription, FeatureState } from "../feature/drawn";
 import type { RenderPolicy } from "../renderPolicy";
 import type { QuadBatch } from "../quadBatches";
 import type { DecalHost } from "../decals";
@@ -31,7 +32,6 @@ import type { DynamicMeshHost } from "../dynamicMeshes";
 import { specNeeded, type RenderFeatureSpec } from "../renderFeatures";
 import { _instantiatedPrefabOf } from "../../scene/SceneLoader";
 import type { DescribedDraw, WarmItem } from "./warmUp";
-import type { WarmMiss } from "../../scene/warmRecording";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { LightingContributions } from "./lighting";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
@@ -80,20 +80,11 @@ export interface FeatureSyncContext {
   probeMeshes(): AbstractMesh[];
 }
 
-/** The core diagnostics a built-in feature fills (the lighting rig's, the probes'), merged into `RenderSurface.diagnostics()`. */
-export type FeatureState = Partial<Pick<RenderDiagnostics, "lighting" | "probes">>;
-
-/**
- * @internal What a drawn object is (ADR 0080's variant report, ADR 0154 `describe`): words naming it,
- * the node it belongs to (the report names the prefab the node came from), else an asset to name.
- */
-export interface DrawnDescription {
-  what: string;
-  node?: GameObject;
-  asset?: string;
-  /** The warm item that would have warmed it (ADR 0616 §3), recorded when the warm-up missed it. */
-  warm?: WarmMiss;
-}
+// The core diagnostics a built-in feature fills (`FeatureState`), what a drawn object is (`DrawnDescription`), what every
+// drawing reports beside its shape (`DrawnCommon`) and the pick orders hold no Babylon type: the render interface owns them
+// (ADR 0827 §2.2), and this backend's hooks use the same.
+export type { DrawnCommon, DrawnDescription, FeatureState } from "../feature/drawn";
+export { PICK_ORDER } from "../feature/drawn";
 
 /**
  * @internal What a drawn object is, for the variant report (ADR 0080): the first feature that knows it
@@ -138,12 +129,6 @@ export type DrawnShape =
   | { readonly kind: "box"; readonly matrix: ArrayLike<number> }
   | { readonly kind: "polyline"; readonly points: ArrayLike<number>; readonly halfWidth: number; readonly closed?: boolean };
 
-/** @internal Pick orders (ADR 0276 `DrawnNode.order`) beside layered 2D content's (`sortingOrder`: sorting layer × 65536 + order in layer, ADR 0014, 0612). */
-export const PICK_ORDER = {
-  /** Depth-tested 3D content: below every layered 2D item, nearest first among themselves. */
-  depthTested: -1e12,
-} as const;
-
 /** A drawing as quad batches (`DrawnShape` `quads`). */
 export type DrawnQuads = Extract<DrawnShape, { kind: "quads" }>;
 
@@ -159,21 +144,6 @@ export type DrawnNode =
       readonly order: number;
     })
   | (DrawnCommon & { readonly shape: DrawnQuads; readonly order?: undefined });
-
-/** @internal What every drawing reports beside its shape and pick order (`DrawnNode`). */
-export interface DrawnCommon {
-  /** The Component it drew (its node is the one picked, framed and outlined). */
-  readonly component: Component;
-  /**
-   * False when a scene-view click reaches it another way: the UI core picks UI canvases and elements, by
-   * its own rules (ADR 0117). It is still framed, box-selected, outlined and reported. Default true.
-   */
-  readonly pickable?: boolean;
-  /** The materials it drew with, in the engine's terms (`RenderDiagnostics.drawn`); none when it has none to report. */
-  readonly materials?: readonly DrawnMaterial[];
-  /** A flat drawing's size in node units before the node's scale, once known (a sprite's, from its texture): what a collider fits. */
-  readonly size?: readonly [number, number] | null;
-}
 
 /** @internal One render feature of the Babylon backend (ADR 0130; the optional hooks the renderer iterates, ADR 0154). */
 export interface BabylonFeature {
