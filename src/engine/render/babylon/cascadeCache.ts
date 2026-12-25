@@ -280,6 +280,15 @@ export class CascadeCache {
     this.coreLeft = left;
   }
 
+  /**
+   * What the layers hold can't be trusted (the render core's movers were not drawn over them, its seam 1 having failed):
+   * from the next frame's decision on, every cascade is drawn again from a cleared layer (its still casters, its copy
+   * taken again, then its movers), as after a change of settings.
+   */
+  redraw(): void {
+    for (const c of this.cascades) c.forget();
+  }
+
   /** Whether the render core drew cascade `layer` first this frame (`coreDrew`). */
   private coreDrewInto(layer: number): boolean {
     return this.coreDrewAt === this.engine.frameId && ((this.coreLeft >>> layer) & 1) === 0;
