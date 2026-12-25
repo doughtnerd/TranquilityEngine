@@ -125,6 +125,10 @@ revision 7 declared table 19 (`LodGroup`), table 20 (`ViewParams`), `FRAME_FLAGS
 - **Acceptance:** with `extraction` off nothing changes; with it on, the levels the core's lists use equal
   `VisibilityService`'s selection for every view over a seeded walk (hysteresis and crossfades included; a test
   through the host: write, plan, read the lists); a group changed is selected anew the same frame.
+- **Also yours (found by B24, merged):** `coreViewRows.write` writes each view row's `view_matrix` and `projection`
+  from its camera on every path (today only the planned path does; the lights stage reads them). B24's feed
+  (`clusteredLightCulling.ts`, `CoreLights.writeMatrices`) writes them itself for the cameras it saw: leave that file
+  alone and say in your report that its own writes can go, with the line that removes them.
 
 ## B25: the occluders reach the core (Opus), gap G6. After B7
 
