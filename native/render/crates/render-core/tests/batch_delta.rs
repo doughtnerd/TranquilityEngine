@@ -27,7 +27,8 @@ mod batch_host;
 use std::collections::HashMap;
 
 use batch_host::seeded::{assert_model, Seeded, Spec, LEVELS};
-use batch_host::{translation, Range, Sequence, DRAWN, NONE, NO_SLOT};
+use batch_host::stages::Stages;
+use batch_host::{translation, Input, Range, Sequence, DRAWN, NONE, NO_SLOT};
 use render_abi::tables::{batch_flags, drawable_flags, range_flags, INST_NEW, INST_WRITTEN};
 use render_core::{frame_flags, Status};
 
@@ -59,6 +60,21 @@ fn published(seeded: &mut Seeded) -> (Vec<Range>, Vec<u32>) {
                 bits.push(seeded.host.inst_from(at));
                 bits.push(seeded.host.inst_run(at));
             }
+        }
+    }
+    (ranges, bits)
+}
+
+/// What a full rebuild writes: table 10 without the `changed` flag, and each range's entries of the streams its
+/// batch has, as bits.
+fn values(seeded: &mut Seeded) -> (Vec<Range>, Vec<u32>) {
+    let mut ranges = seeded.host.ranges();
+    let mut bits = Vec::new();
+    for range in &mut ranges {
+        range.flags &= !range_flags::CHANGED;
+        let flags = seeded.batch_flags[range.batch as usize];
+        for at in range.first..range.first + range.count {
+            bits.extend(entry(seeded, flags, at));
         }
     }
     (ranges, bits)
@@ -151,15 +167,69 @@ fn hold_carry(kept: &mut Kept, seeded: &mut Seeded, what: &str) -> usize {
     carried
 }
 
-/// The same change to both scenes.
-fn both(scenes: &mut [Seeded; 2], mut change: impl FnMut(&mut Seeded)) {
+/// The same change to every scene.
+fn both(scenes: &mut [Seeded; 3], mut change: impl FnMut(&mut Seeded)) {
     for seeded in scenes {
         change(seeded);
     }
 }
 
+/// Where the levels and the occlusion come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    /// The host's view inputs, by slot (the proof's frame).
+    Host,
+    /// The core's level-of-detail and occlusion stages, by drawable row (`LodOut`, `OcclusionOut`).
+    Stages,
+    /// The host's levels and the core's occlusion.
+    Occlusion,
+}
+
+/// One drawable row of one view with other levels or another occlusion bit from the core's stages, as a moving
+/// camera gives them: a level at once, a crossfade that starts, goes on or ends, a caster level, a bit flipped.
+fn stage_change(
+    stages: &mut Stages,
+    levels: &mut [Vec<Input>],
+    source: Source,
+    random: &mut Sequence,
+) {
+    let view = random.below(stages.views);
+    let row = 1 + random.below(stages.rows - 1);
+    let kind = if source == Source::Occlusion {
+        7
+    } else {
+        random.below(8)
+    };
+    let mut input = levels[view as usize][row as usize];
+    let level = |random: &mut Sequence| match random.below(LEVELS as u32 + 1) as u8 {
+        level if level as usize == LEVELS => NONE,
+        level => level,
+    };
+    match kind {
+        0 => input.levels = level(random),
+        1 | 2 => {
+            input.fade_levels = input.levels;
+            input.levels = level(random);
+            input.fade = -random.next().max(1e-6);
+        }
+        3 | 4 => input.fade = random.next() - 0.5,
+        5 => {
+            input.fade = 0.0;
+            input.fade_levels = NONE;
+        }
+        6 => input.caster_levels = level(random),
+        _ => {
+            let occluded = random.below(2) == 1;
+            stages.set_occluded(view, row, occluded);
+            return;
+        }
+    }
+    levels[view as usize][row as usize] = input;
+    stages.set_levels(view, row, input);
+}
+
 /// One slot of one view with other inputs, as a camera's move gives it.
-fn camera(scenes: &mut [Seeded; 2], random: &mut Sequence) {
+fn camera(scenes: &mut [Seeded; 3], random: &mut Sequence) {
     let views = scenes[0].inputs.len() as u32;
     let slots = scenes[0].inputs[0].len() as u32;
     let (view, slot) = (random.below(views) as usize, random.below(slots));
@@ -216,15 +286,41 @@ const ROWS: u32 = 480;
 const ROOM_INSTANCES: u32 = 1250;
 const ROOM_RANGES: u32 = 150;
 
-/// Two cores, one made to walk every row each frame, given the same scene (with room in the lists for
-/// `instances` in `ranges`, or for everything) and the same changes for `frames` frames; every frame, both must have
-/// published the same.
-fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
+/// Three cores given the same scene (with room in the lists for `instances` in `ranges`, or for everything), the
+/// same changes for `frames` frames and the levels and occlusion of `source`: the first makes its lists from last
+/// frame's where it can; the second walks every row each frame (it is written every live row's flags, with the
+/// values they have: more rows than the lists are made from last frame's with); the third rebuilds everything each
+/// frame (every frame is a full resync, which reads the tables whole and keeps nothing of last frame's lists). Every
+/// frame, the first two must have published the same, `changed` flags, `inst_from` and `inst_run` included; and the
+/// first must hold in its ranges and its streams what the full rebuild writes, byte for byte.
+fn hold(frames: u32, room: Option<(u32, u32)>, source: Source) -> Seen {
     let scene = || match room {
         Some((instances, ranges)) => Seeded::with_room(77, ROWS, 5, 3, instances, ranges),
         None => Seeded::new(77, ROWS, 5, 3),
     };
-    let mut scenes = [scene(), scene()];
+    let mut scenes = [scene(), scene(), scene()];
+    // the stages' columns, one for the three cores (they only read them), and the levels they hold
+    let views = scenes[0].inputs.len() as u32;
+    let mut stages = Stages::new(views, scenes[0].host.capacities.drawables);
+    let mut levels = vec![vec![Input::at(0); stages.rows as usize]; views as usize];
+    let mut random = Sequence::new(4242);
+    if source != Source::Host {
+        for view in 0..views {
+            for row in 1..stages.rows {
+                if source == Source::Stages {
+                    let mut input = Input::at(random.below(LEVELS as u32) as u8);
+                    if random.next() < 0.1 {
+                        input.fade_levels = random.below(LEVELS as u32) as u8;
+                        input.fade = -random.next().max(1e-6);
+                    }
+                    input.caster_levels = random.below(LEVELS as u32) as u8;
+                    levels[view as usize][row as usize] = input;
+                    stages.set_levels(view, row, input);
+                }
+                stages.set_occluded(view, row, random.next() < 0.2);
+            }
+        }
+    }
     // some rows share their neighbour's slot, as the meshes of one renderer do
     both(&mut scenes, |seeded| {
         for at in (3..ROWS as usize).step_by(9) {
@@ -234,9 +330,6 @@ fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
             }
         }
     });
-    let mut random = Sequence::new(4242);
-    // the row the second core is written every frame, and never freed
-    const WRITTEN: usize = 1;
     let mut compared = 0usize;
     let mut held = 0usize;
     let mut kinds = [0u32; 17];
@@ -289,9 +382,14 @@ fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
             } else {
                 0
             };
-            both(&mut scenes, |seeded| {
+            for (at, seeded) in scenes.iter_mut().enumerate() {
+                let flags = if at == 2 {
+                    frame_flags::FULL_RESYNC
+                } else {
+                    flags
+                };
                 assert_eq!(seeded.host.begin_with(flags), Status::Ok);
-            });
+            }
         }
         let row = 2 + random.below(ROWS - 2) as usize;
         let what = match kind {
@@ -478,16 +576,52 @@ fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
             }
         };
         kinds[what] += 1;
-        // the second core's lists are made from every row: a group the list rules read is written
-        let spec = scenes[1].specs[WRITTEN];
-        scenes[1].host.set_flags(spec.handle, spec.flags);
+        // the core's stages give a few rows other levels or bits (not on a frame with nothing at all)
+        if source != Source::Host && what != 1 {
+            let count = if what == 10 {
+                60 + random.below(200)
+            } else {
+                random.below(8)
+            };
+            for _ in 0..count {
+                stage_change(&mut stages, &mut levels, source, &mut random);
+            }
+        }
+        // the second core's lists are made from every row: every live row's flags are written
+        let walked = &mut scenes[1];
+        for spec in walked.specs.clone() {
+            if spec.flags != 0 {
+                walked.host.set_flags(spec.handle, spec.flags);
+            }
+        }
 
         both(&mut scenes, |seeded| {
-            seeded.host.plan();
+            if source == Source::Host {
+                seeded.host.plan();
+            } else {
+                seeded.host.plan_with(stages.lod(), stages.occlusion());
+            }
         });
-        let [from_last, walked] = &mut scenes;
+        let [from_last, walked, rebuilt] = &mut scenes;
         let (ranges, bits) = published(from_last);
         let (walked_ranges, walked_bits) = published(walked);
+        // against the full rebuild: the same ranges but for `changed` (every range of a rebuild is), the same values
+        let (mine, theirs) = (values(from_last), values(rebuilt));
+        if mine.0 != theirs.0 {
+            let at = mine.0.iter().zip(&theirs.0).position(|(a, b)| a != b);
+            panic!(
+                "frame {frame} (kind {what}): table 10 against the full rebuild's: {} against {} ranges, first \
+                 differing {:?} against {:?}",
+                mine.0.len(),
+                theirs.0.len(),
+                at.map(|at| mine.0[at]),
+                at.map(|at| theirs.0[at])
+            );
+        }
+        assert!(
+            mine.1 == theirs.1,
+            "frame {frame} (kind {what}): the streams differ from the full rebuild's"
+        );
         assert_eq!(
             ranges, walked_ranges,
             "frame {frame} (kind {what}): table 10"
@@ -534,7 +668,8 @@ fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
             &format!("frame {frame} (kind {what}), walked"),
         );
         // (lists cut short are not the rules' lists: the slow rules list everything)
-        if !out.truncated && (frame % 61 == 0 || what >= 5) {
+        // (the slow rules read the host's inputs only)
+        if source == Source::Host && !out.truncated && (frame % 61 == 0 || what >= 5) {
             held += assert_model(from_last, &format!("frame {frame}, from last frame's"));
             held += assert_model(walked, &format!("frame {frame}, walked"));
         }
@@ -583,7 +718,7 @@ fn hold(frames: u32, room: Option<(u32, u32)>) -> Seen {
 
 #[test]
 fn lists_made_from_last_frames_are_the_walks_bit_for_bit_frame_after_frame() {
-    let seen = hold(4000, None);
+    let seen = hold(4000, None, Source::Host);
     assert!(
         seen.compared > 50_000_000,
         "{} words compared",
@@ -603,7 +738,7 @@ fn lists_made_from_last_frames_are_the_walks_bit_for_bit_frame_after_frame() {
 #[test]
 fn lists_made_from_last_frames_are_the_walks_with_too_little_room() {
     // about as much room as the seeded scene lists: frames with more crossfades or more rows shown have too little
-    let seen = hold(2000, Some((ROOM_INSTANCES, ROOM_RANGES)));
+    let seen = hold(2000, Some((ROOM_INSTANCES, ROOM_RANGES)), Source::Host);
     assert!(seen.truncated > 100, "{} frames cut short", seen.truncated);
     assert!(
         seen.truncated < 1900,
@@ -612,4 +747,23 @@ fn lists_made_from_last_frames_are_the_walks_with_too_little_room() {
     );
     assert!(seen.shaped > 600, "{} frames shaped", seen.shaped);
     assert!(seen.carried > 300_000, "{} entries carried", seen.carried);
+}
+
+#[test]
+fn lists_made_from_last_frames_are_the_walks_with_the_core_s_levels_and_occlusion() {
+    // task B6b: the levels and the occlusion bits by drawable row, from the core's stages
+    let seen = hold(2500, None, Source::Stages);
+    assert!(
+        seen.compared > 20_000_000,
+        "{} words compared",
+        seen.compared
+    );
+    assert!(seen.shaped > 1200, "{} frames shaped", seen.shaped);
+    assert!(seen.carried > 300_000, "{} entries carried", seen.carried);
+}
+
+#[test]
+fn lists_made_from_last_frames_are_the_walks_with_the_core_s_occlusion_alone() {
+    let seen = hold(1500, Some((ROOM_INSTANCES, ROOM_RANGES)), Source::Occlusion);
+    assert!(seen.shaped > 300, "{} frames shaped", seen.shaped);
 }

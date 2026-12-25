@@ -9,19 +9,22 @@
 //!   (rows are made in the order their `sort_id` counts, so a batch made at once is such a run); an instance on its
 //!   own is two copies of 64 bytes, which the compiler writes out as loads and stores.
 //! - [`write_rows`]: only the entries whose row has new values.
-//! - [`shift`]: the entries as they are, from where the range was last frame. The ranges lie back to back, so one
-//!   instance more or fewer in a range moves every range after it; their entries are the same values, and a block
-//!   move of them is several times cheaper than gathering them from the rows again.
-//! - [`shift_pieces`]: the same for the runs of a range ([`Piece`]), when its lists were made from last frame's: a
-//!   range with an edit keeps the runs between its edits, and only the instances put in are written.
+//! - [`shift_pieces`]: the entries as they are, from where they were last frame, as runs ([`Piece`]): a range that
+//!   kept its instances is one run, a range whose membership changed the runs between its edits, and only the
+//!   instances it gained are written. The ranges lie back to back, so one instance more or fewer in a range moves
+//!   every range after it; their entries are the same values, and a block move of them is several times cheaper
+//!   than gathering them from the rows again.
 //!
-//! Then, for the adapter, [`carry`]: which entries of a changed range hold the values they had last frame.
+//! Then, for the adapter, [`carry`] and [`carry_in_place`]: which entries of a changed range hold the values they
+//! had last frame.
 //!
-//! Nothing here computes: every value is copied, and the scalar and the SIMD build write the same bits.
+//! Every write marks what it wrote in the frame's [`Dirty`] sets and counts it. Nothing here computes: every value is
+//! copied, and the scalar and the SIMD build write the same bits.
 
 use render_abi::tables::{batch_flags, INST_NEW, INST_WRITTEN};
 
-use super::{Placed, Range};
+use super::dirty::Dirty;
+use super::Placed;
 
 /// The drawable columns the streams copy.
 pub(super) struct Source<'a> {
@@ -40,6 +43,17 @@ pub(super) struct Streams<'a> {
     /// What [`carry`] writes.
     pub from: &'a mut [u32],
     pub run: &'a mut [u32],
+    /// What the frame wrote, marked and counted.
+    pub log: &'a mut Dirty,
+}
+
+/// Whether drawable row `row`'s bit of `dirty` is set; a row past the bits reads as set.
+#[inline]
+fn is_dirty(dirty: &[u32], row: usize) -> bool {
+    match dirty.get(row >> 5) {
+        Some(word) => word >> (row & 31) & 1 != 0,
+        None => true,
+    }
 }
 
 /// Writes `inst_from` and `inst_run` (layout revision 4) of the changed range that starts at entry `first`, whose
@@ -67,11 +81,7 @@ pub(super) fn carry(
         }
         *to = match before.get(was) {
             Some(had) if (had.sort_id, had.row) == key => {
-                let row = instance.row() as usize;
-                let moved = match dirty.get(row >> 5) {
-                    Some(word) => word >> (row & 31) & 1 != 0,
-                    None => true,
-                };
+                let moved = is_dirty(dirty, instance.row() as usize);
                 let at = was as u32;
                 was += 1;
                 if rewritten || moved || had.fade != instance.fade {
@@ -96,6 +106,76 @@ pub(super) fn carry(
             end = at as u32 + 1;
         }
         run[at] = end;
+    }
+    out.log.book(first, count);
+    out.log.carried += count as u32;
+}
+
+/// Entries a run of [`carry_in_place`] never crosses: a run ends at the latest at the next multiple of this many
+/// entries of the streams.
+pub(super) const CHUNK: usize = 32;
+
+/// [`carry`] for a changed range that holds last frame's instances where they were (the same instances in the same
+/// order at the same `first`): an instance's `inst_from` is its own place, with [`INST_WRITTEN`] where its row's
+/// bit of `dirty` is set; and a run ends at the next written instance, the range's end, or the next multiple of
+/// [`CHUNK`] entries of the streams, whichever is first. (A run is any stretch of kept instances whose places follow
+/// one another: one cut at a chunk's end is followed by the next, and the adapter carries both.)
+///
+/// `book` holds, one bit an entry, which of these entries were written with [`INST_WRITTEN`]; `kept` says the
+/// range's entries of `inst_from` and `inst_run` hold this form since it was last written whole (the range has
+/// stayed where it was with the same instances), as `book` says. Then only the chunks whose instances' bits are not
+/// the ones `book` holds are written again: a frame that moves `K` rows writes at most `K` chunks of the range. Without
+/// `kept`, every entry is written.
+pub(super) fn carry_in_place(
+    out: &mut Streams,
+    now: &[Placed],
+    first: usize,
+    dirty: &[u32],
+    book: &mut [u32],
+    kept: bool,
+) {
+    let end = first + now.len();
+    let mut start = first;
+    while start < end {
+        let stop = ((start / CHUNK + 1) * CHUNK).min(end);
+        // this chunk's bits, now and as written, one an entry from `start`
+        let mut bits = 0u64;
+        for at in start..stop {
+            bits |= u64::from(is_dirty(dirty, now[at - first].row() as usize)) << (at - start);
+        }
+        let held = (start..stop).fold(0u64, |held, at| {
+            let set = book
+                .get(at >> 5)
+                .is_some_and(|word| word >> (at & 31) & 1 != 0);
+            held | u64::from(set) << (at - start)
+        });
+        if kept && bits == held {
+            start = stop;
+            continue;
+        }
+        let mut run_end = stop - first;
+        for at in (start..stop).rev() {
+            let place = (at - first) as u32;
+            let written = bits >> (at - start) & 1 != 0;
+            if written {
+                out.from[at] = place | INST_WRITTEN;
+                out.run[at] = place + 1;
+                run_end = at - first;
+            } else {
+                out.from[at] = place;
+                out.run[at] = run_end as u32;
+            }
+            if let Some(word) = book.get_mut(at >> 5) {
+                if written {
+                    *word |= 1 << (at & 31);
+                } else {
+                    *word &= !(1 << (at & 31));
+                }
+            }
+        }
+        out.log.book(start, stop - start);
+        out.log.carried += (stop - start) as u32;
+        start = stop;
     }
 }
 
@@ -150,6 +230,14 @@ pub(super) fn write(
         }
         at += run;
     }
+    out.log.matrices_and_rows(first, count);
+    if fades {
+        out.log.fades(first, count);
+    }
+    if lightmapped {
+        out.log.rectangles(first, count);
+    }
+    out.log.written += count as u32;
 }
 
 /// The shortest run of rows [`write`] copies as a block.
@@ -168,19 +256,18 @@ pub(super) fn write_rows(
 ) {
     for (at, instance) in placed.iter().enumerate() {
         let row = instance.row() as usize;
-        let changed = match dirty.get(row >> 5) {
-            Some(word) => word >> (row & 31) & 1 != 0,
-            None => true,
-        };
-        if !changed {
+        if !is_dirty(dirty, row) {
             continue;
         }
         out.world[first + at] = source.world[row];
         out.prev[first + at] = source.prev_world[row];
+        out.log.matrices(first + at, 1);
         if lightmapped {
             let params = &source.params[row];
             out.st[first + at] = [params[0], params[1], params[2], params[3]];
+            out.log.rectangles(first + at, 1);
         }
+        out.log.written += 1;
     }
 }
 
@@ -199,9 +286,13 @@ pub(super) struct Piece {
 /// [`Piece::from`] of entries to write.
 pub(super) const NEW: u32 = u32::MAX;
 
-/// Moves the entries of every piece that holds last frame's entries somewhere else, as [`shift`] moves ranges: the
-/// pieces are in the order of their entries, this frame's and last frame's alike, and neither overlap. A run of
-/// pieces that move by the same step and follow one another is one block of the matrices and the rows.
+/// Moves the entries of every piece that holds last frame's entries somewhere else to where the piece is now: the
+/// pieces are in the order of their entries, this frame's and last frame's alike, and neither overlap. So the pieces
+/// that move towards the start are moved first, from the first on, and then the pieces that move towards the end,
+/// from the last on: neither sweep writes over entries a later move still has to read (the entries a move leaves
+/// behind belong to a piece that was moved before it, or that is written afterwards). A run of pieces that move by
+/// the same step and follow one another is one block of the matrices and the rows. `fade` and `st` move for the
+/// batches that have them (`flags`, by batch row).
 pub(super) fn shift_pieces(out: &mut Streams, pieces: &[Piece], flags: &[u16]) {
     let step_of = |piece: &Piece| {
         if piece.from == NEW {
@@ -215,15 +306,19 @@ pub(super) fn shift_pieces(out: &mut Streams, pieces: &[Piece], flags: &[u16]) {
         let of_batch = flags.get(piece.batch as usize).copied().unwrap_or(0);
         if of_batch & batch_flags::FADE != 0 {
             out.fade.copy_within(was..was + count, to);
+            out.log.fades(to, count);
         }
         if of_batch & batch_flags::LIGHTMAP != 0 {
             out.st.copy_within(was..was + count, to);
+            out.log.rectangles(to, count);
         }
     };
     let block = |out: &mut Streams, was: usize, to: usize, count: usize| {
         out.world.copy_within(was..was + count, to);
         out.prev.copy_within(was..was + count, to);
         out.row.copy_within(was..was + count, to);
+        out.log.matrices_and_rows(to, count);
+        out.log.moved += count as u32;
     };
     // a block is pieces that move by `step` and follow one another: the first's place and the entries so far
     let sweep =
@@ -270,70 +365,4 @@ pub(super) fn shift_pieces(out: &mut Streams, pieces: &[Piece], flags: &[u16]) {
         };
     sweep(out, &mut pieces.iter(), true);
     sweep(out, &mut pieces.iter().rev(), false);
-}
-
-/// Moves the entries of every range that holds last frame's instances somewhere else to where the range is now:
-/// range `i` of `ranges` (this frame's, back to back in their order) was at entry `from[i]`, which is its own `first`
-/// for a range that stays or is written whole. `fade` and `st` move for the batches that have them (`flags`, by batch
-/// row).
-///
-/// The ranges that move are in the order they were in, and their old places did not overlap, nor do their new ones.
-/// So the ranges that move towards the start are moved first, from the first on, and then the ranges that move
-/// towards the end, from the last on: neither sweep writes over entries a later move still has to read (the entries
-/// a move leaves behind belong to a range that was moved before it, or that is written whole afterwards). A run of
-/// ranges that move by the same step is one block.
-pub(super) fn shift(out: &mut Streams, ranges: &[Range], from: &[u32], flags: &[u16]) {
-    let step_of = |at: usize| i64::from(ranges[at].first) - i64::from(from[at]);
-    let one = |out: &mut Streams, at: usize| {
-        let range = &ranges[at];
-        let (was, to, count) = (
-            from[at] as usize,
-            range.first as usize,
-            range.count as usize,
-        );
-        let of_batch = flags.get(range.batch as usize).copied().unwrap_or(0);
-        if of_batch & batch_flags::FADE != 0 {
-            out.fade.copy_within(was..was + count, to);
-        }
-        if of_batch & batch_flags::LIGHTMAP != 0 {
-            out.st.copy_within(was..was + count, to);
-        }
-    };
-    let block = |out: &mut Streams, first: usize, last: usize| {
-        let (was, to) = (from[first] as usize, ranges[first].first as usize);
-        let count = (ranges[last].first + ranges[last].count) as usize - to;
-        out.world.copy_within(was..was + count, to);
-        out.prev.copy_within(was..was + count, to);
-        out.row.copy_within(was..was + count, to);
-    };
-    // towards the start, from the first range on
-    let mut at = 0;
-    while at < ranges.len() {
-        let step = step_of(at);
-        if step >= 0 {
-            at += 1;
-            continue;
-        }
-        let first = at;
-        while at < ranges.len() && step_of(at) == step {
-            one(out, at);
-            at += 1;
-        }
-        block(out, first, at - 1);
-    }
-    // towards the end, from the last range on
-    let mut at = ranges.len();
-    while at > 0 {
-        let step = step_of(at - 1);
-        if step <= 0 {
-            at -= 1;
-            continue;
-        }
-        let last = at - 1;
-        while at > 0 && step_of(at - 1) == step {
-            one(out, at - 1);
-            at -= 1;
-        }
-        block(out, at, last);
-    }
 }

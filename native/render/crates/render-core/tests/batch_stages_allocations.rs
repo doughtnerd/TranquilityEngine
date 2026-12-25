@@ -117,6 +117,29 @@ fn batching_allocates_nothing_with_several_views_from_the_core_s_stages() {
     }
     plan(&mut seeded, &stages, "a frame with a few levels changed");
 
+    // task B6b: lists made from last frame's with the stages' output kept, a few rows moved, some freed, a few
+    // occluded, then frames with nothing new
+    for frame in 0..4usize {
+        seeded.host.begin();
+        match frame {
+            0 => {
+                seeded.move_rows(5, 900);
+            }
+            1 => {
+                for spec in seeded.specs.drain(..3) {
+                    seeded.host.free(spec.handle);
+                }
+            }
+            2 => {
+                for spec in seeded.specs.iter().step_by(311) {
+                    stages.set_occluded(1, row(spec.handle), true);
+                }
+            }
+            _ => {}
+        }
+        plan(&mut seeded, &stages, &format!("B6b frame {frame}"));
+    }
+
     // back on the stubs: the host's inputs, by slot
     seeded.host.begin();
     let mut listed = (0, 0);
