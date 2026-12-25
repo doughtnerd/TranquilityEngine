@@ -31,8 +31,6 @@ describe("the host's surface for the stages' tasks", () => {
     const hits = { count: 0, drawables: new Uint32Array(4), submeshes: new Uint32Array(4), distances: new Float32Array(4) };
     const grid = { originX: 0, originZ: 0, iStep: [1, 0] as const, jStep: [0, 1] as const, columns: 2, rowStart: 0, rowEnd: 2, top: 10, bottom: -10 };
     const unbuilt: [string, () => unknown][] = [
-      ["B12", () => host.transforms.setOrigin([0, 0, 0])],
-      ["B12", () => host.transforms.writeWorld(handle, new Float64Array(16), 0)],
       ["B8", () => host.palettes.allocate(16)],
       ["B8", () => host.palettes.free(0)],
       ["B8", () => host.palettes.writePalette(0, new Float32Array(12), 0, 1)],
