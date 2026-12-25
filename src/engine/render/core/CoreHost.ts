@@ -283,6 +283,11 @@ export class CoreHost {
   /**
    * One frame of the core: the feeds prepare, `frame_begin`, the feeds write, `plan`, the feeds read. A part whose
    * switch is on and has no feed says once that it is not built. Returns the plan's summary.
+   *
+   * **A feed that throws.** The frame is taken as one the core refused: no feed applies it (one that already did is
+   * told by the summary, `refused`, which its caller reads), so the renderer draws it whole without the core, and the
+   * next frame tries again. What threw is said once a feed, never swallowed. A throw while the feeds write still
+   * closes the write window with `plan`, as a refused `frame_begin` does, so the next frame starts from a planned one.
    */
   frame(clock: FrameClock): PlanResult {
     const c = this.capacities, s = this.settings;
@@ -295,12 +300,46 @@ export class CoreHost {
     s.fullResync = false;
     for (let i = 0; i < 3; i++) s.renderOrigin[i] = clock.origin[i]!;
     const feeds = this.feeds;
-    for (let i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.prepare(this, c, s);
+    let i = 0;
+    try {
+      for (i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.prepare(this, c, s);
+    } catch (err) {
+      this.feedThrew(feeds[i]!, "prepare", err);
+      this.summary.refused = true;
+      return this.summary;
+    }
     for (let p = 0; p < PARTS.length; p++) if (renderCoreSwitches[PARTS[p]!] && !has(feeds, PARTS[p]!)) this.notBuilt(PARTS[p]!);
-    if (this.beginFrame(c, s)) for (let i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.write(this);
+    let threw = false;
+    if (this.beginFrame(c, s)) {
+      try {
+        for (i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.write(this);
+      } catch (err) {
+        this.feedThrew(feeds[i]!, "write", err);
+        threw = true;
+      }
+    }
     const summary = this.plan();
-    if (!summary.refused) for (let i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.apply(this, summary);
+    if (threw) summary.refused = true;
+    else if (!summary.refused) {
+      try {
+        for (i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.apply(this, summary);
+      } catch (err) {
+        this.feedThrew(feeds[i]!, "apply", err);
+        summary.refused = true;
+      }
+    }
     return summary;
+  }
+
+  /** The feeds whose throw was already said ({@link frame}). */
+  private readonly feedsSaid = new Set<CoreFeed>();
+
+  /** Says once for `feed` that it threw `err` in `step`, and that the frame is drawn without the core. */
+  private feedThrew(feed: CoreFeed, step: string, err: unknown): void {
+    if (this.feedsSaid.has(feed)) return;
+    this.feedsSaid.add(feed);
+    const what = feed.part === null ? "feed of the scene's rows" : `${feed.part} feed`;
+    console.error(`[myco] the render core's ${what} threw in its ${step} step: the frame is drawn without the core, which tries again the next frame. Said once for this feed:`, err);
   }
 
   /**

@@ -28,10 +28,18 @@ import type { MeshBatches } from "./meshBatches";
 /** By scene, weakly: a list goes with its scene. */
 const offered = new WeakMap<object, CoreFeed[]>();
 const rows = new WeakMap<object, { meshes: CoreMeshRows; views: CoreViewRows }>();
-/** By scene: the number of the frame whose core frame the mesh feature ran itself ({@link coreFramePlanned}). */
-const planned = new WeakMap<object, { frame: number }>();
+/**
+ * By scene: the number of the frame whose core frame the mesh feature ran itself ({@link coreFramePlanned}), and whether
+ * it ran it for the frame being drawn (until the renderer asks, {@link coreFrameTaken}).
+ */
+const planned = new WeakMap<object, { frame: number; ran: boolean }>();
 /** By scene: the thin batches the batch feed was offered with ({@link coreBatchesOf}). */
 const thin = new WeakMap<object, MeshBatches>();
+/**
+ * By scene: counts the core's frames (the mesh feed's `prepare`, the first of every frame), and the count of the one
+ * whose lists the batch feed applied to the batches' sources ({@link coreListsFilled}).
+ */
+const lists = new WeakMap<object, { frame: number; filled: number }>();
 
 /** The feeds offered for `scene`, in the order they were offered: the list itself, which a host of the scene runs. */
 export function coreFeedsOf(scene: object): readonly CoreFeed[] {
@@ -86,6 +94,10 @@ export function offerMeshFeed(scene: object, source: RowSource & ViewSource, loa
     part: null,
     load,
     prepare(host, capacities, settings) {
+      // A frame of the core starts: lists applied to the batches' sources before it are not this frame's.
+      const counted = lists.get(scene);
+      if (counted) counted.frame++;
+      else lists.set(scene, { frame: 1, filled: 0 });
       if (meshes === null) return void load(); // offered to a host made before it: its rows start a frame later
       meshes.prepare(host, capacities);
       views!.prepare(host, capacities, settings);
@@ -160,6 +172,25 @@ export function offerBatchFeed(scene: object, batches: MeshBatches, loaded: (fee
  */
 export function coreBatchesOf(scene: object): MeshBatches | null {
   return thin.get(scene) ?? null;
+}
+
+/**
+ * The batch feed's, in its `apply` (true) and wherever its sources stop holding the core's lists (false): whether the
+ * thin batches' pass sources of `scene` hold the lists of the core's frame now running.
+ */
+export function coreListsApplied(scene: object, applied: boolean): void {
+  const counted = lists.get(scene);
+  if (counted) counted.filled = applied ? counted.frame : 0;
+}
+
+/**
+ * Whether the thin batches' pass sources of `scene` hold the lists of the core's last frame: false after a frame the
+ * mesh feature listed itself (extraction off, or a frame the batch feed could not apply), whatever an earlier frame
+ * left. The caster feed reads the core's caster rows by their place in those sources only then.
+ */
+export function coreListsFilled(scene: object): boolean {
+  const counted = lists.get(scene);
+  return counted !== undefined && counted.filled === counted.frame;
 }
 
 /**
@@ -284,12 +315,28 @@ export function offerCascadeFeed(scene: object, source: CascadeSource): () => vo
 /**
  * The mesh feature ran the core's frame `frame` of `scene` itself, while it listed its views (the batch feed: the
  * core's lists are needed before the feature's own would be built). The renderer, which runs the core's frame after
- * the views are listed, asks {@link coreFramePlannedAt} and leaves that frame alone.
+ * the views are listed, asks {@link coreFrameTaken} and leaves that frame alone.
  */
 export function coreFramePlanned(scene: object, frame: number): void {
   const record = planned.get(scene);
-  if (record) record.frame = frame;
-  else planned.set(scene, { frame });
+  if (record) {
+    record.frame = frame;
+    record.ran = true;
+  } else planned.set(scene, { frame, ran: true });
+}
+
+/**
+ * The renderer's, once in every frame it draws, after the views are listed and before it would run the core's frame:
+ * whether the mesh feature ran the core's frame of `scene` for this drawn frame ({@link coreFramePlanned}), which the
+ * renderer then leaves alone. Asking takes the answer back, so the next drawn frame's is its own. Keyed on the drawn
+ * frame, not on the World's frame number: an edit while the World is paused draws frames with one number (`World.redraw`),
+ * and each of them runs one core frame, whoever runs it.
+ */
+export function coreFrameTaken(scene: object): boolean {
+  const record = planned.get(scene);
+  if (record === undefined || !record.ran) return false;
+  record.ran = false;
+  return true;
 }
 
 /** The number of the last frame the mesh feature ran the core's frame of `scene` for itself, or -1. */
