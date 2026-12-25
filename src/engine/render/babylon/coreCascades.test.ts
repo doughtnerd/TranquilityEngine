@@ -7,7 +7,8 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Graphics } from "../../index";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
-import { BATCH, BATCH_FLAGS, SEAM_CASCADES_AFTER, SEAM_CASCADES_BEFORE, STATUS_OK } from "../core/abi";
+import { BATCH, BATCH_FLAGS, SEAM_CASCADES_AFTER, SEAM_CASCADES_BEFORE, STATUS_DEVICE, STATUS_OK } from "../core/abi";
+import { allocationsIn } from "../../tests/allocationProfile";
 import { CoreHost } from "../core/CoreHost";
 import type { CoreFeed } from "../core/feeds";
 import { CoreCascades } from "./coreCascades";
@@ -73,22 +74,26 @@ describe("the render core's cascade seams in an engine that shares its device (t
    * frame has a still pass and a moving pass. Returns a frame's run: what it flushed and which seams the core ran.
    */
   const rig = async (thin: { key: DrawKey; row: number; listed: () => number } | null = null, written: readonly ("all" | "still" | "nothing")[] = ["still"]) => {
-    const engine = { frameId: 0, useReverseDepthBuffer: false, flushFramebuffer: vi.fn(), onDisposeObservable: { addOnce() {} } };
+    // Everything the feed calls each frame answers with objects made once: a steady frame's allocations are the feed's.
+    const engine = { frameId: 0, useReverseDepthBuffer: false, flushes: 0, flushFramebuffer: () => void engine.flushes++, onDisposeObservable: { addOnce() {} } };
     bindSharedDevice(engine, { state: "ready", grant: null, provide: async () => Promise.reject(new Error("unused")), attachCore: async () => STATUS_OK, onStateChange: () => () => {}, dispose() {} });
     const map = { depthStencilTexture: { _hardwareTexture: { underlyingResource: { format: "depth32float" } } } };
+    const identity = Matrix.Identity(), projection = { m: [1] }, light = { getDepthMinZ: () => 0, getDepthMaxZ: () => 100 };
     const generator = {
       bias: 0,
       depthClamp: false,
       filter: 0,
       _cachedDirection: { x: 0, y: -1, z: 0 },
       getShadowMap: () => map,
-      getCascadeTransformMatrix: () => Matrix.Identity(),
-      getCascadeProjectionMatrix: () => ({ m: [1] }),
-      getLight: () => ({ getDepthMinZ: () => 0, getDepthMaxZ: () => 100 }),
+      getCascadeTransformMatrix: () => identity,
+      getCascadeProjectionMatrix: () => projection,
+      getLight: () => light,
     };
+    // A second cascaded light's generator: its task has the same seams around it (`shadowPasses.ts`).
+    const other = { ...generator };
     // What the cache decides: as the rows are written, and again as the seam asks (a change heard late in the frame).
     let decisions = [...written];
-    const cache = { decide: () => decisions, coreDrew: vi.fn(), coreMovers: [] as number[] };
+    const cache = { decide: () => decisions, coreDrew: vi.fn(), redraw: vi.fn(), coreMovers: [] as number[] };
     const frame = {
       generator,
       cache,
@@ -102,12 +107,35 @@ describe("the render core's cascade seams in an engine that shares its device (t
     // The scene's thin batches: one (`thin`) that casts, as `MeshBatches.claimCascades` asks of it, or none.
     const text = thin ? drawKey(thin.key) : "";
     const batches = { claimCascades: vi.fn((claim: ((key: string, listed: number, draw: DrawKey) => boolean) | null, _leave?: number) => (claim && thin && claim(text, thin.listed(), thin.key) ? 1 : 0)) };
+    /** The mesh rows: settled or not, and how often the feed walked their meshes and their alpha textures. */
+    const meshRows = {
+      drawables: 4,
+      fading: 0,
+      batchCount: 1,
+      settled: true,
+      textureCount: 2, // two ids named, neither texture there now
+
+      textureVersion: 0,
+      geometryVersion: 0,
+      walks: { geometry: 0, textures: 0 },
+      geometryRows(): Iterable<never> {
+        this.walks.geometry++;
+        return [];
+      },
+      alphaTexture(): null {
+        this.walks.textures++;
+        return null;
+      },
+      batchKey: (row: number) => (thin && row === thin.row ? thin.key : null),
+    };
+    const viewRows = { castersPass: 0 };
+    const target = { frame: frame as never, request: { drawn: true, mapSize: 1024, normalBias: 0, kernel: "low" } as never, camera: {} as never };
     const feed = new CoreCascades({
       engine: engine as never,
       batches: () => batches as never,
-      meshRows: () => ({ drawables: 4, fading: 0, batchCount: 1, textureCount: 0, geometryRows: () => [], alphaTexture: () => null, batchKey: (row: number) => (thin && row === thin.row ? thin.key : null) }) as never,
-      viewRows: () => ({ castersPass: 0 }) as never,
-      cascades: () => ({ frame: frame as never, request: { drawn: true, mapSize: 1024, normalBias: 0, kernel: "low" } as never, camera: {} as never }),
+      meshRows: () => meshRows as never,
+      viewRows: () => viewRows as never,
+      cascades: () => target,
     });
     const columns = () => new Proxy({} as Record<string, Float64Array>, { get: (o, k: string) => (o[k] ??= new Float64Array(4096)) });
     const tables = new Map<number, Record<string, Float64Array>>();
@@ -116,45 +144,74 @@ describe("the render core's cascade seams in an engine that shares its device (t
      * casters pass, 1: the still casters, 2: the movers).
      */
     let listed: { pass: number; count: number; batch?: number }[] = [];
+    const rangesOf = (list: typeof listed) => ({
+      count: list.length,
+      columns: { pass: list.map((r) => r.pass), batch: list.map((r) => r.batch ?? 0), first: list.map(() => 0), count: list.map((r) => r.count) },
+    });
+    let ranges = rangesOf(listed);
+    /** The seams the core ran this frame, and the mask each was given (the first `ran` of each list). */
     const seams: number[] = [];
     const leaves: number[] = [];
+    let ran = 0;
+    /** What the core answers a seam (Ok unless a test says otherwise). */
+    const answers = { status: (_seam: number): number => STATUS_OK };
+    const streams = { columns: { instWorld: new Float32Array(16 * 64) } };
     const host = {
       sent: { ranges: 4096, instances: 4096 },
       table: (id: number) => tables.get(id) ?? tables.set(id, columns()).get(id)!,
       importSeamTexture: () => STATUS_OK,
-      executeSeam: (seam: number, leave = 0) => (seams.push(seam), leaves.push(leave), STATUS_OK),
-      batchRanges: () => ({
-        count: listed.length,
-        columns: { pass: listed.map((r) => r.pass), batch: listed.map((r) => r.batch ?? 0), first: listed.map(() => 0), count: listed.map((r) => r.count) },
-      }),
-      instanceStreams: () => ({ columns: { instWorld: new Float32Array(16 * 64) } }),
+      executeSeam: (seam: number, leave = 0) => {
+        seams[ran] = seam;
+        leaves[ran++] = leave;
+        return answers.status(seam);
+      },
+      batchRanges: () => ranges,
+      instanceStreams: () => streams,
     };
     const capacities = { cascades: 0, passes: 0, instances: 0, ranges: 0 };
-    /** A frame; `late`: the cache's decision as the seam asks for it, when it changed after the rows were written. */
-    const run = (ranges: { pass: number; count: number; batch?: number }[], late: readonly ("all" | "still" | "nothing")[] | null = null) => {
+    /**
+     * A frame; `late`: the cache's decision as the seam asks for it, when it changed after the rows were written.
+     * `second`: a second cascaded light's task, with its own seams, after the feed's light ("after") or before it.
+     */
+    const run = (list: { pass: number; count: number; batch?: number }[], late: readonly ("all" | "still" | "nothing")[] | null = null, second: "after" | "before" | null = null) => {
       engine.frameId++;
-      listed = ranges;
-      seams.length = leaves.length = 0;
+      if (list !== listed) ranges = rangesOf((listed = list));
+      ran = 0;
       decisions = [...written];
-      engine.flushFramebuffer.mockClear();
+      engine.flushes = 0;
       cache.coreDrew.mockClear();
       const settings = { cascadeCount: 0, passCount: 1 }; // pass row 0 is the casters pass
       feed.prepare(host as never, capacities as never, settings as never);
       feed.write(host as never);
-      feed.apply(host as never, { refused: false, rangeCount: ranges.length, instanceCount: 0 } as never);
+      feed.apply(host as never, { refused: false, rangeCount: list.length, instanceCount: 0 } as never);
       // What this frame's rows say of the thin batch, as the core planned with them: marked, Babylon's (R58).
       const marked = thin ? (host.table(BATCH as never).flags![thin.row] ?? 0) & BATCH_FLAGS.HOST_CASTS : 0;
       if (late) decisions = [...late];
+      if (second === "before") {
+        expect(feed.before(other)).toBe(false);
+        feed.after();
+      }
       const drew = feed.before(generator);
       // The layers the expander gives Babylon's task a held batch's casters in (`claimCascades`' second argument).
       const claims = batches.claimCascades.mock.calls.filter(([claim]) => claim !== null);
       const left = claims.length ? (claims[claims.length - 1]![1] ?? 0) : null;
+      // Whether the expander holds anything while Babylon's task draws (the last claim before the task stands).
+      const calls = batches.claimCascades.mock.calls;
+      const claimed = calls.length > 0 && calls[calls.length - 1]![0] !== null;
       feed.after();
+      // After the feed's seams, nothing is held: a second light's task is Babylon's whole.
+      const released = calls.length > 0 && calls[calls.length - 1]![0] === null;
+      if (second === "after") {
+        expect(feed.before(other)).toBe(false);
+        feed.after();
+      }
       return {
+        claimed,
+        released,
         drew,
-        flushes: engine.flushFramebuffer.mock.calls.length,
-        seams: [...seams],
-        leaves: [...leaves],
+        flushes: engine.flushes,
+        seams: seams.slice(0, ran),
+        leaves: leaves.slice(0, ran),
         left,
         coreDrew: cache.coreDrew.mock.calls.map((c) => c[0] ?? 0),
         marked: marked !== 0,
@@ -164,11 +221,75 @@ describe("the render core's cascade seams in an engine that shares its device (t
     run([]); // the device is asked for
     await Promise.resolve();
     await Promise.resolve();
-    return (ranges: { pass: number; count: number; batch?: number }[], late: readonly ("all" | "still" | "nothing")[] | null = null) => {
+    const step = (ranges: { pass: number; count: number; batch?: number }[], late: readonly ("all" | "still" | "nothing")[] | null = null, second: "after" | "before" | null = null) => {
       batches.claimCascades.mockClear();
-      return run(ranges, late);
+      cache.redraw.mockClear();
+      return run(ranges, late, second);
     };
+    return Object.assign(step, { meshRows, answers, cache });
   };
+
+  it("runs the core's movers once a frame with two cascaded lights, whichever light's task comes first", async () => {
+    const run = await rig();
+    const mover = [{ pass: 1, count: 3 }, { pass: 2, count: 1 }];
+    // The feed's light first: the second light's seam 1 must not draw the core's movers again (into the first's map).
+    expect(run(mover, null, "after")).toMatchObject({ drew: true, flushes: 2, seams: [SEAM_CASCADES_BEFORE, SEAM_CASCADES_AFTER], released: true });
+    // The feed's light second: the first light's seams leave its task Babylon's whole, and the feed's own run.
+    expect(run(mover, null, "before")).toMatchObject({ drew: true, flushes: 2, seams: [SEAM_CASCADES_BEFORE, SEAM_CASCADES_AFTER], released: true });
+    expect(run(mover)).toMatchObject({ drew: true, flushes: 2, seams: [SEAM_CASCADES_BEFORE, SEAM_CASCADES_AFTER] });
+  });
+
+  it("leaves the cascades to Babylon in a frame whose mesh rows are not settled: the core's passes may list a caster as it was", async () => {
+    const run = await rig();
+    expect(run([{ pass: 1, count: 3 }])).toMatchObject({ drew: true });
+    run.meshRows.settled = false; // a full table left a renderer's change pending
+    expect(run([{ pass: 1, count: 3 }, { pass: 2, count: 1 }])).toMatchObject({ drew: false, seams: [], left: null, coreDrew: [] });
+    run.meshRows.settled = true;
+    expect(run([{ pass: 1, count: 3 }])).toMatchObject({ drew: true, seams: [SEAM_CASCADES_BEFORE] });
+  });
+
+  it("after seam 1 fails, has Babylon draw every cascade whole from the next frame, and holds nothing while the core's device fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const run = await rig();
+    const mover = [{ pass: 1, count: 3 }, { pass: 2, count: 1 }];
+    expect(run(mover)).toMatchObject({ drew: true, seams: [SEAM_CASCADES_BEFORE, SEAM_CASCADES_AFTER] });
+    expect(run.cache.redraw).not.toHaveBeenCalled();
+    run.answers.status = (seam) => (seam === SEAM_CASCADES_AFTER ? STATUS_DEVICE : STATUS_OK); // a device error, in seam 1 only
+    // This frame's movers are missing (Babylon's task drew without them): the cache draws every cascade whole next frame.
+    expect(run(mover)).toMatchObject({ drew: true, seams: [SEAM_CASCADES_BEFORE, SEAM_CASCADES_AFTER] });
+    expect(run.cache.redraw).toHaveBeenCalledTimes(1);
+    const said = warn.mock.calls.map(([m]) => String(m)).filter((m) => m.includes("cascade movers"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/Babylon draws the cascades/);
+    // From then on the frames are Babylon's whole: no seam, no claim, while this device is the core's.
+    for (let f = 0; f < 3; f++) expect(run(mover)).toMatchObject({ drew: false, seams: [], left: null, claimed: false });
+    warn.mockRestore();
+  });
+
+  it("allocates nothing in a steady frame, and walks neither the meshes nor the alpha textures again", async () => {
+    // A thin batch at row 3 the core holds (both list 2 casters), with a mover: every step of a frame runs.
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const key = { src: { data: {}, lods: { bounds: [-1, -1, -1, 1, 1, 1] } }, material: new StandardMaterial("m", scene), receiveShadows: true, castShadows: true, mode: "thin", applyFog: true } as unknown as DrawKey;
+    const run = await rig({ key, row: 3, listed: () => 2 });
+    const frame = [{ pass: 0, count: 2, batch: 3 }, { pass: 1, count: 1, batch: 3 }, { pass: 2, count: 1, batch: 3 }];
+    for (let f = 0; f < 4; f++) run(frame);
+    const walks = { ...run.meshRows.walks };
+    for (let f = 0; f < 8; f++) expect(run(frame)).toMatchObject({ drew: true, held: true, seams: [SEAM_CASCADES_BEFORE, SEAM_CASCADES_AFTER] });
+    expect(run.meshRows.walks).toEqual(walks);
+    const allocated = await allocationsIn(/render\/babylon\/(coreCascades|casterGeometry|coreMeshRows)\.ts/, () => {
+      for (let f = 0; f < 400; f++) run(frame);
+    }, { tries: 20 });
+    expect(allocated).toEqual([]);
+    // A mesh row made or freed: the geometry is walked once more; an alpha texture named or let go: the textures.
+    run.meshRows.geometryVersion++;
+    run.meshRows.textureVersion++;
+    run(frame);
+    expect(run.meshRows.walks.geometry).toBe(walks.geometry + 1);
+    expect(run.meshRows.walks.textures).toBe(walks.textures + run.meshRows.textureCount);
+    scene.dispose();
+    engine.dispose();
+  });
 
   it("runs seam 1, and flushes Babylon's encoders for it, only in a frame whose core lists a moving caster", async () => {
     const run = await rig();
