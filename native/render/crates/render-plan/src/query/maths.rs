@@ -214,9 +214,14 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// How far outside a triangle (in barycentric weight) a ray still hits it: Babylon's `Ray.epsilon`, whose default is
+/// its math constants' `Epsilon` (0.001), so shared edges leave no gaps.
+pub(crate) const TRIANGLE_EPSILON: f64 = 0.001;
+
 /// The distance along the ray `origin + t·direction` to triangle `v0 v1 v2`, both sides, or `None`: Babylon's
-/// `Ray.intersectsTriangle` (Möller and Trumbore: a zero determinant, a barycentric weight below 0 or a sum above 1
-/// miss) with its sub-mesh's rule that a hit behind the origin does not count.
+/// `Ray.intersectsTriangle` (Möller and Trumbore: a zero determinant misses, as does a barycentric weight more than
+/// [`TRIANGLE_EPSILON`] below 0 or a sum more than that above 1) with its rule that a hit behind the origin does not
+/// count.
 #[inline]
 pub(crate) fn ray_triangle(
     origin: [f64; 3],
@@ -235,12 +240,12 @@ pub(crate) fn ray_triangle(
     let invdet = 1.0 / det;
     let tvec = sub3(origin, v0);
     let bv = dot(tvec, pvec) * invdet;
-    if !(0.0..=1.0).contains(&bv) {
+    if !(-TRIANGLE_EPSILON..=1.0 + TRIANGLE_EPSILON).contains(&bv) {
         return None;
     }
     let qvec = cross(tvec, edge1);
     let bw = dot(direction, qvec) * invdet;
-    if bw < 0.0 || bv + bw > 1.0 {
+    if bw < -TRIANGLE_EPSILON || bv + bw > 1.0 + TRIANGLE_EPSILON {
         return None;
     }
     let t = dot(edge2, qvec) * invdet;
