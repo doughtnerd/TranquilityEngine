@@ -1592,3 +1592,12 @@ frame's caster bounds in an extraction frame); **P6c** (`proof/p6c-guard`, Sonne
 core arm never ran the core, and refuses a scalar module built from other sources); **a review** (Opus, read
 only: where the proof's pieces meet, across the eight switch combinations).
 
+**P6c merged 2026-12-25** (`proof/p6c-guard`, merge `53cc99651`; one Sonnet agent, 2 min; `tools/render-core-proof/`
+only). A load fails (exit 1, no result written) when the page prints either of the engine's two warnings that a
+renderer draws without the core (`loadCore`'s texts, matched from their start; checked by the coordinator against
+`BabylonRenderer.ts:301, 308`); a scalar module is swapped in only if it holds the current sources' hash (the 16
+bytes `render-wasm`'s `build.rs` embeds; `sourceHash.mjs` recomputes the hash by `build.mjs`'s rule). Proof tools:
+94 pass (with the default Node, `node --test tools/render-core-proof/*.test.mjs`). **Not verified:** no real load
+has run through the guard yet (the next scalar reading does); if `build.mjs`'s hash rule changes, `sourceHash.mjs`
+must follow or every scalar swap is refused.
+
