@@ -1601,3 +1601,46 @@ bytes `render-wasm`'s `build.rs` embeds; `sourceHash.mjs` recomputes the hash by
 has run through the guard yet (the next scalar reading does); if `build.mjs`'s hash rule changes, `sourceHash.mjs`
 must follow or every scalar swap is refused.
 
+**P7g: no change, and the defect is not the proof's** (one Opus agent, 8 min; branch removed, it held no commit).
+The box Babylon's cascade fit reads from an instanced casters' source is refreshed only when that source's buffer
+grows (`makeRoom` → `setThinInstanceMatrices`); `upload`, `fillPlain` and `castCore` never refresh it, and with a
+visibility service (per-view pass sources: every 3D scene) the batch's own refresh (`meshBatches.ts:907`) does not
+run. **So with every switch off, on master too:** a source that never held more than 16 casters gives the fit no
+box at all, and an instanced caster that moves past the box of the last grow stays outside the cascades' depth
+range every frame, not one (with depth clamp it casts nothing only if it is past every caster's far side from the
+light; without clamp, PCSS, also when nearer than the near side). Confirmed by the coordinator with the agent's
+NullEngine probe (3 casters: the box is empty; one moved to z = 500: still empty; grown to 40: the box takes it
+in; one then moved to y = −900: unchanged). The early fit of an extraction frame (P7e) differs from the
+switches-off fit only on a frame a pass source grows and by which casters are listed. **Not fixed here:** it is the
+engine's own defect, outside the proof, and its fix changes what the switches-off path draws (the proof's rule is
+that off means as before). **For the owner: a ticket** (an engine-owned union box for each instanced caster source,
+kept by the thin-instance version, so a still frame transforms nothing). The earlier entries that call this "the
+early fit's bounds one frame old, P7g queued" are superseded by this one.
+
+**The review of where the pieces meet** (one Opus agent, read only, 8 min, at `1767de36b`). No case found where
+Babylon draws too little on an ordinary frame. Found sound: exactly one `CoreHost.frame` an engine frame in all
+eight combinations and across flips; the write window (R55) through the idle host (R56); typed-array views taken
+after the last call that can grow memory; marks, claims and the per-layer mask (R58, R59); disposal; nothing of
+Babylon or the core in `index.ts`. Not covered: the Rust side beyond `HOST_CASTS`; the inside of `fillCulled` and
+`castCore`; device loss in `sharedDevice.ts`; `virtualShadowTask.ts`' order; clusters and statics in
+`MeshBatches`. **Findings (1, 2, 3 and 5 re-read by the coordinator and agreed):**
+1. A steady frame with `cascades` on allocates (an array, a record, a copy of the decisions, a generator) and
+   walks every mesh (`coreCascades.ts` `write`, `casterGeometry.ts` `sync`). → P7h.
+2. With two cascaded lights the core's movers are drawn twice (`after` does not check whose task it follows): the
+   same picture, an extra flush and pass a frame. → P7h.
+3. If seam 1 fails in a frame seam 0 drew, the held batches' movers cast nothing that frame. → P7h (when can it
+   fail; recovery).
+4. The cascade feed does not refuse a frame whose rows are not settled (a full drawable table): a stale caster
+   can cast a ghost shadow for up to 30 frames, or be drawn in a held batch. → P7h.
+5. Alpha textures named by material rows are never released; the feed loops over every one ever named, every
+   frame. → P7h.
+6. The batches the core's lists made (`coreBatchesOf`) outlive the `extraction` switch: with `casterFeed` on after
+   `extraction` went off, the caster feed can hide the wrong instances' rows in the virtual shadow maps while
+   cluster casters draw (plausible, not traced to a picture). → P5h.
+7. Smaller: who runs the core's frame is keyed on the World's frame count, which a redraw while paused does not
+   advance (after switches off and on while paused, the new host runs no frame until the World steps; Babylon
+   draws everything meanwhile); a mesh, batch or caster feed that throws leaves a partial fill and escapes
+   `render`. → P5h. Unused: `CoreCascades.complete`, `texturesComplete`. → P7h.
+
+**Launched 2026-12-25** (from `2905b83f5`, two Opus agents, disjoint files): **P5h** (`proof/p5h-feeds`: findings
+6 and 7) and **P7h** (`proof/p7h-cascade-feed`: findings 1 to 5).

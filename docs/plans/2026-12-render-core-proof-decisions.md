@@ -33,8 +33,14 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
   - *Corrected on the way:* a regression on Low (my first account of its cause was wrong: it was a frame counter
     advanced twice, making every point and spot light's map redraw; fixed); 29 % of frames falling back to
     Babylon whole with all three switches (now about 1 %; the fallback is per cascade).
-  - *One defect open in the three-switch path:* the shadow fit reads casters' bounds a frame late; a caster
-    leaving the scene's box away from the light casts nothing for one frame. Being fixed (P7g).
+  - *A shadow defect found on the way, in the engine as it is today (not the proof's; not fixed here):* the
+    cascaded shadow fit reads a box of the instanced casters that is refreshed only when their buffer grows. An
+    instanced caster that moves beyond that box, on the far side from the light, casts no cascaded shadow until
+    the buffer next grows. With every switch off, on master. Confirmed by a probe. **Needs a ticket from you**;
+    what I earlier called "a defect in the three-switch path, bounds one frame late" was this.
+  - *An independent review of the whole proof found seven defects where the pieces meet* (none where a normal
+    frame loses a shadow or a batch): allocations in a steady frame, a doubled pass with two cascaded lights,
+    textures never released, three fallback holes. Being fixed (P5h, P7h); the list is in the build log.
 - **The start-up hitch I reported was misread, and is corrected:** it is one frame of 21 to 31 ms each time the
   core's host is made (all 16,032 rows of Night City built once), not 29 frames. The measurement station makes a
   new host every 30 frames, which is what my timers summed. A product makes one host. Fixed on the way: a host
