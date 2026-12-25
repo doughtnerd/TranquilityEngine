@@ -2,7 +2,7 @@
 // memory's views, the handles and their pools, the writer's rows and the log, the rings, and the frame the feeds run
 // in. Everything goes through what a renderer calls: `CoreHost`, `CoreMemory`, `MeshWriter` and a list of feeds.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BATCH, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, MESH, STATUS_OK, SUBMESH, VIEW_INPUTS } from "./abi";
+import { BATCH, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, GROUP_DEPTH, MATERIAL, MESH, STATUS_NO_DEVICE, STATUS_OK, SUBMESH, VIEW_INPUTS } from "./abi";
 import { CoreBusyError, CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 import { CoreMemory } from "./CoreMemory";
 import type { CoreFeed } from "./feeds";
@@ -686,6 +686,96 @@ describe("a loader's reserve (task B15)", () => {
     host.plan();
     expect(host.diagnostics().createRefused).toBe(0);
     expect(host.diagnostics().staleWrites).toBe(0);
+  });
+});
+
+describe("layout revision 7's capacities", () => {
+  it("writes the LOD groups' rows and the palette arena's joints with the rest: 0 unless a caller reserves them, and never lower", async () => {
+    const host = await makeHost();
+    // what the core is handed, read as frame_begin is called (the argument block is reused after it)
+    const sent: [number, number][] = [];
+    const frameBegin = host.memory.call.frame_begin;
+    vi.spyOn(host.memory.call, "frame_begin").mockImplementation((at: number, settingsAt: number) => {
+      const data = host.memory.data;
+      sent.push([data.getUint32(at + CAPACITIES.fields.lodGroups.offset, true), data.getUint32(at + CAPACITIES.fields.paletteJoints.offset, true)]);
+      return frameBegin(at, settingsAt);
+    });
+    const written = (call: number): [number, number] => sent[call]!;
+    expect(host.beginFrame(capacities({ drawables: 4 }), settings(1))).toBe(true);
+    expect(written(0)).toEqual([0, 0]);
+    expect([host.sent.lodGroups, host.sent.paletteJoints]).toEqual([0, 0]);
+    host.plan();
+    expect(host.beginFrame(capacities({ drawables: 4, lodGroups: 6, paletteJoints: 64 }), settings(2))).toBe(true);
+    expect(written(1)).toEqual([6, 64]);
+    expect([host.sent.lodGroups, host.sent.paletteJoints]).toEqual([6, 64]);
+    expect(host.plan().refused).toBe(false);
+    expect(host.beginFrame(capacities({ drawables: 4, lodGroups: 2 }), settings(3))).toBe(true);
+    expect(written(2)).toEqual([6, 64]);
+    host.plan();
+  });
+
+  it("a frame run through the feeds asks for neither unless a feed raises it", async () => {
+    const host = await makeHost([
+      { part: null, prepare: (_host, c) => void (c.lodGroups = 3), write() {}, apply() {}, detach() {} },
+    ]);
+    host.frame({ frame: 1, dt: 1 / 60, time: 0, origin: [0, 0, 0] });
+    expect([host.sent.lodGroups, host.sent.paletteJoints]).toEqual([3, 0]);
+  });
+});
+
+describe("the group call (task C2, layout revision 7)", () => {
+  it("writes leave into the masks block the pass capacity sized, calls execute_group, and returns its status and done", async () => {
+    const host = await makeHost();
+    const memory = host.memory;
+    expect(memory.seamLeave.length).toBe(0); // no block before a frame with a pass
+    expect(host.beginFrame(capacities({ passes: 40 }), settings(1))).toBe(true);
+    expect(host.plan().refused).toBe(false);
+    // two words a half for 40 pass rows: leave at seam_masks_ptr, done right after it
+    const ptr = memory.call.seam_masks_ptr() >>> 0;
+    expect(ptr).not.toBe(0);
+    expect([memory.seamLeave.byteOffset, memory.seamLeave.length]).toEqual([ptr, 2]);
+    expect([memory.seamDone.byteOffset, memory.seamDone.length]).toEqual([ptr + 8, 2]);
+    const call = vi.spyOn(memory.call, "execute_group");
+    // a third word is past the half (more rows than the capacity): not read, and done is not overwritten
+    const result = host.executeGroup(GROUP_DEPTH, Uint32Array.of(5, 0x8000_0000, 7));
+    expect(call).toHaveBeenCalledWith(GROUP_DEPTH);
+    // the core's status as it is: no device here, so the glue answers NoDevice before the body (C2's stub answers
+    // NotImplemented with a device); nothing encoded either way
+    expect(result.status).toBe(call.mock.results[0]!.value >>> 0);
+    expect(result.status).toBe(STATUS_NO_DEVICE);
+    expect([...memory.seamLeave]).toEqual([5, 0x8000_0000]);
+    expect(result.done).toBe(memory.seamDone);
+    expect([...result.done]).toEqual([0, 0]);
+    expect(result.ms).toBeGreaterThanOrEqual(0);
+    // a shorter leave clears the words after it
+    host.executeGroup(GROUP_DEPTH, Uint32Array.of(1));
+    expect([...memory.seamLeave]).toEqual([1, 0]);
+  });
+
+  it("re-reads the block after a call that grows the memory, and after a frame that grows the pass capacity", async () => {
+    const host = await makeHost();
+    const memory = host.memory;
+    expect(host.beginFrame(capacities({ passes: 40 }), settings(1))).toBe(true);
+    host.plan();
+    const before = memory.seamLeave;
+    // what an allocation inside the module would do (the group call is one that may)
+    memory.memory.grow(1);
+    expect(before.length).toBe(0); // detached
+    host.executeGroup(GROUP_DEPTH, Uint32Array.of(3, 4));
+    expect(memory.seamLeave.buffer).toBe(memory.memory.buffer);
+    expect([...memory.seamLeave]).toEqual([3, 4]);
+
+    // 100 pass rows: four words a half, at the address the core gives now
+    expect(host.beginFrame(capacities({ passes: 100 }), settings(2))).toBe(true);
+    host.plan();
+    const ptr = memory.call.seam_masks_ptr() >>> 0;
+    expect([memory.seamLeave.byteOffset, memory.seamLeave.length]).toEqual([ptr, 4]);
+    expect([memory.seamDone.byteOffset, memory.seamDone.length]).toEqual([ptr + 16, 4]);
+    expect([...memory.seamLeave]).toEqual([0, 0, 0, 0]); // frame_begin zeroes both halves
+    // the block never shrinks: a frame asking fewer passes keeps four words (the host's capacity never goes down either)
+    expect(host.beginFrame(capacities({ passes: 8 }), settings(3))).toBe(true);
+    host.plan();
+    expect(memory.seamLeave.length).toBe(4);
   });
 });
 

@@ -31,7 +31,7 @@
  * records at the next `beginFrame`.
  *
  * **How long a view or a list holds.** Until the next call on the core's may-grow list (`frame_begin` is one,
- * refused or not; so are `alloc` past the pool, `importSeamTexture` and `executeSeam`, `reserve` outside the write window,
+ * refused or not; so are `alloc` past the pool, `importSeamTexture`, `executeSeam` and `executeGroup`, `reserve` outside the write window,
  * `textureSlot` on a texture's first use and `releaseTextureSlot`) or the next growth of the memory. Take it again
  * after any of those; don't keep it across frames.
  *
@@ -42,6 +42,13 @@
  * {@link CoreHost.drawables} (B2, `DrawableWriter.ts`). Two calls each frame already reach those parts and do nothing
  * until filled: the import slots' release before `frame_begin` (with their high-water mark in `Capacities.import_slots`,
  * 0 until then) and their reset after a device attach.
+ *
+ * **Wave 4's surface** (the seam's refresh before wave 4, T4r), the same way: {@link CoreHost.transforms} (B12,
+ * `Transforms.ts`) and {@link CoreHost.palettes} (B8, `Palettes.ts`), which are also the drawable writer's two parts
+ * and, until filled, do for the writer what the proof does (the matrix as given; no palette, `Capacities.palette_joints`
+ * 0); {@link CoreHost.queries} (B10, `Queries.ts`); and {@link CoreHost.executeGroup} (C2), which is built: the core's
+ * body is the stub until C2. `Capacities.lod_groups` and `palette_joints` are written with the rest, 0 unless a caller
+ * reserves them. No frame flag of revision 7 is set here.
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
@@ -68,8 +75,11 @@ import { renderCoreSwitches } from "./flags";
 import { Handles } from "./Handles";
 import { ImportSlots } from "./ImportSlots";
 import { MeshWriter } from "./MeshWriter";
+import { Palettes } from "./Palettes";
+import { Queries } from "./Queries";
 import { Results, type CoreDiagnostics } from "./Results";
 import type { RingVisitor } from "./rings";
+import { Transforms } from "./Transforms";
 import { ViewRequests, type PlannedViews, type ViewRequest } from "./ViewRequests";
 
 export type { CoreDiagnostics } from "./Results";
@@ -95,6 +105,26 @@ export interface FrameCapacities {
   casters: number;
   arenaBytes: number;
   logRows: number;
+  /**
+   * Layout revision 7: rows of the LOD group table (table 19), and joints the skin palette arena holds (task B8, beside
+   * what `palettes` lays out). Rows and joints, kept at the largest asked as the lists are; absent or 0 unless a caller
+   * reserves them, so a frame that names neither asks for neither.
+   */
+  lodGroups?: number;
+  paletteJoints?: number;
+}
+
+/**
+ * What {@link CoreHost.executeGroup} returned. One object, filled again by every call; `done` is a view of the core's
+ * memory and holds as the lists do, until the next call on the may-grow list.
+ */
+export interface GroupResult {
+  /** The core's status: `STATUS_OK`, `STATUS_PARTIAL`, `STATUS_NOT_READY`; any other (before C2, `STATUS_NOT_IMPLEMENTED`, or `STATUS_NO_DEVICE` without a device): nothing was drawn. */
+  status: number;
+  /** The masks block's `done` bit set: bit `i`, the group's `i`-th pass row in row order, which the core encoded. */
+  done: Uint32Array;
+  /** Milliseconds the call took on this thread, as the host times it (ruling R63). */
+  ms: number;
 }
 
 /** What a frame is (`FrameSettings`, `proof-layouts.md` 2.8), but its flags: the host sets those from the switches. */
@@ -220,11 +250,23 @@ export class CoreHost {
   /** The scene's rows: tables 1 to 5. */
   readonly meshes: MeshWriter;
   /**
-   * Task B2: a mesh renderer's drawable row as column writes (`DrawableWriter.ts`), with B12's transforms and B8's
-   * palettes as the parts it is made with (null until the seam's refresh before wave 4 passes theirs). Its methods
-   * throw until B2 fills them; nothing calls them before.
+   * Task B2: a mesh renderer's drawable row as column writes (`DrawableWriter.ts`), made with {@link transforms} and
+   * {@link palettes} as its two parts.
    */
   readonly drawables: DrawableWriter;
+  /**
+   * Task B12: the drawables' transform columns from the ECS, origin-relative `f32` (`Transforms.ts`); the writer's
+   * transform part. What the writer calls of it does what the proof does until B12; its own methods throw until then.
+   */
+  readonly transforms: Transforms;
+  /**
+   * Task B8: the skin palette arena (`Palettes.ts`, `Capacities.palette_joints`, `skin_palette_ptr`); the writer's
+   * palette part. What the writer calls of it writes nothing until B8, and its `joints` (which `beginFrame` writes in
+   * the capacities) is 0; its own methods throw until then.
+   */
+  readonly palettes: Palettes;
+  /** Task B10: the live queries, ray, bounds, rect and `castRaysDown` (`Queries.ts`). They throw until B10 fills them. */
+  readonly queries: Queries;
   /** The capacities `frame` hands the feeds: zero at the start of each frame. */
   readonly capacities: FrameCapacities = noCapacities();
   /** The settings `frame` hands the feeds. */
@@ -254,6 +296,10 @@ export class CoreHost {
   /** The largest capacity asked so far of each of `LIST_FIELDS`, and of the logs. */
   private readonly asked = new Uint32Array(LIST_FIELDS.length);
   private logRows = 0;
+  private askedLodGroups = 0;
+  private askedPaletteJoints = 0;
+  /** What {@link executeGroup} returns, filled again by each call. */
+  private readonly group: GroupResult = { status: 0, done: new Uint32Array(0), ms: 0 };
   /**
    * By row table id: the objects the loaders said they are about to make since the last `frame_begin` that returned Ok
    * ({@link reserve}), all of which the table must have room for beside what is held; and whether the reserve waits for
@@ -279,7 +325,10 @@ export class CoreHost {
     this.results = new Results(memory);
     this.views = new ViewRequests(memory);
     this.slots = new ImportSlots(memory);
-    this.drawables = new DrawableWriter(memory, this.meshes, this.handles, { transforms: null, palettes: null });
+    this.transforms = new Transforms(memory, this.meshes);
+    this.palettes = new Palettes(memory, this.meshes);
+    this.queries = new Queries(memory);
+    this.drawables = new DrawableWriter(memory, this.meshes, this.handles, { transforms: this.transforms, palettes: this.palettes });
     this.ranges = { count: 0, columns: memory.views(PASS_RANGE) };
     this.instances = { count: 0, columns: memory.views(INSTANCE) };
     this.casters = { count: 0, columns: memory.views(CASTER) };
@@ -299,6 +348,7 @@ export class CoreHost {
     const c = this.capacities, s = this.settings;
     c.drawables = c.batches = c.meshes = c.submeshes = c.materials = 0;
     c.views = c.passes = c.cascades = c.visSlots = c.instances = c.ranges = c.casters = c.arenaBytes = c.logRows = 0;
+    c.lodGroups = c.paletteJoints = 0;
     s.frame = clock.frame;
     s.dt = clock.dt;
     s.time = clock.time;
@@ -399,6 +449,13 @@ export class CoreHost {
     sent.logRows = this.logRows;
     // Revision 6: the import slots' high-water mark (0 until task B20 hands slots out: the backend's default).
     data.setUint32(at + fields.importSlots.offset, this.slots.highWater, true);
+    // Revision 7: the LOD groups' rows and the palette arena's joints, 0 unless a caller reserves them (no arena until B8).
+    this.askedLodGroups = Math.max(this.askedLodGroups, capacities.lodGroups ?? 0);
+    this.askedPaletteJoints = Math.max(this.askedPaletteJoints, capacities.paletteJoints ?? 0, this.palettes.joints);
+    data.setUint32(at + fields.lodGroups.offset, this.askedLodGroups, true);
+    data.setUint32(at + fields.paletteJoints.offset, this.askedPaletteJoints, true);
+    sent.lodGroups = this.askedLodGroups;
+    sent.paletteJoints = this.askedPaletteJoints;
 
     writeHeader(data, settingsAt, FRAME_SETTINGS);
     const f = FRAME_SETTINGS.fields;
@@ -684,6 +741,40 @@ export class CoreHost {
     return status;
   }
 
+  /**
+   * Task C2 (layout revision 7; `api-and-models.md` sections 4.5 and 5.2, rulings R59 to R63): the core encodes every
+   * pass row of the frame whose `group` column is `group` (`GROUP_DEPTH`) into one command buffer and submits it
+   * (`execute_group`, class A2: a call on the may-grow list), but the rows whose bit is set in `leave`. After `plan`, at
+   * the one task placed before the first shadow task, through `runSeam` (the flush rule).
+   *
+   * `leave` is a bit set over the group's pass rows in row order (bit `i % 32` of word `i / 32`: row `i`), set by chain
+   * (a bit on one row of a chain leaves the chain; the core enforces it). The host copies it into the masks block's
+   * `leave` half and zeroes the words past it; words past the half (more rows than `Capacities.passes`) are not read.
+   * The result's `done` names the rows the core encoded; every row not done is the renderer's to draw whole, clear on,
+   * after the hand-over. `ms` is the call's own time (R63). A GPU-side failure never comes back through here (R62).
+   *
+   * Until C2 the core's body answers `STATUS_NOT_IMPLEMENTED` (`STATUS_NO_DEVICE` with no device attached) and
+   * encodes nothing, so `done` stays clear.
+   */
+  executeGroup(group: number, leave: ArrayLike<number>): GroupResult {
+    const memory = this.memory;
+    memory.sync();
+    const block = memory.seamLeave;
+    const n = Math.min(leave.length, block.length);
+    for (let i = 0; i < n; i++) block[i] = leave[i]! >>> 0;
+    for (let i = n; i < block.length; i++) block[i] = 0;
+    const t0 = performance.now();
+    const status = memory.call.execute_group(group >>> 0) >>> 0;
+    const out = this.group;
+    out.ms = performance.now() - t0;
+    this.readErrors();
+    // Re-acquire: the call may have grown the memory (the wrapper looked at the block's address again).
+    memory.sync();
+    out.status = status;
+    out.done = memory.seamDone;
+    return out;
+  }
+
   /** The core's counters, as of now. The object is the host's and is filled again by the next call. */
   diagnostics(): CoreDiagnostics {
     return this.results.diagnostics();
@@ -726,7 +817,7 @@ export class CoreHost {
 }
 
 function noCapacities(): FrameCapacities {
-  return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0 };
+  return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, lodGroups: 0, paletteJoints: 0 };
 }
 
 function writeHeader(data: DataView, at: number, record: { readonly opcode: number; readonly version: number }): void {

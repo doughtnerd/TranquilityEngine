@@ -28,13 +28,19 @@
  * itself calls something that grows. `frame_open`, which opens the write window before `frame_begin` (ruling R55),
  * is not on the list (class A0): views taken before it are good after it, and it is a plain call here.
  *
+ * **The masks block** (layout revision 7, the group call): two bit sets at `seam_masks_ptr()`, {@link CoreMemory.seamLeave}
+ * then {@link CoreMemory.seamDone}, each sized from `Capacities.passes` by `frame_begin`. Its address is looked at
+ * again with the tables', after every call on the may-grow list (`execute_group` is one), so its views follow the same
+ * rule. A frame `frame_begin` refused may have grown it: no group runs after a refused frame, and the next accepted
+ * one, whose pass capacity is at least as large, sizes the views again.
+ *
  * Looking again costs about 120 calls into the module and allocates nothing while no address changed; `sync` alone
  * is one comparison.
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
 import { wasmModuleSource } from "../../wasm/moduleSource";
-import { CAPACITIES, checkAbiVersion, EXPORT_CLASS, makeViews, MAY_GROW, STATUS_OK, TABLES, type ExportName, type TableViews } from "./abi";
+import { CAPACITIES, checkAbiVersion, EXPORT_CLASS, makeViews, MAY_GROW, seamMaskWords, STATUS_OK, TABLES, type ExportName, type TableViews } from "./abi";
 
 type Glue = typeof import("./wasm/myco_render.js");
 type Raw = import("./wasm/myco_render.js").InitOutput;
@@ -44,10 +50,38 @@ const GLUE_CALLS = ["device_attach_web", "seam_texture_import", "source_hash", "
 type GlueCalls = Pick<Glue, (typeof GLUE_CALLS)[number]>;
 
 /**
+ * Layout revision 7's exports (`docs/plans/2026-12-render-core-stages-rev7.md` section 2) with their arguments named,
+ * where the generated glue names them `a`, `b`. Each returns what section 2 says: a status (`STATUS_*`), an address,
+ * a count or a bit set, as the signed `i32` WebAssembly returns.
+ */
+interface Revision7Calls {
+  /** A2 (task C2): the pass rows of group `group` (`GROUP_DEPTH`) but those in the masks block's `leave`; a status. */
+  execute_group(group: number): number;
+  /** A0: the masks block's address (`leave`, then `done`), 0 before the first `frame_begin` with a pass. */
+  seam_masks_ptr(): number;
+  /** A1 (task B5): occluder geometry `id` from the `OccluderGeometry` record at `descPtr`; a status. */
+  occlusion_geometry(id: number, descPtr: number): number;
+  /** A1 (task B5): occluder `id` from the `Occluder` record at `descPtr`; a status. */
+  occlusion_occluder(id: number, descPtr: number): number;
+  /** A0 (task B5): `OcclusionOut` as six `u32` at `outPtr`; a status. */
+  occlusion_block(outPtr: number): number;
+  /** A0 (task B9): the counts, or one column of `LightsOut`, `which` one of `LIGHTS_BLOCK_*`, at `outPtr`; a status. */
+  lights_block(which: number, outPtr: number): number;
+  /** A0 (task C18): `LocalOut` as ten `u32` at `outPtr`; a status. */
+  local_casters(outPtr: number): number;
+  /** A0 (task B6b): the bit set of instance streams with a run this frame (bit `i`: table 13's column `i`). */
+  batch_writes(): number;
+  /** A0 (task B6b): stream `stream`'s runs as `[first, count]` pairs at `outPtr`, at most `BATCH_RUNS_MOST`; how many. */
+  batch_written(stream: number, outPtr: number): number;
+  /** A0 (task B8): the skin palette arena's address (`Capacities.palette_joints × 12` f32), 0 while none. */
+  skin_palette_ptr(): number;
+}
+
+/**
  * Every export of the module (`api-and-models.md` section 5.1), by its name there. A pointer comes back as the
  * signed `i32` WebAssembly returns: read it with `>>> 0`.
  */
-export type CoreCalls = Pick<Omit<Raw, keyof GlueCalls> & GlueCalls, ExportName>;
+export type CoreCalls = Pick<Omit<Raw, keyof GlueCalls | keyof Revision7Calls> & GlueCalls & Revision7Calls, ExportName>;
 
 /** A generated table: an entry of `TABLES`. */
 export type CoreTable = (typeof TABLES)[number];
@@ -95,6 +129,11 @@ export class CoreMemory {
   private readonly logs: Uint32Array[] = [];
   private readonly logPtrs = new Uint32Array(ROW_TABLES);
   private readonly logLengths = new Uint32Array(ROW_TABLES);
+  /** Words in each half of the masks block: what the core sized it for (the largest of an accepted `frame_begin`). */
+  private maskWords = 0;
+  private masksPtr = 0;
+  private leave = NO_LOG;
+  private done = NO_LOG;
 
   private constructor(glue: Glue, raw: Raw) {
     this.raw = raw;
@@ -120,19 +159,22 @@ export class CoreMemory {
       if (status === STATUS_OK) {
         const asked = this.record.getUint32((capacities >>> 0) + CAPACITIES.fields.logRows.offset, true);
         if (asked > this.logCapacity) this.logCapacity = asked;
+        // The masks block grows with the pass capacity and never shrinks (`SeamMasks::reserve`).
+        const words = seamMaskWords(this.record.getUint32((capacities >>> 0) + CAPACITIES.fields.passes.offset, true));
+        if (words > this.maskWords) this.maskWords = words;
       }
       this.refresh();
       return status;
     };
     call.core_init = (config: number, length: number): number => {
       const status = raw.core_init(config, length);
-      if (status === STATUS_OK) this.logCapacity = 0;
+      if (status === STATUS_OK) this.logCapacity = this.maskWords = 0;
       this.refresh();
       return status;
     };
     call.core_dispose = (): void => {
       raw.core_dispose();
-      this.logCapacity = 0;
+      this.logCapacity = this.maskWords = 0;
       this.refresh();
     };
     this.call = call as unknown as CoreCalls;
@@ -170,6 +212,21 @@ export class CoreMemory {
   /** How many rows a writer may put in each log: past it a writer only raises the count (ruling R40). */
   get logRows(): number {
     return this.logCapacity;
+  }
+
+  /**
+   * The group call's masks block (layout revision 7, `seam_masks_ptr`): `leave`, the bit set the host writes after
+   * `plan` and before `execute_group` (bit `i`: the group's `i`-th pass row in row order). Each half holds
+   * `ceil(Capacities.passes / 32)` words of the largest pass capacity an accepted `frame_begin` asked; empty before the
+   * first. A view like the tables': it holds until the next call on the may-grow list or growth of the memory.
+   */
+  get seamLeave(): Uint32Array {
+    return this.leave;
+  }
+
+  /** The masks block's other half: `done`, the bit set `execute_group` writes (the rows the core encoded). */
+  get seamDone(): Uint32Array {
+    return this.done;
   }
 
   /** The whole memory as 32-bit words, as it is now: for reading what an export wrote at an address. */
@@ -225,6 +282,14 @@ export class CoreMemory {
       this.logPtrs[t] = ptr;
       this.logLengths[t] = length;
       this.logs[t] = ptr ? new Uint32Array(buffer, ptr, length) : NO_LOG;
+      changed = true;
+    }
+    const masks = raw.seam_masks_ptr() >>> 0;
+    const words = masks ? this.maskWords : 0;
+    if (replaced || masks !== this.masksPtr || words !== this.leave.length) {
+      this.masksPtr = masks;
+      this.leave = words ? new Uint32Array(buffer, masks, words) : NO_LOG;
+      this.done = words ? new Uint32Array(buffer, masks + words * 4, words) : NO_LOG;
       changed = true;
     }
     if (changed) this.count++;
