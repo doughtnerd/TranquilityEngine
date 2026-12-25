@@ -517,6 +517,11 @@ Four defects, two rule breaks and seven left-overs; it read the feature host and
 - **Left by T10, launched as two tasks** ([brief](2026-12-render-core-stages-t10b.md), both Opus, disjoint files): **T10b** (Rust: the packet defect; occlusion reading the core's levels; LOD's group rows from `Capacities.lod_groups`; tables 17 to 20 in the worker's packet; an allocation test with the four flags set) and **T4r** (TypeScript: `Transforms.ts`, `Palettes.ts`, `Queries.ts`, `CoreHost.executeGroup`, the glue for the new exports).
 - **The lead linked its worktree's `node_modules` to the coordinator's with a junction.** Removed as a link (non-recursive) before the worktree; a recursive delete through it would have emptied this checkout's packages. Briefs now forbid it.
 
+## Wave 4 (2026-12-25)
+
+- **Launched ahead of the rest, from `9e0c942dc`** ([the wave's page](2026-12-render-core-stages-wave4.md)): **A10** (Sonnet; the guard over all of `src/plugins/**` but audio; today it finds `renderPlugins.test.ts` and `ui/runtime/uiWarm.ts`) and **T8** (Opus; the bench harness's rows, columns, arms and report for stage (b); no browser run). Neither depends on a seam. T10b and T4r are still running; B3, C2, B8, B10, B12 and C3 start when those merge.
+- **C2's acceptance "a lost device counted and recovered" is cut to "counted, and the group off on that device"** in the wave's rules: a lost device does not recover on Babylon today (SM2's finding; the owner decides before SM4).
+
 ## Lessons
 
 - **A new export is a single-writer edit.** Every wasm export is listed in `render-abi/src/exports.rs`, and the built
