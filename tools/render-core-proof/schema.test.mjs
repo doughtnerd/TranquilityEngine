@@ -46,7 +46,7 @@ test("a wrong type, a bad enum, a missing field and an extra field are each name
   assert.ok(problems.includes("extra: is not in the schema"));
 });
 
-test("the profiler must be off, the version 4, the arms ts and core, and the runs counted", () => {
+test("the profiler must be off, the version 4 or 5, the arms ts and core, and the runs counted", () => {
   const r = clone(made());
   r.profiler = "on";
   r.version = 2;
@@ -54,7 +54,7 @@ test("the profiler must be off, the version 4, the arms ts and core, and the run
   r.arms.fast = r.arms.ts;
   const problems = validate(r);
   assert.ok(problems.includes('profiler: is "on", not "off"'));
-  assert.ok(problems.includes("version: is 2, not 4"));
+  assert.ok(problems.includes("version: is 2, not one of 4, 5"));
   assert.ok(problems.includes("perRun has 2 runs, runs says 5"));
   assert.ok(problems.includes("arms.fast: is not an arm (ts or core)"));
 });

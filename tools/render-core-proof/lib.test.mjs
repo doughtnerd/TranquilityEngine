@@ -69,7 +69,7 @@ test("check 1's headline run asks the page for its captures; --no-pictures, a pr
 
 test("bad options are named", () => {
   const bad = (args, re) => assert.throws(() => parseProofArgs(args, "/repo"), re);
-  bad(["--flip", "all"], /belong to --station seam/);
+  bad(["--flip", "all"], /--flip belongs to --station seam/);
   bad(["--station", "seam", "--flip", "shadows"], /--flip names switches of extraction, casterFeed, cascades .*not shadows/);
   bad(["--station", "seam", "--flip", ","], /--flip names at least one switch/);
   bad(["--station", "seam", "--flip", "all", "--hold", "extraction"], /both flip and be held: extraction/);

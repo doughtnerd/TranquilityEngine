@@ -78,6 +78,9 @@ export function summarizeArm(slot) {
     passMs,
     drawCalls: { p50: round(percentile(col("drawCalls"), 0.5), 1) },
     threadBusyMsPerFrame: null,
+    // Stage (b) (result version 5): the seam's time and the drawn scale; null for a station report without the columns.
+    coreSeamMs: { p50: round(percentile(col("coreSeamMs"), 0.5)), p99: round(percentile(col("coreSeamMs"), 0.99)) },
+    scale: { p50: round(percentile(col("scale"), 0.5), 4) },
   };
 }
 
@@ -103,11 +106,15 @@ export function pairedDifference(ts, core, slots) {
     drawListsMsP99: round(minus(core.drawListsMs.p99, ts.drawListsMs.p99)),
     drawListsMsMean: round(minus(core.drawListsMs.mean, ts.drawListsMs.mean)),
     perPairCpuMsP50: perPair,
+    // Stage (b)'s other measures of "no row slower" (GPU time, the drawn scale) and the seam's time.
+    gpuMsP50: round(minus(core.gpuMs?.p50 ?? null, ts.gpuMs?.p50 ?? null)),
+    scaleP50: round(minus(core.scale?.p50 ?? null, ts.scale?.p50 ?? null), 4),
+    coreSeamMsP50: round(minus(core.coreSeamMs?.p50 ?? null, ts.coreSeamMs?.p50 ?? null)),
   };
 }
 
-/** The paired-difference keys the result's `paired` section aggregates over the runs. */
-export const PAIRED_KEYS = ["cpuMsP50", "cpuMsP99", "drawListsMsP50", "drawListsMsP99", "drawListsMsMean"];
+/** The paired-difference keys the result's `paired` section aggregates over the runs (the last three joined in result version 5). */
+export const PAIRED_KEYS = ["cpuMsP50", "cpuMsP99", "drawListsMsP50", "drawListsMsP99", "drawListsMsMean", "gpuMsP50", "scaleP50", "coreSeamMsP50"];
 
 /** Each paired key over the runs: the per-run values and their spread. */
 export function aggregatePaired(runs) {
@@ -132,6 +139,8 @@ export function aggregateArm(summaries) {
     passMs: Object.fromEntries(names.map((n) => [n, round(median(summaries.map((s) => s.passMs[n] ?? null)))])),
     drawCalls: { p50: round(median(summaries.map((s) => s.drawCalls.p50)), 1) },
     threadBusyMsPerFrame: null,
+    coreSeamMs: { p50: med((s) => s.coreSeamMs?.p50 ?? null), p99: med((s) => s.coreSeamMs?.p99 ?? null) },
+    scale: { p50: round(median(summaries.map((s) => s.scale?.p50 ?? null)), 4) },
     spread: { cpuMsP50: spread(summaries.map((s) => s.cpuMs.p50)), cpuMsP99: spread(summaries.map((s) => s.cpuMs.p99)), drawListsMsP50: spread(summaries.map((s) => s.drawListsMs.p50)), drawListsMsMean: spread(summaries.map((s) => s.drawListsMs.mean)) },
   };
 }
