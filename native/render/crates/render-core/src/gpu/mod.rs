@@ -46,6 +46,9 @@ pub const BUFFER_SLOTS: usize = 64;
 pub const TEXTURE_SLOTS: usize = 64;
 /// Bind groups the cache holds without allocating.
 pub const GROUP_SLOTS: usize = 128;
+/// The frames a free object or an unasked group waits before `execute`'s [`GpuContext::collect`] destroys it: enough
+/// for a pass that skips a frame (a cascade updated every other frame) to find its objects again.
+pub const KEEP_FRAMES: u32 = 3;
 
 /// What a buffer must match to be handed out again.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
