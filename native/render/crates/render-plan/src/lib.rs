@@ -15,16 +15,7 @@
 
 #![no_std]
 
-use render_abi::Status;
 
 pub mod query;
 pub mod views;
-
-/// `plan_views` (class A0): reads `count` view requests at `requests` and writes the view rows. The export's
-/// adapter: B16 has it read the requests ([`views::ViewRequests::new`]) and call [`views::plan_views`] with the
-/// planner and the view table the module's glue keeps (`render-wasm`), and makes the export's arguments say where the
-/// frame times are.
-pub fn plan_views(_requests: *const u8, _count: u32) -> Status {
-    Status::NotImplemented
-}
 

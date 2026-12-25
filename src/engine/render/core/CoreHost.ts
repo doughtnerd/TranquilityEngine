@@ -550,7 +550,6 @@ export class CoreHost {
   /**
    * Task B16: adds a camera that may draw this frame (`ViewRequest`, copied: the caller keeps and refills its object).
    * Its index in request order, or -1 when the frame holds no more. After `beginFrame`, before {@link planViews}.
-   * Throws until B16 fills `ViewRequests.add`.
    */
   requestView(request: ViewRequest): number {
     return this.views.add(request);
@@ -558,7 +557,7 @@ export class CoreHost {
 
   /**
    * Task B16: the core plans this frame's requests into view rows from row 0, in draw order (`plan_views`, A0: views
-   * taken before stay good). The count of rows written, or -1 when refused. Throws until B16 fills `ViewRequests.plan`.
+   * taken before stay good). The count of rows written, or -1 when refused.
    */
   planViews(): number {
     return this.views.plan();
@@ -566,7 +565,7 @@ export class CoreHost {
 
   /**
    * Task B16: the view rows the last {@link planViews} wrote. The object is the host's; its columns hold until the next
-   * call on the may-grow list. Throws until B16 fills `ViewRequests.planned`.
+   * call on the may-grow list.
    */
   plannedViews(): PlannedViews {
     return this.views.planned();

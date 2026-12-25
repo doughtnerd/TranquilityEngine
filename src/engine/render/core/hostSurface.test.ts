@@ -36,9 +36,6 @@ describe("the host's surface for the stages' tasks", () => {
     const unbuilt: [string, () => unknown][] = [
       ["B15", () => host.reserve(MATERIAL.id, 10)],
       ["B11", () => host.frameStats(createFrameStats())],
-      ["B16", () => host.requestView(request)],
-      ["B16", () => host.planViews()],
-      ["B16", () => host.plannedViews()],
       ["B20", () => host.textureSlot({})],
       ["B20", () => host.useTextureSlot(1)],
       ["B20", () => host.releaseTextureSlot(1)],

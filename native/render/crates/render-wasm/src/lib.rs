@@ -79,6 +79,8 @@ pub const ARGS_BYTES: usize = 4096;
 pub(crate) struct Instance {
     pub(crate) core: Core,
     pub(crate) device: device::Slot,
+    /// What view planning keeps from frame to frame (`plan_views`; task B16).
+    pub(crate) views: render_plan::views::ViewPlanner,
 }
 
 thread_local! {
@@ -201,6 +203,7 @@ pub extern "C" fn core_init(cfg_ptr: u32, cfg_len: u32) -> u32 {
                     *slot = Some(Instance {
                         core,
                         device: device::Slot::default(),
+                        views: render_plan::views::ViewPlanner::default(),
                     });
                     Status::Ok
                 }
@@ -326,10 +329,32 @@ pub extern "C" fn frame_open() {
     with((), |i| frame::frame_open(&mut i.core));
 }
 
-/// `plan_views(requests_ptr, n) -> u32` (A0): view rows from `n` view requests. Returns a status.
+/// `plan_views(requests_ptr, n) -> u32` (A0): view rows (table 7, from row 0, in draw order) from the `n` view requests
+/// at `requests_ptr`, with the settings `frame_begin` latched; writes the outcome (rows written, views left out,
+/// requests refused: three `u32`) right after the requests (`render_plan::views::plan_block`). Returns a status.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn plan_views(requests_ptr: u32, n: u32) -> u32 {
-    render_plan::plan_views(pointer(requests_ptr), n).code()
+    let Some(len) = render_plan::views::block_bytes(n) else {
+        return Status::BadArgument.code();
+    };
+    if requests_ptr == 0 {
+        return Status::BadArgument.code();
+    }
+    with(Status::NotInitialised, |i| {
+        let table = render_abi::View::DESC.id;
+        let rows = scene::capacity(&i.core.scene, table);
+        let mut bases = [core::ptr::null_mut::<u8>(); render_abi::View::COLUMNS];
+        for (column, base) in bases.iter_mut().enumerate() {
+            *base = scene::column_ptr(&mut i.core.scene, table, column as u32);
+        }
+        // SAFETY: each address is the scene's column of the view table, holding `rows` rows (`table_capacity`), and
+        // nothing else reads or writes the table during the call.
+        let views = unsafe { render_abi::View::from_bases(bases, rows) };
+        // SAFETY: the boundary's contract (see `bytes`): the host wrote `n` records there and left room for the outcome.
+        let block = unsafe { bytes_mut(requests_ptr, len as u32) };
+        render_plan::views::plan_block(&mut i.views, block, n, &i.core.frame.settings, &[], &views)
+    })
+    .code()
 }
 
 /// `plan() -> u32` (A0): culling, batching, the instance streams and the caster rows, over what was written since
