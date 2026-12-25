@@ -13,13 +13,14 @@ pub mod cull_host;
 use cull_host::common;
 use render_abi::tables::{batch_flags, material_flags, mesh_flags};
 use render_abi::{
-    drawable_flags, frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Material, Mesh,
-    Moved, Pass, PassRange, Submesh,
+    drawable_flags, frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Light, Material,
+    Mesh, Moved, Pass, PassRange, Submesh,
 };
 use render_core::batch::{BatchOut, PassSpan};
-use render_core::casters::CastersOut;
+use render_core::casters::{CastersOut, LocalFace, LocalRange};
 use render_core::{
-    casters, cull, frame, scene, Capacities, Core, FrameSettings, PlanSummary, Stage, Status,
+    casters, cull, frame, lights, scene, Capacities, Core, FrameSettings, PlanSummary, Stage,
+    Status,
 };
 
 pub const DRAWABLE: u32 = 1;
@@ -33,6 +34,7 @@ pub const RANGES: u32 = 10;
 pub const CASTERS: u32 = 11;
 pub const MOVED: u32 = 12;
 pub const INSTANCES: u32 = 13;
+pub const LIGHT: u32 = 14;
 
 /// The one dirty group of the batch, mesh, submesh and material tables.
 const ALL: u8 = 1;
@@ -124,6 +126,8 @@ pub struct Host {
     pub flags: u32,
     /// `FrameSettings.render_origin`.
     pub origin: [f64; 3],
+    /// `FrameSettings.shadow_quality` (read by the light stage and the local lights' lists, task C18).
+    pub shadow_quality: u8,
     /// The pass rows: a view pass and the casters pass, then what the test adds.
     pub passes: Vec<PassRow>,
     pub cascades: Vec<Cascade>,
@@ -154,6 +158,7 @@ impl Host {
             settle: 0,
             flags: frame_flags::CASTER_FEED,
             origin: [0.0; 3],
+            shadow_quality: 0,
             passes: vec![
                 PassRow {
                     kind: KIND_VIEW,
@@ -191,6 +196,7 @@ impl Host {
             cascade_count: self.cascades.len() as u16,
             render_origin: self.origin,
             settle_frames: self.settle,
+            shadow_quality: self.shadow_quality,
             ..FrameSettings::default()
         };
         let status = frame::frame_begin(&mut self.core, &self.capacities, &settings);
@@ -528,6 +534,86 @@ impl Host {
     pub fn run(&mut self) -> CastersOut {
         self.prepare();
         self.stage()
+    }
+
+    /// A new light row (table 14), as the lighting writer writes it: its kind, flags, layers, position and range,
+    /// direction, and a spot light's whole cone angle.
+    pub fn light(
+        &mut self,
+        kind: u8,
+        flags: u16,
+        layers: u32,
+        position_range: [f32; 4],
+        direction: [f32; 4],
+        angle: f32,
+    ) -> u32 {
+        let handle = self.alloc(LIGHT);
+        self.write(LIGHT, Light::kind.index(), handle, kind, ALL);
+        self.set_light_flags(handle, flags);
+        self.write(LIGHT, Light::layer_mask.index(), handle, layers, ALL);
+        self.set_light_at(handle, position_range);
+        self.write(LIGHT, Light::direction.index(), handle, direction, ALL);
+        self.write(
+            LIGHT,
+            Light::spot_angles.index(),
+            handle,
+            [angle, angle],
+            ALL,
+        );
+        handle
+    }
+
+    pub fn set_light_flags(&mut self, light: u32, flags: u16) {
+        self.write(LIGHT, Light::flags.index(), light, flags, ALL);
+    }
+
+    pub fn set_light_at(&mut self, light: u32, position_range: [f32; 4]) {
+        self.write(
+            LIGHT,
+            Light::position_range.index(),
+            light,
+            position_range,
+            ALL,
+        );
+    }
+
+    /// The light's row is freed, as the lighting writer frees it: its flags cleared, then the row.
+    pub fn free_light(&mut self, light: u32) {
+        self.set_light_flags(light, 0);
+        scene::free(&mut self.core.scene, LIGHT, light);
+    }
+
+    /// The frame's plan as far as the casters stage, with the light stage between batching and the casters (the
+    /// frame's order).
+    pub fn lit_run(&mut self) -> CastersOut {
+        self.prepare();
+        lights::run(&mut self.core.lights, &mut self.core.frame);
+        self.stage()
+    }
+
+    /// `begin`, `write`, `lit_run`.
+    pub fn lit_frame(&mut self, write: impl FnOnce(&mut Host)) -> CastersOut {
+        self.begin();
+        write(self);
+        self.lit_run()
+    }
+
+    /// The frame's local face lists: each face, its ranges, and its instances' stream entries.
+    pub fn local(&self) -> Vec<(LocalFace, Vec<LocalRange>, Vec<u32>)> {
+        let out = self.core.frame.casters.local;
+        // SAFETY: read after the plan that published it, before the next `frame_begin`.
+        let (faces, ranges, entries) =
+            unsafe { (out.faces.get(), out.ranges.get(), out.entries.get()) };
+        faces
+            .iter()
+            .map(|face| {
+                let r =
+                    &ranges[face.first_range as usize..(face.first_range + face.ranges) as usize];
+                let e =
+                    &entries[face.first_entry as usize..(face.first_entry + face.entries) as usize];
+                (*face, r.to_vec(), e.to_vec())
+            })
+            .collect()
     }
 
     /// `begin`, `write`, `run`.
