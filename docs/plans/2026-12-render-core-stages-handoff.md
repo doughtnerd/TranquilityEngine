@@ -9,12 +9,14 @@ Check the repository before you rely on anything here: a handoff is a claim.
   their calibrated estimate (ADR 0832): about 237 person-weeks remaining (219 to 281) plus 28 of reserve, estimates.
 - **The fix round after the proof is done.** `npm test`: 1,940 files, 19,472 tests, none failing. The browser suite:
   309 pass, 1 skipped, none flaky, 6.2 minutes. `npx tsc --noEmit` clean. All on `48f9ddb28`.
+- **Milestone SM1 (wave 1, the pilot) is done** and on local `master`: A1, B1 with layout revision 6, B22, seams T3
+  and T4, and the smoke spec (T7). Its checks and readings are in [the build log](2026-12-render-core-stages-log.md).
 - **Branch:** `claude/zen-neumann-0c5df7`. Local `master` is fast-forwarded to the branch after each round (check with
   `git log master -1`). **Nothing is pushed**, and the owner has not asked for a push or a pull request.
 - **In the product:** every `Graphics.renderCore` switch is off by default (ADR 0829).
 - **The build plan for what is next is written and reviewed:** [the plan](2026-12-render-core-stages.md),
   [the tree](2026-12-render-core-stages-tree.md), [the ground rules](2026-12-render-core-stages-ground-rules.md).
-  **No wave has started.**
+  **Wave 2 is next** (the log says what has been launched and merged since).
 
 ## Read, in this order
 
@@ -30,8 +32,9 @@ Check the repository before you rely on anything here: a handoff is a claim.
 
 ## The next step
 
-`run-milestone-build` on the plan, from **wave 1, the pilot**: A1, B1 with layout revision 6 declared whole (seam T1),
-and B22's page. Before launching:
+`run-milestone-build` on the plan, from **wave 2** (fourteen tasks; the plan's section 10 gives their files and the
+launch order). The log's "Seams T3, T4 and T7" entry lists what each wave 2 task must know (the choices the seams made,
+the exports rule). The steps below were wave 1's and are done:
 
 1. Start the build log, `docs/plans/2026-12-render-core-stages-log.md`, with the baseline above.
 2. Write the three briefs from the tree's rows and the ground rules; name each agent's model (Opus for A1 and B1,

@@ -102,11 +102,80 @@ pilot), B22 (Sonnet).
 Both R tasks came in at or under their raw days by the agents' own estimates, so nothing is recomputed. These are
 self-reports of two tasks with no integration yet: the R factor stays 1.3 until wave 2's merge says otherwise.
 
+## Seams T3, T4 and T7, and milestone SM1's exit (2026-12-25)
+
+- **T4 (`stages/t4-host-surface`, merge `44bc3ea1a`, Opus, about 1.5 human-days by its report; 16 minutes, 280k
+  tokens).** The handle pools and the results reader moved out of `CoreHost.ts` into `Handles.ts` and `Results.ts`,
+  behaviour unchanged; `ViewRequests.ts` (B16), `ImportSlots.ts` (B20) and `DrawableWriter.ts` (B2, with the two
+  small interfaces B12 and B8 fill: `DrawableTransforms`, `DrawablePalettes`) declared with stubs that throw "not
+  built until B<n>" and call nothing of the module. Checked after the merge: `tsc` clean, 116 tests of the host and
+  the guards pass.
+  - **Its choices:** at most 26 view requests a frame (they go back to back in the args block); slot 0 is never
+    handed out (it means "none"), cap 4096; handles are plain numbers in `render/core` (the branded ids of
+    `render/feature` would make a cycle).
+  - **For B16:** `plan_views` returns only a status, so the count of view rows written needs a place (the args block
+    or the plan's header): B16 decides and says so.
+  - **A flake it found at the base:** `coreCasterFeed`'s steady-frame test allocates in the test's own `frame` helper
+    under `--no-maglev` (`coreCasterFeed.test.ts:232`); not seen in the suite's default flags.
+- **T3 (`stages/t3-module-stubs`, merge `d6b6db0b4`, Opus, about 4 human-days by its report; 24 minutes, 289k
+  tokens).** The scene holds tables 14 to 18 (row tables 14 to 16 with handles; `rows_live_high[0]` is table 16);
+  `seam_texture_release` has a body that releases for real; stage modules `lod`, `occlusion`, `lights`, `skin`
+  with `reserve` and `run` in the frame's order (scene, cull, occlusion, lod, batch, lights, casters, skin, passes)
+  and their outputs `LodOut`, `OcclusionOut`, `LightsOut`, `SkinOut` behind a shared `Published<T>`;
+  `render-plan/src/{query,views}.rs`; `render-wasm/src/exports/{lists,lights,queries,packets,skin}.rs` (the worker
+  exports moved into `packets.rs`); the empty `render-shader` crate. Checked after the merge: wasm rebuilt and
+  committed (`7ced9282f`; 340,377 bytes raw, 111,936 brotli), `cargo test --workspace` 240 pass, the built module's
+  tests 37 of 37, `tsc` clean. `CoreCalls` names every export again.
+  - **Its choices:** LOD columns are views × rows indexed by drawable row; occlusion is a bitset per view, not a
+    visible list; lights are per-view offset lists with `[first, count]` per cluster; lights run before casters.
+  - **No new export was declared.** Section 5.1 names none beyond what the module has, and a new export changes
+    `abi.generated.ts`. So **each wave 2 task that needs an export asks for it in its report and the coordinator adds
+    it at the merge** (the list in `render-abi/src/exports.rs`, the generated file, the wasm), one task at a time.
+  - **Gaps it listed, with their owner:** no capacity field or export for the palette arena (B8, wave 4: goes into
+    layout revision 7, seam T10); no timer slot in `stage_us[6]` for the four new stages (revision 7); no count of
+    overlay rows filled, so tables 17 and 18 are not packed (the overlay's task in stage c1); a stale sentence in
+    `tables.rs` on the lights capacity (corrected with revision 7); fog values have no layout beyond
+    `FrameSettings` (B9 reports whether that suffices).
+- **T7, the smoke spec (`tests/e2e/render-core-lists.spec.ts`, the coordinator).** A game is played, its clock
+  stopped, its view captured with the lists off three times, on twice, off again; the change's median must be within
+  one and a half times the renderer against itself, by the proof's measure (`picture.mjs`). That the core ran is read
+  from the console (`coreGuard.mjs`). Cases: the 3D playground in the editor's Play; the exported 3D playground and
+  the exported Night City (`@slow`). **Night City is not played in the editor:** Play did not start within two
+  minutes there, so the plan's "Night City" case is the exported game. Readings on the fresh build:
+
+  | Case | Lists on against off | The renderer against itself |
+  |---|---|---|
+  | 3D playground, editor | 0.0845 levels, 0.206 % over 8 | 0.0917, 0.230 % |
+  | 3D playground, exported | 0.0427, 0.065 % | 0.0432, 0.064 % |
+  | Night City, exported | 0.6393, 1.692 % | 0.6677, 1.400 % |
+
+  **Fails when it should:** with the core's module blocked from loading, the case fails on "the render core never ran
+  for a renderer" (a temporary copy of the spec, removed).
+- **SM1's exit, on `7b69da189` with no agent running:**
+  - `npm run typecheck`: clean (the first build failed on the smoke spec's two untyped tool imports; declarations
+    added beside them, as `tools/audio-bench/meter.d.mts` does).
+  - `npm test`: 1,944 files; 19,484 pass, **1 failed once**: `WorldPartition.test.ts` "streams HLOD proxies and draws
+    them where cells aren't active" (`hlodLoaded`, `hlodDrawn`). It passes alone 3 of 3 and wave 1 touched none of
+    its code: seen once, watched.
+  - `npm run build`: passes.
+  - The browser suite: **308 pass, 1 skipped, 2 passed on their retry**: `codefiles.spec.ts:32` (a 2-second
+    wall-clock limit, 3.1 s under eight workers) and `tilemap.spec.ts:147` (a capture read as null before the level
+    drew). Both pass alone twice. Neither is in code wave 1 touched; both are first sightings.
+  - The smoke spec's two exported cases: pass (table above).
+- **Coordinator time on the seams was the pilot's real cost:** T3 and T4 took 5.5 human-days by the agents'
+  estimates, against the plan's allowance of coordinator hours. The plan's totals are unchanged (the seams are part
+  of the tasks they unblock), but SM4's gate should plan its contract work as tasks with their own rows.
+
 ## Lessons
 
 - **A new export is a single-writer edit.** Every wasm export is listed in `render-abi/src/exports.rs`, and the built
   module's test compares the list with the module. Declare a wave's exports with stub bodies before the wave.
 - **A declaration made ahead of its body needs the body's stub in the same wave,** or a test of the built module fails
   for a wave (B1's `seam_texture_release`).
+- **A declared export needs the generated file, so only the coordinator can add one.** Wave briefs say: name the
+  export, its arguments and class in the report; do not add it.
+- **A spec that imports a tool module needs its `.d.mts`** beside the module: the build's typecheck covers
+  `tests/e2e`, and `npx tsc --noEmit` alone does not. Run `npm run typecheck` after adding a spec.
+- **A heavy sample does not start in the editor's Play inside a spec's time:** use the exported game for Night City.
 - **A layout task finds what no task owns** (the scene holding its new tables). Ask every lead for "what no task
   owns" in its report.
