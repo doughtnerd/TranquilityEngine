@@ -130,3 +130,37 @@ describe("the Decals, Lines and Tilemaps render features use the render interfac
     }
   });
 });
+
+// Task A8: the Animation plugin's skinning feature (its folder only: the plugin's other features are other tasks'). Its
+// drawer is the engine's (`makeBuiltin("skinning")`), driven through the interface's `SkinHost`.
+describe("the skinning render feature uses the render interface only (ADR 0827 stage (a), A8)", () => {
+  const skinningDir = fileURLToPath(new URL("../../plugins/animation/runtime/features/skinning/", import.meta.url));
+  const factory = async () => (await import("../../plugins/animation/runtime/features/skinning/renderFeature")).createSkinningFeature;
+
+  it("no file of the skinning folder, tests included, imports Babylon or render/babylon", () => {
+    const files = sources(skinningDir);
+    expect(files.map(rel)).toContain("plugins/animation/runtime/features/skinning/renderFeature.ts");
+    expect(files.some((f) => /\.test\.ts$/.test(f))).toBe(true);
+    expect(files.flatMap((file) => backendImports(file).map((s) => `${rel(file)} -> ${s}`))).toEqual([]);
+  });
+
+  it("the skinning render feature reaches no backend through what it imports", () => {
+    const { found, reached } = walk([join(skinningDir, "renderFeature.ts")]);
+    expect(reached).toContain("engine/render/feature/index.ts");
+    expect(found).toEqual([]);
+  });
+
+  it("its factory is marked for the interface, and builds the feature from the skinning drawer and no other service", async () => {
+    const f = await factory();
+    expect(isRenderFeatureFactory(f)).toBe(true);
+    const asked: string[] = [];
+    const host = new Proxy({} as RenderHost, {
+      get(_target, key) {
+        if (key !== "makeBuiltin") throw new Error(`the skinning feature asked its host for ${String(key)}`);
+        return (builtin: string, options: { feature: (skin: never) => { dispose(): void } }) => (asked.push(builtin), options.feature({} as never));
+      },
+    });
+    (f as RenderFeatureFactory)(host).dispose();
+    expect(asked).toEqual(["skinning"]);
+  });
+});
