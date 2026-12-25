@@ -24,6 +24,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { drawBlends, drawTakesPart } from "./queues";
+import type { SlotContribution } from "../feature/slots";
 
 /** Godot's opaque prepass threshold (`depth_prepass_alpha`): pixels at or above it are solid enough for the scene depth. */
 export const DEPTH_PREPASS_ALPHA = 0.99;
@@ -51,9 +52,13 @@ export class MycoDepthPrepassAlphaPlugin extends MycoMaterialPlugin {
   }
 
   /** The same text in both languages. */
-  override getCustomCode(shaderType: string): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    return { CUSTOM_FRAGMENT_UPDATE_ALPHA: `#ifdef MYCO_PREPASS_ALPHA\nif (alpha < ${DEPTH_PREPASS_ALPHA}) { discard; }\n#endif\n` };
+  override slotContribution(): SlotContribution {
+    return {
+      owner: this.name,
+      slots: [
+        { slot: "fragment.alpha", wgsl: `#ifdef MYCO_PREPASS_ALPHA\nif (alpha < ${DEPTH_PREPASS_ALPHA}) { discard; }\n#endif\n` },
+      ],
+    };
   }
 }
 

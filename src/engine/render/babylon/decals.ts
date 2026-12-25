@@ -63,6 +63,7 @@ import { linearRgba } from "./linearColor";
 import { SharedLooks, type SharedLook } from "./sharedLooks";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import type { SlotContribution } from "../feature/slots";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
 import { surfaceOf } from "../surfaceRules";
 import { stampDrawRole, stampSurface } from "./queues";
@@ -201,36 +202,34 @@ const notDeclared = (type: string): string => `(?<!(?:varying|in)\\s+(?:(?:highp
 const UV_NAMES = "(?:vMainUV1|v[A-Z][A-Za-z0-9]*UV)";
 
 /**
- * The decal's shader code for Babylon's PBR shaders (see the file comment). Vertex: the box's world position and the
- * instance's inverse, UV and angle fade go to the fragment shader. Fragment: the surface is rebuilt at the start of
- * `main`, and every read of the box's position, normal and UV varyings reads the surface's instead.
+ * The decal's shader code for Babylon's PBR shaders (see the file comment), in one language, by where it goes. Vertex: the
+ * box's world position and the instance's inverse, UV and angle fade go to the fragment shader. Fragment: the surface is
+ * rebuilt at the start of `main`, and every read of the box's position, normal and UV varyings (`patches`: no slot is at
+ * those, they rewrite Babylon's own text) reads the surface's instead.
  */
-export function decalCode(shaderType: string, language: ShaderLanguage): { [point: string]: string } {
-  const wgsl = language === ShaderLanguage.WGSL;
-  if (shaderType === "vertex") {
-    return wgsl
+function decalParts(wgsl: boolean) {
+  const vertex = wgsl
       ? {
-          CUSTOM_VERTEX_DEFINITIONS: [
+          definitions: [
             `attribute ${ATTR.r0}: vec4f;`, `attribute ${ATTR.r1}: vec4f;`, `attribute ${ATTR.r2}: vec4f;`, `attribute ${ATTR.uv}: vec4f;`, `attribute ${ATTR.ang}: vec4f;`,
             "varying vMycoBox: vec3f;", "varying vMycoR0: vec4f;", "varying vMycoR1: vec4f;", "varying vMycoR2: vec4f;", "varying vMycoUvT: vec4f;", "varying vMycoAng: vec4f;",
           ].join("\n"),
-          CUSTOM_VERTEX_MAIN_END: [
+          end: [
             "vertexOutputs.vMycoBox = worldPos.xyz;",
             `vertexOutputs.vMycoR0 = vertexInputs.${ATTR.r0};`, `vertexOutputs.vMycoR1 = vertexInputs.${ATTR.r1};`, `vertexOutputs.vMycoR2 = vertexInputs.${ATTR.r2};`,
             `vertexOutputs.vMycoUvT = vertexInputs.${ATTR.uv};`, `vertexOutputs.vMycoAng = vertexInputs.${ATTR.ang};`,
           ].join("\n"),
         }
       : {
-          CUSTOM_VERTEX_DEFINITIONS: [
+          definitions: [
             `attribute vec4 ${ATTR.r0};`, `attribute vec4 ${ATTR.r1};`, `attribute vec4 ${ATTR.r2};`, `attribute vec4 ${ATTR.uv};`, `attribute vec4 ${ATTR.ang};`,
             "varying vec3 vMycoBox;", "varying vec4 vMycoR0;", "varying vec4 vMycoR1;", "varying vec4 vMycoR2;", "varying vec4 vMycoUvT;", "varying vec4 vMycoAng;",
           ].join("\n"),
-          CUSTOM_VERTEX_MAIN_END: [
+          end: [
             "vMycoBox = worldPos.xyz;",
             `vMycoR0 = ${ATTR.r0};`, `vMycoR1 = ${ATTR.r1};`, `vMycoR2 = ${ATTR.r2};`, `vMycoUvT = ${ATTR.uv};`, `vMycoAng = ${ATTR.ang};`,
           ].join("\n"),
         };
-  }
   // The edge fade (ADR 0775): 0 at the box's edge, full strength `band` in (as a fraction of the box), the line where it
   // reaches full strength wavering by value noise along the edge (in texture repeats), so stains end raggedly as real
   // ones do rather than along the box's straight edge. Full strength between half the band and the band.
@@ -251,8 +250,9 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
     ["#if defined(MYCO_DECAL_GRAPH) && !defined(MYCO_DECAL_DBUFFER) && !defined(MYCO_DECAL_MULTIPLY)", `finalColor = ${v4}(mycoDecalEmission * mycoDecalOpacity.w, finalColor.a);`, "#endif",
     "#ifdef MYCO_DECAL_MULTIPLY", `finalColor = ${v4}(mix(${v3}(1.0), finalColor.rgb, clamp(finalColor.a * mycoDecalFade, 0.0, 1.0)), 1.0);`, "#else", `finalColor = ${v4}(finalColor.rgb, finalColor.a * mycoDecalFade);`, "#endif"].join("\n");
   if (wgsl) {
-    return {
-      CUSTOM_FRAGMENT_DEFINITIONS: [
+    const fragment = {
+      top: null,
+      definitions: [
         "varying vMycoBox: vec3f;", "varying vMycoR0: vec4f;", "varying vMycoR1: vec4f;", "varying vMycoR2: vec4f;", "varying vMycoUvT: vec4f;", "varying vMycoAng: vec4f;",
         "var mycoDecalDepth: texture_2d<f32>;",
         "var mycoDecalDepthSampler: sampler;",
@@ -264,7 +264,7 @@ export function decalCode(shaderType: string, language: ShaderLanguage): { [poin
         "var<private> mycoDecalFade: f32 = 1.0;",
         ...edgeFns,
       ].join("\n"),
-      CUSTOM_FRAGMENT_MAIN_BEGIN: `{
+      begin: `{
   let mycoDims = vec2f(textureDimensions(mycoDecalDepth));
   let mycoPx = vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), mycoDims - 1.0));
   let mycoD = abs(textureLoad(mycoDecalDepth, mycoPx, 0).r);
@@ -292,24 +292,27 @@ ${dbufferSurface(true)}
   mycoDecalNormal = mycoN;
   mycoDecalUV = mycoUV;
 }`,
-      CUSTOM_FRAGMENT_UPDATE_ALPHA: "mycoDecalAlbedo = surfaceAlbedo;",
-      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: fade("vec4f", "vec3f"),
-      CUSTOM_FRAGMENT_MAIN_END: dbufferOutputs(true),
-      "!fragmentInputs\\.vPositionW\\b": "mycoDecalPos",
-      "!fragmentInputs\\.vNormalW\\b": "mycoDecalNormal",
-      [`!fragmentInputs\\.${UV_NAMES}\\b`]: "mycoDecalUV",
+      alpha: "mycoDecalAlbedo = surfaceAlbedo;",
+      beforeOutput: fade("vec4f", "vec3f"),
+      end: dbufferOutputs(true),
     };
+    const patches: [string, string][] = [
+      ["!fragmentInputs\\.vPositionW\\b", "mycoDecalPos"],
+      ["!fragmentInputs\\.vNormalW\\b", "mycoDecalNormal"],
+      [`!fragmentInputs\\.${UV_NAMES}\\b`, "mycoDecalUV"],
+    ];
+    return { vertex, fragment, patches };
   }
-  return {
+  const fragment = {
     // Before `precision highp float`, so with explicit precision; before every function that may read them.
-    CUSTOM_FRAGMENT_BEGIN: "highp vec3 mycoDecalPos;\nhighp vec3 mycoDecalNormal;\nhighp vec2 mycoDecalUV;\nhighp float mycoDecalFade;\nhighp vec3 mycoDecalAlbedo;",
-    CUSTOM_FRAGMENT_DEFINITIONS: [
+    top: "highp vec3 mycoDecalPos;\nhighp vec3 mycoDecalNormal;\nhighp vec2 mycoDecalUV;\nhighp float mycoDecalFade;\nhighp vec3 mycoDecalAlbedo;",
+    definitions: [
       "varying vec3 vMycoBox;", "varying vec4 vMycoR0;", "varying vec4 vMycoR1;", "varying vec4 vMycoR2;", "varying vec4 vMycoUvT;", "varying vec4 vMycoAng;",
       "uniform sampler2D mycoDecalDepth;",
       "uniform sampler2D mycoDecalSurface;",
       ...edgeFns,
     ].join("\n"),
-    CUSTOM_FRAGMENT_MAIN_BEGIN: `{
+    begin: `{
   mycoDecalFade = 1.0;
   float mycoD = abs(texture2D(mycoDecalDepth, gl_FragCoord.xy / mycoDecal.yz).r);
   vec3 mycoPv = (view * vec4(vMycoBox, 1.0)).xyz;
@@ -336,14 +339,19 @@ ${dbufferSurface(false)}
   mycoDecalNormal = mycoN;
   mycoDecalUV = mycoUV;
 }`,
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: "mycoDecalAlbedo = surfaceAlbedo;",
-    CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: fade("vec4", "vec3"),
-    CUSTOM_FRAGMENT_MAIN_END: dbufferOutputs(false),
-    [`!${notDeclared("vec3")}\\bvPositionW\\b`]: "mycoDecalPos",
-    [`!${notDeclared("vec3")}\\bvNormalW\\b`]: "mycoDecalNormal",
-    [`!${notDeclared("vec2")}\\b${UV_NAMES}\\b`]: "mycoDecalUV",
+    alpha: "mycoDecalAlbedo = surfaceAlbedo;",
+    beforeOutput: fade("vec4", "vec3"),
+    end: dbufferOutputs(false),
   };
+  const patches: [string, string][] = [
+    [`!${notDeclared("vec3")}\\bvPositionW\\b`, "mycoDecalPos"],
+    [`!${notDeclared("vec3")}\\bvNormalW\\b`, "mycoDecalNormal"],
+    [`!${notDeclared("vec2")}\\b${UV_NAMES}\\b`, "mycoDecalUV"],
+  ];
+  return { vertex, fragment, patches };
 }
+
+const PARTS = { wgsl: decalParts(true), glsl: decalParts(false) };
 
 /** @internal A decal on one (unshared) PBR material (see the file comment). */
 export class MycoDecalPlugin extends MycoMaterialPlugin {
@@ -394,10 +402,6 @@ export class MycoDecalPlugin extends MycoMaterialPlugin {
     attributes.push(ATTR.r0, ATTR.r1, ATTR.r2, ATTR.uv, ATTR.ang);
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push("mycoDecalDepth", "mycoDecalSurface");
-  }
-
   /**
    * ADR 0785 §6.2: in the DBuffer draw, each attachment's blend (`dbufferBlendParameters`), after Babylon set the
    * material's alpha mode on the first. The draw resets them when it ends (`decalBuffer.ts`).
@@ -414,10 +418,6 @@ export class MycoDecalPlugin extends MycoMaterialPlugin {
       state.setAlphaEquationParameters(Constants.GL_ALPHA_EQUATION_ADD, Constants.GL_ALPHA_EQUATION_ADD, i);
       state.setAlphaBlend(true, i);
     }
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return { ubo: [{ name: "mycoDecal", size: 4, type: "vec4" }, { name: "mycoDecalInvView", size: 16, type: "mat4" }], fragment: "" };
   }
 
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
@@ -442,8 +442,36 @@ export class MycoDecalPlugin extends MycoMaterialPlugin {
     if (stand) ubo.setTexture("mycoDecalSurface", stand);
   }
 
+  override slotContribution(): SlotContribution {
+    const { wgsl, glsl } = PARTS;
+    return {
+      owner: this.name,
+      uniforms: [
+        { name: "mycoDecal", type: "vec4f" },
+        { name: "mycoDecalInvView", type: "mat4x4f" },
+      ],
+      textures: [
+        { name: "mycoDecalDepth", dim: "2d" },
+        { name: "mycoDecalSurface", dim: "2d" },
+      ],
+      slots: [
+        { slot: "vertex.definitions", wgsl: wgsl.vertex.definitions, glsl: glsl.vertex.definitions },
+        { slot: "vertex.end", wgsl: wgsl.vertex.end, glsl: glsl.vertex.end },
+        { slot: "fragment.top", wgsl: wgsl.fragment.top, glsl: glsl.fragment.top },
+        { slot: "fragment.definitions", wgsl: wgsl.fragment.definitions, glsl: glsl.fragment.definitions },
+        { slot: "fragment.begin", wgsl: wgsl.fragment.begin, glsl: glsl.fragment.begin },
+        { slot: "fragment.alpha", wgsl: wgsl.fragment.alpha, glsl: glsl.fragment.alpha },
+        { slot: "fragment.beforeOutput", wgsl: wgsl.fragment.beforeOutput, glsl: glsl.fragment.beforeOutput },
+        { slot: "fragment.end", wgsl: wgsl.fragment.end, glsl: glsl.fragment.end },
+      ],
+    };
+  }
+
+  /** The contribution's entries, then the patches that make every read of the box's position, normal and UV read the surface's: they rewrite Babylon's own text, where no slot is. */
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    return decalCode(shaderType, shaderLanguage ?? ShaderLanguage.GLSL);
+    const slots = super.getCustomCode(shaderType, shaderLanguage);
+    if (shaderType !== "fragment") return slots;
+    return { ...slots, ...Object.fromEntries((shaderLanguage === ShaderLanguage.WGSL ? PARTS.wgsl : PARTS.glsl).patches) };
   }
 }
 
