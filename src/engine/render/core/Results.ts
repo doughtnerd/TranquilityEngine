@@ -1,22 +1,53 @@
 /**
  * What the core reports back to the host (ADR 0827; `api-and-models.md` sections 3.6 and 5.1): the results ring, the
- * error ring and the `Diagnostics` record, moved out of `CoreHost.ts` unchanged (seam T4 of the stages' plan). Task
- * B11 (the rings, the 28 frame stats, the diagnostics writers) works here; B17's two packet counters are read here.
+ * error ring, the `Diagnostics` record and the frame statistics the core answers (task B11). Internal to the render core:
+ * never part of the public API. Imports nothing of the renderer but the stats' types.
  *
- * **The results ring** is the feeds' to read ({@link Results.read}); several feeds may read the same records, since
- * they are acknowledged only at the next frame's start ({@link Results.acknowledge}). **The error ring** is read to
- * its head after every call that can put an error in it ({@link Results.readErrors}), and each kind of error (its
- * code) is warned of once. **`Diagnostics`** is read on demand into one object filled again by every call.
+ * **The results ring** is the feeds' to read ({@link Results.read}, raw; {@link Results.readDecoded}, the four records of
+ * layout revision 6 decoded); several feeds may read the same records, since they are acknowledged only at the next
+ * frame's start ({@link Results.acknowledge}). `ResultsRing.ts` walks all eight kinds (`rings.ts` does not know the four
+ * of revision 6). **The error ring** is read to its head after every call that can put an error in it
+ * ({@link Results.readErrors}), and each kind of error (its code) is warned of once. **`Diagnostics`** is read on demand
+ * into one object filled again by every call ({@link Results.diagnostics}): every field of the record.
  *
  * **The memory rule.** Every read takes the memory as it is (`CoreMemory.sync`, then `data`) after the call that gives
  * the address: no view is kept between calls.
  *
- * Internal to the render core: never part of the public API. Imports nothing of the renderer.
+ * ## The frame statistics ({@link Results.frameStats})
+ * `FrameStats` has 30 fields (the design's "28" counted before `passMs` and `coreSeamMs`). Each is below with its
+ * source. "The page's" is a stat the page measures around a call or knows from the device; the renderer writes it and
+ * `frameStats` leaves it. A stat the core answers is written only for a frame the core planned (a refused frame is the
+ * renderer's). "Late" stats are written when their record is in the ring and otherwise keep their last value.
+ *
+ * | Stat | Source |
+ * |---|---|
+ * | `cpuMs`, `frameMs` | the page's: its clock from frame start to submit, and since the previous frame |
+ * | `syncMs`, `syncParts` | the page's: the TypeScript column writes and asset uploads, and their longest parts |
+ * | `prepareMs` | the page's: its clock around `plan()` and the plugin hooks between the calls |
+ * | `passesMs`, `submitMs` | the page's: its clock around `execute()`'s encode and around submit and present |
+ * | `coreSeamMs` | the page's: its clock around each seam |
+ * | `backend` | the page's: the device it holds |
+ * | `gpuMs` | `FrameDone.gpuMicros` of the newest `FrameDone` in the ring, ms (late) |
+ * | `passMs` | `PassTime.passName`, `.micros` of the ring's records, summed by name, ms; set with `gpuMs`, as `passMs` is null where `gpuMs` is NaN. The names are the two the layout gives (`PASS_NAME_CASCADES_*`: `core / cascadesBefore`, `core / cascadesAfter`) and `core / pass <id>` for any other id |
+ * | `drawListsMs` | `PlanSummary.stageUs` of `Lists`, `Streams` and `Casters` (the plan's batching, sorting, instance streams and caster rows), ms |
+ * | `drawCalls`, `triangles` | `PlanSummary.drawCalls`, `.triangles` |
+ * | `pipelinesMade` | the count of `PipelineDone` records with `status` `STATUS_OK` in the ring this frame |
+ * | `clusterInstances`, `clusters`, `clusterTriangles` | `Counters` of kind `COUNTERS_KIND_CLUSTERS`, lanes 0 to 2 (late; `counterLanes.ts`) |
+ * | `sampledLights`, `lightGridIndices`, `lightPagesRequested`, `lightEnergy`, `lightReferenceFrames` | `Counters` of kind `COUNTERS_KIND_MANY_LIGHTS`, lanes 0 to 4 (lane 3 a float; late; `counterLanes.ts`) |
+ * | `lightCountersLate` | `PlanSummary.frame` less `Counters.frame` of that record |
+ * | `shadersMade` | **missing:** a count of shader modules the core created in the frame (`Diagnostics` has no `shaders_made`; `PipelineDone` is a pipeline, and `shadersMade` is shader programs). Left as the renderer wrote it |
+ * | `internalWidth`, `internalHeight`, `scale` | **missing here:** the first camera view's `width: u16`, `height: u16` and `scale` columns of the view table (table 7), which `ViewRequests` (B16) reads and `PlanCounts` does not carry. Left as the renderer wrote them |
+ * | `outputWidth`, `outputHeight` | **missing:** no field of the core's holds the output surface's size (`FrameSettings` and the view rows have the drawn size and a rectangle in fractions of the target). Left as the renderer wrote them |
+ *
+ * `counterLanes.ts` explains why the lanes are chosen there: the layout names no lane of `Counters.values`.
  */
 import type { MutableFrameStats } from "../frameStats";
 import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT } from "./abi";
 import type { CoreMemory } from "./CoreMemory";
+import { FrameStatsWriter } from "./FrameStatsWriter";
+import { ResultDecoder, type ResultSink } from "./ResultRecords";
 import { readRing, type RingVisitor } from "./rings";
+import { walkResults } from "./ResultsRing";
 
 /** The core's `Diagnostics` record. One object, filled again by every `diagnostics`. */
 export interface CoreDiagnostics {
@@ -25,13 +56,19 @@ export interface CoreDiagnostics {
   logOverflows: number;
   memoryBytes: number;
   growCount: number;
-  /** Live rows of each table, by the table's id. */
+  /** Live rows of each table, by the table's id (ids 0 to 15). */
   readonly rowsLive: Uint32Array;
+  /** Live rows of the tables whose id is 16 to 31, by id less 16. */
+  readonly rowsLiveHigh: Uint32Array;
   pipelinesPending: number;
   pipelinesDone: number;
   pipelinesFailed: number;
   resultsLost: number;
   errorsLost: number;
+  /** Worker packets the worker's `packet_apply` dropped whole (filled by task B17; 0 until then). */
+  packetsDropped: number;
+  /** Unread packets the page merged into the next one (filled by task B17; 0 until then). */
+  packetsMerged: number;
 }
 
 /**
@@ -39,11 +76,13 @@ export interface CoreDiagnostics {
  * named here so this module does not import the host. The host passes its summary object.
  */
 export interface PlanCounts {
+  /** The frame's number (the one `Counters.frame` is compared with). */
+  readonly frame: number;
   /** `frame_begin` was refused and the plan is empty. */
   readonly refused: boolean;
   readonly drawCalls: number;
   readonly triangles: number;
-  /** Microseconds of each stage of the plan. */
+  /** Microseconds of each stage of the plan: log, bounds, cull, lists, streams, casters. */
   readonly stageUs: Uint32Array;
 }
 
@@ -51,19 +90,56 @@ export interface PlanCounts {
 export class Results {
   /** The kinds of error (their codes) already warned of. */
   private readonly errorsSaid = new Set<number>();
-  private readonly report: CoreDiagnostics = { staleWrites: 0, createRefused: 0, logOverflows: 0, memoryBytes: 0, growCount: 0, rowsLive: new Uint32Array(16), pipelinesPending: 0, pipelinesDone: 0, pipelinesFailed: 0, resultsLost: 0, errorsLost: 0 };
+  private readonly report: CoreDiagnostics = {
+    staleWrites: 0,
+    createRefused: 0,
+    logOverflows: 0,
+    memoryBytes: 0,
+    growCount: 0,
+    rowsLive: new Uint32Array(DIAGNOSTICS.fields.rowsLive.lanes),
+    rowsLiveHigh: new Uint32Array(DIAGNOSTICS.fields.rowsLiveHigh.lanes),
+    pipelinesPending: 0,
+    pipelinesDone: 0,
+    pipelinesFailed: 0,
+    resultsLost: 0,
+    errorsLost: 0,
+    packetsDropped: 0,
+    packetsMerged: 0,
+  };
+  private readonly decoder = new ResultDecoder();
+  private readonly stats = new FrameStatsWriter();
+  /** The frame and the sink {@link Results.readDecoded} is handing records to (a visitor made once reads them). */
+  private sink: ResultSink | null = null;
+  private sinkFrame = 0;
 
   constructor(private readonly memory: CoreMemory) {}
 
   /**
    * The results ring's records the core produced and the host has not acknowledged, oldest first: pass times,
-   * pipelines done, frames done, counters (`rings.ts` says what `visit` is given). Returns how many there are.
-   * `diagnostics().resultsLost` counts the records the ring dropped to make room.
+   * pipelines done, frames done, counters, readbacks, assets ready, device lost and restored (`rings.ts` says what
+   * `visit` is given). Returns how many there are. `diagnostics().resultsLost` counts the records the ring dropped to
+   * make room. A kind this layout does not know ends the read (the ring carries no length to step over it).
    */
   read(visit: RingVisitor): number {
     const ring = this.memory.call.results_ptr() >>> 0;
     this.memory.sync();
-    return readRing(this.memory.data, ring, visit);
+    return walkResults(this.memory.data, ring, visit);
+  }
+
+  /**
+   * The same records as {@link read}, the four of layout revision 6 (`Readback`, `AssetReady`, `DeviceLost`,
+   * `DeviceRestored`) decoded and handed to `sink`: one object a kind, reused, valid during the call (see `ResultSink`).
+   * `frame` is the frame the reader is at: a readback more than 8 frames older is dropped. Returns how many records the
+   * ring holds, as {@link read} does. Allocates nothing.
+   */
+  readDecoded(sink: ResultSink, frame: number): number {
+    this.sink = sink;
+    this.sinkFrame = frame;
+    try {
+      return this.read(this.decode);
+    } finally {
+      this.sink = null;
+    }
   }
 
   /** What the feeds read of the last frame's results is done with: acknowledges every record in the ring now. */
@@ -71,7 +147,7 @@ export class Results {
     const memory = this.memory;
     const results = memory.call.results_ptr() >>> 0;
     memory.sync();
-    const read = readRing(memory.data, results, null);
+    const read = walkResults(memory.data, results, null);
     if (read) memory.call.results_ack(read);
   }
 
@@ -108,22 +184,26 @@ export class Results {
     out.pipelinesFailed = data.getUint32(at + f.pipelinesFailed.offset, true);
     out.resultsLost = data.getUint32(at + f.resultsLost.offset, true);
     out.errorsLost = data.getUint32(at + f.errorsLost.offset, true);
+    out.packetsDropped = data.getUint32(at + f.packetsDropped.offset, true);
+    out.packetsMerged = data.getUint32(at + f.packetsMerged.offset, true);
+    for (let i = 0; i < out.rowsLiveHigh.length; i++) out.rowsLiveHigh[i] = data.getUint32(at + f.rowsLiveHigh.offset + i * 4, true);
     return out;
   }
 
   /**
-   * Task B11: fills the frame statistics the core measures (`FrameStats`, ADR 0780: the 28 its acceptance names) from
-   * the results ring's records and the plan's summary, into `out`, which the renderer owns. It reads the records
-   * {@link read} gives, so it runs after `plan` and before the next frame's {@link acknowledge}; a stat the core does
-   * not measure is left as the renderer wrote it. Allocates nothing.
-   *
-   * Not built: throws until task B11 fills it, and calls nothing until then. B11 decides which fields it owns.
+   * Fills the frame statistics the core answers (the header's table says each one's source) into `out`, which the renderer
+   * owns, from the results ring's records and the plan's summary. After `plan`, and before the next frame's
+   * {@link acknowledge}: it reads the records the ring holds now. Call it for a frame the core drew; a refused plan leaves
+   * `out` alone, and so does every stat the table says is missing or the page's. Allocates nothing.
    */
   frameStats(out: MutableFrameStats, plan: PlanCounts): void {
-    void out;
-    void plan;
-    throw new Error("The render core's frame statistics are not built until B11 (api-and-models.md section 3.6).");
+    if (plan.refused) return;
+    const ring = this.memory.call.results_ptr() >>> 0;
+    this.memory.sync();
+    this.stats.write(out, plan, this.memory.data, ring);
   }
+
+  private readonly decode: RingVisitor = (opcode, data, at) => this.decoder.decode(opcode, data, at, this.sinkFrame, this.sink!);
 
   private readonly sayError: RingVisitor = (opcode, data, at) => {
     if (opcode !== ERROR.opcode) return;
