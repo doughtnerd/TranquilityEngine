@@ -107,6 +107,7 @@ describe("the drawable writer's columns and dirty groups", () => {
       [G.MATERIAL, () => d.setMaterials(a, 1, 1)],
       [G.PARAMS, () => d.setParams(a, 1, 1, 0, 0, 1)],
       [G.IDENTITY, () => d.setOwner(a, 2)],
+      [G.FLAGS, () => d.setOcclusion(a, 2, 7)], // layout revision 7: role and occluder are group FLAGS
     ];
     for (const [group, write] of cases) {
       write();
@@ -124,6 +125,7 @@ describe("the drawable writer's columns and dirty groups", () => {
     expect(bounds[0]).toBeLessThanOrEqual(19);
     expect(bounds[3]).toBeGreaterThanOrEqual(21);
     expect(t.owner[r]).toBe(2);
+    expect([t.occlusionRole[r], t.occluder[r]]).toEqual([2, 7]);
     host.plan();
   });
 
@@ -163,6 +165,7 @@ describe("stale and null handles", () => {
       () => d.setMaterials(a, 3, 3),
       () => d.setParams(a, 3, 9, 9, 9, 9),
       () => d.setOwner(a, 9),
+      () => d.setOcclusion(a, 1, 9),
       () => d.release(a),
     ];
     for (const write of stale) write();
@@ -173,6 +176,7 @@ describe("stale and null handles", () => {
     d.setMaterials(0, 3, 3);
     d.setParams(0, 1, 9, 9, 9, 9);
     d.setOwner(0, 9);
+    d.setOcclusion(0, 1, 9);
     d.release(0);
     expect(logged(host)).toEqual([]);
     const now = host.table(DRAWABLE);
