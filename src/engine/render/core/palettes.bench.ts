@@ -12,7 +12,9 @@
  *
  * **The arms**, each a line per joint count:
  *
- * - **one copy**: the whole block in one `Palettes.writePalette` (the crowd path: one run, one copy a frame).
+ * - **one copy**: the whole block in one `Palettes.writePalette` (the crowd path: one run, one copy a frame), from a
+ *   view of exactly its joints.
+ * - **one copy, of a longer view**: the same joints from a view that goes on past them: the element loop.
  * - **a copy a skeleton**: one call per skeleton of 64 joints, each a view of its skeleton's joints (single characters,
  *   as the skinning sync writes them: `SkinHost.writePalette` once a frame per palette that changed).
  * - **a copy a skeleton, padded**: the same from a plain array (the sync's identity-padded copy): the element loop.
@@ -64,8 +66,12 @@ test("the palette copy's cost, joints a frame against time", async () => {
       settings.frame++;
       expect(host.beginFrame(capacities, settings)).toBe(true);
       host.plan();
+      // A view of exactly the run's joints: `writePalette` copies a Float32Array in one `set` only when it is the whole
+      // source (a longer view, or a start past 0, is copied a float at a time, which allocates nothing).
+      const run = block.subarray(0, joints * PALETTE_JOINT_FLOATS);
       const arms: [string, () => void][] = [
-        ["one copy", () => void host.palettes.writePalette(whole, block, 0, joints)],
+        ["one copy", () => void host.palettes.writePalette(whole, run, 0, joints)],
+        ["one copy, of a longer view", () => void host.palettes.writePalette(whole, block, 0, joints)],
         ["a copy a skeleton", () => { for (let i = 0; i < skeletons; i++) host.palettes.writePalette(runs[i]!, views[i]!, 0, SKELETON); }],
         ["a copy a skeleton, padded", () => { for (let i = 0; i < skeletons; i++) host.palettes.writePalette(runs[i]!, padded, 0, SKELETON); }],
       ];
