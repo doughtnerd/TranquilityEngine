@@ -537,6 +537,11 @@ pub fn counts(state: &SceneState) -> SceneCounts {
 /// Makes the row table at `slot` hold handles and written rows for the rows its store has.
 fn reserve_row_table(state: &mut SceneState, slot: usize, log_rows: Option<u32>) -> Status {
     let rows = state.stores[ROW_TABLE_IDS[slot] as usize - 1].rows();
+    // the worker packet's merge holds a place for each row of the largest row table (task B17)
+    let status = packet::reserve(state);
+    if !status.is_ok() {
+        return status;
+    }
     let told = state.log_rows;
     let row_table = &mut state.rows[slot];
     let status = row_table.handles.reserve(rows);
@@ -606,10 +611,6 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
                 return status;
             }
         }
-    }
-    let status = packet::reserve(state);
-    if !status.is_ok() {
-        return status;
     }
     state.log_asked = c.log_rows;
     Status::Ok
@@ -897,11 +898,7 @@ pub fn reserve_rows(state: &mut SceneState, table: u32, rows: u32) -> Status {
         Err(status) => return status,
     }
     if let Some(slot) = row_slot(table) {
-        let status = reserve_row_table(state, slot, None);
-        if !status.is_ok() {
-            return status;
-        }
-        return packet::reserve(state);
+        return reserve_row_table(state, slot, None);
     }
     Status::Ok
 }

@@ -159,7 +159,12 @@ enum Part {
 /// The columns of a section of rows of table `table` (0-based) with dirty mask `mask`, as `pack` writes it.
 #[inline]
 fn run_columns(table: usize, mask: u8) -> u32 {
-    (1 << GEN) | if mask == 0 { 0 } else { columns_of(table, mask) }
+    (1 << GEN)
+        | if mask == 0 {
+            0
+        } else {
+            columns_of(table, mask)
+        }
 }
 
 /// What a packet of `count` sections, its structure checked, carries of row table `table` (0-based); its sections
@@ -241,7 +246,10 @@ fn clear(bytes: &[u8], runs: &Runs, reserved: usize, places: &mut [u32]) {
 #[inline]
 fn entry(bytes: &[u8], runs: &Runs, place: u32) -> (u8, u16) {
     let run = &runs.list[(place >> INDEX_BITS) as usize];
-    (run.mask, run.generation(bytes, (place & INDEX_MASK) as usize))
+    (
+        run.mask,
+        run.generation(bytes, (place & INDEX_MASK) as usize),
+    )
 }
 
 /// The mask of a row both packets name: one object written in both keeps both masks; anything else is the newer
@@ -337,7 +345,12 @@ fn merge_rows(
         section.fill(0);
         let start = starts[mask] as usize;
         let indices = &mut section[SECTION..SECTION + 4 * rows];
-        for (index, &row) in indices.as_chunks_mut::<4>().0.iter_mut().zip(&sorted[start..]) {
+        for (index, &row) in indices
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(&sorted[start..])
+        {
             *index = row.to_le_bytes();
         }
         section[SECTION + 4 * rows..SECTION + 5 * rows].fill(mask as u8);
@@ -439,7 +452,7 @@ fn merge_whole(
     // out when it was packed, so they are zero there (no state, generation 0)
     let mut bases = [0usize; 32];
     let (mut from, mut to) = (at + SECTION, begin + SECTION);
-    for column in 0..store.columns() {
+    for (column, base) in bases.iter_mut().enumerate().take(store.columns()) {
         if columns & (1 << column) == 0 {
             continue;
         }
@@ -447,7 +460,7 @@ fn merge_whole(
         let (kept, padded) = (older_rows * stride, pad4(rows * stride));
         out.bytes[to..to + kept].copy_from_slice(&older[from..from + kept]);
         out.bytes[to + kept..to + padded].fill(0);
-        bases[column] = to;
+        *base = to;
         from += pad4(older_rows * stride);
         to += padded;
     }
@@ -459,7 +472,7 @@ fn merge_whole(
             out.bytes[bases[DIRTY] + run.row(newer, i)] = state;
         }
         let mut cursor = run.columns_at();
-        for column in GEN..store.columns() {
+        for (column, &base) in bases.iter().enumerate().take(store.columns()).skip(GEN) {
             if run.column_mask & (1 << column) == 0 {
                 continue;
             }
@@ -467,7 +480,7 @@ fn merge_whole(
             for i in 0..run.rows {
                 let row = run.row(newer, i);
                 let value = &newer[cursor + i * stride..cursor + (i + 1) * stride];
-                let into = bases[column] + row * stride;
+                let into = base + row * stride;
                 out.bytes[into..into + stride].copy_from_slice(value);
             }
             cursor += pad4(run.rows * stride);

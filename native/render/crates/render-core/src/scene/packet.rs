@@ -121,7 +121,8 @@ pub fn counts(state: &SceneState) -> PacketCounts {
 }
 
 /// Sizes the merge's scratch for the rows the row tables hold (12 bytes a row of the largest one). Called by the
-/// scene's own `reserve` and `reserve_rows`, after the tables grew: the only place the packet allocates.
+/// scene each time a row table's block may have grown (`reserve_row_table`, from `frame_begin` and `scene_reserve`),
+/// so a table that grew before a refusal has its scratch too: the only place the packet allocates.
 pub(super) fn reserve(state: &mut SceneState) -> Status {
     let rows = ROW_TABLE_IDS
         .iter()
