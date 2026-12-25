@@ -359,6 +359,15 @@ Wave 1 measures, and the log records:
   est.). `batch_writes` and `batch_written` go to B7 (the upload of dirty ranges is its); `local_casters` to C17
   (SM4: the group that draws them). **11 days (est.) more in SM3.** Also for SM4's plan: nothing calls the palette
   arena B8 built (skinned drawables have no core rows until a core pass draws them: C7a's casters).
+- **G7, found by the browser check of C2 (2026-12-25): the core's lists run only in a World with an LOD group.**
+  `VisibilityService` is made for a World that has an `engine.LODGroup` (`neededBy`); without it
+  `viewVisibility.apply` returns before the features' `prepareViews`, so the mesh feature records no view and offers
+  no batch feed, and the core plans a frame nothing draws from. A game with no LOD group (the 3D playground) draws on
+  the TypeScript path with every switch on: no regression, and no gain. SM3's gate is not touched (B14's rows are
+  Night City and the tech demo, which have LOD groups). **It must be closed before Babylon's lists retire** (stage
+  (c)): per-view visibility in every World while `extraction` is on, with its cost for a World that needs no LOD
+  measured first. **For SM4's plan; no task added to SM3.** In SM3: B7 corrects the host's warning for such a World
+  (it says "its feed is not built (task P5)"), and the smoke spec gets a case that shows the lists ran (wave 6).
 - **The I-class tasks are where the proof overran** (3.4 and 3.75 times). In SM1 to SM3 they are B7, B20 and, beside
   them, C1 and C2. Each gets a coordinator read of its diff before merge, and B7 and C2 are candidates for the
   strongest model as lead (the tree).

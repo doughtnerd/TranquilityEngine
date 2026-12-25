@@ -41,6 +41,9 @@ As [the wave 4 page](2026-12-render-core-stages-wave4.md)'s first section (which
   alone (B10): with `extraction` alone every hit is a box hit and the TypeScript picker answers. **C8.**
 - **The palette arena is built and not called** (B8): for milestone SM4, not this wave.
 - **The group call** (C2): see the log's C2 entry for the loss path C8 and C13 read.
+- **A World with no LOD group runs none of the core's lists** (gap G7, plan §12): no `VisibilityService`, so the mesh
+  feature's `prepareViews` is never called. Test and reason about lists with a World that has an `engine.LODGroup`.
+- **Seam T13 is merged:** the log's T13 entry has the calls (`reserve`, `alloc`, `markWritten`, `requestStages`).
 
 ## T13, the seam before the wave: the page's handles for the light and LOD group tables (Opus)
 
@@ -85,6 +88,9 @@ origin-relative transforms.
   `coreBatchFeed.test.ts`); writes are proportional to changes (a still scene uploads nothing after the first frame);
   a forced growth keeps the picture (the feed's buffers re-pointed: a test). The browser run is the coordinator's:
   say which specs to run with the switch forced on.
+- **Also yours (gap G7):** with `extraction` on in a World that has no visibility service, the host warns "its feed is
+  not built (task P5)", which is false. Say once, in its own words, that this World lists nothing in the core because
+  it has no LOD group; change nothing else about such a World.
 - **Checks:** the Rust set and the TypeScript set, with `npx vitest run src/engine/render/core
   src/engine/render/babylon/core src/engine/render/babylon/meshes src/engine/render/babylon/meshBatches
   src/engine/render/babylon/batchOracle src/engine/tests/renderCore`.
@@ -179,6 +185,9 @@ Branch `stages/c13-device-state`. Record 0833, accepted: read its Decision, all 
   `"unavailable"`; with no surface it reads `"ready"`; previews do not change it; no renderer type in it. **`"lost"`
   then `"ready"` cannot be shown on Babylon today** (the rules): show it on the core host's owner (C1's
   `DeviceOwner`), and say what is not shown.
+- **Also yours:** the owner counts its devices' failures (`DeviceProvider.failures`, C2). Nothing reads the count.
+  Say in your report where it should be read (the record's state, the host's diagnostics, or nowhere) and why; add no
+  public member the record does not name.
 
 ## C19: revision 7 in the generator's tests, and `layouts.md` (Opus)
 
