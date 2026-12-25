@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { allocationsIn } from "../../tests/allocationProfile";
 import { CAPACITIES, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_OK } from "./abi";
 import { CoreHost } from "./CoreHost";
-import type { CoreMemory } from "./CoreMemory";
+import type { CoreCalls, CoreMemory } from "./CoreMemory";
 import type { CoreFeed } from "./feeds";
 import { IMPORT_SLOTS_DEFAULT, IMPORT_SLOTS_MIN, ImportSlots } from "./ImportSlots";
 
@@ -203,7 +203,7 @@ describe("the import slots on the core (task B20's acceptance)", () => {
       detach() {},
     };
     host = await CoreHost.create([feed]);
-    const call = host.memory.call, memory = host.memory;
+    const memory = host.memory, call = memory.call as { -readonly [K in keyof CoreCalls]: CoreCalls[K] };
     // Plain wrappers, not spies: a spy keeps every call's arguments, an allocation a frame of its own.
     const original = { seam_texture_import: call.seam_texture_import, seam_texture_release: call.seam_texture_release, frame_begin: call.frame_begin };
     restore = () => Object.assign(call, original);
