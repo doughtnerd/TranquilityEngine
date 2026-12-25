@@ -60,7 +60,6 @@ import {
   BATCH_FLAGS,
   CASCADE_FLAGS,
   CASCADE_VIEW,
-  IMPORT_SLOT_ALPHA_FIRST,
   PASS,
   PASS_FLAGS,
   PASS_KIND_CASCADE,
@@ -86,6 +85,12 @@ import { seamTimeOf, type CascadeFrame, type SeamTime, type ShadowRequest } from
 import { shadowedSides } from "./shadowCulling";
 import { runSeam, sharedDeviceOf, type SeamHost } from "./sharedDevice";
 
+/**
+ * The first import slot of the textures material rows name: id `n` is in slot `IMPORT_SLOT_ALPHA_FIRST + n - 1`. Layout
+ * revision 6 took the constant out of the boundary (`api-and-models.md` section 4.5); task B20 gives each texture its
+ * own slot and removes this.
+ */
+const IMPORT_SLOT_ALPHA_FIRST = 64;
 /** The import slot the cascade map is in (the slots below `IMPORT_SLOT_ALPHA_FIRST` are for maps). */
 const MAP_SLOT = 0;
 /** Every layer a node can be on, and the editor's: a cascade pass culls by none. */

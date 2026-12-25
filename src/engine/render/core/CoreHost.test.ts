@@ -322,7 +322,7 @@ describe("the mesh writer", () => {
     expect([s.indexStart[row(submeshes[1]!)], s.indexCount[row(submeshes[1]!)], s.materialSlot[row(submeshes[1]!)]]).toEqual([30, 6, 1]);
     const mat = host.memory.views(MATERIAL);
     const first = row(materials[0]!);
-    expect([mat.surface[first], mat.flags[first], mat.version[first], mat.alphaTexture[first]]).toEqual([1, 0b1001, 7, 3]);
+    expect([mat.surface[first], mat.flags[first], mat.version[first], mat.alphaSlot[first]]).toEqual([1, 0b1001, 7, 3]);
     expect(mat.alphaCutoff[first]).toBeCloseTo(0.4);
     expect([...mat.alphaUv.subarray(first * 4, first * 4 + 4)]).toEqual([2, 2, 0.5, 0.25]);
     const b = host.memory.views(BATCH);

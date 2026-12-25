@@ -280,7 +280,7 @@ describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
     frame();
     frame();
     const batchOf = (r: MeshRenderer) => levelsOf(rowsOf(r)[0]!)[0]!;
-    const named = (r: MeshRenderer) => host.table(MATERIAL).alphaTexture[host.table(BATCH).material[batchOf(r)]!];
+    const named = (r: MeshRenderer) => host.table(MATERIAL).alphaSlot[host.table(BATCH).material[batchOf(r)]!];
     // A material made a cutout with an alpha texture, as its mapping module stamps it (`queues.ts`).
     const cut = (r: MeshRenderer, texture: object | null) => {
       const m = rows.batchKey(batchOf(r))!.material as { getAlphaTestTexture(): unknown };

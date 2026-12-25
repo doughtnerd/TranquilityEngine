@@ -565,7 +565,7 @@ fn the_scene_holds_every_table_at_the_capacity_the_frame_asked_for() {
         casters: 44,
         arena_bytes: 0,
         log_rows: 16,
-        reserved: [0; 2],
+        ..Capacities::default()
     };
     assert_eq!(begin(&mut core, &capacities, 1), Status::Ok);
     // by table id: the row tables and the record tables by their own counts, the lists by R44

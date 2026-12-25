@@ -75,7 +75,7 @@ fn plan_allocates_nothing_and_a_frame_at_the_same_capacities_does_not_either() {
         casters: 8192,
         arena_bytes: 256 * 1024,
         log_rows: 4096,
-        reserved: [0; 2],
+        ..Capacities::default()
     };
     let settings = FrameSettings {
         frame: 1,
