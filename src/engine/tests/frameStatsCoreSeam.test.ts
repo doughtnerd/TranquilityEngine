@@ -1,7 +1,7 @@
 // ADR 0831: `Graphics.frameStats.coreSeamMs` is the CPU time on the page thread of the render core's seams in the frame
-// (with `Graphics.renderCore.cascades` on, the core draws casters into Babylon's cascaded shadow map at two seams around
-// Babylon's shadow task, `coreCascades.ts`), summed over the frame's seams; 0 in a frame with no seam and with the switch
-// off. A game renderer made by `BabylonRenderer.create`, its engine a NullEngine from the engine factory; the cascade
+// (with `Graphics.renderCore.cascades` on, the core draws casters into Babylon's cascaded shadow map in one group call
+// before Babylon's shadow task, `coreCascades.ts` and `coreDepthGroup.ts`, task C2), summed over the frame's hand-overs;
+// 0 in a frame with no hand-over and with the switch off. A game renderer made by `BabylonRenderer.create`, its engine a NullEngine from the engine factory; the cascade
 // feed is the one the renderer's frame graph calls (`CoreCascades`), between a host of the test's own that answers every
 // seam Ok and that engine, which the test says shares its device with the core. The clock is the product's own
 // (`performance.now`), stepped 1 ms a read so the times are exact.
@@ -49,9 +49,9 @@ describe("Graphics.frameStats.coreSeamMs (ADR 0831)", () => {
   };
 
   /**
-   * The cascade feed on the renderer's engine, one cascade whose still casters are drawn again: a frame has a still pass
-   * (pass row 1) and a moving pass (2). `frame(mover)` runs the feed's part of a frame, then its two seams as the frame
-   * graph runs them: seam 0 always, seam 1 only when the core listed a mover.
+   * The cascade feed on the renderer's engine, one cascade drawn whole (pass row 1). `frame(mover)` runs the feed's part
+   * of a frame, then its one hand-over as the frame graph's group task runs it (task C2: `execute_group` in place of
+   * the proof's two seams).
    */
   const feed = async () => {
     const babylon = engines[0]!;
@@ -59,7 +59,7 @@ describe("Graphics.frameStats.coreSeamMs (ADR 0831)", () => {
     const map = { depthStencilTexture: { _hardwareTexture: { underlyingResource: { format: "depth32float" } } } };
     const identity = Matrix.Identity(), projection = { m: [1] }, light = { getDepthMinZ: () => 0, getDepthMaxZ: () => 100 };
     const generator = { bias: 0, depthClamp: false, filter: 0, _cachedDirection: { x: 0, y: -1, z: 0 }, getShadowMap: () => map, getCascadeTransformMatrix: () => identity, getCascadeProjectionMatrix: () => projection, getLight: () => light };
-    const decisions = ["still"];
+    const decisions = ["all"];
     const frame = { generator, cache: { decide: () => decisions, coreDrew() {}, redraw() {}, coreMovers: [] as number[] }, decisions, size: null, view: null, clustered: false };
     const meshRows = { drawables: 4, fading: 0, batchCount: 1, settled: true, textureCount: 0, textureVersion: 0, geometryVersion: 0, geometryRows: () => [], alphaTexture: () => null, batchKey: () => null };
     const target = { frame: frame as never, request: { drawn: true, mapSize: 1024, normalBias: 0, kernel: "low" } as never, camera: {} as never };
@@ -72,7 +72,7 @@ describe("Graphics.frameStats.coreSeamMs (ADR 0831)", () => {
       textureSlot: () => 1, // the cascade map's import slot
       table: () => table,
       importSeamTexture: () => STATUS_OK,
-      executeSeam: () => STATUS_OK,
+      executeGroup: () => ({ status: STATUS_OK, done: Uint32Array.of(1), ms: 0 }), // the one row done
       batchRanges: () => ranges,
       instanceStreams: () => ({ columns: { instWorld: new Float32Array(16) } }),
     };
@@ -108,16 +108,16 @@ describe("Graphics.frameStats.coreSeamMs (ADR 0831)", () => {
     expect(Graphics.frameStats.coreSeamMs).toBe(0);
   });
 
-  it("times each seam that ran, from its decision to the frame handed back, and sums the frame's seams", async () => {
+  it("times the hand-over that ran, from its decision to the frame handed back, one a frame", async () => {
     Graphics.renderCore.cascades = true;
     const run = await feed();
     stepClock();
-    expect(run(false)).toBe(true); // seam 0 alone (no mover: seam 1 is not run)
+    expect(run(false)).toBe(true);
     renderer.render(World.require());
     expect(Graphics.frameStats.coreSeamMs).toBe(1);
-    expect(run(true)).toBe(true); // both seams
+    expect(run(true)).toBe(true); // a mover: still one hand-over (the group draws it)
     renderer.render(World.require());
-    expect(Graphics.frameStats.coreSeamMs).toBe(2);
+    expect(Graphics.frameStats.coreSeamMs).toBe(1);
     renderer.render(World.require()); // one frame's time, not a running total
     expect(Graphics.frameStats.coreSeamMs).toBe(0);
   });
