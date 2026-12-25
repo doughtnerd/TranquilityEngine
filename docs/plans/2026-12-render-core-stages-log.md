@@ -389,6 +389,35 @@ rules, the checks, the report). Local `master` is at `39b1112c4` (SM1).
 - **Queued:** B13 (Sonnet) and C14 (Opus) as Rust places free; A5, A6, A7 (Sonnet) and A8 (Opus) after T11 merges.
 - **The three material lists were checked against the wave's other owners:** all 43 files are under `render/babylon/`; none is B2's, C1's, T11's or T12's.
 
+### T11, T12, A12, A13, A14, C1, C5, B2 and C18 merged (2026-12-25)
+
+Human-days are each agent's own figure for what a person would have taken.
+
+- **T11 (seam, Opus, 1.5 days).** One drawable id space: `BabylonDrawables.create`/`adopt` return `drawableOf(mesh)`, and the host's own table only finds its column rows (two typed-array reads, no hash). `RenderFeatureSet.dispose` disposes its host. `RenderFeatureRegistration.builtins` names the built-in drawers a feature makes; they load beside the factory, and `makeBuiltin` of an undeclared key throws. Shown failing on the base (8 tests).
+  - **Coordinator after it:** `runtimeContext.ts` passes `builtins` through; `handleRows.ts` wrapped its generation at 256, so a kept id could name a later mesh: a row whose generations run out is now retired, with a test (600 reuses of one row, no id twice).
+- **T12 (seam, Sonnet, 2 days).** `RenderSurface.reserveObjects` with four loader call sites; the renderer fills the frame stats from the core only on a frame it drew and the core planned (frame numbers match); `createFrameStats()` is in fast mode again (its three observed members share one accessor pair); `rings.ts` reads all eight result kinds, `ResultsRing.ts` and the test-only `resultStride` are gone.
+  - **Coordinator after it:** `SceneManager` passes the World to `loadModel` and to `openPartition` (which hands it to the cell loader), so model and cell reserves run in a game.
+  - **Not verified in Vitest:** a drawn frame carrying the core's counts (NullEngine builds no frame graph). The browser run checks it.
+- **A12, A13, A14 (Sonnet, 2 + 1.5 + 3 days against 9 planned).** 34 of the 43 material plugin files give their shader code as slot contributions. Each list has an acceptance test recorded from the unmoved source (A12 and A14 also hash the text Babylon composes, in both languages); I changed one character of a moved plugin and A12's failed in two cases.
+  - **Not moved (no shader code):** `clusterVertexPull`, `crowdVertexPull`, `shadowBudget`, `drawStamps`, `materialClone`; `mycoMaterialPlugin` (the base).
+  - **Not moved (no slot for it):** `mipBias` and `babylonShaderFixes` (regex rewrites of Babylon's own text), `lights2DMaterial` (reads a sprite graph's locals).
+  - **Partly moved, the rest on `getCustomCode`:** regex patches in `decals`, `decalSurface`, `parallax`; lighting code that reads what no slot gives in `areaLightShapes` (light position, axes, shape, LTC table), `contactShadowMaterial` (shadow maps, light matrices), `planarReceiver` (eye position), `hairMaterial` (environment sampling).
+  - **What the slot table and the base class lack, joined from the three reports (input to stage d):** a "rewrite Babylon's statement" kind (dies with Babylon's shaders); context names for a light's position, axes and shape, shadow maps and matrices, the eye position, environment sampling, `uv`, ambient, and a graph's own locals; more than 8 floats of per-pixel `params` (hair needs about 14); array uniforms and per-language uniform lists; vertex attributes; an "inert while off" flag (hair, cutout); `prepareDefines` and per-frame binds (no neutral form, as A11 said). The base class asks for `slotContribution()` at every `getCustomCode`/`getUniforms`/`getSamplers` call: plugins that build code cache it themselves.
+- **C1 (Opus, 3 days against 4).** `core/gpu/DeviceOwner.ts` makes the adapter and device, owns the loss path (replacement at 0, 1 and 5 s, then "unavailable"; `generation` steps; restore steps run in the order added) and names no Babylon type; Babylon is its guest through the existing patch, unchanged. A destroy the owner did not make is a loss, no longer a disposal. Shown failing without the change (3 and 4 tests).
+  - **Coordinator after it:** its browser spec is placed as `tests/e2e/render-core-device.spec.ts` (typechecks; first run at the milestone's end).
+  - **For C2:** widen `sharedDeviceOf` to `DeviceProvider` to reach `addRestoreStep`, and update the two fakes.
+- **C5 (Opus, 4 days against 5).** `render-shader`: the composer (includes read once, defines select lines, a line map, slot names checked against a Rust copy of `slots.ts` that a test keeps in step) and the shader pack (`MYCOSHPK`, stamped with `ABI_VERSION` and the slot table's hash, read in place). 45 tests; the spike's 23 files compose.
+  - **Coordinator after it:** `npm run build:shaders`; `shaders.pack` ignored; **naga as a test dependency** (the fork's, through `[patch.crates-io]`; never in the module) with `tests/naga.rs`: 21 files parse and validate, `bad-type` is refused by naga, `bad-syntax` by the composer.
+  - **Open:** no TypeScript computes the slot table's hash yet; `render-core/passes/shader.rs` keeps its own `#ifdef` resolver until C4a.
+- **B2 (Opus, 3 days against 5).** `DrawableWriter` is built over the tables; `coreMeshRows.ts` writes every drawable through `host.drawables`; the two T5 seams are `DrawableTransforms` (B12) and `DrawablePalettes` (B8) in `core/DrawableParts.ts`. An oracle test holds every column of the five tables equal to a dump taken at the base. `hostSurface.test.ts`'s "unbuilt" case is removed: every method is built.
+  - **Changed from seam T4:** `setPalette(handle, owner, skinned)`, not a skin number.
+  - **Left:** nothing calls `setMaterials` yet; import slots stay in `coreCascades` (the slot needs the device); three casts between `FeatureView` and the batch code's views (the fix is `coreViewRows.record` and `meshBatches.setViews` accepting `FeatureView`).
+- **C18 (Opus, 4 days as planned).** `render-core/src/casters/local.rs`: per listed light and face, the ten reach planes in f64, vis-cull's SIMD query, the still/moving split and the clustered instances left out, branchless compaction, budgets counted. 13 tests and vectors from the TypeScript (12 cases, over 1,000 instances, every face list equal); 10 of 13 fail with the stage forced off.
+  - **For revision 7:** `frame_flags::LOCAL_CASTERS`; `light_flags` `SHADOW_SPLIT`, `SHADOW_CLUSTERS`, `SHADOW_LEFT`; `Light.shadow_caster_budget`; export `local_casters(out_ptr)`; pass kinds 3 and 4.
+  - **Found, no owner:** in `meshBatches.expand`, `coreClaimed` also applies to `beginReach` faces, so local maps may drop held batches' casters. Not reproduced: to check before `casterFeed` is on by default.
+- **Checks after these merges** (agents still running, so no timing weight): `cargo test --workspace` 369 pass; the module rebuilt, **522,440 bytes raw, 167,010 brotli**; module tests 37 of 37; `tsc` and `tsc -p tsconfig.node.json` clean; render, scene and guard Vitest files 321 files, 2,667 tests pass (after the rebuild fixed the source hash); the casters vectors check passes.
+- **Launched meanwhile:** B13 (Sonnet) and C14 (Opus) from `673df4d1e`; A5, A6, A7 (Sonnet) and A8 (Opus) from `b5a24d993`, with T11's pattern for built-in drawers in their briefs.
+
 ## Lessons
 
 - **A new export is a single-writer edit.** Every wasm export is listed in `render-abi/src/exports.rs`, and the built
@@ -412,3 +441,6 @@ rules, the checks, the report). Local `master` is at `39b1112c4` (SM1).
   for 6 planned, and B11 found a real defect in the ring reader.
 - **A fake of an interface is a caller of it.** Two tests with hand-written fakes (a surface, a core host) broke at wave end because the agents ran only their own files. A brief that renames or grows an interface says: grep `src/**/*.test.ts` for fakes of it and run those files.
 - **`cargo fmt --all` reformats files no task touched** (and so changes the source hash): format only the files edited.
+- **A staged rename blocks an unrelated merge** ("local changes would be overwritten"): commit coordinator follow-ups before the next merge.
+- **Agents sign with their own model's trailer** whatever the brief says; that is accurate, so briefs no longer give a trailer.
+- **Every agent's worktree started on a stale commit** this wave; "branch from the base named here" in the brief caught it each time.
