@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CROSSING, sidewalkLanes, lanesText } from "../../samples/nightcity/tools/lanes.mjs";
 import { DISTRICT_SIZE, FACADE_SETS, WORLD_PARTITION, districts, worldArgs, worldStations } from "../../samples/nightcity/tools/world.mjs";
@@ -44,7 +44,7 @@ test("--world takes a size and an output folder", () => {
   assert.equal(worldArgs(["node", "generate.mjs"]), null);
   assert.equal(worldArgs(["--world", "6"]).size, 6);
   assert.match(worldArgs(["--world", "6"]).out, /test-results[\\/]nightcity-world$/);
-  assert.equal(worldArgs(["--world", "2", "--out", "/tmp/w"]).out, "/tmp/w");
+  assert.equal(worldArgs(["--world", "2", "--out", "/tmp/w"]).out, resolve("/tmp/w"));
   assert.throws(() => worldArgs(["--world", "0"]), /--world is a whole number/);
   assert.throws(() => worldArgs(["--world", "six"]), /--world is a whole number/);
 });
