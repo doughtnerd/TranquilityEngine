@@ -1535,3 +1535,49 @@ or moved (`fillPlain`, `uploadSpan`); the casters' pass (`castCore`) carries run
   ([512 × 4] bytes against [64 × 4] on the old file). **Not verified:** the picture after this change (the
   reading below takes captures); `uploadSpan` on a buffer that cannot be partly updated falls back to whole.
 
+**Readings of record, 2026-12-25** (quiet, no agent running; commit `aec14b41e`; 5 loads each; data in
+`proof-data/*-2026-12-25.json`).
+
+*Check 1, fifth reading* (Night City High, 1920×1080, Edge):
+
+| core − ts | SIMD, blocks of 30 (the standard) | SIMD, blocks of 300 | scalar, blocks of 30 | rule |
+|---|---|---|---|---|
+| `cpuMs` p50, median of loads | **−1.24 ms** (−1.36 to −1.15, sd 0.07) | **−1.73 ms** (−1.79 to −1.56) | **−1.17 ms** (−1.25 to −1.02) | ≤ −1.0: **met, every load** |
+| `drawListsMs` p50, ts / core | 4.03 / 2.50: **1.61 times** | 4.18 / 2.49: **1.68 times** | 4.03 / 2.52: **1.60 times** | 1.8 on "the moved code" |
+| picture, 4 views | **pass** (core against ts 0.82, 0.84, 0.73, 0.07; ts against itself 0.97, 0.99, 0.87, 0.07) | not taken | not taken | the same picture |
+| `gpuMs` p50 | 13.99 / 13.91 | 13.88 / 13.55 | 14.13 / 14.13 | |
+
+- **The station's flips cost the core arm about 0.5 ms** (blocks of 300 against 30): a new host and whole refills
+  after every flip (P5e, P5g), which a product does not pay.
+- **The unprofiled split at this commit** (`probes/stage-split.cjs`, blocks of 300, 2 paired loads, settled
+  windows, means a frame): TypeScript arm lists 2.71, caster table 2.05 (4.76). Core arm lists 2.11, of it the
+  core's frame **1.39** (prepare 0.01, `frame_begin` and writes 0.18, `plan` 0.62, `apply` 0.58), caster table
+  0.56 (2.66). The whole stat by means: **1.79 times**. The moved code: lists 1.99 against 1.39 (1.43 times), the
+  caster table 2.05 against 0.56 (3.7 times); together **2.07 to 2.44 times** (by how much of the 0.56 is casters
+  the core does not cover, 0 to 0.5 ms; and on the assumption that the 0.72 ms of unmoved list work costs the
+  same in both arms).
+- **A first scalar run was void and is discarded:** the scalar build failed (Node not on the path in the
+  coordinator's command), the run swapped in a stale module, the core refused it and both arms ran the TypeScript
+  path (difference −0.01 ms). **The harness did not say so:** a load whose core arm never ran the core should
+  fail. Task P6c.
+
+*Check 2, fourth reading, and the three switches together* (on − off, medians of 5; the machine read slower in
+these loads: the off side's CPU 22.1 ms on High against 20.8 in the earlier readings, and the spreads are wider):
+
+| | Low, `cascades` | Low, all three | High, `cascades` | High, all three | rule |
+|---|---|---|---|---|---|
+| picture | pass | pass | pass | pass | |
+| `cpuMs` p50 | **−2.97** (sd 0.24) | **−1.33** (sd 0.28) | **−0.26** (sd 0.26) | **−0.26** (sd 0.17) | lower, past ±0.25 |
+| sync / prepare / passes | −0.94 / +1.11 / −3.18 | −0.78 / +1.35 / −2.13 | +0.43 / +1.15 / −1.81 | +0.46 / +0.10 / −1.00 | |
+| draw calls off → on | 1738 → 1370 | 1738 → 1530 | 613 → 460 | 612 → 494 | |
+| shadow passes' `passMs` | +0.121 fail | +0.226 fail | +0.024 | +0.102 fail | ≤ +0.1 |
+| all passes' `passMs` | +0.180 fail | +0.204 fail | +0.258 fail | +0.360 fail | ≤ +0.1 |
+| `gpuMs` p50 | +0.178 fail | +0.140 fail | +0.210 fail | +0.427 fail | ≤ +0.1 |
+
+- **CPU passes in all four, thinly on High** (at the noise floor). **GPU time fails in all four** by 0.04 to 0.33
+  ms: the submit boundary (R57 measured and declined).
+- **On High the three switches together save no more than `cascades` alone** though `extraction` and `casterFeed`
+  save 1.24 ms in check 1: check 1's tier default is virtual shadow maps, where the caster table is most of the
+  saving (2.05 → 0.56 ms); with cascaded shadows there is no such table, the lists read 3.64 → 3.71 ms (the
+  cascades' preparation and passes now sit in that time), and the passes give back 1.0 ms where `cascades` alone
+  gives 1.8 (27 % of frames leave a cascade to Babylon; 494 draws against 460). Not broken down further.

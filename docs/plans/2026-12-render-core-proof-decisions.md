@@ -4,35 +4,37 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 [the log](2026-12-render-core-proof-log.md); what is merged is in
 [the status document](../architecture/implementation-status.md) (rows 0827 to 0830).
 
-## Where the build is (2026-12-24, evening)
+## Where the build is (2026-12-25, morning)
 
 - **Milestone 1 (Foundations)** is on your local `master` (not pushed).
-- **Milestone 2 (the extraction check): at the line.** Night City High, quiet, 5 paired loads each time. Renderer
-  CPU, core arm against TypeScript: 0.94, 1.18, 1.16 (no SIMD) and 0.98 ms faster over four readings (rule: 1.0).
-  **The picture is the same** (all four views, 5 loads). List time: the whole stat **1.56 times** shorter; the
-  code the proof moved, by an unprofiled split, **1.9 to 2.15 times** (rule: 1.8 on "the moved code"; the stat
-  also holds about 0.9 ms of work never moved; I have not picked which one the rule means). SIMD or not makes no
-  difference here: of the core arm's 1.65 ms, 0.57 is wasm and 1.08 is JavaScript writing the core's results
-  into Babylon's buffers. **Building now:** cutting that JavaScript.
+- **Milestone 2 (the extraction check): met on two of three lines; the third is yours to read.** Night City
+  High, quiet, 5 paired loads (2026-12-25). **Picture: the same** (four views). **Renderer CPU: 1.24 ms lower**
+  (every load between 1.15 and 1.36; without SIMD 1.17; rule 1.0). **List time, rule "the moved code 1.8 times
+  faster":** the public stat, which also holds about 0.7 ms of work the proof never moved, reads **1.61 times**;
+  the moved code alone, by temporary timers and one assumption (the unmoved work costs the same in both arms),
+  **2.07 to 2.44 times**. I have used the stat all along and have not switched; **not merged to master until you
+  say which reading the rule means.** Also: the measuring station flips the switch every 30 frames, which costs
+  the core arm about 0.5 ms a product would not pay (with flips every 300 frames: 1.73 ms lower, 1.68 times).
+  SIMD makes no difference on this path: the wasm is 0.62 ms of the core's 1.39; the rest is JavaScript writing
+  the core's results into Babylon's buffers.
 - **The stop rules, on a quiet machine:** culling meets its 1.3 times (5.5 to 11 times the TypeScript with SIMD).
   The write-time rule holds at 10,000 objects in every case after your write-window change (0.78 to 0.87 of an
   in-place write); at 100,000 two cases are over 1.5 (2.41, 2.04), and there an in-place write made at the same
   point of the engine's loop costs as much: it is the order the engine visits its objects in, not the write.
-- **Milestone 3 (the seam check): not met, and one line of it cannot be while Babylon hosts the frame.** The
-  picture is the same on both tiers. With the cascades switch alone, quiet, 5 loads: Night City High renderer CPU
-  **0.30 ms lower** (passes), GPU time **+0.31 ms** (rule: 0.1; fails). Low: CPU 1.01 ms lower, GPU +0.03.
+- **Milestone 3 (the seam check): not met, and its GPU line cannot be while Babylon hosts the frame.** Quiet, 5
+  loads (2026-12-25), cascades switch alone. Picture the same on both tiers. Renderer CPU: Low **2.97 ms lower**,
+  High **0.26 ms lower** (at the noise floor). GPU time: **+0.18 and +0.21 ms** (rule: 0.1).
   - *The GPU cost is the hand-over, not the drawing:* the core draws exactly Babylon's instances into each
     cascade; each point where Babylon's commands are submitted early costs the next pass about 0.3 ms. Skipping
-    the submit was built and measured: the cost moves onto the core's pass. One of the two points is skipped when
-    unneeded; the other stays.
-  - *A regression on Low, fixed; my first account of its cause was wrong:* Low's CPU saving fell from 2.52 to
-    1.01 ms after the three-switches work. I blamed my rule against doubled draws (R58). The agent's counts
-    showed it was a frame counter advanced twice a frame, which made every point and spot light's shadow map
-    redraw fully. Fixed; Low reads 2.2 to 2.4 ms lower again (single loads; the quiet reading follows).
-  - *The three switches together (the product's case), first quiet reading:* High **0.31 ms faster** than all off;
-    Low **0.71 ms slower** (with the bug above, and 29 % of frames falling back to Babylon whole). Since then
-    the fallback is per cascade (about 1 % of frames whole); a single loaded run reads Low 0.95 ms faster. The
-    quiet reading follows.
+    the submit was built and measured: the cost moves onto the core's pass. Why a submit costs that is not known.
+  - *All three switches together (what a product would run):* Low **1.33 ms lower** than all off, High **0.26 ms
+    lower**; GPU +0.14 and +0.43 ms. On High they save no more than the cascades switch alone: with cascaded
+    shadows the big saving of milestone 2 (the virtual shadow maps' caster table) does not exist.
+  - *Corrected on the way:* a regression on Low (my first account of its cause was wrong: it was a frame counter
+    advanced twice, making every point and spot light's map redraw; fixed); 29 % of frames falling back to
+    Babylon whole with all three switches (now about 1 %; the fallback is per cascade).
+  - *One defect open in the three-switch path:* the shadow fit reads casters' bounds a frame late; a caster
+    leaving the scene's box away from the light casts nothing for one frame. Being fixed (P7g).
 - **The start-up hitch I reported was misread, and is corrected:** it is one frame of 21 to 31 ms each time the
   core's host is made (all 16,032 rows of Night City built once), not 29 frames. The measurement station makes a
   new host every 30 frames, which is what my timers summed. A product makes one host. Fixed on the way: a host
