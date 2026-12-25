@@ -9,6 +9,7 @@
 //! (`heightFogDensity`, `heightFogBase` origin-relative, `heightFogFalloff`), `volumetric_fog` (`volumetricDistance`,
 //! `anisotropy`, `ambient`, `noise`), `fog_albedo` (`albedo` rgb, `noiseScale`), `fog_wind` (`wind`).
 
+use render_abi::tables::{fog_flags, fog_mode};
 use render_abi::FrameSettings;
 
 /// The fog's values for the frame's uniforms. All zero (and every `on` false) without a `Fog`.
@@ -43,8 +44,117 @@ pub struct FogValues {
     pub graph: [f32; 16],
 }
 
+/// √2.2 as `Math.sqrt(2.2)`: PBR raises the fog factor to 2.2 (ADR 0708).
+fn pbr_fog_power_sqrt() -> f64 {
+    libm::sqrt(2.2)
+}
+
+/// `Math.max(a, b)` for the numbers the fog clamps (no NaN, no signed zero).
+fn max(a: f64, b: f64) -> f64 {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+/// `Math.min(a, b)`, as [`max`].
+fn min(a: f64, b: f64) -> f64 {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+/// `Color3.toLinearSpaceToRef` (not exact: `Math.pow(c, 2.2)`; the engine's `useExactSrgbConversions` is off).
+fn to_linear(c: [f64; 3]) -> [f64; 3] {
+    [libm::pow(c[0], 2.2), libm::pow(c[1], 2.2), libm::pow(c[2], 2.2)]
+}
+
+/// `Color3.toGammaSpaceToRef` (not exact: `Math.pow(c, 1 / 2.2)`).
+fn to_gamma(c: [f64; 3]) -> [f64; 3] {
+    let e = 1.0 / 2.2;
+    [libm::pow(c[0], e), libm::pow(c[1], e), libm::pow(c[2], e)]
+}
+
+fn f32x3(c: [f64; 3]) -> [f32; 3] {
+    [c[0] as f32, c[1] as f32, c[2] as f32]
+}
+
 /// The frame's fog values from `settings` (see the module's head). Allocates nothing.
+///
+/// A frame with `fog_mode` none and no `fog_flags` has no `Fog`, or one that draws nothing (no distance fog, height
+/// fog, sky fade or volumetric fog): the layout cannot tell the two apart and their values are unseen, so both give
+/// all zero. The `lit` colour mode and `IndoorFog` are not in the layout (the light reaching the fog and the camera's
+/// zone are not): the colour is constant and the share is 1, as the TypeScript has them without those.
 pub fn fog_values(settings: &FrameSettings) -> FogValues {
-    let _ = settings;
-    FogValues::default()
+    let flags = settings.fog_flags;
+    if settings.fog_mode == fog_mode::NONE && flags == 0 {
+        return FogValues::default();
+    }
+    let d = settings.fog_distance.map(f64::from);
+    let hf = settings.height_fog.map(f64::from);
+    let vf = settings.volumetric_fog.map(f64::from);
+    let al = settings.fog_albedo.map(f64::from);
+    let wind = settings.fog_wind.map(f64::from);
+    let c = settings.fog_color.map(f64::from);
+    let exp = settings.fog_mode == fog_mode::EXPONENTIAL;
+    let mode = match settings.fog_mode {
+        fog_mode::NONE => 0,
+        fog_mode::EXPONENTIAL => 2,
+        _ => 3,
+    };
+    let linear = to_linear([c[0], c[1], c[2]]);
+    let color = to_gamma(linear);
+    // The share (ADR 0814) is 1 and the reach 1 / max(1, 1e-6).
+    let share = 1.0;
+    let reach = 1.0 / max(share, 1e-6);
+    let density = (max(0.0, d[2]) * share) / if exp { pbr_fog_power_sqrt() } else { 1.0 };
+    let start = max(0.0, d[0]) * reach;
+    let end = max(start + 1e-3, d[1] * reach);
+    let sky = if flags & fog_flags::AFFECTS_SKYBOX != 0 {
+        min(1.0, max(0.0, d[3]))
+    } else {
+        0.0
+    };
+    let height_on = flags & fog_flags::HEIGHT != 0;
+    let height_density = max(0.0, hf[0]) * share;
+    let height_falloff = max(1e-4, hf[2]);
+    let mut out = FogValues {
+        mode,
+        start: start as f32,
+        end: end as f32,
+        density: density as f32,
+        color: f32x3(color),
+        linear: f32x3(linear),
+        sky: sky as f32,
+        height_on,
+        height: [height_density as f32, hf[1] as f32, height_falloff as f32],
+        height_color: f32x3(linear),
+        ..FogValues::default()
+    };
+    if flags & fog_flags::VOLUMETRIC != 0 {
+        let albedo = to_linear([al[0], al[1], al[2]]);
+        out.volumetric_on = true;
+        out.volumetric = [
+            max(1.0, vf[0]) as f32,
+            min(0.9, max(-0.9, vf[1])) as f32,
+            min(1.0, max(0.0, vf[2])) as f32,
+        ];
+        out.albedo = f32x3(albedo);
+        let g = &mut out.graph;
+        g[0] = albedo[0] as f32;
+        g[1] = albedo[1] as f32;
+        g[2] = albedo[2] as f32;
+        g[4] = if height_on { max(0.0, hf[0]) as f32 } else { 0.0 };
+        g[5] = hf[1] as f32;
+        g[6] = height_falloff as f32;
+        g[8] = min(1.0, max(0.0, vf[3])) as f32;
+        g[9] = max(0.01, al[3]) as f32;
+        g[12] = wind[0] as f32;
+        g[13] = wind[1] as f32;
+        g[14] = wind[2] as f32;
+    }
+    out
 }
