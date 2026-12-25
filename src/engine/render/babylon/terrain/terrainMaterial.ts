@@ -28,13 +28,12 @@
  */
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { MycoMaterialPlugin } from "../mycoMaterialPlugin";
-import { pbrInjections } from "../pbrInjection";
+import type { SlotContribution } from "../../feature/slots";
 
 /** The most layers the shader blends. */
 export const TERRAIN_SHADER_LAYERS = 8;
@@ -257,23 +256,6 @@ var mycoTerrainAlbedo: vec3f = vec3f(0.0);
   }
 }`;
 
-/** The terrain plugin's code at Babylon's PBR injection points. */
-function terrainCustomCode(shaderType: string, language: ShaderLanguage, vertexOnly: boolean): { [point: string]: string } | null {
-  const glsl = language === ShaderLanguage.GLSL;
-  if (shaderType === "vertex") {
-    return {
-      CUSTOM_VERTEX_DEFINITIONS: glsl ? GLSL_VERTEX_DEFS : WGSL_VERTEX_DEFS,
-      CUSTOM_VERTEX_UPDATE_POSITION: glsl ? GLSL_VERTEX : WGSL_VERTEX,
-    };
-  }
-  if (vertexOnly) return glsl ? { CUSTOM_FRAGMENT_DEFINITIONS: "varying vec4 vMycoTerrain;" } : { CUSTOM_FRAGMENT_DEFINITIONS: "varying vMycoTerrain: vec4f;" };
-  return {
-    CUSTOM_FRAGMENT_DEFINITIONS: glsl ? GLSL_FRAGMENT_DEFS : WGSL_FRAGMENT_DEFS,
-    ...pbrInjections(glsl ? "glsl" : "wgsl", "fragment", { albedoBlock: glsl ? GLSL_FRAGMENT : WGSL_FRAGMENT }),
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: "surfaceAlbedo = mycoTerrainAlbedo;",
-  };
-}
-
 /** @internal The material plugin carrying the terrain shader (on the surface material, or vertex-only on its shadow-depth twin). */
 export class TerrainMaterialPlugin extends MycoMaterialPlugin {
   constructor(
@@ -301,15 +283,6 @@ export class TerrainMaterialPlugin extends MycoMaterialPlugin {
     }
   }
 
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[] } {
-    return { ubo: ["mycoTerrainA", "mycoTerrainB", ...LAYER_UNIFORMS].map((name) => ({ name, size: 4, type: "vec4" })) };
-  }
-
-  override getSamplers(samplers: string[]): void {
-    samplers.push("mycoHeight");
-    if (!this.vertexOnly) samplers.push("mycoSplat0", "mycoSplat1", "mycoAlbedo", "mycoNormal");
-  }
-
   override isReadyForSubMesh(): boolean {
     const s = this.state;
     return !!s.heights && (this.vertexOnly || (!!s.splat0 && !!s.splat1 && !!s.albedo && !!s.normal));
@@ -331,7 +304,28 @@ export class TerrainMaterialPlugin extends MycoMaterialPlugin {
     if (s.normal) ubo.setTexture("mycoNormal", s.normal);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    return shaderLanguage === ShaderLanguage.WGSL || shaderLanguage === ShaderLanguage.GLSL ? terrainCustomCode(shaderType, shaderLanguage, this.vertexOnly) : null;
+  /** The plugin's code at the PBR shaders' points, per language; the shadow-depth twin has the vertex's and the varying only. */
+  override slotContribution(): SlotContribution {
+    const vertex = [
+      { slot: "vertex.definitions", wgsl: WGSL_VERTEX_DEFS, glsl: GLSL_VERTEX_DEFS },
+      { slot: "vertex.position", wgsl: WGSL_VERTEX, glsl: GLSL_VERTEX },
+    ] as const;
+    const array = (name: string) => ({ name, dim: "2darray" as const });
+    const flat = (name: string) => ({ name, dim: "2d" as const });
+    const uniforms = ["mycoTerrainA", "mycoTerrainB", ...LAYER_UNIFORMS].map((name) => ({ name, type: "vec4f" as const }));
+    if (this.vertexOnly) {
+      return { owner: this.name, uniforms, textures: [flat("mycoHeight")], slots: [...vertex, { slot: "fragment.definitions", wgsl: "varying vMycoTerrain: vec4f;", glsl: "varying vec4 vMycoTerrain;" }] };
+    }
+    return {
+      owner: this.name,
+      uniforms,
+      textures: [flat("mycoHeight"), flat("mycoSplat0"), flat("mycoSplat1"), array("mycoAlbedo"), array("mycoNormal")],
+      slots: [
+        ...vertex,
+        { slot: "fragment.definitions", wgsl: WGSL_FRAGMENT_DEFS, glsl: GLSL_FRAGMENT_DEFS },
+        { slot: "albedoBlock", wgsl: WGSL_FRAGMENT, glsl: GLSL_FRAGMENT },
+        { slot: "fragment.alpha", wgsl: "surfaceAlbedo = mycoTerrainAlbedo;" },
+      ],
+    };
   }
 }

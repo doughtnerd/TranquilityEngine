@@ -29,12 +29,11 @@
  */
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { MycoMaterialPlugin } from "../mycoMaterialPlugin";
-import { pbrInjections } from "../pbrInjection";
+import type { SlotContribution } from "../../feature/slots";
 
 /** The per-instance attribute: random 0–1, colour noise 0–1, 0, 0. */
 export const DETAIL_ATTRIBUTE = "mycoDetail";
@@ -193,21 +192,6 @@ var mycoPrevPosition: vec3f = positionUpdated;
 #endif
 `;
 
-/** The plugin's code at Babylon's PBR injection points. */
-function detailCustomCode(shaderType: string, language: ShaderLanguage): { [point: string]: string } {
-  const glsl = language === ShaderLanguage.GLSL;
-  if (shaderType === "vertex") {
-    return {
-      CUSTOM_VERTEX_DEFINITIONS: glsl ? GLSL_VERTEX_DEFS : WGSL_VERTEX_DEFS,
-      CUSTOM_VERTEX_UPDATE_POSITION: glsl ? GLSL_VERTEX : WGSL_VERTEX,
-      ...pbrInjections(glsl ? "glsl" : "wgsl", "vertex", { previousPosition: "mycoPrevPosition" }),
-    };
-  }
-  return glsl
-    ? { CUSTOM_FRAGMENT_DEFINITIONS: "varying vec3 vMycoDetailTint;", CUSTOM_FRAGMENT_UPDATE_ALPHA: "surfaceAlbedo = surfaceAlbedo * vMycoDetailTint;" }
-    : { CUSTOM_FRAGMENT_DEFINITIONS: "varying vMycoDetailTint: vec3f;", CUSTOM_FRAGMENT_UPDATE_ALPHA: "surfaceAlbedo = surfaceAlbedo * fragmentInputs.vMycoDetailTint;" };
-}
-
 /** @internal The detail plugin on one detail kind's material (the built-in grass's, or a model material's copy). */
 export class MycoWindPlugin extends MycoMaterialPlugin {
   constructor(
@@ -233,10 +217,6 @@ export class MycoWindPlugin extends MycoMaterialPlugin {
     for (const v of [s.a, s.b, s.healthy, s.dry]) for (const x of v) put(x);
   }
 
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[] } {
-    return { ubo: UNIFORMS.map((name) => ({ name, size: 4, type: "vec4" })) };
-  }
-
   override getAttributes(attributes: string[]): void {
     attributes.push(DETAIL_ATTRIBUTE);
   }
@@ -254,7 +234,18 @@ export class MycoWindPlugin extends MycoMaterialPlugin {
     ubo.updateFloat4("mycoWindPrevDir", f.prevWind[0], f.prevWind[1], f.prevWind[2], f.prevWind[3]);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    return shaderLanguage === ShaderLanguage.WGSL || shaderLanguage === ShaderLanguage.GLSL ? detailCustomCode(shaderType, shaderLanguage) : null;
+  /** The plugin's code at the PBR shaders' points, per language. */
+  override slotContribution(): SlotContribution {
+    return {
+      owner: this.name,
+      uniforms: UNIFORMS.map((name) => ({ name, type: "vec4f" })),
+      slots: [
+        { slot: "vertex.definitions", wgsl: WGSL_VERTEX_DEFS, glsl: GLSL_VERTEX_DEFS },
+        { slot: "vertex.position", wgsl: WGSL_VERTEX, glsl: GLSL_VERTEX },
+        { slot: "previousPosition", wgsl: "mycoPrevPosition" },
+        { slot: "fragment.definitions", wgsl: "varying vMycoDetailTint: vec3f;", glsl: "varying vec3 vMycoDetailTint;" },
+        { slot: "fragment.alpha", wgsl: "surfaceAlbedo = surfaceAlbedo * fragmentInputs.vMycoDetailTint;", glsl: "surfaceAlbedo = surfaceAlbedo * vMycoDetailTint;" },
+      ],
+    };
   }
 }

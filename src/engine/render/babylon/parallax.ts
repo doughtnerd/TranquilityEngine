@@ -38,7 +38,7 @@ import "@babylonjs/core/ShadersWGSL/postprocess.vertex.js";
 import type { MaterialParallax } from "../../scene/material";
 import { Graphics } from "../Graphics";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections } from "./pbrInjection";
+import type { SlotContribution } from "../feature/slots";
 
 /** The plugin's name on a material. */
 const PARALLAX_PLUGIN = "MycoParallax";
@@ -205,12 +205,23 @@ export class MycoParallaxPlugin extends MycoMaterialPlugin {
     if (this.compiledSteps !== null && this.compiledSteps !== (this.drawn === "off" ? 0 : this.steps())) this.markAllDefinesAsDirty();
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
+  override slotContribution(): SlotContribution {
     // The same points always (Babylon collects their names once); the count is the one the defines carry.
     const steps = Math.max(MIN_STEPS, this.compiledSteps ?? 0);
+    return {
+      owner: this.name,
+      slots: [
+        { slot: "parallaxMaxSamples", wgsl: `${steps}.0` },
+        { slot: "parallaxIterations", wgsl: `${steps}` },
+      ],
+    };
+  }
+
+  /** The contribution's entries, then the two patches that replace Babylon's march and offset shift: they rewrite its own text, where no slot is. */
+  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
+    if (shaderType !== "fragment") return null;
     const language = shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl";
-    return { ...pbrInjections(language, "fragment", { parallaxMaxSamples: `${steps}.0`, parallaxIterations: `${steps}` }), [BABYLON_MARCH]: MARCH[language], [OFFSET_SHIFT]: OFFSET_FADE };
+    return { ...super.getCustomCode(shaderType, shaderLanguage), [BABYLON_MARCH]: MARCH[language], [OFFSET_SHIFT]: OFFSET_FADE };
   }
 
   /** A clone's plugin (Babylon's `_clonePlugins`) draws the same way. */
