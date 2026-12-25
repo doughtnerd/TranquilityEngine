@@ -32,7 +32,7 @@ import { BabylonUIFeature } from "./uiFeature";
 import { WaterFeature } from "./waterFeature";
 
 /** Each builtin key's plugin feature, whose registered spec (phase, component types) the builtin is built under. */
-const PLUGIN: Record<Exclude<BuiltinFeatureKey, "terrain">, string> = {
+const PLUGIN: Record<Exclude<BuiltinFeatureKey, "terrain" | "uiWorldCanvas">, string> = {
   meshes: "meshes",
   sprites: "sprites",
   skinning: "skinning",
@@ -90,7 +90,7 @@ describe("the engine's drawers built through the render interface (ADR 0827 A3)"
    * The renderer runs the Babylon drawer behind the facade (as the adapter does for a builtin); a feature that isn't a
    * facade (skinning's: the plugin's own over the builtin's port) runs as it is.
    */
-  async function rendererOf<K extends Exclude<BuiltinFeatureKey, "terrain">>(key: K, options: BuiltinFeatures[K]): Promise<{ feature: BabylonFeature; host: BabylonRenderHost }> {
+  async function rendererOf<K extends Exclude<BuiltinFeatureKey, "terrain" | "uiWorldCanvas">>(key: K, options: BuiltinFeatures[K]): Promise<{ feature: BabylonFeature; host: BabylonRenderHost }> {
     await loadBuiltin(key);
     const spec = _registeredRenderFeatures().find((r) => r.spec.name === PLUGIN[key])!.spec;
     let built: { feature: BabylonFeature; host: BabylonRenderHost } | null = null;
@@ -187,6 +187,21 @@ describe("the engine's drawers built through the render interface (ADR 0827 A3)"
     expect(feature).toBeInstanceOf(BabylonUIFeature);
     expect(() => renderer!.sync(world)).not.toThrow();
     expect(feature.uiCore?.()).toBeTruthy();
+  });
+
+  it("uiWorldCanvas: warms a world canvas's plane for world UI only, drawing and syncing nothing (the UI plugin's light warm, ADR 0154)", async () => {
+    await loadBuiltin("uiWorldCanvas");
+    const spec = _registeredRenderFeatures().find((r) => r.spec.name === "ui")!.spec;
+    let warm: ((content: { worldUI?: boolean }) => unknown[]) | null = null;
+    const factory = (h: BabylonFeatureHost): BabylonFeature => {
+      const made = new BabylonRenderHost(h).makeBuiltin("uiWorldCanvas", {});
+      warm = made.warm as unknown as typeof warm;
+      return made as unknown as BabylonFeature;
+    };
+    renderer = BabylonRenderer.forThumbnail(nullEngine, world.settings, [{ registration: { spec: { ...spec, lazy: false }, load: async () => factory }, factory }], { studio: null });
+    expect(warm!({ worldUI: true })).toHaveLength(1);
+    expect(warm!({})).toEqual([]);
+    expect(() => renderer!.sync(world)).not.toThrow();
   });
 
   it("skinning: hands the plugin's feature skinned drawables named by drawable handles, freed after it", async () => {
