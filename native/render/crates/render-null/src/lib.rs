@@ -14,6 +14,9 @@
 //! - imports: the texture a slot holds. A second import into a slot replaces it, and the first texture is gone;
 //! - what a pass was begun with: the depth target's view and whether it was loaded or cleared (and to what), and
 //!   for a view the texture and the layer it shows ([`NullDevice::view`]);
+//! - every object made, with its label ([`DrawLog::made`]), and every draw with its pass's and pipeline's labels
+//!   ([`NullDevice::draws`]): the log is this device's purpose, as a GPU's picture is a GPU's, so it is the device's
+//!   own interface and not a test hook (task C12);
 //! - what was made: a pipeline's raster state and entry points ([`NullDevice::pipeline`]), a bind group's entries
 //!   ([`NullDevice::bind_group`]), and each buffer write's place and length ([`DrawLog::writes`]);
 //! - attaches: every device has its own [`Device::epoch`], while its ids start from 1 again, as a real backend's
@@ -129,9 +132,47 @@ pub struct PipelineRecord {
     pub state: PipelineState,
 }
 
-/// Everything the device was asked to draw, in call order.
+/// The kinds of object a [`MadeRecord`] names: every `*_create` and `*_request` of [`Device`] that takes a label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MadeKind {
+    Buffer,
+    Texture,
+    View,
+    Sampler,
+    Shader,
+    BindGroupLayout,
+    BindGroup,
+    Pipeline,
+}
+
+/// One object the device made, with the label it was asked for under (`<pass>/<feature>/<asset-or-view>`,
+/// `api-and-models.md` section 7.5). A refused call makes nothing and logs nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MadeRecord {
+    pub kind: MadeKind,
+    /// The id the call returned (the handle's number; its kind is `kind`).
+    pub id: u32,
+    pub label: String,
+}
+
+/// One draw as the diagnostics read it (`api-and-models.md` section 10.3, `RenderDiagnostics.draws`): the pass it was
+/// drawn in, the pipeline it was drawn with, and the instances it drew.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawEntry<'a> {
+    /// The pass's label.
+    pub pass: &'a str,
+    /// The pipeline's label: the text of its key. Empty for a pipeline destroyed since the draw.
+    pub pipeline: &'a str,
+    /// The draw as it was recorded.
+    pub draw: &'a DrawRecord,
+}
+
+/// Everything the device was asked to make and draw, in call order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DrawLog {
+    /// Every object made, with its label, in call order. Encoders are not objects kept (a pass carries its label);
+    /// imports and surfaces are not made by the device and have no label.
+    pub made: Vec<MadeRecord>,
     pub passes: Vec<PassRecord>,
     /// Every buffer write, in call order.
     pub writes: Vec<WriteRecord>,
@@ -159,6 +200,11 @@ impl DrawLog {
             .flat_map(|pass| pass.draws.iter())
             .map(|draw| u64::from(draw.instance_count))
             .sum()
+    }
+
+    /// The objects of `kind` made, in call order.
+    pub fn made_of(&self, kind: MadeKind) -> impl Iterator<Item = &MadeRecord> {
+        self.made.iter().filter(move |made| made.kind == kind)
     }
 }
 
@@ -279,9 +325,34 @@ impl NullDevice {
         core::mem::take(&mut self.log)
     }
 
+    /// Every draw of the log, in call order, with its pass's label and its pipeline's: what
+    /// `RenderDiagnostics.draws` reports (pass, pipeline key, the batch's instances).
+    pub fn draws(&self) -> impl Iterator<Item = DrawEntry<'_>> {
+        self.log.passes.iter().flat_map(move |pass| {
+            pass.draws.iter().map(move |draw| DrawEntry {
+                pass: pass.label.as_str(),
+                pipeline: self
+                    .pipeline(draw.pipeline)
+                    .map_or("", |record| record.label.as_str()),
+                draw,
+            })
+        })
+    }
+
     fn next_id(&mut self) -> u32 {
         self.last_id += 1;
         self.last_id
+    }
+
+    /// A fresh id, logged as made of `kind` under `label`.
+    fn make(&mut self, kind: MadeKind, label: &str) -> u32 {
+        let id = self.next_id();
+        self.log.made.push(MadeRecord {
+            kind,
+            id,
+            label: String::from(label),
+        });
+        id
     }
 }
 
@@ -406,7 +477,7 @@ impl Device for NullDevice {
         if desc.size == 0 {
             return Err(DeviceError::BadDescriptor);
         }
-        let buffer = BufferId(self.next_id());
+        let buffer = BufferId(self.make(MadeKind::Buffer, desc.label));
         self.buffers.push(buffer);
         Ok(buffer)
     }
@@ -427,8 +498,8 @@ impl Device for NullDevice {
         self.buffers.retain(|&held| held != buffer);
     }
 
-    fn texture_create(&mut self, _desc: &TextureDesc<'_>) -> DeviceResult<TextureId> {
-        let texture = TextureId(self.next_id());
+    fn texture_create(&mut self, desc: &TextureDesc<'_>) -> DeviceResult<TextureId> {
+        let texture = TextureId(self.make(MadeKind::Texture, desc.label));
         self.textures.push(texture);
         Ok(texture)
     }
@@ -453,7 +524,7 @@ impl Device for NullDevice {
         if !self.textures.contains(&texture) {
             return Err(DeviceError::BadHandle);
         }
-        let view = TextureViewId(self.next_id());
+        let view = TextureViewId(self.make(MadeKind::View, desc.label));
         self.views.push((
             view,
             ViewRecord {
@@ -500,14 +571,14 @@ impl Device for NullDevice {
         self.imported.retain(|&(_, held)| held != texture);
     }
 
-    fn sampler_create(&mut self, _desc: &SamplerDesc<'_>) -> DeviceResult<SamplerId> {
-        Ok(SamplerId(self.next_id()))
+    fn sampler_create(&mut self, desc: &SamplerDesc<'_>) -> DeviceResult<SamplerId> {
+        Ok(SamplerId(self.make(MadeKind::Sampler, desc.label)))
     }
 
     fn sampler_destroy(&mut self, _sampler: SamplerId) {}
 
     fn shader_create(&mut self, desc: &ShaderDesc<'_>) -> DeviceResult<ShaderId> {
-        let shader = ShaderId(self.next_id());
+        let shader = ShaderId(self.make(MadeKind::Shader, desc.label));
         self.shaders.push((shader, !desc.wgsl.trim().is_empty()));
         Ok(shader)
     }
@@ -518,9 +589,11 @@ impl Device for NullDevice {
 
     fn bind_group_layout_create(
         &mut self,
-        _desc: &BindGroupLayoutDesc<'_>,
+        desc: &BindGroupLayoutDesc<'_>,
     ) -> DeviceResult<BindGroupLayoutId> {
-        Ok(BindGroupLayoutId(self.next_id()))
+        Ok(BindGroupLayoutId(
+            self.make(MadeKind::BindGroupLayout, desc.label),
+        ))
     }
 
     fn bind_group_layout_destroy(&mut self, _layout: BindGroupLayoutId) {}
@@ -536,7 +609,7 @@ impl Device for NullDevice {
                 return Err(DeviceError::BadHandle);
             }
         }
-        let group = BindGroupId(self.next_id());
+        let group = BindGroupId(self.make(MadeKind::BindGroup, desc.label));
         self.groups.push((group, desc.entries.to_vec()));
         Ok(group)
     }
@@ -552,7 +625,7 @@ impl Device for NullDevice {
         if !self.shaders.iter().any(|&(held, _)| held == desc.shader) {
             return Err(DeviceError::BadHandle);
         }
-        let pipeline = PipelineId(self.next_id());
+        let pipeline = PipelineId(self.make(MadeKind::Pipeline, desc.label));
         self.pipelines.push((
             pipeline,
             PipelineRecord {
