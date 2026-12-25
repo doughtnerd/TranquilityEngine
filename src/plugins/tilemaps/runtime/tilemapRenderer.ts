@@ -33,7 +33,7 @@
  */
 import type { Component } from "../../../engine/core/Component";
 import type { World } from "../../../engine/core/World";
-import type { BabylonFeature, BabylonFeatureFactory, DrawnNode } from "../../../engine/render/babylon/feature";
+import { defineRenderFeature, type DrawnNode, type RenderFeature, type RenderFeatureFactory } from "../../../engine/render/feature";
 import type { QuadBatch, QuadBatchHost } from "../../../engine/render/quadBatches";
 import { Assets, sidecarValue } from "../../../engine/scene/Assets";
 import { findSlice, splitSpriteRef } from "../../../engine/scene/importSettings";
@@ -134,7 +134,7 @@ interface MapEntry {
 const warnOnce = onceWarner({ prefix: "[myco] " });
 
 /** @internal Tilemaps: the Tilemaps plugin's render feature. Syncs after sprites and before meshes (`after` constraints, ADR 0135). */
-export class TilemapRenderer implements BabylonFeature {
+export class TilemapRenderer implements RenderFeature {
   private readonly maps = new Map<Tilemap, MapEntry>();
   private readonly stopCameras: () => void;
 
@@ -517,11 +517,12 @@ function disposeLayer(le: LayerEntry): void {
  * @internal Builds the feature from the renderer's shared services: the quad batches, and the view camera's world
  * position for parallax layers (ADR 0441), read from the World so no renderer type reaches this plugin.
  */
-export const createTilemapsFeature: BabylonFeatureFactory = (host) =>
+export const createTilemapsFeature: RenderFeatureFactory = defineRenderFeature((host) =>
   new TilemapRenderer(host.quads, (world) => {
     const camera = host.viewCamera();
     if (!camera?.node) return null;
     const e = camera.node.entity;
     const m = renderSpace(world).matrix(world, e);
     return [m[e * 16 + 12], m[e * 16 + 13]];
-  });
+  }),
+);

@@ -11,7 +11,7 @@ import { evalCurve, type Curve } from "../../../engine/core/curve";
 import { evaluateGradient, isGradient, type Gradient } from "../../../engine/core/gradient";
 import { ReusedFloats } from "../../../engine/core/reusedFloats";
 import type { World } from "../../../engine/core/World";
-import { PICK_ORDER, type BabylonFeature, type BabylonFeatureFactory, type DrawnNode } from "../../../engine/render/babylon/feature";
+import { defineRenderFeature, PICK_ORDER, type DrawnNode, type RenderFeature, type RenderFeatureFactory } from "../../../engine/render/feature";
 import type { DynamicMesh, DynamicMeshHost } from "../../../engine/render/dynamicMeshes";
 import type { QuadBatch, QuadBatchHost } from "../../../engine/render/quadBatches";
 import { LineRenderer } from "./LineRenderer";
@@ -112,7 +112,7 @@ const newEntry = (): Entry => ({
 });
 
 /** @internal Lines and trails: the Lines plugin's render feature. Syncs in `content`, after the meshes (`after` constraint, ADR 0135). */
-export class LinesRenderer implements BabylonFeature {
+export class LinesRenderer implements RenderFeature {
   private readonly entries = new Map<RibbonRenderer, Entry>();
   /** Counts the syncs: an entry not found in this one has lost its Component. */
   private pass = 0;
@@ -320,7 +320,7 @@ declare module "../../../engine/render/RenderSurface" {
 }
 
 /** @internal Builds the feature from the renderer's shared services: the dynamic meshes and the quad batches. */
-export const createLinesFeature: BabylonFeatureFactory = (host) => new LinesRenderer({ dynamicMeshes: host.dynamicMeshes, quads: host.quads });
+export const createLinesFeature: RenderFeatureFactory = defineRenderFeature((host) => new LinesRenderer({ dynamicMeshes: host.dynamicMeshes, quads: host.quads }));
 
 /** Room in `params` for `n` points. */
 function paramsFor(n: number): Float32Array {

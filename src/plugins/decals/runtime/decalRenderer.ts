@@ -10,8 +10,7 @@ import type { Component } from "../../../engine/core/Component";
 import { Mat4 } from "../../../engine/core/math";
 import { ReusedFloats } from "../../../engine/core/reusedFloats";
 import type { World } from "../../../engine/core/World";
-import type { BabylonFeature, BabylonFeatureFactory, DrawnNode, FeatureSyncContext } from "../../../engine/render/babylon/feature";
-import type { WarmItem, WarmParts } from "../../../engine/render/babylon/warmUp";
+import { defineRenderFeature, type DrawnNode, type FeatureSyncContext, type RenderFeature, type RenderFeatureFactory, type WarmItem } from "../../../engine/render/feature";
 import { type Camera, SpriteRenderer } from "../../../engine/render/components";
 import { DECAL_AFFECTS_ALL, type DecalBatch, type DecalHost, type DecalLook } from "../../../engine/render/decals";
 import type { QuadBatch, QuadBatchHost, QuadMask } from "../../../engine/render/quadBatches";
@@ -33,6 +32,19 @@ export interface DecalsHost {
   pixelsPerUnit(): number;
   /** The main view camera when the sync context has none yet (distance fades are measured from it), or null: no fades. */
   viewCamera(): Camera | null;
+}
+
+/** Where the warmer asks a decal's warm batch to sit: just past the view camera's near plane (it passes the backend's `position`). */
+type WarmPosition = { readonly x: number; readonly y: number; readonly z: number };
+
+/**
+ * What a warm item's `build` hands the backend's warmer (ADR 0080): no meshes of its own (a decal batch is drawn by the
+ * renderer's passes), whether its look has loaded, and how to free it. The warmer's own parts type has the same members.
+ */
+interface WarmParts {
+  readonly meshes: readonly never[];
+  ready(): boolean;
+  dispose(): void;
 }
 
 /** A placed decal drawn now (ADR 0276): a projector's box (column-major unit-cube-to-world), or a 2D decal's quad batch (which reports its place). */
@@ -231,7 +243,7 @@ const one = new Float64Array(10);
 const ALPHA = 0, UV = 1, ANGLES = 5, EDGES = 7;
 
 /** @internal Decals: the Decals plugin's render feature. Syncs in `effects`, after the content and the lighting rig. */
-export class DecalRenderer implements BabylonFeature {
+export class DecalRenderer implements RenderFeature {
   private readonly boxes = new Map<string, Boxes>();
   private readonly quads = new Map<string, Quads>();
   private readonly placed = new Map<DecalProjector, Placed>();
@@ -616,7 +628,7 @@ export class DecalRenderer implements BabylonFeature {
       const key = `decal|${lookKey(look)}`;
       if (keys.has(key)) continue;
       keys.add(key);
-      items.push({ key, build: (_at, position) => this.warmBatch(key, look, position) });
+      items.push({ key, build: (_at: unknown, position: WarmPosition): WarmParts => this.warmBatch(key, look, position) });
     }
     return items;
   }
@@ -627,7 +639,7 @@ export class DecalRenderer implements BabylonFeature {
    * Handed over again until its look has loaded: an alpha graph decal's emissive copy is made once its graph is found
    * to emit (`BabylonDecals`), and is drawn from then on.
    */
-  private warmBatch(key: string, look: DecalLook, position: { readonly x: number; readonly y: number; readonly z: number }): WarmParts {
+  private warmBatch(key: string, look: DecalLook, position: WarmPosition): WarmParts {
     const batch = this.host.decals.createBatch(`warm:${key}`, look);
     const s = WARM_DECAL_SIZE;
     const matrix = new Float32Array([s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, position.x, position.y, position.z, 1]);
@@ -677,8 +689,9 @@ declare module "../../../engine/render/RenderSurface" {
 }
 
 /** @internal Builds the feature from the renderer's shared services: the decal volumes, the quad batches, the project's pixels per unit and the view camera. */
-export const createDecalsFeature: BabylonFeatureFactory = (host) =>
-  new DecalRenderer({ decals: host.decals, quads: host.quads, pixelsPerUnit: () => host.settings.render.pixelsPerUnit, viewCamera: () => host.viewCamera() });
+export const createDecalsFeature: RenderFeatureFactory = defineRenderFeature((host) =>
+  new DecalRenderer({ decals: host.decals, quads: host.quads, pixelsPerUnit: () => host.settings.render.pixelsPerUnit, viewCamera: () => host.viewCamera() }),
+);
 
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 /** A warm decal's box, in metres: small enough to cover next to nothing, with an inverse the shader can project through. */
