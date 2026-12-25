@@ -1,0 +1,63 @@
+{
+ "code": {
+  "wgsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_DEFINITIONS",
+     "#ifdef MYCO_CLOUD_SHADOW\nvar mycoCloudShadowSampler: sampler;\nvar mycoCloudShadow: texture_2d<f32>;\n#endif\n"
+    ],
+    [
+     "CUSTOM_FRAGMENT_BEFORE_LIGHTS",
+     "#ifdef MYCO_CLOUD_SHADOW\nlet mycoCloudG = fragmentInputs.vPositionW.xz - uniforms.mycoCloudSun.xy * max(fragmentInputs.vPositionW.y, 0.0);\nlet mycoCloudUv = (mycoCloudG - uniforms.mycoCloudMap.xy) * uniforms.mycoCloudMap.z + 0.5;\nlet mycoCloudIn = all(mycoCloudUv > vec2f(0.0)) && all(mycoCloudUv < vec2f(1.0));\nlet mycoCloudLit = select(uniforms.mycoCloudSun.z, textureSampleLevel(mycoCloudShadow, mycoCloudShadowSampler, clamp(mycoCloudUv, vec2f(0.0), vec2f(1.0)), 0.0).r, mycoCloudIn);\n#endif\n"
+    ]
+   ]
+  },
+  "glsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_DEFINITIONS",
+     "#ifdef MYCO_CLOUD_SHADOW\nuniform sampler2D mycoCloudShadow;\n#endif\n"
+    ],
+    [
+     "CUSTOM_FRAGMENT_BEFORE_LIGHTS",
+     "#ifdef MYCO_CLOUD_SHADOW\nvec2 mycoCloudG = vPositionW.xz - mycoCloudSun.xy * max(vPositionW.y, 0.0);\nvec2 mycoCloudUv = (mycoCloudG - mycoCloudMap.xy) * mycoCloudMap.z + 0.5;\nbool mycoCloudIn = all(greaterThan(mycoCloudUv, vec2(0.0))) && all(lessThan(mycoCloudUv, vec2(1.0)));\nfloat mycoCloudLit = mycoCloudIn ? textureLod(mycoCloudShadow, mycoCloudUv, 0.0).r : mycoCloudSun.z;\n#endif\n"
+    ]
+   ]
+  }
+ },
+ "uniforms": {
+  "wgsl": {
+   "ubo": [
+    {
+     "name": "mycoCloudMap",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoCloudSun",
+     "size": 4,
+     "type": "vec4"
+    }
+   ]
+  },
+  "glsl": {
+   "ubo": [
+    {
+     "name": "mycoCloudMap",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoCloudSun",
+     "size": 4,
+     "type": "vec4"
+    }
+   ]
+  }
+ },
+ "samplers": [
+  "mycoCloudShadow"
+ ]
+}

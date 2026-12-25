@@ -1,0 +1,31 @@
+{
+ "code": {
+  "wgsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_UPDATE_ALPHA",
+     "#ifdef MYCO_PREPASS_ALPHA\nif (alpha < 0.99) { discard; }\n#endif\n"
+    ]
+   ]
+  },
+  "glsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_UPDATE_ALPHA",
+     "#ifdef MYCO_PREPASS_ALPHA\nif (alpha < 0.99) { discard; }\n#endif\n"
+    ]
+   ]
+  }
+ },
+ "uniforms": {
+  "wgsl": {
+   "ubo": []
+  },
+  "glsl": {
+   "ubo": []
+  }
+ },
+ "samplers": []
+}

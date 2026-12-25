@@ -1,0 +1,153 @@
+{
+ "code": {
+  "wgsl": {
+   "vertex": [
+    [
+     "CUSTOM_VERTEX_DEFINITIONS",
+     "\nvar mycoHeightSampler: sampler;\nvar mycoHeight: texture_2d<f32>;\nvarying vMycoTerrain: vec4f;\nfn mycoTerrainH(g: vec2f) -> f32 {\n  let last = uniforms.mycoTerrainA.w - 1.0;\n  let uv = (clamp(g, vec2f(0.0), vec2f(last)) + 0.5) / uniforms.mycoTerrainA.w;\n  let t = textureSampleLevel(mycoHeight, mycoHeightSampler, uv, 0.0);\n  return (t.r * 65280.0 + t.g * 255.0) / 65535.0 * uniforms.mycoTerrainA.z;\n}"
+    ],
+    [
+     "CUSTOM_VERTEX_UPDATE_POSITION",
+     "\n{\n  let mycoCell = uniforms.mycoTerrainA.xy / (uniforms.mycoTerrainA.w - 1.0);\n  let mycoW0 = vertexInputs.world0;\n  let mycoW1 = vertexInputs.world1;\n  let mycoW2 = vertexInputs.world2;\n  let mycoW3 = vertexInputs.world3;\n  let mycoLocal = vec2f(mycoW3.x + positionUpdated.x * mycoW0.x, mycoW3.z + positionUpdated.z * mycoW2.z);\n  let mycoG = floor(mycoLocal / mycoCell + 0.5);\n  let mycoStep = max(floor(mycoW0.x / mycoCell.x / 32.0 + 0.5), 1.0);\n  let mycoH = mycoTerrainH(mycoG);\n  let mycoSkirt = select(0.0, 1.0, positionUpdated.y < -0.5);\n  let mycoSy = max(mycoW1.y, 1e-4);\n  positionUpdated = vec3f(positionUpdated.x, (mycoH - mycoSkirt * mycoSy) / mycoSy, positionUpdated.z);\n#ifdef NORMAL\n  let mycoHx0 = mycoTerrainH(mycoG - vec2f(mycoStep, 0.0));\n  let mycoHx1 = mycoTerrainH(mycoG + vec2f(mycoStep, 0.0));\n  let mycoHz0 = mycoTerrainH(mycoG - vec2f(0.0, mycoStep));\n  let mycoHz1 = mycoTerrainH(mycoG + vec2f(0.0, mycoStep));\n  let mycoN = normalize(vec3f((mycoHx0 - mycoHx1) / (2.0 * mycoStep * mycoCell.x), 1.0, (mycoHz0 - mycoHz1) / (2.0 * mycoStep * mycoCell.y)));\n  normalUpdated = vec3f(mycoN.x * mycoW0.x, mycoN.y * mycoSy, mycoN.z * mycoW2.z);\n#endif\n  vertexOutputs.vMycoTerrain = vec4f(mycoG / (uniforms.mycoTerrainA.w - 1.0), mycoLocal);\n}"
+    ]
+   ],
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_DEFINITIONS",
+     "varying vMycoTerrain: vec4f;"
+    ]
+   ]
+  },
+  "glsl": {
+   "vertex": [
+    [
+     "CUSTOM_VERTEX_DEFINITIONS",
+     "\nuniform sampler2D mycoHeight;\nvarying vec4 vMycoTerrain;\nfloat mycoTerrainH(vec2 g) {\n  float last = mycoTerrainA.w - 1.0;\n  vec2 uv = (clamp(g, vec2(0.0), vec2(last)) + 0.5) / mycoTerrainA.w;\n  vec4 t = textureLod(mycoHeight, uv, 0.0);\n  return (t.r * 65280.0 + t.g * 255.0) / 65535.0 * mycoTerrainA.z;\n}"
+    ],
+    [
+     "CUSTOM_VERTEX_UPDATE_POSITION",
+     "\n{\n  vec2 mycoCell = mycoTerrainA.xy / (mycoTerrainA.w - 1.0);\n  vec2 mycoLocal = vec2(world3.x + positionUpdated.x * world0.x, world3.z + positionUpdated.z * world2.z);\n  vec2 mycoG = floor(mycoLocal / mycoCell + 0.5);\n  float mycoStep = max(floor(world0.x / mycoCell.x / 32.0 + 0.5), 1.0);\n  float mycoH = mycoTerrainH(mycoG);\n  float mycoSkirt = positionUpdated.y < -0.5 ? 1.0 : 0.0;\n  float mycoSy = max(world1.y, 1e-4);\n  positionUpdated = vec3(positionUpdated.x, (mycoH - mycoSkirt * mycoSy) / mycoSy, positionUpdated.z);\n#ifdef NORMAL\n  float mycoHx0 = mycoTerrainH(mycoG - vec2(mycoStep, 0.0));\n  float mycoHx1 = mycoTerrainH(mycoG + vec2(mycoStep, 0.0));\n  float mycoHz0 = mycoTerrainH(mycoG - vec2(0.0, mycoStep));\n  float mycoHz1 = mycoTerrainH(mycoG + vec2(0.0, mycoStep));\n  vec3 mycoN = normalize(vec3((mycoHx0 - mycoHx1) / (2.0 * mycoStep * mycoCell.x), 1.0, (mycoHz0 - mycoHz1) / (2.0 * mycoStep * mycoCell.y)));\n  normalUpdated = vec3(mycoN.x * world0.x, mycoN.y * mycoSy, mycoN.z * world2.z);\n#endif\n  vMycoTerrain = vec4(mycoG / (mycoTerrainA.w - 1.0), mycoLocal);\n}"
+    ]
+   ],
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_DEFINITIONS",
+     "varying vec4 vMycoTerrain;"
+    ]
+   ]
+  }
+ },
+ "uniforms": {
+  "wgsl": {
+   "ubo": [
+    {
+     "name": "mycoTerrainA",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoTerrainB",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer0",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer1",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer2",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer3",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer4",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer5",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer6",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer7",
+     "size": 4,
+     "type": "vec4"
+    }
+   ]
+  },
+  "glsl": {
+   "ubo": [
+    {
+     "name": "mycoTerrainA",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoTerrainB",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer0",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer1",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer2",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer3",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer4",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer5",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer6",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer7",
+     "size": 4,
+     "type": "vec4"
+    }
+   ]
+  }
+ },
+ "samplers": [
+  "mycoHeight"
+ ]
+}

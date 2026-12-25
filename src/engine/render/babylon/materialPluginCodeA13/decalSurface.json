@@ -1,0 +1,73 @@
+{
+ "code": {
+  "wgsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_DEFINITIONS",
+     "\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\nvar mycoDecalDBuffer: texture_2d<u32>;\n\nfn mycoDbEncode(c: f32) -> f32 {\n  var v: f32 = clamp(c, 0.0, 1.0);\n  if (v <= 0.0031308) {\n    return v * 12.92;\n  }\n  return 1.055 * pow(v, 1.0 / 2.4) - 0.055;\n}\n\nfn mycoDbDecode(c: f32) -> f32 {\n  if (c <= 0.04045) {\n    return c / 12.92;\n  }\n  return pow((c + 0.055) / 1.055, 2.4);\n}\n\nfn mycoDbByte(v: f32) -> u32 {\n  return u32(floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5));\n}\n\nfn mycoDbUnorm16(v: f32) -> u32 {\n  return u32(floor(clamp(v, 0.0, 1.0) * 65535.0 + 0.5));\n}\n\nfn mycoDbUnbyte(w: u32, shift: u32) -> f32 {\n  return f32((w >> shift) & 255u) / 255.0;\n}\n\nfn mycoDbOctEncode(n: vec3f) -> vec2f {\n  var l1: f32 = abs(n.x) + abs(n.y) + abs(n.z);\n  if (!(l1 > 0.0)) {\n    return vec2f(0.0, 0.0);\n  }\n  var px: f32 = n.x / l1;\n  var py: f32 = n.y / l1;\n  if (n.z >= 0.0) {\n    return vec2f(px, py);\n  }\n  var sx: f32 = 1.0;\n  if (px < 0.0) {\n    sx = -1.0;\n  }\n  var sy: f32 = 1.0;\n  if (py < 0.0) {\n    sy = -1.0;\n  }\n  return vec2f((1.0 - abs(py)) * sx, (1.0 - abs(px)) * sy);\n}\n\nfn mycoDbOctDecode(o: vec2f) -> vec3f {\n  var x: f32 = o.x;\n  var y: f32 = o.y;\n  var z: f32 = 1.0 - abs(o.x) - abs(o.y);\n  if (z < 0.0) {\n    var sx: f32 = 1.0;\n    if (o.x < 0.0) {\n      sx = -1.0;\n    }\n    var sy: f32 = 1.0;\n    if (o.y < 0.0) {\n      sy = -1.0;\n    }\n    x = (1.0 - abs(o.y)) * sx;\n    y = (1.0 - abs(o.x)) * sy;\n  }\n  var len: f32 = sqrt(x * x + y * y + z * z);\n  return vec3f(x / len, y / len, z / len);\n}\n\nfn mycoDBufferPack(db0: vec4f, db1: vec4f, db2: vec4f, db3: vec4f, word: u32) -> u32 {\n  if (word == 0u) {\n    return mycoDbByte(mycoDbEncode(db0.x)) | (mycoDbByte(mycoDbEncode(db0.y)) << 8u) | (mycoDbByte(mycoDbEncode(db0.z)) << 16u) | (mycoDbByte(db0.w) << 24u);\n  }\n  if (word == 1u) {\n    return mycoDbByte(db3.x) | (mycoDbByte(db3.y) << 8u) | (mycoDbByte(db3.z) << 16u) | (mycoDbByte(db1.w) << 24u);\n  }\n  if (word == 2u) {\n    var left: f32 = 1.0 - db1.w;\n    var nd: vec3f = vec3f(db1.x * 2.0 - left, db1.y * 2.0 - left, db1.z * 2.0 - left);\n    if (nd.x * nd.x + nd.y * nd.y + nd.z * nd.z <= 0.000000000001) {\n      return 0u;\n    }\n    var o: vec2f = mycoDbOctEncode(nd);\n    return mycoDbUnorm16(o.x * 0.5 + 0.5) | (mycoDbUnorm16(o.y * 0.5 + 0.5) << 16u);\n  }\n  return mycoDbByte(db2.x) | (mycoDbByte(db2.y) << 8u) | (mycoDbByte(db2.z) << 16u) | (mycoDbByte(db2.w) << 24u);\n}\n\nfn mycoDBufferAlbedo(w0: u32) -> vec4f {\n  return vec4f(mycoDbDecode(mycoDbUnbyte(w0, 0u)), mycoDbDecode(mycoDbUnbyte(w0, 8u)), mycoDbDecode(mycoDbUnbyte(w0, 16u)), mycoDbUnbyte(w0, 24u));\n}\n\nfn mycoDBufferTint(w1: u32) -> vec3f {\n  return vec3f(mycoDbUnbyte(w1, 0u), mycoDbUnbyte(w1, 8u), mycoDbUnbyte(w1, 16u));\n}\n\nfn mycoDBufferNormal(w1: u32, w2: u32) -> vec4f {\n  var w: f32 = mycoDbUnbyte(w1, 24u);\n  var dir: vec3f = mycoDbOctDecode(vec2f(f32(w2 & 65535u) / 65535.0 * 2.0 - 1.0, f32(w2 >> 16u) / 65535.0 * 2.0 - 1.0));\n  var len: f32 = 1.0 - w;\n  return vec4f(dir.x * len, dir.y * len, dir.z * len, w);\n}\n\nfn mycoDBufferMask(w3: u32) -> vec4f {\n  return vec4f(mycoDbUnbyte(w3, 0u), mycoDbUnbyte(w3, 8u), mycoDbUnbyte(w3, 16u), mycoDbUnbyte(w3, 24u));\n}\n\nvar<private> mycoDbAlbedoW: vec4f = vec4f(0.0, 0.0, 0.0, 1.0);\nvar<private> mycoDbTint: vec3f = vec3f(1.0);\nvar<private> mycoDbNormalW: vec4f = vec4f(0.0, 0.0, 0.0, 1.0);\nvar<private> mycoDbMaskW: vec4f = vec4f(0.0, 0.0, 0.0, 1.0);\n#endif\n"
+    ],
+    [
+     "CUSTOM_FRAGMENT_MAIN_BEGIN",
+     "\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\n{\n  let mycoDbSize = vec2i(textureDimensions(mycoDecalDBuffer, 0));\n  let mycoDbWords = textureLoad(mycoDecalDBuffer, min(vec2i(fragmentInputs.position.xy), mycoDbSize - vec2i(1)), 0);\n  mycoDbAlbedoW = mycoDBufferAlbedo(mycoDbWords.x);\n  mycoDbTint = mycoDBufferTint(mycoDbWords.y);\n  mycoDbNormalW = mycoDBufferNormal(mycoDbWords.y, mycoDbWords.z);\n  mycoDbMaskW = mycoDBufferMask(mycoDbWords.w);\n}\n#endif\n"
+    ],
+    [
+     "CUSTOM_FRAGMENT_UPDATE_ALPHA",
+     "\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\nsurfaceAlbedo = surfaceAlbedo * mycoDbTint * mycoDbAlbedoW.w + mycoDbAlbedoW.rgb;\n#endif\n"
+    ],
+    [
+     "CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS",
+     "\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\nmetallicRoughness = vec2f(metallicRoughness.r * mycoDbMaskW.w + mycoDbMaskW.x, metallicRoughness.g * mycoDbMaskW.w + mycoDbMaskW.z);\n#endif\n"
+    ],
+    [
+     "!(var\\s+NdotVUnclamped\\s*:\\s*f32\\s*=)",
+     "\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\naoOut.ambientOcclusionColor = aoOut.ambientOcclusionColor * mycoDbMaskW.w + vec3f(mycoDbMaskW.y);\n#endif\n$1"
+    ],
+    [
+     "!(#if\\s+defined\\(TWOSIDEDLIGHTING\\)\\s*&&\\s*defined\\(NORMAL\\)\\s*#if\\s+defined\\(MIRRORED\\)\\s*normalW\\s*=[^;]*;\\s*#else\\s*normalW\\s*=[^;]*;\\s*#endif\\s*#endif)",
+     "$1\n\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\nnormalW = normalize(normalW * mycoDbNormalW.w + mycoDbNormalW.xyz);\n#endif\n"
+    ]
+   ]
+  },
+  "glsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_DEFINITIONS",
+     "\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\nprecision highp int;\nuniform highp usampler2D mycoDecalDBuffer;\n\nfloat mycoDbEncode(float c) {\n  float v = clamp(c, 0.0, 1.0);\n  if (v <= 0.0031308) {\n    return v * 12.92;\n  }\n  return 1.055 * pow(v, 1.0 / 2.4) - 0.055;\n}\n\nfloat mycoDbDecode(float c) {\n  if (c <= 0.04045) {\n    return c / 12.92;\n  }\n  return pow((c + 0.055) / 1.055, 2.4);\n}\n\nuint mycoDbByte(float v) {\n  return uint(floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5));\n}\n\nuint mycoDbUnorm16(float v) {\n  return uint(floor(clamp(v, 0.0, 1.0) * 65535.0 + 0.5));\n}\n\nfloat mycoDbUnbyte(uint w, uint shift) {\n  return float((w >> shift) & 255u) / 255.0;\n}\n\nvec2 mycoDbOctEncode(vec3 n) {\n  float l1 = abs(n.x) + abs(n.y) + abs(n.z);\n  if (!(l1 > 0.0)) {\n    return vec2(0.0, 0.0);\n  }\n  float px = n.x / l1;\n  float py = n.y / l1;\n  if (n.z >= 0.0) {\n    return vec2(px, py);\n  }\n  float sx = 1.0;\n  if (px < 0.0) {\n    sx = -1.0;\n  }\n  float sy = 1.0;\n  if (py < 0.0) {\n    sy = -1.0;\n  }\n  return vec2((1.0 - abs(py)) * sx, (1.0 - abs(px)) * sy);\n}\n\nvec3 mycoDbOctDecode(vec2 o) {\n  float x = o.x;\n  float y = o.y;\n  float z = 1.0 - abs(o.x) - abs(o.y);\n  if (z < 0.0) {\n    float sx = 1.0;\n    if (o.x < 0.0) {\n      sx = -1.0;\n    }\n    float sy = 1.0;\n    if (o.y < 0.0) {\n      sy = -1.0;\n    }\n    x = (1.0 - abs(o.y)) * sx;\n    y = (1.0 - abs(o.x)) * sy;\n  }\n  float len = sqrt(x * x + y * y + z * z);\n  return vec3(x / len, y / len, z / len);\n}\n\nuint mycoDBufferPack(vec4 db0, vec4 db1, vec4 db2, vec4 db3, uint word) {\n  if (word == 0u) {\n    return mycoDbByte(mycoDbEncode(db0.x)) | (mycoDbByte(mycoDbEncode(db0.y)) << 8u) | (mycoDbByte(mycoDbEncode(db0.z)) << 16u) | (mycoDbByte(db0.w) << 24u);\n  }\n  if (word == 1u) {\n    return mycoDbByte(db3.x) | (mycoDbByte(db3.y) << 8u) | (mycoDbByte(db3.z) << 16u) | (mycoDbByte(db1.w) << 24u);\n  }\n  if (word == 2u) {\n    float left = 1.0 - db1.w;\n    vec3 nd = vec3(db1.x * 2.0 - left, db1.y * 2.0 - left, db1.z * 2.0 - left);\n    if (nd.x * nd.x + nd.y * nd.y + nd.z * nd.z <= 0.000000000001) {\n      return 0u;\n    }\n    vec2 o = mycoDbOctEncode(nd);\n    return mycoDbUnorm16(o.x * 0.5 + 0.5) | (mycoDbUnorm16(o.y * 0.5 + 0.5) << 16u);\n  }\n  return mycoDbByte(db2.x) | (mycoDbByte(db2.y) << 8u) | (mycoDbByte(db2.z) << 16u) | (mycoDbByte(db2.w) << 24u);\n}\n\nvec4 mycoDBufferAlbedo(uint w0) {\n  return vec4(mycoDbDecode(mycoDbUnbyte(w0, 0u)), mycoDbDecode(mycoDbUnbyte(w0, 8u)), mycoDbDecode(mycoDbUnbyte(w0, 16u)), mycoDbUnbyte(w0, 24u));\n}\n\nvec3 mycoDBufferTint(uint w1) {\n  return vec3(mycoDbUnbyte(w1, 0u), mycoDbUnbyte(w1, 8u), mycoDbUnbyte(w1, 16u));\n}\n\nvec4 mycoDBufferNormal(uint w1, uint w2) {\n  float w = mycoDbUnbyte(w1, 24u);\n  vec3 dir = mycoDbOctDecode(vec2(float(w2 & 65535u) / 65535.0 * 2.0 - 1.0, float(w2 >> 16u) / 65535.0 * 2.0 - 1.0));\n  float len = 1.0 - w;\n  return vec4(dir.x * len, dir.y * len, dir.z * len, w);\n}\n\nvec4 mycoDBufferMask(uint w3) {\n  return vec4(mycoDbUnbyte(w3, 0u), mycoDbUnbyte(w3, 8u), mycoDbUnbyte(w3, 16u), mycoDbUnbyte(w3, 24u));\n}\n\nvec4 mycoDbAlbedoW;\nvec3 mycoDbTint;\nvec4 mycoDbNormalW;\nvec4 mycoDbMaskW;\n#endif\n"
+    ],
+    [
+     "CUSTOM_FRAGMENT_MAIN_BEGIN",
+     "\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\n{\n  ivec2 mycoDbSize = textureSize(mycoDecalDBuffer, 0);\n  highp uvec4 mycoDbWords = texelFetch(mycoDecalDBuffer, min(ivec2(gl_FragCoord.xy), mycoDbSize - ivec2(1)), 0);\n  mycoDbAlbedoW = mycoDBufferAlbedo(mycoDbWords.x);\n  mycoDbTint = mycoDBufferTint(mycoDbWords.y);\n  mycoDbNormalW = mycoDBufferNormal(mycoDbWords.y, mycoDbWords.z);\n  mycoDbMaskW = mycoDBufferMask(mycoDbWords.w);\n}\n#endif\n"
+    ],
+    [
+     "CUSTOM_FRAGMENT_UPDATE_ALPHA",
+     "\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\nsurfaceAlbedo = surfaceAlbedo * mycoDbTint * mycoDbAlbedoW.w + mycoDbAlbedoW.rgb;\n#endif\n"
+    ],
+    [
+     "CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS",
+     "\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\nmetallicRoughness = vec2(metallicRoughness.r * mycoDbMaskW.w + mycoDbMaskW.x, metallicRoughness.g * mycoDbMaskW.w + mycoDbMaskW.z);\n#endif\n"
+    ],
+    [
+     "!(float\\s+NdotVUnclamped\\s*=)",
+     "\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\naoOut.ambientOcclusionColor = aoOut.ambientOcclusionColor * mycoDbMaskW.w + vec3(mycoDbMaskW.y);\n#endif\n$1"
+    ],
+    [
+     "!(#if\\s+defined\\(TWOSIDEDLIGHTING\\)\\s*&&\\s*defined\\(NORMAL\\)\\s*#if\\s+defined\\(MIRRORED\\)\\s*normalW\\s*=[^;]*;\\s*#else\\s*normalW\\s*=[^;]*;\\s*#endif\\s*#endif)",
+     "$1\n\n#if defined(MYCO_DBUFFER_READ) && !defined(PREPASS)\nnormalW = normalize(normalW * mycoDbNormalW.w + mycoDbNormalW.xyz);\n#endif\n"
+    ]
+   ]
+  }
+ },
+ "uniforms": {
+  "wgsl": {
+   "ubo": []
+  },
+  "glsl": {
+   "ubo": []
+  }
+ },
+ "samplers": [
+  "mycoDecalDBuffer"
+ ]
+}

@@ -1,0 +1,95 @@
+{
+ "code": {
+  "wgsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "!alpha=saturate\\(alpha\\+luminanceOverAlpha\\*luminanceOverAlpha\\);",
+     "luminanceOverAlpha=clamp(max(alpha,luminanceOverAlpha/60000.0),0.004,1.0);\n#if defined(REFLECTION) && defined(RADIANCEOVERALPHA)\nfinalRadianceScaled/=luminanceOverAlpha;\n#if defined(CLEARCOAT)\nclearcoatOut.finalClearCoatRadianceScaled/=luminanceOverAlpha;\n#endif\n#endif\n#if defined(SPECULARTERM) && defined(SPECULAROVERALPHA)\nfinalSpecularScaled/=luminanceOverAlpha;\n#endif\n#if defined(CLEARCOAT) && defined(CLEARCOATOVERALPHA)\nfinalClearCoatScaled/=luminanceOverAlpha;\n#endif\nalpha=luminanceOverAlpha;"
+    ],
+    [
+     "!let light=getClusteredLight\\(lightDataTexture,batchOffset\\+maskOffset\\+trailing\\);",
+     "let mycoLight=batchOffset+maskOffset+trailing;\n#ifdef USEGLTFLIGHTFALLOFF\nlet mycoToLight=textureLoad(lightDataTexture,vec2u(0,mycoLight),0).xyz-posW;\nif (dot(mycoToLight,mycoToLight)*textureLoad(lightDataTexture,vec2u(4,mycoLight),0).y>=1.0) {continue;}\n#endif\nlet light=getClusteredLight(lightDataTexture,mycoLight);"
+    ],
+    [
+     "!ClusteredLight light=getClusteredLight\\(lightDataTexture,batchOffset\\+maskOffset\\+position\\);",
+     "int mycoLight=batchOffset+maskOffset+position;\n#ifdef USEGLTFLIGHTFALLOFF\nvec3 mycoToLight=texelFetch(lightDataTexture,ivec2(0,mycoLight),0).xyz-posW;\nif (dot(mycoToLight,mycoToLight)*texelFetch(lightDataTexture,ivec2(4,mycoLight),0).y>=1.0) {continue;}\n#endif\nClusteredLight light=getClusteredLight(lightDataTexture,mycoLight);"
+    ],
+    [
+     "!(?<=blockerDepth<depthMetric\\);\\}\\s*)var avgBlockerDepth",
+     "if (numBlocker<1.0) {return 1.0;}\nvar avgBlockerDepth"
+    ],
+    [
+     "!(?<=numBlocker\\+\\+;\\}\\}\\s*)float avgBlockerDepth",
+     "if (numBlocker<1.0) {return 1.0;}\nfloat avgBlockerDepth"
+    ],
+    [
+     "!textureSampleCompare(?=\\(shadowTexture,shadowSampler,coords\\.xy,i32\\(coords\\.z\\),coords\\.w\\))",
+     "textureSampleCompareLevel"
+    ],
+    [
+     "!computeSheenLighting\\(preInfo,normalW,sheenOut\\.sheenColor,specularEnvironmentR90,AARoughnessFactor,",
+     "computeSheenLighting(preInfo,N,sheenOut.sheenColor,specularEnvironmentR90,AARoughnessFactor,"
+    ],
+    [
+     "!iridescenceIntensity: f32(?=\\s*#endif)",
+     "iridescenceIntensity: f32,"
+    ],
+    [
+     "!(?<=clamp\\(finalColor\\.rgb,(?:vec3f\\()?0\\.\\)?,(?:vec3f\\()?)30\\.0",
+     "65000.0"
+    ]
+   ]
+  },
+  "glsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "!alpha=saturate\\(alpha\\+luminanceOverAlpha\\*luminanceOverAlpha\\);",
+     "luminanceOverAlpha=clamp(max(alpha,luminanceOverAlpha/60000.0),0.004,1.0);\n#if defined(REFLECTION) && defined(RADIANCEOVERALPHA)\nfinalRadianceScaled/=luminanceOverAlpha;\n#if defined(CLEARCOAT)\nclearcoatOut.finalClearCoatRadianceScaled/=luminanceOverAlpha;\n#endif\n#endif\n#if defined(SPECULARTERM) && defined(SPECULAROVERALPHA)\nfinalSpecularScaled/=luminanceOverAlpha;\n#endif\n#if defined(CLEARCOAT) && defined(CLEARCOATOVERALPHA)\nfinalClearCoatScaled/=luminanceOverAlpha;\n#endif\nalpha=luminanceOverAlpha;"
+    ],
+    [
+     "!let light=getClusteredLight\\(lightDataTexture,batchOffset\\+maskOffset\\+trailing\\);",
+     "let mycoLight=batchOffset+maskOffset+trailing;\n#ifdef USEGLTFLIGHTFALLOFF\nlet mycoToLight=textureLoad(lightDataTexture,vec2u(0,mycoLight),0).xyz-posW;\nif (dot(mycoToLight,mycoToLight)*textureLoad(lightDataTexture,vec2u(4,mycoLight),0).y>=1.0) {continue;}\n#endif\nlet light=getClusteredLight(lightDataTexture,mycoLight);"
+    ],
+    [
+     "!ClusteredLight light=getClusteredLight\\(lightDataTexture,batchOffset\\+maskOffset\\+position\\);",
+     "int mycoLight=batchOffset+maskOffset+position;\n#ifdef USEGLTFLIGHTFALLOFF\nvec3 mycoToLight=texelFetch(lightDataTexture,ivec2(0,mycoLight),0).xyz-posW;\nif (dot(mycoToLight,mycoToLight)*texelFetch(lightDataTexture,ivec2(4,mycoLight),0).y>=1.0) {continue;}\n#endif\nClusteredLight light=getClusteredLight(lightDataTexture,mycoLight);"
+    ],
+    [
+     "!(?<=blockerDepth<depthMetric\\);\\}\\s*)var avgBlockerDepth",
+     "if (numBlocker<1.0) {return 1.0;}\nvar avgBlockerDepth"
+    ],
+    [
+     "!(?<=numBlocker\\+\\+;\\}\\}\\s*)float avgBlockerDepth",
+     "if (numBlocker<1.0) {return 1.0;}\nfloat avgBlockerDepth"
+    ],
+    [
+     "!textureSampleCompare(?=\\(shadowTexture,shadowSampler,coords\\.xy,i32\\(coords\\.z\\),coords\\.w\\))",
+     "textureSampleCompareLevel"
+    ],
+    [
+     "!computeSheenLighting\\(preInfo,normalW,sheenOut\\.sheenColor,specularEnvironmentR90,AARoughnessFactor,",
+     "computeSheenLighting(preInfo,N,sheenOut.sheenColor,specularEnvironmentR90,AARoughnessFactor,"
+    ],
+    [
+     "!iridescenceIntensity: f32(?=\\s*#endif)",
+     "iridescenceIntensity: f32,"
+    ],
+    [
+     "!(?<=clamp\\(finalColor\\.rgb,(?:vec3f\\()?0\\.\\)?,(?:vec3f\\()?)30\\.0",
+     "65000.0"
+    ]
+   ]
+  }
+ },
+ "uniforms": {
+  "wgsl": {
+   "ubo": []
+  },
+  "glsl": {
+   "ubo": []
+  }
+ },
+ "samplers": []
+}

@@ -1,0 +1,55 @@
+{
+ "code": {
+  "wgsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "!const\\s+maxSamples\\s*:\\s*f32\\s*=\\s*[\\d.]+\\s*;",
+     "const maxSamples: f32 = 4.0;"
+    ],
+    [
+     "!const\\s+iMaxSamples\\s*:\\s*i32\\s*=\\s*\\d+\\s*;",
+     "const iMaxSamples: i32 = 4;"
+    ],
+    [
+     "!(?:var numSamples: f32|float numSamples)=maxSamples[\\s\\S]*?return vCurrOffset;\\s*\\}",
+     "let mycoSize=vec2f(textureDimensions(bumpSampler,0));\nlet mycoDx=dpdx(texCoord)*mycoSize;let mycoDy=dpdy(texCoord)*mycoSize;\nlet mycoLod=max(0.25*log2(max(dot(mycoDx,mycoDx)*dot(mycoDy,mycoDy),1e-12)),0.0);\nlet mycoFade=smoothstep(0.08,0.25,abs(dot(vViewDirCoT,vNormalCoT)))*(1.0-smoothstep(2.0,4.0,mycoLod));\nif (mycoFade<=0.0) {return vec2f(0.0);}\nlet mycoTan=length(vViewDirCoT.xy)/max(abs(vViewDirCoT.z),1e-4);\nlet mycoMax=vMaxOffset*(mycoFade*min(1.0,3.0/max(mycoTan,1e-4)));\nlet numSamples=clamp(2.0*length(mycoMax*mycoSize)*exp2(-mycoLod),minSamples,mix(maxSamples,minSamples,dot(vViewDirCoT,vNormalCoT)));\nlet stepSize=1.0/numSamples;\n#ifdef PARALLAX_RHS\nlet mycoStep=-stepSize*mycoMax;\n#else\nlet mycoStep=stepSize*mycoMax;\n#endif\nvar mycoRay=1.0;var mycoLast=1.0;var mycoAt=vec2f(0.0);\nfor (var i: i32=0; i<iMaxSamples; i++) {\nlet height=textureSampleLevel(bumpSampler,bumpSamplerSampler,texCoord+mycoAt,mycoLod).w;\nif (height>mycoRay) {\nlet below=height-mycoRay;\nreturn mycoAt-mycoStep*below/(below+mycoRay+stepSize-mycoLast);\n}\nmycoRay-=stepSize;mycoAt+=mycoStep;mycoLast=height;\n}\nreturn mycoAt;}"
+    ],
+    [
+     "!(var texCoordOffset: vec2f|vec2 texCoordOffset)\\s*=\\s*heightScale\\s*\\*\\s*viewDir\\.xy\\s*\\*\\s*height\\s*;",
+     "$1=heightScale*viewDir.xy*height*smoothstep(0.08,0.25,abs(viewDir.z));"
+    ]
+   ]
+  },
+  "glsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "!const\\s+float\\s+maxSamples\\s*=\\s*[\\d.]+\\s*;",
+     "const float maxSamples = 4.0;"
+    ],
+    [
+     "!const\\s+int\\s+iMaxSamples\\s*=\\s*\\d+\\s*;",
+     "const int iMaxSamples = 4;"
+    ],
+    [
+     "!(?:var numSamples: f32|float numSamples)=maxSamples[\\s\\S]*?return vCurrOffset;\\s*\\}",
+     "vec2 mycoSize=vec2(textureSize(bumpSampler,0));\nvec2 mycoDx=dFdx(texCoord)*mycoSize;vec2 mycoDy=dFdy(texCoord)*mycoSize;\nfloat mycoLod=max(0.25*log2(max(dot(mycoDx,mycoDx)*dot(mycoDy,mycoDy),1e-12)),0.0);\nfloat mycoFade=smoothstep(0.08,0.25,abs(dot(vViewDirCoT,vNormalCoT)))*(1.0-smoothstep(2.0,4.0,mycoLod));\nif (mycoFade<=0.0) {return vec2(0.0);}\nfloat mycoTan=length(vViewDirCoT.xy)/max(abs(vViewDirCoT.z),1e-4);\nvec2 mycoMax=vMaxOffset*(mycoFade*min(1.0,3.0/max(mycoTan,1e-4)));\nfloat numSamples=clamp(2.0*length(mycoMax*mycoSize)*exp2(-mycoLod),minSamples,mix(maxSamples,minSamples,dot(vViewDirCoT,vNormalCoT)));\nfloat stepSize=1.0/numSamples;\n#ifdef PARALLAX_RHS\nvec2 mycoStep=-stepSize*mycoMax;\n#else\nvec2 mycoStep=stepSize*mycoMax;\n#endif\nfloat mycoRay=1.0;float mycoLast=1.0;vec2 mycoAt=vec2(0.0);\nfor (int i=0; i<iMaxSamples; i++) {\nfloat height=textureLod(bumpSampler,texCoord+mycoAt,mycoLod).w;\nif (height>mycoRay) {\nfloat below=height-mycoRay;\nreturn mycoAt-mycoStep*below/(below+mycoRay+stepSize-mycoLast);\n}\nmycoRay-=stepSize;mycoAt+=mycoStep;mycoLast=height;\n}\nreturn mycoAt;}"
+    ],
+    [
+     "!(var texCoordOffset: vec2f|vec2 texCoordOffset)\\s*=\\s*heightScale\\s*\\*\\s*viewDir\\.xy\\s*\\*\\s*height\\s*;",
+     "$1=heightScale*viewDir.xy*height*smoothstep(0.08,0.25,abs(viewDir.z));"
+    ]
+   ]
+  }
+ },
+ "uniforms": {
+  "wgsl": {
+   "ubo": []
+  },
+  "glsl": {
+   "ubo": []
+  }
+ },
+ "samplers": []
+}
