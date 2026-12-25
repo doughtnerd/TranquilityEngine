@@ -44,6 +44,8 @@ import type { FeatureView } from "./feature";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { CASTERS_PASS } from "./meshBatches";
 import { BabylonMeshes } from "./meshes";
+import { stampSurface } from "./queues";
+import { surfaceOf } from "../surfaceRules";
 
 /** A bumpy sphere as an OBJ (latitude-longitude grid with normals and UVs): a model the import pipeline gives levels. */
 function bumpyObj(rows = 16, columns = 24): string {
@@ -71,6 +73,7 @@ function bumpyObj(rows = 16, columns = 24): string {
 const ROCK = "asset:models/rock.obj";
 const CUBE = "builtin:cube";
 const GREEN = "asset:materials/green.material.json";
+const BLUE = "asset:materials/blue.material.json";
 const OFF = "asset:materials/off.material.json";
 
 describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
@@ -96,6 +99,7 @@ describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
         "models/rock.obj": `data:text/plain;base64,${Buffer.from(bumpyObj()).toString("base64")}`,
         "models/rock.obj.meta.json": { format: "myco.import@1", lod: DEFAULT_LOD_SETTINGS },
         "materials/green.material.json": { format: "myco.material@1", color: "#00ff00" },
+        "materials/blue.material.json": { format: "myco.material@1", color: "#0000ff" },
         "materials/off.material.json": { format: "myco.material@1", color: "#ff0000", instancing: "off" },
       }),
     );
@@ -268,6 +272,49 @@ describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
     expect(host.table(BATCH).flags[batchOf()]! & BATCH_FLAGS.GPU_CULLED).toBe(0);
     if (after === before) expect(now.version[after]).toBeGreaterThan(version);
     expect(host.diagnostics().staleWrites).toBe(0);
+  });
+
+  it("lets an alpha texture's id go when no material row names it, and gives it to the next texture named (P7h)", () => {
+    const [a] = group("a", 3, [{ mesh: CUBE, material: GREEN }]) as [MeshRenderer];
+    const [b] = group("b", 5, [{ mesh: CUBE, material: BLUE }]) as [MeshRenderer];
+    frame();
+    frame();
+    const batchOf = (r: MeshRenderer) => levelsOf(rowsOf(r)[0]!)[0]!;
+    const named = (r: MeshRenderer) => host.table(MATERIAL).alphaTexture[host.table(BATCH).material[batchOf(r)]!];
+    // A material made a cutout with an alpha texture, as its mapping module stamps it (`queues.ts`).
+    const cut = (r: MeshRenderer, texture: object | null) => {
+      const m = rows.batchKey(batchOf(r))!.material as { getAlphaTestTexture(): unknown };
+      stampSurface(m as never, surfaceOf(texture ? "cutout" : "opaque"));
+      m.getAlphaTestTexture = () => texture;
+    };
+    const one = { name: "one" }, two = { name: "two" };
+    expect([named(a), named(b), rows.textureCount]).toEqual([0, 0, 0]);
+    cut(a, one);
+    frame();
+    expect(named(a)).toBe(1);
+    expect(rows.alphaTexture(1)).toBe(one);
+    const version = rows.textureVersion;
+    frame();
+    expect(rows.textureVersion).toBe(version); // nothing changed: the same version
+    cut(a, null); // no row names it any more
+    frame();
+    expect(named(a)).toBe(0);
+    expect(rows.alphaTexture(1)).toBeNull();
+    expect(rows.textureVersion).not.toBe(version);
+    cut(b, two); // the next texture named takes the id let go
+    frame();
+    expect(named(b)).toBe(1);
+    expect(rows.alphaTexture(1)).toBe(two);
+    expect(rows.textureCount).toBe(1);
+    // A renderer gone with the last material row that named its texture: the id goes with them.
+    GameObject.destroy(b.node.parent!);
+    feature.release(b);
+    frame();
+    expect(rows.alphaTexture(1)).toBeNull();
+    cut(a, one);
+    frame();
+    expect([named(a), rows.textureCount]).toEqual([1, 1]);
+    expect(rows.alphaTexture(1)).toBe(one);
   });
 
   it("keeps a row with no batch for a renderer whose material is not drawn in thin batches", () => {

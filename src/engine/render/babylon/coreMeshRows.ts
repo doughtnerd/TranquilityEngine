@@ -300,9 +300,18 @@ export class CoreMeshRows {
   private readonly newMeshes: MeshRows[] = [];
   private readonly newMaterials: MaterialRows[] = [];
   private readonly dirtyBatches: BatchRow[] = [];
-  /** The textures the material rows name: `alpha_texture` is a texture's place here plus one. */
-  private readonly textures: BaseTexture[] = [];
+  /**
+   * The textures the material rows name: `alpha_texture` is a texture's place here plus one. An id is counted by the
+   * slot rows that name its texture, and given out again once the last lets go (`freeTextureIds`), so the ids, and the
+   * core's import slots they name, are as many as the textures named at once, not every texture ever named.
+   */
+  private readonly textures: (BaseTexture | null)[] = [];
+  private readonly textureUses: number[] = [];
+  private readonly freeTextureIds: number[] = [];
   private readonly textureIds = new Map<BaseTexture, number>();
+  /** Bumped when an id is given a texture or let go (`textureVersion`), and when a mesh row is made or freed. */
+  private textureChanges = 0;
+  private meshChanges = 0;
 
   constructor(private readonly source: RowSource) {}
 
@@ -359,14 +368,31 @@ export class CoreMeshRows {
     return this.textures[id - 1] ?? null;
   }
 
-  /** How many textures material rows have named so far: `alphaTexture` answers for 1 to this (task P7b). */
+  /** The ids material rows can name now: `alphaTexture` answers for 1 to this (task P7b), null for an id let go. */
   get textureCount(): number {
     return this.textures.length;
   }
 
   /**
+   * A number that changes whenever `alphaTexture` would answer otherwise for some id (a texture named, an id let go),
+   * and with a new host: whoever imports the textures goes through the ids again only then.
+   */
+  get textureVersion(): number {
+    return this.textureChanges;
+  }
+
+  /**
+   * A number that changes whenever {@link geometryRows} would list otherwise (a mesh row made or freed), and with a new
+   * host: the cascades' geometry is gone through again only then.
+   */
+  get geometryVersion(): number {
+    return this.meshChanges;
+  }
+
+  /**
    * Task P7b: every model mesh with rows, its data and its mesh row's handle (0: not made yet), for the cascades'
-   * geometry (`casterGeometry.ts`). The object is reused: read it before the next step.
+   * geometry (`casterGeometry.ts`), read when {@link geometryVersion} changed. The object is reused: read it before
+   * the next step.
    */
   *geometryRows(): Iterable<GeometryRow> {
     const row = { data: null as unknown as GeometryRow["data"], handle: 0 };
@@ -482,12 +508,14 @@ export class CoreMeshRows {
   private reset(): void {
     this.epoch++;
     this.pending.length = this.newMeshes.length = this.newMaterials.length = this.dirtyBatches.length = 0;
-    this.polled.length = this.byRow.length = this.textures.length = 0;
+    this.polled.length = this.byRow.length = this.textures.length = this.textureUses.length = this.freeTextureIds.length = 0;
     this.sets.clear();
     this.batches.clear();
     this.meshes.clear();
     this.materials.clear();
     this.textureIds.clear();
+    this.textureChanges++;
+    this.meshChanges++;
     this.last = null;
     this.held = this.submeshes = this.slots = this.fades = 0;
   }
@@ -744,7 +772,10 @@ export class CoreMeshRows {
     this.meshes.delete(mesh.src);
     this.submeshes -= submeshesOf(mesh.src);
     const host = this.host!;
-    if (mesh.handle !== 0) host.free(MESH.id, mesh.handle);
+    if (mesh.handle !== 0) {
+      host.free(MESH.id, mesh.handle);
+      this.meshChanges++;
+    }
     for (let i = 0; i < mesh.submeshes.length; i++) host.free(SUBMESH.id, mesh.submeshes[i]!);
     mesh.handle = 0;
     mesh.submeshes = [];
@@ -762,6 +793,9 @@ export class CoreMeshRows {
     const host = this.host!;
     for (let i = 0; i < rows.handles.length; i++) host.free(MATERIAL.id, rows.handles[i]!);
     rows.handles = [];
+    // The textures its rows named: each id counts one row less (a run made again names them again as it is written).
+    for (let j = 0; j < rows.textures.length; j++) this.letGo(rows.textures[j]!);
+    rows.textures.length = 0;
     const at = rows.index;
     if (at < 0) return;
     const last = this.polled.pop()!;
@@ -772,15 +806,33 @@ export class CoreMeshRows {
     rows.index = -1;
   }
 
-  /** A texture's number in the material rows: its place in `textures` plus one. */
-  private textureId(texture: BaseTexture | null): number {
+  /**
+   * A texture's number in the material rows (its place in `textures` plus one), counted once more: a slot row names it.
+   * A texture not named yet takes an id let go, or a new one.
+   */
+  private name(texture: BaseTexture | null): number {
     if (!texture) return 0;
     let id = this.textureIds.get(texture);
     if (id === undefined) {
-      id = this.textures.push(texture);
+      id = this.freeTextureIds.pop() ?? this.textures.push(null);
+      this.textures[id - 1] = texture;
+      this.textureUses[id - 1] = 0;
       this.textureIds.set(texture, id);
+      this.textureChanges++;
     }
+    this.textureUses[id - 1]!++;
     return id;
+  }
+
+  /** A slot row no longer names `texture`: its id is let go, and given out again, once no row names it. */
+  private letGo(texture: BaseTexture | null | undefined): void {
+    if (!texture) return;
+    const id = this.textureIds.get(texture);
+    if (id === undefined || --this.textureUses[id - 1]! > 0) return;
+    this.textureIds.delete(texture);
+    this.textures[id - 1] = null;
+    this.freeTextureIds.push(id);
+    this.textureChanges++;
   }
 
   /**
@@ -828,10 +880,13 @@ export class CoreMeshRows {
     rows.kinds[j] = part.kind;
     rows.flags[j] = part.flags;
     rows.cutoffs[j] = part.cutoff;
+    // The new texture named before the old one is let go: the same texture keeps its id.
+    const texture = this.name(part.texture);
+    this.letGo(rows.textures[j]);
     rows.textures[j] = part.texture;
     for (let c = 0; c < 4; c++) rows.uvs[at + c] = uv[c]!;
     rows.versions[j] = version;
-    w.writeMaterial(rows.handles[j]!, part.kind, part.flags, part.cutoff, this.textureId(part.texture), uv, version);
+    w.writeMaterial(rows.handles[j]!, part.kind, part.flags, part.cutoff, texture, uv, version);
   }
 
   private writeMaterials(host: CoreHost, w: MeshWriter): void {
@@ -884,6 +939,7 @@ export class CoreMeshRows {
       }
       mesh.handle = handle;
       mesh.submeshes = [...run];
+      this.meshChanges++;
       if (groups.length) for (let g = 0; g < count; g++) w.writeSubmesh(run[g]!, groups[g]!.start, groups[g]!.count, groups[g]!.materialIndex, 0);
       else w.writeSubmesh(run[0]!, 0, data.indices.length, 0, 0);
       let flags = MESH_FLAGS.LIVE | MESH_FLAGS.HAS_CPU_COPY;
