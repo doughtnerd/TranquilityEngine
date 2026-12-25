@@ -5,11 +5,25 @@
 // occluder added or moved is used the frame it is; with `extraction` off nothing is declared and nothing occluded.
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { DRAWABLE, DRAWABLE_FLAGS, MESH, MESH_FLAGS, MESH_INDEX_FORMAT_U32, VIEW, VIEW_INPUTS } from "./abi";
+import { DRAWABLE, DRAWABLE_FLAGS, MESH, MESH_FLAGS, MESH_INDEX_FORMAT_U32, VIEW, VIEW_FLAGS, VIEW_INPUTS, VIEW_PARAMS } from "./abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 import { renderCoreSwitches } from "./flags";
 import { HANDLE_INDEX_MASK } from "./MeshWriter";
-import { occlusionTier, Occluders, writeOcclusionView, type OccluderGeometrySource } from "./Occluders";
+import { occlusionTier, Occluders, type OccluderGeometrySource } from "./Occluders";
+
+/** A view row's occlusion inputs, as the view rows' writer writes them (`babylon/coreViewRows.ts`). */
+function writeOcclusionView(host: CoreHost, row: number, view: { occlude: boolean; eye: ArrayLike<number>; near: number; far: number; sx: number; sy: number }): void {
+  const v = host.table(VIEW);
+  v.flags[row] = view.occlude ? v.flags[row]! | VIEW_FLAGS.OCCLUDE : v.flags[row]! & ~VIEW_FLAGS.OCCLUDE;
+  const p = host.table(VIEW_PARAMS);
+  p.eye[row * 3] = view.eye[0]!;
+  p.eye[row * 3 + 1] = view.eye[1]!;
+  p.eye[row * 3 + 2] = view.eye[2]!;
+  p.near[row] = view.near;
+  p.far[row] = view.far;
+  p.sx[row] = view.sx;
+  p.sy[row] = view.sy;
+}
 
 const VECTORS = new URL("../../../../native/render/testdata/occlusion/occlusion.vectors.txt", import.meta.url);
 

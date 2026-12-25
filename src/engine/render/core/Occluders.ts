@@ -19,7 +19,7 @@
  * **The stage.** The core occludes only in a frame a feed asks for the `OCCLUSION` stage ({@link Occluders.request},
  * in its `prepare`; only while `extraction` is on, `CoreHost.requestStages`), with the tier's buffer, budget and views
  * in the frame's settings ({@link occlusionTier}) and, for each view that asks, its occlusion inputs in its view rows
- * ({@link writeOcclusionView}). After the frame's `plan`, {@link Occluders.read} looks up the occluded bit sets
+ * (the view rows' writer: `OCCLUDE` in the view table; eye, near, far and the projection's scales in table 20). After the frame's `plan`, {@link Occluders.read} looks up the occluded bit sets
  * (`occlusion_block`) and {@link Occluders.occluded} reads them in place. What `read` found holds until the next
  * `frame_begin` and until the memory grows.
  *
@@ -27,7 +27,7 @@
  * memory, the core's copy), as an asset load does. Internal to the render core: never part of the public API. Imports
  * nothing of the renderer.
  */
-import { FRAME_FLAGS, OCCLUDER, OCCLUDER_GEOMETRY, OCCLUSION_BUFFER_HIGH, OCCLUSION_BUFFER_LOW, OCCLUSION_BUFFER_OFF, STATUS_OK, VIEW, VIEW_FLAGS, VIEW_PARAMS, WIRE_HEADER } from "./abi";
+import { FRAME_FLAGS, OCCLUDER, OCCLUDER_GEOMETRY, OCCLUSION_BUFFER_HIGH, OCCLUSION_BUFFER_LOW, OCCLUSION_BUFFER_OFF, STATUS_OK, WIRE_HEADER } from "./abi";
 import type { CoreHost, FrameCapacities } from "./CoreHost";
 import { renderCoreSwitches } from "./flags";
 
@@ -40,19 +40,6 @@ export interface OccluderGeometrySource {
   /** Per triangle, the triangle across edges a→b, b→c, c→a, or `0xFFFFFFFF`. */
   readonly neighbors: Uint32Array;
   readonly diagonal: number;
-}
-
-/** A view's occlusion inputs (`VisibilityView`'s `occlusion`, `position`, `near`, `far`, `sx`, `sy`). */
-export interface OcclusionViewInput {
-  /** The view asks for occlusion; the core runs it only for a perspective view (the view row's `ORTHOGRAPHIC` clear). */
-  readonly occlude: boolean;
-  /** The camera's position, origin-relative metres. */
-  readonly eye: ArrayLike<number>;
-  readonly near: number;
-  readonly far: number;
-  /** The projection's x and y scale: `cot(fovY / 2) / aspect` and `cot(fovY / 2)`. */
-  readonly sx: number;
-  readonly sy: number;
 }
 
 /** The quality tier's occlusion fields (`QualityTier`). */
@@ -81,23 +68,6 @@ export function occlusionTier(tier: OcclusionTierInput, out: OcclusionTierFields
   out.occlusionBuffer = tier.occlusionBuffer === "high" ? OCCLUSION_BUFFER_HIGH : tier.occlusionBuffer === "low" ? OCCLUSION_BUFFER_LOW : OCCLUSION_BUFFER_OFF;
   out.occluderBudget = Math.max(0, Math.min(MAX_BUDGET, Math.floor(tier.occluderBudget)));
   out.occlusionViews = Math.max(0, Math.min(255, Math.floor(tier.occlusionViews)));
-}
-
-/**
- * View row `row`'s occlusion inputs: its `OCCLUDE` flag in the view table, and its eye, planes and scales in the view
- * parameters (table 20). Written by whoever writes the frame's view rows, in the feeds' `write`.
- */
-export function writeOcclusionView(host: CoreHost, row: number, view: OcclusionViewInput): void {
-  const v = host.table(VIEW);
-  v.flags[row] = view.occlude ? v.flags[row]! | VIEW_FLAGS.OCCLUDE : v.flags[row]! & ~VIEW_FLAGS.OCCLUDE;
-  const p = host.table(VIEW_PARAMS);
-  p.eye[row * 3] = view.eye[0]!;
-  p.eye[row * 3 + 1] = view.eye[1]!;
-  p.eye[row * 3 + 2] = view.eye[2]!;
-  p.near[row] = view.near;
-  p.far[row] = view.far;
-  p.sx[row] = view.sx;
-  p.sy[row] = view.sy;
 }
 
 /** An occluder's declaration as it was last queued. */

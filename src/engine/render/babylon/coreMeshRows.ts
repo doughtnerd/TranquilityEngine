@@ -443,6 +443,12 @@ export class CoreMeshRows {
   }
 
   /**
+   * A number that changes when the meshes the core keeps a copy of change (the picking feed's marks, `coreFeeds.ts`):
+   * the core decides at a mesh's commit whether it keeps a copy, so the cascades' feed hands every mesh over again.
+   */
+  keptVersion = 0;
+
+  /**
    * Task P7b: every model mesh with rows, its data and its mesh row's handle (0: not made yet), for the cascades'
    * geometry (`casterGeometry.ts`), read when {@link geometryVersion} changed. The object is reused: read it before
    * the next step.

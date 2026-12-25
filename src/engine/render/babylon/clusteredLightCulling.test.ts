@@ -222,11 +222,15 @@ async function rig(k: Case) {
   const cameras = k.views.map((v, i) => cameraOf(`cam${i}`, v, EVERYWHERE));
   const trueCameras = k.views.map((v, i) => cameraOf(`cam${i}`, v, planesOf(v.planes)));
   const clock: { -readonly [K in keyof FrameClock]: FrameClock[K] } = { frame: 0, dt: 1 / 60, time: 0, origin: [0, 0, 0] };
-  const frame = (): { got: ReturnType<typeof drawn>; want: ReturnType<typeof drawn> }[] => {
+  /** The core's frame. */
+  const core = (): void => {
     clock.frame++;
     expect(host.frame(clock).refused).toBe(false);
-    ids.frame++;
-    ref.ids.frame++;
+  };
+  /** Babylon's draw of each view, `frames` Babylon frames after the last. */
+  const draw = (frames = 1): { got: ReturnType<typeof drawn>; want: ReturnType<typeof drawn> }[] => {
+    ids.frame += frames;
+    ref.ids.frame += frames;
     return k.views.map((_, v) => {
       ids.render++;
       ref.ids.render++;
@@ -237,7 +241,11 @@ async function rig(k: Case) {
       return { got: drawn(container), want: drawn(reference) };
     });
   };
-  return { host, lights, frame };
+  const frame = (): { got: ReturnType<typeof drawn>; want: ReturnType<typeof drawn> }[] => {
+    core();
+    return draw();
+  };
+  return { host, lights, frame, core, draw };
 }
 
 describe("cullClusteredLights with the render core's lists (B24)", () => {
@@ -272,6 +280,22 @@ describe("cullClusteredLights with the render core's lists (B24)", () => {
       step();
       for (const { got, want } of frame()) expect(got).toEqual(want);
     }
+  });
+
+  it("lists left by a frame that drew no clustered view are not taken by a later frame", async () => {
+    renderCoreSwitches.extraction = true;
+    const k = all.reduce((a, b) => (b.lamps.length > a.lamps.length ? b : a));
+    const { frame, core, draw } = await rig(k);
+    frame();
+    for (const { got, want } of frame()) expect(got).toEqual(want);
+    // The core's frame, then Babylon frames that draw no clustered view and run no core frame (a refused frame, a
+    // feed that threw before this one prepared): the lists are an older frame's by the time a view is drawn.
+    core();
+    const views = draw(3);
+    // The container under test sees everywhere: on its own culling it keeps lights the true planes leave out.
+    expect(views.some(({ got, want }) => got.count > want.count)).toBe(true);
+    // The next frame the core runs is drawn from its lists again.
+    for (const { got, want } of frame()) expect(got).toEqual(want);
   });
 
   it("with extraction off nothing reaches the core and the container culls as it always did", async () => {

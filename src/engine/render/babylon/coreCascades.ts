@@ -252,6 +252,7 @@ export class CoreCascades implements CascadeFeed {
   /** The mesh rows' geometry version and the device the geometry was last synced for (`write`). */
   private geometryAt = -1;
   private geometryDevice = -1;
+  private geometryKept = -1;
   /** By texture id (the mesh rows' number): the value its material rows' `alpha_slot` holds (`NO_IMPORT`: no slot). */
   private slotOfId = new Uint32Array(16);
   /** By texture id: the `translations` count of the write in which its slot last changed. */
@@ -475,10 +476,15 @@ export class CoreCascades implements CascadeFeed {
     // What the core lacks on this device: the geometry of the rows made so far (this frame's included), gone through
     // only when a mesh row was made or freed (the rows' version), the device changed, or a row was refused room.
     const version = meshes.geometryVersion;
-    if (version !== this.geometryAt || this.geometryDevice !== this.deviceNumber || !this.geometry.complete) {
+    // The core keeps a mesh's copy for queries, or not, at its commit: when what is kept changed (the editor's picking
+    // began after these meshes went up), every mesh is committed again.
+    const kept = meshes.keptVersion;
+    if (kept !== this.geometryKept && this.geometryKept !== -1) this.geometry.forget();
+    if (version !== this.geometryAt || this.geometryDevice !== this.deviceNumber || kept !== this.geometryKept || !this.geometry.complete) {
       this.geometry.sync(host, meshes.geometryRows(), this.deviceNumber);
       this.geometryAt = version;
       this.geometryDevice = this.deviceNumber;
+      this.geometryKept = kept;
     }
     const map = gpuTextureOf((target.frame.generator.getShadowMap() as unknown as { depthStencilTexture?: unknown } | null)?.depthStencilTexture);
     const mapSlot = map ? host.textureSlot(map) : 0;
@@ -566,7 +572,7 @@ export class CoreCascades implements CascadeFeed {
     this.host = null;
     this.device = "none";
     this.geometry.forget();
-    this.geometryAt = this.geometryDevice = this.texturesAt = this.texturesDevice = -1;
+    this.geometryAt = this.geometryDevice = this.geometryKept = this.texturesAt = this.texturesDevice = -1;
     this.namedTextures.length = 0;
     // Another host's rows and slots: nothing this feed wrote is in them.
     this.slotOfId.fill(0);

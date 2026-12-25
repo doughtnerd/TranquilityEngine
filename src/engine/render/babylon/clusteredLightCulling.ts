@@ -293,6 +293,8 @@ class CoreLights implements CoreFeed {
   /** The core's lists are this frame's: set by `apply`, taken by the first draw of the next Babylon frame. */
   private pending = false;
   private listFrame = -1;
+  /** Babylon's frame when the core's lists were made (`apply`): a draw takes them in that frame or the next. */
+  private appliedAt = -1;
   /** The lights of the view the last {@link lists} filled. */
   listed = 0;
   /** The row written, refilled for each light. */
@@ -380,6 +382,7 @@ class CoreLights implements CoreFeed {
   apply(host: CoreHost): void {
     this.host = host;
     this.pending = this.complete && !this.gone;
+    this.appliedAt = this.c._scene.getFrameId();
   }
 
   detach(host: CoreHost | null): void {
@@ -406,7 +409,9 @@ class CoreLights implements CoreFeed {
     const frame = c._scene.getFrameId();
     if (this.pending) {
       this.pending = false;
-      this.listFrame = frame;
+      // Lists a frame left behind (it drew no clustered view, and no core frame prepared this feed since) are an older
+      // frame's: the view rows may be other cameras' by now.
+      this.listFrame = frame - this.appliedAt <= 1 ? frame : -1;
     }
     const host = this.host, writer = this.writer;
     if (host === null || writer === null || this.listFrame !== frame || n !== this.mirrored) return false;

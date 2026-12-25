@@ -171,6 +171,8 @@ export function offerMeshFeed(scene: object, source: RowSource & ViewSource, loa
       if (looked !== residency.version) {
         looked = residency.version;
         picking.residencyChanged();
+        // The marks land in this `write`; the cascades' feed, which commits after it, hands its meshes over again.
+        if (meshes) meshes.keptVersion = residency.version;
       }
       picking.write(host);
     },

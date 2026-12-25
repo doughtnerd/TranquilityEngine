@@ -577,7 +577,7 @@ export class CoreViewRows {
    * asks (`OCCLUDE` on a perspective view): the stage, the tier's fields in the frame's settings, and the arena's room
    * for the occluders' declarations waiting (the mesh rows declare them in their `write`, after `frame_begin`). Each
    * view row's occlusion inputs are what `write` writes for every row: its `OCCLUDE` flag in the view table and its eye,
-   * near, far and projection scales in its parameters (the columns `writeOcclusionView` writes). The core then leaves
+   * near, far and projection scales in its parameters (table 20). The core then leaves
    * out of a view's lists what its occlusion hides, beside what the view inputs' `hidden` says.
    */
   private askOcclusion(host: CoreHost, capacities: FrameCapacities, settings: FrameInputs): void {

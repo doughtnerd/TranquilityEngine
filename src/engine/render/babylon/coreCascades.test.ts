@@ -163,6 +163,7 @@ describe("the render core's cascade seams and depth group in an engine that shar
 
       textureVersion: 0,
       geometryVersion: 0,
+      keptVersion: 0,
       walks: { geometry: 0, textures: 0 },
       geometryRows(): Iterable<never> {
         this.walks.geometry++;
@@ -530,6 +531,12 @@ describe("the render core's cascade seams and depth group in an engine that shar
     run(frame);
     expect(run.meshRows.walks.geometry).toBe(walks.geometry + 1);
     expect(run.meshRows.walks.textures).toBe(walks.textures + run.meshRows.textureCount);
+    // The meshes kept for picking changed (the editor's tools loaded after these went up): handed over once more, since
+    // the core decides at a commit whether it keeps a copy; and not again after.
+    run.meshRows.keptVersion++;
+    run(frame);
+    run(frame);
+    expect(run.meshRows.walks.geometry).toBe(walks.geometry + 2);
     scene.dispose();
     engine.dispose();
   });
