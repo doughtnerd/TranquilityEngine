@@ -583,6 +583,48 @@ describe("a frame and its feeds", () => {
     expect(String(cascades[0]![0])).toContain("task P7b");
   });
 
+  it("takes a frame in which a feed throws as a refused frame: no feed applies it, the error is said once a feed, and the next frame runs", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const said: string[] = [];
+    let throwIn: "prepare" | "write" | "apply" | null = null;
+    const broken = feed("casterFeed", said, "broken");
+    const throwing: CoreFeed = {
+      ...broken,
+      prepare(host, c, s) {
+        broken.prepare(host, c, s);
+        if (throwIn === "prepare") throw new Error("broken prepare");
+      },
+      write(host) {
+        broken.write(host);
+        if (throwIn === "write") throw new Error("broken write");
+      },
+      apply(host, summary) {
+        if (throwIn === "apply") throw new Error("broken apply");
+        broken.apply(host, summary);
+      },
+    };
+    renderCoreSwitches.casterFeed = true;
+    const host = await makeHost([feed(null, said, "rows"), throwing, feed(null, said, "after")]);
+    for (const phase of ["prepare", "write", "apply", "write"] as const) {
+      throwIn = phase;
+      said.length = 0;
+      const summary = host.frame({ frame: 10, dt: 1 / 60, time: 1, origin: [0, 0, 0] });
+      expect([phase, summary.refused]).toEqual([phase, true]);
+      // a feed after the one that threw does not run on in its step, and none applies the frame (one before it that
+      // already applied it is told by the summary)
+      expect(said.filter((line) => line.startsWith("after:apply") || line.startsWith("broken:apply") || line.startsWith(`after:${phase}`) || (phase !== "apply" && line.includes(":apply")))).toEqual([]);
+      throwIn = null;
+      said.length = 0;
+      const next = host.frame({ frame: 11, dt: 1 / 60, time: 1, origin: [0, 0, 0] });
+      expect([phase, next.refused, said.filter((line) => line.includes(":apply")).length]).toEqual([phase, false, 3]);
+    }
+    // said once for the feed, with what it threw, in the engine's style
+    expect(error.mock.calls.length).toBe(1);
+    expect(String(error.mock.calls[0]![0])).toMatch(/^\[myco\] .*casterFeed/);
+    expect(error.mock.calls[0]).toContainEqual(new Error("broken prepare"));
+    expect(host.diagnostics().errorsLost).toBe(0);
+  });
+
   it("skips a frame the core refuses for its settings, warns of that kind of error once, and leaves no error in the ring", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const host = await makeHost();

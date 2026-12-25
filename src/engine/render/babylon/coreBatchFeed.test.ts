@@ -45,6 +45,7 @@ import type { FeatureView } from "./feature";
 import { LIGHTMAP_ST_ATTRIBUTE } from "./lightmapPlugin";
 import { LOD_FADE_ATTRIBUTE } from "./lodFade";
 import { BabylonMaterialLibrary } from "./materialLibrary";
+import { MeshBatches } from "./meshBatches";
 import { BabylonMeshes } from "./meshes";
 import { fakeGpu } from "../manyLights/fakeGpu.testSupport";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
@@ -175,6 +176,8 @@ class Rig {
   refused = 0;
   /** What the test's own feed does to a frame before `frame_begin`: null, nothing. */
   meddle: ((capacities: FrameCapacities, settings: FrameInputs) => void) | null = null;
+  /** What the test's own feed does once the features' feeds applied a frame: null, nothing. */
+  afterPlan: (() => void) | null = null;
   /** Whether frames are drawn with the World paused: an edit's redraw (`World.redraw`), which does not step it. */
   paused = false;
   /**
@@ -338,7 +341,7 @@ class Rig {
     this.frame(views, shots);
     if (!(this.follows ? anySwitch() : this.wanted) || this.host !== null) return;
     // A feed of the test's own, after the features': it can cut a frame's lists short or have the core refuse it.
-    const feed: CoreFeed = { part: null, prepare: (_host, capacities, settings) => this.meddle?.(capacities, settings), write() {}, apply() {}, detach() {} };
+    const feed: CoreFeed = { part: null, prepare: (_host, capacities, settings) => this.meddle?.(capacities, settings), write() {}, apply: () => this.afterPlan?.(), detach() {} };
     offerCoreFeed(this.scene, feed);
     this.host = await CoreHost.create(coreFeedsOf(this.scene));
   }
@@ -871,6 +874,58 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     // from 9, the feature's again from 31 to 33, the core's from 34. (The feature asked the core in every frame from 3.)
     expect(on.rig.early).toBe(58);
     expect(handovers(on.shots)).toEqual([1, 9, 31, 34]);
+  }, 120_000);
+
+  it("lists a frame in which a feed threw whole in the feature, with nothing the core's lists filled left in a source, says so once a feed, and draws from the core again the frame after", async () => {
+    // Frames 21 and 22: the test's own feed (after the features') throws as the frame is prepared. Frames 41 and 42:
+    // the batch feed's own walk throws out of its second fill, once that source is filled: two sources hold this
+    // frame's lists and the walk is cut short. Frames 51 and 52: the test's feed throws after the batch feed applied
+    // the frame's lists whole.
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fill = MeshBatches.prototype.fillCore;
+    let walkThrows = false, fills = 0, filledBefore = 0;
+    vi.spyOn(MeshBatches.prototype, "fillCore").mockImplementation(function (this: MeshBatches, ...args: Parameters<MeshBatches["fillCore"]>) {
+      fill.apply(this, args);
+      if (walkThrows && ++fills === 2) {
+        filledBefore++;
+        throw new Error("a fill that broke");
+      }
+    });
+    const meddle = (f: number): Rig["meddle"] => {
+      walkThrows = f === 40 || f === 41;
+      fills = 0;
+      rig!.afterPlan =
+        f === 50 || f === 51
+          ? () => {
+              throw new Error("an apply that broke");
+            }
+          : null;
+      return f === 20 || f === 21
+        ? () => {
+            throw new Error("a prepare that broke");
+          }
+        : null;
+    };
+    const off = await play(false, 60);
+    off.rig.dispose();
+    rig = null;
+    const on = await play(true, 60, meddle);
+    const tally = tallyOf();
+    for (let f = 0; f < 60; f++) compare(`frame ${f + 1}`, off.shots[f]!, on.shots[f]!, tally);
+    expect(tally.different.slice(0, 5)).toEqual([]);
+    expect(filledBefore, "both walks threw after a source was filled").toBe(2);
+    // The feature lists the frames that threw itself, and the core's lists draw again the frame after. After the throws
+    // in `prepare` the core planned neither frame, so, as after refused frames, the first frame listed again and the
+    // first drawn from the core again are the named difference; the core planned frames 41, 42, 51 and 52 (they threw
+    // after `plan`), so frames 43 and 53 have their motion from the core's rows, and 41 and 51 the same as with the
+    // switch off. (Frame 52 gives the engine every source again too: the batch feed filled them all from the core's
+    // lists before the test's feed threw, and they are emptied for the feature's lists, as in frame 51.)
+    expect(handovers(on.shots)).toEqual([1, 3, 21, 23, 41, 43, 51, 52, 53]);
+    expect([...tally.relisted]).toEqual(["frame 21", "frame 23"]);
+    expect(on.rig.early).toBe(58);
+    // said once a feed that threw (the test's own feed threw twice over), in the engine's style
+    expect(error.mock.calls.map(([message]) => String(message).slice(0, 6))).toEqual(["[myco]", "[myco]"]);
+    expect(error.mock.calls.map((call) => String(call[call.length - 1]))).toEqual(["Error: a prepare that broke", "Error: a fill that broke"]);
   }, 120_000);
 
   it("gives a shadow map the casters the core listed as it is given the feature's: by cascade, the still ones and the moving ones apart", async () => {

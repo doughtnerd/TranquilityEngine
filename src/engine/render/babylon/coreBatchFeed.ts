@@ -110,20 +110,30 @@ export class CoreBatchFeed {
     this.passes = passes;
     this.applied = false;
     coreFramePlanned(this.scene, clock.frame);
+    let refused = true;
     try {
-      host.frame(clock);
+      refused = host.frame(clock).refused;
     } finally {
       this.passes = 0;
+      // A frame in which a feed threw is refused (`CoreHost.frame`), even if this feed applied it before the throw:
+      // the feature lists it whole, and no source keeps what was filled (nor does one if the throw came out of the host).
+      if (refused) this.applied = false;
+      if (!this.applied) this.rest();
     }
-    if (!this.applied) this.rest();
     return this.applied;
   }
 
-  /** The feature lists its frames itself from here (the switch went off): every source this feed filled draws nothing. */
+  /**
+   * The feature lists its frames itself from here (the switch went off, or this frame is its own to list): every
+   * source this feed filled draws nothing, those of a walk a throw cut short too.
+   */
   rest(): void {
     coreListsApplied(this.scene, false);
-    const live = this.live.items;
+    const live = this.live.items, next = this.next.items;
     for (let i = 0; i < live.length; i++) this.batches.emptyCore(live[i]!.fed);
+    // The walk's list: a walk cut short holds the sources it filled before the throw; otherwise last frame's, which
+    // are in `live` or were emptied already (`emptyCore` of an empty source does nothing).
+    for (let i = 0; i < next.length; i++) this.batches.emptyCore(next[i]!.fed);
     this.live.begin();
     this.live.end();
     this.stamp++;
@@ -221,6 +231,7 @@ export class CoreBatchFeed {
         this.reserveFade(rows, fadeOf[b]!);
       }
       const held = h!;
+      next.push(held); // before it is filled: a fill a throw cuts short is emptied with the rest (`rest`)
       // The source holds last frame's range of this pass and batch row, which `from` and `run` are counted against.
       const kept = !found && !moved && held.at === stamp - 1 && !held.fed.stale;
       if (!kept || (flags[r]! & RANGE_FLAGS.CHANGED) !== 0) batches.fillCore(held.fed, streams, first[r]!, count[r]!, kept && !still);
@@ -229,7 +240,6 @@ export class CoreBatchFeed {
         batches.seeCore(held.fed, seenAt >= 0);
       }
       held.at = stamp;
-      next.push(held);
     }
     next.end();
     // The sources whose range is gone since the last walk.
