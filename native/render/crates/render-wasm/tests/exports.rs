@@ -84,7 +84,8 @@ fn layout_revision_7s_exports_answer_what_not_built_answers() {
     assert_eq!(render_wasm::occlusion_geometry(1, 0), not_implemented);
     assert_eq!(render_wasm::occlusion_occluder(1, 0), not_implemented);
     assert_eq!(render_wasm::occlusion_block(0), not_implemented);
-    assert_eq!(render_wasm::lights_block(0, 0), not_implemented);
+    // B24: the light lists' reader is built; a null address is refused
+    assert_eq!(render_wasm::lights_block(0, 0), Status::BadArgument.code());
     assert_eq!(render_wasm::local_casters(0), not_implemented);
     assert_eq!(render_wasm::seam_masks_ptr(), 0);
     assert_eq!(render_wasm::batch_writes(), 0);
