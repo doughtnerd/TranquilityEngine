@@ -286,6 +286,76 @@ rules, the checks, the report). Local `master` is at `39b1112c4` (SM1).
   only B2's writer methods as unbuilt.
 - **Launched:** B17 (Opus) from `53101cd20`. **Running:** A2, B5, B9, B17. **Held:** A4, until A2.
 
+### B17, A2, A4, B9 and B5 merged: wave 2's fourteen tasks are in (2026-12-25)
+
+- **B17** (packet merge; Opus; about 3 against 3). `scene/packet/merge.rs` merges two packets on their bytes (masks
+  OR-ed, each column from the later packet that carries it, a row of another generation taken whole, the older
+  packet's `FULL_RESYNC` kept, `MERGED` set); `apply` takes a merged packet's re-created row with
+  `prev_world = world`; `packets_merged` and `packets_dropped` are reported. A packet applied twice is harmless.
+  **Outside its list, needed:** a `packets` field in `SceneState` and a scratch reserve at the top of
+  `reserve_row_table` (`scene/mod.rs`); the built module's test reads `packetsDropped`. **Added by the
+  coordinator:** the export `packet_merge(older_ptr, older_len, newer_ptr, newer_len, out_ptr, cap) -> u32` (A0),
+  with its line in the module test's own list. **For stage (w):** the page keeps at most one unsent packet, merges
+  the next into it, and on 0 drops both and asks `FULL_RESYNC`. **For revision 7:** `FrameSettings.overlay_vertex_count`
+  and `overlay_range_count`, without which tables 17 and 18 do not travel.
+- **A2** (hooks carry ids; Opus; about 4 against 4). `casters`, `fit`, `fitView`, `prepareViews`, `drawn` take
+  `DrawableId`, `ViewInfo` and the neutral `ViewDrawing`/`DrawnShape`; `afterPlan(plan, arena)` is new and runs once
+  a frame; `babylon/{handleRows,drawableIds,featureViews}.ts` resolve ids (a handle under a Symbol on the mesh or
+  camera, freed at dispose); `featureSet` builds plugin features through `BabylonRenderHost`. Fourteen
+  implementers moved. **Found by its new test:** a camera not drawn yet gave a `ViewInfo` with zero planes.
+  **Conflict with A3** in `featureHost.ts` (imports only), resolved keeping both; **applied with it:** A3's
+  `babylonBuiltinOf(feature)` first in `asBabylonFeature`. **Fixed at the merge:** B16's `coreViewRows.test.ts`
+  lacked the view record's new `view` field. **Left:** `meshes.ts` casts views to `CameraFeatureView` for
+  `coreViewRows.record` and `meshBatches.setViews` (`coreViewRows.ts:233` should read the layer mask through
+  `cameraOfView(v.view)`); A3's `drawables.create` is not yet backed by `drawableIds.ts`, so a drawable a neutral
+  feature creates is not in `drawn()`; `FeatureSyncContext` still carries Babylon's `viewCamera` and `probeMeshes`;
+  the arena refuses records until A6.
+- **A4** (decals, lines, tilemaps; Opus; about 1.5 against 3), held for A2 and merged after it: the three plugins'
+  renderers are marked `defineRenderFeature` factories, with `pluginRenderFeatureImports.test.ts` guarding the
+  plugins' imports.
+- **B9** (lights; Opus; about 5 against 5). `render-core/src/lights/**`: per-view lists, slices, tiles and clusters,
+  fog volumes and values, probe pairs, in two-lane SIMD, **equal to `cullClusteredLights`, `selectFogVolumes`,
+  `blendProbes` and `worldSun` bit for bit** over the vectors; off until `set_lighting`. `LightsOut` gained seven
+  fields. **Choices:** tiles are the proxy shader's maths in doubles (the GPU computes in f32: a tile edge may
+  differ by one; to compare in a many-lights scene in the browser); a view lists at most 65,535 clustered lights.
+  **For revision 7:** `frame_flags::LIGHTS` in place of `set_lighting`; a view layer mask and camera position; the
+  contact-shadow, cookie and many-lights tier switches; particle quality; lit fog colour; IndoorFog; an export
+  `lights_block(which, out_ptr)` for the page to read the lists. Nobody reads the lists yet.
+- **B5** (occlusion; Opus; about 5 against 5). `render-core/src/occlusion/{mod,occluders}.rs` over `vis-raster`:
+  the tier's view limit, the scene-view reservation, back-off by `key_hash`, the greedy budget, groups by
+  `lod_group` else `vis_slot`, equal to the TypeScript pass over the vectors; off until `set_occluding`.
+  **Order:** occlusion runs before LOD, but the TypeScript excludes groups LOD culled, so the stage reads the
+  host's `levels`: when B4's levels replace them, reorder or feed them. **Not reproduced:** HLOD proxy occluders,
+  the coarse tier, worker latency. **`vis-raster` allocates in `classify`** (worked round by a warm-up in
+  `reserve`): it needs `Occlusion::reserve(triangles)`. **For revision 7:** `frame_flags::OCCLUSION`, per-drawable
+  `occlusion_role`, `occluder` and a bounds-known bit, per-view `eye` (f64), `sx`, `sy` and an occlude bit, the
+  tier's fields, and exports for its six input functions.
+- **Stage inputs wait for revision 7.** B4, B5 and B9 each take their inputs through plain functions
+  (`set_selecting`, `set_occluding`, `set_lighting` and the rest) with no export: seam T10 turns them into frame
+  flags and columns. Until then each stage is off in the built module.
+- **The module grew to 515,281 bytes raw, 164,554 brotli** (from 340,377 and 111,936 at SM1): B4's and B9's f64
+  lanes, libm's `pow` and `log`, the occlusion stage with its rasteriser, the view planner. The render build has no
+  size gate; ADR 0828's budget is the place to compare at SM2.
+
+### Wave 2's end checks (2026-12-25, no agents running)
+
+- `cargo test --workspace` **308 pass**; the built module's tests 37 of 37; the three vectors checks (batch, lights,
+  occlusion) pass against the merged TypeScript.
+- `npm run typecheck` clean. `npm test`: first run **7 failed in 2 files**, both tests whose hand-written fakes had
+  not followed the wave's interfaces: `handView.test.ts` (its fake surface had `canvas`, A9 renamed it `surface`) and
+  `frameStatsCoreSeam.test.ts` (its fake host lacked `memory.log` and `textureSlot`, which B20's cascade feed reads).
+  The fakes were updated; second run **1,960 files, 19,618 pass, 0 fail**. `npm run build` passes.
+- The smoke spec, both arms: playground in the editor 0.0833 levels and 0.214 % against the renderer's own 0.0939
+  and 0.286 %; exported playground 0.0454 and 0.074 % against 0.0468 and 0.077 %; exported Night City 0.6588 and
+  1.891 % against 0.8862 and 3.676 %. All three pass.
+- `lightingVirtualSteadyFrame.test.ts` failed once in a folder run and once in three runs alone while an agent was
+  building; alone on the quieter machine it passed 12 of 12. It stays on the watch list (A2 saw 1 in 21).
+- **Wave 2 in human-day equivalents (the agents' own figures):** A2 4, A3 5, A4 1.5, A9 2, A11 5, B4 5, B5 5,
+  B6a 3, B9 5, B11 3, B15 1.5, B16 3, B17 3, B20 2.5: **48.5 against 53 planned.** The coordinator's merges, glue
+  and fixes: about 2.
+- **Not run:** the browser suite (milestone end, SM2). What the agents asked it to look at is listed under each task
+  above.
+
 ## Lessons
 
 - **A new export is a single-writer edit.** Every wasm export is listed in `render-abi/src/exports.rs`, and the built
@@ -307,3 +377,5 @@ rules, the checks, the report). Local `master` is at `39b1112c4` (SM1).
   should say the coordinator removes its lines, and the test should fail by naming the task (it does).
 - **Sonnet carried B11 and B15 well** (a bounded file, a written layout, tests against laid-out bytes): 4.5 human-days
   for 6 planned, and B11 found a real defect in the ring reader.
+- **A fake of an interface is a caller of it.** Two tests with hand-written fakes (a surface, a core host) broke at wave end because the agents ran only their own files. A brief that renames or grows an interface says: grep `src/**/*.test.ts` for fakes of it and run those files.
+- **`cargo fmt --all` reformats files no task touched** (and so changes the source hash): format only the files edited.
