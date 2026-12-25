@@ -87,19 +87,34 @@ async function playSample(page: Page, sample: string, cascades: boolean): Promis
   return page.locator("#game-view canvas").first();
 }
 
-test("with every switch off, Babylon makes the World's device and the core's owner makes none", async ({ page }) => {
+/** The requests for the render core's module (`myco_render`: its wasm and its glue), as the page makes them. */
+function coreModuleRequests(page: Page): string[] {
+  const urls: string[] = [];
+  page.on("request", (request) => {
+    if (/myco_render/.test(request.url())) urls.push(request.url());
+  });
+  return urls;
+}
+
+// Milestone SM2's exit (plan section 2): with every switch off the engine behaves as before, so Babylon makes the device
+// and the core's module is never fetched. The next case is the control: with a switch on, it is.
+test("with every switch off, Babylon makes the World's device, the core's owner makes none, and the core's module is never fetched", async ({ page }) => {
   await recordOwnerDevices(page);
   const seen = watch(page);
+  const fetched = coreModuleRequests(page);
   await playSample(page, "playground3d", false);
   expect(await ownerDevices(page)).toBe(0);
+  expect(fetched).toEqual([]);
   expect(seen.errors).toEqual([]);
 });
 
 test("with the cascades switch on, the World draws on the owner's device, and six colour targets and a depth validate on it (CR-E6)", async ({ page }) => {
   await recordOwnerDevices(page);
   const seen = watch(page);
+  const fetched = coreModuleRequests(page);
   await playSample(page, "playground3d", true);
   expect(await ownerDevices(page)).toBe(1);
+  expect(fetched.some((url) => /\.wasm(\?|$)/.test(url))).toBe(true); // the control for the case above
 
   const result = await page.evaluate(async (key) => {
     type Device = {
