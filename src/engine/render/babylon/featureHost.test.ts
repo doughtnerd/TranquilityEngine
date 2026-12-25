@@ -138,24 +138,12 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
     expect(fields[1]).toMatchObject({ sun: null, skyEnvironment: null, skyFog: undefined });
     expect(fields[2]).toMatchObject({ sun: undefined, skyEnvironment: undefined, skyFog: undefined });
     expect(seen[1]).toBe(seen[0]); // one object every call: a steady frame allocates nothing
-    expect(() => host.lighting.contribute({ skyEnvironment: 7 as never })).toThrow(/sky environment.*task A3/);
   });
 
   it("names the task that builds each service it doesn't offer yet", () => {
     const host = new BabylonRenderHost(coreHost());
-    const d = 1 as DrawableId, m = 1 as MeshId, mat = 1 as MaterialId;
     const calls: [() => unknown, string][] = [
-      [() => host.drawables.create({ mesh: m, materials: [mat], flags: 0, owner: 0 }), "A3"],
-      [() => host.drawables.setMatrix(d, new Float32Array(16)), "A3"],
-      [() => host.drawables.setFlags(d, 2, 0), "A3"],
-      [() => host.drawables.free(d), "A3"],
-      [() => host.meshes.create({ vertexLayout: 0, vertexCount: 0, vertices: new Float32Array(0), indices: new Uint16Array(0), bounds: [0, 0, 0, 0, 0, 0], submeshes: [] }), "A3"],
-      [() => host.materials.resolve({ path: "m.material.json" }), "A3"],
-      [() => host.textures.create({ kind: "asset", path: "t.png", usage: "color" }), "A3"],
-      [() => host.passes.setEnabled(1 as PassId, true), "A3"],
-      [() => host.probes.lookup(0, 0, 0), "A3"],
-      [() => host.makeBuiltin("meshes", {}), "A3"],
-      [() => host.setScreenLayer(() => []), "A3"],
+      [() => host.makeBuiltin("terrain", {}), "A6"],
       [() => host.slots.register({ owner: "p", slots: [] }), "A11"],
     ];
     for (const [call, task] of calls) expect(call).toThrow(new RegExp(`isn't available through the render interface on the Babylon backend yet .*task ${task}\\)`));

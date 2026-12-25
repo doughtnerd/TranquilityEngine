@@ -8,9 +8,9 @@
  * - Any other factory is one not moved yet: it gets the Babylon host, as before, and its feature is used as it is.
  *
  * Services that already are neutral (quads, decals, dynamic meshes, settings, policy, …) forward to the Babylon host. Those
- * that need the render scene's handles (drawables, meshes, materials, textures, passes, shader slots, built-in drawers, a
- * probe's texture, a screen layer's texture) throw until they are built (task A3 for the services, A11 for the slots);
- * hooks that carry drawables or views (`casters`, `fit`, `fitView`, `prepareViews`, `afterPlan`) are refused until the
+ * that need the render scene's handles (drawables, meshes, materials, textures, passes, a probe's texture, a screen
+ * layer's texture, built-in drawers) are modules of their own over it (`host*.ts`, `builtin*.ts`, task A3); shader slots
+ * throw until task A11 builds them; hooks that carry drawables or views (`casters`, `fit`, `fitView`, `prepareViews`, `afterPlan`) are refused until the
  * engine's hooks move to handles (task A2).
  */
 import type { Component } from "../../core/Component";
@@ -31,6 +31,14 @@ import type { RenderPolicy } from "../renderPolicy";
 import type { BabylonFeature, BabylonFeatureFactory, BabylonFeatureHost, BabylonWarmFactory, DrawnNode as BabylonDrawnNode, FeatureSyncContext as BabylonSyncContext } from "./feature";
 import type { LightingContribution as BabylonLightingContribution } from "./lighting";
 import type { WarmItem as BabylonWarmItem } from "./warmUp";
+import { makeBuiltinFeature } from "./hostBuiltins";
+import { BabylonDrawables } from "./hostDrawables";
+import { HostScreenLayers } from "./hostLayers";
+import { hostLighting, hostProbes } from "./hostLighting";
+import { BabylonMaterialRows } from "./hostMaterials";
+import { BabylonMeshAssets } from "./hostMeshes";
+import { DeclaredPasses } from "./hostPasses";
+import { BabylonTextures } from "./hostTextures";
 
 /** Thrown by a service or hook the Babylon backend doesn't offer through the render interface yet. */
 function notBuilt(what: string, task: string): never {
@@ -45,22 +53,18 @@ const stub =
 /** A neutral feature's warm items are its backend's own (made by a built-in drawer) or meshes: the same objects here. */
 const babylonWarmItems = (items: readonly WarmItem[]): BabylonWarmItem[] => items as unknown as BabylonWarmItem[];
 
-/** `BabylonFeatureHost` as a `RenderHost`: the services the plugin-facing interface offers, on this backend. */
+/**
+ * `BabylonFeatureHost` as a `RenderHost`: the services the plugin-facing interface offers, on this backend. Each service
+ * is its own module (`host*.ts`), with its own table of handles; this class makes them over the Babylon host and
+ * delegates. Its services are typed as those modules, so the adapter resolves a handle to the Babylon object it names
+ * (`drawables.mesh`, `textures.get`, `materials.get`, `meshes.get`).
+ */
 export class BabylonRenderHost implements RenderHost {
-  readonly drawables: DrawableHost = {
-    create: stub("drawables.create", "A3"),
-    setMatrix: stub("drawables.setMatrix", "A3"),
-    setMesh: stub("drawables.setMesh", "A3"),
-    setMaterials: stub("drawables.setMaterials", "A3"),
-    setFlags: stub("drawables.setFlags", "A3"),
-    setParams: stub("drawables.setParams", "A3"),
-    setLod: stub("drawables.setLod", "A3"),
-    free: stub("drawables.free", "A3"),
-  };
-  readonly meshes: MeshHost = { create: stub("meshes.create", "A3"), update: stub("meshes.update", "A3"), free: stub("meshes.free", "A3") };
-  readonly materials: MaterialHost = { resolve: stub("materials.resolve", "A3"), setValue: stub("materials.setValue", "A3"), setTexture: stub("materials.setTexture", "A3") };
-  readonly textures: TextureHost = { create: stub("textures.create", "A3"), upload: stub("textures.upload", "A3"), free: stub("textures.free", "A3") };
-  readonly passes: PassHost = { declare: stub("passes.declare", "A3"), setEnabled: stub("passes.setEnabled", "A3") };
+  readonly drawables: BabylonDrawables;
+  readonly meshes: BabylonMeshAssets;
+  readonly materials: BabylonMaterialRows;
+  readonly textures: BabylonTextures;
+  readonly passes: DeclaredPasses;
   readonly slots: SlotRegistry = { register: stub("slots.register", "A11") };
   readonly lighting: LightingHost;
   readonly probes: ProbeLookup;
@@ -68,6 +72,9 @@ export class BabylonRenderHost implements RenderHost {
   readonly decals: DecalHost;
   readonly dynamicMeshes: DynamicMeshHost;
   readonly settings: ProjectSettings;
+  /** The screen and preview layers' Babylon layers (one each: the frame graph may ask both in one frame). */
+  private readonly screenLayers: HostScreenLayers;
+  private readonly previewLayers: HostScreenLayers;
 
   /** `babylon`: the host the renderer built (`BabylonRenderer.featureHost`); factories not moved yet get it. */
   constructor(readonly babylon: BabylonFeatureHost) {
@@ -75,39 +82,17 @@ export class BabylonRenderHost implements RenderHost {
     this.decals = babylon.decals;
     this.dynamicMeshes = babylon.dynamicMeshes;
     this.settings = babylon.settings;
-    const probes = babylon.probes;
-    this.probes = {
-      get any() {
-        return probes.any;
-      },
-      get version() {
-        return probes.version;
-      },
-      lookup: stub("probes.lookup (a probe's texture as a TextureId)", "A3"),
-      reflected: (count) => probes.reflected(count),
-    };
-    // The rig reads the fields it's given during the call and keeps the sun until its next resolve
-    // (`BabylonLighting.contribute`), so one contribution and one sun serve every call: a steady frame allocates nothing.
-    const scratch: BabylonLightingContribution = { sun: undefined, skyEnvironment: undefined, skyFog: undefined };
-    const sun: { direction: readonly number[]; color: readonly number[]; intensity: number } = { direction: [], color: [], intensity: 0 };
-    const rig = babylon.lighting;
-    this.lighting = {
-      contribute(c: LightingContribution): void {
-        scratch.sun = undefined;
-        scratch.skyEnvironment = undefined;
-        scratch.skyFog = c.skyFog;
-        if (c.sun) {
-          if (c.sun.cloudShadow) notBuilt("a sun's cloud shadow as a TextureId", "A3");
-          sun.direction = c.sun.direction;
-          sun.color = c.sun.color;
-          sun.intensity = c.sun.intensity;
-          scratch.sun = sun;
-        } else if (c.sun === null) scratch.sun = null;
-        if (c.skyEnvironment != null) notBuilt("a sky environment as a TextureId", "A3");
-        if (c.skyEnvironment === null) scratch.skyEnvironment = null;
-        rig.contribute(scratch);
-      },
-    };
+    const scene = babylon.scene;
+    const warnOnce = (key: string, message: string): void => babylon.warnOnce(key, message);
+    const textures = (this.textures = new BabylonTextures(scene, babylon.materials, warnOnce));
+    const meshes = (this.meshes = new BabylonMeshAssets(scene));
+    const materials = (this.materials = new BabylonMaterialRows(babylon.materials, (t) => textures.get(t), warnOnce));
+    this.drawables = new BabylonDrawables({ scene, mesh: (m) => meshes.get(m), material: (m) => materials.get(m), world: () => babylon.world(), warnOnce });
+    this.passes = new DeclaredPasses(warnOnce);
+    this.lighting = hostLighting(babylon.lighting, textures);
+    this.probes = hostProbes(babylon.probes, textures);
+    this.screenLayers = new HostScreenLayers(scene, (t) => textures.get(t));
+    this.previewLayers = new HostScreenLayers(scene, (t) => textures.get(t));
   }
 
   policy(): Readonly<RenderPolicy> {
@@ -126,12 +111,10 @@ export class BabylonRenderHost implements RenderHost {
     return this.babylon.pixelGrid();
   }
   setScreenLayer(draw: ScreenLayersHook | null): void {
-    if (draw) notBuilt("a screen layer of textures", "A3");
-    this.babylon.setScreenLayer(null);
+    this.babylon.setScreenLayer(this.screenLayers.hook(draw));
   }
   setPreviewLayer(draw: ScreenLayersHook | null): void {
-    if (draw) notBuilt("a preview layer of textures", "A3");
-    this.babylon.setPreviewLayer(null);
+    this.babylon.setPreviewLayer(this.previewLayers.hook(draw));
   }
   warnOnce(key: string, message: string): void {
     this.babylon.warnOnce(key, message);
@@ -142,8 +125,20 @@ export class BabylonRenderHost implements RenderHost {
   exposure(): number | null {
     return this.babylon.exposure();
   }
-  makeBuiltin<K extends BuiltinFeatureKey>(key: K, _options: BuiltinFeatures[K]): RenderFeature {
-    return notBuilt(`makeBuiltin("${key}")`, "A3");
+  /** Its drawer must have loaded first (`loadBuiltin(key)`, `hostBuiltins.ts`). Terrain's waits for its shape (task A6). */
+  makeBuiltin<K extends BuiltinFeatureKey>(key: K, options: BuiltinFeatures[K]): RenderFeature {
+    return makeBuiltinFeature({ babylon: this.babylon, drawables: this.drawables }, key, options) ?? notBuilt(`makeBuiltin("${key}")`, "A6");
+  }
+
+  /** Free what its services made: drawables, meshes, copies of materials, textures, declared passes, layers. */
+  dispose(): void {
+    this.drawables.dispose();
+    this.meshes.dispose();
+    this.materials.dispose();
+    this.textures.dispose();
+    this.passes.dispose();
+    this.screenLayers.dispose();
+    this.previewLayers.dispose();
   }
 }
 
