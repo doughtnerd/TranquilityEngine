@@ -177,7 +177,9 @@ impl Replay {
 fn the_stage_occludes_what_the_typescript_pass_occludes() {
     let mut replay: Option<Replay> = None;
     let mut scenes = 0;
-    let mut geometry: Option<(u32, f64, Vec<f32>, Vec<u32>, Vec<f32>)> = None;
+    // a geometry being read: its id, diagonal, positions, indices and errors (its neighbours end it)
+    type Reading = (u32, f64, Vec<f32>, Vec<u32>, Vec<f32>);
+    let mut geometry: Option<Reading> = None;
     let mut total = 0;
     let mut hidden = 0;
     for line in VECTORS.lines() {

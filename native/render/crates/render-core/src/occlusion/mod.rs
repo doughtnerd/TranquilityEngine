@@ -869,7 +869,8 @@ fn occlude_view(
                 .min(f64::from(w[4]) - f64::from(w[1]))
                 .min(f64::from(w[5]) - f64::from(w[2]));
             let width = (narrowest / d) * input.sy * (height as f64 / 2.0);
-            if !(width >= MIN_OCCLUDER_PIXELS) {
+            // `!(widthPx >= 2)`: a width that is not a number (a degenerate matrix) is narrow too
+            if width.partial_cmp(&MIN_OCCLUDER_PIXELS).is_none_or(|o| o.is_lt()) {
                 continue;
             }
         }

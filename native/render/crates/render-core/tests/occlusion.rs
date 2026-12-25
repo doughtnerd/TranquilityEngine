@@ -122,7 +122,7 @@ fn reference(
                 .abs()
                 .max(f64::from(scale[1]).abs())
                 .max(f64::from(scale[2]).abs())) as f32;
-        let c = at.map(|x| f64::from(x));
+        let c = at.map(f64::from);
         let d = ((c[0] - eye[0]).powi(2) + (c[1] - eye[1]).powi(2) + (c[2] - eye[2]).powi(2)).sqrt();
         let d = (d - f64::from(radius)).max(input.near);
         sizes.push((f64::from(radius) / d, k));

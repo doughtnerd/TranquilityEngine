@@ -98,7 +98,7 @@ impl Store {
         if id == 0
             || indices.len() != triangles * 3
             || neighbors.len() != triangles * 3
-            || positions.len() % 3 != 0
+            || !positions.len().is_multiple_of(3)
             || indices.iter().any(|&i| i as usize * 3 >= positions.len())
             || u32::try_from(positions.len()).is_err()
         {
