@@ -147,6 +147,32 @@ fn a_view_backing_off_and_a_budget_of_everything_allocate_nothing() {
 }
 
 #[test]
+fn more_occluder_triangles_than_any_frame_before_allocate_nothing() {
+    // the first frames draw one wall's triangles; then every wall comes on screen: the rasteriser's own scratch, a
+    // byte a triangle, must already hold the whole budget (the stage sizes it in `frame_begin`)
+    let (mut host, _) = scene(true, 200_000);
+    for v in 0..3 {
+        for slot in 1..8 {
+            host.input(v, slot, 0, 1);
+        }
+        for slot in 8..DRAWABLES - 10 {
+            host.input(v, slot, 0, 1);
+        }
+    }
+    host.plan();
+    assert!(host.occluders(0).len() <= 1);
+    host.begin(3);
+    for v in 0..3 {
+        host.all_drawn(v);
+    }
+    let n = allocations(|| {
+        host.plan();
+    });
+    assert!(host.occluders(0).len() > 100);
+    assert_eq!(n, 0, "a frame with more occluder triangles allocated");
+}
+
+#[test]
 fn off_it_reserves_nothing() {
     let mut host = Host::new(capacities(DRAWABLES, 4, DRAWABLES), true);
     let mut off = Host::new(capacities(DRAWABLES, 4, DRAWABLES), false);
