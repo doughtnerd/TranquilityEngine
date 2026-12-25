@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x08612d4d;
+export const ABI_VERSION = 0xb789e2e7;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -253,9 +253,6 @@ export const PASS_NAME_CASCADES_BEFORE = 1;
 /** Revision 3. `PassTime.pass_name`: the seam after the host's shadow pass. */
 export const PASS_NAME_CASCADES_AFTER = 2;
 
-/** Revision 3. The texture a material row's `alpha_texture` names (1 and up) is the one imported into slot `IMPORT_SLOT_ALPHA_FIRST + alpha_texture - 1` (`seam_texture_import`). The slots below are for the maps the core draws into (`CascadeView.texture_slot`). */
-export const IMPORT_SLOT_ALPHA_FIRST = 64;
-
 /** Revision 4. `Instance.inst_from` of an instance last frame's range of the same pass row and batch row did not have. */
 export const INST_NEW = 4294967295;
 
@@ -294,6 +291,180 @@ export const CASTER_NONE = 255;
 
 /** A drawable's `level_batch` entry: no such LOD level. */
 export const BATCH_NONE = 0;
+
+/** Revision 6. The light table's id. */
+export const TABLE_LIGHT = 14;
+
+/** Revision 6. The probe table's id. */
+export const TABLE_PROBE = 15;
+
+/** Revision 6. The fog volume table's id. */
+export const TABLE_FOG_VOLUME = 16;
+
+/** Revision 6. The overlay vertices' id. */
+export const TABLE_OVERLAY_VERTEX = 17;
+
+/** Revision 6. The overlay ranges' id. */
+export const TABLE_OVERLAY_RANGE = 18;
+
+/** Revision 6. `Light.kind`: a directional light. */
+export const LIGHT_KIND_DIRECTIONAL = 0;
+
+/** Revision 6. `Light.kind`: a point light. */
+export const LIGHT_KIND_POINT = 1;
+
+/** Revision 6. `Light.kind`: a spot light. */
+export const LIGHT_KIND_SPOT = 2;
+
+/** Revision 6. `Light.kind`: an ambient (hemispheric) light. */
+export const LIGHT_KIND_AMBIENT = 3;
+
+/** Revision 6. `Light.kind`: an area light. */
+export const LIGHT_KIND_AREA = 4;
+
+/** Revision 6. `Light.unit`: the engine's unitless scale. */
+export const LIGHT_UNIT_LEGACY = 0;
+
+/** Revision 6. `Light.unit`: lux. */
+export const LIGHT_UNIT_LUX = 1;
+
+/** Revision 6. `Light.unit`: lumen. */
+export const LIGHT_UNIT_LUMEN = 2;
+
+/** Revision 6. `Light.unit`: candela. */
+export const LIGHT_UNIT_CANDELA = 3;
+
+/** Revision 6. `Light.unit`: nits. */
+export const LIGHT_UNIT_NITS = 4;
+
+/** Revision 6. `Light.area_shape`: a rectangle. */
+export const AREA_SHAPE_RECTANGLE = 0;
+
+/** Revision 6. `Light.area_shape`: a disc. */
+export const AREA_SHAPE_DISC = 1;
+
+/** Revision 6. `Light.area_shape`: a tube. */
+export const AREA_SHAPE_TUBE = 2;
+
+/** Revision 6. `Light.shadow_filter`: percentage-closer filtering. */
+export const SHADOW_FILTER_PCF = 0;
+
+/** Revision 6. `Light.shadow_filter`: percentage-closer soft shadows. */
+export const SHADOW_FILTER_PCSS = 1;
+
+/** Revision 6. `Light.shadow_method`: the nearest lights get a map, the rest are traced. */
+export const SHADOW_METHOD_AUTO = 0;
+
+/** Revision 6. `Light.shadow_method`: first in line for a shadow map. */
+export const SHADOW_METHOD_MAP = 1;
+
+/** Revision 6. `Light.shadow_method`: always traced. */
+export const SHADOW_METHOD_TRACED = 2;
+
+/** Revision 6. `Probe.kind`: a reflection probe's box. */
+export const PROBE_KIND_REFLECTION = 0;
+
+/** Revision 6. `Probe.kind`: a planar reflection probe's mirror. */
+export const PROBE_KIND_PLANAR = 1;
+
+/** Revision 6. `Probe.kind`: a probe volume's box. */
+export const PROBE_KIND_VOLUME = 2;
+
+/** Revision 6. `FrameSettings.fog_mode`: no distance fog. */
+export const FOG_MODE_NONE = 0;
+
+/** Revision 6. `FrameSettings.fog_mode`: linear distance fog. */
+export const FOG_MODE_LINEAR = 1;
+
+/** Revision 6. `FrameSettings.fog_mode`: exponential distance fog. */
+export const FOG_MODE_EXPONENTIAL = 2;
+
+/** Revision 6. `FrameSettings.shadow_quality`: off. */
+export const SHADOW_QUALITY_OFF = 0;
+
+/** Revision 6. `FrameSettings.shadow_quality`: low. */
+export const SHADOW_QUALITY_LOW = 1;
+
+/** Revision 6. `FrameSettings.shadow_quality`: medium. */
+export const SHADOW_QUALITY_MEDIUM = 2;
+
+/** Revision 6. `FrameSettings.shadow_quality`: high. */
+export const SHADOW_QUALITY_HIGH = 3;
+
+/** Revision 6. `FrameSettings.shadow_quality`: ultra. */
+export const SHADOW_QUALITY_ULTRA = 4;
+
+/** Revision 6. `FrameSettings.upscale_mode`: every pixel drawn (`nativeAA`). */
+export const UPSCALE_MODE_NATIVE = 0;
+
+/** Revision 6. `FrameSettings.upscale_mode`: quality. */
+export const UPSCALE_MODE_QUALITY = 1;
+
+/** Revision 6. `FrameSettings.upscale_mode`: balanced. */
+export const UPSCALE_MODE_BALANCED = 2;
+
+/** Revision 6. `FrameSettings.upscale_mode`: performance. */
+export const UPSCALE_MODE_PERFORMANCE = 3;
+
+/** Revision 6. `FrameSettings.upscale_mode`: ultra performance. */
+export const UPSCALE_MODE_ULTRA_PERFORMANCE = 4;
+
+/** Revision 6. `ViewRequest.projection`: perspective. */
+export const VIEW_PROJECTION_PERSPECTIVE = 0;
+
+/** Revision 6. `ViewRequest.projection`: orthographic. */
+export const VIEW_PROJECTION_ORTHOGRAPHIC = 1;
+
+/** Revision 6. `OverlayRange.topology`: lines. */
+export const OVERLAY_TOPOLOGY_LINES = 0;
+
+/** Revision 6. `OverlayRange.topology`: triangles. */
+export const OVERLAY_TOPOLOGY_TRIANGLES = 1;
+
+/** Revision 6. `OverlayRange.topology`: points. */
+export const OVERLAY_TOPOLOGY_POINTS = 2;
+
+/** Revision 6. `OverlayRange.view`: the view flagged `OVERLAY`, whichever row it is. */
+export const OVERLAY_VIEW_ANY = 65535;
+
+/** Revision 6. `Readback.kind`: the measured exposure, `values[0]`. */
+export const READBACK_KIND_EXPOSURE = 1;
+
+/** Revision 6. `Readback.kind`: the cluster-ID pick pixel: `ids[0]` drawable, `ids[1]` cluster, `values[0]` depth. */
+export const READBACK_KIND_PICK = 2;
+
+/** Revision 6. `Readback.kind`: the cloud shadow's mean, `values[0]`. */
+export const READBACK_KIND_CLOUD_SHADOW = 3;
+
+/** Revision 6. `Readback.kind`: the histogram's mean log2 luminance and target, `values[0]` and `values[1]`. */
+export const READBACK_KIND_HISTOGRAM = 4;
+
+/** Revision 6. `Counters.kind`: the many-lights pass's counters. */
+export const COUNTERS_KIND_MANY_LIGHTS = 1;
+
+/** Revision 6. `Counters.kind`: global illumination's counters. */
+export const COUNTERS_KIND_GI = 2;
+
+/** Revision 6. `Counters.kind`: the virtual shadow maps' counters. */
+export const COUNTERS_KIND_VSM = 3;
+
+/** Revision 6. `Counters.kind`: the clusters' counters. */
+export const COUNTERS_KIND_CLUSTERS = 4;
+
+/** Revision 6. `AssetReady.kind`: a mesh. */
+export const ASSET_KIND_MESH = 1;
+
+/** Revision 6. `AssetReady.kind`: a texture. */
+export const ASSET_KIND_TEXTURE = 2;
+
+/** Revision 6. `DeviceLost.reason`: no reason given. */
+export const DEVICE_LOST_UNKNOWN = 0;
+
+/** Revision 6. `DeviceLost.reason`: destroyed on purpose. */
+export const DEVICE_LOST_DESTROYED = 1;
+
+/** Revision 6. `Light.position_range` w: a light whose reach has no limit. */
+export const LIGHT_RANGE_UNLIMITED = 0;
 
 /** Bits of `Drawable.flags` (`api-and-models.md` section 3.3, `proof-layouts.md` section 2.1). */
 export const DRAWABLE_FLAGS = {
@@ -345,6 +516,16 @@ export const FRAME_FLAGS = {
   CASTER_FEED: 0x4,
   /** `Graphics.renderCore.cascades`. */
   CASCADES: 0x8,
+  /**
+   * Revision 6. The editor's scene view draws this frame (`RenderPolicy.sceneView`; `planFrame()`'s
+   * `sceneView`): `plan_views` gives the first canvas view the scene view's post settings and backdrop.
+   */
+  SCENE_VIEW: 0x10,
+  /**
+   * Revision 6. The renderer has an editor overlay to draw (`planFrame()`'s `overlay`): the first canvas view
+   * carries it, and the game's screen UI goes after that view instead of after the last.
+   */
+  OVERLAY: 0x20,
 } as const;
 
 /** Bits of `PlanSummary.flags`. */
@@ -432,6 +613,16 @@ export const VIEW_FLAGS = {
   MAIN: 0x1,
   /** This view's inputs carry `caster_levels`. */
   CASTERS: 0x2,
+  /** Revision 6. The game's screen UI draws after this view (`planFrame()`'s `ui: "screen"`). */
+  UI_SCREEN: 0x4,
+  /** Revision 6. The preview inset's own UI draws after this view (`ui: "preview"`). */
+  UI_PREVIEW: 0x8,
+  /** Revision 6. The editor overlay draws after this view (at most one view a frame). */
+  OVERLAY: 0x10,
+  /** Revision 6. The view sees editor-only content (the grid and axes). */
+  EDITOR_CONTENT: 0x20,
+  /** Revision 6. The projection is orthographic. */
+  ORTHOGRAPHIC: 0x40,
 } as const;
 
 /** Bits of `Pass.flags` (`proof-layouts.md` section 2.6). */
@@ -536,6 +727,131 @@ export const CASTER_KEY = {
 } as const;
 
 /**
+ * Revision 6. Bits of `PacketHeader.flags` (`proof-layouts.md` section 5, `api-and-models.md` section 4.5). Bit 0
+ * is `frame_flags::FULL_RESYNC`'s bit, which the header carried before this set had a name.
+ */
+export const PACKET_FLAGS = {
+  /** The packet fills the worker whole: every table it carries is a `WHOLE` section. */
+  FULL_RESYNC: 0x1,
+  /**
+   * The packet holds the rows of an unread packet it replaced: their masks OR-ed, the later values kept.
+   * Set by the page's merge, task B17; until it lands no packet has it.
+   */
+  MERGED: 0x2,
+} as const;
+
+/**
+ * Revision 6. Bits of `FrameSettings.fog_flags`: how the scene's `Fog` component (ADR 0071, 0110, 0675, 0701)
+ * draws. The fog's curve is `FrameSettings.fog_mode`.
+ */
+export const FOG_FLAGS = {
+  /** Height fog (ADR 0110) on top of distance fog: `FrameSettings.height_fog`. */
+  HEIGHT: 0x1,
+  /** The sky fades to the fog colour by `fog_distance[3]` (`Fog.affectsSkybox`). */
+  AFFECTS_SKYBOX: 0x2,
+  /** `Fog.colorMode` is `lit`: the colour tints the light reaching the fog (ADR 0701). */
+  LIT: 0x4,
+  /** Volumetric fog (ADR 0675): `FrameSettings.volumetric_fog`, `fog_albedo`, `fog_wind`. */
+  VOLUMETRIC: 0x8,
+  /** Volumetric fog blends each frame with the last (`Fog.temporal`). */
+  TEMPORAL: 0x10,
+  /** `Fog.volumetricSampling` is `jittered` or `jitteredSupersampled` (clear: `stable`). */
+  SAMPLING_JITTERED: 0x20,
+  /** With `SAMPLING_JITTERED`: `jitteredSupersampled`. */
+  SAMPLING_SUPERSAMPLED: 0x40,
+} as const;
+
+/** Revision 6. Bits of `FrameSettings.environment_flags`: the scene's `Environment` component (ADR 0053, 0112). */
+export const ENVIRONMENT_FLAGS = {
+  /** The environment map is drawn as the background (`Environment.skybox`). */
+  SKYBOX: 0x1,
+  /** Bounced light comes from the bake on every tier (`Environment.indirectLighting` is `baked`). */
+  BAKED_INDIRECT: 0x2,
+} as const;
+
+/** Revision 6. Bits of `Light.flags` (`api-and-models.md` section 3.3, light table). */
+export const LIGHT_FLAGS = {
+  /** The row holds a light. */
+  LIVE: 0x1,
+  /** The light shines (its component is enabled and its node active). A disabled light keeps its row. */
+  ENABLED: 0x2,
+  /** Casts shadows (`Light.castShadows`). */
+  CASTS_SHADOWS: 0x4,
+  /** Short screen-space shadows toward the light (`Light.contactShadows`). */
+  CONTACT_SHADOWS: 0x8,
+  /** The World's sun (`Light.main`, or the brightest directional light when none is flagged). */
+  MAIN: 0x10,
+  /** Baked into the lightmaps: the bake carries its light, so a lightmapped surface does not add it again. */
+  BAKED: 0x20,
+} as const;
+
+/** Revision 6. Bits of `Probe.flags` (`api-and-models.md` section 3.3, probe table). */
+export const PROBE_FLAGS = {
+  /** The row holds a probe. */
+  LIVE: 0x1,
+  /** The probe is in use (its component is enabled and its node active). */
+  ENABLED: 0x2,
+  /** Reflections are corrected as if the surroundings were the probe's box (ADR 0110). */
+  BOX_PROJECTION: 0x4,
+  /**
+   * The probe captures every frame (`ReflectionProbe.refresh` is `everyFrame`; a planar probe that refreshes
+   * each frame).
+   */
+  REALTIME: 0x8,
+} as const;
+
+/** Revision 6. Bits of `FogVolume.flags` (ADR 0672, 0712). */
+export const FOG_VOLUME_FLAGS = {
+  /** The row holds a fog volume. */
+  LIVE: 0x1,
+  /** The volume is in use (its component is enabled and its node active). */
+  ENABLED: 0x2,
+  /** Only in volumetric fog (`FogVolume.volumetricOnly`, ADR 0712): left out where fog is analytic. */
+  VOLUMETRIC_ONLY: 0x4,
+} as const;
+
+/** Revision 6. Bits of `OverlayVertex.flags` (`api-and-models.md` section 3.3, overlay table). */
+export const OVERLAY_VERTEX_FLAGS = {
+  /**
+   * The vertex's position is in the view's pixels (x right and y down from the top left, z unused) instead of
+   * the origin-relative world: a screen-space guide.
+   */
+  SCREEN: 0x1,
+} as const;
+
+/** Revision 6. Bits of `OverlayRange.flags`. */
+export const OVERLAY_RANGE_FLAGS = {
+  /** Drawn over everything: no depth test. */
+  NO_DEPTH_TEST: 0x1,
+  /** Writes no depth. */
+  NO_DEPTH_WRITE: 0x2,
+  /** Blended by the vertices' alpha (premultiplied: no); clear, alpha is ignored. */
+  BLEND: 0x4,
+} as const;
+
+/**
+ * Revision 6. Bits of `ViewRequest.flags`: what `planFrame()` reads of a camera (`render/framePlan.ts`,
+ * `FrameCamera`) that is not a number.
+ */
+export const VIEW_REQUEST_FLAGS = {
+  /** The camera belongs to a node in the editor's edit mode (ADR 0026): it never draws on the canvas. */
+  EDIT_MODE: 0x1,
+  /**
+   * The camera has its own background colour (`ViewRequest.background`); clear, the frame's
+   * `FrameSettings.clear_color`.
+   */
+  BACKGROUND: 0x2,
+  /** The camera has an enabled `PostProcessing` component (`ViewRequest.post`). */
+  POST: 0x4,
+  /** A preview inset's request whose own screen UI is ready to draw (`planFrame()`'s `preview.ui`). */
+  PREVIEW_UI: 0x8,
+  /** The view's projection is jittered a frame (temporal antialiasing or upscaling). */
+  JITTER: 0x10,
+  /** The view's drawn size follows the dynamic-resolution controller. */
+  DYNAMIC_RESOLUTION: 0x20,
+} as const;
+
+/**
  * `FrameSettings` (kind 1; proof-layouts.md 2.8): written once a frame, in the args block, latched by
  * `frame_begin`. Its stride is 520: the header, a padded `f64`, 512 payload bytes.
  */
@@ -562,8 +878,77 @@ export const FRAME_SETTINGS = {
     renderOrigin: { offset: 32, type: "f64", lanes: 3 },
     /** How many frames a moved caster stays "moving" (today `ThinDrawable.settle`). */
     settleFrames: { offset: 56, type: "u16", lanes: 1 },
-    /** Reserved: the rest of the 512 payload bytes. */
-    reserved: { offset: 60, type: "u32", lanes: 114 },
+    /** Revision 6. One of `shadow_quality`: the quality tier's shadows. */
+    shadowQuality: { offset: 58, type: "u8", lanes: 1 },
+    /** Revision 6. One of `upscale_mode`: the quality tier's upscaling. */
+    upscaleMode: { offset: 59, type: "u8", lanes: 1 },
+    /** Revision 6. One of `fog_mode`: the distance fog's curve (`Fog.mode`); 0 with no `Fog` component. */
+    fogMode: { offset: 60, type: "u8", lanes: 1 },
+    /** Revision 6. Bits of `fog_flags`. */
+    fogFlags: { offset: 61, type: "u8", lanes: 1 },
+    /** Revision 6. Bits of `environment_flags`. */
+    environmentFlags: { offset: 62, type: "u8", lanes: 1 },
+    /** Revision 6. Reserved: the byte stage (w) takes for `max_frames_in_flight` (section 4.5). */
+    reservedByte: { offset: 63, type: "u8", lanes: 1 },
+    /** Revision 6. The dynamic-resolution controller's smallest scale of a view's drawn size (0 to 1). */
+    drScaleMin: { offset: 64, type: "f32", lanes: 1 },
+    /** Revision 6. Its largest scale (1: the full size). */
+    drScaleMax: { offset: 68, type: "f32", lanes: 1 },
+    /**
+     * Revision 6. The linear multiplier the frame's light is scaled by before tone mapping: the manual exposure,
+     * or the last value auto-exposure read back (`Readback` of kind `EXPOSURE`).
+     */
+    exposure: { offset: 72, type: "f32", lanes: 1 },
+    /**
+     * Revision 6. Which timings the host wants this frame: bit `i` asks for stage `i`'s `stage_us` and pass `i`'s
+     * `PassTime`; 0 asks for none. Read by task B11.
+     */
+    timingWanted: { offset: 76, type: "u32", lanes: 1 },
+    /** Revision 6. A seed for a capture's noise, so two captures of one frame draw the same (0 in a normal frame). */
+    captureSeed: { offset: 80, type: "u32", lanes: 1 },
+    /** Revision 6. Pipelines the core may create this frame; 0: the core's default, two (section 3.4). */
+    pipelineBudget: { offset: 84, type: "u32", lanes: 1 },
+    /**
+     * Revision 6. The import slot of the environment's prefiltered cube (the host's `ImportSlots` table, task
+     * B20); 0: the built-in studio room.
+     */
+    environmentMap: { offset: 88, type: "u32", lanes: 1 },
+    /** Revision 6. The host's id of volumetric fog's graph (`Fog.material`, ADR 0676); 0: the built-in one. */
+    fogMaterial: { offset: 92, type: "u32", lanes: 1 },
+    /**
+     * Revision 6. The frame's clear colour (rgb, sRGB 0 to 1): the project's background, or the editor's in an
+     * editor World (`planFrame()`'s `clearColor`). w unused.
+     */
+    clearColor: { offset: 96, type: "f32", lanes: 4 },
+    /** Revision 6. The fog's colour (rgb, 0 to 1, as `Fog.color` gives it). w unused. */
+    fogColor: { offset: 112, type: "f32", lanes: 4 },
+    /**
+     * Revision 6. Distance fog: linear fog's start and end in metres, exponential fog's density per metre, and how
+     * far the sky fades to the fog colour (0 to 1, with `fog_flags::AFFECTS_SKYBOX`).
+     */
+    fogDistance: { offset: 128, type: "f32", lanes: 4 },
+    /**
+     * Revision 6. Height fog: its density at its base height (per metre), the base height in metres
+     * **origin-relative** (the world height less `render_origin[1]`), how fast it thins (per metre up); w
+     * unused.
+     */
+    heightFog: { offset: 144, type: "f32", lanes: 4 },
+    /**
+     * Revision 6. Volumetric fog: how far it reaches (metres), its anisotropy (-0.9 to 0.9), how much ambient
+     * light it scatters (0 to 1), how much noise breaks it up (0 to 1).
+     */
+    volumetricFog: { offset: 160, type: "f32", lanes: 4 },
+    /** Revision 6. Volumetric fog's albedo (rgb, 0 to 1); w: its noise's patch size in metres. */
+    fogAlbedo: { offset: 176, type: "f32", lanes: 4 },
+    /** Revision 6. How volumetric fog's noise drifts: x, y, z in metres a second; w unused. */
+    fogWind: { offset: 192, type: "f32", lanes: 4 },
+    /**
+     * Revision 6. The environment: its light's intensity, the skybox's intensity, the skybox's blur (0 to 1),
+     * and its rotation about +Y in radians.
+     */
+    environment: { offset: 208, type: "f32", lanes: 4 },
+    /** Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words). */
+    reserved: { offset: 224, type: "u32", lanes: 73 },
   },
 } as const;
 
@@ -574,7 +959,7 @@ export const FRAME_SETTINGS = {
 export const CAPACITIES = {
   opcode: 0x2002,
   version: 1,
-  stride: 68,
+  stride: 88,
   fields: {
     /** Drawable table rows. */
     drawables: { offset: 4, type: "u32", lanes: 1 },
@@ -604,8 +989,24 @@ export const CAPACITIES = {
     arenaBytes: { offset: 52, type: "u32", lanes: 1 },
     /** Rows in each row table's log of written rows (five logs, R40). */
     logRows: { offset: 56, type: "u32", lanes: 1 },
+    /**
+     * Revision 6 (the first of the two reserved words, `api-and-models.md` section 4.5): import slots the
+     * backend holds; `frame_begin` grows its slot list to it. The host sets it from its `ImportSlots` table's
+     * high-water mark. 0 until task B20, and the backend keeps its fixed 4,096 then.
+     */
+    importSlots: { offset: 60, type: "u32", lanes: 1 },
     /** Reserved. */
-    reserved: { offset: 60, type: "u32", lanes: 2 },
+    reserved: { offset: 64, type: "u32", lanes: 1 },
+    /** Revision 6, appended. Light table rows (table 14). 0 until the scene holds the table. */
+    lights: { offset: 68, type: "u32", lanes: 1 },
+    /** Revision 6. Probe table rows (table 15). */
+    probes: { offset: 72, type: "u32", lanes: 1 },
+    /** Revision 6. Fog volume table rows (table 16). */
+    fogVolumes: { offset: 76, type: "u32", lanes: 1 },
+    /** Revision 6. Overlay vertex rows (table 17). */
+    overlayVertices: { offset: 80, type: "u32", lanes: 1 },
+    /** Revision 6. Overlay range rows (table 18). */
+    overlayRanges: { offset: 84, type: "u32", lanes: 1 },
   },
 } as const;
 
@@ -661,7 +1062,7 @@ export const PACKET_HEADER = {
     abiVersion: { offset: 8, type: "u32", lanes: 1 },
     /** The frame number. */
     frame: { offset: 12, type: "u32", lanes: 1 },
-    /** Bits of `frame_flags`: `FULL_RESYNC`. */
+    /** Bits of `packet_flags` (revision 6 named the set): `FULL_RESYNC`, `MERGED`. */
     flags: { offset: 16, type: "u32", lanes: 1 },
     /** Sections that follow. */
     sectionCount: { offset: 20, type: "u16", lanes: 1 },
@@ -774,7 +1175,7 @@ export const ERROR = {
 export const DIAGNOSTICS = {
   opcode: 0x200b,
   version: 1,
-  stride: 132,
+  stride: 196,
   fields: {
     /** Writes to stale handles. */
     staleWrites: { offset: 4, type: "u32", lanes: 1 },
@@ -786,7 +1187,10 @@ export const DIAGNOSTICS = {
     memoryBytes: { offset: 16, type: "u32", lanes: 1 },
     /** Grows of the memory. */
     growCount: { offset: 20, type: "u32", lanes: 1 },
-    /** Live rows of each table, indexed by the table's id (entry 0 is no table's; ids 14 and 15 are free). */
+    /**
+     * Live rows of each table, indexed by the table's id (entry 0 is no table's; revision 6 gave ids 14 and 15 to
+     * the light and probe tables; ids from 16 are in `rows_live_high`).
+     */
     rowsLive: { offset: 24, type: "u32", lanes: 16 },
     /** Pipelines waiting to compile. */
     pipelinesPending: { offset: 88, type: "u32", lanes: 1 },
@@ -798,8 +1202,25 @@ export const DIAGNOSTICS = {
     resultsLost: { offset: 100, type: "u32", lanes: 1 },
     /** Errors the ring lost. */
     errorsLost: { offset: 104, type: "u32", lanes: 1 },
-    /** Reserved, to 128 B. */
-    reserved: { offset: 108, type: "u32", lanes: 6 },
+    /**
+     * Revision 6 (`api-and-models.md` section 4.5). Worker packets the worker's `packet_apply` dropped whole
+     * (a refused structure, another layout, another frame). Filled by task B17; until then 0, and a dropped
+     * packet counts in `stale_writes` as the proof had it.
+     */
+    packetsDropped: { offset: 108, type: "u32", lanes: 1 },
+    /**
+     * Revision 6. Unread packets the page merged into the next one (`packet_flags::MERGED`). Filled by task B17;
+     * 0 until then.
+     */
+    packetsMerged: { offset: 112, type: "u32", lanes: 1 },
+    /** Reserved, to 128 B (revision 7 takes two of these four words, section 4.5). */
+    reserved: { offset: 116, type: "u32", lanes: 4 },
+    /**
+     * Revision 6, appended: live rows of the tables whose id is 16 to 31, by id less 16 (`rows_live` holds ids
+     * 0 to 15). As `rows_live`: a row table's live handles, a list's rows filled in the last frame. 0 while the
+     * scene does not hold the table.
+     */
+    rowsLiveHigh: { offset: 132, type: "u32", lanes: 16 },
   },
 } as const;
 
@@ -840,6 +1261,148 @@ export const CORE_CONFIG = {
     initialArenaBytes: { offset: 12, type: "u32", lanes: 1 },
     /** The tier the host runs at. Unused in the proof. */
     tier: { offset: 16, type: "u32", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 6. `Readback` (kind 14; section 3.6, results ring): a value the GPU wrote and the core read back,
+ * at most a few frames late. The reader drops a readback older than 8 frames (`frame` against the current).
+ */
+export const READBACK = {
+  opcode: 0x200e,
+  version: 1,
+  stride: 48,
+  fields: {
+    /** The frame the value describes (the core's frame number). */
+    frame: { offset: 4, type: "u32", lanes: 1 },
+    /** One of `readback_kind`: what `values` and `ids` hold. */
+    kind: { offset: 8, type: "u32", lanes: 1 },
+    /** The view's row (table 7) in that frame the value was read for. */
+    view: { offset: 12, type: "u32", lanes: 1 },
+    /** The kind's numbers (`readback_kind` names each). */
+    values: { offset: 16, type: "f32", lanes: 4 },
+    /** The kind's ids (a pick's drawable handle and cluster); 0 where unused. */
+    ids: { offset: 32, type: "u32", lanes: 4 },
+  },
+} as const;
+
+/**
+ * Revision 6. `AssetReady` (kind 15; section 3.6, results ring): an asset the core finished taking (uploaded,
+ * or refused), for load readiness.
+ */
+export const ASSET_READY = {
+  opcode: 0x200f,
+  version: 1,
+  stride: 20,
+  fields: {
+    /** The asset's handle: a `MeshId` or `TextureId`, the core's (section 3.2). */
+    handle: { offset: 4, type: "u32", lanes: 1 },
+    /** One of `asset_kind`: which handle kind. */
+    kind: { offset: 8, type: "u32", lanes: 1 },
+    /** A status code (`STATUS_*`): `STATUS_OK` when it is ready. */
+    status: { offset: 12, type: "u32", lanes: 1 },
+    /** The frame it became ready in. */
+    frame: { offset: 16, type: "u32", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 6. `DeviceLost` (kind 16; section 3.6, results ring, section 5.4): the device was lost; the host takes
+ * the loss path.
+ */
+export const DEVICE_LOST = {
+  opcode: 0x2010,
+  version: 1,
+  stride: 16,
+  fields: {
+    /** The frame it was found in. */
+    frame: { offset: 4, type: "u32", lanes: 1 },
+    /** One of `device_lost_reason`. */
+    reason: { offset: 8, type: "u32", lanes: 1 },
+    /** A text id for the device's message; 0: none. */
+    textId: { offset: 12, type: "u32", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 6. `DeviceRestored` (kind 17; section 3.6, results ring): a new device is attached and every GPU
+ * resource is made again from what the core keeps (section 5.4).
+ */
+export const DEVICE_RESTORED = {
+  opcode: 0x2011,
+  version: 1,
+  stride: 8,
+  fields: {
+    /** The frame the new device first draws. */
+    frame: { offset: 4, type: "u32", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 6. `ViewRequest` (kind 18; sections 3.3 and 3.5): one camera that may draw this frame, what
+ * `planFrame()` consumes today (`render/framePlan.ts`'s `FrameCamera`, and its preview inset). `plan_views
+ * (requests_ptr, n)` (task B16, `render-plan`) reads `n` of these back to back, a stride apart, and writes the
+ * frame's view rows (table 7) in draw order. The frame-wide inputs are `FrameSettings`' `clear_color`, fog
+ * (`fog_flags::AFFECTS_SKYBOX`) and `frame_flags::SCENE_VIEW` and `OVERLAY`.
+ */
+export const VIEW_REQUEST = {
+  opcode: 0x2012,
+  version: 1,
+  stride: 152,
+  fields: {
+    /**
+     * FNV-1a (32 bits) of the view's key string, which the host owns and keeps from frame to frame; the core
+     * keeps a view's `ViewId` by it, and frees the id in a frame no request names it (section 3.2).
+     */
+    keyHash: { offset: 4, type: "u32", lanes: 1 },
+    /** The ECS entity id of the camera's node (the TypeScript side owns it), handed back to the host with the view. */
+    owner: { offset: 8, type: "u32", lanes: 1 },
+    /** The host's id of the render texture the camera draws into (ADR 0109); 0: the canvas. */
+    target: { offset: 12, type: "u32", lanes: 1 },
+    /**
+     * The host's id of the camera's post settings (the host resolves them); read with
+     * `view_request_flags::POST`.
+     */
+    post: { offset: 16, type: "u32", lanes: 1 },
+    /** The layers the camera draws (its culling mask). */
+    layerMask: { offset: 20, type: "u32", lanes: 1 },
+    /** One of the `VIEW_KIND_*` constants: 0 camera, 1 texture, 2 scene view, 3 preview, 4 probe. */
+    kind: { offset: 24, type: "u8", lanes: 1 },
+    /** One of `view_projection`: 0 perspective, 1 orthographic. */
+    projection: { offset: 25, type: "u8", lanes: 1 },
+    /** Bits of `view_request_flags`. */
+    flags: { offset: 26, type: "u16", lanes: 1 },
+    /** The target's width in pixels (the canvas's, or the render texture's). */
+    targetWidth: { offset: 28, type: "u16", lanes: 1 },
+    /** The target's height in pixels. */
+    targetHeight: { offset: 30, type: "u16", lanes: 1 },
+    /** The camera's depth: views on one target draw in ascending depth, ties in request order. */
+    depth: { offset: 32, type: "f32", lanes: 1 },
+    /**
+     * A preview inset's width over height, which an orthographic camera takes instead of its target's; 0
+     * otherwise.
+     */
+    aspect: { offset: 36, type: "f32", lanes: 1 },
+    /** The vertical field of view of a perspective camera, radians. */
+    fovY: { offset: 40, type: "f32", lanes: 1 },
+    /** Half the view's height of an orthographic camera, metres. */
+    orthoSize: { offset: 44, type: "f32", lanes: 1 },
+    /** The near plane's distance, metres. */
+    near: { offset: 48, type: "f32", lanes: 1 },
+    /** The far plane's distance, metres. */
+    far: { offset: 52, type: "f32", lanes: 1 },
+    /**
+     * The camera's viewport on its target: x, y, width, height as fractions, from the bottom left (ADR 0056),
+     * already clamped; a preview inset's rectangle on the canvas.
+     */
+    rect: { offset: 56, type: "f32", lanes: 4 },
+    /** The camera's own background (rgb, sRGB 0 to 1), read with `view_request_flags::BACKGROUND`. w unused. */
+    background: { offset: 72, type: "f32", lanes: 4 },
+    /**
+     * The camera's `LocalToWorld`: column-major, left-handed, +Y up, +Z forward, origin-relative (the writer
+     * has subtracted the render origin, as for `Drawable.world`).
+     */
+    world: { offset: 88, type: "f32", lanes: 16 },
   },
 } as const;
 
@@ -1163,10 +1726,12 @@ export const MATERIAL = {
     /** Alpha cutoff; cutout only. */
     { name: "alphaCutoff", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /**
-     * `TextureId` of the texture whose alpha is tested; 0: none. Until the core has a texture store (revision
-     * 2), the adapter's own number for the texture, which the task that imports textures maps to its handle.
+     * Revision 6 (`alpha_texture` renamed, `api-and-models.md` section 4.5): the import slot
+     * (`seam_texture_import`, the host's `ImportSlots` table) of the texture whose alpha is tested; 0: none.
+     * **Until task B20 lands** the host still writes what revision 5 did, its own number `t` (1 and up) for the
+     * texture, and the cascade pass samples slot `IMPORT_SLOT_ALPHA_FIRST + t - 1`; B20 makes the value the slot.
      */
-    { name: "alphaTexture", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    { name: "alphaSlot", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /** Scale xy, offset xy of the alpha texture. */
     { name: "alphaUv", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /** Bumped by TypeScript on any change. */
@@ -1179,7 +1744,7 @@ export const MATERIAL = {
     surface: 2,
     flags: 3,
     alphaCutoff: 4,
-    alphaTexture: 5,
+    alphaSlot: 5,
     alphaUv: 6,
     version: 7,
   },
@@ -1276,6 +1841,36 @@ export const VIEW = {
     { name: "drawsPerQueue", scalar: "u32", lanes: 8, stride: 32, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["views"] },
     /** Draws per LOD level. Unused in the proof. */
     { name: "lodCounts", scalar: "u32", lanes: 4, stride: 16, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["views"] },
+    /**
+     * Revision 6. The view's world-to-view matrix: column-major, left-handed, +Y up, +Z forward, relative to
+     * the render origin (the inverse of the camera's `ViewRequest.world`).
+     */
+    { name: "viewMatrix", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 6. The view's projection, depth 0 to 1, with this frame's jitter: `view_projection` is this times
+     * `view_matrix`.
+     */
+    { name: "projection", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 6. Where the view draws: x, y, width, height as fractions of its target, from the bottom left
+     * (ADR 0056; `planFrame()`'s output rectangle). A texture view's is the whole texture: 0, 0, 1, 1.
+     */
+    { name: "rect", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 6. The colour the view clears to (rgb, sRGB 0 to 1) in xyz; w 1 to clear, 0 to draw over the
+     * views before it (`planFrame()`'s `clear`).
+     */
+    { name: "clear", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 6. The editor's backdrop (ADR 0111): rgb (sRGB) shown behind the scene and not tone mapped with
+     * it; w 1 when the view has one, 0 for none.
+     */
+    { name: "backdrop", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 6. The host's id of the view's resolved post settings (`ViewRequest.post` carried through; the
+     * host owns the id and what it names); 0: none.
+     */
+    { name: "post", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -1297,9 +1892,15 @@ export const VIEW = {
     planes: 15,
     drawsPerQueue: 16,
     lodCounts: 17,
+    viewMatrix: 18,
+    projection: 19,
+    rect: 20,
+    clear: 21,
+    backdrop: 22,
+    post: 23,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 11008, 12016, 13024, 15024, 17024, 19024, 23024, 27024, 31024, 35024, 43024, 107024, 203024, 235024], bytes: 251024 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 11008, 12016, 13024, 15024, 17024, 19024, 23024, 27024, 31024, 35024, 43024, 107024, 203024, 235024, 251024, 315024, 379024, 395024, 411024, 427024], bytes: 431024 },
 } as const;
 
 /** The pass table (id 8), written by TypeScript each frame: what lists to build (`proof-layouts.md` 2.6). */
@@ -1585,6 +2186,350 @@ export const INSTANCE = {
   check: { capacity: 1000, offsets: [0, 64000, 128000, 132000, 148000, 152000, 156000], bytes: 160000 },
 } as const;
 
+/**
+ * Revision 6. The light table (id 14; `api-and-models.md` section 3.3): one row a `Light` component, written by
+ * the lighting writer (TypeScript). The core builds the per-view light lists, the cluster grid and the shadow
+ * work from it (task B9). The light culling loop reads `flags`, `kind`, `position_range`, `layer_mask` and
+ * `importance`; the rest is read when a light's GPU row is made again (dirty) or on an event (cold).
+ */
+export const LIGHT = {
+  name: "Light",
+  id: 14,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `light_flags`: live, enabled, castsShadows, contactShadows, main, baked. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lights"] },
+    /** One of `light_kind`: 0 directional, 1 point, 2 spot, 3 ambient, 4 area. */
+    { name: "kind", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lights"] },
+    /**
+     * x, y, z: the light's position, metres, origin-relative; w: its range in metres, 0 for no limit. One
+     * aligned load a light for the culling loop's sphere test. Unused for a directional or ambient light.
+     */
+    { name: "positionRange", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lights"] },
+    /**
+     * The layers the light lights (`1 << layer` of what it reaches); a view's list takes a light whose mask
+     * meets the view's.
+     */
+    { name: "layerMask", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lights"] },
+    /**
+     * The order a view's list keeps lights in when it holds more than its tier allows: larger first. Unitless,
+     * written by the host (today the many-lights rules' score).
+     */
+    { name: "importance", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lights"] },
+    /** x, y, z: the way the light points (a node's +Z), a unit vector; an ambient light's up. w unused. */
+    { name: "direction", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** r, g, b: the light's colour as the component gives it (0 to 1; the core does not convert it). w unused. */
+    { name: "color", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** The light's intensity, in `unit`. */
+    { name: "intensity", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** One of `light_unit`: what `intensity` is measured in. */
+    { name: "unit", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * A spot light's cone: the outer angle, then the inner angle where it is at full strength, each the whole
+     * cone's angle in radians (Babylon's `angle` and `angle × (1 − softness)`).
+     */
+    { name: "spotAngles", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /**
+     * x, y, z: the light node's +X, a unit vector: an area light's width and a tube's length lie along it, and
+     * a cookie's x. w unused.
+     */
+    { name: "tangent", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** One of `area_shape`: 0 rectangle, 1 disc, 2 tube. An area light only. */
+    { name: "areaShape", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** An area light's width (along `tangent`) and height, metres: a tube's length and diameter. */
+    { name: "areaSize", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /**
+     * The emitter's size for soft shadows: a point or spot light's radius in metres, a directional light's
+     * angular diameter in radians (the sun is about 0.0093).
+     */
+    { name: "sourceSize", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** One of `shadow_filter`: 0 PCF, 1 PCSS. Read with `light_flags::CASTS_SHADOWS`. */
+    { name: "shadowFilter", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["shadows"] },
+    /** One of `shadow_method`: 0 auto, 1 shadow map, 2 traced (where Many Lights is on). */
+    { name: "shadowMethod", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["shadows"] },
+    /** The shadow map's size as a power of two, `1 << shadow_size_log2` texels a side; 0: the quality tier's. */
+    { name: "shadowSizeLog2", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["shadows"] },
+    /** A directional light's cascades; 0: the quality tier's. */
+    { name: "cascadeCount", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["shadows"] },
+    /**
+     * Depth bias, normal bias, softness (0 hard to 1), and a directional light's shadowed distance in metres
+     * (`Light.shadowArea`).
+     */
+    { name: "shadowParams", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["shadows"] },
+    /**
+     * The import slot of the light's cookie texture (`seam_texture_import`, the host's `ImportSlots` table, task
+     * B20); 0: none.
+     */
+    { name: "cookie", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** A directional light's cookie tiling: metres one repeat covers (x, y), then its offset in metres (z, w). */
+    { name: "cookieTiling", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** The host's photometric profile for a spot light: its row in the host's IES atlas plus one; 0: none. */
+    { name: "ies", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** How strongly the light lights volumetric fog, times its intensity; 0 keeps it out of the fog. */
+    { name: "volumetric", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** How far contact shadows reach toward the light, metres. Read with `light_flags::CONTACT_SHADOWS`. */
+    { name: "contactShadowLength", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** The ECS entity id of the light's node (the TypeScript side owns it); returned to the editor. */
+    { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    kind: 3,
+    positionRange: 4,
+    layerMask: 5,
+    importance: 6,
+    direction: 7,
+    color: 8,
+    intensity: 9,
+    unit: 10,
+    spotAngles: 11,
+    tangent: 12,
+    areaShape: 13,
+    areaSize: 14,
+    sourceSize: 15,
+    shadowFilter: 16,
+    shadowMethod: 17,
+    shadowSizeLog2: 18,
+    cascadeCount: 19,
+    shadowParams: 20,
+    cookie: 21,
+    cookieTiling: 22,
+    ies: 23,
+    volumetric: 24,
+    contactShadowLength: 25,
+    owner: 26,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 6016, 22016, 26016, 30016, 46016, 62016, 66016, 67024, 75024, 91024, 92032, 100032, 104032, 105040, 106048, 107056, 108064, 124064, 128064, 144064, 148064, 152064, 156064], bytes: 160064 },
+} as const;
+
+/**
+ * Revision 6. The probe table (id 15; `api-and-models.md` section 3.3): one row a reflection probe, planar
+ * reflection probe or probe volume, written by TypeScript. The core's probe lookup (task B9) reads `flags`,
+ * `kind`, `position`, `extent`, `layer_mask` and `priority` for every live probe.
+ */
+export const PROBE = {
+  name: "Probe",
+  id: 15,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `probe_flags`: live, enabled, boxProjection, realtime. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["probes"] },
+    /** One of `probe_kind`: 0 reflection, 1 planar, 2 volume. */
+    { name: "kind", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["probes"] },
+    /** x, y, z: the box's centre (a planar probe's mirror's centre), metres, origin-relative. w unused. */
+    { name: "position", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["probes"] },
+    /** x, y, z: half the box's size along its own axes, metres (a planar probe's z is 0). w unused. */
+    { name: "extent", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["probes"] },
+    /** The layers the probe serves; a drawable whose `layer_mask` meets it may take it. */
+    { name: "layerMask", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["probes"] },
+    /** Where boxes overlap, the larger wins; at equal priority, the smaller box (ADR 0054's rule). */
+    { name: "priority", scalar: "i32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["probes"] },
+    /**
+     * The box's orientation as a unit quaternion (x, y, z, w; 0, 0, 0, 1 for a box along the world's axes). A
+     * planar probe's normal is its +Z.
+     */
+    { name: "rotation", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** Metres inside the box's faces where a surface starts blending towards this probe from a neighbour. */
+    { name: "blendDistance", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** Strength of the reflections (1 unchanged). */
+    { name: "intensity", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /**
+     * The import slot of the probe's capture (a cube, a planar reflection, a volume's atlas; the host's
+     * `ImportSlots` table, task B20); 0: not captured yet.
+     */
+    { name: "texture", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** Bumped by TypeScript when the capture changes. */
+    { name: "version", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** The ECS entity id of the probe's node (the TypeScript side owns it). */
+    { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    kind: 3,
+    position: 4,
+    extent: 5,
+    layerMask: 6,
+    priority: 7,
+    rotation: 8,
+    blendDistance: 9,
+    intensity: 10,
+    texture: 11,
+    version: 12,
+    owner: 13,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 6016, 22016, 38016, 42016, 46016, 62016, 66016, 70016, 74016, 78016], bytes: 82016 },
+} as const;
+
+/**
+ * Revision 6. The fog volume table (id 16; ADR 0672, 0712): the environment's table of many rows
+ * (`api-and-models.md` section 3.3, "Environment (sky, IBL, fog volumes) are small tables of the same style"),
+ * one row a `FogVolume` component, written by TypeScript. The environment's one-of values are in
+ * `FrameSettings`. The core keeps the nearest volumes in view for the fog values (task B9).
+ */
+export const FOG_VOLUME = {
+  name: "FogVolume",
+  id: 16,
+  kind: "row",
+  rows: "u32",
+  alignment: 64,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `fog_volume_flags`: live, enabled, volumetricOnly. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["fog"] },
+    /**
+     * World-space bounds of the ellipsoid: min xyz, pad, max xyz, pad, origin-relative metres. The core derives
+     * them from `world` for rows in the log.
+     */
+    { name: "worldBounds", scalar: "f32", lanes: 8, stride: 32, alignment: 16, writer: "core", heat: "hot", group: null, loops: ["fog"] },
+    /**
+     * The unit sphere's matrix: the node's `LocalToWorld` times the volume's radius, so the ellipsoid is the
+     * unit sphere under it. Column-major, left-handed, origin-relative (as `Drawable.world`).
+     */
+    { name: "world", scalar: "f32", lanes: 16, stride: 64, alignment: 64, writer: "ts", heat: "dirty", group: "ALL", loops: ["bounds", "upload"] },
+    /** r, g, b: the fog's colour (0 to 1, as the component gives it); w: its density at the centre, per metre. */
+    { name: "colorDensity", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** 0: uniform with a hard edge; 1: thinning from the centre to nothing at the surface. */
+    { name: "falloff", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /**
+     * Volumetric fog's noise: x how much it breaks the volume up (0 to 1), y the patches' size in metres; z, w
+     * unused.
+     */
+    { name: "noise", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** How the noise drifts: x, y, z in metres a second; w unused. */
+    { name: "wind", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /**
+     * The host's id of the fog graph that makes the volume's medium in volumetric fog (ADR 0676); 0: the
+     * built-in one.
+     */
+    { name: "material", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** The ECS entity id of the volume's node (the TypeScript side owns it). */
+    { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    worldBounds: 3,
+    world: 4,
+    colorDensity: 5,
+    falloff: 6,
+    noise: 7,
+    wind: 8,
+    material: 9,
+    owner: 10,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 37056, 101056, 117056, 121056, 137056, 153056, 157056], bytes: 161056 },
+} as const;
+
+/**
+ * Revision 6. The overlay's vertices (id 17; a list; `api-and-models.md` section 3.3, `OverlayVertex`, and section
+ * 9): the editor's gizmos, grid and guides, rewritten whole each frame by the overlay writer (TypeScript), drawn
+ * by the ranges of table 18. `capacities.overlay_vertices` rows.
+ */
+export const OVERLAY_VERTEX = {
+  name: "OverlayVertex",
+  id: 17,
+  kind: "list",
+  rows: "u32",
+  alignment: 16,
+  /** A list has no dirty group: one writer rewrites it whole each frame. */
+  groups: {
+  },
+  columns: [
+    /**
+     * The vertex: metres, origin-relative; with `overlay_vertex_flags::SCREEN`, the view's pixels from its top
+     * left (x, y; z unused).
+     */
+    { name: "position", scalar: "f32", lanes: 3, stride: 12, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["overlay"] },
+    /** RGBA, 8 bits each, sRGB, red in the low byte. */
+    { name: "color", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["overlay"] },
+    /** Bit set of `overlay_vertex_flags`: screen. */
+    { name: "flags", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["overlay"] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    position: 0,
+    color: 1,
+    flags: 2,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 12000, 16000], bytes: 20000 },
+} as const;
+
+/**
+ * Revision 6. The overlay's draw ranges (id 18; a list): which vertices of table 17 draw how, and in which view,
+ * in row order. Rewritten whole each frame with the vertices. `capacities.overlay_ranges` rows.
+ */
+export const OVERLAY_RANGE = {
+  name: "OverlayRange",
+  id: 18,
+  kind: "list",
+  rows: "u32",
+  alignment: 16,
+  /** A list has no dirty group: one writer rewrites it whole each frame. */
+  groups: {
+  },
+  columns: [
+    /** The range's first row of table 17. */
+    { name: "first", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["overlay"] },
+    /** The range's rows of table 17. */
+    { name: "count", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["overlay"] },
+    /** The view's row (table 7) it draws in; `OVERLAY_VIEW_ANY`: the view flagged `OVERLAY`. */
+    { name: "view", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["overlay"] },
+    /** One of `overlay_topology`: 0 lines, 1 triangles, 2 points. */
+    { name: "topology", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["overlay"] },
+    /** Bit set of `overlay_range_flags`: noDepthTest, noDepthWrite, blend. */
+    { name: "flags", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["overlay"] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    first: 0,
+    count: 1,
+    view: 2,
+    topology: 3,
+    flags: 4,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 4000, 8000, 10000, 11008], bytes: 12008 },
+} as const;
+
 /** Every table, in declaration order; a table's id is its `id`, which `table_column_ptr` takes. */
 export const TABLES = [
   DRAWABLE,
@@ -1600,6 +2545,11 @@ export const TABLES = [
   CASTER,
   MOVED,
   INSTANCE,
+  LIGHT,
+  PROBE,
+  FOG_VOLUME,
+  OVERLAY_VERTEX,
+  OVERLAY_RANGE,
 ] as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1655,6 +2605,7 @@ export const EXPORT_CLASS = {
   table_capacity: "A0",
   table_stale: "A0",
   seam_texture_import: "A2",
+  seam_texture_release: "A2",
   frame_open: "A0",
   source_hash: "A1",
 } as const;
@@ -1687,5 +2638,6 @@ export const MAY_GROW = [
   "pipeline_request",
   "core_dispose",
   "seam_texture_import",
+  "seam_texture_release",
   "source_hash",
 ] as const satisfies readonly ExportName[];
