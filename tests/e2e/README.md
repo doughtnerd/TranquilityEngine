@@ -21,9 +21,10 @@ Concurrent runs (another checkout, a master worktree) need their own `E2E_PORT`.
 
 On Windows with a GPU the run uses Playwright's full Chromium build, whose shader compiler is DXC (the headless
 shell has only FXC, which stalled frames for seconds after a quality change); `E2E_FXC=1` runs the shell with
-FXC instead. That run retries a failed test once (`E2E_RETRIES=0` turns it off): on the reference machine two
-browser processes of one executable that each play a 3D game at the High tier can stop each other's GPU process,
-and a retry runs in a new browser (`playwright.config.ts` has the measurements). A test listed as flaky at the
+FXC instead. On the reference machine, browser processes that each start a 3D scene at
+the High tier in the same moment can stop each other's frames for good (`playwright.config.ts` has the measurements). So
+that run loads pages without the HTTP cache (`E2E_HTTP_CACHE=1` turns it back on), which spreads the browsers' start-up
+and took the stalls away, and it retries a failed test once in a new browser (`E2E_RETRIES=0` turns that off). A test listed as flaky at the
 end of a run passed on its retry: look at why before calling it this.
 
 ## What's tagged `@slow`

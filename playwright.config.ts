@@ -60,10 +60,20 @@ export default defineConfig({
   workers: process.env.CI ? 2 : gpuAngle ? 8 : Math.min(8, Math.max(2, availableParallelism())),
   forbidOnly: !!process.env.CI,
   // One retry on the local GPU run too. Measured on the reference machine (Radeon 8060S, driver 32.0.32031.5009,
-  // 2026-12-25): two browser processes of one executable that each play a 3D game at the High tier stop each other's
-  // GPU process for good (no animation frames in any tab, no CPU or GPU use), the headless shell and the full build
-  // alike; Chromium beside Edge doesn't, nor do two at Low and Medium. A failed test's worker starts a new browser,
-  // so the retry runs clear of it, and the report lists the test as flaky. E2E_RETRIES=0 turns it off.
+  // Chromium 156, 2026-12-25): browser processes that each start a 3D scene at the High tier in the same moment can stop
+  // each other for good, a few frames in: no animation frames in any tab, the pages still responsive, the GPU processes
+  // idle, no driver reset in the Windows log. It is a race outside the engine:
+  // - four 3D Playgrounds pressed Play together hung in 6 of 9 runs, and in 2 of 6 on a build a milestone older, with
+  //   the same shaders and pipelines made at the same points; at Medium, in 0 of 5;
+  // - each browser running its own renamed copy of the executable still hung (3 of 6), so it is not the driver's
+  //   per-executable shader cache; a page that only makes and destroys devices beside the games changes nothing;
+  // - letting one game start at a time (a gate around Play) took the four games to 1 of 8 but left the suite as it was:
+  //   editors and previews starting hang the same way;
+  // - with the pages' HTTP cache off (fixtures.ts) the four games hung in 0 of 19 runs, and two runs of the suite had no
+  //   stall where five before each had 2 to 10 stalled tests. Each load then goes through the run's one server, which
+  //   spreads the browsers' start-up; why that is enough isn't known.
+  // So the cache is off on the GPU (E2E_HTTP_CACHE=1 turns it back on), and a test that stalls anyway is retried: its
+  // worker starts a new browser, and the report lists the test as flaky. E2E_RETRIES=0 turns the retry off.
   retries: process.env.E2E_RETRIES !== undefined ? Number(process.env.E2E_RETRIES) : process.env.CI || gpuAngle ? 1 : 0,
   reporter: process.env.CI ? "github" : "list",
   use: {

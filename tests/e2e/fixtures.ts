@@ -26,6 +26,13 @@ const fps = Number(process.env.E2E_FPS ?? (gpuAngle ? 0 : 10));
 /** Frames a second while the editor edits (no play session). */
 const editFps = Number(process.env.E2E_EDIT_FPS ?? Math.min(fps, 5));
 
+/**
+ * Whether the pages load without the HTTP cache: on the GPU, unless E2E_HTTP_CACHE=1. With the cache every worker's page
+ * starts its game from memory in the same moment, which is when the browsers' GPU processes can stop each other
+ * (playwright.config.ts); without it each load goes through the run's one server, which spreads them.
+ */
+const httpCacheOff = gpuAngle !== null && !process.env.E2E_HTTP_CACHE;
+
 /** A spec's own cap, `at least` frames a second, unless frames aren't capped at all. */
 export const fpsAtLeast = (atLeast: number): number => (fps === 0 ? 0 : Math.max(fps, atLeast));
 
@@ -90,6 +97,9 @@ export const test = base.extend<{ fps: number; editFps: number; codePreload: boo
    */
   codePreload: [false, { option: true }],
   context: async ({ context, fps, editFps, codePreload }, use) => {
+    // On the GPU the pages' HTTP cache is off (playwright.config.ts has the measurements): a route, even one that matches
+    // nothing, is how Playwright turns it off.
+    if (httpCacheOff) await context.route("**/__e2e-no-such-request__", (route) => route.continue());
     if (fps > 0) await context.addInitScript(capFrames, { play: fps, edit: editFps || fps });
     if (!codePreload) {
       await context.addInitScript(() => {
