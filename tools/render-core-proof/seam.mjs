@@ -45,7 +45,8 @@ export const SEAM_METRICS = ["cpuMs", "frameMs", "syncMs", "prepareMs", "passesM
 
 /** The core-shaped report check 1's `buildResult` reads: off is `ts`, on is `core`. */
 export function toCoreShape(report) {
-  return { ...report, bench: "core", slots: { ts: report.slots.off, core: report.slots.on } };
+  // The seam's `flip` and `hold` are its own section's (checked there); the result's `switches` come from the context.
+  return { ...report, bench: "core", flip: undefined, hold: undefined, slots: { ts: report.slots.off, core: report.slots.on } };
 }
 
 // --- The pairing -----------------------------------------------------------------------------------------------------------
@@ -156,7 +157,9 @@ function flipWords(sw) {
  * (`picture`: `pictureOf`'s). Returns the check-1-shaped result (it fits schema.mjs but for `station`) with the `seam` section.
  */
 export function buildSeamResult(ctx, runs) {
-  const base = buildResult(ctx, runs.map((r) => ({ ...r, report: toCoreShape(r.report) })));
+  // The check-1 part's `switches`: what the sides differed by (the flipped switches are the "core" arm's) and what was held.
+  const switches = { lists: [...(runs[0].report.flip ?? ctx.options?.flip ?? ["cascades"])], hold: [...(runs[0].report.hold ?? ctx.options?.hold ?? [])], holdAtCreation: runs[0].report.cascadesAtCreation === true };
+  const base = buildResult({ ...ctx, switches }, runs.map((r) => ({ ...r, report: toCoreShape(r.report) })));
   const problems = validate(base);
   if (problems.length) throw new Error(`the seam result's check-1 part does not fit schema.mjs:\n  ${problems.join("\n  ")}`);
   const first = runs[0].report;

@@ -46,7 +46,7 @@ test("a wrong type, a bad enum, a missing field and an extra field are each name
   assert.ok(problems.includes("extra: is not in the schema"));
 });
 
-test("the profiler must be off, the version 4, the arms ts and core, and the runs counted", () => {
+test("the profiler must be off, the version 4 or 5, the arms ts and core, and the runs counted", () => {
   const r = clone(made());
   r.profiler = "on";
   r.version = 2;
@@ -54,7 +54,7 @@ test("the profiler must be off, the version 4, the arms ts and core, and the run
   r.arms.fast = r.arms.ts;
   const problems = validate(r);
   assert.ok(problems.includes('profiler: is "on", not "off"'));
-  assert.ok(problems.includes("version: is 2, not 4"));
+  assert.ok(problems.includes("version: is 2, not one of 4, 5"));
   assert.ok(problems.includes("perRun has 2 runs, runs says 5"));
   assert.ok(problems.includes("arms.fast: is not an arm (ts or core)"));
 });
@@ -73,6 +73,47 @@ test("the cold passes are recorded: a result without them, or with a fraction of
   const none = clone(made());
   none.fixed.cold = 0;
   assert.deepEqual(validate(none), []);
+});
+
+/** A version 5 result as the proof's harness wrote it at version 4: the fields stage (b) added taken out. */
+function asVersion4(r) {
+  const v4 = clone(r);
+  v4.version = 4;
+  for (const k of ["sample", "stage", "switches"]) delete v4[k];
+  const arm = (a) => {
+    delete a.coreSeamMs;
+    delete a.scale;
+  };
+  for (const run of v4.perRun) {
+    arm(run.arms.ts);
+    arm(run.arms.core);
+    for (const k of ["gpuMsP50", "scaleP50", "coreSeamMsP50"]) delete run.diff[k];
+  }
+  arm(v4.arms.ts);
+  arm(v4.arms.core);
+  for (const k of ["gpuMsP50", "scaleP50", "coreSeamMsP50"]) delete v4.paired[k];
+  v4.nulls = Object.fromEntries(Object.entries(v4.nulls).filter(([p]) => !/coreSeamMs|scale|gpuMsP50/.test(p)));
+  return v4;
+}
+
+test("the proof's version 4 results still read: stage (b)'s fields are required from version 5 only", () => {
+  const v4 = asVersion4(made());
+  assert.deepEqual(validate(v4), []);
+  // The same file claiming version 5 lacks what version 5 requires.
+  const problems = validate({ ...v4, version: 5 });
+  for (const field of ["sample", "stage", "switches", "perRun[0].arms.ts.coreSeamMs", "arms.core.scale", "perRun[1].diff.gpuMsP50", "paired.coreSeamMsP50"]) assert.ok(problems.includes(`${field}: is missing`), field);
+});
+
+test("version 5 carries the sample, the stage, the switches and stage (b)'s columns, and checks them", () => {
+  const r = made();
+  assert.equal(r.version, 5);
+  assert.deepEqual(r.arms.ts.coreSeamMs, { p50: 0, p99: 0 });
+  assert.deepEqual(r.arms.core.scale, { p50: 1 });
+  assert.equal(r.paired.gpuMsP50.median, 0);
+  const bad = clone(r);
+  bad.stage = "c";
+  bad.switches.lists = "extraction";
+  assert.deepEqual(validate(bad), ['stage: is "c", not one of proof, b', "switches.lists: is string, not an array"]);
 });
 
 test("a non-finite number is not a number", () => {

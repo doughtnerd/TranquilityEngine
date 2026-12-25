@@ -13,6 +13,14 @@
 //
 // `results` below is a list of parsed result files (RESULT_SCHEMA objects), in any order; the report groups them by
 // `armsMode`, `coreBuild`, `tier`, `fixed.shadows` and `size`.
+//
+// STAGE (B) (B14): `formatStageReport` reads a stage run (`readStageRun`: run.mjs `--stage b`'s `rows.json` and its rows'
+// result files) and reports every row in `api-and-models.md` §11.4's words. As a command:
+//   node tools/render-core-proof/report.mjs <stage run folder>      writes <folder>/report.md and prints it
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { isMainModule } from "../isMainModule.mjs";
+import { CASCADES_SWITCH, EXPECTED, PROOF_SEAM_MS, rowExpectation } from "./rows.mjs";
 
 /** The checks a report has a table for, in order. */
 export const CHECKS = [
@@ -126,7 +134,189 @@ export function verdict(check, results) {
   throw new Error(`verdict: unknown check "${check.id}"`);
 }
 
+// --- Stage (b)'s report (B14) ------------------------------------------------------------------------------------------------
+//
+// In `api-and-models.md` §11.4's words: B14's acceptance is the stage gate, **no row slower** in `architecture.md` §11's
+// three measures (renderer CPU p50; GPU p50 no higher than +0.1 ms on a row whose GPU p50 is within 1 ms of the page thread's
+// busy time or above it; the median drawn scale no lower on a dynamic-resolution row), and, as §11's (b) row adds, GPU time no
+// higher (+0.1 ms) on every row, because (b) adds no hand-over; `coreSeamMs` no higher than the proof's on rows that draw the
+// proof's cascades and 0 elsewhere; the picture rule on every view; and §11.1's per-row CPU table filled with what was measured
+// beside what was expected. A row that is slower on any of them ships switched off on that row (ADR 0832 item 3).
+
+/** GPU time may rise by at most this much on a row (ms; §11.4, every row in (b)). */
+export const GPU_ALLOWANCE_MS = 0.1;
+/** A row is GPU-limited when its GPU p50 is within this much of the page thread's busy time, or above it (ms; §11.4). */
+const GPU_LIMITED_MARGIN_MS = 1;
+
+/**
+ * A stage run as report.mjs reads it: `<dir>/rows.json` (schema.mjs STAGE_INDEX_SCHEMA) and each row's result files.
+ * Returns `{ index, results: { [rowId]: { ab, aa } } }` (a result null where the row has none or it cannot be read).
+ */
+export function readStageRun(dir) {
+  const index = JSON.parse(readFileSync(join(dir, "rows.json"), "utf8"));
+  const results = {};
+  const read = (file) => {
+    if (!file) return null;
+    try {
+      return JSON.parse(readFileSync(join(dir, file), "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  for (const row of index.rows) results[row.id] = { ab: read(row.ab), aa: read(row.aa) };
+  return { index, results };
+}
+
+/**
+ * One row's measures and its mark: `{ label: "on" | "off (slower)" | "not measured", why, measures }`, never blank. `measures`
+ * is each of §11.4's measures as `{ name, verdict: "pass" | "fail" | "not measured" | "shown", text }`.
+ *
+ * @param {object} row the index's row (`status`, `why`, `hold`, `id`)
+ * @param {object | null} ab its A/B result (schema.mjs, version 5)
+ * @param {object | null} aa its control (A/A) result
+ */
+export function rowVerdict(row, ab, aa) {
+  if (row.status !== "measured" || !ab) {
+    const why = row.status === "pending" ? "the run stopped before this row" : (row.why ?? "no A/B result was written");
+    return { label: "not measured", why, measures: [] };
+  }
+  const measures = [];
+  const floor = aa?.paired?.cpuMsP50?.median ?? null;
+  const cpu = ab.paired.cpuMsP50.median;
+  if (isMissing(cpu)) measures.push({ name: "renderer CPU", verdict: "not measured", text: "no paired CPU difference" });
+  else {
+    const noise = !isMissing(floor) && Math.abs(cpu) <= Math.abs(floor) ? `, within the control's noise floor (${fixed(floor)})` : "";
+    measures.push({ name: "renderer CPU", verdict: cpu < 0 ? "pass" : "fail", text: `core − ts ${signed(cpu)} ms${noise}` });
+  }
+  const gpu = ab.paired.gpuMsP50?.median ?? null;
+  if (isMissing(gpu)) measures.push({ name: "GPU time", verdict: "not measured", text: "no GPU time (no timestamp queries)" });
+  else measures.push({ name: "GPU time", verdict: gpu <= GPU_ALLOWANCE_MS ? "pass" : "fail", text: `core − ts ${signed(gpu)} ms (at most +${GPU_ALLOWANCE_MS})` });
+  const scale = ab.paired.scaleP50?.median ?? null;
+  if (isMissing(scale)) measures.push({ name: "drawn scale", verdict: "not measured", text: "no drawn scale column" });
+  else measures.push({ name: "drawn scale", verdict: scale >= 0 ? "pass" : "fail", text: `core − ts ${signed(scale, 4)}` });
+  measures.push(seamMeasure(row, ab));
+  const picture = ab.picture?.verdict ?? null;
+  if (picture === "PASS") measures.push({ name: "picture", verdict: "pass", text: "every view as the TypeScript path's" });
+  else if (picture === "FAIL") measures.push({ name: "picture", verdict: "fail", text: "a view differs more than the TypeScript path from itself" });
+  else measures.push({ name: "picture", verdict: "not measured", text: picture ? "a capture was lost" : "no captures were taken" });
+  const failed = measures.filter((m) => m.verdict === "fail");
+  const unknown = measures.filter((m) => m.verdict === "not measured");
+  if (failed.length) return { label: "off (slower)", why: failed.map((m) => `${m.name}: ${m.text}`).join("; "), measures };
+  if (unknown.length) return { label: "not measured", why: unknown.map((m) => `${m.name}: ${m.text}`).join("; "), measures };
+  return { label: "on", why: measures.map((m) => `${m.name} ${m.text}`).join("; "), measures };
+}
+
+/** The seam's measure: on a row holding the cascades, the core arm's `coreSeamMs` p50 against the proof's; elsewhere 0 on both arms. */
+function seamMeasure(row, ab) {
+  const ts = ab.arms.ts.coreSeamMs?.p50 ?? null, core = ab.arms.core.coreSeamMs?.p50 ?? null;
+  if (isMissing(ts) || isMissing(core)) return { name: "coreSeamMs", verdict: "not measured", text: "no coreSeamMs column" };
+  if (!row.hold.includes(CASCADES_SWITCH)) {
+    const zero = ts === 0 && core === 0;
+    return { name: "coreSeamMs", verdict: zero ? "pass" : "fail", text: `ts ${fixed(ts)} / core ${fixed(core)} ms (0 on a row without the cascades)` };
+  }
+  const proof = PROOF_SEAM_MS[row.id] ?? null;
+  if (!proof) return { name: "coreSeamMs", verdict: "shown", text: `core ${fixed(core)} ms (the proof measured no seam on this row: shown, not judged)` };
+  return { name: "coreSeamMs", verdict: core <= proof.p50 ? "pass" : "fail", text: `core ${fixed(core)} ms against the proof's ${fixed(proof.p50)}` };
+}
+
+/** A row's CPU line of §11.1's table: expected beside measured. */
+function cpuRow(row, ab, aa, mark) {
+  const e = EXPECTED[row.id] ?? null;
+  const x = rowExpectation(row.id, row.hold);
+  const name = `${SAMPLE_NAMES[row.sample] ?? row.sample}, ${row.tier}`;
+  const none = "none in §11.1";
+  const figure = (f) => (f ? `${f.value.toFixed(1)}${f.low !== null ? ` (${f.low.toFixed(1)}–${f.high.toFixed(1)})` : ""} ${f.basis}` : none);
+  const expDelta = x.delta ? `${signed(x.delta.value)}${x.delta.low !== null ? ` (${signed(x.delta.high)} to ${signed(x.delta.low)})` : ""} vs ${x.baseLabel}` : "none (first measurement)";
+  const p = ab?.paired?.cpuMsP50 ?? null;
+  const measured = ab && !isMissing(p?.median) ? `${signed(p.median)} (runs ${signed(p.min)} to ${signed(p.max)}, ${p.n})` : `not measured`;
+  const floor = aa && !isMissing(aa.paired?.cpuMsP50?.median) ? signed(aa.paired.cpuMsP50.median) : "no control";
+  const carried = x.base !== null && ab && !isMissing(p?.median) ? x.base + p.median : null;
+  const asMeasured = carried === null ? (x.base === null ? "no base in §11.1" : "not measured") : carried.toFixed(1);
+  const gate = x.gate === null ? (e ? "no band in §11.1" : "none") : carried === null ? `≤ ${x.gate.toFixed(1)}, not measured` : `≤ ${x.gate.toFixed(1)}: ${carried <= x.gate ? "met" : "not met"}`;
+  return `| ${name} | ${e ? e.today.toFixed(1) : none} | ${figure(e?.proof ?? null)} | ${figure(e?.b ?? null)} | ${expDelta} | ${measured} | ${floor} | ${asMeasured} | ${gate} | **${mark.label}** |`;
+}
+
+/** A row's line of the other measures. */
+function measuresRow(row, ab, mark) {
+  const name = `${SAMPLE_NAMES[row.sample] ?? row.sample}, ${row.tier}`;
+  if (!ab) return `| ${name} | not measured | not measured | not measured | not measured | not measured | not measured | ${mark.why} |`;
+  const by = Object.fromEntries(mark.measures.map((m) => [m.name, m]));
+  const cell = (m) => (m ? `${m.text} (${m.verdict})` : "not measured");
+  const busy = median(ab.perRun.map((r) => r.threadBusy?.msPerFrame ?? null));
+  const tsGpu = ab.arms.ts.gpuMs?.p50 ?? null;
+  const limited = isMissing(busy) || isMissing(tsGpu) ? "not known (no busy time or GPU time)" : tsGpu >= busy - GPU_LIMITED_MARGIN_MS ? `yes (GPU ${fixed(tsGpu)}, busy ${fixed(busy)})` : `no (GPU ${fixed(tsGpu)}, busy ${fixed(busy)})`;
+  const lists = `${fmt(ab.arms.ts.drawListsMs.p50)} / ${fmt(ab.arms.core.drawListsMs.p50)}`;
+  return `| ${name} | ${cell(by["GPU time"])} | ${limited} | ${cell(by["drawn scale"])} | ${cell(by.coreSeamMs)} | ${cell(by.picture)} | ${lists} | ${mark.label === "on" ? "every measure passes" : mark.why} |`;
+}
+
+/** The samples' names in the report, as §11.1 writes them. */
+const SAMPLE_NAMES = { nightcity: "Night City", techdemo: "Tech demo" };
+
+/**
+ * Stage (b)'s whole report (B14), Markdown: the heading (machine, browser, commit, what the arms differed by, the loads), the
+ * rule in §11.4's words, §11.1's per-row CPU table with what was measured beside what was expected, the other measures by
+ * row, and why each row that is not "on" is not. Every row of the index has a line in each table and a mark: "on",
+ * "off (slower)" or "not measured", never blank.
+ *
+ * @param {{ index: object, results: Record<string, { ab: object | null, aa: object | null }> }} run readStageRun's
+ * @returns {string}
+ */
+export function formatStageReport({ index, results }) {
+  const all = index.rows.map((row) => ({ row, ...(results[row.id] ?? { ab: null, aa: null }) }));
+  const marks = all.map(({ row, ab, aa }) => rowVerdict(row, ab, aa));
+  const first = all.find((r) => r.ab)?.ab ?? null;
+  const count = (label) => marks.filter((m) => m.label === label).length;
+  const head = [
+    "# Stage (b) gate report (B14)",
+    "",
+    first ? `- **Machine:** ${machineText(first)}` : "- **Machine:** no row measured",
+    first ? `- **Browser:** ${first.browser.name} ${first.browser.version}, ${first.browser.headless ? "headless" : "headed"}; GPU ${first.gpu.adapter.description || first.gpu.adapter.vendor || "unknown"} (${first.gpu.backend})` : "- **Browser:** no row measured",
+    `- **Commit:** ${textOf(index.commit.sha, index.nulls?.["commit.sha"])}${index.commit.dirty ? " (uncommitted changes)" : index.commit.dirty === false ? " (clean)" : ""}`,
+    `- **The arms:** the TypeScript builders' lists (ts) against the core's (core): \`Graphics.renderCore.${index.lists.join("`, `.")}\` off and on, swapped every ${first ? first.fixed.block : "n"} frames inside one page; ${index.control} control launch(es) a row with the TypeScript path on both sides (the row's noise floor) and ${index.runs} A/B load(s). A row whose tier draws the sun's cascades holds \`cascades\` on both arms.`,
+    `- **Rows:** ${index.rows.length}: ${count("on")} on, ${count("off (slower)")} off (slower), ${count("not measured")} not measured. Started ${index.started}, last written ${index.generated}.`,
+  ];
+  const rule = [
+    "## The rule",
+    "",
+    "No row slower (`api-and-models.md` §11.4, `architecture.md` §11): renderer CPU p50 lower with the core's lists; GPU p50 no more than +0.1 ms higher, on every row because (b) adds no hand-over (the table says where a row is GPU-limited, the case §11's rule names); the median drawn scale no lower; `coreSeamMs` no higher than the proof's on a row that draws the proof's cascades and 0 elsewhere; the picture the same on every view. A row slower on any measure is **off (slower)**: it ships with the TypeScript lists. A row with a measure that could not be read is **not measured**. Differences are `core − ts`, the median over the A/B loads of each load's paired difference; negative is the core faster.",
+  ];
+  const cpu = [
+    "## Renderer CPU p50 by row, bench ms (`architecture.md` §11.1: expected beside measured)",
+    "",
+    "Expected figures are §11.1's (bands in brackets; `measured`, `est.` or `model` as it says). §11.1 carried the proof's deltas onto its baseline because a station's camera differs from the baseline's: \"(b) as measured\" does the same with this run's difference, onto today's figure, or onto the proof's on a row that holds the cascades. A row §11.1 does not list is measured for the first time and has no expected figure (plan finding G3).",
+    "",
+    "| Sample, tier | Today | Proof | (b) expected | Expected core − ts | Measured core − ts | Control (A/A) | (b) as measured | Gate (band's upper end) | Row |",
+    "|---|---:|---|---|---|---|---:|---:|---|---|",
+    ...all.map(({ row, ab, aa }, i) => cpuRow(row, ab, aa, marks[i])),
+  ];
+  const other = [
+    "## The other measures by row",
+    "",
+    "| Sample, tier | GPU p50, core − ts | GPU-limited (ts GPU p50 within 1 ms of the page's busy time) | Drawn scale p50, core − ts | `coreSeamMs` p50 | Picture | `drawListsMs` p50, ts / core | Why |",
+    "|---|---|---|---|---|---|---|---|",
+    ...all.map(({ row, ab }, i) => measuresRow(row, ab, marks[i])),
+  ];
+  const notOn = all.map(({ row }, i) => ({ row, mark: marks[i] })).filter(({ mark }) => mark.label !== "on");
+  const whys = ["## Rows that are not on", "", ...(notOn.length ? notOn.map(({ row, mark }) => `- **${row.id}** (${mark.label}): ${mark.why}`) : ["Every row is on."])];
+  return `${[head.join("\n"), rule.join("\n"), cpu.join("\n"), other.join("\n"), whys.join("\n")].join("\n\n")}\n`;
+}
+
 // --- private helpers (not exported: the tests reach them through the exports above) ---------------------------------
+
+/** A signed number to `digits` decimals ("+0.12", "-0.40", "0.00"). */
+function signed(v, digits = 2) {
+  if (isMissing(v)) return "n/a";
+  const s = v.toFixed(digits);
+  if (/^-0\.0*$/.test(s) || /^0\.0*$/.test(s)) return (0).toFixed(digits);
+  return v > 0 ? `+${s}` : s;
+}
+
+function median(values) {
+  const s = values.filter((v) => typeof v === "number" && Number.isFinite(v)).sort((a, b) => a - b);
+  if (!s.length) return null;
+  const k = s.length >> 1;
+  return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2;
+}
 
 /** The results a check reads: the two pass rules read the A/B runs (both builds), the noise floor reads the A/A run. */
 function readsOf(check, results) {
@@ -199,3 +389,18 @@ function nullsSection(results) {
   const lines = [...reasons.keys()].sort().map((p) => `- \`${p}\`: ${reasons.get(p)}`);
   return `## Null fields\n\n${lines.join("\n")}`;
 }
+
+/** The command: a stage run's folder → its report.md (written and printed). Returns the exit code. */
+export function main(argv) {
+  const dir = argv[0];
+  if (!dir || dir.startsWith("-")) {
+    console.error("usage: node tools/render-core-proof/report.mjs <stage run folder (holds rows.json)>");
+    return 2;
+  }
+  const text = formatStageReport(readStageRun(dir));
+  writeFileSync(join(dir, "report.md"), text);
+  console.log(text);
+  return 0;
+}
+
+if (isMainModule(import.meta.url)) process.exitCode = main(process.argv.slice(2));

@@ -38,7 +38,10 @@
 //                        arm again (check 1's picture; the runner asks for it in a headline run only)
 //   flip=a,b|all         station=seam: the `Graphics.renderCore` switches the sides differ by (default cascades; all is the
 //                        three: extraction, casterFeed, cascades)
-//   hold=a,b             station=seam: switches held on on both sides (default none); every other switch is off on both
+//   hold=a,b             station=seam: switches held on on both sides (default none); every other switch is off on both.
+//                        station=core: the same, any `Graphics.renderCore` name (stage (b): cascades on a tier that draws them)
+//   lists=a,b            station=core: the `Graphics.renderCore` switches the core arm turns on and the ts arm off (default
+//                        extraction,casterFeed: check 1's arms; stage (b)'s come from tools/render-core-proof/rows.mjs)
 //   laps=N               station=partition: the drive's laps (default 2: the first warms the pool, the gates read the rest)
 //   pairs=N              station: how many on/off pairs to run (default 3; each pair alternates which side goes first)
 //   clusters=ab|on|off   station=clusters: both sides (default), or only one (no A/B gate then)
@@ -119,6 +122,23 @@ export interface BenchFlags {
   readonly flip: readonly RenderCoreSwitch[];
   /** station=seam: the switches held on on both sides (`hold=`, default none; a switch named in both is flipped). */
   readonly hold: readonly RenderCoreSwitch[];
+  /**
+   * station=core: the `Graphics.renderCore` switches the core arm turns on and the ts arm turns off (`lists=`; default
+   * extraction and casterFeed, check 1's arms). Names as given, not checked here: stage (b)'s lists may take a switch this
+   * file does not list, and CoreStation.ts refuses a name the build's `Graphics.renderCore` lacks.
+   */
+  readonly lists: readonly string[];
+  /** station=core: switches on on both arms (`hold=`, as given; default none). Stage (b): `cascades` on a tier that draws them. */
+  readonly coreHold: readonly string[];
+}
+
+/** station=core's default `lists=`: check 1's arms. */
+export const CORE_DEFAULT_LISTS: readonly string[] = ["extraction", "casterFeed"];
+
+/** A comma list as names, in order, each once (empty for none). */
+function nameList(raw: string | null): string[] {
+  if (raw === null) return [];
+  return [...new Set(raw.split(",").map((s) => s.trim()).filter(Boolean))];
 }
 
 /** `Graphics.renderCore`'s switches, by name. */
@@ -200,6 +220,9 @@ export function readBenchFlags(search: string): BenchFlags | null {
     arms: choice<CoreArms>("arms", ["ab", "aa", "cc"]) ?? "ab",
     pictures: q.get("pictures") === "1",
     flip,
-    hold: switchList("hold", q.get("hold"), []).filter((s) => !flip.includes(s)),
+    // The seam station's held switches are its three known ones (it warns about another name); the core station's are any names.
+    hold: stationKind === "seam" ? switchList("hold", q.get("hold"), []).filter((s) => !flip.includes(s)) : [],
+    lists: q.get("lists") === null ? CORE_DEFAULT_LISTS : nameList(q.get("lists")),
+    coreHold: nameList(q.get("hold")),
   };
 }

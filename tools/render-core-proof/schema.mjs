@@ -11,6 +11,8 @@
 // A `nullable` node may be null, and the result must then say why: `nulls["<path>"]` is a string. The path is the
 // field's place in this description, arrays as `[]` and the two arms as `<arm>` (`perRun[].arms.<arm>.gpuMs`).
 // Numbers are milliseconds unless the name says otherwise.
+//   A field's node may carry `since: V`: the field joined in result version V. A result of an older version may lack it (and
+//   is still a valid result of its version: the proof's version 4 files read as they did); from version V it is required.
 //
 // THE ARMS. `ts`: Graphics.renderCore.extraction and .casterFeed both false (the TypeScript path). `core`: both true.
 // Under `armsMode: "aa"` (the A/A run: the harness proving itself, and the noise floor) both ran the TypeScript path and
@@ -48,6 +50,10 @@ export const ARM_SUMMARY = object({
   drawCalls: object({ p50: nullableNumber }),
   /** Whole-thread busy time per frame. Always null per arm: the arms share one page, so only the page's is known (`perRun[].threadBusy`). */
   threadBusyMsPerFrame: nullableNumber,
+  /** Stage (b), version 5: the render core's seam time (`Graphics.frameStats.coreSeamMs`, ADR 0831) p50 and p99; 0 in a frame with no seam. Null for a station from before report version 4. */
+  coreSeamMs: { ...percentiles2, since: 5 },
+  /** Stage (b), version 5: the drawn scale (`Graphics.frameStats.scale`, internal over output) at the median. */
+  scale: { ...object({ p50: nullableNumber }), since: 5 },
 });
 
 /** One arm over all runs (`arms.<arm>`): every number is its median over the runs, `frames` the sum, `spread` the runs' spread. */
@@ -62,6 +68,8 @@ export const ARM_AGGREGATE = object({
   drawCalls: object({ p50: nullableNumber }),
   spread: object({ cpuMsP50: spreadNode, cpuMsP99: spreadNode, drawListsMsP50: spreadNode, drawListsMsMean: spreadNode }),
   threadBusyMsPerFrame: nullableNumber,
+  coreSeamMs: { ...percentiles2, since: 5 },
+  scale: { ...object({ p50: nullableNumber }), since: 5 },
 });
 
 /** A run's paired difference `core - ts` (stats.mjs `pairedDifference`). */
@@ -73,6 +81,10 @@ export const DIFF = object({
   drawListsMsMean: nullableNumber,
   /** `cpuMsP50` again over each pass of the path alone: a spread inside the page. */
   perPairCpuMsP50: { t: "array", of: nullableNumber },
+  /** Stage (b)'s other two measures of "no row slower" (version 5): GPU time p50 and the drawn scale p50, `core - ts`; and the seam time p50. */
+  gpuMsP50: { ...nullableNumber, since: 5 },
+  scaleP50: { ...nullableNumber, since: 5 },
+  coreSeamMsP50: { ...nullableNumber, since: 5 },
 });
 
 /** A picture comparison (picture.mjs): mean absolute error in levels of 255, and the share of pixels over 8 levels. */
@@ -97,13 +109,26 @@ const PAIRED_ENTRY =object({ perRun: { t: "array", of: nullableNumber }, n: numb
 /** The headline result file. */
 export const RESULT_SCHEMA = object({
   schema: string({ const: "render-core-proof-result" }),
-  /** 2: `fixed.cold` (the unrecorded first passes) joined `fixed.pairs`, `block` and `settle`. 3: check 1's picture (`perRun[].pictures`, `picture`). 4: `picture.views[].baselineMax`, the baseline's largest value over the loads, which the verdict reads (the median stays in `baseline`). */
-  version: number({ const: 4 }),
+  /**
+   * 2: `fixed.cold` (the unrecorded first passes) joined `fixed.pairs`, `block` and `settle`. 3: check 1's picture (`perRun[].pictures`, `picture`). 4: `picture.views[].baselineMax`, the baseline's largest value over the loads, which the verdict reads (the median stays in `baseline`).
+   * 5 (stage (b), B14): `sample`, `stage`, `switches`; per arm `coreSeamMs` and `scale`; per run and paired `gpuMsP50`, `scaleP50`, `coreSeamMsP50`. A version 4 file (the proof's) is still valid.
+   */
+  version: number({ enum: [4, 5] }),
   /** When the run finished (ISO 8601) and the label the run directory carries. */
   generated: string(),
   label: string(),
   /** Always "core": the station measured. */
   station: string({ enum: ["core"] }),
+  /** The sample the page ran (a folder under samples/: `nightcity`, `techdemo`). */
+  sample: string({ since: 5 }),
+  /** Which gate the run measures: the proof's check 1 (`proof`) or stage (b)'s rows (`b`, rows.mjs). */
+  stage: string({ enum: ["proof", "b"], since: 5 }),
+  /**
+   * What the arms differed by, as the page applied it through `Graphics.renderCore`: `lists`, the switches the core arm turns
+   * on (the ts arm has them off); `hold`, the switches on on both arms (stage (b): `cascades` on a row whose tier draws the
+   * cascades); `holdAtCreation`, whether the held switches were on before the World was made (`cascades` is read then).
+   */
+  switches: { ...object({ lists: { t: "array", of: string() }, hold: { t: "array", of: string() }, holdAtCreation: boolean }), since: 5 },
   commit: object({ sha: { t: "string", nullable: true }, dirty: { t: "boolean", nullable: true } }),
   machine: object({ os: string(), osRelease: string(), cpu: string(), logicalCores: number(), memoryGB: number(), node: string() }),
   browser: object({ name: string(), version: string(), headless: boolean }),
@@ -156,7 +181,16 @@ export const RESULT_SCHEMA = object({
     }),
   },
   arms: { t: "byArm", of: ARM_AGGREGATE },
-  paired: object({ cpuMsP50: PAIRED_ENTRY, cpuMsP99: PAIRED_ENTRY, drawListsMsP50: PAIRED_ENTRY, drawListsMsP99: PAIRED_ENTRY, drawListsMsMean: PAIRED_ENTRY }),
+  paired: object({
+    cpuMsP50: PAIRED_ENTRY,
+    cpuMsP99: PAIRED_ENTRY,
+    drawListsMsP50: PAIRED_ENTRY,
+    drawListsMsP99: PAIRED_ENTRY,
+    drawListsMsMean: PAIRED_ENTRY,
+    gpuMsP50: { ...PAIRED_ENTRY, since: 5 },
+    scaleP50: { ...PAIRED_ENTRY, since: 5 },
+    coreSeamMsP50: { ...PAIRED_ENTRY, since: 5 },
+  }),
   /** Check 1's rule "renders the same picture": per view, the medians over the loads and a verdict; null when no load took captures. */
   picture: PICTURE,
   /** Why each null field is null, by its schema path (see the top of this file). */
@@ -198,7 +232,13 @@ function kindOf(v) {
   return v === null ? "null" : Array.isArray(v) ? "array" : typeof v;
 }
 
-function check(node, value, at, path, nulls, problems, seen = null) {
+/**
+ * Check `value` against `node`. `env`: `{ nulls, problems, seen, version }`: the result's reasons for its nulls, the list
+ * problems are pushed to, the set of null paths found (or null), and the result's version (for `since`).
+ */
+function check(node, value, at, path, env) {
+  const { nulls, problems, seen } = env;
+  if (value === undefined && node.since !== undefined && !(env.version >= node.since)) return; // joined in a later version
   if (value === null) {
     seen?.add(path);
     if (!node.nullable) problems.push(`${at}: is null`);
@@ -213,6 +253,7 @@ function check(node, value, at, path, nulls, problems, seen = null) {
     case "number":
       if (typeof value !== "number" || !Number.isFinite(value)) problems.push(`${at}: is ${kindOf(value)}, not a finite number`);
       else if ("const" in node && value !== node.const) problems.push(`${at}: is ${value}, not ${node.const}`);
+      else if (node.enum && !node.enum.includes(value)) problems.push(`${at}: is ${value}, not one of ${node.enum.join(", ")}`);
       else if (node.integer && !Number.isInteger(value)) problems.push(`${at}: is ${value}, not a whole number`);
       else if (node.min !== undefined && value < node.min) problems.push(`${at}: is ${value}, below ${node.min}`);
       return;
@@ -227,21 +268,21 @@ function check(node, value, at, path, nulls, problems, seen = null) {
     case "array":
       if (!Array.isArray(value)) return void problems.push(`${at}: is ${kindOf(value)}, not an array`);
       if (node.length !== undefined && value.length !== node.length) problems.push(`${at}: has ${value.length} items, not ${node.length}`);
-      value.forEach((item, i) => check(node.of, item, `${at}[${i}]`, `${path}[]`, nulls, problems, seen));
+      value.forEach((item, i) => check(node.of, item, `${at}[${i}]`, `${path}[]`, env));
       return;
     case "object": {
       if (kindOf(value) !== "object") return void problems.push(`${at}: is ${kindOf(value)}, not an object`);
-      for (const [key, sub] of Object.entries(node.fields)) check(sub, value[key], at ? `${at}.${key}` : key, path ? `${path}.${key}` : key, nulls, problems, seen);
+      for (const [key, sub] of Object.entries(node.fields)) check(sub, value[key], at ? `${at}.${key}` : key, path ? `${path}.${key}` : key, env);
       for (const key of Object.keys(value)) if (!(key in node.fields)) problems.push(`${at ? `${at}.` : ""}${key}: is not in the schema`);
       return;
     }
     case "record":
       if (kindOf(value) !== "object") return void problems.push(`${at}: is ${kindOf(value)}, not an object`);
-      for (const [key, item] of Object.entries(value)) check(node.of, item, `${at}.${key}`, `${path}.<key>`, nulls, problems, seen);
+      for (const [key, item] of Object.entries(value)) check(node.of, item, `${at}.${key}`, `${path}.<key>`, env);
       return;
     case "byArm": {
       if (kindOf(value) !== "object") return void problems.push(`${at}: is ${kindOf(value)}, not an object`);
-      for (const arm of ["ts", "core"]) check(node.of, value[arm], `${at}.${arm}`, `${path}.<arm>`, nulls, problems, seen);
+      for (const arm of ["ts", "core"]) check(node.of, value[arm], `${at}.${arm}`, `${path}.<arm>`, env);
       for (const key of Object.keys(value)) if (key !== "ts" && key !== "core") problems.push(`${at}.${key}: is not an arm (ts or core)`);
       return;
     }
@@ -254,7 +295,7 @@ function check(node, value, at, path, nulls, problems, seen = null) {
 export function validate(result) {
   const problems = [];
   if (kindOf(result) !== "object") return ["the result is not an object"];
-  check(RESULT_SCHEMA, result, "", "", result.nulls, problems);
+  check(RESULT_SCHEMA, result, "", "", { nulls: result.nulls, problems, seen: null, version: result.version });
   if (Array.isArray(result.perRun) && typeof result.runs === "number" && result.perRun.length !== result.runs) problems.push(`perRun has ${result.perRun.length} runs, runs says ${result.runs}`);
   return problems;
 }
@@ -262,7 +303,7 @@ export function validate(result) {
 /** The schema paths of the fields that are null in a headline result (what `nulls` must explain), sorted. */
 export function nullPaths(result) {
   const seen = new Set();
-  check(RESULT_SCHEMA, result, "", "", {}, [], seen);
+  check(RESULT_SCHEMA, result, "", "", { nulls: {}, problems: [], seen, version: result.version });
   return [...seen].sort();
 }
 
@@ -270,6 +311,62 @@ export function nullPaths(result) {
 export function validateProfile(profile) {
   const problems = [];
   if (kindOf(profile) !== "object") return ["the profile is not an object"];
-  check(PROFILE_SCHEMA, profile, "", "", profile.nulls, problems);
+  check(PROFILE_SCHEMA, profile, "", "", { nulls: profile.nulls, problems, seen: null, version: profile.version });
   return problems;
+}
+
+// --- Stage (b)'s row index -----------------------------------------------------------------------------------------------
+
+/**
+ * The stage run's index (`<out>/rows.json`, run.mjs `--stage b`): one entry a row (rows.mjs), rewritten after every row so a
+ * stopped run keeps what it measured. A row's result files (RESULT_SCHEMA, version 5) are named relative to the index.
+ */
+export const STAGE_INDEX_SCHEMA = object({
+  schema: string({ const: "render-core-stage-index" }),
+  version: number({ const: 1 }),
+  stage: string({ enum: ["b"] }),
+  /** When the index was last written (ISO 8601), and when the run started. */
+  generated: string(),
+  started: string(),
+  commit: object({ sha: { t: "string", nullable: true }, dirty: { t: "boolean", nullable: true } }),
+  /** The switches the core arm turns on (rows.mjs `STAGE_B_LISTS`, or `--lists`). */
+  lists: { t: "array", of: string() },
+  /** Page loads a row: `runs` A/B loads (both arms interleaved in the page) and `control` A/A loads (the TypeScript path on both sides). */
+  runs: number({ integer: true, min: 1 }),
+  control: number({ integer: true, min: 0 }),
+  rows: {
+    t: "array",
+    of: object({
+      id: string(),
+      sample: string(),
+      tier: string(),
+      /** `measured`: both result files written; `failed`: the row ran and stopped (`why`); `pending`: not reached (a stopped run). */
+      status: string({ enum: ["measured", "failed", "pending"] }),
+      why: { t: "string", nullable: true },
+      /** The switches held on on both arms for this row. */
+      hold: { t: "array", of: string() },
+      /** Tries the row took (1 unless `--retries`), and its wall time (s). */
+      tries: number({ integer: true, min: 0 }),
+      seconds: nullableNumber,
+      /** The A/B result and the control's, relative to the index; null when not written. */
+      ab: { t: "string", nullable: true },
+      aa: { t: "string", nullable: true },
+    }),
+  },
+  nulls: { t: "record", of: string() },
+});
+
+/** The problems of a stage index (`rows.json`). */
+export function validateStageIndex(index) {
+  const problems = [];
+  if (kindOf(index) !== "object") return ["the index is not an object"];
+  check(STAGE_INDEX_SCHEMA, index, "", "", { nulls: index.nulls, problems, seen: null, version: index.version });
+  return problems;
+}
+
+/** The schema paths of the fields that are null in a stage index, sorted. */
+export function stageIndexNullPaths(index) {
+  const seen = new Set();
+  check(STAGE_INDEX_SCHEMA, index, "", "", { nulls: {}, problems: [], seen, version: index.version });
+  return [...seen].sort();
 }

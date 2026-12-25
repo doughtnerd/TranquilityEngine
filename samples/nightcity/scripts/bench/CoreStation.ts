@@ -18,6 +18,13 @@
 // the harness's A/A run, whose difference is the noise floor. `arms=cc` runs both sides as core (the profiled run's).
 // `shadows=vsm|cascades` is a fixed setting for both arms (`Graphics.virtualShadows`), not a side.
 //
+// STAGE (B) (B14's rows, tools/render-core-proof/rows.mjs): `lists=a,b` names the switches the core arm turns on and the ts
+// arm off (default extraction,casterFeed: the two above), and `hold=c` switches on on both arms (`cascades` on a tier that draws
+// them; set as this module loads, because `cascades` is read when the World's renderer is made). The names are checked against
+// the build's `Graphics.renderCore`: a name it lacks refuses the load (the report's `refused`), so a renamed switch fails the
+// first row instead of measuring two identical arms. The report says which were applied (`lists`, `hold`, `holdAtCreation`)
+// and whether the tier drew virtual shadow maps (`virtualShadows`), and records `coreSeamMs` and the drawn `scale` a frame.
+//
 // From the public `Graphics.frameStats` it records, for every sampled frame and per arm: cpuMs, drawListsMs (ADR 0830),
 // syncMs, prepareMs, passesMs, submitMs, frameMs, gpuMs, drawCalls, and passMs by pass name. The report is one console
 // line, `[nightcity-bench] {json}`, a `CoreStationReport` of raw columns: the statistics (percentiles, the paired
@@ -40,8 +47,11 @@ import { REPORT_PREFIX, isSoftware, readAdapter, type AdapterReport } from "./be
 import { CaptureSequence, type CaptureReport, type CaptureShot } from "./benchCapture";
 
 const PREFIX = "[nightcity-bench]";
-/** The report's format, bumped when a field changes meaning. 3: `captureViews` and `captures` (`pictures=1`). */
-export const CORE_REPORT_VERSION = 3;
+/**
+ * The report's format, bumped when a field changes meaning. 3: `captureViews` and `captures` (`pictures=1`). 4: `lists`,
+ * `hold`, `holdAtCreation`, `virtualShadows`, `refused`, and the `coreSeamMs` and `scale` columns (stage (b)).
+ */
+export const CORE_REPORT_VERSION = 4;
 /**
  * Check 1's picture views, as fractions of the path: the bench's capture list's frames 150, 450, 900 and 1300 of 1,800
  * (tools/nightcity-bench/capture.mjs: the boulevard, the wet street, the plaza, the towers).
@@ -65,7 +75,7 @@ const HELD_FRAME_TRIANGLES = 64;
 const MAX_WAIT = 6000;
 
 /** The per-frame stats recorded for every sampled frame, by their `Graphics.frameStats` names. */
-const METRICS = ["cpuMs", "drawListsMs", "syncMs", "prepareMs", "passesMs", "submitMs", "frameMs", "gpuMs", "drawCalls"] as const;
+const METRICS = ["cpuMs", "drawListsMs", "syncMs", "prepareMs", "passesMs", "submitMs", "frameMs", "gpuMs", "drawCalls", "coreSeamMs", "scale"] as const;
 type Metric = (typeof METRICS)[number];
 
 type Phase = "start" | "warmup" | "measure" | "capture" | "done";
@@ -162,11 +172,36 @@ export interface CoreStationReport {
   /** The path fractions of check 1's picture views (empty without `pictures=1`); view `i`'s captures are `v<i>-ts`, `v<i>-core`, `v<i>-ts2`. */
   readonly captureViews: readonly number[];
   readonly captures: readonly CaptureReport[];
+  /** The switches the core arm turned on and the ts arm off (`lists=`), and those on on both arms (`hold=`). */
+  readonly lists: readonly string[];
+  readonly hold: readonly string[];
+  /** Whether the held switches were on before the World's renderer was made (`cascades` is read then). */
+  readonly holdAtCreation: boolean;
+  /** `Graphics.virtualShadows` as the run drew (false: the sun's shadows were cascades). */
+  readonly virtualShadows: boolean;
+  /** Why the station measured nothing (a switch name the build's `Graphics.renderCore` lacks), or null. */
+  readonly refused: string | null;
 }
 
 const flags: BenchFlags | null = typeof location === "undefined" ? null : readBenchFlags(location.search);
 /** The one World the station runs in (the first one with a main camera), claimed on its first frame. */
 let claimed = false;
+
+/** `Graphics.renderCore` by switch name (the names come from the page's flags, so they are strings here). */
+function switches(): Record<string, boolean> {
+  return Graphics.renderCore as unknown as Record<string, boolean>;
+}
+/** The names of `names` the build's `Graphics.renderCore` has no switch for. */
+function unknownSwitches(names: readonly string[]): string[] {
+  const own = switches();
+  return names.filter((n) => typeof own[n] !== "boolean");
+}
+/** The held switches are on before the World is made: `cascades` decides who makes the GPU device then. */
+let holdAtCreation = false;
+if (flags?.station === "core" && flags.coreHold.length && !unknownSwitches(flags.coreHold).length) {
+  for (const n of flags.coreHold) switches()[n] = true;
+  holdAtCreation = true;
+}
 
 @system("nightcity.CoreStation")
 @updateInGroup(PresentationSystemGroup)
@@ -194,6 +229,8 @@ export class CoreStationSystem implements ISystem {
   private loaded = false;
   private waited = 0;
   private captures: CaptureSequence | null = null;
+  /** Why the station refused to measure (an unknown switch name), or null. */
+  private refused: string | null = null;
   /** The view each capture shot belongs to, by label. */
   private readonly shotView = new Map<string, number>();
 
@@ -232,6 +269,17 @@ export class CoreStationSystem implements ISystem {
     if (!camera) return;
     claimed = true;
     this.camera = camera;
+    const unknown = unknownSwitches([...f.lists, ...f.coreHold]);
+    if (unknown.length) {
+      // Two arms that differ by a switch the build lacks would be the same arm twice: measure nothing and say why.
+      this.refused = `Graphics.renderCore has no switch ${unknown.join(", ")} in this build (it has ${Object.keys(switches()).join(", ")}): change the harness's list (tools/render-core-proof/rows.mjs STAGE_B_LISTS) or --lists/--hold`;
+      console.warn(`${PREFIX} core: refused: ${this.refused}`);
+      this.slots[0] = new ArmColumns(0);
+      this.slots[1] = new ArmColumns(0);
+      this.phase = "done";
+      void this.finish(f);
+      return;
+    }
     if (f.tier !== null && f.tier !== Graphics.quality) Graphics.quality = f.tier;
     // A fixed setting for both arms, same tier (the switch isn't saved).
     if (f.shadows === "vsm" || f.shadows === "cascades") Graphics.virtualShadows = f.shadows === "vsm";
@@ -288,11 +336,12 @@ export class CoreStationSystem implements ISystem {
     return this.loaded && Graphics.frameStats.triangles > HELD_FRAME_TRIANGLES;
   }
 
-  /** Set the two switches for a slot: both true for the core's arm (not under `arms=aa`), both false otherwise. */
+  /** Set the switches for a slot: the `lists=` ones true for the core's arm (not under `arms=aa`), false otherwise; the `hold=` ones true. */
   private applyArm(slot: Slot): void {
     const core = flags!.arms === "cc" || (flags!.arms === "ab" && slot === 1);
-    Graphics.renderCore.extraction = core;
-    Graphics.renderCore.casterFeed = core;
+    const own = switches();
+    for (const n of flags!.lists) own[n] = core;
+    for (const n of flags!.coreHold) own[n] = true;
   }
 
   /** One frame of the measured part: read the last frame's stats if it was a sample, then place and arm this one. */
@@ -370,6 +419,11 @@ export class CoreStationSystem implements ISystem {
       slots: { ts: this.slots[0]!.report(), core: this.slots[1]!.report() },
       captureViews: this.captures ? [...CAPTURE_VIEWS] : [],
       captures: this.captures?.taken ?? [],
+      lists: [...f.lists],
+      hold: [...f.coreHold],
+      holdAtCreation,
+      virtualShadows: Graphics.virtualShadows,
+      refused: this.refused,
     };
     const json = JSON.stringify(report);
     console.log(`${REPORT_PREFIX} ${json}`);
@@ -402,11 +456,11 @@ export class CoreStationSystem implements ISystem {
 
   // --- Helpers ---------------------------------------------------------------------------------------------------------
 
-  /** The switches as they were (both off, the default) and real time. */
+  /** The switches as they were (all off, the default) and real time. */
   private restore(): void {
     Time.timeScale = 1;
-    Graphics.renderCore.extraction = false;
-    Graphics.renderCore.casterFeed = false;
+    const own = switches();
+    for (const n of [...flags!.lists, ...flags!.coreHold]) if (typeof own[n] === "boolean") own[n] = false;
   }
 
   /** Content advances by FIXED_DT next frame (the scale applies to the real step the next frame gets). */

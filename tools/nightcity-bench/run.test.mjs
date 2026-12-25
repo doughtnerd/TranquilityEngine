@@ -117,6 +117,13 @@ test("--station core and seam are the proof stage's: a fixed --shadows, --arms a
   assert.equal(parseArgs(["--station", "shadows", "--shadows", "ab"]).page.shadows, "ab");
 });
 
+test("the core station runs another sample (stage (b)'s tech demo rows); the other stations are the night city's", () => {
+  const o = parseArgs(["--station", "core", "--sample", "techdemo", "--tier", "Ultra"]);
+  assert.equal(o.sample, "techdemo");
+  assert.match(benchQuery(o.page), /station=core/);
+  for (const station of ["seam", "shadows", "clusters"]) assert.throws(() => parseArgs(["--station", station, "--sample", "techdemo"]), new RegExp(`--station ${station} is the night-city sample's`));
+});
+
 test("formatReport says what the proof stage's stations reported, and where their numbers are", () => {
   assert.match(formatReport({ bench: "seam", implemented: false, reason: "not yet" }), /seam station: not implemented \(not yet\)/);
   const line = formatReport({ bench: "core", arms: "aa", tier: "High", shadows: "cascades", pairs: 4, framesPerPair: 900, crossOriginIsolated: true, slots: { ts: { frames: 1500 }, core: { frames: 1500 } } });

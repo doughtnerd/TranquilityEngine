@@ -3,9 +3,13 @@
 // Run: node --test tools/render-core-proof/report.test.mjs (or `npm run test:tools`).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { buildResult } from "./lib.mjs";
-import { context, runEntries } from "./fixtures.mjs";
-import { CHECKS, formatCheckTable, formatReport, verdict } from "./report.mjs";
+import { context, runEntries, stageContext, stageEntries } from "./fixtures.mjs";
+import { CHECKS, formatCheckTable, formatReport, formatStageReport, main, readStageRun, rowVerdict, verdict } from "./report.mjs";
+import { markRow, newStageIndex } from "./stage.mjs";
 
 const [CHECK_1A, CHECK_1B, CHECK_AA] = CHECKS;
 const abResult = (ctx = {}, options = {}, runs = 2) => buildResult({ ...context(runs), ...ctx }, runEntries(runs, options));
@@ -128,4 +132,111 @@ test("verdict aa has no rule: n/a, with the median paired difference as its valu
   assert.equal(v.verdict, "n/a");
   assert.equal(v.threshold, null);
   assert.equal(v.value, -1.05);
+});
+
+// --- Stage (b) ---------------------------------------------------------------------------------------------------------------
+
+/** A stage (b) series' result for row `id` (its picture's verdict set as the captures would have). */
+function stageResult(id, options = {}, picture = "PASS") {
+  const r = buildResult(stageContext(id, options.arms ?? "ab"), stageEntries(3, { tier: id.split("-")[1], ...options }));
+  r.picture = picture === null ? null : { views: [], verdict: picture };
+  return r;
+}
+const measuredRow = (id, hold = []) => ({ id, sample: id.split("-")[0], tier: id.split("-")[1], status: "measured", why: null, hold });
+
+test("a row is on when the core's lists are faster and no other measure is worse", () => {
+  // delta 0.3, 0.4, 0.5: the core's cpu lower by 0.4 at the median; GPU, scale and seam unchanged; the picture the same.
+  const v = rowVerdict(measuredRow("nightcity-High"), stageResult("nightcity-High"), stageResult("nightcity-High", { arms: "aa", delta: 0.05 }));
+  assert.equal(v.label, "on");
+  assert.deepEqual(v.measures.map((m) => [m.name, m.verdict]), [["renderer CPU", "pass"], ["GPU time", "pass"], ["drawn scale", "pass"], ["coreSeamMs", "pass"], ["picture", "pass"]]);
+  assert.match(v.why, /renderer CPU core − ts -0\.40 ms/);
+});
+
+test("a row slower on any measure is off (slower), and says which", () => {
+  const off = (id, options, hold = [], picture = "PASS") => rowVerdict(measuredRow(id, hold), stageResult(id, { hold, ...options }, picture), null);
+  const cpu = off("nightcity-High", { delta: -0.3 });
+  assert.equal(cpu.label, "off (slower)");
+  assert.match(cpu.why, /renderer CPU: core − ts \+0\.20 ms/);
+  assert.match(off("nightcity-High", { gpuDelta: 0.15 }).why, /GPU time: core − ts \+0\.15 ms \(at most \+0\.1\)/);
+  assert.equal(off("nightcity-High", { gpuDelta: 0.1 }).label, "on"); // +0.1 is allowed
+  assert.match(off("techdemo-Ultra", { scaleDrop: 0.05 }).why, /drawn scale: core − ts -0\.0500/);
+  assert.match(off("nightcity-High", { seam: 0.2 }).why, /coreSeamMs: ts 0\.20 \/ core 0\.20 ms \(0 on a row without the cascades\)/);
+  assert.match(off("nightcity-High", {}, [], "FAIL").why, /picture: a view differs/);
+});
+
+test("on a row holding the cascades the seam is judged against the proof's, where the proof measured one", () => {
+  const held = (id, seam) => rowVerdict(measuredRow(id, ["cascades"]), stageResult(id, { hold: ["cascades"], seam }), null);
+  assert.equal(held("nightcity-Low", 0.5).label, "on");
+  const over = held("nightcity-Low", 0.6);
+  assert.equal(over.label, "off (slower)");
+  assert.match(over.why, /coreSeamMs: core 0\.60 ms against the proof's 0\.53/);
+  const td = held("techdemo-Low", 0.6);
+  assert.equal(td.label, "on");
+  assert.match(td.why, /the proof measured no seam on this row: shown, not judged/);
+});
+
+test("a row that did not run, failed, or lacks a measure is not measured, with the reason", () => {
+  assert.deepEqual(rowVerdict({ ...measuredRow("techdemo-Medium"), status: "pending" }, null, null), { label: "not measured", why: "the run stopped before this row", measures: [] });
+  assert.equal(rowVerdict({ ...measuredRow("nightcity-Ultra"), status: "failed", why: "no report after 12 minutes" }, null, null).why, "no report after 12 minutes");
+  const noPicture = rowVerdict(measuredRow("nightcity-High"), stageResult("nightcity-High", {}, null), null);
+  assert.deepEqual([noPicture.label, noPicture.why], ["not measured", "picture: no captures were taken"]);
+  // A slower row is off even when another measure is missing.
+  assert.equal(rowVerdict(measuredRow("nightcity-High"), stageResult("nightcity-High", { delta: -0.5 }, null), null).label, "off (slower)");
+});
+
+/** A stage run of three rows: Night City High measured, Night City Ultra failed, the tech demo's Medium not reached. */
+function stageRun() {
+  const plan = (id, hold = []) => ({ id, sample: id.split("-")[0], tier: id.split("-")[1], lists: ["extraction", "casterFeed"], hold });
+  let index = newStageIndex({ generated: "2026-12-25T10:00:00.000Z", commit: { sha: "abc123", dirty: false }, lists: ["extraction", "casterFeed"], runs: 3, control: 1 }, [plan("nightcity-High"), plan("nightcity-Ultra"), plan("techdemo-Medium")]);
+  index = markRow(index, "nightcity-High", { status: "measured", tries: 1, seconds: 700, ab: "nightcity-High/ab/result.json", aa: "nightcity-High/aa/result.json" }, "2026-12-25T10:12:00.000Z");
+  index = markRow(index, "nightcity-Ultra", { status: "failed", why: "the page refused: Graphics.renderCore has no switch lists", tries: 1, seconds: 60 }, "2026-12-25T10:13:00.000Z");
+  return { index, results: { "nightcity-High": { ab: stageResult("nightcity-High"), aa: stageResult("nightcity-High", { arms: "aa", delta: 0.05 }) } } };
+}
+
+test("the stage report fills §11.1's per-row CPU table, expected beside measured, with a mark on every row and no blank cell", () => {
+  const text = formatStageReport(stageRun());
+  assert.match(text, /^# Stage \(b\) gate report \(B14\)/);
+  assert.match(text, /Rows:\*\* 3: 1 on, 0 off \(slower\), 2 not measured/);
+  assert.match(text, /`Graphics\.renderCore\.extraction`, `\.casterFeed` off and on/);
+  const cpuTable = text.slice(text.indexOf("## Renderer CPU"), text.indexOf("## The other measures"));
+  // Night City High: §11.1's figures, the expected difference against today's 18.3, the measured one and its carried figure.
+  const high = cpuTable.split("\n").find((l) => l.startsWith("| Night City, High"));
+  assert.equal(high, "| Night City, High | 18.3 | 17.2 (17.1–17.3) measured | 16.9 (16.8–17.0) est. | -1.40 (-1.30 to -1.50) vs today's 18.3 | -0.40 (runs -0.50 to -0.30, 3) | -0.15 | 17.9 | ≤ 17.0: not met | **on** |");
+  assert.match(cpuTable, /\| Night City, Ultra \| 21\.2 \| 19\.9 est\. \| 19\.5 est\. \| -1\.70 vs today's 21\.2 \| not measured \| no control \| not measured \| no band in §11\.1 \| \*\*not measured\*\* \|/);
+  assert.match(cpuTable, /\| Tech demo, Medium \| none in §11\.1 \| none in §11\.1 \| none in §11\.1 \| none \(first measurement\) \| not measured \| no control \| no base in §11\.1 \| none \| \*\*not measured\*\* \|/);
+  for (const line of text.split("\n").filter((l) => l.startsWith("|"))) assert.doesNotMatch(line, /\|\s*\|/, `a blank cell: ${line}`);
+  assert.doesNotMatch(text, /NaN|undefined|null/);
+  // Why each row that is not on is not.
+  assert.match(text, /- \*\*nightcity-Ultra\*\* \(not measured\): the page refused: Graphics\.renderCore has no switch lists/);
+  assert.match(text, /- \*\*techdemo-Medium\*\* \(not measured\): the run stopped before this row/);
+});
+
+test("the stage report's other measures name GPU time, whether the row is GPU-limited, the scale, the seam and the picture", () => {
+  const text = formatStageReport(stageRun());
+  const high = text.split("\n").find((l) => l.startsWith("| Night City, High") && l.includes("GPU"));
+  assert.ok(high, text);
+  assert.match(high, /core − ts 0\.00 ms \(at most \+0\.1\) \(pass\) \| no \(GPU 8\.00, busy 12\.50\) \| core − ts 0\.0000 \(pass\)/);
+  assert.match(high, /every view as the TypeScript path's \(pass\) \| 3\.00 \/ 1\.00 \| every measure passes \|/);
+});
+
+test("the report command reads a stage run's folder and writes its report.md", () => {
+  const dir = mkdtempSync(join(tmpdir(), "stage-b-"));
+  const { index, results } = stageRun();
+  writeFileSync(join(dir, "rows.json"), JSON.stringify(index));
+  for (const arms of ["ab", "aa"]) {
+    mkdirSync(join(dir, "nightcity-High", arms), { recursive: true });
+    writeFileSync(join(dir, "nightcity-High", arms, "result.json"), JSON.stringify(results["nightcity-High"][arms]));
+  }
+  const run = readStageRun(dir);
+  assert.equal(run.results["nightcity-High"].ab.label, "ab-nightcity-High");
+  assert.deepEqual(run.results["nightcity-Ultra"], { ab: null, aa: null });
+  const log = console.log;
+  console.log = () => {};
+  try {
+    assert.equal(main([dir]), 0);
+  } finally {
+    console.log = log;
+  }
+  assert.equal(readFileSync(join(dir, "report.md"), "utf8"), formatStageReport(run));
+  assert.equal(main([]), 2);
 });

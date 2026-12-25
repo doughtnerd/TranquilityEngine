@@ -92,7 +92,7 @@ test("the result carries each run's views and the picture, fits schema version 3
   const views = [view(0.083, { mae: 0.2, share: 0.01 }, { mae: 0.3, share: 0.02 }), lost(0.25)];
   const runs = runEntries(2).map((r) => ({ ...r, pictures: views }));
   const result = buildResult(context(2), runs);
-  assert.equal(result.version, 4);
+  assert.equal(result.version, 5);
   assert.deepEqual(validate(result), []);
   assert.equal(result.perRun[0].pictures.length, 2);
   assert.equal(result.picture.verdict, "not measurable yet");

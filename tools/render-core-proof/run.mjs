@@ -66,26 +66,46 @@
 // saved as <out>/raw/run-<k>-v<i>-{ts,core,ts2}.png and compared with the seam's picture measure (picture.mjs): core against
 // ts no worse than ts against itself. The result's `picture` and the summary's PASS/FAIL line say it.
 //
+// STAGE (B)'S GATE RUN (B14; rows.mjs, stage.mjs): --stage b runs every row, each sample at Low, Medium, High and Ultra
+// (Night City and the tech demo), or those --rows names (a row such as nightcity-High, a sample, a tier, a comma list). A
+// row is --control N control launches (1: the TypeScript path on both sides, the row's noise floor) then --runs N A/B page
+// loads (5): the TypeScript builders' lists against the core's (`Graphics.renderCore`'s rows.mjs STAGE_B_LISTS, or --lists),
+// interleaved every --block frames inside each page, `cascades` held on both arms where the tier draws them, the tier as the
+// project defines it (nothing lowered). Every load has a time limit (--timeout, 12 minutes here); a row that fails is recorded
+// with its reason and skipped (--retries N tries it again, at most 3). Before each load it prints where it is and about how
+// long the rest will take. It writes <out>/<row>/<aa|ab>/result.json as each series ends, <out>/rows.json after every row
+// (a stopped run keeps what it measured) and <out>/report.md at the end (report.mjs; `node tools/render-core-proof/report.mjs
+// <out>` writes it again from what is there). Exit 0 when every row measured, 1 otherwise.
+//
+//   node tools/render-core-proof/run.mjs --stage b --browser msedge
+//   node tools/render-core-proof/run.mjs --stage b --rows nightcity-High --browser msedge
+//
 // Options: --runs N (5), --station core|seam, --tier NAME (High), --size WxH (1920x1080), --browser msedge|chrome|chromium
 // (msedge), --headless, --shadows vsm|cascades, --arms ab|aa, --core-build simd|scalar, --frames N (900: a pass of the
 // path), --warmup N (120), --pairs N (4: measured passes of the path a page; even, so every frame is drawn by both arms), --cold N (1: unrecorded passes
 // run first), --block N (30), --settle N (5), --label NAME, --out DIR, --reuse (keep the export), --port N, --isolation on|off|auto,
 // --idle-warn / --idle-refuse BUSY_CORES, --no-idle-check, --profile, --trace, --timeout MIN, --scalar-dir DIR,
-// --flip SWITCHES|all, --hold SWITCHES (seam station), --no-pictures (core station).
+// --flip SWITCHES|all, --hold SWITCHES (seam station; on the core station, switches on on both arms), --no-pictures (core
+// station), --sample NAME (core station: nightcity, techdemo), --lists SWITCHES (core station: what its core arm turns on),
+// --stage proof|b, --rows ROWS, --control N, --retries N (stage b).
 import { spawnSync } from "node:child_process";
 import { cpus, platform, release, totalmem } from "node:os";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
 import { benchQuery, contextOptions, exportBuild, launchBrowser, parseArgs, serve, stageProject } from "../nightcity-bench/run.mjs";
 import { PROFILE_ENV, isMeasureStart, isReport, recordCpuProfile } from "../nightcity-bench/profile.mjs";
-import { ISOLATION_HEADERS, benchArgv, buildResult, coreQuery, parseProofArgs, seamQuery, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
+import { DEFAULT_SAMPLE, ISOLATION_HEADERS, benchArgv, buildResult, coreQuery, parseProofArgs, rowOptions, seamQuery, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
+import { rowPlan, selectRows } from "./rows.mjs";
+import { loadsLeft, markRow, newStageIndex, reportProblem } from "./stage.mjs";
+import { loadGuessSeconds, progressLine, remaining } from "./progress.mjs";
+import { formatStageReport, readStageRun } from "./report.mjs";
 import { buildSeamResult, criteriaLines, validateSeam } from "./seam.mjs";
 import { coreCaptureLabels, coreView, pictureOf } from "./picture.mjs";
 import { idleCheck } from "./idle.mjs";
 import { PASS_METHOD, attributePasses } from "./passProfile.mjs";
-import { validate, validateProfile } from "./schema.mjs";
+import { validate, validateProfile, validateStageIndex } from "./schema.mjs";
 import { applyScalarSwap, shippedCoreModule } from "./scalarSwap.mjs";
 import { renderSourceHash } from "./sourceHash.mjs";
 import { coreFallbackProblem } from "./coreGuard.mjs";
@@ -120,8 +140,9 @@ function machineFacts() {
 
 /** Export the player for this run into its own folder, with the scalar module swapped in for `--core-build scalar`. */
 function prepareExport(o, kind) {
-  const { dir: project } = stageProject("nightcity");
-  const out = join(root, "test-results/render-core", `player-${kind}`);
+  const sample = o.sample ?? DEFAULT_SAMPLE;
+  const { dir: project } = stageProject(sample);
+  const out = join(root, "test-results/render-core", sample === DEFAULT_SAMPLE ? `player-${kind}` : `player-${sample}-${kind}`);
   exportBuild(project, out, o.reuse);
   let swap = null;
   if (kind === "scalar") {
@@ -129,7 +150,7 @@ function prepareExport(o, kind) {
     if (swap.problems.length) throw new Error(`the scalar export can't be made: ${swap.problems.join("; ")}`);
     console.log(`${PREFIX} scalar: replaced ${swap.replaced.map((r) => r.file).join(", ")} with ${o.scalarDir}'s module`);
   }
-  return { out, coreModule: shippedCoreModule(out), swap };
+  return { out, project, coreModule: shippedCoreModule(out), swap };
 }
 
 function coreModuleFacts(found) {
@@ -205,12 +226,15 @@ async function runPage(o, url, { profile = null, trace = null, mapDirs = [], iso
   }
 }
 
-/** The idle check before a run; exits the process (3) on a refusal. */
-async function checkIdle(o) {
+class IdleRefused extends Error {}
+
+/** The idle check before a run; exits the process (3) on a refusal, or, with `exit: false` (stage (b): the row fails and the run goes on), throws IdleRefused. */
+async function checkIdle(o, { exit = true } = {}) {
   if (!o.idleCheck) return { level: "skipped", busyCores: null, message: "the idle check was skipped (--no-idle-check)" };
   const idle = await idleCheck({ warnAt: o.idleWarn, refuseAt: o.idleRefuse });
   console.log(`${PREFIX} ${idle.message}`);
   if (idle.level === "refuse") {
+    if (!exit) throw new IdleRefused(`the idle check refused: ${idle.message}`);
     console.error(`${PREFIX} not starting: ${idle.message}`);
     process.exit(3);
   }
@@ -501,6 +525,137 @@ async function seam(o) {
   return 0;
 }
 
+/**
+ * Stage (b)'s rows (B14's gate run; stage.mjs has the plan and the rules): a row at a time, its control launch(es) and its
+ * A/B loads, each series' result written as it ends and the index (`<out>/rows.json`) after every row, then the report
+ * (`<out>/report.md`, report.mjs). A row that fails is recorded with its reason and skipped. Returns 0 when every row
+ * measured, 1 otherwise.
+ */
+async function stageB(o) {
+  mkdirSync(o.out, { recursive: true });
+  const started = Date.now();
+  const rows = selectRows(o.rows);
+  // Each row's plan from its sample's project (rows.mjs: the tier's cascades decide the held switch; the page checks it drew them).
+  const plans = rows.map((row) => {
+    try {
+      return rowPlan(row, JSON.parse(readFileSync(join(root, "samples", row.sample, "project.json"), "utf8")), o.lists);
+    } catch (err) {
+      return { ...row, hold: [], why: `the row could not be planned: ${err.message}` };
+    }
+  });
+  let index = newStageIndex({ generated: new Date().toISOString(), commit: commitFacts(), lists: o.lists, runs: o.runs, control: o.control }, plans);
+  const writeIndex = () => {
+    const problems = validateStageIndex(index);
+    if (problems.length) console.error(`${PREFIX} the index does not fit schema.mjs:\n  ${problems.join("\n  ")}`);
+    writeFileSync(join(o.out, "rows.json"), JSON.stringify(index, null, 2) + "\n");
+  };
+  const unplanned = plans.filter((p) => p.why);
+  for (const p of unplanned) index = markRow(index, p.id, { status: "failed" }, new Date().toISOString());
+  writeIndex();
+  const loadSeconds = [];
+  const guess = loadGuessSeconds(o);
+  console.log(`${PREFIX} stage (b): ${plans.length} row(s), ${o.control} control and ${o.runs} A/B page load(s) a row; the core arm turns on ${o.lists.join(", ")}; results in ${o.out}`);
+  console.log(`${PREFIX} ${progressLine({ row: 0, rows: plans.length, id: "(start)", what: "exporting", load: 0, loads: 0 }, 0, remaining([], loadsLeft(index, o), guess))}`);
+  const exports = new Map(); // sample → { out, coreModule } or { error }
+  const planned = plans.filter((p) => !p.why);
+  for (const [i, plan] of planned.entries()) {
+    const rowStart = Date.now();
+    let tries = 0, why = null, files = { ab: null, aa: null };
+    if (!exports.has(plan.sample)) {
+      try {
+        exports.set(plan.sample, prepareExport({ ...o, sample: plan.sample }, o.coreBuild === "scalar" ? "scalar" : "simd"));
+      } catch (err) {
+        exports.set(plan.sample, { error: err.message });
+      }
+    }
+    const made = exports.get(plan.sample);
+    while (made.error === undefined && tries <= o.retries) {
+      tries++;
+      why = null;
+      files = { ab: null, aa: null };
+      try {
+        let doneHere = 0;
+        const progress = (what, load, loads) => {
+          const left = remaining(loadSeconds, loadsLeft(index, o, doneHere), guess);
+          console.log(`${PREFIX} ${progressLine({ row: i + 1 + unplanned.length, rows: plans.length, id: plan.id, what, load, loads }, (Date.now() - started) / 1000, left)}${tries > 1 ? ` (try ${tries} of ${o.retries + 1})` : ""}`);
+        };
+        const count = () => doneHere++;
+        if (o.control > 0) files.aa = await stageSeries(rowOptions(o, plan, "aa"), plan, made, { progress, count, loadSeconds, what: "control (A/A)" });
+        files.ab = await stageSeries(rowOptions(o, plan, "ab"), plan, made, { progress, count, loadSeconds, what: "A/B" });
+      } catch (err) {
+        why = err.message;
+        console.warn(`${PREFIX} row ${plan.id} failed (try ${tries} of ${o.retries + 1}): ${why}`);
+      }
+      if (!why) break;
+    }
+    if (made.error !== undefined) why = `the ${plan.sample} player could not be exported: ${made.error}`;
+    const rel = (file) => (file ? relative(o.out, file).replace(/\\/g, "/") : null);
+    index = markRow(index, plan.id, { status: why ? "failed" : "measured", why, tries, seconds: Math.round((Date.now() - rowStart) / 100) / 10, ab: rel(files.ab), aa: rel(files.aa) }, new Date().toISOString());
+    writeIndex(); // after every row: a stopped run keeps what it measured
+  }
+  const report = formatStageReport(readStageRun(o.out));
+  writeFileSync(join(o.out, "report.md"), report);
+  const failed = index.rows.filter((r) => r.status !== "measured");
+  console.log(`${PREFIX} stage (b) done in ${Math.round((Date.now() - started) / 60000)} min: ${index.rows.length - failed.length} row(s) measured, ${failed.length} not${failed.length ? ` (${failed.map((r) => r.id).join(", ")})` : ""}. Index ${join(o.out, "rows.json")}, report ${join(o.out, "report.md")}`);
+  return failed.length ? 1 : 0;
+}
+
+/**
+ * One series of a stage (b) row (its control or its A/B loads, `ro` from lib.mjs `rowOptions`): `ro.runs` page loads on the
+ * sample's export, each checked against the row (stage.mjs `reportProblem`) before it is kept, the raw reports under
+ * `ro.out/raw/`, the result (schema.mjs, version 5) in `ro.out/result.json`. Returns the result's path; throws on a failed,
+ * refused or timed-out load (the row fails).
+ */
+async function stageSeries(ro, plan, made, { progress, count, loadSeconds, what }) {
+  mkdirSync(join(ro.out, "raw"), { recursive: true });
+  rmSync(join(ro.out, "result.json"), { force: true });
+  let isolated = ro.isolation !== "off";
+  let fellBack = false, fallbackReason = null;
+  let server = await serve(made.out, ro.port, null, null, isolated ? ISOLATION_HEADERS : null);
+  const runs = [];
+  let version = "unknown";
+  try {
+    for (let k = 0; k < ro.runs; k++) {
+      progress(what, k + 1, ro.runs);
+      const t0 = Date.now();
+      const idle = await checkIdle(ro, { exit: false });
+      let page, pictures;
+      try {
+        ({ page, pictures } = await coreLoad(ro, k, `${pageUrl(server.url, ro, ro.arms)}${coreQuery(ro)}`, isolated));
+      } catch (err) {
+        // Isolation broke the page on the series' first load: measure without it, once (a second failure fails the row).
+        if (!(err instanceof IsolationError) || !isolated || ro.isolation !== "auto" || k > 0) throw err;
+        fellBack = true;
+        fallbackReason = err.message;
+        isolated = false;
+        console.warn(`${PREFIX} cross-origin isolation broke the page (${err.message}): measuring without it`);
+        await server.close();
+        server = await serve(made.out, ro.port, null, null, null);
+        ({ page, pictures } = await coreLoad(ro, k, `${pageUrl(server.url, ro, ro.arms)}${coreQuery(ro)}`, isolated));
+      } finally {
+        loadSeconds.push((Date.now() - t0) / 1000);
+        count();
+      }
+      const file = `raw/run-${k}.json`;
+      writeFileSync(join(ro.out, file), JSON.stringify(page.report));
+      const problem = reportProblem(page.report, plan);
+      if (problem) throw new Error(problem);
+      if (page.report.software) throw new Error("the browser drew in SOFTWARE: these would not be the GPU's numbers");
+      version = page.version;
+      runs.push({ report: page.report, file, idle, busy: page.busy, pictures });
+    }
+  } finally {
+    await server.close().catch(() => {});
+  }
+  const result = buildResult({ label: ro.label, generated: new Date().toISOString(), commit: commitFacts(), machine: machineFacts(), browser: { name: ro.browser, version, headless: ro.headless }, options: ro, coreBuild: ro.coreBuild, coreModule: coreModuleFacts(made.coreModule), isolation: { requested: ro.isolation, fellBack, reason: fallbackReason } }, runs);
+  const file = join(ro.out, "result.json");
+  writeFileSync(file, JSON.stringify(result, null, 2) + "\n");
+  console.log(`\n${summaryLines(result).join("\n")}\n${PREFIX} result written: ${file}`);
+  const problems = validate(result);
+  if (problems.length) throw new Error(`the result does not fit schema.mjs: ${problems.join("; ")}`);
+  return file;
+}
+
 export async function main(argv) {
   let o;
   try {
@@ -514,6 +669,7 @@ export async function main(argv) {
     console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\nimport ")[0].replace(/^#!.*\n/, "").replace(/^\/\/ ?/gm, ""));
     return 0;
   }
+  if (o.stage === "b") return stageB(o);
   rmSync(join(o.out, "result.json"), { force: true });
   if (o.station === "seam") return seam(o);
   if (o.mode === "profile") return profiled(o);

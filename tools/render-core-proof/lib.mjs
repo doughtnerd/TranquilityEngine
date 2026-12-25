@@ -4,11 +4,38 @@
 import { join } from "node:path";
 import { IDLE_REFUSE_CORES, IDLE_WARN_CORES } from "./idle.mjs";
 import { corePictureLines, summarizeCorePictures } from "./picture.mjs";
+import { STAGE_B_LISTS } from "./rows.mjs";
 import { nullPaths } from "./schema.mjs";
 import { aggregateArm, aggregatePaired, pairedDifference, summarizeArm } from "./stats.mjs";
 
 /** `Graphics.renderCore`'s three developer switches (ADR 0829), in the order they are named. */
 export const RENDER_CORE_SWITCHES = ["extraction", "casterFeed", "cascades"];
+
+/** Check 1's core arm (the proof's): the core's extraction and caster feed on. The core station's default `--lists`. */
+export const PROOF_LISTS = Object.freeze(["extraction", "casterFeed"]);
+
+/**
+ * A core-station `--lists` or `--hold` value as switch names: a comma list of names, in the order given, each once. Not checked
+ * against RENDER_CORE_SWITCHES: stage (b)'s lists may take a switch this file does not know (rows.mjs STAGE_B_LISTS), and the
+ * page refuses a name the build's `Graphics.renderCore` lacks. `none` (hold only) is none.
+ */
+export function nameList(flag, value) {
+  if (value === "none" && flag === "--hold") return [];
+  const names = [...new Set(String(value).split(",").map((s) => s.trim()).filter(Boolean))];
+  const bad = names.filter((n) => !/^[A-Za-z_$][\w$]*$/.test(n));
+  if (bad.length) throw new Error(`${flag} is a comma list of Graphics.renderCore switch names: not ${bad.join(", ")}`);
+  if (!names.length) throw new Error(`${flag} names at least one switch`);
+  return names;
+}
+
+/** The samples the core station can run (a folder under samples/ with a project.json; staged with the bench scripts when it has none, nightcity-bench/run.mjs). */
+export const DEFAULT_SAMPLE = "nightcity";
+
+/** Page loads a stage (b) row takes by default: the A/B loads, the control (A/A) loads, and how often a failed row is tried again. */
+export const STAGE_DEFAULT_CONTROL = 1;
+export const STAGE_MAX_RETRIES = 3;
+/** A stage (b) page load's time limit (minutes) unless `--timeout` says otherwise. */
+export const STAGE_LOAD_TIMEOUT_MIN = 12;
 
 /** A `--flip` or `--hold` value as switch names: `all` is the three, `none` (hold only) none, else a comma list. Throws on an unknown name. */
 export function switchList(flag, value) {
@@ -37,7 +64,10 @@ export function parseProofArgs(argv, root = ".") {
     frames: 900, warmup: 120, pairs: 4, cold: 1, block: 30, settle: 5, label: null, out: null, reuse: false, port: 0, isolation: "auto",
     idleWarn: IDLE_WARN_CORES, idleRefuse: IDLE_REFUSE_CORES, idleCheck: true, profile: null, trace: false, timeoutMin: 30, scalarDir: join(root, "test-results/render-core/scalar"), help: false,
     flip: null, hold: null, pictures: true,
+    sample: DEFAULT_SAMPLE, lists: null, stage: "proof", rows: null, control: STAGE_DEFAULT_CONTROL, retries: 0,
   };
+  const given = new Set();
+  let holdRaw = null;
   const whole = (a, v, min) => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < min) throw new Error(`${a} is a whole number from ${min}`);
@@ -50,6 +80,7 @@ export function parseProofArgs(argv, root = ".") {
       if (v === undefined || v.startsWith("--")) throw new Error(`${a} needs a value`);
       return v;
     };
+    given.add(a);
     if (a === "--runs") o.runs = whole(a, value(), 1);
     else if (a === "--station") o.station = value();
     else if (a === "--tier") o.tier = value();
@@ -78,12 +109,32 @@ export function parseProofArgs(argv, root = ".") {
     else if (a === "--timeout") o.timeoutMin = whole(a, value(), 1);
     else if (a === "--scalar-dir") o.scalarDir = value();
     else if (a === "--flip") o.flip = switchList(a, value());
-    else if (a === "--hold") o.hold = switchList(a, value());
+    else if (a === "--hold") holdRaw = value();
     else if (a === "--no-pictures") o.pictures = false;
+    else if (a === "--sample") o.sample = value();
+    else if (a === "--lists") o.lists = nameList(a, value());
+    else if (a === "--stage") o.stage = value();
+    else if (a === "--rows") o.rows = value();
+    else if (a === "--control") o.control = whole(a, value(), 0);
+    else if (a === "--retries") o.retries = whole(a, value(), 0);
     else if (a === "-h" || a === "--help") o.help = true;
     else throw new Error(`unknown option ${a}`);
   }
   if (!["core", "seam"].includes(o.station)) throw new Error("--station is core or seam");
+  if (!["proof", "b"].includes(o.stage)) throw new Error("--stage is proof (check 1 or 2, one configuration) or b (stage (b)'s rows, rows.mjs)");
+  // The seam station's held switches are its three; the core station's are any names (the page checks them against the build).
+  if (holdRaw !== null) o.hold = o.station === "seam" ? switchList("--hold", holdRaw) : nameList("--hold", holdRaw);
+  if (o.retries > STAGE_MAX_RETRIES) throw new Error(`--retries is at most ${STAGE_MAX_RETRIES}: a failed row is recorded and skipped, never tried without bound`);
+  if (o.stage === "b") {
+    // Each row brings its sample, tier, arms and held switches (rows.mjs); none is lowered or fixed by hand.
+    const fixed = ["--station", "--tier", "--sample", "--arms", "--shadows", "--hold", "--flip", "--profile", "--trace", "--label"].filter((f) => given.has(f));
+    if (fixed.length) throw new Error(`--stage b runs each row as rows.mjs plans it: drop ${fixed.join(" ")} (choose rows with --rows)`);
+    o.rows ??= "all";
+    // A page load takes about 2 minutes (progress.mjs's guess): a hung one is given up after this, not after the proof's 30.
+    if (!given.has("--timeout")) o.timeoutMin = STAGE_LOAD_TIMEOUT_MIN;
+  } else if (o.rows !== null || given.has("--control") || given.has("--retries")) throw new Error("--rows, --control and --retries belong to --stage b");
+  if (o.lists !== null && o.station !== "core") throw new Error("--lists belongs to --station core (the switches its core arm turns on)");
+  if (o.sample !== DEFAULT_SAMPLE && o.station !== "core") throw new Error("--sample belongs to --station core (the seam station is the night city's)");
   if (!["ab", "aa"].includes(o.arms)) throw new Error("--arms is ab (ts against core) or aa (the TypeScript path on both sides: the A/A run)");
   if (!["simd", "scalar"].includes(o.coreBuild)) throw new Error("--core-build is simd or scalar");
   if (!["on", "off", "auto"].includes(o.isolation)) throw new Error("--isolation is on, off or auto (on, falling back to off when it breaks the page)");
@@ -97,19 +148,43 @@ export function parseProofArgs(argv, root = ".") {
   if (o.pairs % 2 !== 0) throw new Error("--pairs is even: the arms swap halves of the path each pass, so an odd count leaves one arm a half more");
   if (o.station === "core" && o.frames < o.block) throw new Error("--frames (a pass of the path) must be at least --block");
   if (o.frames % o.block !== 0) throw new Error("--frames is a whole number of --block: a short last block would give one arm more of the path's end");
-  if ((o.flip !== null || o.hold !== null) && o.station !== "seam") throw new Error("--flip and --hold belong to --station seam (check 1's station flips extraction and casterFeed together)");
+  if (o.flip !== null && o.station !== "seam") throw new Error("--flip belongs to --station seam (the core station's core arm turns on --lists)");
   if (o.flip !== null && !o.flip.length) throw new Error("--flip names at least one switch");
   o.flip ??= ["cascades"];
   o.hold ??= [];
-  const both = o.flip.filter((s) => o.hold.includes(s));
-  if (both.length) throw new Error(`a switch can't both flip and be held: ${both.join(", ")}`);
+  o.lists ??= o.stage === "b" ? [...STAGE_B_LISTS] : [...PROOF_LISTS];
+  const both = (o.station === "seam" ? o.flip : o.lists).filter((s) => o.hold.includes(s));
+  if (both.length) throw new Error(`a switch can't both ${o.station === "seam" ? "flip" : "be a list switch"} and be held: ${both.join(", ")}`);
   o.mode = o.profile !== null ? "profile" : o.trace ? "trace" : "headline";
-  // The seam's switches name the label only when they are not check 2's own (cascades alone), so the default label is unchanged.
+  if (o.stage === "b") {
+    o.label ??= ["stage-b", o.coreBuild, o.size].join("-");
+    o.out = o.out ?? join(root, "test-results/render-core/stage-b", o.label);
+    return o;
+  }
+  // The seam's switches name the label only when they are not check 2's own (cascades alone), so the default label is unchanged;
+  // so do the core station's sample, lists and held switches only when they are not check 1's.
   const defaultFlip = o.flip.length === 1 && o.flip[0] === "cascades" && !o.hold.length;
-  const switches = o.station !== "seam" || defaultFlip ? [] : [`flip-${o.flip.length === 3 ? "all" : o.flip.join("+")}`, ...(o.hold.length ? [`hold-${o.hold.join("+")}`] : [])];
-  o.label ??= [o.station === "seam" ? `seam-${o.arms}` : o.arms, o.tier, ...(o.shadows ? [o.shadows] : []), ...switches, o.coreBuild, o.size].join("-");
+  const seamSwitches = o.station !== "seam" || defaultFlip ? [] : [`flip-${o.flip.length === 3 ? "all" : o.flip.join("+")}`, ...(o.hold.length ? [`hold-${o.hold.join("+")}`] : [])];
+  const coreSwitches = o.station !== "core" ? [] : [...(sameNames(o.lists, PROOF_LISTS) ? [] : [`lists-${o.lists.join("+")}`]), ...(o.hold.length ? [`hold-${o.hold.join("+")}`] : [])];
+  const sample = o.sample === DEFAULT_SAMPLE ? [] : [o.sample];
+  o.label ??= [o.station === "seam" ? `seam-${o.arms}` : o.arms, ...sample, o.tier, ...(o.shadows ? [o.shadows] : []), ...seamSwitches, ...coreSwitches, o.coreBuild, o.size].join("-");
   o.out = o.out ?? join(root, "test-results/render-core/p6", o.label);
   return o;
+}
+
+function sameNames(a, b) {
+  return a.length === b.length && a.every((n, i) => n === b[i]);
+}
+
+/**
+ * One page-load series of a stage (b) row as the core station's options: the stage run's options `o` with the row's sample,
+ * tier, lists and held switches (rows.mjs `rowPlan`), `arms` ("ab" for the A/B loads, "aa" for the control), `runs` loads,
+ * and its own label and folder under the stage run's (`<out>/<row id>/<arms>`). The control takes no captures (both sides are
+ * the TypeScript path: there is nothing to compare).
+ */
+export function rowOptions(o, plan, arms) {
+  const runs = arms === "aa" ? o.control : o.runs;
+  return { ...o, stage: "b", station: "core", sample: plan.sample, tier: plan.tier, lists: [...plan.lists], hold: [...plan.hold], arms, runs, shadows: null, pictures: o.pictures && arms === "ab", label: `${arms}-${plan.id}`, out: join(o.out, plan.id, arms) };
 }
 
 /** The frames of a page's measured window (every measured pass; the cold passes come before it): what the profile, the trace and the thread-busy time cover. */
@@ -121,6 +196,7 @@ export function windowFrames(report) {
 export function benchArgv(o, arms = o.arms) {
   const args = ["--open", "--browser", o.browser, "--station", o.station, "--tier", o.tier, "--size", o.size, "--modes", "native", "--no-compare", "--port", String(o.port), "--timeout", String(o.timeoutMin)];
   if (o.headless) args.push("--headless");
+  if (o.sample && o.sample !== DEFAULT_SAMPLE) args.push("--sample", o.sample);
   if (o.shadows) args.push("--shadows", o.shadows);
   if (o.station === "core") args.push("--frames", String(o.frames), "--warmup", String(o.warmup), "--pairs", String(o.pairs), "--cold", String(o.cold), "--block", String(o.block), "--settle", String(o.settle), "--arms", arms);
   // The seam station's `block`, `cold` and `arms` are not the bench runner's flags for it (they belong to --station core there):
@@ -136,9 +212,16 @@ export function seamQuery(o) {
   return `&block=${o.block}&cold=${o.cold}&arms=${o.arms}${switches}`;
 }
 
-/** The core station's page flags the bench runner's own `parseArgs` does not take: `pictures=1` asks for check 1's captures (a headline run only: the profile and the trace stop at the report, which follows the captures). */
+/**
+ * The core station's page flags the bench runner's own `parseArgs` does not take: `pictures=1` asks for check 1's captures (a
+ * headline run only: the profile and the trace stop at the report, which follows the captures); `lists=` the switches the core
+ * arm turns on, when they are not check 1's (extraction and casterFeed, the page's default); `hold=` the switches on on both
+ * arms (stage (b): `cascades` on a row whose tier draws them).
+ */
 export function coreQuery(o) {
-  return o.pictures && o.mode === "headline" ? "&pictures=1" : "";
+  const lists = o.lists && !sameNames(o.lists, PROOF_LISTS) ? `&lists=${o.lists.join(",")}` : "";
+  const hold = o.station === "core" && o.hold?.length ? `&hold=${o.hold.join(",")}` : "";
+  return `${o.pictures && o.mode === "headline" ? "&pictures=1" : ""}${lists}${hold}`;
 }
 
 // --- Thread-busy time ------------------------------------------------------------------------------------------------------
@@ -192,6 +275,16 @@ const NULL_REASONS = {
   "picture.views[].baseline": "a load lost a capture of the view (its `why` says which)",
   "picture.views[].baselineMax": "a load lost a capture of the view (its `why` says which)",
 };
+const NO_SEAM_COLUMN = "the page's report has no coreSeamMs column (a core station from before its report version 4)";
+const NO_SCALE_COLUMN = "the page's report has no scale column (a core station from before its report version 4)";
+const NO_GPU_DIFF = "an arm had no GPU time (no timestamp queries), so there is no difference to take";
+for (const at of ["perRun[].arms.<arm>", "arms.<arm>"]) {
+  NULL_REASONS[`${at}.coreSeamMs.p50`] = NULL_REASONS[`${at}.coreSeamMs.p99`] = NO_SEAM_COLUMN;
+  NULL_REASONS[`${at}.scale.p50`] = NO_SCALE_COLUMN;
+}
+NULL_REASONS["perRun[].diff.gpuMsP50"] = NO_GPU_DIFF;
+NULL_REASONS["perRun[].diff.coreSeamMsP50"] = NO_SEAM_COLUMN;
+NULL_REASONS["perRun[].diff.scaleP50"] = NO_SCALE_COLUMN;
 const NO_VALUE = "no sampled frame carried a value";
 /** The reason of a spread's standard deviation when the result has one run: one value has no spread. */
 const SINGLE_RUN = "a single run has no spread (--runs 1): a standard deviation needs at least two runs";
@@ -206,7 +299,7 @@ export function buildResult(ctx, runs) {
   if (!runs.length) throw new Error("no run to make a result of");
   const first = runs[0].report;
   // One result is one configuration: a page that came up on another adapter, tier, size or schedule is another result.
-  const same = (r) => JSON.stringify([r.backend, r.adapter, r.software, r.tier, r.size ?? null, r.scene ?? null, r.shadows ?? null, r.upscaling, r.dynamic, r.path, r.warmup, r.settle, r.block, r.cold, r.pairs, r.framesPerPair, r.arms]);
+  const same = (r) => JSON.stringify([r.backend, r.adapter, r.software, r.tier, r.size ?? null, r.scene ?? null, r.shadows ?? null, r.upscaling, r.dynamic, r.path, r.warmup, r.settle, r.block, r.cold, r.pairs, r.framesPerPair, r.arms, r.lists ?? null, r.hold ?? null]);
   const odd = runs.findIndex(({ report }) => same(report) !== same(first));
   if (odd > 0) throw new Error(`run ${odd} ran another configuration than run 0 (adapter, tier, size, fixed settings or schedule): ${same(runs[odd].report)} against ${same(first)}`);
   const perRun = runs.map(({ report, file, idle, busy, pictures }, index) => {
@@ -214,12 +307,21 @@ export function buildResult(ctx, runs) {
     const core = summarizeArm(report.slots.core);
     return { index, file, crossOriginIsolated: report.crossOriginIsolated === true, idle, threadBusy: busy, arms: { ts, core }, diff: pairedDifference(ts, core, report.slots), pictures: pictures ?? null };
   });
+  // What the arms differed by: the page says (report version 4); an older page ran check 1's arms; a seam result passes its own.
+  const switches = {
+    lists: [...(first.lists ?? ctx.switches?.lists ?? PROOF_LISTS)],
+    hold: [...(first.hold ?? ctx.switches?.hold ?? [])],
+    holdAtCreation: first.holdAtCreation ?? ctx.switches?.holdAtCreation ?? false,
+  };
   const result = {
     schema: "render-core-proof-result",
-    version: 4,
+    version: 5,
     generated: ctx.generated,
     label: ctx.label,
     station: "core",
+    sample: ctx.options?.sample ?? DEFAULT_SAMPLE,
+    stage: ctx.options?.stage ?? "proof",
+    switches,
     commit: ctx.commit,
     machine: ctx.machine,
     browser: ctx.browser,
@@ -241,7 +343,8 @@ export function buildResult(ctx, runs) {
     picture: summarizeCorePictures(perRun.map((r) => r.pictures), first.arms),
     nulls: {},
   };
-  for (const path of nullPaths(result)) result.nulls[path] = NULL_REASONS[path] ?? (path.endsWith(".sd") && runs.length === 1 ? SINGLE_RUN : NO_VALUE);
+  const pairedReason = (path) => (path.startsWith("paired.coreSeamMsP50.") ? NO_SEAM_COLUMN : path.startsWith("paired.scaleP50.") ? NO_SCALE_COLUMN : path.startsWith("paired.gpuMsP50.") ? NO_GPU_DIFF : null);
+  for (const path of nullPaths(result)) result.nulls[path] = NULL_REASONS[path] ?? (path.endsWith(".sd") && runs.length === 1 ? SINGLE_RUN : (pairedReason(path) ?? NO_VALUE));
   return result;
 }
 
