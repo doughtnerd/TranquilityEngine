@@ -545,6 +545,7 @@ describe("the batching stage's vectors, from MeshBatches (ADR 0827, task B6a)", 
       return;
     }
     // (compared whole: a difference means MeshBatches or this file changed, and the vectors are to be written again)
-    expect(readFileSync(OUT, "utf8") === text, "the committed vectors are not what MeshBatches lists now").toBe(true);
+    // A checkout may hold the file with Windows line endings (git's autocrlf): the lines are compared, not the endings.
+    expect(readFileSync(OUT, "utf8").replace(/\r\n/g, "\n") === text, "the committed vectors are not what MeshBatches lists now").toBe(true);
   });
 });
