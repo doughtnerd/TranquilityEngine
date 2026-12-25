@@ -486,6 +486,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "render-shader"
+version = "0.1.0"
+
+[[package]]
 name = "render-wasm"
 version = "0.1.0"
 dependencies = [

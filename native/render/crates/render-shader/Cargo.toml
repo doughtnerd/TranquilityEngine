@@ -1,0 +1,11 @@
+[package]
+name = "render-shader"
+description = "Myco render core (ADR 0827): the shader composer, includes and defines on plain WGSL, and the shader pack's loader (api-and-models.md section 7.1, task C5). no_std; no GPU dependency."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# No dependencies yet, and no crate depends on it yet (seam T3): task C5 adds what the composer needs, and the crate
+# that loads the pack (render-core's pipeline stage, C4a) adds the dependency line.
+[dependencies]
