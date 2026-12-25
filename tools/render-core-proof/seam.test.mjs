@@ -24,7 +24,8 @@ function sideSlot(side, units, perUnit, columns) {
 }
 
 /** A seam report: `delta` ms change of each stat on the on side (cpu, shadow pass, gpu), draw calls changed by `calls`. */
-function report({ units = 8, perUnit = 10, cpu = 0, shadow = 0, gpu = 0, calls = 0, arms = "ab", gpuNull = false, seamStat = null, wobble = 0, flip = ["cascades"], hold = [] } = {}) {
+/** `seamMs`: the on side's seam stat per frame, a number or `(unit, frame) => ms` (0: no seam ran in that frame). */
+function report({ units = 8, perUnit = 10, cpu = 0, shadow = 0, gpu = 0, calls = 0, arms = "ab", gpuNull = false, seamStat = null, seamMs = 0.04, wobble = 0, flip = ["cascades"], hold = [] } = {}) {
   const on = (side) => (side === "on" ? 1 : 0);
   const columns = {
     cpuMs: (s, u, j) => 8 + cpu * on(s) + (u % 3) * wobble + j * 0.001,
@@ -39,7 +40,7 @@ function report({ units = 8, perUnit = 10, cpu = 0, shadow = 0, gpu = 0, calls =
     passTotalMs: gpuNull ? () => null : (s) => 10 + gpu * on(s),
     drawCalls: (s) => 1200 + calls * on(s),
     triangles: (s) => 5e6 + calls * 1000 * on(s),
-    ...(seamStat ? { [seamStat]: (s) => (s === "on" ? 0.04 : 0) } : {}),
+    ...(seamStat ? { [seamStat]: (s, u, j) => (s === "on" ? (typeof seamMs === "function" ? seamMs(u, j) : seamMs) : 0) } : {}),
   };
   return {
     version: 2, bench: "seam", implemented: true, flip, hold, path: "BenchPath", scene: "main", tier: "Low", upscaling: "nativeAA", dynamic: false, size: [1920, 1080],
@@ -87,7 +88,7 @@ test("the result keeps check 1's shape with off as ts and on as core, says stati
   assert.equal(result.paired.cpuMsP50.median, -1); // `core - ts` is on - off
   assert.equal(result.seam.paired.cpuMs.median, -1);
   assert.equal(windowFrames(runsOf(report())[0].report), 4 * 240);
-  assert.deepEqual(Object.keys(result.seam.perRun[0]).sort(), ["captures", "cascadesAtCreation", "excluded", "file", "frames", "index", "paired", "picture", "settled", "sides", "threadBusy", "warmupFrames"]);
+  assert.deepEqual(Object.keys(result.seam.perRun[0]).sort(), ["captures", "cascadesAtCreation", "excluded", "file", "frames", "index", "paired", "picture", "seamTime", "settled", "sides", "threadBusy", "warmupFrames"]);
   assert.equal(result.seam.perRun[0].threadBusy.msPerFrame, 12.5);
   assert.deepEqual(result.seam.shadowPasses, ["shadow cascade"]);
   assert.deepEqual(validateSeam({ ...result, seam: { ...result.seam, perRun: [] } }).length > 0, true);
@@ -114,8 +115,7 @@ test("a CPU that is not lower, a higher pass or GPU time, a seam over 0.1 ms and
   assert.equal(higher.passMsShadow.verdict, "FAIL");
   assert.equal(higher.passMsTotal.verdict, "FAIL");
   assert.equal(higher.gpu.verdict, "FAIL");
-  const slow = resultOf(report({ cpu: -1, seamStat: "coreSeamMs" }));
-  slow.seam.sides.on.coreSeamMs.p50 = 0.12;
+  const slow = resultOf(report({ cpu: -1, seamStat: "coreSeamMs", seamMs: 0.12 }));
   assert.equal(byId(slow).seam.verdict, "FAIL");
   const worse = byId(resultOf(report({ cpu: -1 }), { ok: true, why: null, onVsOff: { mae: 0.9, share: 0.05 }, baseline: { mae: 0.3, share: 0.02 } }));
   assert.equal(worse.picture.verdict, "FAIL");
@@ -147,6 +147,49 @@ test("a missing stat is not measurable yet whatever the others say, and the repo
   assert.match(lines, /caster kinds each side drew: not readable/);
   assert.match(lines, /excluded for a shader or pipeline made/);
   assert.ok(CPU_NOISE_MS > 0 && GPU_TOLERANCE_MS > 0);
+});
+
+// Check 2's seam rule (ADR 0831): `coreSeamMs` is the frame's seams summed. How many ran in a frame (one, or two when
+// seam 1 drew the core's movers) no public stat says, so one seam's time is bounded by the frame's: the line says so.
+test("the seam line passes when the frame's seams, an upper bound for one, are at most 0.1 ms at p50 over the frames that ran one", () => {
+  // Every fifth frame runs no seam (0): those frames are left out, not counted as 0.
+  const rep = report({ cpu: -1, calls: -50, seamStat: "coreSeamMs", seamMs: (_u, j) => (j % 5 === 0 ? 0 : 0.03 + j * 0.001) });
+  const result = resultOf(rep);
+  assert.deepEqual(validateSeam(result), []);
+  assert.deepEqual(result.seam.seamTime, { stat: "coreSeamMs", frames: 240, withSeam: 192, offWithSeam: 0, perFrame: { p50: 0.034, p99: 0.039 }, perSeam: { p50: 0.034, p99: 0.039, bound: "upper" } });
+  const c = byId(result).seam;
+  assert.equal(c.verdict, "PASS");
+  assert.equal(c.value, 0.034);
+  assert.match(c.rule, /one seam at most 0\.1 ms of CPU \(coreSeamMs/);
+  assert.match(c.text, /per frame with a seam p50 0\.034 ms, p99 0\.039 ms \(192 of 240 frames on the on side ran one\)/); // three loads
+  assert.deepEqual(result.seam.perRun[0].seamTime, { frames: 80, withSeam: 64, offWithSeam: 0, perFrame: { p50: 0.034, p99: 0.039 } });
+  assert.match(c.text, /upper bound/);
+  assert.match(c.text, /fail rule: over 0\.3 ms a seam, passes must move in groups/);
+  assert.match(criteriaLines(result).join("\n"), /PASS\s+one seam at most 0\.1 ms/);
+});
+
+test("the seam line fails over 0.1 ms, and says when even two seams in the frame would be over the 0.3 ms fail rule", () => {
+  const over = byId(resultOf(report({ cpu: -1, calls: -50, seamStat: "coreSeamMs", seamMs: 0.7 }))).seam;
+  assert.equal(over.verdict, "FAIL");
+  assert.match(over.text, /one seam is between 0\.350 and 0\.700 ms/);
+  assert.match(over.text, /over the fail rule even if two seams ran: passes must move in groups/);
+  assert.match(criteriaLines(resultOf(report({ cpu: -1, calls: -50, seamStat: "coreSeamMs", seamMs: 0.7 }))).join("\n"), /FAIL\s+one seam at most 0\.1 ms/);
+});
+
+test("the seam line fails on the upper bound when one seam may be within it: the line gives both bounds", () => {
+  const near = byId(resultOf(report({ cpu: -1, calls: -50, seamStat: "coreSeamMs", seamMs: 0.15 }))).seam;
+  assert.equal(near.verdict, "FAIL");
+  assert.match(near.text, /one seam is between 0\.075 and 0\.150 ms/);
+  assert.match(near.text, /how many ran in a frame, one or two, is not public/);
+  assert.doesNotMatch(near.text, /over the fail rule/);
+});
+
+test("the seam line is not measurable yet when no frame on the on side ran a seam, or in an A/A run", () => {
+  const none = byId(resultOf(report({ cpu: -1, calls: -50, seamStat: "coreSeamMs", seamMs: 0 }))).seam;
+  assert.equal(none.verdict, "not measurable yet");
+  assert.match(none.text, /no frame on the on side ran a seam/);
+  const aa = byId(resultOf(report({ arms: "aa", seamStat: "coreSeamMs", seamMs: 0 }))).seam;
+  assert.equal(aa.verdict, "not measurable yet");
 });
 
 test("the picture comparison: mean absolute error in levels and the share of pixels over 8 levels, blank captures refused", () => {
