@@ -19,14 +19,22 @@
  *    cache skips Babylon's clears, and the expander holds every batch the core drew whole (`claimCascades`), so
  *    Babylon's task draws only the rest: still casters, then (saving, restoring) movers, where the core's movers count
  *    with Babylon's. Seam 1 (a pass after the task) runs `execute_seam(1)`: the core's movers over what the layers hold;
- *    in a frame whose core lists no mover it is not run at all, so Babylon's encoders are not flushed there.
+ *    in a frame whose core lists no mover it is not run at all, so Babylon's encoders are not flushed there. With two
+ *    cascaded lights each task has its seams; those of the light this feed did not write leave its task Babylon's.
+ *
+ * **A steady frame allocates nothing**, and walks neither the meshes nor the alpha textures: they are gone through when
+ * the mesh rows' versions say a mesh row or a texture id changed, or the device did.
  *
  * **The fallback rule, decided in one place** ({@link CoreCascades.before}): seam 0 runs only when this feed wrote the
  * frame's rows for this engine frame and this generator, the core planned the frame (not refused, no list cut short),
- * the map is the texture imported, and no batch the core would draw is one it can't draw as Babylon does. Otherwise,
+ * every renderer's rows said what it draws (`CoreMeshRows.settled`: else the core's passes may list a caster as it
+ * was), the core's seam 1 has not failed on this device (`after`), the map is the texture imported, and no batch the
+ * core would draw is one it can't draw as Babylon does. Otherwise,
  * and whenever the core answers anything but `Ok` (not ready: a pipeline, a mesh's bytes or a texture is missing; or a
  * device error), nothing is held and nothing skipped: Babylon clears and draws every caster, as with the switch off. A
- * frame never lacks a shadow. **By cascade** (ruling R59): a cascade whose decision is no longer the one the rows were
+ * frame never lacks a shadow, but for one whose device fails in seam 1 after seam 0 drew: it lacks the core's movers'
+ * shadows (`after`).
+ * **By cascade** (ruling R59): a cascade whose decision is no longer the one the rows were
  * written for (the cache heard of a change late in the frame) is left to Babylon: the core neither clears nor draws
  * that layer in either seam (`execute_seam`'s mask), the cache lets Babylon's task clear it, and the expander gives the
  * task a held batch's casters there; the core draws the other cascades. Every cascade changed: the frame is Babylon's.
