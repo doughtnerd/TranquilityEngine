@@ -38,6 +38,16 @@ Quoted where a brief must state them as requirements.
   equals scalar is a fact about that path and no reason to choose scalar. Quoted in every later brief that touches
   `native/`.
 
+- **2026-12-24, on the proof's report** (the seven decisions of `proof.md` §7, put to the owner with a
+  recommendation each): "I agree with your recommendations". So: (1) check 1's CPU line is recorded as "between",
+  not a pass; (2) the 1.8 line is read on the moved code; (3) the picture rule compares against the baseline's
+  spread over the loads; (4) check 2's GPU line does not gate, and shapes the plan; (5) a public frame stat
+  `coreSeamMs`, a developer stat like `drawListsMs`; (6) the pacing gate: at most 1 % of time in frames over twice
+  the median, p99 within 5 % of the median; (7) **go**, with passes moved in contiguous groups with few seams and
+  the worker and pacing brought forward. Record **0831**. With it the owner agreed to what the coordinator said it
+  would do next: merge milestones 2 and 3 to local `master` (switches off by default), write the record, plan the
+  next stage in a fresh session with a handoff, draft the two engine tickets. Pushing was not asked for.
+
 ## Gates
 
 | Gate | Kind | Value |
@@ -1743,3 +1753,17 @@ failures passed. Two failed that the baseline passed:
 `three-d.spec.ts`, which failed at milestone 1's end, passed here. The run wrote ten `*-chromium-win32.png`
 snapshots for `ui-css.spec.ts` (the repository holds only the Linux ones, so those captures fail on Windows in the
 baseline too); removed.
+
+**After the owner's answers, 2026-12-24, night.** Record 0831 written (Accepted), the index row added, 0827, 0828
+and 0830 point to it. **Launched** (from `8befc7722`): **P6d** (`proof/p6d-picture`, Sonnet: the picture rule
+against the baseline's largest value over the loads) and **P7i** (`proof/p7i-seam-stat`, Opus: `coreSeamMs`, and
+the seam station's line for "one seam at most 0.1 ms").
+- **A stale waiter, found by the owner asking twice why "the harness" was still going:** a background shell loop
+  from 09:30 (it polled a profile run's log for a line that run never prints) ran all day; stopped at 20:57. It
+  held no browser and no build. The coordinator had answered by looking only at the batch then running.
+  **Lesson:** a wait loop gets a time limit, and "is anything still running" is answered from the process list.
+- **Raw results lost:** the browser suite clears `test-results/`, which held the harness's raw `result.json` files
+  and the scalar module. The copies in `proof-data/` stand (check 1's without their per-load section; the final
+  SIMD and scalar files were also kept whole in the scratchpad and are used for the picture rule's re-reading).
+  **Lesson:** the harness's results are copied out before the browser suite runs; the scalar module is rebuilt
+  before the next scalar reading.
