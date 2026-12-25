@@ -33,6 +33,8 @@ after that layer's clear. Babylon's tasks that draw leftovers skip their own cle
 task does. *Constraint:* no G1 pass reads another G1 pass's target in stage (c); if a later change adds such a read, the
 earlier pass's leftovers move before the hand-over in.
 
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* from d1 the core starts the frame, so no Babylon work can precede the group: until d2, a cached layer that must be redrawn while Babylon still holds still casters in it is left to Babylon whole for that frame, drawn after the hand-over out through Babylon's own cache path, kept as that fallback until d2 (`architecture.md` §3.2 rule 3).
+
 **CR-A4. The groups of stage (d), in order.** d1: the core hosts the graph and presents and takes **G4** (lens-flare
 occlusion, reactive mask, TAA or upscaler, the post chain, finish) and the game UI on host textures (E1 moves from (e)
 into d1). d2: the content kinds that cast shadows or write the G-buffer (skinned and morphed meshes, crowds, clusters,
@@ -43,6 +45,8 @@ the content of write-back and decals). d4: **G3** (planar views, 2D lights, hair
 SSGI, SSR, fog apply, scene colour copy, transmissive and transparent queues, half-res particles): the material port
 and the rest. *Constraint:* at every step a game frame has at most one Babylon slot (one hand-over each way); a package
 whose landing would open a second slot waits or moves to the step that keeps one.
+
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* in d1 every camera's chain ends in G4: every camera's Babylon work runs first, then the core composes every camera's G4 in camera order (review RR-E3, `architecture.md` §3.2 rule 6).
 
 **CR-A5. Cameras beyond the first.** Every camera but the first (preview insets, render textures, the editor's second
 view) keeps Babylon's passes until (d). *Constraint:* no task in (c) moves a second camera's pass.
@@ -64,6 +68,8 @@ test compares them in-frame); the camera's view and projection with this frame's
 buffer crosses in stage (c). Shared textures are re-imported only when their `GPUTexture` identity changes (resize, tier
 change, new device).
 
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* the G-buffer has up to six colour targets (view depth, normals, linear velocity, blur velocity, reflectivity, albedo) and a depth, not five (review RR-E12, `geometryPasses.ts`). The view row also carries the previous jitter and the render origin's shift (`api-and-models.md` §4.5 revision 8).
+
 **CR-A8. G2's crossing (for d3).** G2 writes buffers Babylon's lit materials read (the VSM page table, pool and mask;
 many-lights and cluster lists; GI). *Constraint:* stage (c) carries a task that answers whether wgpu's web backend can
 hand out a buffer's `GPUBuffer`; d3's tasks are written for the answer (the export, or the raw-bindings backend from d3).
@@ -75,11 +81,15 @@ frees an import slot; the slot count grows at `frame_begin` (G1 imports up to: o
 shadowed local light, six G-buffer textures a camera, and the surface textures of every held material). The
 cascade feed's fixed `IMPORT_SLOT_ALPHA_FIRST` layout gives way to a table. Needed in **c1**.
 
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* needed in **(b)**, not c1 (review RR-E8: (b)'s Low column runs the proof's cascades). Slots are allocated by the host's `ImportSlots` table (CR-E7), which I accept.
+
 **CR-A10. The group call.** `execute_seam(seam, leave)` (R59) is generalised: `seam` names the group; `leave` is a mask
 over the group's passes, and within a pass over cascade layers or cube faces, that this frame leaves to Babylon (which
 then draws them whole, clear on). The call returns which passes the core completed, so a failure after some passes
 leaves the rest to Babylon in the same frame. *Constraint:* no table row is written after `plan` (R59's rule); the mask
 is the only per-frame input added at the seam.
+
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* the engineer's layout revision 7 is accepted as the form: `execute_group(group, masks)` with `leave` and `done` bitsets over the group's pass rows (CR-E5). Added: the unit of fallback is a cached layer's or face's whole chain, not a row; the core decides readiness for every chain before it encodes the first, so `done` is known before anything is submitted; `done` cannot report a GPU validation error or a lost device, which arrive asynchronously (`architecture.md` §3.2 rule 5, §9).
 
 **CR-A11. Pass and view rows for G1.** Pass kinds: local spot map, local point face, cache restore, cache save (copies
 within imported textures), and the geometry pass (five colour targets and depth, clear or load per target). View rows
@@ -91,6 +101,8 @@ change. Needed in **c2** (the pass and view rows for local maps in **c1**).
 **CR-A12. Diagnostics, not public fields.** Per frame: seams run (the count `coreSeamMs` cannot give), passes left to
 Babylon (`groupPassesLeft`), group failures (`groupFailures`). *Constraint:* no new public `FrameStats` field; ADR 0831's
 `coreSeamMs` is the only public seam stat.
+
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* this holds for the groups' counts. `Graphics.deviceState` is needed from C1, where the core owns the device's loss path; when it and the planned `FrameStats` additions land is owner item OE-10.
 
 **CR-A13. A count of Babylon's draws by pass,** through the harness (`tools/render-core-proof/`), not a public stat
 (Babylon's `drawCalls` is per frame). Needed as **c2's first measurement**: every c2 figure in `architecture.md` §11.1
@@ -119,13 +131,17 @@ run reports per step (c1, c2).
 **CR-A18. (w)**, a new stage after (d): the worker for exported games and its pacing (W1 to W9 of `architecture.md` §4).
 Its entry is "Babylon records nothing in a game frame" (d4's end). It may run beside (e).
 
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* that entry is for shipping. The worker's host, restart, export, input forwarding and pacing policy are built from c2 beside (d) on the core's own test frames, and the pacing gate is met there on the synthetic load; the UI handoff follows E1 (d1); wiring a game's writers, the test matrix and the gate on a game wait for d4 (review RR-E6, `architecture.md` §4).
+
 **CR-A19. (e)** keeps its scope less E1.
 
 ## The worker's dependencies
 
 **CR-A20.** The worker cannot share a frame with Babylon: a `GPUDevice` is not shared between threads in shipped WebGPU,
 and textures do not cross devices (`architecture.md` §4). Its first task confirms this on Edge 159 and WebView2 before
-anything is built on it. Its dependencies and where each lands are `architecture.md` §4's table W1 to W9. *Constraint:*
+anything is built on it.
+
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* the confirmation moves to stage (b) (task B22), before c1 (review RR-E7). Its dependencies and where each lands are `architecture.md` §4's table W1 to W9. *Constraint:*
 nothing in (b) to (d) assumes a hybrid frame can run with the core in a worker.
 
 ## Gates per stage
@@ -136,6 +152,8 @@ mean difference and in the share of pixels over 8 levels; ADR 0827's 13 % bound 
 sample and tier, renderer CPU p50 no higher than the stage before; a step that measures slower on a row ships switched
 off there. Measured on the built player in Edge, LudumVitae, quiet, toggled inside one page (ADR 0828; the proof's
 method), SIMD build.
+
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* "No row slower" also takes GPU p50 (no higher than +0.1 ms) on rows where GPU time is within 1 ms of the page thread's busy time or above it, and the median drawn scale on rows with dynamic resolution (review RR-E4, refined; `architecture.md` §11).
 
 **CR-A22. (b) exit:** `architecture.md` §11.1's (b) column (the upper end of each band); the picture rule; no row slower
 than today; GPU time no higher than +0.1 ms; `coreSeamMs` no higher than the proof's on rows drawing the proof's
@@ -148,6 +166,8 @@ City Low.
 0.3 ms, est.) above c1 plus no more than the moved pass's own time; a forced failure of the group call and a forced
 per-layer `leave` mask on LudumVitae keep the picture (the proof covered both only in tests); the buffer export answered;
 `crossOriginIsolated` read in the product's configuration.
+
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* the `coreSeamMs` line is taken net of the core's own call, timed by the host around `execute_group` (CR-E4, accepted with host-side timing). c2 adds: the depth test of `architecture.md` §3.2 rule 7 on every held batch kind, one visibility answer (rule 8), mirrored instances drawn alike (rule 9).
 
 **CR-A24. (d) exit, per step:** at most one Babylon slot in a game frame (one hand-over each way, CR-A12's count); the
 picture rule per material type and tier; no row slower than the step before. At d4's end: Babylon records nothing in a
@@ -174,6 +194,8 @@ by check 1), TypeScript's lists elsewhere until the colour pass moves; (c) off e
 Night City Low; costs one more switch default per tier to test, and on Low the core plans the main view for its
 geometry pass beside TypeScript's lists from c2 (priced in §11.1: 0.5 to 1.0 ms, est.).
 
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* from c2, on a row where the geometry pass ships on, one visibility answer feeds both renderers, so the default holds only until c2 there; on Night City Low c2 then pays the main view's adapter (about 1.2 ms, inferred), not 0.5 to 1.0 (`architecture.md` §11.1, c2 Low now 14.5).
+
 **OD-2. "No row slower" as the ship rule for a step.**
 (a) A step that measures slower on a row ships switched off on that row; (b) a step ships on every row once it wins on
 Night City High.
@@ -185,7 +207,9 @@ live until (d) per row.
 (a) c2 as designed: the geometry-output half of the surface template and a material surface table come from D3 and D21
 into (c); (b) (c) is the shadow maps only and the geometry pass waits for (d).
 *Recommend (a).* Net: (c) then shows a gain on Night City High (16.9 → 16.2 ms, est., band 15.2 to 17.0) and a large one
-on Low (16.6 → 14.1, est.); without it (c) does nothing on High's default settings. It moves roughly the surface half of
+on Low (16.6 → 14.1, est.); without it (c) does nothing on High's default settings.
+
+*Note 2026-12-24 (second pass, after the engineer's review; `review-revision-architect.md`):* recomputed: High 16.9 → 16.1 (15.1 to 17.0), Low 16.6 → 14.5 (11.9 to 16.9), est. The condition on (a) is the depth test with its fallback ladder (`architecture.md` §3.2 rule 7): only a failure of the depth bias as well sends the geometry pass to (d). It moves roughly the surface half of
 D3 and a part of D21 earlier (the engineer prices it); (d)'s total shrinks by the same work.
 
 **OD-4. Interim pacing in the page build before (w).**

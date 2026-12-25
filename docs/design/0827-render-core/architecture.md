@@ -18,6 +18,22 @@ removes, the renderer CPU table recomputed from the proof's measurements, hand-o
 §11.2 (stage boundaries: what moved and what was rejected); §12. The contracts the task table must meet are in
 [contracts-revision-architect.md](contracts-revision-architect.md).
 
+**Second pass of the revision (2026-12-24), after the senior engineer's review** ([review-revision-engineer.md](review-revision-engineer.md),
+RR-E1 to RR-E16; answered in [review-revision-architect.md](review-revision-architect.md)). Passages changed in this
+pass say "(revised 2026-12, ADR 0831; second pass)". §3.2: the G-buffer's targets counted right (up to six and a
+depth); rule 5 rewritten to the ABI as the engineer laid it out (one bitset over the group's pass rows, `leave` and
+`done`, what `done` can and cannot report); new rules 7 to 9 (the core's depth never nearer than Babylon's colour
+pass, with a fallback ladder; one visibility answer feeds both renderers; both renderers agree on a mirrored instance's
+winding); rule 6 extended to d1 (every camera's chain ends in G4); rule 3's Babylon side (its shadow tasks split, its
+geometry clear skipped) and its fallback from d1, when the core starts the frame. §4: which parts of the worker build
+are built and tested before Babylon leaves the game frame, which are not, and the only earlier landing that ships; the
+device-sharing check moved to (b). §7.4: where pacing is built and where it ships. §9: a group's failures split into
+those the call can report and those the GPU reports later. §11: the gates take GPU time on rows it bounds and the
+drawn size where dynamic resolution runs; the seam's CPU line net of the core's own call; (b) takes the import slot
+release and the device check; (w)'s entry split. §11.1: the c2 column recomputed (the seam's measured cost already holds
+the core's encode, RR-E13; with one visibility answer Night City Low pays the main view's adapter from c2), with a note
+on how the bands combine. §11.2 and §12 brought up to date.
+
 Numbers cite a spike report, a record or a `file:line`. "(est.)" marks an estimate. "Profile ms" means self time per
 frame in the CPU profiles of `spikes/render-core/baseline/profile-split.md`; "bench ms" means the baseline's own clocks
 (`spikes/render-core/README.md`, "Babylon baseline"). Section 7 shows how one becomes the other.
@@ -245,7 +261,7 @@ taken later without changing the core's ABI beyond dropping that column.
 | 3 | `beginFrame(capacities)` | TS → core | once, first call of a frame; the only call that grows memory on purpose | — |
 | 4 | `plan()` and the view plan table | TS → core → TS | once a frame; allocates nothing | 0 |
 | 5 | `afterPlan`: frame arena records (quad batches, dynamic meshes, decals, per-view values, screen layers) and per-view rows | TS features → core | between `plan` and `execute` | 0 |
-| 6 | `execute()`, and `executeSeam(seam)` in stage (c) (revised 2026-12, ADR 0831: one call a frame runs the frame's group, with a mask of the passes left to Babylon, §3.2) | TS → core → GPU | once a frame; once a seam; views re-acquired after each | 0 |
+| 6 | `execute()`, and `executeSeam(seam)` in stage (c) (revised 2026-12, ADR 0831: one call a frame runs the frame's group, with a mask of the passes left to Babylon, §3.2; second pass: `execute_group(group, masks)`, `leave` and `done` bitsets over the group's pass rows, §3.2 rule 5) | TS → core → GPU | once a frame; once a seam; views re-acquired after each | 0 |
 | 7 | Result ring | core → TS | drained by the host at the next frame's start | CPU-side results 1 frame; GPU readbacks 2 to 4 frames (as `gpuMs` today, ADR 0825) |
 | 8 | Error ring | core → TS | same drain; never dropped | 1 frame |
 | 9 | Synchronous queries (live, R10) | TS → `rc-query` | any time between frames or during scripts | 0: a query sees every write made before it; bounds of dirty rows are recomputed on demand; render-derived data ≤ 1 frame |
@@ -487,7 +503,7 @@ do not break a run.
 | 1 | every camera's clear; the geometry pass's depth clear | Babylon | `geometryPasses.ts` `addViewTargets` | | G1 clears the targets it draws (a clear load op). Babylon's other clears stay before G1: a Babylon clear right after a Babylon shadow render lands on the wrong target (`addTasks`' comment), and Babylon's moving leftovers follow G1 |
 | 2 | shadow maps: the sun's cascades (`shadow0`; the proof's two seams `shadow0_core0`, `_core1`, R49), each shadowed spot and point light's plain map (`shadow1` …, ADR 0702) | Babylon; the core for thin-batch casters in the cascades | `shadowPasses.ts` `addShadowTask`, all lights in a row | write the maps; read by the colour pass and the fog | **G1, step c1** |
 | 3 | cull | CPU only | `geometryPasses.ts` | | inside G1 |
-| 4 | geometry pass `geometry0` (view depth, normals, linear velocity, reflectivity, albedo; its depth is the one the colour pass tests against, ADR 0743, so it is the frame's depth prepass) | Babylon, plus the cluster view's early draws | `geometryPasses.ts` `addGeometryPasses` | write the G-buffer | **G1, step c2** (the first camera only) |
+| 4 | geometry pass `geometry0` (view depth, normals, linear velocity, blur velocity when motion blur is on, reflectivity, albedo, reactive in velocity's third channel when on: up to six colour targets and a depth buffer, `geometryPasses.ts`; its depth is the one the colour pass tests against, ADR 0743, so it is the frame's depth prepass) | Babylon, plus the cluster view's early draws | `geometryPasses.ts` `addGeometryPasses` | write the G-buffer | **G1, step c2** (the first camera only) |
 | 5 | cluster late pass; depth-behind copy and write-back (only with meshes kept out of the scene depth, ADR 0663) | raw kernel; Babylon | `geometryPasses.ts` | read and write the G-buffer | after G1; G2 in (d) |
 | 6 | DBuffer decals and their resolve (only with decals) | Babylon (decal meshes) | `viewTasks`, `framePasses.ts` | patch the G-buffer's normals and albedo | G2 (d), with the decals' content (D15) |
 | 7 | planar reflection views (`render1000`, `render1001`), compose, mips | Babylon, lit | `viewTasks`, the planar provider | read none of the camera's targets; read by the colour pass only | moved to just before the colour pass (the same picture); G3 (d) |
@@ -522,21 +538,86 @@ materials read, so no second run of core-drawable passes exists there until (d) 
    core owns the cache's clear, save and restore in a group (it copies within imported textures). Babylon's moving
    leftovers come after the hand-over out. Babylon's still leftovers for a layer the cache redraws this frame come
    before the hand-over in: on such a frame Babylon has work before the group; on every other frame it has none.
+   *(Second pass:)* this needs each Babylon shadow task split into a half before the group (the stale layer's clear
+   and its still leftovers) and a half after (its moving leftovers, clear off), where today a task clears and draws in
+   one go (`shadowPasses.ts`; task C17, review RR-E10). Babylon's geometry task likewise skips its clear and the held
+   batches on a core frame and still fires its after-task hooks (`viewDepthDrawn`, `clusterViewDepthDrawn`), which
+   the cluster late pass reads (RR-E11). **From d1 the core starts the frame**, so nothing of Babylon's can run before
+   the group: until d2 ports the still content kinds (static blocks, per-object meshes, clusters, terrain), a cached
+   layer or face that must be redrawn while Babylon still holds still casters in it is left to Babylon whole for that
+   frame (its `leave` bit), drawn after the hand-over out through Babylon's own cache path (`cascadeCache.ts`,
+   `cascadeCopy.ts`, kept as that fallback until d2), into the same cache texture the core restores from. Frames that
+   redraw no such layer, which are most frames with a still camera, keep the core's cache.
 4. *Textures only in stage (c).* What crosses a hand-over is textures (wgpu imports them, R51) and values (view rows);
    no buffer crosses until (d) step d3 (§3.2, "Buffers the guest must read").
-5. *One seam, one command buffer.* A group is one call (`executeSeam(group, leave)`), encoded into one command buffer.
-   `leave` is a mask of the group's passes (and, within a pass, of cascade layers or cube faces, R59) that this frame
-   leaves to Babylon; Babylon draws a left pass whole, its clear on, after the hand-over out.
+5. *One seam, one command buffer.* A group is one call, encoded into one command buffer and submitted before the call
+   returns. *(Revised 2026-12, ADR 0831; second pass, to the ABI of `api-and-models.md` §4.5, layout revision 7:)* the
+   call is `execute_group(group, masks)`; `masks` holds two bitsets over **the group's pass rows** in row order, where a
+   pass row is one cascade layer, one spot map, one point face, one cache copy, or the geometry pass. **`leave`** is
+   written by the host after `plan`: the rows this frame leaves to Babylon, which the core neither clears nor draws.
+   **`done`** is written by the core: the rows it encoded. Babylon draws every row not done whole, its clear on, after
+   the hand-over out. Three rules on top of the ABI:
+   - *The unit of fallback is a chain, not a row.* A cached layer's or face's rows (restore or stale clear, its
+     stills, the save, its movers) are left or done together: a cache sequence half drawn by each side breaks rule
+     3's order. The core decides readiness for every row before it encodes the first (the proof's "ready, or
+     nothing", `passes/cascades.rs`, applied per chain instead of per frame), so `done` is known before anything is
+     submitted.
+   - *`done` reports what the core knew when it encoded*, nothing later. A WebGPU validation error or a lost device
+     is reported asynchronously (`onuncapturederror`, `device.lost`), and a command buffer with a validation error runs
+     none of its commands; neither can clear a `done` bit in the frame it happens. Those are §9's last row.
+   - *A frame runs one group call while Babylon hosts* (stage (c)); from d1, where the core hosts, the frame makes two
+     calls into the core (up to Babylon's slot, and from it to the end) around one Babylon slot. What is counted and
+     gated is **hand-overs**: at most one each way (`Diagnostics.seams_last_frame` counts hand-over pairs).
 6. *Every camera but the first stays Babylon's in (c).* A second camera's geometry pass follows the first camera's
    whole chain, so moving it would be a second seam. Preview insets and render textures keep Babylon's geometry pass
-   until (d).
+   until (d). *(Second pass, review RR-E3:)* **in d1 every camera's chain ends in G4.** Each camera's chain today ends
+   with its post, its finish over the canvas and its UI (`frameGraph.ts` `addTasks`, the per-view loop), so moving only
+   the first camera's tail would leave Babylon, core, Babylon, core in a split-screen frame. From d1 the frame runs
+   every camera's Babylon work first, in camera order, then the core composes every camera's G4 in camera order; the
+   graph keeps each camera's post inputs alive until G4 (the frame graph's texture reuse must not alias them), and the
+   finishes blend over the canvas in the order they do today (task D23).
+7. *The core's depth is never nearer than Babylon's colour pass (from c2; second pass, review RR-E1).* Babylon's colour
+   pass tests less-or-equal against the geometry pass's depth with writes on (ADR 0743), so a held surface whose depth
+   the core wrote one step nearer than Babylon's colour vertex computes is rejected: a hole showing the clear colour. A
+   depth one step farther is harmless (the colour pass passes and writes its own value). The condition the picture needs
+   is therefore one-sided; **the target is bit-equal depth**, which the engine already relies on between two Babylon
+   programs (`Material.ForceVertexOutputInvariant`, `geometryPasses.ts`). The core meets it by: (i) **the same inputs, bit
+   for bit**: the instance matrices from the same list Babylon's colour pass reads (rule 8), the camera's matrices as
+   Babylon's `Float32Array`s of this frame with the jitter already in the projection (R50; `temporalAA.ts`), the render
+   origin applied on the CPU before either sees a matrix (ADR 0786); (ii) **the same expression for the clip position**
+   as Babylon's thin-instance vertex path (the world matrix from the instance columns, then the world position, then the
+   view-projection, in Babylon's operation order), for each held vertex path; (iii) **`@invariant` on the core's position
+   output**, which WGSL guarantees to give the same value as another program whose data and control flow for that
+   output match. **The test** (task C29, written before the core's geometry pass is finished): the core's depth against
+   Babylon's own geometry task's depth for the same batches in the same frame, read back and compared bit for bit; and
+   ADR 0743's own check, the colour pass over a magenta clear, counting clear-colour pixels. **The fallback, in order:**
+   (a) not bit-equal but never nearer: passes; (b) differences both ways: the core's geometry pipelines take a constant
+   depth bias away from the camera (WebGPU `depthBias`, a few steps of the depth format; its sign follows the reverse
+   depth buffer when that is on), so its depth is never nearer: every held surface still passes the colour pass, which
+   writes its exact depth over it, and the only cost is early rejection lost within that sliver; (c) a vertex path for
+   which neither holds (a content kind of d2: skinning, morphs, wind, terrain) stays a Babylon leftover in the geometry
+   pass, as a material the core cannot compose does; (d) only if the plain static thin batches themselves fail (b) does
+   c2 stop and the geometry pass wait for the colour pass (owner decision OD-3 (b)). The same test runs per content kind
+   in d2.
+8. *One visibility answer feeds both renderers (second pass, review RR-E2).* On any frame where the core draws a pass
+   that a later Babylon pass depends on (the geometry pass before Babylon's colour pass, from c2), the instances, levels
+   and crossfade values both draw come from one answer, the core's. Two answers can differ (LOD selection, hysteresis and
+   crossfades run on the real-time clock and moved to Rust in (b), `proof.md` §2's caveat), and a difference is a hole
+   or a surface in depth that colour never shades. So from c2, on a row where the geometry pass ships on, the main
+   view's lists feed Babylon's buffers from the core whatever (b)'s per-row default was (§11.2 item 2), and that row
+   pays the main view's adapter (§11.1).
+9. *Both renderers agree on a mirrored instance's winding (second pass).* The core draws an instance whose matrix
+   mirrors with the other front face (R54); Babylon's adapter today draws a mirrored thin instance back-faced. In the
+   cascades that was a difference of shadows; between the core's geometry pass and Babylon's colour pass it is a hole
+   (Babylon's back faces lie behind the core's front-face depth). Before c2 ships, the adapter's defect named in R54 is
+   fixed, so both draw the front faces.
 
 **The groups.**
 
 | Group | Passes, in order | Stage | Hand-over in | Hand-over out | What crosses | Babylon before / after |
 |---|---|---|---|---|---|---|
-| **G1, the depth group** | the core's clears of its targets; the sun's cascades (cache restore or stale-layer stills, save, movers); each local light's plain map, spot or point face by face (its cache likewise); the first camera's geometry pass, for the batches whose surface the core composes | (c): step **c1** the shadow maps, step **c2** the geometry pass joins | before the first shadow task, after Babylon's remaining clears (row 1) and, on a frame that redraws a cached layer, its stale-layer clears and still leftovers | after the first camera's geometry pass, before its cluster late pass | **In:** imported textures: the cascade map (`depth32float` array, R51), the cascade cache's copy, each local map (2D, or a cube), the G-buffer's five colour targets and its depth, the material alpha and surface textures (import slots, with a release call, contract CR-A9). View rows: cascade and local-light matrices from Babylon's generators in this frame (R50's rule extended), the camera's matrices with this frame's jitter and viewport sub-rectangle (`ViewportScale`), the previous view-projection, the render origin. **Out:** the same textures, written. No buffer either way | **Before:** the clears of targets G1 does not draw; on a frame that redraws a cached layer, the stale layers' clears and Babylon's still leftover casters. **After**: Babylon's moving leftover casters (load), its leftover geometry draws with its clear skipped (load), the cluster late pass, write-back, then the rest of the frame |
-| **G4, post and finish** | lens-flare occlusion, reactive mask, TAA or the upscaler, the post chain, finish, the game UI | (d), step d1, when the core starts hosting the graph and presenting | after the last Babylon pass of the frame | none: the core presents | colour, depth, velocity and exposure textures; the canvas texture | Babylon's slot ends before it |
+| **G1, the depth group** | the core's clears of its targets; the sun's cascades (cache restore or stale-layer stills, save, movers); each local light's plain map, spot or point face by face (its cache likewise); the first camera's geometry pass, for the batches whose surface the core composes | (c): step **c1** the shadow maps, step **c2** the geometry pass joins | before the first shadow task, after Babylon's remaining clears (row 1) and, on a frame that redraws a cached layer, its stale-layer clears and still leftovers | after the first camera's geometry pass, before its cluster late pass | **In:** imported textures: the cascade map (`depth32float` array, R51), the cascade cache's copy, each local map (2D, or a cube), the G-buffer's colour targets (up to six, as the plan asks) and its depth, the material alpha and surface textures (import slots, host-allocated, with a release call from stage (b): `api-and-models.md` §4.5 revision 6; second pass). View rows: cascade and local-light matrices from Babylon's generators in this frame (R50's rule extended), the camera's matrices with this frame's jitter and viewport sub-rectangle (`ViewportScale`), the previous view-projection and jitter, the render origin's shift since the last frame. **Out:** the same textures, written. No buffer either way | **Before:** the clears of targets G1 does not draw; on a frame that redraws a cached layer, the stale layers' clears and Babylon's still leftover casters. **After**: Babylon's moving leftover casters (load), its leftover geometry draws with its clear skipped (load), the cluster late pass, write-back, then the rest of the frame |
+| **G4, post and finish** | lens-flare occlusion, reactive mask, TAA or the upscaler, the post chain, finish, the game UI; *(second pass)* for every camera, in camera order (rule 6) | (d), step d1, when the core starts hosting the graph and presenting | after the last Babylon pass of the frame (every camera's) | none: the core presents | colour, depth, velocity and exposure textures of every camera; the canvas texture | Babylon's slot ends before it |
 | **G2, the lighting inputs** | cluster late pass, write-back, DBuffer and resolve, distance field, GI world, many lights, GI gather, contact shadows, virtual shadow maps, ambient occlusion, volumetric froxels | (d), step d3, joining G1's end | (G1's) | before the planar views (moved), the 2D lights and the colour pass | textures, and **buffers Babylon's lit materials read** (VSM page table, pool and mask; many-lights and cluster lists; GI): needs the buffer export or the raw-bindings backend | G1's passes must have no Babylon leftovers first (rule 2: G2 reads the finished depth and shadows): step d2 ports the content kinds that cast or write the G-buffer |
 | **G3, colour** | planar views, 2D lights, hair prepass, colour pass, decals, subsurface, SSGI, SSR, fog apply, scene colour copy, transmissive and transparent queues, half-res particles | (d), step d4: the material port | | | | this is Babylon's slot through (d); it shrinks to nothing |
 
@@ -689,15 +770,20 @@ the shared-memory consumer runs; paced frames spend 0.00 % of their time in long
 *Hybrid frames and the worker cannot share a frame.* A hybrid frame (stages (c) and (d)) has Babylon and the core
 recording into the same textures on one `GPUDevice`, with a submit order between them (§3.2). A `GPUDevice` and the
 objects made from it belong to the thread that made them: WebGPU as shipped in Chromium neither transfers nor shares a
-device between a page and a worker (sharing a device across threads is a proposal, not shipped; the first worker task
-confirms this on Edge 159 and WebView2 before anything is built on it). A core in a worker would need its own device,
+device between a page and a worker (sharing a device across threads is a proposal, not shipped). *(Second pass,
+review RR-E7:)* the groups plan already rests on this, so it is confirmed in stage (b), not at the worker's start: a
+page on Edge 159 and WebView2 posts a `GPUDevice` and a `GPUTexture` to a worker and records the error, written to the
+build log before c1 (task B22). If either can be posted, this section is reopened before c1 is planned. A core in a worker would need its own device,
 and textures do not cross devices, so Babylon on the page could neither sample what the core drew nor draw into the
 core's targets. Moving Babylon into the worker too was considered and rejected: Babylon's side of the frame reads the
 engine's objects on the page (the 150 adapter files, the material library, the features that hold `Scene`, the GUI),
 so it would mean running the engine's whole render side, or the game, in the worker.
 
-*So the worker lands when Babylon stops drawing in a game frame:* after stage (d)'s last step, before stage (e)'s
-editor work. The revised order calls that point **stage (w)** (§11). It depends on:
+*So the worker ships when Babylon stops drawing in a game frame:* after stage (d)'s last step, before stage (e)'s
+editor work. The revised order calls that point **stage (w)** (§11). *(Second pass, review RR-E6 and owner item
+OE-9:)* that is when it **ships**, not when it is built. Most of its machinery needs only a frame the core draws alone
+and presents, which the core's own test frames give long before a game's frame is the core's; see "What can be built
+before Babylon leaves" below the table. It depends on:
 
 | # | Dependency | Why | Where it lands |
 |---|---|---|---|
@@ -707,13 +793,41 @@ editor work. The revised order calls that point **stage (w)** (§11). It depends
 | W4 | The page-side module: `rc-plan`, `rc-query`, the staging store, built without GPU crates | the page plans views and answers queries without waiting on the worker | (b): B10, B16 (shape), verified as the page build's planner |
 | W5 | The packet path: `packet_pack` and `packet_apply` generated from the column descriptors, a replaced packet merged by OR-ing masks | the worker's only input | (b), as a round-trip oracle test (pack, apply, the stores equal) |
 | W6 | Cross-origin isolation in the **product's** hosts, for T1 only | the proof set the headers in `src-tauri/tauri.proof.conf.json`; the product's `src-tauri/tauri.conf.json` has `security: { csp: null }` and no COOP or COEP; the export's server and its generated desktop app were not checked | a check in (c); the headers only if the owner takes T1 (owner decision, contracts file) |
-| W7 | WebGPU on an `OffscreenCanvas` in a worker on every host the worker build ships on | verified on Edge and WebView2 (the proof); not on Android WebView | (w); Android keeps the page build until checked |
-| W8 | A worker restart and the device-loss path | §9's row "worker died" | C1 (loss v1), D20 |
-| W9 | Pacing's policy: the worker waits on `onSubmittedWorkDone`, two frames in flight; `maxFramesInFlight` and `FrameDone` in the ABI | §7.4 | (w) |
+| W7 | WebGPU on an `OffscreenCanvas` in a worker on every host the worker build ships on | verified on Edge and WebView2 (the proof); not on Android WebView | the test frame from c2 on the desktop hosts; Android keeps the page build until checked |
+| W8 | A worker restart and the device-loss path | §9's row "worker died" | C1 (loss v1), D20; the worker's own restart built from c2 on a test frame (second pass) |
+| W9 | Pacing's policy: the worker waits on `onSubmittedWorkDone`, two frames in flight; `maxFramesInFlight` and `FrameDone` in the ABI | §7.4 | built from c2 and gated on the synthetic load there; shipped and gated on a game at (w) (second pass) |
 
 W4 and W5 are built early and earn their keep in the page build (live queries, the oracle), so stage (w) itself is the
 canvas in the worker, the host-texture handoff, the page-side module wired as the only planner, the pacing policy and
 the test matrix (the engineer prices it from the 5.6 pw option and the 1.5 to 2 pw of pacing, less W4 and W5).
+
+*What can be built before Babylon leaves (second pass, review RR-E6).* The engineer's task ids are `api-and-models.md`
+§11.6.1's (W1 to W9′, a different list from the dependencies above). The rule: a piece can be built and tested before
+d4 when a frame the core draws **alone and presents** exercises it; it cannot when only a game's own frame does.
+
+| Piece (engineer's task) | Needs | Earliest | Tested on |
+|---|---|---|---|
+| The core in a worker on an `OffscreenCanvas`, presenting (W1) | the device path (C1) and the core's own frame graph (C6, frame graph v0, in c2); the proof's worker page already presents a trivial pass. In the worker the core makes its own device, so it asks for the adapter's features and limits as `sharedDevice.ts` `deviceDescriptor` does (contract CR-E6: the geometry pass's six targets exceed WebGPU's default colour-attachment bytes) | c2 | a core-only test frame in an exported build (the proof's stamp method), not a game |
+| Worker restart and device loss in the worker (W5′) | W1; the core's loss path (C1) | c2 | the test frame: a killed worker and a lost device recover |
+| Pacing policy (W4′): `max_frames_in_flight`, `FrameDone`, the worker waiting on `onSubmittedWorkDone` | W1; the packet merge (B17) | c2 | **the pacing gate on the proof's synthetic load** (1.5 refresh periods), exactly as the proof measured it |
+| Export and loader choosing the worker build (W8′); input, resize and visibility forwarding (W9′) | W1 | c2 | the test frame in an exported build, under Tauri and in Edge |
+| Host textures and the UI canvas as `ImageBitmap`s (W3) | W1, **and the game UI off Babylon's GUI (E1, step d1)** | d1 | the UI layer painted on the page, drawn by the core in the worker |
+| The page side wired as the only planner, a game's writers into the page-side store (W2) | every content kind of the game drawn by the core (d4) | d4 | a game |
+| The test matrix (W6′) and the stage gate on Night City (W7′) | W2 | d4 | the exported game |
+
+What this does not change: no player runs the worker build before d4. The machinery built early is tested every
+step on the core's test frames (so it does not rot while (d) changes the core's frame), and the pacing gate is met on
+the synthetic load before d4; on a game it is met only at (w)'s exit.
+
+*Is there an earlier landing that ships?* Only one: a game whose every content kind, material and pass the core
+already draws could run core-only, and so in the worker, before d4 (owner decision OD-8 (b)). The packages a game
+needs land at different steps: a 3D lit game needs d4's lighting and material packages (D4, D9″, D13), so it gains
+nothing over d4; a 2D game (sprites, tilemaps, 2D lights, post, UI: D16, D11a, E1) could qualify once those are built,
+which the plan does beside (d) on the core's test frames, so mid-d4 at the earliest. It costs a load-time choice of
+renderer per World, two full paths to test, and a switch a player can notice; both authors recommend against it (OD-8,
+OE-8). **Owner's words honoured:** "as early as what they depend on allow" is met for the
+machinery (from c2) and for the pacing gate on synthetic load (from c2); for shipping, the dependency is real and
+ends at d4.
 
 *The editor stays a page build.* Its scene view, picking, gizmos and previews read and draw on the page every frame
 (previews are surfaces of the same core, §2.5); the worker build is the exported game's (an owner decision, the
@@ -957,7 +1071,9 @@ gate**: under a GPU load longer than the refresh period, a paced build spends at
 than twice the median interval, and its p99 interval is within 5 % of the median.
 - *Where pacing lands:* with the worker, in stage (w) (§4, §11): pacing as designed is the worker waiting on
   `onSubmittedWorkDone`, and the worker cannot come before Babylon leaves the game frame. That is as early as its
-  dependencies allow.
+  dependencies allow. *(Second pass:)* that is where it **ships**. The policy is built with the worker's host from c2
+  on and meets the gate on the proof's synthetic load there, on a frame the core draws alone (§4, "What can be built
+  before Babylon leaves"); what waits for d4 is meeting it on a game.
 - *Where the gate is checked:* at stage (w)'s exit, on the exported game (the built player, not the spike), under Tauri
   and in Edge, on LudumVitae: under the proof's synthetic GPU load of 1.5 refresh periods, and on Night City at a tier
   whose GPU time is longer than the refresh period of the display used. Tearing and how the two modes look are judged by
@@ -1119,7 +1235,8 @@ protocol, by T1. Both transports are tested (R11).
 | Staging write after `plan` | dev assert: log non-empty after `afterPlan` | named feature reported; the write lands next frame | a one-frame lag | `lateWrites` |
 | Babylon thin-instance array detached (stage b) | dev check of each batch's buffer against `memory.buffer` | re-pointed in `acquire()` (section 4, rule 7) | nothing | `viewsDetached` |
 | A group cannot be the core's this frame, whole or in part (revised 2026-12, ADR 0831) | the host's decision before the seam (not planned, refused, a list cut short, a pipeline, a mesh's bytes or a texture not ready, a decision changed late for some layers or faces: R59's rule generalised) | the passes, layers or faces concerned go in the seam's `leave` mask; Babylon draws them whole, clears on, after the hand-over out; with every pass left, no seam runs | nothing | `groupPassesLeft` (diagnostics) |
-| The core's group call fails after it drew some passes (device error inside the seam) | the call's status | the passes it reported done stay; the rest are left to Babylon this frame, which draws them whole; the core's group is off on this device until a new device (as the proof's seam 1, `coreCascades.ts` `after`) | at most one frame lacking the core's movers' shadows, as the proof | `groupFailures` (diagnostics) |
+| ~~The core's group call fails after it drew some passes (device error inside the seam)~~ *(second pass)* The core cannot encode some of the group's chains (a pipeline, mesh or texture found missing at the call, after the host wrote `leave`) | the call's status (`STATUS_PARTIAL`, `STATUS_NOT_READY`) and the `done` bitset, decided before the core encodes anything (§3.2 rule 5) | chains not done are drawn whole by Babylon after the hand-over out, clears on; a cached chain not done is Babylon's with its own cache path | nothing | `group_passes_left_last_frame` (diagnostics) |
+| The GPU rejects the group's command buffer, or the device is lost during it (second pass) | asynchronous: `onuncapturederror` or `device.lost`, a frame or more later; never through the call's status (a command buffer with a validation error runs none of its commands) | on a validation error the group is off on this device and every cache redraws from a cleared layer (as the proof's seam 1, `coreCascades.ts` `after`); a lost device takes §3.4's path for both renderers, since they share it | the frames between the failure and its report draw with the group's targets as they were (last frame's shadow maps and G-buffer): a wrong picture for about a frame, then Babylon's | `group_failures_total`, `gpuErrors`; `deviceLosses` |
 
 ## 10. Observability, platforms, extension points
 
@@ -1131,7 +1248,11 @@ stat like `drawListsMs`; it reads 0 once no frame is hybrid and can go then. It 
 so the design adds a diagnostics count, not a public field: contract CR-A12.)* Candidates after it, each with a record at the stage that adds
 it: `coreMs` (the core's own time), `pageRenderMs` (TS render work), `workerMs`, `pipelinesCompiling`,
 `pipelinesFailed`, `resultsDropped`, and `Graphics.deviceState` with its event. Until then they are `diagnostics()`
-fields. Every GPU object gets a label `<pass>/<feature>/<asset-or-view>` (R24), so browser GPU tools, PIX and RenderDoc
+fields. *(Second pass, review RR-E9:)* the architecture needs one of them early: from C1 the core owns the device and
+its loss path, so a game must be able to learn that no device returned (§9, "Device can't come back"); that is
+`Graphics.deviceState` at stage (c). The `FrameStats` candidates first mean something at (w) (`workerMs`,
+`pageRenderMs`). When each lands is the owner's (OE-10 in the merged list of `review-revision-architect.md`); the
+groups' own counts stay diagnostics (CR-A12). Every GPU object gets a label `<pass>/<feature>/<asset-or-view>` (R24), so browser GPU tools, PIX and RenderDoc
 read it (game developer review issue 4). Shader errors pass through the preprocessor's source map (generated line to source file, line, and
 the slot and plugin that supplied it), so an error names the KSL file, graph node or plugin file. The editor gets a
 "pass output" debug view: any named texture of the frame graph blitted to the scene view, as Unreal's `vis`. The core
@@ -1228,14 +1349,23 @@ and model-import mirroring follow ADR 0164. Colour targets are linear HDR until 
 
 ## 11. Stage order
 
+**"No row slower", as every gate below uses it** (revised 2026-12, ADR 0831; second pass, review RR-E4). On every
+sample and tier, against the step before: (1) renderer CPU p50 no higher; (2) GPU p50 no higher than +0.1 ms (the
+timer's spread) on a row where GPU p50 is within 1 ms of the page thread's busy time a frame (the harness's whole-thread measure, task P6) or above it, because there a GPU
+rise costs frame rate (the step's own hand-over allowance in (c) applies only on the other rows); (3) on a row with
+dynamic resolution on (ADR 0780), the median drawn scale no lower, because there a GPU rise shows as a smaller picture,
+not a slower frame. A step that fails any of the three on a row ships switched off on that row. The 1 ms margin is an
+estimate, set so a row near the bound is treated as bound. Which rows are GPU-bound is read in each gate run, not
+assumed: check 1's High reading had GPU p50 14.0 ms (`check1-final-ab`), below that row's renderer CPU.
+
 | Stage | Moves | Entry gate | Exit gate |
 |---|---|---|---|
 | Proof | P1, P2, P3 (section 8) | owner's acceptance of ADR 0827 | the three results; owner decides on the rest (owner list 1). *(Revised 2026-12, ADR 0831: done; the owner said go)* |
 | (a) Plugin interface | the 11 features holding `Scene` and the 18 plugin files importing `render/babylon` (`babylon-surface.md` §3) move to the engine interface; may start during the proof | none beyond the proof's start | no plugin imports `render/babylon` (a guard test); interleaved bench within noise; e2e green |
-| (b) Render scene and extraction in Rust | **meshes, shadow casters and light lists, for steady thin batches** (R17), through the staging store and `rc-extract`, feeding today's draw path, with LOD selection; `vis` linked in; Babylon's thin-instance buffers re-pointed after growth (section 4); ADR 0738 superseded. The editor's per-object path and the other content kinds (skinned, crowds, probes, decals, sprites) keep Babylon objects until (d). The parity list for `meshes.ts` and `meshBatches.ts` is 8 days (R21). *(Revised 2026-12, ADR 0831:)* less the local lights' caster lists, which land with the group that draws them (c1); plus the worker's frame-independent parts W4 and W5 (§4); the main view's lists feed Babylon's buffers by default only on rows where that measures faster (§11.2) | P1 passed (the proof: done, ADR 0831) | section 11.1's (b) column on every row; `cargo test` oracle green natively. *(Revised 2026-12, ADR 0831:)* the picture rule as decided (each view's change median over the loads no higher than the baseline's largest value against itself over those loads, in mean difference and in the share of pixels over 8 levels; ADR 0827's 13 % bound unchanged); **no row slower than today**; GPU time no higher (+0.1; (b) adds no hand-over); `coreSeamMs` no higher than the proof's on rows that draw the proof's cascades, 0 elsewhere; extraction alone measured on Night City Low (§11.2); the packet round-trip oracle green |
-| (c) First passes in Babylon's frame | ~~the geometry pass and depth prepass, the VSM raster (buffer export checked first, section 3.2), beside the cascades the proof moved; at seams; the core owns the device~~ *(revised 2026-12, ADR 0831)* **the depth group G1** at one seam (§3.2): **step c1**, the shadow maps (the cascades at one seam with the core owning their cache; each local light's plain map, with its caster lists extracted in the core); **step c2**, the first camera's geometry pass joins (the frame's depth prepass, ADR 0743), for batches whose surface the core composes, which brings the geometry-output half of the surface template and a material surface table forward from (d) (§11.2). The core owns the device. The VSM raster moves to (d), step d3. The buffer export is checked here, for (d) | (b) done | the picture rule as decided, per step; **no row slower than (b)**: a step that measures slower on a row ships switched off on that row; `passMs` of each moved pass no higher (+0.1); **one seam a frame** (the diagnostics count) and `coreSeamMs` p50 no higher than one seam's measured cost (0.53 ms); GPU time: c1 no higher than the proof's cascade arm on the same row, c2 at most one hand-over (0.3 ms, est.) above c1 plus no more than the passes it moves; section 11.1's (c) columns; the buffer export answered; `crossOriginIsolated` read in the product's configuration (W6) |
-| (d) Frame graph, materials, lights, effects, content | the core hosts the graph and presents; the PBR port and slot layer; **the material library** (`materialLibrary.ts` 467 lines, `materialResolution.ts` 485; R21) as a named package; lights and shadows; post; each content kind; the raw-GPU kernels as data-declared passes (R20); what Babylon supplied besides drawing as core compute passes (HDR and EXR decode, cube conversion, environment prefiltering, mip generation; ADR 0827 item 6); Babylon guest for what is left; deferred if the owner chooses it. *(Revised 2026-12, ADR 0831:)* in four steps by frame region, Babylon's work always one contiguous slot (§3.2): **d1** the core hosts and presents, and takes the tail, G4 (post, finish, and the game UI on host textures: E1 moves here from (e)); **d2** the content kinds that cast or write the G-buffer, so G1 has no Babylon leftovers; **d3** G2, the lighting inputs, joins G1 (the kernels as passes, the VSM raster, the buffer export or the raw-bindings backend); **d4** G3, colour: the material port and the remaining content, until Babylon's slot is empty | (c) done; slot contract published | the per-row budgets of section 5.1 on both samples and every tier, with p99 stated; a capture per material type and tier within noise. *(Revised 2026-12, ADR 0831:)* per step: at most one hand-over each way in a game frame; the picture rule as decided; no row slower than the step before. At d4's end: Babylon records nothing in a game frame |
-| **(w) The worker and pacing** *(new, 2026-12, ADR 0831)* | the core in a worker on an `OffscreenCanvas` for exported games; the page-side module the page's only planner; T2 packets (T1 where the owner chooses it); host textures (UI canvas) as transferred bitmaps; pacing by GPU completion, two frames in flight (§4, §7.4) | (d) done (Babylon draws nothing in a game frame) | check 3's three lines in the exported game: at most one frame of added latency, a T2 packet of 10,000 changed rows at most 0.3 ms p50, `crossOriginIsolated` where T1 is used; **the pacing gate**: under a GPU load longer than the refresh period, at most 1 % of the time in frames longer than twice the median interval, and p99 within 5 % of the median; page thread at most 10 ms on 60 fps tiers and 12 ms on Ultra (§5.1); the renderer CPU budgets of §5.1 still met |
+| (b) Render scene and extraction in Rust | **meshes, shadow casters and light lists, for steady thin batches** (R17), through the staging store and `rc-extract`, feeding today's draw path, with LOD selection; `vis` linked in; Babylon's thin-instance buffers re-pointed after growth (section 4); ADR 0738 superseded. The editor's per-object path and the other content kinds (skinned, crowds, probes, decals, sprites) keep Babylon objects until (d). The parity list for `meshes.ts` and `meshBatches.ts` is 8 days (R21). *(Revised 2026-12, ADR 0831:)* less the local lights' caster lists, which land with the group that draws them (c1); plus the worker's frame-independent parts W4 and W5 (§4); the main view's lists feed Babylon's buffers by default only on rows where that measures faster (§11.2). *(Second pass:)* plus the import slot release and the host's slot table (layout revision 6; RR-E8: (b)'s Low column runs the proof's cascades, and a game that streams materials fills the backend's fixed 4,096 slots, `backend.rs:47`) and the device-sharing check (§4; RR-E7) | P1 passed (the proof: done, ADR 0831) | section 11.1's (b) column on every row; `cargo test` oracle green natively. *(Revised 2026-12, ADR 0831:)* the picture rule as decided (each view's change median over the loads no higher than the baseline's largest value against itself over those loads, in mean difference and in the share of pixels over 8 levels; ADR 0827's 13 % bound unchanged); **no row slower than today**; GPU time no higher (+0.1; (b) adds no hand-over); `coreSeamMs` no higher than the proof's on rows that draw the proof's cascades, 0 elsewhere; extraction alone measured on Night City Low (§11.2); the packet round-trip oracle green |
+| (c) First passes in Babylon's frame | ~~the geometry pass and depth prepass, the VSM raster (buffer export checked first, section 3.2), beside the cascades the proof moved; at seams; the core owns the device~~ *(revised 2026-12, ADR 0831)* **the depth group G1** at one seam (§3.2): **step c1**, the shadow maps (the cascades at one seam with the core owning their cache; each local light's plain map, with its caster lists extracted in the core); **step c2**, the first camera's geometry pass joins (the frame's depth prepass, ADR 0743), for batches whose surface the core composes, which brings the geometry-output half of the surface template and a material surface table forward from (d) (§11.2). The core owns the device. The VSM raster moves to (d), step d3. The buffer export is checked here, for (d) | (b) done | the picture rule as decided, per step; **no row slower than (b)**: a step that measures slower on a row ships switched off on that row; `passMs` of each moved pass no higher (+0.1); **one seam a frame** (the diagnostics count) and `coreSeamMs` p50 no higher than one seam's measured cost (0.53 ms) *(second pass, CR-E4: taken net of the core's own call, which the host times around `execute_group`; the call is the moved work and is charged in §11.1's table)*; c2 also: the depth test of §3.2 rule 7 passed on every held batch kind, one visibility answer (rule 8) and mirrored instances drawn alike (rule 9); GPU time: c1 no higher than the proof's cascade arm on the same row, c2 at most one hand-over (0.3 ms, est.) above c1 plus no more than the passes it moves; section 11.1's (c) columns; the buffer export answered; `crossOriginIsolated` read in the product's configuration (W6) |
+| (d) Frame graph, materials, lights, effects, content | the core hosts the graph and presents; the PBR port and slot layer; **the material library** (`materialLibrary.ts` 467 lines, `materialResolution.ts` 485; R21) as a named package; lights and shadows; post; each content kind; the raw-GPU kernels as data-declared passes (R20); what Babylon supplied besides drawing as core compute passes (HDR and EXR decode, cube conversion, environment prefiltering, mip generation; ADR 0827 item 6); Babylon guest for what is left; deferred if the owner chooses it. *(Revised 2026-12, ADR 0831:)* in four steps by frame region, Babylon's work always one contiguous slot (§3.2): **d1** the core hosts and presents, and takes the tail, G4 (post, finish, and the game UI on host textures: E1 moves here from (e)), for every camera (§3.2 rule 6), with Babylon's cache path kept as the fallback for a cached layer it still holds stills in (§3.2 rule 3); **d2** the content kinds that cast or write the G-buffer, so G1 has no Babylon leftovers; **d3** G2, the lighting inputs, joins G1 (the kernels as passes, the VSM raster, the buffer export or the raw-bindings backend); **d4** G3, colour: the material port and the remaining content, until Babylon's slot is empty | (c) done; slot contract published | the per-row budgets of section 5.1 on both samples and every tier, with p99 stated; a capture per material type and tier within noise. *(Revised 2026-12, ADR 0831:)* per step: at most one hand-over each way in a game frame; the picture rule as decided; no row slower than the step before. At d4's end: Babylon records nothing in a game frame |
+| **(w) The worker and pacing** *(new, 2026-12, ADR 0831)* | the core in a worker on an `OffscreenCanvas` for exported games; the page-side module the page's only planner; T2 packets (T1 where the owner chooses it); host textures (UI canvas) as transferred bitmaps; pacing by GPU completion, two frames in flight (§4, §7.4) | *(second pass)* **built** from c2 beside (d), on the core's own test frames, the pacing gate met there on the synthetic load (§4, "What can be built before Babylon leaves"); **ships** when (d) is done (Babylon draws nothing in a game frame) | check 3's three lines in the exported game: at most one frame of added latency, a T2 packet of 10,000 changed rows at most 0.3 ms p50, `crossOriginIsolated` where T1 is used; **the pacing gate**: under a GPU load longer than the refresh period, at most 1 % of the time in frames longer than twice the median interval, and p99 within 5 % of the median; page thread at most 10 ms on 60 fps tiers and 12 ms on Ultra (§5.1); the renderer CPU budgets of §5.1 still met |
 | (e) UI, editor, tests, removal | UI on host textures; picking through `rc-query`; previews and thumbnails as surfaces (Babylon's second engine goes, R9); the recording device replaces NullEngine in 177 tests; Babylon, its patch and the 116 `_device` reaches go, except the WebGL2 player until item 9's record. *(Revised 2026-12, ADR 0831:)* less the game UI (moved to d1); the editor's overlay, gizmos and previews remain | (d) passed; (w) may run beside it | no `@babylonjs` import on the WebGPU path; load time and shader edit to picture no slower than today |
 
 ### 11.1 What each stage removes, what remains, and the renderer CPU expected (R18; the single source)
@@ -1265,7 +1395,7 @@ the colour pass, the transparent queues and the decals, so its adapter stays unt
 | Proof, seam (P2), *measured* | Babylon's per-pass and per-draw work, and its bridging, for the thin-batch casters in the main light's cascades | everything else of Babylon; Babylon's leftovers in the cascades | 1 or 2 / 0 (High draws virtual shadow maps) |
 | (b) | adds light lists (clustered culling, many-lights feed) and LOD selection, for steady thin batches; the main view's lists feed Babylon only on rows where that measures faster | the editor's per-object path and the other content kinds keep Babylon objects; Babylon's per-object work for what it still holds; per-draw and per-pass work and bridging for every pass but the cascades; the adapter | 1 or 2 / 0 |
 | (c) step c1 | Babylon's per-draw and per-pass work for thin-batch casters in every plain shadow map (the cascades, as the proof, and each local light's map); the TS local caster lists (`localShadows.ts`); one of the proof's two seams | Babylon's leftovers in the maps; on virtual-shadow tiers nothing moves | 1 / 0 |
-| (c) step c2 | Babylon's per-draw work for the first camera's geometry pass, for the batches whose surface the core composes | Babylon's geometry task for its leftovers (its per-pass cost stays); Babylon's per-object walk; the colour, transparent, planar and post passes; the main view's adapter | 1 / 1 |
+| (c) step c2 | Babylon's per-draw work for the first camera's geometry pass, for the batches whose surface the core composes | Babylon's geometry task for its leftovers (its per-pass cost stays); Babylon's per-object walk; the colour, transparent, planar and post passes; the main view's adapter, *(second pass)* now on every row where c2 ships on, Night City Low included, because one visibility answer feeds both renderers (§3.2 rule 8) | 1 / 1 |
 | (d) d1 to d4 | d1: the bloom chain's 11 passes and the rest of the post chain (§7.7), the finish, Babylon's GUI draw (the UI is painted on the page into a host texture); d2: Babylon's leftovers in the depth group; d3: the kernels' dispatch logic on the page; d4: the rest of Babylon (per-object, per-draw and per-pass work, its device work replaced by the core's at half, section 7.1), the bridging files, the adapter and the adapter logic in section 7.1's "core" rows | at the end: the WebGPU call per draw (the floor), the core's own per-draw cost, the TS writer's `Synced` comparison, plan-dependent features, UI, the host | 1 each way through d4 (Babylon's slot); 0 at its end |
 | (w) | from the page thread: the core's frame, encode and submit move to the worker (section 7.1's worker figures) | the writer, the features, UI, the host, the page-side planner and the packet | 0 |
 | (e) | the GUI and editor per-object paths, the preview engine | renderer CPU on the samples as at (d) | 0 |
@@ -1280,12 +1410,19 @@ row, which is why no band's upper end is above the column before it).
 
 | Sample, tier | Today | Proof, as measured | (b) | (c) step c1 | (c) step c2 | End of (d) |
 |---|---:|---:|---:|---:|---:|---:|
-| Night City, Low | 19.8 | **17.1** (16.9–17.3) *measured*: the cascades | 16.9 (16.7–17.2) | 16.6 (16.2–17.1) | 14.1 (11.6–16.3) | 7.3 (6.5–7.7) |
-| Night City, High | 18.3 | **17.2** (17.1–17.3) *measured*: extraction and the caster feed | 16.9 (16.8–17.0) | 16.9 (16.8–17.0) | 16.2 (15.2–17.0) | 8.9 (8.0–9.4) |
-| Night City, Ultra | 21.2 | 19.9 est. (calibrated on High) | 19.5 | 19.5 | 18.8 (17.9–19.5) | 10.4 (9.3–11.0) |
+| Night City, Low | 19.8 | **17.1** (16.9–17.3) *measured*: the cascades | 16.9 (16.7–17.2) | 16.6 (16.2–17.1) | 14.5 (11.9–16.9) | 7.3 (6.5–7.7) |
+| Night City, High | 18.3 | **17.2** (17.1–17.3) *measured*: extraction and the caster feed | 16.9 (16.8–17.0) | 16.9 (16.8–17.0) | 16.1 (15.1–17.0) | 8.9 (8.0–9.4) |
+| Night City, Ultra | 21.2 | 19.9 est. (calibrated on High) | 19.5 | 19.5 | 18.7 (17.8–19.5) | 10.4 (9.3–11.0) |
 | Tech demo, Low | 8.4 | 7.9 (model; unmeasured) | 7.9 | 7.7 (7.6–7.9) | 7.7 (7.2–7.9) | 3.8 (3.5–3.9) |
 | Tech demo, High | 14.7 | 14.5 (model; unmeasured) | 14.4 | 14.4 | 14.4 (14.0–14.4) | 7.4 (6.8–7.7) |
 | Tech demo, Ultra | 17.2 | 17.1 (model; unmeasured) | 17.0 | 17.0 | 17.0 (16.6–17.0) | 8.5 (7.8–8.9) |
+
+*How the bands combine* (second pass, review RR-E13 (a)). A step's band is the column before's band ends combined
+with the step's own: its lower end is the earlier lower end less the step's best saving, its upper end the earlier upper
+end less the step's worst (capped at the column before by the ship-off rule). So a column's band is wider than the
+uncertainty of its own step; each step's own range is the one given in its arithmetic below. The c2 column was
+recomputed in the second pass: Night City High and Ultra no longer charge the core's encode beside a new seam whose
+measured cost already holds it (RR-E13 (b)), and Night City Low pays the main view's adapter from c2 (§3.2 rule 8).
 
 **Seams a game frame and the GPU time each hybrid stage adds** (Night City; GPU p50, change against today):
 
@@ -1319,9 +1456,12 @@ amount).
   holds the thin batches whose surface it composes: est. 50 to 80 %, central 65 %: 50 to 128 draws, central 85.
   Removed from Babylon: 85 × 16.3 µs = 1.39 ms (band 50 × 10.2 = 0.51 to 128 × 16.3 = 2.09). Added: preparing the core's
   frame for the pass, est. 0.1 to 0.3 (the main view is already planned in the core since (b) on this row; the pass and
-  material rows are new); the core's encode at about 1 µs a draw (§7.1's 0.5 µs core per-draw cost and the 0.55 µs
-  WebGPU call), 0.05 to 0.13; **a new seam**, 0.26 to 0.53 measured. Net 1.39 − 0.2 − 0.09 − 0.40 = 0.70 (band −0.37 to
-  1.60): **16.2**, best 15.2; at the worst it is slower than (b) and ships off on this row (17.0).
+  material rows are new); **a new seam**, 0.26 to 0.53 measured. ~~the core's encode at about 1 µs a draw, 0.05 to
+  0.13~~ *(second pass, RR-E13 (b))*: the seam's measured cost already holds the core's encode and submit of the
+  cascades' 147.5 draws a frame (`coreSeamMs` times the call, `proof.md` §3), more than the 50 to 128 this pass encodes,
+  so the encode is not charged again; a geometry draw binds more than a depth draw, so the seam's upper end (0.53) is
+  taken as covering it (est.). Net 1.39 − 0.2 − 0.40 = 0.79 (band 0.51 − 0.3 − 0.53 = −0.32 to 2.09 − 0.1 − 0.26 =
+  1.73): **16.1**, best 15.1; at the worst it is slower than (b) and ships off on this row (17.0).
 
 *Night City Low* (cascades and plain local maps):
 - *Proof, measured:* the cascades, −2.90 (`check2-low-final`) and −2.53 (`check2-low-seamstat`, a later commit, the
@@ -1339,24 +1479,31 @@ amount).
   **16.6** (16.2–17.1).
 - *(c) c2:* the geometry pass, at most half of the frame's 1,739 Babylon draws less the 355 the cascades already took
   from Babylon (`check2-low-final`): est. 400 to 700, central 550; held 50 to 80 %: 200 to 560, central 360. Removed: 360
-  × 10.2 µs = 3.67 ms (2.04 to 5.71). Added: the main view planned in the core, new on this row since its lists stay
-  TypeScript's, est. 0.5 to 1.0 (the cascades' own core frame read +1.08 on this row); encode 0.21 to 0.59; no new seam
-  (it joins c1's). Net 3.67 − 0.75 − 0.38 = 2.54 (0.83 to 4.62): **14.1** (11.6–16.3). Night City Low gains most because
+  × 10.2 µs = 3.67 ms (2.04 to 5.71). Added: ~~the main view planned in the core, new on this row since its lists stay
+  TypeScript's, est. 0.5 to 1.0~~ *(second pass, §3.2 rule 8)* the main view's lists from the core for both the
+  geometry and the colour pass, replacing TypeScript's: that is extraction in place on this row, inferred at about
+  1.2 ms dearer than TypeScript's lists (above), taken as 0.8 to 1.6 (est.: ±0.4, the spread between the cascades' two
+  readings, −2.90 and −2.53, and the −1.66 reading's deviation of 0.38); encode 0.21 to 0.59, charged because no new
+  seam's measured cost holds it (it joins c1's). Net 3.67 − 1.2 − 0.38 = 2.09 (2.04 − 1.6 − 0.21 = 0.23 to 5.71 − 0.8 −
+  0.59 = 4.32): **14.5** (11.9–16.9). If the (b) gate run measures extraction alone on Low cheaper than inferred, this
+  column rises toward the first pass's 14.1. Night City Low gains most because
   it draws most: its average draw costs 18.3 ms ÷ 1,739 = 10.5 µs of `passesMs` (`check2-low-final`, off side), the
   same as the cascades' measured 10.2.
 
 *Night City Ultra* (virtual shadow maps, as High; not measured by the proof): the model's in-place saving (1.50 ms)
 scaled by High's measured-over-modelled ratio (1.10 ÷ 1.22): 1.35, so **19.9**; (b) light lists (0.46 + 0.13 + 4 % of
 4.37 = 0.77 profile ms) × 0.5 × 0.883 = 0.34: **19.5**; c1 nothing; c2 High's net carried (it draws about as many as High:
-232 against 225 in `proof-data/wave0/summary.json`): **18.8** (17.9–19.5).
+232 against 225 in `proof-data/wave0/summary.json`): ~~18.8 (17.9–19.5)~~ **18.7** (17.8–19.5; second pass, as High).
 
 *The tech demo* (not measured by the proof; few draws: 97 to 118, §7.1). Its proof column is the model's: in place
 14.5 and 17.1 on High and Ultra (virtual shadow maps); on Low the model has extraction in place slower (8.5), so under
 the rule only the cascades' modelled share (0.5) applies: 7.9. (b) adds light lists (0.03 to 0.08). c1 on Low: one seam
 fewer (0.13) and the local lists (`localShadows.ts` 0.20 × 0.790 × 0.5 = 0.08, less 0.05 of rows): 0.16, so 7.7. **c2 does
 not pay here:** est. 40 to 60 geometry draws, 20 to 48 held, removes 0.20 to 0.78 ms (central 0.44); on High and Ultra a
-new seam (0.26 to 0.53) and the pass's preparation (0.1 to 0.3) cost more at the centre (net −0.19, band −0.65 to +0.37);
-on Low the main view's new planning (est. 0.3 to 0.6) does (net −0.04, band −0.42 to +0.43). So on the tech demo c2 is
+new seam (0.26 to 0.53) and the pass's preparation (0.1 to 0.3) cost more at the centre (net −0.16, band −0.63 to +0.42,
+second pass: the encode is inside the seam's figure); on Low the main view's lists from the core for both passes (est.
+0.3 to 1.2: the model put extraction in place on this row 0.1 ms dearer, and the model was about 1.7 ms optimistic on
+Night City Low, so the band is wide) and the encode (0.02 to 0.05) do (net −0.34, band −1.02 to +0.43; second pass). So on the tech demo c2 is
 expected to ship switched off, and the column shows c1's figure with the band of a measured win. A scene with few draws
 cannot pay for a hand-over with the draws it moves; Night City can.
 
@@ -1422,7 +1569,10 @@ share of the pool.
    about 1.1 ms saved on Night City High, mostly from the virtual shadow maps' caster table (2.05 → 0.56 ms) that only
    virtual-shadow tiers have; on Night City Low the same switches cost about 1.2 ms (inferred, §11.1). The core needs
    the main view's lists for its own geometry pass from c2 on whichever way Babylon's buffers are fed. The (b) gate
-   run measures extraction alone on Low to close the inference.
+   run measures extraction alone on Low to close the inference. *(Second pass, review RR-E2:)* the per-row default
+   holds until c2. From c2, on a row where the geometry pass ships on, Babylon's colour pass must draw from the same
+   lists as the core's geometry pass (§3.2 rule 8), so the core's lists feed Babylon there whatever the default was;
+   on Night City Low that brings the adapter's cost with c2 (§11.1). On a row where c2 ships off, the default stands.
 3. *The VSM raster leaves (c) for (d), step d3, with the kernels* (D8b). It is not adjacent to the depth group (rows 5
    to 9 of §3.2 lie between, and the many-lights pass requests its local pages); its page table, pool and mask are
    buffers Babylon's lit materials read, so it needs the buffer export; and it removes no Babylon per-pass work, because
@@ -1439,7 +1589,14 @@ share of the pool.
 6. *(d) is ordered by frame region, d1 to d4* (§3.2), so a game frame keeps one Babylon slot, and **E1 (the game UI on
    host textures) moves from (e) into d1**, because Babylon's GUI drawing after the finish would be a second slot, and
    because the worker needs the UI off Babylon.
-7. *The worker and pacing become stage (w), right after (d)*, with W4 and W5 built in (b) (§4).
+7. *The worker and pacing become stage (w), right after (d)*, with W4 and W5 built in (b) (§4). *(Second pass,
+   review RR-E6:)* (w) is where they ship; the worker's host, restart, export, input forwarding and pacing policy are
+   built from c2 beside (d) on the core's own test frames, the pacing gate met there on the synthetic load (§4).
+8. *(Second pass, review RR-E8 and RR-E7.)* **The import slot release moves from c1 into (b)** (layout revision 6),
+   because (b)'s Night City Low runs the proof's cascades and a streaming game fills the backend's fixed slot list; **the
+   check that a `GPUDevice` cannot cross threads moves from (w) into (b)**, because the groups plan rests on it.
+9. *(Second pass, review RR-E3.)* **Every camera's chain ends in G4 from d1** (§3.2 rule 6): split-screen and
+   picture-in-picture frames keep one Babylon slot.
 
 **Rejected.**
 - *One pass at a time* (ADR 0827's original (c)): each pass would pay a hand-over until the last moved (ADR 0831).
@@ -1471,11 +1628,26 @@ share of the pool.
 - **Not reviewed in the proof:** the Rust side, device loss, clusters and static blocks through the core (`proof.md`
   §6). Device loss is C1's; clusters and static blocks are leftovers of G1 until d2.
 - **The texture import slot release call.** The core has none (a freed slot keeps its handle until reused); G1 imports
-  many more textures (local maps, the G-buffer, surface textures), so the call (CR-A9) is needed in c1.
+  many more textures (local maps, the G-buffer, surface textures), so the call (CR-A9) is needed in c1. *(Second pass:)*
+  needed in (b), with the host's slot table (§11.2 item 8; `api-and-models.md` §4.5 revision 6).
 - **Draws by pass.** Nobody has counted Babylon's draws per pass; every c2 figure rests on an estimate of them (§11.1).
   c2's first measurement (CR-A13).
 - **Extraction alone on Night City Low.** Inferred at about +1.2 ms from two readings; the (b) gate run measures it.
 - **Whether a hand-over with almost nothing before it costs GPU time** (§3.2): c1's first measurement.
+- *(Second pass.)* **Whether the core's depth matches Babylon's bit for bit** (§3.2 rule 7). The engine relies on it
+  between two Babylon programs today; whether a hand-written WGSL program with the same expression and `@invariant`
+  matches Babylon's generated one through Tint and the D3D12 compiler is unmeasured. The test is C29; the fallback
+  ladder means only a failure of the depth bias as well stops c2.
+- *(Second pass.)* **Whether a `GPUDevice` or `GPUTexture` can be posted to a worker** on Edge 159 and WebView2:
+  believed not (a `GPUDevice` is neither serializable nor transferable in shipped WebGPU, as far as either author
+  knows); B22 confirms it in (b).
+- *(Second pass.)* **Which rows are GPU-bound**, and so where a step's hand-over can ship on: read in each gate run
+  (§11, "No row slower"). Check 1's High reading had GPU p50 below the row's renderer CPU.
+- *(Second pass.)* **How many games draw more than one camera in a game frame** (§3.2 rule 6): not counted; d1 covers
+  them either way.
+- *(Second pass.)* **How often a cached layer with Babylon still casters is redrawn between d1 and d2** (§3.2 rule 3's
+  fallback): each such frame loses the core's saving on that layer; d1's gate run reads it from
+  `group_passes_left_last_frame`.
 - **The instanced casters' box defect** (the handoff's first engine ticket: the cascaded shadow fit reads a box refreshed
   only when the buffer grows). It changes what the cascade fit sees and lands before c1.
 - **Android:** WebGPU on an `OffscreenCanvas` in a worker on Android WebView is unverified; Android keeps the page build
