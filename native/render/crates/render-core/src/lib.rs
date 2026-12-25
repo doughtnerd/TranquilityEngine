@@ -29,7 +29,7 @@
 //! | 6 | [`lights`] | each view's lights, the cluster grid, fog volumes and probes (with `frame_flags::LIGHTS`) | B9 |
 //! | 7 | [`casters`] | caster rows and the list of the ones that moved; the local lights' face lists (with `LOCAL_CASTERS`) | P4c, C18 |
 //! | 8 | [`skin`] | the skinning palettes, copied once a frame (stub until B8) | B8 |
-//! | 9 | [`gpu`] | the GPU context, the frame's GPU-side state (stub until C3) | C3 |
+//! | 9 | [`gpu`] | the GPU context: buffer and texture pools, the bind-group cache, labels (R24) | C3 |
 //! | 10 | [`pipeline`] | the pipeline manager (stub until C4a) | C4a |
 //! | 11 | [`passes`] | what the core draws (the main light's cascades), and drawing it | P7b |
 //!
