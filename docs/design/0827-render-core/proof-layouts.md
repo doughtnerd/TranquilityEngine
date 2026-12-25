@@ -19,6 +19,11 @@ needs, so task P2 transcribes it into `render-abi` and no later task designs a l
   **(rev 3)**. It only **adds** (listed in section 9, item 23): one column after the cascade view's last, one field
   after the summary's last, flag bits above the ones there were, a flag set, constants, and the GPU-side structs of
   section 6, so every offset and every bit of revision 2 is where it was. `ABI_VERSION` is `0xb127c2e8`.
+- **Revision 4** (2026-12-24, task P5d) is made: places it changed are marked **(rev 4)**. It only **adds** (section
+  9, item 26): two columns after the instance streams' last and two constants. `ABI_VERSION` was `0x4be2b1e0`.
+- **Revision 5** (2026-12-25, task P7e; ruling R58, narrowed by R59) is made: places it changed are marked **(rev
+  5)**. It only **adds** one batch flag bit (section 9, item 27). `ABI_VERSION` is `0x08612d4d`. Ruling R59's
+  argument to `execute_seam` (item 28) is an export's signature, which the hash does not cover.
 - **Unused in the proof** means declared, zero, and not read: it holds the column's place for stage (b).
 - Types: `u8 u16 u32 u64 f32 f64`. A handle is a `u32` (22-bit index, 10-bit generation; 0 is null). Matrices are 16
   `f32`, column-major, translation at `[12..14]`, left-handed, +Y up, +Z forward, relative to the render origin.
@@ -142,6 +147,11 @@ is how the batch feed (P5) makes the Babylon batch for a range's `batch` the fir
 `fade_batch`: its instances carry `inst_fade`) and `lightmap` from the key; `gpu_culled`: the batch's material is not
 in the blended queue, so a pass that culls on the GPU takes its unseen instances too (3.2); `impostor` (**added**, bit
 8): the batch draws a model's impostor card; `clustered` (bit 6) stays unused: the clusters are not batches.
+
+**(rev 5) `host_casts`** (**added**, bit 9; rulings R58 and R59). The cascade feed sets it on a batch that Babylon's
+shadow task has kept drawing for 30 frames in a row (the task's caster count for it is not the core's), and clears
+it as soon as the counts agree. A cascade pass (kind 2) lists none of such a batch's instances; the casters pass
+still does. It is written before `plan`, like every other row.
 
 ### 2.3 Mesh (columns; id 3) and Submesh (columns; id 4)
 
@@ -351,6 +361,8 @@ column 0; `capacities.instances` rows.
 | `inst_fade` | f32 | only where the batch has `fade` |
 | `inst_st` | f32×4 | only where the batch has `lightmap` |
 | `inst_row` | u32 | the drawable's row: the caster feed's map, and picking |
+| `inst_from` | u32 | **(rev 4) added.** Written for a `changed` range only. The entry's index in last frame's range of the same pass row and batch row; bit 31 (`INST_WRITTEN`) set when its values may differ from the ones it had there; `0xFFFFFFFF` (`INST_NEW`) when last frame's range did not have it |
+| `inst_run` | u32 | **(rev 4) added.** Written where `inst_from` is. For an entry whose values are the ones it had: the index, in this range, one past the end of the run of such entries whose `inst_from` values follow one another (the adapter moves the run as one block); for any other entry: its own index plus one |
 
 **Order inside a range:** ascending `sort_id`, as today (`meshBatches.ts:241`). **Which instances:** a view pass takes
 a live, visible row whose `hidden` is 0 (or any value, without `seen_only`) and whose `levels` is not 255, at
@@ -699,3 +711,12 @@ one address a column of the table's `columns` (a row table's first two are `dirt
     `mesh_commit`, and two meshes allocated before either commit could not be told apart.
 25. **(rev 3) A status for "not yet"**: `STATUS_NOT_READY` (8) is not an error and writes no error record; it is
     how the host learns that it draws the cascades itself this frame (R49).
+26. **(rev 4) What revision 4 added:** the instance streams' columns `inst_from` and `inst_run` (3.2), after their
+    last, written by the core and read by the batch feed (P5d) and the casters' pass (P5g); the constants `INST_NEW`
+    (`0xFFFFFFFF`) and `INST_WRITTEN` (bit 31).
+27. **(rev 5) What revision 5 added:** the batch flag `host_casts` (bit 9; 2.2), written by TypeScript (the cascade
+    feed), read by the cascade passes' lists.
+28. **(R59) `execute_seam` takes a second argument**, `execute_seam(seam, leave)`: a mask of cascade layers (bit
+    `n` for layer `n`) whose passes the core neither clears nor draws at either seam of this frame, because the
+    host's late decision for that layer is not the one the feed wrote before `plan`; Babylon's task draws those
+    layers whole. The same mask goes to both seams. No row is written after `plan`.

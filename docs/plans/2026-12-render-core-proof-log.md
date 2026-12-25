@@ -1581,3 +1581,14 @@ these loads: the off side's CPU 22.1 ms on High against 20.8 in the earlier read
   saving (2.05 → 0.56 ms); with cascaded shadows there is no such table, the lists read 3.64 → 3.71 ms (the
   cascades' preparation and passes now sit in that time), and the passes give back 1.0 ms where `cascades` alone
   gives 1.8 (27 % of frames leave a cascade to Babylon; 494 draws against 460). Not broken down further.
+
+**Layouts document brought up to the code, 2026-12-25** (`proof-layouts.md`): revision 4 (`inst_from`,
+`inst_run`, §3.2 and §9 item 26), **revision 5** (the batch flag `host_casts`, bit 9: P7e added it and the
+boundary's hash changed with it, `ABI_VERSION 0x08612d4d`; the log's P7e entry did not call it a revision, and it
+is one), and `execute_seam(seam, leave)` (§9 item 28; an export's signature, outside the hash).
+
+**Launched 2026-12-25, morning** (from `1767de36b`): **P7g** (`proof/p7g-bounds`, Opus: the early fit reads this
+frame's caster bounds in an extraction frame); **P6c** (`proof/p6c-guard`, Sonnet: the harness fails a load whose
+core arm never ran the core, and refuses a scalar module built from other sources); **a review** (Opus, read
+only: where the proof's pieces meet, across the eight switch combinations).
+
