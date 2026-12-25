@@ -18,12 +18,24 @@
 //   w COLUMN ROW LANE BYTES                      a write: the scalar through the column's view, as its little-endian
 //                                                bytes in hex (a lane of a row's `lanes` scalars)
 //   end
+//
+// `records.vectors.txt` holds the same for the family's records (the ring's and the frame's, results records among
+// them), which the generated TypeScript lays out as `{ opcode, version, stride, fields: { name: { offset, type,
+// lanes } } }`:
+//   record NAME OPCODE VERSION STRIDE FIELDS     a record of the family, in opcode order
+//   field INDEX NAME OFFSET TYPE LANES           each field, in declaration order
+//   hash HASH                                    FNV-1a of the stride's bytes after the header (opcode and version, little
+//                                                endian) and the writes below
+//   w FIELD LANE BYTES                           a write through the field's scalar, as little-endian bytes in hex
+//   end
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import * as abi from "../../../../src/engine/render/core/abi.generated";
 import { SCALAR_BYTES, TABLES, columnOffsets, makeViews, type ScalarName, type TableShape } from "../../../../src/engine/render/core/abi.generated";
 import { Sequence, checkOrWrite, scalarValue } from "../harness";
 
 const OUT = fileURLToPath(new URL("./layout.vectors.txt", import.meta.url));
+const RECORDS_OUT = fileURLToPath(new URL("./records.vectors.txt", import.meta.url));
 
 /** The capacities each table is laid out at: empty, one row, a row either side of the alignment boundaries, round. */
 const CAPACITIES = [0, 1, 15, 17, 64, 65, 1000];
@@ -116,5 +128,62 @@ describe("the generated TypeScript layout (ADR 0827, task B13)", () => {
         before = after;
       }
     }
+  });
+
+  it("writes the records' vectors", () => {
+    interface RecordShape {
+      readonly opcode: number;
+      readonly version: number;
+      readonly stride: number;
+      readonly fields: Record<string, { offset: number; type: ScalarName; lanes: number }>;
+    }
+    const records = Object.entries(abi as Record<string, unknown>)
+      .filter(([, v]) => typeof v === "object" && v !== null && "opcode" in v && "stride" in v && "fields" in v)
+      .map(([name, v]) => [name, v as RecordShape] as const)
+      .sort((a, b) => a[1].opcode - b[1].opcode);
+    // the family's records, all of them: a record the generator leaves out is not held
+    expect(records.length).toBeGreaterThanOrEqual(18);
+    const out: string[] = [];
+    for (const [name, record] of records) {
+      const fields = Object.entries(record.fields);
+      out.push(`record ${name} ${record.opcode} ${record.version} ${record.stride} ${fields.length}`);
+      fields.forEach(([field, f], i) => out.push(`field ${i} ${field} ${f.offset} ${f.type} ${f.lanes}`));
+      const bytes = new Uint8Array(record.stride);
+      const data = new DataView(bytes.buffer);
+      data.setUint16(0, record.opcode, true);
+      data.setUint16(2, record.version, true);
+      const r = new Sequence(record.opcode);
+      const writes: string[] = [];
+      for (let w = 0; w < 12; w++) {
+        const i = r.below(fields.length);
+        const f = fields[i]![1];
+        const lane = r.below(f.lanes);
+        const size = SCALAR_BYTES[f.type];
+        const at = f.offset + lane * size;
+        const v = scalarValue(r, f.type);
+        switch (f.type) {
+          case "u8": data.setUint8(at, Number(v)); break;
+          case "i8": data.setInt8(at, Number(v)); break;
+          case "u16": data.setUint16(at, Number(v), true); break;
+          case "i16": data.setInt16(at, Number(v), true); break;
+          case "u32": data.setUint32(at, Number(v), true); break;
+          case "i32": data.setInt32(at, Number(v), true); break;
+          case "f32": data.setFloat32(at, Number(v), true); break;
+          case "f64": data.setFloat64(at, Number(v), true); break;
+          case "u64": data.setBigUint64(at, BigInt(v), true); break;
+        }
+        writes.push(`w ${i} ${lane} ${hex(bytes.subarray(at, at + size))}`);
+      }
+      out.push(`hash ${fnv(bytes).toString(16)}`, ...writes, "end");
+      // each field is inside the record, in order, aligned to its scalar
+      let end = 4;
+      for (const [field, f] of fields) {
+        expect(f.offset % SCALAR_BYTES[f.type], `${name}.${field}`).toBe(0);
+        expect(f.offset, `${name}.${field}`).toBeGreaterThanOrEqual(end);
+        end = f.offset + SCALAR_BYTES[f.type] * f.lanes;
+        expect(end, `${name}.${field}`).toBeLessThanOrEqual(record.stride);
+      }
+    }
+    checkOrWrite(RECORDS_OUT, out.join("\n") + "\n", "the generated record layouts");
   });
 });

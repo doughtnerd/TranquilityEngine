@@ -127,3 +127,90 @@ fn every_table_is_laid_out_as_the_generated_typescript_lays_it_out() {
     assert_eq!(layouts, tables * 7);
     assert!(writes > tables * 5 * 20, "{writes} writes");
 }
+
+const RECORDS: &str = include_str!("../../../testdata/layout/records.vectors.txt");
+
+/// `snake_case` as the generated TypeScript spells it.
+fn camel(name: &str) -> String {
+    let mut out = String::new();
+    let mut upper = false;
+    for c in name.chars() {
+        if c == '_' {
+            upper = true;
+        } else if upper {
+            out.extend(c.to_uppercase());
+            upper = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[test]
+fn every_record_is_laid_out_as_the_generated_typescript_lays_it_out() {
+    let mut lines = RECORDS.lines();
+    let mut seen = 0;
+    while let Some(line) = lines.next() {
+        let mut words = line.split_whitespace();
+        assert_eq!(words.next(), Some("record"), "{line}");
+        let ts_name = words.next().unwrap();
+        let opcode: u16 = words.next().unwrap().parse().unwrap();
+        let version: u16 = words.next().unwrap().parse().unwrap();
+        let stride: u32 = words.next().unwrap().parse().unwrap();
+        let fields: usize = words.next().unwrap().parse().unwrap();
+        let record = FAMILY
+            .records
+            .iter()
+            .find(|r| r.opcode == opcode)
+            .unwrap_or_else(|| panic!("{ts_name}: no record of opcode {opcode:#x}"));
+        assert_eq!(record.version, version, "{ts_name}");
+        assert_eq!(record.stride, stride, "{ts_name}: the record's size");
+        assert_eq!(record.fields.len(), fields, "{ts_name}");
+        for i in 0..fields {
+            let mut words = lines.next().unwrap().split_whitespace();
+            assert_eq!(words.next(), Some("field"));
+            assert_eq!(words.next().unwrap().parse::<usize>().unwrap(), i);
+            let name = words.next().unwrap();
+            let offset: u32 = words.next().unwrap().parse().unwrap();
+            let scalar = words.next().unwrap();
+            let lanes: u32 = words.next().unwrap().parse().unwrap();
+            let label = format!("{ts_name}.{name}");
+            assert_eq!(camel(record.fields[i]), name, "{label}: the field's name");
+            assert_eq!(record.offset(i), offset, "{label}");
+            assert_eq!(record.lanes(i), lanes, "{label}");
+            assert_eq!(
+                format!("{:?}", record.types[i]).to_lowercase(),
+                scalar,
+                "{label}: the scalar"
+            );
+        }
+        // the writes, into the bytes the Rust offsets name
+        let hash =
+            u32::from_str_radix(lines.next().unwrap().strip_prefix("hash ").unwrap(), 16).unwrap();
+        let mut bytes = vec![0u8; stride as usize];
+        bytes[0..2].copy_from_slice(&opcode.to_le_bytes());
+        bytes[2..4].copy_from_slice(&version.to_le_bytes());
+        loop {
+            let line = lines.next().unwrap();
+            if line == "end" {
+                break;
+            }
+            let mut words = line.split_whitespace();
+            assert_eq!(words.next(), Some("w"), "{line}");
+            let field: usize = words.next().unwrap().parse().unwrap();
+            let lane: u32 = words.next().unwrap().parse().unwrap();
+            let value = unhex(words.next().unwrap());
+            let at = (record.offset(field) + lane * record.types[field].size()) as usize;
+            assert_eq!(value.len() as u32, record.types[field].size());
+            bytes[at..at + value.len()].copy_from_slice(&value);
+        }
+        assert_eq!(fnv(&bytes), hash, "{ts_name}: the record's bytes");
+        seen += 1;
+    }
+    assert_eq!(
+        seen,
+        FAMILY.records.len(),
+        "every record of the family is in the vectors"
+    );
+}
