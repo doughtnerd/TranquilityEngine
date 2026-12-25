@@ -1,36 +1,490 @@
-//! The GPU context (C3, `GpuContext`; seam T10's stub for wave 4's task C3, which owns this folder): the per-frame
-//! GPU-side state the core's own passes share once the core draws whole frames (the frame's uniform ring, the bind
-//! groups that change once a frame, the device's frame index), as the batching stage's streams are the instance data.
+//! The GPU context (task C3, `GpuContext`; design row C3, ruling R24): what the core's passes make GPU objects
+//! through. It keeps a **buffer pool** and a **texture pool** (an object freed is handed to the next asker of the same
+//! description and label, from the next frame on; a live one is never handed out twice), a **bind-group cache** (the
+//! same layout and entries answer the same group; an entry whose resource's generation changed answers a new one),
+//! and **a label on every object** it makes ([`Label`], `<pass>/<feature>/<asset-or-view>`; an object without one is
+//! refused, not made).
 //!
-//! **A stub.** [`reserve`] grows nothing and [`run`] publishes [`GpuOut::default`]; nothing reads it yet. It runs after
-//! the skin stage, before the pipeline manager and the passes (`frame.rs`), and is timed as
-//! [`crate::frame::Stage::Gpu`] (`PlanSummary.stage_us_more[4]`).
+//! **The stage.** [`GpuState`] holds the context across frames. [`reserve`] (in `frame_begin`) makes room in its
+//! columns; [`run`] (in `plan`, after the skin stage, timed as [`crate::frame::Stage::Gpu`]) moves the context to the
+//! next frame and publishes its counts in [`GpuOut`]. The device-taking calls ([`GpuContext::buffer`],
+//! [`GpuContext::texture`], [`GpuContext::bind_group`], [`GpuContext::collect`]) belong to `execute`, where the core
+//! is handed its device.
 //!
-//! **Memory**, the frame's rule: [`reserve`] (in `frame_begin`) is the only place it allocates; [`run`] (in `plan`)
-//! allocates nothing.
+//! **Memory**, the frame's rule: [`reserve`] makes room for [`BUFFER_SLOTS`], [`TEXTURE_SLOTS`] and
+//! [`GROUP_SLOTS`]; [`run`] allocates nothing. A pool grows past its room only when every slot is live or was freed
+//! this frame, so a frame that asks for what the last one freed allocates nothing either.
+//!
+//! **Attaches.** Ids are the device's that made them (`render-device`'s module notes). Every device-taking call first
+//! compares the device's [`Device::epoch`] with the one the context's ids were made in; on a new one it drops every
+//! id unasked (they are dead, and the new device may use the same numbers), steps every slot's generation, counts the
+//! attach ([`GpuOut::attaches`]) and makes what is asked for again on the new device. A handle from before is dead:
+//! releasing it does nothing.
+
+mod bind;
+mod label;
+mod pool;
 
 use render_abi::{Capacities, Status};
+use render_device::{
+    BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutId, BindingResource, BufferDesc,
+    BufferId, Device, DeviceError, DeviceResult, TextureAspect, TextureDesc, TextureDimension,
+    TextureFormat, TextureId, TextureViewDesc, TextureViewDimension, TextureViewId,
+};
 
 use crate::FrameContext;
 
-/// The stage's state across frames. Empty until C3.
-#[derive(Debug, Default)]
-pub struct GpuState {}
+pub use bind::{BindEntry, MAX_ENTRIES};
+pub use label::{Label, LabelText, LABEL_BYTES};
 
-/// What [`run`] publishes for the pipeline manager and the passes. Valid until the next `frame_begin`. Empty until
-/// C3.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct GpuOut {
-    /// Bytes of per-frame uniforms written this frame.
-    pub uniform_bytes: u32,
+use bind::{Groups, Resource};
+use pool::Slots;
+
+/// Buffers the pool holds without allocating ([`reserve`]).
+pub const BUFFER_SLOTS: usize = 64;
+/// Textures the pool holds without allocating.
+pub const TEXTURE_SLOTS: usize = 64;
+/// Bind groups the cache holds without allocating.
+pub const GROUP_SLOTS: usize = 128;
+
+/// What a buffer must match to be handed out again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct BufferKey {
+    size: u64,
+    usage: u32,
+    label: u64,
 }
 
-/// Grows the stage's state to `capacities`. Nothing until C3.
-pub fn reserve(_state: &mut GpuState, _capacities: &Capacities) -> Status {
+/// A texture's description, without its label ([`TextureDesc`] less `label`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextureSpec {
+    pub width: u32,
+    pub height: u32,
+    /// Depth of a `D3` texture; layers of a `D2` one.
+    pub depth_or_layers: u32,
+    pub mip_levels: u32,
+    pub samples: u32,
+    pub dimension: TextureDimension,
+    pub format: TextureFormat,
+    /// Bits of `render_device::texture_usage`.
+    pub usage: u32,
+}
+
+impl Default for TextureSpec {
+    fn default() -> Self {
+        TextureSpec {
+            width: 0,
+            height: 0,
+            depth_or_layers: 1,
+            mip_levels: 1,
+            samples: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: 0,
+        }
+    }
+}
+
+impl TextureSpec {
+    /// The dimension of the view the pool makes of the whole texture: `D3`, a `D2Array` of a layered `D2`, else
+    /// `D2`. A cube view is the caller's to make.
+    pub fn whole_view(&self) -> TextureViewDimension {
+        match self.dimension {
+            TextureDimension::D3 => TextureViewDimension::D3,
+            TextureDimension::D2 if self.depth_or_layers > 1 => TextureViewDimension::D2Array,
+            TextureDimension::D2 => TextureViewDimension::D2,
+        }
+    }
+}
+
+/// What a texture must match to be handed out again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct TextureKey {
+    spec: TextureSpec,
+    label: u64,
+}
+
+/// A buffer the pool handed out. Give it back with [`GpuContext::buffer_release`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PooledBuffer {
+    pub id: BufferId,
+    /// The pool's slot.
+    pub slot: u32,
+    /// Steps whenever the slot's buffer changes: what a [`BindEntry`] of it carries.
+    pub generation: u32,
+    lease: u32,
+}
+
+/// A texture the pool handed out, with the view of the whole of it. Give it back with
+/// [`GpuContext::texture_release`]; the view is the pool's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PooledTexture {
+    pub texture: TextureId,
+    /// The whole texture ([`TextureSpec::whole_view`]), mip 0 up.
+    pub view: TextureViewId,
+    pub slot: u32,
+    /// Steps whenever the slot's texture changes: what a [`BindEntry`] of its view carries.
+    pub generation: u32,
+    lease: u32,
+}
+
+/// The pools, the bind-group cache and the frame they are in.
+#[derive(Debug, Default)]
+pub struct GpuContext {
+    /// The epoch of the device the context's ids are of; 0 before the first device-taking call.
+    epoch: u32,
+    frame: u32,
+    buffers: Slots<BufferKey>,
+    textures: Slots<TextureKey>,
+    groups: Groups,
+    /// Objects made since the last [`run`].
+    made: u32,
+    attaches: u32,
+}
+
+impl GpuContext {
+    /// Room for the default slots ([`BUFFER_SLOTS`], [`TEXTURE_SLOTS`], [`GROUP_SLOTS`]) without allocating.
+    pub fn reserve(&mut self) {
+        self.buffers.reserve(BUFFER_SLOTS);
+        self.textures.reserve(TEXTURE_SLOTS);
+        self.groups.reserve(GROUP_SLOTS);
+    }
+
+    /// Moves to the next frame: what was freed until now may be handed out again.
+    pub fn next_frame(&mut self) {
+        self.frame = self.frame.wrapping_add(1);
+    }
+
+    /// Drops every id when `device` is another attach than the one they were made on.
+    fn sync<D: Device>(&mut self, device: &D) {
+        let epoch = device.epoch();
+        if epoch == self.epoch {
+            return;
+        }
+        if self.epoch != 0 {
+            self.attaches += 1;
+        }
+        self.epoch = epoch;
+        // the ids are dead with their device: forget them, destroy nothing
+        for slot in 0..self.buffers.len() {
+            self.buffers.empty(slot);
+        }
+        for slot in 0..self.textures.len() {
+            self.textures.empty(slot);
+        }
+        for slot in 0..self.groups.len() {
+            self.groups.empty(slot);
+        }
+    }
+
+    /// Destroys every cached group that binds `resource`, before the pool destroys it.
+    fn forget<D: Device>(&mut self, device: &mut D, resource: Resource) {
+        for slot in 0..self.groups.len() {
+            if self.groups.binds(slot, resource) {
+                device.bind_group_destroy(self.groups.empty(slot));
+            }
+        }
+    }
+
+    fn destroy_buffer<D: Device>(&mut self, device: &mut D, slot: usize) {
+        let (id, _) = self.buffers.empty(slot);
+        if id != 0 {
+            self.forget(device, Resource::Buffer(id));
+            device.buffer_destroy(BufferId(id));
+        }
+    }
+
+    fn destroy_texture<D: Device>(&mut self, device: &mut D, slot: usize) {
+        let (id, view) = self.textures.empty(slot);
+        if view != 0 {
+            self.forget(device, Resource::View(view));
+            device.texture_view_destroy(TextureViewId(view));
+        }
+        if id != 0 {
+            device.texture_destroy(TextureId(id));
+        }
+    }
+
+    /// A buffer of `size` bytes and `usage` (bits of `render_device::buffer_usage`) named `label`: a free one made
+    /// with the same size, usage and label if there is one freed before this frame, else a new one. Refused with
+    /// [`DeviceError::BadDescriptor`] for a label that is not three parts, and with the device's refusal.
+    pub fn buffer<D: Device>(
+        &mut self,
+        device: &mut D,
+        label: Label<'_>,
+        size: u64,
+        usage: u32,
+    ) -> DeviceResult<PooledBuffer> {
+        self.sync(device);
+        let text = label.text()?;
+        let key = BufferKey {
+            size,
+            usage,
+            label: label.key(),
+        };
+        let slot = match self.buffers.find_free(&key, self.frame) {
+            Some(slot) => {
+                self.buffers.hand_out(slot);
+                slot
+            }
+            None => {
+                let slot = match self.buffers.find_empty() {
+                    Some(slot) => slot,
+                    None => match self.buffers.oldest_free(self.frame) {
+                        Some(slot) => {
+                            self.destroy_buffer(device, slot);
+                            slot
+                        }
+                        None => self.buffers.push(),
+                    },
+                };
+                let id = device.buffer_create(&BufferDesc {
+                    label: text.as_str(),
+                    size,
+                    usage,
+                })?;
+                self.made += 1;
+                self.buffers.fill(slot, key, id.0, 0);
+                slot
+            }
+        };
+        Ok(PooledBuffer {
+            id: BufferId(self.buffers.ids[slot]),
+            slot: slot as u32,
+            generation: self.buffers.generations[slot],
+            lease: self.buffers.leases[slot],
+        })
+    }
+
+    /// Gives `buffer` back to the pool: it is handed out again from the next frame. Whether it was live; a handle
+    /// already given back, or of a device since replaced, does nothing.
+    pub fn buffer_release(&mut self, buffer: PooledBuffer) -> bool {
+        self.buffers
+            .take_back(buffer.slot as usize, buffer.lease, self.frame)
+    }
+
+    /// A texture of `spec` named `label`, with a view of the whole of it under the same label: a free one made with
+    /// the same spec and label if there is one freed before this frame, else a new one. Refusals as
+    /// [`Self::buffer`]'s.
+    pub fn texture<D: Device>(
+        &mut self,
+        device: &mut D,
+        label: Label<'_>,
+        spec: &TextureSpec,
+    ) -> DeviceResult<PooledTexture> {
+        self.sync(device);
+        let text = label.text()?;
+        let key = TextureKey {
+            spec: *spec,
+            label: label.key(),
+        };
+        let slot = match self.textures.find_free(&key, self.frame) {
+            Some(slot) => {
+                self.textures.hand_out(slot);
+                slot
+            }
+            None => {
+                let slot = match self.textures.find_empty() {
+                    Some(slot) => slot,
+                    None => match self.textures.oldest_free(self.frame) {
+                        Some(slot) => {
+                            self.destroy_texture(device, slot);
+                            slot
+                        }
+                        None => self.textures.push(),
+                    },
+                };
+                let texture = device.texture_create(&TextureDesc {
+                    label: text.as_str(),
+                    width: spec.width,
+                    height: spec.height,
+                    depth_or_layers: spec.depth_or_layers,
+                    mip_levels: spec.mip_levels,
+                    samples: spec.samples,
+                    dimension: spec.dimension,
+                    format: spec.format,
+                    usage: spec.usage,
+                })?;
+                let view = device.texture_view_create(
+                    texture,
+                    &TextureViewDesc {
+                        label: text.as_str(),
+                        dimension: spec.whole_view(),
+                        aspect: TextureAspect::All,
+                        base_mip: 0,
+                        mip_count: 0,
+                        base_layer: 0,
+                        layer_count: 0,
+                    },
+                );
+                let view = match view {
+                    Ok(view) => view,
+                    Err(error) => {
+                        device.texture_destroy(texture);
+                        return Err(error);
+                    }
+                };
+                self.made += 2;
+                self.textures.fill(slot, key, texture.0, view.0);
+                slot
+            }
+        };
+        Ok(PooledTexture {
+            texture: TextureId(self.textures.ids[slot]),
+            view: TextureViewId(self.textures.extras[slot]),
+            slot: slot as u32,
+            generation: self.textures.generations[slot],
+            lease: self.textures.leases[slot],
+        })
+    }
+
+    /// Gives `texture` back to the pool, as [`Self::buffer_release`] does a buffer.
+    pub fn texture_release(&mut self, texture: PooledTexture) -> bool {
+        self.textures
+            .take_back(texture.slot as usize, texture.lease, self.frame)
+    }
+
+    /// The group of `entries` under `layout`: the cached one made with the same layout, entries and generations, else
+    /// a new one named `label` (a cached group keeps the label it was made with). Refused with
+    /// [`DeviceError::BadDescriptor`] for a label that is not three parts or more than [`MAX_ENTRIES`] entries, and
+    /// with the device's refusal.
+    pub fn bind_group<D: Device>(
+        &mut self,
+        device: &mut D,
+        label: Label<'_>,
+        layout: BindGroupLayoutId,
+        entries: &[BindEntry],
+    ) -> DeviceResult<BindGroupId> {
+        self.sync(device);
+        let text = label.text()?;
+        if entries.len() > MAX_ENTRIES {
+            return Err(DeviceError::BadDescriptor);
+        }
+        let hash = bind::key(layout, entries);
+        if let Some(slot) = self.groups.find(hash, layout, entries) {
+            self.groups.used[slot] = self.frame;
+            return Ok(self.groups.groups[slot]);
+        }
+        let mut made = [BindGroupEntry {
+            binding: 0,
+            resource: BindingResource::Sampler(render_device::SamplerId::NULL),
+        }; MAX_ENTRIES];
+        for (out, entry) in made.iter_mut().zip(entries) {
+            *out = BindGroupEntry {
+                binding: entry.binding,
+                resource: entry.resource,
+            };
+        }
+        let group = device.bind_group_create(&BindGroupDesc {
+            label: text.as_str(),
+            layout,
+            entries: &made[..entries.len()],
+        })?;
+        self.made += 1;
+        let slot = match self.groups.room(self.frame) {
+            Some(slot) => {
+                let old = self.groups.empty(slot);
+                if !old.is_null() {
+                    device.bind_group_destroy(old);
+                }
+                slot
+            }
+            None => self.groups.push(),
+        };
+        self.groups
+            .fill(slot, hash, layout, entries, group, self.frame);
+        Ok(group)
+    }
+
+    /// Destroys what has waited more than `keep` frames: free buffers and textures freed that long ago, and cached
+    /// groups not asked for since. Called once a frame from `execute`; allocates nothing.
+    pub fn collect<D: Device>(&mut self, device: &mut D, keep: u32) {
+        self.sync(device);
+        let frame = self.frame;
+        for slot in 0..self.buffers.len() {
+            if self.buffers.stale(slot, frame, keep) {
+                self.destroy_buffer(device, slot);
+            }
+        }
+        for slot in 0..self.textures.len() {
+            if self.textures.stale(slot, frame, keep) {
+                self.destroy_texture(device, slot);
+            }
+        }
+        for slot in 0..self.groups.len() {
+            if !self.groups.groups[slot].is_null()
+                && frame.wrapping_sub(self.groups.used[slot]) > keep
+            {
+                device.bind_group_destroy(self.groups.empty(slot));
+            }
+        }
+    }
+
+    /// Destroys everything the context made, live or not (the core's teardown). Handles handed out are dead.
+    pub fn clear<D: Device>(&mut self, device: &mut D) {
+        self.sync(device);
+        for slot in 0..self.groups.len() {
+            let group = self.groups.empty(slot);
+            if !group.is_null() {
+                device.bind_group_destroy(group);
+            }
+        }
+        for slot in 0..self.buffers.len() {
+            self.destroy_buffer(device, slot);
+        }
+        for slot in 0..self.textures.len() {
+            self.destroy_texture(device, slot);
+        }
+    }
+
+    /// The counts [`run`] publishes, and clears what counts a frame.
+    fn publish(&mut self) -> GpuOut {
+        GpuOut {
+            uniform_bytes: 0,
+            frame: self.frame,
+            buffers_live: self.buffers.live,
+            textures_live: self.textures.live,
+            bind_groups: self.groups.held,
+            made: core::mem::take(&mut self.made),
+            attaches: self.attaches,
+        }
+    }
+}
+
+/// The stage's state across frames.
+#[derive(Debug, Default)]
+pub struct GpuState {
+    /// What the passes make GPU objects through.
+    pub context: GpuContext,
+}
+
+/// What [`run`] publishes for the pipeline manager and the passes. Valid until the next `frame_begin`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GpuOut {
+    /// Bytes of per-frame uniforms written this frame. 0: the uniform ring is not built yet.
+    pub uniform_bytes: u32,
+    /// The context's frame, counted by [`run`].
+    pub frame: u32,
+    /// Pool buffers handed out and not given back.
+    pub buffers_live: u32,
+    /// Pool textures handed out and not given back.
+    pub textures_live: u32,
+    /// Bind groups the cache holds.
+    pub bind_groups: u32,
+    /// Objects the context made between the last [`run`] and this one (a texture and its view are two).
+    pub made: u32,
+    /// Devices attached after the first, as the context found them.
+    pub attaches: u32,
+}
+
+/// Makes room in the context's columns. The only place the stage allocates.
+pub fn reserve(state: &mut GpuState, _capacities: &Capacities) -> Status {
+    state.context.reserve();
     Status::Ok
 }
 
-/// One frame's GPU-side state. Publishes [`GpuOut::default`] until C3. Allocates nothing.
-pub fn run(_state: &mut GpuState, frame: &mut FrameContext) {
-    frame.gpu = GpuOut::default();
+/// Moves the context to the next frame and publishes its counts. Allocates nothing.
+pub fn run(state: &mut GpuState, frame: &mut FrameContext) {
+    state.context.next_frame();
+    frame.gpu = state.context.publish();
 }
