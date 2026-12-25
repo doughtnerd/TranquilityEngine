@@ -25,10 +25,17 @@ import { validate } from "./schema.mjs";
 
 export { PICTURE_LEVELS, PICTURE_REFERENCE_SHARE, compareImages, isBlank, pictureOf } from "./picture.mjs";
 
-/** The result's section version: bumped when a field changes meaning. 2: `switches` (what flipped, what was held, each side's switches in words). */
-export const SEAM_RESULT_VERSION = 2;
+/**
+ * The result's section version: bumped when a field changes meaning. 2: `switches` (what flipped, what was held, each side's
+ * switches in words). 3: `seamTime` (the seams' CPU time from `frameStats.coreSeamMs`, ADR 0831), which the seam line reads.
+ */
+export const SEAM_RESULT_VERSION = 3;
 /** One seam may cost at most this much CPU (architecture §8 P2; a seam over 0.3 ms means fewer seams). */
 export const SEAM_MAX_MS = 0.1;
+/** The design's fail rule for a seam: over this much CPU, the core's passes must move in groups (fewer seams). */
+export const SEAM_FAIL_MS = 0.3;
+/** The public frame stat that times the render core's seams, summed over a frame's seams (ADR 0831). */
+export const SEAM_STAT = "coreSeamMs";
 /** A difference of renderer CPU smaller than this is the harness's noise: the median of five loads' paired CPU p50 is about ±0.25 ms (the A/A runs of the log's P6 entry). */
 export const CPU_NOISE_MS = 0.25;
 /** Tolerance of "no higher" for GPU time: one timestamp step (65.5 µs without the browser's developer flag) rounded up. */
@@ -90,6 +97,36 @@ export function seamRow(report) {
   return { sides, paired, frames: { off: report.slots.off.frames, on: report.slots.on.frames }, excluded: { off: report.slots.off.excluded, on: report.slots.on.excluded } };
 }
 
+// --- The seams' time -------------------------------------------------------------------------------------------------------
+
+/**
+ * One load's seam time, from the `coreSeamMs` column (ADR 0831): the on side's sampled frames, those in which a seam ran
+ * (the stat above 0: a frame whose seams were decided against reads 0 and is left out, not counted as a free seam), the
+ * off side's frames that read above 0 (none expected), and the stat's p50 and p99 over the frames that ran a seam. Null
+ * when the report has no such column (an engine before the stat).
+ */
+export function seamTimeOfLoad(report) {
+  const on = report.slots.on.columns[SEAM_STAT];
+  if (!on) return null;
+  const ran = sortedFinite(on).filter((v) => v > 0);
+  const offWithSeam = sortedFinite(report.slots.off.columns[SEAM_STAT] ?? []).filter((v) => v > 0).length;
+  return { frames: sortedFinite(on).length, withSeam: ran.length, offWithSeam, perFrame: { p50: round(percentile(ran, 0.5)), p99: round(percentile(ran, 0.99)) } };
+}
+
+/**
+ * The seam time over the loads (the medians of the loads' p50 and p99; frames summed), or null when no load has the stat.
+ * `perSeam` is one seam's: the stat is the frame's seams summed, and how many ran in a frame (seam 0, and seam 1 when the
+ * core drew movers) no public stat says (both seams' core passes are `cascades/casters` in `passMs`, summed by name), so
+ * the frame's figure is the upper bound for one seam (`bound: "upper"`), and half of it the lower.
+ */
+export function seamTimeOf(loads) {
+  const have = loads.filter((l) => l !== null);
+  if (!have.length) return null;
+  const sum = (k) => have.reduce((a, l) => a + l[k], 0);
+  const p50 = round(median(have.map((l) => l.perFrame.p50))), p99 = round(median(have.map((l) => l.perFrame.p99)));
+  return { stat: SEAM_STAT, frames: sum("frames"), withSeam: sum("withSeam"), offWithSeam: sum("offWithSeam"), perFrame: { p50, p99 }, perSeam: { p50, p99, bound: "upper" } };
+}
+
 // --- The switches ----------------------------------------------------------------------------------------------------------
 
 /**
@@ -132,6 +169,7 @@ export function buildSeamResult(ctx, runs) {
     threadBusy: busy,
     captures: report.captures,
     picture,
+    seamTime: seamTimeOfLoad(report),
     ...seamRow(report),
   }));
   const metrics = metricsOf(first);
@@ -154,7 +192,7 @@ export function buildSeamResult(ctx, runs) {
       // (Version 1 wrote these words as `sides`, which the per-side numbers below overwrote.)
       switches: { flip: sw.flip, hold: sw.hold, combined: sw.combined, off: `Graphics.renderCore: ${sw.off}`, on: `Graphics.renderCore: ${sw.on}` },
       placement: { path: first.path, framesPerPass: first.framesPerPair, pathFrames: first.pathFrames, note: "seamPlan.ts SEAM_WINDOW: path fractions 0.05 to 0.30, the boulevard and the wet street, camera moving" },
-      thresholds: { cpuNoiseMs: CPU_NOISE_MS, gpuToleranceMs: GPU_TOLERANCE_MS, seamMaxMs: SEAM_MAX_MS, pictureReferenceShare: PICTURE_REFERENCE_SHARE, pictureLevels: PICTURE_LEVELS },
+      thresholds: { cpuNoiseMs: CPU_NOISE_MS, gpuToleranceMs: GPU_TOLERANCE_MS, seamMaxMs: SEAM_MAX_MS, seamFailMs: SEAM_FAIL_MS, pictureReferenceShare: PICTURE_REFERENCE_SHARE, pictureLevels: PICTURE_LEVELS },
       shadowPasses: [...new Set(runs.flatMap((r) => r.report.shadowPasses))].sort(),
       statKeys: first.statKeys,
       coreStats: first.coreStats ?? [],
@@ -163,6 +201,7 @@ export function buildSeamResult(ctx, runs) {
       perRun: rows,
       sides: sidesOverRuns,
       paired: pairedOverRuns,
+      seamTime: seamTimeOf(rows.map((r) => r.seamTime)),
       picture,
     },
   };
@@ -177,6 +216,7 @@ export function validateSeam(result) {
   if (s.version !== SEAM_RESULT_VERSION) problems.push(`seam.version is ${s.version}, not ${SEAM_RESULT_VERSION}`);
   if (!Array.isArray(s.perRun) || s.perRun.length !== result.runs) problems.push(`seam.perRun has ${s.perRun?.length} rows, runs says ${result.runs}`);
   for (const key of ["switches", "sides", "paired", "picture", "missing", "thresholds", "placement"]) if (!s[key] || typeof s[key] !== "object") problems.push(`seam.${key} is missing`);
+  if (s.seamTime === undefined) problems.push("seam.seamTime is missing (null when no load has coreSeamMs)");
   for (const [i, r] of (s.perRun ?? []).entries()) {
     for (const key of ["sides", "paired", "frames", "excluded", "picture", "captures"]) if (r[key] === undefined) problems.push(`seam.perRun[${i}].${key} is missing`);
   }
@@ -233,13 +273,7 @@ export function criteria(result) {
   out.push(base("passMsTotal", "passMs in total no higher", total, (v) => ({ pass: v <= GPU_TOLERANCE_MS, detail: `no higher than +${GPU_TOLERANCE_MS} ms` }), "no passMs (no GPU timestamps)"));
   const gpu = pairedMedian(seam, "gpuMs");
   out.push(base("gpu", "GPU time no higher (gpuMs p50)", gpu, (v) => ({ pass: v <= GPU_TOLERANCE_MS, detail: `no higher than +${GPU_TOLERANCE_MS} ms` }), "no GPU time (no timestamp queries)"));
-  const seamStat = seam.coreStats.find((k) => /seam/i.test(k));
-  const seamMs = seamStat ? seam.sides.on[seamStat]?.p50 ?? null : null;
-  out.push(
-    seamStat && seamMs !== null && !aa
-      ? { id: "seam", rule: `one seam at most ${SEAM_MAX_MS} ms (${seamStat})`, verdict: seamMs <= SEAM_MAX_MS ? "PASS" : "FAIL", value: seamMs, text: `${seamMs.toFixed(3)} ms (${seamStat}, on side p50; at most ${SEAM_MAX_MS})` }
-      : { id: "seam", rule: `one seam at most ${SEAM_MAX_MS} ms`, verdict: NOT_YET, value: null, text: seam.missing.coreSeamMs ?? "no seam time" },
-  );
+  out.push(seamCriterion(seam, aa));
   const p = seam.picture;
   if (!p.onVsOff) out.push({ id: "picture", rule: "the picture within §10.2", verdict: NOT_YET, value: null, text: p.why ?? "no capture" });
   else {
@@ -249,6 +283,28 @@ export function criteria(result) {
     out.push(aa || !effect ? { id: "picture", rule: "the picture within §10.2", verdict: NOT_YET, value: p.onVsOff.mae, text: `${text}; ${aa ? "an A/A run" : "the switch has no visible effect yet"}` } : { id: "picture", rule: "the picture within §10.2 (MAE and share over 8 levels no higher than Babylon against itself, its largest over the loads)", verdict: within ? "PASS" : "FAIL", value: p.onVsOff.mae, text });
   }
   return out;
+}
+
+/**
+ * The seam rule (architecture §8 P2): one seam at most `SEAM_MAX_MS` of CPU, from `seamTime` (ADR 0831's `coreSeamMs` on
+ * the on side, over the frames that ran a seam). The figure is the frame's seams summed, the upper bound for one seam
+ * (`seamTimeOf`): the verdict is taken on it, so a FAIL may be two seams within the limit each, and the line gives the
+ * lower bound (half) beside it, with the design's fail rule (over `SEAM_FAIL_MS`: passes must move in groups).
+ */
+function seamCriterion(seam, aa) {
+  const rule = `one seam at most ${SEAM_MAX_MS} ms of CPU (${SEAM_STAT}, on side p50 over the frames that ran a seam)`;
+  const t = seam.seamTime;
+  if (!t) return { id: "seam", rule, verdict: NOT_YET, value: null, text: seam.missing?.coreSeamMs ?? `no ${SEAM_STAT} column` };
+  if (aa) return { id: "seam", rule, verdict: NOT_YET, value: null, text: "an A/A run, both sides off: no seam runs" };
+  if (!t.withSeam || t.perSeam.p50 === null) return { id: "seam", rule, verdict: NOT_YET, value: null, text: `no frame on the on side ran a seam (${t.frames} sampled): the core never drew the cascades (not ready, or the fallback rule chose Babylon every frame)` };
+  const v = t.perSeam.p50, ms = (x) => x.toFixed(3);
+  const fail = v / 2 > SEAM_FAIL_MS ? `; over the fail rule even if two seams ran: passes must move in groups` : v > SEAM_FAIL_MS ? `; over the fail rule if one seam ran in those frames` : "";
+  const off = t.offWithSeam ? `; ${t.offWithSeam} frame(s) on the off side read above 0, which should not happen` : "";
+  const text =
+    `per frame with a seam p50 ${ms(v)} ms, p99 ${ms(t.perFrame.p99)} ms (${t.withSeam} of ${t.frames} frames on the on side ran one); ` +
+    `per seam this is an upper bound, the frame's seams summed (how many ran in a frame, one or two, is not public), so one seam is between ${ms(v / 2)} and ${ms(v)} ms; ` +
+    `pass at most ${SEAM_MAX_MS} ms; the design's fail rule: over ${SEAM_FAIL_MS} ms a seam, passes must move in groups${fail}${off}`;
+  return { id: "seam", rule, verdict: v <= SEAM_MAX_MS ? "PASS" : "FAIL", value: v, text };
 }
 
 /** The criteria as terminal lines, with the check's header and the A/A note. */

@@ -35,10 +35,11 @@
 // baseline the picture rule (architecture §10.2) is read against. Each is a console line `[nightcity-capture] <label> <dataURL>`
 // that tools/render-core-proof/run.mjs saves and compares; the report line follows them.
 //
-// From the public `Graphics.frameStats` it records, per sampled frame and side: cpuMs, drawListsMs, syncMs, prepareMs, passesMs,
-// submitMs, frameMs, gpuMs, drawCalls, triangles, pipelinesMade, shadersMade, the GPU time of the shadow passes and of all passes
-// (summed from `passMs` by name, seamPlan.ts) and every numeric stat whose name starts with `core`, `seam` or `caster` (none
-// today: they are picked up when a stat like that is published). The report is one console line, `[nightcity-bench] {json}`,
+// From the public `Graphics.frameStats` it records, per sampled frame and side: cpuMs, drawListsMs, coreSeamMs (the CPU time of
+// the frame's seams summed, ADR 0831: 0 on the off side and in an on frame whose seams were decided against), syncMs, prepareMs,
+// passesMs, submitMs, frameMs, gpuMs, drawCalls, triangles, pipelinesMade, shadersMade, the GPU time of the shadow passes and of
+// all passes (summed from `passMs` by name, seamPlan.ts) and every numeric stat whose name starts with `core`, `seam` or
+// `caster` (coreSeamMs today; others are picked up when a stat like that is published). The report is one console line, `[nightcity-bench] {json}`,
 // a `SeamStationReport` of raw columns. `[nightcity-bench] seam: frame 0 / N` marks the first measured frame and
 // `[nightcity-bench] seam: measured` the last (the runner's thread-busy window).
 //
@@ -57,8 +58,11 @@ import { CaptureSequence, type CaptureReport, type CaptureShot } from "./benchCa
 import { CAPTURE_T, QUIET_FRAMES, SIDES, isShadowPass, passFrames, passTotals, pathFraction, planSeamFrame, quietRun, usableFrame } from "./seamPlan";
 
 const PREFIX = "[nightcity-bench]";
-/** The report's format, bumped when a field changes meaning. 2: `flip` and `hold`; a capture carries its frame's draw calls and triangles. */
-export const SEAM_REPORT_VERSION = 2;
+/**
+ * The report's format, bumped when a field changes meaning. 2: `flip` and `hold`; a capture carries its frame's draw calls
+ * and triangles. 3: `coreSeamMs` (ADR 0831) a column of its own on both sides; `missing.seamsPerFrame`.
+ */
+export const SEAM_REPORT_VERSION = 3;
 const LOOK_AHEAD = 0.01;
 const ORBIT_RADIUS = 30;
 const HELD_FRAME_TRIANGLES = 64;
@@ -74,7 +78,7 @@ const CAPTURES: readonly CaptureShot[] = [
 ];
 
 /** The stats recorded for every sampled frame, by their `Graphics.frameStats` names. */
-const METRICS = ["cpuMs", "drawListsMs", "syncMs", "prepareMs", "passesMs", "submitMs", "frameMs", "gpuMs", "drawCalls", "triangles"] as const;
+const METRICS = ["cpuMs", "drawListsMs", "coreSeamMs", "syncMs", "prepareMs", "passesMs", "submitMs", "frameMs", "gpuMs", "drawCalls", "triangles"] as const;
 /** The columns the station computes beside them. */
 const DERIVED = ["shadowPassMs", "passTotalMs"] as const;
 /** A stat the core publishes: any numeric `frameStats` key starting like this is recorded as a column of its own. */
@@ -205,7 +209,7 @@ export interface SeamStationReport {
   readonly shadowPasses: readonly string[];
   /** Every key `Graphics.frameStats` has, so a reader sees which stats this build publishes. */
   readonly statKeys: readonly string[];
-  /** Core stat columns found (names), empty today. */
+  /** Core stat columns found (names): `coreSeamMs` with an engine that has it (ADR 0831). */
   readonly coreStats: readonly string[];
   /** What this station could not read through the public API, by name, and why. */
   readonly missing: Readonly<Record<string, string>>;
@@ -225,7 +229,8 @@ let claimed = false;
 
 /** What the public frame stats and switches do not give this station, by what the check asks for. */
 const MISSING: Readonly<Record<string, string>> = {
-  coreSeamMs: "the core's own cost of a seam (`PlanSummary.pass_us`, ADR 0827) is not a public frame stat: it needs one, such as `frameStats.coreSeamMs` per seam",
+  coreSeamMs: "this build's frame stats have no `coreSeamMs` (the CPU time of the render core's seams, ADR 0831)",
+  seamsPerFrame: "how many seams ran in a frame (seam 0, and seam 1 when the core drew movers) is not public: both seams' core passes are `cascades/casters` in `passMs`, summed by name; `coreSeamMs` is the frame's seams summed, so it is one seam's upper bound",
   corePassMs: "the core's cascade pass time on the CPU (`pass_us`) is not a public frame stat",
   notReadyFrames: "whether the core answered \"not ready\" (`STATUS_NOT_READY`) is not public; compile counters stand in (`excluded`)",
   casterKinds: "which caster kinds each side drew (thin-batch, skinned, cluster, crossfading, transparent) is not public: the frame stats count draw calls and triangles for every pass together",

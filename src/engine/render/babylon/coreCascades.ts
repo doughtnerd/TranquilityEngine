@@ -81,7 +81,7 @@ import type { CoreViewRows } from "./coreViewRows";
 import { drawKey, type DrawKey, type MeshBatches } from "./meshBatches";
 import { shadowMoves } from "./movingShadows";
 import { surfaceOfMaterial } from "./queues";
-import type { CascadeFrame, ShadowRequest } from "./shadowPasses";
+import { seamTimeOf, type CascadeFrame, type SeamTime, type ShadowRequest } from "./shadowPasses";
 import { shadowedSides } from "./shadowCulling";
 import { runSeam, sharedDeviceOf, type SeamHost } from "./sharedDevice";
 
@@ -479,6 +479,7 @@ export class CoreCascades implements CascadeFeed {
    * header) is decided here and only here: true when the core drew, and the task then draws only what the core left.
    */
   before(generator: object): boolean {
+    const began = performance.now(); // ADR 0831: a seam's time starts with its decision (added only when it ran)
     const batches = this.batches;
     batches?.claimCascades(null);
     this.drewAt = -1; // the seam 1 after this task is this task's: another light's task is Babylon's whole
@@ -518,11 +519,13 @@ export class CoreCascades implements CascadeFeed {
     const status = this.seam(SEAM_CASCADES_BEFORE, leave);
     if (status !== STATUS_OK) {
       batches.claimCascades(null);
+      this.spent(began);
       return false;
     }
     cache.coreDrew(leave);
     this.drewAt = frame;
     this.left = leave;
+    this.spent(began);
     return true;
   }
 
@@ -547,15 +550,32 @@ export class CoreCascades implements CascadeFeed {
     const drew = this.drewAt === frame;
     this.drewAt = -1;
     if (host && drew && w && w.frame === frame && (w.movers & ~left) !== 0) {
+      const began = performance.now(); // ADR 0831
       const status = this.seam(SEAM_CASCADES_AFTER, left);
       if (status !== STATUS_OK) {
         this.failedOn = this.deviceNumber;
         w.frameOf!.cache.redraw();
         console.warn(`[myco] the render core's cascade movers were not drawn this frame (status ${status}): Babylon draws the cascades until the core is given another device.`);
       }
+      this.batches?.claimCascades(null);
+      this.spent(began);
+      return;
     }
     this.batches?.claimCascades(null);
   }
+
+  /**
+   * ADR 0831 (`FrameStats.coreSeamMs`): adds a seam that ran, from `began` to now, to the engine's seam time. A seam's
+   * time is all it adds to the frame on this thread: seam 0's fallback decision and the batches it holds, Babylon's
+   * flush, the core's call (`execute_seam`: it encodes and submits its passes), and what the host does to hand the frame
+   * back (the cache told what the core drew, the batches let go). Not in it: the core's lists for those passes (`prepare`,
+   * `write`, `plan`, `apply`; `drawListsMs`), and a seam decided against (no seam ran: the frame is Babylon's).
+   */
+  private spent(began: number): void {
+    (this.seamTime ??= seamTimeOf(this.source.engine)).ms += performance.now() - began;
+  }
+
+  private seamTime: SeamTime | null = null;
 
   /** The seam's call (`execute_seam`) after Babylon's flush, with a callback made once (a seam allocates nothing). */
   private seam(which: number, leave: number): number {

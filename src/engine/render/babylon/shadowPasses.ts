@@ -99,6 +99,33 @@ export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, ca
   return task;
 }
 
+/** The CPU time of an engine's render core seams since the frame's statistics last read it (ms; ADR 0831). */
+export interface SeamTime {
+  ms: number;
+}
+
+/** By engine: its seams' time, a record made once (the cascade feed adds to it; the renderer's frame stats take it). */
+const seamTimes = new WeakMap<object, SeamTime>();
+
+/** The record `engine`'s seams add their time to (`coreCascades.ts`), made on the first call. */
+export function seamTimeOf(engine: object): SeamTime {
+  let time = seamTimes.get(engine);
+  if (!time) seamTimes.set(engine, (time = { ms: 0 }));
+  return time;
+}
+
+/**
+ * The CPU time of `engine`'s render core seams since the last call (ms; ADR 0831, `FrameStats.coreSeamMs`), and clears
+ * it: 0 when no seam ran, and for an engine whose core never loaded. Allocates nothing.
+ */
+export function takeCoreSeamMs(engine: object): number {
+  const time = seamTimes.get(engine);
+  if (!time) return 0;
+  const ms = time.ms;
+  time.ms = 0;
+  return ms;
+}
+
 /**
  * A task of the frame graph that runs `run` (the render core's cascade seams, `coreCascades.ts`) in its place in the
  * graph, before Babylon opens the task's debug group: the seam's flush makes Babylon record work it held until its next

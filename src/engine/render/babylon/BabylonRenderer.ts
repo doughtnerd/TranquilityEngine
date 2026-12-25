@@ -108,6 +108,7 @@ import { onceWarner } from "../../core/onceWarnings";
 import type { CoreHost } from "../core/CoreHost";
 import { coreBatchesOf, coreFeedsOf, coreFrameTaken, coreMeshRowsOf, coreViewRowsOf, offerCascadeFeed } from "./coreFeeds";
 import type { CascadeExpander } from "./shadowCulling";
+import { takeCoreSeamMs } from "./shadowPasses";
 import type { CascadeSource } from "./coreCascades";
 import { MeshBatches } from "./meshBatches";
 import { sharedDeviceOf, type SeamHost } from "./sharedDevice";
@@ -1002,6 +1003,7 @@ export class BabylonRenderer {
     s.submitMs = Math.max(0, now - m.passed);
     s.drawListsMs = this.visibility.takeListsMs() + takeVirtualShadowFeedMs(this.scene) + this.coreMs; // ADR 0830; the core's frame with `Graphics.renderCore` on (0 off)
     this.coreMs = 0;
+    s.coreSeamMs = takeCoreSeamMs(engine); // ADR 0831: the core's seams in the frame graph (0 with no seam, and with `Graphics.renderCore` off)
     const made = this.readiness?.made;
     s.shadersMade = made ? made.shaders - m.shaders : 0;
     s.pipelinesMade = made ? made.pipelines - m.pipelines : 0;
