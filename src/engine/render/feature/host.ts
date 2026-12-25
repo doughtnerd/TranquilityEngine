@@ -27,6 +27,11 @@ import type { PassHost } from "./passes";
 import type { DrawableHost, LightingHost, MaterialHost, MeshHost, ProbeLookup, ScreenLayersHook, TextureHost } from "./services";
 import type { SlotRegistry } from "./slots";
 import type { FeatureView, Sink, ViewDrawing, ViewInfo } from "./view";
+// The skinning drawer's port (task A8): the skin data the importer fills, renderer-neutral.
+import type { WarmSkinnedMesh } from "../../scene/warmUp";
+import type { Box6 } from "../skinning/skinBounds";
+import type { SkinnedMeshSource } from "../skinning/skinData";
+import type { Handle } from "./ids";
 
 /**
  * Content a backend builds itself to warm (particle effects, world-space UI): made by the backend's own features and
@@ -111,7 +116,6 @@ export type BuiltinFeatureKey = keyof BuiltinFeatures;
 // Empty until a plugin moving to `makeBuiltin` (A5 to A8) needs to pass its drawer something.
 export interface MeshesBuiltinOptions {}
 export interface SpritesBuiltinOptions {}
-export interface SkinningBuiltinOptions {}
 export interface ProbeVolumesBuiltinOptions {}
 export interface ParticlesBuiltinOptions {}
 export interface TerrainBuiltinOptions {}
@@ -120,6 +124,92 @@ export interface WaterBuiltinOptions {}
 export interface SkyBuiltinOptions {
   /** The World's live sky control (the Sky plugin's `Sky` component, ADR 0135), or null to draw the asset as saved. */
   readonly liveSky?: (world: World) => LiveSky | null;
+}
+
+// --- skinning (ADR 0370; task A8) ------------------------------------------------------------------------------------
+// The skinning drawer is a port, not a feature: the Animation plugin's feature (which knows SkinnedMeshRenderers,
+// skeletons and their matrices) drives the drawer's skinned drawables and bone palettes, given to it as a `SkinHost`.
+
+export interface SkinningBuiltinOptions {
+  /** The plugin's feature over the skinning drawer. What the drawer made for it is freed after the feature's `dispose`. */
+  readonly feature: (skin: SkinHost) => RenderFeature;
+}
+
+/**
+ * A bone palette (§3.3's palette arena): a handle the skinning drawer gives (`SkinHost.palette`), one a skeleton, shared
+ * by the skinned drawables it deforms. A drawable names its palette (`SkinnedDrawable.setPalette`: the drawable table's
+ * `skinPalette`); the palette's joints are written through the drawer (`SkinHost.writePalette`).
+ */
+export type PaletteId = Handle<"palette">;
+
+/** The materials a skinned drawable draws with: the renderer-wide material asset and per-slot ones (ADR 0089), else the model's own. */
+export interface SkinMaterials {
+  /** The model (`asset:models/hero.glb#Body`). */
+  readonly mesh: string;
+  /** The renderer-wide material asset ("" for none). */
+  readonly material: string;
+  /** Per-slot material assets ("" or missing: that slot has none of its own). */
+  readonly materials?: readonly string[];
+}
+
+/**
+ * One model mesh drawn skinned (ADR 0370): a drawable whose vertices the drawer skins from its palette and morph weights,
+ * so every pass (main, shadows, depth, previews) draws the skinned vertices. Placed in the skeleton's model space by
+ * `setWorldMatrix`. Its LOD levels (ADR 0542 §6) are drawables of their own sharing its skinned vertices: one dispatch
+ * skins them all.
+ */
+export interface SkinnedDrawable {
+  /** Level 0's drawable: what casters, drawings and drawn shapes name. */
+  readonly drawable: DrawableId;
+  readonly source: SkinnedMeshSource;
+  /** Levels its model mesh has (1 without LODs). */
+  readonly levelCount: number;
+  /** The drawable drawing `level` (clamped to the last; 0 is `drawable`), made on first ask. */
+  level(level: number): DrawableId;
+  /** Enable exactly the levels whose bit is set (bit i = level i) while it is enabled; null: level 0 alone. */
+  showLevels(mask: number | null): void;
+  /** Whether its device or context was lost: the owner disposes it and makes a new one. */
+  readonly lost: boolean;
+  /** The palette it is skinned from. */
+  setPalette(palette: PaletteId): void;
+  setMorphWeights(weights: ArrayLike<number>): void;
+  /** Skin every vertex now (its palette's joints or its morph weights changed). */
+  dispatch(): void;
+  /** Place it: a column-major 4×4 world matrix at `offset`. */
+  setWorldMatrix(matrix: ArrayLike<number>, offset: number): void;
+  /** Culling bounds in model space (the skeleton's). */
+  setBounds(box: Box6): void;
+  setEnabled(enabled: boolean): void;
+  setShadows(cast: boolean, receive: boolean): void;
+  /** Its node's layer (ADR 0696): cameras and lights cull it by their masks. */
+  setLayer(layer: number): void;
+  /** Read during the call; the drawable copies what it keeps. */
+  setMaterials(request: SkinMaterials): void;
+  /** Frees its drawables. */
+  dispose(): void;
+}
+
+/** The skinning drawer as the Animation plugin's feature drives it (`SkinningBuiltinOptions.feature`). */
+export interface SkinHost {
+  /** A new bone palette (one a skeleton; `label` names it in GPU captures). */
+  palette(label: string): PaletteId;
+  /**
+   * Write `palette`'s joints, 12 floats a joint (row-major 3×4: model × inverse bind), as many joints as `matrices`
+   * holds. Read during the call and never kept: it may be a view of another module's memory (the animation runtime's).
+   */
+  writePalette(palette: PaletteId, matrices: Float32Array): void;
+  freePalette(palette: PaletteId): void;
+  /** A new skinned drawable of `source` (`name` labels it). */
+  create(source: SkinnedMeshSource, name: string): SkinnedDrawable;
+  /** After the frame's dispatches. */
+  endDispatches(): void;
+  /** The drawable a drawn object names (what `RenderFeature.describe` is handed) when it is one of this drawer's, else null. */
+  drawableOf(drawn: object): DrawableId | null;
+  /**
+   * A warm item (ADR 0816 §4, ADR 0080) drawing what a renderer with `item`'s data draws, made by this drawer as play's
+   * drawables are: one per model mesh `sources` gives, level 0. `sources` is null while the model loads (asked again).
+   */
+  warmItem(key: string, item: WarmSkinnedMesh, sources: () => readonly SkinnedMeshSource[] | null): WarmItem;
 }
 
 /** The renderer's services a plugin's render feature is built from (ADR 0135, 0154): nothing here is one feature's. */

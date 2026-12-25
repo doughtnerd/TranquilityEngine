@@ -14,19 +14,7 @@
  * waits for its shape (task A6).
  */
 import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature } from "../feature/host";
-import type { DrawableId } from "../feature/ids";
-import type { SkinnedDraws } from "../skinning/skinnedDraws";
 import type { BuiltinHost, BuiltinMaker } from "./builtinFacade";
-
-declare module "../feature/host" {
-  interface SkinningBuiltinOptions {
-    /**
-     * The plugin's feature over the backend's skinned draws (ADR 0370): each draw's `mesh` is a drawable handle (a caster,
-     * a drawing's shape). The draws are freed after the feature's `dispose`.
-     */
-    readonly feature: (draws: SkinnedDraws<DrawableId>) => RenderFeature;
-  }
-}
 
 /** Each key's maker module, imported on first need; a key without one isn't built on this backend yet. */
 const LOADERS: { readonly [K in BuiltinFeatureKey]?: () => Promise<{ make: BuiltinMaker<K> }> } = {

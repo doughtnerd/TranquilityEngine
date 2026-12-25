@@ -13,12 +13,10 @@ import { uiDrawProvider } from "../../ui/drawProvider";
 import { defaultEmitter, PARTICLES_FORMAT, type ParticleEffect } from "../../scene/particles";
 import type { ModelMesh } from "../../scene/models";
 import { MeshRenderer, ParticleSystem, SpriteRenderer } from "../components";
-import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature } from "../feature/host";
-import type { DrawableId } from "../feature/ids";
+import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature, SkinHost, SkinnedDrawable } from "../feature/host";
 import { LightProbeVolume } from "../probeVolume/LightProbeVolume";
 import { _registeredRenderFeatures } from "../renderFeatures";
 import type { SkinGeometry } from "../skinning/skinData";
-import type { SkinnedDraw, SkinnedDraws } from "../skinning/skinnedDraws";
 import { WaterSurface } from "../water/WaterSurface";
 import { BabylonRenderer } from "./BabylonRenderer";
 import { babylonBuiltinOf } from "./builtinFacade";
@@ -191,12 +189,10 @@ describe("the engine's drawers built through the render interface (ADR 0827 A3)"
     expect(feature.uiCore?.()).toBeTruthy();
   });
 
-  it("skinning: hands the plugin's feature skinned draws whose meshes are drawable handles, freed after it", async () => {
-    let draws: SkinnedDraws<DrawableId> | null = null;
-    let draw: SkinnedDraw<DrawableId> | null = null;
+  it("skinning: hands the plugin's feature skinned drawables named by drawable handles, freed after it", async () => {
+    let draw: SkinnedDrawable | null = null;
     let disposed = 0;
-    const plugin = (d: SkinnedDraws<DrawableId>): RenderFeature => {
-      draws = d;
+    const plugin = (d: SkinHost): RenderFeature => {
       return {
         sync: () => {
           draw ??= d.create({ model: MODEL, geometry: GEOMETRY }, "hero:body");
@@ -208,15 +204,14 @@ describe("the engine's drawers built through the render interface (ADR 0827 A3)"
       };
     };
     const { host } = await rendererOf("skinning", { feature: plugin });
-    expect(draws!.executor).toBe("js"); // NullEngine: the CPU executor
     renderer!.sync(world);
-    const mesh = host.drawables.mesh(draw!.mesh) as Mesh;
+    const mesh = host.drawables.mesh(draw!.drawable) as Mesh;
     expect(renderer!.scene.meshes).toContain(mesh); // the handle names the draw's own Babylon mesh
-    expect(drawableOf(mesh)).toBe(draw!.mesh); // one id whichever side asks (seam T11): casters and drawings resolve it
-    expect(meshOfDrawable(draw!.mesh)).toBe(mesh);
+    expect(drawableOf(mesh)).toBe(draw!.drawable); // one id whichever side asks (seam T11): casters and drawings resolve it
+    expect(meshOfDrawable(draw!.drawable)).toBe(mesh);
     draw!.setEnabled(false);
     expect(mesh.isEnabled()).toBe(false);
-    const id = draw!.mesh;
+    const id = draw!.drawable;
     renderer!.dispose();
     renderer = null;
     expect(disposed).toBe(1);

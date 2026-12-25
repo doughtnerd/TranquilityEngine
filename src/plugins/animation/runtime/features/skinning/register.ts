@@ -24,5 +24,5 @@ export const SKINNING_SPEC: RenderFeatureSpec = {
 export function registerSkinning(context: RuntimePluginContext, _on: AnimationIntegrations): void {
   // ADR 0542 §2: an LODGroup controls skinned meshes too, through the visibility stage's member types (a repeat is a no-op).
   registerLodMemberType(SkinnedMeshRenderer);
-  context.registerRenderFeature({ spec: SKINNING_SPEC, load: () => import("./renderFeature").then((m) => m.createSkinningFeature) });
+  context.registerRenderFeature({ spec: SKINNING_SPEC, builtins: ["skinning"], load: () => import("./renderFeature").then((m) => m.createSkinningFeature) });
 }
