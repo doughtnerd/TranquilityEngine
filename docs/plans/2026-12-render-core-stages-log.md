@@ -542,6 +542,14 @@ Four defects, two rule breaks and seven left-overs; it read the feature host and
 - **Checks after the merges:** `cargo test --workspace` 431 pass, 0 fail, 1 ignored; the module rebuilt twice (now 553,868 bytes raw, 176,999 brotli) and its 37 tests pass; `tsc` clean; the core host's and the renderer's core tests 33 files, 271 pass; the bench tools' tests 222 of 222. Spot-checked: the occlusion parity test fails with the old `meshes.ts`.
 - **Launched from `cb29f7b1f`, both Opus:** B8 (skin palettes) and C2 (the group call). Still running: B10.
 
+### B8 merged (2026-12-25)
+
+- **B8 (Opus, about 2.5 days):** the core's palette arena (`skin::reserve` grows it to `palette_joints`, new joints the identity, never shrinks; `skin_palette_ptr` gives its address) and the page's `Palettes`: joint runs first fit with merging, `writePalette` one `TypedArray.set` from the animation module's memory, the crowd path one run copied in one call, `copiedBytes` counted. **Its choices:** joint 0 is a header (the arena's joint count), so palette 0 means none and the page cannot write past the arena; a palette written while the arena does not hold its run yet is kept in a staging block and copied in by `flush()` (an idle character writes once, so it would be lost otherwise). `SkinOut.skinned` removed (nothing read it).
+  - **Coordinator after it:** `CoreHost.beginFrame` calls `palettes.flush()`; the host surface test lists no B8 line; module rebuilt (554,393 bytes raw, 177,053 brotli).
+  - **Not wired, and no task owns it:** `builtinSkinning.ts`'s `BabylonSkin` does not call `core.palettes` (an offset and joint count a `PaletteId`; `free` and `allocate` again when a write has more joints), and skinned drawables have no core rows carrying the offset. **Goes to wave 5's page.** Revision 8: `FrameSettings.palette_bytes`, so `SkinOut.copied_bytes` carries the page's count.
+  - **Not run:** `palettes.bench.ts` (R13: link the modules only if the copy costs over 0.1 ms p50). The coordinator runs it at the wave's end with nothing else running.
+- **Checks:** `cargo test --workspace` 437 pass, 0 fail, 1 ignored; module tests 37; `tsc` clean; the core host's, the renderer's core and the animation plugin's tests 129 files, 1,021 pass.
+
 ## Lessons
 
 - **A task that builds a part nothing calls yet must name who wires it.** B12, C3 and T4r each ended "not wired": right for the split, but the wiring then belongs to no task unless the coordinator writes it into the next page at the merge.
