@@ -65,6 +65,29 @@ export function context(runs = 2) {
   };
 }
 
+/**
+ * A stage (b) series' raw run entries: `count` loads of a version 4 station report on `tier`, the core's cpu lower by `delta`
+ * (each load 0.1 ms more), its GPU time higher by `gpuDelta`, its drawn scale lower by `scaleDrop`, and `seam` ms of
+ * `coreSeamMs` on both arms (the cascades held: the seam runs on both).
+ */
+export function stageEntries(count = 3, { delta = 0.3, gpuDelta = 0, scaleDrop = 0, seam = 0, arms = "ab", hold = [], tier = "High", lists = ["extraction", "casterFeed"] } = {}) {
+  return Array.from({ length: count }, (_, k) => {
+    const report = stationReport({ delta: delta + k * 0.1, arms, hold, tier, lists, virtualShadows: !hold.includes("cascades") });
+    const n = report.slots.ts.frames;
+    const col = (v) => Array.from({ length: n }, () => v);
+    const set = (slot, cols) => ({ ...slot, columns: { ...slot.columns, ...cols } });
+    report.slots.ts = set(report.slots.ts, { coreSeamMs: col(seam) });
+    report.slots.core = set(report.slots.core, { coreSeamMs: col(seam), gpuMs: col(8 + gpuDelta), scale: col(1 - scaleDrop) });
+    return { report, file: `raw/run-${k}.json`, idle: { level: "ok", busyCores: 0.3, message: "idle: 0.30 cores in use" }, busy: { msPerFrame: 12.5, fraction: 0.75 } };
+  });
+}
+
+/** The context of a stage (b) series (lib.mjs `rowOptions`' options, as run.mjs passes them). */
+export function stageContext(id, arms = "ab", runs = 3) {
+  const [sample, tier] = id.split("-");
+  return { ...context(runs), label: `${arms}-${id}`, options: { runs, sample, tier, stage: "b", arms } };
+}
+
 /** `buildResult`'s run entries for `count` runs of a station report. */
 export function runEntries(count = 2, options = {}) {
   return Array.from({ length: count }, (_, k) => ({

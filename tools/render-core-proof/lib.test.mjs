@@ -4,9 +4,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { benchQuery, parseArgs } from "../nightcity-bench/run.mjs";
-import { ISOLATION_HEADERS, benchArgv, buildResult, coreQuery, parseProofArgs, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
+import { ISOLATION_HEADERS, STAGE_LOAD_TIMEOUT_MIN, STAGE_MAX_RETRIES, benchArgv, buildResult, coreQuery, parseProofArgs, rowOptions, summaryLines, threadBusy, windowFrames } from "./lib.mjs";
+import { STAGE_B_LISTS } from "./rows.mjs";
 import { validate } from "./schema.mjs";
-import { context, runEntries } from "./fixtures.mjs";
+import { context, runEntries, stageContext, stageEntries, stationReport } from "./fixtures.mjs";
 
 test("the defaults are 5 runs of 4 passes of 900 frames, Night City High at 1920x1080 in Edge, the A/B arms and a SIMD core", () => {
   const o = parseProofArgs([], "/repo");
@@ -148,6 +149,69 @@ test("buildResult makes the schema's result: the arms' medians, the paired diffe
   assert.match(r.nulls["coreModule.file"], /nothing loads the core's module/);
   assert.match(r.nulls["arms.<arm>.threadBusyMsPerFrame"], /share one page/);
   assert.equal(r.perRun[0].threadBusy.msPerFrame, 12.5);
+});
+
+test("--stage b runs every row by default, with a control launch a row, a bounded load and its own folder", () => {
+  const o = parseProofArgs(["--stage", "b"], "/repo");
+  assert.deepEqual({ stage: o.stage, rows: o.rows, runs: o.runs, control: o.control, retries: o.retries, timeoutMin: o.timeoutMin, lists: o.lists, station: o.station }, { stage: "b", rows: "all", runs: 5, control: 1, retries: 0, timeoutMin: STAGE_LOAD_TIMEOUT_MIN, lists: [...STAGE_B_LISTS], station: "core" });
+  assert.equal(o.label, "stage-b-simd-1920x1080");
+  assert.match(o.out.replace(/\\/g, "/"), /\/repo\/test-results\/render-core\/stage-b\/stage-b-simd-1920x1080$/);
+  assert.equal(parseProofArgs(["--stage", "b", "--timeout", "20", "--rows", "Ultra", "--control", "2", "--retries", "1"], "/repo").timeoutMin, 20);
+});
+
+test("--stage b takes each row's sample, tier, arms and switches from rows.mjs: fixing one by hand is refused, and retries are bounded", () => {
+  const bad = (args, re) => assert.throws(() => parseProofArgs(args, "/repo"), re);
+  bad(["--stage", "b", "--tier", "Low"], /drop --tier/);
+  bad(["--stage", "b", "--shadows", "vsm", "--arms", "aa"], /drop --arms --shadows/);
+  bad(["--stage", "b", "--hold", "cascades"], /drop --hold/);
+  bad(["--stage", "b", "--retries", String(STAGE_MAX_RETRIES + 1)], /--retries is at most 3: a failed row is recorded and skipped, never tried without bound/);
+  bad(["--rows", "all"], /belong to --stage b/);
+  bad(["--control", "2"], /belong to --stage b/);
+  bad(["--stage", "c"], /--stage is proof .* or b/);
+});
+
+test("rowOptions makes a row's series: the A/B loads with captures, the control launch without, each in its own folder", () => {
+  const o = parseProofArgs(["--stage", "b", "--runs", "4", "--control", "2"], "/repo");
+  const plan = { id: "techdemo-Low", sample: "techdemo", tier: "Low", lists: ["extraction", "casterFeed"], hold: ["cascades"] };
+  const ab = rowOptions(o, plan, "ab"), aa = rowOptions(o, plan, "aa");
+  assert.deepEqual([ab.runs, ab.pictures, ab.arms, ab.tier, ab.sample, ab.label, ab.shadows], [4, true, "ab", "Low", "techdemo", "ab-techdemo-Low", null]);
+  assert.deepEqual([aa.runs, aa.pictures, aa.arms, aa.label], [2, false, "aa", "aa-techdemo-Low"]);
+  assert.match(aa.out.replace(/\\/g, "/"), /stage-b-simd-1920x1080\/techdemo-Low\/aa$/);
+  // The page gets the sample, the tier and the held switch; the bench runner's own check takes the core station on the tech demo.
+  const bench = parseArgs(benchArgv(ab, "ab"));
+  assert.equal(bench.sample, "techdemo");
+  assert.equal(bench.page.tier, "Low");
+  assert.equal(coreQuery(ab), "&pictures=1&hold=cascades");
+  assert.equal(coreQuery(aa), "&hold=cascades");
+});
+
+test("the core station's --lists and --hold reach the page and the label; check 1's own lists add nothing", () => {
+  const plain = parseProofArgs([], "/repo");
+  assert.equal(coreQuery(plain), "&pictures=1");
+  assert.equal(plain.label, "ab-High-simd-1920x1080");
+  const o = parseProofArgs(["--lists", "extraction,lights", "--hold", "cascades", "--sample", "techdemo", "--tier", "Low"], "/repo");
+  assert.equal(coreQuery(o), "&pictures=1&lists=extraction,lights&hold=cascades");
+  assert.equal(o.label, "ab-techdemo-Low-lists-extraction+lights-hold-cascades-simd-1920x1080");
+  assert.throws(() => parseProofArgs(["--lists", "extraction", "--hold", "extraction"], "/repo"), /can't both be a list switch and be held: extraction/);
+  assert.throws(() => parseProofArgs(["--lists", "a-b"], "/repo"), /--lists is a comma list of Graphics.renderCore switch names: not a-b/);
+  assert.throws(() => parseProofArgs(["--station", "seam", "--lists", "extraction"], "/repo"), /--lists belongs to --station core/);
+  assert.throws(() => parseProofArgs(["--station", "seam", "--sample", "techdemo"], "/repo"), /--sample belongs to --station core/);
+});
+
+test("a result says its sample, its stage and what the arms differed by, from the page or, for an older page, check 1's arms", () => {
+  const r = buildResult(stageContext("nightcity-Low"), stageEntries(2, { hold: ["cascades"], tier: "Low", seam: 0.5 }));
+  assert.deepEqual([r.version, r.sample, r.stage, r.switches], [5, "nightcity", "b", { lists: ["extraction", "casterFeed"], hold: ["cascades"], holdAtCreation: true }]);
+  assert.deepEqual(validate(r), []);
+  const old = buildResult(context(2), runEntries(2).map((e) => ({ ...e, report: stationReport({ version: 3 }) })));
+  assert.deepEqual([old.sample, old.stage, old.switches], ["nightcity", "proof", { lists: ["extraction", "casterFeed"], hold: [], holdAtCreation: false }]);
+  assert.equal(old.arms.ts.coreSeamMs.p50, null);
+  assert.match(old.nulls["arms.<arm>.coreSeamMs.p50"], /no coreSeamMs column/);
+  assert.match(old.nulls["paired.scaleP50.median"], /no scale column/);
+  assert.deepEqual(validate(old), []);
+  // Runs that applied other switches are another configuration.
+  const mixed = stageEntries(2);
+  mixed[1].report.hold = ["cascades"];
+  assert.throws(() => buildResult(stageContext("nightcity-High"), mixed), /run 1 ran another configuration/);
 });
 
 test("a run that was not cross-origin isolated makes the result say so", () => {

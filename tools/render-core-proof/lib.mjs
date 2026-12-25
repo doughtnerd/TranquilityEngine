@@ -34,6 +34,8 @@ export const DEFAULT_SAMPLE = "nightcity";
 /** Page loads a stage (b) row takes by default: the A/B loads, the control (A/A) loads, and how often a failed row is tried again. */
 export const STAGE_DEFAULT_CONTROL = 1;
 export const STAGE_MAX_RETRIES = 3;
+/** A stage (b) page load's time limit (minutes) unless `--timeout` says otherwise. */
+export const STAGE_LOAD_TIMEOUT_MIN = 12;
 
 /** A `--flip` or `--hold` value as switch names: `all` is the three, `none` (hold only) none, else a comma list. Throws on an unknown name. */
 export function switchList(flag, value) {
@@ -128,6 +130,8 @@ export function parseProofArgs(argv, root = ".") {
     const fixed = ["--station", "--tier", "--sample", "--arms", "--shadows", "--hold", "--flip", "--profile", "--trace", "--label"].filter((f) => given.has(f));
     if (fixed.length) throw new Error(`--stage b runs each row as rows.mjs plans it: drop ${fixed.join(" ")} (choose rows with --rows)`);
     o.rows ??= "all";
+    // A page load takes about 2 minutes (progress.mjs's guess): a hung one is given up after this, not after the proof's 30.
+    if (!given.has("--timeout")) o.timeoutMin = STAGE_LOAD_TIMEOUT_MIN;
   } else if (o.rows !== null || given.has("--control") || given.has("--retries")) throw new Error("--rows, --control and --retries belong to --stage b");
   if (o.lists !== null && o.station !== "core") throw new Error("--lists belongs to --station core (the switches its core arm turns on)");
   if (o.sample !== DEFAULT_SAMPLE && o.station !== "core") throw new Error("--sample belongs to --station core (the seam station is the night city's)");

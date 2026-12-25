@@ -79,7 +79,8 @@
 // with the TypeScript path and with the core's extraction and caster feed (`Graphics.renderCore`), swapping sides every
 // `--block` frames (default 30) inside one page; `--arms ab|aa|cc` (ab; aa: the TypeScript path on both sides, the
 // harness's A/A run; cc: the core's on both), `--shadows vsm|cascades` a fixed setting for both sides, `--pairs N` passes of
-// the path after `--cold N` (default 1) unrecorded ones. `--station seam` is registered and says "not implemented" until the seam check fills it. Neither compares with
+// the path after `--cold N` (default 1) unrecorded ones; `--sample techdemo` runs it on the tech demo (stage (b)'s rows), the
+// only station that takes another sample. `--station seam` is registered and says "not implemented" until the seam check fills it. Neither compares with
 // a baseline; run them through tools/render-core-proof/run.mjs, which makes N page loads, the idle check, the result
 // file, the profiled run and the scalar export.
 //
@@ -226,7 +227,9 @@ export function parseArgs(argv) {
     if (others.length) throw new Error(`--station ${o.page.station} compares ${o.page.station}: drop ${others.map((k) => `--${k}`).join(" and ")}`);
   }
   if (o.page.reflections !== undefined && o.page.station !== undefined && o.page.station !== "gi") throw new Error("--reflections belongs to the path, the poses or --station gi");
-  if (o.page.station !== undefined && o.sample !== "nightcity") throw new Error(`--station ${o.page.station} is the night-city sample's: drop --sample`);
+  // The core station runs any sample (stage (b)'s rows include the tech demo, staged with the bench scripts: a scene without
+  // a BenchPath gets the fixed orbit); the other stations' views are the night city's.
+  if (o.page.station !== undefined && o.page.station !== "core" && o.sample !== "nightcity") throw new Error(`--station ${o.page.station} is the night-city sample's: drop --sample`);
   for (const k of ["pairs", "still", "turn", "laps"]) if (o.page[k] !== undefined && !(Number.isInteger(Number(o.page[k])) && Number(o.page[k]) >= 1)) throw new Error(`--${k} is a whole number from 1`);
   // A station runs on a real GPU unless told how (the spec's report shape is the upscaling station's).
   if (o.page.station !== undefined && o.how === "spec") o.how = "open";

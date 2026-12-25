@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { slot } from "./fixtures.mjs";
-import { aggregateArm, aggregatePaired, median, pairedDifference, percentile, spread, summarizeArm } from "./stats.mjs";
+import { PAIRED_KEYS, aggregateArm, aggregatePaired, median, pairedDifference, percentile, spread, summarizeArm } from "./stats.mjs";
 
 test("percentile is the nearest rank, as the bench's own reports take it", () => {
   const v = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
@@ -72,4 +72,22 @@ test("aggregatePaired and aggregateArm give the medians over the runs and the sp
   assert.equal(a.frames, 30);
   assert.equal(a.cpuMs.p50, 6);
   assert.deepEqual([a.spread.cpuMsP50.min, a.spread.cpuMsP50.max], [5, 7]);
+});
+
+test("stage (b)'s columns: each arm's coreSeamMs and drawn scale, and the paired GPU, scale and seam differences", () => {
+  const n = 20;
+  const col = (v) => Array.from({ length: n }, () => v);
+  const ts = summarizeArm(slot(n, { coreSeamMs: col(0.5), scale: col(1), gpuMs: col(8) }));
+  const core = summarizeArm(slot(n, { coreSeamMs: col(0.45), scale: col(0.9), gpuMs: col(8.25) }));
+  assert.deepEqual([core.coreSeamMs, core.scale], [{ p50: 0.45, p99: 0.45 }, { p50: 0.9 }]);
+  const d = pairedDifference(ts, core, null);
+  assert.deepEqual([d.gpuMsP50, d.scaleP50, d.coreSeamMsP50], [0.25, -0.1, -0.05]);
+  // A station report without the columns (before its version 4) gives nulls, and no GPU time gives no GPU difference.
+  const old = { ...slot(n), columns: Object.fromEntries(Object.entries(slot(n).columns).filter(([k]) => k !== "coreSeamMs" && k !== "scale")) };
+  const o = summarizeArm(old);
+  assert.deepEqual([o.coreSeamMs, o.scale], [{ p50: null, p99: null }, { p50: null }]);
+  assert.deepEqual(Object.values(pairedDifference(o, summarizeArm(slot(n, { gpuMs: col(null) })), null)).slice(-3), [null, null, null]);
+  const a = aggregateArm([ts, core, ts]);
+  assert.deepEqual([a.coreSeamMs.p50, a.scale.p50], [0.5, 1]);
+  assert.ok(PAIRED_KEYS.includes("gpuMsP50") && PAIRED_KEYS.includes("scaleP50") && PAIRED_KEYS.includes("coreSeamMsP50"));
 });
