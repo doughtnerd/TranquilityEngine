@@ -1,0 +1,417 @@
+record FRAME_SETTINGS 8193 1 520 32
+field 0 frame 4 u32 1
+field 1 flags 8 u32 1
+field 2 dt 12 f32 1
+field 3 viewCount 16 u16 1
+field 4 passCount 18 u16 1
+field 5 cascadeCount 20 u16 1
+field 6 time 24 f64 1
+field 7 renderOrigin 32 f64 3
+field 8 settleFrames 56 u16 1
+field 9 shadowQuality 58 u8 1
+field 10 upscaleMode 59 u8 1
+field 11 fogMode 60 u8 1
+field 12 fogFlags 61 u8 1
+field 13 environmentFlags 62 u8 1
+field 14 reservedByte 63 u8 1
+field 15 drScaleMin 64 f32 1
+field 16 drScaleMax 68 f32 1
+field 17 exposure 72 f32 1
+field 18 timingWanted 76 u32 1
+field 19 captureSeed 80 u32 1
+field 20 pipelineBudget 84 u32 1
+field 21 environmentMap 88 u32 1
+field 22 fogMaterial 92 u32 1
+field 23 clearColor 96 f32 4
+field 24 fogColor 112 f32 4
+field 25 fogDistance 128 f32 4
+field 26 heightFog 144 f32 4
+field 27 volumetricFog 160 f32 4
+field 28 fogAlbedo 176 f32 4
+field 29 fogWind 192 f32 4
+field 30 environment 208 f32 4
+field 31 reserved 224 u32 73
+hash 74f1620
+w 2 0 85015a45
+w 30 3 7c4f46c6
+w 15 0 54bd69c4
+w 3 0 dc02
+w 26 2 0d3409c1
+w 20 0 17c294ba
+w 15 0 6bd2943e
+w 14 0 48
+w 27 1 82547140
+w 28 2 4645b1c0
+w 8 0 4038
+w 31 2 e3b3b4c1
+end
+record CAPACITIES 8194 1 88 21
+field 0 drawables 4 u32 1
+field 1 batches 8 u32 1
+field 2 meshes 12 u32 1
+field 3 submeshes 16 u32 1
+field 4 materials 20 u32 1
+field 5 views 24 u32 1
+field 6 passes 28 u32 1
+field 7 cascades 32 u32 1
+field 8 visSlots 36 u32 1
+field 9 instances 40 u32 1
+field 10 ranges 44 u32 1
+field 11 casters 48 u32 1
+field 12 arenaBytes 52 u32 1
+field 13 logRows 56 u32 1
+field 14 importSlots 60 u32 1
+field 15 reserved 64 u32 1
+field 16 lights 68 u32 1
+field 17 probes 72 u32 1
+field 18 fogVolumes 76 u32 1
+field 19 overlayVertices 80 u32 1
+field 20 overlayRanges 84 u32 1
+hash 4a68b4ed
+w 1 0 c223156e
+w 3 0 2479cd26
+w 10 0 88a89d27
+w 18 0 94520619
+w 19 0 38168c10
+w 7 0 c2443514
+w 14 0 75934ce1
+w 8 0 a3a723ff
+w 10 0 8fcb708f
+w 4 0 ff60448e
+w 3 0 ed4d328a
+w 19 0 07a61e8d
+end
+record PLAN_SUMMARY 8195 1 72 12
+field 0 frame 4 u32 1
+field 1 flags 8 u32 1
+field 2 viewCount 12 u32 1
+field 3 passCount 16 u32 1
+field 4 rangeCount 20 u32 1
+field 5 instanceCount 24 u32 1
+field 6 casterCount 28 u32 1
+field 7 movedCount 32 u32 1
+field 8 drawCalls 36 u32 1
+field 9 triangles 40 u32 1
+field 10 stageUs 44 u32 6
+field 11 passUs 68 u32 1
+hash e175829e
+w 0 0 767d842f
+w 7 0 b42edb5e
+w 6 0 0f0784d5
+w 9 0 3fcbfe9d
+w 9 0 9ebf3b1e
+w 10 0 e4c62d16
+w 1 0 d4ef2c4c
+w 1 0 afbd54ed
+w 4 0 65cefba6
+w 10 0 0e9bc541
+w 0 0 7d6c62cd
+w 11 0 89ce25e1
+end
+record PACKET_HEADER 8196 1 28 7
+field 0 magic 4 u32 1
+field 1 abiVersion 8 u32 1
+field 2 frame 12 u32 1
+field 3 flags 16 u32 1
+field 4 sectionCount 20 u16 1
+field 5 reserved 22 u16 1
+field 6 byteLength 24 u32 1
+hash 3e92bbb5
+w 0 0 29d7f3f0
+w 0 0 45e4e896
+w 4 0 6a83
+w 5 0 f722
+w 4 0 eb2b
+w 2 0 06492618
+w 3 0 334c0db7
+w 5 0 85db
+w 1 0 3bd186be
+w 3 0 1dd546f5
+w 6 0 0e8b9210
+w 0 0 0cf72c35
+end
+record PACKET_SECTION 8197 1 24 5
+field 0 table 4 u32 1
+field 1 rows 8 u32 1
+field 2 columnMask 12 u32 1
+field 3 byteLength 16 u32 1
+field 4 flags 20 u32 1
+hash 1ec72c3c
+w 0 0 dd3063b2
+w 2 0 d599f6ce
+w 3 0 1ec45031
+w 3 0 95bcefa7
+w 2 0 6a129b39
+w 4 0 28cb1e1a
+w 4 0 92a8ed21
+w 2 0 c7e9b6c9
+w 0 0 11d411d6
+w 0 0 2d0fc8a8
+w 4 0 9ea9c253
+w 0 0 8f1f3489
+end
+record PASS_TIME 8198 1 16 3
+field 0 passName 4 u32 1
+field 1 micros 8 u32 1
+field 2 frame 12 u32 1
+hash 256d42c2
+w 0 0 908ad273
+w 0 0 664f0407
+w 2 0 a52237df
+w 1 0 4035e82c
+w 0 0 d0bb4a47
+w 1 0 4a4d171c
+w 0 0 f104ce8c
+w 0 0 d3ffe7b7
+w 2 0 e7d69ced
+w 2 0 3c49495c
+w 2 0 2fc8f296
+w 0 0 11483bdd
+end
+record PIPELINE_DONE 8199 1 16 3
+field 0 keyHash 4 u32 1
+field 1 status 8 u32 1
+field 2 micros 12 u32 1
+hash 851ddfb5
+w 0 0 44e44135
+w 1 0 f604123f
+w 2 0 2d811d8d
+w 1 0 ebade0b1
+w 0 0 3665fa54
+w 0 0 6ccf0f1e
+w 1 0 4f61aef7
+w 2 0 df1519a6
+w 2 0 bed92705
+w 1 0 4c83ca0f
+w 2 0 bfe622da
+w 0 0 94704231
+end
+record FRAME_DONE 8200 1 12 2
+field 0 frame 4 u32 1
+field 1 gpuMicros 8 u32 1
+hash 86d7e981
+w 0 0 f73db1f6
+w 1 0 86ba1f77
+w 1 0 b4df033b
+w 0 0 9626d936
+w 1 0 9c0eaa62
+w 1 0 8e510820
+w 0 0 aebd8e62
+w 1 0 eb2b4a94
+w 1 0 94dcb21c
+w 0 0 5bbd4bc3
+w 1 0 5005531d
+w 0 0 17994985
+end
+record COUNTERS 8201 1 44 3
+field 0 frame 4 u32 1
+field 1 kind 8 u32 1
+field 2 values 12 u32 8
+hash 2d49e94
+w 0 0 ab9720b8
+w 1 0 17702daf
+w 2 2 3b3eeae8
+w 1 0 419fd1bb
+w 2 4 02b85970
+w 0 0 b0d30022
+w 1 0 0d1a6fcd
+w 0 0 f7417b82
+w 1 0 6adf3d34
+w 2 4 6af7cc76
+w 1 0 e0238360
+w 0 0 99c150d9
+end
+record ERROR 8202 1 16 4
+field 0 severity 4 u8 1
+field 1 code 6 u16 1
+field 2 textId 8 u32 1
+field 3 arg 12 u32 1
+hash e3c24074
+w 0 0 79
+w 3 0 a7253be7
+w 3 0 c39cd096
+w 1 0 ca40
+w 2 0 6861097e
+w 2 0 d255f923
+w 3 0 6c764f38
+w 3 0 0258ac70
+w 1 0 c84b
+w 1 0 4e2a
+w 1 0 b3a3
+w 1 0 572d
+end
+record DIAGNOSTICS 8203 1 196 15
+field 0 staleWrites 4 u32 1
+field 1 createRefused 8 u32 1
+field 2 logOverflows 12 u32 1
+field 3 memoryBytes 16 u32 1
+field 4 growCount 20 u32 1
+field 5 rowsLive 24 u32 16
+field 6 pipelinesPending 88 u32 1
+field 7 pipelinesDone 92 u32 1
+field 8 pipelinesFailed 96 u32 1
+field 9 resultsLost 100 u32 1
+field 10 errorsLost 104 u32 1
+field 11 packetsDropped 108 u32 1
+field 12 packetsMerged 112 u32 1
+field 13 reserved 116 u32 4
+field 14 rowsLiveHigh 132 u32 16
+hash c9d2a38d
+w 0 0 124bff3a
+w 4 0 38db481f
+w 13 2 4afbb644
+w 4 0 9790c2c5
+w 6 0 cf0ab98b
+w 1 0 f4d7f125
+w 2 0 cbd22fa3
+w 8 0 0e6edd5e
+w 1 0 16e55363
+w 1 0 896bcfdd
+w 5 4 0161e3e6
+w 5 1 9f125f81
+end
+record RING_HEADER 8204 1 20 4
+field 0 head 4 u32 1
+field 1 tail 8 u32 1
+field 2 capacity 12 u32 1
+field 3 lost 16 u32 1
+hash 252cf833
+w 0 0 c5a46efc
+w 3 0 c8905657
+w 3 0 d1599df2
+w 0 0 4209bb4a
+w 0 0 35b46899
+w 2 0 165aea27
+w 2 0 2a2f100e
+w 1 0 1a840e4d
+w 3 0 ece7de7a
+w 3 0 99a55091
+w 1 0 927f132a
+w 1 0 213b66d5
+end
+record CORE_CONFIG 8205 1 20 4
+field 0 resultRingBytes 4 u32 1
+field 1 errorRingBytes 8 u32 1
+field 2 initialArenaBytes 12 u32 1
+field 3 tier 16 u32 1
+hash 7e0d85ec
+w 0 0 79feddbd
+w 0 0 5946648f
+w 0 0 59b883a0
+w 0 0 ed81b3cf
+w 0 0 9b5d18a7
+w 0 0 38dce229
+w 3 0 888bf078
+w 3 0 269a3f3b
+w 3 0 c3ea6992
+w 1 0 a8dfd144
+w 0 0 229e436d
+w 1 0 a4636d29
+end
+record READBACK 8206 1 48 5
+field 0 frame 4 u32 1
+field 1 kind 8 u32 1
+field 2 view 12 u32 1
+field 3 values 16 f32 4
+field 4 ids 32 u32 4
+hash b377112
+w 0 0 2c584d7f
+w 3 3 f8e30e3f
+w 3 1 17f851bf
+w 1 0 ef8ee0b2
+w 3 2 c18c76bf
+w 1 0 e7e7d0e3
+w 3 0 e80f29c4
+w 4 2 54ed1a0f
+w 3 3 eca14bc4
+w 3 1 e2a429c2
+w 2 0 5cc3e973
+w 4 0 3d10c2ce
+end
+record ASSET_READY 8207 1 20 4
+field 0 handle 4 u32 1
+field 1 kind 8 u32 1
+field 2 status 12 u32 1
+field 3 frame 16 u32 1
+hash dd5b1465
+w 0 0 e0b1bc40
+w 0 0 79b17fff
+w 0 0 677550fc
+w 0 0 4373a4d9
+w 2 0 67b077c2
+w 0 0 7ce0d32d
+w 2 0 4644b14e
+w 1 0 3ec6a117
+w 1 0 6ff07fc1
+w 2 0 c753d4ab
+w 0 0 43dba3f3
+w 2 0 a9b47bd1
+end
+record DEVICE_LOST 8208 1 16 3
+field 0 frame 4 u32 1
+field 1 reason 8 u32 1
+field 2 textId 12 u32 1
+hash 4f013a53
+w 0 0 940b2c02
+w 1 0 0a678d37
+w 0 0 efd336aa
+w 2 0 eeeb9c5e
+w 1 0 cd5927d0
+w 2 0 9e62cc2f
+w 0 0 a5a091b9
+w 0 0 4adcd205
+w 1 0 45f30ad9
+w 1 0 d68d555f
+w 2 0 d4f9d336
+w 1 0 2cdd8225
+end
+record DEVICE_RESTORED 8209 1 8 1
+field 0 frame 4 u32 1
+hash 6336de69
+w 0 0 47659bc3
+w 0 0 9a1c9b6f
+w 0 0 76321d58
+w 0 0 996495e3
+w 0 0 3303d7dd
+w 0 0 c0e4c431
+w 0 0 04fd7124
+w 0 0 55f203f4
+w 0 0 1bf695f0
+w 0 0 e6c7d612
+w 0 0 6418047a
+w 0 0 ae058a79
+end
+record VIEW_REQUEST 8210 1 152 19
+field 0 keyHash 4 u32 1
+field 1 owner 8 u32 1
+field 2 target 12 u32 1
+field 3 post 16 u32 1
+field 4 layerMask 20 u32 1
+field 5 kind 24 u8 1
+field 6 projection 25 u8 1
+field 7 flags 26 u16 1
+field 8 targetWidth 28 u16 1
+field 9 targetHeight 30 u16 1
+field 10 depth 32 f32 1
+field 11 aspect 36 f32 1
+field 12 fovY 40 f32 1
+field 13 orthoSize 44 f32 1
+field 14 near 48 f32 1
+field 15 far 52 f32 1
+field 16 rect 56 f32 4
+field 17 background 72 f32 4
+field 18 world 88 f32 16
+hash 2ac051fb
+w 1 0 fbbe0a85
+w 9 0 a8a7
+w 4 0 fe900306
+w 15 0 5b75eabf
+w 15 0 505b2d3f
+w 3 0 195457c6
+w 10 0 ec36b0c3
+w 0 0 f2f82008
+w 12 0 ddbcab45
+w 12 0 e7146b40
+w 15 0 d2f693c2
+w 8 0 e3bc
+end
