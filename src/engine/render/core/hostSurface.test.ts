@@ -3,7 +3,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAWABLE, EXPORT_CLASS, MATERIAL } from "./abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
-import { createFrameStats } from "../frameStats";
 import type { ViewRequest } from "./ViewRequests";
 
 function capacities(over: Partial<FrameCapacities> = {}): FrameCapacities {
@@ -34,10 +33,6 @@ describe("the host's surface for the stages' tasks", () => {
     const spies = Object.keys(EXPORT_CLASS).map((name) => vi.spyOn(host.memory.call as unknown as Record<string, () => unknown>, name));
     const epoch = host.memory.epoch;
     const unbuilt: [string, () => unknown][] = [
-      ["B11", () => host.frameStats(createFrameStats())],
-      ["B20", () => host.textureSlot({})],
-      ["B20", () => host.useTextureSlot(1)],
-      ["B20", () => host.releaseTextureSlot(1)],
       ["B2", () => host.drawables.create(7)],
       ["B2", () => host.drawables.release(handle)],
       ["B2", () => host.drawables.setTransform(handle, 7, new Float32Array(16))],

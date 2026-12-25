@@ -61,7 +61,7 @@ pub(crate) fn release_texture(instance: &mut Instance, slot: u32) -> Status {
     if slot >= slots {
         return Status::BadArgument;
     }
-    let Instance { core, device } = instance;
+    let Instance { core, device, .. } = instance;
     let Some(device) = device.device_mut() else {
         return Status::NoDevice;
     };
@@ -101,7 +101,7 @@ pub(crate) fn import_texture(
     if slot >= slots {
         return Status::BadArgument;
     }
-    let Instance { core, device } = instance;
+    let Instance { core, device, .. } = instance;
     let Some(device) = device.device_mut() else {
         return Status::NoDevice;
     };
