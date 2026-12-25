@@ -387,5 +387,44 @@ const ramp = (from, to, steps) => Array.from({ length: steps + 1 }, (_, i) => fr
   scene("seeded", { groups, drawables, tier: { lodBias: 1.5, lodFirstLevel: 0, shadowDistance: 35, lodCrossfade: true }, frames });
 }
 
+// 9. Precision: groups placed where the height in doubles is on one side of a threshold (plain, or the hysteresis
+//    band's lower or upper edge) and the same height rounded to 32 bits is on the other, so a selection in 32-bit
+//    floats would choose another level. Found by searching distances near each threshold.
+{
+  const fovY = fr(Math.PI / 3);
+  const k = 1 / (2 * Math.tan(fovY / 2));
+  const heights = [0.3, 0.1, 0.02].map(fr);
+  const groups = [];
+  const scales = [1, 0.96, 1.04];
+  for (const t of heights) {
+    for (const scale of scales) {
+      const threshold = t * scale;
+      for (const below of [true, false]) {
+        // A plain threshold is a 32-bit number, so a height at or above it rounds to at or above it: only one way.
+        if (scale === 1 && !below) continue;
+        for (let j = 0; j < 20000; j++) {
+          const size = fr(1 + j * 1.3e-7);
+          const z = fr((size * k) / threshold);
+          const h = (size * k) / z;
+          if (below ? h < threshold && fr(h) >= threshold : h >= threshold && fr(h) < threshold) {
+            groups.push({ at: [0, 0, z], r: 0.5, size, force: -1, fade: 0, heights });
+            break;
+          }
+        }
+      }
+    }
+  }
+  const drawables = groups.map((_, i) => ({ group: i + 1, casts: true }));
+  let time = 1;
+  // A probe (no hysteresis: the plain thresholds) and a persistent camera. The camera's field of view narrows for a
+  // frame (every group finer), so the next frame's level is decided at the band's lower edges; then it widens (every
+  // group coarser), so the next is decided at the upper edges.
+  const frames = [];
+  for (const camFov of [fovY, fr(Math.PI / 12), fovY, fr(2.6), fovY, fovY]) {
+    frames.push({ time: (time += STEP), views: [{ key: "probe", keyHash: 0x9001, persistent: false, casters: true, fovY }, { key: "cam", keyHash: 0x9002, fovY: camFov }] });
+  }
+  scene("precision", { groups, drawables, tier: { lodBias: 1, lodFirstLevel: 0, shadowDistance: 50 }, frames });
+}
+
 writeFileSync(join(here, "vectors.txt"), `${lines.join("\n")}\n`);
 console.log(`vectors.txt: ${lines.length} lines`);
