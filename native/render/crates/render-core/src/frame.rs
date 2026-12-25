@@ -145,6 +145,10 @@ impl FrameArena {
 pub struct SeamMasks {
     words: Vec<u32>,
     half: usize,
+    /// Hand-overs since the frame began: calls of `execute_group` and `execute_seam` (R63).
+    seams: u32,
+    /// Rows the last group call left to the host by `leave` (their chains' rows included).
+    left: u32,
 }
 
 impl SeamMasks {
@@ -164,7 +168,22 @@ impl SeamMasks {
         }
         self.half = self.half.max(half);
         self.words.fill(0);
+        self.seams = 0;
+        self.left = 0;
         Status::Ok
+    }
+
+    /// The hand-overs of the frame so far (`Diagnostics.seams_last_frame`, R63): each `execute_group` and each
+    /// `execute_seam` the host called since `frame_begin` is one (Babylon's flush, then the core's submit). 1 in a
+    /// frame whose depth group ran and no proof seam did.
+    pub fn seams(&self) -> u32 {
+        self.seams
+    }
+
+    /// The pass rows the frame's last group call left to the host (`Diagnostics.group_passes_left_last_frame`): its
+    /// rows whose chain had a `leave` bit.
+    pub fn left(&self) -> u32 {
+        self.left
     }
 
     /// Words in each half.
@@ -781,17 +800,32 @@ pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
 /// both seams of a frame; 0 draws every pass.
 pub fn execute_seam<D: Device>(core: &mut Core, device: &mut D, seam: u32, leave: u32) -> Status {
     device.poll();
+    core.frame.masks.seams = core.frame.masks.seams.saturating_add(1);
     passes::execute_seam(&mut core.passes, &mut core.frame, device, seam, leave)
 }
 
 /// `execute_group` (class A2; layout revision 7, `api-and-models.md` section 4.5, rulings R59 to R63): encodes the
 /// pass rows of group `group` (`Pass.group`, `GROUP_DEPTH`) but those the host set in the masks block's `leave`, in
 /// row order, into one command buffer, submits it, and sets `done` for each row it encoded. Returns `Ok`,
-/// [`Status::Partial`] or [`Status::NotReady`] (section 4.5).
+/// [`Status::Partial`] or [`Status::NotReady`] (section 4.5), [`Status::BadArgument`] for another group and
+/// [`Status::Device`] when the device refused a call (`done` all clear).
 ///
-/// **Not built** (task C2 fills it): returns [`Status::NotImplemented`], the design's status for an export whose body
-/// does not exist yet, and draws nothing, so the host draws every pass of the group itself.
+/// A `leave` bit leaves its row's whole chain (the rows drawing into the same target); a chain the core can't
+/// encode, or whose resources are not ready, is decided before anything is encoded and left to the host whole
+/// (R62). Each call is one hand-over ([`SeamMasks::seams`]); each row encoded pushes a `PassTime` named by its
+/// row's `key_hash`.
 pub fn execute_group<D: Device>(core: &mut Core, device: &mut D, group: u32) -> Status {
-    let _ = (core, device, group);
-    Status::NotImplemented
+    if group != u32::from(render_abi::tables::pass_group::DEPTH) {
+        return Status::BadArgument;
+    }
+    device.poll();
+    let mut masks = core::mem::take(&mut core.frame.masks);
+    masks.seams = masks.seams.saturating_add(1);
+    let (status, left) = {
+        let (leave, done) = masks.halves();
+        passes::execute_group(&mut core.passes, &mut core.frame, device, leave, done)
+    };
+    masks.left = left;
+    core.frame.masks = masks;
+    status
 }

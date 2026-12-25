@@ -51,9 +51,13 @@ import type { DeviceProvider } from "../core/gpu/DeviceOwner";
 
 /**
  * The device a World's Babylon engine and the render core share, as the renderer reads it from the engine
- * ({@link sharedDeviceOf}): the guest's and the core's part of the owner's {@link DeviceProvider}.
+ * ({@link sharedDeviceOf}): the guest's and the core's part of the owner's {@link DeviceProvider}, its loss path's
+ * restore steps, and its failures (task C2: the depth group turns off on a device that failed, `coreCascades.ts`).
  */
-export type SharedDevice = Pick<DeviceProvider, "state" | "grant" | "provide" | "attachCore" | "onStateChange" | "dispose">;
+export type SharedDevice = Pick<
+  DeviceProvider,
+  "state" | "grant" | "generation" | "provide" | "attachCore" | "onStateChange" | "addRestoreStep" | "failures" | "onFailure" | "dispose"
+>;
 
 /** A Babylon engine, as far as binding a device to it goes. */
 interface DisposableEngine {

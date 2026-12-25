@@ -45,6 +45,13 @@
  * core held that its host does not declare again (nothing else today), assets whose bytes were dropped after upload
  * (task C8's re-fetch), `Graphics.deviceState` (task C13, record 0833, not accepted), and the loading screen while the
  * World is held (section 3.4's, not built).
+ *
+ * # Failures (task C2)
+ *
+ * Every error no error scope caught on a held device (its `uncapturederror`) and every loss above is a
+ * {@link DeviceFailure}: counted ({@link DeviceProvider.failures}) and told to the failure listeners
+ * ({@link DeviceProvider.onFailure}), a loss before the state listeners. The core's cascades turn the depth group off on
+ * that device and have their cache redraw every layer (`coreCascades.ts`); a replacement device tries the group again.
  */
 import type { Gpu, GpuAdapter, GpuDevice, GpuDeviceDescriptor } from "./webgpu";
 
@@ -70,6 +77,17 @@ export type CoreAttach = (device: unknown, queue: unknown, canvas: undefined) =>
 /** A step of the loss path: given the replacement device before anyone else is (step 4 of this file's header). */
 export type RestoreStep = (grant: DeviceGrant) => void | Promise<unknown>;
 
+/**
+ * A failure on a device the owner holds (task C2, "the host's path for GPU-side failures"): an error no error scope
+ * caught (`"error"`, the device's `uncapturederror`), or the device lost for any reason but the owner's own `dispose`
+ * (`"lost"`). `generation` is the device's ({@link DeviceProvider.generation} when it was held).
+ */
+export interface DeviceFailure {
+  readonly kind: "error" | "lost";
+  readonly generation: number;
+  readonly message: string;
+}
+
 /** The device's owner, as its users see it. */
 export interface DeviceProvider {
   readonly state: DeviceState;
@@ -93,6 +111,16 @@ export interface DeviceProvider {
   onStateChange(listener: (state: DeviceState) => void): () => void;
   /** Adds a step to the loss path, run with every replacement device after the steps added before it. Returns the call that removes it. */
   addRestoreStep(step: RestoreStep): () => void;
+  /**
+   * The failures on the devices the owner held since it was made ({@link DeviceFailure}): the render core's host
+   * reports them as its `groupFailures`. An error Babylon made counts too: the device can't say whose call it was.
+   */
+  readonly failures: number;
+  /**
+   * Calls `listener` with each failure, after counting it; a loss before the state listeners hear of it. Returns the
+   * call that stops it.
+   */
+  onFailure(listener: (failure: DeviceFailure) => void): () => void;
   /** Destroys the device and ends recovery. Pending and later `provide` calls reject. */
   dispose(): void;
 }
@@ -130,8 +158,10 @@ class DeviceOwner implements DeviceProvider {
   state: DeviceState = "ready";
   grant: DeviceGrant | null = null;
   generation = 0;
+  failures = 0;
   /** The device the owner holds: in use, or being restored. A loss of any other device is not the owner's. */
   private held: DeviceGrant | null = null;
+  private readonly failureListeners = new Set<(failure: DeviceFailure) => void>();
   /** `provide` calls made while the device was lost. */
   private waiting: { resolve(grant: DeviceGrant): void; reject(error: Error): void }[] = [];
   private readonly listeners = new Set<(state: DeviceState) => void>();
@@ -170,6 +200,11 @@ class DeviceOwner implements DeviceProvider {
     return () => void this.listeners.delete(listener);
   }
 
+  onFailure(listener: (failure: DeviceFailure) => void): () => void {
+    this.failureListeners.add(listener);
+    return () => void this.failureListeners.delete(listener);
+  }
+
   addRestoreStep(step: RestoreStep): () => void {
     this.steps.push(step);
     return () => {
@@ -184,6 +219,7 @@ class DeviceOwner implements DeviceProvider {
     this.end("disposed"); // lets go of `held` first, so its loss below is not taken for one
     held?.device.destroy();
     this.listeners.clear();
+    this.failureListeners.clear();
     this.steps.length = 0;
   }
 
@@ -197,9 +233,15 @@ class DeviceOwner implements DeviceProvider {
    */
   private hold(grant: DeviceGrant): void {
     this.held = grant;
-    this.generation++;
-    void grant.device.lost.then(() => {
+    const generation = ++this.generation;
+    // Task C2: an error no scope caught, on the device while the owner holds it, is a failure (counted, and told).
+    grant.device.addEventListener("uncapturederror", (event) => {
+      if (this.held === grant) this.fail({ kind: "error", generation, message: event.error?.message ?? "" });
+    });
+    void grant.device.lost.then((info) => {
       if (this.held !== grant) return; // let go of on purpose (dispose), or already replaced
+      this.fail({ kind: "lost", generation, message: info?.message ?? "" });
+      if (this.held !== grant) return; // a failure listener disposed the owner
       this.held = null;
       this.grant = null;
       if (this.state !== "lost") this.set("lost"); // a replacement lost while being restored: still lost
@@ -252,6 +294,17 @@ class DeviceOwner implements DeviceProvider {
     this.set(state);
     const error = this.gone();
     for (const waiter of this.waiting.splice(0)) waiter.reject(error);
+  }
+
+  private fail(failure: DeviceFailure): void {
+    this.failures++;
+    for (const listener of [...this.failureListeners]) {
+      try {
+        listener(failure);
+      } catch (error) {
+        console.warn("[myco] a listener of the GPU device's failures threw; the others are told:", error);
+      }
+    }
   }
 
   private set(state: DeviceState): void {

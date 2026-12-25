@@ -14,13 +14,24 @@
  *    `still` and `moving` for one whose still casters are drawn again, `moving` alone for one kept. `plan` follows, and
  *    `apply` reads what the core listed: how many casters each batch has in the casters pass, and where the core's
  *    moving casters stand.
- * 3. The frame graph: seam 0 (a pass before the shadow task) runs `execute_seam(0)` when this frame can be the core's
- *    (below). On `Ok` the core has cleared each layer the decision clears and drawn its still (or all) casters; the
- *    cache skips Babylon's clears, and the expander holds every batch the core drew whole (`claimCascades`), so
- *    Babylon's task draws only the rest: still casters, then (saving, restoring) movers, where the core's movers count
- *    with Babylon's. Seam 1 (a pass after the task) runs `execute_seam(1)`: the core's movers over what the layers hold;
- *    in a frame whose core lists no mover it is not run at all, so Babylon's encoders are not flushed there. With two
- *    cascaded lights each task has its seams; those of the light this feed did not write leave its task Babylon's.
+ * 3. The frame graph, one of two ways, decided once a frame in `prepare` (task C2):
+ *    - **A frame whose every cascade is drawn whole** (`all`) is the depth group's: its rows carry `group`
+ *      `GROUP_DEPTH`, each layer's one row a chain on the map's layer. One task before the first shadow task
+ *      (`coreDepthGroup.ts`) runs `execute_group(GROUP_DEPTH)` when this frame can be the core's (below), its one
+ *      hand-over ({@link CoreCascades.group}). On `Ok` or `Partial` the core has cleared and drawn the layers whose row
+ *      is `done`; the cache skips Babylon's clears there, and the expander holds every batch the core drew whole
+ *      (`claimCascades`, from the seam before Babylon's task), so Babylon's task draws only the rest, and draws whole
+ *      every layer left or refused. The seams run nothing in such a frame.
+ *    - **A frame with a cached cascade** (still casters drawn again, or kept) is the proof's, until task C17 (the
+ *      cache's copies are its rows): rows in no group, and seam 0 (a pass before the shadow task) runs
+ *      `execute_seam(0)`. On `Ok` the core has cleared each layer the decision clears and drawn its still (or all)
+ *      casters; the cache skips Babylon's clears, and the expander holds every batch the core drew whole, so Babylon's
+ *      task draws only the rest: still casters, then (saving, restoring) movers, where the core's movers count with
+ *      Babylon's. Seam 1 (a pass after the task) runs `execute_seam(1)`: the core's movers over what the layers hold; in
+ *      a frame whose core lists no mover it is not run at all, so Babylon's encoders are not flushed there. The group
+ *      task makes no call in such a frame.
+ *    With two cascaded lights each task has its seams; those of the light this feed did not write leave its task
+ *    Babylon's.
  *
  * **A steady frame allocates nothing**, and walks neither the meshes nor the alpha textures: they are gone through when
  * the mesh rows' versions say a mesh row or a texture id changed, or the device did.
@@ -36,18 +47,18 @@
  * frame), in every row whose value or version is not what it last wrote. A texture without a slot is named by
  * `NO_IMPORT`, so its frame is Babylon's.
  *
- * **The fallback rule, decided in one place** ({@link CoreCascades.before}): seam 0 runs only when this feed wrote the
- * frame's rows for this engine frame and this generator, the core planned the frame (not refused, no list cut short),
- * every renderer's rows said what it draws (`CoreMeshRows.settled`: else the core's passes may list a caster as it
- * was), the core's seam 1 has not failed on this device (`after`), the map is the texture imported, and no batch the
- * core would draw is one it can't draw as Babylon does. Otherwise,
- * and whenever the core answers anything but `Ok` (not ready: a pipeline, a mesh's bytes or a texture is missing; or a
- * device error), nothing is held and nothing skipped: Babylon clears and draws every caster, as with the switch off. A
- * frame never lacks a shadow, but for one whose device fails in seam 1 after seam 0 drew: it lacks the core's movers'
- * shadows (`after`).
+ * **The fallback rule, decided in one place** (`decide`, for the group call and for seam 0 alike): the core draws only
+ * when this feed wrote the frame's rows for this engine frame and this generator, the core planned the frame (not
+ * refused, no list cut short), every renderer's rows said what it draws (`CoreMeshRows.settled`: else the core's passes
+ * may list a caster as it was), the core has not failed on this device (`groupFailed`, seam 1's failure), the map is
+ * the texture imported, and no batch the core would draw is one it can't draw as Babylon does. Otherwise, and whenever
+ * the core answers anything but `Ok` (or the group's `Partial`: not ready, a pipeline, a mesh's bytes or a texture is
+ * missing; or a device error), nothing is held and nothing skipped: Babylon clears and draws every caster, as with the
+ * switch off. A frame never lacks a shadow, but for one whose device fails in seam 1 after seam 0 drew: it lacks the
+ * core's movers' shadows (`after`). The group decides before it encodes anything.
  * **By cascade** (ruling R59): a cascade whose decision is no longer the one the rows were
  * written for (the cache heard of a change late in the frame) is left to Babylon: the core neither clears nor draws
- * that layer in either seam (`execute_seam`'s mask), the cache lets Babylon's task clear it, and the expander gives the
+ * that layer (the seams' mask, or the group's `leave`), the cache lets Babylon's task clear it, and the expander gives the
  * task a held batch's casters there; the core draws the other cascades. Every cascade changed: the frame is Babylon's.
  *
  * **What the core does not draw** (Babylon's task keeps it): what isn't a thin batch (skinned and morphed meshes,
@@ -72,6 +83,7 @@ import {
   CASCADE_FLAGS,
   CASCADE_VIEW,
   MATERIAL,
+  GROUP_DEPTH,
   PASS,
   PASS_FLAGS,
   PASS_KIND_CASCADE,
@@ -80,7 +92,9 @@ import {
   PASS_WHICH_STILL,
   SEAM_CASCADES_AFTER,
   SEAM_CASCADES_BEFORE,
+  STATUS_DEVICE,
   STATUS_OK,
+  STATUS_PARTIAL,
 } from "../core/abi";
 import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../core/CoreHost";
 import type { RowTableId } from "../core/CoreMemory";
@@ -90,6 +104,7 @@ import { meshBounds, transformAabb } from "../visibility/bounds";
 import { CasterGeometry } from "./casterGeometry";
 import type { CoreMeshRows } from "./coreMeshRows";
 import { fnv1aUtf16 } from "../../core/hash";
+import { bindDepthGroup, DepthGroupCall } from "./coreDepthGroup";
 import type { CoreViewRows } from "./coreViewRows";
 import { drawKey, type DrawKey, type MeshBatches } from "./meshBatches";
 import { shadowMoves } from "./movingShadows";
@@ -158,6 +173,11 @@ interface Written {
    * one of them is a layer the core draws this frame, else it has nothing to draw.
    */
   movers: number;
+  /**
+   * Task C2: every layer drawn whole (`all`), so the rows are the depth group's and the group task draws them
+   * (`group`); else the rows are in no group, and the proof's seams draw them (`before`, `after`) until task C17.
+   */
+  whole: boolean;
 }
 
 /** A Babylon `Texture`'s GPU texture, as `clusterShadows.ts` reads a map's (Babylon 9.32 internals). */
@@ -173,7 +193,8 @@ const hashKey = fnv1aUtf16;
 
 /**
  * By `layer * 3 + which`: the hash of the pass's key (`cascade:<layer>:<which>`), made once and read in place
- * (`writeRows`). 0: not made yet (a key whose hash is 0 is hashed again each frame, which is still right). A typed list,
+ * (`writeRows`); in the depth group it is the row's `PassTime` name (task C2). 0: not made yet (a key whose hash is 0
+ * is hashed again each frame, which is still right). A typed list,
  * because a hash is a 32-bit number past V8's small integers: one handed back by a call, or kept in a plain list, is a
  * heap number made each frame in the mid tier (Maglev); one read from a `Uint32Array` and written to a table is not.
  */
@@ -269,11 +290,17 @@ export class CoreCascades implements CascadeFeed {
   private readonly passLayers: number[] = [];
   private readonly passWhich: number[] = [];
   private readonly passViews: number[] = [];
+  /** The pass row after the last this feed wrote with `group` set (`writeRows`). */
+  private groupEnd = 0;
+  /** Task C2: the depth group's call (`coreDepthGroup.ts`), for a frame drawn whole (`group`). */
+  private readonly groupCall = new DepthGroupCall();
   /** This frame's record (`record`, written again each frame), or null when no rows were written this frame. */
   private written: Written | null = null;
   /** The summary of the frame `apply` last took (the host's own record): a feed after this one may still refuse it. */
   private summary: PlanResult | null = null;
-  private readonly record: Written = { frame: -1, frameOf: null, decisions: [], map: null, planned: false, settled: false, movers: 0 };
+  private readonly record: Written = { frame: -1, frameOf: null, decisions: [], map: null, planned: false, settled: false, movers: 0, whole: false };
+  /** This frame's mode, decided in `prepare` (`Written.whole`). */
+  private whole = false;
   /** A list the core cut short: the frames after ask this much more of the instance and range lists. */
   private extraInstances = 0;
   private extraRanges = 0;
@@ -287,9 +314,15 @@ export class CoreCascades implements CascadeFeed {
   /** By batch row: the row's key when its text was made, and the text (`drawKey`), kept while the key is the same object. */
   private readonly rowKeys: (DrawKey | undefined)[] = [];
   private readonly rowKeyTexts: (string | undefined)[] = [];
-  /** The engine frame seam 0 drew in, and the cascade layers it left to Babylon's task then (ruling R59). */
+  /** The engine frame seam 0 drew in, and the cascade layers it (or the group) left to Babylon's task then (ruling R59). */
   private drewAt = -1;
   private left = 0;
+  /** The engine frame the depth group drew in (task C2, `group`). */
+  private groupAt = -1;
+  /** By batch row: what `claim` answered in the claim stamped `unheldAt` (a second ask in one claim answers the same). */
+  private readonly answered: boolean[] = [];
+  /** Whether the device's failure was said (once a device). */
+  private failureSaid = 0;
 
   private readonly planes = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
   private readonly sides = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
@@ -333,6 +366,16 @@ export class CoreCascades implements CascadeFeed {
     // Listed in this frame's casters pass, with this key (a row that held another batch since is not this one).
     const row = this.keyRows.get(key);
     if (row === undefined || this.countedAt[row] !== this.counting || this.rowKeyTexts[row] !== key) return false;
+    // Asked again in the same claim (the group left more layers than asked, or the seam before Babylon's task holds
+    // what the group drew: `group`, `before`): the same answer, counted once.
+    if (this.unheldAt[row] === this.claims && this.unheldKeys[row] === key) return this.answered[row] === true;
+    const holds = this.holds(row, key, listed, draw);
+    this.answered[row] = holds;
+    return holds;
+  };
+
+  /** `claim`'s answer for batch row `row`, the first time a claim asks (it counts the runs and marks, R58 and R59). */
+  private holds(row: number, key: string, listed: number, draw: DrawKey): boolean {
     const count = this.counted[row]!;
     const kind = casterKind(draw);
     const holds = kind === Kind.Core && count === listed;
@@ -353,9 +396,12 @@ export class CoreCascades implements CascadeFeed {
     this.unheldKeys[row] = key;
     if (run >= MARK_AFTER) this.nextMarks.push(row);
     return holds;
-  };
+  }
 
-  constructor(private readonly source: CascadeSource) {}
+  constructor(private readonly source: CascadeSource) {
+    // The engine's depth group task finds this feed by the engine (task C2, `coreDepthGroup.ts`).
+    bindDepthGroup(source.engine, this);
+  }
 
   prepare(host: CoreHost, capacities: FrameCapacities, settings: FrameInputs): void {
     if (host !== this.host) this.adopt(host);
@@ -363,6 +409,8 @@ export class CoreCascades implements CascadeFeed {
     // then were not given their slots, and the log that named them is gone.
     if (this.unwritten) this.rescan = true;
     this.unwritten = true;
+    // The batches the core drew last frame are Babylon's again until this frame's group call or seam holds them.
+    this.batches?.claimCascades(null);
     this.target = null;
     this.viewCount = this.passCount = 0;
     if (this.device === "none") this.ensureDevice(host);
@@ -382,12 +430,16 @@ export class CoreCascades implements CascadeFeed {
     this.firstPass = settings.passCount;
     const sided = frame.view !== null;
     const decisions = frame.decisions;
+    // Task C2: decided once a frame, here: a frame whose every layer is drawn whole goes through the depth group; one
+    // with a cached layer through the proof's two seams, until task C17 (the cache's copies are its rows).
+    let whole = decisions.length > 0;
     for (let layer = 0; layer < decisions.length; layer++) {
       const decision = decisions[layer]!;
       // The view a cascade's whole and moving draws cull by (with the camera's sides when one camera reads the map).
       const main = this.view(layer, sided);
       if (decision === "all") this.pass(layer, PASS_WHICH_ALL, main);
       else {
+        whole = false;
         if (decision === "still") {
           // Still casters are kept while the camera turns: all are drawn, wherever it looks (`cascadeCasterList`).
           this.pass(layer, PASS_WHICH_STILL, sided ? this.view(layer, false) : main);
@@ -395,6 +447,7 @@ export class CoreCascades implements CascadeFeed {
         this.pass(layer, PASS_WHICH_MOVING, main);
       }
     }
+    this.whole = whole;
     this.target = target;
     settings.cascadeCount += this.viewCount;
     settings.passCount += this.passCount;
@@ -416,7 +469,7 @@ export class CoreCascades implements CascadeFeed {
       this.importTextures(host, rows);
       this.slotRows(host);
     }
-    if (!target) return;
+    if (!target) return this.ungroup(host);
     const meshes = rows!;
     this.writeMarks(host, meshes);
     // What the core lacks on this device: the geometry of the rows made so far (this frame's included), gone through
@@ -429,7 +482,7 @@ export class CoreCascades implements CascadeFeed {
     }
     const map = gpuTextureOf((target.frame.generator.getShadowMap() as unknown as { depthStencilTexture?: unknown } | null)?.depthStencilTexture);
     const mapSlot = map ? host.textureSlot(map) : 0;
-    if (mapSlot === 0) return;
+    if (mapSlot === 0) return this.ungroup(host);
     this.writeRows(host, target, mapSlot);
     const w = this.record, decisions = target.frame.decisions;
     w.frame = this.source.engine.frameId;
@@ -440,6 +493,7 @@ export class CoreCascades implements CascadeFeed {
     w.planned = false;
     w.settled = false;
     w.movers = 0;
+    w.whole = this.whole;
     this.written = w;
   }
 
@@ -524,6 +578,8 @@ export class CoreCascades implements CascadeFeed {
     this.failedOn = 0;
     this.written = null;
     this.target = null;
+    this.groupEnd = 0;
+    this.groupAt = this.drewAt = -1;
     // Another host's rows: nothing is marked in them.
     this.marks.length = this.nextMarks.length = this.marked.length = this.markedKeys.length = 0;
     this.unheld.length = this.unheldAt.length = this.unheldKeys.length = 0;
@@ -531,34 +587,32 @@ export class CoreCascades implements CascadeFeed {
   }
 
   /**
-   * Seam 0, before Babylon's shadow task for `generator` (a pass of the frame graph). The fallback rule (the file's
-   * header) is decided here and only here: true when the core drew, and the task then draws only what the core left.
+   * The fallback rule (the file's header), decided here and only here for both ways a frame is drawn: the cascade
+   * layers the core leaves to Babylon (ruling R59), with the batches it holds claimed for the others; or -1 when the
+   * frame is Babylon's whole (nothing claimed).
    */
-  before(generator: object): boolean {
-    const began = performance.now(); // ADR 0831: a seam's time starts with its decision (added only when it ran)
+  private decide(generator: object): number {
     const batches = this.batches;
     batches?.claimCascades(null);
-    this.drewAt = -1; // the seam 1 after this task is this task's: another light's task is Babylon's whole
-    const engine = this.source.engine, frame = engine.frameId;
+    const frame = this.source.engine.frameId;
     const w = this.written, host = this.host;
-    if (!host || !batches || !w || w.frame !== frame || !w.planned || w.frameOf!.generator !== generator || this.device !== "attached") return false;
+    if (!host || !batches || !w || w.frame !== frame || !w.planned || w.frameOf!.generator !== generator || this.device !== "attached") return -1;
     // Rows a renderer's change still waits on: the core's passes may list a caster as it was (a ghost shadow, or the
-    // wrong casters for a batch it holds). And a device whose seam 1 failed: Babylon draws until the core has another.
-    if (!w.settled || this.failedOn === this.deviceNumber) return false;
+    // wrong casters for a batch it holds). And a device the core failed on: Babylon draws until the core has another.
+    if (!w.settled || this.failedOn === this.deviceNumber) return -1;
     // A feed that threw after this one applied the frame: the host took the frame as refused, and the renderer draws
     // it whole without the core (`CoreHost.frame`).
-    if (this.summary !== null && this.summary.refused) return false;
-    const cache = w.frameOf!.cache;
+    if (this.summary !== null && this.summary.refused) return -1;
     // Ruling R59: a cascade whose decision changed since the rows were written (the cache heard of a change late in the
     // frame) is left to Babylon's task, which draws it whole; the core draws the others. All of them changed: Babylon's.
-    const now = cache.decide(); // the same array, unchanged, when decided ahead in this frame
+    const now = w.frameOf!.cache.decide(); // the same array, unchanged, when decided ahead in this frame
     const cascades = w.decisions.length;
-    if (now.length !== cascades) return false;
+    if (now.length !== cascades) return -1;
     let leave = 0;
     for (let i = 0; i < cascades; i++) if (now[i] !== w.decisions[i]) leave |= 1 << i;
-    if (leave === (1 << cascades) - 1) return false;
+    if (leave === (1 << cascades) - 1) return -1;
     const map = gpuTextureOf((w.frameOf!.generator.getShadowMap() as unknown as { depthStencilTexture?: unknown } | null)?.depthStencilTexture);
-    if (map !== w.map) return false;
+    if (map !== w.map) return -1;
     // A batch the core would draw unlike Babylon: the frame is Babylon's.
     this.wrong = false;
     this.nextMarks.length = 0;
@@ -567,8 +621,62 @@ export class CoreCascades implements CascadeFeed {
     batches.claimCascades(this.claim, leave);
     if (this.wrong) {
       batches.claimCascades(null);
+      return -1;
+    }
+    return leave;
+  }
+
+  /**
+   * The depth group's call (task C2), from the one frame-graph task before Babylon's first shadow task
+   * (`coreDepthGroup.ts`), for the cascaded task of `generator`, in a frame whose every layer is drawn whole
+   * (`Written.whole`): one hand-over (R63), Babylon's flush, then the core's one submit. The core decides which chains
+   * it encodes before it encodes any (R62): a layer it refused, or one left, is Babylon's whole. True when the core drew;
+   * the seam before Babylon's task then holds the batches it drew (`before`). A frame with a cached layer makes no call:
+   * the seams draw it.
+   */
+  group(generator: object): boolean {
+    const w = this.written, engine = this.source.engine, frame = engine.frameId;
+    if (!w || !w.whole || w.frame !== frame) return false;
+    const began = performance.now(); // ADR 0831: a hand-over's time starts with its decision (added only when it ran)
+    const leave = this.decide(generator);
+    if (leave < 0) return false;
+    const batches = this.batches!, cache = w.frameOf!.cache;
+    // Always after a flush (ruling R57 was measured in task P7e and taken out, `before`).
+    const status = this.groupCall.run(engine, this.host!, 0, this.passLayers, this.passCount, leave);
+    if (status !== STATUS_OK && status !== STATUS_PARTIAL) {
+      batches.claimCascades(null);
+      if (status === STATUS_DEVICE) this.groupFailed(status);
+      this.spent(began);
       return false;
     }
+    const left = this.groupCall.left;
+    this.groupAt = frame;
+    this.left = left;
+    // The expander gives Babylon's task a held batch's casters in every layer it draws whole (the same answers).
+    if (left !== leave) batches.claimCascades(this.claim, left);
+    cache.coreDrew(left);
+    this.spent(began);
+    return true;
+  }
+
+  /**
+   * Seam 0, before Babylon's shadow task for `generator` (a pass of the frame graph). In a frame with a cached layer it
+   * is the proof's: the fallback rule (`decide`), then `execute_seam(0)`; true when the core drew, and the task then
+   * draws only what the core left. In a frame drawn whole the group call has drawn (`group`): this only holds the
+   * batches the core drew while the task of `generator` draws (another light's task holds none).
+   */
+  before(generator: object): boolean {
+    const w = this.written, frame = this.source.engine.frameId;
+    if (w && w.whole && w.frame === frame) {
+      const drew = this.groupAt === frame && w.frameOf!.generator === generator;
+      this.batches?.claimCascades(drew ? this.claim : null, this.left); // the same answers as the group's claim
+      return drew;
+    }
+    const began = performance.now(); // ADR 0831: a seam's time starts with its decision (added only when it ran)
+    this.drewAt = -1; // the seam 1 after this task is this task's: another light's task is Babylon's whole
+    const leave = this.decide(generator);
+    if (leave < 0) return false;
+    const batches = this.batches!;
     // Always after a flush. Ruling R57 (no flush where nothing Babylon holds unsubmitted touches what the core uses) was
     // built and measured in task P7e: the cost moved to the core's own pass, which then starts its own submission
     // ahead of Babylon's (cascades/casters 0.49 to 0.81 ms against 0.37 to 0.42 after a flush), so it was taken out.
@@ -578,7 +686,7 @@ export class CoreCascades implements CascadeFeed {
       this.spent(began);
       return false;
     }
-    cache.coreDrew(leave);
+    w!.frameOf!.cache.coreDrew(leave);
     this.drewAt = frame;
     this.left = leave;
     this.spent(began);
@@ -591,7 +699,8 @@ export class CoreCascades implements CascadeFeed {
    * its own: seam 0 before another light's task answers false and forgets the draw, so that task's seam 1 does nothing
    * (`drewAt`), and seam 1 acts once a frame. Run only when the core listed a moving caster in a layer it draws: a seam
    * flushes Babylon's encoders, and the pass after a flush costs the GPU about 0.3 ms more (check 2, a seam that flushes
-   * and draws nothing), which a seam with nothing to draw would pay for no draw.
+   * and draws nothing), which a seam with nothing to draw would pay for no draw. In a frame drawn whole (the group's)
+   * it only lets the batches go.
    *
    * **When it fails.** The core decides once, at the frame's first seam, whether every draw of the frame's cascades can
    * be made (`passes/cascades.rs`, "ready, or nothing"), and nothing the host does between the seams changes a table,
@@ -605,7 +714,7 @@ export class CoreCascades implements CascadeFeed {
     const host = this.host, frame = this.source.engine.frameId, w = this.written, left = this.left;
     const drew = this.drewAt === frame;
     this.drewAt = -1;
-    if (host && drew && w && w.frame === frame && (w.movers & ~left) !== 0) {
+    if (host && drew && w && w.frame === frame && !w.whole && (w.movers & ~left) !== 0) {
       const began = performance.now(); // ADR 0831
       const status = this.seam(SEAM_CASCADES_AFTER, left);
       if (status !== STATUS_OK) {
@@ -620,6 +729,34 @@ export class CoreCascades implements CascadeFeed {
     this.batches?.claimCascades(null);
   }
 
+  /** The seam's call (`execute_seam`) after Babylon's flush, with a callback made once (a seam allocates nothing). */
+  private seam(which: number, leave: number): number {
+    this.seamWhich = which;
+    this.seamLeave = leave;
+    return runSeam(this.source.engine, this.runSeamCall);
+  }
+
+  private seamWhich = 0;
+  private seamLeave = 0;
+  private readonly runSeamCall = (): number => this.host!.executeSeam(this.seamWhich, this.seamLeave);
+
+  /**
+   * **When the core fails on the device** (task C2: the group's `STATUS_DEVICE`, the device refused a call; or the
+   * device's owner told of a failure, `DeviceProvider.onFailure`: an error no scope caught, whoever's call it was, or the
+   * device lost). The core may have drawn part of the frame's cascades; Babylon draws them all this frame (nothing held,
+   * no clear skipped), the cache redraws every layer from a cleared one from the next frame (its copy included), and
+   * neither the group nor the seams run while the core has this device (`failedOn`, read by `decide`): a lost device
+   * given back, or a new host, tries the core again. The owner counts the failures (`DeviceProvider.failures`, the
+   * host's `groupFailures`).
+   */
+  private groupFailed(status: number): void {
+    this.failedOn = this.deviceNumber;
+    this.written?.frameOf?.cache.redraw();
+    if (this.failureSaid === this.deviceNumber) return;
+    this.failureSaid = this.deviceNumber;
+    console.warn(`[myco] the render core's cascades failed on the GPU device (status ${status}): Babylon draws the cascades until the core is given another device.`);
+  }
+
   /**
    * ADR 0831 (`FrameStats.coreSeamMs`): adds a seam that ran, from `began` to now, to the engine's seam time. A seam's
    * time is all it adds to the frame on this thread: seam 0's fallback decision and the batches it holds, Babylon's
@@ -632,17 +769,6 @@ export class CoreCascades implements CascadeFeed {
   }
 
   private seamTime: SeamTime | null = null;
-
-  /** The seam's call (`execute_seam`) after Babylon's flush, with a callback made once (a seam allocates nothing). */
-  private seam(which: number, leave: number): number {
-    this.seamWhich = which;
-    this.seamLeave = leave;
-    return runSeam(this.source.engine, this.runSeamCall);
-  }
-
-  private seamWhich = 0;
-  private seamLeave = 0;
-  private readonly runSeamCall = (): number => this.host!.executeSeam(this.seamWhich, this.seamLeave);
 
   /**
    * Ruling R58: marks in this frame's batch rows the batches `claim` found Babylon keeps when it last ran (and takes the
@@ -687,6 +813,14 @@ export class CoreCascades implements CascadeFeed {
     this.host = host;
   }
 
+  /** A frame this feed writes no pass row in: the rows it set `group` in before are in none (`writeRows`). */
+  private ungroup(host: CoreHost): void {
+    if (this.groupEnd === 0 || host !== this.host) return;
+    const group = host.table(PASS).group;
+    for (let row = 0; row < this.groupEnd && row < group.length; row++) group[row] = 0;
+    this.groupEnd = 0;
+  }
+
   /** A view row of this frame's (its index among them). */
   private view(layer: number, sided: boolean): number {
     const v = this.viewCount++;
@@ -711,10 +845,21 @@ export class CoreCascades implements CascadeFeed {
       console.warn("[myco] Graphics.renderCore.cascades is on, and this engine does not share its GPU device with the render core (the switch was off when it was made): Babylon draws the cascades.");
       return;
     }
-    this.stopWatching ??= shared.onStateChange((state) => {
-      if (state === "ready" && this.device !== "absent") this.device = "none"; // a new device: attached again next frame
-      else if (state !== "ready") this.device = state === "lost" ? "none" : "absent";
-    });
+    if (!this.stopWatching) {
+      // Task C2: a failure on the device (an error no scope caught, or its loss; the owner counts it) turns the group
+      // off on it, and the seams with it. Told before the state listeners, so a loss turns off the device the core drew on.
+      const stopFailures = shared.onFailure(() => {
+        if (this.host !== null && this.device === "attached") this.groupFailed(STATUS_DEVICE);
+      });
+      const stopStates = shared.onStateChange((state) => {
+        if (state === "ready" && this.device !== "absent") this.device = "none"; // a new device: attached again next frame
+        else if (state !== "ready") this.device = state === "lost" ? "none" : "absent";
+      });
+      this.stopWatching = () => {
+        stopFailures();
+        stopStates();
+      };
+    }
     if (shared.state !== "ready") return;
     this.device = "attaching";
     shared.attachCore((device, queue) => host.attachDevice(device, queue)).then(
@@ -908,18 +1053,35 @@ export class CoreCascades implements CascadeFeed {
       views.lightDir[row * 4 + 3] = 0;
     }
     const passFlags = frame.clustered ? PASS_FLAGS.CLUSTERS : 0;
+    // The rows before this feed's are the views' and the casters pass (kinds 0 and 1), which write no group: in none,
+    // whatever a row of that number was last frame (a row keeps its group value until written again). So this feed's
+    // first row is the group's bit 0 (`group`).
+    const group = passes.group, end = this.firstPass + this.passCount;
+    for (let row = 0; row < this.firstPass && row < group.length; row++) group[row] = 0;
+    // And rows this feed wrote last frame past this frame's last: another feed's now, or none.
+    for (let row = end; row < this.groupEnd && row < group.length; row++) group[row] = 0;
+    this.groupEnd = end;
+    // Task C2: a frame drawn whole is the depth group's, each layer's one row a chain on the map's layer, cleared first;
+    // a frame with a cached layer is in no group, and the proof's seams draw it (`Written.whole`).
+    const whole = this.whole;
     for (let p = 0; p < this.passCount; p++) {
       const row = this.firstPass + p;
       if (row >= passes.kind.length) break;
+      const layer = this.passLayers[p]!, which = this.passWhich[p]!, at = layer * 3 + which;
       passes.kind[row] = PASS_KIND_CASCADE;
-      passes.which[row] = this.passWhich[p]!;
+      passes.which[row] = which;
       passes.flags[row] = passFlags;
       passes.view[row] = this.firstView + this.passViews[p]!;
       passes.layerMaskLo[row] = EVERY_LAYER;
       passes.layerMaskHi[row] = EVERY_LAYER;
-      const layer = this.passLayers[p]!, which = this.passWhich[p]!, at = layer * 3 + which;
       if (at >= passHashes.length || passHashes[at] === 0) passHashAt(at, layer, which);
       passes.keyHash[row] = passHashes[at]!;
+      passes.group[row] = whole ? GROUP_DEPTH : 0;
+      passes.targetSlot[row] = whole ? mapSlot : 0;
+      passes.targetLayer[row] = whole ? layer : 0;
+      passes.sourceSlot[row] = 0;
+      passes.sourceLayer[row] = 0;
+      passes.loadMask[row] = 0;
     }
   }
 }

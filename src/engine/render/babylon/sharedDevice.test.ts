@@ -9,10 +9,14 @@ function standInProvider(): SharedDevice & { disposed: number } {
   const provider = {
     state: "ready" as const,
     grant: null,
+    generation: 1,
+    failures: 0,
     disposed: 0,
     provide: async () => Promise.reject(new Error("unused")),
     attachCore: async () => 0,
     onStateChange: () => () => {},
+    addRestoreStep: () => () => {},
+    onFailure: () => () => {},
     dispose: () => void provider.disposed++,
   };
   return provider;
