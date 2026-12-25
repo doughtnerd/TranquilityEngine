@@ -1,10 +1,10 @@
 {
-  "sourceHash": "cb01460d48d07cda2e6d218081bbcf76",
+  "sourceHash": "81bcaed5ba7250eb6c83aa7585c91ab1",
   "toolsHash": "768d3eb8a6d2862e316bbb622c7392bc",
   "bytes": {
-    "myco_render.wasm": 403143
+    "myco_render.wasm": 515281
   },
   "sha256": {
-    "myco_render.wasm": "448dd7df38814ac816d64b59234cb50c6ea9337342cfeb88a11e322071681d36"
+    "myco_render.wasm": "53044f2176d6d0f1752b77edf287ad013017bfb15ef27ed509ebe48257013602"
   }
 }
