@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>B22: can a GPUDevice or GPUTexture be posted to a worker?</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 1.5em; }
+  table { border-collapse: collapse; margin: 1em 0; }
+  td, th { border: 1px solid #888; padding: 2px 8px; text-align: left; vertical-align: top; }
+  #verdict { font-weight: bold; font-size: 1.2em; }
+  pre { background: #eee; padding: 8px; white-space: pre-wrap; }
+  canvas { border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<h1>B22: device to worker</h1>
+<p>Runs by itself on load. Copy the JSON below (or the <code>B22_RESULT</code> console line).</p>
+<canvas id="main" width="64" height="64"></canvas>
+<canvas id="offscreen" width="64" height="64"></canvas>
+<p id="verdict">running…</p>
+<div id="table"></div>
+<pre id="result"></pre>
+<script src="probe.js"></script>
+</body>
+</html>
