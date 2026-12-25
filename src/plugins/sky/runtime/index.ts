@@ -20,6 +20,6 @@ export const skyRuntimePlugin: RuntimePlugin = {
   manifest: skyManifest,
   activate(context) {
     context.registerComponents([Sky]);
-    context.registerRenderFeature({ spec: SKY_SPEC, load: () => import("./skyFeature").then((m) => m.createSkyFeature) });
+    context.registerRenderFeature({ spec: SKY_SPEC, builtins: ["sky"], load: () => import("./skyFeature").then((m) => m.createSkyFeature) });
   },
 };
