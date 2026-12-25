@@ -16,11 +16,11 @@ use render_core::gpu::{self, GpuState, Label};
 use render_core::pipeline::{self, KeyState, PipelineSource, PipelineState, NO_SLOT};
 use render_core::FrameContext;
 use render_device::{
-    BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BufferDesc, BufferId,
-    Caps, CullMode, Device, DeviceResult, EncoderId, FrontFace, PassCommand, PipelineId,
-    PipelineState as Made, RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId,
-    ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureDesc, TextureFormat, TextureId,
-    TextureViewDesc, TextureViewId, TextureWrite, Timestamp, Topology,
+    BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BufferDesc, BufferId, Caps,
+    CullMode, Device, DeviceResult, EncoderId, FrontFace, PassCommand, PipelineId,
+    PipelineState as Made, RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc,
+    ShaderId, SurfaceDesc, SurfaceId, TextureDesc, TextureFormat, TextureId, TextureViewDesc,
+    TextureViewId, TextureWrite, Timestamp, Topology,
 };
 use render_null::NullDevice;
 
@@ -260,11 +260,17 @@ impl PipelineSource for Shaders {
         if self.large.contains(&of) {
             text.push_str("// large\n");
         }
-        text.push_str("@vertex fn vertex_all() -> @builtin(position) vec4f { return vec4f(0.0); }\n");
+        text.push_str(
+            "@vertex fn vertex_all() -> @builtin(position) vec4f { return vec4f(0.0); }\n",
+        );
         true
     }
     fn label(&self, key: u32) -> Label<'_> {
-        Label::new("test", "shaders", self.names.get(&key).map_or("none", String::as_str))
+        Label::new(
+            "test",
+            "shaders",
+            self.names.get(&key).map_or("none", String::as_str),
+        )
     }
     fn describe<R>(
         &self,
@@ -373,7 +379,10 @@ fn four_hundred_shaders_never_hold_a_frame_over_250_ms() {
         if frames > 1 {
             longest = longest.max(frame.gap);
         }
-        assert!(frame.out.requested <= 2, "at most two pipelines started a frame");
+        assert!(
+            frame.out.requested <= 2,
+            "at most two pipelines started a frame"
+        );
         assert!(frame.out.modules <= 2, "at most two modules made a frame");
         assert!(device.in_flight() <= 8, "at most eight compiling at once");
         fallback_draws += u64::from(frame.out.fallback_draws);
@@ -393,7 +402,10 @@ fn four_hundred_shaders_never_hold_a_frame_over_250_ms() {
     assert_eq!(core.pipeline.pipelines.stats(), &[0, 401, 0]);
     // The fallback is started first and ready after its compile: until then every draw is skipped, after it every
     // draw whose own pipeline is not ready uses it.
-    assert!(fallback_draws > 0, "draws used the fallback while compiling");
+    assert!(
+        fallback_draws > 0,
+        "draws used the fallback while compiling"
+    );
     assert!(
         skipped_draws <= 400 * (COMPILE_LATENCY / FRAME + 1),
         "draws were skipped only until the fallback was ready ({skipped_draws})"
@@ -447,7 +459,10 @@ fn a_draw_not_ready_uses_the_fallback_and_is_counted() {
     assert_eq!(second.out.requested, 2, "the fallback and key 1");
     assert_eq!(second.out.skipped_draws, 3);
     assert_eq!(second.out.fallback_draws, 0);
-    assert_eq!(second.out.missing, 2, "two keys missing, each counted once a frame");
+    assert_eq!(
+        second.out.missing, 2,
+        "two keys missing, each counted once a frame"
+    );
     // Key 2 has no text: started in frame 2, it fails at the next poll.
 
     // The fallback and key 1 compile together; wait them out (key 2 fails meanwhile).
@@ -458,13 +473,19 @@ fn a_draw_not_ready_uses_the_fallback_and_is_counted() {
     }
     let ready = core.frame(&mut device, &shaders, &draws);
     let fallback_id = ready.drawn[2];
-    assert!(!fallback_id.is_null(), "the failed key draws with the fallback");
+    assert!(
+        !fallback_id.is_null(),
+        "the failed key draws with the fallback"
+    );
     assert_eq!(
         core.pipeline.pipelines.state(broken),
         Some(KeyState::Failed)
     );
     assert_eq!(core.pipeline.pipelines.state(key), Some(KeyState::Ready));
-    assert_ne!(ready.drawn[0], fallback_id, "a ready key draws with its own");
+    assert_ne!(
+        ready.drawn[0], fallback_id,
+        "a ready key draws with its own"
+    );
     let next = core.frame(&mut device, &shaders, &draws);
     assert_eq!(next.out.fallback_draws, 1, "the failed key's draw, counted");
     assert_eq!(next.out.skipped_draws, 0);
@@ -580,7 +601,10 @@ fn every_module_and_pipeline_is_made_through_the_context_with_a_label() {
         let parts: Vec<&str> = label.split('/').collect();
         assert_eq!(parts.len(), 3, "{kind} labelled {label:?}");
         assert!(parts.iter().all(|part| !part.is_empty()));
-        assert!(label.starts_with("test/shaders/k"), "{kind} labelled {label:?}");
+        assert!(
+            label.starts_with("test/shaders/k"),
+            "{kind} labelled {label:?}"
+        );
     }
 }
 
@@ -612,11 +636,17 @@ fn a_new_device_asks_for_every_key_again() {
     let mut replaced = Timed::new();
     assert_ne!(replaced.epoch(), device.epoch());
     let frame = core.frame(&mut replaced, &shaders, &slots);
-    assert!(frame.drawn.iter().all(|id| id.is_null()), "no id of the old device is drawn with");
+    assert!(
+        frame.drawn.iter().all(|id| id.is_null()),
+        "no id of the old device is drawn with"
+    );
     for _ in 0..40 {
         core.frame(&mut replaced, &shaders, &slots);
     }
-    assert_eq!(replaced.pipelines, 4, "each key asked again on the new device");
+    assert_eq!(
+        replaced.pipelines, 4,
+        "each key asked again on the new device"
+    );
     assert_eq!(replaced.shaders, 4);
     assert_eq!(core.pipeline.pipelines.stats(), &[0, 4, 0]);
 }
@@ -650,11 +680,19 @@ fn the_budget_is_two_one_after_a_slow_frame_and_two_after_thirty_calm_ones() {
     for _ in 0..29 {
         assert_eq!(step(&mut pacing, 16 * MS), 1);
     }
-    assert_eq!(step(&mut pacing, 60 * MS), 1, "a frame of 40 ms or more starts the count again");
+    assert_eq!(
+        step(&mut pacing, 60 * MS),
+        1,
+        "a frame of 40 ms or more starts the count again"
+    );
     for _ in 0..29 {
         assert_eq!(step(&mut pacing, 39 * MS), 1);
     }
-    assert_eq!(step(&mut pacing, 39 * MS), 2, "the thirtieth calm frame in a row");
+    assert_eq!(
+        step(&mut pacing, 39 * MS),
+        2,
+        "the thirtieth calm frame in a row"
+    );
     assert_eq!(step(&mut pacing, 16 * MS), 2);
 }
 
@@ -664,5 +702,9 @@ fn the_host_budget_is_the_ceiling() {
     let mut pacing = Pacing::default();
     assert_eq!(pacing.next(0, 4), 4);
     assert_eq!(pacing.next(16 * MS, 1), 1);
-    assert_eq!(pacing.next(200 * MS, 4), 1, "a slow page starts one, whatever the host allows");
+    assert_eq!(
+        pacing.next(200 * MS, 4),
+        1,
+        "a slow page starts one, whatever the host allows"
+    );
 }

@@ -106,16 +106,17 @@ fn a_warm_frame_allocates_nothing() {
     let slots: Vec<u32> = (1..64)
         .map(|key| state.pipelines.request(key, fallback))
         .collect();
-    let mut one_frame = |state: &mut PipelineState, gpu: &mut GpuState, frame: &mut FrameContext| {
-        NOW.with(|now| now.set(now.get() + 16_000));
-        gpu::run(gpu, frame);
-        pipeline::run(state, frame);
-        device.poll();
-        pipeline::service(state, &mut gpu.context, frame, &mut device, &Source).unwrap();
-        for &slot in &slots {
-            let _ = state.pipelines.resolve(slot);
-        }
-    };
+    let mut one_frame =
+        |state: &mut PipelineState, gpu: &mut GpuState, frame: &mut FrameContext| {
+            NOW.with(|now| now.set(now.get() + 16_000));
+            gpu::run(gpu, frame);
+            pipeline::run(state, frame);
+            device.poll();
+            pipeline::service(state, &mut gpu.context, frame, &mut device, &Source).unwrap();
+            for &slot in &slots {
+                let _ = state.pipelines.resolve(slot);
+            }
+        };
     // warm: every key made and ready
     for _ in 0..64 {
         one_frame(&mut state, &mut gpu, &mut frame);

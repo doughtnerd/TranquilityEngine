@@ -471,9 +471,7 @@ impl Pipelines {
         }
         let shader = self.shaders[self.modules[at] as usize];
         let label = source.label(key);
-        let made = source.describe(key, shader, |desc| {
-            gpu.render_pipeline(device, label, desc)
-        });
+        let made = source.describe(key, shader, |desc| gpu.render_pipeline(device, label, desc));
         if made == Err(DeviceError::Lost) {
             // the key stays requested: the next device's attach asks for it again
             return Err(DeviceError::Lost);
