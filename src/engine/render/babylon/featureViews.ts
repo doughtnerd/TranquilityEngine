@@ -71,6 +71,7 @@ class CameraViewInfo implements ViewInfo {
       this.drawnHeight = Math.max(1, Math.round(viewport.height * engine.getRenderHeight()));
     }
     camera.getViewMatrix(); // refreshes the eye (cached while the camera hasn't moved)
+    camera.getProjectionMatrix(); // the transformation below multiplies the cached one: a camera not drawn yet has none
     const eye = camera.globalPosition;
     const p = this.position;
     p[0] = eye.x;

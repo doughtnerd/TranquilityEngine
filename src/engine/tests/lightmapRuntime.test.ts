@@ -15,6 +15,8 @@ import { LIGHTMAP_ST_ATTRIBUTE, lightmapAtlasOf } from "../render/babylon/lightm
 import { BabylonMaterialLibrary } from "../render/babylon/materialLibrary";
 import { BabylonMeshes } from "../render/babylon/meshes";
 import { worldLightmaps } from "../render/lightmaps/worldLightmaps";
+import { meshOfId } from "../render/babylon/featureIds.testSupport";
+import type { DrawableId } from "../render/feature/ids";
 
 const node = (id: string, components: object[]) => ({ id, name: id, components: [{ type: "engine.Transform", data: {} }, ...components] });
 const ROOM = {
@@ -72,7 +74,7 @@ describe("baked lightmaps at runtime (ADR 0690)", () => {
     lighting.sync(World.require(), null, 1000);
   };
   const renderer = (name: string) => engine.world._componentsOfType(MeshRenderer).find((r) => r.node.name === name)!;
-  const instanceOf = (r: MeshRenderer) => ([...feature.drawn()].find((d) => d.component === r)!.shape as unknown as { meshes: InstancedMesh[] }).meshes[0]!;
+  const instanceOf = (r: MeshRenderer) => ([...feature.drawn()].find((d) => d.component === r)!.shape as { drawables: readonly DrawableId[] }).drawables.map(meshOfId)[0] as InstancedMesh;
   const st = (m: InstancedMesh) => {
     const v = m.instancedBuffers?.[LIGHTMAP_ST_ATTRIBUTE] as Vector4 | undefined;
     return v ? [v.x, v.y, v.z, v.w] : null;
