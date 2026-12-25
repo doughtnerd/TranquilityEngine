@@ -10,7 +10,7 @@ import { expandParticleGraph, outputTypeResolved, portRateResolved } from "../..
 import type { ParticleProgram } from "../../../../../engine/scene/particleCompile";
 import type { ContextKind, GraphGroup, GraphNode, GraphProblem, ParticleGraph, Vec2 } from "../../../../../engine/scene/particleGraph";
 import type { PortType } from "../../../../../engine/scene/particleNodes";
-import { usePanelHistory, type UndoHistory, editor, followPress, GraphPreviewCard, groupFrame, NO_DRAG, NO_PAN, NoteView, NodeSearchPopup, Minimap, SelectionBox, GraphFindBox, WireRefusal, px, toGraph, useGraphCanvas, useGraphFind, useGraphSearch, useGraphSelection, useGraphWiring, usePreviewCardSize, type CanvasNode, type Point, type EditorProject, EmptyState } from "../../../../../editor/sdk";
+import { usePanelHistory, type UndoHistory, editor, followPress, GraphPreviewCard, groupFrame, NO_DRAG, NO_PAN, NoteView, NodeSearchPopup, Minimap, SelectionBox, GraphFindBox, WireRefusal, px, toGraph, useGraphCanvas, useGraphFind, useGraphSearch, useGraphSelection, useGraphWiring, usePreviewCardShown, usePreviewCardSize, type CanvasNode, type Point, type EditorProject, EmptyState } from "../../../../../editor/sdk";
 import { compileEffectGraph, effectFileMigrated, particleDocument, projectParticleAssets } from "../../particleAssets";
 import { ASSET_INPUT, BLOCK_CONTEXTS, addPseudoNode, assetMeta, assetToDoc, canMoveToAsset, editorNodeDef, extractSubgraph, isPseudo, setAssetMeta, wireRulesGraph } from "../../particleGraph/assetDocs";
 import {
@@ -69,7 +69,7 @@ export function ParticleGraphEditor(props: { project: EditorProject; path: strin
   const [blockDrag, setBlockDrag] = useState<{ key: string; drop: BlockDrop | null } | null>(null);
   const [maximized, setMaximized] = useState(false);
   const [showMinimap, setShowMinimap] = useState(true);
-  const [showPreview, setShowPreview] = useState(true);
+  const [showPreview, setShowPreview] = usePreviewCardShown("particle-graph");
   const [previewSize, setPreviewSize] = usePreviewCardSize("particle-graph", { w: 300, h: 220 });
   const [blackboardCollapsed, setBlackboardCollapsed] = useState(false);
   const [problemsOpen, setProblemsOpen] = useState(false);

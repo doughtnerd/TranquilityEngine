@@ -622,7 +622,8 @@ export const NODES: readonly NodeDef[] = [
   unary("absolute", "Absolute", (a) => `abs(${a})`, "abs"),
   { ...unary("negate", "Negate", (a) => `(-${a})`, "minus invert"), emit: (c) => ({ out: `(-(${c.in.in}))` }) }, // WGSL: a literal like -1.0 must not form "--"
   unary("oneMinus", "One Minus", (a) => `(1.0 - ${a})`, "invert"),
-  unary("reciprocal", "Reciprocal", (a) => `(1.0 / ${a})`, "inverse"),
+  // Unconnected, In is 1 (as Unity's node): a constant 1.0 / 0.0 is a WGSL compile error, so a 0 default made a newly placed node break its graph.
+  { ...unary("reciprocal", "Reciprocal", (a) => `(1.0 / ${a})`, "inverse"), inputs: [dyn("in", "In", 1)] },
   unary("sine", "Sine", (a) => `sin(${a})`, "sin wave"),
   unary("cosine", "Cosine", (a) => `cos(${a})`, "cos wave"),
   unary("fraction", "Fraction", (a) => `fract(${a})`, "fract"),
@@ -630,8 +631,9 @@ export const NODES: readonly NodeDef[] = [
   unary("ceiling", "Ceiling", (a) => `ceil(${a})`, "ceil"),
   unary("round", "Round", (a) => `floor(${a} + 0.5)`),
   unary("sign", "Sign", (a) => `sign(${a})`),
-  // WGSL's clamp wants vector bounds for a vector, so WGSL says saturate; KSL (fog graphs) has no saturate, so it spells the bounds.
-  { ...unary("saturate", "Saturate", (a) => `clamp(${a}, 0.0, 1.0)`, "clamp01"), emit: (c) => ({ out: c.language === "wgsl" ? `saturate(${c.in.in})` : c.type === "float" ? `clamp(${c.in.in}, 0.0, 1.0)` : `clamp(${c.in.in}, ${c.typeName(c.type)}(0.0), ${c.typeName(c.type)}(1.0))` }) },
+  // clamp wants vector bounds for a vector. Never `saturate`: KSL (fog graphs) has none, and in a material Babylon's own
+  // includes declare `fn saturate(x: f32)`, which hides WGSL's built-in, so a vector argument doesn't compile there.
+  { ...unary("saturate", "Saturate", (a) => `clamp(${a}, 0.0, 1.0)`, "clamp01"), emit: (c) => ({ out: c.type === "float" ? `clamp(${c.in.in}, 0.0, 1.0)` : `clamp(${c.in.in}, ${c.typeName(c.type)}(0.0), ${c.typeName(c.type)}(1.0))` }) },
   {
     type: "clamp",
     title: "Clamp",

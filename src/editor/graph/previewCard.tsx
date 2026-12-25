@@ -31,6 +31,22 @@ export function usePreviewCardSize(key: string, initial: PreviewCardSize): [Prev
   ];
 }
 
+/** Each card's hidden state this session, by key: a card closed in one graph stays closed in the next one opened. */
+const hidden = new Set<string>();
+
+/** Whether a panel's preview card is shown, kept for the session under `key`; the panel's toolbar toggle and the card's close button set it. */
+export function usePreviewCardShown(key: string): [boolean, (shown: boolean) => void] {
+  const [shown, setShown] = useState(() => !hidden.has(key));
+  return [
+    shown,
+    (next) => {
+      if (next) hidden.delete(key);
+      else hidden.add(key);
+      setShown(next);
+    },
+  ];
+}
+
 export interface GraphPreviewCardProps {
   /** The card's accessible name ("Effect preview"). */
   label: string;

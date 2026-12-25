@@ -82,6 +82,24 @@ describe("WGSL output of the shader graph compiler", () => {
     }
   });
 
+  it("never calls saturate: Babylon's includes declare a scalar-only one that hides WGSL's built-in", () => {
+    for (const [name, text] of Object.entries(HELPERS_WGSL)) expect(text, name).not.toMatch(/\bsaturate\s*\(/);
+    for (const type of ["float", "vector3"] as const) {
+      const value = type === "float" ? 2 : [1, 2, 3];
+      const c = wgsl(graph([node("sat", "saturate", { inputs: { in: value } }), node("h", "hue")], [["sat.out", "output.emission"], ["h.out", "output.baseColor"], ["h.out", "output.vertexOffset"]]));
+      expect(c.problems).toEqual([]);
+      expect(code(c), type).not.toMatch(/\bsaturate\s*\(/);
+    }
+  });
+
+  it("divides by no constant zero with a node's inputs left unconnected (a WGSL compile error)", () => {
+    for (const type of ["reciprocal", "divide", "modulo"]) {
+      const c = wgsl(graph([node("n", type)], [["n.out", "output.baseColor"], ["n.out", "output.vertexOffset"]]));
+      expect(c.problems, type).toEqual([]);
+      expect(code(c), type).not.toMatch(/\/ \(?0\.0\)/);
+    }
+  });
+
   it("compiles every node type, in the fragment and (where allowed) the vertex stage", () => {
     for (const def of NODES) {
       if (def.type === "output" || def.type === "subgraph" || def.type === "customFunction") continue;
@@ -270,7 +288,7 @@ describe("WGSL output of the shader graph compiler", () => {
     expect(c.problems).toEqual([]);
     expect(c.fragment.body).toContain("floor(");
     expect(c.fragment.body).toContain("(-(-1.0))");
-    expect(c.fragment.body).toContain("saturate(vec3f(1.0, 2.0, 3.0))");
+    expect(c.fragment.body).toContain("clamp(vec3f(1.0, 2.0, 3.0), vec3f(0.0), vec3f(1.0))");
     expect(c.fragment.body).toContain("(2.0 * 3.0)");
     expect(c.fragment.body).toContain("sign(2.0)");
   });

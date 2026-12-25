@@ -99,9 +99,12 @@ test("create a shader graph, wire a colour property to the output, and see the p
 
   // Dropping a wire from Fresnel's output in empty space offers only nodes that take it, and connects the pick.
   const out = await box(port(page, "fresnel1", "out", "output"));
-  await page.mouse.move(out.x + 5, out.y + 5);
+  await page.mouse.move(out.x + out.width / 2, out.y + out.height / 2);
   await page.mouse.down();
-  await page.mouse.move(out.x + 120, out.y + 160, { steps: 8 });
+  await page.mouse.move(out.x + 40, out.y + 10, { steps: 4 });
+  // Empty space: the pane's bottom-left corner, clear of the nodes and of the preview card docked bottom-right.
+  const pane = await box(page.locator(".sg-pane"));
+  await page.mouse.move(pane.x + 24, pane.y + pane.height - 16, { steps: 8 });
   await page.mouse.up();
   await search.getByRole("searchbox", { name: "Search nodes" }).fill("one minus");
   await page.keyboard.press("Enter");
@@ -177,7 +180,9 @@ test("the read-only sample shows its graph and draws it in the preview", async (
 function nodeGraph(def: (typeof NODES)[number]): object {
   const id = def.type;
   const number = def.outputs.find((p) => p.type !== "texture");
-  const vertex = !def.fragmentOnly;
+  // Time is not wired into Vertex Offset: it grows without bound and carries the mesh out of the preview within a
+  // second, so whether the preview "draws" would depend on when it is looked at.
+  const vertex = !def.fragmentOnly && def.type !== "time";
   // A node with only a texture output (Texture 2D Asset) is sampled by a Sample Texture 2D node;
   // nodes with no outputs until they're set up (Sub Graph, Custom Function) just compile.
   const textureOnly = !number && def.outputs.length > 0;

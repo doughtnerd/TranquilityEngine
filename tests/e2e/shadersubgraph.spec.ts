@@ -73,6 +73,10 @@ test("sub-graphs rebuild the materials using them; custom functions, copy and pa
   const panel = page.locator(".shader-graph");
   await expect(panel.locator(".sg-kind")).toHaveText("Sub Graph");
   await expect(panel.getByRole("combobox", { name: "Target" })).toHaveCount(0);
+  // The preview card docks over the canvas's bottom-right corner; in a pane this small it covers nodes this test clicks.
+  // Folded, it is only its head. A folded preview draws nothing, so it is opened where the test reads the compiler's
+  // error (only the preview's own draw reports one), then hidden for the rest.
+  await panel.getByRole("button", { name: "Collapse the preview" }).click();
   await panel.getByLabel("Rings value").fill("12");
   await panel.getByLabel("Rings value").press("Enter");
   await expect.poll(async () => (await json(page, "Playground/shaders/ripple.shadersubgraph.json")).properties[0].value).toBe(12);
@@ -83,8 +87,11 @@ test("sub-graphs rebuild the materials using them; custom functions, copy and pa
   await expect(fn.getByRole("textbox", { name: "Function name" })).toHaveValue("ripple");
   await fn.getByRole("textbox", { name: "WGSL body" }).fill("height = ;");
   await fn.getByRole("textbox", { name: "WGSL body" }).blur();
+  await panel.getByRole("button", { name: "Expand the preview" }).click();
   await expect(panel.getByLabel("Shader graph problems")).toContainText("The generated shader didn't compile");
   await expect(node(page, "ripple").locator("canvas.sg-node-preview")).toHaveClass(/failed/);
+  await panel.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(page.getByLabel("Shader graph preview")).toHaveCount(0);
   await panel.locator(".sg-pane").click({ position: { x: 40, y: 300 } });
   await page.keyboard.press("ControlOrMeta+z");
   await expect(panel.getByLabel("Shader graph problems")).toHaveCount(0);

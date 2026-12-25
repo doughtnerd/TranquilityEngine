@@ -1,9 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { frameView, type FrameRect } from "./frameView";
+import { clearCenter, frameView, type FrameRect } from "./frameView";
 
 const pane = { width: 800, height: 400 };
 /** A node's rectangle on the pane under a view. */
 const onPane = (n: FrameRect, v: { x: number; y: number; zoom: number }) => ({ left: n.x * v.zoom + v.x, top: n.y * v.zoom + v.y, right: (n.x + n.width) * v.zoom + v.x, bottom: (n.y + n.height) * v.zoom + v.y });
+
+describe("where a new node goes", () => {
+  it("is the middle of the pane with nothing over it", () => {
+    expect(clearCenter(pane)).toEqual({ x: 400, y: 200 });
+  });
+
+  it("is the middle of the largest part clear of the cards", () => {
+    // A preview docked bottom-right of a small pane: the strip left of it, not the pane's middle under its corner.
+    const card = { x: 220, y: 90, width: 262, height: 227 };
+    expect(clearCenter({ width: 490, height: 325 }, [card])).toEqual({ x: 110, y: 162.5 });
+    // On a large pane the part above the card is larger than the part beside it.
+    expect(clearCenter({ width: 800, height: 900 }, [{ x: 530, y: 665, width: 262, height: 227 }])).toEqual({ x: 400, y: 332.5 });
+  });
+
+  it("is the pane's middle when the cards leave no part wide enough", () => {
+    expect(clearCenter(pane, [{ x: 100, y: 100, width: 650, height: 250 }])).toEqual({ x: 400, y: 200 });
+  });
+});
 
 describe("framing a graph", () => {
   it("centres the nodes, and never enlarges them past 1:1", () => {

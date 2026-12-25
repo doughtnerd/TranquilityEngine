@@ -35,9 +35,19 @@ export async function previewPixels(page: Page): Promise<{ center: Rgb; corner: 
   return { center: at(info.width / 2, info.height / 2), corner: at(2, 2) };
 }
 
-/** True once the preview draws its mesh: the centre differs from the background, and the panel reports no shader error. */
+/**
+ * True once the preview draws its mesh: some of it differs from the background (its top-left corner), and the panel
+ * reports no shader error. Anywhere in the preview, not only its centre: a graph that wires a value into Vertex Offset
+ * moves the mesh, and an offset of one unit puts it in a corner of a small preview.
+ */
 export async function previewDraws(page: Page): Promise<boolean> {
   if (await page.getByText("The generated shader didn't compile").isVisible()) return false;
-  const { center, corner } = await previewPixels(page);
-  return center.some((c, i) => Math.abs(c - corner[i]) > 8);
+  const png = await page.getByLabel("Shader preview").screenshot();
+  const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+  const corner = 2 * (info.width + 1) * info.channels;
+  let drawn = 0;
+  for (let i = 0; i < data.length; i += info.channels) {
+    if (Math.abs(data[i] - data[corner]) > 8 || Math.abs(data[i + 1] - data[corner + 1]) > 8 || Math.abs(data[i + 2] - data[corner + 2]) > 8) drawn++;
+  }
+  return drawn > info.width * info.height * 0.01;
 }

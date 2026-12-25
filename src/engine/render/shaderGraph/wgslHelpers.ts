@@ -86,7 +86,7 @@ fn mycoVoronoi(uv: vec2f, angleOffset: f32, cellDensity: f32) -> vec2f {
 fn mycoHsvToRgb(c: vec3f) -> vec3f {
   let K: vec4f = vec4f(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
   let p: vec3f = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
-  return c.z * mix(K.xxx, saturate(p - K.xxx), c.y);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, vec3f(0.0), vec3f(1.0)), c.y);
 }`,
   rotate: `fn mycoRotate(uv: vec2f, center: vec2f, r: f32) -> vec2f {
   let d: vec2f = uv - center;

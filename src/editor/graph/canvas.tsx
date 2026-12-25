@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { combineSelection, selectModeFor } from "../selectMode";
 import { followPress } from "../pointerGesture";
-import { frameView } from "./frameView";
+import { clearCenter, frameView, type FrameRect } from "./frameView";
 import { matchesSearch, searchWords } from "../searchText";
 import { NO_DRAG, NO_PAN, NO_WHEEL, createNodeDrag, createPane, toGraph, type CanvasNode, type DraftWire, type Pane, type Point, type View } from "./xyflow";
 
@@ -27,6 +27,15 @@ export interface GraphCanvasOptions {
   nodes: readonly CanvasNode[];
   /** A right-click on the pane, with its position in the pane's CSS pixels. */
   onContextMenu(e: MouseEvent, at: Point): void;
+}
+
+/** The cards floating over a pane (the preview, the minimap), in the pane's CSS pixels. */
+function overlays(pane: HTMLElement): FrameRect[] {
+  const at = pane.getBoundingClientRect();
+  return [...pane.querySelectorAll(".sg-previewcard, .sg-minimap")]
+    .map((o) => o.getBoundingClientRect())
+    .filter((r) => r.width > 0 && r.height > 0)
+    .map((r) => ({ x: r.left - at.left, y: r.top - at.top, width: r.width, height: r.height }));
 }
 
 /**
@@ -56,10 +65,7 @@ export function useGraphCanvas(o: GraphCanvasOptions) {
   const frameAll = (nodes: readonly CanvasNode[] = latest.current.nodes) => {
     const el = pane.current;
     if (!el) return false;
-    // Clear of the cards floating over the pane (the preview, the minimap).
-    const at = el.getBoundingClientRect();
-    const overlays = [...el.querySelectorAll(".sg-previewcard, .sg-minimap")].map((o) => o.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
-    const v = frameView(nodes, { width: el.clientWidth, height: el.clientHeight }, overlays.map((r) => ({ x: r.left - at.left, y: r.top - at.top, width: r.width, height: r.height })));
+    const v = frameView(nodes, { width: el.clientWidth, height: el.clientHeight }, overlays(el));
     if (!v) return false;
     paneApi.current?.setView(v);
     setView(v);
@@ -99,8 +105,8 @@ export function useGraphCanvas(o: GraphCanvasOptions) {
     setView,
     frameAll,
     panBy: (dx: number, dy: number) => paneApi.current?.panBy(dx, dy) ?? Promise.resolve(false),
-    /** The middle of the pane, in its CSS pixels. */
-    paneCenter: (): Point => ({ x: (pane.current?.clientWidth ?? 400) / 2, y: (pane.current?.clientHeight ?? 300) / 2 }),
+    /** The middle of the pane clear of the cards over it (where a new node shows), in its CSS pixels. */
+    paneCenter: (): Point => (pane.current ? clearCenter({ width: pane.current.clientWidth, height: pane.current.clientHeight }, overlays(pane.current)) : { x: 200, y: 150 }),
     /** Track the pointer over the pane (pass to its `onPointerMove`). */
     onPointerMove: (e: PointerEvent) => {
       const r = pane.current!.getBoundingClientRect();

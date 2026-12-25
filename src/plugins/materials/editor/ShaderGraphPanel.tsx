@@ -11,7 +11,7 @@ import { HEADER, PREVIEW, nodeBox, portOffset, type NodeBox } from "./shaderGrap
 import { SHADER_GRAPH_PANEL, shaderGraphDocument } from "./shaderGraphAssets";
 import { shaderFindItems } from "./shaderGraph/graphSearch";
 import { followGraphRename, type GraphRename } from "./graphRenames";
-import { editor, type EditorProject, NO_DRAG, NO_PAN, NoteView, Minimap, SelectionBox, GraphFindBox, WireRefusal, groupFrame, px, toGraph, useGraphCanvas, useGraphFind, useGraphSearch, useGraphSelection, useGraphWiring, usePreviewCardSize, GraphPreviewCard, wirePath, type CanvasNode, type Point, Panel, EmptyState } from "../../../editor/sdk";
+import { editor, type EditorProject, NO_DRAG, NO_PAN, NoteView, Minimap, SelectionBox, GraphFindBox, WireRefusal, groupFrame, px, toGraph, useGraphCanvas, useGraphFind, useGraphSearch, useGraphSelection, useGraphWiring, usePreviewCardShown, usePreviewCardSize, GraphPreviewCard, wirePath, type CanvasNode, type Point, Panel, EmptyState } from "../../../editor/sdk";
 import { cssType, NodeView } from "./ShaderNodeView";
 import { NodeSearch } from "./ShaderNodeSearch";
 import { Blackboard, FunctionEditor, KeywordList, SubGraphOutputs } from "./ShaderGraphSide";
@@ -59,7 +59,7 @@ function GraphEditor(props: { project: EditorProject; path: string }) {
   const [showCode, setShowCode] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [shaderError, setShaderError] = useState<string | null>(null);
-  const [showPreview, setShowPreview] = useState(true);
+  const [showPreview, setShowPreview] = usePreviewCardShown("shader-graph");
   const [previewSize, setPreviewSize] = usePreviewCardSize("shader-graph", { w: 260, h: 200 });
 
   const root = useRef<HTMLDivElement>(null);
