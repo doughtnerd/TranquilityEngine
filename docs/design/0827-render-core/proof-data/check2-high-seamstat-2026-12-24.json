@@ -1,0 +1,3266 @@
+{
+  "schema": "render-core-proof-result",
+  "version": 4,
+  "generated": "2026-12-25T03:35:54.485Z",
+  "label": "check2-High-seamstat",
+  "station": "seam",
+  "commit": {
+    "sha": "084304929dae95a9c10eb59a5f2e002fc32c7b4f",
+    "dirty": false
+  },
+  "machine": {
+    "os": "win32",
+    "osRelease": "10.0.26300",
+    "cpu": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S          ",
+    "logicalCores": 32,
+    "memoryGB": 63.6,
+    "node": "v22.24.0"
+  },
+  "browser": {
+    "name": "msedge",
+    "version": "159.0.4402.78",
+    "headless": false
+  },
+  "gpu": {
+    "backend": "webgpu",
+    "adapter": {
+      "vendor": "amd",
+      "architecture": "rdna-3",
+      "description": "AMD Radeon(TM) 8060S Graphics",
+      "webgl": "ANGLE (AMD, AMD Radeon(TM) 8060S Graphics (0x00001586) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "fallback": false
+    },
+    "software": false
+  },
+  "tier": "High",
+  "size": [
+    1920,
+    1080
+  ],
+  "scene": "main",
+  "fixed": {
+    "shadows": "cascades",
+    "upscaling": "nativeAA",
+    "dynamic": false,
+    "path": "BenchPath",
+    "warmup": 120,
+    "settle": 5,
+    "block": 30,
+    "cold": 1,
+    "pairs": 4,
+    "framesPerPair": 240
+  },
+  "armsMode": "ab",
+  "coreBuild": "simd",
+  "coreModule": {
+    "shipped": true,
+    "file": "assets/myco_render-CH-ubhRK.wasm",
+    "sha256": "23a3ee7e9c8640b511b6f2a84787e0520170f679a112ec705354e8f543a45658",
+    "bytes": 335236
+  },
+  "crossOriginIsolated": true,
+  "isolation": {
+    "requested": "auto",
+    "fellBack": false,
+    "reason": null
+  },
+  "profiler": "off",
+  "runs": 5,
+  "perRun": [
+    {
+      "index": 0,
+      "file": "raw/run-0.json",
+      "crossOriginIsolated": true,
+      "idle": {
+        "level": "ok",
+        "busyCores": 0.46538089529729265,
+        "message": "idle: 0.47 cores in use"
+      },
+      "threadBusy": {
+        "msPerFrame": 26.037321875,
+        "fraction": 0.9986789667453282
+      },
+      "arms": {
+        "ts": {
+          "frames": 400,
+          "cpuMs": {
+            "p50": 20.755,
+            "p99": 27.83
+          },
+          "drawListsMs": {
+            "p50": 3.46,
+            "p99": 10.485,
+            "mean": 3.749
+          },
+          "parts": {
+            "syncMs": 4.645,
+            "prepareMs": 3.845,
+            "passesMs": 11.76,
+            "submitMs": 0.075
+          },
+          "frameMs": {
+            "p50": 24.93,
+            "p99": 38.62
+          },
+          "gpuMs": {
+            "p50": 15.022,
+            "samples": 395
+          },
+          "passMs": {
+            "unnamed": 0.143,
+            "particles Rain": 0.02,
+            "giWorld": 0.893,
+            "shadow0": 0.342,
+            "shadow0 / myco cascade restore": 0,
+            "geometry0": 0.372,
+            "mycoDepthPyramid": 0.114,
+            "dbuffer0": 0.007,
+            "decalResolve0": 0.178,
+            "render1000 / mycoCull": 0,
+            "render1000": 0,
+            "render1001": 0.247,
+            "planarCompose0": 0.012,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.025,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+            "manyLights0 / many lights depth chain": 0.118,
+            "manyLights0 / many lights grid": 0.284,
+            "manyLights0 / many lights sampling": 0.555,
+            "manyLights0 / many lights trace": 0.848,
+            "manyLights0 / many lights shade": 0.758,
+            "manyLights0 / many lights denoise medium": 1.268,
+            "gi0": 2.474,
+            "ao0": 0.645,
+            "volumetric0 / many lights volume": 0.252,
+            "volumetric0": 0.415,
+            "render0": 1.774,
+            "volumetricOpaque0": 0.081,
+            "volumetricApply0": 0.068,
+            "sceneColor0": 0.09,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+            "giColorHistory0": 0.133,
+            "renderTransparent0": 0.928,
+            "reactive0": 0.196,
+            "upscale0": 0.845,
+            "bloomPrefilter0": 0.032,
+            "bloomDown0_1": 0.012,
+            "bloomDown0_2": 0.004,
+            "bloomDown0_3": 0.002,
+            "bloomDown0_4": 0.002,
+            "bloomDown0_5": 0.002,
+            "bloomUp0_4": 0.003,
+            "bloomUp0_3": 0.002,
+            "bloomUp0_2": 0.004,
+            "bloomUp0_1": 0.007,
+            "bloomUp0_0": 0.019,
+            "ca0": 0.062,
+            "finish0 / main render pass": 0.111,
+            "distanceField": 0,
+            "planar0_1Clear": 0,
+            "planar0_0Clear": 0,
+            "main render pass": 0,
+            "mycoCull": 0,
+            "cascades/casters": 0,
+            "geometryClear0": 0,
+            "clear0": 0,
+            "render1001 / mycoCull": 0.022,
+            "render0 / mycoCull": 0
+          },
+          "drawCalls": {
+            "p50": 613
+          },
+          "threadBusyMsPerFrame": null
+        },
+        "core": {
+          "frames": 400,
+          "cpuMs": {
+            "p50": 20.495,
+            "p99": 30.24
+          },
+          "drawListsMs": {
+            "p50": 4.845,
+            "p99": 14.915,
+            "mean": 5.124
+          },
+          "parts": {
+            "syncMs": 4.805,
+            "prepareMs": 5.33,
+            "passesMs": 9.835,
+            "submitMs": 0.08
+          },
+          "frameMs": {
+            "p50": 24.925,
+            "p99": 45.69
+          },
+          "gpuMs": {
+            "p50": 15.26,
+            "samples": 400
+          },
+          "passMs": {
+            "unnamed": 0.143,
+            "particles Rain": 0.02,
+            "giWorld": 1.031,
+            "shadow0": 0.012,
+            "shadow0 / myco cascade restore": 0,
+            "geometry0": 0.347,
+            "mycoDepthPyramid": 0.118,
+            "dbuffer0": 0.007,
+            "decalResolve0": 0.175,
+            "render1000 / mycoCull": 0,
+            "render1000": 0,
+            "render1001": 0.258,
+            "planarCompose0": 0.012,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.028,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+            "manyLights0 / many lights depth chain": 0.124,
+            "manyLights0 / many lights grid": 0.286,
+            "manyLights0 / many lights sampling": 0.555,
+            "manyLights0 / many lights trace": 0.846,
+            "manyLights0 / many lights shade": 0.747,
+            "manyLights0 / many lights denoise medium": 1.271,
+            "gi0": 2.464,
+            "ao0": 0.637,
+            "volumetric0 / many lights volume": 0.255,
+            "volumetric0": 0.406,
+            "render0": 1.778,
+            "volumetricOpaque0": 0.081,
+            "volumetricApply0": 0.068,
+            "sceneColor0": 0.091,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+            "giColorHistory0": 0.132,
+            "renderTransparent0": 0.907,
+            "reactive0": 0.196,
+            "upscale0": 0.837,
+            "bloomPrefilter0": 0.032,
+            "bloomDown0_1": 0.012,
+            "bloomDown0_2": 0.004,
+            "bloomDown0_3": 0.002,
+            "bloomDown0_4": 0.002,
+            "bloomDown0_5": 0.002,
+            "bloomUp0_4": 0.003,
+            "bloomUp0_3": 0.002,
+            "bloomUp0_2": 0.004,
+            "bloomUp0_1": 0.007,
+            "bloomUp0_0": 0.018,
+            "ca0": 0.062,
+            "finish0 / main render pass": 0.11,
+            "distanceField": 0,
+            "planar0_1Clear": 0,
+            "planar0_0Clear": 0,
+            "main render pass": 0,
+            "mycoCull": 0.037,
+            "cascades/casters": 0.349,
+            "geometryClear0": 0,
+            "clear0": 0,
+            "render1001 / mycoCull": 0,
+            "render0 / mycoCull": 0
+          },
+          "drawCalls": {
+            "p50": 462
+          },
+          "threadBusyMsPerFrame": null
+        }
+      },
+      "diff": {
+        "cpuMsP50": -0.26,
+        "cpuMsP99": 2.41,
+        "drawListsMsP50": 1.385,
+        "drawListsMsP99": 4.43,
+        "drawListsMsMean": 1.375,
+        "perPairCpuMsP50": [
+          -0.29,
+          -0.185,
+          -0.39,
+          0.045
+        ]
+      },
+      "pictures": null
+    },
+    {
+      "index": 1,
+      "file": "raw/run-1.json",
+      "crossOriginIsolated": true,
+      "idle": {
+        "level": "ok",
+        "busyCores": 0.35222949242547724,
+        "message": "idle: 0.35 cores in use"
+      },
+      "threadBusy": {
+        "msPerFrame": 26.316097916666664,
+        "fraction": 0.998713156534725
+      },
+      "arms": {
+        "ts": {
+          "frames": 400,
+          "cpuMs": {
+            "p50": 21.11,
+            "p99": 33.145
+          },
+          "drawListsMs": {
+            "p50": 3.535,
+            "p99": 13.22,
+            "mean": 3.878
+          },
+          "parts": {
+            "syncMs": 4.82,
+            "prepareMs": 3.955,
+            "passesMs": 11.73,
+            "submitMs": 0.08
+          },
+          "frameMs": {
+            "p50": 25.18,
+            "p99": 38.88
+          },
+          "gpuMs": {
+            "p50": 15.068,
+            "samples": 395
+          },
+          "passMs": {
+            "unnamed": 0.142,
+            "particles Rain": 0.02,
+            "giWorld": 0.875,
+            "shadow0": 0.343,
+            "shadow0 / myco cascade restore": 0,
+            "geometry0": 0.372,
+            "mycoDepthPyramid": 0.113,
+            "dbuffer0": 0.006,
+            "decalResolve0": 0.178,
+            "render1000 / mycoCull": 0,
+            "render1000": 0,
+            "render1001": 0.246,
+            "planarCompose0": 0.019,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.027,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+            "manyLights0 / many lights depth chain": 0.123,
+            "manyLights0 / many lights grid": 0.286,
+            "manyLights0 / many lights sampling": 0.553,
+            "manyLights0 / many lights trace": 0.854,
+            "manyLights0 / many lights shade": 0.756,
+            "manyLights0 / many lights denoise medium": 1.266,
+            "gi0": 2.477,
+            "ao0": 0.651,
+            "volumetric0 / many lights volume": 0.252,
+            "volumetric0": 0.419,
+            "render0": 1.753,
+            "volumetricOpaque0": 0.081,
+            "volumetricApply0": 0.068,
+            "sceneColor0": 0.091,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+            "giColorHistory0": 0.133,
+            "renderTransparent0": 0.935,
+            "reactive0": 0.197,
+            "upscale0": 0.872,
+            "bloomPrefilter0": 0.033,
+            "bloomDown0_1": 0.012,
+            "bloomDown0_2": 0.004,
+            "bloomDown0_3": 0.002,
+            "bloomDown0_4": 0.002,
+            "bloomDown0_5": 0.002,
+            "bloomUp0_4": 0.003,
+            "bloomUp0_3": 0.002,
+            "bloomUp0_2": 0.004,
+            "bloomUp0_1": 0.007,
+            "bloomUp0_0": 0.019,
+            "ca0": 0.061,
+            "finish0 / main render pass": 0.111,
+            "distanceField": 0,
+            "clear0": 0,
+            "planar0_0Clear": 0,
+            "main render pass": 0,
+            "planar0_1Clear": 0,
+            "geometryClear0": 0,
+            "mycoCull": 0,
+            "cascades/casters": 0,
+            "render1001 / mycoCull": 0.022,
+            "render0 / mycoCull": 0
+          },
+          "drawCalls": {
+            "p50": 614
+          },
+          "threadBusyMsPerFrame": null
+        },
+        "core": {
+          "frames": 400,
+          "cpuMs": {
+            "p50": 20.75,
+            "p99": 31.74
+          },
+          "drawListsMs": {
+            "p50": 4.93,
+            "p99": 11.815,
+            "mean": 5.157
+          },
+          "parts": {
+            "syncMs": 4.96,
+            "prepareMs": 5.36,
+            "passesMs": 9.835,
+            "submitMs": 0.075
+          },
+          "frameMs": {
+            "p50": 25.11,
+            "p99": 45.57
+          },
+          "gpuMs": {
+            "p50": 15.159,
+            "samples": 400
+          },
+          "passMs": {
+            "unnamed": 0.142,
+            "particles Rain": 0.021,
+            "giWorld": 0.971,
+            "shadow0": 0.012,
+            "shadow0 / myco cascade restore": 0,
+            "geometry0": 0.346,
+            "mycoDepthPyramid": 0.117,
+            "dbuffer0": 0.006,
+            "decalResolve0": 0.175,
+            "render1000 / mycoCull": 0,
+            "render1000": 0,
+            "render1001": 0.257,
+            "planarCompose0": 0.019,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.027,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+            "manyLights0 / many lights depth chain": 0.123,
+            "manyLights0 / many lights grid": 0.285,
+            "manyLights0 / many lights sampling": 0.553,
+            "manyLights0 / many lights trace": 0.862,
+            "manyLights0 / many lights shade": 0.743,
+            "manyLights0 / many lights denoise medium": 1.27,
+            "gi0": 2.456,
+            "ao0": 0.637,
+            "volumetric0 / many lights volume": 0.256,
+            "volumetric0": 0.41,
+            "render0": 1.775,
+            "volumetricOpaque0": 0.081,
+            "volumetricApply0": 0.068,
+            "sceneColor0": 0.09,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+            "giColorHistory0": 0.131,
+            "renderTransparent0": 0.909,
+            "reactive0": 0.196,
+            "upscale0": 0.847,
+            "bloomPrefilter0": 0.032,
+            "bloomDown0_1": 0.011,
+            "bloomDown0_2": 0.004,
+            "bloomDown0_3": 0.002,
+            "bloomDown0_4": 0.002,
+            "bloomDown0_5": 0.002,
+            "bloomUp0_4": 0.003,
+            "bloomUp0_3": 0.002,
+            "bloomUp0_2": 0.004,
+            "bloomUp0_1": 0.007,
+            "bloomUp0_0": 0.018,
+            "ca0": 0.06,
+            "finish0 / main render pass": 0.111,
+            "distanceField": 0,
+            "clear0": 0,
+            "planar0_0Clear": 0,
+            "main render pass": 0,
+            "planar0_1Clear": 0,
+            "geometryClear0": 0,
+            "mycoCull": 0.036,
+            "cascades/casters": 0.348,
+            "render1001 / mycoCull": 0,
+            "render0 / mycoCull": 0
+          },
+          "drawCalls": {
+            "p50": 461
+          },
+          "threadBusyMsPerFrame": null
+        }
+      },
+      "diff": {
+        "cpuMsP50": -0.36,
+        "cpuMsP99": -1.405,
+        "drawListsMsP50": 1.395,
+        "drawListsMsP99": -1.405,
+        "drawListsMsMean": 1.279,
+        "perPairCpuMsP50": [
+          -0.585,
+          -0.21,
+          -0.225,
+          -0.465
+        ]
+      },
+      "pictures": null
+    },
+    {
+      "index": 2,
+      "file": "raw/run-2.json",
+      "crossOriginIsolated": true,
+      "idle": {
+        "level": "ok",
+        "busyCores": 0.6606241172978249,
+        "message": "idle: 0.66 cores in use"
+      },
+      "threadBusy": {
+        "msPerFrame": 26.72652291666667,
+        "fraction": 0.9987241069017234
+      },
+      "arms": {
+        "ts": {
+          "frames": 400,
+          "cpuMs": {
+            "p50": 21.345,
+            "p99": 32.645
+          },
+          "drawListsMs": {
+            "p50": 3.5,
+            "p99": 11.11,
+            "mean": 3.801
+          },
+          "parts": {
+            "syncMs": 5.095,
+            "prepareMs": 3.92,
+            "passesMs": 11.925,
+            "submitMs": 0.075
+          },
+          "frameMs": {
+            "p50": 25.6,
+            "p99": 37.51
+          },
+          "gpuMs": {
+            "p50": 14.976,
+            "samples": 395
+          },
+          "passMs": {
+            "unnamed": 0.142,
+            "particles Rain": 0.02,
+            "giWorld": 0.881,
+            "shadow0": 0.338,
+            "shadow0 / myco cascade restore": 0,
+            "geometry0": 0.365,
+            "mycoDepthPyramid": 0.117,
+            "dbuffer0": 0.013,
+            "decalResolve0": 0.177,
+            "planar0_0Clear": 0,
+            "render1000 / mycoCull": 0,
+            "render1000": 0,
+            "render1001": 0.242,
+            "planarCompose0": 0.012,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.024,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+            "manyLights0 / many lights depth chain": 0.119,
+            "manyLights0 / many lights grid": 0.282,
+            "manyLights0 / many lights sampling": 0.547,
+            "manyLights0 / many lights trace": 0.854,
+            "manyLights0 / many lights shade": 0.749,
+            "manyLights0 / many lights denoise medium": 1.268,
+            "gi0": 2.47,
+            "ao0": 0.649,
+            "volumetric0 / many lights volume": 0.253,
+            "volumetric0": 0.417,
+            "render0": 1.777,
+            "volumetricOpaque0": 0.081,
+            "volumetricApply0": 0.068,
+            "sceneColor0": 0.091,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+            "giColorHistory0": 0.134,
+            "renderTransparent0": 0.935,
+            "reactive0": 0.197,
+            "upscale0": 0.846,
+            "bloomPrefilter0": 0.033,
+            "bloomDown0_1": 0.012,
+            "bloomDown0_2": 0.004,
+            "bloomDown0_3": 0.002,
+            "bloomDown0_4": 0.002,
+            "bloomDown0_5": 0.002,
+            "bloomUp0_4": 0.003,
+            "bloomUp0_3": 0.002,
+            "bloomUp0_2": 0.004,
+            "bloomUp0_1": 0.007,
+            "bloomUp0_0": 0.019,
+            "ca0": 0.062,
+            "finish0 / main render pass": 0.111,
+            "distanceField": 0,
+            "planar0_1Clear": 0,
+            "geometryClear0": 0,
+            "mycoCull": 0,
+            "cascades/casters": 0,
+            "main render pass": 0,
+            "render1001 / mycoCull": 0.022,
+            "clear0": 0,
+            "render0 / mycoCull": 0
+          },
+          "drawCalls": {
+            "p50": 612
+          },
+          "threadBusyMsPerFrame": null
+        },
+        "core": {
+          "frames": 400,
+          "cpuMs": {
+            "p50": 20.99,
+            "p99": 30.885
+          },
+          "drawListsMs": {
+            "p50": 4.735,
+            "p99": 11.315,
+            "mean": 4.986
+          },
+          "parts": {
+            "syncMs": 5.25,
+            "prepareMs": 5.185,
+            "passesMs": 10.045,
+            "submitMs": 0.075
+          },
+          "frameMs": {
+            "p50": 25.385,
+            "p99": 47.08
+          },
+          "gpuMs": {
+            "p50": 15.254,
+            "samples": 400
+          },
+          "passMs": {
+            "unnamed": 0.143,
+            "particles Rain": 0.02,
+            "giWorld": 0.998,
+            "shadow0": 0.012,
+            "shadow0 / myco cascade restore": 0,
+            "geometry0": 0.343,
+            "mycoDepthPyramid": 0.125,
+            "dbuffer0": 0.018,
+            "decalResolve0": 0.174,
+            "planar0_0Clear": 0,
+            "render1000 / mycoCull": 0,
+            "render1000": 0,
+            "render1001": 0.254,
+            "planarCompose0": 0.012,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.028,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+            "manyLights0 / many lights depth chain": 0.124,
+            "manyLights0 / many lights grid": 0.284,
+            "manyLights0 / many lights sampling": 0.551,
+            "manyLights0 / many lights trace": 0.852,
+            "manyLights0 / many lights shade": 0.743,
+            "manyLights0 / many lights denoise medium": 1.27,
+            "gi0": 2.455,
+            "ao0": 0.64,
+            "volumetric0 / many lights volume": 0.257,
+            "volumetric0": 0.411,
+            "render0": 1.762,
+            "volumetricOpaque0": 0.081,
+            "volumetricApply0": 0.068,
+            "sceneColor0": 0.091,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+            "giColorHistory0": 0.133,
+            "renderTransparent0": 0.918,
+            "reactive0": 0.196,
+            "upscale0": 0.836,
+            "bloomPrefilter0": 0.032,
+            "bloomDown0_1": 0.012,
+            "bloomDown0_2": 0.004,
+            "bloomDown0_3": 0.002,
+            "bloomDown0_4": 0.002,
+            "bloomDown0_5": 0.002,
+            "bloomUp0_4": 0.003,
+            "bloomUp0_3": 0.002,
+            "bloomUp0_2": 0.004,
+            "bloomUp0_1": 0.007,
+            "bloomUp0_0": 0.019,
+            "ca0": 0.062,
+            "finish0 / main render pass": 0.111,
+            "distanceField": 0,
+            "planar0_1Clear": 0,
+            "geometryClear0": 0,
+            "mycoCull": 0.037,
+            "cascades/casters": 0.348,
+            "main render pass": 0,
+            "render1001 / mycoCull": 0,
+            "clear0": 0,
+            "render0 / mycoCull": 0
+          },
+          "drawCalls": {
+            "p50": 461
+          },
+          "threadBusyMsPerFrame": null
+        }
+      },
+      "diff": {
+        "cpuMsP50": -0.355,
+        "cpuMsP99": -1.76,
+        "drawListsMsP50": 1.235,
+        "drawListsMsP99": 0.205,
+        "drawListsMsMean": 1.185,
+        "perPairCpuMsP50": [
+          -0.44,
+          -0.22,
+          -0.235,
+          -0.445
+        ]
+      },
+      "pictures": null
+    },
+    {
+      "index": 3,
+      "file": "raw/run-3.json",
+      "crossOriginIsolated": true,
+      "idle": {
+        "level": "ok",
+        "busyCores": 0.4191476500909071,
+        "message": "idle: 0.42 cores in use"
+      },
+      "threadBusy": {
+        "msPerFrame": 26.294967708333335,
+        "fraction": 0.9987036681363052
+      },
+      "arms": {
+        "ts": {
+          "frames": 400,
+          "cpuMs": {
+            "p50": 21.1,
+            "p99": 28.625
+          },
+          "drawListsMs": {
+            "p50": 3.53,
+            "p99": 11.035,
+            "mean": 3.799
+          },
+          "parts": {
+            "syncMs": 4.665,
+            "prepareMs": 3.905,
+            "passesMs": 11.89,
+            "submitMs": 0.075
+          },
+          "frameMs": {
+            "p50": 25.12,
+            "p99": 39.195
+          },
+          "gpuMs": {
+            "p50": 14.974,
+            "samples": 395
+          },
+          "passMs": {
+            "unnamed": 0.142,
+            "particles Rain": 0.02,
+            "giWorld": 0.868,
+            "shadow0": 0.342,
+            "shadow0 / myco cascade restore": 0,
+            "geometry0": 0.38,
+            "mycoDepthPyramid": 0.115,
+            "dbuffer0": 0.006,
+            "decalResolve0": 0.177,
+            "render1000 / mycoCull": 0,
+            "render1000": 0,
+            "render1001": 0.247,
+            "planarCompose0": 0.012,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.024,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+            "manyLights0 / many lights depth chain": 0.119,
+            "manyLights0 / many lights grid": 0.284,
+            "manyLights0 / many lights sampling": 0.553,
+            "manyLights0 / many lights trace": 0.871,
+            "manyLights0 / many lights shade": 0.759,
+            "manyLights0 / many lights denoise medium": 1.265,
+            "gi0": 2.47,
+            "ao0": 0.648,
+            "volumetric0 / many lights volume": 0.253,
+            "volumetric0": 0.417,
+            "render0": 1.801,
+            "volumetricOpaque0": 0.081,
+            "volumetricApply0": 0.069,
+            "sceneColor0": 0.09,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+            "giColorHistory0": 0.133,
+            "renderTransparent0": 0.929,
+            "reactive0": 0.197,
+            "upscale0": 0.849,
+            "bloomPrefilter0": 0.032,
+            "bloomDown0_1": 0.012,
+            "bloomDown0_2": 0.004,
+            "bloomDown0_3": 0.002,
+            "bloomDown0_4": 0.002,
+            "bloomDown0_5": 0.002,
+            "bloomUp0_4": 0.003,
+            "bloomUp0_3": 0.002,
+            "bloomUp0_2": 0.004,
+            "bloomUp0_1": 0.007,
+            "bloomUp0_0": 0.019,
+            "ca0": 0.063,
+            "finish0 / main render pass": 0.111,
+            "main render pass": 0,
+            "distanceField": 0,
+            "planar0_1Clear": 0,
+            "geometryClear0": 0,
+            "clear0": 0,
+            "planar0_0Clear": 0,
+            "mycoCull": 0,
+            "cascades/casters": 0,
+            "render1001 / mycoCull": 0.022,
+            "render0 / mycoCull": 0
+          },
+          "drawCalls": {
+            "p50": 612
+          },
+          "threadBusyMsPerFrame": null
+        },
+        "core": {
+          "frames": 400,
+          "cpuMs": {
+            "p50": 20.605,
+            "p99": 30.745
+          },
+          "drawListsMs": {
+            "p50": 4.855,
+            "p99": 13.35,
+            "mean": 5.143
+          },
+          "parts": {
+            "syncMs": 4.81,
+            "prepareMs": 5.33,
+            "passesMs": 9.99,
+            "submitMs": 0.08
+          },
+          "frameMs": {
+            "p50": 24.945,
+            "p99": 48.915
+          },
+          "gpuMs": {
+            "p50": 15.27,
+            "samples": 400
+          },
+          "passMs": {
+            "unnamed": 0.143,
+            "particles Rain": 0.02,
+            "giWorld": 1.021,
+            "shadow0": 0.012,
+            "shadow0 / myco cascade restore": 0,
+            "geometry0": 0.351,
+            "mycoDepthPyramid": 0.119,
+            "dbuffer0": 0.007,
+            "decalResolve0": 0.175,
+            "render1000 / mycoCull": 0,
+            "render1000": 0,
+            "render1001": 0.258,
+            "planarCompose0": 0.012,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.028,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+            "manyLights0 / many lights depth chain": 0.124,
+            "manyLights0 / many lights grid": 0.286,
+            "manyLights0 / many lights sampling": 0.556,
+            "manyLights0 / many lights trace": 0.865,
+            "manyLights0 / many lights shade": 0.749,
+            "manyLights0 / many lights denoise medium": 1.268,
+            "gi0": 2.468,
+            "ao0": 0.641,
+            "volumetric0 / many lights volume": 0.259,
+            "volumetric0": 0.408,
+            "render0": 1.798,
+            "volumetricOpaque0": 0.081,
+            "volumetricApply0": 0.068,
+            "sceneColor0": 0.091,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+            "giColorHistory0": 0.132,
+            "renderTransparent0": 0.907,
+            "reactive0": 0.196,
+            "upscale0": 0.837,
+            "bloomPrefilter0": 0.032,
+            "bloomDown0_1": 0.012,
+            "bloomDown0_2": 0.004,
+            "bloomDown0_3": 0.002,
+            "bloomDown0_4": 0.002,
+            "bloomDown0_5": 0.002,
+            "bloomUp0_4": 0.003,
+            "bloomUp0_3": 0.002,
+            "bloomUp0_2": 0.004,
+            "bloomUp0_1": 0.007,
+            "bloomUp0_0": 0.019,
+            "ca0": 0.063,
+            "finish0 / main render pass": 0.111,
+            "main render pass": 0,
+            "distanceField": 0,
+            "planar0_1Clear": 0,
+            "geometryClear0": 0,
+            "clear0": 0,
+            "planar0_0Clear": 0,
+            "mycoCull": 0.038,
+            "cascades/casters": 0.348,
+            "render1001 / mycoCull": 0,
+            "render0 / mycoCull": 0
+          },
+          "drawCalls": {
+            "p50": 462
+          },
+          "threadBusyMsPerFrame": null
+        }
+      },
+      "diff": {
+        "cpuMsP50": -0.495,
+        "cpuMsP99": 2.12,
+        "drawListsMsP50": 1.325,
+        "drawListsMsP99": 2.315,
+        "drawListsMsMean": 1.344,
+        "perPairCpuMsP50": [
+          -0.735,
+          0.045,
+          -0.86,
+          -0.14
+        ]
+      },
+      "pictures": null
+    },
+    {
+      "index": 4,
+      "file": "raw/run-4.json",
+      "crossOriginIsolated": true,
+      "idle": {
+        "level": "ok",
+        "busyCores": 0.3264064416040947,
+        "message": "idle: 0.33 cores in use"
+      },
+      "threadBusy": {
+        "msPerFrame": 26.318429166666668,
+        "fraction": 0.9987007561405447
+      },
+      "arms": {
+        "ts": {
+          "frames": 400,
+          "cpuMs": {
+            "p50": 21.22,
+            "p99": 31.02
+          },
+          "drawListsMs": {
+            "p50": 3.485,
+            "p99": 14.31,
+            "mean": 3.821
+          },
+          "parts": {
+            "syncMs": 4.775,
+            "prepareMs": 3.905,
+            "passesMs": 11.975,
+            "submitMs": 0.08
+          },
+          "frameMs": {
+            "p50": 25.15,
+            "p99": 37.93
+          },
+          "gpuMs": {
+            "p50": 14.995,
+            "samples": 395
+          },
+          "passMs": {
+            "unnamed": 0.142,
+            "particles Rain": 0.02,
+            "giWorld": 0.856,
+            "shadow0": 0.341,
+            "shadow0 / myco cascade restore": 0,
+            "geometry0": 0.371,
+            "mycoDepthPyramid": 0.114,
+            "dbuffer0": 0.014,
+            "decalResolve0": 0.177,
+            "render1000 / mycoCull": 0,
+            "render1000": 0,
+            "planar0_1Clear": 0,
+            "render1001": 0.246,
+            "planarCompose0": 0.012,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.025,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+            "manyLights0 / many lights depth chain": 0.118,
+            "manyLights0 / many lights grid": 0.284,
+            "manyLights0 / many lights sampling": 0.551,
+            "manyLights0 / many lights trace": 0.852,
+            "manyLights0 / many lights shade": 0.754,
+            "manyLights0 / many lights denoise medium": 1.267,
+            "gi0": 2.471,
+            "ao0": 0.647,
+            "volumetric0 / many lights volume": 0.25,
+            "volumetric0": 0.418,
+            "render0": 1.786,
+            "volumetricOpaque0": 0.081,
+            "volumetricApply0": 0.068,
+            "sceneColor0": 0.09,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+            "giColorHistory0": 0.133,
+            "renderTransparent0": 0.917,
+            "reactive0": 0.197,
+            "upscale0": 0.861,
+            "bloomPrefilter0": 0.033,
+            "bloomDown0_1": 0.012,
+            "bloomDown0_2": 0.004,
+            "bloomDown0_3": 0.002,
+            "bloomDown0_4": 0.002,
+            "bloomDown0_5": 0.002,
+            "bloomUp0_4": 0.003,
+            "bloomUp0_3": 0.002,
+            "bloomUp0_2": 0.004,
+            "bloomUp0_1": 0.007,
+            "bloomUp0_0": 0.019,
+            "ca0": 0.06,
+            "finish0 / main render pass": 0.111,
+            "distanceField": 0,
+            "planar0_0Clear": 0,
+            "mycoCull": 0,
+            "cascades/casters": 0,
+            "clear0": 0,
+            "main render pass": 0,
+            "render1001 / mycoCull": 0.022,
+            "geometryClear0": 0,
+            "render0 / mycoCull": 0
+          },
+          "drawCalls": {
+            "p50": 612
+          },
+          "threadBusyMsPerFrame": null
+        },
+        "core": {
+          "frames": 400,
+          "cpuMs": {
+            "p50": 20.75,
+            "p99": 31.895
+          },
+          "drawListsMs": {
+            "p50": 4.815,
+            "p99": 11.715,
+            "mean": 5.097
+          },
+          "parts": {
+            "syncMs": 4.93,
+            "prepareMs": 5.275,
+            "passesMs": 10.105,
+            "submitMs": 0.075
+          },
+          "frameMs": {
+            "p50": 25.08,
+            "p99": 45.41
+          },
+          "gpuMs": {
+            "p50": 15.272,
+            "samples": 400
+          },
+          "passMs": {
+            "unnamed": 0.142,
+            "particles Rain": 0.021,
+            "giWorld": 1.005,
+            "shadow0": 0.012,
+            "shadow0 / myco cascade restore": 0,
+            "geometry0": 0.348,
+            "mycoDepthPyramid": 0.12,
+            "dbuffer0": 0.017,
+            "decalResolve0": 0.175,
+            "render1000 / mycoCull": 0,
+            "render1000": 0,
+            "planar0_1Clear": 0,
+            "render1001": 0.257,
+            "planarCompose0": 0.013,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.028,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+            "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+            "manyLights0 / many lights depth chain": 0.124,
+            "manyLights0 / many lights grid": 0.285,
+            "manyLights0 / many lights sampling": 0.553,
+            "manyLights0 / many lights trace": 0.865,
+            "manyLights0 / many lights shade": 0.756,
+            "manyLights0 / many lights denoise medium": 1.277,
+            "gi0": 2.467,
+            "ao0": 0.641,
+            "volumetric0 / many lights volume": 0.257,
+            "volumetric0": 0.41,
+            "render0": 1.803,
+            "volumetricOpaque0": 0.081,
+            "volumetricApply0": 0.067,
+            "sceneColor0": 0.091,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+            "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+            "giColorHistory0": 0.132,
+            "renderTransparent0": 0.904,
+            "reactive0": 0.196,
+            "upscale0": 0.851,
+            "bloomPrefilter0": 0.032,
+            "bloomDown0_1": 0.012,
+            "bloomDown0_2": 0.004,
+            "bloomDown0_3": 0.002,
+            "bloomDown0_4": 0.002,
+            "bloomDown0_5": 0.002,
+            "bloomUp0_4": 0.003,
+            "bloomUp0_3": 0.002,
+            "bloomUp0_2": 0.004,
+            "bloomUp0_1": 0.007,
+            "bloomUp0_0": 0.019,
+            "ca0": 0.061,
+            "finish0 / main render pass": 0.111,
+            "distanceField": 0,
+            "planar0_0Clear": 0,
+            "mycoCull": 0.038,
+            "cascades/casters": 0.35,
+            "clear0": 0,
+            "main render pass": 0,
+            "render1001 / mycoCull": 0,
+            "geometryClear0": 0,
+            "render0 / mycoCull": 0
+          },
+          "drawCalls": {
+            "p50": 461
+          },
+          "threadBusyMsPerFrame": null
+        }
+      },
+      "diff": {
+        "cpuMsP50": -0.47,
+        "cpuMsP99": 0.875,
+        "drawListsMsP50": 1.33,
+        "drawListsMsP99": -2.595,
+        "drawListsMsMean": 1.276,
+        "perPairCpuMsP50": [
+          -0.59,
+          -0.125,
+          -0.43,
+          -0.56
+        ]
+      },
+      "pictures": null
+    }
+  ],
+  "arms": {
+    "ts": {
+      "frames": 2000,
+      "cpuMs": {
+        "p50": 21.11,
+        "p99": 31.02
+      },
+      "drawListsMs": {
+        "p50": 3.5,
+        "p99": 11.11,
+        "mean": 3.801
+      },
+      "parts": {
+        "syncMs": 4.775,
+        "prepareMs": 3.905,
+        "passesMs": 11.89,
+        "submitMs": 0.075
+      },
+      "frameMs": {
+        "p50": 25.15,
+        "p99": 38.62
+      },
+      "gpuMs": {
+        "p50": 14.995,
+        "samples": 1975
+      },
+      "passMs": {
+        "ao0": 0.648,
+        "bloomDown0_1": 0.012,
+        "bloomDown0_2": 0.004,
+        "bloomDown0_3": 0.002,
+        "bloomDown0_4": 0.002,
+        "bloomDown0_5": 0.002,
+        "bloomPrefilter0": 0.033,
+        "bloomUp0_0": 0.019,
+        "bloomUp0_1": 0.007,
+        "bloomUp0_2": 0.004,
+        "bloomUp0_3": 0.002,
+        "bloomUp0_4": 0.003,
+        "ca0": 0.062,
+        "cascades/casters": 0,
+        "clear0": 0,
+        "dbuffer0": 0.007,
+        "decalResolve0": 0.177,
+        "distanceField": 0,
+        "finish0 / main render pass": 0.111,
+        "geometry0": 0.372,
+        "geometryClear0": 0,
+        "gi0": 2.471,
+        "giColorHistory0": 0.133,
+        "giWorld": 0.875,
+        "main render pass": 0,
+        "manyLights0 / many lights denoise medium": 1.267,
+        "manyLights0 / many lights depth chain": 0.119,
+        "manyLights0 / many lights grid": 0.284,
+        "manyLights0 / many lights sampling": 0.553,
+        "manyLights0 / many lights shade": 0.756,
+        "manyLights0 / many lights trace": 0.854,
+        "mycoCull": 0,
+        "mycoDepthPyramid": 0.114,
+        "particles Rain": 0.02,
+        "planar0_0Clear": 0,
+        "planar0_1Clear": 0,
+        "planarCompose0": 0.012,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.025,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+        "reactive0": 0.197,
+        "render0": 1.777,
+        "render0 / mycoCull": 0,
+        "render1000": 0,
+        "render1000 / mycoCull": 0,
+        "render1001": 0.246,
+        "render1001 / mycoCull": 0.022,
+        "renderTransparent0": 0.929,
+        "sceneColor0": 0.09,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+        "shadow0": 0.342,
+        "shadow0 / myco cascade restore": 0,
+        "unnamed": 0.142,
+        "upscale0": 0.849,
+        "volumetric0": 0.417,
+        "volumetric0 / many lights volume": 0.252,
+        "volumetricApply0": 0.068,
+        "volumetricOpaque0": 0.081
+      },
+      "drawCalls": {
+        "p50": 612
+      },
+      "threadBusyMsPerFrame": null,
+      "spread": {
+        "cpuMsP50": {
+          "n": 5,
+          "min": 20.755,
+          "max": 21.345,
+          "mean": 21.106,
+          "median": 21.11,
+          "sd": 0.22
+        },
+        "cpuMsP99": {
+          "n": 5,
+          "min": 27.83,
+          "max": 33.145,
+          "mean": 30.653,
+          "median": 31.02,
+          "sd": 2.366
+        },
+        "drawListsMsP50": {
+          "n": 5,
+          "min": 3.46,
+          "max": 3.535,
+          "mean": 3.502,
+          "median": 3.5,
+          "sd": 0.031
+        },
+        "drawListsMsMean": {
+          "n": 5,
+          "min": 3.749,
+          "max": 3.878,
+          "mean": 3.81,
+          "median": 3.801,
+          "sd": 0.047
+        }
+      }
+    },
+    "core": {
+      "frames": 2000,
+      "cpuMs": {
+        "p50": 20.75,
+        "p99": 30.885
+      },
+      "drawListsMs": {
+        "p50": 4.845,
+        "p99": 11.815,
+        "mean": 5.124
+      },
+      "parts": {
+        "syncMs": 4.93,
+        "prepareMs": 5.33,
+        "passesMs": 9.99,
+        "submitMs": 0.075
+      },
+      "frameMs": {
+        "p50": 25.08,
+        "p99": 45.69
+      },
+      "gpuMs": {
+        "p50": 15.26,
+        "samples": 2000
+      },
+      "passMs": {
+        "ao0": 0.64,
+        "bloomDown0_1": 0.012,
+        "bloomDown0_2": 0.004,
+        "bloomDown0_3": 0.002,
+        "bloomDown0_4": 0.002,
+        "bloomDown0_5": 0.002,
+        "bloomPrefilter0": 0.032,
+        "bloomUp0_0": 0.019,
+        "bloomUp0_1": 0.007,
+        "bloomUp0_2": 0.004,
+        "bloomUp0_3": 0.002,
+        "bloomUp0_4": 0.003,
+        "ca0": 0.062,
+        "cascades/casters": 0.348,
+        "clear0": 0,
+        "dbuffer0": 0.007,
+        "decalResolve0": 0.175,
+        "distanceField": 0,
+        "finish0 / main render pass": 0.111,
+        "geometry0": 0.347,
+        "geometryClear0": 0,
+        "gi0": 2.464,
+        "giColorHistory0": 0.132,
+        "giWorld": 1.005,
+        "main render pass": 0,
+        "manyLights0 / many lights denoise medium": 1.27,
+        "manyLights0 / many lights depth chain": 0.124,
+        "manyLights0 / many lights grid": 0.285,
+        "manyLights0 / many lights sampling": 0.553,
+        "manyLights0 / many lights shade": 0.747,
+        "manyLights0 / many lights trace": 0.862,
+        "mycoCull": 0.037,
+        "mycoDepthPyramid": 0.119,
+        "particles Rain": 0.02,
+        "planar0_0Clear": 0,
+        "planar0_1Clear": 0,
+        "planarCompose0": 0.012,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.028,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.002,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.006,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.004,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.003,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.003,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.002,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.002,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.002,
+        "planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.002,
+        "reactive0": 0.196,
+        "render0": 1.778,
+        "render0 / mycoCull": 0,
+        "render1000": 0,
+        "render1000 / mycoCull": 0,
+        "render1001": 0.257,
+        "render1001 / mycoCull": 0,
+        "renderTransparent0": 0.907,
+        "sceneColor0": 0.091,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1": 0.026,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10": 0.001,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2": 0.007,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3": 0.003,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4": 0.002,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5": 0.002,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6": 0.001,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7": 0.001,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8": 0.001,
+        "sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9": 0.001,
+        "shadow0": 0.012,
+        "shadow0 / myco cascade restore": 0,
+        "unnamed": 0.143,
+        "upscale0": 0.837,
+        "volumetric0": 0.41,
+        "volumetric0 / many lights volume": 0.257,
+        "volumetricApply0": 0.068,
+        "volumetricOpaque0": 0.081
+      },
+      "drawCalls": {
+        "p50": 461
+      },
+      "threadBusyMsPerFrame": null,
+      "spread": {
+        "cpuMsP50": {
+          "n": 5,
+          "min": 20.495,
+          "max": 20.99,
+          "mean": 20.718,
+          "median": 20.75,
+          "sd": 0.186
+        },
+        "cpuMsP99": {
+          "n": 5,
+          "min": 30.24,
+          "max": 31.895,
+          "mean": 31.101,
+          "median": 30.885,
+          "sd": 0.699
+        },
+        "drawListsMsP50": {
+          "n": 5,
+          "min": 4.735,
+          "max": 4.93,
+          "mean": 4.836,
+          "median": 4.845,
+          "sd": 0.071
+        },
+        "drawListsMsMean": {
+          "n": 5,
+          "min": 4.986,
+          "max": 5.157,
+          "mean": 5.101,
+          "median": 5.124,
+          "sd": 0.068
+        }
+      }
+    }
+  },
+  "paired": {
+    "cpuMsP50": {
+      "perRun": [
+        -0.26,
+        -0.36,
+        -0.355,
+        -0.495,
+        -0.47
+      ],
+      "n": 5,
+      "min": -0.495,
+      "max": -0.26,
+      "mean": -0.388,
+      "median": -0.36,
+      "sd": 0.095
+    },
+    "cpuMsP99": {
+      "perRun": [
+        2.41,
+        -1.405,
+        -1.76,
+        2.12,
+        0.875
+      ],
+      "n": 5,
+      "min": -1.76,
+      "max": 2.41,
+      "mean": 0.448,
+      "median": 0.875,
+      "sd": 1.945
+    },
+    "drawListsMsP50": {
+      "perRun": [
+        1.385,
+        1.395,
+        1.235,
+        1.325,
+        1.33
+      ],
+      "n": 5,
+      "min": 1.235,
+      "max": 1.395,
+      "mean": 1.334,
+      "median": 1.33,
+      "sd": 0.064
+    },
+    "drawListsMsP99": {
+      "perRun": [
+        4.43,
+        -1.405,
+        0.205,
+        2.315,
+        -2.595
+      ],
+      "n": 5,
+      "min": -2.595,
+      "max": 4.43,
+      "mean": 0.59,
+      "median": 0.205,
+      "sd": 2.828
+    },
+    "drawListsMsMean": {
+      "perRun": [
+        1.375,
+        1.279,
+        1.185,
+        1.344,
+        1.276
+      ],
+      "n": 5,
+      "min": 1.185,
+      "max": 1.375,
+      "mean": 1.292,
+      "median": 1.279,
+      "sd": 0.073
+    }
+  },
+  "picture": null,
+  "nulls": {
+    "arms.<arm>.threadBusyMsPerFrame": "the two arms share one page, so the main thread's busy time is the page's (perRun[].threadBusy), not an arm's",
+    "isolation.reason": "isolation held: there was nothing to explain",
+    "perRun[].arms.<arm>.threadBusyMsPerFrame": "the two arms share one page, so the main thread's busy time is the page's (perRun[].threadBusy), not an arm's",
+    "perRun[].pictures": "no captures of check 1's arms were taken (--no-pictures, a profiled or traced run, a station from before them, or a seam result: its pictures are in seam.picture)",
+    "picture": "no captures of check 1's arms were taken (--no-pictures, a profiled or traced run, a station from before them, or a seam result: its pictures are in seam.picture)"
+  },
+  "seam": {
+    "version": 3,
+    "switches": {
+      "flip": [
+        "cascades"
+      ],
+      "hold": [],
+      "combined": false,
+      "off": "Graphics.renderCore: extraction false, casterFeed false, cascades false",
+      "on": "Graphics.renderCore: extraction false, casterFeed false, cascades true"
+    },
+    "placement": {
+      "path": "BenchPath",
+      "framesPerPass": 240,
+      "pathFrames": 900,
+      "note": "seamPlan.ts SEAM_WINDOW: path fractions 0.05 to 0.30, the boulevard and the wet street, camera moving"
+    },
+    "thresholds": {
+      "cpuNoiseMs": 0.25,
+      "gpuToleranceMs": 0.1,
+      "seamMaxMs": 0.1,
+      "seamFailMs": 0.3,
+      "pictureReferenceShare": 0.13,
+      "pictureLevels": 8
+    },
+    "shadowPasses": [
+      "cascades/casters",
+      "shadow0",
+      "shadow0 / myco cascade restore"
+    ],
+    "statKeys": [
+      "backend",
+      "clusterInstances",
+      "clusterTriangles",
+      "clusters",
+      "coreSeamMs",
+      "cpuMs",
+      "drawCalls",
+      "drawListsMs",
+      "frameMs",
+      "gpuMs",
+      "internalHeight",
+      "internalWidth",
+      "lightCountersLate",
+      "lightEnergy",
+      "lightGridIndices",
+      "lightPagesRequested",
+      "lightReferenceFrames",
+      "outputHeight",
+      "outputWidth",
+      "passMs",
+      "passesMs",
+      "pipelinesMade",
+      "prepareMs",
+      "sampledLights",
+      "scale",
+      "shadersMade",
+      "submitMs",
+      "syncMs",
+      "syncParts",
+      "triangles"
+    ],
+    "coreStats": [
+      "coreSeamMs"
+    ],
+    "missing": {
+      "seamsPerFrame": "how many seams ran in a frame (seam 0, and seam 1 when the core drew movers) is not public: both seams' core passes are `cascades/casters` in `passMs`, summed by name; `coreSeamMs` is the frame's seams summed, so it is one seam's upper bound",
+      "corePassMs": "the core's cascade pass time on the CPU (`pass_us`) is not a public frame stat",
+      "notReadyFrames": "whether the core answered \"not ready\" (`STATUS_NOT_READY`) is not public; compile counters stand in (`excluded`)",
+      "casterKinds": "which caster kinds each side drew (thin-batch, skinned, cluster, crossfading, transparent) is not public: the frame stats count draw calls and triangles for every pass together",
+      "shadowCpuMs": "renderer CPU attributed to the shadow pass is not a frame stat (`cpuMs` is the whole frame; the profiled run attributes it by call tree)"
+    },
+    "warnings": [],
+    "perRun": [
+      {
+        "index": 0,
+        "file": "raw/run-0.json",
+        "settled": true,
+        "warmupFrames": 120,
+        "cascadesAtCreation": true,
+        "threadBusy": {
+          "msPerFrame": 26.037321875,
+          "fraction": 0.9986789667453282
+        },
+        "captures": [
+          {
+            "label": "off",
+            "side": "off",
+            "ok": true,
+            "tries": 1,
+            "chars": 3126234,
+            "drawCalls": 419,
+            "triangles": 86862
+          },
+          {
+            "label": "on",
+            "side": "on",
+            "ok": true,
+            "tries": 1,
+            "chars": 3124150,
+            "drawCalls": 419,
+            "triangles": 86862
+          },
+          {
+            "label": "off2",
+            "side": "off",
+            "ok": true,
+            "tries": 1,
+            "chars": 3100470,
+            "drawCalls": 408,
+            "triangles": 84046
+          }
+        ],
+        "picture": {
+          "ok": true,
+          "why": null,
+          "onVsOff": {
+            "mae": 0.7694,
+            "share": 0.00675
+          },
+          "baseline": {
+            "mae": 0.9479,
+            "share": 0.01611
+          }
+        },
+        "seamTime": {
+          "frames": 400,
+          "withSeam": 400,
+          "offWithSeam": 0,
+          "perFrame": {
+            "p50": 0.525,
+            "p99": 0.785
+          }
+        },
+        "sides": {
+          "off": {
+            "cpuMs": {
+              "p50": 20.755,
+              "p99": 27.83,
+              "n": 400
+            },
+            "frameMs": {
+              "p50": 24.93,
+              "p99": 38.62,
+              "n": 400
+            },
+            "syncMs": {
+              "p50": 4.645,
+              "p99": 7.83,
+              "n": 400
+            },
+            "prepareMs": {
+              "p50": 3.845,
+              "p99": 10.95,
+              "n": 400
+            },
+            "passesMs": {
+              "p50": 11.76,
+              "p99": 15.12,
+              "n": 400
+            },
+            "submitMs": {
+              "p50": 0.075,
+              "p99": 0.185,
+              "n": 400
+            },
+            "drawListsMs": {
+              "p50": 3.46,
+              "p99": 10.485,
+              "n": 400
+            },
+            "gpuMs": {
+              "p50": 15.022,
+              "p99": 17.254,
+              "n": 395
+            },
+            "shadowPassMs": {
+              "p50": 0.344,
+              "p99": 0.595,
+              "n": 395
+            },
+            "passTotalMs": {
+              "p50": 14.986,
+              "p99": 17.072,
+              "n": 395
+            },
+            "drawCalls": {
+              "p50": 613,
+              "p99": 698,
+              "n": 400
+            },
+            "triangles": {
+              "p50": 95254,
+              "p99": 124462,
+              "n": 400
+            },
+            "coreSeamMs": {
+              "p50": 0,
+              "p99": 0,
+              "n": 400
+            }
+          },
+          "on": {
+            "cpuMs": {
+              "p50": 20.495,
+              "p99": 30.24,
+              "n": 400
+            },
+            "frameMs": {
+              "p50": 24.925,
+              "p99": 45.69,
+              "n": 400
+            },
+            "syncMs": {
+              "p50": 4.805,
+              "p99": 7.8,
+              "n": 400
+            },
+            "prepareMs": {
+              "p50": 5.33,
+              "p99": 15.505,
+              "n": 400
+            },
+            "passesMs": {
+              "p50": 9.835,
+              "p99": 12.97,
+              "n": 400
+            },
+            "submitMs": {
+              "p50": 0.08,
+              "p99": 0.155,
+              "n": 400
+            },
+            "drawListsMs": {
+              "p50": 4.845,
+              "p99": 14.915,
+              "n": 400
+            },
+            "gpuMs": {
+              "p50": 15.26,
+              "p99": 17.469,
+              "n": 400
+            },
+            "shadowPassMs": {
+              "p50": 0.366,
+              "p99": 0.597,
+              "n": 400
+            },
+            "passTotalMs": {
+              "p50": 15.204,
+              "p99": 17.355,
+              "n": 400
+            },
+            "drawCalls": {
+              "p50": 462,
+              "p99": 534,
+              "n": 400
+            },
+            "triangles": {
+              "p50": 90878,
+              "p99": 117998,
+              "n": 400
+            },
+            "coreSeamMs": {
+              "p50": 0.525,
+              "p99": 0.785,
+              "n": 400
+            }
+          }
+        },
+        "paired": {
+          "cpuMs": {
+            "p50": -0.205,
+            "units": 16
+          },
+          "frameMs": {
+            "p50": -0.15,
+            "units": 16
+          },
+          "syncMs": {
+            "p50": 0.178,
+            "units": 16
+          },
+          "prepareMs": {
+            "p50": 1.42,
+            "units": 16
+          },
+          "passesMs": {
+            "p50": -1.915,
+            "units": 16
+          },
+          "submitMs": {
+            "p50": 0.005,
+            "units": 16
+          },
+          "drawListsMs": {
+            "p50": 1.432,
+            "units": 16
+          },
+          "gpuMs": {
+            "p50": 0.325,
+            "units": 16
+          },
+          "shadowPassMs": {
+            "p50": 0.022,
+            "units": 16
+          },
+          "passTotalMs": {
+            "p50": 0.325,
+            "units": 16
+          },
+          "drawCalls": {
+            "p50": -147.5,
+            "units": 16
+          },
+          "triangles": {
+            "p50": -3974,
+            "units": 16
+          },
+          "coreSeamMs": {
+            "p50": 0.523,
+            "units": 16
+          }
+        },
+        "frames": {
+          "off": 400,
+          "on": 400
+        },
+        "excluded": {
+          "off": 0,
+          "on": 0
+        }
+      },
+      {
+        "index": 1,
+        "file": "raw/run-1.json",
+        "settled": true,
+        "warmupFrames": 120,
+        "cascadesAtCreation": true,
+        "threadBusy": {
+          "msPerFrame": 26.316097916666664,
+          "fraction": 0.998713156534725
+        },
+        "captures": [
+          {
+            "label": "off",
+            "side": "off",
+            "ok": true,
+            "tries": 1,
+            "chars": 3098090,
+            "drawCalls": 419,
+            "triangles": 86862
+          },
+          {
+            "label": "on",
+            "side": "on",
+            "ok": true,
+            "tries": 1,
+            "chars": 3112866,
+            "drawCalls": 419,
+            "triangles": 86862
+          },
+          {
+            "label": "off2",
+            "side": "off",
+            "ok": true,
+            "tries": 1,
+            "chars": 3119890,
+            "drawCalls": 408,
+            "triangles": 84046
+          }
+        ],
+        "picture": {
+          "ok": true,
+          "why": null,
+          "onVsOff": {
+            "mae": 0.7783,
+            "share": 0.00766
+          },
+          "baseline": {
+            "mae": 0.9048,
+            "share": 0.0135
+          }
+        },
+        "seamTime": {
+          "frames": 400,
+          "withSeam": 400,
+          "offWithSeam": 0,
+          "perFrame": {
+            "p50": 0.515,
+            "p99": 0.78
+          }
+        },
+        "sides": {
+          "off": {
+            "cpuMs": {
+              "p50": 21.11,
+              "p99": 33.145,
+              "n": 400
+            },
+            "frameMs": {
+              "p50": 25.18,
+              "p99": 38.88,
+              "n": 400
+            },
+            "syncMs": {
+              "p50": 4.82,
+              "p99": 8.65,
+              "n": 400
+            },
+            "prepareMs": {
+              "p50": 3.955,
+              "p99": 13.775,
+              "n": 400
+            },
+            "passesMs": {
+              "p50": 11.73,
+              "p99": 15.015,
+              "n": 400
+            },
+            "submitMs": {
+              "p50": 0.08,
+              "p99": 0.23,
+              "n": 400
+            },
+            "drawListsMs": {
+              "p50": 3.535,
+              "p99": 13.22,
+              "n": 400
+            },
+            "gpuMs": {
+              "p50": 15.068,
+              "p99": 17.185,
+              "n": 395
+            },
+            "shadowPassMs": {
+              "p50": 0.346,
+              "p99": 0.569,
+              "n": 395
+            },
+            "passTotalMs": {
+              "p50": 15.069,
+              "p99": 17.034,
+              "n": 395
+            },
+            "drawCalls": {
+              "p50": 614,
+              "p99": 698,
+              "n": 400
+            },
+            "triangles": {
+              "p50": 95144,
+              "p99": 124462,
+              "n": 400
+            },
+            "coreSeamMs": {
+              "p50": 0,
+              "p99": 0,
+              "n": 400
+            }
+          },
+          "on": {
+            "cpuMs": {
+              "p50": 20.75,
+              "p99": 31.74,
+              "n": 400
+            },
+            "frameMs": {
+              "p50": 25.11,
+              "p99": 45.57,
+              "n": 400
+            },
+            "syncMs": {
+              "p50": 4.96,
+              "p99": 8.21,
+              "n": 400
+            },
+            "prepareMs": {
+              "p50": 5.36,
+              "p99": 12.36,
+              "n": 400
+            },
+            "passesMs": {
+              "p50": 9.835,
+              "p99": 13.285,
+              "n": 400
+            },
+            "submitMs": {
+              "p50": 0.075,
+              "p99": 0.155,
+              "n": 400
+            },
+            "drawListsMs": {
+              "p50": 4.93,
+              "p99": 11.815,
+              "n": 400
+            },
+            "gpuMs": {
+              "p50": 15.159,
+              "p99": 17.469,
+              "n": 400
+            },
+            "shadowPassMs": {
+              "p50": 0.364,
+              "p99": 0.592,
+              "n": 400
+            },
+            "passTotalMs": {
+              "p50": 15.143,
+              "p99": 17.379,
+              "n": 400
+            },
+            "drawCalls": {
+              "p50": 461,
+              "p99": 532,
+              "n": 400
+            },
+            "triangles": {
+              "p50": 90878,
+              "p99": 117998,
+              "n": 400
+            },
+            "coreSeamMs": {
+              "p50": 0.515,
+              "p99": 0.78,
+              "n": 400
+            }
+          }
+        },
+        "paired": {
+          "cpuMs": {
+            "p50": -0.432,
+            "units": 16
+          },
+          "frameMs": {
+            "p50": 0.005,
+            "units": 16
+          },
+          "syncMs": {
+            "p50": 0.097,
+            "units": 16
+          },
+          "prepareMs": {
+            "p50": 1.348,
+            "units": 16
+          },
+          "passesMs": {
+            "p50": -1.972,
+            "units": 16
+          },
+          "submitMs": {
+            "p50": 0,
+            "units": 16
+          },
+          "drawListsMs": {
+            "p50": 1.368,
+            "units": 16
+          },
+          "gpuMs": {
+            "p50": 0.217,
+            "units": 16
+          },
+          "shadowPassMs": {
+            "p50": 0.016,
+            "units": 16
+          },
+          "passTotalMs": {
+            "p50": 0.208,
+            "units": 16
+          },
+          "drawCalls": {
+            "p50": -147,
+            "units": 16
+          },
+          "triangles": {
+            "p50": -3848,
+            "units": 16
+          },
+          "coreSeamMs": {
+            "p50": 0.505,
+            "units": 16
+          }
+        },
+        "frames": {
+          "off": 400,
+          "on": 400
+        },
+        "excluded": {
+          "off": 0,
+          "on": 0
+        }
+      },
+      {
+        "index": 2,
+        "file": "raw/run-2.json",
+        "settled": true,
+        "warmupFrames": 120,
+        "cascadesAtCreation": true,
+        "threadBusy": {
+          "msPerFrame": 26.72652291666667,
+          "fraction": 0.9987241069017234
+        },
+        "captures": [
+          {
+            "label": "off",
+            "side": "off",
+            "ok": true,
+            "tries": 1,
+            "chars": 3132374,
+            "drawCalls": 418,
+            "triangles": 86606
+          },
+          {
+            "label": "on",
+            "side": "on",
+            "ok": true,
+            "tries": 1,
+            "chars": 3130494,
+            "drawCalls": 418,
+            "triangles": 86606
+          },
+          {
+            "label": "off2",
+            "side": "off",
+            "ok": true,
+            "tries": 1,
+            "chars": 3105714,
+            "drawCalls": 406,
+            "triangles": 83534
+          }
+        ],
+        "picture": {
+          "ok": true,
+          "why": null,
+          "onVsOff": {
+            "mae": 0.7606,
+            "share": 0.00748
+          },
+          "baseline": {
+            "mae": 0.9314,
+            "share": 0.01831
+          }
+        },
+        "seamTime": {
+          "frames": 400,
+          "withSeam": 400,
+          "offWithSeam": 0,
+          "perFrame": {
+            "p50": 0.495,
+            "p99": 0.805
+          }
+        },
+        "sides": {
+          "off": {
+            "cpuMs": {
+              "p50": 21.345,
+              "p99": 32.645,
+              "n": 400
+            },
+            "frameMs": {
+              "p50": 25.6,
+              "p99": 37.51,
+              "n": 400
+            },
+            "syncMs": {
+              "p50": 5.095,
+              "p99": 7.775,
+              "n": 400
+            },
+            "prepareMs": {
+              "p50": 3.92,
+              "p99": 11.59,
+              "n": 400
+            },
+            "passesMs": {
+              "p50": 11.925,
+              "p99": 16.26,
+              "n": 400
+            },
+            "submitMs": {
+              "p50": 0.075,
+              "p99": 0.15,
+              "n": 400
+            },
+            "drawListsMs": {
+              "p50": 3.5,
+              "p99": 11.11,
+              "n": 400
+            },
+            "gpuMs": {
+              "p50": 14.976,
+              "p99": 16.938,
+              "n": 395
+            },
+            "shadowPassMs": {
+              "p50": 0.34,
+              "p99": 0.567,
+              "n": 395
+            },
+            "passTotalMs": {
+              "p50": 14.981,
+              "p99": 16.95,
+              "n": 395
+            },
+            "drawCalls": {
+              "p50": 612,
+              "p99": 698,
+              "n": 400
+            },
+            "triangles": {
+              "p50": 95116,
+              "p99": 124462,
+              "n": 400
+            },
+            "coreSeamMs": {
+              "p50": 0,
+              "p99": 0,
+              "n": 400
+            }
+          },
+          "on": {
+            "cpuMs": {
+              "p50": 20.99,
+              "p99": 30.885,
+              "n": 400
+            },
+            "frameMs": {
+              "p50": 25.385,
+              "p99": 47.08,
+              "n": 400
+            },
+            "syncMs": {
+              "p50": 5.25,
+              "p99": 8.25,
+              "n": 400
+            },
+            "prepareMs": {
+              "p50": 5.185,
+              "p99": 11.92,
+              "n": 400
+            },
+            "passesMs": {
+              "p50": 10.045,
+              "p99": 13.485,
+              "n": 400
+            },
+            "submitMs": {
+              "p50": 0.075,
+              "p99": 0.185,
+              "n": 400
+            },
+            "drawListsMs": {
+              "p50": 4.735,
+              "p99": 11.315,
+              "n": 400
+            },
+            "gpuMs": {
+              "p50": 15.254,
+              "p99": 17.417,
+              "n": 400
+            },
+            "shadowPassMs": {
+              "p50": 0.366,
+              "p99": 0.607,
+              "n": 400
+            },
+            "passTotalMs": {
+              "p50": 15.237,
+              "p99": 17.33,
+              "n": 400
+            },
+            "drawCalls": {
+              "p50": 461,
+              "p99": 534,
+              "n": 400
+            },
+            "triangles": {
+              "p50": 90770,
+              "p99": 117998,
+              "n": 400
+            },
+            "coreSeamMs": {
+              "p50": 0.495,
+              "p99": 0.805,
+              "n": 400
+            }
+          }
+        },
+        "paired": {
+          "cpuMs": {
+            "p50": -0.323,
+            "units": 16
+          },
+          "frameMs": {
+            "p50": 0.152,
+            "units": 16
+          },
+          "syncMs": {
+            "p50": 0.138,
+            "units": 16
+          },
+          "prepareMs": {
+            "p50": 1.305,
+            "units": 16
+          },
+          "passesMs": {
+            "p50": -1.825,
+            "units": 16
+          },
+          "submitMs": {
+            "p50": 0,
+            "units": 16
+          },
+          "drawListsMs": {
+            "p50": 1.243,
+            "units": 16
+          },
+          "gpuMs": {
+            "p50": 0.243,
+            "units": 16
+          },
+          "shadowPassMs": {
+            "p50": 0.035,
+            "units": 16
+          },
+          "passTotalMs": {
+            "p50": 0.209,
+            "units": 16
+          },
+          "drawCalls": {
+            "p50": -148,
+            "units": 16
+          },
+          "triangles": {
+            "p50": -3868,
+            "units": 16
+          },
+          "coreSeamMs": {
+            "p50": 0.493,
+            "units": 16
+          }
+        },
+        "frames": {
+          "off": 400,
+          "on": 400
+        },
+        "excluded": {
+          "off": 0,
+          "on": 0
+        }
+      },
+      {
+        "index": 3,
+        "file": "raw/run-3.json",
+        "settled": true,
+        "warmupFrames": 120,
+        "cascadesAtCreation": true,
+        "threadBusy": {
+          "msPerFrame": 26.294967708333335,
+          "fraction": 0.9987036681363052
+        },
+        "captures": [
+          {
+            "label": "off",
+            "side": "off",
+            "ok": true,
+            "tries": 1,
+            "chars": 3139634,
+            "drawCalls": 416,
+            "triangles": 86094
+          },
+          {
+            "label": "on",
+            "side": "on",
+            "ok": true,
+            "tries": 1,
+            "chars": 3100826,
+            "drawCalls": 416,
+            "triangles": 86094
+          },
+          {
+            "label": "off2",
+            "side": "off",
+            "ok": true,
+            "tries": 1,
+            "chars": 3115550,
+            "drawCalls": 404,
+            "triangles": 83022
+          }
+        ],
+        "picture": {
+          "ok": true,
+          "why": null,
+          "onVsOff": {
+            "mae": 0.7989,
+            "share": 0.00967
+          },
+          "baseline": {
+            "mae": 0.9227,
+            "share": 0.01539
+          }
+        },
+        "seamTime": {
+          "frames": 400,
+          "withSeam": 400,
+          "offWithSeam": 0,
+          "perFrame": {
+            "p50": 0.515,
+            "p99": 0.81
+          }
+        },
+        "sides": {
+          "off": {
+            "cpuMs": {
+              "p50": 21.1,
+              "p99": 28.625,
+              "n": 400
+            },
+            "frameMs": {
+              "p50": 25.12,
+              "p99": 39.195,
+              "n": 400
+            },
+            "syncMs": {
+              "p50": 4.665,
+              "p99": 7.595,
+              "n": 400
+            },
+            "prepareMs": {
+              "p50": 3.905,
+              "p99": 11.56,
+              "n": 400
+            },
+            "passesMs": {
+              "p50": 11.89,
+              "p99": 16.09,
+              "n": 400
+            },
+            "submitMs": {
+              "p50": 0.075,
+              "p99": 0.235,
+              "n": 400
+            },
+            "drawListsMs": {
+              "p50": 3.53,
+              "p99": 11.035,
+              "n": 400
+            },
+            "gpuMs": {
+              "p50": 14.974,
+              "p99": 19.002,
+              "n": 395
+            },
+            "shadowPassMs": {
+              "p50": 0.344,
+              "p99": 0.58,
+              "n": 395
+            },
+            "passTotalMs": {
+              "p50": 14.962,
+              "p99": 18.467,
+              "n": 395
+            },
+            "drawCalls": {
+              "p50": 612,
+              "p99": 698,
+              "n": 400
+            },
+            "triangles": {
+              "p50": 95144,
+              "p99": 123836,
+              "n": 400
+            },
+            "coreSeamMs": {
+              "p50": 0,
+              "p99": 0,
+              "n": 400
+            }
+          },
+          "on": {
+            "cpuMs": {
+              "p50": 20.605,
+              "p99": 30.745,
+              "n": 400
+            },
+            "frameMs": {
+              "p50": 24.945,
+              "p99": 48.915,
+              "n": 400
+            },
+            "syncMs": {
+              "p50": 4.81,
+              "p99": 7.575,
+              "n": 400
+            },
+            "prepareMs": {
+              "p50": 5.33,
+              "p99": 13.91,
+              "n": 400
+            },
+            "passesMs": {
+              "p50": 9.99,
+              "p99": 14.485,
+              "n": 400
+            },
+            "submitMs": {
+              "p50": 0.08,
+              "p99": 0.175,
+              "n": 400
+            },
+            "drawListsMs": {
+              "p50": 4.855,
+              "p99": 13.35,
+              "n": 400
+            },
+            "gpuMs": {
+              "p50": 15.27,
+              "p99": 17.904,
+              "n": 400
+            },
+            "shadowPassMs": {
+              "p50": 0.364,
+              "p99": 0.597,
+              "n": 400
+            },
+            "passTotalMs": {
+              "p50": 15.26,
+              "p99": 17.843,
+              "n": 400
+            },
+            "drawCalls": {
+              "p50": 462,
+              "p99": 533,
+              "n": 400
+            },
+            "triangles": {
+              "p50": 90878,
+              "p99": 118110,
+              "n": 400
+            },
+            "coreSeamMs": {
+              "p50": 0.515,
+              "p99": 0.81,
+              "n": 400
+            }
+          }
+        },
+        "paired": {
+          "cpuMs": {
+            "p50": -0.56,
+            "units": 16
+          },
+          "frameMs": {
+            "p50": -0.03,
+            "units": 16
+          },
+          "syncMs": {
+            "p50": 0.163,
+            "units": 16
+          },
+          "prepareMs": {
+            "p50": 1.338,
+            "units": 16
+          },
+          "passesMs": {
+            "p50": -1.9,
+            "units": 16
+          },
+          "submitMs": {
+            "p50": 0,
+            "units": 16
+          },
+          "drawListsMs": {
+            "p50": 1.35,
+            "units": 16
+          },
+          "gpuMs": {
+            "p50": 0.51,
+            "units": 16
+          },
+          "shadowPassMs": {
+            "p50": 0.027,
+            "units": 16
+          },
+          "passTotalMs": {
+            "p50": 0.432,
+            "units": 16
+          },
+          "drawCalls": {
+            "p50": -148,
+            "units": 16
+          },
+          "triangles": {
+            "p50": -3926,
+            "units": 16
+          },
+          "coreSeamMs": {
+            "p50": 0.515,
+            "units": 16
+          }
+        },
+        "frames": {
+          "off": 400,
+          "on": 400
+        },
+        "excluded": {
+          "off": 0,
+          "on": 0
+        }
+      },
+      {
+        "index": 4,
+        "file": "raw/run-4.json",
+        "settled": true,
+        "warmupFrames": 120,
+        "cascadesAtCreation": true,
+        "threadBusy": {
+          "msPerFrame": 26.318429166666668,
+          "fraction": 0.9987007561405447
+        },
+        "captures": [
+          {
+            "label": "off",
+            "side": "off",
+            "ok": true,
+            "tries": 1,
+            "chars": 3125362,
+            "drawCalls": 417,
+            "triangles": 86350
+          },
+          {
+            "label": "on",
+            "side": "on",
+            "ok": true,
+            "tries": 1,
+            "chars": 3125322,
+            "drawCalls": 417,
+            "triangles": 86350
+          },
+          {
+            "label": "off2",
+            "side": "off",
+            "ok": true,
+            "tries": 1,
+            "chars": 3101942,
+            "drawCalls": 406,
+            "triangles": 83534
+          }
+        ],
+        "picture": {
+          "ok": true,
+          "why": null,
+          "onVsOff": {
+            "mae": 0.7747,
+            "share": 0.00771
+          },
+          "baseline": {
+            "mae": 0.9524,
+            "share": 0.01852
+          }
+        },
+        "seamTime": {
+          "frames": 400,
+          "withSeam": 400,
+          "offWithSeam": 0,
+          "perFrame": {
+            "p50": 0.515,
+            "p99": 0.81
+          }
+        },
+        "sides": {
+          "off": {
+            "cpuMs": {
+              "p50": 21.22,
+              "p99": 31.02,
+              "n": 400
+            },
+            "frameMs": {
+              "p50": 25.15,
+              "p99": 37.93,
+              "n": 400
+            },
+            "syncMs": {
+              "p50": 4.775,
+              "p99": 8.285,
+              "n": 400
+            },
+            "prepareMs": {
+              "p50": 3.905,
+              "p99": 14.785,
+              "n": 400
+            },
+            "passesMs": {
+              "p50": 11.975,
+              "p99": 15.25,
+              "n": 400
+            },
+            "submitMs": {
+              "p50": 0.08,
+              "p99": 0.24,
+              "n": 400
+            },
+            "drawListsMs": {
+              "p50": 3.485,
+              "p99": 14.31,
+              "n": 400
+            },
+            "gpuMs": {
+              "p50": 14.995,
+              "p99": 16.963,
+              "n": 395
+            },
+            "shadowPassMs": {
+              "p50": 0.344,
+              "p99": 0.572,
+              "n": 395
+            },
+            "passTotalMs": {
+              "p50": 14.993,
+              "p99": 16.936,
+              "n": 395
+            },
+            "drawCalls": {
+              "p50": 612,
+              "p99": 698,
+              "n": 400
+            },
+            "triangles": {
+              "p50": 95220,
+              "p99": 124462,
+              "n": 400
+            },
+            "coreSeamMs": {
+              "p50": 0,
+              "p99": 0,
+              "n": 400
+            }
+          },
+          "on": {
+            "cpuMs": {
+              "p50": 20.75,
+              "p99": 31.895,
+              "n": 400
+            },
+            "frameMs": {
+              "p50": 25.08,
+              "p99": 45.41,
+              "n": 400
+            },
+            "syncMs": {
+              "p50": 4.93,
+              "p99": 8.165,
+              "n": 400
+            },
+            "prepareMs": {
+              "p50": 5.275,
+              "p99": 12.275,
+              "n": 400
+            },
+            "passesMs": {
+              "p50": 10.105,
+              "p99": 14.35,
+              "n": 400
+            },
+            "submitMs": {
+              "p50": 0.075,
+              "p99": 0.145,
+              "n": 400
+            },
+            "drawListsMs": {
+              "p50": 4.815,
+              "p99": 11.715,
+              "n": 400
+            },
+            "gpuMs": {
+              "p50": 15.272,
+              "p99": 17.651,
+              "n": 400
+            },
+            "shadowPassMs": {
+              "p50": 0.367,
+              "p99": 0.612,
+              "n": 400
+            },
+            "passTotalMs": {
+              "p50": 15.254,
+              "p99": 17.414,
+              "n": 400
+            },
+            "drawCalls": {
+              "p50": 461,
+              "p99": 534,
+              "n": 400
+            },
+            "triangles": {
+              "p50": 90770,
+              "p99": 117966,
+              "n": 400
+            },
+            "coreSeamMs": {
+              "p50": 0.515,
+              "p99": 0.81,
+              "n": 400
+            }
+          }
+        },
+        "paired": {
+          "cpuMs": {
+            "p50": -0.572,
+            "units": 16
+          },
+          "frameMs": {
+            "p50": -0.18,
+            "units": 16
+          },
+          "syncMs": {
+            "p50": 0.147,
+            "units": 16
+          },
+          "prepareMs": {
+            "p50": 1.37,
+            "units": 16
+          },
+          "passesMs": {
+            "p50": -1.7,
+            "units": 16
+          },
+          "submitMs": {
+            "p50": 0,
+            "units": 16
+          },
+          "drawListsMs": {
+            "p50": 1.342,
+            "units": 16
+          },
+          "gpuMs": {
+            "p50": 0.478,
+            "units": 16
+          },
+          "shadowPassMs": {
+            "p50": 0.019,
+            "units": 16
+          },
+          "passTotalMs": {
+            "p50": 0.357,
+            "units": 16
+          },
+          "drawCalls": {
+            "p50": -147.5,
+            "units": 16
+          },
+          "triangles": {
+            "p50": -3866,
+            "units": 16
+          },
+          "coreSeamMs": {
+            "p50": 0.508,
+            "units": 16
+          }
+        },
+        "frames": {
+          "off": 400,
+          "on": 400
+        },
+        "excluded": {
+          "off": 0,
+          "on": 0
+        }
+      }
+    ],
+    "sides": {
+      "off": {
+        "cpuMs": {
+          "p50": 21.11,
+          "p99": 31.02
+        },
+        "frameMs": {
+          "p50": 25.15,
+          "p99": 38.62
+        },
+        "syncMs": {
+          "p50": 4.775,
+          "p99": 7.83
+        },
+        "prepareMs": {
+          "p50": 3.905,
+          "p99": 11.59
+        },
+        "passesMs": {
+          "p50": 11.89,
+          "p99": 15.25
+        },
+        "submitMs": {
+          "p50": 0.075,
+          "p99": 0.23
+        },
+        "drawListsMs": {
+          "p50": 3.5,
+          "p99": 11.11
+        },
+        "gpuMs": {
+          "p50": 14.995,
+          "p99": 17.185
+        },
+        "shadowPassMs": {
+          "p50": 0.344,
+          "p99": 0.572
+        },
+        "passTotalMs": {
+          "p50": 14.986,
+          "p99": 17.034
+        },
+        "drawCalls": {
+          "p50": 612,
+          "p99": 698
+        },
+        "triangles": {
+          "p50": 95144,
+          "p99": 124462
+        },
+        "coreSeamMs": {
+          "p50": 0,
+          "p99": 0
+        }
+      },
+      "on": {
+        "cpuMs": {
+          "p50": 20.75,
+          "p99": 30.885
+        },
+        "frameMs": {
+          "p50": 25.08,
+          "p99": 45.69
+        },
+        "syncMs": {
+          "p50": 4.93,
+          "p99": 8.165
+        },
+        "prepareMs": {
+          "p50": 5.33,
+          "p99": 12.36
+        },
+        "passesMs": {
+          "p50": 9.99,
+          "p99": 13.485
+        },
+        "submitMs": {
+          "p50": 0.075,
+          "p99": 0.155
+        },
+        "drawListsMs": {
+          "p50": 4.845,
+          "p99": 11.815
+        },
+        "gpuMs": {
+          "p50": 15.26,
+          "p99": 17.469
+        },
+        "shadowPassMs": {
+          "p50": 0.366,
+          "p99": 0.597
+        },
+        "passTotalMs": {
+          "p50": 15.237,
+          "p99": 17.379
+        },
+        "drawCalls": {
+          "p50": 461,
+          "p99": 534
+        },
+        "triangles": {
+          "p50": 90878,
+          "p99": 117998
+        },
+        "coreSeamMs": {
+          "p50": 0.515,
+          "p99": 0.805
+        }
+      }
+    },
+    "paired": {
+      "cpuMs": {
+        "n": 5,
+        "min": -0.572,
+        "max": -0.205,
+        "mean": -0.418,
+        "median": -0.432,
+        "sd": 0.157
+      },
+      "frameMs": {
+        "n": 5,
+        "min": -0.18,
+        "max": 0.152,
+        "mean": -0.041,
+        "median": -0.03,
+        "sd": 0.133
+      },
+      "syncMs": {
+        "n": 5,
+        "min": 0.097,
+        "max": 0.178,
+        "mean": 0.145,
+        "median": 0.147,
+        "sd": 0.031
+      },
+      "prepareMs": {
+        "n": 5,
+        "min": 1.305,
+        "max": 1.42,
+        "mean": 1.356,
+        "median": 1.348,
+        "sd": 0.043
+      },
+      "passesMs": {
+        "n": 5,
+        "min": -1.972,
+        "max": -1.7,
+        "mean": -1.862,
+        "median": -1.9,
+        "sd": 0.105
+      },
+      "submitMs": {
+        "n": 5,
+        "min": 0,
+        "max": 0.005,
+        "mean": 0.001,
+        "median": 0,
+        "sd": 0.002
+      },
+      "drawListsMs": {
+        "n": 5,
+        "min": 1.243,
+        "max": 1.432,
+        "mean": 1.347,
+        "median": 1.35,
+        "sd": 0.068
+      },
+      "gpuMs": {
+        "n": 5,
+        "min": 0.217,
+        "max": 0.51,
+        "mean": 0.355,
+        "median": 0.325,
+        "sd": 0.134
+      },
+      "shadowPassMs": {
+        "n": 5,
+        "min": 0.016,
+        "max": 0.035,
+        "mean": 0.024,
+        "median": 0.022,
+        "sd": 0.007
+      },
+      "passTotalMs": {
+        "n": 5,
+        "min": 0.208,
+        "max": 0.432,
+        "mean": 0.306,
+        "median": 0.325,
+        "sd": 0.097
+      },
+      "drawCalls": {
+        "n": 5,
+        "min": -148,
+        "max": -147,
+        "mean": -147.6,
+        "median": -147.5,
+        "sd": 0.418
+      },
+      "triangles": {
+        "n": 5,
+        "min": -3974,
+        "max": -3848,
+        "mean": -3896.4,
+        "median": -3868,
+        "sd": 52.372
+      },
+      "coreSeamMs": {
+        "n": 5,
+        "min": 0.493,
+        "max": 0.523,
+        "mean": 0.509,
+        "median": 0.508,
+        "sd": 0.011
+      }
+    },
+    "seamTime": {
+      "stat": "coreSeamMs",
+      "frames": 2000,
+      "withSeam": 2000,
+      "offWithSeam": 0,
+      "perFrame": {
+        "p50": 0.515,
+        "p99": 0.805
+      },
+      "perSeam": {
+        "p50": 0.515,
+        "p99": 0.805,
+        "bound": "upper"
+      }
+    },
+    "picture": {
+      "loads": 5,
+      "onVsOff": {
+        "mae": 0.7747,
+        "share": 0.00766
+      },
+      "baseline": {
+        "mae": 0.9314,
+        "share": 0.01611
+      },
+      "baselineMax": {
+        "mae": 0.9524,
+        "share": 0.01852
+      },
+      "why": null
+    }
+  }
+}

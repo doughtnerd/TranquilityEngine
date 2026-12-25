@@ -1,6 +1,8 @@
 # The render core's proof stage: results
 
-**2026-12-24.** Final readings at commit `8c97e97b4`, after the review's fixes.
+**2026-12-24.** Final readings at commit `8c97e97b4`, after the review's fixes. **The owner decided the same day**
+(section 7, ADR 0831): the render core goes ahead. Two readings follow from those decisions and are marked as later:
+the picture re-judged under the rule the owner set, and the seam's CPU cost through the new stat (commit `084304929`).
 
 This is the report ADR 0827 asks for before the rest of the render core is committed: three checks, each with a
 pass rule, and the owner's go or no-go after them (owner item O4). The pass rules are quoted from ADR 0827 and from
@@ -14,8 +16,8 @@ cross-origin isolated, no agent or build running during a reading of record.
 
 | Check | Pass rule | Result | Verdict |
 |---|---|---|---|
-| 1. In place: the core's lists feed today's draw path | Night City High: the same picture; renderer CPU p50 at least 1.0 ms lower; the moved code at least 1.8 times faster than its TypeScript | Renderer CPU **about 1.1 ms lower** (the last five readings: 0.95 to 1.24; the final one 0.96). The moved code **2.07 to 2.44 times** by an unprofiled split; the public list-time stat, which also holds work never moved, 1.60 times. The picture inside the record's bound; one of four views fails the harness's stricter rule by 21 pixels | **At the line on CPU. The 1.8 line passes on the moved code and not on the whole stat. The owner's reading** |
-| 2. The seam: the core draws the cascades inside Babylon's frame | The picture within noise; renderer CPU lower; `passMs` and GPU time no higher; one seam at most 0.1 ms of CPU | The same picture. CPU **2.90 ms lower** on Low, **0.32 ms lower** on High. GPU time **0.17 and 0.39 ms higher**. The seam's own CPU cost not measurable without a new public stat | **Picture and CPU pass; GPU time fails; one line unmeasured** |
+| 1. In place: the core's lists feed today's draw path | Night City High: the same picture; renderer CPU p50 at least 1.0 ms lower; the moved code at least 1.8 times faster than its TypeScript | Renderer CPU **about 1.1 ms lower** (the last five readings: 0.95 to 1.24; the final one 0.96). The moved code **2.07 to 2.44 times** by an unprofiled split; the public list-time stat, which also holds work never moved, 1.60 times. The picture: all four views pass the harness's rule as the owner set it (one failed the first rule by 21 pixels) | **CPU: between (the owner's reading: recorded as between, not a pass). The 1.8 line: met, read on the moved code. Picture: passes** |
+| 2. The seam: the core draws the cascades inside Babylon's frame | The picture within noise; renderer CPU lower; `passMs` and GPU time no higher; one seam at most 0.1 ms of CPU | The same picture. CPU **2.90 ms lower** on Low, **0.32 ms lower** on High. GPU time **0.17 and 0.39 ms higher**. One seam costs **0.26 to 0.53 ms** of CPU (later reading, `coreSeamMs`) | **Picture and CPU pass; GPU time fails on High (the owner: it does not gate); one seam's CPU cost fails** |
 | 3. The worker, and pacing | Frames present from a worker under Tauri at the display rate with at most one frame of added latency; a packet of 10,000 changed rows costs the page at most 0.3 ms; `crossOriginIsolated` true under Tauri | All three hold: one frame added, never two; a packet **0.15 ms** at the median (0.37 at p99); isolated, and the shared-memory path runs. Paced frames: no time in long frames, against 25 % unpaced | **Passes** |
 
 **What the proof shows.**
@@ -37,9 +39,9 @@ cross-origin isolated, no agent or build running during a reading of record.
   that adapter. Culling, where SIMD is 5 to 11 times faster in its own bench, is not on this path (decision 17).
   This is a fact about the path, not a case for scalar: the SIMD build is the one that ships (owner, 2026-12-24).
 
-**Decisions for the owner** (section 7): whether "at the line" passes check 1 and which reading the 1.8 line
-takes; whether the GPU line of check 2 gates; a frame stat for the seam's cost; the picture rule's allowance; the
-pacing gate's numbers; go or no-go.
+**The owner's decisions** (section 7, ADR 0831): **go**, with passes moved into the core in contiguous groups with
+few seams, and the worker and pacing brought forward. Check 1's CPU line is recorded as "between"; the 1.8 line is
+read on the moved code; check 2's GPU line does not gate.
 
 ## 2. Check 1: extraction in place
 
@@ -71,7 +73,7 @@ Final reading, the other lines:
 |---|---|---|---|
 | List time p50 (`drawListsMs`), TypeScript / core | 4.04 / 2.53 ms: 1.60 times | 3.97 / 2.57: 1.55 times | see below |
 | GPU time p50 | 13.97 / 14.00 ms | 13.95 / 13.96 | |
-| Picture, four views of the path | three pass, one fails by 21 pixels | not taken | the same picture |
+| Picture, four views of the path | all four pass under the rule as decided (first rule: one failed by 21 pixels) | not taken | the same picture |
 
 Files: `proof-data/check1-final-ab-2026-12-24.json`, `check1-final-ab-scalar-2026-12-24.json`; the earlier
 readings `check1-{second,third,fourth,fifth}-ab*-2026-12-24.json`. With the switch toggled every 300 frames in
@@ -79,17 +81,22 @@ place of 30 (fifth reading's commit) the saving reads 1.73 ms: each toggle makes
 which a product does not do (`check1-fifth-ab-block300-2026-12-24.json`).
 
 **The picture.** The harness's rule is stricter than the record's: the core must differ from TypeScript no more
-than TypeScript differs from itself, in mean difference and in the share of pixels over 8 levels.
+than TypeScript differs from itself, in mean difference and in the share of pixels over 8 levels. As first built
+it compared the medians over the loads (the table's last column).
 
-| View | Core against TypeScript | TypeScript against itself | |
-|---|---|---|---|
-| 0.083 | 0.817 levels, 0.72 % | 0.964, 1.11 % | pass |
-| 0.250 | 0.835, 1.37 % | 0.987, 2.08 % | pass |
-| 0.500 | 0.741, 0.58 % | 0.851, 0.62 % | pass |
-| 0.723 | 0.0757, 0.007 % | 0.0783, 0.006 % | **fail**: 145 pixels against 124, of 2,073,600 |
+| View | Core against TypeScript | TypeScript against itself, median | its largest load | First rule (median) | Rule as decided (largest) |
+|---|---|---|---|---|---|
+| 0.083 | 0.817 levels, 0.72 % | 0.964, 1.11 % | 0.986, 1.26 % | pass | pass |
+| 0.250 | 0.835, 1.37 % | 0.987, 2.08 % | 1.033, 2.51 % | pass | pass |
+| 0.500 | 0.741, 0.58 % | 0.851, 0.62 % | 0.870, 0.76 % | pass | pass |
+| 0.723 | 0.0757, 0.007 % | 0.0783, 0.006 % | 0.0831, 0.010 % | **fail**: 145 pixels against 124, of 2,073,600 | **pass** |
 
 The record's own bound is 13 % of pixels. In the fifth reading the same view read 0.004 % against 0.013 % (pass).
-The rule compares against the baseline's mean with no allowance for its spread; it has not been changed.
+The first rule compared against the baseline's median with no allowance for its spread. **The owner decided
+(2026-12-24, ADR 0831)** that the change's median is read against the baseline's largest value over the loads. On
+view 0.723 the baseline's five loads read 0.010, 0.006, 0.006, 0.006 and 0.006 % of pixels. The last column is the
+final reading's own captures re-judged under that rule (`proof-data/check1-final-ab-whole-2026-12-24.json`, which
+keeps each load's numbers); no new run was taken.
 
 **The 1.8 line.** The rule says "the moved code". The public stat `drawListsMs` (record 0830) times the whole of
 list building, and the proof moved only part of it. An unprofiled split with temporary timers
@@ -128,7 +135,7 @@ and Night City High with `shadows=cascades`. 5 loads each. On − off, medians:
 | The shadow passes' `passMs` | +0.127 | +0.026 | no higher (+0.1) |
 | All passes' `passMs` | +0.135 | +0.447 | no higher (+0.1) |
 | GPU time p50 | **+0.168** | **+0.387** | no higher (+0.1) |
-| One seam's CPU cost | not measurable | not measurable | at most 0.1 ms |
+| One seam's CPU cost (later reading, below) | **0.27 to 0.53 ms** | **0.26 to 0.52 ms** | at most 0.1 ms: fails |
 
 Files: `proof-data/check2-low-final-2026-12-24.json`, `check2-high-final-2026-12-24.json`. The reading before the
 review's fixes agrees: CPU −2.97 and −0.26 ms, GPU +0.18 and +0.21 (`check2-*-fourth-2026-12-24.json`).
@@ -138,9 +145,28 @@ review's fixes agrees: CPU −2.97 and −0.26 ms, GPU +0.18 and +0.21 (`check2-
   core does not hold). For a batch both could draw, the counts were compared instance for instance and agree.
 - **The GPU time** is the hand-over. Skipping the early submit was built and measured (ruling R57): the cost moves
   to the core's own pass. Of the two seams, the second is skipped when the core has no moving caster to draw.
-- **The seam's CPU cost** is inside the core (`PlanSummary.pass_us`) and is not a public frame stat; the harness
-  cannot read it without one. The design's fail rule (over 0.3 ms: move passes in groups) cannot be judged either.
+- **The seam's CPU cost** was not a public frame stat when the final reading was taken. The owner said yes to one
+  (`Graphics.frameStats.coreSeamMs`, ADR 0831), and a later reading used it: see below.
 - **High's CPU saving is thin.** The passes give back 1.80 ms and preparing the core's frame costs 1.11 ms of it.
+
+**The seam's CPU cost, a later reading** (commit `084304929`, 2026-12-24 night, quiet, 5 loads each, the same
+station). `coreSeamMs` is the page thread's time in a frame's seams: the decision, ending Babylon's open GPU work,
+the core's encode and submit, and handing the frame back.
+
+| | Low | High | Rule |
+|---|---|---|---|
+| `coreSeamMs` per frame, p50 / p99 | 0.530 / 0.780 ms | 0.515 / 0.805 ms | |
+| One seam | 0.27 to 0.53 ms | 0.26 to 0.52 ms | at most 0.1 ms: **fails** |
+| Renderer CPU p50, on − off | −2.53 ms (deviation 0.20) | −0.43 ms (deviation 0.16) | lower: passes |
+| GPU time p50, on − off | −0.011 (deviation 0.14) | +0.325 (deviation 0.13) | no higher (+0.1) |
+| Picture (rule as decided) | pass | pass | |
+
+Every frame of the "on" side ran a seam (2,000 of 2,000). The public stats do not say whether a frame ran one seam
+or two, so one seam is between half the frame's figure and all of it. The design's fail rule for this line (over
+0.3 ms: passes must move in groups) lies inside that range; the owner's decision already moves passes in groups.
+The renderer CPU figures above include this cost. **Low's GPU line moved between readings** (+0.17, then −0.01):
+it is at the noise. High's is over in every reading (+0.21, +0.39, +0.33).
+Files: `proof-data/check2-low-seamstat-2026-12-24.json`, `check2-high-seamstat-2026-12-24.json`.
 
 **All three switches together** (what a product would run), against all off:
 
@@ -212,19 +238,21 @@ has no wgpu). At 100,000 changed rows a packet costs 0.67 ms.
 - **Not tested on a real device:** the per-cascade mask of R59 and a failed second seam (the null device and the
   feed's tests cover them).
 
-## 7. Decisions for the owner
+## 7. The owner's decisions (2026-12-24)
 
-1. **Check 1's CPU line.** About 1.1 ms against a rule of 1.0, with single readings from 0.95 to 1.24. Pass, or
-   "between" (the design's word for a result the owner decides)?
-2. **Which reading the 1.8 line takes.** The rule's words are "the moved code" (2.07 to 2.44 times: passes). The
-   stat the harness reports is the whole of list building (1.60 times: does not). The design's fail line is 1.3.
-3. **The picture rule's allowance.** The harness fails a view on 21 pixels of 2 million because it compares
-   against the baseline's mean. Proposed: compare against the baseline's spread over the loads. Yes or no; until
-   then the line stands as failed on that view.
-4. **Whether check 2's GPU line gates.** It fails by 0.07 to 0.29 ms, and the cause is the hybrid's hand-over, which
-   every pass moved before the core owns the frame will pay. The design's stage (c) moves passes one at a time.
-5. **A frame stat for the seam's cost** (`coreSeamMs`, public API): yes or no. Without it one line of check 2 stays
-   unmeasured.
-6. **The pacing gate's numbers** (item O3), from section 4.
-7. **Go or no-go** (item O4), and if go, whether stage (c) keeps its order: the proof says the saving is in owning
-   whole passes and the adapter's work, and that each seam costs GPU time.
+Put to the owner with a recommendation each; the answer to all seven: "I agree with your recommendations". Recorded
+in [ADR 0831](../../decisions/0831-the-render-core-goes-ahead-after-its-proof-with-passes-moved-in-groups-and-the-worker-brought-forward.md).
+
+| | Question | Decided |
+|---|---|---|
+| 1 | Check 1's CPU line: about 1.1 ms against a rule of 1.0, single readings from 0.95 to 1.24 | Recorded as **between** (the design's word for a result the owner decides), not as a pass |
+| 2 | Which reading the 1.8 line takes: the moved code (2.07 to 2.44 times) or the whole list-time stat (1.60) | **The moved code**, as the rule is worded: met |
+| 3 | The picture rule's allowance | The change's median against **the baseline's largest value over the loads**. Built; the final reading passes on all four views |
+| 4 | Whether check 2's GPU line gates | **It does not gate.** It shapes the plan (item 7) |
+| 5 | A public frame stat for the seam's cost | **Yes**, a developer stat like `drawListsMs`: `coreSeamMs`. Built; one seam reads 0.26 to 0.53 ms and fails its line |
+| 6 | The pacing gate's numbers (item O3) | Under GPU load, at most **1 %** of time in frames over twice the median interval, and p99 within **5 %** of the median |
+| 7 | Go or no-go (item O4) | **Go.** Passes move into the core in contiguous groups with as few seams as possible (stage (c) is replanned), and the worker and pacing come forward |
+
+**What follows.** The design's stage (c), its worker section, the stage table and the task table are revised to
+that order before the next stage is planned. Milestones 2 to 5 of the proof are merged to `master` on these
+readings, with every switch off by default.

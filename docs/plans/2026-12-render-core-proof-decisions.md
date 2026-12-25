@@ -4,7 +4,14 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 [the log](2026-12-render-core-proof-log.md); what is merged is in
 [the status document](../architecture/implementation-status.md) (rows 0827 to 0830).
 
-## Where the build is (2026-12-24, night)
+## Where the build is now (2026-12-24, late night)
+
+- **The proof stage is finished and on your local `master`** (all five milestones, every switch off by default).
+  Nothing is pushed.
+- **You decided to go ahead** (below, and ADR 0831).
+- **Next** is the design's revision and the next stage's plan, in a fresh session (the handoff, under "Needs you").
+
+## Where the build was before your decisions (kept for the record)
 
 - **Milestone 1 (Foundations)** is on your local `master` (not pushed).
 - **Milestone 2 (the extraction check): at the line; not merged to master.** Night City High, quiet, 5 paired
@@ -52,48 +59,31 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
   the two modes look are yours to judge (`node spikes/render-core/worker/run.mjs`).
 - **Models:** agents run on Opus since your instruction; surveys and lookups on Sonnet.
 
+## Decided by you, 2026-12-24 (night)
+
+"I agree with your recommendations", on the proof report's seven decisions. Recorded in
+[ADR 0831](../decisions/0831-the-render-core-goes-ahead-after-its-proof-with-passes-moved-in-groups-and-the-worker-brought-forward.md)
+and in section 7 of [`proof.md`](../design/0827-render-core/proof.md):
+1. Check 1's CPU saving (about 1.1 ms against 1.0) is recorded as "between", not a pass.
+2. The 1.8 line is read on the moved code: met.
+3. The picture rule compares against the baseline's largest value over the loads. Built; the final reading passes.
+4. Check 2's GPU line does not gate.
+5. `coreSeamMs` is a public frame stat. Built; **one seam costs 0.26 to 0.53 ms of CPU and fails its 0.1 ms line.**
+6. The pacing gate: at most 1 % of time in frames over twice the median, p99 within 5 % of the median.
+7. **Go**, with passes moved in contiguous groups with few seams, and the worker and pacing brought forward.
+
 ## Needs you
 
-- **The proof is built and measured; the report is [`proof.md`](../design/0827-render-core/proof.md), and its section 7
-  holds your decisions**, in short:
-  1. Check 1's CPU saving is about 1.1 ms against a rule of 1.0, with single readings on both sides. Pass or not?
-  2. Check 1's "1.8 times faster": read on the code that moved (2.07 to 2.44 times) or on the whole stat (1.60)?
-  3. The picture rule fails one view by 21 pixels of 2 million because it has no allowance for its own baseline's
-     spread. Give it one (compare against the baseline's spread over the loads)? I have not changed it.
-  4. Check 2's GPU time is 0.17 to 0.39 ms higher (rule 0.1), from handing the frame over to the core and back.
-     Does that line gate, given every pass moved one at a time will pay it until the core owns the frame?
-  5. A public frame stat for the seam's cost (below).
-  6. The pacing gate's numbers (milestone 4's table).
-  7. Go or no-go on the rest of the render core.
-- **Nothing past milestone 1 is on `master`:** neither milestone 2 nor 3 passes its exit check as written, and
-  your standing instruction merges a milestone when it passes. All of it is on `claude/zen-neumann-0c5df7`, with
-  every switch off by default. Nothing is pushed.
-- **Two engine defects found on the way, outside the proof, each needing a ticket:** the instanced casters' box the
-  cascaded shadow fit reads (above); `cameras.spec.ts:52` failing on `master` (below, the shader that does not
-  compile in the test browser), now at two milestone ends in a row.
-
-- **The write-time stop rule: decided 2026-12-24.** You said: "Yes, make the write-window change now". The
-  core's write window will open before the World is synced, so a moved renderer's matrix is written once, straight
-  into the core's table, and the adapter's queue goes. It is task **P3c** in the log; it starts when the two fixes
-  in flight are merged (it changes files they hold) and lands before the measurements of record. The figures that
-  led here: the adapter's whole path cost 1.36 to 2.58 times an in-place write (limit 1.5) because of the second
-  copy; 0.04 ms a frame for 1,000 moved renderers, 0.8 ms for 20,000.
-
-- **A frame stat for the seam (a yes or no).** Check 2 has a criterion the public frame stats cannot show: "one
-  seam costs at most 0.1 ms". The core measures it, but nothing public carries it, and a new field on
-  `Graphics.frameStats` is public API, so I did not add one. *Proposal:* one field, `coreSeamMs` (the CPU time of
-  the core's passes inside Babylon's frame, 0 when the core draws nothing), under a record like 0830's. Until
-  then the seam's cost is read from a CPU profile run, which is less exact, and the station prints "not measurable
-  yet" for that line. The same goes for a count of which casters each side drew.
-
-- **`npm run build` fails on master, before this work:** its last step, the engine library's type declarations, gives
-  641 errors in four Babylon UI files (`uiDrawnControl.ts`, `uiControls.ts`, `uiCanvasControl.ts`,
-  `uiTextBlock.ts`). Checked on `origin/master` in a scratch checkout: the same errors. Left alone: it is outside
-  this build. Typecheck, the player and the editor build.
-- **A global-illumination shader does not compile in the test browser:** `gi.reflectionTrace` (a compute pipeline)
-  fails under Playwright Chromium's FXC, on master as on this branch. The validation errors repeat every frame, the
-  editor's 3D view crawls, and `three-d.spec.ts` and `cameras.spec.ts:52` fail about a third of the time. Outside
-  this build; not touched.
+- **Pushing.** The proof is on your local `master` and on `claude/zen-neumann-0c5df7`. Nothing is pushed; say so
+  if you want it.
+- **Four engine defects found on the way, outside the proof:** drafts in
+  [the tickets file](2026-12-render-core-proof-tickets.md) (the instanced casters' box in the cascaded shadow fit;
+  `gi.reflectionTrace` in the test browser; mirrored instances; `npm run build`'s declarations step). File them
+  where you track work.
+- **Next: the design's revision, then the next stage's plan**, in a fresh session:
+  [the handoff](2026-12-render-core-after-proof-handoff.md).
+- **Settled since, and no longer waiting on you:** the write-window change (built, ruling R55); the seam's frame
+  stat (decided and built, above); `npm run build` and the shader in the test browser (in the tickets file).
 - **Your main checkout's `master` moved (decision 4):** delete `node_modules/@babylonjs/core` and run `npm install` once. The
   Babylon patch changed, and the patch tool cannot apply it over the already-patched package.
 

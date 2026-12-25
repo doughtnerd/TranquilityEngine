@@ -1767,3 +1767,42 @@ the seam station's line for "one seam at most 0.1 ms").
   SIMD and scalar files were also kept whole in the scratchpad and are used for the picture rule's re-reading).
   **Lesson:** the harness's results are copied out before the browser suite runs; the scalar module is rebuilt
   before the next scalar reading.
+
+**P6d merged** (`f132bc90e`; Sonnet, 1.5 min): the picture rule reads the change's median against the baseline's
+largest value over the loads (`picture.mjs`, `seam.mjs`; result version 4, `baselineMax` beside the median).
+Harness tests 98 pass. Fails-before by the coordinator: the old `picture.mjs` fails the three new tests that turn
+on the rule. **The final check 1 reading re-judged** from its whole raw file (kept as
+`proof-data/check1-final-ab-whole-2026-12-24.json`): all four views pass; view 0.723 reads 0.007 % against a
+largest baseline of 0.010 % (loads 0.010, 0.006, 0.006, 0.006, 0.006). No new run.
+
+**P7i merged** (`084304929`; Opus, 17 min): `Graphics.frameStats.coreSeamMs` (ADR 0831). Timers in
+`coreCascades.ts` (`before` from its decision, `after` around seam 1), a per-engine record in `shadowPasses.ts`
+taken by the renderer's frame stats; a seam decided against reads 0. The seam station records it and the harness
+gives the "one seam" line a verdict (seam result version 3). Typecheck pass; harness tests 102 pass; fails-before by
+the coordinator (the four engine files at the pre-merge commit: the new test's three cases fail).
+- **No public data says how many seams a frame ran** (both seams' passes carry one name in `passMs`), so the line
+  reports the frame's total as one seam's upper bound and half of it as the lower.
+- **The reading** (quiet, 5 loads each, `proof-data/check2-{low,high}-seamstat-2026-12-24.json`): `coreSeamMs` p50
+  0.530 ms a frame on Low and 0.515 on High (p99 0.78 and 0.81), every "on" frame with a seam. **One seam: 0.26 to
+  0.53 ms, against 0.1: fails.** The same runs: CPU −2.53 (Low) and −0.43 ms (High); GPU −0.011 and +0.325; the
+  picture passes on both. Low's GPU line read +0.168 in the final reading: at the noise.
+
+**Milestone-end checks on the merged tree** (quiet, in sequence):
+- `npm test`, all of it: 19,435 pass, 4 files fail. Three are the baseline's (`crowdDraws`, `gi/viewCutFrame`,
+  `messages.test.ts` not loading). **One was ours: `core/hash.test.ts`'s guard** (ADR 0475: no module writes its
+  own FNV-1a) named `coreCascades.ts`, `coreViewRows.ts` and `core/batch.bench.ts`. Fixed in `3327d926e`: the feeds
+  use `fnv1aUtf16` (same values; it reads the string in place, where the UTF-8 hash would allocate each frame) and
+  the bench `fnv1aWord`. **Lesson: the whole unit suite runs at each wave's end.** This build's wave checks ran
+  the render folders only, so a repository-wide guard went unseen for several waves.
+- `cargo test` in `native/render`: 214 pass.
+- Browser specs for what changed after the suite ran (`upscaling.spec.ts`, the one that reads frame stats, and
+  `three-d.spec.ts`): `three-d:103` fails (baseline). `three-d:252` and `upscaling:114` failed and are not in the
+  baseline. Alone, `upscaling:114` passes 3 of 3 and `three-d:252` passes 7 of 7 on this tree. Run beside each
+  other `three-d:252` fails 4 of 6 on this tree **and 6 of 6 with tonight's engine changes taken out**: the load
+  of the pairing the coordinator chose, not the change. (The coordinator first read it as a regression, from a
+  control that ran the spec alone against a failing run that had not; told to the owner and corrected.)
+  **Lesson: a control differs from the failing run in one thing only.**
+
+**Record 0831, the report, the status rows (0827 to 0831), the decisions file, the ticket drafts and the handoff
+(`2026-12-render-core-after-proof-handoff.md`) written.** Milestones 2 to 5 go to local `master` on the owner's
+agreement of 2026-12-24 (his answer covered the coordinator's stated next steps, the merge among them). Not pushed.
