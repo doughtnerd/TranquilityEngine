@@ -6,9 +6,7 @@
 //
 // A `BabylonMeshes` feature on Babylon's NullEngine, driven as the renderer drives it (the render space's origin
 // chosen, `sync`, `prepareViews`, the core's frame with that origin), and a core host made with its scene's feeds, on
-// the committed module. The host's own call of `Transforms.setOrigin` before `frame_begin` is the coordinator's line
-// (`CoreHost.beginFrame`, at B7's merge): until it lands, a feed of the test's own makes the same call, from the same
-// value, in its `prepare`.
+// the committed module. The host gives the frame's origin to its transform part itself (`CoreHost.beginFrame`).
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -21,7 +19,7 @@ import { CoreHost } from "../core/CoreHost";
 import { renderSpace } from "../renderOrigin";
 import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/service";
 import { makeView } from "../visibility/views";
-import { coreFeedsOf, offerCoreFeed } from "./coreFeeds";
+import { coreFeedsOf } from "./coreFeeds";
 import type { FeatureView } from "./feature";
 import { viewFor } from "./featureIds.testSupport";
 import { BabylonMaterialLibrary } from "./materialLibrary";
@@ -40,7 +38,6 @@ describe("the mesh feature's rows and the render origin (ADR 0827, tasks B7 and 
   let host: CoreHost;
   let service: VisibilityService;
   let frames = 0;
-  let stop: () => void;
 
   beforeEach(async () => {
     Assets.clearSources();
@@ -53,14 +50,11 @@ describe("the mesh feature's rows and the render origin (ADR 0827, tasks B7 and 
     lib = new BabylonMaterialLibrary(scene, { editorPicking: () => false });
     feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, version: 0, lookup: () => null } });
     host = await CoreHost.create(coreFeedsOf(scene));
-    // the coordinator's line in `CoreHost.beginFrame`, until it lands: the frame's origin to the transform part
-    stop = offerCoreFeed(scene, { part: null, prepare: (h, _c, settings) => h.transforms.setOrigin(settings.renderOrigin), write() {}, apply() {}, detach() {} });
     service = (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
     GameObject.create("eye").addComponent(Camera).projection = "perspective";
     frames = 0;
   });
   afterEach(() => {
-    stop();
     host.dispose();
     Material._resetShared();
     feature.dispose();

@@ -445,6 +445,9 @@ export class CoreHost {
     const memory = this.memory;
     // What the feeds read of the last frame's results is done with.
     this.results.acknowledge();
+    // The frame's render origin, before the frame's first transform write: a move of it rewrites, once, every row whose
+    // matrix came in world space (task B7; ADR 0786's rebase), a hidden renderer's too.
+    this.transforms.setOrigin(settings.renderOrigin);
     // A new frame's requests; the import slots no row named for a whole frame are released (task B20; a call on the
     // may-grow list, before any view of this frame is taken).
     this.views.reset();

@@ -12,9 +12,9 @@ function capacities(drawables: number): FrameCapacities {
 }
 
 let frameNumber = 0;
-function settings(): FrameInputs {
+function settings(origin: readonly number[] = [0, 0, 0]): FrameInputs {
   frameNumber++;
-  return { frame: frameNumber, dt: 1 / 60, time: frameNumber / 60, viewCount: 0, passCount: 0, cascadeCount: 0, renderOrigin: new Float64Array(3), settleFrames: 0, fullResync: false };
+  return { frame: frameNumber, dt: 1 / 60, time: frameNumber / 60, viewCount: 0, passCount: 0, cascadeCount: 0, renderOrigin: Float64Array.from(origin), settleFrames: 0, fullResync: false };
 }
 
 const made: CoreHost[] = [];
@@ -30,10 +30,10 @@ async function started(drawables = 8): Promise<CoreHost> {
   return host;
 }
 
-/** Plans the open frame and opens the next. */
-function next(host: CoreHost, drawables = 8): void {
+/** Plans the open frame and opens the next, at render origin `origin` (the host gives it to the transform part). */
+function next(host: CoreHost, drawables = 8, origin: readonly number[] = [0, 0, 0]): void {
   expect(host.plan().refused).toBe(false);
-  expect(host.beginFrame(capacities(drawables), settings())).toBe(true);
+  expect(host.beginFrame(capacities(drawables), settings(origin))).toBe(true);
 }
 
 const row = (handle: number): number => handle & HANDLE_INDEX_MASK;
@@ -157,7 +157,7 @@ describe("the transform columns from the ECS, origin-relative (B12)", () => {
     handles.forEach((h, i) => t.writeWorld(h, worlds[i]!, 0));
     t.setOrigin(origin);
     expect(setWorld).toHaveBeenCalledTimes(3);
-    next(host);
+    next(host, 8, origin); // the next frame keeps the origin: the host's own call writes nothing
     handles.forEach((h, i) => t.writeWorld(h, Float64Array.from(worlds[i]!), 0));
     t.setOrigin([999_424, 0, 999_424]);
     expect(setWorld).toHaveBeenCalledTimes(3);
