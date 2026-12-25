@@ -1,0 +1,299 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+#ifdef MYCO_HAIR_FLOW
+uniform sampler2D mycoHairFlow;
+#endif
+
+vec3 mycoHairT;
+vec3 mycoHairN;
+vec2 mycoHairShifts;
+vec2 mycoHairRough;
+float mycoHairTT;
+vec3 mycoHairRimTint;
+float mycoHairCut;
+
+
+float mycoAlphaHash2(vec2 v) {
+  return fract(10000.0 * sin(17.0 * v.x + 0.1 * v.y) * (0.1 + abs(sin(13.0 * v.y + v.x))));
+}
+
+float mycoAlphaHash3(vec3 v) {
+  return mycoAlphaHash2(vec2(mycoAlphaHash2(vec2(v.x, v.y)), v.z));
+}
+
+float mycoHashedThreshold(vec3 p, float maxDeriv, float salt) {
+  float lg = log2(1.0 / max(maxDeriv, 0.00000001));
+  float a0 = mycoAlphaHash3(floor(p * exp2(floor(lg))) + vec3(0.0, 0.0, salt));
+  float a1 = mycoAlphaHash3(floor(p * exp2(ceil(lg))) + vec3(0.0, 0.0, salt));
+  float t = fract(lg);
+  float x = (1.0 - t) * a0 + t * a1;
+  float a = max(min(t, 1.0 - t), 0.0001);
+  float r = 0.0;
+  if (x < 1.0 - a) {
+    if (x < a) {
+      r = x * x / (2.0 * a * (1.0 - a));
+    } else {
+      r = (x - 0.5 * a) / (1.0 - a);
+    }
+  } else {
+    r = 1.0 - (1.0 - x) * (1.0 - x) / (2.0 * a * (1.0 - a));
+  }
+  return clamp(r, 0.000001, 1.0);
+}
+
+float mycoHashedCut(float h, float cutoff) {
+  if (h < 0.5) {
+    return 2.0 * h * cutoff;
+  }
+  return cutoff + (2.0 * h - 1.0) * (1.0 - cutoff);
+}
+
+const float MYCO_HAIR_F0 = 0.0465206;
+const float MYCO_HAIR_INV_IOR = 0.6451613;
+const float MYCO_HAIR_SQRT_2PI = 2.5066283;
+const float MYCO_HAIR_TRT_AZIMUTHAL = 0.7633;
+
+float mycoHairGauss(float b, float x) {
+  float w = max(b, 0.0001);
+  return exp(-0.5 * x * x / (w * w)) / (MYCO_HAIR_SQRT_2PI * w);
+}
+
+float mycoHairFresnel(float cosTheta) {
+  float m = 1.0 - clamp(cosTheta, 0.0, 1.0);
+  float m2 = m * m;
+  return MYCO_HAIR_F0 + (1.0 - MYCO_HAIR_F0) * m2 * m2 * m;
+}
+
+float mycoHairBeta(float roughness) {
+  float r = clamp(roughness, 0.0039, 1.0);
+  return r * r;
+}
+
+vec3 mycoHairSpecular(vec3 T, vec3 V, vec3 L, vec3 albedo, vec2 shifts, vec2 roughness, float transmission, vec3 rimTint) {
+  float sinL = clamp(dot(T, L), -1.0, 1.0);
+  float sinV = clamp(dot(T, V), -1.0, 1.0);
+  float cosThetaD = max(cos(0.5 * abs(asin(sinV) - asin(sinL))), 0.01);
+  vec3 lp = L - T * sinL;
+  vec3 vp = V - T * sinV;
+  float cosPhi = dot(lp, vp) * inversesqrt(dot(lp, lp) * dot(vp, vp) + 0.0001);
+  float cosHalfPhi = sqrt(clamp(0.5 + 0.5 * cosPhi, 0.0, 1.0));
+  float bR = mycoHairBeta(roughness.x);
+  float bTRT = mycoHairBeta(roughness.y);
+  vec3 tint = max(albedo, vec3(0.0001));
+
+  float sa = sin(shifts.x);
+  float ca = cos(shifts.x);
+  float shiftR = 2.0 * sa * (ca * cosHalfPhi * sqrt(max(1.0 - sinV * sinV, 0.0)) + sa * sinV);
+  float mR = mycoHairGauss(bR * 1.4142136 * cosHalfPhi, sinL + sinV - shiftR);
+  float fR = mycoHairFresnel(sqrt(clamp(0.5 + 0.5 * dot(V, L), 0.0, 1.0)));
+  vec3 s = vec3(mR * 0.25 * cosHalfPhi * fR);
+
+  float mTT = mycoHairGauss(bR * 0.5, sinL + sinV + shifts.x * 0.5);
+  float h = cosHalfPhi * (1.0 + MYCO_HAIR_INV_IOR * (0.6 - 0.8 * cosPhi));
+  float fTT = mycoHairFresnel(cosThetaD * sqrt(clamp(1.0 - h * h, 0.0, 1.0)));
+  float nTT = exp(-3.65 * cosPhi - 3.98);
+  vec3 tpTT = pow(tint, vec3(0.5 * sqrt(clamp(1.0 - h * h * MYCO_HAIR_INV_IOR * MYCO_HAIR_INV_IOR, 0.0, 1.0)) / cosThetaD));
+  s = s + tpTT * rimTint * (mTT * nTT * (1.0 - fTT) * (1.0 - fTT) * transmission);
+
+  float mTRT = mycoHairGauss(bTRT, sinL + sinV - shifts.y);
+  float fTRT = mycoHairFresnel(cosThetaD * 0.5);
+  float nTRT = exp(17.0 * cosPhi - 16.78);
+  vec3 tpTRT = pow(tint, vec3(0.8 / cosThetaD));
+  s = s + tpTRT * (mTRT * nTRT * (1.0 - fTRT) * (1.0 - fTRT) * fTRT);
+  return s;
+}
+
+float mycoHairBacklit(vec3 N, vec3 L) {
+  return smoothstep(-0.5, 0.0, dot(N, L));
+}
+
+float mycoHairDiffuse(vec3 T, vec3 V, vec3 L) {
+  vec3 n = V - T * dot(V, T);
+  n = n * inversesqrt(max(dot(n, n), 0.000001));
+  float wrapped = clamp((dot(n, L) + 1.0) * 0.25, 0.0, 1.0);
+  float kajiya = 1.0 - abs(dot(T, L));
+  return mix(wrapped, kajiya, 0.33);
+}
+
+vec3 mycoHairLobeNormal(vec3 T, vec3 V, float shift) {
+  vec3 n = V - T * dot(V, T);
+  n = n * inversesqrt(max(dot(n, n), 0.000001));
+  return normalize(n * cos(0.5 * shift) + T * sin(0.5 * shift));
+}
+
+float mycoHairIblR(vec3 T, vec3 V) {
+  float sinV = clamp(dot(T, V), -1.0, 1.0);
+  return mycoHairFresnel(sqrt(max(1.0 - sinV * sinV, 0.0)));
+}
+
+vec3 mycoHairIblTRT(vec3 T, vec3 V, vec3 albedo) {
+  float sinV = clamp(dot(T, V), -1.0, 1.0);
+  float cosThetaD = max(sqrt(max(1.0 - sinV * sinV, 0.0)), 0.01);
+  float f = mycoHairFresnel(cosThetaD * 0.5);
+  return pow(max(albedo, vec3(0.0001)), vec3(0.8 / cosThetaD)) * ((1.0 - f) * (1.0 - f) * f * MYCO_HAIR_TRT_AZIMUTHAL);
+}
+
+--- end
+--- "CUSTOM_FRAGMENT_MAIN_BEGIN"
+#ifdef ALPHATEST
+mycoHairCut = ALPHATESTVALUE;
+#if defined(MYCO_HAIR) && defined(MYCO_HAIR_HASHED)
+{
+vec3 hairP = vPositionW;
+mycoHairCut = mycoHashedCut(mycoHashedThreshold(hairP, max(length(dFdx(hairP)), length(dFdy(hairP))), mycoHairTick.x), ALPHATESTVALUE);
+}
+#endif
+#endif
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_LIGHTS"
+#ifdef MYCO_HAIR
+{
+vec3 hairT = TBN[0];
+#ifdef MYCO_HAIR_FLOW
+vec2 hairFlow = texture(mycoHairFlow, vMainUV1).rg * 2.0 - 1.0;
+hairT = TBN * vec3(hairFlow, 0.0);
+#endif
+hairT = hairT - normalW * dot(normalW, hairT);
+mycoHairT = hairT * inversesqrt(max(dot(hairT, hairT), 0.00000001));
+mycoHairN = normalW;
+mycoHairShifts = mycoHairLobes.xy;
+mycoHairRough = mycoHairLobes.zw;
+mycoHairTT = mycoHairParams.x;
+mycoHairRimTint = mycoHairRim.rgb;
+}
+#endif
+--- end
+--- "!(\\balpha\\s*<\\s*)ALPHATESTVALUE\\b"
+$1(mycoHairCut)
+--- end
+--- "!#ifdef\\s+SHADOWCSMDEBUG(\\d+)\\s+diffuseBase\\s*\\+=\\s*info\\.diffuse\\s*\\*\\s*shadowDebug\\1\\s*;"
+#if !defined(CLUSTLIGHT$1) && !defined(AREALIGHT$1)
+{
+vec3 N = normalW;
+vec3 V = viewDirectionW;
+vec3 lightColor = diffuse$1.rgb;
+#ifdef MYCO_HAIR
+info.diffuse = lightColor * (preInfo.attenuation * mycoHairDiffuse(mycoHairT, V, preInfo.L));
+#endif
+}
+#endif
+#ifdef SHADOWCSMDEBUG$1
+diffuseBase+=info.diffuse*shadowDebug$1;
+--- end
+--- "!result\\.diffuse\\s*\\+=\\s*info\\.diffuse\\s*;"
+{
+float shadow = 1.0;
+vec3 lightColor = light.vLightDiffuse.rgb;
+#ifdef MYCO_HAIR
+info.diffuse = lightColor * (preInfo.attenuation * mycoHairDiffuse(mycoHairT, V, preInfo.L));
+#endif
+}
+result.diffuse+=info.diffuse;
+--- end
+--- "!(#ifdef\\s+SHADOWCSMDEBUG(\\d+)\\s+diffuseBase\\s*\\+=\\s*info\\.diffuse\\s*\\*\\s*shadowDebug\\2\\s*;[\\s\\S]*?)(specularBase\\s*\\+=\\s*info\\.specular\\s*\\*\\s*shadow\\s*;)"
+$1#if !defined(CLUSTLIGHT$2) && !defined(AREALIGHT$2)
+{
+vec3 N = normalW;
+vec3 V = viewDirectionW;
+vec3 lightColor = diffuse$2.rgb;
+#ifdef MYCO_HAIR
+info.specular = lightColor * preInfo.attenuation * mycoHairSpecular(mycoHairT, V, preInfo.L, surfaceAlbedo, mycoHairShifts, mycoHairRough, mycoHairTT * mycoHairBacklit(mycoHairN, preInfo.L), mycoHairRimTint);
+#endif
+}
+#endif
+$3
+--- end
+--- "!result\\.specular\\s*\\+=\\s*info\\.specular\\s*;"
+{
+float shadow = 1.0;
+vec3 lightColor = light.vLightDiffuse.rgb;
+#ifdef MYCO_HAIR
+info.specular = lightColor * preInfo.attenuation * mycoHairSpecular(mycoHairT, V, preInfo.L, surfaceAlbedo, mycoHairShifts, mycoHairRough, mycoHairTT * mycoHairBacklit(mycoHairN, preInfo.L), mycoHairRimTint);
+#endif
+}
+result.specular+=info.specular;
+--- end
+--- "!finalAmbient\\s*\\*=\\s*aoOut\\.ambientOcclusionColor\\s*;\\s*finalDiffuse\\s*\\*=\\s*ambientOcclusionForDirectDiffuse\\s*;"
+finalAmbient*=aoOut.ambientOcclusionColor;finalDiffuse*=ambientOcclusionForDirectDiffuse;
+#if defined(MYCO_HAIR) && defined(REFLECTION) && defined(ANISOTROPIC)
+{
+anisotropicOutParams hairLobe = anisotropicOut;
+#ifdef REFLECTIONMAP_3D
+vec3 hairCoords;
+#else
+vec2 hairCoords;
+#endif
+vec4 hairEnvR;
+vec4 hairEnvTRT;
+#ifdef MYCO_GI
+hairEnvR = reflectionOut.environmentRadiance;
+hairEnvTRT = hairEnvR;
+#else
+hairLobe.anisotropicNormal = mycoHairLobeNormal(mycoHairT, viewDirectionW, mycoHairShifts.x);
+createReflectionCoords(vPositionW, normalW, hairLobe, hairCoords);
+sampleReflectionTexture(convertRoughnessToAverageSlope(mycoHairRough.x), vReflectionMicrosurfaceInfos, vReflectionInfos, vReflectionColor
+#if defined(LODINREFLECTIONALPHA) && !defined(REFLECTIONMAP_SKYBOX)
+, NdotVUnclamped
+#endif
+#ifdef LINEARSPECULARREFLECTION
+, mycoHairRough.x
+#endif
+, reflectionSampler, hairCoords
+#ifndef LODBASEDMICROSFURACE
+, reflectionSamplerLow, reflectionSamplerHigh
+#endif
+#ifdef REALTIME_FILTERING
+, vReflectionFilteringInfo
+#endif
+, hairEnvR);
+hairLobe.anisotropicNormal = mycoHairLobeNormal(mycoHairT, viewDirectionW, mycoHairShifts.y);
+createReflectionCoords(vPositionW, normalW, hairLobe, hairCoords);
+sampleReflectionTexture(convertRoughnessToAverageSlope(mycoHairRough.y), vReflectionMicrosurfaceInfos, vReflectionInfos, vReflectionColor
+#if defined(LODINREFLECTIONALPHA) && !defined(REFLECTIONMAP_SKYBOX)
+, NdotVUnclamped
+#endif
+#ifdef LINEARSPECULARREFLECTION
+, mycoHairRough.y
+#endif
+, reflectionSampler, hairCoords
+#ifndef LODBASEDMICROSFURACE
+, reflectionSamplerLow, reflectionSamplerHigh
+#endif
+#ifdef REALTIME_FILTERING
+, vReflectionFilteringInfo
+#endif
+, hairEnvTRT);
+#endif
+finalRadianceScaled = (hairEnvR.rgb * mycoHairIblR(mycoHairT, viewDirectionW) + hairEnvTRT.rgb * mycoHairIblTRT(mycoHairT, viewDirectionW, surfaceAlbedo)) * vLightingIntensity.z;
+}
+#endif
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoHairLobes",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoHairParams",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoHairRim",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoHairTick",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+["mycoHairFlow"]

@@ -26,7 +26,6 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { RegisterMaterialPlugin, UnregisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { EngineStore } from "@babylonjs/core/Engines/engineStore.js";
@@ -37,8 +36,8 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../geometryFlags";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections } from "./pbrInjection";
 import { surfaceOfMaterial } from "./queues";
+import type { SlotContribution } from "../feature/slots";
 
 /** The uniform: x the flags, y the reactive value. */
 export const GEOMETRY_TAGS_UNIFORM = "mycoGeometryTags";
@@ -79,12 +78,6 @@ export function geometryFlagsOf(mesh: AbstractMesh, material: Material): number 
   return flags;
 }
 
-/** The two statements' code in each language (fixed: the values are the uniform's). */
-const CODE: Record<"wgsl" | "glsl", { [point: string]: string }> = {
-  wgsl: pbrInjections("wgsl", "fragment", { geometryNormalAlpha: `writeGeometryInfo*uniforms.${GEOMETRY_TAGS_UNIFORM}.x`, linearVelocityBlue: `writeGeometryInfo*uniforms.${GEOMETRY_TAGS_UNIFORM}.y` }),
-  glsl: pbrInjections("glsl", "fragment", { geometryNormalAlpha: `writeGeometryInfo*${GEOMETRY_TAGS_UNIFORM}.x`, linearVelocityBlue: `writeGeometryInfo*${GEOMETRY_TAGS_UNIFORM}.y` }),
-};
-
 /** @internal The geometry flags and reactive value on one PBR material. */
 export class MycoGeometryFlagsPlugin extends MycoMaterialPlugin {
   constructor(material: PBRMaterial) {
@@ -109,19 +102,21 @@ export class MycoGeometryFlagsPlugin extends MycoMaterialPlugin {
     put(surfaceOfMaterial(this._material).reactive);
   }
 
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return { ubo: [{ name: GEOMETRY_TAGS_UNIFORM, size: 2, type: "vec2" }], fragment: "" };
-  }
-
   /** Every draw of the geometry pass: its flags and reactive value (other passes read neither). */
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
     if (!drawsGeometryOnly(scene)) return;
     ubo.updateFloat2(GEOMETRY_TAGS_UNIFORM, geometryFlagsOf(subMesh.getMesh(), this._material), surfaceOfMaterial(this._material).reactive);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    return shaderLanguage === ShaderLanguage.WGSL ? CODE.wgsl : CODE.glsl;
+  override slotContribution(): SlotContribution {
+    return {
+      owner: this.name,
+      uniforms: [{ name: GEOMETRY_TAGS_UNIFORM, type: "vec2f" }],
+      slots: [
+        { slot: "geometryNormalAlpha", wgsl: `writeGeometryInfo*uniforms.${GEOMETRY_TAGS_UNIFORM}.x`, glsl: `writeGeometryInfo*${GEOMETRY_TAGS_UNIFORM}.x` },
+        { slot: "linearVelocityBlue", wgsl: `writeGeometryInfo*uniforms.${GEOMETRY_TAGS_UNIFORM}.y`, glsl: `writeGeometryInfo*${GEOMETRY_TAGS_UNIFORM}.y` },
+      ],
+    };
   }
 }
 

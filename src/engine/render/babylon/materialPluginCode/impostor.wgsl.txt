@@ -1,0 +1,230 @@
+compatible: true
+=== vertex
+--- "CUSTOM_VERTEX_DEFINITIONS"
+varying vImpCam: vec3f;
+varying vImpPix: vec3f;
+varying vImpX: vec3f;
+varying vImpY: vec3f;
+varying vImpZ: vec3f;
+--- end
+--- "CUSTOM_VERTEX_UPDATE_WORLDPOS"
+#ifdef MYCO_IMPOSTOR
+var mycoImpC: vec3f = (finalWorld * vec4f(uniforms.mycoImpostorA.xyz, 1.0)).xyz;
+var mycoImpS: f32 = length(finalWorld[0].xyz);
+var mycoImpR: f32 = uniforms.mycoImpostorA.w * mycoImpS;
+var mycoImpToEye: vec3f = scene.vEyePosition.xyz - mycoImpC;
+var mycoImpD: f32 = max(length(mycoImpToEye), 1e-4);
+mycoImpToEye = mycoImpToEye / mycoImpD;
+var mycoImpGrow: f32 = mycoImpD / sqrt(max(mycoImpD * mycoImpD - mycoImpR * mycoImpR, mycoImpD * mycoImpD * 0.0625));
+var mycoImpCamW: vec3f = mycoImpToEye * mycoImpD;
+if (scene.projection[3][3] > 0.5) {
+  mycoImpToEye = -normalize(vec3f(scene.view[0][2], scene.view[1][2], scene.view[2][2]));
+  mycoImpGrow = 1.0;
+  mycoImpCamW = mycoImpToEye * (mycoImpR * 1000.0);
+}
+var mycoImpRight: vec3f = cross(vec3f(0.0, 1.0, 0.0), mycoImpToEye);
+if (length(mycoImpRight) < 1e-4) { mycoImpRight = vec3f(1.0, 0.0, 0.0); }
+mycoImpRight = normalize(mycoImpRight);
+var mycoImpUp: vec3f = cross(mycoImpToEye, mycoImpRight);
+var mycoImpCorner: vec2f = vertexInputs.uv * 2.0 - 1.0;
+worldPos = vec4f(mycoImpC + (mycoImpRight * mycoImpCorner.x + mycoImpUp * mycoImpCorner.y) * (mycoImpR * mycoImpGrow), 1.0);
+vertexOutputs.vPositionW = worldPos.xyz;
+#ifdef NORMAL
+vertexOutputs.vNormalW = mycoImpToEye;
+#endif
+var mycoImpM: mat3x3f = mat3x3f(finalWorld[0].xyz, finalWorld[1].xyz, finalWorld[2].xyz);
+var mycoImpInvS2: f32 = 1.0 / max(mycoImpS * mycoImpS, 1e-12);
+vertexOutputs.vImpPix = (transpose(mycoImpM) * (worldPos.xyz - mycoImpC)) * mycoImpInvS2;
+vertexOutputs.vImpCam = (transpose(mycoImpM) * mycoImpCamW) * mycoImpInvS2;
+vertexOutputs.vImpX = normalize(finalWorld[0].xyz);
+vertexOutputs.vImpY = normalize(finalWorld[1].xyz);
+vertexOutputs.vImpZ = normalize(finalWorld[2].xyz);
+#endif
+--- end
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+varying vImpCam: vec3f;
+varying vImpPix: vec3f;
+varying vImpX: vec3f;
+varying vImpY: vec3f;
+varying vImpZ: vec3f;
+var mycoImpostorColorSampler: sampler;
+var mycoImpostorColor: texture_2d<f32>;
+var mycoImpostorNormalSampler: sampler;
+var mycoImpostorNormal: texture_2d<f32>;
+var<private> mycoImpAlbedo: vec3f;
+var<private> mycoImpNormalW: vec3f;
+
+fn mycoImpostorOctEncode(dir: vec3f, hemi: f32) -> vec2f {
+  var d: vec3f = dir;
+  if (hemi > 0.5) {
+    d = vec3f(d.x, max(d.y, 0.0), d.z);
+  }
+  d = d / max(abs(d.x) + abs(d.y) + abs(d.z), 1e-6);
+  if (hemi > 0.5) {
+    return vec2f(d.x + d.z, d.x - d.z);
+  }
+  if (d.y < 0.0) {
+    return vec2f((1.0 - abs(d.z)) * select(-1.0, 1.0, d.x >= 0.0), (1.0 - abs(d.x)) * select(-1.0, 1.0, d.z >= 0.0));
+  }
+  return vec2f(d.x, d.z);
+}
+
+fn mycoImpostorOctDecode(uv: vec2f, hemi: f32) -> vec3f {
+  if (hemi > 0.5) {
+    var x: f32 = 0.5 * (uv.x + uv.y);
+    var z: f32 = 0.5 * (uv.x - uv.y);
+    return normalize(vec3f(x, max(1.0 - abs(x) - abs(z), 0.0), z));
+  }
+  var y: f32 = 1.0 - abs(uv.x) - abs(uv.y);
+  var x: f32 = uv.x;
+  var z: f32 = uv.y;
+  if (y < 0.0) {
+    x = (1.0 - abs(uv.y)) * select(-1.0, 1.0, uv.x >= 0.0);
+    z = (1.0 - abs(uv.x)) * select(-1.0, 1.0, uv.y >= 0.0);
+  }
+  return normalize(vec3f(x, y, z));
+}
+
+fn mycoImpostorFrameDir(ij: vec2f, frames: f32, hemi: f32) -> vec3f {
+  return mycoImpostorOctDecode(ij / max(frames - 1.0, 1.0) * 2.0 - 1.0, hemi);
+}
+
+fn mycoImpostorGrid(dir: vec3f, frames: f32, hemi: f32) -> vec4f {
+  var g: vec2f = (mycoImpostorOctEncode(dir, hemi) * 0.5 + 0.5) * (frames - 1.0);
+  var cell: vec2f = clamp(floor(g), vec2f(0.0), vec2f(frames - 2.0));
+  var f: vec2f = clamp(g - cell, vec2f(0.0), vec2f(1.0));
+  return vec4f(cell.x, cell.y, f.x, f.y);
+}
+
+fn mycoImpostorFrame(grid: vec4f, k: i32) -> vec3f {
+  var fx: f32 = grid.z;
+  var fy: f32 = grid.w;
+  var lower: bool = fx + fy < 1.0;
+  if (k == 0) {
+    if (lower) {
+      return vec3f(grid.x, grid.y, 1.0 - fx - fy);
+    }
+    return vec3f(grid.x + 1.0, grid.y + 1.0, fx + fy - 1.0);
+  }
+  if (k == 1) {
+    return vec3f(grid.x + 1.0, grid.y, select(1.0 - fy, fx, lower));
+  }
+  return vec3f(grid.x, grid.y + 1.0, select(1.0 - fx, fy, lower));
+}
+
+fn mycoImpostorRight(d: vec3f) -> vec3f {
+  var up: vec3f = vec3f(0.0, 1.0, 0.0);
+  if (abs(d.y) > 0.999) {
+    up = vec3f(0.0, 0.0, -1.0);
+  }
+  return normalize(cross(up, -d));
+}
+
+fn mycoImpostorLocal(d: vec3f, p: vec3f, radius: f32) -> vec2f {
+  var right: vec3f = mycoImpostorRight(d);
+  var up: vec3f = cross(-d, right);
+  return vec2f(dot(p, right), dot(p, up)) / (2.0 * radius) + 0.5;
+}
+
+fn mycoImpostorRayPlane(cam: vec3f, ray: vec3f, d: vec3f) -> vec3f {
+  var k: f32 = dot(ray, d);
+  k = select(k, -1e-4, abs(k) < 1e-4);
+  return cam + ray * (-dot(cam, d) / k);
+}
+
+fn mycoImpostorParallax(q: vec3f, ray: vec3f, d: vec3f, depth: f32, radius: f32) -> vec3f {
+  var h: f32 = (depth - 0.5) * 2.0 * radius;
+  var k: f32 = min(dot(ray, d), -0.2);
+  return q + ray * (h / k);
+}
+
+fn mycoImpostorAtlasUv(ij: vec2f, local: vec2f, frames: f32, framePx: f32) -> vec2f {
+  var inset: f32 = 0.5 / max(framePx, 1.0);
+  return (ij + clamp(local, vec2f(inset), vec2f(1.0 - inset))) / frames;
+}
+
+--- end
+--- "CUSTOM_FRAGMENT_MAIN_BEGIN"
+#ifdef MYCO_IMPOSTOR
+{
+var mycoCam: vec3f = fragmentInputs.vImpCam;
+var mycoRay: vec3f = normalize(fragmentInputs.vImpPix - mycoCam);
+var mycoGrid: vec4f = mycoImpostorGrid(normalize(mycoCam), uniforms.mycoImpostorB.x, uniforms.mycoImpostorB.z);
+var mycoCol: vec4f = vec4f(0.0);
+var mycoNrm: vec3f = vec3f(0.0);
+var mycoF0: vec3f = mycoImpostorFrame(mycoGrid, 0);
+var mycoD0: vec3f = mycoImpostorFrameDir(mycoF0.xy, uniforms.mycoImpostorB.x, uniforms.mycoImpostorB.z);
+var mycoQ0: vec3f = mycoImpostorRayPlane(mycoCam, mycoRay, mycoD0);
+var mycoH0: vec4f = textureSample(mycoImpostorNormal, mycoImpostorNormalSampler, mycoImpostorAtlasUv(mycoF0.xy, mycoImpostorLocal(mycoD0, mycoQ0, uniforms.mycoImpostorA.w), uniforms.mycoImpostorB.x, uniforms.mycoImpostorB.y));
+var mycoL0: vec2f = mycoImpostorLocal(mycoD0, mycoImpostorParallax(mycoQ0, mycoRay, mycoD0, mycoH0.a, uniforms.mycoImpostorA.w), uniforms.mycoImpostorA.w);
+var mycoUv0: vec2f = mycoImpostorAtlasUv(mycoF0.xy, mycoL0, uniforms.mycoImpostorB.x, uniforms.mycoImpostorB.y);
+var mycoC0: vec4f = textureSample(mycoImpostorColor, mycoImpostorColorSampler, mycoUv0);
+var mycoN0: vec4f = textureSample(mycoImpostorNormal, mycoImpostorNormalSampler, mycoUv0);
+var mycoIn0: f32 = step(0.0, mycoL0.x) * step(mycoL0.x, 1.0) * step(0.0, mycoL0.y) * step(mycoL0.y, 1.0);
+var mycoW0: f32 = mycoF0.z * mycoC0.a * mycoIn0;
+mycoCol = mycoCol + vec4f(mycoC0.rgb * mycoW0, mycoW0);
+mycoNrm = mycoNrm + (mycoN0.rgb * 2.0 - 1.0) * mycoW0;
+var mycoF1: vec3f = mycoImpostorFrame(mycoGrid, 1);
+var mycoD1: vec3f = mycoImpostorFrameDir(mycoF1.xy, uniforms.mycoImpostorB.x, uniforms.mycoImpostorB.z);
+var mycoQ1: vec3f = mycoImpostorRayPlane(mycoCam, mycoRay, mycoD1);
+var mycoH1: vec4f = textureSample(mycoImpostorNormal, mycoImpostorNormalSampler, mycoImpostorAtlasUv(mycoF1.xy, mycoImpostorLocal(mycoD1, mycoQ1, uniforms.mycoImpostorA.w), uniforms.mycoImpostorB.x, uniforms.mycoImpostorB.y));
+var mycoL1: vec2f = mycoImpostorLocal(mycoD1, mycoImpostorParallax(mycoQ1, mycoRay, mycoD1, mycoH1.a, uniforms.mycoImpostorA.w), uniforms.mycoImpostorA.w);
+var mycoUv1: vec2f = mycoImpostorAtlasUv(mycoF1.xy, mycoL1, uniforms.mycoImpostorB.x, uniforms.mycoImpostorB.y);
+var mycoC1: vec4f = textureSample(mycoImpostorColor, mycoImpostorColorSampler, mycoUv1);
+var mycoN1: vec4f = textureSample(mycoImpostorNormal, mycoImpostorNormalSampler, mycoUv1);
+var mycoIn1: f32 = step(0.0, mycoL1.x) * step(mycoL1.x, 1.0) * step(0.0, mycoL1.y) * step(mycoL1.y, 1.0);
+var mycoW1: f32 = mycoF1.z * mycoC1.a * mycoIn1;
+mycoCol = mycoCol + vec4f(mycoC1.rgb * mycoW1, mycoW1);
+mycoNrm = mycoNrm + (mycoN1.rgb * 2.0 - 1.0) * mycoW1;
+var mycoF2: vec3f = mycoImpostorFrame(mycoGrid, 2);
+var mycoD2: vec3f = mycoImpostorFrameDir(mycoF2.xy, uniforms.mycoImpostorB.x, uniforms.mycoImpostorB.z);
+var mycoQ2: vec3f = mycoImpostorRayPlane(mycoCam, mycoRay, mycoD2);
+var mycoH2: vec4f = textureSample(mycoImpostorNormal, mycoImpostorNormalSampler, mycoImpostorAtlasUv(mycoF2.xy, mycoImpostorLocal(mycoD2, mycoQ2, uniforms.mycoImpostorA.w), uniforms.mycoImpostorB.x, uniforms.mycoImpostorB.y));
+var mycoL2: vec2f = mycoImpostorLocal(mycoD2, mycoImpostorParallax(mycoQ2, mycoRay, mycoD2, mycoH2.a, uniforms.mycoImpostorA.w), uniforms.mycoImpostorA.w);
+var mycoUv2: vec2f = mycoImpostorAtlasUv(mycoF2.xy, mycoL2, uniforms.mycoImpostorB.x, uniforms.mycoImpostorB.y);
+var mycoC2: vec4f = textureSample(mycoImpostorColor, mycoImpostorColorSampler, mycoUv2);
+var mycoN2: vec4f = textureSample(mycoImpostorNormal, mycoImpostorNormalSampler, mycoUv2);
+var mycoIn2: f32 = step(0.0, mycoL2.x) * step(mycoL2.x, 1.0) * step(0.0, mycoL2.y) * step(mycoL2.y, 1.0);
+var mycoW2: f32 = mycoF2.z * mycoC2.a * mycoIn2;
+mycoCol = mycoCol + vec4f(mycoC2.rgb * mycoW2, mycoW2);
+mycoNrm = mycoNrm + (mycoN2.rgb * 2.0 - 1.0) * mycoW2;
+if (mycoCol.a <= fract(52.9829189 * fract(dot(fragmentInputs.position.xy + 5.588238 * uniforms.mycoImpostorTick.x, vec2f(0.06711056, 0.00583715))))) { discard; }
+mycoImpAlbedo = pow(max(mycoCol.rgb / mycoCol.a, vec3f(0.0)), vec3f(2.2));
+mycoImpNormalW = normalize(fragmentInputs.vImpX * mycoNrm.x + fragmentInputs.vImpY * mycoNrm.y + fragmentInputs.vImpZ * mycoNrm.z + vec3f(1e-6));
+}
+#endif
+--- end
+--- "CUSTOM_FRAGMENT_UPDATE_ALPHA"
+#ifdef MYCO_IMPOSTOR
+surfaceAlbedo = mycoImpAlbedo;
+#endif
+--- end
+--- "!var\\s+albedoOpacityOut\\s*:\\s*albedoOpacityOutParams\\s*;"
+#ifdef MYCO_IMPOSTOR
+normalW = mycoImpNormalW;
+#endif
+var albedoOpacityOut: albedoOpacityOutParams;
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoImpostorA",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoImpostorB",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoImpostorTick",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+["mycoImpostorColor","mycoImpostorNormal"]

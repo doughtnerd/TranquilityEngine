@@ -1,0 +1,108 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+#ifdef MYCO_PLANAR
+uniform sampler2D mycoPlanarAtlas;
+
+float mycoPlanarGain;
+vec4 mycoPlanarBounds;
+vec4 mycoPlanarLookup(vec3 p, vec3 n, vec3 eye, float roughness) {
+  mycoPlanarGain = 0.0;
+  int count = int(mycoPlanarInfo.x + 0.5);
+  int best = -1;
+  float nearest = 1e30;
+  for (int i = 0; i < 8; i++) {
+    if (i >= count) { break; }
+    int b = i * 10;
+    vec4 pl = mycoPlanar[b];
+    vec4 rx = mycoPlanar[b + 1];
+    vec4 ry = mycoPlanar[b + 2];
+    vec4 ext = mycoPlanar[b + 3];
+    vec4 rule = mycoPlanar[b + 9];
+    float off = abs(dot(pl.xyz, p) + pl.w);
+    float lx = abs(dot(rx.xyz, p) + rx.w);
+    float ly = abs(dot(ry.xyz, p) + ry.w);
+    if (lx <= ext.x && ly <= ext.y && off <= ext.z && roughness <= rule.x && dot(n, pl.xyz) > 0.0 && off < nearest) {
+      best = i;
+      nearest = off;
+    }
+  }
+  if (best < 0) { return vec4(0.0, 0.0, 0.0, 0.0); }
+  int c = best * 10;
+  vec3 toP = p - eye;
+  float along = max(length(toP), 1.0);
+  vec3 v = toP / max(length(toP), 1e-6);
+  vec3 r = v - n * (2.0 * dot(v, n));
+  vec3 q = p + r * along;
+  vec4 c0 = mycoPlanar[c + 4];
+  vec4 c1 = mycoPlanar[c + 5];
+  vec4 c3 = mycoPlanar[c + 7];
+  float w = dot(c3.xyz, q) + c3.w;
+  if (w <= 1e-6) { return vec4(0.0, 0.0, 0.0, 0.0); }
+  float u = (dot(c0.xyz, q) + c0.w) / w * 0.5 + 0.5;
+  float t = (dot(c1.xyz, q) + c1.w) / w * 0.5 + 0.5;
+  float edge = min(min(u, 1.0 - u), min(t, 1.0 - t));
+  float weight = clamp(edge / 0.05, 0.0, 1.0);
+  if (weight <= 0.0) { return vec4(0.0, 0.0, 0.0, 0.0); }
+  vec4 mip = mycoPlanar[c + 9];
+  float lod = clamp(log2(1.0 + roughness * roughness * 0.5 * mip.y), 0.0, mip.z);
+  vec4 slot = mycoPlanar[c + 8];
+  float texel = exp2(ceil(lod)) * 0.5;
+  float insetU = mycoPlanarInfo.y * texel;
+  float insetV = mycoPlanarInfo.z * texel;
+  float au = clamp(slot.x + u * slot.z, slot.x + insetU, slot.x + slot.z - insetU);
+  float av = clamp(slot.y + t * slot.w, slot.y + insetV, slot.y + slot.w - insetV);
+  mycoPlanarGain = mycoPlanar[c + 3].w;
+  mycoPlanarBounds = vec4(slot.x + insetU, slot.y + insetV, slot.x + slot.z - insetU, slot.y + slot.w - insetV);
+  return vec4(au, av, lod, weight);
+}
+
+vec3 mycoPlanarTap(vec4 l, float sx, float sy) {
+  float level = max(l.z - 1.0, 0.0);
+  float spread = 0.75 * exp2(level) * clamp(l.z, 0.0, 1.0);
+  vec2 uv = vec2(l.x, l.y) + vec2(mycoPlanarInfo.y * sx, mycoPlanarInfo.z * sy) * spread;
+  uv = clamp(uv, vec2(mycoPlanarBounds.x, mycoPlanarBounds.y), vec2(mycoPlanarBounds.z, mycoPlanarBounds.w));
+  return vec3(uv.x, uv.y, level);
+}
+
+#endif
+
+--- end
+--- "!(?:)#define CUSTOM_REFLECTION\\s*#endif\\s*#endif"
+#define CUSTOM_REFLECTION
+#endif
+#endif
+#if defined(MYCO_PLANAR) && defined(REFLECTION)
+{
+  vec4 mycoPl = mycoPlanarLookup(vPositionW, normalW, vEyePosition.xyz, reflectivityOut.roughness);
+  if (mycoPl.w > 0.0) {
+    vec3 mycoT0 = mycoPlanarTap(mycoPl, -1.0, -1.0);
+    vec3 mycoT1 = mycoPlanarTap(mycoPl, 1.0, -1.0);
+    vec3 mycoT2 = mycoPlanarTap(mycoPl, -1.0, 1.0);
+    vec3 mycoT3 = mycoPlanarTap(mycoPl, 1.0, 1.0);
+    vec4 mycoPc = 0.25 * (textureLod(mycoPlanarAtlas, mycoT0.xy, mycoT0.z) + textureLod(mycoPlanarAtlas, mycoT1.xy, mycoT1.z) + textureLod(mycoPlanarAtlas, mycoT2.xy, mycoT2.z) + textureLod(mycoPlanarAtlas, mycoT3.xy, mycoT3.z));
+    vec3 mycoPr = mycoPc.rgb / max(mycoPc.a, 1e-4) * mycoPlanarGain;
+    reflectionOut.environmentRadiance.rgb = mix(reflectionOut.environmentRadiance.rgb, mycoPr, mycoPl.w * clamp(mycoPc.a, 0.0, 1.0));
+  }
+}
+#endif
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoPlanarInfo",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoPlanar",
+   "size": 4,
+   "type": "vec4",
+   "arraySize": 80
+  }
+ ]
+}
+=== samplers
+["mycoPlanarAtlas"]

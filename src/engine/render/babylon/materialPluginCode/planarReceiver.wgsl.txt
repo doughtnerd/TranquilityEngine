@@ -1,0 +1,109 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+#ifdef MYCO_PLANAR
+var mycoPlanarAtlasSampler: sampler;
+var mycoPlanarAtlas: texture_2d<f32>;
+
+var<private> mycoPlanarGain: f32;
+var<private> mycoPlanarBounds: vec4f;
+fn mycoPlanarLookup(p: vec3f, n: vec3f, eye: vec3f, roughness: f32) -> vec4f {
+  mycoPlanarGain = 0.0;
+  var count: i32 = i32(uniforms.mycoPlanarInfo.x + 0.5);
+  var best: i32 = -1;
+  var nearest: f32 = 1e30;
+  for (var i: i32 = 0; i < 8; i++) {
+    if (i >= count) { break; }
+    var b: i32 = i * 10;
+    var pl: vec4f = uniforms.mycoPlanar[b];
+    var rx: vec4f = uniforms.mycoPlanar[b + 1];
+    var ry: vec4f = uniforms.mycoPlanar[b + 2];
+    var ext: vec4f = uniforms.mycoPlanar[b + 3];
+    var rule: vec4f = uniforms.mycoPlanar[b + 9];
+    var off: f32 = abs(dot(pl.xyz, p) + pl.w);
+    var lx: f32 = abs(dot(rx.xyz, p) + rx.w);
+    var ly: f32 = abs(dot(ry.xyz, p) + ry.w);
+    if (lx <= ext.x && ly <= ext.y && off <= ext.z && roughness <= rule.x && dot(n, pl.xyz) > 0.0 && off < nearest) {
+      best = i;
+      nearest = off;
+    }
+  }
+  if (best < 0) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+  var c: i32 = best * 10;
+  var toP: vec3f = p - eye;
+  var along: f32 = max(length(toP), 1.0);
+  var v: vec3f = toP / max(length(toP), 1e-6);
+  var r: vec3f = v - n * (2.0 * dot(v, n));
+  var q: vec3f = p + r * along;
+  var c0: vec4f = uniforms.mycoPlanar[c + 4];
+  var c1: vec4f = uniforms.mycoPlanar[c + 5];
+  var c3: vec4f = uniforms.mycoPlanar[c + 7];
+  var w: f32 = dot(c3.xyz, q) + c3.w;
+  if (w <= 1e-6) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+  var u: f32 = (dot(c0.xyz, q) + c0.w) / w * 0.5 + 0.5;
+  var t: f32 = (dot(c1.xyz, q) + c1.w) / w * 0.5 + 0.5;
+  var edge: f32 = min(min(u, 1.0 - u), min(t, 1.0 - t));
+  var weight: f32 = clamp(edge / 0.05, 0.0, 1.0);
+  if (weight <= 0.0) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+  var mip: vec4f = uniforms.mycoPlanar[c + 9];
+  var lod: f32 = clamp(log2(1.0 + roughness * roughness * 0.5 * mip.y), 0.0, mip.z);
+  var slot: vec4f = uniforms.mycoPlanar[c + 8];
+  var texel: f32 = exp2(ceil(lod)) * 0.5;
+  var insetU: f32 = uniforms.mycoPlanarInfo.y * texel;
+  var insetV: f32 = uniforms.mycoPlanarInfo.z * texel;
+  var au: f32 = clamp(slot.x + u * slot.z, slot.x + insetU, slot.x + slot.z - insetU);
+  var av: f32 = clamp(slot.y + t * slot.w, slot.y + insetV, slot.y + slot.w - insetV);
+  mycoPlanarGain = uniforms.mycoPlanar[c + 3].w;
+  mycoPlanarBounds = vec4f(slot.x + insetU, slot.y + insetV, slot.x + slot.z - insetU, slot.y + slot.w - insetV);
+  return vec4f(au, av, lod, weight);
+}
+
+fn mycoPlanarTap(l: vec4f, sx: f32, sy: f32) -> vec3f {
+  var level: f32 = max(l.z - 1.0, 0.0);
+  var spread: f32 = 0.75 * exp2(level) * clamp(l.z, 0.0, 1.0);
+  var uv: vec2f = vec2f(l.x, l.y) + vec2f(uniforms.mycoPlanarInfo.y * sx, uniforms.mycoPlanarInfo.z * sy) * spread;
+  uv = clamp(uv, vec2f(mycoPlanarBounds.x, mycoPlanarBounds.y), vec2f(mycoPlanarBounds.z, mycoPlanarBounds.w));
+  return vec3f(uv.x, uv.y, level);
+}
+
+#endif
+
+--- end
+--- "!(?:)#define CUSTOM_REFLECTION\\s*#endif\\s*#endif"
+#define CUSTOM_REFLECTION
+#endif
+#endif
+#if defined(MYCO_PLANAR) && defined(REFLECTION)
+{
+  let mycoPl = mycoPlanarLookup(fragmentInputs.vPositionW, normalW, scene.vEyePosition.xyz, reflectivityOut.roughness);
+  if (mycoPl.w > 0.0) {
+    let mycoT0 = mycoPlanarTap(mycoPl, -1.0, -1.0);
+    let mycoT1 = mycoPlanarTap(mycoPl, 1.0, -1.0);
+    let mycoT2 = mycoPlanarTap(mycoPl, -1.0, 1.0);
+    let mycoT3 = mycoPlanarTap(mycoPl, 1.0, 1.0);
+    let mycoPc = 0.25 * (textureSampleLevel(mycoPlanarAtlas, mycoPlanarAtlasSampler, mycoT0.xy, mycoT0.z) + textureSampleLevel(mycoPlanarAtlas, mycoPlanarAtlasSampler, mycoT1.xy, mycoT1.z) + textureSampleLevel(mycoPlanarAtlas, mycoPlanarAtlasSampler, mycoT2.xy, mycoT2.z) + textureSampleLevel(mycoPlanarAtlas, mycoPlanarAtlasSampler, mycoT3.xy, mycoT3.z));
+    let mycoPr = mycoPc.rgb / max(mycoPc.a, 1e-4) * mycoPlanarGain;
+    reflectionOut.environmentRadiance = vec4f(mix(reflectionOut.environmentRadiance.rgb, mycoPr, mycoPl.w * clamp(mycoPc.a, 0.0, 1.0)), reflectionOut.environmentRadiance.a);
+  }
+}
+#endif
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoPlanarInfo",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoPlanar",
+   "size": 4,
+   "type": "vec4",
+   "arraySize": 80
+  }
+ ]
+}
+=== samplers
+["mycoPlanarAtlas"]

@@ -1,0 +1,81 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+
+float mycoAlphaHash2(vec2 v) {
+  return fract(10000.0 * sin(17.0 * v.x + 0.1 * v.y) * (0.1 + abs(sin(13.0 * v.y + v.x))));
+}
+
+float mycoAlphaHash3(vec3 v) {
+  return mycoAlphaHash2(vec2(mycoAlphaHash2(vec2(v.x, v.y)), v.z));
+}
+
+float mycoHashedThreshold(vec3 p, float maxDeriv, float salt) {
+  float lg = log2(1.0 / max(maxDeriv, 0.00000001));
+  float a0 = mycoAlphaHash3(floor(p * exp2(floor(lg))) + vec3(0.0, 0.0, salt));
+  float a1 = mycoAlphaHash3(floor(p * exp2(ceil(lg))) + vec3(0.0, 0.0, salt));
+  float t = fract(lg);
+  float x = (1.0 - t) * a0 + t * a1;
+  float a = max(min(t, 1.0 - t), 0.0001);
+  float r = 0.0;
+  if (x < 1.0 - a) {
+    if (x < a) {
+      r = x * x / (2.0 * a * (1.0 - a));
+    } else {
+      r = (x - 0.5 * a) / (1.0 - a);
+    }
+  } else {
+    r = 1.0 - (1.0 - x) * (1.0 - x) / (2.0 * a * (1.0 - a));
+  }
+  return clamp(r, 0.000001, 1.0);
+}
+
+float mycoHashedCut(float h, float cutoff) {
+  if (h < 0.5) {
+    return 2.0 * h * cutoff;
+  }
+  return cutoff + (2.0 * h - 1.0) * (1.0 - cutoff);
+}
+
+float mycoCutoutCut;
+float mycoCutoutAlpha;
+float mycoCutoutAt;
+float mycoCutoutHash;
+
+float mycoCutoutTest(float a) {
+  mycoCutoutAlpha = a;
+  return mycoCutoutCut;
+}
+
+--- end
+--- "CUSTOM_FRAGMENT_MAIN_BEGIN"
+#ifdef MYCO_CUTOUT_HASHED
+{
+vec3 cutoutP = vPositionW;
+mycoCutoutHash = mycoHashedThreshold(cutoutP, max(length(dFdx(cutoutP)), length(dFdy(cutoutP))), mycoCutoutParams.x);
+}
+#endif
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR"
+#if defined(MYCO_CUTOUT_A2C)
+{
+float cutoutWidth = max(fwidth(mycoCutoutAlpha), 0.0001);
+if (mycoCutoutParams.y > 0.5) {
+finalColor.a = clamp((mycoCutoutAlpha - mycoCutoutAt) / cutoutWidth + 0.5, 0.0, 1.0);
+}
+}
+#endif
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoCutoutParams",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+[]

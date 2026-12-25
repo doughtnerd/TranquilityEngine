@@ -19,7 +19,6 @@ import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture.js";
 import { Color4 } from "@babylonjs/core/Maths/math.color.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
@@ -32,6 +31,7 @@ import { impostorFrame } from "../../impostorShading";
 import { dilateTransparent } from "../../textures/dilate";
 import { meshOf } from "../modelVertices";
 import { MycoMaterialPlugin } from "../mycoMaterialPlugin";
+import type { SlotContribution } from "../../feature/slots";
 import { sortByQueues } from "../queues";
 import { createPreviewScene, previewMaterials, sceneReady } from "./common";
 
@@ -40,28 +40,26 @@ import { createPreviewScene, previewMaterials, sceneReady } from "./common";
 const DISTANCE = 3;
 
 /** The capture's code: the final colour replaced by the pass's record. `radius` is written in (no uniforms to rebind). */
-function captureCode(language: ShaderLanguage, radius: number): { [point: string]: string } {
-  const wgsl = language === ShaderLanguage.WGSL;
+function captureCode(language: "wgsl" | "glsl", radius: number): string {
+  const wgsl = language === "wgsl";
   const r = radius.toPrecision(9);
   const pos = wgsl ? "fragmentInputs.vPositionW" : "vPositionW";
   const view = wgsl ? "scene.view" : "view";
   const v3 = wgsl ? "vec3f" : "vec3";
   const v4 = wgsl ? "vec4f" : "vec4";
-  return {
-    CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: [
-      "#ifdef MYCO_IMPOSTOR_CAPTURE",
-      // A cutout or blended surface (leaves) covers only where its alpha does: the material may blend in the preview
-      // scene, which would draw its cards whole.
-      "if (alpha < 0.5) { discard; }",
-      "#ifdef MYCO_IMPOSTOR_CAPTURE_NORMAL",
-      // h = dot(p − centre, d): the camera is DISTANCE radii out along d, so h = DISTANCE·r − view depth.
-      `finalColor = ${v4}(normalize(normalW) * 0.5 + 0.5, clamp((${DISTANCE.toFixed(1)} * ${r} - (${view} * ${v4}(${pos}, 1.0)).z) / (2.0 * ${r}) + 0.5, 0.0, 1.0));`,
-      "#else",
-      `finalColor = ${v4}(pow(clamp(surfaceAlbedo, ${v3}(0.0), ${v3}(1.0)), ${v3}(1.0 / 2.2)), 1.0);`,
-      "#endif",
-      "#endif",
-    ].join("\n"),
-  };
+  return [
+    "#ifdef MYCO_IMPOSTOR_CAPTURE",
+    // A cutout or blended surface (leaves) covers only where its alpha does: the material may blend in the preview
+    // scene, which would draw its cards whole.
+    "if (alpha < 0.5) { discard; }",
+    "#ifdef MYCO_IMPOSTOR_CAPTURE_NORMAL",
+    // h = dot(p − centre, d): the camera is DISTANCE radii out along d, so h = DISTANCE·r − view depth.
+    `finalColor = ${v4}(normalize(normalW) * 0.5 + 0.5, clamp((${DISTANCE.toFixed(1)} * ${r} - (${view} * ${v4}(${pos}, 1.0)).z) / (2.0 * ${r}) + 0.5, 0.0, 1.0));`,
+    "#else",
+    `finalColor = ${v4}(pow(clamp(surfaceAlbedo, ${v3}(0.0), ${v3}(1.0)), ${v3}(1.0 / 2.2)), 1.0);`,
+    "#endif",
+    "#endif",
+  ].join("\n");
 }
 
 /** Replaces a material's final colour with the bake's record (see the file comment). */
@@ -83,8 +81,8 @@ class MycoImpostorCapturePlugin extends MycoMaterialPlugin {
     defines.MYCO_IMPOSTOR_CAPTURE = true;
     defines.MYCO_IMPOSTOR_CAPTURE_NORMAL = this.normalPass;
   }
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    return shaderType === "fragment" ? captureCode(shaderLanguage ?? ShaderLanguage.GLSL, this.radius) : null;
+  override slotContribution(): SlotContribution {
+    return { owner: this.name, slots: [{ slot: "fragment.beforeOutput", wgsl: captureCode("wgsl", this.radius), glsl: captureCode("glsl", this.radius) }] };
   }
 }
 

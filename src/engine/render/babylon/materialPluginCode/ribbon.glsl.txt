@@ -1,0 +1,29 @@
+compatible: true
+=== vertex
+--- "CUSTOM_VERTEX_DEFINITIONS"
+attribute vec4 mycoRibbonT;
+attribute vec2 mycoRibbonE;
+--- end
+--- "CUSTOM_VERTEX_UPDATE_WORLDPOS"
+vec3 mycoRibbonDir = (finalWorld * vec4(mycoRibbonT.xyz, 0.0)).xyz;
+mycoRibbonDir = mycoRibbonDir / max(length(mycoRibbonDir), 1e-6);
+vec3 mycoToEye = normalize(vEyePosition.xyz - worldPos.xyz);
+if (projection[3][3] > 0.5) { mycoToEye = -normalize(vec3(view[0][2], view[1][2], view[2][2])); }
+vec3 mycoAcross = cross(mycoRibbonDir, mycoToEye);
+if (length(mycoAcross) < 1e-5) { mycoAcross = cross(mycoRibbonDir, vec3(0.0, 1.0, 0.0)); }
+if (length(mycoAcross) < 1e-5) { mycoAcross = cross(mycoRibbonDir, vec3(1.0, 0.0, 0.0)); }
+mycoAcross = normalize(mycoAcross);
+vec3 mycoUp = vec3(0.0, 1.0, 0.0) - mycoRibbonDir * mycoRibbonDir.y;
+if (abs(mycoRibbonDir.y) > 0.866) { mycoUp = vec3(view[0][0], view[1][0], view[2][0]); }
+if (dot(mycoAcross, mycoUp) < 0.0) { mycoAcross = -mycoAcross; }
+worldPos = vec4(worldPos.xyz + mycoAcross * (mycoRibbonE.x * mycoRibbonT.w) + mycoRibbonDir * (mycoRibbonE.x * mycoRibbonE.y), 1.0);
+vPositionW = worldPos.xyz;
+#ifdef NORMAL
+vNormalW = mycoToEye;
+#endif
+--- end
+=== fragment
+=== uniforms
+{}
+=== samplers
+[]

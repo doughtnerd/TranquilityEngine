@@ -28,7 +28,6 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { RegisterClass } from "@babylonjs/core/Misc/typeStore.js";
@@ -37,8 +36,9 @@ import { defaultMaterialSettings, type MaterialSettings } from "../../scene/mate
 import { EYE_SHADING } from "../eyeShading";
 import { linearColor3 } from "./linearColor";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections, type PbrLanguage } from "./pbrInjection";
+import type { PbrLanguage } from "./pbrInjection";
 import { subsurfaceFragmentOutput } from "./subsurfaceOutput";
+import type { SlotCode, SlotContribution } from "../feature/slots";
 
 /** An eye material's values (ADR 0691 §4), as the shader takes them: the ring colour linear. */
 export interface EyeParams {
@@ -191,17 +191,16 @@ function mainEnd(language: PbrLanguage): string {
   return ["#ifdef MYCO_EYE", "if (mycoEyeMask > 0.5) {", subsurfaceFragmentOutput(language, `${g.vec3}(0.0)`, "-2.0"), "}", "#endif"].join("\n");
 }
 
-/** The plugin's code in one language, for Babylon's `getCustomCode`. */
-export function eyeFragmentCode(language: PbrLanguage): { [point: string]: string } {
-  return {
-    CUSTOM_FRAGMENT_DEFINITIONS: definitions(language),
-    CUSTOM_FRAGMENT_MAIN_BEGIN: mainBegin(language),
-    CUSTOM_FRAGMENT_BEFORE_LIGHTS: beforeLights(language),
-    CUSTOM_FRAGMENT_MAIN_END: mainEnd(language),
-    // The skin plugin on the same material holds the lighting points at layer 0.
-    ...pbrInjections(language, "fragment", { directDiffuse: DIRECT_DIFFUSE }, { layer: 1 }),
-  };
-}
+/** The plugin's code as slots (ADR 0827 §6.2). */
+const EYE_SLOTS: readonly SlotCode[] = [
+  { slot: "fragment.definitions", wgsl: definitions("wgsl"), glsl: definitions("glsl") },
+  { slot: "fragment.begin", wgsl: mainBegin("wgsl"), glsl: mainBegin("glsl") },
+  { slot: "fragment.beforeLights", wgsl: beforeLights("wgsl"), glsl: beforeLights("glsl") },
+  { slot: "fragment.end", wgsl: mainEnd("wgsl"), glsl: mainEnd("glsl") },
+  // The skin plugin on the same material holds the lighting points at layer 0. It reads the light's direction, the surface's
+  // normal, and the diffuse it scales.
+  { slot: "directDiffuse", wgsl: DIRECT_DIFFUSE, layer: 1, reads: ["dir", "normal_w", "diffuse", "params"] },
+];
 
 /** Whether `t` holds gamma-space colour the shader must make linear (a hardware sRGB texture is linear when sampled). */
 const gamma = (t: BaseTexture | null): boolean => !!t && t.gammaSpace && !t._texture?._useSRGBBuffer;
@@ -298,20 +297,6 @@ export class MycoEyePlugin extends MycoMaterialPlugin {
     defines.MYCO_EYE_SCLERA_GAMMA = this.on && gamma(this.sclera);
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(IRIS_SAMPLER, SCLERA_SAMPLER);
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return {
-      ubo: [
-        { name: "mycoEyeShape", size: 4, type: "vec4" },
-        { name: "mycoEyeLimbus", size: 4, type: "vec4" },
-      ],
-      fragment: "",
-    };
-  }
-
   override bindForSubMesh(ubo: UniformBuffer, _scene: Scene, _engine: AbstractEngine): void {
     const p = this.params;
     ubo.updateFloat4("mycoEyeShape", p.irisRadius, p.irisDepth, p.pupilScale, p.corneaIOR);
@@ -347,9 +332,19 @@ export class MycoEyePlugin extends MycoMaterialPlugin {
     return texture === this.iris || texture === this.sclera;
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    return eyeFragmentCode(shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl");
+  override slotContribution(): SlotContribution {
+    return {
+      owner: this.name,
+      uniforms: [
+        { name: "mycoEyeShape", type: "vec4f" },
+        { name: "mycoEyeLimbus", type: "vec4f" },
+      ],
+      textures: [
+        { name: IRIS_SAMPLER, dim: "2d" },
+        { name: SCLERA_SAMPLER, dim: "2d" },
+      ],
+      slots: EYE_SLOTS,
+    };
   }
 
   /** A clone's plugin (Babylon's `_clonePlugins`) takes the values and shares the maps. */

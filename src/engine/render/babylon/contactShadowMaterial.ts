@@ -46,6 +46,7 @@ import { pbrInjections } from "./pbrInjection";
 import { skinThickTransmissionPerLight } from "./skinMaterial";
 import { drawTakesPart } from "./queues";
 import { bindVirtualShadows, virtualShadowDefines, virtualShadowTextures, VSM_UNIFORMS, VSM_WGSL_BEFORE_LIGHTS, VSM_WGSL_DEFINITIONS, VSM_WGSL_SHADOW } from "./virtualShadowMaterial";
+import type { SlotContribution } from "../feature/slots";
 
 /** A scene's contact-shadow lights: each channel's Babylon light (the first `count`). */
 interface ContactState {
@@ -150,10 +151,6 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
     return (d.MYCO_CONTACT_SHADOWS ? 1 : 0) + virtualShadowTextures(d);
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(MASK);
-  }
-
   override getUniforms(shaderLanguage?: ShaderLanguage): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
     const ubo = [{ name: "mycoContactLights", size: 4, type: "vec4" }];
     // ADR 0782 §5: the virtual shadow maps' uniforms, WGSL only (GLSL keeps cascades).
@@ -185,19 +182,41 @@ export class MycoContactShadowPlugin extends MycoMaterialPlugin {
     ubo.setTexture(MASK, fits ? mask.texture : placeholder(scene, s));
   }
 
+  /**
+   * The mask and the plugin's own definitions and statements (ADR 0827 §6.2). The uniforms stay in `getUniforms`: the
+   * virtual shadow maps' are WGSL only, and a contribution's are the same in both languages.
+   */
+  override slotContribution(): SlotContribution {
+    return {
+      owner: this.name,
+      textures: [{ name: MASK, dim: "2d" }],
+      slots: [
+        // ADR 0782 §5: the sun's virtual shadow maps are WebGPU only (WebGL2 keeps cascades), so GLSL gets none of their code.
+        { slot: "fragment.definitions", wgsl: `${WGSL_DEFINITIONS}${VSM_WGSL_DEFINITIONS}`, glsl: GLSL_DEFINITIONS },
+        { slot: "fragment.beforeLights", wgsl: `${WGSL_BEFORE_LIGHTS}${VSM_WGSL_BEFORE_LIGHTS}`, glsl: GLSL_BEFORE_LIGHTS },
+      ],
+    };
+  }
+
+  /**
+   * The contribution's code, and at the `lightShadow` point the one the contribution cannot carry yet: it reads the
+   * sun's and the lights' shadow maps and matrices (`shadowTexture`, `lightMatrix`, `vPositionFromLight`), each light's
+   * position and depth range (`light.vLightData`, `depthValues`), and the light's lobes before they are summed (`info`,
+   * `preInfo`, `diffuseTransmissionBase`, `subSurfaceOut`), none of which the slot's context (`slots.ts`, `lightShadow`)
+   * provides, so a lighting slot's `reads` cannot name them.
+   */
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
+    const code = super.getCustomCode(shaderType, shaderLanguage);
+    if (shaderType !== "fragment") return code;
     const wgsl = shaderLanguage === ShaderLanguage.WGSL;
     const ubo = this._material.getScene().getEngine().supportsUniformBuffers;
-    // ADR 0782 §5: the sun's virtual shadow maps are WebGPU only (WebGL2 keeps cascades), so GLSL gets none of their code.
+    // The one plugin at the `lightShadow` point: Babylon would join a second plugin's code for the same pattern into a
+    // duplicated light loop, so skin's thick transmission (ADR 0785 §5.3, first: it reads the light's shadow
+    // map, not `shadow`, and adds its own transmitted light), the cookies' statement (ADR 0785 §2.4: it scales the
+    // lighting, not the shadow), the virtual shadow maps' (ADR 0782 §5), the cloud shadows' (ADR 0723) and the
+    // many-lights ratio (ADR 0783 §1) ride here.
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? `${WGSL_DEFINITIONS}${VSM_WGSL_DEFINITIONS}` : GLSL_DEFINITIONS,
-      CUSTOM_FRAGMENT_BEFORE_LIGHTS: wgsl ? `${WGSL_BEFORE_LIGHTS}${VSM_WGSL_BEFORE_LIGHTS}` : GLSL_BEFORE_LIGHTS,
-      // The one plugin at the `lightShadow` point: Babylon would join a second plugin's code for the same pattern into a
-      // duplicated light loop, so skin's thick transmission (ADR 0785 §5.3, first: it reads the light's shadow
-      // map, not `shadow`, and adds its own transmitted light), the cookies' statement (ADR 0785 §2.4: it scales the
-      // lighting, not the shadow), the virtual shadow maps' (ADR 0782 §5), the cloud shadows' (ADR 0723) and the
-      // many-lights ratio (ADR 0783 §1) ride here.
+      ...code,
       ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", {
         lightShadow: wgsl
           ? `${skinThickTransmissionPerLight()}\n${cookiePerLight("wgsl", ubo)}\n${VSM_WGSL_SHADOW}\n${WGSL_SHADOW}\n${cloudShadowPerLight("wgsl")}\n${manyLightsRatioPerLight()}`

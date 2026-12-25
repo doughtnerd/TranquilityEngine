@@ -1,0 +1,147 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+#ifdef MYCO_CONTACT_SHADOWS
+uniform sampler2D mycoContactMask;
+float mycoContactFactor(float index, vec4 mask, vec4 lights) {
+  vec4 m = mix(mask, vec4(1.0), step(vec4(0.5), abs(lights - vec4(index))));
+  return m.x * m.y * m.z * m.w;
+}
+#endif
+
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_LIGHTS"
+#ifdef MYCO_CONTACT_SHADOWS
+vec4 mycoContact = texelFetch(mycoContactMask, clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(mycoContactMask, 0) - 1), 0);
+#endif
+
+--- end
+--- "!aggShadow\\s*\\+=\\s*shadow\\s*;([\\s\\S]*?#ifdef\\s+SHADOWCSMDEBUG(\\d+))"
+#if defined(MYCO_SSS_THICK) && defined(SS_TRANSLUCENCY) && !defined(SS_TRANSLUCENCY_LEGACY)
+{
+float mycoThickMap = -1.0;
+#ifdef SHADOW$2
+#ifdef USE_REVERSE_DEPTHBUFFER
+float mycoThickSign = -1.0;
+#else
+float mycoThickSign = 1.0;
+#endif
+#if defined(SHADOWCSM$2)
+#if defined(SHADOWPCSS$2)
+if (index$2 >= 0 && index$2 < SHADOWCSMNUM_CASCADES$2) {
+vec4 mycoThickClip = vPositionFromLight$2[index$2];
+vec2 mycoThickSize = vec2(textureSize(depthTexture$2, 0).xy);
+vec2 mycoThickUv = clamp(0.5 * mycoThickClip.xy / mycoThickClip.w + vec2(0.5), vec2(0.0), vec2(1.0));
+float mycoThickDepth = texelFetch(depthTexture$2, ivec3(ivec2(min(mycoThickUv * mycoThickSize, mycoThickSize - 1.0)), index$2), 0).r;
+mat4 mycoThickM = lightMatrix$2[index$2];
+float mycoThickGrad = mycoThickSign * dot(vec3(mycoThickM[0].z, mycoThickM[1].z, mycoThickM[2].z), normalize(vLightData$2.xyz));
+if (abs(mycoThickGrad) > 0.0) {
+mycoThickMap = mycoThickOrtho(vDepthMetric$2[index$2], mycoThickDepth, depthValues$2.y / mycoThickGrad);
+}
+}
+#endif
+#elif defined(SHADOWCUBE$2)
+#if !defined(SHADOWESM$2) && !defined(SHADOWCLOSEESM$2)
+{
+vec3 mycoThickDir = vPositionW - vLightData$2.xyz;
+float mycoThickAway = length(mycoThickDir);
+mycoThickDir = normalize(mycoThickDir);
+mycoThickDir.y = -mycoThickDir.y;
+#ifndef SHADOWFLOAT
+float mycoThickValue = unpack(textureLod(shadowTexture$2, mycoThickDir, 0.0));
+#else
+float mycoThickValue = textureLod(shadowTexture$2, mycoThickDir, 0.0).x;
+#endif
+mycoThickMap = mycoThickDistance(mycoThickAway, mycoThickValue, depthValues$2);
+}
+#endif
+#elif defined(SHADOWPCSS$2)
+{
+vec4 mycoThickClip = vPositionFromLight$2;
+vec2 mycoThickUv = 0.5 * mycoThickClip.xy / mycoThickClip.w + vec2(0.5);
+if (mycoThickClip.w > 0.0 && all(greaterThanEqual(mycoThickUv, vec2(0.0))) && all(lessThanEqual(mycoThickUv, vec2(1.0)))) {
+vec2 mycoThickSize = vec2(textureSize(depthTexture$2, 0));
+float mycoThickDepth = texelFetch(depthTexture$2, ivec2(min(mycoThickUv * mycoThickSize, mycoThickSize - 1.0)), 0).r;
+#ifdef DIRLIGHT$2
+float mycoThickGrad = mycoThickSign * dot(vec3(lightMatrix$2[0].z, lightMatrix$2[1].z, lightMatrix$2[2].z), normalize(vLightData$2.xyz));
+if (abs(mycoThickGrad) > 0.0) {
+mycoThickMap = mycoThickOrtho(vDepthMetric$2, mycoThickDepth, depthValues$2.y / mycoThickGrad);
+}
+#else
+float mycoThickFrom = (mycoThickSign * (lightMatrix$2 * vec4(vLightData$2.xyz, 1.0)).z + depthValues$2.x) / depthValues$2.y;
+mycoThickMap = mycoThickPerspective(vec4(0.0, 0.0, mycoThickFrom, 1.0), vec4(0.0, 0.0, vDepthMetric$2, 1.0), mycoThickDepth, distance(vPositionW, vLightData$2.xyz));
+#endif
+}
+}
+#endif
+#endif
+float mycoThickness = mycoThickChoose(mycoThickMap, vThicknessParam.x);
+if (mycoThickness >= 0.0) {
+vec3 mycoThickT = transmittanceBRDF_Burley(vTranslucencyColor.rgb, vDiffusionDistance, mycoThickness) * subSurfaceOut.translucencyIntensity;
+#ifdef MYCO_CLOUD_SHADOW
+if (abs(float($2) - mycoCloudMap.w) < 0.5) { mycoThickT *= mycoCloudLit; }
+#endif
+diffuseTransmissionBase += computeDiffuseTransmittedLighting(preInfo, diffuse$2.rgb, mycoThickT);
+info.diffuseTransmission = vec3(0.0);
+}
+}
+#endif
+#ifdef MYCO_COOKIES
+if (mycoCookies[$2 * 5 + 1].w > 0.5) {
+#ifdef AREALIGHT$2
+vec4 mycoCkT1 = textureLod(areaLightsLTC1Sampler, LTCUv(normalW, viewDirectionW, roughness), 0.0);
+info.diffuse *= mycoAreaCookie(vLightData$2.xyz - vPositionW, vLightWidth$2.xyz, vLightHeight$2.xyz, normalW, viewDirectionW, mycoCkT1, 0.0, mycoCookies[$2 * 5 + 0], mycoCookies[$2 * 5 + 2], mycoCookies[$2 * 5 + 3]);
+#ifdef SPECULARTERM
+info.specular *= mycoAreaCookie(vLightData$2.xyz - vPositionW, vLightWidth$2.xyz, vLightHeight$2.xyz, normalW, viewDirectionW, mycoCkT1, 1.0, mycoCookies[$2 * 5 + 0], mycoCookies[$2 * 5 + 2], mycoCookies[$2 * 5 + 3]);
+#endif
+#else
+vec3 mycoCk = mycoCookie(mycoCookies[$2 * 5 + 0], mycoCookies[$2 * 5 + 1], mycoCookies[$2 * 5 + 2], mycoCookies[$2 * 5 + 3], mycoCookies[$2 * 5 + 4], vPositionW, mycoCookieDpx, mycoCookieDpy);
+info.diffuse *= mycoCk;
+#ifdef SPECULARTERM
+info.specular *= mycoCk;
+#endif
+#ifdef CLEARCOAT
+info.clearCoat = vec4(info.clearCoat.rgb * mycoCk, info.clearCoat.a);
+#endif
+#ifdef SHEEN
+info.sheen = vec4(info.sheen.rgb * mycoCk, info.sheen.a);
+#endif
+#ifdef SS_TRANSLUCENCY
+info.diffuseTransmission *= mycoCk;
+#endif
+#endif
+}
+#endif
+#ifdef MYCO_CONTACT_SHADOWS
+shadow *= mycoContactFactor(float($2), mycoContact, mycoContactLights);
+#endif
+#ifdef MYCO_CLOUD_SHADOW
+if (abs(float($2) - mycoCloudMap.w) < 0.5) { shadow *= mycoCloudLit; }
+#endif
+#if defined(MYCO_MANY_LIGHTS_FROXEL) && defined(CLUSTLIGHT$2)
+shadow *= mycoManyRatio;
+#endif
+#if defined(MYCO_MANY_LIGHTS_RATIO) && defined(CLUSTLIGHT$2)
+shadow *= mycoManyRatio;
+#endif
+#if defined(MYCO_MANY_LIGHTS_RATIO) && defined(AREALIGHT$2) && defined(MYCO_MANY_LIGHTS_AREAS)
+shadow *= mycoManyRatio;
+#endif
+#if defined(MYCO_ML_FED$2) && !defined(MYCO_MANY_LIGHTS)
+shadow *= mycoManyRatio;
+#endif
+aggShadow+=shadow;$1
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoContactLights",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+["mycoContactMask"]

@@ -1,0 +1,626 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+#ifdef MYCO_CONTACT_SHADOWS
+var mycoContactMaskSampler: sampler;
+var mycoContactMask: texture_2d<f32>;
+fn mycoContactFactor(index: f32, mask: vec4f, lights: vec4f) -> f32 {
+  let m = select(vec4f(1.0), mask, abs(lights - vec4f(index)) < vec4f(0.5));
+  return m.x * m.y * m.z * m.w;
+}
+#endif
+#ifdef MYCO_VSM
+var mycoVsmMask: texture_2d<f32>;
+var mycoVsmLocalMask: texture_2d<u32>;
+
+fn vsmLocalPack(word: u32, nibble: u32, visibility: f32) -> u32 {
+  var shift: u32 = 4u * (nibble % 8u);
+  var q: u32 = u32(round(clamp(visibility, 0.0, 1.0) * 15.0));
+  return (word & ~(15u << shift)) | (q << shift);
+}
+fn vsmLocalUnpack(word: u32, nibble: u32) -> f32 {
+  return f32((word >> (4u * (nibble % 8u))) & 15u) / 15.0;
+}
+
+#endif
+#ifdef MYCO_VSM_DIRECT
+var<storage, read> mycoVsmPageTable : array<vec2u>;
+var<storage, read> mycoVsmMaps : array<vec4f>;
+var<storage, read> mycoVsmLists : array<u32>;
+var<storage, read> mycoVsmItems : array<vec2u>;
+var mycoVsmStaticPool: texture_depth_2d;
+var mycoVsmCompositePool: texture_depth_2d;
+var<storage, read> mycoVsmLights : array<vec4f>;
+
+fn vsmLevelTexel(level: i32) -> f32 {
+  return exp2(f32(level - 13));
+}
+fn vsmLevelPageWidth(level: i32) -> f32 {
+  return exp2(f32(level - 6));
+}
+fn vsmLevelOrigin(coord: f32, level: i32) -> i32 {
+  return i32(floor(coord / vsmLevelPageWidth(level) + 0.5));
+}
+fn vsmSlotOf(page: i32) -> i32 {
+  return page & 127;
+}
+fn vsmSlotPage(slot: i32, origin: i32) -> i32 {
+  var lo: i32 = origin - 64;
+  return lo + ((slot - vsmSlotOf(lo)) & 127);
+}
+fn vsmInWindow(page: i32, origin: i32) -> bool {
+  return page >= origin - 64 && page < origin + 64;
+}
+fn vsmSunEntry(x: i32, y: i32) -> i32 {
+  return vsmSlotOf(y) * 128 + vsmSlotOf(x);
+}
+fn vsmPageFirst(lo: f32, width: f32, origin: i32) -> i32 {
+  return max(i32(floor(lo / width)), origin - 64);
+}
+fn vsmPageLast(hi: f32, width: f32, origin: i32) -> i32 {
+  return min(i32(floor(hi / width)), origin + 63);
+}
+fn vsmSunLevel(footprint: f32, firstLevel: i32, lastLevel: i32, bias: f32) -> i32 {
+  if (footprint <= 0.0) {
+    return firstLevel;
+  }
+  var level: f32 = floor(log2(footprint) + 13.0 + bias);
+  return i32(clamp(level, f32(firstLevel), f32(lastLevel)));
+}
+fn vsmMipPages(mip: i32) -> i32 {
+  return 128 >> u32(mip);
+}
+fn vsmMipStart(mip: i32) -> i32 {
+  return (65536 - (1 << u32(2 * (8 - mip)))) / 3;
+}
+fn vsmLocalEntry(mip: i32, x: i32, y: i32) -> i32 {
+  return vsmMipStart(mip) + y * vsmMipPages(mip) + x;
+}
+fn vsmEntryMip(entry: i32) -> i32 {
+  var mip: i32 = 0;
+  for (var m: i32 = 1; m < 8; m++) {
+    if (entry >= vsmMipStart(m)) {
+      mip = m;
+    }
+  }
+  return mip;
+}
+fn vsmLocalMip(footprint: f32, w: f32, texel: f32, bias: f32) -> i32 {
+  var t0: f32 = texel * w;
+  if (footprint <= 0.0 || t0 <= 0.0) {
+    return 0;
+  }
+  return i32(clamp(floor(log2(footprint / t0) + bias), 0.0, 7.0));
+}
+fn vsmNdcPage(ndc: f32, pages: i32) -> i32 {
+  return i32(clamp(floor((ndc * 0.5 + 0.5) * f32(pages)), 0.0, f32(pages - 1)));
+}
+fn vsmCubeFace(d: vec3f) -> i32 {
+  var a: vec3f = abs(d);
+  if (a.x >= a.y && a.x >= a.z) {
+    return select(1, 0, d.x >= 0.0);
+  }
+  if (a.y >= a.z) {
+    return select(2, 3, d.y >= 0.0);
+  }
+  return select(5, 4, d.z >= 0.0);
+}
+fn vsmClipPoint(c0: vec4f, c1: vec4f, c2: vec4f, c3: vec4f, lo: vec3f, hi: vec3f, corner: i32) -> vec4f {
+  var p: vec3f = vec3f(select(lo.x, hi.x, (corner & 1) != 0), select(lo.y, hi.y, (corner & 2) != 0), select(lo.z, hi.z, (corner & 4) != 0));
+  return c0 * p.x + c1 * p.y + c2 * p.z + c3;
+}
+fn vsmClipGrow(r: vec4f, p: vec4f) -> vec4f {
+  var x: f32 = p.x / p.w;
+  var y: f32 = p.y / p.w;
+  return vec4f(min(r.x, x), min(r.y, y), max(r.z, x), max(r.w, y));
+}
+fn vsmLocalBounds(c0: vec4f, c1: vec4f, c2: vec4f, c3: vec4f, lo: vec3f, hi: vec3f) -> vec4f {
+  var r: vec4f = vec4f(1.0e30, 1.0e30, -1.0e30, -1.0e30);
+  var inRange: bool = false;
+  for (var c: i32 = 0; c < 8; c++) {
+    var p: vec4f = vsmClipPoint(c0, c1, c2, c3, lo, hi, c);
+    var front: bool = p.w > 1.0e-4;
+    if (front) {
+      r = vsmClipGrow(r, p);
+    }
+    if (p.z <= p.w) {
+      inRange = true;
+    }
+    for (var b: i32 = 1; b < 8; b = b * 2) {
+      if ((c & b) == 0) {
+        var q: vec4f = vsmClipPoint(c0, c1, c2, c3, lo, hi, c + b);
+        if (front != (q.w > 1.0e-4)) {
+          r = vsmClipGrow(r, mix(p, q, (1.0e-4 - p.w) / (q.w - p.w)));
+        }
+      }
+    }
+  }
+  r = vec4f(max(r.x, -1.0), max(r.y, -1.0), min(r.z, 1.0), min(r.w, 1.0));
+  if (!inRange || r.x > r.z || r.y > r.w) {
+    return vec4f(1.0, 1.0, -1.0, -1.0);
+  }
+  return r;
+}
+fn vsmRankOf(rankBase: i32, mip: i32) -> i32 {
+  return min(rankBase + mip, 31);
+}
+fn vsmAgeBucket(age: i32, evictFrames: i32) -> i32 {
+  if (age < evictFrames) {
+    return -1;
+  }
+  var doublings: i32 = i32(floor(log2(f32(age) / f32(evictFrames))));
+  return 7 - min(doublings, 7);
+}
+
+
+fn vsmLocalMap(firstMap: i32, kind: i32, d: vec3f) -> i32 {
+  return select(firstMap, firstMap + vsmCubeFace(d), kind == 2);
+}
+fn vsmLocalTexel(texel: f32, w: f32, mip: i32) -> f32 {
+  return texel * w * exp2(f32(mip));
+}
+fn vsmLocalReaches(firstMap: u32, d: vec3f, range: f32) -> bool {
+  return firstMap != 4294967295u && dot(d, d) <= range * range;
+}
+fn vsmLocalPageTexel(ndc: vec2f, mip: i32, x: i32, y: i32) -> vec2f {
+  var uv: vec2f = (ndc * 0.5 + 0.5) * f32(vsmMipPages(mip)) - vec2f(f32(x), f32(y));
+  return vec2f(uv.x, 1.0 - uv.y) * 128.0;
+}
+fn vsmBilinear(lit: vec4f, f: vec2f) -> f32 {
+  return mix(mix(lit.x, lit.y, f.x), mix(lit.z, lit.w, f.x), f.y);
+}
+
+
+fn mycoVsmPoolDepth(composite: bool, at: vec2i) -> f32 {
+  if (composite) { return textureLoad(mycoVsmCompositePool, at, 0); }
+  return textureLoad(mycoVsmStaticPool, at, 0);
+}
+
+/** The first sun level (the map table's first row). */
+fn mycoVsmFirstLevel() -> i32 {
+  return i32(bitcast<u32>(mycoVsmMaps[4u].y));
+}
+
+/** Sun level `k`'s 2 × 2 compare at `world` (moved along unit normal `n` by the biases), or −1 where it has no valid page there. */
+fn mycoVsmSunAt(world: vec3f, n: vec3f, k: i32, first: i32, p0: vec4f, p1: vec4f) -> f32 {
+  let row = u32(k - first) * 8u;
+  let toLight = mat4x4f(mycoVsmMaps[row], mycoVsmMaps[row + 1u], mycoVsmMaps[row + 2u], mycoVsmMaps[row + 3u]);
+  let origin = bitcast<vec4i>(mycoVsmMaps[row + 5u]);
+  let texel = vsmLevelTexel(k);
+  let p = toLight * vec4f(world + n * (p0.w * texel + p1.x), 1.0);
+  let width = vsmLevelPageWidth(k);
+  let x = i32(floor(p.x / width));
+  let y = i32(floor(p.y / width));
+  if (!vsmInWindow(x, origin.x) || !vsmInWindow(y, origin.y)) { return -1.0; }
+  let ints = bitcast<vec4u>(mycoVsmMaps[row + 4u]);
+  let entry = ints.z + u32(vsmSunEntry(x, y));
+  let word = mycoVsmPageTable[entry].x;
+  if ((word & 0x30000u) != 0x30000u) { return -1.0; }
+  let c = mycoVsmPageTable[entry].y;
+  let composite = c != 0xffffu && c < mycoVsmLists[32u] && mycoVsmItems[mycoVsmLists[38u] + c].x == entry;
+  var page = word & 0xffffu;
+  var columns = u32(p1.z);
+  if (composite) {
+    page = c;
+    columns = u32(p1.w);
+  }
+  let pageOrigin = vec2i(vec2u(page % columns, page / columns) * 128u);
+  let uv = p.xy / width - vec2f(f32(x), f32(y));
+  let t = vec2f(uv.x, 1.0 - uv.y) * 128.0 - 0.5;
+  let base = vec2i(floor(t));
+  let f = t - floor(t);
+  let depthRange = mycoVsmMaps[row + 7u].xy;
+  let range = depthRange.y - depthRange.x;
+  let d = (p.z - depthRange.x) / range - texel / range;
+  let lo = vec2i(0);
+  let hi = vec2i(127);
+  let s00 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base, lo, hi)));
+  let s10 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(1, 0), lo, hi)));
+  let s01 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(0, 1), lo, hi)));
+  let s11 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(1, 1), lo, hi)));
+  return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+}
+
+fn mycoVsmSun(world: vec3f, normal: vec3f, distance: f32, p0: vec4f, p1: vec4f) -> f32 {
+  let levels = i32(p1.y);
+  if (levels <= 0) { return 1.0; }
+  let first = mycoVsmFirstLevel();
+  let last = first + levels - 1;
+  var n = vec3f(0.0);
+  if (dot(normal, normal) > 0.0) { n = normalize(normal); }
+  var k = vsmSunLevel(distance * p0.x + p0.y, first, last, p0.z);
+  loop {
+    if (k > last) { return 1.0; }
+    let v = mycoVsmSunAt(world, n, k, first, p0, p1);
+    if (v >= 0.0) { return v; }
+    k += 1;
+  }
+  return 1.0;
+}
+
+/**
+ * `mycoVsmSun` for a reader whose own level may have no page for long (volumetric fog's froxels behind a surface, which
+ * mark nothing): the footprint's level, the one above it, then from `coarse` (the level marking keeps resident) on,
+ * so a miss costs three levels' reads at most within `shadowDistance`, not every level's between. No normal.
+ */
+fn mycoVsmSunOrCoarse(world: vec3f, footprint: f32, coarse: i32, p0: vec4f, p1: vec4f) -> f32 {
+  let levels = i32(p1.y);
+  if (levels <= 0) { return 1.0; }
+  let first = mycoVsmFirstLevel();
+  let last = first + levels - 1;
+  var k = vsmSunLevel(footprint * p0.x + p0.y, first, last, p0.z);
+  let direct = k + 1;
+  loop {
+    if (k > last) { return 1.0; }
+    let v = mycoVsmSunAt(world, vec3f(0.0), k, first, p0, p1);
+    if (v >= 0.0) { return v; }
+    k = select(k + 1, max(k + 1, coarse), k >= direct);
+  }
+  return 1.0;
+}
+
+fn mycoVsmSunDepths(world: vec3f, distance: f32, p0: vec4f, p1: vec4f) -> vec3f {
+  let levels = i32(p1.y);
+  if (levels <= 0) { return vec3f(0.0, 0.0, -1.0); }
+  let first = i32(bitcast<u32>(mycoVsmMaps[4u].y));
+  let last = first + levels - 1;
+  var k = vsmSunLevel(distance * p0.x + p0.y, first, last, p0.z);
+  loop {
+    if (k > last) { return vec3f(0.0, 0.0, -1.0); }
+    let row = u32(k - first) * 8u;
+    let toLight = mat4x4f(mycoVsmMaps[row], mycoVsmMaps[row + 1u], mycoVsmMaps[row + 2u], mycoVsmMaps[row + 3u]);
+    let ints = bitcast<vec4u>(mycoVsmMaps[row + 4u]);
+    let origin = bitcast<vec4i>(mycoVsmMaps[row + 5u]);
+    let depthRange = mycoVsmMaps[row + 7u].xy;
+    let p = toLight * vec4f(world, 1.0);
+    let width = vsmLevelPageWidth(k);
+    let x = i32(floor(p.x / width));
+    let y = i32(floor(p.y / width));
+    if (vsmInWindow(x, origin.x) && vsmInWindow(y, origin.y)) {
+      let entry = ints.z + u32(vsmSunEntry(x, y));
+      let word = mycoVsmPageTable[entry].x;
+      if ((word & 0x30000u) == 0x30000u) {
+        let c = mycoVsmPageTable[entry].y;
+        let composite = c != 0xffffu && c < mycoVsmLists[32u] && mycoVsmItems[mycoVsmLists[38u] + c].x == entry;
+        var page = word & 0xffffu;
+        var columns = u32(p1.z);
+        if (composite) {
+          page = c;
+          columns = u32(p1.w);
+        }
+        let pageOrigin = vec2i(vec2u(page % columns, page / columns) * 128u);
+        let uv = p.xy / width - vec2f(f32(x), f32(y));
+        let t = vec2f(uv.x, 1.0 - uv.y) * 128.0;
+        let at = clamp(vec2i(floor(t)), vec2i(0), vec2i(127));
+        let range = depthRange.y - depthRange.x;
+        return vec3f((p.z - depthRange.x) / range, mycoVsmPoolDepth(composite, pageOrigin + at), range);
+      }
+    }
+    k += 1;
+  }
+  return vec3f(0.0, 0.0, -1.0);
+}
+
+fn mycoVsmToClip(m: u32) -> mat4x4f {
+  let row = m * 8u;
+  return mat4x4f(mycoVsmMaps[row], mycoVsmMaps[row + 1u], mycoVsmMaps[row + 2u], mycoVsmMaps[row + 3u]);
+}
+
+/** Local map m's page at `mip` under clip-space point `clip`: the 2 × 2 compare, or −1 where it has no valid page. */
+fn mycoVsmLocalPage(m: u32, mip: i32, clip: vec4f, columns: vec2f) -> f32 {
+  if (clip.w <= 0.0) { return -1.0; }
+  let ndc = clip.xy / clip.w;
+  if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) { return -1.0; }
+  let pages = vsmMipPages(mip);
+  let x = vsmNdcPage(ndc.x, pages);
+  let y = vsmNdcPage(ndc.y, pages);
+  let table = bitcast<u32>(mycoVsmMaps[m * 8u + 4u].z);
+  let entry = table + u32(vsmLocalEntry(mip, x, y));
+  let word = mycoVsmPageTable[entry].x;
+  if ((word & 0x30000u) != 0x30000u) { return -1.0; }
+  let c = mycoVsmPageTable[entry].y;
+  let composite = c != 0xffffu && c < mycoVsmLists[32u] && mycoVsmItems[mycoVsmLists[38u] + c].x == entry;
+  var page = word & 0xffffu;
+  var cols = u32(columns.x);
+  if (composite) {
+    page = c;
+    cols = u32(columns.y);
+  }
+  let pageOrigin = vec2i(vec2u(page % cols, page / cols) * 128u);
+  let t = vsmLocalPageTexel(ndc, mip, x, y) - 0.5;
+  let base = vec2i(floor(t));
+  let d = clip.z / clip.w;
+  let lo = vec2i(0);
+  let hi = vec2i(127);
+  let s00 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base, lo, hi)));
+  let s10 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(1, 0), lo, hi)));
+  let s01 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(0, 1), lo, hi)));
+  let s11 = select(0.0, 1.0, d <= mycoVsmPoolDepth(composite, pageOrigin + clamp(base + vec2i(1, 1), lo, hi)));
+  return vsmBilinear(vec4f(s00, s10, s01, s11), t - floor(t));
+}
+
+/** Local map m's depth at `mip` under clip-space point `clip`, at the nearest texel: −1 where it has no valid page. */
+fn mycoVsmLocalDepth(m: u32, mip: i32, clip: vec4f, columns: vec2f) -> f32 {
+  if (clip.w <= 0.0) { return -1.0; }
+  let ndc = clip.xy / clip.w;
+  if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) { return -1.0; }
+  let pages = vsmMipPages(mip);
+  let x = vsmNdcPage(ndc.x, pages);
+  let y = vsmNdcPage(ndc.y, pages);
+  let table = bitcast<u32>(mycoVsmMaps[m * 8u + 4u].z);
+  let entry = table + u32(vsmLocalEntry(mip, x, y));
+  let word = mycoVsmPageTable[entry].x;
+  if ((word & 0x30000u) != 0x30000u) { return -1.0; }
+  let c = mycoVsmPageTable[entry].y;
+  let composite = c != 0xffffu && c < mycoVsmLists[32u] && mycoVsmItems[mycoVsmLists[38u] + c].x == entry;
+  var page = word & 0xffffu;
+  var cols = u32(columns.x);
+  if (composite) {
+    page = c;
+    cols = u32(columns.y);
+  }
+  let pageOrigin = vec2i(vec2u(page % cols, page / cols) * 128u);
+  let at = clamp(vec2i(floor(vsmLocalPageTexel(ndc, mip, x, y))), vec2i(0), vec2i(127));
+  return mycoVsmPoolDepth(composite, pageOrigin + at);
+}
+
+fn mycoVsmLocalDepths(record: u32, world: vec3f, footprint: f32, localBias: f32, columns: vec2f) -> vec4f {
+  let none = vec4f(0.0, 0.0, 0.0, -1.0);
+  let at = record * 4u;
+  let sphere = mycoVsmLights[at];
+  let ints = bitcast<vec4u>(mycoVsmLights[at + 2u]);
+  let firstMap = ints.z;
+  let kind = i32(ints.w);
+  if (!vsmLocalReaches(firstMap, world - sphere.xyz, sphere.w)) { return none; }
+  let m = u32(vsmLocalMap(i32(firstMap), kind, world - sphere.xyz));
+  let toClip = mycoVsmToClip(m);
+  let clip = toClip * vec4f(world, 1.0);
+  if (clip.w <= 0.0) { return none; }
+  let source = toClip * vec4f(sphere.xyz, 1.0);
+  let texel0 = mycoVsmMaps[m * 8u + 6u].x;
+  for (var k = vsmLocalMip(footprint, clip.w, texel0, localBias); k < 8; k++) {
+    let d = mycoVsmLocalDepth(m, k, clip, columns);
+    if (d >= 0.0) { return vec4f(source.z / clip.w, source.w / clip.w, clip.z / clip.w, d); }
+  }
+  return none;
+}
+
+fn mycoVsmLocalLight(record: u32, world: vec3f, normal: vec3f, footprint: f32, localBias: f32, normalBias: f32, columns: vec2f) -> f32 {
+  let at = record * 4u;
+  let sphere = mycoVsmLights[at];
+  let ints = bitcast<vec4u>(mycoVsmLights[at + 2u]);
+  let firstMap = ints.z;
+  let kind = i32(ints.w);
+  let lightBias = mycoVsmLights[at + 3u].y;
+  if (!vsmLocalReaches(firstMap, world - sphere.xyz, sphere.w)) { return 1.0; }
+  var n = vec3f(0.0);
+  if (dot(normal, normal) > 0.0) { n = normalize(normal); }
+  let m0 = u32(vsmLocalMap(i32(firstMap), kind, world - sphere.xyz));
+  let w0 = (mycoVsmToClip(m0) * vec4f(world, 1.0)).w;
+  if (w0 <= 0.0) { return 1.0; }
+  let texel0 = mycoVsmMaps[m0 * 8u + 6u].x;
+  for (var k = vsmLocalMip(footprint, w0, texel0, localBias); k < 8; k++) {
+    let texel = vsmLocalTexel(texel0, w0, k);
+    let biased = world + n * (normalBias * texel + lightBias);
+    let toLight = sphere.xyz - biased;
+    let distance = length(toLight);
+    if (distance <= texel) { return 1.0; }
+    let m = u32(vsmLocalMap(i32(firstMap), kind, biased - sphere.xyz));
+    let v = mycoVsmLocalPage(m, k, mycoVsmToClip(m) * vec4f(biased + toLight * (texel / distance), 1.0), columns);
+    if (v >= 0.0) { return v; }
+  }
+  return 1.0;
+}
+#endif
+
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_LIGHTS"
+#ifdef MYCO_CONTACT_SHADOWS
+let mycoContactDims = vec2f(textureDimensions(mycoContactMask));
+let mycoContact = textureLoad(mycoContactMask, vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), mycoContactDims - 1.0)), 0);
+#endif
+#if defined(MYCO_VSM) || defined(MYCO_VSM_DIRECT)
+var mycoVsmFactor = 1.0;
+#ifdef MYCO_VSM
+var mycoVsmLocal = vec2u(0xffffffffu);
+if (uniforms.mycoVsm.y > 0.5) {
+  let mycoVsmDims = vec2f(textureDimensions(mycoVsmMask));
+  let mycoVsmTexel = vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), mycoVsmDims - 1.0));
+  mycoVsmFactor = textureLoad(mycoVsmMask, mycoVsmTexel, 0).r;
+  mycoVsmLocal = textureLoad(mycoVsmLocalMask, mycoVsmTexel, 0).rg;
+}
+#endif
+#ifdef MYCO_VSM_DIRECT
+let mycoVsmFootprint = distance(scene.vEyePosition.xyz, fragmentInputs.vPositionW) * uniforms.mycoVsmView.x + uniforms.mycoVsmView.y;
+if (uniforms.mycoVsm.y < 0.5 && uniforms.mycoVsm.x >= 0.0) {
+  mycoVsmFactor = mycoVsmSun(fragmentInputs.vPositionW, geometricNormalW, distance(scene.vEyePosition.xyz, fragmentInputs.vPositionW), uniforms.mycoVsmView, uniforms.mycoVsmPools);
+}
+#endif
+#endif
+
+--- end
+--- "!aggShadow\\s*\\+=\\s*shadow\\s*;([\\s\\S]*?#ifdef\\s+SHADOWCSMDEBUG(\\d+))"
+#if defined(MYCO_SSS_THICK) && defined(SS_TRANSLUCENCY) && !defined(SS_TRANSLUCENCY_LEGACY)
+{
+var mycoThickMap: f32 = -1.0;
+#ifdef SHADOW$2
+#if defined(SHADOWCSM$2)
+#if defined(SHADOWPCF$2) || defined(SHADOWPCSS$2)
+if (index$2 >= 0 && index$2 < SHADOWCSMNUM_CASCADES$2) {
+let mycoThickClip = vPositionFromLight$2[index$2];
+let mycoThickSize = vec2f(textureDimensions(shadowTexture$2));
+let mycoThickUv = clamp(0.5 * mycoThickClip.xy / mycoThickClip.w + vec2f(0.5), vec2f(0.0), vec2f(1.0));
+let mycoThickDepth = textureLoad(shadowTexture$2, vec2i(min(mycoThickUv * mycoThickSize, mycoThickSize - 1.0)), index$2, 0);
+let mycoThickM = uniforms.lightMatrix$2[index$2];
+let mycoThickGrad = dot(vec3f(mycoThickM[0].z, mycoThickM[1].z, mycoThickM[2].z), normalize(light$2.vLightData.xyz));
+if (abs(mycoThickGrad) > 0.0) {
+mycoThickMap = mycoThickOrtho(mycoThickClip.z / mycoThickClip.w, mycoThickDepth, 1.0 / mycoThickGrad);
+}
+}
+#endif
+#elif defined(SHADOWCUBE$2)
+#if !defined(SHADOWESM$2) && !defined(SHADOWCLOSEESM$2)
+{
+var mycoThickDir = fragmentInputs.vPositionW - light$2.vLightData.xyz;
+let mycoThickAway = length(mycoThickDir);
+mycoThickDir = normalize(mycoThickDir);
+mycoThickDir.y = -mycoThickDir.y;
+#ifndef SHADOWFLOAT
+let mycoThickValue = unpack(textureSampleLevel(shadowTexture$2, shadowTexture$2Sampler, mycoThickDir, 0.0));
+#else
+let mycoThickValue = textureSampleLevel(shadowTexture$2, shadowTexture$2Sampler, mycoThickDir, 0.0).x;
+#endif
+mycoThickMap = mycoThickDistance(mycoThickAway, mycoThickValue, light$2.depthValues);
+}
+#endif
+#elif defined(SHADOWPCF$2) || defined(SHADOWPCSS$2)
+{
+let mycoThickClip = fragmentInputs.vPositionFromLight$2;
+let mycoThickUv = 0.5 * mycoThickClip.xy / mycoThickClip.w + vec2f(0.5);
+if (mycoThickClip.w > 0.0 && all(mycoThickUv >= vec2f(0.0)) && all(mycoThickUv <= vec2f(1.0))) {
+let mycoThickSize = vec2f(textureDimensions(shadowTexture$2));
+let mycoThickDepth = textureLoad(shadowTexture$2, vec2i(min(mycoThickUv * mycoThickSize, mycoThickSize - 1.0)), 0);
+#ifdef DIRLIGHT$2
+let mycoThickGrad = dot(vec3f(uniforms.lightMatrix$2[0].z, uniforms.lightMatrix$2[1].z, uniforms.lightMatrix$2[2].z), normalize(light$2.vLightData.xyz));
+if (abs(mycoThickGrad) > 0.0) {
+mycoThickMap = mycoThickOrtho(mycoThickClip.z / mycoThickClip.w, mycoThickDepth, 1.0 / mycoThickGrad);
+}
+#else
+mycoThickMap = mycoThickPerspective(uniforms.lightMatrix$2 * vec4f(light$2.vLightData.xyz, 1.0), mycoThickClip, mycoThickDepth, distance(fragmentInputs.vPositionW, light$2.vLightData.xyz));
+#endif
+}
+}
+#endif
+#endif
+#ifdef MYCO_VSM_DIRECT
+if (abs(f32($2) - uniforms.mycoVsm.x) < 0.5) {
+let mycoThickVsm = mycoVsmSunDepths(fragmentInputs.vPositionW, distance(scene.vEyePosition.xyz, fragmentInputs.vPositionW), uniforms.mycoVsmView, uniforms.mycoVsmPools);
+if (mycoThickVsm.z > 0.0) {
+mycoThickMap = mycoThickOrtho(mycoThickVsm.x, mycoThickVsm.y, mycoThickVsm.z);
+}
+}
+if ($2 < 8) {
+let mycoThickRecord = select(uniforms.mycoThickRecords1[$2 % 4], uniforms.mycoThickRecords0[$2 % 4], $2 < 4);
+if (mycoThickRecord >= 0.0) {
+let mycoThickLocal = mycoVsmLocalDepths(u32(mycoThickRecord), fragmentInputs.vPositionW, mycoVsmFootprint, uniforms.mycoVsm.z, uniforms.mycoVsmPools.zw);
+if (mycoThickLocal.w >= 0.0) {
+mycoThickMap = mycoThickPerspective(vec4f(0.0, 0.0, mycoThickLocal.x, mycoThickLocal.y), vec4f(0.0, 0.0, mycoThickLocal.z, 1.0), mycoThickLocal.w, distance(fragmentInputs.vPositionW, light$2.vLightData.xyz));
+}
+}
+}
+#endif
+let mycoThickness = mycoThickChoose(mycoThickMap, uniforms.vThicknessParam.x);
+if (mycoThickness >= 0.0) {
+var mycoThickT = transmittanceBRDF_Burley(uniforms.vTranslucencyColor.rgb, uniforms.vDiffusionDistance, mycoThickness) * subSurfaceOut.translucencyIntensity;
+#ifdef MYCO_CLOUD_SHADOW
+if (abs(f32($2) - uniforms.mycoCloudMap.w) < 0.5) { mycoThickT *= mycoCloudLit; }
+#endif
+diffuseTransmissionBase += computeDiffuseTransmittedLighting(preInfo, diffuse$2.rgb, mycoThickT);
+info.diffuseTransmission = vec3f(0.0);
+}
+}
+#endif
+#ifdef MYCO_COOKIES
+if (uniforms.mycoCookies[$2 * 5 + 1].w > 0.5) {
+#ifdef AREALIGHT$2
+let mycoCkT1 = textureSampleLevel(areaLightsLTC1Sampler, areaLightsLTC1SamplerSampler, LTCUv(normalW, viewDirectionW, roughness), 0.0);
+info.diffuse *= mycoAreaCookie(vLightData$2.xyz - fragmentInputs.vPositionW, vLightWidth$2.xyz, vLightHeight$2.xyz, normalW, viewDirectionW, mycoCkT1, 0.0, uniforms.mycoCookies[$2 * 5 + 0], uniforms.mycoCookies[$2 * 5 + 2], uniforms.mycoCookies[$2 * 5 + 3]);
+#ifdef SPECULARTERM
+info.specular *= mycoAreaCookie(vLightData$2.xyz - fragmentInputs.vPositionW, vLightWidth$2.xyz, vLightHeight$2.xyz, normalW, viewDirectionW, mycoCkT1, 1.0, uniforms.mycoCookies[$2 * 5 + 0], uniforms.mycoCookies[$2 * 5 + 2], uniforms.mycoCookies[$2 * 5 + 3]);
+#endif
+#else
+let mycoCk = mycoCookie(uniforms.mycoCookies[$2 * 5 + 0], uniforms.mycoCookies[$2 * 5 + 1], uniforms.mycoCookies[$2 * 5 + 2], uniforms.mycoCookies[$2 * 5 + 3], uniforms.mycoCookies[$2 * 5 + 4], fragmentInputs.vPositionW, mycoCookieDpx, mycoCookieDpy);
+info.diffuse *= mycoCk;
+#ifdef SPECULARTERM
+info.specular *= mycoCk;
+#endif
+#ifdef CLEARCOAT
+info.clearCoat = vec4f(info.clearCoat.rgb * mycoCk, info.clearCoat.a);
+#endif
+#ifdef SHEEN
+info.sheen = vec4f(info.sheen.rgb * mycoCk, info.sheen.a);
+#endif
+#ifdef SS_TRANSLUCENCY
+info.diffuseTransmission *= mycoCk;
+#endif
+#endif
+}
+#endif
+#if defined(MYCO_VSM) || defined(MYCO_VSM_DIRECT)
+if (abs(f32($2) - uniforms.mycoVsm.x) < 0.5) { shadow *= mycoVsmFactor; }
+#ifdef MYCO_VSM
+if ($2 < 8 && uniforms.mycoVsm.y > 0.5) {
+  let mycoVsmSlot = select(uniforms.mycoVsmSlots1[$2 % 4], uniforms.mycoVsmSlots0[$2 % 4], $2 < 4);
+  if (mycoVsmSlot >= 0.0) {
+    let mycoVsmS = u32(mycoVsmSlot);
+    shadow *= vsmLocalUnpack(select(mycoVsmLocal.y, mycoVsmLocal.x, mycoVsmS < 8u), mycoVsmS);
+  }
+}
+#endif
+#ifdef MYCO_VSM_DIRECT
+if ($2 < 8 && uniforms.mycoVsm.y < 0.5) {
+  let mycoVsmRecord = select(uniforms.mycoVsmSlots1[$2 % 4], uniforms.mycoVsmSlots0[$2 % 4], $2 < 4);
+  if (mycoVsmRecord >= 0.0) {
+    shadow *= mycoVsmLocalLight(u32(mycoVsmRecord), fragmentInputs.vPositionW, geometricNormalW, mycoVsmFootprint, uniforms.mycoVsm.z, uniforms.mycoVsmView.w, uniforms.mycoVsmPools.zw);
+  }
+}
+#endif
+#endif
+#ifdef MYCO_CONTACT_SHADOWS
+shadow *= mycoContactFactor(f32($2), mycoContact, uniforms.mycoContactLights);
+#endif
+#ifdef MYCO_CLOUD_SHADOW
+if (abs(f32($2) - uniforms.mycoCloudMap.w) < 0.5) { shadow *= mycoCloudLit; }
+#endif
+#if defined(MYCO_MANY_LIGHTS_FROXEL) && defined(CLUSTLIGHT$2)
+shadow *= mycoManyRatio;
+#endif
+#if defined(MYCO_MANY_LIGHTS_RATIO) && defined(CLUSTLIGHT$2)
+shadow *= mycoManyRatio;
+#endif
+#if defined(MYCO_MANY_LIGHTS_RATIO) && defined(AREALIGHT$2) && defined(MYCO_MANY_LIGHTS_AREAS)
+shadow *= mycoManyRatio;
+#endif
+#if defined(MYCO_ML_FED$2) && !defined(MYCO_MANY_LIGHTS)
+shadow *= mycoManyRatio;
+#endif
+aggShadow+=shadow;$1
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoContactLights",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoVsm",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoVsmView",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoVsmPools",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoVsmSlots0",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoVsmSlots1",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+["mycoContactMask"]

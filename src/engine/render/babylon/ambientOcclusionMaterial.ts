@@ -28,7 +28,6 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
@@ -37,8 +36,8 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { ambientOcclusionMask } from "./sceneDepthRegistry";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections } from "./pbrInjection";
 import { drawTakesPart } from "./queues";
+import type { SlotContribution } from "../feature/slots";
 
 interface AOState {
   on: boolean;
@@ -137,14 +136,6 @@ export class MycoAmbientOcclusionPlugin extends MycoMaterialPlugin {
     return (defines as unknown as Record<string, unknown>).MYCO_SSAO ? 1 : 0;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(TEX);
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return { ubo: [{ name: "mycoSSAOInfo", size: 4, type: "vec4" }], fragment: "" };
-  }
-
   /** Every draw: the camera's occlusion when the draw is into the camera's full-size target, else a white texel. */
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void {
     if (!(subMesh?.materialDefines as AODefines | null)?.MYCO_SSAO) return;
@@ -165,12 +156,15 @@ export class MycoAmbientOcclusionPlugin extends MycoMaterialPlugin {
     ubo.setTexture(TEX, fits ? mask.texture : placeholder(scene, stateOf(scene)));
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+  override slotContribution(): SlotContribution {
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS : GLSL_DEFINITIONS,
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { finalDiffuse: wgsl ? WGSL_APPLY : GLSL_APPLY }),
+      owner: this.name,
+      uniforms: [{ name: "mycoSSAOInfo", type: "vec4f" }],
+      textures: [{ name: TEX, dim: "2d" }],
+      slots: [
+        { slot: "fragment.definitions", wgsl: WGSL_DEFINITIONS, glsl: GLSL_DEFINITIONS },
+        { slot: "finalDiffuse", wgsl: WGSL_APPLY, glsl: GLSL_APPLY, reads: ["normal_w", "view_dir", "reflectivity", "roughness", "frag_coord", "env_irradiance", "env_radiance"] },
+      ],
     };
   }
 }

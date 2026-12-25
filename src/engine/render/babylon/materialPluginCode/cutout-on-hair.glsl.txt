@@ -1,0 +1,27 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+
+--- end
+--- "CUSTOM_FRAGMENT_MAIN_BEGIN"
+
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR"
+
+--- end
+--- "!(\\balpha\\s*<\\s*)ALPHATESTVALUE\\b"
+
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoCutoutParams",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+[]
