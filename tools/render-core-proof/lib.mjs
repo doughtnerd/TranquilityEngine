@@ -190,6 +190,7 @@ const NULL_REASONS = {
   "picture.views[].why": "every load compared the view under arms ab: nothing to explain",
   "picture.views[].coreVsTs": "a load lost a capture of the view (its `why` says which)",
   "picture.views[].baseline": "a load lost a capture of the view (its `why` says which)",
+  "picture.views[].baselineMax": "a load lost a capture of the view (its `why` says which)",
 };
 const NO_VALUE = "no sampled frame carried a value";
 /** The reason of a spread's standard deviation when the result has one run: one value has no spread. */
@@ -215,7 +216,7 @@ export function buildResult(ctx, runs) {
   });
   const result = {
     schema: "render-core-proof-result",
-    version: 3,
+    version: 4,
     generated: ctx.generated,
     label: ctx.label,
     station: "core",

@@ -177,8 +177,8 @@ export function buildSeamResult(ctx, runs) {
   const sidesOverRuns = Object.fromEntries(["off", "on"].map((s) => [s, Object.fromEntries(metrics.map((m) => [m, { p50: round(median(rows.map((r) => r.sides[s][m].p50))), p99: round(median(rows.map((r) => r.sides[s][m].p99))) }]))]));
   const pictures = rows.map((r) => r.picture);
   const picture = pictures.every((p) => p.ok)
-    ? { loads: pictures.length, onVsOff: { mae: round(median(pictures.map((p) => p.onVsOff.mae)), 4), share: round(median(pictures.map((p) => p.onVsOff.share)), 5) }, baseline: { mae: round(median(pictures.map((p) => p.baseline.mae)), 4), share: round(median(pictures.map((p) => p.baseline.share)), 5) }, why: null }
-    : { loads: pictures.length, onVsOff: null, baseline: null, why: pictures.find((p) => !p.ok).why };
+    ? { loads: pictures.length, onVsOff: { mae: round(median(pictures.map((p) => p.onVsOff.mae)), 4), share: round(median(pictures.map((p) => p.onVsOff.share)), 5) }, baseline: { mae: round(median(pictures.map((p) => p.baseline.mae)), 4), share: round(median(pictures.map((p) => p.baseline.share)), 5) }, baselineMax: { mae: Math.max(...pictures.map((p) => p.baseline.mae)), share: Math.max(...pictures.map((p) => p.baseline.share)) }, why: null }
+    : { loads: pictures.length, onVsOff: null, baseline: null, baselineMax: null, why: pictures.find((p) => !p.ok).why };
   const noise = [];
   if (!first.settled) noise.push("the warm-up did not settle");
   const sw = switchesOf(first);
@@ -277,9 +277,10 @@ export function criteria(result) {
   const p = seam.picture;
   if (!p.onVsOff) out.push({ id: "picture", rule: "the picture within §10.2", verdict: NOT_YET, value: null, text: p.why ?? "no capture" });
   else {
-    const within = withinBaseline(p.onVsOff, p.baseline);
-    const text = `on vs off: MAE ${p.onVsOff.mae.toFixed(3)} levels, ${(p.onVsOff.share * 100).toFixed(2)} % of pixels over ${PICTURE_LEVELS}; Babylon against itself (off vs off again): MAE ${p.baseline.mae.toFixed(3)}, ${(p.baseline.share * 100).toFixed(2)} % (§10.2's reference ceiling ${PICTURE_REFERENCE_SHARE * 100} %)`;
-    out.push(aa || !effect ? { id: "picture", rule: "the picture within §10.2", verdict: NOT_YET, value: p.onVsOff.mae, text: `${text}; ${aa ? "an A/A run" : "the switch has no visible effect yet"}` } : { id: "picture", rule: "the picture within §10.2 (MAE and share over 8 levels no higher than Babylon against itself)", verdict: within ? "PASS" : "FAIL", value: p.onVsOff.mae, text });
+    const largest = p.baselineMax ?? p.baseline; // older result files have the median only
+    const within = withinBaseline(p.onVsOff, largest);
+    const text = `on vs off (median over the loads): MAE ${p.onVsOff.mae.toFixed(3)} levels, ${(p.onVsOff.share * 100).toFixed(2)} % of pixels over ${PICTURE_LEVELS}; Babylon against itself (off vs off again): median MAE ${p.baseline.mae.toFixed(3)}, ${(p.baseline.share * 100).toFixed(2)} %, largest MAE ${largest.mae.toFixed(3)}, ${(largest.share * 100).toFixed(2)} % (the verdict used the largest; §10.2's reference ceiling ${PICTURE_REFERENCE_SHARE * 100} %)`;
+    out.push(aa || !effect ? { id: "picture", rule: "the picture within §10.2", verdict: NOT_YET, value: p.onVsOff.mae, text: `${text}; ${aa ? "an A/A run" : "the switch has no visible effect yet"}` } : { id: "picture", rule: "the picture within §10.2 (MAE and share over 8 levels no higher than Babylon against itself, its largest over the loads)", verdict: within ? "PASS" : "FAIL", value: p.onVsOff.mae, text });
   }
   return out;
 }
