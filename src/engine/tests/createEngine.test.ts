@@ -13,6 +13,7 @@ import { createEngine } from "../render/babylon/createEngine";
 import { surfaceOf } from "../render/webSurface";
 import { sharedDeviceOf } from "../render/babylon/sharedDevice";
 import { renderCoreSwitches } from "../render/core/flags";
+import { Graphics } from "../render/Graphics";
 
 /** Whether anything imported the render core's module (its wasm glue). */
 const core = vi.hoisted(() => ({ loaded: vi.fn() }));
@@ -70,9 +71,11 @@ function gpuCanvas() {
 /**
  * `navigator.gpu` whose adapter makes devices an engine can start on. Each device records the label it was requested
  * with (who asked: Babylon labels its own `BabylonWebGPUDevice…`, the host `MycoSharedDevice`), counts the command
- * encoders made on it (an engine that started on it made some), and can be lost.
+ * encoders made on it (an engine that started on it made some), and can be lost. `refused.next` makes that many of the
+ * next device requests fail.
  */
 function gpuThatStarts() {
+  const refused = { next: 0 };
   const devices: { label: string; encoders: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; lose(): void; device: unknown }[] = [];
   const limits = { maxTextureDimension2D: 8192, maxSampledTexturesPerShaderStage: 16, maxUniformBufferBindingSize: 65536, maxVertexAttributes: 16, maxInterStageShaderVariables: 16, maxUniformBuffersPerShaderStage: 12, maxTextureArrayLayers: 256, maxBindGroups: 4 };
   const adapter = {
@@ -80,6 +83,10 @@ function gpuThatStarts() {
     limits,
     info: {},
     requestDevice: vi.fn(async (descriptor: { label: string }) => {
+      if (refused.next > 0) {
+        refused.next--;
+        throw new Error("device creation failed");
+      }
       let settle!: (info: { reason: string }) => void;
       const lost = new Promise<{ reason: string }>((resolve) => (settle = resolve));
       const encoders = vi.fn(() => anything());
@@ -89,7 +96,7 @@ function gpuThatStarts() {
       return device;
     }),
   };
-  return { gpu: { requestAdapter: async () => adapter, getPreferredCanvasFormat: () => "bgra8unorm" }, devices };
+  return { gpu: { requestAdapter: async () => adapter, getPreferredCanvasFormat: () => "bgra8unorm" }, devices, refused };
 }
 
 describe("the engine factory (ADR 0244)", () => {
@@ -247,6 +254,51 @@ describe("the engine factory (ADR 0244)", () => {
       expect((device.mock.calls[0] as unknown[])[0]).toMatchObject({ label: "MycoSharedDevice" });
       expect(warn.mock.calls.filter((c) => String(c[0]).includes("WebGPU couldn't start"))).toHaveLength(1);
       expect(asked.map((a) => a.kind)).toContain("webgl2");
+    });
+  });
+
+  describe("Graphics.deviceState where Babylon owns the device (ADR 0833, task C13)", () => {
+    /** A World's surface on a device Babylon made itself (every switch off), Babylon's "context lost" warning kept quiet. */
+    async function worldSurface(options = { worldSurface: true }) {
+      const made = gpuThatStarts();
+      vi.stubGlobal("navigator", { ...globalThis.navigator, gpu: made.gpu });
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      vi.spyOn(console, "error").mockImplementation(() => undefined); // Babylon's "context restoration failed"
+      const engine = await createEngine(gpuCanvas(), options);
+      return { ...made, engine };
+    }
+
+    it('reads "lost" when Babylon tells of a loss, then "ready" when it has restored itself on a new device', async () => {
+      const { engine, devices } = await worldSurface();
+      expect(Graphics.deviceState).toBe("ready");
+      const restored = new Promise<void>((resolve) => engine.onContextRestoredObservable.addOnce(() => resolve()));
+      const lost = new Promise<string>((resolve) => engine.onContextLostObservable.addOnce(() => queueMicrotask(() => resolve(Graphics.deviceState))));
+
+      devices[0].lose();
+      expect(await lost).toBe("lost");
+      await restored;
+      expect(Graphics.deviceState).toBe("ready");
+      expect(devices).toHaveLength(2); // Babylon asked for its new device itself
+      engine.dispose();
+    });
+
+    it('reads "unavailable" when Babylon\'s re-initialisation fails, and "ready" again once that surface is gone', async () => {
+      const { engine, devices, refused } = await worldSurface();
+      refused.next = 1;
+
+      devices[0].lose();
+      await vi.waitFor(() => expect(Graphics.deviceState).toBe("unavailable"), { timeout: 2000 });
+      engine.dispose();
+      expect(Graphics.deviceState).toBe("ready");
+    });
+
+    it("is not changed by a preview's or a thumbnail's device", async () => {
+      const { engine, devices } = await worldSurface({ worldSurface: false });
+      const lost = new Promise<void>((resolve) => engine.onContextLostObservable.addOnce(() => resolve()));
+      devices[0].lose();
+      await lost;
+      expect(Graphics.deviceState).toBe("ready");
+      engine.dispose();
     });
   });
 });

@@ -113,6 +113,7 @@ import { takeCoreSeamMs } from "./shadowPasses";
 import type { CascadeSource } from "./coreCascades";
 import { MeshBatches } from "./meshBatches";
 import { sharedDeviceOf, type SeamHost } from "./sharedDevice";
+import { deviceReportOf } from "../deviceState";
 import { TABLE_DRAWABLE, TABLE_MATERIAL, TABLE_MESH, TABLE_SUBMESH } from "../core/abi";
 import { renderCoreSwitches } from "../core/flags";
 import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameStats";
@@ -1228,6 +1229,7 @@ export class BabylonRenderer {
       cameras,
       drawn: [],
       features,
+      device: deviceReportOf(this.engine) ?? undefined, // ADR 0833 point 5: the device's state, failures and last loss
     };
     this.features.diagnose(out, features);
     return out;

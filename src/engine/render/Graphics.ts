@@ -9,6 +9,7 @@ import { Storage } from "../platform/Storage";
 import { detectedTier } from "./autoQuality";
 import { renderCoreSwitches, type RenderCoreSwitches } from "./core/flags";
 import { createFrameStats, type FrameStats, type MutableFrameStats } from "./frameStats";
+import { mainDeviceState } from "./deviceState";
 
 /** The Storage key (namespace "settings") holding the player's chosen tier. */
 export const QUALITY_KEY = "graphics.quality";
@@ -171,6 +172,18 @@ export class Graphics {
    */
   static get frameStats(): FrameStats {
     return frameStats;
+  }
+
+  /**
+   * Whether the game's graphics device is there (ADR 0833): `"ready"`; `"lost"` while the engine gets another (the
+   * browser took it away: a driver update, the GPU process restarted), which usually comes back within seconds and
+   * needs nothing of the game; `"unavailable"` when none came back, and nothing will be drawn until the page reloads:
+   * show your own message (in HTML, since the canvas keeps its last picture), save, and offer a reload. Read it in a
+   * behaviour's `update` or a system, like `quality`; there is no event. It is the game's surface's device, never an
+   * editor preview's, and `"ready"` before anything has drawn.
+   */
+  static get deviceState(): "ready" | "lost" | "unavailable" {
+    return mainDeviceState();
   }
 
   /** @internal The writable frame stats the renderer fills (ADR 0780 §3.3). */

@@ -16,6 +16,7 @@ import type { Camera } from "./components";
 import type { EditorViewport } from "./editorViewport";
 import type { PostEffects, ToneMappingName } from "./postEffects";
 import type { LoadPhase } from "../core/loadProgress";
+import type { DeviceReport } from "./deviceState";
 
 /** @internal How a surface's readiness phases report their units (ADR 0616 §1). */
 export type ReadinessReport = (phase: LoadPhase, done: number, total: number) => void;
@@ -157,6 +158,11 @@ export interface RenderDiagnostics {
   draws?: readonly RenderDraw[];
   /** Each loaded render feature's own part, by feature name (ADR 0154). */
   features: RenderFeatureDiagnostics;
+  /**
+   * The surface's graphics device (ADR 0833 point 5): its state, its failures and the browser's message for its last
+   * loss, which `Graphics.deviceState` leaves out. Absent where the renderer does not follow its device.
+   */
+  device?: DeviceReport;
 }
 
 /**
