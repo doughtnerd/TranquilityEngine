@@ -66,6 +66,7 @@ import { drawableRows, submeshRows } from "../../scene/modelRows";
 import {
   BATCH,
   BATCH_FLAGS,
+  DRAWABLE,
   DRAWABLE_FLAGS,
   MATERIAL,
   MATERIAL_FLAGS,
@@ -131,6 +132,8 @@ export interface EntryRows {
   /** The renderer's visibility slot and entity its rows were last written with. */
   slot: number;
   owner: number;
+  /** The row of its LOD group in the core's table 19 its rows were last written with (0: none); -1: none yet. */
+  group: number;
   /** The occlusion role (`OCCLUSION_ROLE_*`) its rows were last written with; -1: none yet. */
   role: number;
 }
@@ -149,6 +152,11 @@ export interface RowSource {
   levelKey(key: DrawKey, src: ModelMesh, level: number): DrawKey;
   /** The renderer's slot in the visibility service; -1: none. */
   slotOf(e: RowEntry): number;
+  /**
+   * The row of the renderer's LOD group in the core's LOD group table (task B23), which its rows' `lod_group` names: 0
+   * for none (outside any `LODGroup`, or no visibility service), -1 for a group with no row yet (its rows wait).
+   */
+  lodGroup(e: RowEntry): number;
   /** A number that changes when the visibility service numbers its slots anew. */
   membership(): number;
   /**
@@ -445,7 +453,7 @@ export class CoreMeshRows {
     if (this.writer === null) return;
     let s = e.core;
     if (s === null || s.epoch !== this.epoch) {
-      s = e.core = { handles: [], epoch: this.epoch, pending: false, count: 0, keys: [], wanted: [], written: [], sortIds: [], flags: [], st: [], slot: -2, owner: -1, role: -1 };
+      s = e.core = { handles: [], epoch: this.epoch, pending: false, count: 0, keys: [], wanted: [], written: [], sortIds: [], flags: [], st: [], slot: -2, owner: -1, group: -1, role: -1 };
     }
     if (moved) this.placed(e, s.handles);
     if (!s.pending) {
@@ -564,7 +572,7 @@ export class CoreMeshRows {
   /** `each`'s visitor when the slots were numbered anew. */
   private readonly reslot = (e: RowEntry): void => {
     const s = e.core;
-    if (s !== null && s.epoch === this.epoch && this.source.slotOf(e) !== s.slot) this.changed(e, false);
+    if (s !== null && s.epoch === this.epoch && (this.source.slotOf(e) !== s.slot || this.source.lodGroup(e) !== s.group)) this.changed(e, false);
   };
 
   /** Works out what a changed renderer's meshes draw at each level: which sets, so which batches, meshes and materials. */
@@ -622,7 +630,9 @@ export class CoreMeshRows {
     if (r.isActiveAndEnabled) base |= DRAWABLE_FLAGS.VISIBLE;
     if (r.occlusion !== "none") base |= DRAWABLE_FLAGS.OCCLUDABLE;
     const role = occlusionRole(r.occlusion);
-    let done = true;
+    // Its LOD group's row (task B23); -1: the group has no row yet, so the rows wait a frame (`settled` is false).
+    const group = this.source.lodGroup(e);
+    let done = group >= 0;
     for (let i = 0; i < n; i++) {
       const set = s.wanted[i]!;
       if (!this.ready(set)) {
@@ -652,6 +662,14 @@ export class CoreMeshRows {
         if (had) this.dropSet(had);
         s.written[i] = set;
       }
+      // Layout revision 7: `lod_group`, its LOD group's row (group MESH, so the levels are written again to mark it
+      // when only the group changed). A row made reuses a row another drawable had: its group is written whatever it is,
+      // none while its group has no row.
+      if (other || Math.max(group, 0) !== s.group) {
+        if (!other) w.setLevels(handle, set.rows ?? NO_LEVELS, set.casterRows ?? NO_LEVELS, set.mesh.handle & HANDLE_INDEX_MASK);
+        const at = this.host!.meshes.rowOf(handle);
+        if (at !== 0) this.host!.table(DRAWABLE).lodGroup[at] = Math.max(group, 0);
+      }
       const flags = base | set.flags | (e.clusters[i] ? DRAWABLE_FLAGS.CLUSTERED : 0);
       if (other || flags !== s.flags[i] || slot !== s.slot) {
         w.setFlags(handle, flags, set.layerMask, slot < 0 ? NO_VIS_SLOT : slot, s.sortIds[i]!, set.sortOffset, 0);
@@ -672,6 +690,7 @@ export class CoreMeshRows {
     if (!done) return false;
     s.slot = slot;
     s.owner = owner;
+    s.group = group;
     s.role = role;
     s.pending = false;
     return true;

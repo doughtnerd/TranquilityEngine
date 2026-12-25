@@ -45,15 +45,43 @@
  *
  * Loaded with the core (`coreFeeds.ts`): never in the product while every switch of `Graphics.renderCore` is off.
  */
-import { PASS, PASS_FLAGS, PASS_KIND_CASTERS, PASS_KIND_VIEW, VIEW, VIEW_FLAGS, VIEW_INPUTS, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW, VIEW_KIND_PROBE, VIEW_KIND_SCENE, VIEW_KIND_TEXTURE } from "../core/abi";
+import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import { PASS, PASS_FLAGS, PASS_KIND_CASTERS, PASS_KIND_VIEW, VIEW, VIEW_FLAGS, VIEW_INPUTS, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW, VIEW_KIND_PROBE, VIEW_KIND_SCENE, VIEW_KIND_TEXTURE, VIEW_PARAMS, type TableViews } from "../core/abi";
 import { fnv1aUtf16 } from "../../core/hash";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../core/CoreHost";
+import { LOD_GROUP_LEVELS, LodWriter, lodGroupRow, type LodGroupRow } from "../core/LodWriter";
+import { HANDLE_INDEX_MASK } from "../core/MeshWriter";
 import { MAX_VIEW_REQUESTS, type ViewRequest } from "../core/ViewRequests";
+import { Graphics } from "../Graphics";
+import type { SelectionGroups } from "../visibility/select";
 import { LOD_CULLED, type VisibilityResult, type VisibilityView } from "../visibility/types";
 import type { CoreMeshRows } from "./coreMeshRows";
 import type { FeatureView } from "./feature";
 import { cameraOfView } from "./featureViews";
 import { CASTERS_PASS } from "./meshBatches";
+
+/**
+ * What the core's LOD stage reads of the visibility service (task B23; `VisibilityService`'s readers): its groups'
+ * selection input by group index, which index holds an `LODGroup`, its clock, the scene view's preview, and which view
+ * took another's levels.
+ */
+export interface LodSource {
+  /** Changes when members join, leave or change group. */
+  readonly membership: number;
+  /** Group indices in use (the highest + 1). */
+  readonly groupIndices: number;
+  readonly groupInput: Readonly<SelectionGroups & { readonly fadeDuration: Float32Array }>;
+  /** The `LODGroup` at a group index (compared by identity), or null: none there. */
+  lodGroupAt(index: number): object | null;
+  /** Its node's ECS entity, -1 for none. */
+  lodGroupEntityAt(index: number): number;
+  readonly clock: number;
+  /** The previewed group's index (-1: none) and its level (-1: culled). */
+  readonly previewGroup: number;
+  readonly previewLevel: number;
+  /** The result whose levels `result`'s view took this frame, or null. */
+  followed(result: VisibilityResult): VisibilityResult | null;
+}
 
 /** What the view rows ask of the mesh feature. */
 export interface ViewSource {
@@ -70,6 +98,11 @@ export interface ViewSource {
    * by hand: see "The requests path" in the file's header. Absent or false: by hand, as before B16.
    */
   planViews?(): boolean;
+  /**
+   * The visibility service, for the core's LOD stage (task B23): its groups get rows in the core's LOD group table and
+   * the stage is asked for. Absent or null (the World runs no visibility stage): the core is not asked to select.
+   */
+  lod?(): LodSource | null;
 }
 
 /** A drawable's `vis_mask` has a bit a view: the core takes no more views a frame. */
@@ -86,6 +119,17 @@ const hashKey = fnv1aUtf16;
 /** `from`'s first `n` values to `to` from `at`: the whole array where that is what it holds, so nothing is made. */
 function put<T extends Uint8Array | Float32Array>(to: T, from: T, at: number, n: number): void {
   to.set(from.length === n ? from : from.subarray(0, n), at);
+}
+
+/** The identity, a row's view matrix when it has no camera and the core did not plan it. */
+const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+/**
+ * The view table's flags a visibility view gives (layout revision 7, read by the LOD and occlusion stages only):
+ * `ORTHOGRAPHIC`, `TRANSIENT` for a view that keeps no hysteresis or fade, `OCCLUDE` for one that asks for occlusion.
+ */
+function viewFlagsOf(v: VisibilityView): number {
+  return (v.projection === "orthographic" ? VIEW_FLAGS.ORTHOGRAPHIC : 0) | (v.persistent ? 0 : VIEW_FLAGS.TRANSIENT) | (v.occlusion ? VIEW_FLAGS.OCCLUDE : 0);
 }
 
 /** The view's drawn width: its height over its projection's aspect. */
@@ -115,6 +159,176 @@ function axesOf(v: VisibilityView, world: Float32Array): void {
   world[15] = 1;
 }
 
+/** Numbers of a group's row kept to tell a change: sphere (4), size, heights (8), count, forced level, fade duration. */
+const GROUP_VALUES = 16;
+
+/**
+ * The visibility service's `LODGroup`s as rows of the core's LOD group table (task B23; see "The LOD stage" in the
+ * file's header). A group index that holds an `LODGroup` has a row while it does; a group index handed to another
+ * group gives its row back and takes a new one (the core forgets the old one's hysteresis, as the service does). A
+ * row is written when the group's selection input differs from what it was last written with, which a still group
+ * never does. Nothing here allocates a frame but when the indices in use grow.
+ */
+class LodGroupRows {
+  readonly writer = new LodWriter();
+  private host: CoreHost | null = null;
+  private source: LodSource | null = null;
+  /** The membership the rows were last brought up to, and how many groups wait for a row the table had none for. */
+  private membership = -1;
+  private missing = 0;
+  /** By group index: its row's handle (0: none), the `LODGroup` it is for, and what the row was last written with. */
+  private handles = new Uint32Array(16);
+  private owners: (object | null)[] = [];
+  private entities = new Int32Array(16);
+  private values = new Float32Array(16 * GROUP_VALUES);
+  private written = new Uint8Array(16);
+  /** Indices with a row or an `LODGroup` at the last walk: the walk's end. */
+  private indices = 0;
+  private readonly row: LodGroupRow = lodGroupRow();
+
+  /**
+   * The row of group index `index` in the core's table: 0 for none (-1 in, or an index that holds no `LODGroup`), -1
+   * for an `LODGroup` that has no row yet (the table was full, or no frame has run on this host yet).
+   */
+  rowOf(index: number): number {
+    if (index < 0) return 0;
+    if (this.source === null || this.host === null) return -1; // not prepared on this host yet
+    this.sync();
+    if (index >= this.indices || (this.owners[index] ?? null) === null) return 0;
+    const h = this.handles[index]!;
+    return h === 0 ? -1 : h & HANDLE_INDEX_MASK;
+  }
+
+  /** The host of this frame: another than the last, and every row is that one's no more. */
+  attach(host: CoreHost): void {
+    if (host !== this.host) this.reset(host);
+  }
+
+  /** A feed's `prepare`, after {@link attach}: the rows asked for, the stage asked for, and the frame's tier and clock. */
+  prepare(host: CoreHost, capacities: FrameCapacities, settings: FrameInputs, source: LodSource | null): void {
+    this.attach(host);
+    if (source !== this.source) {
+      // Another service (or none): every row is given back, and the next one's groups take new rows.
+      this.release();
+      this.source = source;
+      this.membership = -1;
+    }
+    if (source === null) return;
+    const groups = source.groupIndices;
+    capacities.lodGroups = Math.max(capacities.lodGroups ?? 0, groups);
+    this.writer.reserve(host, groups);
+    this.sync();
+    this.writer.request(host);
+    this.writer.frame(settings, Graphics.tier, source.clock);
+  }
+
+  /** A feed's `write`: each group's row whose input changed. */
+  write(host: CoreHost): void {
+    const source = this.source;
+    if (source === null || host !== this.host) return;
+    this.sync();
+    const input = source.groupInput;
+    const { sphere, size, heights, heightStart, heightCount, forceLevel, fadeDuration } = input;
+    const row = this.row, values = this.values;
+    for (let g = 0; g < this.indices; g++) {
+      const handle = this.handles[g]!;
+      if (handle === 0) continue;
+      const at = g * GROUP_VALUES, s = g * 4, h = heightStart[g]!;
+      const count = Math.min(heightCount[g]!, LOD_GROUP_LEVELS);
+      const entity = source.lodGroupEntityAt(g);
+      let same = this.written[g] === 1 && this.entities[g] === entity;
+      // The numbers the row is written with, compared as the f32 the row holds.
+      same = same && values[at] === sphere[s] && values[at + 1] === sphere[s + 1] && values[at + 2] === sphere[s + 2] && values[at + 3] === sphere[s + 3];
+      same = same && values[at + 4] === size[g] && values[at + 13] === count && values[at + 14] === forceLevel[g] && values[at + 15] === (fadeDuration[g] ?? 0);
+      for (let k = 0; k < count && same; k++) same = values[at + 5 + k] === heights[h + k];
+      if (same) continue;
+      row.x = values[at] = sphere[s]!;
+      row.y = values[at + 1] = sphere[s + 1]!;
+      row.z = values[at + 2] = sphere[s + 2]!;
+      row.radius = values[at + 3] = sphere[s + 3]!;
+      row.size = values[at + 4] = size[g]!;
+      row.heights.fill(0);
+      for (let k = 0; k < count; k++) row.heights[k] = values[at + 5 + k] = heights[h + k]!;
+      row.count = values[at + 13] = count;
+      row.forceLevel = values[at + 14] = forceLevel[g]!;
+      row.fadeDuration = values[at + 15] = fadeDuration[g] ?? 0;
+      row.owner = entity < 0 ? 0 : entity;
+      this.entities[g] = entity;
+      this.written[g] = this.writer.write(host, handle, row) === 0 ? 0 : 1;
+    }
+  }
+
+  /** The host is gone, or another came: its rows went with it. */
+  reset(host: CoreHost | null): void {
+    this.host = host;
+    this.writer.detach();
+    this.handles.fill(0);
+    this.owners.length = 0;
+    this.written.fill(0);
+    this.indices = 0;
+    this.missing = 0;
+    this.membership = -1;
+  }
+
+  /** Every row given back to the host (the service went). */
+  private release(): void {
+    const host = this.host;
+    for (let g = 0; g < this.indices; g++) {
+      if (host !== null) this.writer.free(host, this.handles[g]!);
+      this.handles[g] = 0;
+      this.written[g] = 0;
+    }
+    this.owners.length = 0;
+    this.indices = 0;
+    this.missing = 0;
+  }
+
+  /**
+   * Brings the rows up to the service's groups when its membership changed, or a group still waits for a row: a
+   * group index whose `LODGroup` changed gives its row back, one that holds an `LODGroup` with no row takes one.
+   */
+  private sync(): void {
+    const source = this.source, host = this.host;
+    if (source === null || host === null) return;
+    const membership = source.membership;
+    if (membership === this.membership && this.missing === 0) return;
+    this.membership = membership;
+    const n = source.groupIndices;
+    if (this.handles.length < n) this.grow(n);
+    const end = Math.max(n, this.indices);
+    let missing = 0;
+    for (let g = 0; g < end; g++) {
+      const owner = g < n ? source.lodGroupAt(g) : null;
+      if (owner !== (this.owners[g] ?? null)) {
+        this.writer.free(host, this.handles[g]!);
+        this.handles[g] = 0;
+        this.written[g] = 0;
+        this.owners[g] = owner;
+      }
+      if (owner !== null && this.handles[g] === 0) {
+        this.handles[g] = this.writer.alloc(host);
+        if (this.handles[g] === 0) missing++;
+      }
+    }
+    this.owners.length = n;
+    this.indices = n;
+    this.missing = missing;
+  }
+
+  private grow(n: number): void {
+    const size = Math.max(n, this.handles.length * 2);
+    const handles = new Uint32Array(size), entities = new Int32Array(size), values = new Float32Array(size * GROUP_VALUES), written = new Uint8Array(size);
+    handles.set(this.handles);
+    entities.set(this.entities);
+    values.set(this.values);
+    written.set(this.written);
+    this.handles = handles;
+    this.entities = entities;
+    this.values = values;
+    this.written = written;
+  }
+}
+
 /** See the file's header. */
 export class CoreViewRows {
   /** What `prepareViews` last listed, until a frame of the core takes it. */
@@ -128,6 +342,12 @@ export class CoreViewRows {
   private readonly rowViews: VisibilityView[] = [];
   private readonly rowResults: (VisibilityResult | null)[] = [];
   private readonly rowFlags: number[] = [];
+  /** And its camera (null: a probe's capture, or the casters' own row) and the layers it draws. */
+  private readonly rowCameras: (TargetCamera | null)[] = [];
+  private readonly rowMasks: number[] = [];
+  /** The visibility service's groups as the core's LOD group rows (task B23). */
+  private readonly groups = new LodGroupRows();
+  private lod: LodSource | null = null;
   /** This frame's pass rows, from row `firstPass`: its key, kind, flags, layers and its view's row. */
   private firstPass = 0;
   private readonly passKeys: string[] = [];
@@ -153,6 +373,15 @@ export class CoreViewRows {
   }
   get passCount(): number {
     return this.passKeys.length;
+  }
+
+  /**
+   * The row in the core's LOD group table of the visibility service's group at `index` (`VisibilityService.lodGroupIndexOf`;
+   * -1 in: none), which a drawable's `lod_group` names: 0 for none, -1 for a group with no row yet (its drawables wait
+   * a frame). Task B23.
+   */
+  lodGroupRow(index: number): number {
+    return this.groups.rowOf(index);
   }
 
   /** The row of the view with this key in the frame last prepared, or -1. */
@@ -201,12 +430,13 @@ export class CoreViewRows {
   }
 
   prepare(host: CoreHost, capacities: FrameCapacities, settings: FrameInputs): void {
-    const { rowViews, rowResults, rowFlags, passKeys, passKinds, passFlags, passMasks, passViews, source } = this;
-    rowViews.length = rowResults.length = rowFlags.length = 0;
+    const { rowViews, rowResults, rowFlags, rowCameras, rowMasks, passKeys, passKinds, passFlags, passMasks, passViews, source } = this;
+    rowViews.length = rowResults.length = rowFlags.length = rowCameras.length = rowMasks.length = 0;
     passKeys.length = passKinds.length = passFlags.length = passMasks.length = passViews.length = 0;
     this.castersAt = -1;
     this.firstView = settings.viewCount;
     this.firstPass = settings.passCount;
+    this.groups.attach(host);
     const views = this.views, casters = this.casters;
     this.views = null;
     this.casters = null;
@@ -221,27 +451,33 @@ export class CoreViewRows {
       }
       const v = views[k]!;
       const row = this.firstView + rowViews.length;
+      // A camera draws its culling mask's layers; a probe's capture, which has no camera, every node's.
+      const camera = cameraOfView(v.view);
+      const mask = camera ? camera.layerMask >>> 0 : NODE_LAYERS;
       rowViews.push(v.visibility);
       rowResults.push(v.result);
-      rowFlags.push(v.result !== null && v.result === main ? VIEW_FLAGS.MAIN : 0);
+      rowFlags.push((v.result !== null && v.result === main ? VIEW_FLAGS.MAIN : 0) | viewFlagsOf(v.visibility));
+      rowCameras.push(camera);
+      rowMasks.push(mask);
       if (casters !== null && v.result === casters && castersRow < 0) castersRow = row;
       if (this.tinted?.[k]) continue;
       const key = v.visibility.key;
       passKeys.push(key);
       passKinds.push(PASS_KIND_VIEW);
       passFlags.push((this.clusterViews[k] ? PASS_FLAGS.CLUSTERS : 0) | (source.culledOnGpu(key) ? 0 : PASS_FLAGS.SEEN_ONLY));
-      // A camera draws its culling mask's layers; a probe's capture, which has no camera, every node's.
-      const camera = cameraOfView(v.view);
-      passMasks.push(camera ? camera.layerMask >>> 0 : NODE_LAYERS);
+      passMasks.push(mask);
       passViews.push(row);
     }
     // The casters' levels are a view's inputs: the view of their result, else a view row of their own.
     if (castersRow < 0) {
       if (rowViews.length < room) {
         castersRow = this.firstView + rowViews.length;
-        rowViews.push(casters ? casters.view : views[0]!.visibility);
+        const v = casters ? casters.view : views[0]!.visibility;
+        rowViews.push(v);
         rowResults.push(casters);
-        rowFlags.push(0);
+        rowFlags.push(viewFlagsOf(v));
+        rowCameras.push(null);
+        rowMasks.push(EVERY_LAYER);
       } else this.tooMany();
     }
     if (castersRow >= 0) {
@@ -271,23 +507,39 @@ export class CoreViewRows {
     capacities.instances += instances;
     capacities.ranges += passKeys.length * this.meshes.batchCount;
     if (this.castersAt >= 0) capacities.casters = Math.max(capacities.casters, (drawables + fading) * this.meshes.submeshesMost);
+    // Task B23: the service's groups have rows, and the core selects their levels for these views.
+    this.lod = source.lod?.() ?? null;
+    this.groups.prepare(host, capacities, settings, this.lod);
   }
 
   write(host: CoreHost): void {
     const { rowViews, rowResults, rowFlags, passKeys, source } = this;
     if (!rowViews.length) return;
-    const view = host.table(VIEW), pass = host.table(PASS), inputs = host.table(VIEW_INPUTS);
+    this.groups.write(host);
+    const view = host.table(VIEW), pass = host.table(PASS), inputs = host.table(VIEW_INPUTS), params = host.table(VIEW_PARAMS);
     const slots = host.sent.visSlots;
     const { levels, hidden, fadeLevels, casterLevels, fade } = inputs;
     const planned = this.plan(host);
+    const lod = this.lod;
     for (let i = 0; i < rowViews.length; i++) {
       const row = this.firstView + i;
-      if (row >= view.viewId.length || (row + 1) * slots > levels.length) break; // the frame holds fewer than were asked for
+      if (row >= view.viewId.length || row >= params.fovY.length || (row + 1) * slots > levels.length) break; // the frame holds fewer than were asked for
       const v = rowViews[i]!;
       view.kind[row] = KINDS[v.kind];
       view.flags[row] = rowFlags[i]!;
       view.viewProjection.set(v.viewProjection, row * 16);
       view.planes.set(v.planes, row * 24);
+      // The view and projection matrices as its camera draws them (the lights stage reads them); a row with no camera
+      // (a probe's capture, the casters' own) keeps the plan's, or by hand has the identity and the view-projection.
+      const camera = this.rowCameras[i]!;
+      if (camera !== null) {
+        view.viewMatrix.set(camera.getViewMatrix().m, row * 16);
+        view.projection.set(camera.getProjectionMatrix().m, row * 16);
+      } else if (!planned) {
+        view.viewMatrix.set(IDENTITY, row * 16);
+        view.projection.set(v.viewProjection, row * 16);
+      }
+      this.writeParams(params, row, i, v, lod);
       if (!planned) {
         view.viewId[row] = row;
         view.keyHash[row] = hashKey(v.key);
@@ -351,9 +603,58 @@ export class CoreViewRows {
     }
   }
 
+  /**
+   * Row `row`'s parameters (table 20, rewritten whole each frame; task B23): view `v` (this frame's `i`-th) as the
+   * stages read it in doubles, the layers it draws, and what the LOD stage reads beyond the view table: its level
+   * offset, the earlier row whose levels it takes (`levelsFrom: "parent"`, when the service's selection took them), and
+   * the scene view's level preview.
+   */
+  private writeParams(params: TableViews<typeof VIEW_PARAMS>, row: number, i: number, v: VisibilityView, lod: LodSource | null): void {
+    params.eye[row * 3] = v.position[0];
+    params.eye[row * 3 + 1] = v.position[1];
+    params.eye[row * 3 + 2] = v.position[2];
+    params.fovY[row] = v.fovY;
+    params.orthoHalfHeight[row] = v.orthoHalfHeight;
+    params.near[row] = v.near;
+    params.far[row] = v.far;
+    params.sx[row] = v.sx;
+    params.sy[row] = v.sy;
+    params.layerMask[row] = this.rowMasks[i]!;
+    params.levelOffset[row] = v.levelOffset ?? 0;
+    params.targetWidth[row] = widthOf(v);
+    params.targetHeight[row] = Math.min(0xffff, v.heightPx);
+    params.owner[row] = 0;
+    let parent = 0, previewGroup = 0, previewLevel = 0;
+    if (lod !== null) {
+      const result = this.rowResults[i];
+      const from = result ? lod.followed(result) : null;
+      if (from !== null) {
+        const results = this.rowResults;
+        for (let j = 0; j < i; j++) {
+          if (results[j] === from) {
+            parent = this.firstView + j + 1;
+            break;
+          }
+        }
+      }
+      if (v.kind === "sceneView" && lod.previewGroup >= 0) {
+        const at = this.groups.rowOf(lod.previewGroup);
+        if (at > 0) {
+          previewGroup = at;
+          previewLevel = lod.previewLevel;
+        }
+      }
+    }
+    params.lodParent[row] = parent;
+    params.previewGroup[row] = previewGroup;
+    params.previewLevel[row] = previewLevel;
+  }
+
   /** The host is gone: no frame's rows are held. */
   detach(): void {
-    this.rowViews.length = this.rowResults.length = this.rowFlags.length = 0;
+    this.groups.reset(null);
+    this.lod = null;
+    this.rowViews.length = this.rowResults.length = this.rowFlags.length = this.rowCameras.length = this.rowMasks.length = 0;
     this.passKeys.length = this.passKinds.length = this.passFlags.length = this.passMasks.length = this.passViews.length = 0;
     this.castersAt = -1;
     this.views = null;

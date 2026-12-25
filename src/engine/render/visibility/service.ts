@@ -25,7 +25,7 @@ import { _registerWorldService, _worldServiceOf } from "../../core/worldServices
 import { Graphics } from "../Graphics";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { VisibilityMembership } from "./membership";
-import { followLevels, SelectionState, screenHeightOf, selectLevels, type SelectionOut } from "./select";
+import { followLevels, SelectionState, screenHeightOf, selectLevels, type SelectionGroups, type SelectionOut } from "./select";
 import { LOD_CULLED, type LodMember, type LodVisibility, type ViewKey, type VisibilityResult, type VisibilityStats, type VisibilityView } from "./types";
 import { cameraView } from "./views";
 import { loadOcclusionCore, type OcclusionCoreLoader } from "./occlusion/core";
@@ -77,6 +77,8 @@ interface ViewEntry extends OcclusionBackoff {
   readonly occlusionStats: OcclusionStatsRecord;
   /** The gather generation it was last selected with. */
   generation: number;
+  /** The view whose levels its last run took (`followLevels`), or null: it selected for itself (read by `followed`). */
+  followed: ViewEntry | null;
 }
 
 /** Occluder triangles for a view the renderer tests against depth as well: the Medium tier's. */
@@ -214,6 +216,66 @@ export class VisibilityService {
   /** How many slots results hold (the highest slot + 1). */
   get slots(): number {
     return this.scene.slots;
+  }
+
+  // --- Readers of the selection's input, for the render core's LOD stage (task B23; nothing here changes a selection) ---
+
+  /**
+   * The index of the `LODGroup` group a member belongs to, or -1: it has none (it is outside any `LODGroup`, a group
+   * of one; disabled; or not seen since it was enabled). Indices are those of {@link groupInput}.
+   */
+  lodGroupIndexOf(member: LodMember): number {
+    const g = this.scene.memberOf(member)?.group;
+    return g && g.owner ? g.index : -1;
+  }
+
+  /** The `LODGroup` at group index `index`, or null for an index that holds none (free, or a lone member's). */
+  lodGroupAt(index: number): LODGroup | null {
+    return this.scene.entryAt(index)?.owner ?? null;
+  }
+
+  /** The ECS entity of the node of the `LODGroup` at group index `index`, or -1 for an index that holds none. */
+  lodGroupEntityAt(index: number): number {
+    const g = this.scene.entryAt(index);
+    return g && g.owner ? g.entity : -1;
+  }
+
+  /** How many group indices are in use (the highest + 1): {@link groupInput}'s rows. */
+  get groupIndices(): number {
+    return this.scene.groupIndices;
+  }
+
+  /**
+   * Each group's selection input as of the last gather (sphere, size, heights, levels, forced level, fade duration),
+   * by group index: the arrays the selection reads. The object is the service's: read it, never write it.
+   */
+  get groupInput(): Readonly<SelectionGroups & { readonly fadeDuration: Float32Array }> {
+    return this.scene.input;
+  }
+
+  /** The clock the selection's crossfades advance on, in seconds (a view's fade steps by its change since that view was last selected). */
+  get clock(): number {
+    return this.now;
+  }
+
+  /** The group index the editor's level preview shows in scene views (`setLodPreview`), or -1: none, or its group is not live. */
+  get previewGroup(): number {
+    const p = this.lodPreview;
+    return p ? (this.scene.groupOf(p.group)?.index ?? -1) : -1;
+  }
+
+  /** The level that preview draws; -1: culled. */
+  get previewLevel(): number {
+    return this.lodPreview?.level ?? 0;
+  }
+
+  /**
+   * The result whose levels `result`'s view took this frame (`levelsFrom: "parent"`, ADR 0801), or null: it selected
+   * for itself, or it is not a result this service holds.
+   */
+  followed(result: VisibilityResult): VisibilityResult | null {
+    const v = this.views.get(result.view.key);
+    return v && v.result === result && v.followed && v.followed.generation === v.generation ? v.followed.result : null;
   }
 
   /** A group's level for the main camera: 0 without a camera or before its first frame, -1 when LOD-culled. */
@@ -455,6 +517,7 @@ export class VisibilityService {
         occlusionStats: { occluders: 0, triangles: 0, tested: 0, culled: 0, ms: 0 },
         selected: { viewProjection: new Float32Array(16), heightPx: 0, projection: "perspective" },
         generation: 0,
+        followed: null,
         lowFrames: 0,
         pausedFrames: 0,
       };
@@ -473,8 +536,13 @@ export class VisibilityService {
     // The fade clock goes in as the state's (a number passed to `selectLevels` would be boxed each call).
     this.state.clock = this.now;
     const from = view.levelsFrom === "parent" && parent ? this.views.get(parent.view.key) : undefined;
-    if (from && from !== v && from.result === parent && from.generation === this.generation && from.groupOut.levels.length >= groups) followLevels(view, scene.input, from.groupOut, out);
-    else selectLevels(view, scene.input, tier, this.state, out, undefined, preview);
+    if (from && from !== v && from.result === parent && from.generation === this.generation && from.groupOut.levels.length >= groups) {
+      followLevels(view, scene.input, from.groupOut, out);
+      v.followed = from;
+    } else {
+      selectLevels(view, scene.input, tier, this.state, out, undefined, preview);
+      v.followed = null;
+    }
     const occluding: Readonly<QualityTier> = view.key === this.depthTested && tier.occlusionBuffer === "high" ? this.coarse(tier) : tier;
     const occlusion = this.occlusion.run(view, this.occlusionScene, out, v, occluding, this.generation, v.occlusionStats, this.stepping);
     const r = v.result;
