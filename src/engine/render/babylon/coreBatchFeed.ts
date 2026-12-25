@@ -28,6 +28,14 @@
  * (or none), when its batch row names another draw than it did, when its source is new or was disposed, when the
  * source asks (`CorePass.stale`), and when last frame's lists were not applied here.
  *
+ * **Only the streams written (task B7).** A range the core flags `changed` whose source holds last frame's range of
+ * it, starting at the same entry of the streams, is copied by the streams' written runs (`batch_writes` and
+ * `batch_written`, read once a walk): of each entry `from` and `run` say may differ, only the streams the core wrote it
+ * in, and Babylon uploads each stream's span alone (`MeshBatches.fillCore`'s `written`). An entry no run holds holds,
+ * there in the streams, what it held last frame, which is what the source holds in its place. A range that starts
+ * elsewhere (one before it gained or lost instances), and every range of a frame whose module publishes no runs
+ * (layout revision 7's stub answers 0), is copied by `from` and `run` alone, as before.
+ *
  * **Whole frames only.** A frame's lists are applied only when the mesh feature asked for them (`frame`), every pass
  * it lists has a row, every changed renderer's rows are written (`CoreMeshRows.settled`), and neither list is full.
  * Otherwise every source this feed filled draws nothing and `frame` returns false: the feature then lists the frame
@@ -43,12 +51,12 @@
  *
  * Loaded with the core (`offerBatchFeed`), never with every switch off. Internal: never part of the public API.
  */
-import { BATCH, DRAWABLE, DRAWABLE_FLAGS, INST_NEW, INST_WRITTEN, PASS, RANGE_FLAGS, VIEW_INPUTS } from "../core/abi";
+import { BATCH, BATCH_RUNS_MOST, DRAWABLE, DRAWABLE_FLAGS, INST_NEW, INST_WRITTEN, INSTANCE, PASS, RANGE_FLAGS, VIEW_INPUTS } from "../core/abi";
 import type { CoreHost, FrameCapacities, FrameClock, PlanResult } from "../core/CoreHost";
 import { HANDLE_INDEX_MASK } from "../core/MeshWriter";
 import { coreFramePlanned, coreListsApplied, coreMeshRowsOf, coreViewRowsOf } from "./coreFeeds";
 import type { CoreMeshRows } from "./coreMeshRows";
-import type { CorePass, CoreStreams, DrawKey, MeshBatches } from "./meshBatches";
+import type { CorePass, CoreStreams, CoreWritten, DrawKey, MeshBatches } from "./meshBatches";
 import { Refill } from "./refill";
 
 /** A source this feed fills, and the walk (`CoreBatchFeed.stamp`) that last found a range for it. */
@@ -57,6 +65,8 @@ interface Held {
   at: number;
   /** In a pass the GPU culls: which of its range's instances the view was last found to see (`CoreBatchFeed.sees`). */
   seenAt: number;
+  /** The entry of the streams its range started at when it was last filled (task B7). */
+  first: number;
 }
 
 /** One pass's sources, by batch row. */
@@ -74,6 +84,10 @@ interface Column {
 const FORGET_EVERY = 600;
 
 const NO_F32 = new Float32Array(0);
+/** `batch_writes`' bits of the streams (table 13's columns). */
+const WROTE_WORLD = 1 << INSTANCE.column.instWorld;
+const WROTE_FADE = 1 << INSTANCE.column.instFade;
+const WROTE_ST = 1 << INSTANCE.column.instSt;
 const NO_U32 = new Uint32Array(0);
 
 /** See the file's header. */
@@ -94,6 +108,10 @@ export class CoreBatchFeed {
   /** The fade batches reserved, by batch row: made before the first crossfade draws in them, as the feature's are. */
   private readonly fades: (DrawKey | undefined)[] = [];
   private readonly streams: CoreStreams = { world: NO_F32, previous: NO_F32, fade: NO_F32, st: NO_F32, rows: NO_U32, flags: new Uint16Array(0), occludable: DRAWABLE_FLAGS.OCCLUDABLE, from: NO_U32, run: NO_U32, fresh: INST_NEW, written: INST_WRITTEN };
+
+  /** The streams' written runs of the walk's frame (task B7), and whether the module published them. */
+  private readonly written: CoreWritten = { matrices: new Uint32Array(BATCH_RUNS_MOST * 2), matrixRuns: 0, fade: new Uint32Array(BATCH_RUNS_MOST * 2), fadeRuns: 0, st: new Uint32Array(BATCH_RUNS_MOST * 2), stRuns: 0 };
+  private runs = false;
 
   constructor(private readonly scene: object, private readonly batches: MeshBatches) {}
 
@@ -173,6 +191,7 @@ export class CoreBatchFeed {
     const batches = this.batches;
     const stamp = ++this.stamp;
     batches.beginCore();
+    this.readRuns(host);
     // Views of the core's memory: nothing from here to the end of the walk calls the core, so they hold (R42).
     const ranges = host.batchRanges(), instances = host.instanceStreams().columns;
     const streams = this.streams;
@@ -224,7 +243,7 @@ export class CoreBatchFeed {
         }
         const fed = batches.corePass(draw, column.key);
         h = this.helds.get(fed);
-        if (h === undefined) this.helds.set(fed, (h = { fed, at: 0, seenAt: 0 }));
+        if (h === undefined) this.helds.set(fed, (h = { fed, at: 0, seenAt: 0, first: -1 }));
         column.held[b] = h;
         column.draws[b] = draw;
         found = true;
@@ -234,7 +253,9 @@ export class CoreBatchFeed {
       next.push(held); // before it is filled: a fill a throw cuts short is emptied with the rest (`rest`)
       // The source holds last frame's range of this pass and batch row, which `from` and `run` are counted against.
       const kept = !found && !moved && held.at === stamp - 1 && !held.fed.stale;
-      if (!kept || (flags[r]! & RANGE_FLAGS.CHANGED) !== 0) batches.fillCore(held.fed, streams, first[r]!, count[r]!, kept && !still);
+      const from = first[r]!;
+      if (!kept || (flags[r]! & RANGE_FLAGS.CHANGED) !== 0) batches.fillCore(held.fed, streams, from, count[r]!, kept && !still, this.runs && held.first === from ? this.written : null);
+      held.first = from;
       if (culled) {
         if (seenAt >= 0) held.seenAt = seenAt;
         batches.seeCore(held.fed, seenAt >= 0);
@@ -258,6 +279,33 @@ export class CoreBatchFeed {
     this.rest();
     this.forget();
     this.host = null;
+  }
+
+  /**
+   * The frame's written runs of the matrices, the fades and the rectangles (`batch_written`), into `written`, through
+   * the host's argument block (free after `plan`; A0 calls, which never grow the memory). `runs` says whether the
+   * module published any. None is either a frame whose batching wrote nothing (a range it flags `changed` then holds
+   * its values, and `from` and `run` copy nothing that differs) or a module whose exports answer 0 (layout revision
+   * 7's stub): either way the walk copies by `from` and `run` alone.
+   */
+  private readRuns(host: CoreHost): void {
+    const call = host.memory.call, w = this.written;
+    const bits = call.batch_writes() >>> 0;
+    this.runs = bits !== 0;
+    w.matrixRuns = w.fadeRuns = w.stRuns = 0;
+    if (!this.runs) return;
+    const at = call.args_ptr() >>> 0;
+    if ((bits & WROTE_WORLD) !== 0) w.matrixRuns = this.runsOf(host, INSTANCE.column.instWorld, at, w.matrices);
+    if ((bits & WROTE_FADE) !== 0) w.fadeRuns = this.runsOf(host, INSTANCE.column.instFade, at, w.fade);
+    if ((bits & WROTE_ST) !== 0) w.stRuns = this.runsOf(host, INSTANCE.column.instSt, at, w.st);
+  }
+
+  private runsOf(host: CoreHost, stream: number, at: number, into: Uint32Array): number {
+    const n = Math.min(host.memory.call.batch_written(stream, at) >>> 0, BATCH_RUNS_MOST);
+    host.memory.sync();
+    const words = host.memory.u32, from = at >>> 2;
+    for (let i = 0; i < n * 2; i++) into[i] = words[from + i]!;
+    return n;
   }
 
   /** `sees` reads these: views of the core's memory, taken in `apply` and good until it ends. */

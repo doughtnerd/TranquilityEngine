@@ -377,6 +377,43 @@ export interface CoreStreams {
 }
 
 /**
+ * The entries of the render core's instance streams its batching wrote this frame (ADR 0827, task B7; the core's
+ * `batch_written`, B6b's runs), by stream: runs as `[first, count]` pairs of entries of the streams, ascending, `n` of
+ * them. `matrices` are `world`'s and `previous`'s (written together), `fade` and `st` the other two streams'. Every
+ * entry written is in a run (moves included); a run may take in a few entries that were not, which hold what they held.
+ * Read once a frame by the core's feed, which owns the arrays.
+ */
+export interface CoreWritten {
+  readonly matrices: Uint32Array;
+  matrixRuns: number;
+  readonly fade: Uint32Array;
+  fadeRuns: number;
+  readonly st: Uint32Array;
+  stRuns: number;
+}
+
+/** The first of the `n` runs (`[first, count]` pairs) that ends past entry `e`; `n` when none does. */
+function runAt(runs: Uint32Array, n: number, e: number): number {
+  let lo = 0, hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (runs[mid * 2]! + runs[mid * 2 + 1]! > e) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/** `n` items of `width` floats from item `from` of `src` into item `to` of `dst`: no view made for a short run. */
+function copyItems(dst: Float32Array, to: number, src: Float32Array, from: number, n: number, width: number): void {
+  if (n > 4) {
+    dst.set(src.subarray(from * width, (from + n) * width), to * width);
+    return;
+  }
+  const a = to * width, b = from * width, m = n * width;
+  for (let i = 0; i < m; i++) dst[a + i] = src[b + i]!;
+}
+
+/**
  * In a pass the GPU culls, the core's entries as the GPU holds them (ADR 0827, the proof's task P5d): by entry of the
  * range, its number among the GPU's instances (`slots`) and its place among the draw's items (`items`). An instance
  * keeps both while the core says it stays, so a frame rewrites only the instances that are new or changed, and a run
@@ -736,6 +773,13 @@ export class MeshBatches implements CascadeExpander {
   readonly flipped = new Set<ThinDrawable>();
   /** A core range split by the sign of its instances (`fillSplit`): its plain and its mirrored entries, gathered. */
   private plainEntries: CoreStreams | null = null;
+  /**
+   * Task B7: while `fillPlain` writes a range by the streams' written runs, the span of the source's entries written in
+   * each stream, `[lo, hi)` by pair: the matrices, the fades, the rectangles; `upload` hands each to Babylon on its
+   * own. Null otherwise (one span for every stream).
+   */
+  private coreSpans: Int32Array | null = null;
+  private readonly spans = new Int32Array(6);
   private mirroredEntries: CoreStreams | null = null;
 
   constructor(private readonly scene: Scene) {}
@@ -1608,8 +1652,13 @@ export class MeshBatches implements CascadeExpander {
    * only the entries new or changed are written (`fillCulled`). In the casters' pass the expander's columns are
    * worked out again for the range (`castCore`), so shadow maps take the source's instances by cascade and by face as
    * they take a caster's the feature listed; with `kept`, a run of kept entries carries its columns as a block.
+   *
+   * With `written` too (task B7: the source holds last frame's range, which started at the same entry `first` of the
+   * streams), a pass Babylon draws whole takes, of each entry to be written, only the streams the core wrote it in
+   * (`CoreWritten`'s runs), and Babylon uploads each stream's span of them on its own: an instance whose crossfade alone
+   * changed uploads its fade, not its matrices.
    */
-  fillCore(fed: CorePass, streams: CoreStreams, first: number, count: number, kept = false): void {
+  fillCore(fed: CorePass, streams: CoreStreams, first: number, count: number, kept = false, written: CoreWritten | null = null): void {
     const p = fed as ThinPass;
     if (p.gone) return;
     p.stale = false;
@@ -1620,12 +1669,12 @@ export class MeshBatches implements CascadeExpander {
     // The core's ranges carry no handedness (ruling R54): one with mirrored entries draws those through the pass's source
     // of the batch's mirrored twin. A range with none, as last time, pays one look at each entry written.
     if (p.split || this.anyMirrored(streams, first, count, kept)) this.fillSplit(p, streams, first, count);
-    else this.fillOne(p, streams, first, count, kept);
+    else this.fillOne(p, streams, first, count, kept, kept ? written : null);
   }
 
-  private fillOne(p: ThinPass, streams: CoreStreams, first: number, count: number, kept: boolean): void {
+  private fillOne(p: ThinPass, streams: CoreStreams, first: number, count: number, kept: boolean, written: CoreWritten | null = null): void {
     if (p.draw) this.fillCulled(p, streams, first, count, kept);
-    else this.fillPlain(p, streams, first, count, kept);
+    else this.fillPlain(p, streams, first, count, kept, written);
   }
 
   /**
@@ -1783,33 +1832,49 @@ export class MeshBatches implements CascadeExpander {
    * the span from the first entry copied to the last (`upload`). So a frame in which one instance moved uploads that
    * instance's values, not the range's.
    */
-  private fillPlain(p: ThinPass, streams: CoreStreams, first: number, count: number, kept: boolean): void {
+  private fillPlain(p: ThinPass, streams: CoreStreams, first: number, count: number, kept: boolean, written: CoreWritten | null = null): void {
     // Before the buffers change: it finds the casters that moved by what the buffers hold.
     if (p.key === CASTERS_PASS) this.castCore(p, streams, first, count, kept);
     this.makeRoom(p, count + p.list.length);
     if (count !== p.core && p.list.length) p.held.fill(0); // the feature's own entries follow the core's
     p.core = count;
     let lo = 0, hi = count;
+    const spans = kept && written !== null ? this.spans : null;
     if (!kept) this.copyCore(p, streams, first, 0, count);
     else {
-      const { from, run, fresh, written } = streams, mask = ~written;
+      const { from, run, fresh } = streams, bit = streams.written, mask = ~bit;
       lo = count;
       hi = 0;
+      if (spans) for (let i = 0; i < 6; i += 2) (spans[i] = count), (spans[i + 1] = 0);
       for (let k = 0; k < count; ) {
         const e = first + k, f = from[e]!;
-        const one = f === fresh || (f & written) !== 0;
+        const one = f === fresh || (f & bit) !== 0;
         const end = one ? k + 1 : run[e]!;
         // (a run of kept entries where they stood: nothing to copy)
         if (one || (f & mask) !== k) {
-          this.copyCore(p, streams, e, k, end - k);
-          if (k < lo) lo = k;
-          hi = end;
+          if (spans) this.copyWritten(p, streams, written!, spans, e, k, end - k);
+          else {
+            this.copyCore(p, streams, e, k, end - k);
+            if (k < lo) lo = k;
+            hi = end;
+          }
         }
         k = end;
       }
+      if (spans) {
+        lo = spans[0]!;
+        hi = spans[1]!;
+      }
     }
     const drew = p.count > 0;
-    if (this.upload(p, p.list, lo, hi)) this.moving.add(p);
+    this.coreSpans = spans;
+    let moving: boolean;
+    try {
+      moving = this.upload(p, p.list, lo, hi);
+    } finally {
+      this.coreSpans = null;
+    }
+    if (moving) this.moving.add(p);
     if (!drew) {
       this.drawing = null;
       p.used = this.sweeps;
@@ -1823,6 +1888,48 @@ export class MeshBatches implements CascadeExpander {
       for (let j = 0; j < c.n; j++) {
         const f = from[first + j]!;
         if (f === fresh || (f & written) !== 0) this.casterToGpu(p, c, j);
+      }
+    }
+  }
+
+  /**
+   * Of entries `e..e + n` of the core's streams, into entries `k..k + n` of `p`'s buffers, those the core wrote this
+   * frame, stream by stream (`written`'s runs): the rest hold what they held, which is what the streams hold there, as
+   * the range starts where it did. `spans` take in what each stream had written (pairs: matrices, fades, rectangles).
+   */
+  private copyWritten(p: ThinPass, streams: CoreStreams, written: CoreWritten, spans: Int32Array, e: number, k: number, n: number): void {
+    const end = e + n;
+    const { buffer, previous, fades, sts } = p;
+    const m = written.matrices, mn = written.matrixRuns;
+    for (let i = runAt(m, mn, e); i < mn; i++) {
+      const a = Math.max(m[i * 2]!, e), b = Math.min(m[i * 2]! + m[i * 2 + 1]!, end);
+      if (a >= end) break;
+      const to = k + a - e;
+      copyItems(buffer, to, streams.world, a, b - a, 16);
+      if (previous) copyItems(previous, to, streams.previous, a, b - a, 16);
+      if (to < spans[0]!) spans[0] = to;
+      if (to + b - a > spans[1]!) spans[1] = to + b - a;
+    }
+    if (fades) {
+      const f = written.fade, fn = written.fadeRuns;
+      for (let i = runAt(f, fn, e); i < fn; i++) {
+        const a = Math.max(f[i * 2]!, e), b = Math.min(f[i * 2]! + f[i * 2 + 1]!, end);
+        if (a >= end) break;
+        const to = k + a - e;
+        copyItems(fades, to, streams.fade, a, b - a, 1);
+        if (to < spans[2]!) spans[2] = to;
+        if (to + b - a > spans[3]!) spans[3] = to + b - a;
+      }
+    }
+    if (sts) {
+      const t = written.st, tn = written.stRuns;
+      for (let i = runAt(t, tn, e); i < tn; i++) {
+        const a = Math.max(t[i * 2]!, e), b = Math.min(t[i * 2]! + t[i * 2 + 1]!, end);
+        if (a >= end) break;
+        const to = k + a - e;
+        copyItems(sts, to, streams.st, a, b - a, 4);
+        if (to < spans[4]!) spans[4] = to;
+        if (to + b - a > spans[5]!) spans[5] = to + b - a;
       }
     }
   }
@@ -2310,7 +2417,7 @@ export class MeshBatches implements CascadeExpander {
       if (fades) fades[at] = d.fade;
       sts?.set(d.st, at * 4);
     }
-    if (!listed && hi <= lo && !regrown && !newPrevious && p.count === total) return moved;
+    if (!listed && !this.coreWrote(lo, hi) && !regrown && !newPrevious && p.count === total) return moved;
     if (regrown) {
       setThinInstanceMatrices(p.source, buffer);
       if (fades) p.source.thinInstanceSetBuffer(LOD_FADE_ATTRIBUTE, fades, 1, false);
@@ -2340,17 +2447,34 @@ export class MeshBatches implements CascadeExpander {
    * False, with nothing uploaded, when a buffer cannot be written in part (the caller uploads them whole).
    */
   private uploadSpan(p: ThinPass, lo: number, hi: number): boolean {
-    if (hi <= lo) return true;
+    if (!this.coreWrote(lo, hi)) return true;
     const source = p.source, { buffer, previous, fades, sts } = p;
     const matrices = source.getVertexBuffer("world0")?.getWrapperBuffer(), before = previous ? source.getVertexBuffer("previousWorld0")?.getWrapperBuffer() : null;
     const fade = fades ? source.getVertexBuffer(LOD_FADE_ATTRIBUTE)?.getWrapperBuffer() : null, st = sts ? source.getVertexBuffer(LIGHTMAP_ST_ATTRIBUTE)?.getWrapperBuffer() : null;
     if (!matrices?.isUpdatable() || (previous && !before?.isUpdatable()) || (fades && !fade?.isUpdatable()) || (sts && !st?.isUpdatable())) return false;
+    const s = this.coreSpans;
+    if (s !== null) {
+      // task B7: each stream's span of the core's entries written, on its own (`lo..hi` is the matrices')
+      if (hi > lo) {
+        matrices.updateDirectly(buffer.subarray(lo * 16, hi * 16), lo * 16, hi - lo);
+        if (previous) before!.updateDirectly(previous.subarray(lo * 16, hi * 16), lo * 16, hi - lo);
+      }
+      if (fades && s[3]! > s[2]!) fade!.updateDirectly(fades.subarray(s[2]!, s[3]!), s[2]!, s[3]! - s[2]!);
+      if (sts && s[5]! > s[4]!) st!.updateDirectly(sts.subarray(s[4]! * 4, s[5]! * 4), s[4]! * 4, s[5]! - s[4]!);
+      return true;
+    }
     const n = hi - lo;
     matrices.updateDirectly(buffer.subarray(lo * 16, hi * 16), lo * 16, n);
     if (previous) before!.updateDirectly(previous.subarray(lo * 16, hi * 16), lo * 16, n);
     if (fades) fade!.updateDirectly(fades.subarray(lo, hi), lo, n);
     if (sts) st!.updateDirectly(sts.subarray(lo * 4, hi * 4), lo * 4, n);
     return true;
+  }
+
+  /** Whether the core's entries `lo..hi` were written, or, while `fillPlain` writes by stream, any stream's span. */
+  private coreWrote(lo: number, hi: number): boolean {
+    const s = this.coreSpans;
+    return hi > lo || (s !== null && (s[3]! > s[2]! || s[5]! > s[4]!));
   }
 
   /**

@@ -63,7 +63,7 @@ import { outgoingOf } from "../visibility/select";
 import { LOD_CULLED, type OcclusionRole, type ViewKey, type VisibilityResult } from "../visibility/types";
 import { canFade } from "./lodFade";
 import type { CoreBatchFeed } from "./coreBatchFeed";
-import { offerBatchFeed, offerMeshFeed } from "./coreFeeds";
+import { offerBatchFeed, offerListlessFeed, offerMeshFeed } from "./coreFeeds";
 import type { CoreMeshRows, EntryRows, RowSource } from "./coreMeshRows";
 import type { CoreViewRows, ViewSource } from "./coreViewRows";
 import { impostorMaterial } from "./impostorMaterial";
@@ -573,6 +573,11 @@ export class BabylonMeshes implements BabylonFeature {
   private coreLists: CoreBatchFeed | null = null;
   private coreListed = false;
   private dropCoreLists: (() => void) | null = null;
+  /**
+   * Gap G7: while `Graphics.renderCore.extraction` is on in a World with no visibility service (no LOD group), the
+   * feed that says so in place of the batch feed, which such a World never offers (`offerListlessFeed`); null otherwise.
+   */
+  private dropListless: (() => void) | null = null;
   /** The frame as the core is told of it (`CoreHost.frame`), filled again each frame. */
   private readonly coreClock = { frame: 0, dt: 0, time: 0, origin: new Float64Array(3) };
 
@@ -613,6 +618,7 @@ export class BabylonMeshes implements BabylonFeature {
       levelKey: (key, src, level) => this.levelKey(key, src, level),
       slotOf: (e) => service()?.slotOf(e.renderer as MeshRenderer) ?? -1,
       membership: () => service()?.membership ?? -1,
+      worldMatrix: (entity) => this.world!.worldMatrix64(entity), // a renderer has rows only once a sync gave a World
       culledOnGpu: (pass) => this.batches.culledOnGpu(pass),
       slots: () => service()?.slots ?? 0,
       fadeLevels: (result) => service()?.fadeLevels(result) ?? null,
@@ -634,6 +640,7 @@ export class BabylonMeshes implements BabylonFeature {
     this.perView = !!visibilityService(world);
     this.syncs++;
     this.batches.setPassMode(this.perView);
+    if ((Graphics.renderCore.extraction && !this.perView) !== (this.dropListless !== null)) this.listless();
     if (!this.perView) {
       this.stats = null;
       this.occlusion = null;
@@ -1015,6 +1022,19 @@ export class BabylonMeshes implements BabylonFeature {
     });
   }
 
+  /**
+   * Gap G7: offers the feed that says this World lists nothing in the core (extraction on, no visibility service), or
+   * takes it back (a LOD group came, or the switch went off). Its own method: `sync` stays small.
+   */
+  private listless(): void {
+    const wanted = Graphics.renderCore.extraction && !this.perView;
+    if (wanted && this.dropListless === null) this.dropListless = offerListlessFeed(this.host.scene);
+    else if (!wanted && this.dropListless !== null) {
+      this.dropListless();
+      this.dropListless = null;
+    }
+  }
+
   /** The switch went off after frames the core listed: its sources draw nothing, and this feature lists again. */
   private leaveCore(): boolean {
     this.coreLists?.rest();
@@ -1191,6 +1211,8 @@ export class BabylonMeshes implements BabylonFeature {
   dispose(): void {
     const world = this.world;
     this.dropCoreLists?.();
+    this.dropListless?.();
+    this.dropListless = null;
     this.dropCoreFeed();
     this.statics.dispose();
     if (world && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);

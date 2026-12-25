@@ -850,6 +850,157 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     expect(warnings).toEqual([]);
   }, 120_000);
 
+  it("uploads, of an instance that moves while it crossfades, its matrices alone: each stream only where the core wrote it (task B7)", async () => {
+    const made = (rig = await Rig.make(true));
+    // Groups whose crossfades last for ever (a billion seconds holds each fade at its first value, `fadeIn`'s floor):
+    // the rocks stay in their fading batches with the same fades from frame to frame.
+    const rocks: MeshRenderer[] = [];
+    for (let i = 0; i < 6; i++) {
+      const [rock] = group(`rocks-${i}`, i - 3, 8, [0.5, 0.2, 0.05], [{ mesh: ROCK }]);
+      rock!.node.parent!.getComponent(LODGroup)!.fadeDuration = 1e9;
+      rocks.push(rock!);
+    }
+    made.scene.needsPreviousWorldMatrices = true;
+    let z = 0;
+    const shots = (): Shot[] => [{ visibility: viewAt("a/camera", 0, z), camera: null }];
+    const views = (): FeatureView[] => [{ view: viewFor(null), camera: null, visibility: shots()[0]!.visibility, result: null }];
+    for (let f = 0; f < 6; f++) await made.step(views(), shots());
+    // the view steps nearer, past the groups' first level: the rocks start crossfading, and hold there
+    z = 6;
+    for (let f = 0; f < 10; f++) made.frame(views(), shots());
+    expect(made.early).toBe(14);
+    // Which buffer is which stream's: every source's, by kind.
+    const kinds = new Map<unknown, string>();
+    for (const [, sources] of made.read(shots()).sources)
+      for (const mesh of sources)
+        for (const kind of ["world0", "previousWorld0", LOD_FADE_ATTRIBUTE, LIGHTMAP_ST_ATTRIBUTE]) {
+          const buffer = mesh.getVertexBuffer(kind)?.getBuffer();
+          if (buffer) kinds.set(buffer, kind);
+        }
+    expect([...kinds.values()].includes(LOD_FADE_ATTRIBUTE), "fading batches drawn").toBe(true);
+    const tally = (): Record<string, number> => {
+      const out: Record<string, number> = {};
+      made.written.forEach((buffer, i) => {
+        const kind = kinds.get(buffer) ?? "other";
+        out[kind] = (out[kind] ?? 0) + made.writtenBytes[i]!;
+      });
+      return out;
+    };
+    made.written.length = made.writtenBytes.length = 0;
+    made.frame(views(), shots());
+    expect(tally(), "a frame in which nothing changed").toEqual({});
+    // One rock moves (its group, sideways and back by a hair): its matrices are written in every batch it draws in, its fades in none.
+    const node = rocks[2]!.node.parent!;
+    for (let f = 0; f < 3; f++) {
+      node.transform!.position.x += f % 2 === 0 ? 0.01 : -0.01;
+      made.written.length = made.writtenBytes.length = 0;
+      made.frame(views(), shots());
+      const written = tally();
+      expect(written.world0 ?? 0, `matrices written, frame ${f}: ${JSON.stringify(written)}`).toBeGreaterThan(0);
+      expect(written[LOD_FADE_ATTRIBUTE] ?? 0, `fades written, frame ${f}: ${JSON.stringify(written)}`).toBe(0);
+    }
+    expect(warnings).toEqual([]);
+  }, 120_000);
+
+  it("gives the engine, with the switch on, the mirrored instances it is given with it off: a batch split by handedness, an instance that turns over and back (ruling R54; task B7's parity list)", async () => {
+    const run = async (on: boolean): Promise<Snapshot[]> => {
+      const made = (rig = await Rig.make(on));
+      made.scene.needsPreviousWorldMatrices = true;
+      const cubes: GameObject[] = [];
+      for (let i = 0; i < 6; i++) {
+        const cube = GameObject.create(`cube-${i}`);
+        cube.transform!.position.set(i - 3, 0, 6);
+        if (i % 3 === 1) cube.transform!.scale.set(-1, 1, 1); // mirrored from the start
+        cube.addBehavior(MeshRenderer, { mesh: CUBE, material: GREEN });
+        cubes.push(cube);
+      }
+      group("rocks", 0, 8, [0.5, 0.2, 0.05], [{ mesh: ROCK }]).forEach((r) => r.node.parent!.transform!.scale.set(1, 1, -1));
+      const shots: Shot[] = [{ visibility: viewAt("a/camera", 0, 0), camera: null }];
+      const views: FeatureView[] = [{ view: viewFor(null), camera: null, visibility: shots[0]!.visibility, result: null }];
+      const out: Snapshot[] = [];
+      for (let f = 0; f < 30; f++) {
+        // cube 0 turns over at frame 10 and back at frame 20; cube 2 moves while mirrored from frame 12
+        if (f === 10) cubes[0]!.transform!.scale.set(1, -1, 1);
+        if (f === 20) cubes[0]!.transform!.scale.set(1, 1, 1);
+        if (f === 12) cubes[2]!.transform!.scale.set(1, 1, -1);
+        if (f >= 12) cubes[2]!.transform!.position.set(-1, 0.1 * (f - 12), 6);
+        await made.step(views, shots);
+        out.push(made.read(shots));
+      }
+      if (on) expect(made.early).toBe(28);
+      made.dispose();
+      rig = null;
+      return out;
+    };
+    const off = await run(false);
+    const on = await run(true);
+    const tally = tallyOf();
+    for (let f = 0; f < 30; f++) compare(`frame ${f + 1}`, off[f]!, on[f]!, tally);
+    expect(tally.different.slice(0, 5)).toEqual([]);
+    expect(tally.instances).toBeGreaterThan(200);
+    expect(warnings).toEqual([]);
+  }, 120_000);
+
+  it("keeps the picture through forced growth mid-run: the core's memory grown under the lists, and the batches' buffers grown and pointed at again (task B7)", async () => {
+    // Frame 31: the test's feed asks for far more rows than the scene has, so `frame_begin` grows the core's memory
+    // and lays the tables out again; frame 41: it grows the memory itself before the frame. From frame 51, forty more
+    // green cubes: the green batches' sources outgrow their buffers, which Babylon is given again.
+    let grew = 0;
+    const meddle = (f: number): Rig["meddle"] =>
+      f === 30
+        ? (capacities) => {
+            capacities.instances += 200_000;
+            capacities.drawables += 50_000;
+          }
+        : f === 40
+          ? () => void (grew = rig!.host!.memory.memory.grow(64))
+          : null;
+    const more = (made: Rig): void => {
+      if (made.engine.world.time.frameCount !== 50) return;
+      for (let i = 0; i < 40; i++) {
+        const cube = GameObject.create(`more-${i}`);
+        cube.transform!.position.set((i % 8) - 4, 0.5 * (i >> 3), 9);
+        cube.addBehavior(MeshRenderer, { mesh: CUBE, material: GREEN });
+      }
+    };
+    const off = await play(false, 70, () => null, more);
+    off.rig.dispose();
+    rig = null;
+    let before = 0, after = 0;
+    const sizes = (f: number): Rig["meddle"] => {
+      const inner = meddle(f);
+      return (capacities, settings) => {
+        const bytes = rig!.host!.memory.memory.buffer.byteLength;
+        if (f === 29) before = bytes;
+        inner?.(capacities, settings);
+      };
+    };
+    const greenSources = new Map<Mesh, unknown>();
+    const watch = (made: Rig): void => {
+      more(made);
+      const frame = made.engine.world.time.frameCount;
+      if (frame === 45 || frame === 69) {
+        if (frame === 69) after = made.host!.memory.memory.buffer.byteLength;
+        for (const mesh of made.scene.meshes) if (mesh.name.startsWith("batch:cube") && (mesh as Mesh).material?.name.includes("green")) {
+          const buffer = (mesh as Mesh).getVertexBuffer("world0")?.getBuffer();
+          if (frame === 45) greenSources.set(mesh as Mesh, buffer);
+          else if (greenSources.has(mesh as Mesh)) greenSources.set(mesh as Mesh, greenSources.get(mesh as Mesh) === buffer ? "kept" : "pointed again");
+        }
+      }
+    };
+    const on = await play(true, 70, sizes, watch);
+    const tally = tallyOf();
+    for (let f = 0; f < 70; f++) compare(`frame ${f + 1}`, off.shots[f]!, on.shots[f]!, tally);
+    expect(tally.different.slice(0, 5)).toEqual([]);
+    expect([...tally.relisted]).toEqual([]);
+    expect(on.rig.refused).toBe(0);
+    expect(on.rig.early, "every frame from the third listed by the core").toBe(68);
+    expect(grew, "the memory's pages before frame 41's growth").toBeGreaterThan(0);
+    expect(after, "the core's memory grew").toBeGreaterThan(before);
+    expect([...greenSources.values()].includes("pointed again"), "a green source outgrew its buffers and was pointed at new ones").toBe(true);
+    expect(warnings).toEqual([]);
+  }, 120_000);
+
   it("lists a frame the core refused, and one whose list was cut short, whole in the feature, and draws from the core again the frame after", async () => {
     // Frames 2 to 8, the host's first: the test's feed leaves room for three instances, and the lists are cut short (a
     // capacity never goes down, so only a host's first frames can be short of room). Frames 31 to 33: it counts more

@@ -44,9 +44,12 @@
  * (`core/DrawableWriter.ts`): `create`, `release`, `setTransform`, `setFlags`, `setLevels`, `setParams`, `setOwner`,
  * `setPalette`. They are called from what the mesh feature's change tracking reports (`changed`, `moved`, `released`),
  * so a steady frame makes no call and logs no drawable row, and a frame that moves N renderer meshes makes N transform
- * writes. Two calls are the later tasks' (seam T5): `setTransform` (in `writeWorld`, and for a row made) goes through
- * task B12's transform part, and `setPalette` (when a row's model mesh has skin data, or had) through task B8's palette
- * part; neither task edits this file. Tables 2 to 5 are written through `MeshWriter` as before.
+ * writes. A row's matrix is not the feature's f32 one (task B7): it is the renderer's world matrix in doubles, as the
+ * World keeps it ({@link RowSource.worldMatrix}), given to the host's transform part (`Transforms.writeWorld`, task
+ * B12), which subtracts the frame's render origin in doubles and rounds once, so a row far from the world's origin is as
+ * exact as one at it, and a move of the origin rewrites every row once there (`Transforms.setOrigin`, which the host
+ * calls before `frame_begin`), a hidden renderer's too. `setPalette` (when a row's model mesh has skin data, or had)
+ * goes through task B8's palette part. Tables 2 to 5 are written through `MeshWriter` as before.
  *
  * **What a frame still goes through here, and why.** Not the renderers: `prepare` reads only the changed ones (and all
  * of them once when the visibility service numbers its slots anew). The **materials with rows** are read every frame
@@ -81,6 +84,7 @@ import {
 } from "../core/abi";
 import type { CoreHost, FrameCapacities } from "../core/CoreHost";
 import type { DrawableWriter } from "../core/DrawableWriter";
+import type { Transforms } from "../core/Transforms";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type MeshWriter } from "../core/MeshWriter";
 import { isBlendedQueue } from "../renderQueue";
 import { meshBounds } from "../visibility/bounds";
@@ -147,6 +151,11 @@ export interface RowSource {
   slotOf(e: RowEntry): number;
   /** A number that changes when the visibility service numbers its slots anew. */
   membership(): number;
+  /**
+   * The World's world matrices in doubles, node `entity`'s read at `entity × 16` (`World.worldMatrix64`): world space,
+   * not relative to the render origin. Valid until the World's next change.
+   */
+  worldMatrix(entity: number): Float64Array;
 }
 
 /** A model mesh's row in the mesh table, and its submeshes' rows. */
@@ -230,12 +239,15 @@ const NO_RUN: readonly number[] = [];
 const NO_LEVELS = new Uint32Array(DRAWABLE_LEVELS);
 
 /**
- * A renderer's matrix into each of its rows (0: a row not made yet, which the writer skips): one transform write a row,
- * through the drawable writer's transform part (task B12's call site, seam T5). The hot path of a moving renderer.
+ * A renderer's world matrix into each of its rows (0: a row not made yet, which the part skips): one transform write a
+ * row, of the World's doubles (`world` read at `entity × 16`), through the host's transform part (task B12's
+ * `writeWorld`; task B7 wired it). `m`, the feature's f32 matrix, says only whether the feature has placed the renderer
+ * yet: null, it has not, and nothing is written. The hot path of a moving renderer.
  */
-function writeWorld(w: DrawableWriter, handles: readonly number[], entity: number, m: Float32Array | null): void {
+function writeWorld(t: Transforms, handles: readonly number[], world: Float64Array, entity: number, m: Float32Array | null): void {
   if (m === null) return;
-  for (let i = 0; i < handles.length; i++) w.setTransform(handles[i]!, entity, m, 0);
+  const at = entity * 16;
+  for (let i = 0; i < handles.length; i++) t.writeWorld(handles[i]!, world, at);
 }
 
 /** A renderer's `occlusion` as the core's `OCCLUSION_ROLE_*` (`render_core::occlusion::role`); anything else is `AUTO`. */
@@ -430,13 +442,12 @@ export class CoreMeshRows {
    * made or written in the next frame.
    */
   changed(e: RowEntry, moved: boolean): void {
-    const writer = this.writer;
-    if (writer === null) return;
+    if (this.writer === null) return;
     let s = e.core;
     if (s === null || s.epoch !== this.epoch) {
       s = e.core = { handles: [], epoch: this.epoch, pending: false, count: 0, keys: [], wanted: [], written: [], sortIds: [], flags: [], st: [], slot: -2, owner: -1, role: -1 };
     }
-    if (moved) writeWorld(writer, s.handles, e.renderer.node.entity, e.matrix);
+    if (moved) this.placed(e, s.handles);
     if (!s.pending) {
       s.pending = true;
       this.pending.push(e);
@@ -450,7 +461,15 @@ export class CoreMeshRows {
   moved(e: RowEntry): void {
     const s = e.core;
     if (s === null || s.epoch !== this.epoch) return;
-    writeWorld(this.writer!, s.handles, e.renderer.node.entity, e.matrix);
+    this.placed(e, s.handles);
+  }
+
+  /** `e`'s matrix into its rows `handles` (`writeWorld`), while a host runs. */
+  private placed(e: RowEntry, handles: readonly number[]): void {
+    const host = this.host;
+    if (host === null || e.matrix === null) return;
+    const entity = e.renderer.node.entity;
+    writeWorld(host.transforms, handles, this.source.worldMatrix(entity), entity, e.matrix);
   }
 
   /** A renderer is gone: its rows are freed. */
@@ -648,7 +667,7 @@ export class CoreMeshRows {
         for (let c = 0; c < 4; c++) s.st[at + c] = st[c]!;
       }
       if (!fresh && owner !== s.owner) w.setOwner(handle, owner);
-      if (fresh && e.matrix) w.setTransform(handle, owner, e.matrix, 0);
+      if (fresh && e.matrix) this.host!.transforms.writeWorld(handle, this.source.worldMatrix(owner), owner * 16);
     }
     if (!done) return false;
     s.slot = slot;
