@@ -34,7 +34,7 @@ use core::ptr;
 
 use render_abi::{CoreConfig, Diagnostics, Error, RingHeader, Status, WireRecord, FAMILY};
 
-use crate::{scene, Capacities, Core};
+use crate::{passes, scene, Capacities, Core};
 
 /// Where a ring's data starts, in bytes from its header.
 pub const RING_DATA: u32 = 32;
@@ -358,9 +358,13 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 /// - `rows_live`, by table id: the live rows of tables 1 to 5; for the others the rows the last frame used (views,
 ///   passes and cascades from the frame's settings, the view inputs `view_count × vis_slots`, the lists from the
 ///   plan summary);
-/// - `results_lost`, `errors_lost`: each ring's `lost`.
-///
-/// The pipeline counts are zero: the pipeline cache is task P7b's.
+/// - `pipelines_pending`, `pipelines_done`, `pipelines_failed`: the pipeline cache's counts, as `pipeline_stats`
+///   gives them (the cascade pass's pipelines, as the last `execute` or `execute_seam` found them; layout revision 6,
+///   task B1: before it these were left at zero);
+/// - `results_lost`, `errors_lost`: each ring's `lost`;
+/// - `packets_dropped`, `packets_merged` (layout revision 6): zero, filled by task B17 (the worker packet's merge);
+/// - `rows_live` 14 and 15 (the light and probe tables) and `rows_live_high` (tables 16 to 18): zero while the scene
+///   does not hold those tables.
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     let counts = scene::counts(&core.scene);
     let frame = &core.frame;
@@ -377,6 +381,13 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     rows_live[13] = summary.instance_count;
     let rings = &frame.results;
     let made = u32::from(!rings.results.block.is_null()) + u32::from(!rings.errors.block.is_null());
+    // SAFETY: `pipeline_stats` answers the address of the pass state's three counters, which `core.passes` owns and
+    // nothing writes while this reads them.
+    let [pipelines_pending, pipelines_done, pipelines_failed] = unsafe {
+        passes::pipeline_stats(&mut core.passes)
+            .cast::<[u32; 3]>()
+            .read()
+    };
     let record = Diagnostics {
         stale_writes: counts.stale_writes,
         create_refused: counts.create_refused,
@@ -384,6 +395,9 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         memory_bytes: u32::try_from(counts.bytes + rings.bytes()).unwrap_or(u32::MAX),
         grow_count: counts.grow_count + made,
         rows_live,
+        pipelines_pending,
+        pipelines_done,
+        pipelines_failed,
         results_lost: rings.results.lost,
         errors_lost: rings.errors.lost,
         ..Diagnostics::default()

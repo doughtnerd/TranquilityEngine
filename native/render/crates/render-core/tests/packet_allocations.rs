@@ -91,7 +91,7 @@ fn packing_allocates_nothing_and_nor_does_applying() {
         casters: 2048,
         arena_bytes: 64 * 1024,
         log_rows: LOG_ROWS,
-        reserved: [0; 2],
+        ..Capacities::default()
     };
     let mut page = core();
     let mut worker = core();

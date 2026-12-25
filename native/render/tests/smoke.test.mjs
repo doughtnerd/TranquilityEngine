@@ -305,13 +305,13 @@ test("frame_begin reserves every table at its capacity, and the columns are wher
   assert.equal(wasm.results_ptr(), 0, "no ring before the first frame_begin");
   const [capacities, settings] = writeFrameRecords({ frame: 1, arenaBytes: 65536, rows: SCENE_ROWS });
   assert.equal(wasm.frame_begin(capacities, settings), Status.Ok);
-  // by table id: R44 for the lists
+  // by table id: R44 for the lists; 0 for the tables layout revision 6 declared and the scene does not hold yet (14 to 18)
   const rows = [0, 64, 8, 8, 8, 8, 2 * 32, 2, 4, 4, 16, 24, 24, 128];
   for (const table of TABLES) {
-    assert.equal(wasm.table_capacity(table.id), rows[table.id], table.name);
+    assert.equal(wasm.table_capacity(table.id), rows[table.id] ?? 0, table.name);
     // makeViews checks each address against the column's alignment and the memory's size
     const views = tableViews(table);
-    for (const column of table.columns) assert.equal(views[column.name].length, rows[table.id] * column.lanes, `${table.name}.${column.name}`);
+    for (const column of table.columns) assert.equal(views[column.name].length, (rows[table.id] ?? 0) * column.lanes, `${table.name}.${column.name}`);
     assert.equal(wasm.table_column_ptr(table.id, table.columns.length), 0, `${table.name}: no column past the last`);
     assert.equal(wasm.log_ptr(table.id) !== 0, table.id <= 5, `${table.name}: a log for a row table only`);
   }

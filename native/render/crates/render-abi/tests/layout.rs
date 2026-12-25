@@ -30,7 +30,13 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
             "Error",
             "Diagnostics",
             "RingHeader",
-            "CoreConfig"
+            "CoreConfig",
+            // revision 6
+            "Readback",
+            "AssetReady",
+            "DeviceLost",
+            "DeviceRestored",
+            "ViewRequest",
         ]
     );
     for (i, r) in FAMILY.records.iter().enumerate() {
@@ -59,6 +65,12 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
             ("Caster", 11),
             ("Moved", 12),
             ("Instance", 13),
+            // revision 6
+            ("Light", 14),
+            ("Probe", 15),
+            ("FogVolume", 16),
+            ("OverlayVertex", 17),
+            ("OverlayRange", 18),
         ]
     );
     for t in FAMILY.tables {
@@ -72,15 +84,16 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
 }
 
 #[test]
-fn five_tables_are_lists_and_the_rest_are_row_tables() {
-    // R39: 6 view inputs, 10 pass ranges, 11 casters, 12 moved and 13 instances are rewritten whole each frame.
+fn seven_tables_are_lists_and_the_rest_are_row_tables() {
+    // R39: 6 view inputs, 10 pass ranges, 11 casters, 12 moved and 13 instances are rewritten whole each frame;
+    // revision 6 adds the overlay's vertices (17) and ranges (18).
     let lists: Vec<u32> = FAMILY
         .tables
         .iter()
         .filter(|t| t.kind == TableKind::List)
         .map(|t| t.id)
         .collect();
-    assert_eq!(lists, [6, 10, 11, 12, 13]);
+    assert_eq!(lists, [6, 10, 11, 12, 13, 17, 18]);
     for t in FAMILY.tables {
         match t.kind {
             TableKind::Row => {
@@ -119,9 +132,17 @@ fn five_tables_are_lists_and_the_rest_are_row_tables() {
 
 #[test]
 fn the_small_row_tables_have_one_dirty_group_on_every_column_typescript_writes() {
-    use render_abi::{Batch, Material, Mesh, Submesh};
-    // R39: a written row of a small table travels whole.
-    for d in [&Batch::DESC, &Mesh::DESC, &Submesh::DESC, &Material::DESC] {
+    use render_abi::{Batch, FogVolume, Light, Material, Mesh, Probe, Submesh};
+    // R39: a written row of a small table travels whole. Revision 6's three row tables follow the rule.
+    for d in [
+        &Batch::DESC,
+        &Mesh::DESC,
+        &Submesh::DESC,
+        &Material::DESC,
+        &Light::DESC,
+        &Probe::DESC,
+        &FogVolume::DESC,
+    ] {
         assert_eq!(d.groups, ["ALL"], "{}", d.name);
         for c in &d.columns[2..] {
             let expected = match c.writer {
@@ -238,7 +259,11 @@ fn the_version_is_the_hash_of_the_family_and_not_zero() {
 #[test]
 fn the_generated_strides_are_the_truth() {
     // R34: a record is its 4-byte header and its payload, rounded up to its widest field (8 with an f64).
-    assert_eq!(Capacities::STRIDE, 68, "4 + 64");
+    assert_eq!(
+        Capacities::STRIDE,
+        88,
+        "4 + 64, and revision 6's five table capacities (20)"
+    );
     assert_eq!(
         PlanSummary::STRIDE,
         72,
@@ -249,7 +274,7 @@ fn the_generated_strides_are_the_truth() {
         520,
         "4, padding to 8, and 512 payload bytes"
     );
-    assert_eq!(Capacities::DESC.stride, 68);
+    assert_eq!(Capacities::DESC.stride, 88);
     // PacketHeader: a 4-byte header, then 24 bytes of payload.
     assert_eq!(render_abi::PacketHeader::STRIDE, 28);
 }
@@ -281,8 +306,9 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     assert_eq!(row_bytes(&ViewInputs::DESC), 8);
     assert_eq!(
         row_bytes(&View::DESC),
-        248 + 3,
-        "the spec's 256 B less the 4 B header is 252: see the report"
+        248 + 3 + 64 + 64 + 16 + 16 + 16 + 4,
+        "the spec's 256 B less the 4 B header is 252: see the report; revision 6 added view_matrix, projection, rect, \
+         clear, backdrop (176) and post (4)"
     );
     assert_eq!(
         row_bytes(&Pass::DESC),
@@ -329,12 +355,26 @@ fn the_proof_records_have_the_strides_the_layouts_give() {
     assert_eq!(FrameDone::STRIDE, 12, "4 + 8");
     assert_eq!(Counters::STRIDE, 44, "4 + 4 + 4 + 32");
     assert_eq!(Error::STRIDE, 16, "4 + 1, padded to 2, 2, 4, 4: 12");
-    assert_eq!(Diagnostics::STRIDE, 132, "4 + 128 payload");
-    // R45: a slot of `rows_live` for each table id, in the reserved space, so the payload is still 128 B.
+    assert_eq!(
+        Diagnostics::STRIDE,
+        196,
+        "4 + 128 payload, and revision 6's rows_live_high (64)"
+    );
+    // R45: a slot of `rows_live` for each table id, in the reserved space, so the payload is still 128 B; revision 6
+    // appended `rows_live_high` for the ids from 16.
     let d = &Diagnostics::DESC;
     let rows_live = d.fields.iter().position(|f| *f == "rows_live").unwrap();
     assert_eq!(d.lanes(rows_live), 16);
-    assert!(FAMILY.tables.iter().all(|t| t.id < d.lanes(rows_live)));
+    let high = d
+        .fields
+        .iter()
+        .position(|f| *f == "rows_live_high")
+        .unwrap();
+    assert_eq!(d.lanes(high), 16);
+    assert!(FAMILY
+        .tables
+        .iter()
+        .all(|t| t.id < d.lanes(rows_live) + d.lanes(high)));
     assert_eq!(RingHeader::STRIDE, 20, "4 + 16");
     assert_eq!(
         RingHeader::DESC.fields,
@@ -369,13 +409,21 @@ fn frame_settings_offsets() {
     assert_eq!(at("time"), 24);
     assert_eq!(at("render_origin"), 32);
     assert_eq!(at("settle_frames"), 56);
-    assert_eq!(at("reserved"), 60);
+    // revision 6 took 41 of the 114 reserved words, from offset 58; the bytes before keep their offsets
+    assert_eq!(at("shadow_quality"), 58);
+    assert_eq!(at("reserved_byte"), 63);
+    assert_eq!(at("dr_scale_min"), 64);
+    assert_eq!(at("fog_material"), 92);
+    assert_eq!(at("clear_color"), 96);
+    assert_eq!(at("environment"), 208);
+    assert_eq!(at("reserved"), 224);
     assert_eq!(
         d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()),
-        114
+        73
     );
-    // 60 + 114 * 4 = 516 = 4 + 512.
-    assert_eq!(60 + 114 * 4, 4 + 512);
+    // 224 + 73 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
+    assert_eq!(224 + 73 * 4, 4 + 512);
+    assert_eq!(FrameSettings::STRIDE, 520);
 }
 
 #[test]
@@ -407,7 +455,13 @@ fn the_records_round_trip_and_default_to_zero() {
         casters: 12,
         arena_bytes: 13,
         log_rows: 14,
-        reserved: [15, 16],
+        import_slots: 15,
+        reserved: 16,
+        lights: 17,
+        probes: 18,
+        fog_volumes: 19,
+        overlay_vertices: 20,
+        overlay_ranges: 21,
     };
     assert_eq!(Capacities::decode(&capacities.encode()), Ok(capacities));
     assert_eq!(Capacities::default().drawables, 0);
@@ -424,7 +478,9 @@ fn the_records_round_trip_and_default_to_zero() {
         settle_frames: 6,
         ..FrameSettings::default()
     };
-    settings.reserved[113] = 0xFFFF_FFFF;
+    settings.reserved[72] = 0xFFFF_FFFF;
+    settings.fog_color = [0.7, 0.75, 0.8, 0.0];
+    settings.height_fog = [0.05, -12.5, 0.2, 0.0];
     let bytes = settings.encode();
     assert_eq!(bytes.len(), 520);
     assert_eq!(FrameSettings::decode(&bytes), Ok(settings));
@@ -706,8 +762,8 @@ fn revision_three_only_adds() {
         ),
         (1 << 4, 1 << 5, 1 << 6)
     );
-    // The caster key's bits are the last flag set of the family.
-    assert_eq!(FAMILY.flags.last().unwrap().name, "caster_key");
+    // The caster key's bits were the last flag set of revision 5; revision 6's sets follow it.
+    assert_eq!(FAMILY.flags[13].name, "caster_key");
     assert_eq!(
         [
             caster_key::NORMAL,
@@ -746,7 +802,9 @@ fn revision_three_only_adds() {
     assert_eq!(Status::NotReady.code(), 8);
     assert_eq!(value("STATUS_NOT_READY"), 8);
     assert_eq!(value("STATUS_DEVICE"), 7);
-    assert_eq!(value("IMPORT_SLOT_ALPHA_FIRST"), IMPORT_SLOT_ALPHA_FIRST);
+    // revision 6 retired the constant from the boundary (section 4.5); the Rust one stays for the proof's cascade pass
+    // until task B20
+    assert!(CONSTS.iter().all(|c| c.name != "IMPORT_SLOT_ALPHA_FIRST"));
     assert_eq!(IMPORT_SLOT_ALPHA_FIRST, 64);
     assert_eq!(value("PASS_NAME_CASCADES_BEFORE"), 1);
     assert_eq!(value("PASS_NAME_CASCADES_AFTER"), 2);

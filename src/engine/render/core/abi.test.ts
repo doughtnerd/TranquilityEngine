@@ -14,7 +14,6 @@ import {
   DIAGNOSTICS,
   DRAWABLE,
   FRAME_SETTINGS,
-  IMPORT_SLOT_ALPHA_FIRST,
   INSTANCE,
   makeViews,
   MATERIAL_FLAGS,
@@ -66,7 +65,8 @@ describe("the generated layout", () => {
   });
 
   it("says which tables are lists: no hidden column, no dirty group, columns from 0 (ruling R39)", () => {
-    expect(TABLES.filter((table) => table.kind === "list").map((table) => table.id)).toEqual([6, 10, 11, 12, 13]);
+    // Layout revision 6 added the overlay's two lists, 17 and 18.
+    expect(TABLES.filter((table) => table.kind === "list").map((table) => table.id)).toEqual([6, 10, 11, 12, 13, 17, 18]);
     for (const table of TABLES) {
       const names: string[] = table.columns.map((column) => column.name);
       if (table.kind === "row") {
@@ -96,10 +96,10 @@ describe("the generated layout", () => {
     expect(Object.keys(CORE_CONFIG.fields)).toEqual(["resultRingBytes", "errorRingBytes", "initialArenaBytes", "tier"]);
     expect(PACKET_SECTION.fields.flags.type).toBe("u32");
     expect(SECTION_FLAGS.WHOLE).toBe(0x1);
-    // One slot of `rowsLive` a table id.
+    // One slot of `rowsLive` a table id; layout revision 6 appended `rowsLiveHigh` for the ids from 16.
     expect(DIAGNOSTICS.fields.rowsLive.lanes).toBe(16);
-    expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes);
-    expect(DIAGNOSTICS.stride).toBe(132);
+    expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes + DIAGNOSTICS.fields.rowsLiveHigh.lanes);
+    expect(DIAGNOSTICS.stride).toBe(196);
     expect([PASS_WHICH_MOVING, MATERIAL_SURFACE_TRANSPARENT, MESH_INDEX_FORMAT_U32]).toEqual([2, 3, 1]);
   });
 
@@ -120,7 +120,6 @@ describe("the generated layout", () => {
     expect([MESH_VERTEX_LAYOUT_POSITION, MESH_VERTEX_LAYOUT_POSITION_UV, MESH_VERTEX_LAYOUT_POSITION_NORMAL, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV]).toEqual([0, 1, 2, 3]);
     expect([SEAM_CASCADES_BEFORE, SEAM_CASCADES_AFTER]).toEqual([0, 1]);
     expect([STATUS_DEVICE, STATUS_NOT_READY]).toEqual([7, 8]);
-    expect(IMPORT_SLOT_ALPHA_FIRST).toBe(64);
   });
 
   it("columnOffsets is the layout Rust computed at 1,000 rows", () => {

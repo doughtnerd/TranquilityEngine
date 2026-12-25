@@ -216,7 +216,7 @@ impl Scene {
         let material = self.host.material(surface, flags);
         let row = common::row(material);
         self.write(MATERIAL, Material::alpha_cutoff.index(), row, cutoff);
-        self.write(MATERIAL, Material::alpha_texture.index(), row, texture);
+        self.write(MATERIAL, Material::alpha_slot.index(), row, texture);
         self.write(MATERIAL, Material::alpha_uv.index(), row, uv);
         material
     }

@@ -300,7 +300,7 @@ export class MeshWriter {
     t.surface[row] = surface;
     t.flags[row] = flags;
     t.alphaCutoff[row] = alphaCutoff;
-    t.alphaTexture[row] = alphaTexture;
+    t.alphaSlot[row] = alphaTexture;
     for (let i = 0; i < 4; i++) t.alphaUv[row * 4 + i] = alphaUv[i]!;
     t.version[row] = version;
   }

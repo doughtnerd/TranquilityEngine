@@ -533,7 +533,7 @@ fn pack_into(core: &mut Core, out: &mut [u8]) -> Option<usize> {
 /// masks written this frame (at most 2 to the number of groups):
 ///
 /// ```text
-/// 640
+/// 660
 /// + for each row table: (rows written + rows freed) × (7 + ts_bytes) + (masks + 1) × (24 + 3 × (columns + 1))
 /// + for a row table read whole instead: 24 + high-water rows × (3 + ts_bytes) + 3 × columns
 /// + for tables 6 to 9: 24 + the frame's rows × ts_bytes + 3 × columns

@@ -330,7 +330,7 @@ impl Rows {
                 material_surface: self.materials.column(Material::surface),
                 material_flags: self.materials.column(Material::flags),
                 material_cutoff: self.materials.column(Material::alpha_cutoff),
-                material_texture: self.materials.column(Material::alpha_texture),
+                material_texture: self.materials.column(Material::alpha_slot),
                 material_uv: self.materials.column(Material::alpha_uv),
                 inst_world: self.instances.column(Instance::inst_world),
                 inst_fade: self.instances.column(Instance::inst_fade),

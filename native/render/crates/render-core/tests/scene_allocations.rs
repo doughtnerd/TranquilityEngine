@@ -75,7 +75,7 @@ fn only_frame_begin_allocates_for_the_scene() {
         casters: 2048,
         arena_bytes: 64 * 1024,
         log_rows: LOG_ROWS,
-        reserved: [0; 2],
+        ..Capacities::default()
     };
 
     // the first frame reserves: the counter sees it, which shows the counter counts

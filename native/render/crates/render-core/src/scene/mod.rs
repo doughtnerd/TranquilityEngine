@@ -70,7 +70,10 @@ const DIRTY: usize = 0;
 /// The hidden `gen` column's index in a row table.
 const GEN: usize = 1;
 
-const _: () = assert!(FAMILY.tables.len() == TABLES);
+// Layout revision 6 declared tables 14 to 18 after these; the scene holds the first thirteen until a task gives it
+// the rest, and answers 0 for the others (`table_column_ptr`, `table_capacity`).
+const _: () =
+    assert!(FAMILY.tables.len() >= TABLES && FAMILY.tables[TABLES - 1].id as usize == TABLES);
 const _: () = assert!(Drawable::dirty.index() == DIRTY && Drawable::gen.index() == GEN);
 
 /// Every dirty group of each row table, by id minus one.
