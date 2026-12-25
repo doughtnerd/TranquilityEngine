@@ -1,31 +1,121 @@
 //! Light lists (task B9; `api-and-models.md` section 3.3's light table and section 11's table, `architecture.md`
 //! section 3.1): each view's lights, the cluster grid and the lights of each cluster, the fog volumes each view sees,
-//! and the probe each drawable samples. Today TypeScript does it (`clusteredLightCulling.ts`, `fog.ts`); B9's test is
-//! that the lists equal theirs.
+//! the frame's fog values, and the probe each drawable samples. TypeScript does it today (`clusteredLightCulling.ts`,
+//! `fog.ts` with `fogVolumes.ts`, `probeBoxes.ts`, `sunLight.ts`); the stage equals it on vectors written from that
+//! TypeScript (`native/render/testdata/lights/`, `tests/lights_vectors.rs`, `tests/lights_fog_vectors.rs`).
 //!
-//! **Seam T3: a stub.** [`run`] publishes [`LightsOut::default`]: no view has a list. Nothing reads it yet; the
-//! passes that will (the view uniform's `lights[]`, `cluster_grid` and `light_indices`, section 7's table) come with
-//! stage (c). Filled by B9.
+//! # When it runs
 //!
-//! **Where it runs**: after the batch stage and before the caster stage (`architecture.md` section 3.1: "light and
-//! caster lists"), so a caster list can be made for each light that casts.
+//! **Only when the host turns it on** ([`set_lighting`]): layout revision 6 has no frame flag for it. While it is off
+//! the stage reserves nothing and [`run`] publishes [`LightsOut::default`], so the frame is exactly the proof's. Turned
+//! on, the next `frame_begin` reserves its columns and from that frame [`run`] fills every field.
 //!
-//! It reads the light, probe and fog volume tables (14 to 16), which the scene holds and whose written rows it
-//! publishes. The fog volume table's `world_bounds` is the core's to derive from `world` for the rows in the log:
-//! B9 does that here, or the cull's bounds pass does it beside the drawables' (B9 decides and says which).
+//! **Where**: after the batch stage and before the caster stage (`architecture.md` section 3.1: "light and caster
+//! lists"), so a caster list can be made for each light that casts. It reads the light, probe and fog volume tables
+//! (14 to 16), the view rows, the drawables' `flags`, `layer_mask` and `world`, and `FrameSettings`' fog fields. It
+//! writes the fog volume table's `world_bounds` for the rows in its log (here, not in the cull's bounds pass: the
+//! volumes are this stage's alone).
+//!
+//! # What a view lists
+//!
+//! **The clustered lights first** ([`list`]): the rows that are live and enabled, point or spot lights, light every
+//! layer (`layer_mask` all ones: Babylon's container lights every mesh, ADR 0696), have no cookie and no IES profile,
+//! no contact shadows, and no shadow map (`CASTS_SHADOWS` while `FrameSettings.shadow_quality` is not off): the
+//! lights `lighting.ts` puts in its clustered container (`wantsCluster`). The tier's cookie and contact-shadow switches
+//! and the many-lights pass's tracing are not in the layout, so a light with a cookie or contact shadows is never
+//! clustered here. They are culled and ordered as `clusteredLightCulling.ts` does (by depth); a cluster names a light
+//! by its place among them.
+//!
+//! **Then every other live, enabled light the view reaches** (a directional or ambient light always does; a point,
+//! spot or area light by the same sphere and depth test), by falling `importance`, ties by row. Today these are the
+//! scene's own Babylon lights, lit everywhere: no TypeScript lists them per view, so this order is the design's.
+//!
+//! **The main light** is the light the World calls its sun (`worldSun`): of the live, enabled directional lights,
+//! the brightest flagged `MAIN` (the `Light.sun` flag as the host writes it), else the brightest; brightness is
+//! `max(0, intensity) × (0.2126 r^2.2 + 0.7152 g^2.2 + 0.0722 b^2.2)`, ties to the lower row.
 //!
 //! **Shape.** Every list is one block of rows with a block of offsets, `views + 1` of them, beside it: view `v`'s
 //! entries are `first[v] .. first[v + 1]`. No list holds a heap object or a hash for a light or a drawable.
 //! *(Chosen by seam T3; the design names the outputs, not their layout.)*
+//!
+//! # Memory
+//!
+//! [`reserve`] grows every column from the capacities: lists of `views × lights`, `views × 8` fog volumes, a cluster
+//! block of [`list::CLUSTERS`] ranges a view and [`REFS_PER_CLUSTER`] light references per cluster on average
+//! (`Capacities` has no count of them: the budget is this stage's, and what passes it is dropped and counted in
+//! [`LightsOut::cluster_dropped`]), and `drawables` entries for the probes. [`run`] allocates nothing.
 
-use render_abi::{Capacities, Status};
+// `!(a < b)` and the like keep the TypeScript's answer for NaN, which `a >= b` would not.
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
 
+use alloc::vec::Vec;
+
+use render_abi::tables::{
+    fog_flags, fog_volume_flags, light_flags, light_kind, probe_flags, probe_kind, shadow_quality,
+};
+use render_abi::{drawable_flags, Capacities, Drawable, FogVolume, Light, Probe, Status, View};
+
+use crate::cull::MAX_VIEWS;
 use crate::published::Published;
 use crate::FrameContext;
 
-/// The stage's scratch. Empty until B9, which keeps here the columns [`LightsOut`] names.
+mod f2;
+pub mod fog;
+pub mod list;
+mod math;
+pub mod probe;
+pub mod volumes;
+
+pub use fog::{fog_values, FogValues};
+
+/// The view table's id.
+const VIEWS: u32 = 7;
+/// Light references a cluster may hold on average: the cluster budget is `views × CLUSTERS × REFS_PER_CLUSTER`
+/// (2 MiB of `u16` a view). Babylon keeps no lists, only a tile mask, so nothing sets it; past it, entries are dropped
+/// (clusters keep their entries in order, view, z, y, x, while it lasts) and counted.
+pub const REFS_PER_CLUSTER: usize = 16;
+
+/// The stage's state: the switch, the capacities reserved, the frame's scratch and what it publishes.
 #[derive(Debug, Default)]
-pub struct LightsState {}
+pub struct LightsState {
+    /// The host turned the stage on.
+    on: bool,
+    /// A `frame_begin` reserved the columns since it was turned on.
+    ready: bool,
+    view_cap: u32,
+    light_cap: u32,
+    fog_cap: u32,
+    probe_cap: u32,
+    row_cap: u32,
+
+    // Scratch, by candidate.
+    cand: Vec<u32>,
+    spheres: Vec<[f64; 4]>,
+    keyed: Vec<(f32, u32)>,
+    rects: Vec<[u8; 4]>,
+    others: Vec<u32>,
+    other_spheres: Vec<[f64; 4]>,
+    ranked: Vec<(f32, u32)>,
+    fog_rows: Vec<u32>,
+    fog_spheres: Vec<[f64; 4]>,
+    fog_keyed: Vec<(f64, f64, u32)>,
+    probes: Vec<probe::Candidate>,
+    cursor: Vec<u32>,
+
+    // Published.
+    light_first: Vec<u32>,
+    lights: Vec<u32>,
+    clustered: Vec<u32>,
+    slices: Vec<[f32; 2]>,
+    slice_ranges: Vec<[u32; 2]>,
+    cluster_ranges: Vec<[u32; 2]>,
+    cluster_lights: Vec<u16>,
+    fog_first: Vec<u32>,
+    fog_volumes: Vec<u32>,
+    probe_of: Vec<u32>,
+    probe_blend: Vec<u32>,
+    probe_weight: Vec<f32>,
+}
 
 /// What [`run`] publishes for the caster stage and the passes. Valid until the next `frame_begin`.
 ///
@@ -34,38 +124,51 @@ pub struct LightsState {}
 /// "none".
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LightsOut {
-    /// Views with lists, `0..views`; 0 until B9.
+    /// Views with lists, `0..views`; 0 while the stage is off.
     pub views: u32,
     /// The frame's main light (the sun: `light_flags::MAIN`, or the brightest directional light when none is
     /// flagged): a light row, 0 when there is none.
     pub main: u32,
     /// Offsets into [`Self::lights`], `views + 1` of them.
     pub light_first: Published<u32>,
-    /// Each view's lights: the light rows that are live and enabled, meet the view's layer mask and reach its frustum
-    /// (a directional or ambient light always does), by view, in falling `importance`. A cluster names a light by its
-    /// place in its view's list, so the list is the view uniform's `lights[]` in order.
+    /// Each view's lights (see the module's head): its clustered lights by depth, `clustered[v]` of them, then the
+    /// others by falling `importance`. A cluster names a light by its place in its view's list, so the list is the
+    /// view uniform's `lights[]` in order.
     pub lights: Published<u32>,
-    /// The cluster grid's size, x and y in tiles across the view's drawn size and z in depth slices; the same for
-    /// every view. `[0; 3]` when there is no grid. The tile size in pixels and the slices' spacing (from the near to
-    /// the far plane, in metres of view depth) are B9's, as `clusteredLightCulling.ts` sets them.
+    /// The cluster grid's size: x and y in tiles across the view's normalised device coordinates ([`list::TILES`]
+    /// each, Babylon's container's), z in depth slices ([`list::SLICES`], logarithmic from the near to the far plane:
+    /// [`Self::slices`]); the same for every view. `[0; 3]` while the stage is off.
     pub grid: [u32; 3],
-    /// For each view and cluster, `views × grid[0] × grid[1] × grid[2]` entries, view-major, then z, y, x: the
-    /// cluster's entries in [`Self::cluster_lights`] as `[first, count]`.
+    /// For each view and cluster, `views × grid[0] × grid[1] × grid[2]` entries, view-major, then z, y (from the
+    /// bottom), x: the cluster's entries in [`Self::cluster_lights`] as `[first, count]`.
     pub cluster_ranges: Published<[u32; 2]>,
-    /// Each cluster's lights, as places in its view's slice of [`Self::lights`] (so a view lights at most 65,535).
+    /// Each cluster's lights, as places in its view's slice of [`Self::lights`] (so a view clusters at most 65,535).
     /// The view uniform's `light_indices`.
     pub cluster_lights: Published<u16>,
     /// Offsets into [`Self::fog_volumes`], `views + 1` of them.
     pub fog_first: Published<u32>,
-    /// Each view's fog volumes: the rows that are live and enabled and whose `world_bounds` meet the view's frustum,
-    /// by view, nearest first.
+    /// Each view's fog volumes ([`volumes`]): at most eight, nearest first.
     pub fog_volumes: Published<u32>,
-    /// For each drawable row (`CullOut::rows` entries): the probe row it samples (the highest `priority` whose box
-    /// holds the centre of its world bounds and whose layer mask meets its own; the blend between two is B9's to
-    /// settle against `fog.ts`'s and the probes' TypeScript), 0 for none.
+    /// For each drawable row (`CullOut::rows` entries): the probe row it reflects ([`probe`]), 0 for none.
     pub probe_of: Published<u32>,
     /// Lights in the views' lists, summed over the views.
     pub listed: u32,
+    /// *(Added by B9.)* Each view's clustered lights: the first `clustered[v]` of its list. `views` entries.
+    pub clustered: Published<u32>,
+    /// *(Added by B9.)* Each view's depth slicing, `[scale, bias]` (`vSliceData`): slice `floor(ln(depth) · scale +
+    /// bias)`. `views` entries.
+    pub slices: Published<[f32; 2]>,
+    /// *(Added by B9.)* Each view's slices' `[first, last]` places in its list (`vSliceRanges`), `views ×
+    /// grid[2]` entries.
+    pub slice_ranges: Published<[u32; 2]>,
+    /// *(Added by B9.)* Cluster entries the budget left out this frame (see the module's head); 0 normally.
+    pub cluster_dropped: u32,
+    /// *(Added by B9.)* For each drawable row: the probe its primary blends towards near its faces, 0 for none.
+    pub probe_blend: Published<u32>,
+    /// *(Added by B9.)* For each drawable row: the primary probe's share, 0 to 1 in eighths (1 alone, 0 without one).
+    pub probe_weight: Published<f32>,
+    /// *(Added by B9.)* The frame's fog values ([`fog`]).
+    pub fog: FogValues,
 }
 
 impl LightsOut {
@@ -88,6 +191,27 @@ impl LightsOut {
         // SAFETY: the caller's.
         unsafe { view_slice(&self.fog_first, &self.fog_volumes, view) }
     }
+
+    /// The lights of cluster `(x, y, z)` of view `view`, as places in its list; none past the grid.
+    ///
+    /// # Safety
+    ///
+    /// As [`Published::get`].
+    pub unsafe fn cluster(&self, view: u32, x: u32, y: u32, z: u32) -> &[u16] {
+        let [gx, gy, gz] = self.grid;
+        if view >= self.views || x >= gx || y >= gy || z >= gz {
+            return &[];
+        }
+        let c = (((view * gz + z) * gy + y) * gx + x) as usize;
+        // SAFETY: the caller's.
+        let (ranges, refs) = unsafe { (self.cluster_ranges.get(), self.cluster_lights.get()) };
+        match ranges.get(c) {
+            Some(&[first, count]) => refs
+                .get(first as usize..(first + count) as usize)
+                .unwrap_or(&[]),
+            None => &[],
+        }
+    }
 }
 
 /// Entries `first[view] .. first[view + 1]` of `rows`; none when either is missing.
@@ -104,13 +228,439 @@ unsafe fn view_slice<'a>(first: &Published<u32>, rows: &'a Published<u32>, view:
     }
 }
 
-/// Grows the stage's scratch to `capacities`. Nothing until B9, which grows the lists from `lights`, `fog_volumes`,
-/// `views` and the cluster grid, and `probe_of` from `drawables`.
-pub fn reserve(_state: &mut LightsState, _capacities: &Capacities) -> Status {
-    Status::Ok
+/// Turns the stage on or off (the switch revision 7 makes a frame flag). Off, [`run`] publishes
+/// [`LightsOut::default`] and the stage reserves nothing; on, it fills every field from the next `frame_begin` (which
+/// reserves its columns) on.
+pub fn set_lighting(state: &mut LightsState, on: bool) {
+    state.on = on;
+    if !on {
+        state.ready = false;
+    }
 }
 
-/// One frame's light lists. Filled by B9; until then publishes [`LightsOut::default`]. Allocates nothing.
-pub fn run(_state: &mut LightsState, frame: &mut FrameContext) {
-    frame.lights = LightsOut::default();
+/// Grows `values` to `len` entries, the new ones `fill`.
+fn grow<T: Copy>(values: &mut Vec<T>, len: usize, fill: T) -> Result<(), Status> {
+    if values.len() < len {
+        if values.try_reserve_exact(len - values.len()).is_err() {
+            return Err(Status::MemoryRefused);
+        }
+        values.resize(len, fill);
+    }
+    Ok(())
+}
+
+/// Grows the stage's columns to `capacities` (see the module's head). Nothing while the stage is off. On a refusal
+/// the stage keeps the capacities it had (a column that grew keeps its room) and does not run until a reserve fits.
+pub fn reserve(state: &mut LightsState, capacities: &Capacities) -> Status {
+    if !state.on {
+        return Status::Ok;
+    }
+    match try_reserve(state, capacities) {
+        Ok(()) => {
+            state.ready = true;
+            Status::Ok
+        }
+        Err(status) => {
+            state.ready = false;
+            status
+        }
+    }
+}
+
+fn try_reserve(state: &mut LightsState, capacities: &Capacities) -> Result<(), Status> {
+    let views = capacities.views.min(MAX_VIEWS).max(state.view_cap) as usize;
+    let lights = capacities.lights.max(state.light_cap) as usize;
+    let fogs = capacities.fog_volumes.max(state.fog_cap) as usize;
+    let probes = capacities.probes.max(state.probe_cap) as usize;
+    let rows = capacities.drawables.max(state.row_cap) as usize;
+    let clusters = views * list::CLUSTERS;
+    grow(&mut state.cand, lights, 0)?;
+    grow(&mut state.spheres, lights, [0.0; 4])?;
+    grow(&mut state.keyed, lights, (0.0, 0))?;
+    grow(&mut state.rects, lights, list::NO_TILES)?;
+    grow(&mut state.others, lights, 0)?;
+    grow(&mut state.other_spheres, lights, [0.0; 4])?;
+    grow(&mut state.ranked, lights, (0.0, 0))?;
+    grow(&mut state.fog_rows, fogs, 0)?;
+    grow(&mut state.fog_spheres, fogs, [0.0; 4])?;
+    grow(&mut state.fog_keyed, fogs, (0.0, 0.0, 0))?;
+    grow(&mut state.probes, probes, probe::Candidate::default())?;
+    grow(&mut state.cursor, list::CLUSTERS, 0)?;
+    grow(&mut state.light_first, views + 1, 0)?;
+    grow(&mut state.lights, views * lights, 0)?;
+    grow(&mut state.clustered, views, 0)?;
+    grow(&mut state.slices, views, [0.0; 2])?;
+    grow(&mut state.slice_ranges, views * list::SLICES, [0; 2])?;
+    grow(&mut state.cluster_ranges, clusters, [0; 2])?;
+    grow(&mut state.cluster_lights, clusters * REFS_PER_CLUSTER, 0)?;
+    grow(&mut state.fog_first, views + 1, 0)?;
+    grow(&mut state.fog_volumes, views * volumes::MAX_VOLUMES, 0)?;
+    grow(&mut state.probe_of, rows, 0)?;
+    grow(&mut state.probe_blend, rows, 0)?;
+    grow(&mut state.probe_weight, rows, 0.0)?;
+    state.view_cap = views as u32;
+    state.light_cap = lights as u32;
+    state.fog_cap = fogs as u32;
+    state.probe_cap = probes as u32;
+    state.row_cap = rows as u32;
+    Ok(())
+}
+
+/// A light's sphere, `(x, y, z, r)` in doubles, with a range of 0 (no limit) or past the container's as its
+/// `maxRange`.
+fn sphere(p: [f32; 4]) -> [f64; 4] {
+    let range = if p[3] > 0.0 {
+        math::min(f64::from(p[3]), list::MAX_RANGE)
+    } else {
+        list::MAX_RANGE
+    };
+    [f64::from(p[0]), f64::from(p[1]), f64::from(p[2]), range]
+}
+
+/// `sunLight.ts`' brightness.
+fn brightness(intensity: f32, color: [f32; 4]) -> f64 {
+    let c = |v: f32| libm::pow(f64::from(v), 2.2);
+    math::max(0.0, f64::from(intensity))
+        * (0.2126 * c(color[0]) + 0.7152 * c(color[1]) + 0.0722 * c(color[2]))
+}
+
+/// One frame's lists: unless the host turned the stage on (and a `frame_begin` has reserved since),
+/// [`LightsOut::default`]. Allocates nothing.
+// The loops index several parallel columns by the same light, view or row.
+#[allow(clippy::needless_range_loop)]
+pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
+    if !state.on || !state.ready {
+        frame.lights = LightsOut::default();
+        return;
+    }
+    let scene = frame.scene;
+    let settings = frame.settings;
+    let views = u32::from(settings.view_count)
+        .min(MAX_VIEWS)
+        .min(scene.rows(VIEWS))
+        .min(state.view_cap) as usize;
+    let light_rows = scene.rows(Light::DESC.id).min(state.light_cap + 1) as usize;
+    let lights = scene.lights();
+    let view_table = scene.views();
+    // SAFETY (each slice): made between the scene's `run` and the next `frame_begin`; every column is the host's and
+    // nothing writes it inside `plan`.
+    let (l_flags, l_kind, l_pos, l_layers, l_importance, l_cookie, l_ies, l_color, l_intensity) = unsafe {
+        (
+            lights.column(Light::flags),
+            lights.column(Light::kind),
+            lights.column(Light::position_range),
+            lights.column(Light::layer_mask),
+            lights.column(Light::importance),
+            lights.column(Light::cookie),
+            lights.column(Light::ies),
+            lights.column(Light::color),
+            lights.column(Light::intensity),
+        )
+    };
+    let (v_planes, v_view, v_projection, v_near, v_far) = unsafe {
+        (
+            view_table.column(View::planes),
+            view_table.column(View::view_matrix),
+            view_table.column(View::projection),
+            view_table.column(View::near),
+            view_table.column(View::far),
+        )
+    };
+
+    // The lights, once a frame: the main light, the clustered candidates and the others.
+    let shadows = settings.shadow_quality != shadow_quality::OFF;
+    let (mut main, mut main_bright, mut flagged, mut flagged_bright) = (0u32, 0.0f64, 0u32, 0.0f64);
+    let (mut nc, mut no) = (0usize, 0usize);
+    let on = light_flags::LIVE | light_flags::ENABLED;
+    for row in 1..light_rows {
+        let bits = l_flags[row];
+        if bits & on != on {
+            continue;
+        }
+        let kind = l_kind[row];
+        if kind == light_kind::DIRECTIONAL {
+            let b = brightness(l_intensity[row], l_color[row]);
+            if main == 0 || b > main_bright {
+                main = row as u32;
+                main_bright = b;
+            }
+            if bits & light_flags::MAIN != 0 && (flagged == 0 || b > flagged_bright) {
+                flagged = row as u32;
+                flagged_bright = b;
+            }
+        }
+        let clustered = (kind == light_kind::POINT || kind == light_kind::SPOT)
+            && l_layers[row] == u32::MAX
+            && !(shadows && bits & light_flags::CASTS_SHADOWS != 0)
+            && bits & light_flags::CONTACT_SHADOWS == 0
+            && l_cookie[row] == 0
+            && l_ies[row] == 0;
+        if clustered {
+            state.cand[nc] = row as u32;
+            state.spheres[nc] = sphere(l_pos[row]);
+            nc += 1;
+        } else {
+            state.others[no] = row as u32;
+            state.other_spheres[no] = sphere(l_pos[row]);
+            no += 1;
+        }
+    }
+    if flagged != 0 {
+        main = flagged;
+    }
+
+    // Each view's list, its slices and its clusters.
+    let light_cap = state.light_cap as usize;
+    let (mut listed, mut refs_used, mut dropped) = (0usize, 0u32, 0u32);
+    state.light_first[0] = 0;
+    for v in 0..views {
+        let view = list::ViewIn {
+            planes: &v_planes[v],
+            view: &v_view[v],
+            projection: &v_projection[v],
+            near: f64::from(v_near[v]),
+            far: f64::from(v_far[v]),
+        };
+        let count = list::cull(&view, &state.spheres[..nc], &mut state.keyed[..nc]);
+        let keyed = &state.keyed[..count];
+        let block = &mut state.lights[v * light_cap..(v + 1) * light_cap];
+        for (j, &(_, i)) in keyed.iter().enumerate() {
+            let s = state.spheres[i as usize];
+            block[j] = state.cand[i as usize];
+            state.rects[j] = list::tiles(view.view, view.projection, s);
+        }
+        let slicing = list::slice_data(view.near, view.far);
+        state.slices[v] = [slicing.0 as f32, slicing.1 as f32];
+        let mut ranges = [[0u32; 2]; list::SLICES];
+        list::slice_ranges(keyed, &state.spheres, view.near, slicing, &mut ranges);
+        state.slice_ranges[v * list::SLICES..(v + 1) * list::SLICES].copy_from_slice(&ranges);
+        state.clustered[v] = count as u32;
+        let (written, left) = list::fill_clusters(
+            count,
+            &ranges,
+            &state.rects[..count],
+            &mut state.cluster_ranges[v * list::CLUSTERS..(v + 1) * list::CLUSTERS],
+            &mut state.cursor,
+            &mut state.cluster_lights,
+            refs_used,
+        );
+        refs_used += written;
+        dropped += left;
+
+        // The other lights the view reaches, by falling importance.
+        let mut nr = 0;
+        for k in 0..no {
+            let row = state.others[k] as usize;
+            let kind = l_kind[row];
+            let reaches = kind == light_kind::DIRECTIONAL || kind == light_kind::AMBIENT || {
+                let s = state.other_spheres[k];
+                list::in_planes(view.planes, s)
+                    && list::in_depth(
+                        list::depth(view.view, s[0], s[1], s[2]),
+                        s[3],
+                        view.near,
+                        view.far,
+                    )
+            };
+            if reaches {
+                state.ranked[nr] = (l_importance[row], row as u32);
+                nr += 1;
+            }
+        }
+        let ranked = &mut state.ranked[..nr];
+        ranked.sort_unstable_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(core::cmp::Ordering::Equal)
+                .then(a.1.cmp(&b.1))
+        });
+        let total = (count + nr).min(light_cap);
+        for (slot, &(_, row)) in block[count..total].iter_mut().zip(ranked.iter()) {
+            *slot = row;
+        }
+        state.light_first[v + 1] = (v * light_cap + total) as u32;
+        listed += total;
+    }
+    // The views' blocks are `light_cap` apart: the offsets name each block's start, so pack them into one run.
+    pack(&mut state.lights, &mut state.light_first, views, light_cap);
+
+    // Fog volumes: the bounds of the rows in the log, the candidates' spheres, each view's choice.
+    let fogs = scene.fog_volumes();
+    let fog_rows = scene.rows(FogVolume::DESC.id).min(state.fog_cap + 1) as usize;
+    // SAFETY: as above; `world_bounds` is the core's column and only this stage writes it.
+    let (f_flags, f_world, f_color) = unsafe {
+        (
+            fogs.column(FogVolume::flags),
+            fogs.column(FogVolume::world),
+            fogs.column(FogVolume::color_density),
+        )
+    };
+    let written = scene.written(FogVolume::DESC.id);
+    // SAFETY: read in the plan that published it.
+    let written_rows = unsafe { written.rows() };
+    {
+        let bounds = unsafe { fogs.column_mut(FogVolume::world_bounds) };
+        if written.whole {
+            for row in 1..fog_rows {
+                if f_flags[row] & fog_volume_flags::LIVE != 0 {
+                    bounds[row] = volumes::bounds(&f_world[row]);
+                }
+            }
+        } else {
+            for &row in written_rows {
+                if let Some(b) = bounds.get_mut(row as usize) {
+                    *b = volumes::bounds(&f_world[row as usize]);
+                }
+            }
+        }
+    }
+    let volumetric = settings.fog_flags & fog_flags::VOLUMETRIC != 0;
+    let mut nf = 0;
+    let fog_on = fog_volume_flags::LIVE | fog_volume_flags::ENABLED;
+    for row in 1..fog_rows {
+        let bits = f_flags[row];
+        if bits & fog_on != fog_on || !(f_color[row][3] > 0.0) {
+            continue;
+        }
+        if bits & fog_volume_flags::VOLUMETRIC_ONLY != 0 && !volumetric {
+            continue;
+        }
+        if let Some(s) = volumes::shape(&f_world[row]) {
+            state.fog_rows[nf] = row as u32;
+            state.fog_spheres[nf] = s;
+            nf += 1;
+        }
+    }
+    state.fog_first[0] = 0;
+    let mut fog_at = 0usize;
+    for v in 0..views {
+        let chosen = volumes::select(
+            &v_planes[v],
+            volumes::eye(&v_view[v]),
+            &state.fog_spheres[..nf],
+            &state.fog_rows[..nf],
+            &mut state.fog_keyed,
+            &mut state.fog_volumes[fog_at..fog_at + volumes::MAX_VOLUMES],
+        );
+        fog_at += chosen;
+        state.fog_first[v + 1] = fog_at as u32;
+    }
+
+    // Probes: the candidates once, then each drawable row, two a step.
+    let probes = scene.probes();
+    let probe_rows = scene.rows(Probe::DESC.id).min(state.probe_cap + 1) as usize;
+    // SAFETY: as above.
+    let (p_flags, p_kind, p_pos, p_ext, p_layers, p_priority, p_blend, p_texture) = unsafe {
+        (
+            probes.column(Probe::flags),
+            probes.column(Probe::kind),
+            probes.column(Probe::position),
+            probes.column(Probe::extent),
+            probes.column(Probe::layer_mask),
+            probes.column(Probe::priority),
+            probes.column(Probe::blend_distance),
+            probes.column(Probe::texture),
+        )
+    };
+    let probe_on = probe_flags::LIVE | probe_flags::ENABLED;
+    let mut np = 0;
+    for row in 1..probe_rows {
+        if p_flags[row] & probe_on != probe_on
+            || p_kind[row] != probe_kind::REFLECTION
+            || p_texture[row] == 0
+        {
+            continue;
+        }
+        let e = [p_ext[row][0], p_ext[row][1], p_ext[row][2]].map(|x| f64::from(x).abs());
+        state.probes[np] = probe::Candidate {
+            row: row as u32,
+            centre: [p_pos[row][0], p_pos[row][1], p_pos[row][2]].map(f64::from),
+            extent: e,
+            volume: (2.0 * e[0]) * (2.0 * e[1]) * (2.0 * e[2]),
+            priority: p_priority[row],
+            layers: p_layers[row],
+            blend: math::max(0.0, f64::from(p_blend[row])),
+        };
+        np += 1;
+    }
+    let rows = frame.cull.rows.min(state.row_cap) as usize;
+    let drawables = scene.drawables();
+    // SAFETY: as above.
+    let (d_flags, d_layers, d_world) = unsafe {
+        (
+            drawables.column(Drawable::flags),
+            drawables.column(Drawable::layer_mask),
+            drawables.column(Drawable::world),
+        )
+    };
+    let candidates = &state.probes[..np];
+    let point = |row: usize| -> Option<([f64; 3], u32)> {
+        if row == 0 || row >= d_flags.len() || d_flags[row] & drawable_flags::LIVE == 0 {
+            return None;
+        }
+        let w = &d_world[row];
+        Some((
+            [f64::from(w[12]), f64::from(w[13]), f64::from(w[14])],
+            d_layers[row],
+        ))
+    };
+    let mut row = 0;
+    while row < rows {
+        let (a, b) = (
+            point(row),
+            if row + 1 < rows { point(row + 1) } else { None },
+        );
+        let none = ([0.0; 3], 0u32);
+        let (pa, pb) = if np == 0 {
+            ((0, 0, 0.0), (0, 0, 0.0))
+        } else {
+            probe::pick_two(candidates, a.unwrap_or(none), b)
+        };
+        let (pa, pb) = (
+            if a.is_some() { pa } else { (0, 0, 0.0) },
+            if b.is_some() { pb } else { (0, 0, 0.0) },
+        );
+        for (k, p) in [(row, pa), (row + 1, pb)] {
+            if k < rows {
+                state.probe_of[k] = p.0;
+                state.probe_blend[k] = p.1;
+                state.probe_weight[k] = p.2;
+            }
+        }
+        row += 2;
+    }
+
+    frame.lights = LightsOut {
+        views: views as u32,
+        main,
+        light_first: Published::of(&state.light_first[..views + 1]),
+        lights: Published::of(&state.lights[..listed]),
+        grid: [list::TILES as u32, list::TILES as u32, list::SLICES as u32],
+        cluster_ranges: Published::of(&state.cluster_ranges[..views * list::CLUSTERS]),
+        cluster_lights: Published::of(&state.cluster_lights[..refs_used as usize]),
+        fog_first: Published::of(&state.fog_first[..views + 1]),
+        fog_volumes: Published::of(&state.fog_volumes[..fog_at]),
+        probe_of: Published::of(&state.probe_of[..rows]),
+        listed: listed as u32,
+        clustered: Published::of(&state.clustered[..views]),
+        slices: Published::of(&state.slices[..views]),
+        slice_ranges: Published::of(&state.slice_ranges[..views * list::SLICES]),
+        cluster_dropped: dropped,
+        probe_blend: Published::of(&state.probe_blend[..rows]),
+        probe_weight: Published::of(&state.probe_weight[..rows]),
+        fog: fog_values(&settings),
+    };
+}
+
+/// Packs the views' blocks of `lights` (block `v` at `v × cap`, its end in `first[v + 1]`) into one run from 0, and
+/// makes `first` the run's offsets.
+fn pack(lights: &mut [u32], first: &mut [u32], views: usize, cap: usize) {
+    let mut at = 0usize;
+    for v in 0..views {
+        let (start, end) = (v * cap, first[v + 1] as usize);
+        let n = end - start;
+        lights.copy_within(start..end, at);
+        first[v] = at as u32;
+        at += n;
+    }
+    first[views] = at as u32;
 }
