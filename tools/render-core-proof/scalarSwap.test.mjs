@@ -54,6 +54,37 @@ test("applyScalarSwap copies the scalar bytes over the export's module and repor
   assert.deepEqual(listFiles(exported), ["assets/myco_render-abc.wasm", "assets/other-abc.wasm"]);
 });
 
+// The module embeds the sources' hash as 16 raw bytes (render-wasm's build.rs); the swap looks for the live hash's bytes.
+const LIVE = "c0ac4db6893467375d5f1d3a88d31f88";
+const STALE = "11111111111111111111111111111111";
+const moduleWith = (hex) => Buffer.concat([Buffer.from("\0asm junk"), Buffer.from(hex, "hex"), Buffer.from("more junk")]);
+
+function swapFolders(scalarBytes) {
+  const dir = mkdtempSync(join(tmpdir(), "core-swap-"));
+  const exported = join(dir, "export"), scalar = join(dir, "scalar");
+  mkdirSync(join(exported, "assets"), { recursive: true });
+  mkdirSync(scalar);
+  writeFileSync(join(exported, "assets", "myco_render-abc.wasm"), "simd bytes");
+  writeFileSync(join(scalar, "myco_render.wasm"), scalarBytes);
+  return { exported, scalar };
+}
+
+test("a scalar module built from other sources is refused: nothing is swapped, and the message says how to rebuild", () => {
+  const { exported, scalar } = swapFolders(moduleWith(STALE));
+  const r = applyScalarSwap(exported, scalar, { sourceHash: LIVE });
+  assert.deepEqual(r.replaced, []);
+  assert.equal(readFileSync(join(exported, "assets", "myco_render-abc.wasm"), "utf8"), "simd bytes");
+  assert.match(r.problems.join(" "), /node native\/render\/build\.mjs --scalar/);
+  assert.match(r.problems.join(" "), new RegExp(LIVE));
+});
+
+test("a scalar module that embeds the current sources' hash is swapped in", () => {
+  const { exported, scalar } = swapFolders(moduleWith(LIVE));
+  const r = applyScalarSwap(exported, scalar, { sourceHash: LIVE });
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.replaced.length, 1);
+});
+
 test("applyScalarSwap changes nothing for an export without the module", () => {
   const dir = mkdtempSync(join(tmpdir(), "core-swap-"));
   mkdirSync(join(dir, "export"));

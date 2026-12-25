@@ -87,6 +87,8 @@ import { idleCheck } from "./idle.mjs";
 import { PASS_METHOD, attributePasses } from "./passProfile.mjs";
 import { validate, validateProfile } from "./schema.mjs";
 import { applyScalarSwap, shippedCoreModule } from "./scalarSwap.mjs";
+import { renderSourceHash } from "./sourceHash.mjs";
+import { coreFallbackProblem } from "./coreGuard.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const PREFIX = "[render-core-proof]";
@@ -123,7 +125,7 @@ function prepareExport(o, kind) {
   exportBuild(project, out, o.reuse);
   let swap = null;
   if (kind === "scalar") {
-    swap = applyScalarSwap(out, o.scalarDir);
+    swap = applyScalarSwap(out, o.scalarDir, { sourceHash: renderSourceHash(join(root, "native/render")) });
     if (swap.problems.length) throw new Error(`the scalar export can't be made: ${swap.problems.join("; ")}`);
     console.log(`${PREFIX} scalar: replaced ${swap.replaced.map((r) => r.file).join(", ")} with ${o.scalarDir}'s module`);
   }
@@ -151,9 +153,16 @@ async function runPage(o, url, { profile = null, trace = null, mapDirs = [], iso
     let startMetrics = null, endMetrics = null, tracing = null;
     let blocked = null;
     let sawLine = false;
+    // A page that says the render core could not run for a renderer fails the load (coreGuard.mjs): both arms drew with the
+    // TypeScript path, and a result from it would be a measurement of nothing.
+    let failCore;
+    const coreFailed = new Promise((_, fail) => (failCore = fail));
+    coreFailed.catch(() => {});
     const report = new Promise((ok) => {
       page.on("console", (msg) => {
         const text = msg.text();
+        const coreProblem = coreFallbackProblem(text);
+        if (coreProblem) failCore(new Error(coreProblem));
         if (text.startsWith(BENCH_PREFIX)) sawLine = true;
         // The seam path (`lines`): its own console lines (the captures) and its own end of the measured window.
         if (lines) {
@@ -185,7 +194,7 @@ async function runPage(o, url, { profile = null, trace = null, mapDirs = [], iso
     const timeout = new Promise((_, fail) => setTimeout(() => fail(new Error(`no report after ${o.timeoutMin} minutes`)), o.timeoutMin * 60_000).unref());
     console.log(`${PREFIX} opening ${url.replace(/\?.*/, "")}?… ${isolated ? "(cross-origin isolated)" : "(not isolated)"}`);
     await page.goto(url);
-    const r = await Promise.race([report, failed, timeout, isolated ? hearing : new Promise(() => {})]);
+    const r = await Promise.race([report, failed, coreFailed, timeout, isolated ? hearing : new Promise(() => {})]);
     let profiled = null;
     if (rec) profiled = await rec.finish({ modes: { core: { samples: windowFrames(r) } } });
     if (tracing) await tracing;
