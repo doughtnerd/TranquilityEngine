@@ -65,8 +65,8 @@ describe("the generated layout", () => {
   });
 
   it("says which tables are lists: no hidden column, no dirty group, columns from 0 (ruling R39)", () => {
-    // Layout revision 6 added the overlay's two lists, 17 and 18.
-    expect(TABLES.filter((table) => table.kind === "list").map((table) => table.id)).toEqual([6, 10, 11, 12, 13, 17, 18]);
+    // Layout revision 6 added the overlay's two lists, 17 and 18; revision 7 the views' parameters, 20.
+    expect(TABLES.filter((table) => table.kind === "list").map((table) => table.id)).toEqual([6, 10, 11, 12, 13, 17, 18, 20]);
     for (const table of TABLES) {
       const names: string[] = table.columns.map((column) => column.name);
       if (table.kind === "row") {
@@ -99,19 +99,23 @@ describe("the generated layout", () => {
     // One slot of `rowsLive` a table id; layout revision 6 appended `rowsLiveHigh` for the ids from 16.
     expect(DIAGNOSTICS.fields.rowsLive.lanes).toBe(16);
     expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes + DIAGNOSTICS.fields.rowsLiveHigh.lanes);
-    expect(DIAGNOSTICS.stride).toBe(196);
+    // Layout revision 7 appended `shadersMade` (196) to revision 6's 196 bytes.
+    expect(DIAGNOSTICS.fields.shadersMade.offset).toBe(196);
+    expect(DIAGNOSTICS.stride).toBe(200);
     expect([PASS_WHICH_MOVING, MATERIAL_SURFACE_TRANSPARENT, MESH_INDEX_FORMAT_U32]).toEqual([2, 3, 1]);
   });
 
   it("carries what ABI revision 3 added for the cascade pass, after what revision 2 had (rulings R48 to R51)", () => {
-    // The cascade view's new column is its last; the ones before it kept their index.
-    expect(CASCADE_VIEW.columns.at(-1)?.name).toBe("lightDir");
+    // The cascade view's new column followed the ones before it, which kept their index (layout revision 7 appended
+    // `lightPos` after it).
     expect(CASCADE_VIEW.column.lightDir).toBe(CASCADE_VIEW.column.maxZ + 1);
-    expect(CASCADE_VIEW.columns.at(-1)).toMatchObject({ scalar: "f32", lanes: 4, writer: "ts" });
-    // The summary's new field follows the six stage timers.
-    expect(Object.keys(PLAN_SUMMARY.fields).at(-1)).toBe("passUs");
+    expect(CASCADE_VIEW.columns[CASCADE_VIEW.column.lightDir]).toMatchObject({ scalar: "f32", lanes: 4, writer: "ts" });
+    expect(CASCADE_VIEW.column.lightPos).toBe(CASCADE_VIEW.column.lightDir + 1);
+    // The summary's new field follows the six stage timers (layout revision 7 appended `stageUsMore` after it).
+    expect(Object.keys(PLAN_SUMMARY.fields).slice(-2)).toEqual(["passUs", "stageUsMore"]);
     expect(PLAN_SUMMARY.fields.passUs.offset).toBe(PLAN_SUMMARY.fields.stageUs.offset + 6 * 4);
-    expect(PLAN_SUMMARY.stride).toBe(72);
+    expect(PLAN_SUMMARY.fields.stageUsMore.offset).toBe(72);
+    expect(PLAN_SUMMARY.stride).toBe(96);
     // New bits sit above the old ones.
     expect([CASCADE_FLAGS.CACHED, CASCADE_FLAGS.REVERSE_Z, CASCADE_FLAGS.DEPTH_CLAMP, CASCADE_FLAGS.FLIP_Y]).toEqual([1, 2, 4, 8]);
     expect([MATERIAL_FLAGS.CASTS, MATERIAL_FLAGS.ALPHA_CLAMP_U, MATERIAL_FLAGS.ALPHA_CLAMP_V, MATERIAL_FLAGS.ALPHA_NEAREST]).toEqual([8, 16, 32, 64]);

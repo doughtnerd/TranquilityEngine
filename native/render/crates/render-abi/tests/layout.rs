@@ -37,6 +37,9 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
             "DeviceLost",
             "DeviceRestored",
             "ViewRequest",
+            // revision 7
+            "OccluderGeometry",
+            "Occluder",
         ]
     );
     for (i, r) in FAMILY.records.iter().enumerate() {
@@ -71,6 +74,9 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
             ("FogVolume", 16),
             ("OverlayVertex", 17),
             ("OverlayRange", 18),
+            // revision 7
+            ("LodGroup", 19),
+            ("ViewParams", 20),
         ]
     );
     for t in FAMILY.tables {
@@ -86,14 +92,14 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
 #[test]
 fn seven_tables_are_lists_and_the_rest_are_row_tables() {
     // R39: 6 view inputs, 10 pass ranges, 11 casters, 12 moved and 13 instances are rewritten whole each frame;
-    // revision 6 adds the overlay's vertices (17) and ranges (18).
+    // revision 6 adds the overlay's vertices (17) and ranges (18), revision 7 the views' parameters (20).
     let lists: Vec<u32> = FAMILY
         .tables
         .iter()
         .filter(|t| t.kind == TableKind::List)
         .map(|t| t.id)
         .collect();
-    assert_eq!(lists, [6, 10, 11, 12, 13, 17, 18]);
+    assert_eq!(lists, [6, 10, 11, 12, 13, 17, 18, 20]);
     for t in FAMILY.tables {
         match t.kind {
             TableKind::Row => {
@@ -261,20 +267,20 @@ fn the_generated_strides_are_the_truth() {
     // R34: a record is its 4-byte header and its payload, rounded up to its widest field (8 with an f64).
     assert_eq!(
         Capacities::STRIDE,
-        88,
-        "4 + 64, and revision 6's five table capacities (20)"
+        96,
+        "4 + 64, revision 6's five table capacities (20) and revision 7's two (8)"
     );
     assert_eq!(
         PlanSummary::STRIDE,
-        72,
-        "4 + 64, and revision 3's pass_us (4)"
+        96,
+        "4 + 64, revision 3's pass_us (4) and revision 7's stage_us_more (24)"
     );
     assert_eq!(
         FrameSettings::STRIDE,
         520,
         "4, padding to 8, and 512 payload bytes"
     );
-    assert_eq!(Capacities::DESC.stride, 88);
+    assert_eq!(Capacities::DESC.stride, 96);
     // PacketHeader: a 4-byte header, then 24 bytes of payload.
     assert_eq!(render_abi::PacketHeader::STRIDE, 28);
 }
@@ -312,13 +318,13 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     );
     assert_eq!(
         row_bytes(&Pass::DESC),
-        14 + 3,
-        "the spec's 16 B is 14 of columns, 2 of padding"
+        14 + 3 + 10,
+        "the spec's 16 B is 14 of columns, 2 of padding; revision 7 added four u16 slots and layers and two u8 (10)"
     );
     assert_eq!(
         row_bytes(&CascadeView::DESC),
-        364 + 16 + 3,
-        "the spec's 400 B is 364 of columns: see the report; revision 3 added light_dir (16)"
+        364 + 16 + 3 + 16,
+        "the spec's 400 B is 364 of columns: see the report; revision 3 added light_dir (16), revision 7 light_pos (16)"
     );
     assert_eq!(row_bytes(&PassRange::DESC), 16, "the spec's 16 B");
     assert_eq!(row_bytes(&Caster::DESC), 48, "the spec's 48 B");
@@ -357,8 +363,8 @@ fn the_proof_records_have_the_strides_the_layouts_give() {
     assert_eq!(Error::STRIDE, 16, "4 + 1, padded to 2, 2, 4, 4: 12");
     assert_eq!(
         Diagnostics::STRIDE,
-        196,
-        "4 + 128 payload, and revision 6's rows_live_high (64)"
+        200,
+        "4 + 128 payload, revision 6's rows_live_high (64) and revision 7's shaders_made (4)"
     );
     // R45: a slot of `rows_live` for each table id, in the reserved space, so the payload is still 128 B; revision 6
     // appended `rows_live_high` for the ids from 16.
@@ -416,26 +422,35 @@ fn frame_settings_offsets() {
     assert_eq!(at("fog_material"), 92);
     assert_eq!(at("clear_color"), 96);
     assert_eq!(at("environment"), 208);
-    assert_eq!(at("reserved"), 224);
+    // revision 7 took 13 more words, from offset 224, where revision 6's reserved words began
+    assert_eq!(at("lod_bias"), 224);
+    assert_eq!(at("fog_light"), 260);
+    assert_eq!(at("reserved"), 276);
     assert_eq!(
         d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()),
-        73
+        60
     );
-    // 224 + 73 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
-    assert_eq!(224 + 73 * 4, 4 + 512);
+    // 276 + 60 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
+    assert_eq!(276 + 60 * 4, 4 + 512);
     assert_eq!(FrameSettings::STRIDE, 520);
 }
 
 #[test]
 fn plan_summary_has_counts_and_timers_and_no_addresses() {
     let d = &PlanSummary::DESC;
-    assert_eq!(d.fields.len(), 12, "revision 3 added pass_us, last");
+    assert_eq!(
+        d.fields.len(),
+        13,
+        "revision 3 added pass_us, revision 7 stage_us_more, last"
+    );
     assert!(d.fields.iter().all(|f| !f.ends_with("_ptr")));
     assert_eq!(d.fields[10], "stage_us");
     assert_eq!(d.lanes(10), 6);
     assert_eq!(d.offset(10), 44);
     assert_eq!(d.fields[11], "pass_us");
     assert_eq!(d.offset(11), 68);
+    assert_eq!(d.fields[12], "stage_us_more");
+    assert_eq!((d.offset(12), d.lanes(12)), (72, 6));
 }
 
 #[test]
@@ -462,6 +477,8 @@ fn the_records_round_trip_and_default_to_zero() {
         fog_volumes: 19,
         overlay_vertices: 20,
         overlay_ranges: 21,
+        lod_groups: 22,
+        palette_joints: 23,
     };
     assert_eq!(Capacities::decode(&capacities.encode()), Ok(capacities));
     assert_eq!(Capacities::default().drawables, 0);
@@ -478,7 +495,8 @@ fn the_records_round_trip_and_default_to_zero() {
         settle_frames: 6,
         ..FrameSettings::default()
     };
-    settings.reserved[72] = 0xFFFF_FFFF;
+    // the last reserved word (revision 7 took 13 of revision 6's 73)
+    settings.reserved[59] = 0xFFFF_FFFF;
     settings.fog_color = [0.7, 0.75, 0.8, 0.0];
     settings.height_fog = [0.05, -12.5, 0.2, 0.0];
     let bytes = settings.encode();
@@ -526,7 +544,9 @@ fn flag_bits_are_the_ones_the_plan_names() {
     assert_eq!(drawable_flags::MIRRORED, 1 << 13);
     // revision 2: one bit more in each of three sets, after the bits of revision 1
     assert_eq!(drawable_flags::CLUSTERED, 1 << 14);
-    assert_eq!(drawable_flags::DESC.bits.len(), 15);
+    // revision 7 adds BOUNDS_PENDING (15) after them
+    assert_eq!(drawable_flags::DESC.bits.len(), 16);
+    assert_eq!(drawable_flags::BOUNDS_PENDING, 1 << 15);
     assert_eq!(render_abi::tables::batch_flags::GPU_CULLED, 1 << 7);
     assert_eq!(render_abi::tables::batch_flags::IMPOSTOR, 1 << 8);
     assert_eq!(render_abi::tables::batch_flags::HOST_CASTS, 1 << 9);
@@ -543,8 +563,9 @@ fn revision_2_adds_columns_after_the_ones_of_revision_1() {
     use render_abi::Batch;
     // the drawable: revision 1's columns in their places, hidden `dirty` and `gen` first
     let names: Vec<&str> = Drawable::DESC.columns.iter().map(|c| c.name).collect();
+    // revision 7 appended `occlusion_role` and `occluder` after them (revision7.rs)
     assert_eq!(
-        names,
+        names[..29],
         [
             "dirty",
             "gen",
@@ -628,9 +649,10 @@ fn the_drawable_table_is_the_design_row() {
     );
     assert_eq!(d.kind, TableKind::Row);
     // The row's bytes: the design's 296 B plus vis_slot, sort_id and level_batch (40 B) and revision 2's caster_batch
-    // (32 B), counting the hidden `dirty` and `gen`: the sum of every column's stride.
+    // (32 B), counting the hidden `dirty` and `gen`: the sum of every column's stride. Revision 7 added
+    // `occlusion_role` (1 B) and `occluder` (4 B).
     let row: u32 = d.columns.iter().map(|c| c.stride()).sum();
-    assert_eq!(row, 337 + 32);
+    assert_eq!(row, 337 + 32 + 5);
     // The hot working set of the cull loop: flags, dirty, world_bounds, layer_mask, vis_mask.
     let cull_hot: u32 = d
         .columns
@@ -676,7 +698,10 @@ fn the_drawable_column_offsets_at_a_thousand_rows() {
     assert_eq!(offsets[Drawable::prev_world.index()], 170_048);
     // revision 2: `caster_batch` (32 B a row) after `owner`, which ended the block of revision 1 at 337,056
     assert_eq!(offsets[Drawable::caster_batch.index()], 337_056);
-    assert_eq!(Drawable::block_bytes(1000), 369_056);
+    // revision 7: `occlusion_role` (1 B a row, so 1,008 with the 16-byte start of the next) and `occluder` (4 B)
+    assert_eq!(offsets[Drawable::occlusion_role.index()], 369_056);
+    assert_eq!(offsets[Drawable::occluder.index()], 370_064);
+    assert_eq!(Drawable::block_bytes(1000), 374_064);
     // Every column starts on 16, and no column overlaps the next.
     for i in 0..offsets.len() - 1 {
         assert_eq!(offsets[i] % 16, 0);
@@ -733,17 +758,18 @@ fn revision_three_only_adds() {
             .value
     };
     // The cascade view: the new column is the last, and the ones before it kept their index.
+    // (revision 7 appended `light_pos` after it)
     let d = &CascadeView::DESC;
-    assert_eq!(d.columns.last().unwrap().name, "light_dir");
+    assert_eq!(d.columns[CascadeView::light_dir.index()].name, "light_dir");
     assert_eq!(
         CascadeView::max_z.index() + 1,
         CascadeView::light_dir.index()
     );
     assert_eq!(CascadeView::view_projection.index(), 8);
-    // The summary: after the stage timers.
-    assert_eq!(PlanSummary::DESC.fields.last().copied(), Some("pass_us"));
-    let n = PlanSummary::DESC.fields.len();
-    assert_eq!(PlanSummary::DESC.fields[n - 2], "stage_us");
+    // The summary: after the stage timers (revision 7 appended `stage_us_more` after it).
+    let fields = PlanSummary::DESC.fields;
+    let pass_us = fields.iter().position(|f| *f == "pass_us").unwrap();
+    assert_eq!(fields[pass_us - 1], "stage_us");
     // The flag bits: after the ones revision 2 had.
     assert_eq!(
         (cascade_flags::CACHED, cascade_flags::REVERSE_Z),

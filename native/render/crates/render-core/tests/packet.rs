@@ -824,7 +824,8 @@ fn a_packet_that_does_not_fit_is_not_written() {
     writes(&mut page);
     let mut out = vec![0xAAu8; 4096];
     // the frame section, then one section of 8 rows: indices, dirty bytes, generations, matrices
-    let needed = 660 + 24 + 8 * 4 + 8 + 16 + 8 * 64;
+    // (the frame section's 660 bytes became 668 when layout revision 7 grew `Capacities` by two words)
+    let needed = 668 + 24 + 8 * 4 + 8 + 16 + 8 * 64;
     assert_eq!(packet::pack(&mut page.core, &mut out[..needed - 1]), 0);
 
     // the frame's rows were read all the same: the page resyncs on its next frame, and that packet fits

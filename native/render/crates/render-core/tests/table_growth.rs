@@ -339,5 +339,5 @@ fn a_block_the_host_could_not_address_is_refused_before_the_allocator_is_asked()
     }
     // a table that does not exist is refused as a bad argument
     assert_eq!(scene::reserve_rows(&mut state, 0, 10), Status::BadArgument);
-    assert_eq!(scene::reserve_rows(&mut state, 19, 10), Status::BadArgument);
+    assert_eq!(scene::reserve_rows(&mut state, 21, 10), Status::BadArgument);
 }

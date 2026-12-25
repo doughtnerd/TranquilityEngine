@@ -106,6 +106,23 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("frame_open", Class::A0),
     // returns a string, which the glue allocates in the module's memory
     export("source_hash", Class::A1),
+    // Layout revision 7 (seam T10; `docs/plans/2026-12-render-core-stages-rev7.md`, section 2). Declared ahead of the
+    // tasks that fill them; each has a body in `render-wasm/src/exports/` that answers what "not built" answers.
+    // The group call (section 4.5; C2): runs a group's passes and submits, so it creates GPU objects
+    export("execute_group", Class::A2),
+    // the address of the masks block `frame_begin` sizes: never grows
+    export("seam_masks_ptr", Class::A0),
+    // the occlusion stage's declarations (B5's inputs): allocate in the stage's store, as an asset declaration does
+    export("occlusion_geometry", Class::A1),
+    export("occlusion_occluder", Class::A1),
+    // the stages' outputs for the page: each writes a few words and allocates nothing
+    export("occlusion_block", Class::A0),
+    export("lights_block", Class::A0),
+    export("local_casters", Class::A0),
+    export("batch_writes", Class::A0),
+    export("batch_written", Class::A0),
+    // the skin palette arena's address (B8): sized by `frame_begin`
+    export("skin_palette_ptr", Class::A0),
 ];
 
 /// The TypeScript for [`EXPORTS`], appended to the generated file: every export's class, and `MAY_GROW`.

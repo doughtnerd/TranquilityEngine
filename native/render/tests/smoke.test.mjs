@@ -73,6 +73,17 @@ const PLAIN_EXPORTS = [
   "diagnostics",
   "core_dispose",
   "args_ptr",
+  // layout revision 7 (`docs/plans/2026-12-render-core-stages-rev7.md` section 2)
+  "execute_group",
+  "seam_masks_ptr",
+  "occlusion_geometry",
+  "occlusion_occluder",
+  "occlusion_block",
+  "lights_block",
+  "local_casters",
+  "batch_writes",
+  "batch_written",
+  "skin_palette_ptr",
 ];
 /** The exports that take a browser object, through the glue; and `source_hash`. */
 const GLUE_EXPORTS = ["device_attach_web", "texture_import", "seam_texture_import", "source_hash"];
@@ -158,6 +169,11 @@ test("before core_init: the version and the static blocks answer, and nothing el
   assert.equal(wasm.frame_begin(capacities, settings), Status.NotInitialised);
   assert.equal(wasm.execute(), Status.NotInitialised);
   assert.equal(wasm.seam_texture_release(0), Status.NotInitialised);
+  // layout revision 7's: a status export answers NotInitialised, an address or a count 0
+  for (const name of ["execute_group", "occlusion_geometry", "occlusion_occluder", "occlusion_block", "lights_block", "local_casters"]) {
+    assert.equal(wasm[name](1, 0), Status.NotInitialised, name);
+  }
+  for (const name of ["seam_masks_ptr", "batch_writes", "batch_written", "skin_palette_ptr"]) assert.equal(wasm[name](0, 0), 0, name);
 });
 
 test("core_init refuses a configuration that is not its record, and makes no core", () => {
@@ -304,23 +320,24 @@ function readDiagnostics() {
   return (name, lane = 0) => view().getUint32(at + DIAGNOSTICS.fields[name].offset + lane * 4, true);
 }
 
-const SCENE_ROWS = { drawables: 64, batches: 8, meshes: 8, submeshes: 8, materials: 8, views: 2, passes: 4, cascades: 4, visSlots: 32, instances: 128, ranges: 16, casters: 24, lights: 8, probes: 4, fogVolumes: 2, overlayVertices: 96, overlayRanges: 6, logRows: 16 };
+const SCENE_ROWS = { drawables: 64, batches: 8, meshes: 8, submeshes: 8, materials: 8, views: 2, passes: 4, cascades: 4, visSlots: 32, instances: 128, ranges: 16, casters: 24, lights: 8, probes: 4, fogVolumes: 2, overlayVertices: 96, overlayRanges: 6, lodGroups: 4, logRows: 16 };
 
 test("frame_begin reserves every table at its capacity, and the columns are where the layout rule puts them", () => {
   assert.equal(wasm.core_init(...writeConfig({ resultRingBytes: 4096, errorRingBytes: 1024 })), Status.Ok);
   assert.equal(wasm.results_ptr(), 0, "no ring before the first frame_begin");
   const [capacities, settings] = writeFrameRecords({ frame: 1, arenaBytes: 65536, rows: SCENE_ROWS });
   assert.equal(wasm.frame_begin(capacities, settings), Status.Ok);
-  // by table id: R44 for the lists; the tables layout revision 6 declared (14 to 18) by their own counts
-  const rows = [0, 64, 8, 8, 8, 8, 2 * 32, 2, 4, 4, 16, 24, 24, 128, 8, 4, 2, 96, 6];
+  // by table id: R44 for the lists; the tables layout revision 6 declared (14 to 18) by their own counts; revision 7's
+  // LOD groups (19) by theirs, and the views' parameters (20) a row a view
+  const rows = [0, 64, 8, 8, 8, 8, 2 * 32, 2, 4, 4, 16, 24, 24, 128, 8, 4, 2, 96, 6, 4, 2];
   for (const table of TABLES) {
     assert.equal(wasm.table_capacity(table.id), rows[table.id] ?? 0, table.name);
     // makeViews checks each address against the column's alignment and the memory's size
     const views = tableViews(table);
     for (const column of table.columns) assert.equal(views[column.name].length, (rows[table.id] ?? 0) * column.lanes, `${table.name}.${column.name}`);
     assert.equal(wasm.table_column_ptr(table.id, table.columns.length), 0, `${table.name}: no column past the last`);
-    // the row tables: 1 to 5, and the light, probe and fog volume tables (14 to 16)
-    const rowTable = table.id <= 5 || (table.id >= 14 && table.id <= 16);
+    // the row tables: 1 to 5, the light, probe and fog volume tables (14 to 16), and the LOD groups (19)
+    const rowTable = table.id <= 5 || (table.id >= 14 && table.id <= 16) || table.id === 19;
     assert.equal(wasm.log_ptr(table.id) !== 0, rowTable, `${table.name}: a log for a row table only`);
   }
   // the rings: the header is in bytes

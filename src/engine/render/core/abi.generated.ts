@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0xb789e2e7;
+export const ABI_VERSION = 0x6ef91016;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -466,6 +466,114 @@ export const DEVICE_LOST_DESTROYED = 1;
 /** Revision 6. `Light.position_range` w: a light whose reach has no limit. */
 export const LIGHT_RANGE_UNLIMITED = 0;
 
+/** Revision 7. `execute_group`: the core found, before encoding anything, that some chains not left could not be encoded; the `done` bitset names the rows it encoded, and the host draws the others whole. */
+export const STATUS_PARTIAL = 9;
+
+/** Revision 7. `Pass.group` and `execute_group`'s argument: the depth group (the shadow passes). */
+export const GROUP_DEPTH = 1;
+
+/** Revision 7. `Pass.group`: in no group. */
+export const GROUP_NONE = 0;
+
+/** Revision 7. A spot light's shadow map. */
+export const PASS_KIND_LOCAL_SPOT = 3;
+
+/** Revision 7. One face of a point light's shadow map. */
+export const PASS_KIND_LOCAL_POINT_FACE = 4;
+
+/** Revision 7. A cached layer's or face's still casters copied back into the target. */
+export const PASS_KIND_CACHE_RESTORE = 5;
+
+/** Revision 7. The target's still casters copied into the cache. */
+export const PASS_KIND_CACHE_SAVE = 6;
+
+/** Revision 7. The LOD group table's id. */
+export const TABLE_LOD_GROUP = 19;
+
+/** Revision 7. The view parameters' id. */
+export const TABLE_VIEW_PARAMS = 20;
+
+/** Revision 7. `ViewParams.lod_parent`: the view selects its own levels. */
+export const LOD_PARENT_NONE = 0;
+
+/** Revision 7. `Drawable.occlusion_role`: occludes when it can, and is tested. */
+export const OCCLUSION_ROLE_AUTO = 0;
+
+/** Revision 7. `Drawable.occlusion_role`: occludes whatever its width, and is tested. */
+export const OCCLUSION_ROLE_OCCLUDER = 1;
+
+/** Revision 7. `Drawable.occlusion_role`: tested only. */
+export const OCCLUSION_ROLE_OCCLUDEE = 2;
+
+/** Revision 7. `Drawable.occlusion_role`: neither; its group is never hidden. */
+export const OCCLUSION_ROLE_NONE = 3;
+
+/** Revision 7. `FrameSettings.occlusion_buffer`: no occlusion. */
+export const OCCLUSION_BUFFER_OFF = 0;
+
+/** Revision 7. `FrameSettings.occlusion_buffer`: 256 by 128. */
+export const OCCLUSION_BUFFER_LOW = 1;
+
+/** Revision 7. `FrameSettings.occlusion_buffer`: 320 by 180. */
+export const OCCLUSION_BUFFER_HIGH = 2;
+
+/** Revision 7. `FrameSettings.particle_quality`: high. */
+export const PARTICLE_QUALITY_HIGH = 0;
+
+/** Revision 7. `FrameSettings.particle_quality`: medium. */
+export const PARTICLE_QUALITY_MEDIUM = 1;
+
+/** Revision 7. `FrameSettings.particle_quality`: low. */
+export const PARTICLE_QUALITY_LOW = 2;
+
+/** Revision 7. `lights_block`: eight u32, views, the main light, the grid's x, y, z, lights listed, cluster entries dropped, 0. */
+export const LIGHTS_BLOCK_COUNTS = 0;
+
+/** Revision 7. `lights_block`: offsets into the lights, views + 1 u32. */
+export const LIGHTS_BLOCK_LIGHT_FIRST = 1;
+
+/** Revision 7. `lights_block`: each view's lights (u32 rows). */
+export const LIGHTS_BLOCK_LIGHTS = 2;
+
+/** Revision 7. `lights_block`: each view's clustered lights (u32). */
+export const LIGHTS_BLOCK_CLUSTERED = 3;
+
+/** Revision 7. `lights_block`: each view's depth slicing, scale and bias (f32 x 2). */
+export const LIGHTS_BLOCK_SLICES = 4;
+
+/** Revision 7. `lights_block`: each view's slices' first and last places (u32 x 2). */
+export const LIGHTS_BLOCK_SLICE_RANGES = 5;
+
+/** Revision 7. `lights_block`: each cluster's first and count (u32 x 2). */
+export const LIGHTS_BLOCK_CLUSTER_RANGES = 6;
+
+/** Revision 7. `lights_block`: each cluster's lights, places in its view's list (u16). */
+export const LIGHTS_BLOCK_CLUSTER_LIGHTS = 7;
+
+/** Revision 7. `lights_block`: offsets into the fog volumes, views + 1 u32. */
+export const LIGHTS_BLOCK_FOG_FIRST = 8;
+
+/** Revision 7. `lights_block`: each view's fog volumes, nearest first (u32 rows). */
+export const LIGHTS_BLOCK_FOG_VOLUMES = 9;
+
+/** Revision 7. `lights_block`: each drawable row's probe row (u32). */
+export const LIGHTS_BLOCK_PROBE_OF = 10;
+
+/** Revision 7. `lights_block`: each drawable row's blend probe row (u32). */
+export const LIGHTS_BLOCK_PROBE_BLEND = 11;
+
+/** Revision 7. `lights_block`: each drawable row's primary probe's share (f32). */
+export const LIGHTS_BLOCK_PROBE_WEIGHT = 12;
+
+/** Revision 7. Bytes of one face list in the block `local_casters` names. */
+export const LOCAL_FACE_STRIDE = 24;
+
+/** Revision 7. Bytes of one range in the block `local_casters` names. */
+export const LOCAL_RANGE_STRIDE = 12;
+
+/** Revision 7. The most runs `batch_written` writes for a stream. */
+export const BATCH_RUNS_MOST = 64;
+
 /** Bits of `Drawable.flags` (`api-and-models.md` section 3.3, `proof-layouts.md` section 2.1). */
 export const DRAWABLE_FLAGS = {
   /** The row holds a drawable. */
@@ -504,6 +612,11 @@ export const DRAWABLE_FLAGS = {
    * mesh levels of its batches, and lists it only where its level's batch is the impostor's.
    */
   CLUSTERED: 0x4000,
+  /**
+   * Revision 7. Its bounds are not known yet (`RendererBounds.hasLocal` is false: its model has not loaded):
+   * the core's occlusion neither occludes with it nor tests it. Clear: known, the occlusion stage's default.
+   */
+  BOUNDS_PENDING: 0x8000,
 } as const;
 
 /** Bits of `FrameSettings.flags` (ADR 0829's switches are bits 1 to 3). */
@@ -526,6 +639,29 @@ export const FRAME_FLAGS = {
    * carries it, and the game's screen UI goes after that view instead of after the last.
    */
   OVERLAY: 0x20,
+  /**
+   * Revision 7. The core selects each view's LOD levels (`render_core::lod`): from the LOD group table (19),
+   * the view rows with their `ViewParams` (20) and the tier values here. Clear: the host's levels in the view
+   * inputs, as in the proof.
+   */
+  LOD_SELECT: 0x40,
+  /**
+   * Revision 7. The core finds each view's occluded drawables (`render_core::occlusion`), from the drawables'
+   * `occlusion_role` and `occluder`, the views flagged `OCCLUDE`, the tier values here and the occluders
+   * `occlusion_occluder` declared. Clear: nothing occluded by the core.
+   */
+  OCCLUSION: 0x80,
+  /**
+   * Revision 7. The core builds each view's light lists, cluster grid, fog volumes and probes
+   * (`render_core::lights`) from tables 14 to 16. Clear: none.
+   */
+  LIGHTS: 0x100,
+  /**
+   * Revision 7. The core lists the shadowed local lights' casters a face (`render_core::casters`' local
+   * lists), from the light table's `SHADOW_*` bits and `shadow_caster_budget`. Read with `LIGHTS` (the lists
+   * need the light stage's run). Clear: none.
+   */
+  LOCAL_CASTERS: 0x200,
 } as const;
 
 /** Bits of `PlanSummary.flags`. */
@@ -623,6 +759,21 @@ export const VIEW_FLAGS = {
   EDITOR_CONTENT: 0x20,
   /** Revision 6. The projection is orthographic. */
   ORTHOGRAPHIC: 0x40,
+  /**
+   * Revision 7. The view keeps no LOD hysteresis and no crossfade from frame to frame (a probe face, a
+   * thumbnail). Clear: it does (a camera, the scene view).
+   */
+  TRANSIENT: 0x80,
+  /**
+   * Revision 7. The view asks for the core's occlusion (`VisibilityView.occlusion`, and a perspective
+   * projection).
+   */
+  OCCLUDE: 0x100,
+  /**
+   * Revision 7. The row's `post` is the scene view's post settings (`planFrame()`'s scene post): the host
+   * turns depth of field and motion blur off for it (ADR 0685).
+   */
+  SCENE_POST: 0x200,
 } as const;
 
 /** Bits of `Pass.flags` (`proof-layouts.md` section 2.6). */
@@ -655,6 +806,13 @@ export const CASCADE_FLAGS = {
    * negated after `view_projection`, and the winding with it.
    */
   FLIP_Y: 0x8,
+  /** Revision 7. The row is a shadow view of a spot light's map (pass kind 3), not a cascade. */
+  LOCAL_SPOT: 0x10,
+  /**
+   * Revision 7. The row is a shadow view of one face of a point light's map (pass kind 4): depth is the
+   * distance to `light_pos`, over its range.
+   */
+  LOCAL_POINT: 0x20,
 } as const;
 
 /** Bits of `PassRange.flags` (`proof-layouts.md` section 3.2). */
@@ -783,6 +941,21 @@ export const LIGHT_FLAGS = {
   MAIN: 0x10,
   /** Baked into the lightmaps: the bake carries its light, so a lightmapped surface does not add it again. */
   BAKED: 0x20,
+  /**
+   * Revision 7. Its map is split into still casters and movers this frame (`localShadows.ts`' `split`): its
+   * local caster lists have a still and a moving list a face.
+   */
+  SHADOW_SPLIT: 0x40,
+  /**
+   * Revision 7. Its map draws the scene's cluster casters this frame: the instances drawn through clusters
+   * are left out of its local caster lists.
+   */
+  SHADOW_CLUSTERS: 0x80,
+  /**
+   * Revision 7. It has no local map of Babylon's to list for (a virtual-shadow tier, or traced by the
+   * many-lights pass): no local caster list.
+   */
+  SHADOW_LEFT: 0x100,
 } as const;
 
 /** Revision 6. Bits of `Probe.flags` (`api-and-models.md` section 3.3, probe table). */
@@ -849,6 +1022,24 @@ export const VIEW_REQUEST_FLAGS = {
   JITTER: 0x10,
   /** The view's drawn size follows the dynamic-resolution controller. */
   DYNAMIC_RESOLUTION: 0x20,
+} as const;
+
+/** Revision 7. Bits of `FrameSettings.tier_flags`: the quality tier's switches the stages read. */
+export const TIER_FLAGS = {
+  /** `lodCrossfade`: level changes may crossfade (read with `frame_flags::LOD_SELECT`). */
+  LOD_CROSSFADE: 0x1,
+  /** The tier draws contact shadows (`Light.contactShadows` takes effect). */
+  CONTACT_SHADOWS: 0x2,
+  /** The tier draws light cookies. */
+  COOKIES: 0x4,
+  /** The many-lights pass runs (ADR 0785): lights past the shadow maps are traced. */
+  MANY_LIGHTS: 0x8,
+} as const;
+
+/** Revision 7. Bits of `LodGroup.flags`. */
+export const LOD_GROUP_FLAGS = {
+  /** The row holds a LOD group. */
+  LIVE: 0x1,
 } as const;
 
 /**
@@ -947,8 +1138,54 @@ export const FRAME_SETTINGS = {
      * and its rotation about +Y in radians.
      */
     environment: { offset: 208, type: "f32", lanes: 4 },
-    /** Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words). */
-    reserved: { offset: 224, type: "u32", lanes: 73 },
+    /**
+     * Revision 7. The tier's `lodBias` (1: none), read with `frame_flags::LOD_SELECT`. A double, as the
+     * TypeScript computes heights.
+     */
+    lodBias: { offset: 224, type: "f64", lanes: 1 },
+    /**
+     * Revision 7. The tier's `shadowDistance`: how far, in metres, groups LOD culls keep casting at their
+     * coarsest level. Read with `LOD_SELECT`.
+     */
+    shadowDistance: { offset: 232, type: "f64", lanes: 1 },
+    /** Revision 7. Rows of the overlay's vertices (table 17) the editor filled this frame. */
+    overlayVertexCount: { offset: 240, type: "u32", lanes: 1 },
+    /** Revision 7. Rows of the overlay's ranges (table 18) filled this frame. */
+    overlayRangeCount: { offset: 244, type: "u32", lanes: 1 },
+    /**
+     * Revision 7. The tier's `occluderBudget`: occluder triangles a view, at most 200,000. Read with
+     * `frame_flags::OCCLUSION`.
+     */
+    occluderBudget: { offset: 248, type: "u32", lanes: 1 },
+    /** Revision 7. The tier's `lodFirstLevel`. Read with `LOD_SELECT`. */
+    lodFirstLevel: { offset: 252, type: "u8", lanes: 1 },
+    /** Revision 7. Bits of `tier_flags`: the tier's switches. */
+    tierFlags: { offset: 253, type: "u8", lanes: 1 },
+    /**
+     * Revision 7. The tier's `occlusionBuffer`, one of the `OCCLUSION_BUFFER_*` constants: 0 off, 1 low (256 ×
+     * 128), 2 high (320 × 180). Read with `OCCLUSION`.
+     */
+    occlusionBuffer: { offset: 254, type: "u8", lanes: 1 },
+    /**
+     * Revision 7. The tier's `occlusionViews`: views the core's occlusion runs for a frame. Read with
+     * `OCCLUSION`.
+     */
+    occlusionViews: { offset: 255, type: "u8", lanes: 1 },
+    /**
+     * Revision 7. The tier's particle quality, one of the `PARTICLE_QUALITY_*` constants: 0 high, 1 medium, 2
+     * low (low applies at most four fog volumes a view).
+     */
+    particleQuality: { offset: 256, type: "u8", lanes: 1 },
+    /** Revision 7. Reserved, to the next word. */
+    reservedBytes: { offset: 257, type: "u8", lanes: 3 },
+    /**
+     * Revision 7. The fog's light: rgb the light reaching the fog in the `lit` colour mode (0 to 1, as
+     * `fog_flags::LIT` reads it; all zero: none given, the fog's colour stays constant); w one minus the camera's
+     * `IndoorFog` share (0: outside every zone, the fog whole).
+     */
+    fogLight: { offset: 260, type: "f32", lanes: 4 },
+    /** Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more). */
+    reserved: { offset: 276, type: "u32", lanes: 60 },
   },
 } as const;
 
@@ -959,7 +1196,7 @@ export const FRAME_SETTINGS = {
 export const CAPACITIES = {
   opcode: 0x2002,
   version: 1,
-  stride: 88,
+  stride: 96,
   fields: {
     /** Drawable table rows. */
     drawables: { offset: 4, type: "u32", lanes: 1 },
@@ -997,7 +1234,7 @@ export const CAPACITIES = {
     importSlots: { offset: 60, type: "u32", lanes: 1 },
     /** Reserved. */
     reserved: { offset: 64, type: "u32", lanes: 1 },
-    /** Revision 6, appended. Light table rows (table 14). 0 until the scene holds the table. */
+    /** Revision 6, appended. Light table rows (table 14). */
     lights: { offset: 68, type: "u32", lanes: 1 },
     /** Revision 6. Probe table rows (table 15). */
     probes: { offset: 72, type: "u32", lanes: 1 },
@@ -1007,6 +1244,10 @@ export const CAPACITIES = {
     overlayVertices: { offset: 80, type: "u32", lanes: 1 },
     /** Revision 6. Overlay range rows (table 18). */
     overlayRanges: { offset: 84, type: "u32", lanes: 1 },
+    /** Revision 7, appended. LOD group table rows (table 19). */
+    lodGroups: { offset: 88, type: "u32", lanes: 1 },
+    /** Revision 7. Joints the skin palette arena holds (`skin_palette_ptr`; 12 floats a joint, task B8). */
+    paletteJoints: { offset: 92, type: "u32", lanes: 1 },
   },
 } as const;
 
@@ -1018,7 +1259,7 @@ export const CAPACITIES = {
 export const PLAN_SUMMARY = {
   opcode: 0x2003,
   version: 1,
-  stride: 72,
+  stride: 96,
   fields: {
     /** The frame number. */
     frame: { offset: 4, type: "u32", lanes: 1 },
@@ -1047,6 +1288,11 @@ export const PLAN_SUMMARY = {
      * ranges. What a seam takes on the device is a `PassTime` record in the results ring.
      */
     passUs: { offset: 68, type: "u32", lanes: 1 },
+    /**
+     * Revision 7, appended. Microseconds of the stages `stage_us` has no slot for, by index: 0 `occlusion`,
+     * 1 `lod`, 2 `lights`, 3 `skin`, 4 `gpu`, 5 `pipeline` (`render_core::frame::Stage` 6 to 11).
+     */
+    stageUsMore: { offset: 72, type: "u32", lanes: 6 },
   },
 } as const;
 
@@ -1175,7 +1421,7 @@ export const ERROR = {
 export const DIAGNOSTICS = {
   opcode: 0x200b,
   version: 1,
-  stride: 196,
+  stride: 200,
   fields: {
     /** Writes to stale handles. */
     staleWrites: { offset: 4, type: "u32", lanes: 1 },
@@ -1213,14 +1459,22 @@ export const DIAGNOSTICS = {
      * 0 until then.
      */
     packetsMerged: { offset: 112, type: "u32", lanes: 1 },
-    /** Reserved, to 128 B (revision 7 takes two of these four words, section 4.5). */
-    reserved: { offset: 116, type: "u32", lanes: 4 },
+    /**
+     * Revision 7 (section 4.5; the first of the four reserved words). Hand-over pairs this frame (R63): one
+     * `execute_group` call is one pair (Babylon to the core and back). The gates read it.
+     */
+    seamsLastFrame: { offset: 116, type: "u32", lanes: 1 },
+    /** Revision 7. Pass rows of the last group call the host left to Babylon (`leave` bits set). */
+    groupPassesLeftLastFrame: { offset: 120, type: "u32", lanes: 1 },
+    /** Reserved, to 128 B. */
+    reserved: { offset: 124, type: "u32", lanes: 2 },
     /**
      * Revision 6, appended: live rows of the tables whose id is 16 to 31, by id less 16 (`rows_live` holds ids
-     * 0 to 15). As `rows_live`: a row table's live handles, a list's rows filled in the last frame. 0 while the
-     * scene does not hold the table.
+     * 0 to 15). As `rows_live`: a row table's live handles, a list's rows filled in the last frame.
      */
     rowsLiveHigh: { offset: 132, type: "u32", lanes: 16 },
+    /** Revision 7, appended. Shader modules the core has made since start. */
+    shadersMade: { offset: 196, type: "u32", lanes: 1 },
   },
 } as const;
 
@@ -1407,6 +1661,59 @@ export const VIEW_REQUEST = {
 } as const;
 
 /**
+ * Revision 7. `OccluderGeometry` (kind 19): one mesh's occluder geometry, model space, which
+ * `occlusion_geometry(id, desc_ptr)` reads at `desc_ptr` (`render_core::occlusion::set_geometry`). The arrays are
+ * addresses in the core's memory, read only during the call.
+ */
+export const OCCLUDER_GEOMETRY = {
+  opcode: 0x2013,
+  version: 1,
+  stride: 40,
+  fields: {
+    /** The address of `3 × vertex_count` `f32`: the positions, model space. */
+    positions: { offset: 4, type: "u32", lanes: 1 },
+    /** Vertices. */
+    vertexCount: { offset: 8, type: "u32", lanes: 1 },
+    /** The address of `3 × triangle_count` `u32`: the triangles, as indices into the positions. */
+    indices: { offset: 12, type: "u32", lanes: 1 },
+    /** Triangles. */
+    triangleCount: { offset: 16, type: "u32", lanes: 1 },
+    /** The address of `triangle_count` `f32`: each triangle's error, a share of `diagonal`, before doubling. */
+    errors: { offset: 20, type: "u32", lanes: 1 },
+    /**
+     * The address of `3 × triangle_count` `u32`: the triangle across edge a to b, b to c, c to a (an index into
+     * this geometry's triangles), or `0xFFFFFFFF` for none.
+     */
+    neighbors: { offset: 24, type: "u32", lanes: 1 },
+    /** The mesh's diagonal, metres: what the errors are shares of. */
+    diagonal: { offset: 32, type: "f64", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 7. `Occluder` (kind 20): what a renderer occludes with, which `occlusion_occluder(id, desc_ptr)` reads
+ * at `desc_ptr` (`render_core::occlusion::set_occluder`). A drawable names it in `Drawable.occluder`.
+ */
+export const OCCLUDER = {
+  opcode: 0x2014,
+  version: 1,
+  stride: 40,
+  fields: {
+    /**
+     * The address of `geometry_count` `u32`: the geometries of the renderer's meshes, in order (ids
+     * `occlusion_geometry` declared; one not declared counts no triangles).
+     */
+    geometries: { offset: 4, type: "u32", lanes: 1 },
+    /** Geometries. */
+    geometryCount: { offset: 8, type: "u32", lanes: 1 },
+    /** The model-space box of every mesh it draws: min x, y, z, max x, y, z. */
+    local: { offset: 12, type: "f32", lanes: 6 },
+    /** Non-zero when its material is opaque (only an opaque occluder occludes). */
+    opaque: { offset: 36, type: "u32", lanes: 1 },
+  },
+} as const;
+
+/**
  * One drawn object or batched instance source (id 1; `api-and-models.md` section 3.3 with the additions of
  * `proof-layouts.md` section 2.1). The hot working set of the cull loop is `flags`, `dirty`, `world_bounds`,
  * `layer_mask` and `vis_mask`.
@@ -1504,6 +1811,14 @@ export const DRAWABLE = {
      * shape); 0: no such level.
      */
     { name: "casterBatch", scalar: "u32", lanes: 8, stride: 32, alignment: 16, writer: "ts", heat: "dirty", group: "MESH", loops: ["casters"] },
+    /**
+     * Revision 7. Its occlusion role, one of the `OCCLUSION_ROLE_*` constants (`render_core::occlusion::role`):
+     * 0 auto (occludes when it can, and is tested), 1 occluder, 2 occludee, 3 none (its group is never hidden).
+     * Read with `frame_flags::OCCLUSION`.
+     */
+    { name: "occlusionRole", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: "FLAGS", loops: ["occlusion"] },
+    /** Revision 7. The occluder it occludes with (an id `occlusion_occluder` declared); 0: none. */
+    { name: "occluder", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "FLAGS", loops: ["occlusion"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -1536,9 +1851,11 @@ export const DRAWABLE = {
     skinMeshInstance: 26,
     owner: 27,
     casterBatch: 28,
+    occlusionRole: 29,
+    occluder: 30,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 37008, 41008, 45008, 49008, 53008, 54016, 58016, 62016, 70016, 74016, 106048, 170048, 234048, 238048, 242048, 244048, 248048, 252048, 253056, 317056, 321056, 325056, 329056, 333056, 337056], bytes: 369056 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 37008, 41008, 45008, 49008, 53008, 54016, 58016, 62016, 70016, 74016, 106048, 170048, 234048, 238048, 242048, 244048, 248048, 252048, 253056, 317056, 321056, 325056, 329056, 333056, 337056, 369056, 370064], bytes: 374064 },
 } as const;
 
 /** The batch table (id 2): one row for each distinct draw today's `MeshBatches` makes (`proof-layouts.md` 2.2). */
@@ -1932,6 +2249,27 @@ export const PASS = {
     { name: "layerMaskHi", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
     /** The adapter's pass key, hashed, so the adapter matches ranges to its own passes. */
     { name: "keyHash", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 7. The import slot (`seam_texture_import`) of the texture the pass draws into (a shadow map, a
+     * cache layer's target); 0: none.
+     */
+    { name: "targetSlot", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Revision 7. The array layer of `target_slot` the pass draws into. */
+    { name: "targetLayer", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Revision 7. A cache copy's (kinds 5 and 6) source texture's import slot; 0: none. */
+    { name: "sourceSlot", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Revision 7. The array layer of `source_slot` it copies from. */
+    { name: "sourceLayer", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 7. Bit 0 the depth target, bits 1 to 6 the colour targets: 1 loads what the target holds, 0
+     * clears it.
+     */
+    { name: "loadMask", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 7. The group the pass runs in: 0 none (the proof's seams or `execute`), `GROUP_DEPTH` (1) the
+     * depth group, run by `execute_group(GROUP_DEPTH)` in row order.
+     */
+    { name: "group", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -1944,9 +2282,15 @@ export const PASS = {
     layerMaskLo: 6,
     layerMaskHi: 7,
     keyHash: 8,
+    targetSlot: 9,
+    targetLayer: 10,
+    sourceSlot: 11,
+    sourceLayer: 12,
+    loadMask: 13,
+    group: 14,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 7024, 9024, 11024, 13024], bytes: 17024 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 7024, 9024, 11024, 13024, 17024, 19024, 21024, 23024, 25024, 26032], bytes: 27032 },
 } as const;
 
 /**
@@ -1999,6 +2343,12 @@ export const CASCADE_VIEW = {
      * way to the light.
      */
     { name: "lightDir", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 7 (the row read as a **shadow view**, `cascade_flags::LOCAL_SPOT` or `LOCAL_POINT`): x, y, z the
+     * light's position, origin-relative metres; w its range in metres (a point map's depth is the distance to
+     * the light over it). Zero for a cascade.
+     */
+    { name: "lightPos", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2018,9 +2368,10 @@ export const CASCADE_VIEW = {
     minZ: 13,
     maxZ: 14,
     lightDir: 15,
+    lightPos: 16,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 8016, 9024, 11024, 13024, 15024, 79024, 335024, 351024, 355024, 359024, 363024, 367024], bytes: 383024 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 8016, 9024, 11024, 13024, 15024, 79024, 335024, 351024, 355024, 359024, 363024, 367024, 383024], bytes: 399024 },
 } as const;
 
 /**
@@ -2281,6 +2632,11 @@ export const LIGHT = {
     { name: "contactShadowLength", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
     /** The ECS entity id of the light's node (the TypeScript side owns it); returned to the editor. */
     { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 7, appended. The most instances one face list of the light's local map holds (the rest is left
+     * out from its end and counted); 0: no limit. Read with `frame_flags::LOCAL_CASTERS`.
+     */
+    { name: "shadowCasterBudget", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["shadows"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2311,9 +2667,10 @@ export const LIGHT = {
     volumetric: 24,
     contactShadowLength: 25,
     owner: 26,
+    shadowCasterBudget: 27,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 6016, 22016, 26016, 30016, 46016, 62016, 66016, 67024, 75024, 91024, 92032, 100032, 104032, 105040, 106048, 107056, 108064, 124064, 128064, 144064, 148064, 152064, 156064], bytes: 160064 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 6016, 22016, 26016, 30016, 46016, 62016, 66016, 67024, 75024, 91024, 92032, 100032, 104032, 105040, 106048, 107056, 108064, 124064, 128064, 144064, 148064, 152064, 156064, 160064], bytes: 164064 },
 } as const;
 
 /**
@@ -2530,6 +2887,137 @@ export const OVERLAY_RANGE = {
   check: { capacity: 1000, offsets: [0, 4000, 8000, 10000, 11008], bytes: 12008 },
 } as const;
 
+/**
+ * Revision 7. The LOD group table (id 19; task B4's input): one row a `LODGroup`, written by TypeScript, as the
+ * visibility service's selection input holds it (`SelectionGroups`, a row). A row table with handles and one dirty
+ * group, `ALL`, as the light table. Row 0 is "no group". A drawable names its group in `Drawable.lod_group`, by
+ * **row** (the handle's index, not the handle). `Capacities.lod_groups` rows. Read with `frame_flags::LOD_SELECT`.
+ */
+export const LOD_GROUP = {
+  name: "LodGroup",
+  id: 19,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `lod_group_flags`: live. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lod"] },
+    /** World bounding sphere: x, y, z origin-relative metres, radius. */
+    { name: "sphere", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lod"] },
+    /** World size, the measure a level's height is taken of. */
+    { name: "size", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lod"] },
+    /**
+     * The transition heights (a share of the view's height), one a level, descending; entries from `count` on
+     * are not read.
+     */
+    { name: "heights", scalar: "f32", lanes: 8, stride: 32, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lod"] },
+    /** Levels: 1 to 8. */
+    { name: "count", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lod"] },
+    /** -1 chooses; `n >= 0` always draws level `n`. */
+    { name: "forceLevel", scalar: "i16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lod"] },
+    /** Seconds a level change crossfades over; 0 snaps. */
+    { name: "fadeDuration", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lod"] },
+    /** The ECS entity id of the group's node (the TypeScript side owns it). */
+    { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    sphere: 3,
+    size: 4,
+    heights: 5,
+    count: 6,
+    forceLevel: 7,
+    fadeDuration: 8,
+    owner: 9,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 21008, 25008, 57008, 58016, 60016, 64016], bytes: 68016 },
+} as const;
+
+/**
+ * Revision 7. The views' parameters (id 20; a list): row `v` is view row `v` of table 7, `Capacities.views` rows,
+ * rewritten whole each frame by TypeScript with the view rows (`plan_views` writes the columns it knows). What the
+ * stages read of a camera in doubles (as the TypeScript computes: task B4 selects another level in `f32`), and
+ * what the view table has no room for (a packet section names at most 32 columns, and revision 8 takes six of the
+ * view table's eight left).
+ */
+export const VIEW_PARAMS = {
+  name: "ViewParams",
+  id: 20,
+  kind: "list",
+  rows: "u32",
+  alignment: 16,
+  /** A list has no dirty group: one writer rewrites it whole each frame. */
+  groups: {
+  },
+  columns: [
+    /** The camera's position, origin-relative metres: LOD's distance, occlusion's eye, the lights' camera. */
+    { name: "eye", scalar: "f64", lanes: 3, stride: 24, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lod", "occlusion", "lights"] },
+    /** The vertical field of view of a perspective camera, radians (`View.fov_y` in doubles). */
+    { name: "fovY", scalar: "f64", lanes: 1, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lod"] },
+    /** Half the view's height of an orthographic camera, metres. */
+    { name: "orthoHalfHeight", scalar: "f64", lanes: 1, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lod"] },
+    /** The near plane's distance, metres (`View.near` in doubles). */
+    { name: "near", scalar: "f64", lanes: 1, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["occlusion"] },
+    /** The far plane's distance, metres. */
+    { name: "far", scalar: "f64", lanes: 1, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["occlusion"] },
+    /** The projection's x scale, `cot(fovY / 2) / aspect`. */
+    { name: "sx", scalar: "f64", lanes: 1, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["occlusion"] },
+    /** The projection's y scale, `cot(fovY / 2)`. */
+    { name: "sy", scalar: "f64", lanes: 1, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["occlusion"] },
+    /** The layers the camera draws (its culling mask). */
+    { name: "layerMask", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lights"] },
+    /** LOD levels coarser than the height chooses (a planar reflection's mirrored view: 1). */
+    { name: "levelOffset", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lod"] },
+    /**
+     * 0: the view selects its own levels; `n`: it takes view row `n - 1`'s levels this frame (`levelsFrom:
+     * "parent"`). Only an earlier row: a later one (or its own) selects for itself.
+     */
+    { name: "lodParent", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lod"] },
+    /** The scene view's previewed LOD group (its row; 0: none). */
+    { name: "previewGroup", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lod"] },
+    /** The level the previewed group draws; -1: culled. */
+    { name: "previewLevel", scalar: "i16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lod"] },
+    /** The target's width in pixels (the canvas's, or the render texture's): what the view is shown at. */
+    { name: "targetWidth", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** The target's height in pixels. */
+    { name: "targetHeight", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** The ECS entity id of the camera's node (the TypeScript side owns it). */
+    { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    eye: 0,
+    fovY: 1,
+    orthoHalfHeight: 2,
+    near: 3,
+    far: 4,
+    sx: 5,
+    sy: 6,
+    layerMask: 7,
+    levelOffset: 8,
+    lodParent: 9,
+    previewGroup: 10,
+    previewLevel: 11,
+    targetWidth: 12,
+    targetHeight: 13,
+    owner: 14,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 24000, 32000, 40000, 48000, 56000, 64000, 72000, 76000, 77008, 78016, 82016, 84016, 86016, 88016], bytes: 92016 },
+} as const;
+
 /** Every table, in declaration order; a table's id is its `id`, which `table_column_ptr` takes. */
 export const TABLES = [
   DRAWABLE,
@@ -2550,6 +3038,8 @@ export const TABLES = [
   FOG_VOLUME,
   OVERLAY_VERTEX,
   OVERLAY_RANGE,
+  LOD_GROUP,
+  VIEW_PARAMS,
 ] as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2609,6 +3099,16 @@ export const EXPORT_CLASS = {
   seam_texture_release: "A2",
   frame_open: "A0",
   source_hash: "A1",
+  execute_group: "A2",
+  seam_masks_ptr: "A0",
+  occlusion_geometry: "A1",
+  occlusion_occluder: "A1",
+  occlusion_block: "A0",
+  lights_block: "A0",
+  local_casters: "A0",
+  batch_writes: "A0",
+  batch_written: "A0",
+  skin_palette_ptr: "A0",
 } as const;
 
 /** The name of an export of the module. */
@@ -2641,4 +3141,7 @@ export const MAY_GROW = [
   "seam_texture_import",
   "seam_texture_release",
   "source_hash",
+  "execute_group",
+  "occlusion_geometry",
+  "occlusion_occluder",
 ] as const satisfies readonly ExportName[];

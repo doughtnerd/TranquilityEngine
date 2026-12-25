@@ -1,15 +1,17 @@
 //! Stage 1, the scene store (ADR 0827; `api-and-models.md` sections 3.1 to 3.3, `proof-layouts.md` section 2): the
-//! memory of **every declared table** (ruling R38; the 13 of the proof and the five layout revision 6 added), the
+//! memory of **every declared table** (ruling R38; the 13 of the proof, the five layout revision 6 added and the two
+//! of revision 7), the
 //! handles of the row tables (first-in-first-out free list, retirement, section 3.2; [`handles`]), and each row
 //! table's dirty masks and log of written rows.
 //!
 //! # Who owns what
 //!
 //! The scene owns every table's block and sizes it in [`reserve`] from the frame's `Capacities`: the row tables (1 to
-//! 5, and revision 6's light, probe and fog volume tables 14 to 16: [`ROW_TABLE_IDS`]) and the record tables 7 to 9
+//! 5, revision 6's light, probe and fog volume tables 14 to 16, and revision 7's LOD group table 19:
+//! [`ROW_TABLE_IDS`]) and the record tables 7 to 9
 //! by their own counts, and the lists by R44 (view inputs `views × vis_slots`, pass ranges `ranges`, casters and
 //! moved `casters`, instances `instances`) and by revision 6 (overlay vertices `overlay_vertices`, overlay ranges
-//! `overlay_ranges`). A table never shrinks. Row 0 of a row table is the null handle's and is never handed out, so a
+//! `overlay_ranges`) and revision 7 (the views' parameters, `views`). A table never shrinks. Row 0 of a row table is the null handle's and is never handed out, so a
 //! table of `n` rows holds `n − 1` objects.
 //!
 //! **A row table is named by its id everywhere** (`table_*`, `log_ptr`, [`SceneOut::written`], the diagnostics'
@@ -53,9 +55,9 @@ use core::cell::Cell;
 use core::ptr;
 
 use render_abi::{
-    frame_flags, Batch, CascadeView, Caster, Drawable, FogVolume, Instance, Light, Material, Mesh,
-    Moved, OverlayRange, OverlayVertex, Pass, PassRange, Probe, Status, Submesh, View, ViewInputs,
-    FAMILY,
+    frame_flags, Batch, CascadeView, Caster, Drawable, FogVolume, Instance, Light, LodGroup,
+    Material, Mesh, Moved, OverlayRange, OverlayVertex, Pass, PassRange, Probe, Status, Submesh,
+    View, ViewInputs, ViewParams, FAMILY,
 };
 
 use crate::{Capacities, FrameContext, Stage};
@@ -68,15 +70,15 @@ use handles::{Handles, Slot};
 use storage::{Log, Store};
 
 /// How many tables the scene owns: ids 1 to [`TABLES`], every table the layout declares.
-pub const TABLES: usize = 18;
+pub const TABLES: usize = 20;
 /// How many of them are row tables with handles, dirty groups and a log: the ids in [`ROW_TABLE_IDS`].
-pub const ROW_TABLES: usize = 8;
+pub const ROW_TABLES: usize = 9;
 
 /// The row tables' ids, by slot: the drawable, batch, mesh, submesh and material tables of the proof, then layout
-/// revision 6's light, probe and fog volume tables. A table is here when it is written a row at a time through
+/// revision 6's light, probe and fog volume tables, then revision 7's LOD group table. A table is here when it is written a row at a time through
 /// handles and declares dirty groups; the record tables 7 to 9 have hidden columns but no group, and are rewritten
 /// whole each frame as the lists are.
-pub const ROW_TABLE_IDS: [u32; ROW_TABLES] = [1, 2, 3, 4, 5, 14, 15, 16];
+pub const ROW_TABLE_IDS: [u32; ROW_TABLES] = [1, 2, 3, 4, 5, 14, 15, 16, 19];
 
 /// The hidden `dirty` column's index in a row table.
 const DIRTY: usize = 0;
@@ -123,6 +125,7 @@ const _: () = assert!(Drawable::dirty.index() == DIRTY && Drawable::gen.index() 
 const _: () = assert!(Light::dirty.index() == DIRTY && Light::gen.index() == GEN);
 const _: () = assert!(Probe::dirty.index() == DIRTY && Probe::gen.index() == GEN);
 const _: () = assert!(FogVolume::dirty.index() == DIRTY && FogVolume::gen.index() == GEN);
+const _: () = assert!(LodGroup::dirty.index() == DIRTY && LodGroup::gen.index() == GEN);
 // `prev_world` is the drawables': slot 0
 const _: () = assert!(ROW_TABLE_IDS[0] == 1);
 
@@ -438,6 +441,11 @@ tables! {
     /// The overlay's draw ranges (id 18; layout revision 6), a list rewritten with the vertices:
     /// `Capacities.overlay_ranges` rows.
     overlay_ranges: OverlayRange = 18;
+    /// The LOD group table (id 19; layout revision 7), a row table: `Capacities.lod_groups` rows.
+    lod_groups: LodGroup = 19;
+    /// The views' parameters (id 20; layout revision 7), a list rewritten with the view rows: `Capacities.views`
+    /// rows, row `v` view row `v`'s.
+    view_params: ViewParams = 20;
 }
 
 macro_rules! lists {
@@ -579,7 +587,7 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
     // whatever was published is of the frame before, and any table may move below
     state.reserves.set(state.reserves.get().wrapping_add(1));
     let c = capacities;
-    // by table id minus one (R44 for the lists; layout revision 6 for tables 14 to 18)
+    // by table id minus one (R44 for the lists; layout revision 6 for tables 14 to 18, revision 7 for 19 and 20)
     let wanted: [u32; TABLES] = [
         c.drawables,
         c.batches,
@@ -599,6 +607,8 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
         c.fog_volumes,
         c.overlay_vertices,
         c.overlay_ranges,
+        c.lod_groups,
+        c.views,
     ];
     for (table, rows) in wanted.into_iter().enumerate() {
         match state.stores[table].grow(rows) {

@@ -1,0 +1,329 @@
+//! Layout revision 7 (seam T10; `docs/plans/2026-12-render-core-stages-rev7.md`), through the crate's public
+//! interface: every addition is after what revision 6 had (no offset, index or bit of revision 6 moved), the two new
+//! tables and records, the records that grew, the new bits, constants and exports.
+
+use myco_wire::{Heat, Scalar, TableKind, WireRecord, Writer};
+use render_abi::exports::{Class, EXPORTS};
+use render_abi::tables::{
+    cascade_flags, lights_block, lod_group_flags, occlusion_role, pass_group, pass_kind,
+    tier_flags, view_flags, LOCAL_FACE_STRIDE, LOCAL_RANGE_STRIDE,
+};
+use render_abi::{
+    drawable_flags, frame_flags, Capacities, CascadeView, Diagnostics, Drawable, FrameSettings,
+    Light, LodGroup, Occluder, OccluderGeometry, Pass, PlanSummary, Status, View, ViewParams,
+    CONSTS, FAMILY,
+};
+
+fn names(d: &myco_wire::TableDesc) -> Vec<&'static str> {
+    d.columns.iter().map(|c| c.name).collect()
+}
+
+fn at(d: &myco_wire::RecordDesc, name: &str) -> u32 {
+    d.offset(
+        d.fields
+            .iter()
+            .position(|f| *f == name)
+            .unwrap_or_else(|| panic!("no field {name}")),
+    )
+}
+
+fn value(name: &str) -> u32 {
+    CONSTS
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("no constant {name}"))
+        .value
+}
+
+#[test]
+fn the_new_columns_come_after_the_last_of_revision_6() {
+    let tail = |d: &myco_wire::TableDesc, n: usize| names(d)[d.columns.len() - n..].to_vec();
+    assert_eq!(
+        tail(&Drawable::DESC, 3),
+        ["caster_batch", "occlusion_role", "occluder"]
+    );
+    assert_eq!(
+        tail(&Pass::DESC, 7),
+        [
+            "key_hash",
+            "target_slot",
+            "target_layer",
+            "source_slot",
+            "source_layer",
+            "load_mask",
+            "group"
+        ]
+    );
+    assert_eq!(tail(&CascadeView::DESC, 2), ["light_dir", "light_pos"]);
+    assert_eq!(tail(&Light::DESC, 2), ["owner", "shadow_caster_budget"]);
+    // the view table did not grow: revision 8 needs six of its eight free columns (a section's mask is 32 bits)
+    assert_eq!(View::DESC.columns.last().unwrap().name, "post");
+    assert!(View::DESC.columns.len() + 6 <= 32);
+
+    let role = &Drawable::DESC.columns[Drawable::occlusion_role.index()];
+    assert_eq!(
+        (role.scalar, role.lanes, role.writer),
+        (Scalar::U8, 1, Writer::Ts)
+    );
+    assert_eq!(role.group, Some("FLAGS"));
+    assert_eq!(
+        Drawable::DESC.columns[Drawable::occluder.index()].scalar,
+        Scalar::U32
+    );
+    assert_eq!(
+        Pass::DESC.columns[Pass::target_slot.index()].scalar,
+        Scalar::U16
+    );
+    assert_eq!(
+        Pass::DESC.columns[Pass::load_mask.index()].scalar,
+        Scalar::U8
+    );
+    assert_eq!(Pass::DESC.columns[Pass::group.index()].heat, Heat::Hot);
+    let pos = &CascadeView::DESC.columns[CascadeView::light_pos.index()];
+    assert_eq!((pos.scalar, pos.lanes), (Scalar::F32, 4));
+    let budget = &Light::DESC.columns[Light::shadow_caster_budget.index()];
+    assert_eq!((budget.scalar, budget.group), (Scalar::U32, Some("ALL")));
+}
+
+#[test]
+fn the_lod_group_table_is_a_row_table_of_one_group() {
+    let d = &LodGroup::DESC;
+    assert_eq!((d.id, d.kind, d.rows), (19, TableKind::Row, Scalar::U32));
+    assert_eq!(d.groups, ["ALL"]);
+    assert_eq!(
+        names(d),
+        [
+            "dirty",
+            "gen",
+            "flags",
+            "sphere",
+            "size",
+            "heights",
+            "count",
+            "force_level",
+            "fade_duration",
+            "owner"
+        ]
+    );
+    let heights = &d.columns[LodGroup::heights.index()];
+    assert_eq!((heights.scalar, heights.lanes), (Scalar::F32, 8));
+    assert_eq!(d.columns[LodGroup::force_level.index()].scalar, Scalar::I16);
+    assert!(d.columns[2..]
+        .iter()
+        .all(|c| c.writer == Writer::Ts && c.group == Some("ALL")));
+    assert_eq!(lod_group_flags::LIVE, 1);
+    assert_eq!(value("TABLE_LOD_GROUP"), 19);
+}
+
+#[test]
+fn the_view_parameters_are_a_list_of_doubles_and_ids() {
+    let d = &ViewParams::DESC;
+    assert_eq!((d.id, d.kind), (20, TableKind::List));
+    assert_eq!(
+        names(d),
+        [
+            "eye",
+            "fov_y",
+            "ortho_half_height",
+            "near",
+            "far",
+            "sx",
+            "sy",
+            "layer_mask",
+            "level_offset",
+            "lod_parent",
+            "preview_group",
+            "preview_level",
+            "target_width",
+            "target_height",
+            "owner"
+        ]
+    );
+    let eye = &d.columns[ViewParams::eye.index()];
+    assert_eq!((eye.scalar, eye.lanes), (Scalar::F64, 3));
+    for column in [
+        ViewParams::fov_y,
+        ViewParams::ortho_half_height,
+        ViewParams::near,
+        ViewParams::far,
+        ViewParams::sx,
+        ViewParams::sy,
+    ] {
+        assert_eq!(d.columns[column.index()].scalar, Scalar::F64);
+    }
+    assert_eq!(
+        d.columns[ViewParams::preview_level.index()].scalar,
+        Scalar::I16
+    );
+    assert!(d.columns.iter().all(|c| c.writer == Writer::Ts));
+    assert_eq!(value("TABLE_VIEW_PARAMS"), 20);
+}
+
+#[test]
+fn frame_settings_keep_their_stride_and_take_reserved_words() {
+    let d = &FrameSettings::DESC;
+    assert_eq!(FrameSettings::STRIDE, 520);
+    // revision 6's last field where it was
+    assert_eq!(at(d, "environment"), 208);
+    for (name, offset) in [
+        ("lod_bias", 224),
+        ("shadow_distance", 232),
+        ("overlay_vertex_count", 240),
+        ("overlay_range_count", 244),
+        ("occluder_budget", 248),
+        ("lod_first_level", 252),
+        ("tier_flags", 253),
+        ("occlusion_buffer", 254),
+        ("occlusion_views", 255),
+        ("particle_quality", 256),
+        ("reserved_bytes", 257),
+        ("fog_light", 260),
+        ("reserved", 276),
+    ] {
+        assert_eq!(at(d, name), offset, "{name}");
+    }
+    let reserved = d.fields.iter().position(|f| *f == "reserved").unwrap();
+    assert_eq!(276 + d.lanes(reserved) * 4, 4 + 512);
+    let settings = FrameSettings {
+        lod_bias: 1.25,
+        shadow_distance: 1.0e5,
+        overlay_vertex_count: 7,
+        tier_flags: tier_flags::LOD_CROSSFADE | tier_flags::MANY_LIGHTS,
+        fog_light: [0.5, 0.25, 1.0, 0.75],
+        ..FrameSettings::default()
+    };
+    let bytes = settings.encode();
+    assert_eq!(FrameSettings::decode(&bytes), Ok(settings));
+    assert_eq!(&bytes[224..232], &1.25f64.to_le_bytes());
+}
+
+#[test]
+fn the_records_grow_after_their_last_field() {
+    let c = &Capacities::DESC;
+    assert_eq!(at(c, "overlay_ranges"), 84);
+    assert_eq!((at(c, "lod_groups"), at(c, "palette_joints")), (88, 92));
+    assert_eq!(Capacities::STRIDE, 96);
+
+    let d = &Diagnostics::DESC;
+    assert_eq!(at(d, "packets_merged"), 112);
+    assert_eq!(at(d, "seams_last_frame"), 116);
+    assert_eq!(at(d, "group_passes_left_last_frame"), 120);
+    assert_eq!(at(d, "reserved"), 124);
+    assert_eq!(at(d, "rows_live_high"), 132);
+    assert_eq!(at(d, "shaders_made"), 196);
+    assert_eq!(Diagnostics::STRIDE, 200);
+
+    let p = &PlanSummary::DESC;
+    assert_eq!(at(p, "pass_us"), 68);
+    assert_eq!(at(p, "stage_us_more"), 72);
+    assert_eq!(PlanSummary::STRIDE, 96);
+}
+
+#[test]
+fn the_occluder_records_follow_the_last_record() {
+    let n = FAMILY.records.len();
+    assert_eq!(FAMILY.records[n - 2].name, "OccluderGeometry");
+    assert_eq!(FAMILY.records[n - 1].name, "Occluder");
+    assert_eq!(OccluderGeometry::OPCODE & 0xff, 19);
+    assert_eq!(Occluder::OPCODE & 0xff, 20);
+    let g = &OccluderGeometry::DESC;
+    assert_eq!(at(g, "diagonal"), 32, "six u32 from 4, then the f64 on 8");
+    assert_eq!(OccluderGeometry::STRIDE, 40);
+    assert_eq!(at(&Occluder::DESC, "local"), 12);
+    assert_eq!(Occluder::STRIDE, 40);
+}
+
+#[test]
+fn the_new_bits_take_free_bits() {
+    assert_eq!(
+        (
+            frame_flags::LOD_SELECT,
+            frame_flags::OCCLUSION,
+            frame_flags::LIGHTS,
+            frame_flags::LOCAL_CASTERS
+        ),
+        (1 << 6, 1 << 7, 1 << 8, 1 << 9)
+    );
+    assert_eq!(frame_flags::OVERLAY, 1 << 5);
+    assert_eq!(drawable_flags::BOUNDS_PENDING, 1 << 15);
+    assert_eq!(
+        (
+            view_flags::ORTHOGRAPHIC,
+            view_flags::TRANSIENT,
+            view_flags::OCCLUDE,
+            view_flags::SCENE_POST
+        ),
+        (1 << 6, 1 << 7, 1 << 8, 1 << 9)
+    );
+    assert_eq!(
+        (
+            cascade_flags::FLIP_Y,
+            cascade_flags::LOCAL_SPOT,
+            cascade_flags::LOCAL_POINT
+        ),
+        (1 << 3, 1 << 4, 1 << 5)
+    );
+    use render_abi::tables::light_flags;
+    assert_eq!(
+        (
+            light_flags::BAKED,
+            light_flags::SHADOW_SPLIT,
+            light_flags::SHADOW_CLUSTERS,
+            light_flags::SHADOW_LEFT
+        ),
+        (1 << 5, 1 << 6, 1 << 7, 1 << 8)
+    );
+    let flags: Vec<&str> = FAMILY.flags.iter().map(|f| f.name).collect();
+    assert_eq!(flags[23..], ["tier_flags", "lod_group_flags"]);
+}
+
+#[test]
+fn the_constants_are_the_rust_values() {
+    assert_eq!(Status::Partial.code(), 9);
+    assert_eq!(value("STATUS_PARTIAL"), 9);
+    assert_eq!(value("GROUP_DEPTH"), u32::from(pass_group::DEPTH));
+    assert_eq!(value("GROUP_DEPTH"), 1);
+    for (name, kind) in [
+        ("PASS_KIND_LOCAL_SPOT", pass_kind::LOCAL_SPOT),
+        ("PASS_KIND_LOCAL_POINT_FACE", pass_kind::LOCAL_POINT_FACE),
+        ("PASS_KIND_CACHE_RESTORE", pass_kind::CACHE_RESTORE),
+        ("PASS_KIND_CACHE_SAVE", pass_kind::CACHE_SAVE),
+    ] {
+        assert_eq!(value(name), u32::from(kind), "{name}");
+    }
+    assert_eq!((pass_kind::LOCAL_SPOT, pass_kind::CACHE_SAVE), (3, 6));
+    assert_eq!(
+        value("OCCLUSION_ROLE_NONE"),
+        u32::from(occlusion_role::NONE)
+    );
+    assert_eq!(
+        value("LIGHTS_BLOCK_PROBE_WEIGHT"),
+        lights_block::PROBE_WEIGHT
+    );
+    assert_eq!((LOCAL_FACE_STRIDE, LOCAL_RANGE_STRIDE), (24, 12));
+    assert_eq!(value("BATCH_RUNS_MOST"), 64);
+}
+
+#[test]
+fn the_new_exports_are_declared_last_with_their_class() {
+    let n = EXPORTS.len();
+    let tail: Vec<(&str, Class)> = EXPORTS[n - 10..]
+        .iter()
+        .map(|e| (e.name, e.class))
+        .collect();
+    assert_eq!(
+        tail,
+        [
+            ("execute_group", Class::A2),
+            ("seam_masks_ptr", Class::A0),
+            ("occlusion_geometry", Class::A1),
+            ("occlusion_occluder", Class::A1),
+            ("occlusion_block", Class::A0),
+            ("lights_block", Class::A0),
+            ("local_casters", Class::A0),
+            ("batch_writes", Class::A0),
+            ("batch_written", Class::A0),
+            ("skin_palette_ptr", Class::A0),
+        ]
+    );
+}
