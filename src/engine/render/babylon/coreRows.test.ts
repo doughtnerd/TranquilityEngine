@@ -380,6 +380,47 @@ describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
     expect(host.diagnostics().staleWrites).toBe(0);
   });
 
+  it("writes through the drawable writer only what changed: a steady frame makes no writer call and logs nothing, N moved renderer meshes make N transform writes (task B2)", () => {
+    const renderers = Array.from({ length: 6 }, (_, i) => group(`g${i}`, 3 + i, [{ mesh: i % 2 ? CUBE : ROCK }])[0]!);
+    frame();
+    frame();
+    const writer = host.drawables;
+    const methods = ["create", "release", "setTransform", "setPalette", "setFlags", "setLevels", "setMaterials", "setParams", "setOwner"] as const;
+    const spies = methods.map((name) => vi.spyOn(writer, name));
+    const calls = (): number => spies.reduce((n, spy) => n + spy.mock.calls.length, 0);
+    const logged: number[][] = [];
+    const stop = offerCoreFeed(scene, {
+      part: null,
+      prepare() {},
+      write(h) {
+        const log = h.memory.log(DRAWABLE.id);
+        logged.push([...log.subarray(1, 1 + log[0]!)]);
+      },
+      apply() {},
+      detach() {},
+    });
+
+    for (let i = 0; i < 5; i++) frame();
+    expect(calls()).toBe(0);
+    expect(logged).toEqual([[], [], [], [], []]);
+
+    const moved = [renderers[0]!, renderers[3]!, renderers[4]!];
+    for (const r of moved) r.node.parent!.transform!.position.x += 1;
+    frame();
+    const transforms = spies[methods.indexOf("setTransform")]!;
+    expect(transforms).toHaveBeenCalledTimes(moved.length);
+    expect(calls()).toBe(moved.length);
+    expect(new Set(transforms.mock.calls.map((c) => c[1]))).toEqual(new Set(moved.map((r) => r.node.entity)));
+    expect(logged[5]!.sort((a, b) => a - b)).toEqual(moved.map((r) => rowsOf(r)[0]!).sort((a, b) => a - b));
+
+    // and steady again
+    frame();
+    expect(calls()).toBe(moved.length);
+    expect(logged[6]).toEqual([]);
+    stop();
+    expect(host.diagnostics().staleWrites).toBe(0);
+  });
+
   describe("the write window (ruling R55)", () => {
     /** The first half of `frame`: the World stepped and synced, which is where renderers move. */
     const sync = (): void => {
