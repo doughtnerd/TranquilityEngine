@@ -1,13 +1,19 @@
 // The view rows' requests path (task B16): with `ViewSource.planViews` on, the rows of the mesh feature's views come
 // from the core's plan (`CoreHost.planViews`) and say what the hand-written rows say; off, nothing changes.
+import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { VIEW, VIEW_FLAGS, VIEW_KIND_CAMERA, VIEW_KIND_SCENE } from "../core/abi";
+import { LOD_GROUP, LOD_GROUP_FLAGS, VIEW, VIEW_FLAGS, VIEW_KIND_CAMERA, VIEW_KIND_SCENE, VIEW_PARAMS } from "../core/abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "../core/CoreHost";
-import type { VisibilityView } from "../visibility/types";
+import { renderCoreSwitches } from "../core/flags";
+import type { VisibilityResult, VisibilityView } from "../visibility/types";
 import { makeView } from "../visibility/views";
 import type { CoreMeshRows } from "./coreMeshRows";
-import { CoreViewRows, type ViewSource } from "./coreViewRows";
+import { CoreViewRows, type LodSource, type ViewSource } from "./coreViewRows";
 import type { FeatureView } from "./feature";
+import { viewFor } from "./featureIds.testSupport";
 
 function capacities(): FrameCapacities {
   return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0 };
@@ -120,5 +126,171 @@ describe("the view rows' requests path, planned by the core (task B16; needs the
         }
       }
     }
+  });
+});
+
+// Task B23: what the core's LOD stage reads of the views and the service's groups. Table 20 (each row's parameters),
+// the view flags it reads, each row's view and projection matrices on the hand-written path, and the service's
+// groups as rows of the LOD group table, written when they change, with the stage asked for while extraction is on.
+describe("the view rows for the core's LOD stage (task B23)", () => {
+  /** A stand-in for the visibility service's readers: two groups at indices 0 and 2 (1 is a lone member's). */
+  function lodSource(): LodSource & { groups: (object | null)[]; input: { sphere: Float32Array; size: Float32Array; heights: Float32Array; heightStart: Uint32Array; heightCount: Uint8Array; forceLevel: Int16Array; fadeDuration: Float32Array; count: number }; membershipNow: number; follows: Map<VisibilityResult, VisibilityResult> } {
+    const groups = [{}, null, {}];
+    const input = {
+      count: 3,
+      sphere: new Float32Array([1, 2, 3, 0.5, 0, 0, 0, 0, -4, 0, 9, 2]),
+      size: new Float32Array([1, 0, 4]),
+      heights: new Float32Array([0.5, 0.2, 0.05, 0, 0.6, 0.3]),
+      heightStart: new Uint32Array([0, 3, 4]),
+      heightCount: new Uint8Array([3, 1, 2]),
+      forceLevel: new Int16Array([-1, -1, 1]),
+      fadeDuration: new Float32Array([0.3, 0, 0]),
+    };
+    const follows = new Map<VisibilityResult, VisibilityResult>();
+    const me = {
+      groups,
+      input,
+      membershipNow: 1,
+      follows,
+      get membership() {
+        return me.membershipNow;
+      },
+      get groupIndices() {
+        return groups.length;
+      },
+      get groupInput() {
+        return input;
+      },
+      lodGroupAt: (i: number) => groups[i] ?? null,
+      lodGroupEntityAt: (i: number) => (groups[i] ? 40 + i : -1),
+      clock: 2.5,
+      previewGroup: 2,
+      previewLevel: 1,
+      followed: (r: VisibilityResult) => follows.get(r) ?? null,
+    };
+    return me;
+  }
+  const resultOf = (view: VisibilityView): VisibilityResult => ({ view, levels: new Uint8Array(4), casterLevels: new Uint8Array(4), hidden: new Uint8Array(4), fade: new Float32Array(4) });
+
+  async function run(lod: ReturnType<typeof lodSource> | null, extraction: boolean) {
+    const host = await CoreHost.create([]);
+    made.push(host);
+    renderCoreSwitches.extraction = extraction;
+    const rows = new CoreViewRows({ ...source(false), lod: () => lod }, meshes);
+    const scene = new BabylonScene(new NullEngine());
+    const camera = new TargetCamera("cam", new Vector3(1, 2, -10), scene);
+    camera.layerMask = 0x5;
+    camera.setTarget(new Vector3(1, 2, 0));
+    const [a, b] = views();
+    const probe = makeView({ key: "p/probe", kind: "probe", position: [0, 1, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 50, widthPx: 64, heightPx: 64, persistent: false, occlusion: true });
+    const mirror = { ...makeView({ key: "m/camera", kind: "camera", position: [1, -2, -10], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: 1, orthoHalfHeight: 0, near: 0.1, far: 50, widthPx: 160, heightPx: 90, persistent: false, occlusion: false }), levelsFrom: "parent" as const, levelOffset: 1 };
+    const results = [resultOf(a!), resultOf(b!), resultOf(probe), resultOf(mirror)];
+    lod?.follows.set(results[3]!, results[0]!);
+    const listed: FeatureView[] = [
+      { view: viewFor(camera), camera, visibility: a!, result: results[0]! },
+      { view: null, camera: null, visibility: b!, result: results[1]! },
+      { view: null, camera: null, visibility: probe, result: results[2]! },
+      { view: null, camera: null, visibility: mirror, result: results[3]! },
+    ];
+    let n = 0;
+    const step = () => {
+      n++;
+      rows.record(listed, results[0]!, [false, false, false, false], null);
+      const c = capacities(), f = inputs(n);
+      rows.prepare(host, c, f);
+      expect(host.beginFrame(c, f)).toBe(true);
+      rows.write(host);
+      expect(host.plan().refused).toBe(false);
+      return { c, f };
+    };
+    return { host, rows, camera, step, cleanup: () => scene.dispose() };
+  }
+
+  afterEach(() => {
+    renderCoreSwitches.extraction = false;
+  });
+
+  it("writes each row's parameters, the flags the LOD stage reads and each row's matrices on the hand-written path", async () => {
+    const lod = lodSource();
+    const { host, step, camera, cleanup } = await run(lod, true);
+    step();
+    const v = host.table(VIEW), p = host.table(VIEW_PARAMS);
+    const [a, b] = views();
+    // the scene view is orthographic; the probe and the mirror keep nothing from frame to frame; the probe occludes
+    expect([0, 1, 2, 3].map((r) => v.flags[r]! & (VIEW_FLAGS.ORTHOGRAPHIC | VIEW_FLAGS.TRANSIENT | VIEW_FLAGS.OCCLUDE))).toEqual([0, VIEW_FLAGS.ORTHOGRAPHIC, VIEW_FLAGS.TRANSIENT | VIEW_FLAGS.OCCLUDE, VIEW_FLAGS.TRANSIENT]);
+    expect([...p.eye.subarray(0, 6)]).toEqual([...a!.position, ...b!.position]);
+    expect([p.fovY[0], p.orthoHalfHeight[1], p.near[0], p.far[1], p.sx[0], p.sy[1]]).toEqual([a!.fovY, 6, a!.near, b!.far, a!.sx, b!.sy]);
+    // a camera draws its culling mask's layers, a view with no camera every node's
+    expect(p.layerMask[0]).toBe(0x5);
+    expect(p.layerMask[1]).toBe(0x7fffffff); // every node layer
+    // the mirror takes row 0's levels one coarser; only the scene view previews (group index 2's row, level 1)
+    expect([...p.lodParent.subarray(0, 4)]).toEqual([0, 0, 0, 1]);
+    expect([...p.levelOffset.subarray(0, 4)]).toEqual([0, 0, 0, 1]);
+    expect(p.previewGroup[0]).toBe(0);
+    expect(p.previewGroup[1]).toBeGreaterThan(0);
+    expect(p.previewLevel[1]).toBe(1);
+    expect([p.targetHeight[0], p.targetHeight[1], p.targetWidth[2]]).toEqual([900, 600, 64]);
+    // a row with a camera has its matrices; one without, the identity and its view-projection
+    expect([...v.viewMatrix.subarray(0, 16)]).toEqual([...Float32Array.from(camera.getViewMatrix().m)]);
+    expect([...v.projection.subarray(0, 16)]).toEqual([...Float32Array.from(camera.getProjectionMatrix().m)]);
+    expect([...v.viewMatrix.subarray(16, 32)]).toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    expect([...v.projection.subarray(16, 32)]).toEqual([...b!.viewProjection]);
+    cleanup();
+  });
+
+  it("gives the service's groups rows, writes them when they change, and gives the frame the service's clock", async () => {
+    const lod = lodSource();
+    const { host, rows, step, cleanup } = await run(lod, true);
+    expect(rows.lodGroupRow(0)).toBe(-1); // no frame yet: no row
+    const first = step();
+    // the table is reserved at the first frame's beginFrame: rows from the next
+    expect(first.c.lodGroups).toBe(3);
+    expect(first.f.time).toBe(2.5);
+    step();
+    const g0 = rows.lodGroupRow(0), g2 = rows.lodGroupRow(2);
+    expect(g0).toBeGreaterThan(0);
+    expect(g2).toBeGreaterThan(0);
+    expect(g2).not.toBe(g0);
+    expect([rows.lodGroupRow(1), rows.lodGroupRow(-1), rows.lodGroupRow(7)]).toEqual([0, 0, 0]);
+    step(); // written in the frame they were made
+    const t = host.table(LOD_GROUP);
+    expect(t.flags[g0]! & LOD_GROUP_FLAGS.LIVE).toBe(LOD_GROUP_FLAGS.LIVE);
+    expect([...t.sphere.subarray(g2 * 4, g2 * 4 + 4)]).toEqual([-4, 0, 9, 2]);
+    expect([t.size[g2], t.count[g2], t.forceLevel[g2], t.owner[g2]]).toEqual([4, 2, 1, 42]);
+    expect([...t.heights.subarray(g0 * 8, g0 * 8 + 4)].map((x) => Math.fround(x))).toEqual([0.5, 0.2, 0.05, 0].map(Math.fround));
+    expect(t.fadeDuration[g0]).toBeCloseTo(0.3, 6);
+    // a group whose input changed is written that frame
+    lod.input.forceLevel[0] = 2;
+    step();
+    expect(host.table(LOD_GROUP).forceLevel[g0]).toBe(2);
+    // a group index given to another group gives its row back and takes another, written the frame it is made
+    lod.groups[0] = {};
+    lod.membershipNow++;
+    step();
+    const again = rows.lodGroupRow(0);
+    expect(again).toBeGreaterThan(0);
+    expect(again).not.toBe(g0);
+    const t2 = host.table(LOD_GROUP); // (a frame's views go stale at the next beginFrame)
+    expect(t2.flags[again]! & LOD_GROUP_FLAGS.LIVE).toBe(LOD_GROUP_FLAGS.LIVE);
+    expect(t2.forceLevel[again]).toBe(2);
+    cleanup();
+  });
+
+  it("with extraction off still writes the rows (only the stage is not run)", async () => {
+    const lod = lodSource();
+    const { host, rows, step, cleanup } = await run(lod, false);
+    step();
+    step();
+    expect(rows.lodGroupRow(0)).toBeGreaterThan(0);
+    expect(host.table(LOD_GROUP).flags[rows.lodGroupRow(0)]! & LOD_GROUP_FLAGS.LIVE).toBe(LOD_GROUP_FLAGS.LIVE);
+    cleanup();
+  });
+
+  it("with no visibility service has no groups", async () => {
+    const { rows, step, cleanup } = await run(null, true);
+    const { c } = step();
+    expect(c.lodGroups ?? 0).toBe(0);
+    expect(rows.lodGroupRow(0)).toBe(-1);
+    cleanup();
   });
 });

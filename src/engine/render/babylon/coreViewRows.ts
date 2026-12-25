@@ -29,6 +29,25 @@
  *
  * The view table's `jitter` and `dr_scale` are written 0 and 1: a visibility view carries neither.
  *
+ * - A view's `view_matrix` and `projection` are its camera's, on either path (the lights stage reads them); a row
+ *   with no camera (a probe's capture, the casters' own) keeps the plan's, or by hand has the identity and its
+ *   view-projection.
+ * - Flags of revision 7: `ORTHOGRAPHIC` for an orthographic view, `TRANSIENT` for one that is not `persistent`,
+ *   `OCCLUDE` for one that asks for occlusion.
+ * - Each row's parameters (table 20, `ViewParams`) are written whole every frame: the eye, field of view or
+ *   orthographic half height, near, far, projection scales, the layers drawn, the drawn size, the level offset, the
+ *   earlier row whose levels the view took (`levelsFrom: "parent"`, as the service's `followed` says), and for the
+ *   scene view the editor's level preview.
+ *
+ * **The LOD stage** (task B23; while {@link ViewSource.lod} gives the visibility service). Each of the service's
+ * `LODGroup`s has a row in the core's LOD group table (`LodWriter`), written when its selection input changes;
+ * {@link CoreViewRows.lodGroupRow} gives a group's row to the mesh rows, whose drawables name it (`lod_group`). Each
+ * frame the core is asked for `LOD_SELECT` with the quality tier's fields and the service's clock, so it selects the
+ * service's levels, crossfades and caster levels itself, operation for operation, and its lists take them in place of
+ * the view inputs'. That holds only while the core has selected every frame the service has: after a frame it did not
+ * run (refused, a feed that threw before the writes, extraction off), it is not asked again on that host, and the lists
+ * take the view inputs' levels, which are the service's.
+ *
  * **The requests path** (task B16; on while {@link ViewSource.planViews} says so, off by default). When this feed's
  * view rows start at row 0 and number at most `MAX_VIEW_REQUESTS`, `write` sends the core one view request a row
  * (`CoreHost.requestView`) and has it plan them (`CoreHost.planViews`, `render-plan`'s `plan_views`) instead of writing
@@ -185,6 +204,15 @@ class LodGroupRows {
   /** Indices with a row or an `LODGroup` at the last walk: the walk's end. */
   private indices = 0;
   private readonly row: LodGroupRow = lodGroupRow();
+  /**
+   * Whether the core has selected every frame on this host that the service has, so its hysteresis and crossfades
+   * are the service's: only then is it asked to select. A frame the core did not run (refused, a feed that threw before
+   * the writes, the extraction switch off) leaves its state behind the service's for good, and the lists then take
+   * the service's levels from the view inputs, which are written every frame, until the next host.
+   */
+  private inStep = true;
+  /** A frame was prepared whose writes have not run yet. */
+  private awaiting = false;
 
   /**
    * The row of group index `index` in the core's table: 0 for none (-1 in, or an index that holds no `LODGroup`), -1
@@ -209,15 +237,21 @@ class LodGroupRows {
     this.attach(host);
     if (source !== this.source) {
       // Another service (or none): every row is given back, and the next one's groups take new rows.
+      // Its groups' rows are all new, so the core holds no history of them: in step with the new service.
       this.release();
       this.source = source;
       this.membership = -1;
+      this.inStep = true;
+      this.awaiting = false;
     }
     if (source === null) return;
     const groups = source.groupIndices;
     capacities.lodGroups = Math.max(capacities.lodGroups ?? 0, groups);
     this.writer.reserve(host, groups);
     this.sync();
+    if (this.awaiting || !Graphics.renderCore.extraction) this.inStep = false;
+    this.awaiting = true;
+    if (!this.inStep) return;
     this.writer.request(host);
     this.writer.frame(settings, Graphics.tier, source.clock);
   }
@@ -226,6 +260,7 @@ class LodGroupRows {
   write(host: CoreHost): void {
     const source = this.source;
     if (source === null || host !== this.host) return;
+    this.awaiting = false;
     this.sync();
     const input = source.groupInput;
     const { sphere, size, heights, heightStart, heightCount, forceLevel, fadeDuration } = input;
@@ -268,6 +303,8 @@ class LodGroupRows {
     this.indices = 0;
     this.missing = 0;
     this.membership = -1;
+    this.inStep = true;
+    this.awaiting = false;
   }
 
   /** Every row given back to the host (the service went). */

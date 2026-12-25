@@ -89,6 +89,8 @@ describe("the core's LOD selection feeds the lists (task B23)", () => {
   let warnings: string[] = [];
   /** Whether the feed after the scene's spoils the view inputs' levels, and what the last frame's apply saw. */
   let spoil = true;
+  /** Whether the feed after the scene's throws as the frame is prepared (the core then runs no frame). */
+  let throwing = false;
   let seen = { lodGroups: 0, groupRows: 0, params: [] as { fovY: number; lodParent: number; layerMask: number }[] };
 
   const watchUploads = (): void => {
@@ -134,7 +136,9 @@ describe("the core's LOD selection feeds the lists (task B23)", () => {
   /** The feed written after the scene's: spoils the levels the view feed gave, and reads the lists after `plan`. */
   const reader: CoreFeed = {
     part: "extraction",
-    prepare() {},
+    prepare() {
+      if (throwing) throw new Error("a prepare that broke");
+    },
     write(host) {
       if (!spoil) return;
       const inputs = host.table(VIEW_INPUTS);
@@ -196,6 +200,7 @@ describe("the core's LOD selection feeds the lists (task B23)", () => {
     feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, version: 0, lookup: () => null } });
     core = new Map();
     spoil = true;
+    throwing = false;
     Graphics.renderCore.extraction = true;
     offerCoreFeed(scene, reader);
     host = await CoreHost.create(coreFeedsOf(scene).filter((feed) => feed.part !== "extraction" || feed === reader));
@@ -274,6 +279,11 @@ describe("the core's LOD selection feeds the lists (task B23)", () => {
     const drawing = feature.prepareViews(listed, listed[0]!.result)!;
     frames++;
     const summary = host.frame({ frame: frames, dt: 1 / 60, time: frames / 60, origin: [0, 0, 0] });
+    if (throwing) {
+      // the frame is drawn without the core: nothing of its to compare
+      expect(summary.refused).toBe(true);
+      return;
+    }
     expect(summary.refused, "the core ran the frame").toBe(false);
     tally.frames++;
     const compare = (what: string, theirs: Listed, pass: number): void => {
@@ -377,6 +387,27 @@ describe("the core's LOD selection feeds the lists (task B23)", () => {
     expect(seen.params.map((p) => p.lodParent)).toEqual([0, 0, 0, 1]);
     expect(seen.params[1]!.layerMask).toBe(side.layerMask >>> 0);
     expect(seen.params[0]!.fovY).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  it("stops asking the core to select once it missed a frame the service selected, so the lists keep the service's levels", () => {
+    // Frames 21 to 25 the core runs no frame (a feed throws as it is prepared) while the service selects as the view
+    // walks on, groups changing level and starting crossfades the core never sees. Its hysteresis and fades are then
+    // behind the service's for good: from frame 26 it is not asked, and the lists take the view inputs' levels (which
+    // the spoiling feed now leaves alone), the service's. Asked to select again, the core lists other levels.
+    const { runner } = seed();
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const tally = tallyOf();
+    for (let f = 0; f < 50; f++) {
+      throwing = f >= 20 && f < 25;
+      spoil = f < 20;
+      runner.node.transform!.position.set(-1, 0, 4 + 6 * Math.sin(f * 0.2));
+      frame([{ visibility: viewAt("a/camera", 0, -3 + f * 0.3), camera: null }], tally);
+    }
+    expect(tally.frames).toBe(45);
+    expect(tally.fading, "crossfades in progress").toBeGreaterThan(50);
+    expect(tally.different.slice(0, 5)).toEqual([]);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(warnings).toEqual([]);
   });
 
   it("a group removed gives its row back, and a group made takes one, in step with the lists", () => {
