@@ -164,7 +164,7 @@ export interface BabylonFeature {
   prepareViews?(views: readonly ViewOfFrame[], casters: VisibilityResult | null): ViewDrawing | null;
   /**
    * R1: once the frame's views are planned, read the plan and write arena records (ADR 0827 §2.2). This backend plans
-   * no frame of its own: the plan's views are its cameras, and the arena drops records until it draws them (task A6).
+   * no frame of its own: the plan's views are its cameras, and the arena drops records (it doesn't draw them).
    */
   afterPlan?(plan: PlanSummary, arena: FrameArena): void;
   /** Once a frame, before the frame graph runs (the sky's bake, like probe captures). */

@@ -9,18 +9,13 @@ import { SkinnedMeshRenderer } from "../../components/SkinnedMeshRenderer";
 import { skinningMatrices, skinningVersion } from "../../skeletonInstances";
 import type { SkinnedRenderer, SkinnedScene, SkinningMatrixSource } from "./sync";
 
-/** @internal The skeleton instances' matrices. */
-export const SKELETON_MATRICES: SkinningMatrixSource = { matrices: skinningMatrices, version: skinningVersion };
+/** The skeleton instances' matrices. */
+const matrices: SkinningMatrixSource = { matrices: skinningMatrices, version: skinningVersion };
 
-/** @internal The World's SkinnedMeshRenderers and Skeletons, with `matrices` (the skeleton instances' by default). */
-export function skinnedScene(matrices: SkinningMatrixSource = SKELETON_MATRICES): SkinnedScene {
-  return {
-    renderers: (world) => world._componentsOfType(SkinnedMeshRenderer),
-    isRenderer: (c: Component): c is SkinnedRenderer => c instanceof SkinnedMeshRenderer,
-    skeletonOf: (r): GameObject | null => r.skeleton ?? r.node.getComponentInParent(Skeleton)?.node ?? null,
-    matrices,
-  };
-}
-
-/** @internal What the render feature draws from. */
-export const SKINNED_SCENE: SkinnedScene = skinnedScene();
+/** @internal What the render feature draws from: the World's SkinnedMeshRenderers and Skeletons, and the skeleton instances' matrices. */
+export const SKINNED_SCENE: SkinnedScene = {
+  renderers: (world) => world._componentsOfType(SkinnedMeshRenderer),
+  isRenderer: (c: Component): c is SkinnedRenderer => c instanceof SkinnedMeshRenderer,
+  skeletonOf: (r): GameObject | null => r.skeleton ?? r.node.getComponentInParent(Skeleton)?.node ?? null,
+  matrices,
+};

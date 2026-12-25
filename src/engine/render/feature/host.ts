@@ -114,7 +114,7 @@ export interface BuiltinFeatures {
 /** A built-in drawer's key. */
 export type BuiltinFeatureKey = keyof BuiltinFeatures;
 
-// Empty until a plugin moving to `makeBuiltin` (A5 to A8) needs to pass its drawer something.
+// Empty: these drawers take nothing from the plugin.
 export interface MeshesBuiltinOptions {}
 export interface SpritesBuiltinOptions {}
 export interface ProbeVolumesBuiltinOptions {}

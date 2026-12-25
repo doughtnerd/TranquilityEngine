@@ -20,7 +20,7 @@ declare module "../../../engine/render/RenderSurface" {
 }
 
 /** What the plugin hands the `terrain` drawer: the patch grid, the grass clump and its feature over the drawer's drawing. */
-export function terrainOptions(): TerrainBuiltinOptions {
+function terrainOptions(): TerrainBuiltinOptions {
   const indices = new Map<number, Uint16Array>();
   return {
     geometry: {

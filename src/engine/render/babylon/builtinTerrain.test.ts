@@ -1,5 +1,5 @@
-// ADR 0827 stage (a), task A6: the `terrain` builtin's maker, called directly (`hostBuiltins.ts` doesn't list it yet, so
-// `makeBuiltin("terrain")` can't build it). It gives the Terrain plugin's feature (`TerrainBuiltinOptions.feature`) the
+// ADR 0827 stage (a), task A6: the `terrain` builtin's maker, called with the options the Terrain plugin's own factory
+// hands `makeBuiltin("terrain")`. It gives the Terrain plugin's feature (`TerrainBuiltinOptions.feature`) the
 // Babylon drawing, the frame's main-view camera and the detail sources, and returns the feature as a facade whose drawer the
 // renderer runs: the plugin's `TerrainRenderer` syncs a Terrain, reports its counts, and lets go of it when it is destroyed.
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
@@ -9,15 +9,23 @@ import { encodePng } from "../../core/png";
 import { Assets, Engine, GameObject, SceneManager } from "../../index";
 import { Terrain } from "../../../plugins/terrain/runtime/Terrain";
 import { HEIGHT_MAX } from "../../../plugins/terrain/runtime/heightmap";
-import { terrainOptions } from "../../../plugins/terrain/runtime/terrainFeature";
+import { createTerrainFeature } from "../../../plugins/terrain/runtime/terrainFeature";
 import { whenTerrainLoaded } from "../../../plugins/terrain/runtime/terrainLoading";
 import { Camera } from "../components";
 import { _registeredRenderFeatures } from "../renderFeatures";
 import { BabylonRenderer } from "./BabylonRenderer";
 import { babylonBuiltinOf } from "./builtinFacade";
 import { make } from "./builtinTerrain";
+import type { TerrainBuiltinOptions } from "../feature";
 import type { BabylonFeature, BabylonFeatureHost } from "./feature";
 import { BabylonTerrainDrawing } from "./terrain/terrainDrawing";
+
+/** What the plugin's factory hands the host's `terrain` drawer: the factory run over a host that keeps the options. */
+function terrainOptions(): TerrainBuiltinOptions {
+  let options: TerrainBuiltinOptions | null = null;
+  createTerrainFeature({ makeBuiltin: (_key: string, o: TerrainBuiltinOptions) => ((options = o), { sync() {}, dispose() {} }) } as never);
+  return options!;
+}
 
 const N = 33;
 

@@ -16,8 +16,8 @@
 import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature } from "../feature/host";
 import type { BuiltinHost, BuiltinMaker } from "./builtinFacade";
 
-/** Each key's maker module, imported on first need; a key without one isn't built on this backend yet. */
-const LOADERS: { readonly [K in BuiltinFeatureKey]?: () => Promise<{ make: BuiltinMaker<K> }> } = {
+/** Each key's maker module, imported on first need. Every key has one (the type demands it). */
+const LOADERS: { readonly [K in BuiltinFeatureKey]: () => Promise<{ make: BuiltinMaker<K> }> } = {
   meshes: () => import("./builtinMeshes"),
   sprites: () => import("./builtinSprites"),
   skinning: () => import("./builtinSkinning"),
@@ -33,9 +33,9 @@ const LOADERS: { readonly [K in BuiltinFeatureKey]?: () => Promise<{ make: Built
 const loaded: { [K in BuiltinFeatureKey]?: BuiltinMaker<K> } = {};
 const loading: { [K in BuiltinFeatureKey]?: Promise<void> } = {};
 
-/** Whether this backend builds `key`. */
-export function hasBuiltin(key: BuiltinFeatureKey): boolean {
-  return LOADERS[key] !== undefined;
+/** Whether `key` is a drawer's key: false only for a key a caller without types made up. */
+function hasBuiltin(key: BuiltinFeatureKey): boolean {
+  return Object.hasOwn(LOADERS, key);
 }
 
 /** Load `key`'s maker (once; a failed load is tried again at the next call). Resolves at once for a key it doesn't build. */

@@ -35,13 +35,11 @@ import type { SkinnedDraw, SkinnedDraws } from "../skinning/skinnedDraws";
 import { FeedbackSkinRuns, JsSkinRuns, WebGpuSkinRuns, type SkinExecutor, type SkinOutputRange, type SkinPalette, type SkinRun, type SkinRuns } from "../skinning/skinRuns";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { setMeshLayer } from "./layerMasks";
-import type { DrawableId } from "../feature/ids";
-import { drawableOf, meshOfDrawable } from "./drawableIds";
 
 /**
  * @internal What a skinned draw adds over `SkinnedDraw` for its model mesh's LOD levels (ADR 0542 §6): each level is a
  * mesh of its own that shares the draw's skinned and static vertex buffers (so one dispatch skins every level), its
- * bounds and its world matrix. The animation plugin's sync reads it structurally (`SkinnedLevels` in its `sync.ts`).
+ * bounds and its world matrix. The `skinning` drawer reads it (`builtinSkinning.ts`).
  */
 export interface BabylonSkinnedLevels {
   readonly levelCount: number;
@@ -51,17 +49,6 @@ export interface BabylonSkinnedLevels {
 
 /** @internal The mesh a skinned draw is (so a plugin's feature names no Babylon type). */
 export type BabylonSkinnedMesh = Mesh;
-
-/** @internal The id the render interface's hooks name a skinned draw's mesh by (`casters`, `ViewDrawing`, `drawn`; ADR 0827 A2). */
-export function skinnedDrawable(mesh: BabylonSkinnedMesh): DrawableId {
-  return drawableOf(mesh);
-}
-
-/** @internal The mesh a hook's drawable names, or null (gone, or never a mesh): a skinned draw's when it is one. */
-export function skinnedMeshOf(d: DrawableId): BabylonSkinnedMesh | null {
-  const mesh = meshOfDrawable(d);
-  return mesh instanceof Mesh ? mesh : null;
-}
 
 /** @internal What the skinned-mesh backend takes from the renderer. */
 export interface BabylonSkinnedHost {

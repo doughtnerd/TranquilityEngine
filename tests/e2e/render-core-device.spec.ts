@@ -1,5 +1,4 @@
-// Task C1's browser spec (render core stages, wave 3). The coordinator places it as tests/e2e/render-core-device.spec.ts
-// and runs it on the merged result (agents never run Playwright). It needs a real WebGPU device: Chromium with a GPU.
+// Task C1's browser spec (render core stages, wave 3). It needs a real WebGPU device: Chromium with a GPU.
 import { expect, type Hooks, openEditor, type Locator, type Page, play, test } from "./fixtures";
 import { captureView, type ViewCapture } from "./viewCapture";
 import { coreFallbackProblem } from "../../tools/render-core-proof/coreGuard.mjs";
@@ -45,8 +44,6 @@ async function recordOwnerDevices(page: Page): Promise<void> {
 
 const ownerDevices = (page: Page) => page.evaluate((key) => ((globalThis as unknown as Record<string, unknown[]>)[key] ?? []).length, devicesKey);
 const triangles = (page: Page) => page.evaluate((k) => (globalThis as unknown as Record<string, Myco | undefined>)[k]?.Graphics.frameStats.triangles ?? 0, myco);
-const setCascades = (page: Page, on: boolean) =>
-  page.evaluate(([k, v]) => void ((globalThis as unknown as Record<string, Myco>)[k as string].Graphics.renderCore.cascades = v as boolean), [myco, on] as const);
 const stopClock = (page: Page) => page.evaluate((k) => void ((globalThis as unknown as Record<string, Myco>)[k].Time.timeScale = 0), myco);
 
 /** The page's errors, the engine's warnings that a renderer never got the core or the core refused the device, and Babylon's loss warnings. */
@@ -75,11 +72,24 @@ async function afterPresented(page: Page, n: number): Promise<void> {
   );
 }
 
-/** Open a sample, set the cascades switch before play (it decides who makes a World's device), play it, and wait until it draws. */
+/**
+ * Open a sample, set the cascades switch before play (it decides who makes a World's device), play it, and wait until it
+ * draws. A page has one render core, and the first renderer that draws a frame with a switch on takes it: the switch goes
+ * on and Play is pressed in one task of the page, so no frame of the editor's scene view comes between and the game's
+ * World is the one that takes the core.
+ */
 async function playSample(page: Page, sample: string, cascades: boolean): Promise<Locator> {
   await openEditor(page, { sample, timeout: 120_000 });
-  await setCascades(page, cascades);
-  await play(page, { startTimeout: 120_000 });
+  if (!cascades) await play(page, { startTimeout: 120_000 });
+  else {
+    await page.evaluate((k) => {
+      (globalThis as unknown as Record<string, Myco>)[k].Graphics.renderCore.cascades = true;
+      const button = [...document.querySelectorAll("button")].find((b) => /^Play the open scene/.test(b.title));
+      if (!button) throw new Error("no Play button");
+      button.click();
+    }, myco);
+    await expect(page.getByRole("button", { name: "Stop", exact: true, description: /^Stop playing/ })).toBeVisible({ timeout: 120_000 });
+  }
   await expect.poll(() => triangles(page), { timeout: 120_000 }).toBeGreaterThan(0);
   const frames = () => page.evaluate(() => (window as unknown as Hooks).playEngine?.world.time.frameCount ?? 0);
   const start = await frames();

@@ -203,6 +203,7 @@ class DeviceOwner implements DeviceProvider {
       this.held = null;
       this.grant = null;
       if (this.state !== "lost") this.set("lost"); // a replacement lost while being restored: still lost
+      if (this.state !== "lost") return; // a listener disposed the owner on hearing of the loss: no replacement is asked for
       this.recover(0);
     });
   }

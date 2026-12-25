@@ -1047,11 +1047,19 @@ export class BabylonRenderer {
     // last plan was made for, and it is this World's frame number when the core drew this frame (a host kept idle, or one that
     // has not run since, holds an older number). The core's summary says a refused frame; `drawListsMs` stays as the page
     // measured it above (`coreMs`, the whole core frame, is in it and overlaps the core's own `stageUs`: not added twice).
+    // While Babylon draws passes of the frame too, the frame's draws, triangles, pipelines and GPU time are Babylon's
+    // plus the core's (the core counts only what it draws itself), and the pass times stay Babylon's record.
     const core = this.core, world = this.owner;
     if (drew && core && world && renderCoreWanted() && core.settings.frame === world.time.frameCount) {
-      const lists = s.drawListsMs;
+      const lists = s.drawListsMs, calls = s.drawCalls, triangles = s.triangles, pipelines = s.pipelinesMade, passMs = s.passMs;
+      s.gpuMs = 0;
       core.frameStats(s);
       s.drawListsMs = lists;
+      s.drawCalls += calls;
+      s.triangles += triangles;
+      s.pipelinesMade += pipelines;
+      s.gpuMs += gpuMs; // NaN while the page's GPU timing is off, as with the core off
+      s.passMs = passMs;
     }
     if (takeLightEnergyRead(s)) this.energyWantedUntil = now + GPU_TIMING_LINGER_MS;
     setManyLightsEnergy(this.scene, now < this.energyWantedUntil);

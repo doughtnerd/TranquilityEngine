@@ -45,20 +45,10 @@ import type { FeatureView, Sink, ViewInfo } from "../feature/view";
 import type { VisibilityResult } from "../visibility/types";
 import { plannedViewOf } from "./featureViews";
 
-/** Thrown by a service or hook the Babylon backend doesn't offer through the render interface yet. */
-function notBuilt(what: string, task: string): never {
-  throw new Error(`[myco] ${what} isn't available through the render interface on the Babylon backend yet (ADR 0827 stage (a), task ${task})`);
-}
-
-/** Thrown for a built-in drawer key this backend has no maker for (every key of `BuiltinFeatures` has one today). */
+/** Thrown for a key that isn't one of `BuiltinFeatures`' (every key of it has a maker; a caller without types can pass another). */
 function noDrawer(key: string): never {
   throw new Error(`[myco] makeBuiltin("${key}"): the Babylon backend has no built-in drawer of that key`);
 }
-
-const stub =
-  (what: string, task: string) =>
-  (): never =>
-    notBuilt(what, task);
 
 /** A neutral feature's warm items are its backend's own (made by a built-in drawer) or meshes: the same objects here. */
 const babylonWarmItems = (items: readonly WarmItem[]): BabylonWarmItem[] => items as unknown as BabylonWarmItem[];

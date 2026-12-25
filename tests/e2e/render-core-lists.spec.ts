@@ -89,6 +89,7 @@ async function listsMatch(page: Page, view: Locator, seen: { errors: string[]; f
   await setLists(page, true);
   await afterPresented(page, 120); // the core's module loads, and its first lists replace the TypeScript ones
   const on = [await shot(), await shot()];
+  const drawnOn = await triangles(page); // the frame's triangles with the core running: Babylon's draws and the core's
   await setLists(page, false);
   await afterPresented(page, 60);
   off.push(await shot());
@@ -102,6 +103,7 @@ async function listsMatch(page: Page, view: Locator, seen: { errors: string[]; f
   console.log(`[render-core-lists] ${test.info().titlePath.slice(1).join(" › ")}: ${numbers}`);
 
   expect(seen.fallbacks, "the render core never ran for a renderer").toEqual([]);
+  expect(drawnOn, "Graphics.frameStats.triangles with the lists on").toBeGreaterThan(0);
   expect(change.mae, `mean error in levels (the renderer against itself: ${baseline.mae})`).toBeLessThanOrEqual(baseline.mae * 1.5 + 0.02);
   expect(change.share, `share of pixels over 8 levels (the renderer against itself: ${baseline.share})`).toBeLessThanOrEqual(baseline.share * 1.5 + 0.0005);
   expect(seen.errors).toEqual([]);

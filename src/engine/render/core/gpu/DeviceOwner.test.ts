@@ -205,6 +205,19 @@ describe("the render core's GPU device (ADR 0827 R14, task C1)", () => {
     expect(requests).toHaveLength(asked); // the retry due at 1 s was dropped
   });
 
+  it("asks for no replacement when a listener disposes the owner on hearing of the loss", async () => {
+    const { gpu, devices, requests } = standInGpu();
+    const provider = await createDeviceProvider(gpu);
+    provider.onStateChange((state) => {
+      if (state === "lost") provider.dispose();
+    });
+    devices[0].lose();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(provider.state).toBe("disposed");
+    expect(requests).toHaveLength(1); // the first device's only
+    expect(devices).toHaveLength(1);
+  });
+
   it("destroys a replacement that arrives after dispose", async () => {
     const { gpu, adapter, devices } = standInGpu();
     const provider = await createDeviceProvider(gpu);

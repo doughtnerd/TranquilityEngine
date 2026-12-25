@@ -133,7 +133,7 @@ const refused = {
   add(): boolean {
     if (!refusedArena) {
       refusedArena = true;
-      console.warn("[myco] a render feature wrote frame arena records, which the Babylon backend doesn't draw yet (ADR 0827 stage (a), task A6): they are dropped");
+      console.warn("[myco] a render feature wrote frame arena records, which the Babylon backend doesn't draw (ADR 0827 stage (a)): they are dropped");
     }
     return false;
   },
@@ -141,8 +141,8 @@ const refused = {
 
 /**
  * @internal The frame as `afterPlan` reads it on this backend (ADR 0827 R1): no render core plans it, so the views are the
- * frame's cameras (refilled each frame, `begin`, `view`, `end`) and the counts are zero; the arena's blocks refuse records
- * until this backend draws them (task A6).
+ * frame's cameras (refilled each frame, `begin`, `view`, `end`) and the counts are zero; the arena's blocks refuse records:
+ * this backend doesn't draw them.
  */
 export class BabylonFramePlan implements PlanSummary {
   frame = 0;
