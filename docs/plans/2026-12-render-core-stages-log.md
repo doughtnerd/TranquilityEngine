@@ -41,6 +41,27 @@ pilot), B22 (Sonnet).
   `docs/design/0827-render-core/proof-data/b22-device-to-worker-2026-12-25.json`. The first WebView2 isolated run
   got no answer (the runner attached before the app's page was there); it passed when run again alone.
 
+- **A1 (`stages/a1-feature-types`, merge `dd845cb05`, Opus, 4 planned days, about 4 human-days by its report; 21
+  minutes of agent time, 273k tokens).** `src/engine/render/feature/` (`ids`, `view`, `drawn`, `services`,
+  `passes`, `arena`, `slots`, `host`) with no backend import, and `render/babylon/featureHost.ts`: `BabylonRenderHost`
+  over today's host, `buildFeature` and `buildWarm`. A factory marked with `defineRenderFeature` gets the new host; an
+  unmarked one gets Babylon's as before, so plugins move one at a time. All 14 registered features build through the
+  adapter in a test. A guard, `renderFeatureImports.test.ts`, follows imports transitively. **Checked by the
+  coordinator after the merge:** `tsc` clean; its tests and the three guards, 21 pass; the new guard fails with a
+  Babylon import added to `view.ts` (then restored). Nothing fixed at merge.
+  - **For A2 (wave 2):** the product's path does not call the adapter yet. In `featureSet.ts` `pluginSlot`, wrap the
+    host once as `new BabylonRenderHost(host)` and build through `buildFeature` and `buildWarm`. The hooks
+    `casters`, `fit`, `fitView`, `prepareViews` and `afterPlan` are refused by the adapter until A2.
+  - **For A3:** stubs that throw until it lands: drawables, meshes, materials, textures, passes, `probes.lookup`, a
+    non-null screen or preview layer, `makeBuiltin`, the cloud-shadow and sky-environment textures, the `quad` and
+    `meshes` drawn shapes. `slots.register` waits for A11.
+  - **Choices the design left open** (to be read by A2, A3 and the plugin tasks before they build on them):
+    `DrawableHost.create` returns `DrawableId | null`; the neutral sync context is `{view, viewInfo, ready}` (no
+    `probeMeshes`); `WarmItem` is `WarmMesh` or an opaque backend item; `ProbeHit` and `ScreenLayer` carry
+    `TextureId`; `PassPhase` is the agent's own list; `FrameArena` is lists that copy records; `makeBuiltin(key,
+    options)` takes open per-key option interfaces. Not covered yet: `host.skin` (A8), `materials2D` and
+    `quads.place`, terrain's builtin shape (A6).
+
 ## Lessons
 
 (Added as waves teach them.)
