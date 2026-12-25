@@ -169,6 +169,15 @@ export interface FrameInputs {
   settleFrames: number;
   /** Have the core read every live row as written this frame (`FRAME_FLAGS.FULL_RESYNC`). */
   fullResync: boolean;
+  /**
+   * The tier's fields the LOD stage reads with `LOD_SELECT` (layout revision 7; task B23's `LodWriter.frame` sets them
+   * in a feed's `prepare`): the LOD bias (0 is read as 1), the first level, the shadow distance in metres, and bits of
+   * `TIER_FLAGS`. Unset, 0. The host clears them before each frame's `prepare`.
+   */
+  lodBias?: number;
+  lodFirstLevel?: number;
+  shadowDistance?: number;
+  tierFlags?: number;
 }
 
 /** What `frame` is told of the frame: the rest of `FrameInputs` is the feeds'. */
@@ -389,6 +398,7 @@ export class CoreHost {
     s.time = clock.time;
     s.viewCount = s.passCount = s.cascadeCount = s.settleFrames = 0;
     s.fullResync = false;
+    s.lodBias = s.lodFirstLevel = s.shadowDistance = s.tierFlags = 0;
     for (let i = 0; i < 3; i++) s.renderOrigin[i] = clock.origin[i]!;
     const feeds = this.feeds;
     let i = 0;
@@ -396,6 +406,8 @@ export class CoreHost {
       for (i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.prepare(this, c, s);
     } catch (err) {
       this.feedThrew(feeds[i]!, "prepare", err);
+      // Stages are asked for one frame: this one never began, and its requests go with it.
+      this.stages = 0;
       this.summary.refused = true;
       return this.summary;
     }
@@ -519,6 +531,10 @@ export class CoreHost {
     data.setFloat64(settingsAt + f.time.offset, settings.time, true);
     for (let i = 0; i < 3; i++) data.setFloat64(settingsAt + f.renderOrigin.offset + i * 8, settings.renderOrigin[i]!, true);
     data.setUint16(settingsAt + f.settleFrames.offset, settings.settleFrames, true);
+    data.setFloat64(settingsAt + f.lodBias.offset, settings.lodBias ?? 0, true);
+    data.setFloat64(settingsAt + f.shadowDistance.offset, settings.shadowDistance ?? 0, true);
+    data.setUint8(settingsAt + f.lodFirstLevel.offset, settings.lodFirstLevel ?? 0);
+    data.setUint8(settingsAt + f.tierFlags.offset, settings.tierFlags ?? 0);
 
     // Every status but Ok is a frame the core skipped, not only a refusal of memory.
     this.refused = memory.call.frame_begin(at, settingsAt) !== STATUS_OK;
