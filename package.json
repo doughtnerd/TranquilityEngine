@@ -38,6 +38,7 @@
     "build:anim": "node native/anim/build.mjs",
     "build:visibility": "node native/visibility/build.mjs",
     "build:render": "node native/render/build.mjs",
+    "build:shaders": "cargo run --release --locked --manifest-path native/render/Cargo.toml -p render-shader --bin shader-pack -- --abi-from src/engine/render/core/abi.generated.ts --out src/engine/render/core/shaders.pack native/render/shaders",
     "test:render": "node native/render/test.mjs",
     "check:render-hash": "node native/render/build.mjs --check",
     "build:lightbake": "node native/lightbake/build.mjs",

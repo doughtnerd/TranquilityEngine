@@ -166,7 +166,7 @@ export class SceneManager {
       const phases: PhaseRunOptions = { what: `The load of "${path}"`, deadlineAt, report: (phase, done, total) => m.report(phase, done, total) };
       deadlineAt = await prepareAssets(world, [content, ...warm.prefabs], warm, phases);
       ticket.throwIfCancelled();
-      if (built) partition = await openPartition(built);
+      if (built) partition = await openPartition(built, world);
       ticket.throwIfCancelled();
     } catch (err) {
       partition?.dispose();
@@ -312,7 +312,7 @@ async function prepareAssets(world: World, files: readonly string[], warm: WarmS
   let changed = () => {};
   const work = Promise.all([
     ...models.map((m) =>
-      loadModel(m)
+      loadModel(m, world)
         .catch((err) => console.error(`[myco] failed to load the model "${m}":`, err))
         .finally(() => {
           loadingModels.delete(m);

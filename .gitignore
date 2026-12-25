@@ -7,3 +7,6 @@ playwright-report/
 
 # Agent worktrees (local scratch, never committed)
 .claude/worktrees/
+
+# The shader pack `npm run build:shaders` writes (task C5); built, not committed.
+src/engine/render/core/shaders.pack

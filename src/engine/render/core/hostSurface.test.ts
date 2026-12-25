@@ -1,5 +1,5 @@
-// The host's surface for the stages' tasks (seam T4): every method a later task fills says which task, and calls
-// nothing of the module until then; the two calls a frame already makes into those parts change nothing.
+// The host's surface for the stages' tasks (seam T4): every method is built now (B2 was the last); what remains here
+// is that the calls a frame already makes into the declared-ahead parts change nothing.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAWABLE, EXPORT_CLASS, MATERIAL } from "./abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
@@ -25,30 +25,6 @@ const request: ViewRequest = {
 };
 
 describe("the host's surface for the stages' tasks", () => {
-  it("says which task fills each method, and calls nothing of the module before", async () => {
-    const host = await CoreHost.create([]);
-    made.push(host);
-    expect(host.beginFrame(capacities({ drawables: 4, materials: 1 }), settings(1))).toBe(true);
-    const handle = host.alloc(DRAWABLE.id);
-    const spies = Object.keys(EXPORT_CLASS).map((name) => vi.spyOn(host.memory.call as unknown as Record<string, () => unknown>, name));
-    const epoch = host.memory.epoch;
-    const unbuilt: [string, () => unknown][] = [
-      ["B2", () => host.drawables.create(7)],
-      ["B2", () => host.drawables.release(handle)],
-      ["B2", () => host.drawables.setTransform(handle, 7, new Float32Array(16))],
-      ["B2", () => host.drawables.setPalette(handle, 1)],
-      ["B2", () => host.drawables.setFlags(handle, 0, 1, 0, 0, 0, 0)],
-      ["B2", () => host.drawables.setLevels(handle, new Uint32Array(8), new Uint32Array(8), 0)],
-      ["B2", () => host.drawables.setMaterials(handle, 1, 1)],
-      ["B2", () => host.drawables.setParams(handle, 1, 1, 1, 1, 1)],
-      ["B2", () => host.drawables.setOwner(handle, 7)],
-    ];
-    for (const [task, call] of unbuilt) expect(call, task).toThrow(new RegExp(`not built until ${task} `));
-    for (const spy of spies) expect(spy, spy.getMockName()).not.toHaveBeenCalled();
-    expect(host.memory.epoch).toBe(epoch);
-    host.plan();
-  });
-
   it("runs frames as before: the import slots' release and high-water mark do nothing until built", async () => {
     const host = await CoreHost.create([]);
     made.push(host);

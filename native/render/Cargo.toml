@@ -49,6 +49,9 @@ myco-simd = { path = "../common/simd" }
 # WebGL backend, no wgpu-core and no naga in the module; `wgsl` lets a shader module be made from WGSL text, which the
 # browser compiles.
 wgpu = { version = "31.0.1", default-features = false, features = ["webgpu", "wgsl"] }
+# Tests only (render-shader's: what the composer gives parses and validates): the same naga wgpu builds on, from the
+# same fork revision. Never in the module: wgpu's `webgpu` backend has no naga.
+naga = { version = "31.0.1", default-features = false, features = ["wgsl-in"] }
 # The boundary's glue for what only a browser can give; build.mjs checks wasm-bindgen-cli against this pin.
 wasm-bindgen = "=0.2.130"
 # Attaching a device through wgpu is asynchronous on the web (request_adapter and request_device return futures), so
@@ -68,6 +71,7 @@ sha2 = { version = "0.10", default-features = false }
 [patch.crates-io]
 wgpu = { git = "https://github.com/doughtnerd/wgpu.git", rev = "572386141d498821ceefde9d134a6e3cc5ba49a7" }
 wgpu-types = { git = "https://github.com/doughtnerd/wgpu.git", rev = "572386141d498821ceefde9d134a6e3cc5ba49a7" }
+naga = { git = "https://github.com/doughtnerd/wgpu.git", rev = "572386141d498821ceefde9d134a6e3cc5ba49a7" }
 
 # The boot spike's release profile (architecture.md section 1.1). No fast-math (rustc has none) and no fused
 # multiply-add anywhere, so the scalar reference and the simd path give identical bits (the visibility rule, ADR 0543).

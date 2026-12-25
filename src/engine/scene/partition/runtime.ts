@@ -131,8 +131,11 @@ export interface OpenedPartition {
   dispose(): void;
 }
 
-/** Reads `paths`' manifest and opens its archive. Rejects for a manifest of another format or an archive that won't open. */
-export async function openPartition(paths: PartitionBuildPaths): Promise<OpenedPartition> {
+/**
+ * Reads `paths`' manifest and opens its archive. Rejects for a manifest of another format or an archive that won't open.
+ * `world` is the World the cells are for: its renderer reserves a cell's rows before the cell activates (ADR 0827, B15).
+ */
+export async function openPartition(paths: PartitionBuildPaths, world?: World): Promise<OpenedPartition> {
   const manifest = Assets.json<PartitionManifest>(paths.manifest);
   if (manifest?.format !== PARTITION_FORMAT) throw new Error(`${paths.manifest} isn't a partition build (${PARTITION_FORMAT}); build the partition again.`);
   // The tier's record (rewritten in place by its port when the tier changes), else a copy of the defaults.
@@ -141,7 +144,7 @@ export async function openPartition(paths: PartitionBuildPaths): Promise<OpenedP
   const residency = new AssetResidency(manifest.assets, assetPort, clock, { budgetBytes: budgets.streamingMemory });
   const port = cellWorker();
   try {
-    const loader = await openCellLoader({ port, url: Assets.url(paths.cells), manifest, pool, residency });
+    const loader = await openCellLoader({ port, url: Assets.url(paths.cells), manifest, pool, residency, ...(world ? { world } : {}) });
     const layers = manifest.hlodCells.length ? readHlodLayers(manifest.settings) : null;
     const hlod = layers && Assets.has(paths.hlod) ? { layers, loader: new HlodProxyLoader(Assets.url(paths.hlod), manifest.hlodCells) } : null;
     if (layers && !hlod) console.warn(`[myco] partition: ${paths.hlod} is missing; build the HLODs again. HLOD proxies won't stream.`);

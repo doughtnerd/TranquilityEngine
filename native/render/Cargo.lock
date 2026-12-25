@@ -488,6 +488,9 @@ dependencies = [
 [[package]]
 name = "render-shader"
 version = "0.1.0"
+dependencies = [
+ "naga",
+]
 
 [[package]]
 name = "render-wasm"

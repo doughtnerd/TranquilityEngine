@@ -9,3 +9,7 @@ publish.workspace = true
 # No dependencies yet, and no crate depends on it yet (seam T3): task C5 adds what the composer needs, and the crate
 # that loads the pack (render-core's pipeline stage, C4a) adds the dependency line.
 [dependencies]
+
+# naga parses and validates what the composer gives (tests/naga.rs). A test dependency only.
+[dev-dependencies]
+naga.workspace = true
