@@ -1,0 +1,18 @@
+[package]
+name = "render-page"
+description = "Myco render core (ADR 0827): the page-side module (architecture.md section 4, the worker build; design row B18): view planning and the live queries of render-plan over a store of the tables they read, compiled to WebAssembly with no GPU crate linked."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# render-abi, render-plan and myco-wire (render-abi's own), nothing that links a device: tests/dependencies.rs reads the resolved tree and fails on a GPU
+# crate (render-device, render-wgpu, render-null, render-core, wgpu, naga, web-sys).
+[dependencies]
+render-abi.workspace = true
+render-plan.workspace = true
+# The layout rule's descriptor type (`TableDesc`), already render-abi's one dependency.
+myco-wire.workspace = true

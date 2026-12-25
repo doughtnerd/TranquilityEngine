@@ -479,6 +479,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "render-page"
+version = "0.1.0"
+dependencies = [
+ "myco-wire",
+ "render-abi",
+ "render-plan",
+]
+
+[[package]]
 name = "render-plan"
 version = "0.1.0"
 dependencies = [
