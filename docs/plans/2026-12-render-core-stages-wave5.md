@@ -45,6 +45,19 @@ As [the wave 4 page](2026-12-render-core-stages-wave4.md)'s first section (which
   feature's `prepareViews` is never called. Test and reason about lists with a World that has an `engine.LODGroup`.
 - **Seam T13 is merged:** the log's T13 entry has the calls (`reserve`, `alloc`, `markWritten`, `requestStages`).
 
+## What the first batch left for the second (B23, B25, B18)
+
+- **B7 is merged** (the log's B7 entry): mesh rows take the World's doubles through `host.transforms.writeWorld`
+  (`RowSource.worldMatrix`), the host calls `setOrigin` in `beginFrame`, and the feed reads `batch_written`'s runs.
+- **B23 and B25 both edit `babylon/coreMeshRows.ts`**, B23 the `lod_group` column and B25 the `occluder` column, at
+  the same time in separate worktrees: keep each edit small and beside the column's own write, add no shared helper,
+  reorder nothing, and say in your report exactly which lines of that file you changed.
+- **B24 is merged:** `LightWriter.ts` is the pattern for a writer of a T13 table (request the stage, reserve, alloc,
+  `markWritten`, read the block in place); `clusteredLightCulling.ts` is not yours.
+- **C8 is merged and not wired:** `assetsMeshes.ts` (`PickingGeometryFeed`); nothing of the second batch calls it.
+- **C12 is merged:** the null device's log (`device.log().made_of(kind)`, `draws()`) is there for a Rust test.
+- **Base:** the integration branch's head at launch, given in your launch message, not `a1b516124`.
+
 ## T13, the seam before the wave: the page's handles for the light and LOD group tables (Opus)
 
 Branch `stages/t13-row-tables`. **For this task alone `CoreHost.ts`, `CoreMemory.ts`, `Handles.ts`, `MeshWriter.ts`
