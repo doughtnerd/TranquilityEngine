@@ -175,6 +175,36 @@ fn a_larger_reserve_keeps_every_keys_state() {
 }
 
 #[test]
+fn group_rows_are_reserved_from_the_lod_groups_capacity() {
+    // more groups than drawables: every group row the table holds is the stage's
+    let mut caps = capacities(2, 1);
+    caps.lod_groups = 9;
+    let mut host = Host::new(caps, true);
+    host.begin(1, 1, 0.0);
+    let g = fading(1.0);
+    assert_eq!(lod::set_group(&mut host.core.lod, 8, &g), Status::Ok);
+    assert_eq!(
+        lod::set_group(&mut host.core.lod, 9, &g),
+        Status::BadArgument
+    );
+    let d = host.drawable(8, true);
+    host.view(0, 7, true, at(1.0));
+    host.plan();
+    assert_eq!(host.seen(0, d).level, 0);
+
+    // fewer groups than drawables: no group row past the capacity
+    let mut caps = capacities(16, 1);
+    caps.lod_groups = 3;
+    let mut host = Host::new(caps, true);
+    host.begin(1, 1, 0.0);
+    assert_eq!(lod::set_group(&mut host.core.lod, 2, &g), Status::Ok);
+    assert_eq!(
+        lod::set_group(&mut host.core.lod, 3, &g),
+        Status::BadArgument
+    );
+}
+
+#[test]
 fn a_new_key_takes_the_slot_of_the_key_least_recently_selected() {
     // one view reserved: two slots
     let mut host = Host::new(capacities(1, 1), true);
