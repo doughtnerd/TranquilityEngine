@@ -220,7 +220,7 @@ class Scene {
     if (write) L.push("end");
   }
 
-  /** Steps once for the slots, writes the header, and loads the occlusion core (its first frame is not written). */
+  /** Steps once for the slots selecting `views`, writes the header, and loads the occlusion core (that frame is not written). */
   async start(name: string, tier: { buffer: "off" | "low" | "high"; budget: number; views: number }, views: ViewAt[]): Promise<void> {
     this.frame(views, false);
     const high = tier.buffer === "high";
@@ -301,9 +301,11 @@ async function reservedAndBackoff(): Promise<string[]> {
     s.add("cube", [0, 0, 9], [1, 1, 1]); // hidden from the views in front of the wall
     s.add("cube", [10, 0, 7], [0.5, 0.5, 0.5]); // beside it, where no wall covers it
     const views: ViewAt[] = [camera(0, [0, 0, 0]), camera(1, [0.5, 0, -1], 0.05), camera(2, [-0.5, 0.2, 0], -0.02, 0, "sceneView"), camera(3, [0, 0, 15], Math.PI, 0, "probe")];
-    await s.start("reserved", tier, views);
-    // The camera runs (its limit one, the scene view reserving the other), the second camera does not, the scene view
-    // does; the probe never does.
+    // (loading without the scene view: the reservation is the selection's state, and the loading frame is not written)
+    await s.start("reserved", tier, views.slice(0, 2));
+    // The first frame both cameras run: the scene view reserves its view only once it is reached, after them. From the
+    // next, the first camera runs (its limit one, the scene view reserving the other), the second does not, the scene
+    // view does; the probe never does.
     for (let k = 0; k < 3; k++) s.frame(views);
     // The scene view is not drawn: it still reserves its view (until it expires), so the second camera still does not run.
     const cameras = views.slice(0, 2);

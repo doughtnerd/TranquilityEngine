@@ -49,10 +49,11 @@
 //! 4. **The rasteriser** (`vis_raster::Occlusion::occlude`, the conservativeness rules of ADR 0543) runs the view;
 //!    each drawable of a group it proves hidden gets its bit in the view.
 //!
-//! **Drawn in the view** is the selection's answer and the cull's: the view inputs at the row's slot say it is not
-//! off screen (`hidden` is not 1) and not culled by LOD (`levels` is not 255), and, on a frame the cull ran for the
-//! view (`CullOut::views`), the row's `vis_mask` bit is set. A host `hidden` of 2 (its own occlusion) does not keep a
-//! row out: the stage tests it again.
+//! **Drawn in the view** is the selection's answer, as the TypeScript reads it: the view inputs at the row's slot say
+//! it is not off screen (`hidden` is not 1) and not culled by LOD (`levels` is not 255). A host `hidden` of 2 (its own
+//! occlusion) does not keep a row out: the stage tests it again. That chooses the occluders and the occludees. **A
+//! bit** is set only for a row the cull also keeps in the view, on a frame the cull ran for it (`CullOut::views`): its
+//! `vis_mask` bit; so an occluded drawable is always one the cull kept.
 //!
 //! # Ids and units
 //!
@@ -68,10 +69,9 @@
 //! - **The occludee box is the core's `world_bounds`** (union over the group), which contains the TypeScript's box
 //!   and is at most 2⁻¹⁹ of the summed terms larger a face (`cull/mod.rs`, the equality rule): an occludee is hidden
 //!   only when the larger box is, which is conservative and differs only at that margin.
-//! - **The cull's `vis_mask`** (a box test) may leave out a drawable of a group the selection keeps (a sphere test),
-//!   near a frustum corner. Such a drawable is not an occluder there (it rasterises nothing in the view anyway, but
-//!   the budget it would have taken goes to the next) and gets no bit. On a frame the cull does not run (the core's
-//!   lists, `frame_flags::EXTRACTION`) the gate is the selection's alone, exactly the TypeScript's.
+//! - **The cull's `vis_mask`** (a box test per drawable) leaves out drawables the selection keeps (a sphere test per
+//!   group). They still occlude and are still tested, as in the TypeScript, but get no bit: the TypeScript's `hidden`
+//!   2 for them is a drawable the core's lists leave out anyway.
 //! - **Ties** in the size order go by drawable row, the TypeScript's by membership order.
 //! - **Not here:** HLOD proxies as occluders (the core has no proxy rows), the coarse tier of the view the GPU depth
 //!   tests (`setDepthTested`), the worker's one-frame latency (ADR 0795) and the lazy load (the module is loaded).
@@ -851,7 +851,7 @@ fn occlude_view(
         if role != role::AUTO && role != role::OCCLUDER {
             continue;
         }
-        if !c.selected(v, slot) || !c.kept(view, row) {
+        if !c.selected(v, slot) {
             continue;
         }
         let Some(occ) = state.store.occluder(state.row_occluder[row]) else {
