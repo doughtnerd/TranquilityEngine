@@ -1,0 +1,2486 @@
+{
+ "MycoClusterPull": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": null,
+     "glsl": null
+    }
+   },
+   "uniforms": {
+    "wgsl": {},
+    "glsl": {}
+   },
+   "samplers": []
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "c5bdc3d2033bdfa9108a5252a7c9c9e7f27b85d51bf44f5ced2e4ae9dbc45047",
+     "length": 105425
+    },
+    "fragment": {
+     "sha256": "da8d301916267cb71e39b71451d203ecdd0bda423f0968622d0310a43f8c80af",
+     "length": 344612
+    },
+    "defines": {
+     "sha256": "e96ca05555e45f229c8847e32ab38470b1cbe35313a080a3c211ce8ad2c45184",
+     "length": 2681
+    }
+   }
+  }
+ },
+ "MycoCookies": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_COOKIES\nvar mycoCookieAtlasSampler: sampler;\nvar mycoCookieAtlas: texture_2d<f32>;\n\nfn mycoCookieSpotUv(local: vec3f, tanHalfAngle: f32) -> vec2f {\n  if (local.z <= 0.0) {\n    return vec2f(-1.0);\n  }\n  return vec2f(0.5) + vec2f(local.x, local.y) * (0.5 / (local.z * tanHalfAngle));\n}\n\nfn mycoCookiePointUv(local: vec3f) -> vec2f {\n  var l1: f32 = abs(local.x) + abs(local.y) + abs(local.z);\n  if (l1 <= 0.0) {\n    return vec2f(0.5);\n  }\n  var p: vec2f = vec2f(local.x, local.y) / l1;\n  if (local.z < 0.0) {\n    p = vec2f((1.0 - abs(p.y)) * select(-1.0, 1.0, p.x >= 0.0), (1.0 - abs(p.x)) * select(-1.0, 1.0, p.y >= 0.0));\n  }\n  return p * 0.5 + vec2f(0.5);\n}\n\nfn mycoCookieDirectionalUv(world: vec3f, right: vec3f, up: vec3f, size: vec2f, offset: vec2f) -> vec2f {\n  return vec2f(dot(world, right), dot(world, up)) / size + offset;\n}\n\nfn mycoCookieAtlasUv(uv: vec2f, rect: vec4f) -> vec2f {\n  return vec2f(rect.x, rect.y) + fract(uv) * vec2f(rect.z, rect.w);\n}\n\nfn mycoCookieValue(texel: vec4f) -> vec3f {\n  return vec3f(texel.x, texel.y, texel.z) * texel.w;\n}\n\nfn mycoCookieLocalUv(r1: vec4f, r2: vec4f, r3: vec4f, r4: vec4f, p: vec3f) -> vec2f {\n  if (r1.w > 2.5) {\n    return mycoCookieDirectionalUv(p, vec3f(r2.x, r2.y, r2.z), vec3f(r3.x, r3.y, r3.z), vec2f(r1.x, r1.y), vec2f(r4.x, r4.y));\n  }\n  var d: vec3f = p - vec3f(r1.x, r1.y, r1.z);\n  var local: vec3f = vec3f(dot(d, vec3f(r2.x, r2.y, r2.z)), dot(d, vec3f(r3.x, r3.y, r3.z)), dot(d, vec3f(r4.x, r4.y, r4.z)));\n  if (r1.w > 1.5) {\n    return mycoCookiePointUv(local);\n  }\n  return mycoCookieSpotUv(local, r4.w);\n}\n\nfn mycoCookieLookup(r0: vec4f, r1: vec4f, r2: vec4f, r3: vec4f, r4: vec4f, p: vec3f, dpx: vec3f, dpy: vec3f) -> vec4f {\n  if (r1.w > 3.5) {\n    var mean: vec2f = mycoCookieAtlasUv(vec2f(0.5), r0);\n    return vec4f(mean.x, mean.y, r3.w, 1.0);\n  }\n  var uv: vec2f = mycoCookieLocalUv(r1, r2, r3, r4, p);\n  var inside: f32 = 1.0;\n  var foot: f32 = 0.0;\n  if (r1.w > 1.5 && r1.w < 2.5) {\n    var dist: f32 = max(length(p - vec3f(r1.x, r1.y, r1.z)), 0.0001);\n    foot = max(length(dpx), length(dpy)) / dist * 0.45;\n    uv = clamp(uv, vec2f(0.0), vec2f(0.99999));\n  } else {\n    var ux: vec2f = mycoCookieLocalUv(r1, r2, r3, r4, p + dpx) - uv;\n    var uy: vec2f = mycoCookieLocalUv(r1, r2, r3, r4, p + dpy) - uv;\n    foot = max(length(ux), length(uy));\n    if (r1.w < 1.5) {\n      if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {\n        inside = 0.0;\n      }\n      uv = clamp(uv, vec2f(0.0), vec2f(0.99999));\n    }\n  }\n  var lod: f32 = clamp(log2(max(foot * r2.w, 0.000001)), 0.0, r3.w);\n  var a: vec2f = mycoCookieAtlasUv(uv, r0);\n  return vec4f(a.x, a.y, lod, inside);\n}\n\nfn mycoAreaCookieUv(minv: mat3x3f, c: vec3f, w: vec3f, h: vec3f) -> vec3f {\n  var p0: vec3f = minv * (c - w - h);\n  var pu: vec3f = minv * (w * 2.0);\n  var pv: vec3f = minv * (h * 2.0);\n  var nrm: vec3f = cross(pu, pv);\n  var nn: f32 = max(dot(nrm, nrm), 0.000000000001);\n  var planeDist: f32 = dot(p0, nrm);\n  var d: vec3f = nrm * (planeDist / nn) - p0;\n  var g11: f32 = dot(pu, pu);\n  var g12: f32 = dot(pu, pv);\n  var g22: f32 = dot(pv, pv);\n  var det: f32 = max(g11 * g22 - g12 * g12, 0.000000000001);\n  var b1: f32 = dot(d, pu);\n  var b2: f32 = dot(d, pv);\n  var area: f32 = sqrt(nn);\n  return vec3f((b1 * g22 - b2 * g12) / det, (b2 * g11 - b1 * g12) / det, abs(planeDist) / area / sqrt(area));\n}\n\nfn mycoAreaCookieLookup(toLight: vec3f, w: vec3f, h: vec3f, n: vec3f, v: vec3f, t1: vec4f, specular: f32, r0: vec4f, r2: vec4f, r3: vec4f) -> vec3f {\n  var minv: mat3x3f = mat3x3f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);\n  if (specular > 0.5) {\n    minv = mat3x3f(t1.x, 0.0, t1.y, 0.0, 1.0, 0.0, t1.z, 0.0, t1.w);\n  }\n  var t: vec3f = v - n * dot(v, n);\n  if (dot(t, t) < 0.00000001) {\n    t = cross(n, vec3f(0.0, 1.0, 0.0));\n    if (dot(t, t) < 0.00000001) {\n      t = cross(n, vec3f(1.0, 0.0, 0.0));\n    }\n  }\n  var e1: vec3f = normalize(t);\n  var e2: vec3f = cross(n, e1);\n  var c: vec3f = vec3f(dot(e1, toLight), dot(e2, toLight), dot(n, toLight));\n  var lw: vec3f = vec3f(dot(e1, w), dot(e2, w), dot(n, w));\n  var lh: vec3f = vec3f(dot(e1, h), dot(e2, h), dot(n, h));\n  var f: vec3f = mycoAreaCookieUv(minv, c, lw, lh);\n  var uv: vec2f = clamp(vec2f(f.x, f.y), vec2f(0.0), vec2f(0.99999));\n  var lod: f32 = clamp(log2(max(f.z * r2.w, 0.000001)), 0.0, r3.w);\n  var a: vec2f = mycoCookieAtlasUv(uv, r0);\n  return vec3f(a.x, a.y, lod);\n}\n\nfn mycoCookie(r0: vec4f, r1: vec4f, r2: vec4f, r3: vec4f, r4: vec4f, p: vec3f, dpx: vec3f, dpy: vec3f) -> vec3f {\n  let l = mycoCookieLookup(r0, r1, r2, r3, r4, p, dpx, dpy);\n  return mycoCookieValue(textureSampleLevel(mycoCookieAtlas, mycoCookieAtlasSampler, l.xy, l.z)) * l.w;\n}\nfn mycoAreaCookie(toLight: vec3f, w: vec3f, h: vec3f, n: vec3f, v: vec3f, t1: vec4f, specular: f32, r0: vec4f, r2: vec4f, r3: vec4f) -> vec3f {\n  let l = mycoAreaCookieLookup(toLight, w, h, n, v, t1, specular, r0, r2, r3);\n  return mycoCookieValue(textureSampleLevel(mycoCookieAtlas, mycoCookieAtlasSampler, l.xy, l.z));\n}\n#endif\n"
+      ],
+      [
+       "CUSTOM_FRAGMENT_BEFORE_LIGHTS",
+       "#ifdef MYCO_COOKIES\nlet mycoCookieDpx = dpdx(fragmentInputs.vPositionW);\nlet mycoCookieDpy = dpdy(fragmentInputs.vPositionW);\n#endif\n"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_COOKIES\nuniform sampler2D mycoCookieAtlas;\n\nvec2 mycoCookieSpotUv(vec3 local, float tanHalfAngle) {\n  if (local.z <= 0.0) {\n    return vec2(-1.0);\n  }\n  return vec2(0.5) + vec2(local.x, local.y) * (0.5 / (local.z * tanHalfAngle));\n}\n\nvec2 mycoCookiePointUv(vec3 local) {\n  float l1 = abs(local.x) + abs(local.y) + abs(local.z);\n  if (l1 <= 0.0) {\n    return vec2(0.5);\n  }\n  vec2 p = vec2(local.x, local.y) / l1;\n  if (local.z < 0.0) {\n    p = vec2((1.0 - abs(p.y)) * ((p.x >= 0.0) ? (1.0) : (-1.0)), (1.0 - abs(p.x)) * ((p.y >= 0.0) ? (1.0) : (-1.0)));\n  }\n  return p * 0.5 + vec2(0.5);\n}\n\nvec2 mycoCookieDirectionalUv(vec3 world, vec3 right, vec3 up, vec2 size, vec2 offset) {\n  return vec2(dot(world, right), dot(world, up)) / size + offset;\n}\n\nvec2 mycoCookieAtlasUv(vec2 uv, vec4 rect) {\n  return vec2(rect.x, rect.y) + fract(uv) * vec2(rect.z, rect.w);\n}\n\nvec3 mycoCookieValue(vec4 texel) {\n  return vec3(texel.x, texel.y, texel.z) * texel.w;\n}\n\nvec2 mycoCookieLocalUv(vec4 r1, vec4 r2, vec4 r3, vec4 r4, vec3 p) {\n  if (r1.w > 2.5) {\n    return mycoCookieDirectionalUv(p, vec3(r2.x, r2.y, r2.z), vec3(r3.x, r3.y, r3.z), vec2(r1.x, r1.y), vec2(r4.x, r4.y));\n  }\n  vec3 d = p - vec3(r1.x, r1.y, r1.z);\n  vec3 local = vec3(dot(d, vec3(r2.x, r2.y, r2.z)), dot(d, vec3(r3.x, r3.y, r3.z)), dot(d, vec3(r4.x, r4.y, r4.z)));\n  if (r1.w > 1.5) {\n    return mycoCookiePointUv(local);\n  }\n  return mycoCookieSpotUv(local, r4.w);\n}\n\nvec4 mycoCookieLookup(vec4 r0, vec4 r1, vec4 r2, vec4 r3, vec4 r4, vec3 p, vec3 dpx, vec3 dpy) {\n  if (r1.w > 3.5) {\n    vec2 mean = mycoCookieAtlasUv(vec2(0.5), r0);\n    return vec4(mean.x, mean.y, r3.w, 1.0);\n  }\n  vec2 uv = mycoCookieLocalUv(r1, r2, r3, r4, p);\n  float inside = 1.0;\n  float foot = 0.0;\n  if (r1.w > 1.5 && r1.w < 2.5) {\n    float dist = max(length(p - vec3(r1.x, r1.y, r1.z)), 0.0001);\n    foot = max(length(dpx), length(dpy)) / dist * 0.45;\n    uv = clamp(uv, vec2(0.0), vec2(0.99999));\n  } else {\n    vec2 ux = mycoCookieLocalUv(r1, r2, r3, r4, p + dpx) - uv;\n    vec2 uy = mycoCookieLocalUv(r1, r2, r3, r4, p + dpy) - uv;\n    foot = max(length(ux), length(uy));\n    if (r1.w < 1.5) {\n      if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {\n        inside = 0.0;\n      }\n      uv = clamp(uv, vec2(0.0), vec2(0.99999));\n    }\n  }\n  float lod = clamp(log2(max(foot * r2.w, 0.000001)), 0.0, r3.w);\n  vec2 a = mycoCookieAtlasUv(uv, r0);\n  return vec4(a.x, a.y, lod, inside);\n}\n\nvec3 mycoAreaCookieUv(mat3 minv, vec3 c, vec3 w, vec3 h) {\n  vec3 p0 = minv * (c - w - h);\n  vec3 pu = minv * (w * 2.0);\n  vec3 pv = minv * (h * 2.0);\n  vec3 nrm = cross(pu, pv);\n  float nn = max(dot(nrm, nrm), 0.000000000001);\n  float planeDist = dot(p0, nrm);\n  vec3 d = nrm * (planeDist / nn) - p0;\n  float g11 = dot(pu, pu);\n  float g12 = dot(pu, pv);\n  float g22 = dot(pv, pv);\n  float det = max(g11 * g22 - g12 * g12, 0.000000000001);\n  float b1 = dot(d, pu);\n  float b2 = dot(d, pv);\n  float area = sqrt(nn);\n  return vec3((b1 * g22 - b2 * g12) / det, (b2 * g11 - b1 * g12) / det, abs(planeDist) / area / sqrt(area));\n}\n\nvec3 mycoAreaCookieLookup(vec3 toLight, vec3 w, vec3 h, vec3 n, vec3 v, vec4 t1, float specular, vec4 r0, vec4 r2, vec4 r3) {\n  mat3 minv = mat3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);\n  if (specular > 0.5) {\n    minv = mat3(t1.x, 0.0, t1.y, 0.0, 1.0, 0.0, t1.z, 0.0, t1.w);\n  }\n  vec3 t = v - n * dot(v, n);\n  if (dot(t, t) < 0.00000001) {\n    t = cross(n, vec3(0.0, 1.0, 0.0));\n    if (dot(t, t) < 0.00000001) {\n      t = cross(n, vec3(1.0, 0.0, 0.0));\n    }\n  }\n  vec3 e1 = normalize(t);\n  vec3 e2 = cross(n, e1);\n  vec3 c = vec3(dot(e1, toLight), dot(e2, toLight), dot(n, toLight));\n  vec3 lw = vec3(dot(e1, w), dot(e2, w), dot(n, w));\n  vec3 lh = vec3(dot(e1, h), dot(e2, h), dot(n, h));\n  vec3 f = mycoAreaCookieUv(minv, c, lw, lh);\n  vec2 uv = clamp(vec2(f.x, f.y), vec2(0.0), vec2(0.99999));\n  float lod = clamp(log2(max(f.z * r2.w, 0.000001)), 0.0, r3.w);\n  vec2 a = mycoCookieAtlasUv(uv, r0);\n  return vec3(a.x, a.y, lod);\n}\n\nvec3 mycoCookie(vec4 r0, vec4 r1, vec4 r2, vec4 r3, vec4 r4, vec3 p, vec3 dpx, vec3 dpy) {\n  vec4 l = mycoCookieLookup(r0, r1, r2, r3, r4, p, dpx, dpy);\n  return mycoCookieValue(textureLod(mycoCookieAtlas, l.xy, l.z)) * l.w;\n}\nvec3 mycoAreaCookie(vec3 toLight, vec3 w, vec3 h, vec3 n, vec3 v, vec4 t1, float specular, vec4 r0, vec4 r2, vec4 r3) {\n  vec3 l = mycoAreaCookieLookup(toLight, w, h, n, v, t1, specular, r0, r2, r3);\n  return mycoCookieValue(textureLod(mycoCookieAtlas, l.xy, l.z));\n}\n#endif\n"
+      ],
+      [
+       "CUSTOM_FRAGMENT_BEFORE_LIGHTS",
+       "#ifdef MYCO_COOKIES\nvec3 mycoCookieDpx = dFdx(vPositionW);\nvec3 mycoCookieDpy = dFdy(vPositionW);\n#endif\n"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": [
+      {
+       "name": "mycoCookies",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 40
+      }
+     ]
+    },
+    "glsl": {
+     "ubo": [
+      {
+       "name": "mycoCookies",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 40
+      }
+     ]
+    }
+   },
+   "samplers": [
+    "mycoCookieAtlas"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "55d5af4ca163180cde75c7c1e8a951f8c3bfd44fc939de631fc03bec8ea6dff5",
+     "length": 105464
+    },
+    "fragment": {
+     "sha256": "9c98e1720a364ad7a14933980ac7dd9138b0ffb23404b3549d1b52b092f04477",
+     "length": 349818
+    },
+    "defines": {
+     "sha256": "aec4f820f30a31493f398b8b36616783846047d520df7f757454c0fc5e8ffd1a",
+     "length": 2681
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "d38c339fd54fec1a302c6af1e1fd44979799497345eb71d119a294237285cf58",
+     "length": 70677
+    },
+    "fragment": {
+     "sha256": "f7eb2e838b49de5bdd5722c26ace990b4c5413e182bbb60867ce214e11f20356",
+     "length": 304950
+    },
+    "defines": {
+     "sha256": "aec4f820f30a31493f398b8b36616783846047d520df7f757454c0fc5e8ffd1a",
+     "length": 2681
+    }
+   }
+  }
+ },
+ "MycoCrowdFill": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": null,
+     "glsl": null
+    }
+   },
+   "uniforms": {
+    "wgsl": {},
+    "glsl": {}
+   },
+   "samplers": []
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "c5bdc3d2033bdfa9108a5252a7c9c9e7f27b85d51bf44f5ced2e4ae9dbc45047",
+     "length": 105425
+    },
+    "fragment": {
+     "sha256": "da8d301916267cb71e39b71451d203ecdd0bda423f0968622d0310a43f8c80af",
+     "length": 344612
+    },
+    "defines": {
+     "sha256": "a972a1f33c1f18490d02bc18b2009faaac715fde0d07eece8d99505ab20566e2",
+     "length": 2682
+    }
+   }
+  }
+ },
+ "MycoGi": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_GI\nvar mycoGiDiffuseSampler: sampler;\nvar mycoGiDiffuse: texture_2d<f32>;\nvar mycoGiSpecularSampler: sampler;\nvar mycoGiSpecular: texture_2d<f32>;\n#endif\n"
+      ],
+      [
+       "!(?:)(?:)var\\s+finalIrradiance\\s*:\\s*vec3f\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;",
+       "var finalIrradiance: vec3f = reflectionOut.environmentIrradiance;\n#ifdef MYCO_GI\nfinalIrradiance = textureLoad(mycoGiDiffuse, vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), vec2f(textureDimensions(mycoGiDiffuse)) - 1.0)), 0).rgb / max(uniforms.vLightingIntensity.z, 1e-4);\n#endif"
+      ],
+      [
+       "!(?:)(?:)#define CUSTOM_REFLECTION\\s*#endif\\s*#endif",
+       "#define CUSTOM_REFLECTION\n#endif\n#endif\n#ifdef MYCO_GI\nreflectionOut.environmentRadiance = vec4f(textureLoad(mycoGiSpecular, vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), vec2f(textureDimensions(mycoGiSpecular)) - 1.0)), 0).rgb / max(uniforms.vLightingIntensity.z, 1e-4), reflectionOut.environmentRadiance.a);\n#endif"
+      ],
+      [
+       "!#if\\s+DEBUGMODE\\s*>\\s*0\\s*outParams\\.environmentClearCoatRadiance\\s*=\\s*environmentClearCoatRadiance\\s*;",
+       "#ifdef MYCO_GI\nenvironmentClearCoatRadiance = vec4f(textureLoad(mycoGiSpecular, vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), vec2f(textureDimensions(mycoGiSpecular)) - 1.0)), 0).rgb / max(vLightingIntensity.z, 1e-4), environmentClearCoatRadiance.a);\n#endif\n#if DEBUGMODE>0\noutParams.environmentClearCoatRadiance=environmentClearCoatRadiance;"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_GI\nuniform sampler2D mycoGiDiffuse;\nuniform sampler2D mycoGiSpecular;\n#endif\n"
+      ],
+      [
+       "!(?:)(?:)vec3\\s+finalIrradiance\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;",
+       "vec3 finalIrradiance = reflectionOut.environmentIrradiance;\n#ifdef MYCO_GI\nfinalIrradiance = texelFetch(mycoGiDiffuse, clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(mycoGiDiffuse, 0) - 1), 0).rgb / max(vLightingIntensity.z, 1e-4);\n#endif"
+      ],
+      [
+       "!(?:)(?:)#define CUSTOM_REFLECTION\\s*#endif\\s*#endif",
+       "#define CUSTOM_REFLECTION\n#endif\n#endif\n#ifdef MYCO_GI\nreflectionOut.environmentRadiance = vec4(texelFetch(mycoGiSpecular, clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(mycoGiSpecular, 0) - 1), 0).rgb / max(vLightingIntensity.z, 1e-4), reflectionOut.environmentRadiance.a);\n#endif"
+      ],
+      [
+       "!#if\\s+DEBUGMODE\\s*>\\s*0\\s*outParams\\.environmentClearCoatRadiance\\s*=\\s*environmentClearCoatRadiance\\s*;",
+       "#ifdef MYCO_GI\nenvironmentClearCoatRadiance = vec4(texelFetch(mycoGiSpecular, clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(mycoGiSpecular, 0) - 1), 0).rgb / max(vLightingIntensity.z, 1e-4), environmentClearCoatRadiance.a);\n#endif\n#if DEBUGMODE>0\noutParams.environmentClearCoatRadiance=environmentClearCoatRadiance;"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {},
+    "glsl": {}
+   },
+   "samplers": [
+    "mycoGiDiffuse",
+    "mycoGiSpecular"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "c5bdc3d2033bdfa9108a5252a7c9c9e7f27b85d51bf44f5ced2e4ae9dbc45047",
+     "length": 105425
+    },
+    "fragment": {
+     "sha256": "b03020b32d91ab986e961847cccea9f946c6a6312ebfaaf5158ed20eada62c8e",
+     "length": 345552
+    },
+    "defines": {
+     "sha256": "34814e6930e5ce53516b2a1047075cff08d2f034fbbd31f7b6fbd55970702e2a",
+     "length": 2682
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "d38c339fd54fec1a302c6af1e1fd44979799497345eb71d119a294237285cf58",
+     "length": 70677
+    },
+    "fragment": {
+     "sha256": "cb0858571a380ebafea53b719c72d48a0bf946d4605f246edf8175aec71be564",
+     "length": 301085
+    },
+    "defines": {
+     "sha256": "34814e6930e5ce53516b2a1047075cff08d2f034fbbd31f7b6fbd55970702e2a",
+     "length": 2682
+    }
+   }
+  }
+ },
+ "MycoHeightFog on PBR": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_VOLUMETRIC_FOG\nvar mycoVolumetricFogSampler: sampler;\nvar mycoVolumetricFog: texture_2d<f32>;\n#endif\n\n#ifdef MYCO_HEIGHT_FOG\n// ADR 0726: the fog's colour seen along eye -> p: its ambient-lit colour plus the sun's share through a Henyey-Greenstein\n// lobe (mycoHeightFogSun: the share as isotropic, w the anisotropy), so it glows towards the sun.\nfn mycoHeightFogLit(p: vec3f, eye: vec3f) -> vec3f {\n  var v: vec3f = p - eye;\n  var len: f32 = max(length(v), 1e-4);\n  var mu: f32 = dot(v / len, uniforms.mycoHeightFogSunDir.xyz);\n  var g: f32 = uniforms.mycoHeightFogSun.w;\n  var g2: f32 = g * g;\n  var lobe: f32 = (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * mu, 1e-4), 1.5);\n  return uniforms.mycoHeightFogColor.xyz + uniforms.mycoHeightFogSun.xyz * lobe;\n}\nfn mycoHeightFogDensity(p: vec3f) -> f32 {\n  return max(0.0, uniforms.mycoHeightFog.x) * exp(-max(1e-4, uniforms.mycoHeightFog.z) * max(0.0, p.y - uniforms.mycoHeightFog.y));\n}\nfn mycoHeightFogAmount(p: vec3f, eye: vec3f) -> f32 {\n  var f: f32 = max(1e-4, uniforms.mycoHeightFog.z);\n  var dy: f32 = p.y - eye.y;\n  var fd: f32 = f * dy;\n  var k: f32 = 1.0;\n  if (abs(fd) > 1e-4) { k = (1.0 - exp(-fd)) / fd; }\n  var integral: f32 = mycoHeightFogDensity(eye) * distance(p, eye) * k;\n  return clamp(1.0 - exp(-integral), 0.0, 1.0);\n}\n#endif\n\n#ifdef MYCO_FOG_VOLUMES\nfn mycoFogVolumeUnit(b: i32, p: vec3f) -> vec3f {\n  var r0: vec4f = uniforms.mycoFogVolumes[b];\n  var r1: vec4f = uniforms.mycoFogVolumes[b + 1];\n  var r2: vec4f = uniforms.mycoFogVolumes[b + 2];\n  return vec3f(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);\n}\nfn mycoFogVolumeDensityAt(p: vec3f) -> vec4f {\n  var sigma: f32 = 0.0;\n  var col: vec3f = vec3f(0.0, 0.0, 0.0);\n  var n: i32 = i32(uniforms.mycoFogVolumeInfo.x + 0.5);\n  for (var i: i32 = 0; i < 8; i++) {\n    if (i >= n) { break; }\n    var b: i32 = i * 5;\n    var q: vec3f = mycoFogVolumeUnit(b, p);\n    var r2: f32 = dot(q, q);\n    if (r2 < 1.0) {\n      var cd: vec4f = uniforms.mycoFogVolumes[b + 3];\n      var f: f32 = clamp(uniforms.mycoFogVolumes[b + 4].x, 0.0, 1.0);\n      var d: f32 = max(0.0, cd.w) * max(0.0, 1.0 - f * r2);\n      sigma = sigma + d;\n      col = col + cd.xyz * d;\n    }\n  }\n  return vec4f(col.x, col.y, col.z, sigma);\n}\nfn mycoFogVolumesAt(p: vec3f, eye: vec3f) -> vec4f {\n  var len: f32 = distance(p, eye);\n  var tau: f32 = 0.0;\n  var col: vec3f = vec3f(0.0, 0.0, 0.0);\n  var n: i32 = i32(uniforms.mycoFogVolumeInfo.x + 0.5);\n  for (var i: i32 = 0; i < 8; i++) {\n    if (i >= n) { break; }\n    var b: i32 = i * 5;\n    var e: vec3f = mycoFogVolumeUnit(b, eye);\n    var d: vec3f = mycoFogVolumeUnit(b, p) - e;\n    var a: f32 = dot(d, d);\n    var hb: f32 = dot(e, d);\n    var c0: f32 = dot(e, e);\n    var disc: f32 = hb * hb - a * (c0 - 1.0);\n    if (a > 1e-12 && disc > 0.0) {\n      var sq: f32 = sqrt(disc);\n      var t0: f32 = clamp((-hb - sq) / a, 0.0, 1.0);\n      var t1: f32 = clamp((-hb + sq) / a, 0.0, 1.0);\n      if (t1 > t0) {\n        var cd: vec4f = uniforms.mycoFogVolumes[b + 3];\n        var f: f32 = clamp(uniforms.mycoFogVolumes[b + 4].x, 0.0, 1.0);\n        var s1: f32 = t1 - t0;\n        var s2: f32 = t1 * t1 - t0 * t0;\n        var s3: f32 = t1 * t1 * t1 - t0 * t0 * t0;\n        var integral: f32 = s1 * (1.0 - f * c0) - f * (hb * s2 + a * s3 / 3.0);\n        var od: f32 = max(0.0, cd.w) * len * max(0.0, integral);\n        tau = tau + od;\n        col = col + cd.xyz * od;\n      }\n    }\n  }\n  if (tau <= 0.0) { return vec4f(0.0, 0.0, 0.0, 0.0); }\n  return vec4f(col.x / tau, col.y / tau, col.z / tau, 1.0 - exp(-tau));\n}\n#endif\n\nfn mycoAnalyticFog(p: vec3f, eye: vec3f) -> vec4f {\n  var r: vec4f = vec4f(0.0, 0.0, 0.0, 1.0);\n#ifdef MYCO_HEIGHT_FOG\n  var h: f32 = mycoHeightFogAmount(p, eye);\n  var hc: vec3f = mycoHeightFogLit(p, eye);\n  r = vec4f(hc.x * h, hc.y * h, hc.z * h, 1.0 - h);\n#endif\n#ifdef MYCO_FOG_VOLUMES\n  var v: vec4f = mycoFogVolumesAt(p, eye);\n  var keep: f32 = 1.0 - v.w;\n  r = vec4f(r.x * keep + v.x * v.w, r.y * keep + v.y * v.w, r.z * keep + v.z * v.w, r.w * keep);\n#endif\n  return r;\n}\n#ifdef MYCO_VOLUMETRIC_FOG\n\nfn mycoFroxelScale(info: vec4f) -> f32 {\n  var s: f32 = max(info.z, 1e-4);\n  var e: f32 = max(info.w, s * 1.0001);\n  return (exp2(info.y / 32.0) - 1.0) / (e - s);\n}\nfn mycoFroxelSliceOf(z: f32, info: vec4f) -> f32 {\n  var s: f32 = max(info.z, 1e-4);\n  return 32.0 * log2(max(1.0 + mycoFroxelScale(info) * (z - s), 1e-6));\n}\nfn mycoFroxelDepth(w: f32, info: vec4f) -> f32 {\n  return max(info.z, 1e-4) + (exp2(w / 32.0) - 1.0) / mycoFroxelScale(info);\n}\nfn mycoFroxelToView(p: vec3f, r0: vec4f, r1: vec4f, r2: vec4f) -> vec3f {\n  return vec3f(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);\n}\nfn mycoFroxelUv(v: vec3f, proj: vec4f, proj2: vec4f) -> vec2f {\n  var w: f32 = proj2.z * v.z + proj2.w;\n  var x: f32 = (proj.x * v.x + proj.z * v.z + proj2.x) / w;\n  var y: f32 = (proj.y * v.y + proj.w * v.z + proj2.y) / w;\n  return vec2f(x * 0.5 + 0.5, y * 0.5 + 0.5);\n}\nfn mycoFroxelAtlasUv(uv: vec2f, k: f32, grid: vec4f, atlas: vec4f) -> vec2f {\n  var ty: f32 = floor((k + 0.5) / grid.z);\n  var tx: f32 = k - grid.z * ty;\n  var x: f32 = tx * grid.x + clamp(uv.x * grid.x, 0.5, grid.x - 0.5);\n  var y: f32 = ty * grid.y + clamp(uv.y * grid.y, 0.5, grid.y - 0.5);\n  return vec2f(x / max(atlas.x, 1.0), y / max(atlas.y, 1.0));\n}\n\n\nfn mycoFroxelTap(uv: vec2f, k: f32) -> vec4f {\n  return textureSampleLevel(mycoVolumetricFog, mycoVolumetricFogSampler, mycoFroxelAtlasUv(uv, k, uniforms.mycoVolGrid, uniforms.mycoVolAtlas), 0.0);\n}\nfn mycoFroxelIntegrated(uv: vec2f, z: f32) -> vec4f {\n  var n: f32 = uniforms.mycoVolInfo.y;\n  var w: f32 = clamp(mycoFroxelSliceOf(z, uniforms.mycoVolInfo), 0.0, n);\n  var s: f32 = w - 1.0;\n  var k0: f32 = floor(s);\n  var t: f32 = s - k0;\n  var a: vec4f = vec4f(0.0, 0.0, 0.0, 1.0);\n  if (k0 >= 0.0) { a = mycoFroxelTap(uv, k0); }\n  var b: vec4f = mycoFroxelTap(uv, min(k0 + 1.0, n - 1.0));\n  return mix(a, b, t);\n}\nfn mycoFroxelEnd(p: vec3f, eye: vec3f, z: f32) -> vec3f {\n  var end: f32 = uniforms.mycoVolInfo.w;\n  if (abs(uniforms.mycoVolProj2.w) < 1e-6) { return eye + (p - eye) * (end / max(z, 1e-6)); }\n  return p - uniforms.mycoVolView[2].xyz * (z - end);\n}\n\nfn mycoVolumetricSegment(p: vec3f, eye: vec3f) -> vec4f {\n  var v: vec3f = mycoFroxelToView(p, uniforms.mycoVolView[0], uniforms.mycoVolView[1], uniforms.mycoVolView[2]);\n  var uv: vec2f = mycoFroxelUv(v, uniforms.mycoVolProj, uniforms.mycoVolProj2);\n  if (v.z <= uniforms.mycoVolInfo.w) { return mycoFroxelIntegrated(uv, v.z); }\n  var g: vec4f = mycoFroxelIntegrated(uv, uniforms.mycoVolInfo.w);\n  var a: vec4f = mycoAnalyticFog(p, mycoFroxelEnd(p, eye, v.z));\n  return vec4f(g.x + g.w * a.x, g.y + g.w * a.y, g.z + g.w * a.z, g.w * a.w);\n}\n#endif\nfn mycoFogSegment(p: vec3f, eye: vec3f) -> vec4f {\n#ifdef MYCO_VOLUMETRIC_FOG\n  if (uniforms.mycoVolInfo.x > 0.5) { return mycoVolumetricSegment(p, eye); }\n#endif\n  return mycoAnalyticFog(p, eye);\n}\nfn mycoHeightFogFactor(p: vec3f, eye: vec3f) -> f32 {\n  return 1.0 - mycoFogSegment(p, eye).w;\n}\nfn mycoApplyHeightFog(c: vec3f, p: vec3f, eye: vec3f) -> vec3f {\n  var s: vec4f = mycoFogSegment(p, eye);\n  return c * s.w + s.xyz;\n}\n// An emissive draw's light seen through fog (ADR 0785 §6.8): attenuated, with no fog light of its own. c is the light\n// after Babylon's distance fog mixed fogColor in at factor f (c = mix(fogColor, own, f); fogColor 0 and f 1 without it).\nfn mycoFogTransmitOnly(c: vec3f, fogColor: vec3f, f: f32, p: vec3f, eye: vec3f) -> vec3f {\n  var own: vec3f = max(c - fogColor * (1.0 - f), vec3f(0.0));\n  return own * mycoFogSegment(p, eye).w;\n}\n"
+      ],
+      [
+       "CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR",
+       "#ifdef MYCO_FOG_TRANSMITTANCE_ONLY\n#ifdef FOG\nfinalColor = vec4f(mycoFogTransmitOnly(finalColor.rgb, uniforms.vFogColor, fog, fragmentInputs.vPositionW, scene.vEyePosition.xyz), finalColor.a);\n#else\nfinalColor = vec4f(mycoFogTransmitOnly(finalColor.rgb, vec3f(0.0), 1.0, fragmentInputs.vPositionW, scene.vEyePosition.xyz), finalColor.a);\n#endif\n#else\n#if defined(MYCO_HEIGHT_FOG) || defined(MYCO_FOG_VOLUMES) || defined(MYCO_VOLUMETRIC_FOG)\nfinalColor = vec4f(mycoApplyHeightFog(finalColor.rgb, fragmentInputs.vPositionW, scene.vEyePosition.xyz), finalColor.a);\n#endif\n#endif\n"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_VOLUMETRIC_FOG\nuniform sampler2D mycoVolumetricFog;\n#endif\n\n#ifdef MYCO_HEIGHT_FOG\n// ADR 0726: the fog's colour seen along eye -> p: its ambient-lit colour plus the sun's share through a Henyey-Greenstein\n// lobe (mycoHeightFogSun: the share as isotropic, w the anisotropy), so it glows towards the sun.\nvec3 mycoHeightFogLit(vec3 p, vec3 eye) {\n  vec3 v = p - eye;\n  float len = max(length(v), 1e-4);\n  float mu = dot(v / len, mycoHeightFogSunDir.xyz);\n  float g = mycoHeightFogSun.w;\n  float g2 = g * g;\n  float lobe = (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * mu, 1e-4), 1.5);\n  return mycoHeightFogColor.xyz + mycoHeightFogSun.xyz * lobe;\n}\nfloat mycoHeightFogDensity(vec3 p) {\n  return max(0.0, mycoHeightFog.x) * exp(-max(1e-4, mycoHeightFog.z) * max(0.0, p.y - mycoHeightFog.y));\n}\nfloat mycoHeightFogAmount(vec3 p, vec3 eye) {\n  float f = max(1e-4, mycoHeightFog.z);\n  float dy = p.y - eye.y;\n  float fd = f * dy;\n  float k = 1.0;\n  if (abs(fd) > 1e-4) { k = (1.0 - exp(-fd)) / fd; }\n  float integral = mycoHeightFogDensity(eye) * distance(p, eye) * k;\n  return clamp(1.0 - exp(-integral), 0.0, 1.0);\n}\n#endif\n\n#ifdef MYCO_FOG_VOLUMES\nvec3 mycoFogVolumeUnit(int b, vec3 p) {\n  vec4 r0 = mycoFogVolumes[b];\n  vec4 r1 = mycoFogVolumes[b + 1];\n  vec4 r2 = mycoFogVolumes[b + 2];\n  return vec3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);\n}\nvec4 mycoFogVolumeDensityAt(vec3 p) {\n  float sigma = 0.0;\n  vec3 col = vec3(0.0, 0.0, 0.0);\n  int n = int(mycoFogVolumeInfo.x + 0.5);\n  for (int i = 0; i < 8; i++) {\n    if (i >= n) { break; }\n    int b = i * 5;\n    vec3 q = mycoFogVolumeUnit(b, p);\n    float r2 = dot(q, q);\n    if (r2 < 1.0) {\n      vec4 cd = mycoFogVolumes[b + 3];\n      float f = clamp(mycoFogVolumes[b + 4].x, 0.0, 1.0);\n      float d = max(0.0, cd.w) * max(0.0, 1.0 - f * r2);\n      sigma = sigma + d;\n      col = col + cd.xyz * d;\n    }\n  }\n  return vec4(col.x, col.y, col.z, sigma);\n}\nvec4 mycoFogVolumesAt(vec3 p, vec3 eye) {\n  float len = distance(p, eye);\n  float tau = 0.0;\n  vec3 col = vec3(0.0, 0.0, 0.0);\n  int n = int(mycoFogVolumeInfo.x + 0.5);\n  for (int i = 0; i < 8; i++) {\n    if (i >= n) { break; }\n    int b = i * 5;\n    vec3 e = mycoFogVolumeUnit(b, eye);\n    vec3 d = mycoFogVolumeUnit(b, p) - e;\n    float a = dot(d, d);\n    float hb = dot(e, d);\n    float c0 = dot(e, e);\n    float disc = hb * hb - a * (c0 - 1.0);\n    if (a > 1e-12 && disc > 0.0) {\n      float sq = sqrt(disc);\n      float t0 = clamp((-hb - sq) / a, 0.0, 1.0);\n      float t1 = clamp((-hb + sq) / a, 0.0, 1.0);\n      if (t1 > t0) {\n        vec4 cd = mycoFogVolumes[b + 3];\n        float f = clamp(mycoFogVolumes[b + 4].x, 0.0, 1.0);\n        float s1 = t1 - t0;\n        float s2 = t1 * t1 - t0 * t0;\n        float s3 = t1 * t1 * t1 - t0 * t0 * t0;\n        float integral = s1 * (1.0 - f * c0) - f * (hb * s2 + a * s3 / 3.0);\n        float od = max(0.0, cd.w) * len * max(0.0, integral);\n        tau = tau + od;\n        col = col + cd.xyz * od;\n      }\n    }\n  }\n  if (tau <= 0.0) { return vec4(0.0, 0.0, 0.0, 0.0); }\n  return vec4(col.x / tau, col.y / tau, col.z / tau, 1.0 - exp(-tau));\n}\n#endif\n\nvec4 mycoAnalyticFog(vec3 p, vec3 eye) {\n  vec4 r = vec4(0.0, 0.0, 0.0, 1.0);\n#ifdef MYCO_HEIGHT_FOG\n  float h = mycoHeightFogAmount(p, eye);\n  vec3 hc = mycoHeightFogLit(p, eye);\n  r = vec4(hc.x * h, hc.y * h, hc.z * h, 1.0 - h);\n#endif\n#ifdef MYCO_FOG_VOLUMES\n  vec4 v = mycoFogVolumesAt(p, eye);\n  float keep = 1.0 - v.w;\n  r = vec4(r.x * keep + v.x * v.w, r.y * keep + v.y * v.w, r.z * keep + v.z * v.w, r.w * keep);\n#endif\n  return r;\n}\n#ifdef MYCO_VOLUMETRIC_FOG\n\nfloat mycoFroxelScale(vec4 info) {\n  float s = max(info.z, 1e-4);\n  float e = max(info.w, s * 1.0001);\n  return (exp2(info.y / 32.0) - 1.0) / (e - s);\n}\nfloat mycoFroxelSliceOf(float z, vec4 info) {\n  float s = max(info.z, 1e-4);\n  return 32.0 * log2(max(1.0 + mycoFroxelScale(info) * (z - s), 1e-6));\n}\nfloat mycoFroxelDepth(float w, vec4 info) {\n  return max(info.z, 1e-4) + (exp2(w / 32.0) - 1.0) / mycoFroxelScale(info);\n}\nvec3 mycoFroxelToView(vec3 p, vec4 r0, vec4 r1, vec4 r2) {\n  return vec3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);\n}\nvec2 mycoFroxelUv(vec3 v, vec4 proj, vec4 proj2) {\n  float w = proj2.z * v.z + proj2.w;\n  float x = (proj.x * v.x + proj.z * v.z + proj2.x) / w;\n  float y = (proj.y * v.y + proj.w * v.z + proj2.y) / w;\n  return vec2(x * 0.5 + 0.5, y * 0.5 + 0.5);\n}\nvec2 mycoFroxelAtlasUv(vec2 uv, float k, vec4 grid, vec4 atlas) {\n  float ty = floor((k + 0.5) / grid.z);\n  float tx = k - grid.z * ty;\n  float x = tx * grid.x + clamp(uv.x * grid.x, 0.5, grid.x - 0.5);\n  float y = ty * grid.y + clamp(uv.y * grid.y, 0.5, grid.y - 0.5);\n  return vec2(x / max(atlas.x, 1.0), y / max(atlas.y, 1.0));\n}\n\n\nvec4 mycoFroxelTap(vec2 uv, float k) {\n  return textureLod(mycoVolumetricFog, mycoFroxelAtlasUv(uv, k, mycoVolGrid, mycoVolAtlas), 0.0);\n}\nvec4 mycoFroxelIntegrated(vec2 uv, float z) {\n  float n = mycoVolInfo.y;\n  float w = clamp(mycoFroxelSliceOf(z, mycoVolInfo), 0.0, n);\n  float s = w - 1.0;\n  float k0 = floor(s);\n  float t = s - k0;\n  vec4 a = vec4(0.0, 0.0, 0.0, 1.0);\n  if (k0 >= 0.0) { a = mycoFroxelTap(uv, k0); }\n  vec4 b = mycoFroxelTap(uv, min(k0 + 1.0, n - 1.0));\n  return mix(a, b, t);\n}\nvec3 mycoFroxelEnd(vec3 p, vec3 eye, float z) {\n  float end = mycoVolInfo.w;\n  if (abs(mycoVolProj2.w) < 1e-6) { return eye + (p - eye) * (end / max(z, 1e-6)); }\n  return p - mycoVolView[2].xyz * (z - end);\n}\n\nvec4 mycoVolumetricSegment(vec3 p, vec3 eye) {\n  vec3 v = mycoFroxelToView(p, mycoVolView[0], mycoVolView[1], mycoVolView[2]);\n  vec2 uv = mycoFroxelUv(v, mycoVolProj, mycoVolProj2);\n  if (v.z <= mycoVolInfo.w) { return mycoFroxelIntegrated(uv, v.z); }\n  vec4 g = mycoFroxelIntegrated(uv, mycoVolInfo.w);\n  vec4 a = mycoAnalyticFog(p, mycoFroxelEnd(p, eye, v.z));\n  return vec4(g.x + g.w * a.x, g.y + g.w * a.y, g.z + g.w * a.z, g.w * a.w);\n}\n#endif\nvec4 mycoFogSegment(vec3 p, vec3 eye) {\n#ifdef MYCO_VOLUMETRIC_FOG\n  if (mycoVolInfo.x > 0.5) { return mycoVolumetricSegment(p, eye); }\n#endif\n  return mycoAnalyticFog(p, eye);\n}\nfloat mycoHeightFogFactor(vec3 p, vec3 eye) {\n  return 1.0 - mycoFogSegment(p, eye).w;\n}\nvec3 mycoApplyHeightFog(vec3 c, vec3 p, vec3 eye) {\n  vec4 s = mycoFogSegment(p, eye);\n  return c * s.w + s.xyz;\n}\n// An emissive draw's light seen through fog (ADR 0785 §6.8): attenuated, with no fog light of its own. c is the light\n// after Babylon's distance fog mixed fogColor in at factor f (c = mix(fogColor, own, f); fogColor 0 and f 1 without it).\nvec3 mycoFogTransmitOnly(vec3 c, vec3 fogColor, float f, vec3 p, vec3 eye) {\n  vec3 own = max(c - fogColor * (1.0 - f), vec3(0.0));\n  return own * mycoFogSegment(p, eye).w;\n}\n"
+      ],
+      [
+       "CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR",
+       "#ifdef MYCO_FOG_TRANSMITTANCE_ONLY\n#ifdef FOG\nfinalColor = vec4(mycoFogTransmitOnly(finalColor.rgb, vFogColor, fog, vPositionW, vEyePosition.xyz), finalColor.a);\n#else\nfinalColor = vec4(mycoFogTransmitOnly(finalColor.rgb, vec3(0.0), 1.0, vPositionW, vEyePosition.xyz), finalColor.a);\n#endif\n#else\n#if defined(MYCO_HEIGHT_FOG) || defined(MYCO_FOG_VOLUMES) || defined(MYCO_VOLUMETRIC_FOG)\nfinalColor = vec4(mycoApplyHeightFog(finalColor.rgb, vPositionW, vEyePosition.xyz), finalColor.a);\n#endif\n#endif\n"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": [
+      {
+       "name": "mycoHeightFog",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogColor",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogSun",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogSunDir",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoFogVolumeInfo",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoFogVolumes",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 40
+      },
+      {
+       "name": "mycoVolInfo",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolGrid",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolView",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 3
+      },
+      {
+       "name": "mycoVolProj",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolProj2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolAtlas",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    },
+    "glsl": {
+     "ubo": [
+      {
+       "name": "mycoHeightFog",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogColor",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogSun",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogSunDir",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoFogVolumeInfo",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoFogVolumes",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 40
+      },
+      {
+       "name": "mycoVolInfo",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolGrid",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolView",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 3
+      },
+      {
+       "name": "mycoVolProj",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolProj2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolAtlas",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    }
+   },
+   "samplers": [
+    "mycoVolumetricFog"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "c50d07f1445cd4f7db43ccddefd635510b5afd79f1a46cbc86ff504e5345adff",
+     "length": 105815
+    },
+    "fragment": {
+     "sha256": "bcabd903379a014c01d77c3d15d6019075dcbc4bf9afba552fb01ce793f3193d",
+     "length": 353201
+    },
+    "defines": {
+     "sha256": "b29c46d24f54a5caeb8d9770de976d7eab2432b7711ab0ec1e8ef54fefe826a3",
+     "length": 2682
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "d38c339fd54fec1a302c6af1e1fd44979799497345eb71d119a294237285cf58",
+     "length": 70677
+    },
+    "fragment": {
+     "sha256": "750596b0d84ec211fcb46221cd8754aec3f330472f6f302dd0b4d19b5dd0ff6e",
+     "length": 307556
+    },
+    "defines": {
+     "sha256": "b29c46d24f54a5caeb8d9770de976d7eab2432b7711ab0ec1e8ef54fefe826a3",
+     "length": 2682
+    }
+   }
+  }
+ },
+ "MycoHeightFog on Standard": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_VOLUMETRIC_FOG\nvar mycoVolumetricFogSampler: sampler;\nvar mycoVolumetricFog: texture_2d<f32>;\n#endif\n\n#ifdef MYCO_HEIGHT_FOG\n// ADR 0726: the fog's colour seen along eye -> p: its ambient-lit colour plus the sun's share through a Henyey-Greenstein\n// lobe (mycoHeightFogSun: the share as isotropic, w the anisotropy), so it glows towards the sun.\nfn mycoHeightFogLit(p: vec3f, eye: vec3f) -> vec3f {\n  var v: vec3f = p - eye;\n  var len: f32 = max(length(v), 1e-4);\n  var mu: f32 = dot(v / len, uniforms.mycoHeightFogSunDir.xyz);\n  var g: f32 = uniforms.mycoHeightFogSun.w;\n  var g2: f32 = g * g;\n  var lobe: f32 = (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * mu, 1e-4), 1.5);\n  return uniforms.mycoHeightFogColor.xyz + uniforms.mycoHeightFogSun.xyz * lobe;\n}\nfn mycoHeightFogDensity(p: vec3f) -> f32 {\n  return max(0.0, uniforms.mycoHeightFog.x) * exp(-max(1e-4, uniforms.mycoHeightFog.z) * max(0.0, p.y - uniforms.mycoHeightFog.y));\n}\nfn mycoHeightFogAmount(p: vec3f, eye: vec3f) -> f32 {\n  var f: f32 = max(1e-4, uniforms.mycoHeightFog.z);\n  var dy: f32 = p.y - eye.y;\n  var fd: f32 = f * dy;\n  var k: f32 = 1.0;\n  if (abs(fd) > 1e-4) { k = (1.0 - exp(-fd)) / fd; }\n  var integral: f32 = mycoHeightFogDensity(eye) * distance(p, eye) * k;\n  return clamp(1.0 - exp(-integral), 0.0, 1.0);\n}\n#endif\n\n#ifdef MYCO_FOG_VOLUMES\nfn mycoFogVolumeUnit(b: i32, p: vec3f) -> vec3f {\n  var r0: vec4f = uniforms.mycoFogVolumes[b];\n  var r1: vec4f = uniforms.mycoFogVolumes[b + 1];\n  var r2: vec4f = uniforms.mycoFogVolumes[b + 2];\n  return vec3f(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);\n}\nfn mycoFogVolumeDensityAt(p: vec3f) -> vec4f {\n  var sigma: f32 = 0.0;\n  var col: vec3f = vec3f(0.0, 0.0, 0.0);\n  var n: i32 = i32(uniforms.mycoFogVolumeInfo.x + 0.5);\n  for (var i: i32 = 0; i < 8; i++) {\n    if (i >= n) { break; }\n    var b: i32 = i * 5;\n    var q: vec3f = mycoFogVolumeUnit(b, p);\n    var r2: f32 = dot(q, q);\n    if (r2 < 1.0) {\n      var cd: vec4f = uniforms.mycoFogVolumes[b + 3];\n      var f: f32 = clamp(uniforms.mycoFogVolumes[b + 4].x, 0.0, 1.0);\n      var d: f32 = max(0.0, cd.w) * max(0.0, 1.0 - f * r2);\n      sigma = sigma + d;\n      col = col + cd.xyz * d;\n    }\n  }\n  return vec4f(col.x, col.y, col.z, sigma);\n}\nfn mycoFogVolumesAt(p: vec3f, eye: vec3f) -> vec4f {\n  var len: f32 = distance(p, eye);\n  var tau: f32 = 0.0;\n  var col: vec3f = vec3f(0.0, 0.0, 0.0);\n  var n: i32 = i32(uniforms.mycoFogVolumeInfo.x + 0.5);\n  for (var i: i32 = 0; i < 8; i++) {\n    if (i >= n) { break; }\n    var b: i32 = i * 5;\n    var e: vec3f = mycoFogVolumeUnit(b, eye);\n    var d: vec3f = mycoFogVolumeUnit(b, p) - e;\n    var a: f32 = dot(d, d);\n    var hb: f32 = dot(e, d);\n    var c0: f32 = dot(e, e);\n    var disc: f32 = hb * hb - a * (c0 - 1.0);\n    if (a > 1e-12 && disc > 0.0) {\n      var sq: f32 = sqrt(disc);\n      var t0: f32 = clamp((-hb - sq) / a, 0.0, 1.0);\n      var t1: f32 = clamp((-hb + sq) / a, 0.0, 1.0);\n      if (t1 > t0) {\n        var cd: vec4f = uniforms.mycoFogVolumes[b + 3];\n        var f: f32 = clamp(uniforms.mycoFogVolumes[b + 4].x, 0.0, 1.0);\n        var s1: f32 = t1 - t0;\n        var s2: f32 = t1 * t1 - t0 * t0;\n        var s3: f32 = t1 * t1 * t1 - t0 * t0 * t0;\n        var integral: f32 = s1 * (1.0 - f * c0) - f * (hb * s2 + a * s3 / 3.0);\n        var od: f32 = max(0.0, cd.w) * len * max(0.0, integral);\n        tau = tau + od;\n        col = col + cd.xyz * od;\n      }\n    }\n  }\n  if (tau <= 0.0) { return vec4f(0.0, 0.0, 0.0, 0.0); }\n  return vec4f(col.x / tau, col.y / tau, col.z / tau, 1.0 - exp(-tau));\n}\n#endif\n\nfn mycoAnalyticFog(p: vec3f, eye: vec3f) -> vec4f {\n  var r: vec4f = vec4f(0.0, 0.0, 0.0, 1.0);\n#ifdef MYCO_HEIGHT_FOG\n  var h: f32 = mycoHeightFogAmount(p, eye);\n  var hc: vec3f = mycoHeightFogLit(p, eye);\n  r = vec4f(hc.x * h, hc.y * h, hc.z * h, 1.0 - h);\n#endif\n#ifdef MYCO_FOG_VOLUMES\n  var v: vec4f = mycoFogVolumesAt(p, eye);\n  var keep: f32 = 1.0 - v.w;\n  r = vec4f(r.x * keep + v.x * v.w, r.y * keep + v.y * v.w, r.z * keep + v.z * v.w, r.w * keep);\n#endif\n  return r;\n}\n#ifdef MYCO_VOLUMETRIC_FOG\n\nfn mycoFroxelScale(info: vec4f) -> f32 {\n  var s: f32 = max(info.z, 1e-4);\n  var e: f32 = max(info.w, s * 1.0001);\n  return (exp2(info.y / 32.0) - 1.0) / (e - s);\n}\nfn mycoFroxelSliceOf(z: f32, info: vec4f) -> f32 {\n  var s: f32 = max(info.z, 1e-4);\n  return 32.0 * log2(max(1.0 + mycoFroxelScale(info) * (z - s), 1e-6));\n}\nfn mycoFroxelDepth(w: f32, info: vec4f) -> f32 {\n  return max(info.z, 1e-4) + (exp2(w / 32.0) - 1.0) / mycoFroxelScale(info);\n}\nfn mycoFroxelToView(p: vec3f, r0: vec4f, r1: vec4f, r2: vec4f) -> vec3f {\n  return vec3f(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);\n}\nfn mycoFroxelUv(v: vec3f, proj: vec4f, proj2: vec4f) -> vec2f {\n  var w: f32 = proj2.z * v.z + proj2.w;\n  var x: f32 = (proj.x * v.x + proj.z * v.z + proj2.x) / w;\n  var y: f32 = (proj.y * v.y + proj.w * v.z + proj2.y) / w;\n  return vec2f(x * 0.5 + 0.5, y * 0.5 + 0.5);\n}\nfn mycoFroxelAtlasUv(uv: vec2f, k: f32, grid: vec4f, atlas: vec4f) -> vec2f {\n  var ty: f32 = floor((k + 0.5) / grid.z);\n  var tx: f32 = k - grid.z * ty;\n  var x: f32 = tx * grid.x + clamp(uv.x * grid.x, 0.5, grid.x - 0.5);\n  var y: f32 = ty * grid.y + clamp(uv.y * grid.y, 0.5, grid.y - 0.5);\n  return vec2f(x / max(atlas.x, 1.0), y / max(atlas.y, 1.0));\n}\n\n\nfn mycoFroxelTap(uv: vec2f, k: f32) -> vec4f {\n  return textureSampleLevel(mycoVolumetricFog, mycoVolumetricFogSampler, mycoFroxelAtlasUv(uv, k, uniforms.mycoVolGrid, uniforms.mycoVolAtlas), 0.0);\n}\nfn mycoFroxelIntegrated(uv: vec2f, z: f32) -> vec4f {\n  var n: f32 = uniforms.mycoVolInfo.y;\n  var w: f32 = clamp(mycoFroxelSliceOf(z, uniforms.mycoVolInfo), 0.0, n);\n  var s: f32 = w - 1.0;\n  var k0: f32 = floor(s);\n  var t: f32 = s - k0;\n  var a: vec4f = vec4f(0.0, 0.0, 0.0, 1.0);\n  if (k0 >= 0.0) { a = mycoFroxelTap(uv, k0); }\n  var b: vec4f = mycoFroxelTap(uv, min(k0 + 1.0, n - 1.0));\n  return mix(a, b, t);\n}\nfn mycoFroxelEnd(p: vec3f, eye: vec3f, z: f32) -> vec3f {\n  var end: f32 = uniforms.mycoVolInfo.w;\n  if (abs(uniforms.mycoVolProj2.w) < 1e-6) { return eye + (p - eye) * (end / max(z, 1e-6)); }\n  return p - uniforms.mycoVolView[2].xyz * (z - end);\n}\n\nfn mycoVolumetricSegment(p: vec3f, eye: vec3f) -> vec4f {\n  var v: vec3f = mycoFroxelToView(p, uniforms.mycoVolView[0], uniforms.mycoVolView[1], uniforms.mycoVolView[2]);\n  var uv: vec2f = mycoFroxelUv(v, uniforms.mycoVolProj, uniforms.mycoVolProj2);\n  if (v.z <= uniforms.mycoVolInfo.w) { return mycoFroxelIntegrated(uv, v.z); }\n  var g: vec4f = mycoFroxelIntegrated(uv, uniforms.mycoVolInfo.w);\n  var a: vec4f = mycoAnalyticFog(p, mycoFroxelEnd(p, eye, v.z));\n  return vec4f(g.x + g.w * a.x, g.y + g.w * a.y, g.z + g.w * a.z, g.w * a.w);\n}\n#endif\nfn mycoFogSegment(p: vec3f, eye: vec3f) -> vec4f {\n#ifdef MYCO_VOLUMETRIC_FOG\n  if (uniforms.mycoVolInfo.x > 0.5) { return mycoVolumetricSegment(p, eye); }\n#endif\n  return mycoAnalyticFog(p, eye);\n}\nfn mycoHeightFogFactor(p: vec3f, eye: vec3f) -> f32 {\n  return 1.0 - mycoFogSegment(p, eye).w;\n}\nfn mycoApplyHeightFog(c: vec3f, p: vec3f, eye: vec3f) -> vec3f {\n  var s: vec4f = mycoFogSegment(p, eye);\n  return c * s.w + s.xyz;\n}\n// An emissive draw's light seen through fog (ADR 0785 §6.8): attenuated, with no fog light of its own. c is the light\n// after Babylon's distance fog mixed fogColor in at factor f (c = mix(fogColor, own, f); fogColor 0 and f 1 without it).\nfn mycoFogTransmitOnly(c: vec3f, fogColor: vec3f, f: f32, p: vec3f, eye: vec3f) -> vec3f {\n  var own: vec3f = max(c - fogColor * (1.0 - f), vec3f(0.0));\n  return own * mycoFogSegment(p, eye).w;\n}\n"
+      ],
+      [
+       "CUSTOM_FRAGMENT_BEFORE_FOG",
+       "#if defined(MYCO_HEIGHT_FOG) || defined(MYCO_FOG_VOLUMES) || defined(MYCO_VOLUMETRIC_FOG)\ncolor = vec4f(mycoApplyHeightFog(color.rgb, fragmentInputs.vPositionW, scene.vEyePosition.xyz), color.a);\n#endif\n"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_VOLUMETRIC_FOG\nuniform sampler2D mycoVolumetricFog;\n#endif\n\n#ifdef MYCO_HEIGHT_FOG\n// ADR 0726: the fog's colour seen along eye -> p: its ambient-lit colour plus the sun's share through a Henyey-Greenstein\n// lobe (mycoHeightFogSun: the share as isotropic, w the anisotropy), so it glows towards the sun.\nvec3 mycoHeightFogLit(vec3 p, vec3 eye) {\n  vec3 v = p - eye;\n  float len = max(length(v), 1e-4);\n  float mu = dot(v / len, mycoHeightFogSunDir.xyz);\n  float g = mycoHeightFogSun.w;\n  float g2 = g * g;\n  float lobe = (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * mu, 1e-4), 1.5);\n  return mycoHeightFogColor.xyz + mycoHeightFogSun.xyz * lobe;\n}\nfloat mycoHeightFogDensity(vec3 p) {\n  return max(0.0, mycoHeightFog.x) * exp(-max(1e-4, mycoHeightFog.z) * max(0.0, p.y - mycoHeightFog.y));\n}\nfloat mycoHeightFogAmount(vec3 p, vec3 eye) {\n  float f = max(1e-4, mycoHeightFog.z);\n  float dy = p.y - eye.y;\n  float fd = f * dy;\n  float k = 1.0;\n  if (abs(fd) > 1e-4) { k = (1.0 - exp(-fd)) / fd; }\n  float integral = mycoHeightFogDensity(eye) * distance(p, eye) * k;\n  return clamp(1.0 - exp(-integral), 0.0, 1.0);\n}\n#endif\n\n#ifdef MYCO_FOG_VOLUMES\nvec3 mycoFogVolumeUnit(int b, vec3 p) {\n  vec4 r0 = mycoFogVolumes[b];\n  vec4 r1 = mycoFogVolumes[b + 1];\n  vec4 r2 = mycoFogVolumes[b + 2];\n  return vec3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);\n}\nvec4 mycoFogVolumeDensityAt(vec3 p) {\n  float sigma = 0.0;\n  vec3 col = vec3(0.0, 0.0, 0.0);\n  int n = int(mycoFogVolumeInfo.x + 0.5);\n  for (int i = 0; i < 8; i++) {\n    if (i >= n) { break; }\n    int b = i * 5;\n    vec3 q = mycoFogVolumeUnit(b, p);\n    float r2 = dot(q, q);\n    if (r2 < 1.0) {\n      vec4 cd = mycoFogVolumes[b + 3];\n      float f = clamp(mycoFogVolumes[b + 4].x, 0.0, 1.0);\n      float d = max(0.0, cd.w) * max(0.0, 1.0 - f * r2);\n      sigma = sigma + d;\n      col = col + cd.xyz * d;\n    }\n  }\n  return vec4(col.x, col.y, col.z, sigma);\n}\nvec4 mycoFogVolumesAt(vec3 p, vec3 eye) {\n  float len = distance(p, eye);\n  float tau = 0.0;\n  vec3 col = vec3(0.0, 0.0, 0.0);\n  int n = int(mycoFogVolumeInfo.x + 0.5);\n  for (int i = 0; i < 8; i++) {\n    if (i >= n) { break; }\n    int b = i * 5;\n    vec3 e = mycoFogVolumeUnit(b, eye);\n    vec3 d = mycoFogVolumeUnit(b, p) - e;\n    float a = dot(d, d);\n    float hb = dot(e, d);\n    float c0 = dot(e, e);\n    float disc = hb * hb - a * (c0 - 1.0);\n    if (a > 1e-12 && disc > 0.0) {\n      float sq = sqrt(disc);\n      float t0 = clamp((-hb - sq) / a, 0.0, 1.0);\n      float t1 = clamp((-hb + sq) / a, 0.0, 1.0);\n      if (t1 > t0) {\n        vec4 cd = mycoFogVolumes[b + 3];\n        float f = clamp(mycoFogVolumes[b + 4].x, 0.0, 1.0);\n        float s1 = t1 - t0;\n        float s2 = t1 * t1 - t0 * t0;\n        float s3 = t1 * t1 * t1 - t0 * t0 * t0;\n        float integral = s1 * (1.0 - f * c0) - f * (hb * s2 + a * s3 / 3.0);\n        float od = max(0.0, cd.w) * len * max(0.0, integral);\n        tau = tau + od;\n        col = col + cd.xyz * od;\n      }\n    }\n  }\n  if (tau <= 0.0) { return vec4(0.0, 0.0, 0.0, 0.0); }\n  return vec4(col.x / tau, col.y / tau, col.z / tau, 1.0 - exp(-tau));\n}\n#endif\n\nvec4 mycoAnalyticFog(vec3 p, vec3 eye) {\n  vec4 r = vec4(0.0, 0.0, 0.0, 1.0);\n#ifdef MYCO_HEIGHT_FOG\n  float h = mycoHeightFogAmount(p, eye);\n  vec3 hc = mycoHeightFogLit(p, eye);\n  r = vec4(hc.x * h, hc.y * h, hc.z * h, 1.0 - h);\n#endif\n#ifdef MYCO_FOG_VOLUMES\n  vec4 v = mycoFogVolumesAt(p, eye);\n  float keep = 1.0 - v.w;\n  r = vec4(r.x * keep + v.x * v.w, r.y * keep + v.y * v.w, r.z * keep + v.z * v.w, r.w * keep);\n#endif\n  return r;\n}\n#ifdef MYCO_VOLUMETRIC_FOG\n\nfloat mycoFroxelScale(vec4 info) {\n  float s = max(info.z, 1e-4);\n  float e = max(info.w, s * 1.0001);\n  return (exp2(info.y / 32.0) - 1.0) / (e - s);\n}\nfloat mycoFroxelSliceOf(float z, vec4 info) {\n  float s = max(info.z, 1e-4);\n  return 32.0 * log2(max(1.0 + mycoFroxelScale(info) * (z - s), 1e-6));\n}\nfloat mycoFroxelDepth(float w, vec4 info) {\n  return max(info.z, 1e-4) + (exp2(w / 32.0) - 1.0) / mycoFroxelScale(info);\n}\nvec3 mycoFroxelToView(vec3 p, vec4 r0, vec4 r1, vec4 r2) {\n  return vec3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);\n}\nvec2 mycoFroxelUv(vec3 v, vec4 proj, vec4 proj2) {\n  float w = proj2.z * v.z + proj2.w;\n  float x = (proj.x * v.x + proj.z * v.z + proj2.x) / w;\n  float y = (proj.y * v.y + proj.w * v.z + proj2.y) / w;\n  return vec2(x * 0.5 + 0.5, y * 0.5 + 0.5);\n}\nvec2 mycoFroxelAtlasUv(vec2 uv, float k, vec4 grid, vec4 atlas) {\n  float ty = floor((k + 0.5) / grid.z);\n  float tx = k - grid.z * ty;\n  float x = tx * grid.x + clamp(uv.x * grid.x, 0.5, grid.x - 0.5);\n  float y = ty * grid.y + clamp(uv.y * grid.y, 0.5, grid.y - 0.5);\n  return vec2(x / max(atlas.x, 1.0), y / max(atlas.y, 1.0));\n}\n\n\nvec4 mycoFroxelTap(vec2 uv, float k) {\n  return textureLod(mycoVolumetricFog, mycoFroxelAtlasUv(uv, k, mycoVolGrid, mycoVolAtlas), 0.0);\n}\nvec4 mycoFroxelIntegrated(vec2 uv, float z) {\n  float n = mycoVolInfo.y;\n  float w = clamp(mycoFroxelSliceOf(z, mycoVolInfo), 0.0, n);\n  float s = w - 1.0;\n  float k0 = floor(s);\n  float t = s - k0;\n  vec4 a = vec4(0.0, 0.0, 0.0, 1.0);\n  if (k0 >= 0.0) { a = mycoFroxelTap(uv, k0); }\n  vec4 b = mycoFroxelTap(uv, min(k0 + 1.0, n - 1.0));\n  return mix(a, b, t);\n}\nvec3 mycoFroxelEnd(vec3 p, vec3 eye, float z) {\n  float end = mycoVolInfo.w;\n  if (abs(mycoVolProj2.w) < 1e-6) { return eye + (p - eye) * (end / max(z, 1e-6)); }\n  return p - mycoVolView[2].xyz * (z - end);\n}\n\nvec4 mycoVolumetricSegment(vec3 p, vec3 eye) {\n  vec3 v = mycoFroxelToView(p, mycoVolView[0], mycoVolView[1], mycoVolView[2]);\n  vec2 uv = mycoFroxelUv(v, mycoVolProj, mycoVolProj2);\n  if (v.z <= mycoVolInfo.w) { return mycoFroxelIntegrated(uv, v.z); }\n  vec4 g = mycoFroxelIntegrated(uv, mycoVolInfo.w);\n  vec4 a = mycoAnalyticFog(p, mycoFroxelEnd(p, eye, v.z));\n  return vec4(g.x + g.w * a.x, g.y + g.w * a.y, g.z + g.w * a.z, g.w * a.w);\n}\n#endif\nvec4 mycoFogSegment(vec3 p, vec3 eye) {\n#ifdef MYCO_VOLUMETRIC_FOG\n  if (mycoVolInfo.x > 0.5) { return mycoVolumetricSegment(p, eye); }\n#endif\n  return mycoAnalyticFog(p, eye);\n}\nfloat mycoHeightFogFactor(vec3 p, vec3 eye) {\n  return 1.0 - mycoFogSegment(p, eye).w;\n}\nvec3 mycoApplyHeightFog(vec3 c, vec3 p, vec3 eye) {\n  vec4 s = mycoFogSegment(p, eye);\n  return c * s.w + s.xyz;\n}\n// An emissive draw's light seen through fog (ADR 0785 §6.8): attenuated, with no fog light of its own. c is the light\n// after Babylon's distance fog mixed fogColor in at factor f (c = mix(fogColor, own, f); fogColor 0 and f 1 without it).\nvec3 mycoFogTransmitOnly(vec3 c, vec3 fogColor, float f, vec3 p, vec3 eye) {\n  vec3 own = max(c - fogColor * (1.0 - f), vec3(0.0));\n  return own * mycoFogSegment(p, eye).w;\n}\n"
+      ],
+      [
+       "CUSTOM_FRAGMENT_BEFORE_FOG",
+       "#if defined(MYCO_HEIGHT_FOG) || defined(MYCO_FOG_VOLUMES) || defined(MYCO_VOLUMETRIC_FOG)\ncolor.rgb = mycoApplyHeightFog(color.rgb, vPositionW, vEyePosition.xyz);\n#endif\n"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": [
+      {
+       "name": "mycoHeightFog",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogColor",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogSun",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogSunDir",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoFogVolumeInfo",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoFogVolumes",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 40
+      },
+      {
+       "name": "mycoVolInfo",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolGrid",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolView",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 3
+      },
+      {
+       "name": "mycoVolProj",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolProj2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolAtlas",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    },
+    "glsl": {
+     "ubo": [
+      {
+       "name": "mycoHeightFog",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogColor",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogSun",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoHeightFogSunDir",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoFogVolumeInfo",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoFogVolumes",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 40
+      },
+      {
+       "name": "mycoVolInfo",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolGrid",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolView",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 3
+      },
+      {
+       "name": "mycoVolProj",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolProj2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoVolAtlas",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    }
+   },
+   "samplers": [
+    "mycoVolumetricFog"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "d9e75804759c7a83d74eb4b777c7ee58722555e30acd0b5746720050bb9f89ca",
+     "length": 66933
+    },
+    "fragment": {
+     "sha256": "e3051a4c770e010c91758eda18ad7146b3290081ee10fd4cd6e89559829c9ac9",
+     "length": 205994
+    },
+    "defines": {
+     "sha256": "943f5d50a4f9f340f282185581f4fabfe70ea3258fdfa74848c5cb1d327fcd75",
+     "length": 1341
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "9add5af25e8b5ede690929064155b5b4a5306b019b5b479adebe1e02e127cfbf",
+     "length": 37563
+    },
+    "fragment": {
+     "sha256": "b7ca975aa5b10a6219e750e3afbb0850da3c02fab4e56b0c54983d6ef860473f",
+     "length": 180430
+    },
+    "defines": {
+     "sha256": "943f5d50a4f9f340f282185581f4fabfe70ea3258fdfa74848c5cb1d327fcd75",
+     "length": 1341
+    }
+   }
+  }
+ },
+ "MycoQuadMask": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "varying vMycoMaskLocal: vec2f;"
+      ],
+      [
+       "CUSTOM_VERTEX_MAIN_END",
+       "vertexOutputs.vMycoMaskLocal = vertexInputs.position.xy;"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "varying vec2 vMycoMaskLocal;"
+      ],
+      [
+       "CUSTOM_VERTEX_MAIN_END",
+       "vMycoMaskLocal = position.xy;"
+      ]
+     ]
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "varying vMycoMaskLocal: vec2f;\nvar mycoQuadMask: texture_2d<f32>;\nvar mycoQuadMaskSampler: sampler;"
+      ],
+      [
+       "CUSTOM_FRAGMENT_UPDATE_ALPHA",
+       "{\n  let mycoP = vec3f(fragmentInputs.vMycoMaskLocal, 1.0);\n  let mycoUv = vec2f(dot(uniforms.mycoQuadMaskU.xyz, mycoP), dot(uniforms.mycoQuadMaskV.xyz, mycoP));\n  let mycoIn = step(0.0, mycoUv.x) * step(mycoUv.x, 1.0) * step(0.0, mycoUv.y) * step(mycoUv.y, 1.0);\n  alpha = alpha * mycoIn * textureSample(mycoQuadMask, mycoQuadMaskSampler, clamp(mycoUv, vec2f(0.0), vec2f(1.0))).a;\n}"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "varying vec2 vMycoMaskLocal;\nuniform sampler2D mycoQuadMask;"
+      ],
+      [
+       "CUSTOM_FRAGMENT_UPDATE_ALPHA",
+       "{\n  vec3 mycoP = vec3(vMycoMaskLocal, 1.0);\n  vec2 mycoUv = vec2(dot(mycoQuadMaskU.xyz, mycoP), dot(mycoQuadMaskV.xyz, mycoP));\n  float mycoIn = step(0.0, mycoUv.x) * step(mycoUv.x, 1.0) * step(0.0, mycoUv.y) * step(mycoUv.y, 1.0);\n  alpha *= mycoIn * texture2D(mycoQuadMask, clamp(mycoUv, vec2(0.0), vec2(1.0))).a;\n}"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": [
+      {
+       "name": "mycoQuadMaskU",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoQuadMaskV",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    },
+    "glsl": {
+     "ubo": [
+      {
+       "name": "mycoQuadMaskU",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoQuadMaskV",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    }
+   },
+   "samplers": [
+    "mycoQuadMask"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "c9229ea7459510317222abdadc508dd9bec5e6052e141f7e605ce157ca77fd92",
+     "length": 105577
+    },
+    "fragment": {
+     "sha256": "e1bf2c961f6dc460cb5614c37f680a71060e5805b76dee9922c97cd7b6427b36",
+     "length": 345159
+    },
+    "defines": {
+     "sha256": "0c2d7f13813b78934af0edf99052efeeb22ab4939953b2f3509d969e4c73b484",
+     "length": 2705
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "ea3f410dddc9b4d870edebc745ca15a7a328b2e0b8cd6ea339937ba926abe16c",
+     "length": 70740
+    },
+    "fragment": {
+     "sha256": "e1bcbb3158cd7a271d339b43e32bdfa75ba0e2e197183a2b24653882b0016228",
+     "length": 300703
+    },
+    "defines": {
+     "sha256": "0c2d7f13813b78934af0edf99052efeeb22ab4939953b2f3509d969e4c73b484",
+     "length": 2705
+    }
+   }
+  }
+ },
+ "MycoSpriteUv": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "attribute mycoUvRect: vec4f;"
+      ],
+      [
+       "CUSTOM_VERTEX_UPDATE_POSITION",
+       "#ifdef UV1\nuvUpdated = vertexInputs.mycoUvRect.xy + uvUpdated * vertexInputs.mycoUvRect.zw;\n#endif"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "attribute vec4 mycoUvRect;"
+      ],
+      [
+       "CUSTOM_VERTEX_UPDATE_POSITION",
+       "#ifdef UV1\nuvUpdated = mycoUvRect.xy + uvUpdated * mycoUvRect.zw;\n#endif"
+      ]
+     ]
+    },
+    "fragment": {
+     "wgsl": null,
+     "glsl": null
+    }
+   },
+   "uniforms": {
+    "wgsl": {},
+    "glsl": {}
+   },
+   "samplers": []
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "6d5d8178816d29a8c087aa75099ce58e2fa307b1e023417e71f423f07c9ce3e8",
+     "length": 105557
+    },
+    "fragment": {
+     "sha256": "da8d301916267cb71e39b71451d203ecdd0bda423f0968622d0310a43f8c80af",
+     "length": 344612
+    },
+    "defines": {
+     "sha256": "c823a7d9ba3c2a18e47829fac92b2120023c62805e9a07f14f0417cd32bc6849",
+     "length": 2705
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "28bc60f12b56632761db492df0cabc3ce3ae4b52bd9029e7b910ec3c194b83d2",
+     "length": 70781
+    },
+    "fragment": {
+     "sha256": "d7153408d8b21fd2cf1f60f128cdc6a4c175796953990217d5ab8f624ebc294c",
+     "length": 300320
+    },
+    "defines": {
+     "sha256": "c823a7d9ba3c2a18e47829fac92b2120023c62805e9a07f14f0417cd32bc6849",
+     "length": 2705
+    }
+   }
+  }
+ },
+ "MycoLightmap": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "\n#ifdef MYCO_LIGHTMAP\n#ifndef MYCO_LIGHTMAP_TERRAIN\nattribute mycoLightmapST: vec4f;\n#endif\nvarying vMycoLightmapUV: vec2f;\n#endif\n"
+      ],
+      [
+       "CUSTOM_VERTEX_MAIN_END",
+       "\n#if defined(MYCO_LIGHTMAP) && defined(MYCO_LIGHTMAP_TERRAIN)\nvertexOutputs.vMycoLightmapUV = vertexOutputs.vMycoTerrain.xy * uniforms.mycoLightmapTerrainST.xy + uniforms.mycoLightmapTerrainST.zw;\n#elif defined(MYCO_LIGHTMAP)\nvertexOutputs.vMycoLightmapUV = uv2Updated * vertexInputs.mycoLightmapST.xy + vertexInputs.mycoLightmapST.zw;\n#endif\n"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "\n#ifdef MYCO_LIGHTMAP\n#ifndef MYCO_LIGHTMAP_TERRAIN\nattribute vec4 mycoLightmapST;\n#endif\nvarying vec2 vMycoLightmapUV;\n#endif\n"
+      ],
+      [
+       "CUSTOM_VERTEX_MAIN_END",
+       "\n#if defined(MYCO_LIGHTMAP) && defined(MYCO_LIGHTMAP_TERRAIN)\nvMycoLightmapUV = vMycoTerrain.xy * mycoLightmapTerrainST.xy + mycoLightmapTerrainST.zw;\n#elif defined(MYCO_LIGHTMAP)\nvMycoLightmapUV = uv2Updated * mycoLightmapST.xy + mycoLightmapST.zw;\n#endif\n"
+      ]
+     ]
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "\n#ifdef MYCO_LIGHTMAP\nvarying vMycoLightmapUV: vec2f;\nvar mycoLightmapSampler: sampler;\nvar mycoLightmap: texture_2d<f32>;\n#ifdef MYCO_LIGHTMAP_DIR\nvar mycoLightmapDirSampler: sampler;\nvar mycoLightmapDir: texture_2d<f32>;\n#endif\nfn mycoLightmapIrradiance(uv: vec2f, n: vec3f) -> vec3f {\n  let rgbd = textureSampleLevel(mycoLightmap, mycoLightmapSampler, uv, 0.0);\n  var e = pow(rgbd.rgb, vec3f(2.2)) / max(rgbd.a, 1.0 / 255.0) * f32(MYCO_LIGHTMAP_SCALE);\n#ifdef MYCO_LIGHTMAP_DIR\n  let d = textureSampleLevel(mycoLightmapDir, mycoLightmapDirSampler, uv, 0.0);\n  e *= (dot(n, d.xyz * 2.0 - 1.0) * 0.5 + 0.5) / max(d.w, 1e-4);\n#endif\n  return e;\n}\n#endif\n"
+      ],
+      [
+       "!var\\s+finalIrradiance\\s*:\\s*vec3f\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;",
+       "var finalIrradiance: vec3f = reflectionOut.environmentIrradiance;\n#ifdef MYCO_LIGHTMAP\nfinalIrradiance = mycoLightmapIrradiance(fragmentInputs.vMycoLightmapUV, normalW);\n#endif"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "\n#ifdef MYCO_LIGHTMAP\nvarying vec2 vMycoLightmapUV;\nuniform sampler2D mycoLightmap;\n#ifdef MYCO_LIGHTMAP_DIR\nuniform sampler2D mycoLightmapDir;\n#endif\nvec3 mycoLightmapIrradiance(vec2 uv, vec3 n) {\n  vec4 rgbd = textureLod(mycoLightmap, uv, 0.0);\n  vec3 e = pow(rgbd.rgb, vec3(2.2)) / max(rgbd.a, 1.0 / 255.0) * float(MYCO_LIGHTMAP_SCALE);\n#ifdef MYCO_LIGHTMAP_DIR\n  vec4 d = textureLod(mycoLightmapDir, uv, 0.0);\n  e *= (dot(n, d.xyz * 2.0 - 1.0) * 0.5 + 0.5) / max(d.w, 1e-4);\n#endif\n  return e;\n}\n#endif\n"
+      ],
+      [
+       "!vec3\\s+finalIrradiance\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;",
+       "vec3 finalIrradiance = reflectionOut.environmentIrradiance;\n#ifdef MYCO_LIGHTMAP\nfinalIrradiance = mycoLightmapIrradiance(vMycoLightmapUV, normalW);\n#endif"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": []
+    },
+    "glsl": {
+     "ubo": []
+    }
+   },
+   "samplers": [
+    "mycoLightmap",
+    "mycoLightmapDir"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "435837344608e07a0ee66721f7cfa75646407e37831faaab3ccf603eb6c0dd15",
+     "length": 105905
+    },
+    "fragment": {
+     "sha256": "e99a90a3af75cce0e2533b165efe3e1f583a39d79d3573f1afe09c8f6bcc55f8",
+     "length": 345383
+    },
+    "defines": {
+     "sha256": "e4e25912b1d889d9d1296b7a152e52178364d093eceb2178fa114f0911813d07",
+     "length": 2682
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "f0d455bb08f4afa346d07d683f4b2db35a4355b3186100ea844a53fe48963631",
+     "length": 71067
+    },
+    "fragment": {
+     "sha256": "644f7b96c310ca5e98823edf560a6e7c10356def6f7396228103f9a4f96399ca",
+     "length": 300929
+    },
+    "defines": {
+     "sha256": "e4e25912b1d889d9d1296b7a152e52178364d093eceb2178fa114f0911813d07",
+     "length": 2682
+    }
+   }
+  }
+ },
+ "MycoLightmap on a terrain": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "\n#ifdef MYCO_LIGHTMAP\n#ifndef MYCO_LIGHTMAP_TERRAIN\nattribute mycoLightmapST: vec4f;\n#endif\nvarying vMycoLightmapUV: vec2f;\n#endif\n"
+      ],
+      [
+       "CUSTOM_VERTEX_MAIN_END",
+       "\n#if defined(MYCO_LIGHTMAP) && defined(MYCO_LIGHTMAP_TERRAIN)\nvertexOutputs.vMycoLightmapUV = vertexOutputs.vMycoTerrain.xy * uniforms.mycoLightmapTerrainST.xy + uniforms.mycoLightmapTerrainST.zw;\n#elif defined(MYCO_LIGHTMAP)\nvertexOutputs.vMycoLightmapUV = uv2Updated * vertexInputs.mycoLightmapST.xy + vertexInputs.mycoLightmapST.zw;\n#endif\n"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "\n#ifdef MYCO_LIGHTMAP\n#ifndef MYCO_LIGHTMAP_TERRAIN\nattribute vec4 mycoLightmapST;\n#endif\nvarying vec2 vMycoLightmapUV;\n#endif\n"
+      ],
+      [
+       "CUSTOM_VERTEX_MAIN_END",
+       "\n#if defined(MYCO_LIGHTMAP) && defined(MYCO_LIGHTMAP_TERRAIN)\nvMycoLightmapUV = vMycoTerrain.xy * mycoLightmapTerrainST.xy + mycoLightmapTerrainST.zw;\n#elif defined(MYCO_LIGHTMAP)\nvMycoLightmapUV = uv2Updated * mycoLightmapST.xy + mycoLightmapST.zw;\n#endif\n"
+      ]
+     ]
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "\n#ifdef MYCO_LIGHTMAP\nvarying vMycoLightmapUV: vec2f;\nvar mycoLightmapSampler: sampler;\nvar mycoLightmap: texture_2d<f32>;\n#ifdef MYCO_LIGHTMAP_DIR\nvar mycoLightmapDirSampler: sampler;\nvar mycoLightmapDir: texture_2d<f32>;\n#endif\nfn mycoLightmapIrradiance(uv: vec2f, n: vec3f) -> vec3f {\n  let rgbd = textureSampleLevel(mycoLightmap, mycoLightmapSampler, uv, 0.0);\n  var e = pow(rgbd.rgb, vec3f(2.2)) / max(rgbd.a, 1.0 / 255.0) * f32(MYCO_LIGHTMAP_SCALE);\n#ifdef MYCO_LIGHTMAP_DIR\n  let d = textureSampleLevel(mycoLightmapDir, mycoLightmapDirSampler, uv, 0.0);\n  e *= (dot(n, d.xyz * 2.0 - 1.0) * 0.5 + 0.5) / max(d.w, 1e-4);\n#endif\n  return e;\n}\n#endif\n"
+      ],
+      [
+       "!var\\s+finalIrradiance\\s*:\\s*vec3f\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;",
+       "var finalIrradiance: vec3f = reflectionOut.environmentIrradiance;\n#ifdef MYCO_LIGHTMAP\nfinalIrradiance = mycoLightmapIrradiance(fragmentInputs.vMycoLightmapUV, normalW);\n#endif"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "\n#ifdef MYCO_LIGHTMAP\nvarying vec2 vMycoLightmapUV;\nuniform sampler2D mycoLightmap;\n#ifdef MYCO_LIGHTMAP_DIR\nuniform sampler2D mycoLightmapDir;\n#endif\nvec3 mycoLightmapIrradiance(vec2 uv, vec3 n) {\n  vec4 rgbd = textureLod(mycoLightmap, uv, 0.0);\n  vec3 e = pow(rgbd.rgb, vec3(2.2)) / max(rgbd.a, 1.0 / 255.0) * float(MYCO_LIGHTMAP_SCALE);\n#ifdef MYCO_LIGHTMAP_DIR\n  vec4 d = textureLod(mycoLightmapDir, uv, 0.0);\n  e *= (dot(n, d.xyz * 2.0 - 1.0) * 0.5 + 0.5) / max(d.w, 1e-4);\n#endif\n  return e;\n}\n#endif\n"
+      ],
+      [
+       "!vec3\\s+finalIrradiance\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;",
+       "vec3 finalIrradiance = reflectionOut.environmentIrradiance;\n#ifdef MYCO_LIGHTMAP\nfinalIrradiance = mycoLightmapIrradiance(vMycoLightmapUV, normalW);\n#endif"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": [
+      {
+       "name": "mycoLightmapTerrainST",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    },
+    "glsl": {
+     "ubo": [
+      {
+       "name": "mycoLightmapTerrainST",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    }
+   },
+   "samplers": [
+    "mycoLightmap",
+    "mycoLightmapDir"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "b792290ce60ca76af4dfe120c863d67f5f1c821ff578c557cf9bfb6380f0f2c3",
+     "length": 105943
+    },
+    "fragment": {
+     "sha256": "6dfd9252de54c7951584e79360c44d1d1072f267a78df24ab8d57b3f79f98347",
+     "length": 345421
+    },
+    "defines": {
+     "sha256": "e4e25912b1d889d9d1296b7a152e52178364d093eceb2178fa114f0911813d07",
+     "length": 2682
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "f0d455bb08f4afa346d07d683f4b2db35a4355b3186100ea844a53fe48963631",
+     "length": 71067
+    },
+    "fragment": {
+     "sha256": "644f7b96c310ca5e98823edf560a6e7c10356def6f7396228103f9a4f96399ca",
+     "length": 300929
+    },
+    "defines": {
+     "sha256": "e4e25912b1d889d9d1296b7a152e52178364d093eceb2178fa114f0911813d07",
+     "length": 2682
+    }
+   }
+  }
+ },
+ "MycoLight2D": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "#ifdef MYCO_L2D_NORMAL\nvarying vMycoL2DFrame: vec4f;\n#ifdef MYCO_L2D_TANGENT\nattribute mycoTangent: vec2f;\n#endif\n#endif"
+      ],
+      [
+       "CUSTOM_VERTEX_MAIN_END",
+       "#ifdef MYCO_L2D_NORMAL\n{\nlet mycoAx = (finalWorld * vec4f(1.0, 0.0, 0.0, 0.0)).xy;\nlet mycoAy = (finalWorld * vec4f(0.0, 1.0, 0.0, 0.0)).xy;\n#ifdef MYCO_L2D_TANGENT\nlet mycoTx = normalize((finalWorld * vec4f(vertexInputs.mycoTangent, 0.0, 0.0)).xy + vec2f(0.00000001, 0.0));\nlet mycoH = sign(mycoAx.x * mycoAy.y - mycoAx.y * mycoAy.x);\nvertexOutputs.vMycoL2DFrame = vec4f(mycoTx, vec2f(-mycoTx.y, mycoTx.x) * mycoH);\n#else\nvertexOutputs.vMycoL2DFrame = vec4f(normalize(mycoAx + vec2f(0.00000001, 0.0)), normalize(mycoAy + vec2f(0.0, 0.00000001)));\n#endif\n}\n#endif"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "#ifdef MYCO_L2D_NORMAL\nvarying vec4 vMycoL2DFrame;\n#ifdef MYCO_L2D_TANGENT\nattribute vec2 mycoTangent;\n#endif\n#endif"
+      ],
+      [
+       "CUSTOM_VERTEX_MAIN_END",
+       "#ifdef MYCO_L2D_NORMAL\n{\nvec2 mycoAx = (finalWorld * vec4(1.0, 0.0, 0.0, 0.0)).xy;\nvec2 mycoAy = (finalWorld * vec4(0.0, 1.0, 0.0, 0.0)).xy;\n#ifdef MYCO_L2D_TANGENT\nvec2 mycoTx = normalize((finalWorld * vec4(mycoTangent, 0.0, 0.0)).xy + vec2(0.00000001, 0.0));\nfloat mycoH = sign(mycoAx.x * mycoAy.y - mycoAx.y * mycoAy.x);\nvMycoL2DFrame = vec4(mycoTx, vec2(-mycoTx.y, mycoTx.x) * mycoH);\n#else\nvMycoL2DFrame = vec4(normalize(mycoAx + vec2(0.00000001, 0.0)), normalize(mycoAy + vec2(0.0, 0.00000001)));\n#endif\n}\n#endif"
+      ]
+     ]
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_L2D_CUSTOM\nfn mycoL2DLightColor(frag: vec2f) -> vec3f {\n#ifdef MYCO_L2D\n  let uv = frag * uniforms.mycoL2DScreen.xy;\n  var l = vec3f(0.0);\n#if MYCO_L2D_STYLES > 0\n  l = l + textureSampleLevel(mycoL2DFlat0, mycoL2DFlat0Sampler, uv, 0.0).rgb;\n#ifdef MYCO_L2D_DIR\n  l = l + textureSampleLevel(mycoL2DDirColor0, mycoL2DDirColor0Sampler, uv, 0.0).rgb;\n#endif\n#endif\n#if MYCO_L2D_STYLES > 1\n  l = l + textureSampleLevel(mycoL2DFlat1, mycoL2DFlat1Sampler, uv, 0.0).rgb;\n#ifdef MYCO_L2D_DIR\n  l = l + textureSampleLevel(mycoL2DDirColor1, mycoL2DDirColor1Sampler, uv, 0.0).rgb;\n#endif\n#endif\n#if MYCO_L2D_STYLES > 2\n  l = l + textureSampleLevel(mycoL2DFlat2, mycoL2DFlat2Sampler, uv, 0.0).rgb;\n#ifdef MYCO_L2D_DIR\n  l = l + textureSampleLevel(mycoL2DDirColor2, mycoL2DDirColor2Sampler, uv, 0.0).rgb;\n#endif\n#endif\n#if MYCO_L2D_STYLES > 3\n  l = l + textureSampleLevel(mycoL2DFlat3, mycoL2DFlat3Sampler, uv, 0.0).rgb;\n#ifdef MYCO_L2D_DIR\n  l = l + textureSampleLevel(mycoL2DDirColor3, mycoL2DDirColor3Sampler, uv, 0.0).rgb;\n#endif\n#endif\n  return l * uniforms.mycoL2DScreen.w;\n#else\n  return vec3f(1.0);\n#endif\n}\nfn mycoL2DLightDirection(frag: vec2f) -> vec3f {\n#if defined(MYCO_L2D) && defined(MYCO_L2D_DIR)\n  let uv = frag * uniforms.mycoL2DScreen.xy;\n  var d = vec3f(0.0);\n#if MYCO_L2D_STYLES > 0\n  d = d + textureSampleLevel(mycoL2DDirVec0, mycoL2DDirVec0Sampler, uv, 0.0).xyz;\n#endif\n#if MYCO_L2D_STYLES > 1\n  d = d + textureSampleLevel(mycoL2DDirVec1, mycoL2DDirVec1Sampler, uv, 0.0).xyz;\n#endif\n#if MYCO_L2D_STYLES > 2\n  d = d + textureSampleLevel(mycoL2DDirVec2, mycoL2DDirVec2Sampler, uv, 0.0).xyz;\n#endif\n#if MYCO_L2D_STYLES > 3\n  d = d + textureSampleLevel(mycoL2DDirVec3, mycoL2DDirVec3Sampler, uv, 0.0).xyz;\n#endif\n  if (length(d) > 0.00001) { return normalize(d); }\n#endif\n  return vec3f(0.0, 0.0, 1.0);\n}\n#endif\n#ifdef MYCO_L2D\n#if MYCO_L2D_STYLES > 0\nvar mycoL2DFlat0Sampler: sampler;\nvar mycoL2DFlat0: texture_2d<f32>;\n#ifdef MYCO_L2D_DIR\nvar mycoL2DDirColor0Sampler: sampler;\nvar mycoL2DDirColor0: texture_2d<f32>;\nvar mycoL2DDirVec0Sampler: sampler;\nvar mycoL2DDirVec0: texture_2d<f32>;\n#endif\n#endif\n#if MYCO_L2D_STYLES > 1\nvar mycoL2DFlat1Sampler: sampler;\nvar mycoL2DFlat1: texture_2d<f32>;\n#ifdef MYCO_L2D_DIR\nvar mycoL2DDirColor1Sampler: sampler;\nvar mycoL2DDirColor1: texture_2d<f32>;\nvar mycoL2DDirVec1Sampler: sampler;\nvar mycoL2DDirVec1: texture_2d<f32>;\n#endif\n#endif\n#if MYCO_L2D_STYLES > 2\nvar mycoL2DFlat2Sampler: sampler;\nvar mycoL2DFlat2: texture_2d<f32>;\n#ifdef MYCO_L2D_DIR\nvar mycoL2DDirColor2Sampler: sampler;\nvar mycoL2DDirColor2: texture_2d<f32>;\nvar mycoL2DDirVec2Sampler: sampler;\nvar mycoL2DDirVec2: texture_2d<f32>;\n#endif\n#endif\n#if MYCO_L2D_STYLES > 3\nvar mycoL2DFlat3Sampler: sampler;\nvar mycoL2DFlat3: texture_2d<f32>;\n#ifdef MYCO_L2D_DIR\nvar mycoL2DDirColor3Sampler: sampler;\nvar mycoL2DDirColor3: texture_2d<f32>;\nvar mycoL2DDirVec3Sampler: sampler;\nvar mycoL2DDirVec3: texture_2d<f32>;\n#endif\n#endif\n#ifdef MYCO_L2D_NORMAL\n#ifdef MYCO_L2D_NORMAL_TEX\nvar mycoL2DNormalSampler: sampler;\nvar mycoL2DNormal: texture_2d<f32>;\n#endif\nvarying vMycoL2DFrame: vec4f;\n#endif\n#ifdef MYCO_L2D_MASK\nvar mycoL2DMaskSampler: sampler;\nvar mycoL2DMask: texture_2d<f32>;\n#endif\n\nfn myco2DPointAtten(local: vec2f, shape: vec4f, fexp: f32) -> f32 {\n  var outer: f32 = max(shape.y, 0.000001);\n  var inner: f32 = min(max(shape.x, 0.0), outer);\n  var d: f32 = length(local);\n  if (d >= outer) {\n    return 0.0;\n  }\n  var radial: f32 = 1.0;\n  if (d > inner) {\n    radial = pow(clamp(1.0 - (d - inner) / max(outer - inner, 0.000001), 0.0, 1.0), fexp);\n  }\n  if (shape.w >= 180.0) {\n    return radial;\n  }\n  var c: f32 = 1.0;\n  if (d > 0.000000001) {\n    c = clamp(local.y / d, -1.0, 1.0);\n  }\n  var a: f32 = acos(c) * 57.29577951308232;\n  if (a >= shape.w) {\n    return 0.0;\n  }\n  var cone: f32 = 1.0;\n  if (a > shape.z) {\n    var t: f32 = 1.0 - (a - shape.z) / max(shape.w - shape.z, 0.000001);\n    cone = t * t * (3.0 - 2.0 * t);\n  }\n  return radial * cone;\n}\n\nfn myco2DLightDir(lightPos: vec2f, height: f32, world: vec2f) -> vec3f {\n  return normalize(vec3f(lightPos.x - world.x, lightPos.y - world.y, max(height, 0.0001)));\n}\n\nfn myco2DMask(mask: vec4f, channel: f32) -> f32 {\n  if (channel < -0.5) {\n    return 1.0;\n  }\n  if (channel < 0.5) {\n    return mask.x;\n  }\n  if (channel < 1.5) {\n    return mask.y;\n  }\n  if (channel < 2.5) {\n    return mask.z;\n  }\n  return mask.w;\n}\n\nfn myco2DDirectional(color: vec3f, dirSum: vec3f, n: vec3f) -> vec3f {\n  var l: f32 = length(dirSum);\n  if (l < 0.00001) {\n    return vec3f(0.0, 0.0, 0.0);\n  }\n  return color * max(dot(n, dirSum * (1.0 / l)), 0.0);\n}\n\nfn myco2DCompose(base: vec3f, mul: vec3f, add: vec3f) -> vec3f {\n  return base * mul + add;\n}\n\n#if MYCO_L2D_ACC > 0\n\nvar l2dShadow0Sampler: sampler;\nvar l2dShadow0: texture_2d<f32>;\nvar l2dShadow1Sampler: sampler;\nvar l2dShadow1: texture_2d<f32>;\nvar l2dShadow2Sampler: sampler;\nvar l2dShadow2: texture_2d<f32>;\nvar l2dShadow3Sampler: sampler;\nvar l2dShadow3: texture_2d<f32>;\n\nfn myco2DShadowTap(uv: vec2f, tex: f32, mask: vec4f) -> f32 {\n  var s: vec4f = vec4f(0.0, 0.0, 0.0, 0.0);\n  if (tex < 0.5) {\n    s = textureSampleLevel(l2dShadow0, l2dShadow0Sampler, uv, 0.0);\n  } else {\n    if (tex < 1.5) {\n      s = textureSampleLevel(l2dShadow1, l2dShadow1Sampler, uv, 0.0);\n    } else {\n      if (tex < 2.5) {\n        s = textureSampleLevel(l2dShadow2, l2dShadow2Sampler, uv, 0.0);\n      } else {\n        s = textureSampleLevel(l2dShadow3, l2dShadow3Sampler, uv, 0.0);\n      }\n    }\n  }\n  return dot(s, mask);\n}\n\nfn myco2DShadow(uv: vec2f, slot: f32, texel: vec2f, soft: f32) -> f32 {\n  if (slot < -0.5) {\n    return 0.0;\n  }\n  var tex: f32 = floor(slot / 4.0 + 0.001);\n  var c: f32 = slot - tex * 4.0;\n  var mask: vec4f = vec4f(select(0.0, 1.0, c < 0.5), select(0.0, 1.0, c > 0.5 && c < 1.5), select(0.0, 1.0, c > 1.5 && c < 2.5), select(0.0, 1.0, c > 2.5));\n  var s: f32 = myco2DShadowTap(uv, tex, mask);\n  if (soft > 0.001) {\n    var o: vec2f = texel * (soft * 6.0);\n    s = s * 0.2 + 0.2 * (myco2DShadowTap(uv + vec2f(o.x, 0.0), tex, mask) + myco2DShadowTap(uv - vec2f(o.x, 0.0), tex, mask) + myco2DShadowTap(uv + vec2f(0.0, o.y), tex, mask) + myco2DShadowTap(uv - vec2f(0.0, o.y), tex, mask));\n  }\n  return s;\n}\n\n#endif\n#endif"
+      ],
+      [
+       "CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION",
+       "#ifdef MYCO_L2D\n#ifndef MYCO_L2D_CUSTOM\n{\nvar mycoUv: vec2f = fragmentInputs.position.xy * uniforms.mycoL2DScreen.xy;\nvar mycoN: vec3f = vec3f(0.0, 0.0, 1.0);\n#ifdef MYCO_L2D_GRAPH_NORMAL\n{\nvar mycoNt: vec3f = mycoSpriteN;\nmycoN = normalize(vec3f(fragmentInputs.vMycoL2DFrame.xy * mycoNt.x + fragmentInputs.vMycoL2DFrame.zw * mycoNt.y, mycoNt.z));\n}\n#endif\n#if defined(MYCO_L2D_NORMAL_TEX) && defined(MAINUV1)\n{\nvar mycoNt: vec3f = textureSample(mycoL2DNormal, mycoL2DNormalSampler, fragmentInputs.vMainUV1).xyz * 2.0 - 1.0;\nmycoN = normalize(vec3f(fragmentInputs.vMycoL2DFrame.xy * mycoNt.x + fragmentInputs.vMycoL2DFrame.zw * (mycoNt.y * uniforms.mycoL2DScreen.z), mycoNt.z));\n}\n#endif\nvar mycoMask: vec4f = vec4f(1.0);\n#if defined(MYCO_L2D_MASK) && defined(MAINUV1)\nmycoMask = textureSample(mycoL2DMask, mycoL2DMaskSampler, fragmentInputs.vMainUV1);\n#endif\n#ifdef MYCO_L2D_GRAPH_MASK\nmycoMask = mycoSpriteMask;\n#endif\nvar mycoMul: vec3f = vec3f(0.0);\nvar mycoAdd: vec3f = vec3f(0.0);\n#if MYCO_L2D_STYLES > 0\n{\nvar mycoL: vec3f = textureSampleLevel(mycoL2DFlat0, mycoL2DFlat0Sampler, mycoUv, 0.0).rgb * uniforms.mycoL2DScreen.w;\n#ifdef MYCO_L2D_DIR\nmycoL = mycoL + myco2DDirectional(textureSampleLevel(mycoL2DDirColor0, mycoL2DDirColor0Sampler, mycoUv, 0.0).rgb * uniforms.mycoL2DScreen.w, textureSampleLevel(mycoL2DDirVec0, mycoL2DDirVec0Sampler, mycoUv, 0.0).xyz, mycoN);\n#endif\nvar mycoM: f32 = myco2DMask(mycoMask, uniforms.mycoL2DStyle0.x);\nmycoMul = mycoMul + mycoL * (mycoM * uniforms.mycoL2DStyle0.y);\nmycoAdd = mycoAdd + mycoL * (mycoM * uniforms.mycoL2DStyle0.z);\n}\n#endif\n#if MYCO_L2D_STYLES > 1\n{\nvar mycoL: vec3f = textureSampleLevel(mycoL2DFlat1, mycoL2DFlat1Sampler, mycoUv, 0.0).rgb * uniforms.mycoL2DScreen.w;\n#ifdef MYCO_L2D_DIR\nmycoL = mycoL + myco2DDirectional(textureSampleLevel(mycoL2DDirColor1, mycoL2DDirColor1Sampler, mycoUv, 0.0).rgb * uniforms.mycoL2DScreen.w, textureSampleLevel(mycoL2DDirVec1, mycoL2DDirVec1Sampler, mycoUv, 0.0).xyz, mycoN);\n#endif\nvar mycoM: f32 = myco2DMask(mycoMask, uniforms.mycoL2DStyle1.x);\nmycoMul = mycoMul + mycoL * (mycoM * uniforms.mycoL2DStyle1.y);\nmycoAdd = mycoAdd + mycoL * (mycoM * uniforms.mycoL2DStyle1.z);\n}\n#endif\n#if MYCO_L2D_STYLES > 2\n{\nvar mycoL: vec3f = textureSampleLevel(mycoL2DFlat2, mycoL2DFlat2Sampler, mycoUv, 0.0).rgb * uniforms.mycoL2DScreen.w;\n#ifdef MYCO_L2D_DIR\nmycoL = mycoL + myco2DDirectional(textureSampleLevel(mycoL2DDirColor2, mycoL2DDirColor2Sampler, mycoUv, 0.0).rgb * uniforms.mycoL2DScreen.w, textureSampleLevel(mycoL2DDirVec2, mycoL2DDirVec2Sampler, mycoUv, 0.0).xyz, mycoN);\n#endif\nvar mycoM: f32 = myco2DMask(mycoMask, uniforms.mycoL2DStyle2.x);\nmycoMul = mycoMul + mycoL * (mycoM * uniforms.mycoL2DStyle2.y);\nmycoAdd = mycoAdd + mycoL * (mycoM * uniforms.mycoL2DStyle2.z);\n}\n#endif\n#if MYCO_L2D_STYLES > 3\n{\nvar mycoL: vec3f = textureSampleLevel(mycoL2DFlat3, mycoL2DFlat3Sampler, mycoUv, 0.0).rgb * uniforms.mycoL2DScreen.w;\n#ifdef MYCO_L2D_DIR\nmycoL = mycoL + myco2DDirectional(textureSampleLevel(mycoL2DDirColor3, mycoL2DDirColor3Sampler, mycoUv, 0.0).rgb * uniforms.mycoL2DScreen.w, textureSampleLevel(mycoL2DDirVec3, mycoL2DDirVec3Sampler, mycoUv, 0.0).xyz, mycoN);\n#endif\nvar mycoM: f32 = myco2DMask(mycoMask, uniforms.mycoL2DStyle3.x);\nmycoMul = mycoMul + mycoL * (mycoM * uniforms.mycoL2DStyle3.y);\nmycoAdd = mycoAdd + mycoL * (mycoM * uniforms.mycoL2DStyle3.z);\n}\n#endif\n#if MYCO_L2D_ACC > 0\n{\nvar mycoA: vec4f = uniforms.mycoL2DAcc0_0;\nvar mycoB: vec4f = uniforms.mycoL2DAcc0_1;\nvar mycoC: vec4f = uniforms.mycoL2DAcc0_2;\nvar mycoD: vec2f = fragmentInputs.vPositionW.xy - mycoA.xy;\nvar mycoLocal: vec2f = vec2f(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nvar mycoK: f32 = myco2DPointAtten(mycoLocal, uniforms.mycoL2DAcc0_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, uniforms.mycoL2DShadowTexel.xy, mycoC.z)); }\nvar mycoLa: vec3f = uniforms.mycoL2DAcc0_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, fragmentInputs.vPositionW.xy)), 0.0));\nvar mycoMa: f32 = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * uniforms.mycoL2DAcc0_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * uniforms.mycoL2DAcc0_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 1\n{\nvar mycoA: vec4f = uniforms.mycoL2DAcc1_0;\nvar mycoB: vec4f = uniforms.mycoL2DAcc1_1;\nvar mycoC: vec4f = uniforms.mycoL2DAcc1_2;\nvar mycoD: vec2f = fragmentInputs.vPositionW.xy - mycoA.xy;\nvar mycoLocal: vec2f = vec2f(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nvar mycoK: f32 = myco2DPointAtten(mycoLocal, uniforms.mycoL2DAcc1_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, uniforms.mycoL2DShadowTexel.xy, mycoC.z)); }\nvar mycoLa: vec3f = uniforms.mycoL2DAcc1_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, fragmentInputs.vPositionW.xy)), 0.0));\nvar mycoMa: f32 = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * uniforms.mycoL2DAcc1_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * uniforms.mycoL2DAcc1_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 2\n{\nvar mycoA: vec4f = uniforms.mycoL2DAcc2_0;\nvar mycoB: vec4f = uniforms.mycoL2DAcc2_1;\nvar mycoC: vec4f = uniforms.mycoL2DAcc2_2;\nvar mycoD: vec2f = fragmentInputs.vPositionW.xy - mycoA.xy;\nvar mycoLocal: vec2f = vec2f(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nvar mycoK: f32 = myco2DPointAtten(mycoLocal, uniforms.mycoL2DAcc2_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, uniforms.mycoL2DShadowTexel.xy, mycoC.z)); }\nvar mycoLa: vec3f = uniforms.mycoL2DAcc2_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, fragmentInputs.vPositionW.xy)), 0.0));\nvar mycoMa: f32 = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * uniforms.mycoL2DAcc2_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * uniforms.mycoL2DAcc2_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 3\n{\nvar mycoA: vec4f = uniforms.mycoL2DAcc3_0;\nvar mycoB: vec4f = uniforms.mycoL2DAcc3_1;\nvar mycoC: vec4f = uniforms.mycoL2DAcc3_2;\nvar mycoD: vec2f = fragmentInputs.vPositionW.xy - mycoA.xy;\nvar mycoLocal: vec2f = vec2f(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nvar mycoK: f32 = myco2DPointAtten(mycoLocal, uniforms.mycoL2DAcc3_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, uniforms.mycoL2DShadowTexel.xy, mycoC.z)); }\nvar mycoLa: vec3f = uniforms.mycoL2DAcc3_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, fragmentInputs.vPositionW.xy)), 0.0));\nvar mycoMa: f32 = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * uniforms.mycoL2DAcc3_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * uniforms.mycoL2DAcc3_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 4\n{\nvar mycoA: vec4f = uniforms.mycoL2DAcc4_0;\nvar mycoB: vec4f = uniforms.mycoL2DAcc4_1;\nvar mycoC: vec4f = uniforms.mycoL2DAcc4_2;\nvar mycoD: vec2f = fragmentInputs.vPositionW.xy - mycoA.xy;\nvar mycoLocal: vec2f = vec2f(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nvar mycoK: f32 = myco2DPointAtten(mycoLocal, uniforms.mycoL2DAcc4_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, uniforms.mycoL2DShadowTexel.xy, mycoC.z)); }\nvar mycoLa: vec3f = uniforms.mycoL2DAcc4_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, fragmentInputs.vPositionW.xy)), 0.0));\nvar mycoMa: f32 = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * uniforms.mycoL2DAcc4_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * uniforms.mycoL2DAcc4_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 5\n{\nvar mycoA: vec4f = uniforms.mycoL2DAcc5_0;\nvar mycoB: vec4f = uniforms.mycoL2DAcc5_1;\nvar mycoC: vec4f = uniforms.mycoL2DAcc5_2;\nvar mycoD: vec2f = fragmentInputs.vPositionW.xy - mycoA.xy;\nvar mycoLocal: vec2f = vec2f(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nvar mycoK: f32 = myco2DPointAtten(mycoLocal, uniforms.mycoL2DAcc5_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, uniforms.mycoL2DShadowTexel.xy, mycoC.z)); }\nvar mycoLa: vec3f = uniforms.mycoL2DAcc5_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, fragmentInputs.vPositionW.xy)), 0.0));\nvar mycoMa: f32 = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * uniforms.mycoL2DAcc5_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * uniforms.mycoL2DAcc5_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 6\n{\nvar mycoA: vec4f = uniforms.mycoL2DAcc6_0;\nvar mycoB: vec4f = uniforms.mycoL2DAcc6_1;\nvar mycoC: vec4f = uniforms.mycoL2DAcc6_2;\nvar mycoD: vec2f = fragmentInputs.vPositionW.xy - mycoA.xy;\nvar mycoLocal: vec2f = vec2f(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nvar mycoK: f32 = myco2DPointAtten(mycoLocal, uniforms.mycoL2DAcc6_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, uniforms.mycoL2DShadowTexel.xy, mycoC.z)); }\nvar mycoLa: vec3f = uniforms.mycoL2DAcc6_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, fragmentInputs.vPositionW.xy)), 0.0));\nvar mycoMa: f32 = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * uniforms.mycoL2DAcc6_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * uniforms.mycoL2DAcc6_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 7\n{\nvar mycoA: vec4f = uniforms.mycoL2DAcc7_0;\nvar mycoB: vec4f = uniforms.mycoL2DAcc7_1;\nvar mycoC: vec4f = uniforms.mycoL2DAcc7_2;\nvar mycoD: vec2f = fragmentInputs.vPositionW.xy - mycoA.xy;\nvar mycoLocal: vec2f = vec2f(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nvar mycoK: f32 = myco2DPointAtten(mycoLocal, uniforms.mycoL2DAcc7_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, uniforms.mycoL2DShadowTexel.xy, mycoC.z)); }\nvar mycoLa: vec3f = uniforms.mycoL2DAcc7_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, fragmentInputs.vPositionW.xy)), 0.0));\nvar mycoMa: f32 = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * uniforms.mycoL2DAcc7_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * uniforms.mycoL2DAcc7_5.y);\n}\n#endif\nvar mycoBase: vec3f = finalAmbient + finalDiffuse;\nfinalAmbient = vec3f(0.0);\nfinalDiffuse = myco2DCompose(mycoBase, mycoMul, mycoAdd);\n}\n#endif\n#endif"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_L2D\n#if MYCO_L2D_STYLES > 0\nuniform sampler2D mycoL2DFlat0;\n#ifdef MYCO_L2D_DIR\nuniform sampler2D mycoL2DDirColor0;\nuniform sampler2D mycoL2DDirVec0;\n#endif\n#endif\n#if MYCO_L2D_STYLES > 1\nuniform sampler2D mycoL2DFlat1;\n#ifdef MYCO_L2D_DIR\nuniform sampler2D mycoL2DDirColor1;\nuniform sampler2D mycoL2DDirVec1;\n#endif\n#endif\n#if MYCO_L2D_STYLES > 2\nuniform sampler2D mycoL2DFlat2;\n#ifdef MYCO_L2D_DIR\nuniform sampler2D mycoL2DDirColor2;\nuniform sampler2D mycoL2DDirVec2;\n#endif\n#endif\n#if MYCO_L2D_STYLES > 3\nuniform sampler2D mycoL2DFlat3;\n#ifdef MYCO_L2D_DIR\nuniform sampler2D mycoL2DDirColor3;\nuniform sampler2D mycoL2DDirVec3;\n#endif\n#endif\n#ifdef MYCO_L2D_NORMAL\n#ifdef MYCO_L2D_NORMAL_TEX\nuniform sampler2D mycoL2DNormal;\n#endif\nvarying vec4 vMycoL2DFrame;\n#endif\n#ifdef MYCO_L2D_MASK\nuniform sampler2D mycoL2DMask;\n#endif\n\nfloat myco2DPointAtten(vec2 local, vec4 shape, float fexp) {\n  float outer = max(shape.y, 0.000001);\n  float inner = min(max(shape.x, 0.0), outer);\n  float d = length(local);\n  if (d >= outer) {\n    return 0.0;\n  }\n  float radial = 1.0;\n  if (d > inner) {\n    radial = pow(clamp(1.0 - (d - inner) / max(outer - inner, 0.000001), 0.0, 1.0), fexp);\n  }\n  if (shape.w >= 180.0) {\n    return radial;\n  }\n  float c = 1.0;\n  if (d > 0.000000001) {\n    c = clamp(local.y / d, -1.0, 1.0);\n  }\n  float a = acos(c) * 57.29577951308232;\n  if (a >= shape.w) {\n    return 0.0;\n  }\n  float cone = 1.0;\n  if (a > shape.z) {\n    float t = 1.0 - (a - shape.z) / max(shape.w - shape.z, 0.000001);\n    cone = t * t * (3.0 - 2.0 * t);\n  }\n  return radial * cone;\n}\n\nvec3 myco2DLightDir(vec2 lightPos, float height, vec2 world) {\n  return normalize(vec3(lightPos.x - world.x, lightPos.y - world.y, max(height, 0.0001)));\n}\n\nfloat myco2DMask(vec4 mask, float channel) {\n  if (channel < -0.5) {\n    return 1.0;\n  }\n  if (channel < 0.5) {\n    return mask.x;\n  }\n  if (channel < 1.5) {\n    return mask.y;\n  }\n  if (channel < 2.5) {\n    return mask.z;\n  }\n  return mask.w;\n}\n\nvec3 myco2DDirectional(vec3 color, vec3 dirSum, vec3 n) {\n  float l = length(dirSum);\n  if (l < 0.00001) {\n    return vec3(0.0, 0.0, 0.0);\n  }\n  return color * max(dot(n, dirSum * (1.0 / l)), 0.0);\n}\n\nvec3 myco2DCompose(vec3 base, vec3 mul, vec3 add) {\n  return base * mul + add;\n}\n\n#if MYCO_L2D_ACC > 0\n\nuniform sampler2D l2dShadow0;\nuniform sampler2D l2dShadow1;\nuniform sampler2D l2dShadow2;\nuniform sampler2D l2dShadow3;\n\nfloat myco2DShadowTap(vec2 uv, float tex, vec4 mask) {\n  vec4 s = vec4(0.0, 0.0, 0.0, 0.0);\n  if (tex < 0.5) {\n    s = textureLod(l2dShadow0, uv, 0.0);\n  } else {\n    if (tex < 1.5) {\n      s = textureLod(l2dShadow1, uv, 0.0);\n    } else {\n      if (tex < 2.5) {\n        s = textureLod(l2dShadow2, uv, 0.0);\n      } else {\n        s = textureLod(l2dShadow3, uv, 0.0);\n      }\n    }\n  }\n  return dot(s, mask);\n}\n\nfloat myco2DShadow(vec2 uv, float slot, vec2 texel, float soft) {\n  if (slot < -0.5) {\n    return 0.0;\n  }\n  float tex = floor(slot / 4.0 + 0.001);\n  float c = slot - tex * 4.0;\n  vec4 mask = vec4(((c < 0.5) ? (1.0) : (0.0)), ((c > 0.5 && c < 1.5) ? (1.0) : (0.0)), ((c > 1.5 && c < 2.5) ? (1.0) : (0.0)), ((c > 2.5) ? (1.0) : (0.0)));\n  float s = myco2DShadowTap(uv, tex, mask);\n  if (soft > 0.001) {\n    vec2 o = texel * (soft * 6.0);\n    s = s * 0.2 + 0.2 * (myco2DShadowTap(uv + vec2(o.x, 0.0), tex, mask) + myco2DShadowTap(uv - vec2(o.x, 0.0), tex, mask) + myco2DShadowTap(uv + vec2(0.0, o.y), tex, mask) + myco2DShadowTap(uv - vec2(0.0, o.y), tex, mask));\n  }\n  return s;\n}\n\n#endif\n#endif"
+      ],
+      [
+       "CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION",
+       "#ifdef MYCO_L2D\n#ifndef MYCO_L2D_CUSTOM\n{\nvec2 mycoUv = gl_FragCoord.xy * mycoL2DScreen.xy;\nvec3 mycoN = vec3(0.0, 0.0, 1.0);\n#ifdef MYCO_L2D_GRAPH_NORMAL\n{\nvec3 mycoNt = mycoSpriteN;\nmycoN = normalize(vec3(vMycoL2DFrame.xy * mycoNt.x + vMycoL2DFrame.zw * mycoNt.y, mycoNt.z));\n}\n#endif\n#if defined(MYCO_L2D_NORMAL_TEX) && defined(MAINUV1)\n{\nvec3 mycoNt = texture2D(mycoL2DNormal, vMainUV1).xyz * 2.0 - 1.0;\nmycoN = normalize(vec3(vMycoL2DFrame.xy * mycoNt.x + vMycoL2DFrame.zw * (mycoNt.y * mycoL2DScreen.z), mycoNt.z));\n}\n#endif\nvec4 mycoMask = vec4(1.0);\n#if defined(MYCO_L2D_MASK) && defined(MAINUV1)\nmycoMask = texture2D(mycoL2DMask, vMainUV1);\n#endif\n#ifdef MYCO_L2D_GRAPH_MASK\nmycoMask = mycoSpriteMask;\n#endif\nvec3 mycoMul = vec3(0.0);\nvec3 mycoAdd = vec3(0.0);\n#if MYCO_L2D_STYLES > 0\n{\nvec3 mycoL = textureLod(mycoL2DFlat0, mycoUv, 0.0).rgb * mycoL2DScreen.w;\n#ifdef MYCO_L2D_DIR\nmycoL = mycoL + myco2DDirectional(textureLod(mycoL2DDirColor0, mycoUv, 0.0).rgb * mycoL2DScreen.w, textureLod(mycoL2DDirVec0, mycoUv, 0.0).xyz, mycoN);\n#endif\nfloat mycoM = myco2DMask(mycoMask, mycoL2DStyle0.x);\nmycoMul = mycoMul + mycoL * (mycoM * mycoL2DStyle0.y);\nmycoAdd = mycoAdd + mycoL * (mycoM * mycoL2DStyle0.z);\n}\n#endif\n#if MYCO_L2D_STYLES > 1\n{\nvec3 mycoL = textureLod(mycoL2DFlat1, mycoUv, 0.0).rgb * mycoL2DScreen.w;\n#ifdef MYCO_L2D_DIR\nmycoL = mycoL + myco2DDirectional(textureLod(mycoL2DDirColor1, mycoUv, 0.0).rgb * mycoL2DScreen.w, textureLod(mycoL2DDirVec1, mycoUv, 0.0).xyz, mycoN);\n#endif\nfloat mycoM = myco2DMask(mycoMask, mycoL2DStyle1.x);\nmycoMul = mycoMul + mycoL * (mycoM * mycoL2DStyle1.y);\nmycoAdd = mycoAdd + mycoL * (mycoM * mycoL2DStyle1.z);\n}\n#endif\n#if MYCO_L2D_STYLES > 2\n{\nvec3 mycoL = textureLod(mycoL2DFlat2, mycoUv, 0.0).rgb * mycoL2DScreen.w;\n#ifdef MYCO_L2D_DIR\nmycoL = mycoL + myco2DDirectional(textureLod(mycoL2DDirColor2, mycoUv, 0.0).rgb * mycoL2DScreen.w, textureLod(mycoL2DDirVec2, mycoUv, 0.0).xyz, mycoN);\n#endif\nfloat mycoM = myco2DMask(mycoMask, mycoL2DStyle2.x);\nmycoMul = mycoMul + mycoL * (mycoM * mycoL2DStyle2.y);\nmycoAdd = mycoAdd + mycoL * (mycoM * mycoL2DStyle2.z);\n}\n#endif\n#if MYCO_L2D_STYLES > 3\n{\nvec3 mycoL = textureLod(mycoL2DFlat3, mycoUv, 0.0).rgb * mycoL2DScreen.w;\n#ifdef MYCO_L2D_DIR\nmycoL = mycoL + myco2DDirectional(textureLod(mycoL2DDirColor3, mycoUv, 0.0).rgb * mycoL2DScreen.w, textureLod(mycoL2DDirVec3, mycoUv, 0.0).xyz, mycoN);\n#endif\nfloat mycoM = myco2DMask(mycoMask, mycoL2DStyle3.x);\nmycoMul = mycoMul + mycoL * (mycoM * mycoL2DStyle3.y);\nmycoAdd = mycoAdd + mycoL * (mycoM * mycoL2DStyle3.z);\n}\n#endif\n#if MYCO_L2D_ACC > 0\n{\nvec4 mycoA = mycoL2DAcc0_0;\nvec4 mycoB = mycoL2DAcc0_1;\nvec4 mycoC = mycoL2DAcc0_2;\nvec2 mycoD = vPositionW.xy - mycoA.xy;\nvec2 mycoLocal = vec2(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nfloat mycoK = myco2DPointAtten(mycoLocal, mycoL2DAcc0_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, mycoL2DShadowTexel.xy, mycoC.z)); }\nvec3 mycoLa = mycoL2DAcc0_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, vPositionW.xy)), 0.0));\nfloat mycoMa = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * mycoL2DAcc0_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * mycoL2DAcc0_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 1\n{\nvec4 mycoA = mycoL2DAcc1_0;\nvec4 mycoB = mycoL2DAcc1_1;\nvec4 mycoC = mycoL2DAcc1_2;\nvec2 mycoD = vPositionW.xy - mycoA.xy;\nvec2 mycoLocal = vec2(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nfloat mycoK = myco2DPointAtten(mycoLocal, mycoL2DAcc1_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, mycoL2DShadowTexel.xy, mycoC.z)); }\nvec3 mycoLa = mycoL2DAcc1_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, vPositionW.xy)), 0.0));\nfloat mycoMa = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * mycoL2DAcc1_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * mycoL2DAcc1_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 2\n{\nvec4 mycoA = mycoL2DAcc2_0;\nvec4 mycoB = mycoL2DAcc2_1;\nvec4 mycoC = mycoL2DAcc2_2;\nvec2 mycoD = vPositionW.xy - mycoA.xy;\nvec2 mycoLocal = vec2(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nfloat mycoK = myco2DPointAtten(mycoLocal, mycoL2DAcc2_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, mycoL2DShadowTexel.xy, mycoC.z)); }\nvec3 mycoLa = mycoL2DAcc2_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, vPositionW.xy)), 0.0));\nfloat mycoMa = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * mycoL2DAcc2_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * mycoL2DAcc2_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 3\n{\nvec4 mycoA = mycoL2DAcc3_0;\nvec4 mycoB = mycoL2DAcc3_1;\nvec4 mycoC = mycoL2DAcc3_2;\nvec2 mycoD = vPositionW.xy - mycoA.xy;\nvec2 mycoLocal = vec2(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nfloat mycoK = myco2DPointAtten(mycoLocal, mycoL2DAcc3_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, mycoL2DShadowTexel.xy, mycoC.z)); }\nvec3 mycoLa = mycoL2DAcc3_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, vPositionW.xy)), 0.0));\nfloat mycoMa = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * mycoL2DAcc3_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * mycoL2DAcc3_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 4\n{\nvec4 mycoA = mycoL2DAcc4_0;\nvec4 mycoB = mycoL2DAcc4_1;\nvec4 mycoC = mycoL2DAcc4_2;\nvec2 mycoD = vPositionW.xy - mycoA.xy;\nvec2 mycoLocal = vec2(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nfloat mycoK = myco2DPointAtten(mycoLocal, mycoL2DAcc4_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, mycoL2DShadowTexel.xy, mycoC.z)); }\nvec3 mycoLa = mycoL2DAcc4_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, vPositionW.xy)), 0.0));\nfloat mycoMa = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * mycoL2DAcc4_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * mycoL2DAcc4_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 5\n{\nvec4 mycoA = mycoL2DAcc5_0;\nvec4 mycoB = mycoL2DAcc5_1;\nvec4 mycoC = mycoL2DAcc5_2;\nvec2 mycoD = vPositionW.xy - mycoA.xy;\nvec2 mycoLocal = vec2(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nfloat mycoK = myco2DPointAtten(mycoLocal, mycoL2DAcc5_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, mycoL2DShadowTexel.xy, mycoC.z)); }\nvec3 mycoLa = mycoL2DAcc5_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, vPositionW.xy)), 0.0));\nfloat mycoMa = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * mycoL2DAcc5_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * mycoL2DAcc5_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 6\n{\nvec4 mycoA = mycoL2DAcc6_0;\nvec4 mycoB = mycoL2DAcc6_1;\nvec4 mycoC = mycoL2DAcc6_2;\nvec2 mycoD = vPositionW.xy - mycoA.xy;\nvec2 mycoLocal = vec2(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nfloat mycoK = myco2DPointAtten(mycoLocal, mycoL2DAcc6_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, mycoL2DShadowTexel.xy, mycoC.z)); }\nvec3 mycoLa = mycoL2DAcc6_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, vPositionW.xy)), 0.0));\nfloat mycoMa = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * mycoL2DAcc6_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * mycoL2DAcc6_5.y);\n}\n#endif\n#if MYCO_L2D_ACC > 7\n{\nvec4 mycoA = mycoL2DAcc7_0;\nvec4 mycoB = mycoL2DAcc7_1;\nvec4 mycoC = mycoL2DAcc7_2;\nvec2 mycoD = vPositionW.xy - mycoA.xy;\nvec2 mycoLocal = vec2(mycoB.x * mycoD.x + mycoB.z * mycoD.y, mycoB.y * mycoD.x + mycoB.w * mycoD.y);\nfloat mycoK = myco2DPointAtten(mycoLocal, mycoL2DAcc7_3, mycoC.x);\nif (mycoA.w > -0.5) { mycoK = mycoK * (1.0 - mycoC.y * myco2DShadow(mycoUv, mycoA.w, mycoL2DShadowTexel.xy, mycoC.z)); }\nvec3 mycoLa = mycoL2DAcc7_4.rgb * (max(mycoK, 0.0) * max(dot(mycoN, myco2DLightDir(mycoA.xy, mycoA.z, vPositionW.xy)), 0.0));\nfloat mycoMa = myco2DMask(mycoMask, mycoC.w);\nmycoMul = mycoMul + mycoLa * (mycoMa * mycoL2DAcc7_5.x);\nmycoAdd = mycoAdd + mycoLa * (mycoMa * mycoL2DAcc7_5.y);\n}\n#endif\nvec3 mycoBase = finalAmbient + finalDiffuse;\nfinalAmbient = vec3(0.0);\nfinalDiffuse = myco2DCompose(mycoBase, mycoMul, mycoAdd);\n}\n#endif\n#endif"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": [
+      {
+       "name": "mycoL2DScreen",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DStyle0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DStyle1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DStyle2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DStyle3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DShadowTexel",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_5",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    },
+    "glsl": {
+     "ubo": [
+      {
+       "name": "mycoL2DScreen",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DStyle0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DStyle1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DStyle2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DStyle3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DShadowTexel",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc0_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc1_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc2_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc3_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc4_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc5_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc6_5",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_3",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_4",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoL2DAcc7_5",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    }
+   },
+   "samplers": [
+    "mycoL2DFlat0",
+    "mycoL2DDirColor0",
+    "mycoL2DDirVec0",
+    "mycoL2DFlat1",
+    "mycoL2DDirColor1",
+    "mycoL2DDirVec1",
+    "mycoL2DFlat2",
+    "mycoL2DDirColor2",
+    "mycoL2DDirVec2",
+    "mycoL2DFlat3",
+    "mycoL2DDirColor3",
+    "mycoL2DDirVec3",
+    "mycoL2DNormal",
+    "mycoL2DMask",
+    "l2dShadow0",
+    "l2dShadow1",
+    "l2dShadow2",
+    "l2dShadow3"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "1e616d9f1587c1dd34f325aad910a6d5daabd56e8fc172312c03fb80e18f220b",
+     "length": 107739
+    },
+    "fragment": {
+     "sha256": "52f246631833187ed5eafbff850a8ac746df62e7979a8f68101bb66182c01eae",
+     "length": 363031
+    },
+    "defines": {
+     "sha256": "f966753d5cbc037f5c34c4de35f39969b2a47fd417e616f203c7051a166c4f4a",
+     "length": 2731
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "607d10383b3c9a82195f6db4b59dca576d51879a471eaf7ac1a6a34abba57bdc",
+     "length": 71317
+    },
+    "fragment": {
+     "sha256": "8c71cf0f90755dba24c9c82266b5f5a47dc0ca7a7ec6d5448cf0433d62f9cfcf",
+     "length": 312407
+    },
+    "defines": {
+     "sha256": "f966753d5cbc037f5c34c4de35f39969b2a47fd417e616f203c7051a166c4f4a",
+     "length": 2731
+    }
+   }
+  }
+ },
+ "MycoLodFade": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "\n#ifdef MYCO_LOD_FADE\nattribute mycoLodFade: f32;\nvarying vMycoLodFade: f32;\n#endif\n"
+      ],
+      [
+       "CUSTOM_VERTEX_MAIN_END",
+       "\n#ifdef MYCO_LOD_FADE\nvertexOutputs.vMycoLodFade = vertexInputs.mycoLodFade;\n#endif\n"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_VERTEX_DEFINITIONS",
+       "\n#ifdef MYCO_LOD_FADE\nattribute float mycoLodFade;\nvarying float vMycoLodFade;\n#endif\n"
+      ],
+      [
+       "CUSTOM_VERTEX_MAIN_END",
+       "\n#ifdef MYCO_LOD_FADE\nvMycoLodFade = mycoLodFade;\n#endif\n"
+      ]
+     ]
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "\n#ifdef MYCO_LOD_FADE\nvarying vMycoLodFade: f32;\nfn mycoBayer2(p: vec2f) -> f32 { return (2.0 * p.y + p.x + 1.0) % 4.0; }\nfn mycoBayer4(p: vec2f) -> f32 { return 4.0 * mycoBayer2(p % 2.0) + mycoBayer2(floor(0.5 * (p % 4.0))); }\n#endif\n"
+      ],
+      [
+       "CUSTOM_FRAGMENT_MAIN_BEGIN",
+       "\n#ifdef MYCO_LOD_FADE\n{\n  let mycoF = fragmentInputs.vMycoLodFade;\n  let mycoT = floor(abs(mycoF) * 16.0 + 0.5);\n  let mycoRank = mycoBayer4(floor(fragmentInputs.position.xy));\n  // Each comparison in parentheses: unwrapped, \"mycoRank < mycoT, mycoRank >=\" parses as a template list.\n  if (select((mycoRank < mycoT), (mycoRank >= mycoT), mycoF < 0.0)) { discard; }\n}\n#endif\n"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "\n#ifdef MYCO_LOD_FADE\nvarying float vMycoLodFade;\n// Babylon's 4x4 Bayer rank (Shaders/ShadersInclude/bayerDitherFunctions), inlined: an include directive in plugin-injected code\n// isn't expanded, so the compiler saw the directive and the effect failed to build. Prefixed to stay clear of Babylon's.\nfloat mycoBayer2(vec2 p) { return mod(2.0 * p.y + p.x + 1.0, 4.0); }\nfloat mycoBayer4(vec2 p) { return 4.0 * mycoBayer2(mod(p, 2.0)) + mycoBayer2(floor(0.5 * mod(p, 4.0))); }\n#endif\n"
+      ],
+      [
+       "CUSTOM_FRAGMENT_MAIN_BEGIN",
+       "\n#ifdef MYCO_LOD_FADE\n{\n  float mycoT = floor(abs(vMycoLodFade) * 16.0 + 0.5);\n  float mycoRank = mycoBayer4(floor(gl_FragCoord.xy));\n  if (vMycoLodFade < 0.0 ? mycoRank >= mycoT : mycoRank < mycoT) { discard; }\n}\n#endif\n"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {},
+    "glsl": {}
+   },
+   "samplers": []
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "61af85a9af429f32b175e300354048cb956d6c4962a14340924c22b29048111a",
+     "length": 105599
+    },
+    "fragment": {
+     "sha256": "a85603bd495a0ed897cfdad000c1c4f8937fb7819a80e6279aea66facb3a8ed7",
+     "length": 345227
+    },
+    "defines": {
+     "sha256": "ad707a9131648887f08aff1315e0d252acb1f5e9768ce1f3c7dda95bd130f0aa",
+     "length": 2682
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "7846b81df5a8ef47013a6f8ab11d089d15abcef3dc22ce888a98822cf31e4f91",
+     "length": 70826
+    },
+    "fragment": {
+     "sha256": "843a66e93c040b2f2b85ffb83fefc4a0e8fb42d43236ee41c8be432564e39e60",
+     "length": 301030
+    },
+    "defines": {
+     "sha256": "ad707a9131648887f08aff1315e0d252acb1f5e9768ce1f3c7dda95bd130f0aa",
+     "length": 2682
+    }
+   }
+  }
+ },
+ "MycoManyLights": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#if defined(MYCO_MANY_LIGHTS) || defined(MYCO_MANY_LIGHTS_RATIO)\nvar mycoManyLightsDiffuseSampler: sampler;\nvar mycoManyLightsDiffuse: texture_2d<f32>;\n#endif\n#ifdef MYCO_MANY_LIGHTS\nvar mycoManyLightsSpecularSampler: sampler;\nvar mycoManyLightsSpecular: texture_2d<f32>;\n#endif\n#ifdef MYCO_MANY_LIGHTS_FROXEL\n\nvar mycoManyFroxelsSampler: sampler;\nvar mycoManyFroxels: texture_2d<f32>;\nfn mycoManyFroxelPoint(p: vec3f, r0: vec4f, r1: vec4f, r2: vec4f, proj: vec4f, proj2: vec4f, info: vec4f) -> vec3f {\n  var v: vec3f = vec3f(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);\n  var w: f32 = proj2.z * v.z + proj2.w;\n  var x: f32 = (proj.x * v.x + proj.z * v.z + proj2.x) / w;\n  var y: f32 = (proj.y * v.y + proj.w * v.z + proj2.y) / w;\n  var s: f32 = max(info.y, 1e-4);\n  var e: f32 = max(info.z, s * 1.0001);\n  var scale: f32 = (exp2(info.x / 32.0) - 1.0) / (e - s);\n  return vec3f(x * 0.5 + 0.5, y * 0.5 + 0.5, 32.0 * log2(max(1.0 + scale * (v.z - s), 1e-6)));\n}\nfn mycoManyFroxelUv(uv: vec2f, k: f32, shape: vec4f, atlas: vec4f) -> vec2f {\n  var ty: f32 = floor((k + 0.5) / max(shape.w, 1.0));\n  var tx: f32 = k - ty * max(shape.w, 1.0);\n  var x: f32 = tx * shape.x + clamp(uv.x * shape.x, 0.5, shape.x - 0.5);\n  var y: f32 = ty * shape.y + clamp(uv.y * shape.y, 0.5, shape.y - 0.5);\n  return vec2f(x / max(atlas.x, 1.0), y / max(atlas.y, 1.0));\n}\nfn mycoManyFroxelRatio(p: vec3f, r0: vec4f, r1: vec4f, r2: vec4f, proj: vec4f, proj2: vec4f, info: vec4f, shape: vec4f, atlas: vec4f) -> f32 {\n  var f: vec3f = mycoManyFroxelPoint(p, r0, r1, r2, proj, proj2, info);\n  var last: f32 = max(shape.z - 1.0, 0.0);\n  var kc: f32 = clamp(f.z * shape.z / max(info.x, 1.0) - 0.5, 0.0, last);\n  var k0: f32 = floor(kc);\n  var a: f32 = textureSampleLevel(mycoManyFroxels, mycoManyFroxelsSampler, mycoManyFroxelUv(f.xy, k0, shape, atlas), 0.0).w;\n  var b: f32 = textureSampleLevel(mycoManyFroxels, mycoManyFroxelsSampler, mycoManyFroxelUv(f.xy, min(k0 + 1.0, last), shape, atlas), 0.0).w;\n  return mix(a, b, kc - k0);\n}\n\n#endif\n"
+      ],
+      [
+       "CUSTOM_FRAGMENT_BEFORE_LIGHTS",
+       "#ifdef MYCO_MANY_LIGHTS_RATIO\nlet mycoManyRatio = textureLoad(mycoManyLightsDiffuse, vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), vec2f(textureDimensions(mycoManyLightsDiffuse)) - 1.0)), 0).a;\n#endif\n#ifdef MYCO_MANY_LIGHTS_FROXEL\nlet mycoManyRatio = mycoManyFroxelRatio(fragmentInputs.vPositionW, uniforms.mycoManyFroxelView0, uniforms.mycoManyFroxelView1, uniforms.mycoManyFroxelView2, uniforms.mycoManyFroxelProj, uniforms.mycoManyFroxelProj2, uniforms.mycoManyFroxelInfo, uniforms.mycoManyFroxelLayout, uniforms.mycoManyFroxelAtlas);\n#endif\n"
+      ],
+      [
+       "!#if\\s+defined\\(SHADOWONLY\\)\\s*\\|\\|\\s*defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\)\\s*&&\\s*defined\\(LIGHTMAPNOSPECULAR\\1\\)",
+       "#if defined(SHADOWONLY) || defined(LIGHTMAP) && defined(LIGHTMAPEXCLUDED$1) && defined(LIGHTMAPNOSPECULAR$1) || defined(CLUSTLIGHT$1) && defined(MYCO_MANY_LIGHTS) || defined(AREALIGHT$1) && defined(MYCO_MANY_LIGHTS) && defined(MYCO_MANY_LIGHTS_AREAS) || defined(MYCO_MANY_LIGHTS) && defined(MYCO_ML_FED$1)"
+      ],
+      [
+       "!#ifndef\\s+SHADOWONLY(\\s*#ifdef\\s+CUSTOMUSERLIGHTING\\b[\\s\\S]*?#elif\\s+defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\))",
+       "#if defined(SHADOWONLY) || defined(CLUSTLIGHT$2) && defined(MYCO_MANY_LIGHTS) || defined(AREALIGHT$2) && defined(MYCO_MANY_LIGHTS) && defined(MYCO_MANY_LIGHTS_AREAS) || defined(MYCO_MANY_LIGHTS) && defined(MYCO_ML_FED$2)\n#else$1"
+      ],
+      [
+       "!aggShadow\\s*=\\s*aggShadow\\s*/\\s*numLights\\s*;",
+       "#ifdef MYCO_MANY_LIGHTS\n{\nlet mycoManyPixel = vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), vec2f(textureDimensions(mycoManyLightsDiffuse)) - 1.0));\ndiffuseBase += textureLoad(mycoManyLightsDiffuse, mycoManyPixel, 0).rgb;\n#ifdef SPECULARTERM\nspecularBase += textureLoad(mycoManyLightsSpecular, mycoManyPixel, 0).rgb;\n#endif\n}\n#endif\naggShadow=aggShadow/numLights;"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#if defined(MYCO_MANY_LIGHTS) || defined(MYCO_MANY_LIGHTS_RATIO)\nuniform sampler2D mycoManyLightsDiffuse;\n#endif\n#ifdef MYCO_MANY_LIGHTS\nuniform sampler2D mycoManyLightsSpecular;\n#endif\n#ifdef MYCO_MANY_LIGHTS_FROXEL\n\nuniform sampler2D mycoManyFroxels;\nvec3 mycoManyFroxelPoint(vec3 p, vec4 r0, vec4 r1, vec4 r2, vec4 proj, vec4 proj2, vec4 info) {\n  vec3 v = vec3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);\n  float w = proj2.z * v.z + proj2.w;\n  float x = (proj.x * v.x + proj.z * v.z + proj2.x) / w;\n  float y = (proj.y * v.y + proj.w * v.z + proj2.y) / w;\n  float s = max(info.y, 1e-4);\n  float e = max(info.z, s * 1.0001);\n  float scale = (exp2(info.x / 32.0) - 1.0) / (e - s);\n  return vec3(x * 0.5 + 0.5, y * 0.5 + 0.5, 32.0 * log2(max(1.0 + scale * (v.z - s), 1e-6)));\n}\nvec2 mycoManyFroxelUv(vec2 uv, float k, vec4 shape, vec4 atlas) {\n  float ty = floor((k + 0.5) / max(shape.w, 1.0));\n  float tx = k - ty * max(shape.w, 1.0);\n  float x = tx * shape.x + clamp(uv.x * shape.x, 0.5, shape.x - 0.5);\n  float y = ty * shape.y + clamp(uv.y * shape.y, 0.5, shape.y - 0.5);\n  return vec2(x / max(atlas.x, 1.0), y / max(atlas.y, 1.0));\n}\nfloat mycoManyFroxelRatio(vec3 p, vec4 r0, vec4 r1, vec4 r2, vec4 proj, vec4 proj2, vec4 info, vec4 shape, vec4 atlas) {\n  vec3 f = mycoManyFroxelPoint(p, r0, r1, r2, proj, proj2, info);\n  float last = max(shape.z - 1.0, 0.0);\n  float kc = clamp(f.z * shape.z / max(info.x, 1.0) - 0.5, 0.0, last);\n  float k0 = floor(kc);\n  float a = textureLod(mycoManyFroxels, mycoManyFroxelUv(f.xy, k0, shape, atlas), 0.0).w;\n  float b = textureLod(mycoManyFroxels, mycoManyFroxelUv(f.xy, min(k0 + 1.0, last), shape, atlas), 0.0).w;\n  return mix(a, b, kc - k0);\n}\n\n#endif\n"
+      ],
+      [
+       "CUSTOM_FRAGMENT_BEFORE_LIGHTS",
+       "#ifdef MYCO_MANY_LIGHTS_RATIO\nfloat mycoManyRatio = texelFetch(mycoManyLightsDiffuse, clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(mycoManyLightsDiffuse, 0) - 1), 0).a;\n#endif\n#ifdef MYCO_MANY_LIGHTS_FROXEL\nfloat mycoManyRatio = mycoManyFroxelRatio(vPositionW, mycoManyFroxelView0, mycoManyFroxelView1, mycoManyFroxelView2, mycoManyFroxelProj, mycoManyFroxelProj2, mycoManyFroxelInfo, mycoManyFroxelLayout, mycoManyFroxelAtlas);\n#endif\n"
+      ],
+      [
+       "!#if\\s+defined\\(SHADOWONLY\\)\\s*\\|\\|\\s*defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\)\\s*&&\\s*defined\\(LIGHTMAPNOSPECULAR\\1\\)",
+       "#if defined(SHADOWONLY) || defined(LIGHTMAP) && defined(LIGHTMAPEXCLUDED$1) && defined(LIGHTMAPNOSPECULAR$1) || defined(CLUSTLIGHT$1) && defined(MYCO_MANY_LIGHTS) || defined(AREALIGHT$1) && defined(MYCO_MANY_LIGHTS) && defined(MYCO_MANY_LIGHTS_AREAS) || defined(MYCO_MANY_LIGHTS) && defined(MYCO_ML_FED$1)"
+      ],
+      [
+       "!#ifndef\\s+SHADOWONLY(\\s*#ifdef\\s+CUSTOMUSERLIGHTING\\b[\\s\\S]*?#elif\\s+defined\\(LIGHTMAP\\)\\s*&&\\s*defined\\(LIGHTMAPEXCLUDED(\\d+)\\))",
+       "#if defined(SHADOWONLY) || defined(CLUSTLIGHT$2) && defined(MYCO_MANY_LIGHTS) || defined(AREALIGHT$2) && defined(MYCO_MANY_LIGHTS) && defined(MYCO_MANY_LIGHTS_AREAS) || defined(MYCO_MANY_LIGHTS) && defined(MYCO_ML_FED$2)\n#else$1"
+      ],
+      [
+       "!aggShadow\\s*=\\s*aggShadow\\s*/\\s*numLights\\s*;",
+       "#ifdef MYCO_MANY_LIGHTS\n{\nivec2 mycoManyPixel = clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(mycoManyLightsDiffuse, 0) - 1);\ndiffuseBase += texelFetch(mycoManyLightsDiffuse, mycoManyPixel, 0).rgb;\n#ifdef SPECULARTERM\nspecularBase += texelFetch(mycoManyLightsSpecular, mycoManyPixel, 0).rgb;\n#endif\n}\n#endif\naggShadow=aggShadow/numLights;"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": [
+      {
+       "name": "mycoManyFroxelView0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelView1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelView2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelProj",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelProj2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelInfo",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelLayout",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelAtlas",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    },
+    "glsl": {
+     "ubo": [
+      {
+       "name": "mycoManyFroxelView0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelView1",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelView2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelProj",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelProj2",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelInfo",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelLayout",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoManyFroxelAtlas",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    }
+   },
+   "samplers": [
+    "mycoManyLightsDiffuse",
+    "mycoManyLightsSpecular",
+    "mycoManyFroxels"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "dca0239e7add9df65867e2703cde113218eda2b20400a73bbf76fb2f4e398e39",
+     "length": 105712
+    },
+    "fragment": {
+     "sha256": "705edaeded3b09ed0a1a550de4a7d539b1423818b92807b181804383070ae5d7",
+     "length": 349437
+    },
+    "defines": {
+     "sha256": "7c5e8683265177b050505964d9503c68e334fdc5e8592fa5e5c5f948fa380eb1",
+     "length": 2682
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "d38c339fd54fec1a302c6af1e1fd44979799497345eb71d119a294237285cf58",
+     "length": 70677
+    },
+    "fragment": {
+     "sha256": "731aee0a6d2a9c3e5d723809adc1e723069c5c4a094beef501595d7c76635a51",
+     "length": 304412
+    },
+    "defines": {
+     "sha256": "7c5e8683265177b050505964d9503c68e334fdc5e8592fa5e5c5f948fa380eb1",
+     "length": 2682
+    }
+   }
+  }
+ },
+ "MycoMipBias": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "!\\b(?:TEXRD|textureSample)\\((albedoSampler|baseWeightSampler|baseDiffuseRoughnessSampler|opacitySampler|ambientSampler|bumpSampler|emissiveSampler|metallicReflectanceSampler|reflectanceSampler|reflectivitySampler|microSurfaceSampler|detailSampler|decalSampler|clearCoatSampler|clearCoatRoughnessSampler|clearCoatBumpSampler|clearCoatTintSampler|sheenSampler|sheenRoughnessSampler|anisotropySampler|iridescenceSampler|iridescenceThicknessSampler|thicknessSampler|refractionIntensitySampler|translucencyIntensitySampler|translucencyColorSampler|geometryNormalSampler|geometryCoatNormalSampler),(\\1Sampler),([^;()]+)\\)([^;\\n()]*;|)",
+       "textureSampleBias($1,$2,$3,uniforms.mycoMipBias)$4"
+      ]
+     ],
+     "glsl": [
+      [
+       "!\\b(?:TEXRD|texture2D)\\((albedoSampler|baseWeightSampler|baseDiffuseRoughnessSampler|opacitySampler|ambientSampler|bumpSampler|emissiveSampler|metallicReflectanceSampler|reflectanceSampler|reflectivitySampler|microSurfaceSampler|detailSampler|decalSampler|clearCoatSampler|clearCoatRoughnessSampler|clearCoatBumpSampler|clearCoatTintSampler|sheenSampler|sheenRoughnessSampler|anisotropySampler|iridescenceSampler|iridescenceThicknessSampler|thicknessSampler|refractionIntensitySampler|translucencyIntensitySampler|translucencyColorSampler|geometryNormalSampler|geometryCoatNormalSampler),([^;()]+)\\)([^;\\n()]*;|)",
+       "texture($1,$2,mycoMipBias)$3"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": [
+      {
+       "name": "mycoMipBias",
+       "size": 1,
+       "type": "float"
+      }
+     ]
+    },
+    "glsl": {
+     "ubo": [
+      {
+       "name": "mycoMipBias",
+       "size": 1,
+       "type": "float"
+      }
+     ]
+    }
+   },
+   "samplers": []
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "b931069240c9bed7ad2a3e8942c2230cc1067b8e056337c1e4d1e3f208f7bda7",
+     "length": 105451
+    },
+    "fragment": {
+     "sha256": "1fa29da17c51a1dba7314bf171b1b342eed0579250eab8c215977f7fce256173",
+     "length": 345652
+    },
+    "defines": {
+     "sha256": "68d4ba7d51a8cfc09efe13c7bd302f38afe8821134fb03f8778f6fd3e68a7ba1",
+     "length": 2704
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "d38c339fd54fec1a302c6af1e1fd44979799497345eb71d119a294237285cf58",
+     "length": 70677
+    },
+    "fragment": {
+     "sha256": "a30472d6971543c3a5021273f9314d1f64925f94b66d82b859878dbb141634b0",
+     "length": 300765
+    },
+    "defines": {
+     "sha256": "68d4ba7d51a8cfc09efe13c7bd302f38afe8821134fb03f8778f6fd3e68a7ba1",
+     "length": 2704
+    }
+   }
+  }
+ },
+ "MycoProbeBlend": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_PROBE_BLEND\nvar mycoBlendSamplerSampler: sampler;\nvar mycoBlendSampler: texture_cube<f32>;\n#endif\n"
+      ],
+      [
+       "!#define CUSTOM_REFLECTION\\s*#endif\\s*#endif",
+       "#define CUSTOM_REFLECTION\n#endif\n#endif\n\n#if defined(MYCO_PROBE_BLEND) && defined(REFLECTION) && defined(REFLECTIONMAP_3D) && !defined(MYCO_GI)\n{\n  var mycoCoords: vec3f;\n  if (uniforms.mycoBlendBoxSize.w > 0.5) {\n    mycoCoords = computeCubicLocalCoords(vec4f(fragmentInputs.vPositionW, 1.0), normalW, scene.vEyePosition.xyz, uniforms.reflectionMatrix, uniforms.mycoBlendBoxSize.xyz, uniforms.mycoBlendBoxPos.xyz);\n  } else {\n    mycoCoords = computeCubicCoords(vec4f(fragmentInputs.vPositionW, 1.0), normalW, scene.vEyePosition.xyz, uniforms.reflectionMatrix);\n  }\n#ifdef REFLECTIONMAP_OPPOSITEZ\n  mycoCoords.z *= -1.0;\n#endif\n  let mycoRadiance = sampleReflectionTexture(alphaG, uniforms.vReflectionMicrosurfaceInfos, uniforms.vReflectionInfos, uniforms.vReflectionColor\n#if defined(LODINREFLECTIONALPHA) && !defined(REFLECTIONMAP_SKYBOX)\n    , NdotVUnclamped\n#endif\n#ifdef LINEARSPECULARREFLECTION\n    , roughness\n#endif\n    , mycoBlendSampler, mycoBlendSamplerSampler, mycoCoords\n#ifndef LODBASEDMICROSFURACE\n    , reflectionLowSampler, reflectionLowSamplerSampler, reflectionHighSampler, reflectionHighSamplerSampler\n#endif\n#ifdef REALTIME_FILTERING\n    , uniforms.vReflectionFilteringInfo\n#endif\n  );\n  reflectionOut.environmentRadiance = mix(mycoRadiance * uniforms.mycoBlend.y, reflectionOut.environmentRadiance, uniforms.mycoBlend.x);\n}\n#endif\n"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_PROBE_BLEND\nuniform samplerCube mycoBlendSampler;\n#endif\n"
+      ],
+      [
+       "!#define CUSTOM_REFLECTION\\s*#endif\\s*#endif",
+       "#define CUSTOM_REFLECTION\n#endif\n#endif\n\n#if defined(MYCO_PROBE_BLEND) && defined(REFLECTION) && defined(REFLECTIONMAP_3D) && !defined(MYCO_GI)\n{\n  vec3 mycoCoords;\n  if (mycoBlendBoxSize.w > 0.5) {\n    mycoCoords = computeCubicLocalCoords(vec4(vPositionW, 1.0), normalW, vEyePosition.xyz, reflectionMatrix, mycoBlendBoxSize.xyz, mycoBlendBoxPos.xyz);\n  } else {\n    mycoCoords = computeCubicCoords(vec4(vPositionW, 1.0), normalW, vEyePosition.xyz, reflectionMatrix);\n  }\n#ifdef REFLECTIONMAP_OPPOSITEZ\n  mycoCoords.z *= -1.0;\n#endif\n  vec4 mycoRadiance = vec4(0.0);\n  sampleReflectionTexture(alphaG, vReflectionMicrosurfaceInfos, vReflectionInfos, vReflectionColor\n#if defined(LODINREFLECTIONALPHA) && !defined(REFLECTIONMAP_SKYBOX)\n    , NdotVUnclamped\n#endif\n#ifdef LINEARSPECULARREFLECTION\n    , roughness\n#endif\n    , mycoBlendSampler, mycoCoords\n#ifndef LODBASEDMICROSFURACE\n    , reflectionSamplerLow, reflectionSamplerHigh\n#endif\n#ifdef REALTIME_FILTERING\n    , vReflectionFilteringInfo\n#endif\n    , mycoRadiance\n  );\n  reflectionOut.environmentRadiance = mix(mycoRadiance * mycoBlend.y, reflectionOut.environmentRadiance, mycoBlend.x);\n}\n#endif\n"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": [
+      {
+       "name": "mycoBlend",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoBlendBoxSize",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoBlendBoxPos",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    },
+    "glsl": {
+     "ubo": [
+      {
+       "name": "mycoBlend",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoBlendBoxSize",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoBlendBoxPos",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    }
+   },
+   "samplers": [
+    "mycoBlendSampler"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "1331fe1f6f63efbd5bcb4a96ce2ff05da3bfc5ce66a37dea5f995b666e8d6bf9",
+     "length": 105516
+    },
+    "fragment": {
+     "sha256": "ac0e17ff57fa625919bcef1cfd2b2b29f28d248d3b4f9577eebd308805646a9c",
+     "length": 346132
+    },
+    "defines": {
+     "sha256": "82f7bdc461384897ad7b32dfb5802660b7765c02d567fe9caf85dea1858f74d0",
+     "length": 2682
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "d38c339fd54fec1a302c6af1e1fd44979799497345eb71d119a294237285cf58",
+     "length": 70677
+    },
+    "fragment": {
+     "sha256": "0b4d06c38c6521f3fcece1eb9bf464d362e77361fba5905bf054e9fc423366d9",
+     "length": 301508
+    },
+    "defines": {
+     "sha256": "82f7bdc461384897ad7b32dfb5802660b7765c02d567fe9caf85dea1858f74d0",
+     "length": 2682
+    }
+   }
+  }
+ },
+ "MycoProbeVolumes": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nvar mycoPV0Sampler: sampler;\nvar mycoPV0: texture_3d<f32>;\n#endif\n#if defined(MYCO_PV2) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nvar mycoPV1: texture_3d<f32>;\n#endif\n#if defined(MYCO_PV3) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nvar mycoPV2: texture_3d<f32>;\n#endif\n#if defined(MYCO_PV4) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nvar mycoPV3: texture_3d<f32>;\n#endif\n#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\n\nfn mycoPVSample(t: texture_3d<f32>, s: sampler, i: i32, p: vec3f, n: vec3f) -> vec4f {\n  let a = uniforms.mycoProbeVolumes[i * 3];\n  let b = uniforms.mycoProbeVolumes[i * 3 + 1];\n  let c = uniforms.mycoProbeVolumes[i * 3 + 2];\n  let d = min(p - a.xyz, a.xyz + b.xyz - p);\n  let edge = min(min(d.x, d.y), d.z);\n  let w = select(select(0.0, 1.0, edge >= 0.0), clamp(edge / max(a.w, 1e-4), 0.0, 1.0), a.w > 0.0);\n  let g = clamp((p + n * b.w - a.xyz) / b.xyz, vec3f(0.0), vec3f(1.0)) * (c.xyz - vec3f(1.0));\n  let uvw = (g + vec3f(0.5)) / vec3f(3.0 * c.x, c.y, c.z);\n  let third = 1.0 / 3.0;\n  let sh = vec4f(1.0, n);\n  let e = vec3f(\n    dot(textureSampleLevel(t, s, uvw, 0.0), sh),\n    dot(textureSampleLevel(t, s, uvw + vec3f(third, 0.0, 0.0), 0.0), sh),\n    dot(textureSampleLevel(t, s, uvw + vec3f(2.0 * third, 0.0, 0.0), 0.0), sh));\n  return vec4f(max(e, vec3f(0.0)) * c.w, w);\n}\nfn mycoProbeIrradiance(environment: vec3f, p: vec3f, n: vec3f) -> vec3f {\n  var sum = vec3f(0.0);\n  var left = 1.0;\n  var s: vec4f;\n#ifdef MYCO_PV1\n  s = mycoPVSample(mycoPV0, mycoPV0Sampler, 0, p, n);\n  sum += left * s.w * s.rgb;\n  left *= 1.0 - s.w;\n#endif\n#ifdef MYCO_PV2\n  s = mycoPVSample(mycoPV1, mycoPV0Sampler, 1, p, n);\n  sum += left * s.w * s.rgb;\n  left *= 1.0 - s.w;\n#endif\n#ifdef MYCO_PV3\n  s = mycoPVSample(mycoPV2, mycoPV0Sampler, 2, p, n);\n  sum += left * s.w * s.rgb;\n  left *= 1.0 - s.w;\n#endif\n#ifdef MYCO_PV4\n  s = mycoPVSample(mycoPV3, mycoPV0Sampler, 3, p, n);\n  sum += left * s.w * s.rgb;\n  left *= 1.0 - s.w;\n#endif\n  return sum + left * environment;\n}\n#endif\n#if defined(MYCO_PV_NORMALISE) && defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI) && defined(REFLECTION) && defined(REFLECTIONMAP_3D) && defined(USESPHERICALFROMREFLECTIONMAP) && !defined(REALTIME_FILTERING)\n\nfn mycoProbeNormalise(world: vec3f, cube: vec3f) -> f32 {\n  let w = vec3f(0.2126, 0.7152, 0.0722);\n  let c = dot(cube, w);\n  if (!(c > 0.0001)) { return 1.0; }\n  return clamp(dot(world, w) / c, 0.0, 2.0);\n}\n#endif\n"
+      ],
+      [
+       "!(?:)var\\s+finalIrradiance\\s*:\\s*vec3f\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;",
+       "var finalIrradiance: vec3f = reflectionOut.environmentIrradiance;\n#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, fragmentInputs.vPositionW, normalW);\n#endif\n#if defined(MYCO_PV_NORMALISE) && defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI) && defined(REFLECTION) && defined(REFLECTIONMAP_3D) && defined(USESPHERICALFROMREFLECTIONMAP) && !defined(REALTIME_FILTERING)\n{\n  let mycoR = reflect(-viewDirectionW, normalW);\n  var mycoCubeDir = (uniforms.reflectionMatrix * vec4f(mycoR, 0.0)).xyz;\n#ifdef REFLECTIONMAP_OPPOSITEZ\n  mycoCubeDir.z *= -1.0;\n#endif\n#ifdef INVERTCUBICMAP\n  mycoCubeDir.y *= -1.0;\n#endif\n  let mycoCubeIrr = computeEnvironmentIrradiance(mycoCubeDir) * uniforms.vReflectionColor.rgb * uniforms.vReflectionInfos.x;\n  let mycoScale = mycoProbeNormalise(mycoProbeIrradiance(mycoCubeIrr, fragmentInputs.vPositionW, mycoR), mycoCubeIrr);\n  reflectionOut.environmentRadiance = vec4f(reflectionOut.environmentRadiance.rgb * mycoScale, reflectionOut.environmentRadiance.a);\n}\n#endif"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nuniform highp sampler3D mycoPV0;\n#endif\n#if defined(MYCO_PV2) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nuniform highp sampler3D mycoPV1;\n#endif\n#if defined(MYCO_PV3) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nuniform highp sampler3D mycoPV2;\n#endif\n#if defined(MYCO_PV4) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nuniform highp sampler3D mycoPV3;\n#endif\n#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\n\nvec4 mycoPVSample(highp sampler3D t, int i, vec3 p, vec3 n) {\n  vec4 a = mycoProbeVolumes[i * 3];\n  vec4 b = mycoProbeVolumes[i * 3 + 1];\n  vec4 c = mycoProbeVolumes[i * 3 + 2];\n  vec3 d = min(p - a.xyz, a.xyz + b.xyz - p);\n  float edge = min(min(d.x, d.y), d.z);\n  float w = a.w > 0.0 ? clamp(edge / a.w, 0.0, 1.0) : (edge >= 0.0 ? 1.0 : 0.0);\n  vec3 g = clamp((p + n * b.w - a.xyz) / b.xyz, 0.0, 1.0) * (c.xyz - 1.0);\n  vec3 uvw = (g + 0.5) / vec3(3.0 * c.x, c.y, c.z);\n  float third = 1.0 / 3.0;\n  vec4 sh = vec4(1.0, n);\n  vec3 e = vec3(\n    dot(textureLod(t, uvw, 0.0), sh),\n    dot(textureLod(t, uvw + vec3(third, 0.0, 0.0), 0.0), sh),\n    dot(textureLod(t, uvw + vec3(2.0 * third, 0.0, 0.0), 0.0), sh));\n  return vec4(max(e, vec3(0.0)) * c.w, w);\n}\nvec3 mycoProbeIrradiance(vec3 environment, vec3 p, vec3 n) {\n  vec3 sum = vec3(0.0);\n  float left = 1.0;\n  vec4 s;\n#ifdef MYCO_PV1\n  s = mycoPVSample(mycoPV0, 0, p, n);\n  sum += left * s.w * s.rgb;\n  left *= 1.0 - s.w;\n#endif\n#ifdef MYCO_PV2\n  s = mycoPVSample(mycoPV1, 1, p, n);\n  sum += left * s.w * s.rgb;\n  left *= 1.0 - s.w;\n#endif\n#ifdef MYCO_PV3\n  s = mycoPVSample(mycoPV2, 2, p, n);\n  sum += left * s.w * s.rgb;\n  left *= 1.0 - s.w;\n#endif\n#ifdef MYCO_PV4\n  s = mycoPVSample(mycoPV3, 3, p, n);\n  sum += left * s.w * s.rgb;\n  left *= 1.0 - s.w;\n#endif\n  return sum + left * environment;\n}\n#endif\n#if defined(MYCO_PV_NORMALISE) && defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI) && defined(REFLECTION) && defined(REFLECTIONMAP_3D) && defined(USESPHERICALFROMREFLECTIONMAP) && !defined(REALTIME_FILTERING)\n\nfloat mycoProbeNormalise(vec3 world, vec3 cube) {\n  vec3 w = vec3(0.2126, 0.7152, 0.0722);\n  float c = dot(cube, w);\n  if (!(c > 0.0001)) { return 1.0; }\n  return clamp(dot(world, w) / c, 0.0, 2.0);\n}\n#endif\n"
+      ],
+      [
+       "!(?:)vec3\\s+finalIrradiance\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;",
+       "vec3 finalIrradiance = reflectionOut.environmentIrradiance;\n#if defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI)\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, vPositionW, normalW);\n#endif\n#if defined(MYCO_PV_NORMALISE) && defined(MYCO_PV1) && !defined(MYCO_LIGHTMAP) && !defined(MYCO_GI) && defined(REFLECTION) && defined(REFLECTIONMAP_3D) && defined(USESPHERICALFROMREFLECTIONMAP) && !defined(REALTIME_FILTERING)\n{\n  vec3 mycoR = reflect(-viewDirectionW, normalW);\n  vec3 mycoCubeDir = (reflectionMatrix * vec4(mycoR, 0.0)).xyz;\n#ifdef REFLECTIONMAP_OPPOSITEZ\n  mycoCubeDir.z *= -1.0;\n#endif\n#ifdef INVERTCUBICMAP\n  mycoCubeDir.y *= -1.0;\n#endif\n  vec3 mycoCubeIrr = computeEnvironmentIrradiance(mycoCubeDir) * vReflectionColor.rgb * vReflectionInfos.x;\n  float mycoScale = mycoProbeNormalise(mycoProbeIrradiance(mycoCubeIrr, vPositionW, mycoR), mycoCubeIrr);\n  reflectionOut.environmentRadiance = vec4(reflectionOut.environmentRadiance.rgb * mycoScale, reflectionOut.environmentRadiance.a);\n}\n#endif"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": [
+      {
+       "name": "mycoProbeVolumes",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 12
+      }
+     ]
+    },
+    "glsl": {
+     "ubo": [
+      {
+       "name": "mycoProbeVolumes",
+       "size": 4,
+       "type": "vec4",
+       "arraySize": 12
+      }
+     ]
+    }
+   },
+   "samplers": [
+    "mycoPV0",
+    "mycoPV1",
+    "mycoPV2",
+    "mycoPV3"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "502bcf9d239cc1054f5dabd17a21447e90b03781ffed003fa71311c2fae2e8d2",
+     "length": 105469
+    },
+    "fragment": {
+     "sha256": "c99ec22e1a4e397682722b30c05e3b815270d8fc459dae5aef3847364ed9d014",
+     "length": 348220
+    },
+    "defines": {
+     "sha256": "bc15f8d5954612f7d95deb1a8f7fcf687da4fa7627c74f98f8c2c83658425af9",
+     "length": 2682
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "d38c339fd54fec1a302c6af1e1fd44979799497345eb71d119a294237285cf58",
+     "length": 70677
+    },
+    "fragment": {
+     "sha256": "fe488b3348b476a8f63b6807398a1dbeeb18effdf419ffb777772c2c70745dfd",
+     "length": 303599
+    },
+    "defines": {
+     "sha256": "bc15f8d5954612f7d95deb1a8f7fcf687da4fa7627c74f98f8c2c83658425af9",
+     "length": 2682
+    }
+   }
+  }
+ },
+ "MycoShadowBudget": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": null,
+     "glsl": null
+    }
+   },
+   "uniforms": {
+    "wgsl": {},
+    "glsl": {}
+   },
+   "samplers": []
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "c5bdc3d2033bdfa9108a5252a7c9c9e7f27b85d51bf44f5ced2e4ae9dbc45047",
+     "length": 105425
+    },
+    "fragment": {
+     "sha256": "da8d301916267cb71e39b71451d203ecdd0bda423f0968622d0310a43f8c80af",
+     "length": 344612
+    },
+    "defines": {
+     "sha256": "86b10239791dfdeb573db450456fde3e8a52c6b8a642513806031ffc25c70e74",
+     "length": 2682
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "d38c339fd54fec1a302c6af1e1fd44979799497345eb71d119a294237285cf58",
+     "length": 70677
+    },
+    "fragment": {
+     "sha256": "d7153408d8b21fd2cf1f60f128cdc6a4c175796953990217d5ab8f624ebc294c",
+     "length": 300320
+    },
+    "defines": {
+     "sha256": "86b10239791dfdeb573db450456fde3e8a52c6b8a642513806031ffc25c70e74",
+     "length": 2682
+    }
+   }
+  }
+ },
+ "MycoSkin": {
+  "given": {
+   "code": {
+    "vertex": {
+     "wgsl": null,
+     "glsl": null
+    },
+    "fragment": {
+     "wgsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_SKIN_SPECMAP\nvar mycoSkinSpecularSampler: sampler;\nvar mycoSkinSpecular: texture_2d<f32>;\n#endif\n#ifdef MYCO_SKIN_CURVMAP\nvar mycoSkinCurvatureSampler: sampler;\nvar mycoSkinCurvature: texture_2d<f32>;\n#endif\n#ifdef MYCO_SSS_MASKMAP\nvar mycoSssMaskMapSampler: sampler;\nvar mycoSssMaskMap: texture_2d<f32>;\n#endif\n\nvar<private> mycoSkinD: vec3f;\nvar<private> mycoSkinLobe: vec2f;\nvar<private> mycoSkinSpec: f32;\nvar<private> mycoSkinCurv: f32;\nvar<private> mycoSkinWhole: f32;\nvar<private> mycoSssMaskValue: f32;\n\n\nconst MYCO_SKIN_PI: f32 = 3.14159265;\n\nfn mycoSkinGgx(NdotH: f32, NdotL: f32, NdotV: f32, roughness: f32) -> f32 {\n  var a: f32 = roughness * roughness + 0.0005;\n  var a2: f32 = a * a;\n  var d: f32 = NdotH * NdotH * (a2 - 1.0) + 1.0;\n  var gv: f32 = NdotL * sqrt(NdotV * (NdotV - a2 * NdotV) + a2);\n  var gl: f32 = NdotV * sqrt(NdotL * (NdotL - a2 * NdotL) + a2);\n  return (a2 / (MYCO_SKIN_PI * d * d)) * 0.5 / max(gv + gl, 0.0000001);\n}\n\nfn mycoSkinLobeFactor(NdotH: f32, NdotL: f32, NdotV: f32, roughness: f32, secondary: f32, mixAmount: f32) -> f32 {\n  var d1: f32 = mycoSkinGgx(NdotH, NdotL, NdotV, roughness);\n  var d2: f32 = mycoSkinGgx(NdotH, NdotL, NdotV, secondary);\n  return (1.0 - mixAmount) + mixAmount * d2 / max(d1, 0.0000000001);\n}\n\n#ifdef MYCO_SKIN_PREINTEGRATED\nvar mycoSkinLutSampler: sampler;\nvar mycoSkinLut: texture_2d<f32>;\nfn mycoSkinPreintegrated(ndl: f32, curv: f32) -> vec3f {\nlet u = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);\nlet v = clamp(curv * 2.000000 * mycoSkinD, vec3f(0.0), vec3f(1.0));\nreturn vec3f(textureSampleLevel(mycoSkinLut, mycoSkinLutSampler, vec2f(u, v.r), 0.0).r, textureSampleLevel(mycoSkinLut, mycoSkinLutSampler, vec2f(u, v.g), 0.0).r, textureSampleLevel(mycoSkinLut, mycoSkinLutSampler, vec2f(u, v.b), 0.0).r);\n}\n#endif\n#ifdef MYCO_SSS_THICK\n\nfn mycoThickPerspective(lightClip: vec4f, pixelClip: vec4f, mapDepth: f32, span: f32) -> f32 {\n  var across: f32 = (pixelClip.z - lightClip.z) - mapDepth * (pixelClip.w - lightClip.w);\n  if (abs(across) < 0.000001) {\n    return -1.0;\n  }\n  var t: f32 = (mapDepth * lightClip.w - lightClip.z) / across;\n  if (t < 0.0) {\n    return -1.0;\n  }\n  return max(1.0 - t, 0.0) * span;\n}\nfn mycoThickOrtho(pixelDepth: f32, mapDepth: f32, unitsPerDepth: f32) -> f32 {\n  return max((pixelDepth - mapDepth) * unitsPerDepth, 0.0);\n}\nfn mycoThickDistance(pixelDistance: f32, mapValue: f32, depthValues: vec2f) -> f32 {\n  return max(pixelDistance - (mapValue * depthValues.y - depthValues.x), 0.0);\n}\nfn mycoThickChoose(fromMap: f32, minimum: f32) -> f32 {\n  if (fromMap < 0.0) {\n    return -1.0;\n  }\n  return max(fromMap, minimum);\n}\n\n#endif"
+      ],
+      [
+       "CUSTOM_FRAGMENT_MAIN_BEGIN",
+       "mycoSkinSpec = 1.0;\nmycoSkinD = vec3f(1.0);\nmycoSkinLobe = vec2f(0.6, 0.0);\nmycoSkinCurv = 0.0;\nmycoSkinWhole = 0.0;\nmycoSssMaskValue = 1.0;\n#ifdef MYCO_SKIN\nmycoSkinWhole = 1.0;\nmycoSkinD = uniforms.mycoSkinScatter.xyz;\nmycoSkinLobe = uniforms.mycoSkinLobes.xy;\n#ifdef MYCO_SKIN_SPECMAP\nmycoSkinSpec = textureSample(mycoSkinSpecular, mycoSkinSpecularSampler, fragmentInputs.vMainUV1).r;\n#endif\n#ifdef MYCO_SSS_MASK\nmycoSssMaskValue = uniforms.mycoSssParams.x;\n#ifdef MYCO_SSS_MASKMAP\nmycoSssMaskValue = mycoSssMaskValue * textureSample(mycoSssMaskMap, mycoSssMaskMapSampler, fragmentInputs.vMainUV1).r;\n#endif\n#endif\n#ifdef MYCO_SKIN_PREINTEGRATED\n#ifdef MYCO_SKIN_CURVMAP\nmycoSkinCurv = textureSample(mycoSkinCurvature, mycoSkinCurvatureSampler, fragmentInputs.vMainUV1).r * 0.500000;\n#elif defined(NORMAL)\nmycoSkinCurv = length(fwidth(fragmentInputs.vNormalW)) / max(length(fwidth(fragmentInputs.vPositionW)) * 1000.0, 0.00000001);\n#endif\n#endif\n#endif"
+      ],
+      [
+       "CUSTOM_FRAGMENT_MAIN_END",
+       "#ifdef MYCO_SSS_PREPOST\n#ifdef MYCO_SSS_MASK\n#if defined(MYCO_SUBSURFACE) && defined(PREPASS_IRRADIANCE)\n#if PREPASS_IRRADIANCE_INDEX==0\nfragmentOutputs.fragData0 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==1\nfragmentOutputs.fragData1 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==2\nfragmentOutputs.fragData2 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==3\nfragmentOutputs.fragData3 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==4\nfragmentOutputs.fragData4 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==5\nfragmentOutputs.fragData5 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==6\nfragmentOutputs.fragData6 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==7\nfragmentOutputs.fragData7 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#endif\n\n#else\n#if defined(MYCO_SUBSURFACE) && defined(PREPASS_IRRADIANCE)\n#if PREPASS_IRRADIANCE_INDEX==0\nfragmentOutputs.fragData0 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==1\nfragmentOutputs.fragData1 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==2\nfragmentOutputs.fragData2 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==3\nfragmentOutputs.fragData3 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==4\nfragmentOutputs.fragData4 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==5\nfragmentOutputs.fragData5 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==6\nfragmentOutputs.fragData6 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==7\nfragmentOutputs.fragData7 = vec4f((irradiance / max(sqrt(surfaceAlbedo), vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#endif\n\n#endif\n#else\n#ifdef MYCO_SSS_MASK\n#if defined(MYCO_SUBSURFACE) && defined(PREPASS_IRRADIANCE)\n#if PREPASS_IRRADIANCE_INDEX==0\nfragmentOutputs.fragData0 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==1\nfragmentOutputs.fragData1 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==2\nfragmentOutputs.fragData2 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==3\nfragmentOutputs.fragData3 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==4\nfragmentOutputs.fragData4 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==5\nfragmentOutputs.fragData5 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==6\nfragmentOutputs.fragData6 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==7\nfragmentOutputs.fragData7 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0)));\n#endif\n#endif\n\n#else\n#if defined(MYCO_SUBSURFACE) && defined(PREPASS_IRRADIANCE)\n#if PREPASS_IRRADIANCE_INDEX==0\nfragmentOutputs.fragData0 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==1\nfragmentOutputs.fragData1 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==2\nfragmentOutputs.fragData2 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==3\nfragmentOutputs.fragData3 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==4\nfragmentOutputs.fragData4 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==5\nfragmentOutputs.fragData5 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==6\nfragmentOutputs.fragData6 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#if PREPASS_IRRADIANCE_INDEX==7\nfragmentOutputs.fragData7 = vec4f((irradiance / max(surfaceAlbedo, vec3f(0.0001))), 2.0 + (uniforms.mycoSkinScatter.w));\n#endif\n#endif\n\n#endif\n#endif"
+      ],
+      [
+       "!var\\s+metallicReflectanceFactors\\s*:\\s*vec4f\\s*=\\s*uniforms\\.vMetallicReflectanceFactors\\s*;",
+       "var metallicReflectanceFactors: vec4f = vec4f(uniforms.vMetallicReflectanceFactors.rgb, uniforms.vMetallicReflectanceFactors.a * mycoSkinSpec);"
+      ],
+      [
+       "!#ifdef\\s+SHADOWCSMDEBUG(\\d+)\\s+diffuseBase\\s*\\+=\\s*info\\.diffuse\\s*\\*\\s*shadowDebug\\1\\s*;",
+       "#if !defined(CLUSTLIGHT$1) && !defined(AREALIGHT$1)\n{\nlet N: vec3f = normalW;\nlet V: vec3f = viewDirectionW;\nlet lightColor: vec3f = diffuse$1.rgb;\n#if defined(MYCO_SKIN) && defined(SS_TRANSLUCENCY) && !defined(SS_TRANSLUCENCY_LEGACY)\ninfo.diffuse = computeDiffuseLighting(preInfo, lightColor);\n#endif\n#ifdef MYCO_SKIN_PREINTEGRATED\nlet skinPre: vec3f = mycoSkinPreintegrated(preInfo.NdotLUnclamped, mycoSkinCurv);\nif (preInfo.NdotLUnclamped > 0.0) {\ninfo.diffuse = info.diffuse * skinPre / max(preInfo.NdotL, 0.0001);\n} else {\ninfo.diffuse = lightColor * skinPre * preInfo.attenuation;\n}\n#endif\n#ifdef MYCO_SSS_POWER\ninfo.diffuse = info.diffuse * pow(max(preInfo.NdotL, 0.0001), uniforms.mycoSssParams.y - 1.0);\n#endif\n}\n#endif\n#ifdef SHADOWCSMDEBUG$1\ndiffuseBase+=info.diffuse*shadowDebug$1;"
+      ],
+      [
+       "!result\\.diffuse\\s*\\+=\\s*info\\.diffuse\\s*;",
+       "{\nlet shadow: f32 = 1.0;\nlet lightColor: vec3f = light.vLightDiffuse.rgb;\n#if defined(MYCO_SKIN) && defined(SS_TRANSLUCENCY) && !defined(SS_TRANSLUCENCY_LEGACY)\ninfo.diffuse = computeDiffuseLighting(preInfo, lightColor);\n#endif\n#ifdef MYCO_SKIN_PREINTEGRATED\nlet skinPre: vec3f = mycoSkinPreintegrated(preInfo.NdotLUnclamped, mycoSkinCurv);\nif (preInfo.NdotLUnclamped > 0.0) {\ninfo.diffuse = info.diffuse * skinPre / max(preInfo.NdotL, 0.0001);\n} else {\ninfo.diffuse = lightColor * skinPre * preInfo.attenuation;\n}\n#endif\n#ifdef MYCO_SSS_POWER\ninfo.diffuse = info.diffuse * pow(max(preInfo.NdotL, 0.0001), uniforms.mycoSssParams.y - 1.0);\n#endif\n}\nresult.diffuse+=info.diffuse;"
+      ],
+      [
+       "!finalIrradiance\\s*\\*=\\s*\\(\\s*1\\.0\\s*-\\s*subSurfaceOut\\.translucencyIntensity\\s*\\)\\s*;",
+       "finalIrradiance*=(mix(1.0 - subSurfaceOut.translucencyIntensity, 1.0, mycoSkinWhole));"
+      ],
+      [
+       "!finalIrradiance\\s*\\+=\\s*subSurfaceOut\\.refractionIrradiance\\s*;",
+       "finalIrradiance+=(subSurfaceOut.refractionIrradiance * (1.0 - mycoSkinWhole));"
+      ],
+      [
+       "!(#ifdef\\s+SHADOWCSMDEBUG(\\d+)\\s+diffuseBase\\s*\\+=\\s*info\\.diffuse\\s*\\*\\s*shadowDebug\\2\\s*;[\\s\\S]*?)(specularBase\\s*\\+=\\s*info\\.specular\\s*\\*\\s*shadow\\s*;)",
+       "$1#if !defined(CLUSTLIGHT$2) && !defined(AREALIGHT$2)\n{\nlet N: vec3f = normalW;\nlet V: vec3f = viewDirectionW;\nlet lightColor: vec3f = diffuse$2.rgb;\n#ifdef MYCO_SKIN_DUAL\ninfo.specular = info.specular * mycoSkinLobeFactor(max(dot(N, preInfo.H), 0.0), preInfo.NdotL, preInfo.NdotV, preInfo.roughness, mycoSkinLobe.x, mycoSkinLobe.y);\n#endif\n}\n#endif\n$3"
+      ],
+      [
+       "!result\\.specular\\s*\\+=\\s*info\\.specular\\s*;",
+       "{\nlet shadow: f32 = 1.0;\nlet lightColor: vec3f = light.vLightDiffuse.rgb;\n#ifdef MYCO_SKIN_DUAL\ninfo.specular = info.specular * mycoSkinLobeFactor(max(dot(N, preInfo.H), 0.0), preInfo.NdotL, preInfo.NdotV, preInfo.roughness, mycoSkinLobe.x, mycoSkinLobe.y);\n#endif\n}\nresult.specular+=info.specular;"
+      ],
+      [
+       "!finalAmbient\\s*\\*=\\s*aoOut\\.ambientOcclusionColor\\s*;\\s*finalDiffuse\\s*\\*=\\s*ambientOcclusionForDirectDiffuse\\s*;",
+       "finalAmbient*=aoOut.ambientOcclusionColor;finalDiffuse*=ambientOcclusionForDirectDiffuse;\n#if defined(MYCO_SKIN_DUAL) && defined(REFLECTION) && !defined(MYCO_GI)\n{\nlet skinCoords = createReflectionCoords(fragmentInputs.vPositionW, normalW\n#ifdef ANISOTROPIC\n, anisotropicOut\n#endif\n);\nlet skinEnv: vec3f = sampleReflectionTexture(convertRoughnessToAverageSlope(mycoSkinLobe.x), uniforms.vReflectionMicrosurfaceInfos, uniforms.vReflectionInfos, uniforms.vReflectionColor\n#if defined(LODINREFLECTIONALPHA) && !defined(REFLECTIONMAP_SKYBOX)\n, NdotVUnclamped\n#endif\n#ifdef LINEARSPECULARREFLECTION\n, mycoSkinLobe.x\n#endif\n, reflectionSampler, reflectionSamplerSampler, skinCoords\n#ifndef LODBASEDMICROSFURACE\n, reflectionLowSampler, reflectionLowSamplerSampler, reflectionHighSampler, reflectionHighSamplerSampler\n#endif\n#ifdef REALTIME_FILTERING\n, uniforms.vReflectionFilteringInfo\n#endif\n).rgb;\nfinalRadianceScaled = mix(finalRadianceScaled, skinEnv * colorSpecularEnvironmentReflectance * uniforms.vLightingIntensity.z, mycoSkinLobe.y);\n}\n#endif"
+      ]
+     ],
+     "glsl": [
+      [
+       "CUSTOM_FRAGMENT_DEFINITIONS",
+       "#ifdef MYCO_SKIN_SPECMAP\nuniform sampler2D mycoSkinSpecular;\n#endif\n#ifdef MYCO_SKIN_CURVMAP\nuniform sampler2D mycoSkinCurvature;\n#endif\n#ifdef MYCO_SSS_MASKMAP\nuniform sampler2D mycoSssMaskMap;\n#endif\n\nvec3 mycoSkinD;\nvec2 mycoSkinLobe;\nfloat mycoSkinSpec;\nfloat mycoSkinCurv;\nfloat mycoSkinWhole;\nfloat mycoSssMaskValue;\n\n\nconst float MYCO_SKIN_PI = 3.14159265;\n\nfloat mycoSkinGgx(float NdotH, float NdotL, float NdotV, float roughness) {\n  float a = roughness * roughness + 0.0005;\n  float a2 = a * a;\n  float d = NdotH * NdotH * (a2 - 1.0) + 1.0;\n  float gv = NdotL * sqrt(NdotV * (NdotV - a2 * NdotV) + a2);\n  float gl = NdotV * sqrt(NdotL * (NdotL - a2 * NdotL) + a2);\n  return (a2 / (MYCO_SKIN_PI * d * d)) * 0.5 / max(gv + gl, 0.0000001);\n}\n\nfloat mycoSkinLobeFactor(float NdotH, float NdotL, float NdotV, float roughness, float secondary, float mixAmount) {\n  float d1 = mycoSkinGgx(NdotH, NdotL, NdotV, roughness);\n  float d2 = mycoSkinGgx(NdotH, NdotL, NdotV, secondary);\n  return (1.0 - mixAmount) + mixAmount * d2 / max(d1, 0.0000000001);\n}\n\n#ifdef MYCO_SKIN_PREINTEGRATED\nuniform sampler2D mycoSkinLut;\nvec3 mycoSkinPreintegrated(float ndl, float curv) {\nfloat u = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);\nvec3 v = clamp(curv * 2.000000 * mycoSkinD, vec3(0.0), vec3(1.0));\nreturn vec3(textureLod(mycoSkinLut, vec2(u, v.r), 0.0).r, textureLod(mycoSkinLut, vec2(u, v.g), 0.0).r, textureLod(mycoSkinLut, vec2(u, v.b), 0.0).r);\n}\n#endif\n#ifdef MYCO_SSS_THICK\n\nfloat mycoThickPerspective(vec4 lightClip, vec4 pixelClip, float mapDepth, float span) {\n  float across = (pixelClip.z - lightClip.z) - mapDepth * (pixelClip.w - lightClip.w);\n  if (abs(across) < 0.000001) {\n    return -1.0;\n  }\n  float t = (mapDepth * lightClip.w - lightClip.z) / across;\n  if (t < 0.0) {\n    return -1.0;\n  }\n  return max(1.0 - t, 0.0) * span;\n}\nfloat mycoThickOrtho(float pixelDepth, float mapDepth, float unitsPerDepth) {\n  return max((pixelDepth - mapDepth) * unitsPerDepth, 0.0);\n}\nfloat mycoThickDistance(float pixelDistance, float mapValue, vec2 depthValues) {\n  return max(pixelDistance - (mapValue * depthValues.y - depthValues.x), 0.0);\n}\nfloat mycoThickChoose(float fromMap, float minimum) {\n  if (fromMap < 0.0) {\n    return -1.0;\n  }\n  return max(fromMap, minimum);\n}\n\n#endif"
+      ],
+      [
+       "CUSTOM_FRAGMENT_MAIN_BEGIN",
+       "mycoSkinSpec = 1.0;\nmycoSkinD = vec3(1.0);\nmycoSkinLobe = vec2(0.6, 0.0);\nmycoSkinCurv = 0.0;\nmycoSkinWhole = 0.0;\nmycoSssMaskValue = 1.0;\n#ifdef MYCO_SKIN\nmycoSkinWhole = 1.0;\nmycoSkinD = mycoSkinScatter.xyz;\nmycoSkinLobe = mycoSkinLobes.xy;\n#ifdef MYCO_SKIN_SPECMAP\nmycoSkinSpec = texture(mycoSkinSpecular, vMainUV1).r;\n#endif\n#ifdef MYCO_SSS_MASK\nmycoSssMaskValue = mycoSssParams.x;\n#ifdef MYCO_SSS_MASKMAP\nmycoSssMaskValue = mycoSssMaskValue * texture(mycoSssMaskMap, vMainUV1).r;\n#endif\n#endif\n#ifdef MYCO_SKIN_PREINTEGRATED\n#ifdef MYCO_SKIN_CURVMAP\nmycoSkinCurv = texture(mycoSkinCurvature, vMainUV1).r * 0.500000;\n#elif defined(NORMAL)\nmycoSkinCurv = length(fwidth(vNormalW)) / max(length(fwidth(vPositionW)) * 1000.0, 0.00000001);\n#endif\n#endif\n#endif"
+      ],
+      [
+       "CUSTOM_FRAGMENT_MAIN_END",
+       "#ifdef MYCO_SSS_PREPOST\n#ifdef MYCO_SSS_MASK\n#if defined(MYCO_SUBSURFACE) && defined(PREPASS_IRRADIANCE)\nWRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_IRRADIANCE_INDEX, vec4((irradiance / max(sqrt(surfaceAlbedo), vec3(0.0001))), 2.0 + (mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0))));\n#endif\n\n#else\n#if defined(MYCO_SUBSURFACE) && defined(PREPASS_IRRADIANCE)\nWRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_IRRADIANCE_INDEX, vec4((irradiance / max(sqrt(surfaceAlbedo), vec3(0.0001))), 2.0 + (mycoSkinScatter.w)));\n#endif\n\n#endif\n#else\n#ifdef MYCO_SSS_MASK\n#if defined(MYCO_SUBSURFACE) && defined(PREPASS_IRRADIANCE)\nWRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_IRRADIANCE_INDEX, vec4((irradiance / max(surfaceAlbedo, vec3(0.0001))), 2.0 + (mycoSkinScatter.w) + 0.75 * (1.0 - clamp(mycoSssMaskValue, 0.0, 1.0))));\n#endif\n\n#else\n#if defined(MYCO_SUBSURFACE) && defined(PREPASS_IRRADIANCE)\nWRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_IRRADIANCE_INDEX, vec4((irradiance / max(surfaceAlbedo, vec3(0.0001))), 2.0 + (mycoSkinScatter.w)));\n#endif\n\n#endif\n#endif"
+      ],
+      [
+       "!vec4\\s+metallicReflectanceFactors\\s*=\\s*vMetallicReflectanceFactors\\s*;",
+       "vec4 metallicReflectanceFactors = vec4(vMetallicReflectanceFactors.rgb, vMetallicReflectanceFactors.a * mycoSkinSpec);"
+      ],
+      [
+       "!#ifdef\\s+SHADOWCSMDEBUG(\\d+)\\s+diffuseBase\\s*\\+=\\s*info\\.diffuse\\s*\\*\\s*shadowDebug\\1\\s*;",
+       "#if !defined(CLUSTLIGHT$1) && !defined(AREALIGHT$1)\n{\nvec3 N = normalW;\nvec3 V = viewDirectionW;\nvec3 lightColor = diffuse$1.rgb;\n#if defined(MYCO_SKIN) && defined(SS_TRANSLUCENCY) && !defined(SS_TRANSLUCENCY_LEGACY)\ninfo.diffuse = computeDiffuseLighting(preInfo, lightColor);\n#endif\n#ifdef MYCO_SKIN_PREINTEGRATED\nvec3 skinPre = mycoSkinPreintegrated(preInfo.NdotLUnclamped, mycoSkinCurv);\nif (preInfo.NdotLUnclamped > 0.0) {\ninfo.diffuse = info.diffuse * skinPre / max(preInfo.NdotL, 0.0001);\n} else {\ninfo.diffuse = lightColor * skinPre * preInfo.attenuation;\n}\n#endif\n#ifdef MYCO_SSS_POWER\ninfo.diffuse = info.diffuse * pow(max(preInfo.NdotL, 0.0001), mycoSssParams.y - 1.0);\n#endif\n}\n#endif\n#ifdef SHADOWCSMDEBUG$1\ndiffuseBase+=info.diffuse*shadowDebug$1;"
+      ],
+      [
+       "!result\\.diffuse\\s*\\+=\\s*info\\.diffuse\\s*;",
+       "{\nfloat shadow = 1.0;\nvec3 lightColor = light.vLightDiffuse.rgb;\n#if defined(MYCO_SKIN) && defined(SS_TRANSLUCENCY) && !defined(SS_TRANSLUCENCY_LEGACY)\ninfo.diffuse = computeDiffuseLighting(preInfo, lightColor);\n#endif\n#ifdef MYCO_SKIN_PREINTEGRATED\nvec3 skinPre = mycoSkinPreintegrated(preInfo.NdotLUnclamped, mycoSkinCurv);\nif (preInfo.NdotLUnclamped > 0.0) {\ninfo.diffuse = info.diffuse * skinPre / max(preInfo.NdotL, 0.0001);\n} else {\ninfo.diffuse = lightColor * skinPre * preInfo.attenuation;\n}\n#endif\n#ifdef MYCO_SSS_POWER\ninfo.diffuse = info.diffuse * pow(max(preInfo.NdotL, 0.0001), mycoSssParams.y - 1.0);\n#endif\n}\nresult.diffuse+=info.diffuse;"
+      ],
+      [
+       "!finalIrradiance\\s*\\*=\\s*\\(\\s*1\\.0\\s*-\\s*subSurfaceOut\\.translucencyIntensity\\s*\\)\\s*;",
+       "finalIrradiance*=(mix(1.0 - subSurfaceOut.translucencyIntensity, 1.0, mycoSkinWhole));"
+      ],
+      [
+       "!finalIrradiance\\s*\\+=\\s*subSurfaceOut\\.refractionIrradiance\\s*;",
+       "finalIrradiance+=(subSurfaceOut.refractionIrradiance * (1.0 - mycoSkinWhole));"
+      ],
+      [
+       "!(#ifdef\\s+SHADOWCSMDEBUG(\\d+)\\s+diffuseBase\\s*\\+=\\s*info\\.diffuse\\s*\\*\\s*shadowDebug\\2\\s*;[\\s\\S]*?)(specularBase\\s*\\+=\\s*info\\.specular\\s*\\*\\s*shadow\\s*;)",
+       "$1#if !defined(CLUSTLIGHT$2) && !defined(AREALIGHT$2)\n{\nvec3 N = normalW;\nvec3 V = viewDirectionW;\nvec3 lightColor = diffuse$2.rgb;\n#ifdef MYCO_SKIN_DUAL\ninfo.specular = info.specular * mycoSkinLobeFactor(max(dot(N, preInfo.H), 0.0), preInfo.NdotL, preInfo.NdotV, preInfo.roughness, mycoSkinLobe.x, mycoSkinLobe.y);\n#endif\n}\n#endif\n$3"
+      ],
+      [
+       "!result\\.specular\\s*\\+=\\s*info\\.specular\\s*;",
+       "{\nfloat shadow = 1.0;\nvec3 lightColor = light.vLightDiffuse.rgb;\n#ifdef MYCO_SKIN_DUAL\ninfo.specular = info.specular * mycoSkinLobeFactor(max(dot(N, preInfo.H), 0.0), preInfo.NdotL, preInfo.NdotV, preInfo.roughness, mycoSkinLobe.x, mycoSkinLobe.y);\n#endif\n}\nresult.specular+=info.specular;"
+      ],
+      [
+       "!finalAmbient\\s*\\*=\\s*aoOut\\.ambientOcclusionColor\\s*;\\s*finalDiffuse\\s*\\*=\\s*ambientOcclusionForDirectDiffuse\\s*;",
+       "finalAmbient*=aoOut.ambientOcclusionColor;finalDiffuse*=ambientOcclusionForDirectDiffuse;\n#if defined(MYCO_SKIN_DUAL) && defined(REFLECTION) && !defined(MYCO_GI)\n{\n#ifdef REFLECTIONMAP_3D\nvec3 skinCoords;\n#else\nvec2 skinCoords;\n#endif\nvec4 skinEnv;\ncreateReflectionCoords(vPositionW, normalW,\n#ifdef ANISOTROPIC\nanisotropicOut,\n#endif\nskinCoords);\nsampleReflectionTexture(convertRoughnessToAverageSlope(mycoSkinLobe.x), vReflectionMicrosurfaceInfos, vReflectionInfos, vReflectionColor\n#if defined(LODINREFLECTIONALPHA) && !defined(REFLECTIONMAP_SKYBOX)\n, NdotVUnclamped\n#endif\n#ifdef LINEARSPECULARREFLECTION\n, mycoSkinLobe.x\n#endif\n, reflectionSampler, skinCoords\n#ifndef LODBASEDMICROSFURACE\n, reflectionSamplerLow, reflectionSamplerHigh\n#endif\n#ifdef REALTIME_FILTERING\n, vReflectionFilteringInfo\n#endif\n, skinEnv);\nfinalRadianceScaled = mix(finalRadianceScaled, skinEnv.rgb * colorSpecularEnvironmentReflectance * vLightingIntensity.z, mycoSkinLobe.y);\n}\n#endif"
+      ]
+     ]
+    }
+   },
+   "uniforms": {
+    "wgsl": {
+     "ubo": [
+      {
+       "name": "mycoSkinScatter",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoSkinLobes",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoSssParams",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoThickRecords0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoThickRecords1",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    },
+    "glsl": {
+     "ubo": [
+      {
+       "name": "mycoSkinScatter",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoSkinLobes",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoSssParams",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoThickRecords0",
+       "size": 4,
+       "type": "vec4"
+      },
+      {
+       "name": "mycoThickRecords1",
+       "size": 4,
+       "type": "vec4"
+      }
+     ]
+    }
+   },
+   "samplers": [
+    "mycoSkinLut",
+    "mycoSkinSpecular",
+    "mycoSkinCurvature",
+    "mycoSssMaskMap"
+   ]
+  },
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "9eab0caf726b7e0cefe3958f750032c1d1d9cd0ec78a6989263c319b3fd122b2",
+     "length": 105585
+    },
+    "fragment": {
+     "sha256": "b4b2773fcde2532a01cfedddd096d087c2bfabbfa6cee8f79f3388b1acd10d4c",
+     "length": 363818
+    },
+    "defines": {
+     "sha256": "ad371d3cc18309df85656288396d41596818ae10b17b9a5b83f29c8108e1be19",
+     "length": 2747
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "d38c339fd54fec1a302c6af1e1fd44979799497345eb71d119a294237285cf58",
+     "length": 70677
+    },
+    "fragment": {
+     "sha256": "1bc89d1dfb8e853a0c4b8852b1bc859c43072c1cf9c1882d8500e76e26c461f0",
+     "length": 310370
+    },
+    "defines": {
+     "sha256": "ad371d3cc18309df85656288396d41596818ae10b17b9a5b83f29c8108e1be19",
+     "length": 2747
+    }
+   }
+  }
+ },
+ "the list's plugins together": {
+  "composed": {
+   "wgsl": {
+    "vertex": {
+     "sha256": "e4abc311c6b4e07c7c48dd0f96ff243d1fa25fc60c724ce29b067b9f6298e7dd",
+     "length": 109700
+    },
+    "fragment": {
+     "sha256": "c048f39411fcd2f7770e84d500b0f9032708595c4eb96b29bfbd3183d170cb4e",
+     "length": 409870
+    },
+    "defines": {
+     "sha256": "9be6027ef6f63e7eaabd0b9337fe32d9079d60fa7b220ca7ae7d53441349fdf9",
+     "length": 2864
+    }
+   },
+   "glsl": {
+    "vertex": {
+     "sha256": "57eb1ee7d202c1e8e1c81eb0ddc2027affd27d66729e076a5d25a763fcb132fe",
+     "length": 72009
+    },
+    "fragment": {
+     "sha256": "ec638fd0214ca2e35e3df9c43a0ef03c39c017025fd19c7109ebc45328d48eb6",
+     "length": 345766
+    },
+    "defines": {
+     "sha256": "9be6027ef6f63e7eaabd0b9337fe32d9079d60fa7b220ca7ae7d53441349fdf9",
+     "length": 2864
+    }
+   }
+  }
+ }
+}

@@ -33,7 +33,6 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
@@ -43,6 +42,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { AREA_COOKIE_LOOKUP, COOKIE_ROW_FLOATS, COOKIE_ROW_VEC4S } from "../lights/cookieRows";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import type { SlotContribution } from "../feature/slots";
 
 export { COOKIE_KINDS, COOKIE_LOOKUP, COOKIE_ROW_FLOATS, COOKIE_ROW_VEC4S, writeCookieRow, type CookieLightPose } from "../lights/cookieRows";
 
@@ -229,10 +229,6 @@ export class MycoCookiePlugin extends MycoMaterialPlugin {
     return (defines as unknown as Record<string, unknown>).MYCO_COOKIES ? 1 : 0;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(ATLAS);
-  }
-
   override getUniforms(): { ubo: { name: string; size: number; type: string; arraySize: number }[]; fragment: string } {
     return { ubo: [{ name: TABLE, size: 4, type: "vec4", arraySize: COOKIE_MATERIAL_LIGHTS * COOKIE_ROW_VEC4S }], fragment: "" };
   }
@@ -260,12 +256,14 @@ export class MycoCookiePlugin extends MycoMaterialPlugin {
     ubo.setTexture(ATLAS, s.atlas ?? placeholder(scene, s));
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+  override slotContribution(): SlotContribution {
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: definitions(wgsl),
-      CUSTOM_FRAGMENT_BEFORE_LIGHTS: wgsl ? WGSL_BEFORE_LIGHTS : GLSL_BEFORE_LIGHTS,
+      owner: this.name,
+      textures: [{ name: ATLAS, dim: "2d" }],
+      slots: [
+        { slot: "fragment.definitions", wgsl: definitions(true), glsl: definitions(false) },
+        { slot: "fragment.beforeLights", wgsl: WGSL_BEFORE_LIGHTS, glsl: GLSL_BEFORE_LIGHTS },
+      ],
     };
   }
 }

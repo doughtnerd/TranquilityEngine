@@ -33,7 +33,6 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -42,6 +41,7 @@ import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstance*
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import type { SlotCode, SlotContribution } from "../feature/slots";
 import { pbr } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { Light2DPlugin, type LitQuadSetup } from "./lights2DMaterial";
@@ -121,37 +121,30 @@ export interface QuadMaskBinding {
 }
 
 /** Where the mask goes in Babylon's PBR shaders: the local position as a varying, then the alpha multiplied by the mask's. */
-function quadMaskCode(shaderType: string, language: ShaderLanguage): { [point: string]: string } {
-  const wgsl = language === ShaderLanguage.WGSL;
-  if (shaderType === "vertex") {
-    return wgsl
-      ? { CUSTOM_VERTEX_DEFINITIONS: "varying vMycoMaskLocal: vec2f;", CUSTOM_VERTEX_MAIN_END: "vertexOutputs.vMycoMaskLocal = vertexInputs.position.xy;" }
-      : { CUSTOM_VERTEX_DEFINITIONS: "varying vec2 vMycoMaskLocal;", CUSTOM_VERTEX_MAIN_END: "vMycoMaskLocal = position.xy;" };
-  }
-  return wgsl
-    ? {
-        CUSTOM_FRAGMENT_DEFINITIONS: "varying vMycoMaskLocal: vec2f;\nvar mycoQuadMask: texture_2d<f32>;\nvar mycoQuadMaskSampler: sampler;",
-        CUSTOM_FRAGMENT_UPDATE_ALPHA: [
-          "{",
-          "  let mycoP = vec3f(fragmentInputs.vMycoMaskLocal, 1.0);",
-          "  let mycoUv = vec2f(dot(uniforms.mycoQuadMaskU.xyz, mycoP), dot(uniforms.mycoQuadMaskV.xyz, mycoP));",
-          "  let mycoIn = step(0.0, mycoUv.x) * step(mycoUv.x, 1.0) * step(0.0, mycoUv.y) * step(mycoUv.y, 1.0);",
-          "  alpha = alpha * mycoIn * textureSample(mycoQuadMask, mycoQuadMaskSampler, clamp(mycoUv, vec2f(0.0), vec2f(1.0))).a;",
-          "}",
-        ].join("\n"),
-      }
-    : {
-        CUSTOM_FRAGMENT_DEFINITIONS: "varying vec2 vMycoMaskLocal;\nuniform sampler2D mycoQuadMask;",
-        CUSTOM_FRAGMENT_UPDATE_ALPHA: [
-          "{",
-          "  vec3 mycoP = vec3(vMycoMaskLocal, 1.0);",
-          "  vec2 mycoUv = vec2(dot(mycoQuadMaskU.xyz, mycoP), dot(mycoQuadMaskV.xyz, mycoP));",
-          "  float mycoIn = step(0.0, mycoUv.x) * step(mycoUv.x, 1.0) * step(0.0, mycoUv.y) * step(mycoUv.y, 1.0);",
-          "  alpha *= mycoIn * texture2D(mycoQuadMask, clamp(mycoUv, vec2(0.0), vec2(1.0))).a;",
-          "}",
-        ].join("\n"),
-      };
-}
+const QUAD_MASK_SLOTS: readonly SlotCode[] = [
+  { slot: "vertex.definitions", wgsl: "varying vMycoMaskLocal: vec2f;", glsl: "varying vec2 vMycoMaskLocal;" },
+  { slot: "vertex.end", wgsl: "vertexOutputs.vMycoMaskLocal = vertexInputs.position.xy;", glsl: "vMycoMaskLocal = position.xy;" },
+  { slot: "fragment.definitions", wgsl: "varying vMycoMaskLocal: vec2f;\nvar mycoQuadMask: texture_2d<f32>;\nvar mycoQuadMaskSampler: sampler;", glsl: "varying vec2 vMycoMaskLocal;\nuniform sampler2D mycoQuadMask;" },
+  {
+    slot: "fragment.alpha",
+    wgsl: [
+      "{",
+      "  let mycoP = vec3f(fragmentInputs.vMycoMaskLocal, 1.0);",
+      "  let mycoUv = vec2f(dot(uniforms.mycoQuadMaskU.xyz, mycoP), dot(uniforms.mycoQuadMaskV.xyz, mycoP));",
+      "  let mycoIn = step(0.0, mycoUv.x) * step(mycoUv.x, 1.0) * step(0.0, mycoUv.y) * step(mycoUv.y, 1.0);",
+      "  alpha = alpha * mycoIn * textureSample(mycoQuadMask, mycoQuadMaskSampler, clamp(mycoUv, vec2f(0.0), vec2f(1.0))).a;",
+      "}",
+    ].join("\n"),
+    glsl: [
+      "{",
+      "  vec3 mycoP = vec3(vMycoMaskLocal, 1.0);",
+      "  vec2 mycoUv = vec2(dot(mycoQuadMaskU.xyz, mycoP), dot(mycoQuadMaskV.xyz, mycoP));",
+      "  float mycoIn = step(0.0, mycoUv.x) * step(mycoUv.x, 1.0) * step(0.0, mycoUv.y) * step(mycoUv.y, 1.0);",
+      "  alpha *= mycoIn * texture2D(mycoQuadMask, clamp(mycoUv, vec2(0.0), vec2(1.0))).a;",
+      "}",
+    ].join("\n"),
+  },
+];
 
 /** A mask on one (unshared) layered quad material: the mask texture's alpha clips the quads (a 2D decal on its sprite). */
 export class QuadMaskPlugin extends MycoMaterialPlugin {
@@ -168,12 +161,6 @@ export class QuadMaskPlugin extends MycoMaterialPlugin {
   override prepareDefines(defines: MaterialDefines): void {
     defines.MYCO_QUAD_MASK = true;
   }
-  override getSamplers(samplers: string[]): void {
-    samplers.push("mycoQuadMask");
-  }
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return { ubo: [{ name: "mycoQuadMaskU", size: 4, type: "vec4" }, { name: "mycoQuadMaskV", size: 4, type: "vec4" }], fragment: "" };
-  }
   override isReadyForSubMesh(): boolean {
     return !!this.mask.texture && this.mask.texture.isReady(); // nothing draws until the mask can clip it
   }
@@ -183,8 +170,16 @@ export class QuadMaskPlugin extends MycoMaterialPlugin {
     ubo.updateFloat4("mycoQuadMaskV", d, e, f, 0);
     if (this.mask.texture) ubo.setTexture("mycoQuadMask", this.mask.texture);
   }
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    return quadMaskCode(shaderType, shaderLanguage ?? ShaderLanguage.GLSL);
+  override slotContribution(): SlotContribution {
+    return {
+      owner: this.name,
+      uniforms: [
+        { name: "mycoQuadMaskU", type: "vec4f" },
+        { name: "mycoQuadMaskV", type: "vec4f" },
+      ],
+      textures: [{ name: "mycoQuadMask", dim: "2d" }],
+      slots: QUAD_MASK_SLOTS,
+    };
   }
 }
 
@@ -215,15 +210,15 @@ export interface SpriteItem {
 const UV_RECT_ATTRIBUTE = "mycoUvRect";
 
 /** Where the UV rectangle goes in Babylon's PBR vertex shader (GLSL and WGSL). */
-function spriteUvCode(shaderType: string, language: ShaderLanguage): { [point: string]: string } | null {
-  if (shaderType !== "vertex") return null;
-  const wgsl = language === ShaderLanguage.WGSL;
-  return {
-    CUSTOM_VERTEX_DEFINITIONS: wgsl ? `attribute ${UV_RECT_ATTRIBUTE}: vec4f;` : `attribute vec4 ${UV_RECT_ATTRIBUTE};`,
-    // After the UV is read and before it's passed on (both languages declare `uvUpdated` with UV1).
-    CUSTOM_VERTEX_UPDATE_POSITION: ["#ifdef UV1", wgsl ? `uvUpdated = vertexInputs.${UV_RECT_ATTRIBUTE}.xy + uvUpdated * vertexInputs.${UV_RECT_ATTRIBUTE}.zw;` : `uvUpdated = ${UV_RECT_ATTRIBUTE}.xy + uvUpdated * ${UV_RECT_ATTRIBUTE}.zw;`, "#endif"].join("\n"),
-  };
-}
+const SPRITE_UV_SLOTS: readonly SlotCode[] = [
+  { slot: "vertex.definitions", wgsl: `attribute ${UV_RECT_ATTRIBUTE}: vec4f;`, glsl: `attribute vec4 ${UV_RECT_ATTRIBUTE};` },
+  // After the UV is read and before it's passed on (both languages declare `uvUpdated` with UV1).
+  {
+    slot: "vertex.position",
+    wgsl: ["#ifdef UV1", `uvUpdated = vertexInputs.${UV_RECT_ATTRIBUTE}.xy + uvUpdated * vertexInputs.${UV_RECT_ATTRIBUTE}.zw;`, "#endif"].join("\n"),
+    glsl: ["#ifdef UV1", `uvUpdated = ${UV_RECT_ATTRIBUTE}.xy + uvUpdated * ${UV_RECT_ATTRIBUTE}.zw;`, "#endif"].join("\n"),
+  },
+];
 
 /** Make a layered quad material a sprite batch's: it reads each instance's UV rectangle (a slice of its atlas). */
 export function batchedSpriteMaterial(material: PBRMaterial): void {
@@ -245,8 +240,8 @@ class SpriteUvPlugin extends MycoMaterialPlugin {
   override getAttributes(attributes: string[]): void {
     attributes.push(UV_RECT_ATTRIBUTE);
   }
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    return spriteUvCode(shaderType, shaderLanguage ?? ShaderLanguage.GLSL);
+  override slotContribution(): SlotContribution {
+    return { owner: this.name, slots: SPRITE_UV_SLOTS };
   }
   override bindForSubMesh(_ubo: unknown, _scene: Scene, _engine: AbstractEngine): void {}
 }

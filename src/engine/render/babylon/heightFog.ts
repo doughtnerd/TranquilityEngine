@@ -40,12 +40,12 @@ import { EngineStore } from "@babylonjs/core/Engines/engineStore.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { FOG_VOLUME_MAX } from "../fogVolumes";
+import type { SlotContribution } from "../feature/slots";
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import { FROXEL_ATLAS, FROXEL_LOOKUP, FROXEL_LOOKUP_UNIFORMS } from "./froxelLookup";
 import { compiledWith } from "./effectDefines";
@@ -422,10 +422,6 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
     return (defines as unknown as Record<string, unknown>).MYCO_VOLUMETRIC_FOG ? 1 : 0;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(FROXEL_ATLAS);
-  }
-
   override getUniforms(): { ubo: { name: string; size: number; type: string; arraySize?: number }[]; fragment: string } {
     return {
       ubo: [
@@ -473,34 +469,48 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
     ubo.setTexture(FROXEL_ATLAS, volumetricView(scene, scene.activeCamera)?.texture ?? volumetricPlaceholder(scene));
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
-    const definitions = (wgsl ? ATLAS_WGSL : ATLAS_GLSL) + FOG.text(wgsl ? "wgsl" : "glsl", { declarations: "omit" });
+  override slotContribution(): SlotContribution {
+    const definitions = (wgsl: boolean) => (wgsl ? ATLAS_WGSL : ATLAS_GLSL) + FOG.text(wgsl ? "wgsl" : "glsl", { declarations: "omit" });
     const on = "#if defined(MYCO_HEIGHT_FOG) || defined(MYCO_FOG_VOLUMES) || defined(MYCO_VOLUMETRIC_FOG)\n";
+    const textures = [{ name: FROXEL_ATLAS, dim: "2d" as const }];
     if (this.standard) {
+      // Standard materials fog `color` before Babylon's own fog.
       return {
-        CUSTOM_FRAGMENT_DEFINITIONS: definitions,
-        CUSTOM_FRAGMENT_BEFORE_FOG: wgsl
-          ? `${on}color = vec4f(mycoApplyHeightFog(color.rgb, fragmentInputs.vPositionW, scene.vEyePosition.xyz), color.a);\n#endif\n`
-          : `${on}color.rgb = mycoApplyHeightFog(color.rgb, vPositionW, vEyePosition.xyz);\n#endif\n`,
+        owner: this.name,
+        textures,
+        slots: [
+          { slot: "fragment.definitions", wgsl: definitions(true), glsl: definitions(false) },
+          {
+            slot: "fragment.beforeFog",
+            wgsl: `${on}color = vec4f(mycoApplyHeightFog(color.rgb, fragmentInputs.vPositionW, scene.vEyePosition.xyz), color.a);\n#endif\n`,
+            glsl: `${on}color.rgb = mycoApplyHeightFog(color.rgb, vPositionW, vEyePosition.xyz);\n#endif\n`,
+          },
+        ],
       };
     }
     // Transmittance only (ADR 0785 §6.8): Babylon's distance fog (`fogFragment`, before this point, its factor `fog`) is
     // taken back to its factor, and the other fogs' transmittance multiplies.
-    const position = wgsl ? "fragmentInputs.vPositionW, scene.vEyePosition.xyz" : "vPositionW, vEyePosition.xyz";
-    const v4 = wgsl ? "vec4f" : "vec4";
-    const transmit = (fogColor: string, f: string) => `finalColor = ${v4}(mycoFogTransmitOnly(finalColor.rgb, ${fogColor}, ${f}, ${position}), finalColor.a);\n`;
-    return {
-      CUSTOM_FRAGMENT_DEFINITIONS: definitions,
-      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR:
+    const beforeOutput = (wgsl: boolean) => {
+      const position = wgsl ? "fragmentInputs.vPositionW, scene.vEyePosition.xyz" : "vPositionW, vEyePosition.xyz";
+      const v4 = wgsl ? "vec4f" : "vec4";
+      const transmit = (fogColor: string, f: string) => `finalColor = ${v4}(mycoFogTransmitOnly(finalColor.rgb, ${fogColor}, ${f}, ${position}), finalColor.a);\n`;
+      return (
         "#ifdef MYCO_FOG_TRANSMITTANCE_ONLY\n#ifdef FOG\n" +
         transmit(wgsl ? "uniforms.vFogColor" : "vFogColor", "fog") +
         "#else\n" +
         transmit(wgsl ? "vec3f(0.0)" : "vec3(0.0)", "1.0") +
         "#endif\n#else\n" +
         `${on}finalColor = ${v4}(mycoApplyHeightFog(finalColor.rgb, ${position}), finalColor.a);\n#endif\n` +
-        "#endif\n",
+        "#endif\n"
+      );
+    };
+    return {
+      owner: this.name,
+      textures,
+      slots: [
+        { slot: "fragment.definitions", wgsl: definitions(true), glsl: definitions(false) },
+        { slot: "fragment.beforeOutput", wgsl: beforeOutput(true), glsl: beforeOutput(false) },
+      ],
     };
   }
 }

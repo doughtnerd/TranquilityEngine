@@ -39,7 +39,6 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
@@ -50,6 +49,7 @@ import type { SubsurfaceQuality } from "../../core/graphics";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { defaultMaterialSettings, type MaterialSettings, type SubsurfaceMode } from "../../scene/material";
 import { Graphics } from "../Graphics";
+import type { SlotContribution } from "../feature/slots";
 import { SKIN_SHADING } from "../skinShading";
 import { THICK_TRANSMISSION_RULES } from "../thickTransmission";
 import {
@@ -69,7 +69,7 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { linearColor3 } from "./linearColor";
 import { compiledWith } from "./effectDefines";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections, type PbrLanguage } from "./pbrInjection";
+import type { PbrLanguage } from "./pbrInjection";
 import { SUBSURFACE_DEFINE, subsurfaceFragmentOutput } from "./subsurfaceOutput";
 import { virtualShadowMaterialState } from "./virtualShadowMaterial";
 
@@ -567,16 +567,16 @@ info.diffuseTransmission = vec3(0.0);
 #endif`;
 }
 
-/** The plugin's code in one language, for Babylon's `getCustomCode`. */
-export function skinFragmentCode(language: PbrLanguage): { [point: string]: string } {
+/** The plugin's code in one language, slot by slot (`slotContribution`). */
+function skinCode(language: PbrLanguage) {
   const g = GLUE[language];
   return {
-    CUSTOM_FRAGMENT_DEFINITIONS: definitions(language),
-    CUSTOM_FRAGMENT_MAIN_BEGIN: mainBegin(language),
+    definitions: definitions(language),
+    begin: mainBegin(language),
     // The diffuse light before albedo: Babylon's irradiance (direct and environment diffuse, after albedo) over it; for a
     // `prePostScatter` profile, before √albedo (ADR 0785 §5.3: the pass multiplies by √albedo again after the blur).
     // With the `subsurface` shader's mask, the mask too.
-    CUSTOM_FRAGMENT_MAIN_END: [
+    end: [
       "#ifdef MYCO_SSS_PREPOST",
       "#ifdef MYCO_SSS_MASK",
       subsurfaceFragmentOutput(language, `irradiance / max(sqrt(surfaceAlbedo), ${g.vec3}(0.0001))`, `${g.uniform("mycoSkinScatter")}.w`, "mycoSssMaskValue"),
@@ -591,14 +591,56 @@ export function skinFragmentCode(language: PbrLanguage): { [point: string]: stri
       "#endif",
       "#endif",
     ].join("\n"),
-    ...pbrInjections(language, "fragment", {
-      reflectanceFactors: `${g.vec4}(${g.uniform("vMetallicReflectanceFactors")}.rgb, ${g.uniform("vMetallicReflectanceFactors")}.a * mycoSkinSpec)`,
-      directDiffuse: directDiffuse(language),
-      ...TRANSLUCENCY,
-      directSpecular: DIRECT_SPECULAR,
-      finalDiffuse: environment(language),
-    }),
+    reflectanceFactors: `${g.vec4}(${g.uniform("vMetallicReflectanceFactors")}.rgb, ${g.uniform("vMetallicReflectanceFactors")}.a * mycoSkinSpec)`,
+    directDiffuse: directDiffuse(language),
+    directSpecular: DIRECT_SPECULAR,
+    finalDiffuse: environment(language),
   };
+}
+
+/** What each lighting slot's code reads (`slots.ts`): the G-buffer's fields and the slot's own context. */
+const READS = {
+  directDiffuse: ["color", "atten", "ndl", "diffuse"],
+  translucency: ["translucency"],
+  translucencyIrradiance: ["transmitted"],
+  directSpecular: ["normal_w", "roughness", "ndl", "specular"],
+  finalDiffuse: ["normal_w", "pos_w", "env_radiance"],
+};
+
+/** The plugin's contribution: the same in every instance, so built once. */
+let contribution: SlotContribution | null = null;
+function skinContribution(): SlotContribution {
+  if (contribution) return contribution;
+  const w = skinCode("wgsl");
+  const l = skinCode("glsl");
+  return (contribution = {
+    owner: SKIN_PLUGIN,
+    uniforms: [
+      { name: "mycoSkinScatter", type: "vec4f" },
+      { name: "mycoSkinLobes", type: "vec4f" },
+      { name: "mycoSssParams", type: "vec4f" },
+      // ADR 0785 §5.3: each of the first eight lights' forward virtual-map record (−1: none), for thick transmission.
+      { name: "mycoThickRecords0", type: "vec4f" },
+      { name: "mycoThickRecords1", type: "vec4f" },
+    ],
+    textures: [
+      { name: LUT_SAMPLER, dim: "2d" },
+      { name: SPEC_SAMPLER, dim: "2d" },
+      { name: CURV_SAMPLER, dim: "2d" },
+      { name: MASK_SAMPLER, dim: "2d" },
+    ],
+    slots: [
+      { slot: "fragment.definitions", wgsl: w.definitions, glsl: l.definitions },
+      { slot: "fragment.begin", wgsl: w.begin, glsl: l.begin },
+      { slot: "fragment.end", wgsl: w.end, glsl: l.end },
+      { slot: "reflectanceFactors", wgsl: w.reflectanceFactors, glsl: l.reflectanceFactors },
+      { slot: "directDiffuse", wgsl: w.directDiffuse, glsl: l.directDiffuse, reads: READS.directDiffuse },
+      { slot: "translucencyFront", wgsl: TRANSLUCENCY.translucencyFront, reads: READS.translucency },
+      { slot: "translucencyIrradiance", wgsl: TRANSLUCENCY.translucencyIrradiance, reads: READS.translucencyIrradiance },
+      { slot: "directSpecular", wgsl: w.directSpecular, glsl: l.directSpecular, reads: READS.directSpecular },
+      { slot: "finalDiffuse", wgsl: w.finalDiffuse, glsl: l.finalDiffuse, reads: READS.finalDiffuse },
+    ],
+  });
 }
 
 // --- The pre-integrated lookup ----------------------------------------------------------------------------------
@@ -914,24 +956,6 @@ export class MycoSkinPlugin extends MycoMaterialPlugin implements SubsurfaceMemb
     defines.MYCO_SSS_THICK = this.on && this.profile.transmission === "thick" && !!(this._material as PBRMaterial).subSurface?.isTranslucencyEnabled;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(LUT_SAMPLER, SPEC_SAMPLER, CURV_SAMPLER, MASK_SAMPLER);
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return {
-      ubo: [
-        { name: "mycoSkinScatter", size: 4, type: "vec4" },
-        { name: "mycoSkinLobes", size: 4, type: "vec4" },
-        { name: "mycoSssParams", size: 4, type: "vec4" },
-        // ADR 0785 §5.3: each of the first eight lights' forward virtual-map record (−1: none), for thick transmission.
-        { name: "mycoThickRecords0", size: 4, type: "vec4" },
-        { name: "mycoThickRecords1", size: 4, type: "vec4" },
-      ],
-      fragment: "",
-    };
-  }
-
   override hardBindForSubMesh(_ubo: UniformBuffer, scene: Scene): void {
     if (this.joined) this.skin.drawnFrame = scene.getFrameId();
   }
@@ -996,9 +1020,8 @@ export class MycoSkinPlugin extends MycoMaterialPlugin implements SubsurfaceMemb
     return texture === this.spec || texture === this.curv || texture === this.mask;
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    return skinFragmentCode(shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl");
+  override slotContribution(): SlotContribution {
+    return skinContribution();
   }
 
   /** A clone's plugin (Babylon's `_clonePlugins`) takes the values and shares the maps. */
