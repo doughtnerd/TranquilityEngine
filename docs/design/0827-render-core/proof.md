@@ -1,7 +1,6 @@
 # The render core's proof stage: results
 
-**2026-12-24.** Final readings at commit `8c97e97b4`, after the review's fixes. Not yet run: the browser suite
-(once, at the milestone's end).
+**2026-12-24.** Final readings at commit `8c97e97b4`, after the review's fixes.
 
 This is the report ADR 0827 asks for before the rest of the render core is committed: three checks, each with a
 pass rule, and the owner's go or no-go after them (owner item O4). The pass rules are quoted from ADR 0827 and from
@@ -207,6 +206,9 @@ has no wgpu). At 100,000 changed rows a packet costs 0.67 ms.
   handle until the id is used again); the `casterFeed` switch does nothing without `extraction`.
 - **A defect in the engine as it is today**, outside the proof: the cascaded shadow fit reads a box of the instanced
   casters that is refreshed only when their buffer grows. Needs a ticket.
+- **The browser suite on the final tree** (switches off, the default): 263 pass, 46 fail, against 254 and 56 before
+  the proof. Two tests failed that passed before: one passes alone (load); the other (`cameras.spec.ts:52`) fails
+  on `master` too, three of three.
 - **Not tested on a real device:** the per-cascade mask of R59 and a failed second seam (the null device and the
   feed's tests cover them).
 

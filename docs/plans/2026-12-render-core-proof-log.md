@@ -1731,3 +1731,15 @@ loads each; `proof-data/*-final-*-2026-12-24.json`).
 
 As the reading before: CPU lower (thin on High), GPU time over the rule in all four, the picture the same.
 The scalar run went through P6c's guard (the swap took the module; the load ran the core).
+
+**Browser specs, once, on the final tree** (commit `8d7c4b470`, Chromium, Node 22, 18.6 min, no agent running):
+**263 pass, 46 fail**, against the baseline's 254 and 56 and milestone 1's 251 and 58. Twelve of the baseline's
+failures passed. Two failed that the baseline passed:
+- `audio-mix-b.spec.ts:122`: passes alone, three of three (the full run's load).
+- `cameras.spec.ts:52`: fails alone, three of three, **and three of three on `master`** (`3b9dfaa97`, a scratch
+  checkout, removed after). The recurring one of milestone 1's end (the editor stops drawing under the test
+  browser while `gi.reflectionTrace` fails to compile): the engine's, not this branch's. Second milestone end in a
+  row: **a work item for the owner's list, not a flake to rerun.**
+`three-d.spec.ts`, which failed at milestone 1's end, passed here. The run wrote ten `*-chromium-win32.png`
+snapshots for `ui-css.spec.ts` (the repository holds only the Linux ones, so those captures fail on Windows in the
+baseline too); removed.
