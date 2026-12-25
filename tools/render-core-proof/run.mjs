@@ -66,12 +66,28 @@
 // saved as <out>/raw/run-<k>-v<i>-{ts,core,ts2}.png and compared with the seam's picture measure (picture.mjs): core against
 // ts no worse than ts against itself. The result's `picture` and the summary's PASS/FAIL line say it.
 //
+// STAGE (B)'S GATE RUN (B14; rows.mjs, stage.mjs): --stage b runs every row, each sample at Low, Medium, High and Ultra
+// (Night City and the tech demo), or those --rows names (a row such as nightcity-High, a sample, a tier, a comma list). A
+// row is --control N control launches (1: the TypeScript path on both sides, the row's noise floor) then --runs N A/B page
+// loads (5): the TypeScript builders' lists against the core's (`Graphics.renderCore`'s rows.mjs STAGE_B_LISTS, or --lists),
+// interleaved every --block frames inside each page, `cascades` held on both arms where the tier draws them, the tier as the
+// project defines it (nothing lowered). Every load has a time limit (--timeout, 12 minutes here); a row that fails is recorded
+// with its reason and skipped (--retries N tries it again, at most 3). Before each load it prints where it is and about how
+// long the rest will take. It writes <out>/<row>/<aa|ab>/result.json as each series ends, <out>/rows.json after every row
+// (a stopped run keeps what it measured) and <out>/report.md at the end (report.mjs; `node tools/render-core-proof/report.mjs
+// <out>` writes it again from what is there). Exit 0 when every row measured, 1 otherwise.
+//
+//   node tools/render-core-proof/run.mjs --stage b --browser msedge
+//   node tools/render-core-proof/run.mjs --stage b --rows nightcity-High --browser msedge
+//
 // Options: --runs N (5), --station core|seam, --tier NAME (High), --size WxH (1920x1080), --browser msedge|chrome|chromium
 // (msedge), --headless, --shadows vsm|cascades, --arms ab|aa, --core-build simd|scalar, --frames N (900: a pass of the
 // path), --warmup N (120), --pairs N (4: measured passes of the path a page; even, so every frame is drawn by both arms), --cold N (1: unrecorded passes
 // run first), --block N (30), --settle N (5), --label NAME, --out DIR, --reuse (keep the export), --port N, --isolation on|off|auto,
 // --idle-warn / --idle-refuse BUSY_CORES, --no-idle-check, --profile, --trace, --timeout MIN, --scalar-dir DIR,
-// --flip SWITCHES|all, --hold SWITCHES (seam station), --no-pictures (core station).
+// --flip SWITCHES|all, --hold SWITCHES (seam station; on the core station, switches on on both arms), --no-pictures (core
+// station), --sample NAME (core station: nightcity, techdemo), --lists SWITCHES (core station: what its core arm turns on),
+// --stage proof|b, --rows ROWS, --control N, --retries N (stage b).
 import { spawnSync } from "node:child_process";
 import { cpus, platform, release, totalmem } from "node:os";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
