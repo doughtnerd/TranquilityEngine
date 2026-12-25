@@ -107,7 +107,7 @@ import { benchLightsReference } from "../lights/manyLightsBench";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 import type { CoreHost } from "../core/CoreHost";
-import { coreBatchesOf, coreFeedsOf, coreFrameTaken, coreMeshRowsOf, coreViewRowsOf, offerCascadeFeed } from "./coreFeeds";
+import { coreBatchesOf, coreFeedsOf, coreFrameTaken, coreMeshRowsOf, coreViewRowsOf, keepMeshesForPicking, offerCascadeFeed } from "./coreFeeds";
 import type { CascadeExpander } from "./shadowCulling";
 import { takeCoreSeamMs } from "./shadowPasses";
 import type { CascadeSource } from "./coreCascades";
@@ -592,6 +592,8 @@ export class BabylonRenderer {
         this.overlayLayer = layer;
         this.frame.overlay = layer;
         this.tools = new m.BabylonEditorViewport(this.editorContext(layer));
+        // The editor picks from here on: the render core keeps each mesh's positions for it (task C8b).
+        keepMeshesForPicking(this.scene);
         return this.tools;
       })
       .catch((err) => {
