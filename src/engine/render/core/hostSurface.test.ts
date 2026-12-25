@@ -28,18 +28,12 @@ describe("the host's surface for the stages' tasks", () => {
     const handle = host.drawables.create(7);
     const spies = Object.keys(EXPORT_CLASS).map((name) => vi.spyOn(host.memory.call as unknown as Record<string, () => unknown>, name));
     const epoch = host.memory.epoch;
-    const hits = { count: 0, drawables: new Uint32Array(4), submeshes: new Uint32Array(4), distances: new Float32Array(4) };
-    const grid = { originX: 0, originZ: 0, iStep: [1, 0] as const, jStep: [0, 1] as const, columns: 2, rowStart: 0, rowEnd: 2, top: 10, bottom: -10 };
     const unbuilt: [string, () => unknown][] = [
       ["B12", () => host.transforms.setOrigin([0, 0, 0])],
       ["B12", () => host.transforms.writeWorld(handle, new Float64Array(16), 0)],
       ["B8", () => host.palettes.allocate(16)],
       ["B8", () => host.palettes.free(0)],
       ["B8", () => host.palettes.writePalette(0, new Float32Array(12), 0, 1)],
-      ["B10", () => host.queries.ray({ origin: [0, 0, 0], direction: [0, 0, 1], length: Infinity }, 1, hits)],
-      ["B10", () => host.queries.bounds(handle, new Float32Array(6))],
-      ["B10", () => host.queries.rect({ view: 0, x: 0, y: 0, width: 1, height: 1 }, 1, new Uint32Array(4))],
-      ["B10", () => host.queries.castRaysDown(grid, 1, { height: new Float32Array(4), inside: new Uint8Array(4) })],
     ];
     for (const [task, call] of unbuilt) expect(call, task).toThrow(new RegExp(`not built until ${task} `));
     for (const spy of spies) expect(spy, spy.getMockName()).not.toHaveBeenCalled();
