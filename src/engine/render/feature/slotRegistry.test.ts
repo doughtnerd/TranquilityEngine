@@ -2,7 +2,7 @@
 // registry's stable order.
 import { describe, expect, it } from "vitest";
 import { lintContribution, SlotContributions } from "./slotRegistry";
-import { GBUFFER_READS, SHADING_MODELS, SLOTS, type SlotContribution, type SlotHalf } from "./slots";
+import { GBUFFER_READS, SHADING_MODELS, SLOTS, type SlotContribution, type SlotHalf, type SlotInfo } from "./slots";
 
 const halves = (half: SlotHalf) => Object.entries(SLOTS).filter(([, s]) => s.half === half).map(([name]) => name);
 
@@ -20,7 +20,7 @@ describe("the slots (§6.3)", () => {
   });
 
   it("give every lighting slot a context and no other slot one", () => {
-    for (const [name, s] of Object.entries(SLOTS)) expect("context" in s && s.context.length > 0, name).toBe(s.half === "lighting");
+    for (const [name, s] of Object.entries(SLOTS) as [string, SlotInfo][]) expect((s.context?.length ?? 0) > 0, name).toBe(s.half === "lighting");
   });
 
   it("list the shading models in id order, default first", () => {
