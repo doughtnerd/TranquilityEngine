@@ -58,6 +58,7 @@ import type { Casters, CascadeExpander, ReachPlane } from "./shadowCulling";
 import { setMeshLayer } from "./layerMasks";
 import { markThinInstancesChanged } from "./localShadows";
 import { setThinInstanceMatrices } from "./thinInstanceMatrices";
+import { BOUNDS_TIGHTEN_FRAMES, InstanceBounds } from "./instanceBounds";
 import { queueOfMaterial, setSortingOffset } from "./queues";
 import { isBlendedQueue } from "../renderQueue";
 import { setMeshGeometryFlag } from "./geometryFlags";
@@ -216,6 +217,11 @@ interface ThinPass extends CorePass {
   readonly draw: CulledDraw | null;
   /** How many of `list` the pass's view saw when they were listed. */
   seen: number;
+  /**
+   * The casters' pass: the union box of the instances it draws, the box Babylon's shadow fit reads of its source (the
+   * render core proof's ticket 1), kept by the entries `upload` writes; else null.
+   */
+  readonly bounds: InstanceBounds | null;
 }
 
 interface ThinBatch {
@@ -665,6 +671,8 @@ export class MeshBatches implements CascadeExpander {
   /** `castCore`'s: the columns it fills, swapped with the pass's; and, by drawable row, a caster's entry before plus one. */
   private castSpare = coreCasters(16);
   private rowAt = new Int32Array(0);
+  /** Casters' passes whose box may reach past their instances (`InstanceBounds.looseSince`), built again by `tighten`. */
+  private readonly loose: ThinPass[] = [];
   /** A cascade's choice among the core's casters (`pick`): their entries. */
   private readonly picks: number[] = [];
   /**
@@ -991,6 +999,7 @@ export class MeshBatches implements CascadeExpander {
       touched.forEach(this.uploadPass);
       touched.clear();
     }
+    if (this.loose.length) this.tighten();
     this.settle();
     if (this.now - this.sweptAt < SWEEP_SECONDS) return;
     this.sweptAt = this.now;
@@ -1417,7 +1426,10 @@ export class MeshBatches implements CascadeExpander {
     // Its instances are chosen for the pass already (frustum, level, cascade): no culling of the whole.
     source.alwaysSelectAsActiveMesh = true;
     // Only the cascade's own list has it, so nothing reads its bounds: Babylon needn't read every vertex back for them (ADR 0746).
-    source.doNotSyncBoundingInfo = deferred;
+    // The casters' source has the box of what it draws from the engine (`bounds`), which Babylon's own refresh, on a
+    // buffer's grow and over every slot it has room for, would only overwrite.
+    const bounds = key === CASTERS_PASS && !deferred ? new InstanceBounds(meshBounds(b.draw.src)) : null;
+    source.doNotSyncBoundingInfo = deferred || bounds !== null;
     source.isPickable = false;
     let buffer = new Float32Array(16 * 16);
     setThinInstanceMatrices(source, buffer);
@@ -1441,7 +1453,7 @@ export class MeshBatches implements CascadeExpander {
       this.gpu!.bind(source, draw);
       source.setEnabled(deferred);
     }
-    return { gone: false, stale: true, batch: b, key, source, core: 0, culled: null, coreSeen: false, fed: false, cast: null, regrown: false, rebound: false, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1, draw, seen: 0 };
+    return { gone: false, stale: true, batch: b, key, source, core: 0, culled: null, coreSeen: false, fed: false, cast: null, regrown: false, rebound: false, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1, draw, seen: 0, bounds };
   }
 
   // --- Pass sources the render core's lists fill (ADR 0827, the proof's task P5) ---------------------------------------
@@ -2050,6 +2062,7 @@ export class MeshBatches implements CascadeExpander {
         p.count = 0;
         p.source.thinInstanceCount = 0;
         p.source.setEnabled(false);
+        p.bounds?.clear();
       }
       return false;
     }
@@ -2058,6 +2071,8 @@ export class MeshBatches implements CascadeExpander {
     p.regrown = p.rebound = false;
     const { buffer, previous, held, fades, sts } = p;
     let listed = false, moved = false;
+    // The span of the feature's entries written (for the casters' box).
+    let first = total, last = 0;
     for (let i = 0; i < n; i++) {
       const d = list[i]!, at = core + i;
       const moving = previous !== null && d.movedAt === this.frame;
@@ -2067,6 +2082,8 @@ export class MeshBatches implements CascadeExpander {
       if (held[i] === contents) continue;
       held[i] = contents;
       listed = true;
+      if (at < first) first = at;
+      last = at + 1;
       buffer.set(d.matrix, at * 16);
       previous?.set(moving ? d.before : d.matrix, at * 16);
       if (fades) fades[at] = d.fade;
@@ -2081,6 +2098,7 @@ export class MeshBatches implements CascadeExpander {
     // Given the previous matrices, Babylon doesn't copy this frame's over them before the GPU has drawn with them.
     if (newPrevious || regrown) p.source.thinInstanceSetBuffer("previousMatrix", previous, 16, false);
     p.source.thinInstanceCount = total;
+    if (p.bounds) this.bound(p, p.bounds, total, lo, hi, first, last);
     markThinInstancesChanged(p.source); // ADR 0702
     // What the feature lists is uploaded whole when an entry of it was written (as with the switch off); the core's
     // entries alone, as the span of them written. (Entries past the span are on the GPU as the buffers hold them:
@@ -2112,6 +2130,49 @@ export class MeshBatches implements CascadeExpander {
     if (fades) fade!.updateDirectly(fades.subarray(lo, hi), lo, n);
     if (sts) st!.updateDirectly(sts.subarray(lo * 4, hi * 4), lo * 4, n);
     return true;
+  }
+
+  /**
+   * The casters' box after `upload` wrote the core's entries `lo..hi` and the feature's `first..last` of `total`
+   * (render core proof ticket 1): built again whole when instances went or every one was written; else it takes in
+   * the entries written and those new since, each once, and is noted loose when one was written over another (its
+   * old place may lie at the box's edge), to be built again whole `BOUNDS_TIGHTEN_FRAMES` later (`tighten`). Babylon's
+   * shadow fit reads it from the source's bounding info, written when it changed.
+   */
+  private bound(p: ThinPass, bounds: InstanceBounds, total: number, lo: number, hi: number, first: number, last: number): void {
+    const { buffer, core } = p, was = bounds.count;
+    const whole = (core === 0 || (lo === 0 && hi >= core)) && (total === core || (first <= core && last >= total));
+    if (total < was || whole) {
+      bounds.rebuild(buffer, total);
+      bounds.applyTo(p.source);
+      return;
+    }
+    if (bounds.looseSince < 0 && ((lo < hi && lo < was) || (first < last && first < was))) {
+      bounds.looseSince = this.frame;
+      // (it may still be listed, if built again whole since it was last loose)
+      if (!this.loose.includes(p)) this.loose.push(p);
+    }
+    let grew = false;
+    if (lo < Math.min(hi, was)) grew = bounds.take(buffer, lo, Math.min(hi, was));
+    if (first < Math.min(last, was)) grew = bounds.take(buffer, first, Math.min(last, was)) || grew;
+    if (was < total) grew = bounds.take(buffer, was, total) || grew;
+    bounds.count = total;
+    if (grew) bounds.applyTo(p.source);
+  }
+
+  /** The casters' boxes loose for `BOUNDS_TIGHTEN_FRAMES`: built again whole over what their sources draw. */
+  private tighten(): void {
+    const { loose } = this;
+    for (let i = loose.length - 1; i >= 0; i--) {
+      const p = loose[i]!, bounds = p.bounds!;
+      if (!p.gone && bounds.looseSince >= 0) {
+        if (this.frame - bounds.looseSince < BOUNDS_TIGHTEN_FRAMES) continue;
+        bounds.rebuild(p.buffer, bounds.count);
+        bounds.applyTo(p.source);
+      }
+      loose[i] = loose[loose.length - 1]!;
+      loose.pop();
+    }
   }
 
   /** Has `d` among the GPU's instances. */
