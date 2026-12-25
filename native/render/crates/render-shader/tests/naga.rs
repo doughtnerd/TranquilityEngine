@@ -9,14 +9,18 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 use render_shader::{compose, NoIncludes};
 
 fn spike_files() -> Vec<(String, String)> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/shaders/vectors/spike");
+    let dir =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/shaders/vectors/spike");
     let mut files: Vec<(String, String)> = std::fs::read_dir(dir)
         .expect("the spike's files (node native/render/testdata/shaders/write-spike.mjs)")
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|e| e == "wgsl"))
         .map(|path| {
             let stem = path.file_stem().unwrap().to_str().unwrap().to_owned();
-            (format!("spike/{stem}"), std::fs::read_to_string(&path).unwrap())
+            (
+                format!("spike/{stem}"),
+                std::fs::read_to_string(&path).unwrap(),
+            )
         })
         .collect();
     files.sort();
@@ -48,13 +52,20 @@ fn naga_accepts_the_twenty_one_good_files_as_composed() {
 
 #[test]
 fn naga_refuses_the_type_error_the_composer_lets_through() {
-    let (name, text) = spike_files().into_iter().find(|(n, _)| n == "spike/bad-type").unwrap();
-    let composed = compose(&name, &text, &[], &NoIncludes).expect("the composer checks structure, not types");
+    let (name, text) = spike_files()
+        .into_iter()
+        .find(|(n, _)| n == "spike/bad-type")
+        .unwrap();
+    let composed =
+        compose(&name, &text, &[], &NoIncludes).expect("the composer checks structure, not types");
     assert!(naga_accepts(composed.text()).is_err());
 }
 
 #[test]
 fn the_syntax_error_never_reaches_naga() {
-    let (name, text) = spike_files().into_iter().find(|(n, _)| n == "spike/bad-syntax").unwrap();
+    let (name, text) = spike_files()
+        .into_iter()
+        .find(|(n, _)| n == "spike/bad-syntax")
+        .unwrap();
     assert!(compose(&name, &text, &[], &NoIncludes).is_err());
 }
