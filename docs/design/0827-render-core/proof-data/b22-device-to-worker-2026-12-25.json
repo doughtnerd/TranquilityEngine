@@ -1,0 +1,395 @@
+{
+ "edge": {
+  "engine": "Edge 159.0.4402.78",
+  "probe": "B22",
+  "env": {
+   "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0",
+   "crossOriginIsolated": false,
+   "isSecureContext": true,
+   "href": "http://localhost:4791/",
+   "adapterInfo": {
+    "vendor": "amd",
+    "architecture": "rdna-3",
+    "device": "",
+    "description": ""
+   }
+  },
+  "notes": [],
+  "rows": [
+   {
+    "object": "GPUDevice",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUDevice object could not be cloned."
+   },
+   {
+    "object": "GPUDevice",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUTexture",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUTexture object could not be cloned."
+   },
+   {
+    "object": "GPUTexture",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUBuffer",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUBuffer object could not be cloned."
+   },
+   {
+    "object": "GPUBuffer",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUAdapter",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUAdapter object could not be cloned."
+   },
+   {
+    "object": "GPUAdapter",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "canvas current texture",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUTexture object could not be cloned."
+   },
+   {
+    "object": "canvas current texture",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "OffscreenCanvas + worker's own WebGPU device",
+    "method": "transfer",
+    "outcome": "arrived",
+    "detail": "cleared one frame, format bgra8unorm"
+   },
+   {
+    "object": "ImageBitmap",
+    "method": "clone",
+    "outcome": "arrived",
+    "detail": "type ImageBitmap; size 4x4"
+   },
+   {
+    "object": "ImageBitmap",
+    "method": "transfer",
+    "outcome": "arrived",
+    "detail": "type ImageBitmap; size 4x4"
+   }
+  ],
+  "verdict": "PASS: device and texture cannot be posted"
+ },
+ "webview2": {
+  "engine": "Edg/159.0.4402.78",
+  "probe": "B22",
+  "env": {
+   "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0",
+   "crossOriginIsolated": false,
+   "isSecureContext": true,
+   "href": "http://localhost:4791/",
+   "adapterInfo": {
+    "vendor": "amd",
+    "architecture": "rdna-3",
+    "device": "",
+    "description": ""
+   }
+  },
+  "notes": [],
+  "rows": [
+   {
+    "object": "GPUDevice",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUDevice object could not be cloned."
+   },
+   {
+    "object": "GPUDevice",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUTexture",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUTexture object could not be cloned."
+   },
+   {
+    "object": "GPUTexture",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUBuffer",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUBuffer object could not be cloned."
+   },
+   {
+    "object": "GPUBuffer",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUAdapter",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUAdapter object could not be cloned."
+   },
+   {
+    "object": "GPUAdapter",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "canvas current texture",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUTexture object could not be cloned."
+   },
+   {
+    "object": "canvas current texture",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "OffscreenCanvas + worker's own WebGPU device",
+    "method": "transfer",
+    "outcome": "arrived",
+    "detail": "cleared one frame, format bgra8unorm"
+   },
+   {
+    "object": "ImageBitmap",
+    "method": "clone",
+    "outcome": "arrived",
+    "detail": "type ImageBitmap; size 4x4"
+   },
+   {
+    "object": "ImageBitmap",
+    "method": "transfer",
+    "outcome": "arrived",
+    "detail": "type ImageBitmap; size 4x4"
+   }
+  ],
+  "verdict": "PASS: device and texture cannot be posted"
+ },
+ "edge-isolated": {
+  "engine": "Edge 159.0.4402.78",
+  "probe": "B22",
+  "env": {
+   "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0",
+   "crossOriginIsolated": true,
+   "isSecureContext": true,
+   "href": "http://localhost:4792/",
+   "adapterInfo": {
+    "vendor": "amd",
+    "architecture": "rdna-3",
+    "device": "",
+    "description": ""
+   }
+  },
+  "notes": [],
+  "rows": [
+   {
+    "object": "GPUDevice",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUDevice object could not be cloned."
+   },
+   {
+    "object": "GPUDevice",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUTexture",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUTexture object could not be cloned."
+   },
+   {
+    "object": "GPUTexture",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUBuffer",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUBuffer object could not be cloned."
+   },
+   {
+    "object": "GPUBuffer",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUAdapter",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUAdapter object could not be cloned."
+   },
+   {
+    "object": "GPUAdapter",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "canvas current texture",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUTexture object could not be cloned."
+   },
+   {
+    "object": "canvas current texture",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "OffscreenCanvas + worker's own WebGPU device",
+    "method": "transfer",
+    "outcome": "arrived",
+    "detail": "cleared one frame, format bgra8unorm"
+   },
+   {
+    "object": "ImageBitmap",
+    "method": "clone",
+    "outcome": "arrived",
+    "detail": "type ImageBitmap; size 4x4"
+   },
+   {
+    "object": "ImageBitmap",
+    "method": "transfer",
+    "outcome": "arrived",
+    "detail": "type ImageBitmap; size 4x4"
+   }
+  ],
+  "verdict": "PASS: device and texture cannot be posted"
+ },
+ "webview2-isolated": {
+  "engine": "Edg/159.0.4402.78",
+  "probe": "B22",
+  "env": {
+   "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0",
+   "crossOriginIsolated": true,
+   "isSecureContext": true,
+   "href": "http://localhost:4792/",
+   "adapterInfo": {
+    "vendor": "amd",
+    "architecture": "rdna-3",
+    "device": "",
+    "description": ""
+   }
+  },
+  "notes": [],
+  "rows": [
+   {
+    "object": "GPUDevice",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUDevice object could not be cloned."
+   },
+   {
+    "object": "GPUDevice",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUTexture",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUTexture object could not be cloned."
+   },
+   {
+    "object": "GPUTexture",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUBuffer",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUBuffer object could not be cloned."
+   },
+   {
+    "object": "GPUBuffer",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "GPUAdapter",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUAdapter object could not be cloned."
+   },
+   {
+    "object": "GPUAdapter",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "canvas current texture",
+    "method": "clone",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': GPUTexture object could not be cloned."
+   },
+   {
+    "object": "canvas current texture",
+    "method": "transfer",
+    "outcome": "threw",
+    "detail": "DataCloneError: Failed to execute 'postMessage' on 'Worker': Value at index 0 does not have a transferable type."
+   },
+   {
+    "object": "OffscreenCanvas + worker's own WebGPU device",
+    "method": "transfer",
+    "outcome": "arrived",
+    "detail": "cleared one frame, format bgra8unorm"
+   },
+   {
+    "object": "ImageBitmap",
+    "method": "clone",
+    "outcome": "arrived",
+    "detail": "type ImageBitmap; size 4x4"
+   },
+   {
+    "object": "ImageBitmap",
+    "method": "transfer",
+    "outcome": "arrived",
+    "detail": "type ImageBitmap; size 4x4"
+   }
+  ],
+  "verdict": "PASS: device and texture cannot be posted",
+  "note": "second attempt; the first attached to the app before its page was there and got no answer in 40 s"
+ }
+}
