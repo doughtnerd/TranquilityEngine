@@ -52,7 +52,9 @@ export interface InitOutput {
     readonly log_ptr: (a: number) => number;
     readonly mesh_alloc: (a: number, b: number, c: number, d: number) => number;
     readonly mesh_commit: (a: number) => void;
+    readonly occlusion_block: (a: number) => number;
     readonly occlusion_geometry: (a: number, b: number) => number;
+    readonly occlusion_occluder: (a: number, b: number) => number;
     readonly packet_apply: (a: number, b: number) => void;
     readonly packet_merge: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly packet_pack: (a: number, b: number) => number;
@@ -85,8 +87,6 @@ export interface InitOutput {
     readonly texture_alloc: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly texture_import: (a: number, b: any) => void;
     readonly texture_write: (a: number, b: number, c: number, d: number) => void;
-    readonly occlusion_occluder: (a: number, b: number) => number;
-    readonly occlusion_block: (a: number) => number;
     readonly surface_create: (a: number) => number;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_192ba869b3f139ce___JsError___true_: (a: number, b: number, c: any) => [number, number];

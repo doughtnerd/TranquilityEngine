@@ -178,6 +178,14 @@ export interface FrameInputs {
   lodFirstLevel?: number;
   shadowDistance?: number;
   tierFlags?: number;
+  /**
+   * The tier's fields the occlusion stage reads with `OCCLUSION` (layout revision 7; task B25's `occlusionTier` sets
+   * them in a feed's `prepare`): the occlusion buffer's size setting, the occluder triangle budget, and how many views
+   * occlude. Unset, 0. The host clears them before each frame's `prepare`.
+   */
+  occlusionBuffer?: number;
+  occluderBudget?: number;
+  occlusionViews?: number;
 }
 
 /** What `frame` is told of the frame: the rest of `FrameInputs` is the feeds'. */
@@ -399,6 +407,7 @@ export class CoreHost {
     s.viewCount = s.passCount = s.cascadeCount = s.settleFrames = 0;
     s.fullResync = false;
     s.lodBias = s.lodFirstLevel = s.shadowDistance = s.tierFlags = 0;
+    s.occlusionBuffer = s.occluderBudget = s.occlusionViews = 0;
     for (let i = 0; i < 3; i++) s.renderOrigin[i] = clock.origin[i]!;
     const feeds = this.feeds;
     let i = 0;
@@ -535,6 +544,9 @@ export class CoreHost {
     data.setFloat64(settingsAt + f.shadowDistance.offset, settings.shadowDistance ?? 0, true);
     data.setUint8(settingsAt + f.lodFirstLevel.offset, settings.lodFirstLevel ?? 0);
     data.setUint8(settingsAt + f.tierFlags.offset, settings.tierFlags ?? 0);
+    data.setUint8(settingsAt + f.occlusionBuffer.offset, settings.occlusionBuffer ?? 0);
+    data.setUint32(settingsAt + f.occluderBudget.offset, settings.occluderBudget ?? 0, true);
+    data.setUint8(settingsAt + f.occlusionViews.offset, settings.occlusionViews ?? 0);
 
     // Every status but Ok is a frame the core skipped, not only a refusal of memory.
     this.refused = memory.call.frame_begin(at, settingsAt) !== STATUS_OK;
