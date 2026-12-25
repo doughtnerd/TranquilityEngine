@@ -62,6 +62,51 @@ pilot), B22 (Sonnet).
     options)` takes open per-key option interfaces. Not covered yet: `host.skin` (A8), `materials2D` and
     `quads.place`, terrain's builtin shape (A6).
 
+- **B1 with seam T1 (`stages/b1-tables`, merge `a0f5d385e`, Opus, 4.5 planned days, about 4 human-days by its
+  report; 22 minutes of agent time, 190k tokens).** Layout revision 6, whole: `ABI_VERSION` 0x08612d4d → 0xb789e2e7.
+  - **New tables:** Light 14, Probe 15, FogVolume 16 (row tables), OverlayVertex 17 and OverlayRange 18 (lists). The
+    view table gains `view_matrix`, `projection`, `rect`, `clear`, `backdrop`, `post`. New records: `Readback`,
+    `AssetReady`, `DeviceLost`, `DeviceRestored`, `ViewRequest`. `FrameSettings` carries tier, fog, exposure and
+    environment values in words that were reserved (stride still 520).
+  - **For B17:** `packet_flags::MERGED`, `Diagnostics.packets_dropped` and `packets_merged`. **For B20:**
+    `Capacities.import_slots`, `Material.alpha_slot` (renamed from `alpha_texture`), the export
+    `seam_texture_release` declared ahead of its body.
+  - **Its choices where the design was silent:** B1's own tables are in revision 6 too (§4.5 lists only B17's and B20's
+    parts), so the version changes once; `Capacities` grows from 68 to 88 bytes, which moves a packet's frame section
+    from 640 to 660 bytes (`proof-layouts.md` says 640: to be corrected); `Diagnostics` gains `rows_live_high`
+    (stride 196) for table ids from 16; the packet header has its own `packet_flags`.
+  - **Files it changed outside its own**, each the smallest compiling change, read by the coordinator: the rename
+    followed in `cascades.rs`, `MeshWriter.ts` and three tests; `Capacities` literals in four Rust tests;
+    `abi.test.ts`; `coreCascades.ts` keeps the retired constant locally until B20; `CoreMemory.ts` leaves the
+    declared-ahead export out of `CoreCalls`; the scene's assertion became "at least" its 13 tables.
+  - **Checked by the coordinator after the merge:** wasm rebuilt and committed (`13b0fd3dd`; 335,995 bytes raw,
+    110,579 brotli); `cargo test --workspace` 233 pass; `tsc` clean; the built module's tests 36 pass, **1 fails**:
+    the export list, because `seam_texture_release` has no body yet. Seam T3 gives it one.
+  - **A gap it found:** no task made the scene hold tables 14 to 18. Seam T3 takes it.
+- **Seams T3 and T4 are written by two Opus agents under the coordinator's review,** not by the coordinator as the
+  plan said: they are contract work on disjoint halves (Rust; TypeScript) and can run beside each other. T3 also
+  declares wave 2's exports with stub bodies in `render-abi/src/exports.rs`, which the plan had missed: every new
+  export is listed in that single-writer file, and the built module's test compares the list with the module.
+
+### The pilot's measures (plan §11)
+
+| Measure | Reading |
+|---|---|
+| A1, human-days against 4 raw | about 4 (its own estimate): factor 1.0 against the R class's 1.3 |
+| B1 with T1, against 4.5 raw | about 4: factor 0.9 |
+| B22, against 1 raw | 1 |
+| Fixed by the coordinator at merge | A1: nothing. B1: nothing in its code; the stale wasm rebuilt, as planned. B22: nothing; one WebView2 run repeated (the runner's attach, not the page) |
+| Tokens and agent time | A1 (Opus, S task): 273k, 21 min. B1 (Opus, M task): 190k, 22 min. B22 (Sonnet): 97k, 1.5 min |
+| Were seams T1 and T2 enough? | T1: yes for layouts; **no for exports** (above). T2: the types are there; the product's path through the adapter waits for A2 (`featureSet.ts`) |
+
+Both R tasks came in at or under their raw days by the agents' own estimates, so nothing is recomputed. These are
+self-reports of two tasks with no integration yet: the R factor stays 1.3 until wave 2's merge says otherwise.
+
 ## Lessons
 
-(Added as waves teach them.)
+- **A new export is a single-writer edit.** Every wasm export is listed in `render-abi/src/exports.rs`, and the built
+  module's test compares the list with the module. Declare a wave's exports with stub bodies before the wave.
+- **A declaration made ahead of its body needs the body's stub in the same wave,** or a test of the built module fails
+  for a wave (B1's `seam_texture_release`).
+- **A layout task finds what no task owns** (the scene holding its new tables). Ask every lead for "what no task
+  owns" in its report.
