@@ -28,6 +28,9 @@ const DRAWING = [
 const WORLD_SPACE: Record<string, string> = {
   // The particle host's own method name (`host.worldMatrix(c)`); particlesFeature answers it in render space.
   "engine/render/babylon/particles.ts": "host interface name, answered through render space",
+  // The render core's rows take the World's doubles (`RowSource.worldMatrix`, task B7): the core's transform part subtracts the
+  // frame's render origin in doubles and rounds once (`core/Transforms.ts`, the same maths as `toRenderMatrix`).
+  "engine/render/babylon/coreMeshRows.ts": "world-space doubles for the render core, which subtracts the render origin itself",
 };
 
 describe("render space (ADR 0786 T16)", () => {
