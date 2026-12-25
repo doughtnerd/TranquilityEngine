@@ -58,6 +58,52 @@ As [the wave 4 page](2026-12-render-core-stages-wave4.md)'s first section (which
 - **C12 is merged:** the null device's log (`device.log().made_of(kind)`, `draws()`) is there for a Rust test.
 - **Base:** the integration branch's head at launch, given in your launch message, not `a1b516124`.
 
+## B26: the occlusion stage is asked for (Opus), gap G6. After B23 and B25
+
+Branch `stages/b26-occlusion-wired`. B25 built `core/Occluders.ts` (`request`, `prepare`, `flush`, `occlusionTier`,
+`writeOcclusionView`, `read`, `occluded`) and nothing calls `request`, `occlusionTier` or `writeOcclusionView`; B23's
+`coreViewRows` sets `OCCLUDE` from the view and writes each view row's matrices. Read the log's B23, B24 and B25
+entries first.
+
+- **Yours:** `babylon/coreViewRows.ts`, `babylon/coreMeshRows.ts` (all but the one line that sets `HAS_CPU_COPY`,
+  which is C8b's, at the same time, in its own worktree: do not touch it), `babylon/meshes.ts`,
+  `babylon/clusteredLightCulling.ts` and their tests; `visibility/service.ts` and `visibility/occlusion/**` for
+  readers only (no behaviour change).
+- **Build:** with `extraction` on, in a World whose tier occludes, the mesh feed asks for the `OCCLUSION` stage and
+  gives the tier's fields each frame (`occluders.request(host)`, `occlusionTier(...)`, before `occluders.prepare`),
+  and each occluding view's inputs are written (`writeOcclusionView`), so the core leaves out of a view's lists what
+  its own occlusion hides. **The TypeScript occlusion pass keeps running** (other features read what it hides, and it
+  is the off arm): do not stop it; say in your report what would have to change for it to step aside (stage (c)).
+  Remove `CoreLights.writeMatrices` and its use in `clusteredLightCulling.ts` (B23's `coreViewRows.write` writes
+  `view_matrix` and `projection` for every view row), keeping the rule that a camera with no view row draws on the
+  TypeScript culling.
+- **Acceptance:** with `extraction` off nothing changes; with it on, over one seeded walk in a World with LOD groups,
+  occluders and clustered lights, the lists Babylon draws equal the switch-off run's frame for frame (a test at the
+  feed's interface, as `coreBatchFeed.test.ts`'s 80-frame case), and the test shows the core's occlusion ran (a
+  public number or a result the core alone gives, not an internal read); B24's and B23's tests still pass.
+
+## C8b: C8's assets are offered to the host (Opus). After B7
+
+Branch `stages/c8b-assets-wired`. C8 built `core/assetsMeshes.ts` (`MeshAssets`, `PickingGeometryFeed`) and nothing
+offers it. Read the log's C8 entry and wave 4's review entry (the idle-host pick) first.
+
+- **Yours:** `babylon/coreFeeds.ts`, `core/assets*.ts` and their tests, the one line of `babylon/coreMeshRows.ts`
+  that sets `HAS_CPU_COPY` (B26 edits the rest of that file at the same time: touch nothing else in it, and say
+  which line you changed), `src/engine/tests/babylonEditorCorePicking.test.ts`, and in Rust
+  `render-core/src/passes/geometry.rs` with the `mesh_commit` export in `render-wasm/src/lib.rs` (granted for this
+  task: that function only).
+- **Build:** the mesh feed offers `PickingGeometryFeed` with `extraction` on, so with `extraction` alone a mesh kept
+  for picking reaches the core's geometry store. **The residency rule:** where the editor picks (the renderer's
+  editor context is in use) every mesh is `keptForPicking`; in a game no mesh is kept and the feed sends nothing.
+  `HAS_CPU_COPY` follows residency on the cascades' path too. **`mesh_commit` with no device gives the staged room
+  back** (`Geometry::unstage`), after you have checked that the cascades' own upload (`babylon/casterGeometry.ts`)
+  never commits before its device and then counts on the staged bytes; if it does, say so and leave the bytes.
+- **Acceptance:** with `extraction` off nothing changes; with `extraction` alone in the editor's picking, a ray at a
+  small mesh behind another's box is answered by the core on triangles (through `editorViewport`'s pick, in
+  `babylonEditorCorePicking.test.ts`); **an idle host answers no pick** (the test wave 4's review asked for: a host
+  kept with every switch off, holding its last frame's rows); a Rust test shows a commit with no device leaves
+  nothing staged (a later commit with a device has nothing to send).
+
 ## T13, the seam before the wave: the page's handles for the light and LOD group tables (Opus)
 
 Branch `stages/t13-row-tables`. **For this task alone `CoreHost.ts`, `CoreMemory.ts`, `Handles.ts`, `MeshWriter.ts`
