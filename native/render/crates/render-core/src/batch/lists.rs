@@ -148,6 +148,97 @@ impl<'a> Block<'a> {
     }
 }
 
+/// Where a pass's walk reads the inputs of a row: by its drawable row, its visibility slot, or both.
+pub(super) trait InputsOf {
+    /// The inputs of drawable row `row`, whose visibility slot is `slot`.
+    fn inputs(&self, row: usize, slot: usize) -> Inputs;
+}
+
+/// The host's inputs alone (the proof's frame): by slot.
+impl InputsOf for Block<'_> {
+    #[inline(always)]
+    fn inputs(&self, _row: usize, slot: usize) -> Inputs {
+        self.at(slot)
+    }
+}
+
+/// One view's levels as the core's level-of-detail stage publishes them (`LodOut`): by drawable row, `rows` entries
+/// a column and `rows.div_ceil(32)` words of the `fading` bit set. Empty for a view without a block: every row then
+/// reads as a row without a slot.
+#[derive(Clone, Copy, Default)]
+pub(super) struct RowLevels<'a> {
+    pub levels: &'a [u8],
+    pub fade_levels: &'a [u8],
+    pub fade: &'a [f32],
+    pub caster_levels: &'a [u8],
+    pub fading: &'a [u32],
+}
+
+impl RowLevels<'_> {
+    /// Drawable row `row`'s levels, with `hidden` 0. The outgoing level and the fade value are read only where the
+    /// row's `fading` bit is set (the stage's contract: set when `fade != 0` and the two levels differ); elsewhere the
+    /// row is steady, which lists what a fade between equal levels lists. A row past the block reads as a row
+    /// without a slot.
+    #[inline(always)]
+    fn at(&self, row: usize) -> Inputs {
+        if row >= self.levels.len()
+            || row >= self.fade_levels.len()
+            || row >= self.fade.len()
+            || row >= self.caster_levels.len()
+        {
+            return Inputs::NO_SLOT;
+        }
+        let fading = match self.fading.get(row >> 5) {
+            Some(word) => word >> (row & 31) & 1 != 0,
+            None => false,
+        };
+        Inputs {
+            level: self.levels[row],
+            hidden: 0,
+            from: if fading { self.fade_levels[row] } else { NONE },
+            caster: self.caster_levels[row],
+            fade: if fading { self.fade[row] } else { 0.0 },
+        }
+    }
+}
+
+/// A view's `hidden` for a row the core's occlusion stage hides (`OcclusionOut`), as the host writes it for a row
+/// its own occlusion hid.
+pub(super) const OCCLUDED: u8 = 2;
+
+/// A view's inputs once a stage of the core gives some of them: the levels from the level-of-detail stage when
+/// `levels` is there (by drawable row), the host's otherwise (by slot); `hidden` is the host's, by slot, or
+/// [`OCCLUDED`] where the view's bit of the occlusion stage's set is (`occluded`, by drawable row; empty when the
+/// stage tested nothing in the view). A row is hidden when either says so.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CoreInputs<'a> {
+    pub host: Block<'a>,
+    pub levels: Option<RowLevels<'a>>,
+    pub occluded: &'a [u32],
+}
+
+impl InputsOf for CoreInputs<'_> {
+    #[inline(always)]
+    fn inputs(&self, row: usize, slot: usize) -> Inputs {
+        let host = self.host.at(slot);
+        let mut inputs = match &self.levels {
+            Some(levels) => levels.at(row),
+            None => host,
+        };
+        let occluded = match self.occluded.get(row >> 5) {
+            Some(word) => (word >> (row & 31) & 1) as u8,
+            None => 0,
+        };
+        // the host's value where it hid the row, the occlusion stage's where only that did
+        inputs.hidden = if host.hidden != 0 {
+            host.hidden
+        } else {
+            occluded * OCCLUDED
+        };
+        inputs
+    }
+}
+
 /// A pass row as the rules read it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct PassRow {
@@ -384,25 +475,30 @@ pub(super) fn row_of(
     }
 }
 
-/// A view pass (kind 0): rule 1, for every row.
-pub(super) fn view_pass(columns: &Columns, block: &Block, pass: &PassRow, sink: &mut Sink) {
+/// A view pass (kind 0): rule 1, for every row, with the inputs `block` gives.
+pub(super) fn view_pass<I: InputsOf>(
+    columns: &Columns,
+    block: &I,
+    pass: &PassRow,
+    sink: &mut Sink,
+) {
     for row in 1..columns.flags.len() {
         if columns.flags[row] & DRAWN != DRAWN {
             continue;
         }
-        let inputs = block.at(columns.vis_slot[row] as usize);
+        let inputs = block.inputs(row, columns.vis_slot[row] as usize);
         let shown = view_row(columns, pass, row, inputs);
         sink.list(&shown, columns.sort_id[row], row);
     }
 }
 
-/// The casters pass (kind 1): rule 2, for every row.
-pub(super) fn casters_pass(columns: &Columns, block: &Block, sink: &mut Sink) {
+/// The casters pass (kind 1): rule 2, for every row, with the inputs `block` gives.
+pub(super) fn casters_pass<I: InputsOf>(columns: &Columns, block: &I, sink: &mut Sink) {
     for row in 1..columns.flags.len() {
         if columns.flags[row] & CASTS != CASTS {
             continue;
         }
-        let inputs = block.at(columns.vis_slot[row] as usize);
+        let inputs = block.inputs(row, columns.vis_slot[row] as usize);
         let shown = casters_row(columns, row, inputs);
         sink.list(&shown, columns.sort_id[row], row);
     }

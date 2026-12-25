@@ -51,6 +51,35 @@
 //! the view (its frustum, its occlusion, its level of detail). The lists therefore do not depend on the core's cull,
 //! and ruling R47's allowance (the cull may keep a row TypeScript culls) does not reach them.
 //!
+//! # Inputs from the core's stages (task B6a)
+//!
+//! The stages before batching may give some of the inputs above instead of the host's view inputs (table 6, by
+//! slot); the rules are the same, only where an input is read changes:
+//!
+//! - **Levels** (`LodOut`, task B4): while its `source` is `Core`, `L`, `O`, `f` and `C` of a row in view `v` are
+//!   entry `row` (the drawable row, not the slot) of view `v`'s block of `levels`, `fade_levels`, `fade` and
+//!   `caster_levels`; `O` and `f` only where the row's bit of `fading` is set (elsewhere `O = 255, f = 0`, which lists
+//!   what a fade between two equal levels lists). A view at or past `LodOut::views`, and a row past its block, read as
+//!   a row without a slot. `H` is still the host's.
+//! - **Occlusion** (`OcclusionOut`, task B5): while it tested a view, a row whose bit is set there reads `H = 2` when
+//!   the host's `H` is 0 (the value the host writes for a row its own occlusion hid). A row is hidden when the host
+//!   or the stage says so.
+//! - **While both stages are stubs** (`source: Host`, no view tested, which is what they publish until B4 and B5
+//!   merge) the frame is the proof's, by slot, and nothing above is read.
+//!
+//! Inputs by row are not kept from frame to frame: a frame that has any walks every row of every pass (no list made
+//! from last frame's, no frame with nothing new); `changed` and the streams' writes are by the same comparison with
+//! last frame's ranges, so what the host reads is the same. Sparing that walk is task B6b's.
+//!
+//! **What `MeshBatches` lists, and the two places the core's lists are read differently** (the vectors of
+//! `native/render/testdata/batch/`, which `tests/batch_vectors.rs` holds the lists against):
+//! - `MeshBatches` orders a pass's instances by the order their drawables were acquired; the core by `sort_id`. They
+//!   are the same order while a batch's drawables are acquired in `sort_id` order (the mesh feed numbers `sort_id` as
+//!   it makes rows; a fade drawable acquired at a row's first crossfade is not).
+//! - A thin drawable whose matrix mirrors (a negative determinant) is in a second batch of its key in `MeshBatches`
+//!   (ruling R54). The core's range holds both signs in one order, and the adapter splits it by sign keeping that
+//!   order (`MeshBatches.fillCore`); each part is `MeshBatches`' list of that batch.
+//!
 //! # The streams
 //!
 //! One entry an instance, the ranges back to back in the lists' order: `inst_world` and `inst_prev` are the row's
@@ -110,13 +139,15 @@ use render_abi::{
     Batch, Drawable, Instance, Pass, PassRange, Status, ViewInputs,
 };
 
+use crate::lod::{LevelSource, LodOut};
+use crate::occlusion::OcclusionOut;
 use crate::{frame_flags, Capacities, FrameContext, Stage};
 
 mod delta;
 mod lists;
 mod streams;
 
-use lists::{Block, Columns, Listed, PassRow, Sink};
+use lists::{Block, Columns, CoreInputs, Listed, PassRow, RowLevels, Sink};
 use streams::Piece;
 
 /// The tables' ids.
@@ -234,6 +265,78 @@ struct Shape {
     instance_room: u32,
     /// Whether the view passes are listed ([`views_listed`]).
     view_lists: bool,
+    /// Which stages of the core gave inputs ([`InputsFrom`]).
+    inputs: InputsFrom,
+}
+
+/// Which of a frame's view inputs a stage of the core gives (the stages before batching publish them, `lod` and
+/// `occlusion`): neither in the proof's frame, and until tasks B4 and B5 fill their stages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct InputsFrom {
+    /// The levels, crossfades and caster levels are the level-of-detail stage's (`LodOut`, by drawable row).
+    levels: bool,
+    /// The occlusion stage tested at least one view (`OcclusionOut`, by drawable row).
+    occlusion: bool,
+}
+
+impl InputsFrom {
+    fn of(lod: &LodOut, occlusion: &OcclusionOut) -> InputsFrom {
+        InputsFrom {
+            levels: lod.source == LevelSource::Core,
+            occlusion: occlusion.views != 0 && occlusion.words != 0,
+        }
+    }
+
+    /// Only the host's view inputs: the proof's frame, which the lists made from last frame's (`delta.rs`) and the
+    /// frame with nothing new follow.
+    fn host_only(self) -> bool {
+        !self.levels && !self.occlusion
+    }
+}
+
+/// View `view`'s inputs once a stage of the core gives some of them: `host` is the view's block of the host's.
+///
+/// # Safety
+/// Read inside the `plan` that published `lod` and `occlusion`.
+unsafe fn core_inputs<'a>(
+    from: InputsFrom,
+    host: Block<'a>,
+    lod: &'a LodOut,
+    occlusion: &'a OcclusionOut,
+    view: u32,
+) -> CoreInputs<'a> {
+    let levels = from.levels.then(|| {
+        if view >= lod.views {
+            // a view without a block: every row reads as a row without a slot
+            return RowLevels::default();
+        }
+        // SAFETY: the caller's.
+        unsafe {
+            let words = lod.fading.get();
+            let start = view as usize * lod.words as usize;
+            RowLevels {
+                levels: lod.view_block(&lod.levels, view),
+                fade_levels: lod.view_block(&lod.fade_levels, view),
+                fade: lod.view_block(&lod.fade, view),
+                caster_levels: lod.view_block(&lod.caster_levels, view),
+                fading: words.get(start..start + lod.words as usize).unwrap_or(&[]),
+            }
+        }
+    });
+    let occluded = if from.occlusion && view < occlusion.views {
+        let start = view as usize * occlusion.words as usize;
+        // SAFETY: the caller's.
+        unsafe { occlusion.occluded.get() }
+            .get(start..start + occlusion.words as usize)
+            .unwrap_or(&[])
+    } else {
+        &[]
+    };
+    CoreInputs {
+        host,
+        levels,
+        occluded,
+    }
 }
 
 /// Whether a frame with `flags` lists its view passes (kind 0). A frame the host draws its cascades from the core
@@ -515,7 +618,10 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         );
     let range_room = (scene.rows(RANGES) as usize).min(state.ranges[0].len());
     let instance_room = (scene.rows(INSTANCES) as usize).min(state.listed.len());
+    let (lod, occlusion) = (frame.lod, frame.occlusion);
+    let from = InputsFrom::of(&lod, &occlusion);
     let shape = Shape {
+        inputs: from,
         passes: pass_count as u32,
         views: view_count as u32,
         vis_slots: vis_slots as u32,
@@ -572,8 +678,10 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         fade: &fade[..slots],
     };
     // The slots whose inputs are not last frame's, while last frame's lists stand and the slots are few; the copy
-    // of last frame's takes them once the lists are made, or takes every slot here.
-    let changed = if same {
+    // of last frame's takes them once the lists are made, or takes every slot here. Inputs a stage of the core gives
+    // are by drawable row, not by slot, and batching keeps no copy of them: such a frame walks every row (making it
+    // from last frame's is task B6b's, steady state).
+    let changed = if same && from.host_only() {
         let few = (slots / DELTA_SHARE + DELTA_FEW).min(state.changed.len());
         delta::changed_slots(
             &state.inputs.block(slots),
@@ -781,11 +889,15 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             instances: 0,
         };
         state.spans[pass] = span;
-        if row.kind != KIND_VIEW && row.kind != KIND_CASTERS || row.kind == KIND_VIEW && !shape.view_lists {
+        if row.kind != KIND_VIEW && row.kind != KIND_CASTERS
+            || row.kind == KIND_VIEW && !shape.view_lists
+        {
             continue;
         }
         // The view's block of the inputs; a view without one gives every row the inputs of a row without a slot.
         let block = inputs.view(row.view as usize, vis_slots);
+        // SAFETY: inside the `plan` that published them.
+        let core = unsafe { core_inputs(from, block, &lod, &occlusion, u32::from(row.view)) };
         let mut sink = Sink {
             listed: &mut state.listed[..instance_room - instance_count],
             len: 0,
@@ -796,10 +908,12 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             low: u32::MAX,
             high: 0,
         };
-        if row.kind == KIND_VIEW {
-            lists::view_pass(&columns, &block, &row, &mut sink);
-        } else {
-            lists::casters_pass(&columns, &block, &mut sink);
+        // (the proof's walk, by slot alone, while the host gives every input)
+        match (row.kind == KIND_VIEW, from.host_only()) {
+            (true, true) => lists::view_pass(&columns, &block, &row, &mut sink),
+            (true, false) => lists::view_pass(&columns, &core, &row, &mut sink),
+            (false, true) => lists::casters_pass(&columns, &block, &mut sink),
+            (false, false) => lists::casters_pass(&columns, &core, &mut sink),
         }
         let (listed, low, high) = (sink.len, sink.low as usize, sink.high as usize);
         instances_left_out += sink.left_out;
