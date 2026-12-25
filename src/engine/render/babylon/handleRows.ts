@@ -3,7 +3,8 @@
  * allocates them (stage b): each object a hook names takes a row, and its handle is `index | generation << 22`, as the
  * core's are, index 0 being the null handle. A row freed steps its generation, so a handle kept past its object resolves
  * to null rather than to the object that took the row next. The generation runs over 8 of its 10 bits, so every handle is
- * a small integer (below 2^30): kept in arrays and fields, it is never boxed.
+ * a small integer (below 2^30): kept in arrays and fields, it is never boxed. A row whose generations are used up is
+ * retired, never handed out again (as the core retires a row), so a generation never comes round to a handle still kept.
  *
  * The object keeps its own handle under a symbol (`handleOf` is a field read), and the row keeps the object (`objectOf`
  * is an array read): neither allocates. A symbol, because Babylon's `DeepCopier` (what `Mesh.clone` copies with) copies
@@ -12,8 +13,9 @@
 
 const INDEX_BITS = 22;
 const INDEX_MASK = (1 << INDEX_BITS) - 1;
-/** The generations used: 8 bits, so `index + generation * 2^22` stays below 2^30 (a small integer). */
+/** The generations used: 8 bits, so `index + generation * 2^22` stays below 2^30 (a small integer). The last is the retired row's: no handle carries it. */
 const GENERATIONS = 256;
+const RETIRED = GENERATIONS - 1;
 
 /** What a row's object must offer: a way to hear it was disposed (a Babylon node's, notified with the node itself). */
 export interface Disposable {
@@ -34,8 +36,9 @@ export class HandleRows<T extends Disposable> {
     const index = handle & INDEX_MASK;
     if (this.rows[index] !== object) return;
     this.rows[index] = null;
-    this.generations[index] = (this.generations[index]! + 1) % GENERATIONS;
-    this.free.push(index);
+    const generation = this.generations[index]! + 1;
+    this.generations[index] = generation;
+    if (generation < RETIRED) this.free.push(index);
   };
 
   /** `kind` names the symbol the objects keep their handle under (debugging only). */

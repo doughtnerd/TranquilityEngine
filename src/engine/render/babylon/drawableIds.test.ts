@@ -50,6 +50,22 @@ describe("drawable ids on the Babylon backend (ADR 0827 A2)", () => {
     expect(meshOfDrawable(nextId)).toBe(next);
   });
 
+  it("never gives an id twice: a row reused until its generations run out is retired", () => {
+    const seen = new Set<number>();
+    const first = CreateBox("first", {}, scene);
+    const firstId = drawableOf(first);
+    seen.add(firstId);
+    first.dispose();
+    for (let i = 0; i < 600; i++) {
+      const mesh = CreateBox("m", {}, scene);
+      const id = drawableOf(mesh);
+      expect(seen.has(id)).toBe(false);
+      seen.add(id);
+      expect(meshOfDrawable(firstId)).toBeNull(); // the kept id never names a later mesh
+      mesh.dispose();
+    }
+  });
+
   it("gives a clone an id of its own", () => {
     const a = CreateBox("a", {}, scene);
     const id = drawableOf(a);
