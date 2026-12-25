@@ -3,14 +3,14 @@
 // player's feature: the plugin no longer has its own), and plays a ParticleSystem.
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { World } from "../../engine/core/World";
-import { Assets, Engine, GameObject, SceneManager } from "../../engine/index";
-import { BabylonRenderer } from "../../engine/render/babylon/BabylonRenderer";
-import { babylonBuiltinOf } from "../../engine/render/babylon/builtinFacade";
-import { BabylonRenderHost } from "../../engine/render/babylon/featureHost";
-import { loadPluginFeatures } from "../../engine/render/babylon/featureSet";
-import { ParticleSystem } from "../../engine/render/components";
-import { defineRenderFeature, isRenderFeatureFactory, type RenderFeature, type RenderFeatureFactory, type RenderHost } from "../../engine/render/feature";
+import { World } from "../../core/World";
+import { Assets, Engine, GameObject, SceneManager } from "../../index";
+import { BabylonRenderer } from "./BabylonRenderer";
+import { babylonBuiltinOf } from "./builtinFacade";
+import { BabylonRenderHost } from "./featureHost";
+import { loadPluginFeatures } from "./featureSet";
+import { ParticleSystem } from "../components";
+import { defineRenderFeature, isRenderFeatureFactory, type RenderFeature, type RenderFeatureFactory, type RenderHost } from "../feature";
 
 describe("the Particles render feature through the render interface (ADR 0827 A6)", () => {
   let nullEngine: NullEngine;
