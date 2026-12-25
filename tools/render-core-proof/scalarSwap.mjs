@@ -60,9 +60,21 @@ export function fileHash(path) {
  * `{ shipped, replaced: [{ file, from, before, after }], problems }` (hashes, so the result file proves the swap).
  * Throws nothing for a plan with problems: the caller decides.
  */
-export function applyScalarSwap(exportDir, scalarDir) {
+export function applyScalarSwap(exportDir, scalarDir, { sourceHash = null } = {}) {
   const plan = planScalarSwap(listFiles(exportDir), listFiles(scalarDir));
   const replaced = [];
+  // The scalar build records no hash.json; the module itself embeds the sources' hash as 16 raw bytes (render-wasm's
+  // build.rs). A module that lacks the current sources' hash was built from other sources (or another ABI): refuse it.
+  if (sourceHash && plan.replace.length) {
+    const module = readFileSync(join(scalarDir, ...plan.replace[0].from.split(posix.sep)));
+    if (!module.includes(Buffer.from(sourceHash, "hex"))) {
+      return {
+        shipped: plan.shipped,
+        replaced,
+        problems: [`the scalar module was built from other sources than the current ones (it does not embed source hash ${sourceHash}): run \`node native/render/build.mjs --scalar\``],
+      };
+    }
+  }
   for (const { from, to } of plan.replace) {
     const target = join(exportDir, ...to.split(posix.sep));
     const source = join(scalarDir, ...from.split(posix.sep));
