@@ -21,7 +21,7 @@ import type { Camera } from "../components";
 import type { DecalHost } from "../decals";
 import type { DynamicMeshHost } from "../dynamicMeshes";
 import type { DrawnNode } from "../feature/drawn";
-import { isRenderFeatureFactory, type FeatureSyncContext, type RenderFeature, type RenderFeatureFactory, type RenderHost, type RenderWarmFactory, type WarmItem } from "../feature/host";
+import { isRenderFeatureFactory, type BuiltinFeatureKey, type BuiltinFeatures, type FeatureSyncContext, type RenderFeature, type RenderFeatureFactory, type RenderHost, type RenderWarmFactory, type WarmItem } from "../feature/host";
 import type { PassHost } from "../feature/passes";
 import type { DrawableHost, LightingContribution, LightingHost, MaterialHost, MeshHost, ProbeLookup, ScreenLayersHook, TextureHost } from "../feature/services";
 import type { SlotRegistry } from "../feature/slots";
@@ -142,7 +142,7 @@ export class BabylonRenderHost implements RenderHost {
   exposure(): number | null {
     return this.babylon.exposure();
   }
-  makeBuiltin(key: string): RenderFeature {
+  makeBuiltin<K extends BuiltinFeatureKey>(key: K, _options: BuiltinFeatures[K]): RenderFeature {
     return notBuilt(`makeBuiltin("${key}")`, "A3");
   }
 }

@@ -11,6 +11,7 @@ import type { DrawableId, MaterialId, MeshId, PassId } from "../feature/ids";
 import type { LightingContribution } from "./lighting";
 import { _registeredRenderFeatures, type RenderFeatureSpec } from "../renderFeatures";
 import type { WarmContent } from "../../scene/warmUp";
+import { Camera } from "../components";
 import { BabylonRenderer } from "./BabylonRenderer";
 import type { BabylonFeature, BabylonFeatureFactory, BabylonFeatureHost, BabylonWarmFactory } from "./feature";
 import { BabylonRenderHost, buildFeature, buildWarm } from "./featureHost";
@@ -163,18 +164,19 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
 
   it("runs a neutral feature's hooks through the renderer, and refuses hooks that carry drawables or views until they move", () => {
     const node = GameObject.create("drawn");
+    const drawer = node.addBehavior(Camera); // the main view, and the Component whose node the drawing reports
     const box = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     const sync = vi.fn();
     const feature: RenderFeature = {
       sync,
-      drawn: () => [{ component: node.transform, shape: { kind: "box", matrix: box }, order: 0, pickable: false }],
+      drawn: () => [{ component: drawer, shape: { kind: "box", matrix: box }, order: 0, pickable: false }],
       diagnostics: () => ({ count: 2 }),
       warm: (content) => content.effects.map((e) => ({ key: `fx:${String(e)}`, build: () => null })),
       dispose: vi.fn(),
     };
     renderWith([{ name: "neutral", factory: defineRenderFeature<RenderFeatureFactory>(() => feature) }]);
     renderer!.sync(world);
-    expect(sync).toHaveBeenCalledWith(world, expect.objectContaining({ view: null, viewInfo: null }));
+    expect(sync).toHaveBeenCalledWith(world, expect.objectContaining({ view: drawer, viewInfo: null })); // the main view reaches it; its ViewInfo comes with A2
     expect(renderer!.diagnostics().features).toEqual({ neutral: { count: 2 } });
     expect(renderer!.diagnostics().drawn).toEqual([{ node, feature: "neutral", materials: [] }]);
     renderer!.dispose();
@@ -187,7 +189,7 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
       expect(() => buildFeature(defineRenderFeature<RenderFeatureFactory>(() => f), host)).toThrow(new RegExp(`\`${hook}\` hook.*task A2`));
     }
     const drawsDrawables = buildFeature(
-      defineRenderFeature<RenderFeatureFactory>(() => ({ sync: () => {}, dispose: () => {}, drawn: () => [{ component: node.transform, shape: { kind: "quad", drawable: 1 as DrawableId }, order: 0 }] })),
+      defineRenderFeature<RenderFeatureFactory>(() => ({ sync: () => {}, dispose: () => {}, drawn: () => [{ component: drawer, shape: { kind: "quad", drawable: 1 as DrawableId }, order: 0 }] })),
       host,
     );
     expect(() => [...drawsDrawables.drawn!()]).toThrow(/drawing of drawables.*task A3/);
