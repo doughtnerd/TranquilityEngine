@@ -1,0 +1,1316 @@
+# The render core's layouts (revision 6 onward)
+
+The successor of [`proof-layouts.md`](proof-layouts.md), which stays as the record of layout revisions 1 to 5 and
+of why each table and record has the shape it has. `api-and-models.md` §4.5 names this file: each layout revision is
+written into it in the commit that makes it. This text was written by task C19 from the declarations as they stand at
+**layout revision 7**, `ABI_VERSION` `0x6ef91016`.
+
+- **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
+  layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
+  from them. Sections 2 to 6 below are written from the same declarations, and a test keeps them so (section 10): a
+  row here that differs from the declarations fails `cargo test -p render-abi`. What the declarations cannot say (why
+  a field exists, who reads it, the blocks the exports write) is in the prose, and in the documents it cites.
+- **The specifications.** Revision 6 is `api-and-models.md` §4.5's first table (task B1, seam T1); revision 7 is
+  [its specification](../../plans/2026-12-render-core-stages-rev7.md) (seam T10), 66 additions numbered `#1` to
+  `#66`, each with a layout test in `render-abi/tests/revision7_additions.rs`.
+- **Additive.** Every revision after the proof only adds: a new column goes after its table's last, a new record
+  field after its record's last or into its reserved words, a new bit takes a free bit, a meaning that changes takes
+  a new name. So every offset, index and bit of a revision is where the revision before put it. `ABI_VERSION` is a
+  hash over every descriptor's names, types and order, so no module built for one revision is read as another.
+- **The `Rev` column** names the revision that added a row: 6 or 7. Empty: one of the proof's revisions, 1 to 5,
+  which `proof-layouts.md` marks one by one.
+
+## 1. The rules every layout follows
+
+- **Bytes.** Little-endian. Types `u8 i8 u16 i16 u32 i32 f32 u64 f64`; `f32×4` is four lanes of one column or field.
+  A handle is a `u32`: a 22-bit row index and a 10-bit generation; 0 is null. Matrices are 16 `f32`, column-major,
+  translation at `[12..14]`, left-handed, +Y up, +Z forward, relative to the render origin
+  (`FrameSettings.render_origin`). Positions the stages read in doubles are origin-relative metres.
+- **Tables** (`wire_columns!`, `api-and-models.md` §3.3) are columns, never rows of structs. A table of capacity `n`
+  is one block: each column holds `n` elements and starts on its own alignment, at least 16 bytes, after the column
+  before it ends. So a column's offset depends on the capacity; the tables below give it at 1,000 rows, the capacity
+  the generated `check` entries use, and `columnOffsets(table, capacity)` (TypeScript) or `column_offset` (Rust)
+  gives it at any other. The host reaches a column through `table_column_ptr(table, column)`.
+- **Row tables** have handles and two hidden columns first, `dirty` (`u8`, the dirty groups written since the log was
+  read, both sides write it) and `gen` (`u16`, the row's generation, the core's). A write of a column sets its dirty
+  group's bit (mask bits in the order of the table's groups, from bit 0) and logs the row once a frame. **Lists** have
+  neither: one writer rewrites them whole, or the core writes them for the host to read.
+- **A packet section names a table's columns in a `u32` mask**, so a table has at most 32 columns (hidden ones
+  included). That is why revision 7's per-view inputs are table 20 and not more view columns.
+- **Records** (`wire_record!`, ruling R34) are one of a thing, or a ring's entry: a 4-byte header (opcode `u16`, the
+  family 32 in its high byte and the record's kind in its low; version `u16`), then the fields, each on its own width,
+  the stride rounded up to the widest field (8 with an `f64` or `u64`, else 4). The offsets below count the header.
+- **Zero means "the host said nothing"**: a field or column nobody fills is zero, and zero is what the stage does
+  when told nothing (`FrameSettings.lod_bias` 0 is read as 1, for one).
+
+## 2. Tables
+
+Twenty tables. 1 to 9, 14 to 16 and 19 are written by TypeScript; 10 to 13 by the core; 17, 18 and 20 are lists
+TypeScript rewrites each frame. Row tables are 1 to 5, 7 to 9, 14 to 16 and 19 (7 to 9 have handles but no dirty
+group); lists are 6, 10 to 13, 17, 18 and 20.
+
+### Table 1: `Drawable`
+
+A row table, 31 columns, dirty groups TRANSFORM, MESH, MATERIAL, FLAGS, PARAMS, IDENTITY; 374 bytes a row, 374064 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 |  |
+| 1 | `gen` | u16 | Core | cold |  | 1008 |  |
+| 2 | `flags` | u16 | Ts | hot | FLAGS | 3008 |  |
+| 3 | `world_bounds` | f32×8 | Core | hot |  | 5008 |  |
+| 4 | `layer_mask` | u32 | Ts | hot | FLAGS | 37008 |  |
+| 5 | `vis_slot` | u32 | Ts | hot | FLAGS | 41008 |  |
+| 6 | `sort_id` | u32 | Ts | hot | FLAGS | 45008 |  |
+| 7 | `vis_mask` | u32 | Core | hot |  | 49008 |  |
+| 8 | `level` | u8 | Core | hot |  | 53008 |  |
+| 9 | `fade_in` | f32 | Core | hot |  | 54016 |  |
+| 10 | `fade_out` | f32 | Core | hot |  | 58016 |  |
+| 11 | `batch_key` | u64 | Core | hot |  | 62016 |  |
+| 12 | `sort_offset` | f32 | Ts | hot | FLAGS | 70016 |  |
+| 13 | `level_batch` | u32×8 | Ts | dirty | MESH | 74016 |  |
+| 14 | `world` | f32×16 | Ts | dirty | TRANSFORM | 106048 |  |
+| 15 | `prev_world` | f32×16 | Core | dirty |  | 170048 |  |
+| 16 | `mesh` | u32 | Ts | dirty | MESH | 234048 |  |
+| 17 | `mat_first` | u32 | Ts | dirty | MATERIAL | 238048 |  |
+| 18 | `mat_count` | u16 | Ts | dirty | MATERIAL | 242048 |  |
+| 19 | `lod_group` | u32 | Ts | dirty | MESH | 244048 |  |
+| 20 | `lod_bias` | f32 | Ts | dirty | MESH | 248048 |  |
+| 21 | `render_layer` | u8 | Ts | dirty | FLAGS | 252048 |  |
+| 22 | `params` | f32×16 | Ts | dirty | PARAMS | 253056 |  |
+| 23 | `lightmap` | u32 | Ts | dirty | MATERIAL | 317056 |  |
+| 24 | `probe` | u32 | Ts | dirty | MATERIAL | 321056 |  |
+| 25 | `skin_palette` | u32 | Ts | cold | IDENTITY | 325056 |  |
+| 26 | `skin_mesh_instance` | u32 | Ts | cold | IDENTITY | 329056 |  |
+| 27 | `owner` | u32 | Ts | cold | IDENTITY | 333056 |  |
+| 28 | `caster_batch` | u32×8 | Ts | dirty | MESH | 337056 |  |
+| 29 | `occlusion_role` | u8 | Ts | hot | FLAGS | 369056 | 7 |
+| 30 | `occluder` | u32 | Ts | hot | FLAGS | 370064 | 7 |
+
+### Table 2: `Batch`
+
+A row table, 9 columns, dirty groups ALL; 25 bytes a row, 25008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 |  |
+| 1 | `gen` | u16 | Core | cold |  | 1008 |  |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 |  |
+| 3 | `mesh` | u32 | Ts | cold | ALL | 5008 |  |
+| 4 | `material` | u32 | Ts | cold | ALL | 9008 |  |
+| 5 | `submesh_first` | u32 | Ts | cold | ALL | 13008 |  |
+| 6 | `submesh_count` | u16 | Ts | cold | ALL | 17008 |  |
+| 7 | `fade_batch` | u32 | Ts | hot | ALL | 19008 |  |
+| 8 | `material_count` | u16 | Ts | cold | ALL | 23008 |  |
+
+### Table 3: `Mesh`
+
+A row table, 16 columns, dirty groups ALL; 95 bytes a row, 95024 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 |  |
+| 1 | `gen` | u16 | Core | cold |  | 1008 |  |
+| 2 | `flags` | u16 | Ts | cold | ALL | 3008 |  |
+| 3 | `vertex_layout` | u16 | Ts | cold | ALL | 5008 |  |
+| 4 | `index_format` | u8 | Ts | cold | ALL | 7008 |  |
+| 5 | `residency` | u8 | Ts | cold | ALL | 8016 |  |
+| 6 | `vertex_count` | u32 | Ts | cold | ALL | 9024 |  |
+| 7 | `index_count` | u32 | Ts | cold | ALL | 13024 |  |
+| 8 | `local_bounds` | f32×6 | Ts | hot | ALL | 17024 |  |
+| 9 | `submesh_first` | u32 | Ts | cold | ALL | 41024 |  |
+| 10 | `submesh_count` | u16 | Ts | cold | ALL | 45024 |  |
+| 11 | `lod_level` | u32×8 | Ts | cold | ALL | 47024 |  |
+| 12 | `gpu_vertex` | u32 | Core | cold |  | 79024 |  |
+| 13 | `gpu_index` | u32 | Core | cold |  | 83024 |  |
+| 14 | `cpu_geom_offset` | u32 | Ts | cold | ALL | 87024 |  |
+| 15 | `cpu_geom_len` | u32 | Ts | cold | ALL | 91024 |  |
+
+### Table 4: `Submesh`
+
+A row table, 6 columns, dirty groups ALL; 15 bytes a row, 15008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 |  |
+| 1 | `gen` | u16 | Core | cold |  | 1008 |  |
+| 2 | `index_start` | u32 | Ts | cold | ALL | 3008 |  |
+| 3 | `index_count` | u32 | Ts | cold | ALL | 7008 |  |
+| 4 | `material_slot` | u16 | Ts | cold | ALL | 11008 |  |
+| 5 | `flags` | u16 | Ts | cold | ALL | 13008 |  |
+
+### Table 5: `Material`
+
+A row table, 8 columns, dirty groups ALL; 33 bytes a row, 33024 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 |  |
+| 1 | `gen` | u16 | Core | cold |  | 1008 |  |
+| 2 | `surface` | u8 | Ts | cold | ALL | 3008 |  |
+| 3 | `flags` | u8 | Ts | cold | ALL | 4016 |  |
+| 4 | `alpha_cutoff` | f32 | Ts | cold | ALL | 5024 |  |
+| 5 | `alpha_slot` | u32 | Ts | cold | ALL | 9024 | 6 |
+| 6 | `alpha_uv` | f32×4 | Ts | cold | ALL | 13024 |  |
+| 7 | `version` | u32 | Ts | cold | ALL | 29024 |  |
+
+### Table 6: `ViewInputs`
+
+A list, 5 columns, no dirty group; 8 bytes a row, 8032 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `levels` | u8 | Ts | hot |  | 0 |  |
+| 1 | `hidden` | u8 | Ts | hot |  | 1008 |  |
+| 2 | `fade_levels` | u8 | Ts | hot |  | 2016 |  |
+| 3 | `caster_levels` | u8 | Ts | hot |  | 3024 |  |
+| 4 | `fade` | f32 | Ts | hot |  | 4032 |  |
+
+### Table 7: `View`
+
+A row table, 24 columns, no dirty group; 431 bytes a row, 431024 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 |  |
+| 1 | `gen` | u16 | Core | cold |  | 1008 |  |
+| 2 | `view_id` | u32 | Ts | hot |  | 3008 |  |
+| 3 | `key_hash` | u32 | Ts | hot |  | 7008 |  |
+| 4 | `kind` | u8 | Ts | hot |  | 11008 |  |
+| 5 | `cascade_count` | u8 | Ts | hot |  | 12016 |  |
+| 6 | `flags` | u16 | Ts | hot |  | 13024 |  |
+| 7 | `width` | u16 | Ts | hot |  | 15024 |  |
+| 8 | `height` | u16 | Ts | hot |  | 17024 |  |
+| 9 | `dr_scale` | f32 | Ts | hot |  | 19024 |  |
+| 10 | `near` | f32 | Ts | hot |  | 23024 |  |
+| 11 | `far` | f32 | Ts | hot |  | 27024 |  |
+| 12 | `fov_y` | f32 | Ts | hot |  | 31024 |  |
+| 13 | `jitter` | f32×2 | Ts | hot |  | 35024 |  |
+| 14 | `view_projection` | f32×16 | Ts | hot |  | 43024 |  |
+| 15 | `planes` | f32×24 | Ts | hot |  | 107024 |  |
+| 16 | `draws_per_queue` | u32×8 | Core | hot |  | 203024 |  |
+| 17 | `lod_counts` | u32×4 | Core | hot |  | 235024 |  |
+| 18 | `view_matrix` | f32×16 | Ts | cold |  | 251024 | 6 |
+| 19 | `projection` | f32×16 | Ts | cold |  | 315024 | 6 |
+| 20 | `rect` | f32×4 | Ts | cold |  | 379024 | 6 |
+| 21 | `clear` | f32×4 | Ts | cold |  | 395024 | 6 |
+| 22 | `backdrop` | f32×4 | Ts | cold |  | 411024 | 6 |
+| 23 | `post` | u32 | Ts | cold |  | 427024 | 6 |
+
+### Table 8: `Pass`
+
+A row table, 15 columns, no dirty group; 27 bytes a row, 27032 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 |  |
+| 1 | `gen` | u16 | Core | cold |  | 1008 |  |
+| 2 | `kind` | u8 | Ts | hot |  | 3008 |  |
+| 3 | `which` | u8 | Ts | hot |  | 4016 |  |
+| 4 | `flags` | u16 | Ts | hot |  | 5024 |  |
+| 5 | `view` | u16 | Ts | hot |  | 7024 |  |
+| 6 | `layer_mask_lo` | u16 | Ts | hot |  | 9024 |  |
+| 7 | `layer_mask_hi` | u16 | Ts | hot |  | 11024 |  |
+| 8 | `key_hash` | u32 | Ts | cold |  | 13024 |  |
+| 9 | `target_slot` | u16 | Ts | cold |  | 17024 | 7 |
+| 10 | `target_layer` | u16 | Ts | cold |  | 19024 | 7 |
+| 11 | `source_slot` | u16 | Ts | cold |  | 21024 | 7 |
+| 12 | `source_layer` | u16 | Ts | cold |  | 23024 | 7 |
+| 13 | `load_mask` | u8 | Ts | cold |  | 25024 | 7 |
+| 14 | `group` | u8 | Ts | hot |  | 26032 | 7 |
+
+### Table 9: `CascadeView`
+
+A row table, 17 columns, no dirty group; 399 bytes a row, 399024 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 |  |
+| 1 | `gen` | u16 | Core | cold |  | 1008 |  |
+| 2 | `light` | u32 | Ts | cold |  | 3008 |  |
+| 3 | `layer` | u8 | Ts | cold |  | 7008 |  |
+| 4 | `plane_count` | u8 | Ts | hot |  | 8016 |  |
+| 5 | `flags` | u16 | Ts | cold |  | 9024 |  |
+| 6 | `map_size` | u16 | Ts | cold |  | 11024 |  |
+| 7 | `texture_slot` | u16 | Ts | cold |  | 13024 |  |
+| 8 | `view_projection` | f32×16 | Ts | hot |  | 15024 |  |
+| 9 | `planes` | f32×64 | Ts | hot |  | 79024 |  |
+| 10 | `caster_size` | f32×4 | Ts | hot |  | 335024 |  |
+| 11 | `depth_bias` | f32 | Ts | cold |  | 351024 |  |
+| 12 | `normal_bias` | f32 | Ts | cold |  | 355024 |  |
+| 13 | `min_z` | f32 | Ts | cold |  | 359024 |  |
+| 14 | `max_z` | f32 | Ts | cold |  | 363024 |  |
+| 15 | `light_dir` | f32×4 | Ts | cold |  | 367024 |  |
+| 16 | `light_pos` | f32×4 | Ts | cold |  | 383024 | 7 |
+
+### Table 10: `PassRange`
+
+A list, 5 columns, no dirty group; 16 bytes a row, 16000 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `pass` | u16 | Core | hot |  | 0 |  |
+| 1 | `flags` | u16 | Core | hot |  | 2000 |  |
+| 2 | `batch` | u32 | Core | hot |  | 4000 |  |
+| 3 | `first` | u32 | Core | hot |  | 8000 |  |
+| 4 | `count` | u32 | Core | hot |  | 12000 |  |
+
+### Table 11: `Caster`
+
+A list, 8 columns, no dirty group; 48 bytes a row, 48000 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `caster_id` | u32 | Core | hot |  | 0 |  |
+| 1 | `drawable` | u32 | Core | hot |  | 4000 |  |
+| 2 | `submesh` | u16 | Core | cold |  | 8000 |  |
+| 3 | `flags` | u16 | Core | hot |  | 10000 |  |
+| 4 | `instance` | u32 | Core | hot |  | 12000 |  |
+| 5 | `bounds` | f32×6 | Core | hot |  | 16000 |  |
+| 6 | `version` | u32 | Core | hot |  | 40000 |  |
+| 7 | `batch` | u32 | Core | cold |  | 44000 |  |
+
+### Table 12: `Moved`
+
+A list, 1 columns, no dirty group; 4 bytes a row, 4000 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `caster` | u32 | Core | hot |  | 0 |  |
+
+### Table 13: `Instance`
+
+A list, 7 columns, no dirty group; 160 bytes a row, 160000 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `inst_world` | f32×16 | Core | hot |  | 0 |  |
+| 1 | `inst_prev` | f32×16 | Core | hot |  | 64000 |  |
+| 2 | `inst_fade` | f32 | Core | hot |  | 128000 |  |
+| 3 | `inst_st` | f32×4 | Core | hot |  | 132000 |  |
+| 4 | `inst_row` | u32 | Core | hot |  | 148000 |  |
+| 5 | `inst_from` | u32 | Core | hot |  | 152000 |  |
+| 6 | `inst_run` | u32 | Core | hot |  | 156000 |  |
+
+### Table 14: `Light`
+
+A row table, 28 columns, dirty groups ALL; 164 bytes a row, 164064 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 6 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 6 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 6 |
+| 3 | `kind` | u8 | Ts | hot | ALL | 5008 | 6 |
+| 4 | `position_range` | f32×4 | Ts | hot | ALL | 6016 | 6 |
+| 5 | `layer_mask` | u32 | Ts | hot | ALL | 22016 | 6 |
+| 6 | `importance` | f32 | Ts | hot | ALL | 26016 | 6 |
+| 7 | `direction` | f32×4 | Ts | dirty | ALL | 30016 | 6 |
+| 8 | `color` | f32×4 | Ts | dirty | ALL | 46016 | 6 |
+| 9 | `intensity` | f32 | Ts | dirty | ALL | 62016 | 6 |
+| 10 | `unit` | u8 | Ts | cold | ALL | 66016 | 6 |
+| 11 | `spot_angles` | f32×2 | Ts | dirty | ALL | 67024 | 6 |
+| 12 | `tangent` | f32×4 | Ts | dirty | ALL | 75024 | 6 |
+| 13 | `area_shape` | u8 | Ts | dirty | ALL | 91024 | 6 |
+| 14 | `area_size` | f32×2 | Ts | dirty | ALL | 92032 | 6 |
+| 15 | `source_size` | f32 | Ts | dirty | ALL | 100032 | 6 |
+| 16 | `shadow_filter` | u8 | Ts | dirty | ALL | 104032 | 6 |
+| 17 | `shadow_method` | u8 | Ts | dirty | ALL | 105040 | 6 |
+| 18 | `shadow_size_log2` | u8 | Ts | dirty | ALL | 106048 | 6 |
+| 19 | `cascade_count` | u8 | Ts | dirty | ALL | 107056 | 6 |
+| 20 | `shadow_params` | f32×4 | Ts | dirty | ALL | 108064 | 6 |
+| 21 | `cookie` | u32 | Ts | dirty | ALL | 124064 | 6 |
+| 22 | `cookie_tiling` | f32×4 | Ts | dirty | ALL | 128064 | 6 |
+| 23 | `ies` | u32 | Ts | dirty | ALL | 144064 | 6 |
+| 24 | `volumetric` | f32 | Ts | dirty | ALL | 148064 | 6 |
+| 25 | `contact_shadow_length` | f32 | Ts | dirty | ALL | 152064 | 6 |
+| 26 | `owner` | u32 | Ts | cold | ALL | 156064 | 6 |
+| 27 | `shadow_caster_budget` | u32 | Ts | dirty | ALL | 160064 | 7 |
+
+### Table 15: `Probe`
+
+A row table, 14 columns, dirty groups ALL; 82 bytes a row, 82016 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 6 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 6 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 6 |
+| 3 | `kind` | u8 | Ts | hot | ALL | 5008 | 6 |
+| 4 | `position` | f32×4 | Ts | hot | ALL | 6016 | 6 |
+| 5 | `extent` | f32×4 | Ts | hot | ALL | 22016 | 6 |
+| 6 | `layer_mask` | u32 | Ts | hot | ALL | 38016 | 6 |
+| 7 | `priority` | i32 | Ts | hot | ALL | 42016 | 6 |
+| 8 | `rotation` | f32×4 | Ts | dirty | ALL | 46016 | 6 |
+| 9 | `blend_distance` | f32 | Ts | dirty | ALL | 62016 | 6 |
+| 10 | `intensity` | f32 | Ts | dirty | ALL | 66016 | 6 |
+| 11 | `texture` | u32 | Ts | dirty | ALL | 70016 | 6 |
+| 12 | `version` | u32 | Ts | dirty | ALL | 74016 | 6 |
+| 13 | `owner` | u32 | Ts | cold | ALL | 78016 | 6 |
+
+### Table 16: `FogVolume`
+
+A row table, 11 columns, dirty groups ALL; 161 bytes a row, 161056 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 6 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 6 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 6 |
+| 3 | `world_bounds` | f32×8 | Core | hot |  | 5008 | 6 |
+| 4 | `world` | f32×16 | Ts | dirty | ALL | 37056 | 6 |
+| 5 | `color_density` | f32×4 | Ts | dirty | ALL | 101056 | 6 |
+| 6 | `falloff` | f32 | Ts | dirty | ALL | 117056 | 6 |
+| 7 | `noise` | f32×4 | Ts | dirty | ALL | 121056 | 6 |
+| 8 | `wind` | f32×4 | Ts | dirty | ALL | 137056 | 6 |
+| 9 | `material` | u32 | Ts | dirty | ALL | 153056 | 6 |
+| 10 | `owner` | u32 | Ts | cold | ALL | 157056 | 6 |
+
+### Table 17: `OverlayVertex`
+
+A list, 3 columns, no dirty group; 20 bytes a row, 20000 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `position` | f32×3 | Ts | hot |  | 0 | 6 |
+| 1 | `color` | u32 | Ts | hot |  | 12000 | 6 |
+| 2 | `flags` | u32 | Ts | hot |  | 16000 | 6 |
+
+### Table 18: `OverlayRange`
+
+A list, 5 columns, no dirty group; 12 bytes a row, 12008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `first` | u32 | Ts | hot |  | 0 | 6 |
+| 1 | `count` | u32 | Ts | hot |  | 4000 | 6 |
+| 2 | `view` | u16 | Ts | hot |  | 8000 | 6 |
+| 3 | `topology` | u8 | Ts | hot |  | 10000 | 6 |
+| 4 | `flags` | u8 | Ts | hot |  | 11008 | 6 |
+
+### Table 19: `LodGroup`
+
+A row table, 10 columns, dirty groups ALL; 68 bytes a row, 68016 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 7 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 7 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 7 |
+| 3 | `sphere` | f32×4 | Ts | hot | ALL | 5008 | 7 |
+| 4 | `size` | f32 | Ts | hot | ALL | 21008 | 7 |
+| 5 | `heights` | f32×8 | Ts | hot | ALL | 25008 | 7 |
+| 6 | `count` | u8 | Ts | hot | ALL | 57008 | 7 |
+| 7 | `force_level` | i16 | Ts | hot | ALL | 58016 | 7 |
+| 8 | `fade_duration` | f32 | Ts | hot | ALL | 60016 | 7 |
+| 9 | `owner` | u32 | Ts | cold | ALL | 64016 | 7 |
+
+### Table 20: `ViewParams`
+
+A list, 15 columns, no dirty group; 92 bytes a row, 92016 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `eye` | f64×3 | Ts | hot |  | 0 | 7 |
+| 1 | `fov_y` | f64 | Ts | hot |  | 24000 | 7 |
+| 2 | `ortho_half_height` | f64 | Ts | hot |  | 32000 | 7 |
+| 3 | `near` | f64 | Ts | hot |  | 40000 | 7 |
+| 4 | `far` | f64 | Ts | hot |  | 48000 | 7 |
+| 5 | `sx` | f64 | Ts | hot |  | 56000 | 7 |
+| 6 | `sy` | f64 | Ts | hot |  | 64000 | 7 |
+| 7 | `layer_mask` | u32 | Ts | hot |  | 72000 | 7 |
+| 8 | `level_offset` | u8 | Ts | hot |  | 76000 | 7 |
+| 9 | `lod_parent` | u8 | Ts | hot |  | 77008 | 7 |
+| 10 | `preview_group` | u32 | Ts | hot |  | 78016 | 7 |
+| 11 | `preview_level` | i16 | Ts | hot |  | 82016 | 7 |
+| 12 | `target_width` | u16 | Ts | cold |  | 84016 | 7 |
+| 13 | `target_height` | u16 | Ts | cold |  | 86016 | 7 |
+| 14 | `owner` | u32 | Ts | cold |  | 88016 | 7 |
+
+## 3. Records
+
+Twenty records, kinds 1 to 20 of the render family (32). `FrameSettings` and `Capacities` are written by the host
+into the args block before `frame_begin`; `PlanSummary` and `Diagnostics` are the core's answers; kinds 4 and 5 are
+the worker packet's; 6 to 10 and 14 to 17 are ring entries, and each ring starts with a `RingHeader` (12);
+`CoreConfig` is read once by `core_init`; `ViewRequest` is what `plan_views` reads, back to back, and
+`OccluderGeometry` and `Occluder` are what `occlusion_geometry` and `occlusion_occluder` read. `FrameSettings` keeps
+its 520 bytes for good: revisions 6 and 7 took its reserved words, and what is left of them is `reserved`.
+
+### Record 1: `FrameSettings`
+
+Opcode `0x2001`, 520 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `frame` | u32 | 4 |  |
+| `flags` | u32 | 8 |  |
+| `dt` | f32 | 12 |  |
+| `view_count` | u16 | 16 |  |
+| `pass_count` | u16 | 18 |  |
+| `cascade_count` | u16 | 20 |  |
+| `time` | f64 | 24 |  |
+| `render_origin` | f64×3 | 32 |  |
+| `settle_frames` | u16 | 56 |  |
+| `shadow_quality` | u8 | 58 | 6 |
+| `upscale_mode` | u8 | 59 | 6 |
+| `fog_mode` | u8 | 60 | 6 |
+| `fog_flags` | u8 | 61 | 6 |
+| `environment_flags` | u8 | 62 | 6 |
+| `reserved_byte` | u8 | 63 | 6 |
+| `dr_scale_min` | f32 | 64 | 6 |
+| `dr_scale_max` | f32 | 68 | 6 |
+| `exposure` | f32 | 72 | 6 |
+| `timing_wanted` | u32 | 76 | 6 |
+| `capture_seed` | u32 | 80 | 6 |
+| `pipeline_budget` | u32 | 84 | 6 |
+| `environment_map` | u32 | 88 | 6 |
+| `fog_material` | u32 | 92 | 6 |
+| `clear_color` | f32×4 | 96 | 6 |
+| `fog_color` | f32×4 | 112 | 6 |
+| `fog_distance` | f32×4 | 128 | 6 |
+| `height_fog` | f32×4 | 144 | 6 |
+| `volumetric_fog` | f32×4 | 160 | 6 |
+| `fog_albedo` | f32×4 | 176 | 6 |
+| `fog_wind` | f32×4 | 192 | 6 |
+| `environment` | f32×4 | 208 | 6 |
+| `lod_bias` | f64 | 224 | 7 |
+| `shadow_distance` | f64 | 232 | 7 |
+| `overlay_vertex_count` | u32 | 240 | 7 |
+| `overlay_range_count` | u32 | 244 | 7 |
+| `occluder_budget` | u32 | 248 | 7 |
+| `lod_first_level` | u8 | 252 | 7 |
+| `tier_flags` | u8 | 253 | 7 |
+| `occlusion_buffer` | u8 | 254 | 7 |
+| `occlusion_views` | u8 | 255 | 7 |
+| `particle_quality` | u8 | 256 | 7 |
+| `reserved_bytes` | u8×3 | 257 | 7 |
+| `fog_light` | f32×4 | 260 | 7 |
+| `reserved` | u32×60 | 276 |  |
+
+### Record 2: `Capacities`
+
+Opcode `0x2002`, 96 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `drawables` | u32 | 4 |  |
+| `batches` | u32 | 8 |  |
+| `meshes` | u32 | 12 |  |
+| `submeshes` | u32 | 16 |  |
+| `materials` | u32 | 20 |  |
+| `views` | u32 | 24 |  |
+| `passes` | u32 | 28 |  |
+| `cascades` | u32 | 32 |  |
+| `vis_slots` | u32 | 36 |  |
+| `instances` | u32 | 40 |  |
+| `ranges` | u32 | 44 |  |
+| `casters` | u32 | 48 |  |
+| `arena_bytes` | u32 | 52 |  |
+| `log_rows` | u32 | 56 |  |
+| `import_slots` | u32 | 60 | 6 |
+| `reserved` | u32 | 64 |  |
+| `lights` | u32 | 68 | 6 |
+| `probes` | u32 | 72 | 6 |
+| `fog_volumes` | u32 | 76 | 6 |
+| `overlay_vertices` | u32 | 80 | 6 |
+| `overlay_ranges` | u32 | 84 | 6 |
+| `lod_groups` | u32 | 88 | 7 |
+| `palette_joints` | u32 | 92 | 7 |
+
+### Record 3: `PlanSummary`
+
+Opcode `0x2003`, 96 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `frame` | u32 | 4 |  |
+| `flags` | u32 | 8 |  |
+| `view_count` | u32 | 12 |  |
+| `pass_count` | u32 | 16 |  |
+| `range_count` | u32 | 20 |  |
+| `instance_count` | u32 | 24 |  |
+| `caster_count` | u32 | 28 |  |
+| `moved_count` | u32 | 32 |  |
+| `draw_calls` | u32 | 36 |  |
+| `triangles` | u32 | 40 |  |
+| `stage_us` | u32×6 | 44 |  |
+| `pass_us` | u32 | 68 |  |
+| `stage_us_more` | u32×6 | 72 | 7 |
+
+### Record 4: `PacketHeader`
+
+Opcode `0x2004`, 28 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `magic` | u32 | 4 |  |
+| `abi_version` | u32 | 8 |  |
+| `frame` | u32 | 12 |  |
+| `flags` | u32 | 16 |  |
+| `section_count` | u16 | 20 |  |
+| `reserved` | u16 | 22 |  |
+| `byte_length` | u32 | 24 |  |
+
+### Record 5: `PacketSection`
+
+Opcode `0x2005`, 24 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `table` | u32 | 4 |  |
+| `rows` | u32 | 8 |  |
+| `column_mask` | u32 | 12 |  |
+| `byte_length` | u32 | 16 |  |
+| `flags` | u32 | 20 |  |
+
+### Record 6: `PassTime`
+
+Opcode `0x2006`, 16 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `pass_name` | u32 | 4 |  |
+| `micros` | u32 | 8 |  |
+| `frame` | u32 | 12 |  |
+
+### Record 7: `PipelineDone`
+
+Opcode `0x2007`, 16 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `key_hash` | u32 | 4 |  |
+| `status` | u32 | 8 |  |
+| `micros` | u32 | 12 |  |
+
+### Record 8: `FrameDone`
+
+Opcode `0x2008`, 12 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `frame` | u32 | 4 |  |
+| `gpu_micros` | u32 | 8 |  |
+
+### Record 9: `Counters`
+
+Opcode `0x2009`, 44 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `frame` | u32 | 4 |  |
+| `kind` | u32 | 8 |  |
+| `values` | u32×8 | 12 |  |
+
+### Record 10: `Error`
+
+Opcode `0x200a`, 16 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `severity` | u8 | 4 |  |
+| `code` | u16 | 6 |  |
+| `text_id` | u32 | 8 |  |
+| `arg` | u32 | 12 |  |
+
+### Record 11: `Diagnostics`
+
+Opcode `0x200b`, 200 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `stale_writes` | u32 | 4 |  |
+| `create_refused` | u32 | 8 |  |
+| `log_overflows` | u32 | 12 |  |
+| `memory_bytes` | u32 | 16 |  |
+| `grow_count` | u32 | 20 |  |
+| `rows_live` | u32×16 | 24 |  |
+| `pipelines_pending` | u32 | 88 |  |
+| `pipelines_done` | u32 | 92 |  |
+| `pipelines_failed` | u32 | 96 |  |
+| `results_lost` | u32 | 100 |  |
+| `errors_lost` | u32 | 104 |  |
+| `packets_dropped` | u32 | 108 | 6 |
+| `packets_merged` | u32 | 112 | 6 |
+| `seams_last_frame` | u32 | 116 | 7 |
+| `group_passes_left_last_frame` | u32 | 120 | 7 |
+| `reserved` | u32×2 | 124 |  |
+| `rows_live_high` | u32×16 | 132 | 6 |
+| `shaders_made` | u32 | 196 | 7 |
+
+### Record 12: `RingHeader`
+
+Opcode `0x200c`, 20 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `head` | u32 | 4 |  |
+| `tail` | u32 | 8 |  |
+| `capacity` | u32 | 12 |  |
+| `lost` | u32 | 16 |  |
+
+### Record 13: `CoreConfig`
+
+Opcode `0x200d`, 20 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `result_ring_bytes` | u32 | 4 |  |
+| `error_ring_bytes` | u32 | 8 |  |
+| `initial_arena_bytes` | u32 | 12 |  |
+| `tier` | u32 | 16 |  |
+
+### Record 14: `Readback`
+
+Opcode `0x200e`, 48 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `frame` | u32 | 4 | 6 |
+| `kind` | u32 | 8 | 6 |
+| `view` | u32 | 12 | 6 |
+| `values` | f32×4 | 16 | 6 |
+| `ids` | u32×4 | 32 | 6 |
+
+### Record 15: `AssetReady`
+
+Opcode `0x200f`, 20 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `handle` | u32 | 4 | 6 |
+| `kind` | u32 | 8 | 6 |
+| `status` | u32 | 12 | 6 |
+| `frame` | u32 | 16 | 6 |
+
+### Record 16: `DeviceLost`
+
+Opcode `0x2010`, 16 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `frame` | u32 | 4 | 6 |
+| `reason` | u32 | 8 | 6 |
+| `text_id` | u32 | 12 | 6 |
+
+### Record 17: `DeviceRestored`
+
+Opcode `0x2011`, 8 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `frame` | u32 | 4 | 6 |
+
+### Record 18: `ViewRequest`
+
+Opcode `0x2012`, 152 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `key_hash` | u32 | 4 | 6 |
+| `owner` | u32 | 8 | 6 |
+| `target` | u32 | 12 | 6 |
+| `post` | u32 | 16 | 6 |
+| `layer_mask` | u32 | 20 | 6 |
+| `kind` | u8 | 24 | 6 |
+| `projection` | u8 | 25 | 6 |
+| `flags` | u16 | 26 | 6 |
+| `target_width` | u16 | 28 | 6 |
+| `target_height` | u16 | 30 | 6 |
+| `depth` | f32 | 32 | 6 |
+| `aspect` | f32 | 36 | 6 |
+| `fov_y` | f32 | 40 | 6 |
+| `ortho_size` | f32 | 44 | 6 |
+| `near` | f32 | 48 | 6 |
+| `far` | f32 | 52 | 6 |
+| `rect` | f32×4 | 56 | 6 |
+| `background` | f32×4 | 72 | 6 |
+| `world` | f32×16 | 88 | 6 |
+
+### Record 19: `OccluderGeometry`
+
+Opcode `0x2013`, 40 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `positions` | u32 | 4 | 7 |
+| `vertex_count` | u32 | 8 | 7 |
+| `indices` | u32 | 12 | 7 |
+| `triangle_count` | u32 | 16 | 7 |
+| `errors` | u32 | 20 | 7 |
+| `neighbors` | u32 | 24 | 7 |
+| `diagonal` | f64 | 32 | 7 |
+
+### Record 20: `Occluder`
+
+Opcode `0x2014`, 40 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `geometries` | u32 | 4 | 7 |
+| `geometry_count` | u32 | 8 | 7 |
+| `local` | f32×6 | 12 | 7 |
+| `opaque` | u32 | 36 | 7 |
+
+## 4. Flag sets
+
+Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width is its field's or column's type
+(`tier_flags` a `u8`, `lod_group_flags` a `u16`, `caster_key` a `u32`).
+
+### `drawable_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` |  |
+| 1 | `VISIBLE` | `0x2` |  |
+| 2 | `CAST_SHADOW` | `0x4` |  |
+| 3 | `RECEIVE_SHADOW` | `0x8` |  |
+| 4 | `STATIC` | `0x10` |  |
+| 5 | `PER_OBJECT` | `0x20` |  |
+| 6 | `PICKABLE` | `0x40` |  |
+| 7 | `FADE` | `0x80` |  |
+| 8 | `TINT` | `0x100` |  |
+| 9 | `LIGHTMAP_DEBUG` | `0x200` |  |
+| 10 | `OCCLUDABLE` | `0x400` |  |
+| 11 | `SHADOW_MOVES` | `0x800` |  |
+| 12 | `SKINNED` | `0x1000` |  |
+| 13 | `MIRRORED` | `0x2000` |  |
+| 14 | `CLUSTERED` | `0x4000` |  |
+| 15 | `BOUNDS_PENDING` | `0x8000` | 7 |
+
+### `frame_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `FULL_RESYNC` | `0x1` |  |
+| 1 | `EXTRACTION` | `0x2` |  |
+| 2 | `CASTER_FEED` | `0x4` |  |
+| 3 | `CASCADES` | `0x8` |  |
+| 4 | `SCENE_VIEW` | `0x10` | 6 |
+| 5 | `OVERLAY` | `0x20` | 6 |
+| 6 | `LOD_SELECT` | `0x40` | 7 |
+| 7 | `OCCLUSION` | `0x80` | 7 |
+| 8 | `LIGHTS` | `0x100` | 7 |
+| 9 | `LOCAL_CASTERS` | `0x200` | 7 |
+
+### `plan_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `MEMORY_REFUSED` | `0x1` |  |
+| 1 | `FULL_RESYNC_DONE` | `0x2` |  |
+
+### `batch_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` |  |
+| 1 | `THIN` | `0x2` |  |
+| 2 | `CAST_SHADOW` | `0x4` |  |
+| 3 | `RECEIVE_SHADOW` | `0x8` |  |
+| 4 | `FADE` | `0x10` |  |
+| 5 | `LIGHTMAP` | `0x20` |  |
+| 6 | `CLUSTERED` | `0x40` |  |
+| 7 | `GPU_CULLED` | `0x80` |  |
+| 8 | `IMPOSTOR` | `0x100` |  |
+| 9 | `HOST_CASTS` | `0x200` |  |
+
+### `mesh_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` |  |
+| 1 | `HAS_CPU_COPY` | `0x2` |  |
+| 2 | `SKINNED` | `0x4` |  |
+
+### `submesh_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+
+### `material_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `DOUBLE_SIDED` | `0x1` |  |
+| 1 | `DEPTH_PREPASS` | `0x2` |  |
+| 2 | `SHADOW_MOVES` | `0x4` |  |
+| 3 | `CASTS` | `0x8` |  |
+| 4 | `ALPHA_CLAMP_U` | `0x10` |  |
+| 5 | `ALPHA_CLAMP_V` | `0x20` |  |
+| 6 | `ALPHA_NEAREST` | `0x40` |  |
+
+### `view_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `MAIN` | `0x1` |  |
+| 1 | `CASTERS` | `0x2` |  |
+| 2 | `UI_SCREEN` | `0x4` | 6 |
+| 3 | `UI_PREVIEW` | `0x8` | 6 |
+| 4 | `OVERLAY` | `0x10` | 6 |
+| 5 | `EDITOR_CONTENT` | `0x20` | 6 |
+| 6 | `ORTHOGRAPHIC` | `0x40` | 6 |
+| 7 | `TRANSIENT` | `0x80` | 7 |
+| 8 | `OCCLUDE` | `0x100` | 7 |
+| 9 | `SCENE_POST` | `0x200` | 7 |
+
+### `pass_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `CLUSTERS` | `0x1` |  |
+| 1 | `SEEN_ONLY` | `0x2` |  |
+
+### `cascade_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `CACHED` | `0x1` |  |
+| 1 | `REVERSE_Z` | `0x2` |  |
+| 2 | `DEPTH_CLAMP` | `0x4` |  |
+| 3 | `FLIP_Y` | `0x8` |  |
+| 4 | `LOCAL_SPOT` | `0x10` | 7 |
+| 5 | `LOCAL_POINT` | `0x20` | 7 |
+
+### `range_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `CHANGED` | `0x1` |  |
+
+### `caster_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `MOVED` | `0x1` |  |
+| 1 | `MOVING` | `0x2` |  |
+| 2 | `MIRRORED` | `0x4` |  |
+| 3 | `HIDDEN` | `0x8` |  |
+| 4 | `CUTOUT` | `0x10` |  |
+| 5 | `CLUSTERED` | `0x20` |  |
+
+### `section_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `WHOLE` | `0x1` |  |
+
+### `caster_key`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `NORMAL` | `0x1` |  |
+| 1 | `UV` | `0x2` |  |
+| 2 | `CLAMP` | `0x4` |  |
+| 3 | `CUTOUT` | `0x8` |  |
+| 4 | `FADE` | `0x10` |  |
+| 5 | `DOUBLE_SIDED` | `0x20` |  |
+| 6 | `MIRRORED` | `0x40` |  |
+| 7 | `FLIP_Y` | `0x80` |  |
+| 8 | `SPLIT` | `0x100` |  |
+
+### `packet_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `FULL_RESYNC` | `0x1` | 6 |
+| 1 | `MERGED` | `0x2` | 6 |
+
+### `fog_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `HEIGHT` | `0x1` | 6 |
+| 1 | `AFFECTS_SKYBOX` | `0x2` | 6 |
+| 2 | `LIT` | `0x4` | 6 |
+| 3 | `VOLUMETRIC` | `0x8` | 6 |
+| 4 | `TEMPORAL` | `0x10` | 6 |
+| 5 | `SAMPLING_JITTERED` | `0x20` | 6 |
+| 6 | `SAMPLING_SUPERSAMPLED` | `0x40` | 6 |
+
+### `environment_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `SKYBOX` | `0x1` | 6 |
+| 1 | `BAKED_INDIRECT` | `0x2` | 6 |
+
+### `light_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 6 |
+| 1 | `ENABLED` | `0x2` | 6 |
+| 2 | `CASTS_SHADOWS` | `0x4` | 6 |
+| 3 | `CONTACT_SHADOWS` | `0x8` | 6 |
+| 4 | `MAIN` | `0x10` | 6 |
+| 5 | `BAKED` | `0x20` | 6 |
+| 6 | `SHADOW_SPLIT` | `0x40` | 7 |
+| 7 | `SHADOW_CLUSTERS` | `0x80` | 7 |
+| 8 | `SHADOW_LEFT` | `0x100` | 7 |
+
+### `probe_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 6 |
+| 1 | `ENABLED` | `0x2` | 6 |
+| 2 | `BOX_PROJECTION` | `0x4` | 6 |
+| 3 | `REALTIME` | `0x8` | 6 |
+
+### `fog_volume_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 6 |
+| 1 | `ENABLED` | `0x2` | 6 |
+| 2 | `VOLUMETRIC_ONLY` | `0x4` | 6 |
+
+### `overlay_vertex_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `SCREEN` | `0x1` | 6 |
+
+### `overlay_range_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `NO_DEPTH_TEST` | `0x1` | 6 |
+| 1 | `NO_DEPTH_WRITE` | `0x2` | 6 |
+| 2 | `BLEND` | `0x4` | 6 |
+
+### `view_request_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `EDIT_MODE` | `0x1` | 6 |
+| 1 | `BACKGROUND` | `0x2` | 6 |
+| 2 | `POST` | `0x4` | 6 |
+| 3 | `PREVIEW_UI` | `0x8` | 6 |
+| 4 | `JITTER` | `0x10` | 6 |
+| 5 | `DYNAMIC_RESOLUTION` | `0x20` | 6 |
+
+### `tier_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LOD_CROSSFADE` | `0x1` | 7 |
+| 1 | `CONTACT_SHADOWS` | `0x2` | 7 |
+| 2 | `COOKIES` | `0x4` | 7 |
+| 3 | `MANY_LIGHTS` | `0x8` | 7 |
+
+### `lod_group_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 7 |
+
+## 5. Constants
+
+Every constant of `CONSTS`, in declaration order: the status codes, table ids, kinds and the values columns and exports take. The generated files name each with its name here (TypeScript `export const NAME`, C `RENDER_NAME`).
+
+| Name | Value | Rev |
+|---|---|---|
+| `STATUS_OK` | 0 |  |
+| `STATUS_NOT_IMPLEMENTED` | 1 |  |
+| `STATUS_NOT_INITIALISED` | 2 |  |
+| `STATUS_ALREADY_INITIALISED` | 3 |  |
+| `STATUS_BAD_ARGUMENT` | 4 |  |
+| `STATUS_MEMORY_REFUSED` | 5 |  |
+| `STATUS_NO_DEVICE` | 6 |  |
+| `STATUS_DEVICE` | 7 |  |
+| `STATUS_NOT_READY` | 8 |  |
+| `TABLE_DRAWABLE` | 1 |  |
+| `TABLE_BATCH` | 2 |  |
+| `TABLE_MESH` | 3 |  |
+| `TABLE_SUBMESH` | 4 |  |
+| `TABLE_MATERIAL` | 5 |  |
+| `TABLE_VIEW_INPUTS` | 6 |  |
+| `TABLE_VIEW` | 7 |  |
+| `TABLE_PASS` | 8 |  |
+| `TABLE_CASCADE_VIEW` | 9 |  |
+| `TABLE_PASS_RANGE` | 10 |  |
+| `TABLE_CASTER` | 11 |  |
+| `TABLE_MOVED` | 12 |  |
+| `TABLE_INSTANCE` | 13 |  |
+| `PASS_KIND_VIEW` | 0 |  |
+| `PASS_KIND_CASTERS` | 1 |  |
+| `PASS_KIND_CASCADE` | 2 |  |
+| `PASS_WHICH_ALL` | 0 |  |
+| `PASS_WHICH_STILL` | 1 |  |
+| `PASS_WHICH_MOVING` | 2 |  |
+| `MATERIAL_SURFACE_OPAQUE` | 0 |  |
+| `MATERIAL_SURFACE_CUTOUT` | 1 |  |
+| `MATERIAL_SURFACE_TRANSMISSIVE` | 2 |  |
+| `MATERIAL_SURFACE_TRANSPARENT` | 3 |  |
+| `MESH_INDEX_FORMAT_U16` | 0 |  |
+| `MESH_INDEX_FORMAT_U32` | 1 |  |
+| `MESH_VERTEX_LAYOUT_POSITION` | 0 |  |
+| `MESH_VERTEX_LAYOUT_POSITION_UV` | 1 |  |
+| `MESH_VERTEX_LAYOUT_POSITION_NORMAL` | 2 |  |
+| `MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV` | 3 |  |
+| `SEAM_CASCADES_BEFORE` | 0 |  |
+| `SEAM_CASCADES_AFTER` | 1 |  |
+| `PASS_NAME_CASCADES_BEFORE` | 1 |  |
+| `PASS_NAME_CASCADES_AFTER` | 2 |  |
+| `INST_NEW` | 4294967295 |  |
+| `INST_WRITTEN` | 2147483648 |  |
+| `VIEW_KIND_CAMERA` | 0 |  |
+| `VIEW_KIND_TEXTURE` | 1 |  |
+| `VIEW_KIND_SCENE` | 2 |  |
+| `VIEW_KIND_PREVIEW` | 3 |  |
+| `VIEW_KIND_PROBE` | 4 |  |
+| `PACKET_MAGIC` | 1297240139 |  |
+| `VIS_SLOT_NONE` | 4294967295 |  |
+| `LEVEL_CULLED` | 255 |  |
+| `FADE_NONE` | 255 |  |
+| `CASTER_NONE` | 255 |  |
+| `BATCH_NONE` | 0 |  |
+| `TABLE_LIGHT` | 14 | 6 |
+| `TABLE_PROBE` | 15 | 6 |
+| `TABLE_FOG_VOLUME` | 16 | 6 |
+| `TABLE_OVERLAY_VERTEX` | 17 | 6 |
+| `TABLE_OVERLAY_RANGE` | 18 | 6 |
+| `LIGHT_KIND_DIRECTIONAL` | 0 | 6 |
+| `LIGHT_KIND_POINT` | 1 | 6 |
+| `LIGHT_KIND_SPOT` | 2 | 6 |
+| `LIGHT_KIND_AMBIENT` | 3 | 6 |
+| `LIGHT_KIND_AREA` | 4 | 6 |
+| `LIGHT_UNIT_LEGACY` | 0 | 6 |
+| `LIGHT_UNIT_LUX` | 1 | 6 |
+| `LIGHT_UNIT_LUMEN` | 2 | 6 |
+| `LIGHT_UNIT_CANDELA` | 3 | 6 |
+| `LIGHT_UNIT_NITS` | 4 | 6 |
+| `AREA_SHAPE_RECTANGLE` | 0 | 6 |
+| `AREA_SHAPE_DISC` | 1 | 6 |
+| `AREA_SHAPE_TUBE` | 2 | 6 |
+| `SHADOW_FILTER_PCF` | 0 | 6 |
+| `SHADOW_FILTER_PCSS` | 1 | 6 |
+| `SHADOW_METHOD_AUTO` | 0 | 6 |
+| `SHADOW_METHOD_MAP` | 1 | 6 |
+| `SHADOW_METHOD_TRACED` | 2 | 6 |
+| `PROBE_KIND_REFLECTION` | 0 | 6 |
+| `PROBE_KIND_PLANAR` | 1 | 6 |
+| `PROBE_KIND_VOLUME` | 2 | 6 |
+| `FOG_MODE_NONE` | 0 | 6 |
+| `FOG_MODE_LINEAR` | 1 | 6 |
+| `FOG_MODE_EXPONENTIAL` | 2 | 6 |
+| `SHADOW_QUALITY_OFF` | 0 | 6 |
+| `SHADOW_QUALITY_LOW` | 1 | 6 |
+| `SHADOW_QUALITY_MEDIUM` | 2 | 6 |
+| `SHADOW_QUALITY_HIGH` | 3 | 6 |
+| `SHADOW_QUALITY_ULTRA` | 4 | 6 |
+| `UPSCALE_MODE_NATIVE` | 0 | 6 |
+| `UPSCALE_MODE_QUALITY` | 1 | 6 |
+| `UPSCALE_MODE_BALANCED` | 2 | 6 |
+| `UPSCALE_MODE_PERFORMANCE` | 3 | 6 |
+| `UPSCALE_MODE_ULTRA_PERFORMANCE` | 4 | 6 |
+| `VIEW_PROJECTION_PERSPECTIVE` | 0 | 6 |
+| `VIEW_PROJECTION_ORTHOGRAPHIC` | 1 | 6 |
+| `OVERLAY_TOPOLOGY_LINES` | 0 | 6 |
+| `OVERLAY_TOPOLOGY_TRIANGLES` | 1 | 6 |
+| `OVERLAY_TOPOLOGY_POINTS` | 2 | 6 |
+| `OVERLAY_VIEW_ANY` | 65535 | 6 |
+| `READBACK_KIND_EXPOSURE` | 1 | 6 |
+| `READBACK_KIND_PICK` | 2 | 6 |
+| `READBACK_KIND_CLOUD_SHADOW` | 3 | 6 |
+| `READBACK_KIND_HISTOGRAM` | 4 | 6 |
+| `COUNTERS_KIND_MANY_LIGHTS` | 1 | 6 |
+| `COUNTERS_KIND_GI` | 2 | 6 |
+| `COUNTERS_KIND_VSM` | 3 | 6 |
+| `COUNTERS_KIND_CLUSTERS` | 4 | 6 |
+| `ASSET_KIND_MESH` | 1 | 6 |
+| `ASSET_KIND_TEXTURE` | 2 | 6 |
+| `DEVICE_LOST_UNKNOWN` | 0 | 6 |
+| `DEVICE_LOST_DESTROYED` | 1 | 6 |
+| `LIGHT_RANGE_UNLIMITED` | 0 | 6 |
+| `STATUS_PARTIAL` | 9 | 7 |
+| `GROUP_DEPTH` | 1 | 7 |
+| `GROUP_NONE` | 0 | 7 |
+| `PASS_KIND_LOCAL_SPOT` | 3 | 7 |
+| `PASS_KIND_LOCAL_POINT_FACE` | 4 | 7 |
+| `PASS_KIND_CACHE_RESTORE` | 5 | 7 |
+| `PASS_KIND_CACHE_SAVE` | 6 | 7 |
+| `TABLE_LOD_GROUP` | 19 | 7 |
+| `TABLE_VIEW_PARAMS` | 20 | 7 |
+| `LOD_PARENT_NONE` | 0 | 7 |
+| `OCCLUSION_ROLE_AUTO` | 0 | 7 |
+| `OCCLUSION_ROLE_OCCLUDER` | 1 | 7 |
+| `OCCLUSION_ROLE_OCCLUDEE` | 2 | 7 |
+| `OCCLUSION_ROLE_NONE` | 3 | 7 |
+| `OCCLUSION_BUFFER_OFF` | 0 | 7 |
+| `OCCLUSION_BUFFER_LOW` | 1 | 7 |
+| `OCCLUSION_BUFFER_HIGH` | 2 | 7 |
+| `PARTICLE_QUALITY_HIGH` | 0 | 7 |
+| `PARTICLE_QUALITY_MEDIUM` | 1 | 7 |
+| `PARTICLE_QUALITY_LOW` | 2 | 7 |
+| `LIGHTS_BLOCK_COUNTS` | 0 | 7 |
+| `LIGHTS_BLOCK_LIGHT_FIRST` | 1 | 7 |
+| `LIGHTS_BLOCK_LIGHTS` | 2 | 7 |
+| `LIGHTS_BLOCK_CLUSTERED` | 3 | 7 |
+| `LIGHTS_BLOCK_SLICES` | 4 | 7 |
+| `LIGHTS_BLOCK_SLICE_RANGES` | 5 | 7 |
+| `LIGHTS_BLOCK_CLUSTER_RANGES` | 6 | 7 |
+| `LIGHTS_BLOCK_CLUSTER_LIGHTS` | 7 | 7 |
+| `LIGHTS_BLOCK_FOG_FIRST` | 8 | 7 |
+| `LIGHTS_BLOCK_FOG_VOLUMES` | 9 | 7 |
+| `LIGHTS_BLOCK_PROBE_OF` | 10 | 7 |
+| `LIGHTS_BLOCK_PROBE_BLEND` | 11 | 7 |
+| `LIGHTS_BLOCK_PROBE_WEIGHT` | 12 | 7 |
+| `LOCAL_FACE_STRIDE` | 24 | 7 |
+| `LOCAL_RANGE_STRIDE` | 12 | 7 |
+| `BATCH_RUNS_MOST` | 64 | 7 |
+
+## 6. Exports
+
+Every export of the module, in declaration order, with its allocation class (`api-and-models.md` §5.1; ruling R2): A0 never grows memory; A1 and A2 can, so they are the generated `MAY_GROW` list, after which the host makes its views again.
+
+| Export | Class |
+|---|---|
+| `abi_version` | A0 |
+| `core_init` | A1 |
+| `device_attach_web` | A2 |
+| `scene_create` | A1 |
+| `surface_create` | A1 |
+| `table_column_ptr` | A0 |
+| `table_alloc_batch` | A1 |
+| `table_try_alloc` | A0 |
+| `table_free` | A0 |
+| `scene_reserve` | A1 |
+| `log_ptr` | A0 |
+| `frame_begin` | A1 |
+| `plan_views` | A0 |
+| `plan` | A0 |
+| `arena_ptr` | A0 |
+| `execute` | A2 |
+| `execute_seam` | A2 |
+| `packet_pack` | A0 |
+| `packet_apply` | A1 |
+| `packet_merge` | A0 |
+| `results_ptr` | A0 |
+| `results_ack` | A0 |
+| `errors_ptr` | A0 |
+| `errors_ack` | A0 |
+| `panic_ptr` | A0 |
+| `asset_declare` | A1 |
+| `mesh_alloc` | A1 |
+| `mesh_commit` | A2 |
+| `texture_alloc` | A2 |
+| `texture_write` | A2 |
+| `texture_import` | A2 |
+| `shader_register` | A1 |
+| `shader_layout` | A0 |
+| `pipeline_request` | A1 |
+| `pipeline_stats` | A0 |
+| `query_ray` | A0 |
+| `query_bounds` | A0 |
+| `query_rect` | A0 |
+| `query_probe_ray_down` | A0 |
+| `diagnostics` | A0 |
+| `core_dispose` | A1 |
+| `args_ptr` | A0 |
+| `table_capacity` | A0 |
+| `table_stale` | A0 |
+| `seam_texture_import` | A2 |
+| `seam_texture_release` | A2 |
+| `frame_open` | A0 |
+| `source_hash` | A1 |
+| `execute_group` | A2 |
+| `seam_masks_ptr` | A0 |
+| `occlusion_geometry` | A1 |
+| `occlusion_occluder` | A1 |
+| `occlusion_block` | A0 |
+| `lights_block` | A0 |
+| `local_casters` | A0 |
+| `batch_writes` | A0 |
+| `batch_written` | A0 |
+| `skin_palette_ptr` | A0 |
+
+
+## 7. The blocks the exports write (not declared as tables or records)
+
+Revision 7's exports answer with short blocks of words (the specification's §2). They are layouts too, but no
+descriptor holds them, so `ABI_VERSION` does not cover them: a change to one is a change to the export's signature,
+made with the export's revision and written here. Every word is a little-endian `u32` unless said; an address is a
+byte offset into the module's memory, valid until the next `frame_begin` (re-read it after any `MAY_GROW` call).
+
+- **The masks block** (`seam_masks_ptr()`, revision 7 `#2`): `2 × W` words, `W = ceil(Capacities.passes / 32)`.
+  Words `0..W` are **`leave`** (the host writes them after `plan`, before `execute_group`), words `W..2W` are
+  **`done`** (the core writes them). Bit `i` (bit `i % 32` of word `i / 32`) is the `i`-th pass row of the group, in
+  row order. `frame_begin` grows it (never shrinks) and zeroes both halves; 0 before the first `frame_begin`. Sized by
+  the capacity, not by the group's rows (as `api-and-models.md` §4.5 has it), so the host knows where `done` starts
+  from `Capacities` alone. It is not a table: nothing writes a row after `plan` (ruling R59).
+- **`occlusion_block(out_ptr)`** (`#47`): six words at `out_ptr`, `OcclusionOut`: `views`, `rows`, `words`, the
+  address of the `occluded` bit set (`views × words` words, view-major), `tested`, `occluded_count`.
+- **`lights_block(which, out_ptr)`** (`#52`): for `LIGHTS_BLOCK_COUNTS` (0), eight words: `views`, `main`,
+  `grid[0..3]` (three words), `listed`, `cluster_dropped`, 0. For every other `which`, two words, the address and the
+  entry count of one column of `LightsOut`: 1 `LIGHT_FIRST` (`u32`), 2 `LIGHTS` (`u32`), 3 `CLUSTERED` (`u32`), 4
+  `SLICES` (`f32×2`), 5 `SLICE_RANGES` (`u32×2`), 6 `CLUSTER_RANGES` (`u32×2`), 7 `CLUSTER_LIGHTS` (`u16`), 8
+  `FOG_FIRST` (`u32`), 9 `FOG_VOLUMES` (`u32`), 10 `PROBE_OF` (`u32`), 11 `PROBE_BLEND` (`u32`), 12 `PROBE_WEIGHT`
+  (`f32`). `BadArgument` for any other `which`. The fog's values are a function of `FrameSettings`
+  (`lights::fog_values`), so they have no block.
+- **`local_casters(out_ptr)`** (`#55`): ten words, `LocalOut`: `lights`; the faces' address and count; the ranges'
+  address and count; the entries' address and count; `faces_left_out`, `entries_left_out`, `ranges_left_out`. A face
+  is `LOCAL_FACE_STRIDE` (24) bytes, `render_core::casters::LocalFace` (`repr(C)`): `light` `u32` at 0, `face` `u8`
+  at 4, `which` `u8` at 5, two bytes of padding, `first_range` at 8, `ranges` at 12, `first_entry` at 16, `entries`
+  at 20 (`u32` each). A range is `LOCAL_RANGE_STRIDE` (12) bytes, `LocalRange`: `batch`, `first`, `count` (`u32`).
+- **`batch_writes()`** (`#65`) returns a bit set of the instance streams with at least one run written this frame:
+  bit `i` is table 13's column `i` (0 `inst_world` to 6 `inst_run`). **`batch_written(stream, out_ptr)`** writes
+  that stream's runs as `[first, count]` pairs of words, ascending, at most `BATCH_RUNS_MOST` (64), and returns how
+  many.
+- **`skin_palette_ptr()`** (`#63`): the address of the skin palette arena, `Capacities.palette_joints × 12` `f32`
+  (12 floats a joint, the header joint first), 0 while there is none.
+
+Which of these exports have bodies, and which still answer what "not built" answers, is
+`docs/architecture/implementation-status.md`'s to say, not this file's.
+
+## 8. Revisions 6 and 7
+
+**Revision 6** (task B1 with seam T1; stage (b), `api-and-models.md` §4.5, sections 3.3, 3.5 and 3.6; `ABI_VERSION`
+`0x08612d4d` → `0xb789e2e7` at its declaration). The light, probe and fog volume row tables (14 to 16) and the
+overlay's two lists (17, 18); the records `Readback`, `AssetReady`, `DeviceLost`, `DeviceRestored` (the results
+ring's) and `ViewRequest`; the view table's `view_matrix`, `projection`, `rect`, `clear`, `backdrop` and `post`; the
+frame's quality, fog and environment fields in `FrameSettings`' reserved words; `Capacities.import_slots` and the
+five new tables' counts; `Diagnostics.packets_dropped`, `packets_merged` and `rows_live_high`; the material's
+`alpha_texture` renamed `alpha_slot` (an import slot, a meaning change, so a new name) and `IMPORT_SLOT_ALPHA_FIRST`
+retired; the export `seam_texture_release` (A2); `PacketHeader.flags` bit 1 `MERGED`; and the flag sets and constants
+marked 6 above.
+
+**Revision 7** (seam T10, between waves 3 and 4; [its specification](../../plans/2026-12-render-core-stages-rev7.md);
+`ABI_VERSION` `0x6ef91016`). The group call (`execute_group`, the masks block, pass kinds 3 to 6, the pass table's
+target, source, load and group columns, the shadow view's local bits and `light_pos`, two diagnostics words,
+`STATUS_PARTIAL`); the four stage switches in `FrameSettings.flags` (`LOD_SELECT`, `OCCLUSION`, `LIGHTS`,
+`LOCAL_CASTERS`) and the tiers' fields in its reserved words (520 bytes kept); the LOD group table (19) and the views'
+parameters (20, row for row with table 7, in doubles); the drawable's `occlusion_role` and `occluder` and
+`BOUNDS_PENDING`; the view flags `TRANSIENT`, `OCCLUDE` and `SCENE_POST`; the light's `SHADOW_*` bits and
+`shadow_caster_budget`; the records `OccluderGeometry` and `Occluder`; `Capacities` 88 → 96 bytes (`lod_groups`,
+`palette_joints`), `Diagnostics` 196 → 200 (`shaders_made`), `PlanSummary` by 24 (`stage_us_more`); nine more
+exports. What the design's second pass took out (`group_failures_total`, `seam_encode_us_last_frame`) is not in it.
+
+Two places where the specification's text and the declarations read differently, neither a layout fault: table 20's
+columns are declared in the order of section 2 (`layer_mask` after `sy`, the target's size before `owner`), not in the
+order the specification numbers them (a new table has no earlier order to keep); and the specification's §3 says
+revision 7's per-view inputs are "fourteen columns", where its §1 lists, and the table declares, fifteen.
+
+## 9. What revision 8 will add
+
+`api-and-models.md` §4.5's third table (stage c2, tasks C7b, C15, C16): pass kind 7 `geometry`; the view table's
+`prev_view_projection`, `viewport`, `prev_jitter`, `origin_shift`, `geometry_targets` and `target_slots` (six of the
+eight columns the view table has left, which is why revision 7's per-view inputs went into table 20); the material
+table's surface columns and `surface_flags`. And what the build log keeps for it: the queries' own argument block,
+with its four records (`QueryRay` 32 bytes, `RayHit` 16, `QueryRect` 32, `DownGrid` 48; B10), and the records and
+exports wave 5's tasks name in their reports. Revision 8 appends after everything above, and is written here in the
+commit that declares it.
+
+## 10. How this file is kept true
+
+`native/render/crates/render-abi/tests/layouts_doc.rs` writes sections 2 to 6 from the declarations and compares them
+with this file, line by line, section by section (a heading, its summary line, its table's header and rows, in
+order); the prose between them is not compared. It also checks that the `ABI_VERSION` named at the top is the
+declarations'. When a revision changes the layout, the test fails and its message gives each stale section as it
+should read: paste it, then write the revision's prose (what it added, for whom, its new `ABI_VERSION`) in sections 7
+to 9. `render-abi/tests/revision7_additions.rs` holds each of revision 7's additions to its offset, stride or value in
+the declarations, the generated TypeScript and the C header; a revision 8 adds its own file beside it and never edits
+revision 7's.
