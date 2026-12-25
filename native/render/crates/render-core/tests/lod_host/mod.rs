@@ -89,7 +89,12 @@ impl Host {
         assert_ne!(handle, 0, "no drawable row left");
         self.set_flags(
             handle,
-            DRAWN | if casts { drawable_flags::CAST_SHADOW } else { 0 },
+            DRAWN
+                | if casts {
+                    drawable_flags::CAST_SHADOW
+                } else {
+                    0
+                },
         );
         self.set_group(handle, group);
         handle

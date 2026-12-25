@@ -33,9 +33,7 @@ fn num<T: core::str::FromStr>(token: &str) -> T
 where
     T::Err: core::fmt::Debug,
 {
-    token
-        .parse()
-        .unwrap_or_else(|e| panic!("{token}: {e:?}"))
+    token.parse().unwrap_or_else(|e| panic!("{token}: {e:?}"))
 }
 
 fn group_of(tokens: &[&str]) -> (u32, LodGroup) {
@@ -64,7 +62,9 @@ fn scenes() -> Vec<Scene> {
     let mut scene: Option<Scene> = None;
     for line in VECTORS.lines() {
         let tokens: Vec<&str> = line.split_whitespace().collect();
-        let Some(&head) = tokens.first() else { continue };
+        let Some(&head) = tokens.first() else {
+            continue;
+        };
         let s = scene.as_mut();
         match head {
             "#" => {}
@@ -97,7 +97,13 @@ fn scenes() -> Vec<Scene> {
                     }
                 }
             }
-            "forget" => s.unwrap().frames.last_mut().unwrap().forgets.push(num(tokens[1])),
+            "forget" => s
+                .unwrap()
+                .frames
+                .last_mut()
+                .unwrap()
+                .forgets
+                .push(num(tokens[1])),
             "drawable" => s
                 .unwrap()
                 .drawables

@@ -10,7 +10,8 @@
 //! view fields for LOD, so until revision 7 declares them the host's inputs come through the functions below (the
 //! bodies of the exports the coordinator adds) and the default is the proof's: [`run`] publishes
 //! [`LodOut::default`], whose source is [`LevelSource::Host`], and the batch stage reads the view inputs as before.
-//! Turned on, [`run`] publishes [`LevelSource::Core`] and fills every column of [`LodOut`].
+//! While it is off the stage reserves nothing either. Turned on, the next `frame_begin` reserves its columns and from
+//! that frame [`run`] publishes [`LevelSource::Core`] and fills every column of [`LodOut`].
 //!
 //! # Inputs (what revision 7 is to declare)
 //!
@@ -201,6 +202,8 @@ struct Slot {
 pub struct LodState {
     /// The host turned selection on.
     selecting: bool,
+    /// A `frame_begin` reserved the columns since selection was turned on: [`run`] may select.
+    ready: bool,
     tier: LodTier,
     views_in: [LodView; MAX_VIEWS as usize],
 
@@ -337,8 +340,15 @@ fn block<T>(values: &[T], view: u32, stride: u32) -> &[T] {
 
 /// Turns the core's selection on or off (the switch revision 7 makes a frame flag). Off, [`run`] publishes the
 /// host's levels; on, its own. The state across frames is kept either way.
+///
+/// While it is off the stage reserves nothing, so a core that does not select uses no more memory than the proof's;
+/// turned on, it selects from the next `frame_begin` (which reserves its columns) on. A group or a view written
+/// before that `frame_begin` past what was reserved is refused.
 pub fn set_selecting(state: &mut LodState, on: bool) {
     state.selecting = on;
+    if !on {
+        state.ready = false;
+    }
 }
 
 /// The quality tier's LOD fields, from the next plan.
@@ -392,20 +402,21 @@ pub fn forget_group(state: &mut LodState, row: u32) {
 
 // --- Memory -----------------------------------------------------------------------------------------------------
 
-/// `values` as `blocks` blocks of `stride` entries, keeping what each old block held (old blocks of `old_stride`,
-/// `old_blocks` of them) and filling the rest with `fill`. Nothing when the shape is the same.
-fn regrow<T: Copy>(
-    values: &mut Vec<T>,
+/// `values` (`old_blocks` blocks of `old_stride` entries) as `blocks` blocks of `stride`, each keeping what its old
+/// block held and filled with `fill` past it: a new column, or `None` when the shape is the same. `values` is not
+/// touched, so a refusal leaves the state as it was.
+fn reshaped<T: Copy>(
+    values: &[T],
     (old_blocks, old_stride): (usize, usize),
     (blocks, stride): (usize, usize),
     fill: T,
-) -> Status {
+) -> Result<Option<Vec<T>>, Status> {
     if (old_blocks, old_stride) == (blocks, stride) && values.len() == blocks * stride {
-        return Status::Ok;
+        return Ok(None);
     }
     let mut grown = Vec::new();
     if grown.try_reserve_exact(blocks * stride).is_err() {
-        return Status::MemoryRefused;
+        return Err(Status::MemoryRefused);
     }
     grown.resize(blocks * stride, fill);
     let keep = old_stride.min(stride);
@@ -414,80 +425,95 @@ fn regrow<T: Copy>(
             grown[b * stride..b * stride + keep].copy_from_slice(old);
         }
     }
-    *values = grown;
-    Status::Ok
+    Ok(Some(grown))
 }
 
-/// Grows `values` to `len` entries of `fill` (its contents are a frame's and not kept).
-fn grow<T: Copy>(values: &mut Vec<T>, len: usize, fill: T) -> Status {
+/// Grows `values` to `len` entries, the new ones `fill`; what it held stays where it was.
+fn grow<T: Copy>(values: &mut Vec<T>, len: usize, fill: T) -> Result<(), Status> {
     if values.len() < len {
         if values.try_reserve_exact(len - values.len()).is_err() {
-            return Status::MemoryRefused;
+            return Err(Status::MemoryRefused);
         }
         values.resize(len, fill);
     }
-    Status::Ok
+    Ok(())
 }
 
 /// Grows the stage's columns to `capacities`: the groups' inputs and a block a view of each group result for
 /// `drawables` group rows, a block a slot of the state across frames, and a block a view of `drawables` entries for
 /// each level column and `drawables.div_ceil(32)` words for each bit set. Keeps every input and every slot's state.
-/// The only place the stage allocates.
+/// The only place the stage allocates. On a refusal the state keeps its shape (a column that only grew keeps what it
+/// grew, which the shape does not use) and the next reserve that fits makes the new one.
+///
+/// Nothing while selection is off.
 pub fn reserve(state: &mut LodState, capacities: &Capacities) -> Status {
+    if !state.selecting {
+        return Status::Ok;
+    }
+    match try_reserve(state, capacities) {
+        Ok(()) => {
+            state.ready = true;
+            Status::Ok
+        }
+        Err(status) => status,
+    }
+}
+
+fn try_reserve(state: &mut LodState, capacities: &Capacities) -> Result<(), Status> {
     let groups = capacities.drawables.max(state.group_rows);
     let rows = capacities.drawables.max(state.row_cap);
-    let words = words_for(rows);
+    let words = words_for(rows) as usize;
     let views = capacities.views.min(MAX_VIEWS).max(state.view_cap);
     let slots = (views * 2).min(MAX_VIEWS).max(state.slots);
-    let (old_g, old_r, old_s) = (
-        state.group_rows as usize,
-        state.row_cap as usize,
-        state.slots as usize,
-    );
-    let (g, r, w, v, s) = (
+    let old_g = (state.slots as usize, state.group_rows as usize);
+    let old_r = (state.slots as usize, state.row_cap as usize);
+    let (g, r, v, s) = (
         groups as usize,
         rows as usize,
-        words as usize,
         views as usize,
         slots as usize,
     );
-    let mut status = Status::Ok;
-    let mut step = |result: Status| {
-        if status.is_ok() {
-            status = result;
+
+    // The state across frames changes its stride: every new column is made before any replaces its old one.
+    let prev = reshaped(&state.prev, old_g, (s, g), NONE)?;
+    let shown = reshaped(&state.shown, old_g, (s, g), NONE)?;
+    let from = reshaped(&state.from, old_g, (s, g), NONE)?;
+    let t = reshaped(&state.t, old_g, (s, g), 0.0)?;
+    let last = reshaped(&state.last, old_r, (s, r), NEW)?;
+    // The rest only grows: inputs by row, and a frame's scratch.
+    grow(&mut state.sphere, g, [0.0; 4])?;
+    grow(&mut state.size, g, 0.0)?;
+    grow(&mut state.heights, g, [0.0; MAX_LEVELS])?;
+    grow(&mut state.count, g, 1)?;
+    grow(&mut state.force, g, -1)?;
+    grow(&mut state.duration, g, 0.0)?;
+    grow(&mut state.row_gen, r, 0)?;
+    grow(&mut state.g_level, v * g, CULLED)?;
+    grow(&mut state.g_from, v * g, CULLED)?;
+    grow(&mut state.g_fade, v * g, 0.0)?;
+    grow(&mut state.g_caster, v * g, CULLED)?;
+    grow(&mut state.levels, v * r, NO_LEVEL)?;
+    grow(&mut state.fade_levels, v * r, NO_LEVEL)?;
+    grow(&mut state.fade, v * r, 0.0)?;
+    grow(&mut state.caster_levels, v * r, NO_LEVEL)?;
+    grow(&mut state.fading, v * words, 0)?;
+    grow(&mut state.changed, v * words, 0)?;
+
+    fn replace<T>(old: &mut Vec<T>, new: Option<Vec<T>>) {
+        if let Some(new) = new {
+            *old = new;
         }
-    };
-    step(grow(&mut state.sphere, g, [0.0; 4]));
-    step(grow(&mut state.size, g, 0.0));
-    step(grow(&mut state.heights, g, [0.0; MAX_LEVELS]));
-    step(grow(&mut state.count, g, 1));
-    step(grow(&mut state.force, g, -1));
-    step(grow(&mut state.duration, g, 0.0));
-    step(regrow(&mut state.prev, (old_s, old_g), (s, g), NONE));
-    step(regrow(&mut state.shown, (old_s, old_g), (s, g), NONE));
-    step(regrow(&mut state.from, (old_s, old_g), (s, g), NONE));
-    step(regrow(&mut state.t, (old_s, old_g), (s, g), 0.0));
-    step(regrow(&mut state.last, (old_s, old_r), (s, r), NEW));
-    step(grow(&mut state.row_gen, r, 0));
-    step(grow(&mut state.g_level, v * g, CULLED));
-    step(grow(&mut state.g_from, v * g, CULLED));
-    step(grow(&mut state.g_fade, v * g, 0.0));
-    step(grow(&mut state.g_caster, v * g, CULLED));
-    step(grow(&mut state.levels, v * r, NO_LEVEL));
-    step(grow(&mut state.fade_levels, v * r, NO_LEVEL));
-    step(grow(&mut state.fade, v * r, 0.0));
-    step(grow(&mut state.caster_levels, v * r, NO_LEVEL));
-    step(grow(&mut state.fading, v * w, 0));
-    step(grow(&mut state.changed, v * w, 0));
-    if !status.is_ok() {
-        // What grew is kept, but the shape is the old one's: the next reserve that fits makes the new one.
-        return status;
     }
+    replace(&mut state.prev, prev);
+    replace(&mut state.shown, shown);
+    replace(&mut state.from, from);
+    replace(&mut state.t, t);
+    replace(&mut state.last, last);
     state.group_rows = groups;
     state.row_cap = rows;
     state.view_cap = views;
     state.slots = slots;
-    Status::Ok
+    Ok(())
 }
 
 // --- The frame ---------------------------------------------------------------------------------------------------
@@ -540,11 +566,13 @@ fn assign_slots(state: &mut LodState, keys: &[u32], frame: u32) {
     }
 }
 
-/// One frame's levels: unless the host turned selection on, [`LodOut::default`] (the host's levels, as in the
-/// proof); on, every view's levels, fades and caster levels for every drawable row the cull covered. Allocates
+/// One frame's levels: unless the host turned selection on (and a `frame_begin` has reserved since),
+/// [`LodOut::default`] (the host's levels, as in the proof); on, every view's levels, fades and caster levels for every drawable row the cull covered. Allocates
 /// nothing.
+// The loops index several parallel columns by the same row or view.
+#[allow(clippy::needless_range_loop)]
 pub fn run(state: &mut LodState, frame: &mut FrameContext) {
-    if !state.selecting {
+    if !state.selecting || !state.ready {
         frame.lod = LodOut::default();
         return;
     }

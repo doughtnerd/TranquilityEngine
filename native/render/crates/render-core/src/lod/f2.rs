@@ -62,7 +62,10 @@ mod imp {
         }
         #[inline(always)]
         pub fn to_array(self) -> [f64; 2] {
-            [f64x2_extract_lane::<0>(self.0), f64x2_extract_lane::<1>(self.0)]
+            [
+                f64x2_extract_lane::<0>(self.0),
+                f64x2_extract_lane::<1>(self.0),
+            ]
         }
     }
 }
@@ -129,12 +132,11 @@ mod imp {
     }
 }
 
-#[cfg(not(any(
-    all(target_arch = "wasm32", target_feature = "simd128"),
-    target_arch = "x86_64"
-)))]
-mod imp {
-    /// Two `f64` lanes in an array, lane 0 first: the backend for targets with neither SIMD backend.
+/// Two `f64` in an array: the backend of targets with neither SIMD backend, compiled on every target as the
+/// reference the others are tested against.
+#[allow(dead_code)]
+mod scalar {
+    /// Two `f64` lanes in an array, lane 0 first.
     #[derive(Clone, Copy)]
     pub struct F2([f64; 2]);
 
@@ -185,4 +187,63 @@ mod imp {
     }
 }
 
+#[cfg(not(any(
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "x86_64"
+)))]
+use scalar as imp;
+
 pub use imp::F2;
+
+#[cfg(test)]
+mod tests {
+    use super::scalar::F2 as Reference;
+    use super::F2;
+
+    /// Pairs of finite numbers over many magnitudes, with zeros and exact ties.
+    fn numbers() -> impl Iterator<Item = (f64, f64)> {
+        let mut s = 0x2545_f491_4f6c_dd1du64;
+        (0..20_000).map(move |i| {
+            let mut next = || {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                let unit = (s >> 11) as f64 / (1u64 << 53) as f64;
+                (unit * 2.0 - 1.0) * libm::exp2((s % 40) as f64 - 20.0)
+            };
+            let a = next();
+            let b = match i % 5 {
+                0 => a,
+                1 => 0.0,
+                _ => next(),
+            };
+            (a, b)
+        })
+    }
+
+    #[test]
+    fn the_backend_gives_the_reference_bits() {
+        let bits = |v: [f64; 2]| v.map(f64::to_bits);
+        for (a, b) in numbers() {
+            let (x, y) = (F2::new(a, b), F2::new(b, a));
+            let (rx, ry) = (Reference::new(a, b), Reference::new(b, a));
+            assert_eq!(bits(x.add(y).to_array()), bits(rx.add(ry).to_array()));
+            assert_eq!(bits(x.sub(y).to_array()), bits(rx.sub(ry).to_array()));
+            assert_eq!(bits(x.mul(y).to_array()), bits(rx.mul(ry).to_array()));
+            if a != 0.0 && b != 0.0 {
+                assert_eq!(bits(x.div(y).to_array()), bits(rx.div(ry).to_array()));
+            }
+            let (ax, rax) = (F2::new(a.abs(), b.abs()), Reference::new(a.abs(), b.abs()));
+            assert_eq!(bits(ax.sqrt().to_array()), bits(rax.sqrt().to_array()));
+            assert_eq!(
+                bits(x.max_eps(y).to_array()),
+                bits(rx.max_eps(ry).to_array())
+            );
+            assert_eq!(
+                bits(F2::splat(a).to_array()),
+                bits(Reference::splat(a).to_array())
+            );
+            assert_eq!(x.ge_mask(y), rx.ge_mask(ry));
+        }
+    }
+}
