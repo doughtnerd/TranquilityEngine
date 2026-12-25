@@ -6,7 +6,7 @@
  * A handle is `index | generation << 22` (`render/feature/ids.ts`): the row in the low 22 bits, a 10-bit generation in the
  * high bits; index 0 is the null handle. Freed rows go to the back of a first-in-first-out list, their generation bumped,
  * and a row whose generation reaches 1,023 is retired, never handed out again, so a stale handle never names a live row.
- * Resolving a handle is an array index and one comparison; a stale or unknown handle resolves to nothing and is counted.
+ * Resolving a handle is an array index and one comparison; a stale or unknown handle resolves to nothing.
  *
  * The capacity is fixed when the table is made (the core's reserve): `alloc` returns 0 when every row is taken. Rows are
  * plain arrays and typed arrays that grow as rows are first used, never past the capacity; a steady frame allocates nothing.
@@ -33,22 +33,10 @@ export class HandleTable<T> {
   private tail = 0;
   /** Rows ever used (row 0 is the null row). */
   private used = 1;
-  private liveCount = 0;
-  private staleCount = 0;
 
   /** `capacity`: the rows it may hold at once (at most 2²² − 1). */
   constructor(readonly capacity: number) {
     if (!(capacity >= 1 && capacity <= INDEX_MASK)) throw new Error(`[myco] a handle table holds 1 to ${INDEX_MASK} rows, not ${capacity}`);
-  }
-
-  /** Rows live now. */
-  get live(): number {
-    return this.liveCount;
-  }
-
-  /** Handles refused because they were stale (freed, or never handed out). */
-  get stale(): number {
-    return this.staleCount;
   }
 
   /** A row for `value`: a freed row (oldest first), else a new one; 0 when the table is full. */
@@ -62,34 +50,28 @@ export class HandleTable<T> {
       if (row >= this.generations.length) this.generations = grown16(this.generations, Math.min(this.capacity + 1, this.generations.length * 2));
     } else return 0;
     this.values[row] = value;
-    this.liveCount++;
     return (row | (this.generations[row]! << INDEX_BITS)) >>> 0;
   }
 
-  /** The value `handle` names, or undefined when it is null, stale or out of range (counted unless null). */
+  /** The value `handle` names, or undefined when it is null, stale or out of range. */
   get(handle: number): T | undefined {
     const row = handle & INDEX_MASK;
     if (row === 0) return undefined;
     const value = this.values[row];
-    if (value === undefined || this.generations[row] !== handle >>> INDEX_BITS) {
-      this.staleCount++;
-      return undefined;
-    }
-    return value;
+    return value !== undefined && this.generations[row] === handle >>> INDEX_BITS ? value : undefined;
   }
 
-  /** The row of a live `handle` (an index into the caller's columns), or −1 when it doesn't name one (counted). */
+  /** The row of a live `handle` (an index into the caller's columns), or −1 when it doesn't name one. */
   row(handle: number): number {
     return this.get(handle) === undefined ? -1 : handle & INDEX_MASK;
   }
 
-  /** Free `handle`'s row: its value, or undefined when it was stale (counted, nothing freed). */
+  /** Free `handle`'s row: its value, or undefined when it was stale (nothing freed). */
   free(handle: number): T | undefined {
     const value = this.get(handle);
     if (value === undefined) return undefined;
     const row = handle & INDEX_MASK;
     this.values[row] = undefined;
-    this.liveCount--;
     const generation = this.generations[row]! + 1;
     this.generations[row] = generation;
     if (generation < RETIRED_GENERATION) {

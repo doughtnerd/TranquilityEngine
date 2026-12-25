@@ -73,11 +73,6 @@ export class BabylonMaterialRows implements MaterialHost {
     private readonly warnOnce: (key: string, message: string) => void,
   ) {}
 
-  /** Stale ids refused so far. */
-  get stale(): number {
-    return this.table.stale;
-  }
-
   resolve(ref: MaterialRef): MaterialId {
     const key = ref.copy === undefined ? ref.path : `${ref.path}\u0000${ref.copy}`;
     const known = this.byRef.get(key);

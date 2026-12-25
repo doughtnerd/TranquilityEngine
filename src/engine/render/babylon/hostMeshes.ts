@@ -66,11 +66,6 @@ export class BabylonMeshAssets implements MeshHost {
 
   constructor(private readonly scene: Scene) {}
 
-  /** Stale ids refused so far. */
-  get stale(): number {
-    return this.table.stale;
-  }
-
   create(desc: MeshDesc): MeshId {
     const layout = LAYOUTS[desc.vertexLayout];
     if (!layout) throw new Error(`[myco] meshes.create: vertex layout ${desc.vertexLayout} isn't one of the core's (${Object.keys(LAYOUTS).join(", ")})`);

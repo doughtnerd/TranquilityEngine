@@ -100,11 +100,6 @@ export class BabylonTextures implements TextureHost {
     private readonly warnOnce: (key: string, message: string) => void,
   ) {}
 
-  /** Stale ids refused so far (`Diagnostics.staleWrites` once the core counts them). */
-  get stale(): number {
-    return this.table.stale;
-  }
-
   create(desc: TextureDesc): TextureId {
     if (desc.kind === "asset") {
       const use: TextureUse = desc.usage === "data" ? "graphData" : "color";

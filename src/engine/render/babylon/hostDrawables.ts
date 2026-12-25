@@ -85,20 +85,9 @@ export class BabylonDrawables implements DrawableHost {
   private space: RenderSpace | null = null;
   private unlisten: (() => void) | null = null;
   private readonly listenerName = `render interface drawables ${++listenerNames}`;
-  private refused = 0;
   private made = 0;
 
   constructor(private readonly deps: DrawableDeps) {}
-
-  /** Creates refused because the reserve was exhausted. */
-  get createRefused(): number {
-    return this.refused;
-  }
-
-  /** Writes through stale handles, refused. */
-  get stale(): number {
-    return this.table.stale;
-  }
 
   create(desc: DrawableDesc): DrawableId | null {
     const asset = this.deps.mesh(desc.mesh);
@@ -110,7 +99,6 @@ export class BabylonDrawables implements DrawableHost {
     const id = this.table.alloc(mesh) as DrawableId;
     if (id === 0) {
       mesh.dispose();
-      this.refused++;
       this.deps.warnOnce("drawables.create.refused", `[myco] drawables.create: the drawable reserve (${CAPACITY}) is exhausted`);
       return null;
     }
@@ -200,10 +188,7 @@ export class BabylonDrawables implements DrawableHost {
   /** A backend's own mesh named by a drawable handle (a skinned draw's); `free` forgets it, the backend disposes it. Null when the reserve is exhausted. */
   adopt(mesh: AbstractMesh, owner = -1): DrawableId | null {
     const id = this.table.alloc(mesh) as DrawableId;
-    if (id === 0) {
-      this.refused++;
-      return null;
-    }
+    if (id === 0) return null;
     const row = id & 0x3fffff;
     this.ensure(row);
     this.handles[row] = id;
@@ -216,12 +201,6 @@ export class BabylonDrawables implements DrawableHost {
   /** The Babylon mesh `d` names (what a drawing or a caster list of handles draws on this backend), or null when stale. */
   mesh(d: DrawableId): AbstractMesh | null {
     return this.table.get(d) ?? null;
-  }
-
-  /** The `DRAWABLE_FLAGS` of `d`, or 0 when stale. */
-  flagsOf(d: DrawableId): number {
-    const row = this.table.row(d);
-    return row < 0 ? 0 : this.flags[row]!;
   }
 
   /** Free every drawable (adopted meshes are left to their owners). */
