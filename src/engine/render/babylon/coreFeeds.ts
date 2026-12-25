@@ -32,6 +32,11 @@ const rows = new WeakMap<object, { meshes: CoreMeshRows; views: CoreViewRows }>(
 const planned = new WeakMap<object, { frame: number }>();
 /** By scene: the thin batches the batch feed was offered with ({@link coreBatchesOf}). */
 const thin = new WeakMap<object, MeshBatches>();
+/**
+ * By scene: counts the core's frames (the mesh feed's `prepare`, the first of every frame), and the count of the one
+ * whose lists the batch feed applied to the batches' sources ({@link coreListsFilled}).
+ */
+const lists = new WeakMap<object, { frame: number; filled: number }>();
 
 /** The feeds offered for `scene`, in the order they were offered: the list itself, which a host of the scene runs. */
 export function coreFeedsOf(scene: object): readonly CoreFeed[] {
@@ -86,6 +91,10 @@ export function offerMeshFeed(scene: object, source: RowSource & ViewSource, loa
     part: null,
     load,
     prepare(host, capacities, settings) {
+      // A frame of the core starts: lists applied to the batches' sources before it are not this frame's.
+      const counted = lists.get(scene);
+      if (counted) counted.frame++;
+      else lists.set(scene, { frame: 1, filled: 0 });
       if (meshes === null) return void load(); // offered to a host made before it: its rows start a frame later
       meshes.prepare(host, capacities);
       views!.prepare(host, capacities, settings);
@@ -160,6 +169,25 @@ export function offerBatchFeed(scene: object, batches: MeshBatches, loaded: (fee
  */
 export function coreBatchesOf(scene: object): MeshBatches | null {
   return thin.get(scene) ?? null;
+}
+
+/**
+ * The batch feed's, in its `apply` (true) and wherever its sources stop holding the core's lists (false): whether the
+ * thin batches' pass sources of `scene` hold the lists of the core's frame now running.
+ */
+export function coreListsApplied(scene: object, applied: boolean): void {
+  const counted = lists.get(scene);
+  if (counted) counted.filled = applied ? counted.frame : 0;
+}
+
+/**
+ * Whether the thin batches' pass sources of `scene` hold the lists of the core's last frame: false after a frame the
+ * mesh feature listed itself (extraction off, or a frame the batch feed could not apply), whatever an earlier frame
+ * left. The caster feed reads the core's caster rows by their place in those sources only then.
+ */
+export function coreListsFilled(scene: object): boolean {
+  const counted = lists.get(scene);
+  return counted !== undefined && counted.filled === counted.frame;
 }
 
 /**

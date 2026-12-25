@@ -425,7 +425,7 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
    * one whose material changes, one destroyed and one made late; and beside them casters the core has no rows for:
    * renderers whose material batches nothing (one moves), and a mesh the renderer lists itself.
    */
-  const play = async (feed: (f: number) => boolean, frames: number, meddle: (f: number) => Rig["meddle"] = () => null): Promise<{ rig: Rig; shots: Shot[] }> => {
+  const play = async (feed: (f: number) => boolean, frames: number, meddle: (f: number) => Rig["meddle"] = () => null, extraction: (f: number) => boolean = () => true): Promise<{ rig: Rig; shots: Shot[] }> => {
     Graphics.renderCore.casterFeed = feed(0);
     rig = await Rig.make();
     const made = rig;
@@ -495,6 +495,7 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
         }
       }
       Graphics.renderCore.casterFeed = feed(f);
+      Graphics.renderCore.extraction = extraction(f);
       made.meddle = meddle(f);
       const shot = [viewAt("a/camera", 0, z)];
       await made.step(shot.map((visibility) => ({ camera: null, visibility, result: null })), shot);
@@ -527,15 +528,16 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     rig = null;
     const on = await play(() => true, 90);
     const tally = tallyOf();
-    compare(off.shots, on.shots, tally);
+    compare(off.shots, on.shots, tally, [3]);
     expect([...new Set(tally.different.map((d) => d.split(":")[0]))].join(" ")).toEqual("");
     expect(tally.different.slice(0, 5)).toEqual([]);
     expect(warnings).toEqual([]);
     expect(on.rig.refused).toBe(0);
-    // From the second frame (the host is made after the first, and plans the second) every casters pass's source has
-    // its casters from the core's rows, and nothing else of the list has.
-    expect(on.shots[0]!.walks).toBe(0);
-    for (let f = 1; f < 90; f++) expect([f + 1, on.shots[f]!.walks], `frame ${f + 1}: the sources fed by the core's rows`).toEqual([f + 1, on.shots[f]!.coreSources]);
+    // From the third frame every casters pass's source has its casters from the core's rows, and nothing else of the
+    // list has. The host is made after the first and plans the second, but the batch feed learns of it in that frame,
+    // so the mesh feature lists the second itself, and the sources hold its own entries, not the core's run.
+    expect([on.shots[0]!.walks, on.shots[1]!.walks]).toEqual([0, 0]);
+    for (let f = 2; f < 90; f++) expect([f + 1, on.shots[f]!.walks], `frame ${f + 1}: the sources fed by the core's rows`).toEqual([f + 1, on.shots[f]!.coreSources]);
     expect(on.shots[40]!.coreSources).toBeGreaterThan(4);
     // what the core has no rows for: two renderers whose material batches nothing, and the renderer's own mesh
     expect(on.shots.slice(2).every((shot) => shot.others === 3)).toBe(true);
@@ -546,15 +548,15 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     // and with its settle time forgotten; the core's rows keep it a mover. Its pages are composed either way.
     expect(tally.keptMoving.filter((kept) => !MOVES.test(kept))).toEqual([]);
     expect(tally.keptMoving.length).toBeLessThan(20);
-    // The other way, only in the second frame, when the casters pass's sources change hands (the table's own walk
-    // had them in the first) and the host plans its first frame: the core has no motion of the frames before it, so
-    // a caster that moves is still to it for that frame; its place in the static pool is dirtied when it moves on.
-    expect(tally.wentStill.filter((still) => !/^frame 2 /.test(still) || !MOVES.test(still))).toEqual([]);
+    // The other way, only in the third frame, when the casters pass's sources change hands (the table's own walk had
+    // them before): a caster that moves is a first sight to the core's rows' holder; its place in the static pool is
+    // dirtied when it moves on.
+    expect(tally.wentStill.filter((still) => !/^frame 3 /.test(still) || !MOVES.test(still))).toEqual([]);
     expect(tally.sameFrames).toBeGreaterThan(80);
     expect(tally.boxFrames).toBeGreaterThan(70);
     expect(tally.boxes).toBeGreaterThan(700);
     // never more rows written than the table's own walk writes
-    for (let f = 2; f < 90; f++) expect(on.shots[f]!.uploads, `frame ${f + 1}: rows written`).toBeLessThanOrEqual(off.shots[f]!.uploads);
+    for (let f = 3; f < 90; f++) expect(on.shots[f]!.uploads, `frame ${f + 1}: rows written`).toBeLessThanOrEqual(off.shots[f]!.uploads);
   }, 240_000);
 
   it("follows every mesh itself in a frame the core cut short or refused, and takes the core's rows again the frame after, with no row of one left beside the other's", async () => {
@@ -617,6 +619,23 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     expect(on.shots[75]!.walks).toBeGreaterThan(4);
   }, 240_000);
 
+  it("takes no caster rows in a frame the mesh feature listed itself: extraction off after it was on, the caster feed's switch on throughout", async () => {
+    // With extraction off the casters pass's sources hold the feature's own lists, in its order, not the core's run:
+    // an instance's place in its run names another entry of the source (`MeshBatches.castsThroughClusters` reads its
+    // list by that place). So the table follows them itself until extraction is on again.
+    const extracting = (f: number): boolean => f < 20 || f >= 50;
+    const off = await play(() => false, 70, () => null, extracting);
+    off.rig.dispose();
+    rig = null;
+    const on = await play(() => true, 70, () => null, extracting);
+    const tally = tallyOf();
+    compare(off.shots, on.shots, tally, [3, 21, 51]);
+    expect(tally.different.slice(0, 5)).toEqual([]);
+    expect(warnings).toEqual([]);
+    for (let f = 2; f < 70; f++) expect([f + 1, on.shots[f]!.walks], `frame ${f + 1}`).toEqual([f + 1, extracting(f) ? on.shots[f]!.coreSources : 0]);
+    expect(on.shots[30]!.coreSources).toBeGreaterThan(4);
+  }, 240_000);
+
   it("lets a batch of one go whole when the switch goes off while it moves, and holds it anew when it comes back on", async () => {
     // A batch whose source has one instance (the only renderer of its mesh and material) that moves every frame, beside
     // a batch of several and a still batch of one. While the switch is off the sources the core fills stay in the
@@ -651,11 +670,13 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     rig = null;
     const on = await run(flipped);
     const tally = tallyOf();
-    compare(off, on, tally, [2, 15, 27]);
+    // frame 3: the first whose lists the batch feed applies (`takes no caster rows in a frame the mesh feature listed itself`)
+    compare(off, on, tally, [3, 15, 27]);
     expect(tally.different.slice(0, 5)).toEqual([]);
     // the lone mover's flag may differ only on the frames the sources change hands (a first sight to the taker)
-    expect([...tally.keptMoving, ...tally.wentStill].filter((d) => !/^frame (2|15|27) /.test(d))).toEqual([]);
-    for (let f = 1; f < 40; f++) expect([f + 1, on[f]!.walks], `frame ${f + 1}`).toEqual([f + 1, flipped(f) ? 3 : 0]);
+    expect([...tally.keptMoving, ...tally.wentStill].filter((d) => !/^frame (3|15|27) /.test(d))).toEqual([]);
+    expect(on[1]!.walks).toBe(0);
+    for (let f = 2; f < 40; f++) expect([f + 1, on[f]!.walks], `frame ${f + 1}`).toEqual([f + 1, flipped(f) ? 3 : 0]);
     expect(on.slice(2).every((shot) => shot.coreSources === 3 && shot.rows.length === 6)).toBe(true);
   }, 240_000);
 

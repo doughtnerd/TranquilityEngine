@@ -46,7 +46,7 @@
 import { BATCH, DRAWABLE, DRAWABLE_FLAGS, INST_NEW, INST_WRITTEN, PASS, RANGE_FLAGS, VIEW_INPUTS } from "../core/abi";
 import type { CoreHost, FrameCapacities, FrameClock, PlanResult } from "../core/CoreHost";
 import { HANDLE_INDEX_MASK } from "../core/MeshWriter";
-import { coreFramePlanned, coreMeshRowsOf, coreViewRowsOf } from "./coreFeeds";
+import { coreFramePlanned, coreListsApplied, coreMeshRowsOf, coreViewRowsOf } from "./coreFeeds";
 import type { CoreMeshRows } from "./coreMeshRows";
 import type { CorePass, CoreStreams, DrawKey, MeshBatches } from "./meshBatches";
 import { Refill } from "./refill";
@@ -121,6 +121,7 @@ export class CoreBatchFeed {
 
   /** The feature lists its frames itself from here (the switch went off): every source this feed filled draws nothing. */
   rest(): void {
+    coreListsApplied(this.scene, false);
     const live = this.live.items;
     for (let i = 0; i < live.length; i++) this.batches.emptyCore(live[i]!.fed);
     this.live.begin();
@@ -238,6 +239,7 @@ export class CoreBatchFeed {
     this.live = next;
     if (stamp % FORGET_EVERY === 0) this.columns.forEach(this.forgetOld);
     this.applied = true;
+    coreListsApplied(this.scene, true);
   }
 
   /** The host is gone (or, with null, the feature is): its rows' numbers mean nothing now. */

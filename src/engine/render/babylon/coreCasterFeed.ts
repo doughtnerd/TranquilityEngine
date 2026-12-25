@@ -31,8 +31,10 @@
  * rows are settled (`CoreMeshRows.settled`), the caster list was not cut short (this feed asks for one row more than
  * the view rows' bound, and takes a list filled to what was asked as cut short) and the rows are exactly the casters
  * pass's instances times their batches' submeshes. {@link CoreCasterFeed.begin} says so once a frame, and never for a
- * frame the core did not plan, refused, or planned since without this feed (the switch went off). The caster table
- * then follows every mesh itself.
+ * frame the core did not plan, refused, or planned since without this feed (the switch went off), nor for one whose
+ * lists the batch feed did not apply to the sources (`coreListsFilled`: extraction is off, or the mesh feature listed
+ * the frame itself), whose entries are then the feature's, in its order. The caster table then follows every mesh
+ * itself: with extraction off this feed takes nothing.
  *
  * Loaded with the core (`offerCasterFeed`), never with every switch off. Internal: never part of the public API.
  */
@@ -40,7 +42,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { BATCH, CASTER_FLAGS, DRAWABLE } from "../core/abi";
 import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../core/CoreHost";
 import { CASTER_SETTLE_FRAMES } from "../lights/casterMotion";
-import { coreBatchesOf, coreMeshRowsOf, coreViewRowsOf } from "./coreFeeds";
+import { coreBatchesOf, coreListsFilled, coreMeshRowsOf, coreViewRowsOf } from "./coreFeeds";
 import { drawKey, type DrawKey } from "./meshBatches";
 
 /** What the caster table does for {@link CoreCasterFeed.walk} and {@link CoreCasterFeed.drop}. */
@@ -192,8 +194,10 @@ export class CoreCasterFeed {
   begin(): boolean {
     const host = this.host, at = this.wholeAt;
     this.wholeAt = -1;
-    // A frame the core planned since without this feed (the switch went off) left other rows, or none.
-    if (host === null || at < 0 || host.settings.frame !== at) return false;
+    // A frame the core planned since without this feed (the switch went off) left other rows, or none. A frame the
+    // mesh feature listed itself (extraction off, or lists the batch feed could not apply) has the feature's own
+    // entries in the sources, in its order: a row's place in its run names no entry there.
+    if (host === null || at < 0 || host.settings.frame !== at || !coreListsFilled(this.scene)) return false;
     const rows = host.casterRows();
     if (rows.count !== this.rowCount) return false;
     const c = rows.columns;
