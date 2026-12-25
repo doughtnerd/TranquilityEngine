@@ -118,16 +118,25 @@ impl Groups {
         })
     }
 
-    /// An empty slot, else the one asked for longest ago before `frame` (its group to destroy), else none.
-    pub(crate) fn room(&self, frame: u32) -> Option<usize> {
-        self.groups
-            .iter()
-            .position(|group| group.is_null())
-            .or_else(|| {
-                (0..self.len())
-                    .filter(|&slot| self.used[slot] != frame)
-                    .max_by_key(|&slot| frame.wrapping_sub(self.used[slot]))
-            })
+    /// An empty slot, else a new one while that allocates nothing, else the one asked for longest ago before `frame`
+    /// (its group to destroy), else none.
+    pub(crate) fn room(&mut self, frame: u32) -> Option<usize> {
+        if let Some(slot) = self.groups.iter().position(|group| group.is_null()) {
+            return Some(slot);
+        }
+        let len = self.len();
+        let has_room = self.hashes.capacity() > len
+            && self.layouts.capacity() > len
+            && self.groups.capacity() > len
+            && self.counts.capacity() > len
+            && self.used.capacity() > len
+            && self.entries.capacity() >= (len + 1) * MAX_ENTRIES;
+        if has_room {
+            return Some(self.push());
+        }
+        (0..len)
+            .filter(|&slot| self.used[slot] != frame)
+            .max_by_key(|&slot| frame.wrapping_sub(self.used[slot]))
     }
 
     /// A new empty slot at the end. Allocates only past what [`Self::reserve`] made room for.

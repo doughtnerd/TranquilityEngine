@@ -57,8 +57,25 @@ impl<K: Copy + PartialEq + Default> Slots<K> {
         })
     }
 
-    pub(crate) fn find_empty(&self) -> Option<usize> {
-        self.states.iter().position(|&state| state == EMPTY)
+    /// An empty slot, or a new one at the end while that allocates nothing.
+    pub(crate) fn find_empty(&mut self) -> Option<usize> {
+        match self.states.iter().position(|&state| state == EMPTY) {
+            Some(slot) => Some(slot),
+            None if self.has_room() => Some(self.push()),
+            None => None,
+        }
+    }
+
+    /// Whether every column has room for one more slot.
+    fn has_room(&self) -> bool {
+        let len = self.len();
+        self.keys.capacity() > len
+            && self.ids.capacity() > len
+            && self.extras.capacity() > len
+            && self.states.capacity() > len
+            && self.freed.capacity() > len
+            && self.generations.capacity() > len
+            && self.leases.capacity() > len
     }
 
     /// The free slot freed longest ago, before `frame`: the one to give up when no slot is empty.
