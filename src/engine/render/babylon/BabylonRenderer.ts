@@ -616,8 +616,10 @@ export class BabylonRenderer {
       viewCameras: () => (this.owner ? this.cameras.viewCameras(this.owner) : []),
       babylonCamera: (c) => this.cameras.babylon(c),
       drawn: () => this.drawn(),
-      // Picking asks the render core while this renderer holds the page's host (B10); null otherwise.
-      core: () => this.core ?? null,
+      // Picking asks the render core while this renderer holds the page's host and runs its frames (B10); null
+      // otherwise. A host kept idle with every switch off (an engine that shares its device, `frameCore`) holds the
+      // rows of its last frame: a node moved since would be picked where it was.
+      core: () => (this.coreWanted() ? (this.core ?? null) : null),
       renderer: {
         setClearColor: (color) => this.setClearColor(color),
         ui: () => this.uiState(),

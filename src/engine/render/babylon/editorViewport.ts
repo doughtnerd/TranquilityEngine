@@ -228,7 +228,12 @@ export class BabylonEditorViewport implements ViewportAdapter {
         distance = this.polylineHit(shape, x, y);
       } else if (o && dir && bray) {
         if (shape.kind === "quad") distance = visible(shape.mesh) ? rayQuadDistance(o, dir, shape.mesh.getWorldMatrix()) : null;
-        else distance = core?.get(d.component.node.entity) ?? nearestHit(bray, o, shape.meshes);
+        else {
+          // The core measures a node the scene shows: a node hidden here (the editor's hiding, a disabled mesh) keeps
+          // its row in the core, and is the TypeScript picker's to leave out.
+          const measured = core?.get(d.component.node.entity);
+          distance = measured !== undefined && shape.meshes.some(visible) ? measured : nearestHit(bray, o, shape.meshes);
+        }
       }
       if (distance !== null) hits.push({ node: d.component.node, order: d.order, distance });
     }

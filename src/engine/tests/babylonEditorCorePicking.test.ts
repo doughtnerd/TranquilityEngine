@@ -128,6 +128,16 @@ describe("editor picking through the render core (task B10)", () => {
     h.plan();
   });
 
+  it("a node whose meshes are hidden is not picked, though the core still holds its row", async () => {
+    const near = box("near", -2), far = box("far", 2);
+    const h = await core(true, [[near, -2], [far, 2]]);
+    expect(viewport.pick(400, 300)).toEqual([near, far]);
+    // hidden in the scene (the editor's own hiding, a layer): the core's row is as it was
+    scene.getMeshByName("near")!.isVisible = false;
+    expect(viewport.pick(400, 300)).toEqual([far]);
+    h.plan();
+  });
+
   it("a node the core answers on a box only (no CPU copy) is the TypeScript picker's", async () => {
     const near = box("near", -2), far = box("far", 2);
     const h = await core(false, [[near, 6], [far, -6]]);
