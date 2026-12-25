@@ -15,6 +15,9 @@
 //!    frame whose settings have `frame_flags::CASTER_FEED` (ADR 0829's switch); without it the table is empty.
 //! 2. **The moved list** (table 12): the rows whose `moved` flag is set.
 //! 3. **The cascade passes** (kind 2), whether or not the rows are built: see [`cascades`].
+//! 4. *(Task C18.)* **The local lights' face lists**, while the page has them on and the light stage ran: for each
+//!    shadowed spot and point light, each face's instances of the casters pass, in [`CastersOut::local`]: see
+//!    [`local`]. Off, or with no such light, nothing of the frame differs.
 //!
 //! # A row
 //!
@@ -68,10 +71,12 @@
 use alloc::vec::Vec;
 use core::{fmt, mem, ptr, slice};
 
-use render_abi::tables::{batch_flags, caster_flags, material_flags, material_surface, mesh_flags};
+use render_abi::tables::{
+    batch_flags, caster_flags, material_flags, material_surface, mesh_flags, shadow_quality,
+};
 use render_abi::{
-    drawable_flags, frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Material, Mesh,
-    Moved, Pass, PassRange, Status, Submesh, CONSTS,
+    drawable_flags, frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Light, Material,
+    Mesh, Moved, Pass, PassRange, Status, Submesh, CONSTS,
 };
 
 use crate::batch::PassSpan;
@@ -81,7 +86,10 @@ use crate::{Capacities, FrameContext, Stage};
 
 mod cascades;
 mod ids;
+pub mod local;
 mod owners;
+
+pub use local::{set_local_casters, set_local_light, LocalFace, LocalOut, LocalRange};
 
 use cascades::{Source, Stream};
 use ids::{grow, Ids, NONE};
@@ -99,6 +107,13 @@ const RANGES: u32 = PassRange::DESC.id;
 const CASTERS: u32 = Caster::DESC.id;
 const MOVED: u32 = Moved::DESC.id;
 const INSTANCES: u32 = Instance::DESC.id;
+const LIGHTS: u32 = Light::DESC.id;
+
+/// The first `rows` entries of a column, or all it has.
+#[inline]
+fn clip<T>(column: &[T], rows: usize) -> &[T] {
+    &column[..rows.min(column.len())]
+}
 
 /// Whether two names are the same, at compile time.
 const fn same(a: &str, b: &str) -> bool {
@@ -242,6 +257,8 @@ pub struct CastersState {
     picks: Vec<u32>,
     /// One span a pass row: what [`CastersOut::spans`] names.
     spans: Vec<PassSpan>,
+    /// *(Task C18.)* The local lights' lists: the switch, the page's inputs and the published columns.
+    local: local::LocalState,
 }
 
 impl fmt::Debug for CastersState {
@@ -281,6 +298,8 @@ pub struct CastersOut {
     pub instances_left_out: u32,
     /// Something was left out, here or by batching.
     pub truncated: bool,
+    /// *(Added by C18.)* The local lights' face lists ([`local`]); empty while they are off.
+    pub local: LocalOut,
     spans: *const PassSpan,
     passes: u32,
 }
@@ -298,6 +317,7 @@ impl Default for CastersOut {
             ranges_left_out: 0,
             instances_left_out: 0,
             truncated: false,
+            local: LocalOut::default(),
             spans: ptr::null(),
             passes: 0,
         }
@@ -348,6 +368,9 @@ pub fn reserve(state: &mut CastersState, capacities: &Capacities) -> Status {
         if !step(state).is_ok() {
             return Status::MemoryRefused;
         }
+    }
+    if !local::reserve(&mut state.local, c.lights, c.ranges, c.instances) {
+        return Status::MemoryRefused;
     }
     if c.instances > state.slots {
         // `vis-cull` grows with `resize`, which ends the program where it cannot: ask for the bytes first
@@ -494,6 +517,30 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
     let any_cascade = p_kind.contains(&PASS_CASCADE);
     let rows_on = settings.flags & frame_flags::CASTER_FEED != 0;
 
+    // The local lights' lists (C18): on, reserved, the light stage ran and shadows are on; then only with a shadowed
+    // local light. Otherwise nothing below differs from the frame without them.
+    let light_rows = scene.rows(LIGHTS) as usize;
+    let light_table = scene.lights();
+    let light_log = scene.written(LIGHTS);
+    // SAFETY: as above.
+    let lights = unsafe {
+        local::Lights {
+            flags: clip(light_table.column(Light::flags), light_rows),
+            kind: clip(light_table.column(Light::kind), light_rows),
+            position_range: clip(light_table.column(Light::position_range), light_rows),
+            direction: clip(light_table.column(Light::direction), light_rows),
+            spot_angles: clip(light_table.column(Light::spot_angles), light_rows),
+            freed: light_log.freed(),
+        }
+    };
+    let local_active = state.local.ready() && {
+        state.local.forget(lights.freed);
+        frame.lights.grid[2] != 0
+            && settings.shadow_quality != shadow_quality::OFF
+            && casters_pass.is_some()
+            && state.local.any(&lights)
+    };
+
     let span_count = pass_count.min(state.spans.len());
     let spans_in = batch.spans();
     for (pass, span) in state.spans[..span_count].iter_mut().enumerate() {
@@ -573,7 +620,7 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
         state.material_marks.set(&small[2]);
     }
     let (mut row_count, mut moved_count, mut left_out, mut slot) = (0u32, 0u32, 0u32, 0u32);
-    if casters_pass.is_some() && (rows_on || any_cascade) {
+    if casters_pass.is_some() && (rows_on || any_cascade || local_active) {
         let meshes = scene.meshes();
         let submeshes = scene.submeshes();
         // SAFETY: as above.
@@ -614,7 +661,8 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
         let mut columns = state.cull.boxes.chunks_exact_mut(column);
         let mut boxes: [&mut [f32]; 6] =
             core::array::from_fn(|_| columns.next().unwrap_or_default());
-        let fill_boxes = any_cascade && boxes.iter().all(|column| column.len() >= slots as usize);
+        let fill_boxes = (any_cascade || local_active)
+            && boxes.iter().all(|column| column.len() >= slots as usize);
 
         let CastersState {
             owners,
@@ -850,7 +898,22 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
         cascades::Built::default()
     };
 
-    // 6. What the later stages and the host read.
+    // 6. The local lights' face lists, over the boxes and bits the row loop left.
+    let local = if local_active {
+        local::build(
+            &mut state.local,
+            &lights,
+            source,
+            slot,
+            &mut state.cull,
+            &state.split,
+            &mut state.picks,
+        )
+    } else {
+        LocalOut::default()
+    };
+
+    // 7. What the later stages and the host read.
     let out = CastersOut {
         ranges: base_ranges + built.ranges,
         instances: base_entries + built.instances,
@@ -864,7 +927,9 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
         truncated: batch.truncated
             || left_out != 0
             || built.ranges_left_out != 0
-            || built.instances_left_out != 0,
+            || built.instances_left_out != 0
+            || local.truncated(),
+        local,
         spans: state.spans.as_ptr(),
         passes: span_count as u32,
     };
