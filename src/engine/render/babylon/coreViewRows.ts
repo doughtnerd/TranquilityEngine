@@ -52,6 +52,7 @@ import { MAX_VIEW_REQUESTS, type ViewRequest } from "../core/ViewRequests";
 import { LOD_CULLED, type VisibilityResult, type VisibilityView } from "../visibility/types";
 import type { CoreMeshRows } from "./coreMeshRows";
 import type { FeatureView } from "./feature";
+import { cameraOfView } from "./featureViews";
 import { CASTERS_PASS } from "./meshBatches";
 
 /** What the view rows ask of the mesh feature. */
@@ -230,7 +231,8 @@ export class CoreViewRows {
       passKinds.push(PASS_KIND_VIEW);
       passFlags.push((this.clusterViews[k] ? PASS_FLAGS.CLUSTERS : 0) | (source.culledOnGpu(key) ? 0 : PASS_FLAGS.SEEN_ONLY));
       // A camera draws its culling mask's layers; a probe's capture, which has no camera, every node's.
-      passMasks.push(v.camera ? v.camera.layerMask >>> 0 : NODE_LAYERS);
+      const camera = cameraOfView(v.view);
+      passMasks.push(camera ? camera.layerMask >>> 0 : NODE_LAYERS);
       passViews.push(row);
     }
     // The casters' levels are a view's inputs: the view of their result, else a view row of their own.

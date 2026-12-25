@@ -22,6 +22,7 @@ import type { SkinnedDraw, SkinnedDraws } from "../skinning/skinnedDraws";
 import { WaterSurface } from "../water/WaterSurface";
 import { BabylonRenderer } from "./BabylonRenderer";
 import { babylonBuiltinOf } from "./builtinFacade";
+import { drawableOf, meshOfDrawable } from "./drawableIds";
 import type { BabylonFeature, BabylonFeatureHost } from "./feature";
 import { BabylonRenderHost } from "./featureHost";
 import { loadBuiltin } from "./hostBuiltins";
@@ -211,6 +212,8 @@ describe("the engine's drawers built through the render interface (ADR 0827 A3)"
     renderer!.sync(world);
     const mesh = host.drawables.mesh(draw!.mesh) as Mesh;
     expect(renderer!.scene.meshes).toContain(mesh); // the handle names the draw's own Babylon mesh
+    expect(drawableOf(mesh)).toBe(draw!.mesh); // one id whichever side asks (seam T11): casters and drawings resolve it
+    expect(meshOfDrawable(draw!.mesh)).toBe(mesh);
     draw!.setEnabled(false);
     expect(mesh.isEnabled()).toBe(false);
     const id = draw!.mesh;

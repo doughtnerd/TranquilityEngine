@@ -7,8 +7,8 @@
  *
  * **Loading.** Each key's maker is its own module, imported on first need (`loadBuiltin`), so a game downloads only the
  * drawers it draws with (Babylon GUI and Yoga stay out of a game without UI, ADR 0083) as the plugins' lazy factories
- * did. `makeBuiltin` is synchronous: whoever builds a plugin's feature awaits `loadBuiltin` for the keys its factory
- * asks for before calling it.
+ * did. `makeBuiltin` is synchronous: a plugin lists the keys its feature asks for in its registration's `builtins`, and
+ * the feature set (`featureSet.ts`) awaits `loadBuiltins` for them before it calls the factory.
  *
  * **Terrain** has no maker yet: `TerrainRenderer` is the plugin's and its drawing port names Babylon types, so its builtin
  * waits for its shape (task A6).
@@ -60,6 +60,12 @@ export function loadBuiltin(key: BuiltinFeatureKey): Promise<void> {
       throw err;
     },
   ));
+}
+
+/** Load the makers of every key in `keys` (a registration's `builtins`): what the feature set awaits before it builds the feature. */
+export function loadBuiltins(keys: readonly BuiltinFeatureKey[] | undefined): Promise<void> {
+  if (!keys || keys.length === 0) return Promise.resolve();
+  return Promise.all(keys.map(loadBuiltin)).then(() => undefined);
 }
 
 /**

@@ -30,6 +30,7 @@ import type { EditorDrawn } from "./editorContext";
 import { describeDrawn, eagerFeature, lazyFeature, type BabylonFeatureFactory, type BabylonFeatureHost, type BabylonWarmFactory, type CameraFeatureView, type FeatureSlot, type FeatureSyncContext, type MeshDrawing } from "./feature";
 import { BabylonRenderHost, buildFeature, buildWarm } from "./featureHost";
 import { viewInfoOf } from "./featureViews";
+import { loadBuiltins } from "./hostBuiltins";
 import type { CascadeExpander as MeshCascadeExpander } from "./shadowCulling";
 import type { VisibilityResult } from "../visibility/types";
 import type { DescribedDraw, WarmItem } from "./warmUp";
@@ -52,7 +53,8 @@ export async function loadPluginFeatures(world?: World): Promise<PluginFeature[]
       if (registration.spec.lazy && world && !specNeeded(registration.spec, world)) return null;
       if (registration.spec.lazy && !world) return { registration, factory: null };
       try {
-        return { registration, factory: (await registration.load()) as RenderFeatureFactory | BabylonFeatureFactory };
+        const [factory] = await Promise.all([registration.load(), loadBuiltins(registration.builtins)]); // its drawers load beside it
+        return { registration, factory: factory as RenderFeatureFactory | BabylonFeatureFactory };
       } catch (err) {
         console.error(`[myco] the render feature "${registration.spec.name}" couldn't load:`, err);
         return null;
@@ -62,14 +64,22 @@ export async function loadPluginFeatures(world?: World): Promise<PluginFeature[]
   return loaded.filter((p): p is PluginFeature => p !== null);
 }
 
+/**
+ * A plugin's feature as a slot, built through `host`. A lazy one's factory (and its warm factory) loads on first need
+ * with the built-in drawers its registration declares (`builtins`); an eager one's were loaded with it
+ * (`loadPluginFeatures`).
+ */
 function pluginSlot(p: PluginFeature, host: BabylonRenderHost): FeatureSlot[] {
-  const { spec, load, loadWarm } = p.registration;
+  const registration = p.registration;
+  const { spec, load, loadWarm, builtins } = registration;
   if (!p.factory) {
-    const warm = loadWarm && ((cancelled: () => boolean) => loadWarm().then((f) => (cancelled() ? null : buildWarm(f as RenderWarmFactory | BabylonWarmFactory, host))));
-    return [lazyFeature(spec, (cancelled) => load().then((f) => (cancelled() ? null : buildFeature(f as RenderFeatureFactory | BabylonFeatureFactory, host))), warm)];
+    const warm =
+      loadWarm &&
+      ((cancelled: () => boolean) => Promise.all([loadWarm(), loadBuiltins(builtins)]).then(([f]) => (cancelled() ? null : buildWarm(f as RenderWarmFactory | BabylonWarmFactory, host, registration))));
+    return [lazyFeature(spec, (cancelled) => Promise.all([load(), loadBuiltins(builtins)]).then(([f]) => (cancelled() ? null : buildFeature(f as RenderFeatureFactory | BabylonFeatureFactory, host, registration))), warm)];
   }
   try {
-    return [eagerFeature(spec, buildFeature(p.factory, host))];
+    return [eagerFeature(spec, buildFeature(p.factory, host, registration))];
   } catch (err) {
     console.error(`[myco] the render feature "${spec.name}" couldn't start:`, err);
     return [];
@@ -90,12 +100,14 @@ export class RenderFeatureSet {
   private readonly meshDrawings: (DrawingOfMeshes | undefined)[] = [];
   /** The features' casters on their way to the backend's list (`casters`). */
   private readonly casterMeshes = new MeshSink();
+  /** What a factory written against the render interface gets (made once, when there are plugin features); disposed after them. */
+  private renderHost: BabylonRenderHost | null = null;
 
   /** `builtIn` first, then a slot for each of `plugged`, built from `host` (the core services, ADR 0135, 0154). */
   constructor(builtIn: readonly FeatureSlot[], plugged: readonly PluginFeature[], host: BabylonFeatureHost) {
     this.slots = [...builtIn];
     if (plugged.length > 0) {
-      const renderHost = new BabylonRenderHost(host); // what a factory written against the render interface gets, made once
+      const renderHost = (this.renderHost = new BabylonRenderHost(host));
       for (const p of plugged) this.slots.push(...pluginSlot(p, renderHost));
     }
     this.specs = this.slots.map((f) => f.spec);
@@ -290,9 +302,15 @@ export class RenderFeatureSet {
     }
   }
 
-  /** Dispose every feature, in reverse registration order (ADR 0130). */
+  /**
+   * Dispose every feature, in reverse registration order (ADR 0130), then the render interface's host they were built
+   * from (what its services still hold: drawables, meshes, textures, layers), once.
+   */
   dispose(): void {
     for (let i = this.slots.length - 1; i >= 0; i--) this.slots[i].dispose();
+    const renderHost = this.renderHost;
+    this.renderHost = null;
+    renderHost?.dispose();
   }
 }
 

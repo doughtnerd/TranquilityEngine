@@ -20,16 +20,14 @@ import type { WarmContent } from "../../scene/warmUp";
 import type { Camera } from "../components";
 import type { DecalHost } from "../decals";
 import type { DynamicMeshHost } from "../dynamicMeshes";
-import type { DrawnNode } from "../feature/drawn";
 import { isRenderFeatureFactory, type BuiltinFeatureKey, type BuiltinFeatures, type FeatureSyncContext, type RenderFeature, type RenderFeatureFactory, type RenderHost, type RenderWarmFactory, type WarmItem } from "../feature/host";
-import type { PassHost } from "../feature/passes";
-import type { DrawableHost, LightingContribution, LightingHost, MaterialHost, MeshHost, ProbeLookup, ScreenLayersHook, TextureHost } from "../feature/services";
+import type { LightingHost, ProbeLookup, ScreenLayersHook } from "../feature/services";
 import type { SlotRegistry } from "../feature/slots";
 import type { QuadBatchHost } from "../quadBatches";
 import type { PixelGrid } from "../RenderSurface";
+import type { RenderFeatureRegistration } from "../renderFeatures";
 import type { RenderPolicy } from "../renderPolicy";
-import type { BabylonFeature, BabylonFeatureFactory, BabylonFeatureHost, BabylonWarmFactory, DrawnNode as BabylonDrawnNode, FeatureSyncContext as BabylonSyncContext } from "./feature";
-import type { LightingContribution as BabylonLightingContribution } from "./lighting";
+import type { BabylonFeature, BabylonFeatureFactory, BabylonFeatureHost, BabylonWarmFactory, FeatureSyncContext as BabylonSyncContext } from "./feature";
 import type { WarmItem as BabylonWarmItem } from "./warmUp";
 import { makeBuiltinFeature } from "./hostBuiltins";
 import { BabylonDrawables } from "./hostDrawables";
@@ -132,7 +130,11 @@ export class BabylonRenderHost implements RenderHost {
   exposure(): number | null {
     return this.babylon.exposure();
   }
-  /** Its drawer must have loaded first (`loadBuiltin(key)`, `hostBuiltins.ts`). Terrain's waits for its shape (task A6). */
+  /**
+   * Its drawer must have loaded first (`loadBuiltin(key)`, `hostBuiltins.ts`): the feature set loads the keys a
+   * registration declares (`builtins`) before it builds the feature, and the feature's own host refuses any other
+   * (`buildFeature`). Terrain's waits for its shape (task A6).
+   */
   makeBuiltin<K extends BuiltinFeatureKey>(key: K, options: BuiltinFeatures[K]): RenderFeature {
     return makeBuiltinFeature({ babylon: this.babylon, drawables: this.drawables }, key, options) ?? notBuilt(`makeBuiltin("${key}")`, "A6");
   }
@@ -186,18 +188,38 @@ function asBabylonFeature(feature: RenderFeature): BabylonFeature {
   return out;
 }
 
+/** What a feature is built under: its registration's name and the built-in drawers it declares. */
+export type FeatureDeclaration = Pick<RenderFeatureRegistration, "spec" | "builtins">;
+
+/**
+ * `host` as the feature of one registration sees it: every service the same, and `makeBuiltin` answering only for the
+ * keys the registration declares (`builtins`, whose drawers the feature set loaded before building the feature).
+ */
+function hostOfFeature(host: BabylonRenderHost, declared: FeatureDeclaration): RenderHost {
+  const keys = declared.builtins ?? [];
+  const own = Object.create(host) as BabylonRenderHost; // the host's services and methods, through its prototype
+  own.makeBuiltin = <K extends BuiltinFeatureKey>(key: K, options: BuiltinFeatures[K]): RenderFeature => {
+    if (!keys.includes(key)) {
+      throw new Error(`[myco] makeBuiltin("${key}"): the render feature "${declared.spec.name}" doesn't declare "${key}" in its registration's \`builtins\`, so its drawer isn't loaded before the feature is built: add it there (ADR 0827 §2.3)`);
+    }
+    return host.makeBuiltin(key, options);
+  };
+  return own;
+}
+
 /**
  * A plugin's render feature from the factory its registration's `load` gave: a factory marked with `defineRenderFeature`
- * gets `host` and its feature is adapted; any other gets the Babylon host. Throws when a neutral feature needs what this
- * backend doesn't offer through the interface yet.
+ * gets `host` (as the feature `declared` sees it: `hostOfFeature`) and its feature is adapted; any other gets the Babylon
+ * host. Throws when a neutral feature needs what this backend doesn't offer through the interface yet, or asks for a
+ * built-in drawer its registration doesn't declare.
  */
-export function buildFeature(factory: RenderFeatureFactory | BabylonFeatureFactory, host: BabylonRenderHost): BabylonFeature {
-  return isRenderFeatureFactory(factory) ? asBabylonFeature((factory as RenderFeatureFactory)(host)) : (factory as BabylonFeatureFactory)(host.babylon);
+export function buildFeature(factory: RenderFeatureFactory | BabylonFeatureFactory, host: BabylonRenderHost, declared: FeatureDeclaration): BabylonFeature {
+  return isRenderFeatureFactory(factory) ? asBabylonFeature((factory as RenderFeatureFactory)(hostOfFeature(host, declared))) : (factory as BabylonFeatureFactory)(host.babylon);
 }
 
 /** What warms a lazy feature's content from its registration's `loadWarm` factory, as `buildFeature` builds a feature. */
-export function buildWarm(factory: RenderWarmFactory | BabylonWarmFactory, host: BabylonRenderHost): Pick<BabylonFeature, "warm"> {
+export function buildWarm(factory: RenderWarmFactory | BabylonWarmFactory, host: BabylonRenderHost, declared: FeatureDeclaration): Pick<BabylonFeature, "warm"> {
   if (!isRenderFeatureFactory(factory)) return (factory as BabylonWarmFactory)(host.babylon);
-  const warm = (factory as RenderWarmFactory)(host);
+  const warm = (factory as RenderWarmFactory)(hostOfFeature(host, declared));
   return { warm: (content) => babylonWarmItems(warm.warm(content)) };
 }
