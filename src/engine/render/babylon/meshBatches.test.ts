@@ -384,6 +384,17 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     batches.claimCascades(null);
     batches.claimCascades(() => true);
     expect(inCascade(1)).toEqual([0, 0]);
+    // A point or spot light's face is not one of the sun's cascades: the core draws none of it, so a held batch's
+    // casters are still Babylon's to draw there, whatever the face's layer.
+    for (const layer of [0, 1, 5]) {
+      batches.beginReach(2, layer, "all", planes, false);
+      const drawn = casters.reduce((n, c) => {
+        const out: AbstractMesh[] = [];
+        batches.expand(c, out);
+        return n + out.reduce((k, m) => k + (m as Mesh).thinInstanceCount, 0);
+      }, 0);
+      expect(drawn, `face ${layer}`).toBe(3);
+    }
     // A batch that stops casting is not asked about.
     batches.leave(kept);
     batches.endPasses();

@@ -689,7 +689,7 @@ export class MeshBatches implements CascadeExpander {
   /** What `expand` fills now (`begin`). */
   private readonly planes: number[] = [];
   private readonly items: number[] = [];
-  private cascade: { pass: PassKey; layer: number; which: Casters; answer: CasterAnswer; clustered: boolean } | null = null;
+  private cascade: { pass: PassKey; layer: number; which: Casters; answer: CasterAnswer; clustered: boolean; sun: boolean } | null = null;
   /** The planes and caster size a cascade's GPU view culls by (`begin`), refilled each time. */
   private readonly seenBy: number[] = [];
   /** Mesh drawables' meshes whose instances cast through clusters (`add`'s `clustered`), left out of cascades that draw them. */
@@ -1423,7 +1423,8 @@ export class MeshBatches implements CascadeExpander {
       this.planes.push(p.normal.x, p.normal.y, p.normal.z, p.d);
     }
     const answer = this.casters.cull(q.query, this.planes, size);
-    const c = (this.cascade ??= { pass, layer, which, answer, clustered });
+    const c = (this.cascade ??= { pass, layer, which, answer, clustered, sun: onGpu });
+    c.sun = onGpu; // a sun's cascade (`begin`), not a local light's face (`beginReach`)
     c.pass = pass;
     c.layer = layer;
     c.which = which;
@@ -1464,8 +1465,9 @@ export class MeshBatches implements CascadeExpander {
     const { pass, which, answer, clustered } = this.cascade;
     const b = this.casterOwner.get(mesh);
     if (!b) return clustered && this.clusteredMeshes.has(mesh);
-    // The render core draws it (`claimCascades`), but in a layer it leaves to Babylon (ruling R59).
-    if (this.coreClaimed.size && this.coreClaimed.has(b) && ((this.coreLeaves >>> this.cascade.layer) & 1) === 0) return true;
+    // The render core draws it (`claimCascades`), but in a layer it leaves to Babylon (ruling R59). Only the sun's
+    // cascades: the core draws no local light's face, so a held batch's casters are Babylon's there.
+    if (this.cascade.sun && this.coreClaimed.size && this.coreClaimed.has(b) && ((this.coreLeaves >>> this.cascade.layer) & 1) === 0) return true;
     if (which === "moving" && b.movers === 0) return true;
     if (!answer.counts[b.owner] && !b.passes.has(pass)) return true; // nothing to draw: no source made for it
     const p = this.pass(b, pass, true);
