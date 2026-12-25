@@ -21,6 +21,7 @@
 import { Assets, normalizeAssetPath, sidecarValue } from "./Assets";
 import { BUILTIN_MESHES, builtinMeshData, type BuiltinMesh } from "./builtinMeshes";
 import { Mat4 } from "../core/math";
+import type { World } from "../core/World";
 import { LIGHTMAP_UV_SUFFIX, splitSpriteRef, type ImportSettings } from "./importSettings";
 import { IMPOSTOR_SUFFIX, type Bounds6, type ModelLods } from "./lod/types";
 import { onceWarner } from "../core/onceWarnings";
@@ -325,7 +326,29 @@ function importModel(path: string, url: string, settings: ImportSettings): Promi
  * @internal The model behind a mesh reference (its path without `#mesh`), loading it if needed.
  * Rejects if the file can't be read or parsed.
  */
-export function loadModel(ref: string): Promise<ModelData> {
+export function loadModel(ref: string, world?: World): Promise<ModelData> {
+  const promise = loadModelOnce(ref);
+  // ADR 0827 (task B15): a loader that knows which World the model is for tells its renderer how many rows the parsed
+  // model's meshes and submeshes will take, before they are made. Only a call that names a World asks (the renderer's
+  // per-frame lookups never do).
+  if (world !== undefined) reserveWhenParsed(world, promise); // apart: closures here would make a context on every call
+  return promise;
+}
+
+function reserveWhenParsed(world: World, promise: Promise<ModelData>): void {
+  if (world.render?.reserveObjects) void promise.then((data) => reserveModelRows(world, data), () => undefined);
+}
+
+/** The meshes and submeshes (one per geometry group) of a parsed model, told to `world`'s renderer. */
+function reserveModelRows(world: World, data: ModelData): void {
+  const render = world.render;
+  if (!render?.reserveObjects) return;
+  let submeshes = 0;
+  for (let i = 0; i < data.meshes.length; i++) submeshes += data.meshes[i]!.surfaces.length;
+  render.reserveObjects({ meshes: data.meshes.length, submeshes });
+}
+
+function loadModelOnce(ref: string): Promise<ModelData> {
   // Asked once a frame for each model drawn (`meshesIfLoaded`): `splitSpriteRef` keeps each reference's parts, and the
   // stored files' paths are kept per model, so a loaded model's check makes no strings (W2-A).
   const path = splitSpriteRef(ref).path;

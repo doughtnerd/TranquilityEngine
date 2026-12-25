@@ -12,10 +12,7 @@ describe("Results allocates nothing in a steady frame", () => {
   it("reads the ring, fills the stats, decodes the records and reads the diagnostics without a sampled byte, in the whole folder", async () => {
     const r = rig(1024);
     const results = new Results(r.memory);
-    // `createFrameStats`' object holds its three getters as properties, which puts it in V8's dictionary mode: every
-    // number stored into one allocates a box there, whoever stores it (the renderer's own writes too). A plain object
-    // of the same fields shows what `Results` itself allocates.
-    const stats = { ...createFrameStats() };
+    const stats = createFrameStats(); // the renderer's own object: its stores allocate nothing either
     const sink = { readback: (rec: ReadbackRecord) => void (rec.values[0]! > 1e9 && console.log("x")), assetReady: () => undefined, deviceLost: () => undefined, deviceRestored: () => undefined };
     const seen = { n: 0 };
     const visit = (): void => void seen.n++;
@@ -48,7 +45,7 @@ describe("Results allocates nothing in a steady frame", () => {
     };
     warm();
     const allocated = await allocationsIn(
-      /render\/core\/(Results|ResultsRing|ResultRecords|FrameStatsWriter|rings|passTimes|frameStats)\.ts|render\/(passTimes|frameStats)\.ts/,
+      /render\/core\/(Results|ResultRecords|FrameStatsWriter|rings|passTimes|frameStats)\.ts|render\/(passTimes|frameStats)\.ts/,
       () => {
         for (let i = 0; i < 400; i++) {
           // the ring is refilled outside the sampled files' work: the sample keeps the functions of the reading side only

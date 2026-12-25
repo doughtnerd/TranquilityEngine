@@ -113,6 +113,7 @@ import { takeCoreSeamMs } from "./shadowPasses";
 import type { CascadeSource } from "./coreCascades";
 import { MeshBatches } from "./meshBatches";
 import { sharedDeviceOf, type SeamHost } from "./sharedDevice";
+import { TABLE_DRAWABLE, TABLE_MATERIAL, TABLE_MESH, TABLE_SUBMESH } from "../core/abi";
 import { renderCoreSwitches, renderCoreWanted } from "../core/flags";
 import { takeGpuMsRead, takeLightEnergyRead, writeLightStats } from "../frameStats";
 import { PartTimes } from "../partTimes";
@@ -518,6 +519,20 @@ export class BabylonRenderer {
     return run.then(() => {
       this.settling--;
     });
+  }
+
+  /**
+   * `RenderSurface.reserveObjects` (ADR 0827, task B15): a loader's count of the objects it is about to make, reserved in
+   * the core's tables now. Nothing without a core host (every `Graphics.renderCore` switch off, or its module still
+   * loading): the module is not loaded for it.
+   */
+  reserveObjects(counts: { drawables?: number; meshes?: number; submeshes?: number; materials?: number }): void {
+    const host = this.core;
+    if (!host) return;
+    if (counts.drawables) host.reserve(TABLE_DRAWABLE, counts.drawables);
+    if (counts.meshes) host.reserve(TABLE_MESH, counts.meshes);
+    if (counts.submeshes) host.reserve(TABLE_SUBMESH, counts.submeshes);
+    if (counts.materials) host.reserve(TABLE_MATERIAL, counts.materials);
   }
 
   /** ADR 0616's lighting phase, as of the last sync: probe captures and readbacks, the environment map, the features' settling. */
@@ -1028,6 +1043,16 @@ export class BabylonRenderer {
     // ADR 0783 §10–11: the many-lights counters (zeros where no view ran the pass); the lighting's energy is measured
     // only while someone reads it, as GPU time is.
     writeLightStats(s, manyLightsCounters(this.scene));
+    // ADR 0827: what the render core answers, for a frame it planned: `host.settings.frame` is the frame number the core's
+    // last plan was made for, and it is this World's frame number when the core drew this frame (a host kept idle, or one that
+    // has not run since, holds an older number). The core's summary says a refused frame; `drawListsMs` stays as the page
+    // measured it above (`coreMs`, the whole core frame, is in it and overlaps the core's own `stageUs`: not added twice).
+    const core = this.core, world = this.owner;
+    if (drew && core && world && renderCoreWanted() && core.settings.frame === world.time.frameCount) {
+      const lists = s.drawListsMs;
+      core.frameStats(s);
+      s.drawListsMs = lists;
+    }
     if (takeLightEnergyRead(s)) this.energyWantedUntil = now + GPU_TIMING_LINGER_MS;
     setManyLightsEnergy(this.scene, now < this.energyWantedUntil);
     this.lastFrameBegan = began;

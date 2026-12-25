@@ -1,6 +1,7 @@
 // ADR 0786 §1.5 step 3 (T13): the cell loader over the worker's core, through a real MessageChannel (buffers are
 // transferred and come back): loads into pooled buffers, waits for assets, cancels and fails without losing a buffer.
 import { describe, expect, it } from "vitest";
+import type { World } from "../../core/World";
 import { AssetResidency, type AssetLoadPort } from "./assetResidency";
 import { BufferPool } from "./bufferPool";
 import { COLLIDER_ROW, DRAW_ROW, writeCellArchive, writeCellEntry } from "./cellFile";
@@ -56,7 +57,7 @@ function gate(): Gate {
 }
 
 /** The worker's core on one end of a MessageChannel, reading `archive` from memory; `hold` delays entry reads. */
-async function setup(archive: Uint8Array, options: { hold?: Gate; residency?: AssetResidency } = {}) {
+async function setup(archive: Uint8Array, options: { hold?: Gate; residency?: AssetResidency; world?: World } = {}) {
   const channel = new MessageChannel();
   const fetchRange: FetchRange = async (_url, offset, length, signal) => {
     if (offset > 0 && options.hold) await options.hold.promise;
@@ -66,7 +67,7 @@ async function setup(archive: Uint8Array, options: { hold?: Gate; residency?: As
   serveCellLoader(channel.port2 as unknown as CellWorkerPort<CellWorkerRequest, CellWorkerReply>, fetchRange);
   const pool = new BufferPool();
   const port = channel.port1 as unknown as CellLoaderOptions["port"];
-  const loader = await openCellLoader({ port, url: "cells.mycocells", manifest, pool, residency: options.residency ?? null });
+  const loader = await openCellLoader({ port, url: "cells.mycocells", manifest, pool, residency: options.residency ?? null, world: options.world });
   const events: string[] = [];
   let wake = (): void => {};
   loader.bind({
@@ -176,5 +177,35 @@ describe("the cell loader (ADR 0786 §1.5, T13)", () => {
     expect(t.pool.stats.outstanding).toBe(0);
     expect(t.loader.cell(A)).toBeUndefined();
     t.close();
+  });
+
+  it("tells the World's renderer how many draw rows a cell holds as it loads, before activation makes them (ADR 0827)", async () => {
+    const archive = await writeCellArchive([{ key: A, bytes: entry(A, 3) }, { key: B, bytes: entry(B, 5) }]);
+    const told: { drawables?: number; loaded: string[] }[] = [];
+    let events: string[] = [];
+    const world = { render: { reserveObjects: (c: { drawables?: number }) => told.push({ drawables: c.drawables, loaded: [...events] }) } } as unknown as World;
+    const t = await setup(archive, { world });
+    events = t.events;
+    let done = t.next();
+    t.loader.load(A, 0);
+    await done;
+    done = t.next();
+    t.loader.load(B, 1);
+    await done;
+    expect(told.map((c) => c.drawables)).toEqual([3, 5]);
+    expect(told[0]!.loaded).toEqual([]); // told before the cell is reported loaded
+    t.close();
+  });
+
+  it("asks nothing of a World whose renderer takes no word, or of a loader made without a World", async () => {
+    const archive = await writeCellArchive([{ key: A, bytes: entry(A, 3) }]);
+    for (const world of [undefined, { render: null } as unknown as World, { render: {} } as unknown as World]) {
+      const t = await setup(archive, { world });
+      const done = t.next();
+      t.loader.load(A, 0);
+      await done;
+      expect(t.events).toEqual(["loaded 0,1,2"]);
+      t.close();
+    }
   });
 });

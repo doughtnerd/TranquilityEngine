@@ -21,7 +21,7 @@ import { COUNTERS, COUNTERS_KIND_CLUSTERS, COUNTERS_KIND_MANY_LIGHTS, FRAME_DONE
 import { PassRecord } from "./PassRecord";
 import { CLUSTERS_LANE, MANY_LIGHTS_LANE } from "./counterLanes";
 import type { PlanCounts } from "./Results";
-import { walkResults } from "./ResultsRing";
+import { readRing } from "./rings";
 
 /** The plan's stages whose time is building the frame's draw lists (`Stage::Lists`, `Streams`, `Casters` of `frame.rs`). */
 const LIST_STAGES = [3, 4, 5] as const;
@@ -58,7 +58,7 @@ export class FrameStatsWriter {
     if (plan.refused) return;
     const s = this.s;
     s.fill(0);
-    walkResults(data, ring, this.visit);
+    readRing(data, ring, this.visit);
 
     out.drawCalls = plan.drawCalls;
     out.triangles = plan.triangles;
