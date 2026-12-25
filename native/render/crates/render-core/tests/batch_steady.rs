@@ -149,15 +149,9 @@ fn steady(seeded: &mut Seeded, stages: Option<&Stages>, source: &str) -> Vec<(u3
     seeded.host.begin();
     let cleared = plan(seeded, stages);
     assert_eq!(cleared, instances);
-    // (with the core's stages, the copy of their output the lists are made from is first kept by this frame: it
-    // walks, and finds the same lists)
     let first = writes(seeded);
     assert_eq!(
-        Writes {
-            ranges: 0,
-            asked: 0,
-            ..first
-        },
+        Writes { ranges: 0, ..first },
         Writes::default(),
         "{source}: the frame after the first"
     );

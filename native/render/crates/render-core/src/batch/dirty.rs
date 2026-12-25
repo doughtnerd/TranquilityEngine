@@ -177,7 +177,8 @@ impl Dirty {
             return;
         }
         let (first_word, last_word) = (first >> 5, (end - 1) >> 5);
-        for word in first_word..=last_word {
+        for (word, bits) in bits[first_word..=last_word].iter_mut().enumerate() {
+            let word = first_word + word;
             let start = if word == first_word { first & 31 } else { 0 };
             let stop = if word == last_word {
                 ((end - 1) & 31) + 1
@@ -189,7 +190,7 @@ impl Dirty {
             } else {
                 ((1u32 << (stop - start)) - 1) << start
             };
-            bits[word] |= mask;
+            *bits |= mask;
         }
         self.low[kind] = self.low[kind].min(first_word);
         self.high[kind] = self.high[kind].max(last_word);

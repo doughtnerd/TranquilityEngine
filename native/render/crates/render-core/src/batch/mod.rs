@@ -71,8 +71,7 @@
 //! drawable row, and of the stages' output the levels, `fading` and occluded bits of every view a pass reads. A frame
 //! compares the stages' output with the copy (32 rows a step) and asks the rules again only about the rows that
 //! differ, as it does about the rows the logs name and the slots whose host inputs changed (`delta.rs`); the copy is
-//! brought up to date for those rows alone. With the stages' output, the frame after the first that reads it walks
-//! once more (the copy has no room before the next `frame_begin`).
+//! brought up to date for those rows alone.
 //!
 //! **What `MeshBatches` lists, and the two places the core's lists are read differently** (the vectors of
 //! `native/render/testdata/batch/`, which `tests/batch_vectors.rs` holds the lists against):
@@ -647,10 +646,9 @@ pub fn reserve(state: &mut BatchState, capacities: &Capacities) -> Status {
     let _ = state.rules.reserve(rows);
     let _ = state.chains.reserve(capacities.vis_slots as usize, rows);
     let _ = state.touched.reserve(views, rows);
-    // (the copy of the core's stages' inputs only once a frame had some: until then they cost no memory)
-    if !state.shape.inputs.host_only() {
-        let _ = state.levels.reserve(views, rows);
-    }
+    // (the copy of the core's stages' inputs with the rest, whether a frame has had any yet: a `frame_begin` at the
+    // same capacities allocates nothing, whichever stages gave the last frame's inputs)
+    let _ = state.levels.reserve(views, rows);
     // (without the pieces, a range made from last frame's that moved or changed is written whole)
     let _ = grow(&mut state.pieces, ranges.saturating_add(instances));
     Status::Ok
