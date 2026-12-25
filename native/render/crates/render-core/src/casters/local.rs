@@ -142,12 +142,16 @@ pub struct LocalState {
     entries: Vec<u32>,
 }
 
-/// Turns the local lists on or off (the switch revision 7 makes a frame flag). Off, nothing is reserved and the
-/// stage publishes no local list; on, the next `frame_begin` reserves the columns.
+/// Turns the local lists on or off (the switch revision 7 makes a frame flag). Off, nothing is reserved, the page's
+/// word on every light is forgotten (rows freed while off are not seen) and the stage publishes no local list; on,
+/// the next `frame_begin` reserves the columns.
 pub fn set_local_casters(state: &mut super::CastersState, on: bool) {
-    state.local.on = on;
+    let local = &mut state.local;
+    local.on = on;
     if !on {
-        state.local.ready = false;
+        local.ready = false;
+        local.flags.fill(0);
+        local.budget.fill(0);
     }
 }
 
