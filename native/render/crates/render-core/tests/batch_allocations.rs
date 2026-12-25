@@ -114,4 +114,27 @@ fn plan_allocates_nothing_with_passes_and_crossfades_to_list() {
         let listed = plan(&mut seeded, "a frame with a few slots' inputs changed");
         assert_ne!(listed, faded);
     }
+
+    // task B6b: a few rows freed, other parameters for a few, the same rows moved frame after frame, then frames
+    // with nothing new
+    for frame in 0..5usize {
+        seeded.host.begin();
+        match frame {
+            0 => {
+                for spec in seeded.specs.drain(..3) {
+                    seeded.host.free(spec.handle);
+                }
+            }
+            1 => {
+                for spec in seeded.specs.iter().step_by(1_000) {
+                    seeded.host.set_params(spec.handle, [0.25; 16]);
+                }
+            }
+            2 | 3 => {
+                seeded.move_rows(9, 2_000);
+            }
+            _ => {}
+        }
+        plan(&mut seeded, &format!("B6b frame {frame}"));
+    }
 }

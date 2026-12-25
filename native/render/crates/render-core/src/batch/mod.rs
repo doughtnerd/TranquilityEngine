@@ -67,9 +67,12 @@
 //! - **While both stages are stubs** (`source: Host`, no view tested, which is what they publish until B4 and B5
 //!   merge) the frame is the proof's, by slot, and nothing above is read.
 //!
-//! Inputs by row are not kept from frame to frame: a frame that has any walks every row of every pass (no list made
-//! from last frame's, no frame with nothing new); `changed` and the streams' writes are by the same comparison with
-//! last frame's ranges, so what the host reads is the same. Sparing that walk is task B6b's.
+//! Batching keeps a copy of what last frame's lists were made from (task B6b, `copies.rs`): the rule columns of every
+//! drawable row, and of the stages' output the levels, `fading` and occluded bits of every view a pass reads. A frame
+//! compares the stages' output with the copy (32 rows a step) and asks the rules again only about the rows that
+//! differ, as it does about the rows the logs name and the slots whose host inputs changed (`delta.rs`); the copy is
+//! brought up to date for those rows alone. With the stages' output, the frame after the first that reads it walks
+//! once more (the copy has no room before the next `frame_begin`).
 //!
 //! **What `MeshBatches` lists, and the two places the core's lists are read differently** (the vectors of
 //! `native/render/testdata/batch/`, which `tests/batch_vectors.rs` holds the lists against):
@@ -118,6 +121,33 @@
 //!   pass rows, and view inputs equal to last frame's, which batching keeps a copy of to compare) runs no walk, no
 //!   sort and no stream write: it compares the view inputs (8 bytes a slot a view), clears the `changed` flags the
 //!   last frame set, and publishes the same lists.
+//!
+//! # What a frame writes (task B6b)
+//!
+//! What a frame writes is what changed, and [`BatchOut::writes`] counts it ([`Writes`]); [`BatchOut::written`] gives,
+//! by stream, the runs of entries written, which is what an upload takes (`dirty.rs`: merged across gaps under
+//! [`GAP`] entries, at most [`MOST`] runs, past which one run from the first entry written to the last).
+//!
+//! - **Table 10**: a row is written when it differs from what the last run left there (every row, the first run and
+//!   after a run without the table); a frame with nothing new writes the `changed` flag of the rows that had it, and
+//!   no other word.
+//! - **The streams**: an instance new to its range, or whose row has new values, has its entries written; nothing
+//!   else is gathered from the rows. A range that kept its instances where they were is not touched otherwise.
+//! - **The membership rule.** The ranges lie back to back, so a range that gains or loses instances moves every
+//!   entry after it, to the end of the lists: those entries are moved (block copies of last frame's entries, counted
+//!   as [`Writes::moved`]), not gathered again, and their runs are in the upload. The worst case is a change in the
+//!   first range: every entry of the lists moves. Within a range whose membership changed, only the instances it
+//!   gained are written; the runs between its edits move.
+//! - **The bookkeeping** (`inst_from`, `inst_run`) of a `changed` range: a range that moved, or whose membership
+//!   changed, has it written whole (revision 4 names every entry of it). A range in place with the same instances
+//!   keeps it in one form (`streams::carry_in_place`: runs cut at 32-entry chunks of the streams) and has a chunk
+//!   written only where an instance gains or loses its `INST_WRITTEN` mark: at most two chunks for each instance
+//!   written, once to mark it and once at the range's next change to clear it. The first change to such a range
+//!   after it was written whole writes its bookkeeping whole once.
+//!
+//! A steady frame (no row, input or stage output changed in it or the last) writes nothing. A frame in which `K`
+//! drawables move writes, in a scene of `P` passes, at most `2·P·K` entries of the matrices and rows, `2·P·K` rows
+//! of table 10, and the chunks of the bookkeeping above; it moves no entry.
 //!
 //! # Capacities
 //!

@@ -187,7 +187,12 @@ enum Source {
 
 /// One drawable row of one view with other levels or another occlusion bit from the core's stages, as a moving
 /// camera gives them: a level at once, a crossfade that starts, goes on or ends, a caster level, a bit flipped.
-fn stage_change(stages: &mut Stages, levels: &mut [Vec<Input>], source: Source, random: &mut Sequence) {
+fn stage_change(
+    stages: &mut Stages,
+    levels: &mut [Vec<Input>],
+    source: Source,
+    random: &mut Sequence,
+) {
     let view = random.below(stages.views);
     let row = 1 + random.below(stages.rows - 1);
     let kind = if source == Source::Occlusion {
@@ -573,7 +578,11 @@ fn hold(frames: u32, room: Option<(u32, u32)>, source: Source) -> Seen {
         kinds[what] += 1;
         // the core's stages give a few rows other levels or bits (not on a frame with nothing at all)
         if source != Source::Host && what != 1 {
-            let count = if what == 10 { 60 + random.below(200) } else { random.below(8) };
+            let count = if what == 10 {
+                60 + random.below(200)
+            } else {
+                random.below(8)
+            };
             for _ in 0..count {
                 stage_change(&mut stages, &mut levels, source, &mut random);
             }
@@ -598,18 +607,21 @@ fn hold(frames: u32, room: Option<(u32, u32)>, source: Source) -> Seen {
         let (walked_ranges, walked_bits) = published(walked);
         // against the full rebuild: the same ranges but for `changed` (every range of a rebuild is), the same values
         let (mine, theirs) = (values(from_last), values(rebuilt));
-        if mine != theirs {
+        if mine.0 != theirs.0 {
             let at = mine.0.iter().zip(&theirs.0).position(|(a, b)| a != b);
-            let walked_same = published(walked).0.iter().map(|r| Range { flags: r.flags & !range_flags::CHANGED, ..*r }).collect::<Vec<_>>() == theirs.0;
             panic!(
-                "frame {frame} (kind {what}): the full rebuild's ranges and streams: {} against {} ranges, first \
-                 differing {at:?}: {:?} against {:?}; walked same as rebuild: {walked_same}",
+                "frame {frame} (kind {what}): table 10 against the full rebuild's: {} against {} ranges, first \
+                 differing {:?} against {:?}",
                 mine.0.len(),
                 theirs.0.len(),
                 at.map(|at| mine.0[at]),
                 at.map(|at| theirs.0[at])
             );
         }
+        assert!(
+            mine.1 == theirs.1,
+            "frame {frame} (kind {what}): the streams differ from the full rebuild's"
+        );
         assert_eq!(
             ranges, walked_ranges,
             "frame {frame} (kind {what}): table 10"
@@ -741,7 +753,11 @@ fn lists_made_from_last_frames_are_the_walks_with_too_little_room() {
 fn lists_made_from_last_frames_are_the_walks_with_the_core_s_levels_and_occlusion() {
     // task B6b: the levels and the occlusion bits by drawable row, from the core's stages
     let seen = hold(2500, None, Source::Stages);
-    assert!(seen.compared > 20_000_000, "{} words compared", seen.compared);
+    assert!(
+        seen.compared > 20_000_000,
+        "{} words compared",
+        seen.compared
+    );
     assert!(seen.shaped > 1200, "{} frames shaped", seen.shaped);
     assert!(seen.carried > 300_000, "{} entries carried", seen.carried);
 }
