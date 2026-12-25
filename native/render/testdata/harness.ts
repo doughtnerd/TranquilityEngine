@@ -61,6 +61,36 @@ export function bitsList(values: ArrayLike<number>): string {
   return out.join(" ");
 }
 
+/** The scalars a column holds, by name (`abi.generated.ts`'s `ScalarName`). */
+export type Scalar = "u8" | "i8" | "u16" | "i16" | "u32" | "i32" | "f32" | "u64" | "f64";
+
+/**
+ * A random value of `scalar` that a typed array holds exactly: finite floats (a NaN's payload is not kept), the
+ * whole integer range, a `bigint` for `u64`. For writing through a view and reading the same value back.
+ */
+export function scalarValue(r: Sequence, scalar: Scalar): number | bigint {
+  switch (scalar) {
+    case "f32":
+      return Math.fround((r.next() * 2 - 1) * 10 ** r.below(6));
+    case "f64":
+      return (r.next() * 2 - 1) * 10 ** r.below(12);
+    case "u64":
+      return (BigInt(r.below(0x100000000)) << 32n) | BigInt(r.below(0x100000000));
+    case "u8":
+      return r.below(2 ** 8);
+    case "u16":
+      return r.below(2 ** 16);
+    case "u32":
+      return r.below(2 ** 32);
+    case "i8":
+      return r.below(2 ** 8) - 2 ** 7;
+    case "i16":
+      return r.below(2 ** 16) - 2 ** 15;
+    case "i32":
+      return r.below(2 ** 32) - 2 ** 31;
+  }
+}
+
 /** A text as its lines: CRLF and LF alike, and no empty line at the end. */
 export function lines(text: string): string[] {
   const all = text.split(/\r?\n/);

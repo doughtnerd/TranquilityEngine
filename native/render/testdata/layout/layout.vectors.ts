@@ -21,7 +21,7 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { SCALAR_BYTES, TABLES, columnOffsets, makeViews, type ScalarName, type TableShape } from "../../../../src/engine/render/core/abi.generated";
-import { Sequence, checkOrWrite } from "../harness";
+import { Sequence, checkOrWrite, scalarValue } from "../harness";
 
 const OUT = fileURLToPath(new URL("./layout.vectors.txt", import.meta.url));
 
@@ -35,25 +35,6 @@ function fnv(bytes: Uint8Array): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i]!, 0x01000193) >>> 0;
   return h;
-}
-
-/** A value of `scalar` the typed array holds exactly: finite floats (a NaN's payload is not kept), the whole integer range. */
-function value(r: Sequence, scalar: ScalarName): number | bigint {
-  const bytes = SCALAR_BYTES[scalar];
-  switch (scalar) {
-    case "f32":
-      return Math.fround((r.next() * 2 - 1) * 10 ** r.below(6));
-    case "f64":
-      return (r.next() * 2 - 1) * 10 ** r.below(12);
-    case "u64":
-      return (BigInt(r.below(0x100000000)) << 32n) | BigInt(r.below(0x100000000));
-    case "u8":
-    case "u16":
-    case "u32":
-      return r.below(2 ** (8 * bytes));
-    default:
-      return r.below(2 ** (8 * bytes)) - 2 ** (8 * bytes - 1);
-  }
 }
 
 function hex(bytes: Uint8Array): string {
@@ -73,7 +54,7 @@ function layout(table: TableShape, id: number, capacity: number): string[] {
     const column = table.columns[c]!;
     const row = r.below(capacity);
     const lane = r.below(column.lanes);
-    const v = value(r, column.scalar);
+    const v = scalarValue(r, column.scalar);
     const view = views[column.name]!;
     view[row * column.lanes + lane] = v;
     done.set(`${c} ${row} ${lane}`, v);

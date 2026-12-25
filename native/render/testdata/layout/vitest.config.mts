@@ -20,7 +20,7 @@ export default defineConfig({
   resolve: { alias: MYCO_ALIASES },
   test: {
     environment: "node",
-    include: ["native/render/testdata/layout/*.vectors.ts"],
+    include: ["native/render/testdata/layout/*.ts"],
     // As `vitest.config.mts`: the first-party runtime halves active.
     setupFiles: ["./src/plugins/testSetup.ts"],
     testTimeout: 120_000,
