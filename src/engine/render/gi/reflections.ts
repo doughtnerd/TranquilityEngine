@@ -1,6 +1,6 @@
 /**
  * Reflection tracing (ADR 0784 §7, T44; Lumen 2022 p. 182–186): `reflectionTrace`, in 8 × 8 tiles at full internal
- * resolution. A tile whose pixels are all rougher than `maxRoughnessToTrace` (or sky) returns at once. Each pixel that
+ * resolution. A tile whose pixels are all rougher than `maxRoughnessToTrace` (or sky) traces nothing. Each pixel that
  * traces this frame (every such pixel at `full`, one of each 2 × 2 in turn at `quarter`: `reflectionRays.ts`) samples a
  * visible normal of its GGX lobe and traces the reflected ray the gather's way (`probeTrace.ts`' `giTraceRay`): the
  * screen (last frame's finished colour, a blurrier mip the rougher the pixel and the longer the ray), the field to
@@ -40,15 +40,12 @@ fn reflectionTrace(@builtin(global_invocation_id) id: vec3u, @builtin(local_invo
       atomicAdd(&tileTraces, 1u);
     }
   }
-  // A tile with nothing to trace returns as one (p. 186).
-  if (workgroupUniformLoad(&tileTraces) == 0u) {
-    if (inside) {
-      textureStore(reflectionOut, vec2i(id.xy), vec4f(0.0, 0.0, 0.0, -1.0));
-    }
-    return;
-  }
+  // A tile with nothing to trace does no more than write "no ray" (p. 186). It does not return here: the group meets
+  // again at the barrier below, and Direct3D's older compiler (FXC, which Chromium falls back to where DXC is missing)
+  // rejects a barrier after a return taken on a value it cannot prove the same for the whole group.
+  let tileHasRays = workgroupUniformLoad(&tileTraces) != 0u;
   if (inside) {
-    if (!traces) {
+    if (!tileHasRays || !traces) {
       textureStore(reflectionOut, vec2i(id.xy), vec4f(0.0, 0.0, 0.0, -1.0));
     } else {
       let alpha = max(s.roughness * s.roughness, 0.002);
