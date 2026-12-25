@@ -16,7 +16,7 @@
  * the writer asks the host to open it (`frame_open`, once a plan), so a renderer moved while the World is synced is
  * written once, into its row. Rows are still made after `beginFrame`, the call that sizes the tables.
  *
- * **Handles.** A row of tables 1 to 5 is made with {@link CoreHost.alloc} and given back with {@link CoreHost.free}.
+ * **Handles.** A row of a row table (`ROW_TABLE_IDS`: 1 to 5, 14 and 19) is made with {@link CoreHost.alloc} and given back with {@link CoreHost.free}.
  * `alloc` takes from a pool of handles a table, filled again in `beginFrame` (`table_alloc_batch`), so a frame's
  * creates cost no call into the module; past the pool it asks the core for one (`table_try_alloc`), and when the
  * table is full it returns 0 (the core counts the refusal: `diagnostics().createRefused`) and warns once.
@@ -48,7 +48,17 @@
  * and, until filled, do for the writer what the proof does (the matrix as given; no palette, `Capacities.palette_joints`
  * 0); {@link CoreHost.queries} (B10, `Queries.ts`); and {@link CoreHost.executeGroup} (C2), which is built: the core's
  * body is the stub until C2. `Capacities.lod_groups` and `palette_joints` are written with the rest, 0 unless a caller
- * reserves them. No frame flag of revision 7 is set here.
+ * reserves them.
+ *
+ * **The light and LOD group tables** (14 and 19; the seam T13 before wave 5) are row tables like 1 to 5: `alloc`,
+ * `allocRun`, `free`, `reserve`, their logs (`MeshWriter.markWritten`) and their stale counts work for them, and their
+ * capacities (`FrameCapacities.lights`, `lodGroups`) are written at `frame_begin`. Each costs nothing until something
+ * reserves or allocates from it (`Handles.ts`, "Tables asked for on demand"): a game without lights or LOD groups
+ * sends the frame it always sent.
+ *
+ * **A stage a feed asks for** ({@link CoreHost.requestStages}): the revision 7 frame flags `LOD_SELECT`, `OCCLUSION`,
+ * `LIGHTS` and `LOCAL_CASTERS` are set in the frame's `FrameSettings.flags` when a feed asked for them since the last
+ * `beginFrame`, and only while `extraction` is on. Nothing else sets them.
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
@@ -64,10 +74,13 @@ import {
   PLAN_FLAGS,
   PLAN_SUMMARY,
   STATUS_OK,
+  TABLE_DRAWABLE,
+  TABLE_LIGHT,
+  TABLE_LOD_GROUP,
   WIRE_HEADER,
   type TableViews,
 } from "./abi";
-import { CoreMemory, type CoreTable, type RowTableId } from "./CoreMemory";
+import { CoreMemory, ROW_TABLE_IDS, type CoreTable, type RowTableId } from "./CoreMemory";
 import type { CoreFeed, CorePart } from "./feeds";
 import type { MutableFrameStats } from "../frameStats";
 import { DrawableWriter } from "./DrawableWriter";
@@ -106,11 +119,18 @@ export interface FrameCapacities {
   arenaBytes: number;
   logRows: number;
   /**
-   * Layout revision 7: rows of the LOD group table (table 19), and joints the skin palette arena holds (task B8, beside
-   * what `palettes` lays out). Rows and joints, kept at the largest asked as the lists are; absent or 0 unless a caller
-   * reserves them, so a frame that names neither asks for neither.
+   * The light table (14, layout revision 6) and the LOD group table (19, revision 7): row tables, asked for on demand
+   * (`Handles.ts`). Once something reserved or allocated from the table, the number is its **objects**, as for
+   * `drawables`; until then no handle supply counts it and it reaches the core as rows, as the layout names it. Either
+   * way the table holds at least the largest number a frame gave. Absent or 0, and nothing reserved or allocated: the
+   * table has no row.
    */
+  lights?: number;
   lodGroups?: number;
+  /**
+   * Layout revision 7: joints the skin palette arena holds (task B8, beside what `palettes` lays out), kept at the
+   * largest asked as the lists are; absent or 0 unless a caller reserves them.
+   */
   paletteJoints?: number;
 }
 
@@ -199,9 +219,20 @@ export class CoreBusyError extends Error {
   }
 }
 
-const ROW_TABLES = 5;
 /** The `FrameCapacities` field of each row table, by id. */
-const ROW_FIELDS = [null, "drawables", "batches", "meshes", "submeshes", "materials"] as const;
+const ROW_FIELDS: Readonly<Record<RowTableId, "drawables" | "batches" | "meshes" | "submeshes" | "materials" | "lights" | "lodGroups">> = {
+  1: "drawables",
+  2: "batches",
+  3: "meshes",
+  4: "submeshes",
+  5: "materials",
+  [TABLE_LIGHT]: "lights",
+  [TABLE_LOD_GROUP]: "lodGroups",
+};
+/** The length of an array by row table id. */
+const BY_ID = ROW_TABLE_IDS[ROW_TABLE_IDS.length - 1] + 1;
+/** The frame flags a feed may ask for ({@link CoreHost.requestStages}): the stages of layout revision 7. */
+const STAGE_FLAGS = FRAME_FLAGS.LOD_SELECT | FRAME_FLAGS.OCCLUSION | FRAME_FLAGS.LIGHTS | FRAME_FLAGS.LOCAL_CASTERS;
 const LIST_FIELDS = ["views", "passes", "cascades", "visSlots", "instances", "ranges", "casters", "arenaBytes"] as const;
 const PARTS: readonly CorePart[] = ["extraction", "casterFeed", "cascades"];
 
@@ -296,8 +327,11 @@ export class CoreHost {
   /** The largest capacity asked so far of each of `LIST_FIELDS`, and of the logs. */
   private readonly asked = new Uint32Array(LIST_FIELDS.length);
   private logRows = 0;
-  private askedLodGroups = 0;
+  /** By row table id: the largest number a frame gave in its `FrameCapacities` field. */
+  private readonly largest = new Float64Array(BY_ID);
   private askedPaletteJoints = 0;
+  /** The stages feeds asked for since the last `beginFrame` ({@link requestStages}): bits of `STAGE_FLAGS`. */
+  private stages = 0;
   /** What {@link executeGroup} returns, filled again by each call. */
   private readonly group: GroupResult = { status: 0, done: new Uint32Array(0), ms: 0 };
   /**
@@ -305,8 +339,8 @@ export class CoreHost {
    * ({@link reserve}), all of which the table must have room for beside what is held; and whether the reserve waits for
    * the next `beginFrame` because the write window was open when it was asked.
    */
-  private readonly reserving = new Float64Array(ROW_TABLES + 1);
-  private readonly reserveWaits = new Uint8Array(ROW_TABLES + 1);
+  private readonly reserving = new Float64Array(BY_ID);
+  private readonly reserveWaits = new Uint8Array(BY_ID);
 
   private readonly summary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(6) };
   private readonly ranges: CoreList<typeof PASS_RANGE>;
@@ -348,7 +382,7 @@ export class CoreHost {
     const c = this.capacities, s = this.settings;
     c.drawables = c.batches = c.meshes = c.submeshes = c.materials = 0;
     c.views = c.passes = c.cascades = c.visSlots = c.instances = c.ranges = c.casters = c.arenaBytes = c.logRows = 0;
-    c.lodGroups = c.paletteJoints = 0;
+    c.lights = c.lodGroups = c.paletteJoints = 0;
     s.frame = clock.frame;
     s.dt = clock.dt;
     s.time = clock.time;
@@ -417,10 +451,11 @@ export class CoreHost {
     // The reserves asked while the write window was open (task B15) are made here, the one place inside the window where
     // a table may move: `frame_begin` below moves every table itself (what the window wrote moves with them, R55), and
     // the writers' views are bound again after it. No writer holds a view between this reserve and that bind.
-    for (let t = 1; t <= ROW_TABLES; t++) {
+    for (let i = 0; i < ROW_TABLE_IDS.length; i++) {
+      const t = ROW_TABLE_IDS[i]!;
       if (this.reserveWaits[t] === 0) continue;
       this.reserveWaits[t] = 0;
-      this.handles.reserve(t as RowTableId, this.reserving[t]!);
+      this.handles.reserve(t, this.reserving[t]!);
     }
 
     const at = memory.call.args_ptr() >>> 0;
@@ -431,12 +466,20 @@ export class CoreHost {
     const sent = this.sent as FrameCapacities;
     writeHeader(data, at, CAPACITIES);
     const fields = CAPACITIES.fields;
-    let drawableRows = 0;
-    for (let t = 1; t <= ROW_TABLES; t++) {
-      const rows = this.handles.rowsFor(t as RowTableId, capacities[ROW_FIELDS[t]!]);
-      if (t === 1) drawableRows = rows;
-      data.setUint32(at + fields[ROW_FIELDS[t]!].offset, rows, true);
-      sent[ROW_FIELDS[t]!] = rows;
+    // The logs hold as many rows as the largest of the drawable, light and LOD group tables (the last two have none
+    // until asked for), so none of them overflows (R40).
+    let logNeed = 0;
+    for (let i = 0; i < ROW_TABLE_IDS.length; i++) {
+      const t = ROW_TABLE_IDS[i]!;
+      const field = ROW_FIELDS[t];
+      const given = capacities[field] ?? 0;
+      if (given > this.largest[t]!) this.largest[t] = given;
+      // At least the largest a frame gave: for the proof's tables, always fewer than the supply counts; for a table on
+      // demand nobody asked for yet, the rows as the layout names them (the supply counts none).
+      const rows = Math.max(this.handles.rowsFor(t, given), this.largest[t]!);
+      if ((t === TABLE_DRAWABLE || t === TABLE_LIGHT || t === TABLE_LOD_GROUP) && rows > logNeed) logNeed = rows;
+      data.setUint32(at + fields[field].offset, rows, true);
+      sent[field] = rows;
     }
     for (let i = 0; i < LIST_FIELDS.length; i++) {
       const name = LIST_FIELDS[i]!;
@@ -444,17 +487,14 @@ export class CoreHost {
       data.setUint32(at + fields[name].offset, this.asked[i]!, true);
       sent[name] = this.asked[i]!;
     }
-    this.logRows = Math.max(this.logRows, capacities.logRows, drawableRows);
+    this.logRows = Math.max(this.logRows, capacities.logRows, logNeed);
     data.setUint32(at + fields.logRows.offset, this.logRows, true);
     sent.logRows = this.logRows;
     // Revision 6: the import slots' high-water mark (0 until task B20 hands slots out: the backend's default).
     data.setUint32(at + fields.importSlots.offset, this.slots.highWater, true);
-    // Revision 7: the LOD groups' rows and the palette arena's joints, 0 unless a caller reserves them (no arena until B8).
-    this.askedLodGroups = Math.max(this.askedLodGroups, capacities.lodGroups ?? 0);
+    // Revision 7: the palette arena's joints, 0 unless a caller reserves them.
     this.askedPaletteJoints = Math.max(this.askedPaletteJoints, capacities.paletteJoints ?? 0, this.palettes.joints);
-    data.setUint32(at + fields.lodGroups.offset, this.askedLodGroups, true);
     data.setUint32(at + fields.paletteJoints.offset, this.askedPaletteJoints, true);
-    sent.lodGroups = this.askedLodGroups;
     sent.paletteJoints = this.askedPaletteJoints;
 
     writeHeader(data, settingsAt, FRAME_SETTINGS);
@@ -463,6 +503,9 @@ export class CoreHost {
     if (renderCoreSwitches.extraction) flags |= FRAME_FLAGS.EXTRACTION;
     if (renderCoreSwitches.casterFeed) flags |= FRAME_FLAGS.CASTER_FEED;
     if (renderCoreSwitches.cascades) flags |= FRAME_FLAGS.CASCADES;
+    // The stages the feeds asked for since the last beginFrame: theirs to read while extraction is on (ADR 0829).
+    if (renderCoreSwitches.extraction) flags |= this.stages;
+    this.stages = 0;
     data.setUint32(settingsAt + f.frame.offset, settings.frame, true);
     data.setUint32(settingsAt + f.flags.offset, flags, true);
     data.setFloat32(settingsAt + f.dt.offset, settings.dt, true);
@@ -512,8 +555,9 @@ export class CoreHost {
    */
   plan(): PlanResult {
     const memory = this.memory;
-    for (let t = 1; t <= ROW_TABLES; t++) {
-      const stale = this.meshes.takeStale(t as RowTableId);
+    for (let i = 0; i < ROW_TABLE_IDS.length; i++) {
+      const t = ROW_TABLE_IDS[i]!;
+      const stale = this.meshes.takeStale(t);
       if (stale) memory.call.table_stale(t, stale);
     }
     const at = memory.call.plan() >>> 0;
@@ -542,9 +586,23 @@ export class CoreHost {
   }
 
   /**
+   * Has the core run `stages` this frame: bits of `FRAME_FLAGS` among `LOD_SELECT`, `OCCLUSION`, `LIGHTS` and
+   * `LOCAL_CASTERS` (any other bit is ignored; `LOCAL_CASTERS` is read with `LIGHTS`, so a feed that wants the local
+   * caster lists asks for both). They are set in the `FrameSettings.flags` of the next {@link beginFrame}, only while
+   * `Graphics.renderCore.extraction` is on, and are asked for that one frame: a feed asks again each frame it wants
+   * them, in its `prepare` (a request after `beginFrame` is the next frame's). Several feeds' requests add up.
+   * Allocates nothing and calls nothing of the module.
+   */
+  requestStages(stages: number): void {
+    this.stages |= stages & STAGE_FLAGS;
+  }
+
+  /**
    * A new row of `table`: its handle, or 0 when the table is full (the core counts it, and it is warned of once; the
    * next `beginFrame` reserves more when its capacities say more objects are wanted). The row is not live in the core
    * until it is first written. Past the pool this is a call on the may-grow list: views taken before it may be stale.
+   * The light and LOD group tables have no row until asked for: reserve them ({@link reserve}) before the first alloc,
+   * which otherwise answers 0 and has the next `beginFrame` reserve the table.
    */
   alloc(table: RowTableId): number {
     return this.handles.alloc(table);
@@ -819,7 +877,7 @@ export class CoreHost {
 }
 
 function noCapacities(): FrameCapacities {
-  return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, lodGroups: 0, paletteJoints: 0 };
+  return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, lights: 0, lodGroups: 0, paletteJoints: 0 };
 }
 
 function writeHeader(data: DataView, at: number, record: { readonly opcode: number; readonly version: number }): void {

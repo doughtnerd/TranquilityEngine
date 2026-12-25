@@ -1,6 +1,8 @@
 /**
  * The writer of the core's scene rows for mesh renderers (ADR 0827; `proof-layouts.md` section 2; rulings R6, R39
- * and R40): the drawable table (1), and the batch, mesh, submesh and material tables (2 to 5).
+ * and R40): the drawable table (1), and the batch, mesh, submesh and material tables (2 to 5). For the light table
+ * (14) and the LOD group table (19), whose columns their own writers fill, it keeps the dirty bit and the log
+ * ({@link MeshWriter.markWritten}) and counts the stale writes, so every row table's log has one writer.
  *
  * **A write** puts the values in place in the table's columns, sets the bit of the column's dirty group in the row's
  * hidden `dirty` byte, and, when that byte was zero, appends the row to the table's log of written rows. So a row is
@@ -35,8 +37,8 @@
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
-import { BATCH, DRAWABLE, MATERIAL, MESH, SUBMESH } from "./abi";
-import type { CoreMemory, RowTableId } from "./CoreMemory";
+import { BATCH, DRAWABLE, LIGHT, LOD_GROUP, MATERIAL, MESH, SUBMESH } from "./abi";
+import { ROW_TABLE_IDS, type CoreMemory, type RowTableId } from "./CoreMemory";
 
 /** A handle's row: its low 22 bits (ruling R6). */
 export const HANDLE_INDEX_MASK = 0x3fffff;
@@ -58,8 +60,10 @@ const ALL = 0x1;
 
 const NO_ROWS: Uint32Array = new Uint32Array(0);
 
-/** Tables 2 to 5, and a row table's hidden columns. */
-type SmallTable = typeof BATCH | typeof MESH | typeof SUBMESH | typeof MATERIAL;
+/** The row tables of one group, `ALL` (2 to 5, 14 and 19), and a row table's hidden columns. */
+type SmallTable = typeof BATCH | typeof MESH | typeof SUBMESH | typeof MATERIAL | OtherTable;
+/** The row tables whose columns another writer fills, through {@link MeshWriter.markWritten}: the lights' and the LOD groups'. */
+export type OtherTable = typeof LIGHT | typeof LOD_GROUP;
 interface Hidden {
   readonly dirty: Uint8Array;
   readonly gen: Uint16Array;
@@ -71,7 +75,7 @@ export class MeshWriter {
   private epoch = -1;
   private logRows = 0;
   /** Writes skipped for a stale handle since `takeStale` last read them, by table id. */
-  private readonly stale = new Uint32Array(6);
+  private readonly stale = new Uint32Array(ROW_TABLE_IDS[ROW_TABLE_IDS.length - 1] + 1);
 
   // The drawable's columns this writer writes, and its hidden two.
   private dirty: Uint8Array = new Uint8Array(0);
@@ -316,6 +320,18 @@ export class MeshWriter {
       return 0;
     }
     return row;
+  }
+
+  /**
+   * Marks the row `handle` names in `table` (the light table, 14, or the LOD group table, 19) written this frame, all
+   * its columns (the tables' one group, `ALL`): its dirty bit is set and, the first time this frame, the row goes into
+   * the table's log. Returns the row, whose columns the caller then writes through `memory.views(table)` taken after
+   * this call (they hold until the next call on the may-grow list); 0 for the null handle and for a stale one, which
+   * is counted ({@link takeStale}) and must not be written. Any time after a `plan`: the first write opens the window.
+   * Calls nothing of the module and allocates nothing, but for the window's open.
+   */
+  markWritten(table: OtherTable, handle: number): number {
+    return this.touchSmall(table, handle);
   }
 
   /**

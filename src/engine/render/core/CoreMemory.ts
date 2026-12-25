@@ -86,9 +86,19 @@ export type CoreCalls = Pick<Omit<Raw, keyof GlueCalls | keyof Revision7Calls> &
 /** A generated table: an entry of `TABLES`. */
 export type CoreTable = (typeof TABLES)[number];
 
-/** The row tables (ids 1 to 5): those with handles, dirty groups and a log of written rows. */
-export type RowTableId = 1 | 2 | 3 | 4 | 5;
-const ROW_TABLES = 5;
+/**
+ * The row tables the page writes: those with handles, dirty groups and a log of written rows. The one list of them
+ * on the TypeScript side, in id order: the drawable table and tables 2 to 5 (the proof), the light table (14) and the
+ * LOD group table (19, layout revision 7). The core hands out handles for a few more (`ROW_TABLE_IDS` in
+ * `render-core/src/scene/mod.rs`: 15 and 16 too); a table joins here when the page writes it.
+ */
+export const ROW_TABLE_IDS = [1, 2, 3, 4, 5, 14, 19] as const;
+/** A row table's id: an entry of {@link ROW_TABLE_IDS}. */
+export type RowTableId = (typeof ROW_TABLE_IDS)[number];
+const ROW_TABLES = ROW_TABLE_IDS.length;
+/** By table id: its place in {@link ROW_TABLE_IDS}. */
+const ROW_SLOT = new Uint8Array(ROW_TABLE_IDS[ROW_TABLES - 1] + 1);
+for (let slot = 0; slot < ROW_TABLES; slot++) ROW_SLOT[ROW_TABLE_IDS[slot]!] = slot;
 
 const NO_LOG = new Uint32Array(0);
 
@@ -206,7 +216,7 @@ export class CoreMemory {
    * them. Empty (length 0) while the table has no row.
    */
   log(table: RowTableId): Uint32Array {
-    return this.logs[table - 1] ?? NO_LOG;
+    return this.logs[ROW_SLOT[table]!] ?? NO_LOG;
   }
 
   /** How many rows a writer may put in each log: past it a writer only raises the count (ruling R40). */
@@ -276,7 +286,9 @@ export class CoreMemory {
       changed = true;
     }
     for (let t = 0; t < ROW_TABLES; t++) {
-      const ptr = raw.log_ptr(t + 1) >>> 0;
+      const id = ROW_TABLE_IDS[t]!;
+      // A table's log exists once it has a row (`reserve_row_table` in the core's scene): a table nobody asked for is not asked.
+      const ptr = this.rows[id - 1] ? raw.log_ptr(id) >>> 0 : 0;
       const length = ptr ? 1 + this.logCapacity : 0;
       if (!replaced && ptr === this.logPtrs[t] && length === this.logLengths[t] && this.logs[t]) continue;
       this.logPtrs[t] = ptr;

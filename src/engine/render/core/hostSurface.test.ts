@@ -72,7 +72,7 @@ describe("the host's surface for the stages' tasks", () => {
       host.meshes.setWorld(handle, Float32Array.from({ length: 16 }, (_, i) => i));
       expect(host.plan().refused).toBe(false);
       expect(host.reserve(BATCH.id, 3)).toBe(true);
-      expect(host.beginFrame(capacities({ drawables: 4, batches: 3 }), settings(2, { fullResync: true }))).toBe(true);
+      expect(host.beginFrame(capacities({ drawables: 4, batches: 3 }), { ...settings(2), fullResync: true })).toBe(true);
       host.free(DRAWABLE.id, handle);
       host.plan();
       host.frame({ frame: 3, dt: 1 / 60, time: 3 / 60, origin: [1, 2, 3] });
