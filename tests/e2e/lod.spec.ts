@@ -294,8 +294,9 @@ test("a scene without LOD groups draws the same triangles after visiting the LOD
   await openEditor(page, { files, viewport: { width: 1600, height: 900 }, timeout: 2 * 60_000 });
   await play(page);
   await expect(page.getByRole("region", { name: "Stats" })).toBeVisible();
+  // The rock's mesh can arrive after the first steady frames (12 triangles without it, seen with other specs loading the machine).
+  await expect.poll(() => steadyTriangles(page), { timeout: 90_000 }).toBeGreaterThan(15_000);
   const before = await steadyTriangles(page);
-  expect(before).toBeGreaterThan(15_000);
   await page.getByRole("button", { name: /Stop/ }).click();
 
   // Visit the LOD settings: tick Generate LODs, then revert it without applying.

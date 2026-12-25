@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { LOG_KINDS, clearLog, kindShown, logOpen, logText, messageLog, shownEntries, toggleLogKind, unseenErrors, type LogEntry } from "../messages";
 import { addToPreload, preloadSuggestion } from "../scenePreload";
 import { docVersion, openScene, scriptProblems, status } from "../state";
@@ -96,7 +96,9 @@ function MessageLog() {
   const filtered = entries.length !== all.length;
   const [copied, setCopied] = useState(false);
   const panel = useRef<HTMLElement>(null);
-  useEffect(() => {
+  // A layout effect: the focus and the Escape key are in place as soon as the log is on the page. An effect runs after
+  // a later frame, and on a busy page Escape pressed in between found no listener and left the log open.
+  useLayoutEffect(() => {
     panel.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || menuOpen.peek()) return; // an open menu closes first
