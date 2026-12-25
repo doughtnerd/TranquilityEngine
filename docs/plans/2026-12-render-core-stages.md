@@ -359,6 +359,13 @@ Wave 1 measures, and the log records:
   est.). `batch_writes` and `batch_written` go to B7 (the upload of dirty ranges is its); `local_casters` to C17
   (SM4: the group that draws them). **11 days (est.) more in SM3.** Also for SM4's plan: nothing calls the palette
   arena B8 built (skinned drawables have no core rows until a core pass draws them: C7a's casters).
+- **G8, found by C12 (2026-12-25): no TypeScript test can reach the null device.** The built module links only the
+  GPU device and has no export that reads a draw log, so the design's "a first test group asserts on the draw log
+  instead of NullEngine" is not met. It needs a `draw_log(out_ptr, cap) -> count` export (revision 8; records of pass
+  label, pipeline label, first instance, instance count), a second build of the module over `render-null`
+  (`render-wasm`, `build.mjs`: the coordinator's), and the `diagnostics().draws` reader in the host. First group to
+  move: the cases of `coreCascades.test.ts` whose rig answers the group call as the core does. Estimated 2 days; for
+  SM4's plan, before the first pass that draws through the core alone.
 - **G7, found by the browser check of C2 (2026-12-25): the core's lists run only in a World with an LOD group.**
   `VisibilityService` is made for a World that has an `engine.LODGroup` (`neededBy`); without it
   `viewVisibility.apply` returns before the features' `prepareViews`, so the mesh feature records no view and offers

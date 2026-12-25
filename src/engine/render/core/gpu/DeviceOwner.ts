@@ -43,7 +43,7 @@
  * pipelines, bind groups, and the buffers and textures it can make again from its own copies); the core's attachment
  * and, through the core's host, the casters' geometry and the alpha textures' imports. What it does not: anything the
  * core held that its host does not declare again (nothing else today), assets whose bytes were dropped after upload
- * (task C8's re-fetch), `Graphics.deviceState` (task C13, record 0833, not accepted), and the loading screen while the
+ * (task C8's re-fetch), `Graphics.deviceState` (task C13, record 0833), and the loading screen while the
  * World is held (section 3.4's, not built).
  *
  * # Failures (task C2)
