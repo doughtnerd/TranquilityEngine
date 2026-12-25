@@ -1,46 +1,53 @@
 /**
  * The frame's view requests and the views the core plans from them (ADR 0827; `api-and-models.md` sections 3.2 and
- * 3.5, layout revision 6's `ViewRequest`, section 4.5): **declared by seam T4, filled by task B16** (`plan_views` in
- * `render-plan`, the `ViewRequest` writers, `render/babylon/coreViewRows.ts`).
+ * 3.5, layout revision 6's `ViewRequest`, section 4.5): declared by seam T4, **filled by task B16** (`plan_views` in
+ * `render-plan`, `native/render/crates/render-plan/src/views.rs`, whose documentation states the planning rules).
  *
  * **A frame.** After `frame_begin`, the writer of the frame's cameras adds one request a camera that may draw
- * ({@link ViewRequests.add}, the `ViewRequest` record, `abi.generated.ts`); then {@link ViewRequests.plan} has the
- * core plan them (`plan_views`, class A0) into view rows (table 7), in draw order; then {@link ViewRequests.planned}
- * reads those rows. A view's `ViewId` is the core's, kept by the request's `keyHash` and freed in a frame no request
- * names it (section 3.2).
+ * ({@link ViewRequests.add}, the `ViewRequest` record); then {@link ViewRequests.plan} has the core plan them
+ * (`plan_views`, class A0) into view rows (table 7) from row 0, in draw order, by `planFrame()`'s rules; then
+ * {@link ViewRequests.planned} reads those rows. The host counts the rows the plan may write in `Capacities.views` and
+ * `FrameSettings.view_count` before `frame_begin` (the core refuses a count past the capacity); a feed that writes view
+ * rows of its own (the cascades') writes after them (`FrameInputs.viewCount`).
  *
- * **Choices this seam made where the design is open** (B16 may refine them inside this file; a change of a signature
- * is a report to the coordinator):
+ * **Where the requests go:** back to back, a `VIEW_REQUEST.stride` apart, from the start of the host's argument block
+ * (`args_ptr`, {@link ARGS_BYTES} bytes, static: never moved by a growth), which `frame_begin` no longer needs once it
+ * has returned. So a frame holds at most {@link MAX_VIEW_REQUESTS} requests and the outcome after them;
+ * {@link ViewRequests.add} refuses past that (-1).
  *
- * - *Where the requests go:* back to back, a `VIEW_REQUEST.stride` apart, in the host's argument block (`args_ptr`,
- *   {@link ARGS_BYTES} bytes), which `frame_begin` no longer needs once it has returned. So a frame holds at most
- *   {@link MAX_VIEW_REQUESTS} requests; {@link ViewRequests.add} refuses past that (-1). A larger block (an arena
- *   record, or a block of its own) is a layout change B16 reports.
- * - *Where the planned rows go:* from row 0 of the view table. A feed that writes view rows of its own (the cascade
- *   feed's) writes after them, as feeds do today (`FrameInputs.viewCount`).
- * - *How many were planned:* {@link ViewRequests.plan} returns the count of view rows written (at most the requests:
- *   a request that never draws, `EDIT_MODE`, writes none), or -1 when the core refused. Revision 6's `plan_views`
- *   returns a status only, so B16 makes the count known (from the rows it wrote, or a revision that returns it).
- * - *Units:* matrices are 16 `f32`, column-major, left-handed, +Y up, +Z forward, relative to the frame's render
- *   origin (the writer has subtracted it, as for `Drawable.world`); distances in metres; angles in radians; the
- *   rectangle in fractions of the target from the bottom left (ADR 0056).
+ * **Where the count is reported.** `plan_views` returns only a status (section 5.1). The core writes what it did right
+ * after the requests, at `args_ptr + count × VIEW_REQUEST.stride`: three little-endian `u32`, the view rows written,
+ * the views planned and left out for want of rows, and the requests it could not read ({@link OUTCOME_BYTES};
+ * `render-plan`'s `plan_block`, "The count"). {@link ViewRequests.plan} reads the first; no export and no layout field
+ * was added for it.
  *
- * **The memory rule.** `plan_views` is class A0 and grows nothing, so views over the tables taken in `write` stay good
- * across it; {@link ViewRequests.planned} takes the view table's columns as they are when it is called, and they hold
- * as any list of the host's does: until the next call on the may-grow list.
+ * **Ids and units.** A request's index (what {@link ViewRequests.add} returns) is its place in this frame's requests,
+ * which only breaks ties of `depth`. A planned view's row is its place in the view table (0 to `count - 1`, its draw
+ * order); its `viewId` column is the core's handle for the request's `keyHash` (index in the low 22 bits from 1,
+ * generation above), kept while a request names the key each frame. `keyHash`, `owner`, `target` and `post` are the
+ * host's numbers, carried through. Matrices are 16 `f32`, column-major, left-handed, +Y up, +Z forward, relative to the
+ * frame's render origin (the writer has subtracted it, as for `Drawable.world`); distances metres; angles radians;
+ * rectangles fractions of the target from the bottom left (ADR 0056); colours sRGB 0 to 1.
  *
- * Per frame it allocates nothing: a request is one object its writer keeps and fills again.
+ * **The memory rule.** `plan_views` is class A0 and grows nothing. Every call here takes the memory's views as they are
+ * when it runs (`CoreMemory.data` after `sync`) and keeps none: {@link ViewRequests.planned}'s columns hold as any list
+ * of the host's does, until the next call on the may-grow list.
+ *
+ * Per frame it allocates nothing: a request is one object its writer keeps and fills again, copied field by field.
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
-import { VIEW, VIEW_REQUEST, type TableViews } from "./abi";
+import { STATUS_OK, VIEW, VIEW_REQUEST, WIRE_HEADER, type TableViews } from "./abi";
 import type { CoreMemory } from "./CoreMemory";
 
 /** The size of the host's argument block at `args_ptr` (`render-wasm`'s `ARGS_BYTES`). */
 export const ARGS_BYTES = 4096;
 
-/** The requests a frame can hold in the argument block: 26 at revision 6's stride of 152 bytes. */
-export const MAX_VIEW_REQUESTS = Math.floor(ARGS_BYTES / VIEW_REQUEST.stride);
+/** What `plan_views` writes after the requests: rows written, views left out, requests refused (`u32` each). */
+export const OUTCOME_BYTES = 12;
+
+/** The requests a frame can hold in the argument block with the outcome after them: 26 at revision 6's stride of 152. */
+export const MAX_VIEW_REQUESTS = Math.floor((ARGS_BYTES - OUTCOME_BYTES) / VIEW_REQUEST.stride);
 
 /**
  * One camera that may draw this frame: the fields of revision 6's `ViewRequest` record (`abi.generated.ts`), by the
@@ -50,7 +57,7 @@ export const MAX_VIEW_REQUESTS = Math.floor(ARGS_BYTES / VIEW_REQUEST.stride);
 export interface ViewRequest {
   /** FNV-1a (32 bits) of the view's key string, which the host owns and keeps from frame to frame. */
   keyHash: number;
-  /** The ECS entity id of the camera's node. */
+  /** The ECS entity id of the camera's node; a preview request names its camera by it. */
   owner: number;
   /** The host's id of the render texture the camera draws into (ADR 0109); 0: the canvas. */
   target: number;
@@ -58,7 +65,7 @@ export interface ViewRequest {
   post: number;
   /** The layers the camera draws. */
   layerMask: number;
-  /** One of the `VIEW_KIND_*` constants. */
+  /** One of the `VIEW_KIND_*` constants (`VIEW_KIND_PREVIEW`: the camera-preview inset's request). */
   kind: number;
   /** 0 perspective, 1 orthographic. */
   projection: number;
@@ -92,12 +99,21 @@ export interface PlannedViews {
   columns: TableViews<typeof VIEW>;
 }
 
+const F = VIEW_REQUEST.fields;
+
 /** See the file's header. */
 export class ViewRequests {
   /** Requests added this frame. */
   private added = 0;
+  /** The rows the last {@link plan} wrote (0 after a refusal). */
+  private rows = 0;
+  /** The argument block's address, once asked (it never moves). */
+  private args = -1;
+  private readonly out: PlannedViews;
 
-  constructor(private readonly memory: CoreMemory) {}
+  constructor(private readonly memory: CoreMemory) {
+    this.out = { count: 0, columns: memory.views(VIEW) };
+  }
 
   /** Requests added since the last {@link reset}. */
   get count(): number {
@@ -111,37 +127,77 @@ export class ViewRequests {
 
   /**
    * Copies `request` into the next request's place. Returns its index in request order, or -1 when the frame holds
-   * {@link MAX_VIEW_REQUESTS} already. Between `frame_begin` and {@link plan}.
-   *
-   * Not built: throws until task B16 fills it.
+   * {@link MAX_VIEW_REQUESTS} already. Between `frame_begin` and {@link plan} (`frame_begin` reads the same block).
    */
   add(request: ViewRequest): number {
-    void request;
-    void this.memory;
-    return notBuilt();
+    const index = this.added;
+    if (index >= MAX_VIEW_REQUESTS) return -1;
+    const memory = this.memory;
+    memory.sync();
+    const data = memory.data;
+    const at = this.block() + index * VIEW_REQUEST.stride;
+    data.setUint16(at + WIRE_HEADER.opcode, VIEW_REQUEST.opcode, true);
+    data.setUint16(at + WIRE_HEADER.version, VIEW_REQUEST.version, true);
+    data.setUint32(at + F.keyHash.offset, request.keyHash >>> 0, true);
+    data.setUint32(at + F.owner.offset, request.owner >>> 0, true);
+    data.setUint32(at + F.target.offset, request.target >>> 0, true);
+    data.setUint32(at + F.post.offset, request.post >>> 0, true);
+    data.setUint32(at + F.layerMask.offset, request.layerMask >>> 0, true);
+    data.setUint8(at + F.kind.offset, request.kind);
+    data.setUint8(at + F.projection.offset, request.projection);
+    data.setUint16(at + F.flags.offset, request.flags, true);
+    data.setUint16(at + F.targetWidth.offset, request.targetWidth, true);
+    data.setUint16(at + F.targetHeight.offset, request.targetHeight, true);
+    data.setFloat32(at + F.depth.offset, request.depth, true);
+    data.setFloat32(at + F.aspect.offset, request.aspect, true);
+    data.setFloat32(at + F.fovY.offset, request.fovY, true);
+    data.setFloat32(at + F.orthoSize.offset, request.orthoSize, true);
+    data.setFloat32(at + F.near.offset, request.near, true);
+    data.setFloat32(at + F.far.offset, request.far, true);
+    const rect = request.rect, background = request.background, world = request.world;
+    for (let i = 0; i < 4; i++) data.setFloat32(at + F.rect.offset + i * 4, rect[i]!, true);
+    for (let i = 0; i < 3; i++) data.setFloat32(at + F.background.offset + i * 4, background[i]!, true);
+    data.setFloat32(at + F.background.offset + 12, 0, true);
+    for (let i = 0; i < 16; i++) data.setFloat32(at + F.world.offset + i * 4, world[i]!, true);
+    this.added = index + 1;
+    return index;
   }
 
   /**
    * `plan_views` over the requests added: the core writes the view rows (table 7) from row 0, in draw order. Returns
-   * the count of rows written, or -1 when the core refused (its error is in the error ring). A0: grows nothing.
-   *
-   * Not built: throws until task B16 fills it.
+   * the count of rows written (read after the requests in the argument block: see the file's header), or -1 when the
+   * core refused (its status was not Ok). A0: grows nothing.
    */
   plan(): number {
-    return notBuilt();
+    const memory = this.memory;
+    const at = this.block();
+    const n = this.added;
+    const status = memory.call.plan_views(at, n);
+    if (status !== STATUS_OK) {
+      this.rows = 0;
+      return -1;
+    }
+    memory.sync();
+    this.rows = memory.data.getUint32(at + n * VIEW_REQUEST.stride, true);
+    return this.rows;
   }
 
   /**
    * The rows the last {@link plan} wrote. The object is this one's and is filled again by every call; its columns hold
    * until the next call on the may-grow list.
-   *
-   * Not built: throws until task B16 fills it.
    */
   planned(): PlannedViews {
-    return notBuilt();
+    const memory = this.memory;
+    memory.sync();
+    const out = this.out;
+    out.count = this.rows;
+    out.columns = memory.views(VIEW);
+    return out;
   }
-}
 
-function notBuilt(): never {
-  throw new Error("The render core's view requests (plan_views) are not built until B16 (api-and-models.md section 3.5).");
+  /** The argument block's address. */
+  private block(): number {
+    if (this.args < 0) this.args = this.memory.call.args_ptr() >>> 0;
+    return this.args;
+  }
 }
