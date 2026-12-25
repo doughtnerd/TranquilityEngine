@@ -226,6 +226,66 @@ rules, the checks, the report). Local `master` is at `39b1112c4` (SM1).
   brief gave. Left as written: it is accurate.
 - **Launched as places freed:** B11, B15 (Sonnet), then B5, B9 (Opus). Waiting: B17.
 
+### A11, B16, B15, A3, B20 and B11 merged (2026-12-25)
+
+- **A11** (shader slot contributions; Opus; about 5 human-days against 5). `SlotContribution` and the slot table in
+  `render/feature/slots.ts` (**47 slots, not the design's 43**), `slotRegistry.ts` with `lintContribution`,
+  `babylon/{slotInjection,babylonSlots}.ts`, `MycoMaterialPlugin` taking an optional `slotContribution()`; four
+  plugins compose byte-identical shader text in WGSL and GLSL. **Seam T6:** `tools/render-core-stages/movePlugin.mjs`
+  and `materialPluginLists.json` (A12 15 files, A13 14, A14 14; 43, each once, all on disk: checked). The dry run:
+  15 convert cleanly, 3 need `reads` by hand, 19 need a hand, 6 have no shader code. **Owned by no task:**
+  contributions carry no uniforms or textures, `prepareDefines` has no neutral form, helpers shared across the three
+  lists. The lint checks declared `reads` only.
+- **B16** (view planning; Opus; about 3 against 3). `render-plan/src/views{.rs,/math.rs,/camera.rs}` plan the frame's
+  views equal to `planFrame()` and `cameraView()` **bit for bit** over 20 cases and 69 rows (a correctly rounded
+  `sqrt` and fdlibm's `tan` ported: `core` has neither); `ViewRequests.add/plan/planned` (26 requests a frame);
+  a requests path in `coreViewRows` behind an optional `ViewSource.planViews?()`. The count comes back after the
+  requests in the same block: no new export. **Applied by the coordinator:** the export's body in
+  `render-wasm/src/lib.rs` (the planner kept on `Instance`), the old stub in `render-plan/src/lib.rs` removed.
+  **Not built, owned by no task:** `FrameInputs` has no clear colour, sky fog, `sceneView` or `overlay`, so clear,
+  backdrop and post rows use zero settings; nothing sets `planViews`; `dr_scale` is 1 and `jitter` 0 until the
+  dynamic-resolution controller moves. **For revision 7:** a layer-mask or owner column on the view row and
+  `view_flags::SCENE_POST` (today the host finds both through `key_hash`).
+- **B15** (handle supply; Sonnet; about 1.5 against 2). `Handles.reserve` over `scene_reserve`, kept as the floor
+  of later frames; 20,000 drawables allocated in one frame with no refusal and no memory growth after the reserve.
+  **Not built:** no loader calls it, because `world.render` has no way to the host. Proposed:
+  `RenderSurface.reserveObjects?({ drawables, meshes, submeshes, materials })`, called from `SceneLoader`
+  (`instantiateFile`, `instantiatePrefab`), `partition/cellLoader.ts` and `models.ts` `loadModel`. A task for
+  wave 3 (with B2). `scene_reserve` does not grow the change log: reserve before the frame that creates.
+- **A3** (the host's services on Babylon; Opus; about 5 against 6). `babylon/host{Drawables,Meshes,Materials,
+  Textures,Passes,Lighting,Layers,Handles,Builtins}.ts`, `builtinFacade.ts` and eight `builtin*.ts` makers;
+  `makeBuiltin("terrain")` throws naming A6. **Applied after the merge:** A11's registry is the host's `slots`;
+  A9's follow-up (the interface's canvas texture source is a `SurfaceHandle`, the guard's exception list is empty).
+  **Needed from A2 or the coordinator:** `asBabylonFeature` returns `babylonBuiltinOf(feature)` first; `babylonDrawn`
+  and the casters resolve ids through `host.drawables.mesh(id)`; whoever builds a feature awaits `loadBuiltin(key)`
+  (suggested `RenderFeatureRegistration.builtins`); someone calls `BabylonRenderHost.dispose()`; seven imports in
+  `featureHost.ts` are unused now. **Type changes asked of `render/feature`:** `LightDesc.cloudShadow` placement,
+  `ScreenLayer` uv rectangle and opacity, `TextureDesc.surface`, `PassHost.free`, the skinning augmentation in
+  `host.ts`. **Limits:** declared passes draw nothing on Babylon; graph materials ignore `setValue`/`setTexture`;
+  3D, array and cube textures, KTX2 and HDR uploads are untested (NullEngine cannot make them).
+- **B20** (texture import slots; Opus; about 2.5 against 3). `render-wgpu/src/slots.rs` sized from
+  `Capacities.import_slots`, stale ids refused; `seam_texture_release` drops the cascade pass's cached bind groups
+  and views; `ImportSlots.ts` hands out slots keyed by the texture object and releases one no row named for a
+  frame; `coreCascades.ts` has no fixed slots. 10,000 textures through a window of 40: capacity 64 after the first
+  frame. **For B2:** write slots into `alpha_slot` directly (today `coreCascades` translates texture ids).
+  **Fixed at the merge:** `seam.rs` destructured `Instance` whole, and B16's glue added a field: it ignores the
+  rest now.
+- **B11** (results and frame stats; Sonnet; about 3 against 4). `Results` walks **all eight result kinds**
+  (`rings.ts` lists five, so `acknowledge` would have stopped at the first readback or device record), decodes the
+  four revision-6 records, reads the whole `Diagnostics`, and `frameStats` fills what the core answers. **Missing,
+  for revision 7:** `shadersMade` (no count of shader modules), `internalWidth/Height` and `scale` (in the view
+  table, not in the plan's counts), `outputWidth/Height` (held nowhere in the core); the lanes of `Counters.values`
+  are named only in `counterLanes.ts`; the wire header has no length, so an unknown kind stops the read; pass names
+  are ids with no name table. **Not wired, owned by no task:** nothing calls `host.frameStats` (it must run only
+  for frames the core drew: it assigns, not adds); `rings.ts` should list the four new kinds so `ResultsRing.ts`
+  can go. **Found:** `createFrameStats()`'s object is in dictionary mode (three accessors), so every number stored
+  into it boxes: `writeFrameStats` does allocate. A task for wave 3.
+- **Checked by the coordinator after these six:** `cargo test --workspace` **272 pass**; wasm rebuilt and committed
+  (`fb8609dc2`; **389,354 bytes raw, 127,475 brotli**); the built module's tests 37 of 37; `tsc` clean; the host,
+  feed and guard tests 20 files, 165 pass; A3's and A11's tests 9 files, 67 pass. `hostSurface.test.ts` now lists
+  only B2's writer methods as unbuilt.
+- **Launched:** B17 (Opus) from `53101cd20`. **Running:** A2, B5, B9, B17. **Held:** A4, until A2.
+
 ## Lessons
 
 - **A new export is a single-writer edit.** Every wasm export is listed in `render-abi/src/exports.rs`, and the built
@@ -242,3 +302,8 @@ rules, the checks, the report). Local `master` is at `39b1112c4` (SM1).
   after A2), even when its own tests pass.
 - **A layout task finds what no task owns** (the scene holding its new tables). Ask every lead for "what no task
   owns" in its report.
+- **A struct the glue grows breaks whoever destructures it whole.** Glue code matches `Instance { core, device, .. }`.
+- **"Throws until task X" lists are a hotspot:** `hostSurface.test.ts` was edited at five merges. Each task's brief
+  should say the coordinator removes its lines, and the test should fail by naming the task (it does).
+- **Sonnet carried B11 and B15 well** (a bounded file, a written layout, tests against laid-out bytes): 4.5 human-days
+  for 6 planned, and B11 found a real defect in the ring reader.
