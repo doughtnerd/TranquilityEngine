@@ -166,6 +166,19 @@ self-reports of two tasks with no integration yet: the R factor stays 1.3 until 
   estimates, against the plan's allowance of coordinator hours. The plan's totals are unchanged (the seams are part
   of the tasks they unblock), but SM4's gate should plan its contract work as tasks with their own rows.
 
+## Wave 2 (2026-12-25)
+
+Base `79c020e38`. The briefs share [one page](2026-12-render-core-stages-wave2.md) (set-up, what the seams left, the
+rules, the checks, the report). Local `master` is at `39b1112c4` (SM1).
+
+- **Launched first, eight at once (four building Rust):** A2 (Opus), A3 (Opus), A11 (Opus), A4 (Sonnet); B20, B6a,
+  B16, B4 (Opus).
+- **Waiting for a free place:** B5, B9, B17 (Opus), A9, B11, B15 (Sonnet).
+- **`featureHost.ts` has two writers this wave, by region:** A3 the class `BabylonRenderHost`, A2 everything after
+  it. A11 owns nothing in it: the lines that connect `slots.register` come in its report.
+- **A4 can outrun A3:** where a plugin needs a service that still throws, it moves the feature against the declared
+  interface, tests it with a fake host, and names the one line that makes it live; the coordinator flips it after A3.
+
 ## Lessons
 
 - **A new export is a single-writer edit.** Every wasm export is listed in `render-abi/src/exports.rs`, and the built
