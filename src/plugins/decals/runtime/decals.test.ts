@@ -9,11 +9,17 @@ import { drawPlace, sortingOrder } from "../../../engine/render/sortOrder";
 import { Decal2D, DecalProjector } from "./components";
 import { DecalRenderer } from "./decalRenderer";
 import { Decals } from "./Decals";
-import type { WarmCustom } from "../../../engine/render/babylon/warmUp";
-import type { DrawnNode, DrawnShape } from "../../../engine/render/babylon/feature";
+import type { BackendWarmItem, DrawnNode, DrawnShape } from "../../../engine/render/feature";
 import { _registeredRenderFeatures } from "../../../engine/render/renderFeatures";
 
 type FakeDecalBatch = DecalBatch & { look: DecalLook; count: number; matrices: Float32Array; colors: Float32Array; uvs: Float32Array; angles: Float32Array; edges: Float32Array | undefined; order: number; disposed: boolean };
+
+/** What a custom warm item builds, as the backend's warmer reads it. */
+interface WarmParts {
+  meshes: unknown[];
+  ready(): boolean;
+  dispose(): void;
+}
 
 /** Fake hosts; `view` is the view camera distance fades are measured from (none by default). */
 function fakeHosts(view: () => Camera | null = () => null) {
@@ -470,7 +476,7 @@ describe("warming decals (ADR 0698, ADR 0785 §6)", () => {
     });
     expect(items).toHaveLength(3); // two projectors of one look: one item
     expect(boxes).toHaveLength(0); // built when the warmer takes them
-    const parts = items.map((w) => (w as WarmCustom).build(null as never, { x: 1, y: 2, z: 3 } as never, null as never)!);
+    const parts = items.map((w) => (w as BackendWarmItem).build(null as never, { x: 1, y: 2, z: 3 } as never, null as never) as WarmParts);
     expect(boxes.map((b) => b.look)).toEqual([
       { material: "", texture: "poster.png", blend: "alpha", affects: { albedo: true, normal: true, mask: true }, normalBlend: 1, normalMap: "", maskMap: "", roughness: 1, metallic: 0 },
       { material: "fx/glow.shadergraph.json", texture: "", blend: "additive" },

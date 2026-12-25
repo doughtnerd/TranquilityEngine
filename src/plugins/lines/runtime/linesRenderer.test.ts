@@ -4,7 +4,7 @@ import { Assets, Color, Engine, GameObject, SceneManager, Vector3 } from "../../
 import type { DynamicGeometry, DynamicMesh, DynamicMeshHost } from "../../../engine/render/dynamicMeshes";
 import { memoryQuadHost } from "../../../engine/tests/memoryQuadHost";
 import { LineRenderer } from "./LineRenderer";
-import { PICK_ORDER, type DrawnNode, type DrawnShape } from "../../../engine/render/babylon/feature";
+import { PICK_ORDER, type DrawnNode, type DrawnShape } from "../../../engine/render/feature";
 import { LinesRenderer } from "./linesRenderer";
 import { drawPlace, sortingOrder } from "../../../engine/render/sortOrder";
 
