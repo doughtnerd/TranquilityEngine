@@ -30,7 +30,7 @@ only and `seam_encode_us_last_frame` is gone (R63); `group_failures_total` becom
 (R60). §10.4: the GPU gate in `architecture.md` §11's words (R64). §10.6: one visibility answer tested by its source
 (R61), the encode-time partial case and a lost device through `GPUDevice.destroy()` (R62), hand-overs (R63), the
 mirrored batch, the depth bias and the redraw frame between d1 and d2 (R68, R67). §10.7: W4′'s early pacing check
-(R66). §11: the calibration R 1.3, M 1.75, I 2.5 (band 2.0 to 3.5), nothing called measured, the proof's parts adding
+(R66). §11: the calibration R 1.3, M 1.75, I 2.5 (band 2.0 to 3.75, R69), nothing called measured, the proof's parts adding
 to 89 days, and the class changes of RR-A6 (R65); every calibrated figure, the people-and-weeks lines and the
 dependency chain recomputed with the raw days kept beside them. §11.5: C1 and C2 (CR-E6, the host's failure count),
 C9 and C30 class I, C17 keeps Babylon's cache path (R67), C28 on the chain before C7b (R68), C29's ladder and its bias
@@ -1235,7 +1235,7 @@ on:
 | Class | What it is | Factor | Basis |
 |---|---|---:|---|
 | **R** | core-side or TypeScript-side work proven against an oracle, a layout test or an image test, which does not meet Babylon's frame at a seam | **1.3** *(second pass, R65; was 1.2)* | my per-chain estimates of the proof's R-type work (§11.2): the foundations 12 against 10, P3 9 against 4, P4a to P4c 12 against 11, P8 6 against 5: 39 against 30, **1.3** (est.). The build log's passage is headed "Human-day equivalents (estimates)", and its "about 12 against 10" includes P7a, the Babylon patch, which is I-type work, so my first pass was wrong to call 1.2 measured |
-| **I** | work that meets Babylon's frame: a feed, a seam or group, a pass drawn beside Babylon's leftovers, a slot boundary, a cut-over | **2.5** (band 2.0 to 3.5) *(second pass, R65; was 2.0, band 1.5 to 3)* | P5 (4 days planned) needed P5b to P5h after it, and P7b (5 days) needed P7b part 2 and P7d to P7h; I judge those chains at about 15 and 17 human-days (est.), readings of 3.75 and 3.4, together 32 against 9, **3.6**. The central 2.5 assumes the next seam work learns from what P5 and P7b found, which is reasonable and unshown. The band's upper end (3.5) holds P7b's reading (3.4) but not P5's (3.75) nor the pooled 3.6; I note that in `contracts-revision-engineer.md`, "Second pass", and apply R65's band as ruled |
+| **I** | work that meets Babylon's frame: a feed, a seam or group, a pass drawn beside Babylon's leftovers, a slot boundary, a cut-over | **2.5** (band 2.0 to 3.75, R69) *(second pass, R65; was 2.0, band 1.5 to 3)* | P5 (4 days planned) needed P5b to P5h after it, and P7b (5 days) needed P7b part 2 and P7d to P7h; I judge those chains at about 15 and 17 human-days (est.), readings of 3.75 and 3.4, together 32 against 9, **3.6**. The central 2.5 assumes the next seam work learns from what P5 and P7b found, which is reasonable and unshown. The band's upper end (3.5) holds P7b's reading (3.4) but not P5's (3.75) nor the pooled 3.6; I note that in `contracts-revision-engineer.md`, "Second pass", and apply R65's band as ruled |
 | **M** | measurement, harness and gate runs | **1.75** *(second pass, R65; was 1.5)* | P6 7 against 4, P7c 4 against 2, the report 3 against 2: 14 against 8, **1.75** (est.); check 1 took six readings of record (`proof.md` §2) |
 
 Over the proof as a whole I estimate about **89** human-days against 47 planned (**about 1.9**; est., from the log's
@@ -1603,7 +1603,7 @@ The table above is the first plan's. **A note on its sum:** the coordinator's br
 the table's own rows add to 128.1 (9.4 + 10.6 + 15.4 + 14.2 + 62.5 + 16.0), which is the figure used here.
 
 *(Revised 2026-12, ADR 0831; second pass, R65.)* Every calibrated figure below is an estimate on estimates: R × 1.3,
-I × 2.5 (band 2.0 to 3.5), M × 1.75, over the raw days, which are kept so that a reader can apply other factors. The
+I × 2.5 (band 2.0 to 3.75, R69), M × 1.75, over the raw days, which are kept so that a reader can apply other factors. The
 first pass's figures (R 1.2, I 2.0 with 1.5 to 3, M 1.5) stand beside them.
 
 | Part | First plan, pw | Raw pw now (R / I / M) | Arithmetic (pw) | Calibrated pw now (band) | First pass: raw, calibrated | What changed |
@@ -1616,12 +1616,12 @@ first pass's figures (R 1.2, I 2.0 with 1.5 to 3, M 1.5) stand beside them.
 | (d) d1 to d4 | 62.5 | 72.7 (51.3 / 18.8 / 2.6) | 66.69 + 47.0 + 4.55 | **118.2** (108.8 to 137.0) | 72.2, 102.2 | groups: 5.2 moved to (c), E1 and VSM raster in, 10.9 new (§11.6.1); D23 +0.3, D30 0.2 |
 | (w) worker build | option 5.6, pacing 1.5 to 2 | 6.8 (2.0 / 3.0 / 1.8) | 2.6 + 7.5 + 3.15 | **13.3** (11.8 to 16.3) | 6.2, 10.2 | in scope (ADR 0831); part in (b); W10 |
 | (e) less E1 | 16.0 | 13.0 (11.0 / 2.0 / 0) | 14.3 + 5.0 | **19.3** (18.3 to 21.3) | 13.0, 17.2 | E1 to d1 |
-| **Remaining** | **118.7** (128.1 less the proof) | **145.7** (99.5 / 35.6 / 10.6) | 129.35 + 89.0 + 18.55 | **236.9** (219.1 to 272.5) | **144.4, 204.5** (187 to 240) | |
+| **Remaining** | **118.7** (128.1 less the proof) | **145.7** (99.5 / 35.6 / 10.6) | 129.35 + 89.0 + 18.55 | **236.9** (219.1 to 281.4) | **144.4, 204.5** (187 to 240) | |
 | Reserve, named (below) | 21 | | | 28 | 28 | |
 | **Remaining with reserve** | **about 140** | | | **about 265** | about 232 | |
 
 How the bands are formed: the R and M parts are the same at both ends; the I part is taken at 2.0 and at 3.5. Over the
-whole remainder: 129.35 + 35.6 × 2.0 + 18.55 = 219.1 and 129.35 + 35.6 × 3.5 + 18.55 = 272.5. Raw, the second pass adds
+whole remainder: 129.35 + 35.6 × 2.0 + 18.55 = 219.1 and 129.35 + 35.6 × 3.75 + 18.55 = 281.4 (the band's top is the proof's higher I reading, R69). Raw, the second pass adds
 1.3 pw (C29 +0.2, D23 +0.3, D30 +0.2, W10 +0.6). On the first plan's basis (the proof's 9.4 as planned), the whole is
 **155.1 pw raw against 128.1**, or against about 136 with the worker and pacing that ADR 0828 put in scope. The overall
 calibration factor on what remains is **1.63** (236.9 / 145.7; first pass 1.42).
@@ -1656,7 +1656,7 @@ M 1.75, people enough that nothing waits for a person; est.; each link shows raw
   3 × 1.75 = 20.5 days, 4.1 weeks) beside it.
 
 **Sum 6.9 + 6.3 + 7.1 + 8.4 + 6.05 + 6.05 + 6.05 + 11.5 = about 58.3 weeks, plus about 2 weeks of owner decisions
-between steps: about 60 weeks** (est.; band with I at 2.0 and 3.5: about 50.5 and 73.9 weeks before the decisions; the
+between steps: about 60 weeks** (est.; band with I at 2.0 and 3.75: about 50.5 and 77.8 weeks before the decisions; the
 first pass: 47.1, about 49; the first plan: 48). The chain is 38 raw days of R, 78 of I and 27 of M, so it is
 dominated by I links and lengthens most with that factor. It holds only if (d)'s R packages are built beside it, which
 takes four to five people during (d).
@@ -1743,14 +1743,14 @@ figure is an estimate.
 | Figure | Old plan (ADR 0828) | First pass (2026-12) | Second pass (now) | Why the second pass differs from the first |
 |---|---:|---:|---:|---|
 | Remaining, raw pw | 118.7 (of 128.1) | 144.4 | **145.7** | +1.3: C29's depth-bias day (R60), D23's redraw-frame tests and D30's measurement at d1's start (R67), W10, the test-frame job that keeps the worker's machinery passing through (d) (R66) |
-| Factors | none (raw) | R 1.2 ("measured"), I 2.0 (1.5 to 3), M 1.5 | **R 1.3, I 2.5 (2.0 to 3.5), M 1.75** | R65: the build log labels its human-day figures estimates, and my own per-chain figures give R 1.3, I 3.6, M 1.75; the first pass's I band (1.5 to 3) held neither of the proof's readings (3.4, 3.75); R65's 2.0 to 3.5 holds the first |
+| Factors | none (raw) | R 1.2 ("measured"), I 2.0 (1.5 to 3), M 1.5 | **R 1.3, I 2.5 (2.0 to 3.75, R69), M 1.75** | R65: the build log labels its human-day figures estimates, and my own per-chain figures give R 1.3, I 3.6, M 1.75; the first pass's I band (1.5 to 3) held neither of the proof's readings (3.4, 3.75); R65's 2.0 to 3.5 holds the first |
 | Class changes | | | B8, B10 to R; B20, C9, C30 to I | R65 (RR-A6): net about zero raw days moved (9 days I→R, 8 R→I) |
-| Remaining, calibrated pw | (118.7) | 204.5 (187 to 240) | **236.9 (219.1 to 272.5)** | +29.7 from the factors on the first pass's raw days (234.3 at R65's factors over the first pass's 144.4 raw pw with the class changes: 99.5 × 1.3 + 35.1 × 2.5 + 9.8 × 1.75), +2.6 from the added rows (C29 0.5, D23 0.75, D30 0.35, W10 1.05) |
+| Remaining, calibrated pw | (118.7) | 204.5 (187 to 240) | **236.9 (219.1 to 281.4)** | +29.7 from the factors on the first pass's raw days (234.3 at R65's factors over the first pass's 144.4 raw pw with the class changes: 99.5 × 1.3 + 35.1 × 2.5 + 9.8 × 1.75), +2.6 from the added rows (C29 0.5, D23 0.75, D30 0.35, W10 1.05) |
 | Reserve, named pw | 21 | 28 | **28** | unchanged; one line reworded to the depth ladder (R60) |
 | With reserve | about 140 | about 232 | **about 265** | |
 | Overall factor | | 1.42 | **1.63** | |
 | Proof, actual (est.) | 9.4 planned | 87 days, 17.4 pw | **89 days, 17.8 pw** | R65: the parts add to 89 |
-| Dependency chain, weeks | about 48 | 47.1 + 2 = about 49 | **58.3 + 2 = about 60** (50.5 to 73.9 before decisions) | the I links at 2.5 (B7, C17/C7a, C20, C7b, C30, D23, D14/D17a/D24, D25, D28, D29, E5), C28 at the head of c2 (R68), C30 on the chain after C7b now that it is I and asserts the source (R61), D30 at d1's start (R67); C29 beside C7b, before its last step (R60) |
+| Dependency chain, weeks | about 48 | 47.1 + 2 = about 49 | **58.3 + 2 = about 60** (50.5 to 77.8 before decisions) | the I links at 2.5 (B7, C17/C7a, C20, C7b, C30, D23, D14/D17a/D24, D25, D28, D29, E5), C28 at the head of c2 (R68), C30 on the chain after C7b now that it is I and asserts the source (R61), D30 at d1's start (R67); C29 beside C7b, before its last step (R60) |
 | Three people, weeks | 2.7 to 3.1 people for 11 months | 68 (77 with reserve) | **79 (88 with reserve)** | the factors |
 | Four people, weeks | | 52 to 55 | **about 59 (66)** | four now reach the chain |
 | Worker's gain from building beside (d) | | 6.8 weeks | **1.6 to 6.8 by staffing** (R66; 2.0 to 8.6 at R65's factors, est.) | built from c2, not c1 (W1 needs C6); W3 after E1; the gain depends on who is free after d4 |
