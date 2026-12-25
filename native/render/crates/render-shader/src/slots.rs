@@ -35,16 +35,32 @@ pub struct Slot {
 }
 
 const fn vertex(name: &'static str) -> Slot {
-    Slot { name, stage: SlotStage::Vertex, half: SlotHalf::Vertex }
+    Slot {
+        name,
+        stage: SlotStage::Vertex,
+        half: SlotHalf::Vertex,
+    }
 }
 const fn surface(name: &'static str) -> Slot {
-    Slot { name, stage: SlotStage::Fragment, half: SlotHalf::Surface }
+    Slot {
+        name,
+        stage: SlotStage::Fragment,
+        half: SlotHalf::Surface,
+    }
 }
 const fn lighting(name: &'static str) -> Slot {
-    Slot { name, stage: SlotStage::Fragment, half: SlotHalf::Lighting }
+    Slot {
+        name,
+        stage: SlotStage::Fragment,
+        half: SlotHalf::Lighting,
+    }
 }
 const fn output(name: &'static str) -> Slot {
-    Slot { name, stage: SlotStage::Fragment, half: SlotHalf::Output }
+    Slot {
+        name,
+        stage: SlotStage::Fragment,
+        half: SlotHalf::Output,
+    }
 }
 
 /// Every slot, in the order of `SLOTS` in `slots.ts`.

@@ -97,8 +97,12 @@ impl Includes for NoIncludes {
 pub fn is_module_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 255
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/'))
-        && name.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/'))
+        && name
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
 /// A stretch of output lines that come, in order, from consecutive lines of one module.
@@ -158,10 +162,16 @@ impl Composed {
 
     /// Where output line `out_line` (1-based, as naga and Tint count) came from.
     pub fn source_line(&self, out_line: u32) -> Option<SourceLine<'_>> {
-        let index = self.runs.partition_point(|run| run.out_first <= out_line).checked_sub(1)?;
+        let index = self
+            .runs
+            .partition_point(|run| run.out_first <= out_line)
+            .checked_sub(1)?;
         let run = &self.runs[index];
         let offset = out_line - run.out_first;
-        (offset < run.count).then(|| SourceLine { module: &self.modules[run.module as usize], line: run.src_first + offset })
+        (offset < run.count).then(|| SourceLine {
+            module: &self.modules[run.module as usize],
+            line: run.src_first + offset,
+        })
     }
 }
 
@@ -194,7 +204,12 @@ pub enum ComposeErrorKind {
     /// A conditional opened on this line has no `#endif` in its file.
     Unterminated,
     /// A name defined again with another value. `earlier_at` is where it was first defined (`None`: by the variant).
-    Redefined { name: String, value: i64, earlier: i64, earlier_at: Option<(String, u32)> },
+    Redefined {
+        name: String,
+        value: i64,
+        earlier: i64,
+        earlier_at: Option<(String, u32)>,
+    },
     /// A define whose value is not an integer.
     NotInteger(String),
     /// A variant define whose name is not a name.
@@ -224,25 +239,45 @@ impl fmt::Display for ComposeError {
                 }
                 Ok(())
             }
-            ComposeErrorKind::IncludeTooDeep => write!(f, "includes nest deeper than {INCLUDE_DEPTH}"),
+            ComposeErrorKind::IncludeTooDeep => {
+                write!(f, "includes nest deeper than {INCLUDE_DEPTH}")
+            }
             ComposeErrorKind::UnknownDirective(word) => write!(f, "`#{word}` is not a directive"),
             ComposeErrorKind::Malformed(what) => write!(f, "{what}"),
-            ComposeErrorKind::Condition(ExprError::Syntax(why)) => write!(f, "in the condition: {why}"),
-            ComposeErrorKind::Condition(ExprError::Undefined(name)) => {
-                write!(f, "`{name}` is not defined (test it with `defined({name})` first)")
+            ComposeErrorKind::Condition(ExprError::Syntax(why)) => {
+                write!(f, "in the condition: {why}")
             }
-            ComposeErrorKind::Unpaired(directive) => write!(f, "`#{directive}` has no open conditional to belong to"),
-            ComposeErrorKind::Unterminated => write!(f, "this conditional has no `#endif` in its file"),
-            ComposeErrorKind::Redefined { name, value, earlier, earlier_at } => {
+            ComposeErrorKind::Condition(ExprError::Undefined(name)) => {
+                write!(
+                    f,
+                    "`{name}` is not defined (test it with `defined({name})` first)"
+                )
+            }
+            ComposeErrorKind::Unpaired(directive) => {
+                write!(f, "`#{directive}` has no open conditional to belong to")
+            }
+            ComposeErrorKind::Unterminated => {
+                write!(f, "this conditional has no `#endif` in its file")
+            }
+            ComposeErrorKind::Redefined {
+                name,
+                value,
+                earlier,
+                earlier_at,
+            } => {
                 write!(f, "`{name}` is defined again as {value}, but was {earlier}")?;
                 match earlier_at {
                     Some((module, line)) => write!(f, " (defined at {module}:{line})"),
                     None => write!(f, " (a define of the variant)"),
                 }
             }
-            ComposeErrorKind::NotInteger(name) => write!(f, "the value of `{name}` is not an integer"),
+            ComposeErrorKind::NotInteger(name) => {
+                write!(f, "the value of `{name}` is not an integer")
+            }
             ComposeErrorKind::BadDefineName(name) => write!(f, "`{name}` is not a define name"),
-            ComposeErrorKind::UnknownSlot(name) => write!(f, "`{name}` is not a slot of the slot table (slots.ts)"),
+            ComposeErrorKind::UnknownSlot(name) => {
+                write!(f, "`{name}` is not a slot of the slot table (slots.ts)")
+            }
             ComposeErrorKind::Wgsl(fault) => write!(f, "{fault}"),
         }
     }
@@ -250,7 +285,12 @@ impl fmt::Display for ComposeError {
 
 /// Composes the module `root_name`, whose text is `root_text`, for the variant `defines`, finding what it includes
 /// in `includes`.
-pub fn compose(root_name: &str, root_text: &str, defines: &[Define<'_>], includes: &dyn Includes) -> Result<Composed, ComposeError> {
+pub fn compose<I: Includes + ?Sized>(
+    root_name: &str,
+    root_text: &str,
+    defines: &[Define<'_>],
+    includes: &I,
+) -> Result<Composed, ComposeError> {
     let mut composer = Composer {
         includes,
         text: String::new(),
@@ -263,27 +303,36 @@ pub fn compose(root_name: &str, root_text: &str, defines: &[Define<'_>], include
     composer.modules.push(root_name.to_owned());
     for define in defines {
         if !is_define_name(define.name) {
-            return Err(composer.error(0, 0, ComposeErrorKind::BadDefineName(define.name.to_owned())));
+            return Err(composer.error(
+                0,
+                0,
+                ComposeErrorKind::BadDefineName(define.name.to_owned()),
+            ));
         }
         composer.define(define.name, define.value, None, 0, 0)?;
     }
     composer.stack.push(0);
     composer.module(0, root_text)?;
     if let Err(fault) = check(&composer.text) {
-        let (module, line) = match composer.source_of(fault.line) {
-            Some(at) => at,
-            None => (0, 0),
-        };
+        let (module, line) = composer.source_of(fault.line).unwrap_or_default();
         return Err(composer.error(module, line, ComposeErrorKind::Wgsl(fault.kind)));
     }
     let hash = fnv1a64(composer.text.as_bytes());
-    Ok(Composed { text: composer.text, hash, modules: composer.modules, runs: composer.runs })
+    Ok(Composed {
+        text: composer.text,
+        hash,
+        modules: composer.modules,
+        runs: composer.runs,
+    })
 }
 
 /// Whether `name` is a define name: a letter or `_`, then letters, digits and `_`.
 fn is_define_name(name: &str) -> bool {
     let mut bytes = name.bytes();
-    bytes.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_') && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// A define in the composition's table.
@@ -308,8 +357,8 @@ struct Conditional {
     line: u32,
 }
 
-struct Composer<'i> {
-    includes: &'i dyn Includes,
+struct Composer<'i, I: Includes + ?Sized> {
+    includes: &'i I,
     text: String,
     out_lines: u32,
     modules: Vec<String>,
@@ -319,35 +368,61 @@ struct Composer<'i> {
     stack: Vec<u32>,
 }
 
-impl Values for Composer<'_> {
+impl<I: Includes + ?Sized> Values for Composer<'_, I> {
     fn value(&self, name: &str) -> Option<i64> {
-        self.defines.iter().find(|e| e.name == name).map(|e| e.value)
+        self.defines
+            .iter()
+            .find(|e| e.name == name)
+            .map(|e| e.value)
     }
 }
 
-impl Composer<'_> {
+impl<I: Includes + ?Sized> Composer<'_, I> {
     fn error(&self, module: u32, line: u32, kind: ComposeErrorKind) -> ComposeError {
-        ComposeError { module: self.modules[module as usize].clone(), line, kind }
+        ComposeError {
+            module: self.modules[module as usize].clone(),
+            line,
+            kind,
+        }
     }
 
     /// The module and line output line `out_line` came from.
     fn source_of(&self, out_line: u32) -> Option<(u32, u32)> {
-        let index = self.runs.partition_point(|run| run.out_first <= out_line).checked_sub(1)?;
+        let index = self
+            .runs
+            .partition_point(|run| run.out_first <= out_line)
+            .checked_sub(1)?;
         let run = &self.runs[index];
         let offset = out_line - run.out_first;
         (offset < run.count).then_some((run.module, run.src_first + offset))
     }
 
-    fn define(&mut self, name: &str, value: i64, at: Option<(u32, u32)>, module: u32, line: u32) -> Result<(), ComposeError> {
+    fn define(
+        &mut self,
+        name: &str,
+        value: i64,
+        at: Option<(u32, u32)>,
+        module: u32,
+        line: u32,
+    ) -> Result<(), ComposeError> {
         if let Some(entry) = self.defines.iter().find(|e| e.name == name) {
             if entry.value == value {
                 return Ok(());
             }
             let earlier_at = entry.at.map(|(m, l)| (self.modules[m as usize].clone(), l));
-            let kind = ComposeErrorKind::Redefined { name: name.to_owned(), value, earlier: entry.value, earlier_at };
+            let kind = ComposeErrorKind::Redefined {
+                name: name.to_owned(),
+                value,
+                earlier: entry.value,
+                earlier_at,
+            };
             return Err(self.error(module, line, kind));
         }
-        self.defines.push(Entry { name: name.to_owned(), value, at });
+        self.defines.push(Entry {
+            name: name.to_owned(),
+            value,
+            at,
+        });
         Ok(())
     }
 
@@ -362,7 +437,12 @@ impl Composer<'_> {
                 return;
             }
         }
-        self.runs.push(LineRun { out_first: self.out_lines, module, src_first: line_number, count: 1 });
+        self.runs.push(LineRun {
+            out_first: self.out_lines,
+            module,
+            src_first: line_number,
+            count: 1,
+        });
     }
 
     /// Reads the module `module` (on top of the stack), whose text is `text`.
@@ -379,7 +459,7 @@ impl Composer<'_> {
         if !text.is_empty() {
             for (index, line) in body.split('\n').enumerate() {
                 let number = index as u32 + 1;
-                let taking = open.last().map_or(true, |c| c.taking);
+                let taking = open.last().is_none_or(|c| c.taking);
                 let trimmed = line.trim_start_matches([' ', '\t']);
                 if let Some(directive) = trimmed.strip_prefix('#') {
                     self.directive(module, number, directive, taking, &mut open)?;
@@ -392,7 +472,9 @@ impl Composer<'_> {
             }
         }
         match open.last() {
-            Some(conditional) => Err(self.error(module, conditional.line, ComposeErrorKind::Unterminated)),
+            Some(conditional) => {
+                Err(self.error(module, conditional.line, ComposeErrorKind::Unterminated))
+            }
             None => Ok(()),
         }
     }
@@ -404,7 +486,11 @@ impl Composer<'_> {
         }
         let name = rest.trim();
         if name.is_empty() {
-            return Err(self.error(module, line, ComposeErrorKind::Malformed("`//@slot` takes a slot name")));
+            return Err(self.error(
+                module,
+                line,
+                ComposeErrorKind::Malformed("`//@slot` takes a slot name"),
+            ));
         }
         match slot(name) {
             Some(_) => Ok(()),
@@ -412,29 +498,57 @@ impl Composer<'_> {
         }
     }
 
-    fn directive(&mut self, module: u32, line: u32, directive: &str, taking: bool, open: &mut Vec<Conditional>) -> Result<(), ComposeError> {
-        let word_end = directive.bytes().position(|b| !b.is_ascii_alphabetic()).unwrap_or(directive.len());
+    fn directive(
+        &mut self,
+        module: u32,
+        line: u32,
+        directive: &str,
+        taking: bool,
+        open: &mut Vec<Conditional>,
+    ) -> Result<(), ComposeError> {
+        let word_end = directive
+            .bytes()
+            .position(|b| !b.is_ascii_alphabetic())
+            .unwrap_or(directive.len());
         let (word, rest) = directive.split_at(word_end);
         if !rest.is_empty() && !rest.starts_with([' ', '\t']) && !rest.starts_with("//") {
-            return Err(self.error(module, line, ComposeErrorKind::UnknownDirective(directive.trim_end().to_owned())));
+            return Err(self.error(
+                module,
+                line,
+                ComposeErrorKind::UnknownDirective(directive.trim_end().to_owned()),
+            ));
         }
         let argument = match rest.find("//") {
             Some(comment) => &rest[..comment],
             None => rest,
         }
         .trim();
-        let malformed = |this: &Self, what: &'static str| Err(this.error(module, line, ComposeErrorKind::Malformed(what)));
+        let malformed = |this: &Self, what: &'static str| {
+            Err(this.error(module, line, ComposeErrorKind::Malformed(what)))
+        };
         match word {
             "ifdef" | "ifndef" => {
                 if !is_define_name(argument) {
                     return malformed(self, "`#ifdef` and `#ifndef` take one define name");
                 }
                 let holds = self.value(argument).is_some() == (word == "ifdef");
-                open.push(Conditional { outer: taking, taking: taking && holds, taken: holds, after_else: false, line });
+                open.push(Conditional {
+                    outer: taking,
+                    taking: taking && holds,
+                    taken: holds,
+                    after_else: false,
+                    line,
+                });
             }
             "if" => {
                 let holds = taking && self.condition(module, line, argument)?;
-                open.push(Conditional { outer: taking, taking: holds, taken: holds, after_else: false, line });
+                open.push(Conditional {
+                    outer: taking,
+                    taking: holds,
+                    taken: holds,
+                    after_else: false,
+                    line,
+                });
             }
             "elif" => {
                 let Some(top) = open.last() else {
@@ -475,20 +589,30 @@ impl Composer<'_> {
                     None => (argument, ""),
                 };
                 if !is_define_name(name) {
-                    return malformed(self, "`#define` takes a define name and an optional integer");
+                    return malformed(
+                        self,
+                        "`#define` takes a define name and an optional integer",
+                    );
                 }
                 let value = if value.is_empty() {
                     1
                 } else {
                     match parse_integer(value) {
                         Some(value) => value,
-                        None => return Err(self.error(module, line, ComposeErrorKind::NotInteger(name.to_owned()))),
+                        None => {
+                            return Err(self.error(
+                                module,
+                                line,
+                                ComposeErrorKind::NotInteger(name.to_owned()),
+                            ))
+                        }
                     }
                 };
                 self.define(name, value, Some((module, line)), module, line)?;
             }
             "include" if taking => {
-                let Some(name) = argument.strip_prefix('<').and_then(|a| a.strip_suffix('>')) else {
+                let Some(name) = argument.strip_prefix('<').and_then(|a| a.strip_suffix('>'))
+                else {
                     return malformed(self, "`#include` takes a module name in angle brackets: `#include <common/view>`");
                 };
                 if !is_module_name(name) {
@@ -498,7 +622,13 @@ impl Composer<'_> {
             }
             // In a branch not taken: read only to pair conditionals.
             "define" | "include" => {}
-            _ => return Err(self.error(module, line, ComposeErrorKind::UnknownDirective(word.to_owned()))),
+            _ => {
+                return Err(self.error(
+                    module,
+                    line,
+                    ComposeErrorKind::UnknownDirective(word.to_owned()),
+                ))
+            }
         }
         Ok(())
     }
@@ -508,8 +638,15 @@ impl Composer<'_> {
     }
 
     fn include(&mut self, module: u32, line: u32, name: &str) -> Result<(), ComposeError> {
-        if let Some(from) = self.stack.iter().position(|&m| self.modules[m as usize] == name) {
-            let mut chain: Vec<String> = self.stack[from..].iter().map(|&m| self.modules[m as usize].clone()).collect();
+        if let Some(from) = self
+            .stack
+            .iter()
+            .position(|&m| self.modules[m as usize] == name)
+        {
+            let mut chain: Vec<String> = self.stack[from..]
+                .iter()
+                .map(|&m| self.modules[m as usize].clone())
+                .collect();
             chain.push(name.to_owned());
             return Err(self.error(module, line, ComposeErrorKind::IncludeCycle(chain)));
         }
@@ -521,7 +658,11 @@ impl Composer<'_> {
         }
         let includes = self.includes;
         let Some(text) = includes.source(name) else {
-            return Err(self.error(module, line, ComposeErrorKind::MissingInclude(name.to_owned())));
+            return Err(self.error(
+                module,
+                line,
+                ComposeErrorKind::MissingInclude(name.to_owned()),
+            ));
         };
         let index = self.modules.len() as u32;
         self.modules.push(name.to_owned());

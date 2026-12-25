@@ -25,7 +25,11 @@ pub(crate) trait Values {
 
 /// Evaluates `text` against `values`.
 pub(crate) fn evaluate(text: &str, values: &dyn Values) -> Result<bool, ExprError> {
-    let mut parser = Parser { text: text.as_bytes(), at: 0, values };
+    let mut parser = Parser {
+        text: text.as_bytes(),
+        at: 0,
+        values,
+    };
     let value = parser.or(true)?;
     parser.skip_space();
     if parser.at != parser.text.len() {
@@ -52,7 +56,9 @@ fn name_char(b: u8) -> bool {
 
 impl<'a> Parser<'a> {
     fn skip_space(&mut self) {
-        while self.at < self.text.len() && (self.text[self.at] == b' ' || self.text[self.at] == b'\t') {
+        while self.at < self.text.len()
+            && (self.text[self.at] == b' ' || self.text[self.at] == b'\t')
+        {
             self.at += 1;
         }
     }
@@ -134,7 +140,9 @@ impl<'a> Parser<'a> {
     fn primary(&mut self, eval: bool) -> Result<i64, ExprError> {
         self.skip_space();
         let Some(&first) = self.text.get(self.at) else {
-            return Err(ExprError::Syntax("a value is missing at the end of the condition"));
+            return Err(ExprError::Syntax(
+                "a value is missing at the end of the condition",
+            ));
         };
         if first == b'(' {
             self.at += 1;
@@ -164,9 +172,14 @@ impl<'a> Parser<'a> {
             if !eval {
                 return Ok(0);
             }
-            return self.values.value(name).ok_or_else(|| ExprError::Undefined(name.to_string()));
+            return self
+                .values
+                .value(name)
+                .ok_or_else(|| ExprError::Undefined(name.to_string()));
         }
-        Err(ExprError::Syntax("expected a number, a name, `defined`, `!` or `(`"))
+        Err(ExprError::Syntax(
+            "expected a number, a name, `defined`, `!` or `(`",
+        ))
     }
 
     fn name(&mut self) -> &'a str {
@@ -198,7 +211,10 @@ pub(crate) fn parse_integer(token: &str) -> Option<i64> {
         Some(rest) => (true, rest),
         None => (false, token),
     };
-    let magnitude = if let Some(hex) = digits.strip_prefix("0x").or_else(|| digits.strip_prefix("0X")) {
+    let magnitude = if let Some(hex) = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
         if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
@@ -235,7 +251,10 @@ mod tests {
         assert_eq!(eval("!B"), Ok(true));
         assert_eq!(eval("A && !B"), Ok(true));
         assert_eq!(eval("B || N == 3"), Ok(true));
-        assert_eq!(eval("N >= 3 && N < 4 && N != 2 && N <= 3 && N > 2"), Ok(true));
+        assert_eq!(
+            eval("N >= 3 && N < 4 && N != 2 && N <= 3 && N > 2"),
+            Ok(true)
+        );
         assert_eq!(eval("(A || B) && !(N == 3)"), Ok(false));
         assert_eq!(eval("0x10 == 16 && -1 < 0"), Ok(true));
         // C's precedence: `!A == 0` is `(!A) == 0`.
@@ -253,7 +272,10 @@ mod tests {
     #[test]
     fn an_undefined_name_is_an_error_only_where_its_value_is_needed() {
         assert_eq!(eval("MISSING"), Err(ExprError::Undefined("MISSING".into())));
-        assert_eq!(eval("A && MISSING > 1"), Err(ExprError::Undefined("MISSING".into())));
+        assert_eq!(
+            eval("A && MISSING > 1"),
+            Err(ExprError::Undefined("MISSING".into()))
+        );
         assert_eq!(eval("defined(MISSING) && MISSING > 1"), Ok(false));
         assert_eq!(eval("A || MISSING"), Ok(true));
     }

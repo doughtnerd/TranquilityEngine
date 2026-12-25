@@ -21,7 +21,11 @@ pub enum FaultKind {
     /// A closer with no opener.
     Unopened(char),
     /// A closer that does not match the innermost opener, which opened on `opened_at`.
-    Mismatched { closer: char, opener: char, opened_at: u32 },
+    Mismatched {
+        closer: char,
+        opener: char,
+        opened_at: u32,
+    },
     /// A `#` outside a comment.
     StrayDirective,
 }
@@ -32,10 +36,16 @@ impl core::fmt::Display for FaultKind {
             FaultKind::UnclosedComment => write!(f, "a `/*` comment is not closed"),
             FaultKind::Unclosed(c) => write!(f, "a `{c}` is not closed"),
             FaultKind::Unopened(c) => write!(f, "a `{c}` closes nothing"),
-            FaultKind::Mismatched { closer, opener, opened_at } => {
+            FaultKind::Mismatched {
+                closer,
+                opener,
+                opened_at,
+            } => {
                 write!(f, "a `{closer}` closes the `{opener}` of line {opened_at}")
             }
-            FaultKind::StrayDirective => write!(f, "a `#` that is not a directive on a line of its own"),
+            FaultKind::StrayDirective => {
+                write!(f, "a `#` that is not a directive on a line of its own")
+            }
         }
     }
 }
@@ -67,7 +77,12 @@ pub fn check(text: &str) -> Result<(), Fault> {
                 i += 2;
                 while nesting > 0 {
                     match bytes.get(i) {
-                        None => return Err(Fault { line: start, kind: FaultKind::UnclosedComment }),
+                        None => {
+                            return Err(Fault {
+                                line: start,
+                                kind: FaultKind::UnclosedComment,
+                            })
+                        }
                         Some(b'\n') => line += 1,
                         Some(b'/') if bytes.get(i + 1) == Some(&b'*') => {
                             nesting += 1;
@@ -85,7 +100,10 @@ pub fn check(text: &str) -> Result<(), Fault> {
             }
             b'(' | b'[' | b'{' => {
                 if depth == DEPTH {
-                    return Err(Fault { line, kind: FaultKind::Unclosed(b as char) });
+                    return Err(Fault {
+                        line,
+                        kind: FaultKind::Unclosed(b as char),
+                    });
                 }
                 open[depth] = (b, line);
                 depth += 1;
@@ -97,25 +115,40 @@ pub fn check(text: &str) -> Result<(), Fault> {
                     _ => b'{',
                 };
                 if depth == 0 {
-                    return Err(Fault { line, kind: FaultKind::Unopened(b as char) });
+                    return Err(Fault {
+                        line,
+                        kind: FaultKind::Unopened(b as char),
+                    });
                 }
                 let (top, opened_at) = open[depth - 1];
                 if top != opener {
                     return Err(Fault {
                         line,
-                        kind: FaultKind::Mismatched { closer: b as char, opener: top as char, opened_at },
+                        kind: FaultKind::Mismatched {
+                            closer: b as char,
+                            opener: top as char,
+                            opened_at,
+                        },
                     });
                 }
                 depth -= 1;
             }
-            b'#' => return Err(Fault { line, kind: FaultKind::StrayDirective }),
+            b'#' => {
+                return Err(Fault {
+                    line,
+                    kind: FaultKind::StrayDirective,
+                })
+            }
             _ => {}
         }
         i += 1;
     }
     if depth > 0 {
         let (top, opened_at) = open[depth - 1];
-        return Err(Fault { line: opened_at, kind: FaultKind::Unclosed(top as char) });
+        return Err(Fault {
+            line: opened_at,
+            kind: FaultKind::Unclosed(top as char),
+        });
     }
     Ok(())
 }
@@ -131,13 +164,44 @@ mod tests {
 
     #[test]
     fn faults_name_their_line() {
-        assert_eq!(check("fn main( { }"), Err(Fault { line: 1, kind: FaultKind::Unclosed('(') }));
-        assert_eq!(check("fn f() {\n}\n}"), Err(Fault { line: 3, kind: FaultKind::Unopened('}') }));
+        assert_eq!(
+            check("fn main( { }"),
+            Err(Fault {
+                line: 1,
+                kind: FaultKind::Unclosed('(')
+            })
+        );
+        assert_eq!(
+            check("fn f() {\n}\n}"),
+            Err(Fault {
+                line: 3,
+                kind: FaultKind::Unopened('}')
+            })
+        );
         assert_eq!(
             check("fn f() {\n  let a = (1;\n}"),
-            Err(Fault { line: 3, kind: FaultKind::Mismatched { closer: '}', opener: '(', opened_at: 2 } })
+            Err(Fault {
+                line: 3,
+                kind: FaultKind::Mismatched {
+                    closer: '}',
+                    opener: '(',
+                    opened_at: 2
+                }
+            })
         );
-        assert_eq!(check("a\n/* /* */\n"), Err(Fault { line: 2, kind: FaultKind::UnclosedComment }));
-        assert_eq!(check("a\nlet b = 1; #define X\n"), Err(Fault { line: 2, kind: FaultKind::StrayDirective }));
+        assert_eq!(
+            check("a\n/* /* */\n"),
+            Err(Fault {
+                line: 2,
+                kind: FaultKind::UnclosedComment
+            })
+        );
+        assert_eq!(
+            check("a\nlet b = 1; #define X\n"),
+            Err(Fault {
+                line: 2,
+                kind: FaultKind::StrayDirective
+            })
+        );
     }
 }

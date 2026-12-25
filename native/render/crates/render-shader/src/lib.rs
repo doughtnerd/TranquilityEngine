@@ -28,7 +28,10 @@ pub mod pack;
 pub mod slots;
 mod text;
 
-pub use compose::{compose, is_module_name, ComposeError, ComposeErrorKind, Composed, Define, Includes, LineRun, NoIncludes, SourceLine};
+pub use compose::{
+    compose, is_module_name, ComposeError, ComposeErrorKind, Composed, Define, Includes, LineRun,
+    NoIncludes, SourceLine,
+};
 pub use expr::ExprError;
 pub use pack::{write_pack, Pack, PackError, PackModule, PackWriteError, Stamp, PACK_VERSION};
 pub use slots::slot_table_hash;

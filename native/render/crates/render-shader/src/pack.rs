@@ -27,7 +27,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::compose::{compose, is_module_name, ComposeError, ComposeErrorKind, Composed, Define, Includes};
+use crate::compose::{
+    compose, is_module_name, ComposeError, ComposeErrorKind, Composed, Define, Includes,
+};
 use crate::text::{fnv1a64, normalise};
 
 /// The pack's first eight bytes.
@@ -83,7 +85,10 @@ pub fn write_pack(modules: &[(&str, &str)], stamp: Stamp) -> Result<Vec<u8>, Pac
     if let Some(pair) = sorted.windows(2).find(|pair| pair[0].0 == pair[1].0) {
         return Err(PackWriteError::DuplicateName(pair[0].0.into()));
     }
-    let strings: usize = sorted.iter().map(|(name, text)| name.len() + text.len()).sum();
+    let strings: usize = sorted
+        .iter()
+        .map(|(name, text)| name.len() + text.len())
+        .sum();
     let len = HEADER_LEN + ROW_LEN * sorted.len() + strings;
     if len > u32::MAX as usize {
         return Err(PackWriteError::TooLarge);
@@ -148,13 +153,18 @@ pub enum PackError {
 impl fmt::Display for PackError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            PackError::Truncated { needed, found } => write!(f, "the shader pack is truncated: {found} bytes of {needed}"),
+            PackError::Truncated { needed, found } => {
+                write!(f, "the shader pack is truncated: {found} bytes of {needed}")
+            }
             PackError::TrailingBytes { stated, found } => {
                 write!(f, "the shader pack is {found} bytes but states {stated}")
             }
             PackError::BadMagic => write!(f, "not a shader pack"),
             PackError::Version { found, expected } => {
-                write!(f, "shader pack version {found}; this core reads version {expected}")
+                write!(
+                    f,
+                    "shader pack version {found}; this core reads version {expected}"
+                )
             }
             PackError::AbiVersion { found, expected } => {
                 write!(f, "the shader pack was written for ABI {found:#010x}; this core is {expected:#010x}")
@@ -162,12 +172,25 @@ impl fmt::Display for PackError {
             PackError::SlotTable { found, expected } => {
                 write!(f, "the shader pack's slot table {found:#018x} is not this core's {expected:#018x}")
             }
-            PackError::TableOutOfBounds => write!(f, "the shader pack's module table runs past its end"),
-            PackError::OffsetOutOfBounds { module } => write!(f, "module {module} of the shader pack lies outside it"),
-            PackError::NotUtf8 { module } => write!(f, "module {module} of the shader pack is not UTF-8"),
-            PackError::BadName { module } => write!(f, "module {module} of the shader pack has no valid name"),
-            PackError::NotSorted { module } => write!(f, "module {module} of the shader pack is out of name order"),
-            PackError::TextHash { module } => write!(f, "module {module} of the shader pack does not match its hash"),
+            PackError::TableOutOfBounds => {
+                write!(f, "the shader pack's module table runs past its end")
+            }
+            PackError::OffsetOutOfBounds { module } => {
+                write!(f, "module {module} of the shader pack lies outside it")
+            }
+            PackError::NotUtf8 { module } => {
+                write!(f, "module {module} of the shader pack is not UTF-8")
+            }
+            PackError::BadName { module } => {
+                write!(f, "module {module} of the shader pack has no valid name")
+            }
+            PackError::NotSorted { module } => {
+                write!(f, "module {module} of the shader pack is out of name order")
+            }
+            PackError::TextHash { module } => write!(
+                f,
+                "module {module} of the shader pack does not match its hash"
+            ),
             PackError::BodyHash => write!(f, "the shader pack does not match its hash"),
         }
     }
@@ -208,35 +231,55 @@ impl<'a> Pack<'a> {
             if !PACK_MAGIC.starts_with(&bytes[..bytes.len().min(8)]) {
                 return Err(PackError::BadMagic);
             }
-            return Err(PackError::Truncated { needed: HEADER_LEN, found: bytes.len() });
+            return Err(PackError::Truncated {
+                needed: HEADER_LEN,
+                found: bytes.len(),
+            });
         }
         if bytes[..8] != PACK_MAGIC {
             return Err(PackError::BadMagic);
         }
         let version = u32_at(bytes, 8);
         if version != PACK_VERSION {
-            return Err(PackError::Version { found: version, expected: PACK_VERSION });
+            return Err(PackError::Version {
+                found: version,
+                expected: PACK_VERSION,
+            });
         }
         let stated = u32_at(bytes, 28) as usize;
         if bytes.len() < stated {
-            return Err(PackError::Truncated { needed: stated, found: bytes.len() });
+            return Err(PackError::Truncated {
+                needed: stated,
+                found: bytes.len(),
+            });
         }
         if bytes.len() > stated {
-            return Err(PackError::TrailingBytes { stated, found: bytes.len() });
+            return Err(PackError::TrailingBytes {
+                stated,
+                found: bytes.len(),
+            });
         }
         if fnv1a64(&bytes[HEADER_LEN..]) != u64_at(bytes, 32) {
             return Err(PackError::BodyHash);
         }
         let abi_version = u32_at(bytes, 12);
         if abi_version != expect.abi_version {
-            return Err(PackError::AbiVersion { found: abi_version, expected: expect.abi_version });
+            return Err(PackError::AbiVersion {
+                found: abi_version,
+                expected: expect.abi_version,
+            });
         }
         let slot_table_hash = u64_at(bytes, 16);
         if slot_table_hash != expect.slot_table_hash {
-            return Err(PackError::SlotTable { found: slot_table_hash, expected: expect.slot_table_hash });
+            return Err(PackError::SlotTable {
+                found: slot_table_hash,
+                expected: expect.slot_table_hash,
+            });
         }
         let count = u32_at(bytes, 24);
-        let strings = (count as usize).checked_mul(ROW_LEN).and_then(|t| t.checked_add(HEADER_LEN));
+        let strings = (count as usize)
+            .checked_mul(ROW_LEN)
+            .and_then(|t| t.checked_add(HEADER_LEN));
         let strings = match strings {
             Some(strings) if strings <= bytes.len() => strings,
             _ => return Err(PackError::TableOutOfBounds),
@@ -253,7 +296,8 @@ impl<'a> Pack<'a> {
                     _ => Err(PackError::OffsetOutOfBounds { module }),
                 }
             };
-            let name = core::str::from_utf8(slice(0)?).map_err(|_| PackError::NotUtf8 { module })?;
+            let name =
+                core::str::from_utf8(slice(0)?).map_err(|_| PackError::NotUtf8 { module })?;
             let text = slice(8)?;
             if !is_module_name(name) {
                 return Err(PackError::BadName { module });
@@ -294,7 +338,11 @@ impl<'a> Pack<'a> {
             // Checked by `parse`: in bounds and UTF-8.
             core::str::from_utf8(&self.bytes[start..start + len]).unwrap_or("")
         };
-        Some(PackModule { name: read(0), text: read(8), hash: u64_at(self.bytes, row + 16) })
+        Some(PackModule {
+            name: read(0),
+            text: read(8),
+            hash: u64_at(self.bytes, row + 16),
+        })
     }
 
     /// Every module, in name order.
@@ -321,7 +369,11 @@ impl<'a> Pack<'a> {
     pub fn compose(&self, name: &str, defines: &[Define<'_>]) -> Result<Composed, ComposeError> {
         match self.module(name) {
             Some(module) => compose(name, module.text, defines, self),
-            None => Err(ComposeError { module: name.into(), line: 0, kind: ComposeErrorKind::MissingInclude(name.into()) }),
+            None => Err(ComposeError {
+                module: name.into(),
+                line: 0,
+                kind: ComposeErrorKind::MissingInclude(name.into()),
+            }),
         }
     }
 }
