@@ -41,6 +41,7 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
+import type { SlotContribution } from "../feature/slots";
 
 /** What Babylon's area light keeps to itself and this subclass reads. */
 interface AreaInternals {
@@ -176,14 +177,29 @@ export class MycoAreaShapePlugin extends MycoMaterialPlugin {
     return 0;
   }
 
+  /**
+   * The shape functions and the specular's Fresnel terms. The `areaLighting` statement below isn't here: it reads the area
+   * light's own place, axes and shape (`vLightData`, `vLightWidth`, `vLightHeight`) and Babylon's LTC table, which the
+   * slot's context (`LightCtx`, `AREA`) doesn't give (ADR 0827 §6.3, task D2), so a contribution can't declare it truthfully yet.
+   */
+  override slotContribution(): SlotContribution {
+    return {
+      owner: this.name,
+      slots: [
+        { slot: "fragment.definitions", wgsl: `#ifdef MYCO_AREA_SHAPES\n${AREA_SHAPE_ENTRY.text("wgsl")}\n#endif\n`, glsl: `#ifdef MYCO_AREA_SHAPES\n${AREA_SHAPE_ENTRY.text("glsl")}\n#endif\n` },
+        { slot: "areaSpecularFresnel", wgsl: AREA_SPECULAR_FRESNEL, reads: ["area_fresnel", "reflectivity"] },
+      ],
+    };
+  }
+
+  /** The contribution's entries, with the `areaLighting` statement between the definitions and the Fresnel terms, where it was. */
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
+    const slots = super.getCustomCode(shaderType, shaderLanguage);
+    if (shaderType !== "fragment" || !slots) return slots;
     const wgsl = shaderLanguage === ShaderLanguage.WGSL;
     const ubo = this._material.getScene().getEngine().supportsUniformBuffers;
-    return {
-      CUSTOM_FRAGMENT_DEFINITIONS: `#ifdef MYCO_AREA_SHAPES\n${AREA_SHAPE_ENTRY.text(wgsl ? "wgsl" : "glsl")}\n#endif\n`,
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { areaLighting: areaShapeCode(wgsl, ubo), areaSpecularFresnel: AREA_SPECULAR_FRESNEL }),
-    };
+    const { CUSTOM_FRAGMENT_DEFINITIONS, ...rest } = slots;
+    return { CUSTOM_FRAGMENT_DEFINITIONS: CUSTOM_FRAGMENT_DEFINITIONS!, ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { areaLighting: areaShapeCode(wgsl, ubo) }), ...rest };
   }
 }
 

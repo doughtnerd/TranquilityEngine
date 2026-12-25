@@ -23,7 +23,6 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
@@ -31,6 +30,7 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import type { SlotContribution } from "../feature/slots";
 
 /** @internal The clouds' shadow map for the sun this frame (ADR 0723). */
 export interface CloudShadowMap {
@@ -160,20 +160,6 @@ export class MycoCloudShadowPlugin extends MycoMaterialPlugin {
     return (defines as unknown as Record<string, unknown>).MYCO_CLOUD_SHADOW ? 1 : 0;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(MAP);
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return {
-      ubo: [
-        { name: "mycoCloudMap", size: 4, type: "vec4" },
-        { name: "mycoCloudSun", size: 4, type: "vec4" },
-      ],
-      fragment: "",
-    };
-  }
-
   /** Every draw: the map, where it lies, and which of this mesh's light indices is the sun (-1: none). */
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
     if (!(subMesh?.materialDefines as CloudShadowDefines | null)?.MYCO_CLOUD_SHADOW) return;
@@ -187,12 +173,18 @@ export class MycoCloudShadowPlugin extends MycoMaterialPlugin {
     ubo.setTexture(MAP, map.texture);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+  override slotContribution(): SlotContribution {
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS : GLSL_DEFINITIONS,
-      CUSTOM_FRAGMENT_BEFORE_LIGHTS: wgsl ? WGSL_BEFORE_LIGHTS : GLSL_BEFORE_LIGHTS,
+      owner: this.name,
+      uniforms: [
+        { name: "mycoCloudMap", type: "vec4f" },
+        { name: "mycoCloudSun", type: "vec4f" },
+      ],
+      textures: [{ name: MAP, dim: "2d" }],
+      slots: [
+        { slot: "fragment.definitions", wgsl: WGSL_DEFINITIONS, glsl: GLSL_DEFINITIONS },
+        { slot: "fragment.beforeLights", wgsl: WGSL_BEFORE_LIGHTS, glsl: GLSL_BEFORE_LIGHTS },
+      ],
     };
   }
 }

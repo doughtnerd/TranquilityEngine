@@ -1,0 +1,51 @@
+{
+ "code": {
+  "wgsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_DEFINITIONS",
+     "#ifdef MYCO_OVERDRAW\n\nfn mycoOverdrawOut(c: vec4f) -> vec4f {\n  if (uniforms.mycoOverdraw.x < 0.5) { return c; }\n#ifdef MYCO_OVERDRAW_TRANSPARENT\n  return vec4f(0.03125, 0.0, 0.0, 0.0);\n#else\n  return vec4f(0.0, dot(clamp(c.xyz, vec3f(0.0), vec3f(1.0)), vec3f(0.2126, 0.7152, 0.0722)) * 0.25, 0.0, 1.0);\n#endif\n}\n#endif\n"
+    ],
+    [
+     "CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR",
+     "#ifdef MYCO_OVERDRAW\nfinalColor = mycoOverdrawOut(finalColor);\n#endif\n"
+    ]
+   ]
+  },
+  "glsl": {
+   "vertex": null,
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_DEFINITIONS",
+     "#ifdef MYCO_OVERDRAW\n\nvec4 mycoOverdrawOut(vec4 c) {\n  if (mycoOverdraw.x < 0.5) { return c; }\n#ifdef MYCO_OVERDRAW_TRANSPARENT\n  return vec4(0.03125, 0.0, 0.0, 0.0);\n#else\n  return vec4(0.0, dot(clamp(c.xyz, vec3(0.0), vec3(1.0)), vec3(0.2126, 0.7152, 0.0722)) * 0.25, 0.0, 1.0);\n#endif\n}\n#endif\n"
+    ],
+    [
+     "CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR",
+     "#ifdef MYCO_OVERDRAW\nfinalColor = mycoOverdrawOut(finalColor);\n#endif\n"
+    ]
+   ]
+  }
+ },
+ "uniforms": {
+  "wgsl": {
+   "ubo": [
+    {
+     "name": "mycoOverdraw",
+     "size": 4,
+     "type": "vec4"
+    }
+   ]
+  },
+  "glsl": {
+   "ubo": [
+    {
+     "name": "mycoOverdraw",
+     "size": 4,
+     "type": "vec4"
+    }
+   ]
+  }
+ },
+ "samplers": []
+}

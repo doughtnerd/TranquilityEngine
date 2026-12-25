@@ -24,7 +24,6 @@ import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { ShaderMaterial } from "@babylonjs/core/Materials/shaderMaterial.js";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
@@ -35,6 +34,7 @@ import { OVERDRAW_OUTPUT } from "../overdraw";
 import type { ShaderSource } from "../shaderSource/shaderSource";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { drawBlends } from "./queues";
+import type { SlotContribution } from "../feature/slots";
 
 /** The camera each scene shows the overdraw view for (absent: off). */
 const viewCameras = new WeakMap<Scene, Camera>();
@@ -95,10 +95,6 @@ export class MycoOverdrawPlugin extends MycoMaterialPlugin {
     defines.MYCO_OVERDRAW_TRANSPARENT = on && drawBlends(mesh, this._material);
   }
 
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return { ubo: [{ name: "mycoOverdraw", size: 4, type: "vec4" }], fragment: "" };
-  }
-
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
     ubo.updateFloat4("mycoOverdraw", drawingOverdraw(scene) ? 1 : 0, 0, 0, 0);
   }
@@ -108,13 +104,15 @@ export class MycoOverdrawPlugin extends MycoMaterialPlugin {
     if (drawingOverdraw(scene) && drawBlends(subMesh.getMesh(), this._material)) engine.setAlphaMode(Constants.ALPHA_ONEONE, true);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const dialect = shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl";
+  override slotContribution(): SlotContribution {
     const c = this.pbr ? "finalColor" : "color";
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: `#ifdef MYCO_OVERDRAW\n${OVERDRAW_OUTPUT.text(dialect, { declarations: "omit" })}#endif\n`,
-      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `#ifdef MYCO_OVERDRAW\n${c} = mycoOverdrawOut(${c});\n#endif\n`,
+      owner: this.name,
+      uniforms: [{ name: "mycoOverdraw", type: "vec4f" }],
+      slots: [
+        { slot: "fragment.definitions", wgsl: `#ifdef MYCO_OVERDRAW\n${OVERDRAW_OUTPUT.text("wgsl", { declarations: "omit" })}#endif\n`, glsl: `#ifdef MYCO_OVERDRAW\n${OVERDRAW_OUTPUT.text("glsl", { declarations: "omit" })}#endif\n` },
+        { slot: "fragment.beforeOutput", wgsl: `#ifdef MYCO_OVERDRAW\n${c} = mycoOverdrawOut(${c});\n#endif\n` },
+      ],
     };
   }
 }

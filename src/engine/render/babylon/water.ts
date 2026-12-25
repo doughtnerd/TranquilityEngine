@@ -60,7 +60,6 @@
  */
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
@@ -92,7 +91,7 @@ import { waterLimits } from "../water/waterQuality";
 import { keepOutOfSceneDepth, requestSceneDepth, sceneDepthBehind } from "./sceneDepthRegistry";
 import { useEngineLightFalloff, useSpecularAntiAliasing } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections } from "./pbrInjection";
+import type { SlotContribution } from "../feature/slots";
 import { leaveOutOfPlanarViews } from "./planarReceiver";
 import { surfaceOf } from "../surfaceRules";
 import { stampSurface } from "./queues";
@@ -140,9 +139,9 @@ function createState(): WaterState {
 
 
 /** The plugin's uniform buffer entries (all vec4). */
-function waterUniformBuffer(): { name: string; size: number; type: string }[] {
+function waterUniformBuffer(): { name: string; type: "vec4f" }[] {
   const names = [...WAVE_UNIFORMS, ...PHASE_UNIFORMS, "mycoWaterA", "mycoWaterB", "mycoDeep", "mycoShallow", "mycoFoam", "mycoWake", "mycoWakeArea", "mycoWakeOrigin", "mycoShoreMap", "mycoShoreFoam", "mycoSceneView", "mycoRunup"];
-  return names.map((name) => ({ name, size: 4, type: "vec4" }));
+  return names.map((name) => ({ name, type: "vec4f" as const }));
 }
 
 /**
@@ -238,16 +237,14 @@ FN(KV2, mycoWhiteWaterAt, KV4 w, KF breaking, KV2 slope, KV2 world, KV2 frag, KF
 const waterFunctions = (dialect: ShaderDialect): string => WAKE_TEXTURES.text(dialect) + SHORE_TEXTURES.text(dialect) + WATER_SHADER.text(dialect, { declarations: "omit" });
 
 /**
- * Where the water's code goes in Babylon's PBR shaders, by injection point (the regular-expression
- * ones are `pbrInjection.ts`'s, ADR 0222). WGSL on WebGPU, GLSL on the WebGL2 fallback.
+ * Where the water's code goes in Babylon's PBR shaders, by slot (`slots.ts`; the named points are `pbrInjection.ts`'s,
+ * ADR 0222). WGSL on WebGPU.
  */
-function waterCustomCode(shaderType: string, language: ShaderLanguage = ShaderLanguage.WGSL): { [point: string]: string } {
-  if (language === ShaderLanguage.GLSL) return waterCustomCodeGLSL(shaderType);
-  if (shaderType === "vertex") {
-    return {
-      CUSTOM_VERTEX_DEFINITIONS: `${waterFunctions("wgsl")}\nvarying vMycoW: vec4f;\nvarying vMycoX: vec4f;`,
+function waterWgsl() {
+  const vertex = {
+      definitions: `${waterFunctions("wgsl")}\nvarying vMycoW: vec4f;\nvarying vMycoX: vec4f;`,
       // Before the world position's computation, so the displacement moves the vertex first.
-      ...pbrInjections("wgsl", "vertex", { worldPosition: { before: [
+      worldPosition: { before: [
         "let mycoD: vec2f = mycoDepthAt(positionUpdated.xz);",
         "let mycoG: mat3x3f = mycoWaves(positionUpdated.x, positionUpdated.z, mycoD);",
         "let mycoBreak: f32 = mycoBreaking(mycoD.x);",
@@ -260,15 +257,13 @@ function waterCustomCode(shaderType: string, language: ShaderLanguage = ShaderLa
       ].join("\n"), after: [
         "vertexOutputs.vMycoW = vec4f(mycoRest, mycoG[0].y, mycoG[1].x * mycoG[2].z - mycoG[1].z * mycoG[2].x);",
         "vertexOutputs.vMycoX = vec4f(normalize((finalWorld * vec4f(1.0, 0.0, 0.0, 0.0)).xyz), mycoBreak);",
-      ].join("\n") } }),
-    };
-  }
-  return {
-    CUSTOM_FRAGMENT_DEFINITIONS: `varying vMycoW: vec4f;\nvarying vMycoX: vec4f;\n${waterFunctions("wgsl")}`,
+      ].join("\n") },
+  };
+  const fragment = {
+    definitions: `varying vMycoW: vec4f;\nvarying vMycoX: vec4f;\n${waterFunctions("wgsl")}`,
     // Ripples bend the normal (in world space; the node is level, so its Z axis is X cross up), then
     // the colour and foam are worked out from the bent normal. Before the albedo block, just after
     // the normal is final.
-    ...pbrInjections("wgsl", "fragment", {
       albedoBlock: [
         "var mycoFoam: f32 = 0.0;",
         "var mycoShallow: f32 = 0.0;",
@@ -296,18 +291,17 @@ function waterCustomCode(shaderType: string, language: ShaderLanguage = ShaderLa
       ].join("\n"),
       // vReflectivityColor holds metallic, roughness, IOR and F0 in the metallic workflow.
       reflectivity: "vec4f(0.0, mix(uniforms.vReflectivityColor.y, 0.9, mycoFoam), uniforms.vReflectivityColor.zw)",
-    }),
     // A transparent surface fades out over the last metre of depth (foam stays); mycoShoreFoam.z is 0 on an opaque one.
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: "surfaceAlbedo = mix(mix(uniforms.mycoDeep.rgb, uniforms.mycoShallow.rgb, mycoShallow), uniforms.mycoFoam.rgb, mycoFoam);\nalpha = alpha * mix(1.0, max(1.0 - mycoShoal, mycoFoam), uniforms.mycoShoreFoam.z);",
+    alpha: "surfaceAlbedo = mix(mix(uniforms.mycoDeep.rgb, uniforms.mycoShallow.rgb, mycoShallow), uniforms.mycoFoam.rgb, mycoFoam);\nalpha = alpha * mix(1.0, max(1.0 - mycoShoal, mycoFoam), uniforms.mycoShoreFoam.z);",
   };
+  return { vertex, fragment };
 }
 
-/** `waterCustomCode` for Babylon's GLSL PBR shaders (WebGL2): the same steps, in GLSL. */
-function waterCustomCodeGLSL(shaderType: string): { [point: string]: string } {
-  if (shaderType === "vertex") {
-    return {
-      CUSTOM_VERTEX_DEFINITIONS: `${waterFunctions("glsl")}\nvarying vec4 vMycoW;\nvarying vec4 vMycoX;`,
-      ...pbrInjections("glsl", "vertex", { worldPosition: { before: [
+/** `waterWgsl` for Babylon's GLSL PBR shaders (WebGL2): the same steps, in GLSL. */
+function waterGlsl() {
+  const vertex = {
+      definitions: `${waterFunctions("glsl")}\nvarying vec4 vMycoW;\nvarying vec4 vMycoX;`,
+      worldPosition: { before: [
         "vec2 mycoD = mycoDepthAt(positionUpdated.xz);",
         "mat3 mycoG = mycoWaves(positionUpdated.x, positionUpdated.z, mycoD);",
         "float mycoBreak = mycoBreaking(mycoD.x);",
@@ -320,12 +314,10 @@ function waterCustomCodeGLSL(shaderType: string): { [point: string]: string } {
       ].join("\n"), after: [
         "vMycoW = vec4(mycoRest, mycoG[0].y, mycoG[1].x * mycoG[2].z - mycoG[1].z * mycoG[2].x);",
         "vMycoX = vec4(normalize((finalWorld * vec4(1.0, 0.0, 0.0, 0.0)).xyz), mycoBreak);",
-      ].join("\n") } }),
-    };
-  }
-  return {
-    CUSTOM_FRAGMENT_DEFINITIONS: `varying vec4 vMycoW;\nvarying vec4 vMycoX;\n${waterFunctions("glsl")}`,
-    ...pbrInjections("glsl", "fragment", {
+      ].join("\n") },
+  };
+  const fragment = {
+    definitions: `varying vec4 vMycoW;\nvarying vec4 vMycoX;\n${waterFunctions("glsl")}`,
       albedoBlock: [
         "float mycoFoamK = 0.0;",
         "float mycoShallowK = 0.0;",
@@ -352,10 +344,12 @@ function waterCustomCodeGLSL(shaderType: string): { [point: string]: string } {
         "}",
       ].join("\n"),
       reflectivity: "vec4(0.0, mix(vReflectivityColor.y, 0.9, mycoFoamK), vReflectivityColor.zw)",
-    }),
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: "surfaceAlbedo = mix(mix(mycoDeep.rgb, mycoShallow.rgb, mycoShallowK), mycoFoam.rgb, mycoFoamK);\nalpha *= mix(1.0, max(1.0 - mycoShoalK, mycoFoamK), mycoShoreFoam.z);",
+    alpha: "surfaceAlbedo = mix(mix(mycoDeep.rgb, mycoShallow.rgb, mycoShallowK), mycoFoam.rgb, mycoFoamK);\nalpha *= mix(1.0, max(1.0 - mycoShoalK, mycoFoamK), mycoShoreFoam.z);",
   };
+  return { vertex, fragment };
 }
+
+const WATER = { wgsl: waterWgsl(), glsl: waterGlsl() };
 
 /** The material plugin carrying the water shader. */
 class MycoWaterPlugin extends MycoMaterialPlugin {
@@ -369,14 +363,6 @@ class MycoWaterPlugin extends MycoMaterialPlugin {
 
   override getClassName(): string {
     return "MycoWaterPlugin";
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[] } {
-    return { ubo: waterUniformBuffer() };
-  }
-
-  override getSamplers(samplers: string[]): void {
-    samplers.push("mycoWakeTrail", "mycoWakeField", "mycoDepthMap", "mycoSceneDepth");
   }
 
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
@@ -412,8 +398,21 @@ class MycoWaterPlugin extends MycoMaterialPlugin {
     }
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    return shaderLanguage === ShaderLanguage.WGSL || shaderLanguage === ShaderLanguage.GLSL ? waterCustomCode(shaderType, shaderLanguage) : null;
+  override slotContribution(): SlotContribution {
+    const { wgsl, glsl } = WATER;
+    return {
+      owner: this.name,
+      uniforms: waterUniformBuffer(),
+      textures: ["mycoWakeTrail", "mycoWakeField", "mycoDepthMap", "mycoSceneDepth"].map((name) => ({ name, dim: "2d" as const })),
+      slots: [
+        { slot: "vertex.definitions", wgsl: wgsl.vertex.definitions, glsl: glsl.vertex.definitions },
+        { slot: "worldPosition", wgsl: wgsl.vertex.worldPosition, glsl: glsl.vertex.worldPosition },
+        { slot: "fragment.definitions", wgsl: wgsl.fragment.definitions, glsl: glsl.fragment.definitions },
+        { slot: "albedoBlock", wgsl: wgsl.fragment.albedoBlock, glsl: glsl.fragment.albedoBlock },
+        { slot: "reflectivity", wgsl: wgsl.fragment.reflectivity, glsl: glsl.fragment.reflectivity },
+        { slot: "fragment.alpha", wgsl: wgsl.fragment.alpha, glsl: glsl.fragment.alpha },
+      ],
+    };
   }
 }
 

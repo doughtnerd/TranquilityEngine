@@ -1,0 +1,173 @@
+{
+ "code": {
+  "wgsl": {
+   "vertex": [
+    [
+     "CUSTOM_VERTEX_DEFINITIONS",
+     "\nvar mycoHeightSampler: sampler;\nvar mycoHeight: texture_2d<f32>;\nvarying vMycoTerrain: vec4f;\nfn mycoTerrainH(g: vec2f) -> f32 {\n  let last = uniforms.mycoTerrainA.w - 1.0;\n  let uv = (clamp(g, vec2f(0.0), vec2f(last)) + 0.5) / uniforms.mycoTerrainA.w;\n  let t = textureSampleLevel(mycoHeight, mycoHeightSampler, uv, 0.0);\n  return (t.r * 65280.0 + t.g * 255.0) / 65535.0 * uniforms.mycoTerrainA.z;\n}"
+    ],
+    [
+     "CUSTOM_VERTEX_UPDATE_POSITION",
+     "\n{\n  let mycoCell = uniforms.mycoTerrainA.xy / (uniforms.mycoTerrainA.w - 1.0);\n  let mycoW0 = vertexInputs.world0;\n  let mycoW1 = vertexInputs.world1;\n  let mycoW2 = vertexInputs.world2;\n  let mycoW3 = vertexInputs.world3;\n  let mycoLocal = vec2f(mycoW3.x + positionUpdated.x * mycoW0.x, mycoW3.z + positionUpdated.z * mycoW2.z);\n  let mycoG = floor(mycoLocal / mycoCell + 0.5);\n  let mycoStep = max(floor(mycoW0.x / mycoCell.x / 32.0 + 0.5), 1.0);\n  let mycoH = mycoTerrainH(mycoG);\n  let mycoSkirt = select(0.0, 1.0, positionUpdated.y < -0.5);\n  let mycoSy = max(mycoW1.y, 1e-4);\n  positionUpdated = vec3f(positionUpdated.x, (mycoH - mycoSkirt * mycoSy) / mycoSy, positionUpdated.z);\n#ifdef NORMAL\n  let mycoHx0 = mycoTerrainH(mycoG - vec2f(mycoStep, 0.0));\n  let mycoHx1 = mycoTerrainH(mycoG + vec2f(mycoStep, 0.0));\n  let mycoHz0 = mycoTerrainH(mycoG - vec2f(0.0, mycoStep));\n  let mycoHz1 = mycoTerrainH(mycoG + vec2f(0.0, mycoStep));\n  let mycoN = normalize(vec3f((mycoHx0 - mycoHx1) / (2.0 * mycoStep * mycoCell.x), 1.0, (mycoHz0 - mycoHz1) / (2.0 * mycoStep * mycoCell.y)));\n  normalUpdated = vec3f(mycoN.x * mycoW0.x, mycoN.y * mycoSy, mycoN.z * mycoW2.z);\n#endif\n  vertexOutputs.vMycoTerrain = vec4f(mycoG / (uniforms.mycoTerrainA.w - 1.0), mycoLocal);\n}"
+    ]
+   ],
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_DEFINITIONS",
+     "\nvar mycoSplat0Sampler: sampler;\nvar mycoSplat0: texture_2d<f32>;\nvar mycoSplat1Sampler: sampler;\nvar mycoSplat1: texture_2d<f32>;\nvar mycoAlbedoSampler: sampler;\nvar mycoAlbedo: texture_2d_array<f32>;\nvar mycoNormalSampler: sampler;\nvar mycoNormal: texture_2d_array<f32>;\nvarying vMycoTerrain: vec4f;"
+    ],
+    [
+     "!var\\s+albedoOpacityOut\\s*:\\s*albedoOpacityOutParams\\s*;",
+     "\nvar mycoTerrainAlbedo: vec3f = vec3f(0.0);\n{\n  let mycoUv = fragmentInputs.vMycoTerrain.xy;\n  let mycoS0 = textureSample(mycoSplat0, mycoSplat0Sampler, mycoUv);\n  let mycoS1 = textureSample(mycoSplat1, mycoSplat1Sampler, mycoUv);\n  var mycoW = array<f32, 8>(mycoS0.r, mycoS0.g, mycoS0.b, mycoS0.a, mycoS1.r, mycoS1.g, mycoS1.b, mycoS1.a);\n  var mycoL = array<vec4f, 8>(uniforms.mycoLayer0, uniforms.mycoLayer1, uniforms.mycoLayer2, uniforms.mycoLayer3, uniforms.mycoLayer4, uniforms.mycoLayer5, uniforms.mycoLayer6, uniforms.mycoLayer7);\n  let mycoP = fragmentInputs.vMycoTerrain.zw;\n#ifdef MYCO_MIP_BIAS\n  let mycoGrad = exp2(uniforms.mycoMipBias);\n#else\n  let mycoGrad = 1.0;\n#endif\n  let mycoPdx = dpdx(mycoP) * mycoGrad;\n  let mycoPdy = dpdy(mycoP) * mycoGrad;\n  let mycoWp = fragmentInputs.vPositionW;\n  let mycoWdx = dpdx(mycoWp) * mycoGrad;\n  let mycoWdy = dpdy(mycoWp) * mycoGrad;\n  let mycoN0 = normalize(normalW);\n  let mycoTri = smoothstep(uniforms.mycoTerrainB.y + 0.05, uniforms.mycoTerrainB.y - 0.05, abs(mycoN0.y));\n  var mycoBw = pow(abs(mycoN0), vec3f(4.0));\n  mycoBw = mycoBw / max(mycoBw.x + mycoBw.y + mycoBw.z, 1e-4);\n  var mycoSum = vec3f(0.0);\n  var mycoNt = vec2f(0.0);\n  var mycoTotal = 0.0;\n  let mycoCount = i32(uniforms.mycoTerrainB.x + 0.5);\n  for (var i = 0; i < 8; i++) {\n    if (i >= mycoCount) { break; }\n    let w = mycoW[i];\n    if (w < 0.004) { continue; }\n    let k = 1.0 / max(mycoL[i].w, 1e-3);\n    let top = textureSampleGrad(mycoAlbedo, mycoAlbedoSampler, mycoP * k, i, mycoPdx * k, mycoPdy * k);\n    var col = top;\n    if (mycoTri > 0.0) {\n      let ax = textureSampleGrad(mycoAlbedo, mycoAlbedoSampler, mycoWp.zy * k, i, mycoWdx.zy * k, mycoWdy.zy * k);\n      let ay = textureSampleGrad(mycoAlbedo, mycoAlbedoSampler, mycoWp.xz * k, i, mycoWdx.xz * k, mycoWdy.xz * k);\n      let az = textureSampleGrad(mycoAlbedo, mycoAlbedoSampler, mycoWp.xy * k, i, mycoWdx.xy * k, mycoWdy.xy * k);\n      col = mix(top, ax * mycoBw.x + ay * mycoBw.y + az * mycoBw.z, mycoTri);\n    }\n    let hasAlbedo = uniforms.mycoTerrainB.z > 0.5;\n    let albedo = select(mycoL[i].rgb, pow(col.rgb, vec3f(2.2)) * mycoL[i].rgb, hasAlbedo);\n    let mask = select(0.5, col.a, hasAlbedo);\n    let wh = w * (mask + 0.05);\n    mycoSum = mycoSum + albedo * wh;\n    if (uniforms.mycoTerrainB.w > 0.5) {\n      let nt = textureSampleGrad(mycoNormal, mycoNormalSampler, mycoP * k, i, mycoPdx * k, mycoPdy * k).xy * 2.0 - 1.0;\n      mycoNt = mycoNt + nt * wh * (1.0 - mycoTri);\n    }\n    mycoTotal = mycoTotal + wh;\n  }\n  mycoTerrainAlbedo = select(uniforms.mycoLayer0.rgb, mycoSum / max(mycoTotal, 1e-6), mycoTotal > 0.0);\n  if (mycoTotal > 0.0 && uniforms.mycoTerrainB.w > 0.5) {\n    let nt = mycoNt / mycoTotal;\n    normalW = normalize(mycoN0 + vec3f(nt.x, 0.0, nt.y));\n  }\n}\nvar albedoOpacityOut: albedoOpacityOutParams;"
+    ],
+    [
+     "CUSTOM_FRAGMENT_UPDATE_ALPHA",
+     "surfaceAlbedo = mycoTerrainAlbedo;"
+    ]
+   ]
+  },
+  "glsl": {
+   "vertex": [
+    [
+     "CUSTOM_VERTEX_DEFINITIONS",
+     "\nuniform sampler2D mycoHeight;\nvarying vec4 vMycoTerrain;\nfloat mycoTerrainH(vec2 g) {\n  float last = mycoTerrainA.w - 1.0;\n  vec2 uv = (clamp(g, vec2(0.0), vec2(last)) + 0.5) / mycoTerrainA.w;\n  vec4 t = textureLod(mycoHeight, uv, 0.0);\n  return (t.r * 65280.0 + t.g * 255.0) / 65535.0 * mycoTerrainA.z;\n}"
+    ],
+    [
+     "CUSTOM_VERTEX_UPDATE_POSITION",
+     "\n{\n  vec2 mycoCell = mycoTerrainA.xy / (mycoTerrainA.w - 1.0);\n  vec2 mycoLocal = vec2(world3.x + positionUpdated.x * world0.x, world3.z + positionUpdated.z * world2.z);\n  vec2 mycoG = floor(mycoLocal / mycoCell + 0.5);\n  float mycoStep = max(floor(world0.x / mycoCell.x / 32.0 + 0.5), 1.0);\n  float mycoH = mycoTerrainH(mycoG);\n  float mycoSkirt = positionUpdated.y < -0.5 ? 1.0 : 0.0;\n  float mycoSy = max(world1.y, 1e-4);\n  positionUpdated = vec3(positionUpdated.x, (mycoH - mycoSkirt * mycoSy) / mycoSy, positionUpdated.z);\n#ifdef NORMAL\n  float mycoHx0 = mycoTerrainH(mycoG - vec2(mycoStep, 0.0));\n  float mycoHx1 = mycoTerrainH(mycoG + vec2(mycoStep, 0.0));\n  float mycoHz0 = mycoTerrainH(mycoG - vec2(0.0, mycoStep));\n  float mycoHz1 = mycoTerrainH(mycoG + vec2(0.0, mycoStep));\n  vec3 mycoN = normalize(vec3((mycoHx0 - mycoHx1) / (2.0 * mycoStep * mycoCell.x), 1.0, (mycoHz0 - mycoHz1) / (2.0 * mycoStep * mycoCell.y)));\n  normalUpdated = vec3(mycoN.x * world0.x, mycoN.y * mycoSy, mycoN.z * world2.z);\n#endif\n  vMycoTerrain = vec4(mycoG / (mycoTerrainA.w - 1.0), mycoLocal);\n}"
+    ]
+   ],
+   "fragment": [
+    [
+     "CUSTOM_FRAGMENT_DEFINITIONS",
+     "\nuniform sampler2D mycoSplat0;\nuniform sampler2D mycoSplat1;\nuniform highp sampler2DArray mycoAlbedo;\nuniform highp sampler2DArray mycoNormal;\nvarying vec4 vMycoTerrain;"
+    ],
+    [
+     "!albedoOpacityOutParams\\s+albedoOpacityOut\\s*;",
+     "\nvec3 mycoTerrainAlbedo = vec3(0.0);\n{\n  vec4 mycoS0 = texture(mycoSplat0, vMycoTerrain.xy);\n  vec4 mycoS1 = texture(mycoSplat1, vMycoTerrain.xy);\n  float mycoW[8] = float[8](mycoS0.r, mycoS0.g, mycoS0.b, mycoS0.a, mycoS1.r, mycoS1.g, mycoS1.b, mycoS1.a);\n  vec4 mycoL[8] = vec4[8](mycoLayer0, mycoLayer1, mycoLayer2, mycoLayer3, mycoLayer4, mycoLayer5, mycoLayer6, mycoLayer7);\n  vec2 mycoP = vMycoTerrain.zw;\n  vec2 mycoPdx = dFdx(mycoP), mycoPdy = dFdy(mycoP);\n  vec3 mycoWp = vPositionW;\n  vec3 mycoWdx = dFdx(mycoWp), mycoWdy = dFdy(mycoWp);\n#ifdef MYCO_MIP_BIAS\n  float mycoGrad = exp2(mycoMipBias);\n  mycoPdx *= mycoGrad; mycoPdy *= mycoGrad; mycoWdx *= mycoGrad; mycoWdy *= mycoGrad;\n#endif\n  vec3 mycoN0 = normalize(normalW);\n  float mycoTri = smoothstep(mycoTerrainB.y + 0.05, mycoTerrainB.y - 0.05, abs(mycoN0.y));\n  vec3 mycoBw = pow(abs(mycoN0), vec3(4.0));\n  mycoBw = mycoBw / max(mycoBw.x + mycoBw.y + mycoBw.z, 1e-4);\n  vec3 mycoSum = vec3(0.0);\n  vec2 mycoNt = vec2(0.0);\n  float mycoTotal = 0.0;\n  int mycoCount = int(mycoTerrainB.x + 0.5);\n  for (int i = 0; i < 8; i++) {\n    if (i >= mycoCount) { break; }\n    float w = mycoW[i];\n    if (w < 0.004) { continue; }\n    float k = 1.0 / max(mycoL[i].w, 1e-3);\n    float layer = float(i);\n    vec4 top = textureGrad(mycoAlbedo, vec3(mycoP * k, layer), mycoPdx * k, mycoPdy * k);\n    vec4 col = top;\n    if (mycoTri > 0.0) {\n      vec4 ax = textureGrad(mycoAlbedo, vec3(mycoWp.zy * k, layer), mycoWdx.zy * k, mycoWdy.zy * k);\n      vec4 ay = textureGrad(mycoAlbedo, vec3(mycoWp.xz * k, layer), mycoWdx.xz * k, mycoWdy.xz * k);\n      vec4 az = textureGrad(mycoAlbedo, vec3(mycoWp.xy * k, layer), mycoWdx.xy * k, mycoWdy.xy * k);\n      col = mix(top, ax * mycoBw.x + ay * mycoBw.y + az * mycoBw.z, mycoTri);\n    }\n    vec3 albedo = mycoTerrainB.z > 0.5 ? pow(col.rgb, vec3(2.2)) * mycoL[i].rgb : mycoL[i].rgb;\n    float mask = mycoTerrainB.z > 0.5 ? col.a : 0.5;\n    float wh = w * (mask + 0.05);\n    mycoSum += albedo * wh;\n    if (mycoTerrainB.w > 0.5) {\n      vec2 nt = textureGrad(mycoNormal, vec3(mycoP * k, layer), mycoPdx * k, mycoPdy * k).xy * 2.0 - 1.0;\n      mycoNt += nt * wh * (1.0 - mycoTri);\n    }\n    mycoTotal += wh;\n  }\n  mycoTerrainAlbedo = mycoTotal > 0.0 ? mycoSum / mycoTotal : mycoLayer0.rgb;\n  if (mycoTotal > 0.0 && mycoTerrainB.w > 0.5) {\n    vec2 nt = mycoNt / mycoTotal;\n    normalW = normalize(mycoN0 + vec3(nt.x, 0.0, nt.y));\n  }\n}\nalbedoOpacityOutParams albedoOpacityOut;"
+    ],
+    [
+     "CUSTOM_FRAGMENT_UPDATE_ALPHA",
+     "surfaceAlbedo = mycoTerrainAlbedo;"
+    ]
+   ]
+  }
+ },
+ "uniforms": {
+  "wgsl": {
+   "ubo": [
+    {
+     "name": "mycoTerrainA",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoTerrainB",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer0",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer1",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer2",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer3",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer4",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer5",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer6",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer7",
+     "size": 4,
+     "type": "vec4"
+    }
+   ]
+  },
+  "glsl": {
+   "ubo": [
+    {
+     "name": "mycoTerrainA",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoTerrainB",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer0",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer1",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer2",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer3",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer4",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer5",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer6",
+     "size": 4,
+     "type": "vec4"
+    },
+    {
+     "name": "mycoLayer7",
+     "size": 4,
+     "type": "vec4"
+    }
+   ]
+  }
+ },
+ "samplers": [
+  "mycoHeight",
+  "mycoSplat0",
+  "mycoSplat1",
+  "mycoAlbedo",
+  "mycoNormal"
+ ]
+}

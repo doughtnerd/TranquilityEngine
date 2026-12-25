@@ -11,7 +11,6 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -25,6 +24,7 @@ import { DRAW_MODE, materialTrails, materialVertexCode } from "../particles/gpu/
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import type { LiveDraw } from "./liveDraws";
 import type { Draw } from "./particleDraw";
+import type { SlotContribution } from "../feature/slots";
 
 /** The textures a material draw reads, from the run (latest state, uniforms, look-up table, sorted pairs). */
 export interface KernelTextures {
@@ -94,23 +94,6 @@ class MycoKernelParticlePlugin extends MycoMaterialPlugin {
     defines.MYCO_KERNEL_PARTICLES = this.hash;
   }
 
-  override getSamplers(samplers: string[]): void {
-    const o = this.config.opts;
-    samplers.push(...(o.interleaved ? ["kpst"] : ["kps0", "kps1", "kps2", "kps3"]), "kpu", "kpl", ...(o.sorted ? ["kpidx"] : []), ...(this.config.trail ? ["kphist"] : []));
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; vertex: string } {
-    return {
-      ubo: [
-        { name: "kpdraw", size: 4, type: "vec4" },
-        { name: "kpdraw3", size: 4, type: "vec4" },
-        { name: "kpcam", size: 4, type: "vec4" },
-        { name: "kptrail", size: 4, type: "vec4" },
-      ],
-      vertex: "",
-    };
-  }
-
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
     const t = this.current;
     if (!t) return;
@@ -129,11 +112,28 @@ class MycoKernelParticlePlugin extends MycoMaterialPlugin {
     if (opts.sorted && t.pairs) ubo.setTexture("kpidx", t.pairs);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "vertex") return null;
+  /** Its code is worked out once: the config is fixed, and Babylon asks for the contribution at every effect and budget count. */
+  private contribution: SlotContribution | null = null;
+
+  override slotContribution(): SlotContribution {
+    return (this.contribution ??= this.contributionOf());
+  }
+
+  private contributionOf(): SlotContribution {
     const { kernel, output, opts } = this.config;
-    const code = materialVertexCode(kernel, output, shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl", opts);
-    return { CUSTOM_VERTEX_DEFINITIONS: code.definitions, CUSTOM_VERTEX_UPDATE_POSITION: code.update, CUSTOM_VERTEX_UPDATE_WORLDPOS: code.worldPos };
+    const codeWgsl = materialVertexCode(kernel, output, "wgsl", opts);
+    const codeGlsl = materialVertexCode(kernel, output, "glsl", opts);
+    const sampler = (name: string) => ({ name, dim: "2d" as const });
+    return {
+      owner: this.name,
+      uniforms: ["kpdraw", "kpdraw3", "kpcam", "kptrail"].map((name) => ({ name, type: "vec4f" as const })),
+      textures: [...(opts.interleaved ? ["kpst"] : ["kps0", "kps1", "kps2", "kps3"]), "kpu", "kpl", ...(opts.sorted ? ["kpidx"] : []), ...(this.config.trail ? ["kphist"] : [])].map(sampler),
+      slots: [
+        { slot: "vertex.definitions", wgsl: codeWgsl.definitions, glsl: codeGlsl.definitions },
+        { slot: "vertex.position", wgsl: codeWgsl.update, glsl: codeGlsl.update },
+        { slot: "vertex.world", wgsl: codeWgsl.worldPos, glsl: codeGlsl.worldPos },
+      ],
+    };
   }
 }
 

@@ -32,7 +32,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { DBUFFER_KSL, DBUFFER_SOURCE } from "../decalPacking";
 import { dbufferNeutral, dbufferPacked } from "./decalBuffer";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections } from "./pbrInjection";
+import type { SlotContribution } from "../feature/slots";
 import { surfaceOfMaterial } from "./queues";
 
 const PLUGIN_NAME = "MycoDecalSurface";
@@ -43,8 +43,8 @@ const GUARD = `#if defined(${DEFINE}) && !defined(PREPASS)`;
 
 const guarded = (code: string): string => `\n${GUARD}\n${code}\n#endif\n`;
 
-/** The read's code, per language (see the file comment). */
-function surfaceCode(language: "glsl" | "wgsl"): { [point: string]: string } {
+/** The read's code in one language (see the file comment), by where it goes. */
+function surfaceParts(language: "glsl" | "wgsl") {
   const glsl = language === "glsl";
   const { albedo, tint, normal, mask } = DBUFFER_KSL;
   const definitions = glsl
@@ -82,18 +82,19 @@ function surfaceCode(language: "glsl" | "wgsl"): { [point: string]: string } {
   const v2 = glsl ? "vec2" : "vec2f";
   const v3 = glsl ? "vec3" : "vec3f";
   return {
-    CUSTOM_FRAGMENT_DEFINITIONS: guarded(definitions.join("\n")),
-    CUSTOM_FRAGMENT_MAIN_BEGIN: guarded(load.join("\n")),
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: guarded("surfaceAlbedo = surfaceAlbedo * mycoDbTint * mycoDbAlbedoW.w + mycoDbAlbedoW.rgb;"),
-    CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: guarded(`metallicRoughness = ${v2}(metallicRoughness.r * mycoDbMaskW.w + mycoDbMaskW.x, metallicRoughness.g * mycoDbMaskW.w + mycoDbMaskW.z);`),
+    definitions: guarded(definitions.join("\n")),
+    begin: guarded(load.join("\n")),
+    albedo: guarded("surfaceAlbedo = surfaceAlbedo * mycoDbTint * mycoDbAlbedoW.w + mycoDbAlbedoW.rgb;"),
+    metallicRoughness: guarded(`metallicRoughness = ${v2}(metallicRoughness.r * mycoDbMaskW.w + mycoDbMaskW.x, metallicRoughness.g * mycoDbMaskW.w + mycoDbMaskW.z);`),
+    normal: guarded("normalW = normalize(normalW * mycoDbNormalW.w + mycoDbNormalW.xyz);"),
     // AO: before the geometry info block, the first code after the reflectivity block's AO that reads it. Babylon names no
-    // point there; the replacement restates the match after the code and ends the code with a newline.
-    [glsl ? "!(float\\s+NdotVUnclamped\\s*=)" : "!(var\\s+NdotVUnclamped\\s*:\\s*f32\\s*=)"]: `${guarded(`aoOut.ambientOcclusionColor = aoOut.ambientOcclusionColor * mycoDbMaskW.w + ${v3}(mycoDbMaskW.y);`)}$1`,
-    ...pbrInjections(language, "fragment", { surfaceNormal: guarded("normalW = normalize(normalW * mycoDbNormalW.w + mycoDbNormalW.xyz);") }),
+    // point there (no slot is there either); the replacement restates the match after the code and ends the code with a newline.
+    aoPattern: glsl ? "!(float\\s+NdotVUnclamped\\s*=)" : "!(var\\s+NdotVUnclamped\\s*:\\s*f32\\s*=)",
+    ao: `${guarded(`aoOut.ambientOcclusionColor = aoOut.ambientOcclusionColor * mycoDbMaskW.w + ${v3}(mycoDbMaskW.y);`)}$1`,
   };
 }
 
-const CODE = { glsl: surfaceCode("glsl"), wgsl: surfaceCode("wgsl") };
+const CODE = { glsl: surfaceParts("glsl"), wgsl: surfaceParts("wgsl") };
 
 /** Whether `material` reads the DBuffer: an opaque or cutout surface that isn't a decal box. */
 function reads(material: Material): boolean {
@@ -119,10 +120,6 @@ export class MycoDecalSurfacePlugin extends MycoMaterialPlugin {
   /** It binds the view's texture only (ADR 0735). */
   override keptValues(): void {}
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(TEXTURE);
-  }
-
   override fragmentTextures(defines: MaterialDefines): number {
     return (defines as unknown as Record<string, unknown>)[DEFINE] ? 1 : 0;
   }
@@ -131,9 +128,33 @@ export class MycoDecalSurfacePlugin extends MycoMaterialPlugin {
     ubo.setTexture(TEXTURE, dbufferPacked(scene, scene.activeCamera) ?? dbufferNeutral(scene));
   }
 
+  override slotContribution(): SlotContribution {
+    const { wgsl, glsl } = CODE;
+    return {
+      owner: this.name,
+      textures: [{ name: TEXTURE, dim: "2d" }],
+      slots: [
+        { slot: "fragment.definitions", wgsl: wgsl.definitions, glsl: glsl.definitions },
+        { slot: "fragment.begin", wgsl: wgsl.begin, glsl: glsl.begin },
+        { slot: "fragment.alpha", wgsl: wgsl.albedo, glsl: glsl.albedo },
+        { slot: "fragment.metallicRoughness", wgsl: wgsl.metallicRoughness, glsl: glsl.metallicRoughness },
+        { slot: "surfaceNormal", wgsl: wgsl.normal },
+      ],
+    };
+  }
+
+  /**
+   * The contribution's entries with the occlusion's patch before the normal's, where it was. It restates a match Babylon
+   * has no point at (`NdotVUnclamped`): no slot is there, so it stays here.
+   */
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    return shaderLanguage === ShaderLanguage.WGSL ? CODE.wgsl : CODE.glsl;
+    const slots = super.getCustomCode(shaderType, shaderLanguage);
+    if (!slots) return slots;
+    const parts = shaderLanguage === ShaderLanguage.WGSL ? CODE.wgsl : CODE.glsl;
+    const entries = Object.entries(slots);
+    const at = entries.findIndex(([key]) => key.startsWith("!"));
+    entries.splice(at < 0 ? entries.length : at, 0, [parts.aoPattern, parts.ao]);
+    return Object.fromEntries(entries);
   }
 }
 
