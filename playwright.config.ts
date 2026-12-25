@@ -59,7 +59,12 @@ export default defineConfig({
   // per core (up to 8), with render loops capped (fixtures.ts) so each page leaves CPU to the rest.
   workers: process.env.CI ? 2 : gpuAngle ? 8 : Math.min(8, Math.max(2, availableParallelism())),
   forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 1 : 0,
+  // One retry on the local GPU run too. Measured on the reference machine (Radeon 8060S, driver 32.0.32031.5009,
+  // 2026-12-25): two browser processes of one executable that each play a 3D game at the High tier stop each other's
+  // GPU process for good (no animation frames in any tab, no CPU or GPU use), the headless shell and the full build
+  // alike; Chromium beside Edge doesn't, nor do two at Low and Medium. A failed test's worker starts a new browser,
+  // so the retry runs clear of it, and the report lists the test as flaky. E2E_RETRIES=0 turns it off.
+  retries: process.env.E2E_RETRIES !== undefined ? Number(process.env.E2E_RETRIES) : process.env.CI || gpuAngle ? 1 : 0,
   reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL: `http://localhost:${port}`,
