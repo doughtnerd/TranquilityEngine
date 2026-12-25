@@ -60,7 +60,10 @@ fn the_page_module_links_no_gpu_crate() {
     let names = tree();
     // the tree was read: the module and what it is made of are in it
     for wanted in ["render-page", "render-plan", "render-abi"] {
-        assert!(names.iter().any(|n| n == wanted), "{wanted} missing from {names:?}");
+        assert!(
+            names.iter().any(|n| n == wanted),
+            "{wanted} missing from {names:?}"
+        );
     }
     let linked: Vec<&String> = names
         .iter()

@@ -54,7 +54,8 @@ fn parse() -> Vec<Case> {
             }
             Some("ray") => {
                 let v: Vec<f32> = w[2..8].iter().map(|h| f(h)).collect();
-                c.rays.push(([v[0], v[1], v[2]], [v[3], v[4], v[5]], Vec::new()));
+                c.rays
+                    .push(([v[0], v[1], v[2]], [v[3], v[4], v[5]], Vec::new()));
             }
             Some("hit") => {
                 let r: usize = w[1].parse().unwrap();
@@ -83,7 +84,10 @@ fn parse() -> Vec<Case> {
                 let g: usize = w[1].parse().unwrap();
                 let n = query::down_rays(&c.grids[g].0) as usize;
                 c.grids[g].1 = w[2..2 + n].iter().map(|h| f(h)).collect();
-                c.grids[g].2 = w[2 + n..2 + 2 * n].iter().map(|v| v.parse().unwrap()).collect();
+                c.grids[g].2 = w[2 + n..2 + 2 * n]
+                    .iter()
+                    .map(|v| v.parse().unwrap())
+                    .collect();
             }
             Some("end") => cases.push(core::mem::take(&mut c)),
             _ => {}
@@ -111,7 +115,10 @@ fn page_of(c: &Case) -> Page {
         views: 1,
         ..Capacities::default()
     };
-    assert_eq!(page.frame_begin(&capacities, &FrameSettings::default()), Status::Ok);
+    assert_eq!(
+        page.frame_begin(&capacities, &FrameSettings::default()),
+        Status::Ok
+    );
     let (d, m) = (Drawable::DESC.id, Mesh::DESC.id);
     for (k, (b, ..)) in c.meshes.iter().enumerate() {
         column::<[f32; 6]>(&page, m, Mesh::local_bounds.index())[k + 1] = *b;
@@ -119,7 +126,8 @@ fn page_of(c: &Case) -> Page {
     for (k, (mesh, world)) in c.draws.iter().enumerate() {
         let row = k + 1;
         column::<u8>(&page, d, Drawable::dirty.index())[row] = 1;
-        column::<u16>(&page, d, Drawable::flags.index())[row] = drawable_flags::LIVE | drawable_flags::VISIBLE;
+        column::<u16>(&page, d, Drawable::flags.index())[row] =
+            drawable_flags::LIVE | drawable_flags::VISIBLE;
         column::<u32>(&page, d, Drawable::layer_mask.index())[row] = 1;
         column::<[f32; 16]>(&page, d, Drawable::world.index())[row] = *world;
         column::<u32>(&page, d, Drawable::mesh.index())[row] = *mesh as u32 + 1;
@@ -133,7 +141,12 @@ fn page_of(c: &Case) -> Page {
         column::<u8>(&page, m, Mesh::index_format.index())[k + 1] = mesh_index_format::U32;
         let (vertex_bytes, index_bytes) = (positions.len() as u32 * 4, indices.len() as u32 * 4);
         let room = page
-            .mesh_alloc(mesh, vertex_bytes, index_bytes, u32::from(mesh_vertex_layout::POSITION))
+            .mesh_alloc(
+                mesh,
+                vertex_bytes,
+                index_bytes,
+                u32::from(mesh_vertex_layout::POSITION),
+            )
             .expect("room for the mesh");
         let bytes: Vec<u8> = positions
             .iter()
@@ -167,7 +180,12 @@ fn the_page_answers_the_seeded_cases_as_the_typescript_picker() {
             let mut want = want.clone();
             want.sort_by_key(|w| w.0);
             let ids: Vec<usize> = got.iter().map(|h| h.drawable as usize - 1).collect();
-            assert_eq!(ids, want.iter().map(|w| w.0).collect::<Vec<_>>(), "{} ray {r}", c.name);
+            assert_eq!(
+                ids,
+                want.iter().map(|w| w.0).collect::<Vec<_>>(),
+                "{} ray {r}",
+                c.name
+            );
             for (h, (dr, dist)) in got.iter().zip(&want) {
                 let tol = 1e-4 * dist.abs().max(1.0);
                 assert!(
@@ -178,7 +196,12 @@ fn the_page_answers_the_seeded_cases_as_the_typescript_picker() {
                     dist
                 );
                 let boxed = c.meshes[c.draws[*dr].0].1.is_none();
-                assert_eq!(h.flags == RAY_HIT_BOX, boxed, "{} ray {r} drawable {dr}", c.name);
+                assert_eq!(
+                    h.flags == RAY_HIT_BOX,
+                    boxed,
+                    "{} ray {r} drawable {dr}",
+                    c.name
+                );
                 boxes_checked += usize::from(boxed);
                 hits_checked += 1;
             }
@@ -196,7 +219,12 @@ fn the_page_answers_the_seeded_cases_as_the_typescript_picker() {
                     "{} grid {g} ray {k}: {h} against {want}",
                     c.name
                 );
-                assert_eq!(bytes[16 * n + k], inside[k], "{} grid {g} ray {k}: inside", c.name);
+                assert_eq!(
+                    bytes[16 * n + k],
+                    inside[k],
+                    "{} grid {g} ray {k}: inside",
+                    c.name
+                );
                 cells_checked += 1;
             }
         }
@@ -228,7 +256,12 @@ fn a_mesh_committed_without_the_flag_is_hit_on_its_box() {
     let commit = |page: &mut Page, flags: u16| {
         column::<u16>(page, Mesh::DESC.id, Mesh::flags.index())[k + 1] = flags;
         let room = page
-            .mesh_alloc(mesh, positions.len() as u32 * 4, indices.len() as u32 * 4, 0)
+            .mesh_alloc(
+                mesh,
+                positions.len() as u32 * 4,
+                indices.len() as u32 * 4,
+                0,
+            )
             .unwrap();
         let bytes: Vec<u8> = positions
             .iter()
@@ -239,7 +272,11 @@ fn a_mesh_committed_without_the_flag_is_hit_on_its_box() {
         page.mesh_commit(mesh);
     };
     // a ray from far above, straight down through a drawable of that mesh
-    let d = c.draws.iter().position(|(m, _)| *m == k).expect("a drawable of the mesh");
+    let d = c
+        .draws
+        .iter()
+        .position(|(m, _)| *m == k)
+        .expect("a drawable of the mesh");
     let w = &c.draws[d].1;
     let ray = QueryRay {
         origin: [w[12], w[13] + 1000.0, w[14]],
@@ -250,10 +287,21 @@ fn a_mesh_committed_without_the_flag_is_hit_on_its_box() {
     let flags_of = |page: &Page| {
         let mut out = [RayHit::default(); 64];
         let n = page.query_ray(&ray, 1, &mut out) as usize;
-        out[..n].iter().find(|h| h.drawable == d as u32 + 1).map(|h| h.flags)
+        out[..n]
+            .iter()
+            .find(|h| h.drawable == d as u32 + 1)
+            .map(|h| h.flags)
     };
     commit(&mut page, 0);
-    assert_eq!(flags_of(&page), Some(RAY_HIT_BOX), "without the flag the box answers");
+    assert_eq!(
+        flags_of(&page),
+        Some(RAY_HIT_BOX),
+        "without the flag the box answers"
+    );
     commit(&mut page, mesh_flags::HAS_CPU_COPY);
-    assert_ne!(flags_of(&page), Some(RAY_HIT_BOX), "with the flag the triangles answer (or miss)");
+    assert_ne!(
+        flags_of(&page),
+        Some(RAY_HIT_BOX),
+        "with the flag the triangles answer (or miss)"
+    );
 }

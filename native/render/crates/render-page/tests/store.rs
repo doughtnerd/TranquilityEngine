@@ -6,7 +6,12 @@
 use render_abi::{Batch, Drawable, Mesh, Status, Submesh, View};
 use render_page::Page;
 
-const HELD: [u32; 4] = [Drawable::DESC.id, Mesh::DESC.id, Submesh::DESC.id, View::DESC.id];
+const HELD: [u32; 4] = [
+    Drawable::DESC.id,
+    Mesh::DESC.id,
+    Submesh::DESC.id,
+    View::DESC.id,
+];
 
 fn desc(id: u32) -> &'static myco_wire::TableDesc {
     render_abi::FAMILY
@@ -21,18 +26,32 @@ fn the_columns_are_where_the_layout_rule_puts_them() {
     let mut page = Page::new();
     for (k, id) in HELD.into_iter().enumerate() {
         assert_eq!(page.capacity(id), 0);
-        assert!(page.column_ptr(id, 0).is_null(), "no block before a reserve");
+        assert!(
+            page.column_ptr(id, 0).is_null(),
+            "no block before a reserve"
+        );
         let rows = 5 + 7 * k as u32;
         assert_eq!(page.reserve(id, rows), Status::Ok);
         assert_eq!(page.capacity(id), rows);
         let d = desc(id);
         let base = page.column_ptr(id, 0) as usize;
-        assert_eq!(base % d.block_align() as usize, 0, "table {id}'s block alignment");
+        assert_eq!(
+            base % d.block_align() as usize,
+            0,
+            "table {id}'s block alignment"
+        );
         for c in 0..d.columns.len() {
             let at = page.column_ptr(id, c as u32) as usize;
-            assert_eq!((at - base) as u64, d.column_offset(c, rows), "table {id} column {c}");
+            assert_eq!(
+                (at - base) as u64,
+                d.column_offset(c, rows),
+                "table {id} column {c}"
+            );
         }
-        assert!(page.column_ptr(id, d.columns.len() as u32).is_null(), "past the last column");
+        assert!(
+            page.column_ptr(id, d.columns.len() as u32).is_null(),
+            "past the last column"
+        );
     }
 }
 
@@ -42,12 +61,16 @@ fn a_growth_keeps_every_row_and_zeroes_the_new_ones() {
     let id = Drawable::DESC.id;
     assert_eq!(page.reserve(id, 3), Status::Ok);
     let world = |page: &Page| {
-        let at = page.column_ptr(id, Drawable::world.index() as u32).cast::<[f32; 16]>();
+        let at = page
+            .column_ptr(id, Drawable::world.index() as u32)
+            .cast::<[f32; 16]>();
         // SAFETY: the world column holds `capacity` matrices.
         unsafe { std::slice::from_raw_parts_mut(at, page.capacity(id) as usize) }
     };
     let flags = |page: &Page| {
-        let at = page.column_ptr(id, Drawable::flags.index() as u32).cast::<u16>();
+        let at = page
+            .column_ptr(id, Drawable::flags.index() as u32)
+            .cast::<u16>();
         // SAFETY: the flags column holds `capacity` rows.
         unsafe { std::slice::from_raw_parts_mut(at, page.capacity(id) as usize) }
     };
@@ -55,7 +78,11 @@ fn a_growth_keeps_every_row_and_zeroes_the_new_ones() {
         world(&page)[row] = [row as f32 + 0.5; 16];
         flags(&page)[row] = 0x100 + row as u16;
     }
-    assert_eq!(page.reserve(id, 2), Status::Ok, "a smaller reserve keeps the table");
+    assert_eq!(
+        page.reserve(id, 2),
+        Status::Ok,
+        "a smaller reserve keeps the table"
+    );
     assert_eq!(page.capacity(id), 3);
     assert_eq!(page.reserve(id, 1000), Status::Ok);
     assert_eq!(page.capacity(id), 1000);

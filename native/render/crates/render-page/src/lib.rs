@@ -169,7 +169,10 @@ pub extern "C" fn frame_begin(capacities_ptr: u32, settings_ptr: u32) -> u32 {
     let (Some(capacities), Some(settings)) = records else {
         return Status::BadArgument.code();
     };
-    with(Status::NotInitialised, |p| p.frame_begin(&capacities, &settings)).code()
+    with(Status::NotInitialised, |p| {
+        p.frame_begin(&capacities, &settings)
+    })
+    .code()
 }
 
 /// `plan_views(requests_ptr, n) -> u32` (A0): view rows (table 7, from row 0, in draw order) from the `n` view
@@ -253,7 +256,8 @@ pub extern "C" fn query_probe_ray_down(grid_ptr: u32, out_ptr: u32) -> u32 {
     let Some(grid) = record::<DownGrid>(grid_ptr) else {
         return 0;
     };
-    let words = (render_plan::query::down_rays(&grid) as usize * DOWN_BYTES_PER_RAY as usize).div_ceil(8);
+    let words =
+        (render_plan::query::down_rays(&grid) as usize * DOWN_BYTES_PER_RAY as usize).div_ceil(8);
     let out = records::<u64>(out_ptr, words);
     with(0, |p| p.query_probe_ray_down(&grid, out))
 }

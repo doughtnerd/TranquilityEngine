@@ -175,10 +175,17 @@ impl Tables {
                 let (from, to) = (layout.offset(c, block.rows), layout.offset(c, rows));
                 let len = block.rows as usize * layout.strides[c] as usize;
                 // SAFETY: both ranges are column `c` inside their blocks (the layout rule), and the blocks are apart.
-                unsafe { ptr::copy_nonoverlapping(block.at.add(from as usize), at.add(to as usize), len) };
+                unsafe {
+                    ptr::copy_nonoverlapping(block.at.add(from as usize), at.add(to as usize), len)
+                };
             }
             // SAFETY: allocated by this function with this size and alignment.
-            unsafe { dealloc(block.at, Layout::from_size_align_unchecked(block.bytes.max(1), BLOCK_ALIGN)) };
+            unsafe {
+                dealloc(
+                    block.at,
+                    Layout::from_size_align_unchecked(block.bytes.max(1), BLOCK_ALIGN),
+                )
+            };
         }
         *block = Block { at, bytes, rows };
         Status::Ok
@@ -201,7 +208,11 @@ impl Tables {
             return ptr::null_mut();
         }
         // SAFETY: the offset of a column of the block lies inside it (the layout rule).
-        unsafe { block.at.add(layout.offset(column as usize, block.rows) as usize) }
+        unsafe {
+            block
+                .at
+                .add(layout.offset(column as usize, block.rows) as usize)
+        }
     }
 
     /// Column `column` of table `id` as a slice of its rows (empty before the table has any).
@@ -236,7 +247,12 @@ impl Drop for Tables {
         for block in &mut self.blocks {
             if !block.at.is_null() {
                 // SAFETY: allocated by `reserve` with this size and alignment.
-                unsafe { dealloc(block.at, Layout::from_size_align_unchecked(block.bytes.max(1), BLOCK_ALIGN)) };
+                unsafe {
+                    dealloc(
+                        block.at,
+                        Layout::from_size_align_unchecked(block.bytes.max(1), BLOCK_ALIGN),
+                    )
+                };
                 *block = Block::EMPTY;
             }
         }

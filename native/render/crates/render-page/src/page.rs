@@ -134,7 +134,9 @@ impl Page {
         room.index_bytes = index_bytes;
         room.layout = layout as u16;
         // SAFETY: `total` words of the vector, seen as their bytes.
-        Some(unsafe { core::slice::from_raw_parts_mut(room.words.as_mut_ptr().cast::<u8>(), total * 4) })
+        Some(unsafe {
+            core::slice::from_raw_parts_mut(room.words.as_mut_ptr().cast::<u8>(), total * 4)
+        })
     }
 
     /// `mesh_commit`: keeps a copy of mesh `mesh`'s geometry when its row has `HAS_CPU_COPY`, drops the copy when it
@@ -148,8 +150,12 @@ impl Page {
         if room.mesh != mesh || mesh == 0 {
             return;
         }
-        let flags = self.tables.column::<u16>(Mesh::DESC.id, Mesh::flags.index());
-        let format = self.tables.column::<u8>(Mesh::DESC.id, Mesh::index_format.index());
+        let flags = self
+            .tables
+            .column::<u16>(Mesh::DESC.id, Mesh::flags.index());
+        let format = self
+            .tables
+            .column::<u8>(Mesh::DESC.id, Mesh::index_format.index());
         let (Some(&flags), Some(&format)) = (flags.get(row), format.get(row)) else {
             return;
         };
@@ -158,7 +164,9 @@ impl Page {
             return;
         }
         // SAFETY: the room's words as bytes.
-        let bytes = unsafe { core::slice::from_raw_parts(room.words.as_ptr().cast::<u8>(), room.words.len() * 4) };
+        let bytes = unsafe {
+            core::slice::from_raw_parts(room.words.as_ptr().cast::<u8>(), room.words.len() * 4)
+        };
         let vertex = &bytes[..room.vertex_bytes as usize];
         let index_at = words(room.vertex_bytes) * 4;
         let index = &bytes[index_at..index_at + room.index_bytes as usize];
@@ -168,7 +176,12 @@ impl Page {
     /// The scene's rows the queries read, as they are now.
     fn scene(&self) -> Scene<'_> {
         let t = &self.tables;
-        let (d, m, s, v) = (Drawable::DESC.id, Mesh::DESC.id, Submesh::DESC.id, View::DESC.id);
+        let (d, m, s, v) = (
+            Drawable::DESC.id,
+            Mesh::DESC.id,
+            Submesh::DESC.id,
+            View::DESC.id,
+        );
         Scene {
             dirty: t.column(d, Drawable::dirty.index()),
             gen: t.column(d, Drawable::gen.index()),
