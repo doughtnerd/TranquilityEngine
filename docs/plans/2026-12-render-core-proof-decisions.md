@@ -54,6 +54,24 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 
 ## Needs you
 
+- **The proof is built and measured; the report is [`proof.md`](../design/0827-render-core/proof.md), and its section 7
+  holds your decisions**, in short:
+  1. Check 1's CPU saving is about 1.1 ms against a rule of 1.0, with single readings on both sides. Pass or not?
+  2. Check 1's "1.8 times faster": read on the code that moved (2.07 to 2.44 times) or on the whole stat (1.60)?
+  3. The picture rule fails one view by 21 pixels of 2 million because it has no allowance for its own baseline's
+     spread. Give it one (compare against the baseline's spread over the loads)? I have not changed it.
+  4. Check 2's GPU time is 0.17 to 0.39 ms higher (rule 0.1), from handing the frame over to the core and back.
+     Does that line gate, given every pass moved one at a time will pay it until the core owns the frame?
+  5. A public frame stat for the seam's cost (below).
+  6. The pacing gate's numbers (milestone 4's table).
+  7. Go or no-go on the rest of the render core.
+- **Nothing past milestone 1 is on `master`:** neither milestone 2 nor 3 passes its exit check as written, and
+  your standing instruction merges a milestone when it passes. All of it is on `claude/zen-neumann-0c5df7`, with
+  every switch off by default. Nothing is pushed.
+- **Two engine defects found on the way, outside the proof, each needing a ticket:** the instanced casters' box the
+  cascaded shadow fit reads (above); `cameras.spec.ts:52` failing on `master` (below, the shader that does not
+  compile in the test browser), now at two milestone ends in a row.
+
 - **The write-time stop rule: decided 2026-12-24.** You said: "Yes, make the write-window change now". The
   core's write window will open before the World is synced, so a moved renderer's matrix is written once, straight
   into the core's table, and the adapter's queue goes. It is task **P3c** in the log; it starts when the two fixes
