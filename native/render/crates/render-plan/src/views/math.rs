@@ -242,6 +242,20 @@ mod tests {
     }
 
     #[test]
+    fn tan_gives_v8s_bits() {
+        // The `tan` lines of the views' vectors: x and Node's Math.tan(x), as f64 bits.
+        let vectors = include_str!("../../../../testdata/views/vectors.txt");
+        let mut checked = 0;
+        for line in vectors.lines().filter(|l| l.starts_with("tan ")) {
+            let mut t = line.split_whitespace().skip(1).map(|h| f64::from_bits(u64::from_str_radix(h, 16).unwrap()));
+            let (x, want) = (t.next().unwrap(), t.next().unwrap());
+            assert_eq!(tan(x).to_bits(), want.to_bits(), "tan({x:e}) = {:e}, V8 {want:e}", tan(x));
+            checked += 1;
+        }
+        assert!(checked > 4000, "{checked} tan lines");
+    }
+
+    #[test]
     fn tan_is_close_to_std_over_a_cameras_range() {
         // The bits are checked against V8 by the vectors; this only shows the port is the tangent.
         let mut x = -2.3;

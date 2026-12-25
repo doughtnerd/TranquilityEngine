@@ -546,7 +546,7 @@ fn pixels(fraction: f32, size: u16) -> f64 {
 /// `Math.round` for the sizes here: half up; 0 for a negative or NaN size.
 fn round(x: f64) -> f64 {
     let y = x + 0.5;
-    if y >= 1.0 && y < 4_294_967_296.0 {
+    if (1.0..4_294_967_296.0).contains(&y) {
         (y as u64) as f64
     } else if y >= 4_294_967_296.0 {
         4_294_967_296.0
