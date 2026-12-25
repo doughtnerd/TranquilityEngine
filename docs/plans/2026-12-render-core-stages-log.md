@@ -383,6 +383,12 @@ rules, the checks, the report). Local `master` is at `39b1112c4` (SM1).
 - **Not taken now:** the view planner's switch and the `FrameInputs` it lacks (B16), the stages' inputs (B4, B5, B9):
   revision 7.
 
+## Wave 3 (2026-12-25)
+
+- **Launched from `f4393b04d`**, each in its own worktree, with `2026-12-render-core-stages-wave3.md` as the shared brief: the seam tasks T11 (Opus) and T12 (Sonnet); B2, C1, B6b, C18, C5 (Opus); A12, A13, A14 (Sonnet). Three build Rust (B6b, C18, C5).
+- **Queued:** B13 (Sonnet) and C14 (Opus) as Rust places free; A5, A6, A7 (Sonnet) and A8 (Opus) after T11 merges.
+- **The three material lists were checked against the wave's other owners:** all 43 files are under `render/babylon/`; none is B2's, C1's, T11's or T12's.
+
 ## Lessons
 
 - **A new export is a single-writer edit.** Every wasm export is listed in `render-abi/src/exports.rs`, and the built
