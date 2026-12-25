@@ -19,22 +19,31 @@
 //! allocates. `run` does the stage's work for one frame and **allocates nothing**. [`frame`] calls them in a fixed
 //! order:
 //!
-//! | Order | Module | Does | Proof task |
+//! | Order | Module | Does | Task |
 //! |---|---|---|---|
-//! | 1 | [`scene`] | the memory of all 13 tables (R38), the handles and the logs; the frees, the log and `prev_world` | P3 |
+//! | 1 | [`scene`] | the memory of every declared table (R38; 18 at layout revision 6), the handles and the logs; the frees, the log and `prev_world` | P3, T3 |
 //! | 2 | [`cull`] | world bounds of written rows; each view's frustum cull | P4a |
-//! | 3 | [`batch`] | every pass's instance lists, then the instance streams | P4b |
-//! | 4 | [`casters`] | caster rows and the list of the ones that moved | P4c |
-//! | 5 | [`passes`] | what the core draws (the main light's cascades), and drawing it | P7b |
+//! | 3 | [`occlusion`] | each view's occluded drawables (stub until B5) | B5 |
+//! | 4 | [`lod`] | each view's level and crossfade for each drawable (stub until B4: the host's levels) | B4 |
+//! | 5 | [`batch`] | every pass's instance lists, then the instance streams | P4b |
+//! | 6 | [`lights`] | each view's lights, the cluster grid, fog volumes and probes (stub until B9) | B9 |
+//! | 7 | [`casters`] | caster rows and the list of the ones that moved | P4c |
+//! | 8 | [`skin`] | the skinning palettes, copied once a frame (stub until B8) | B8 |
+//! | 9 | [`passes`] | what the core draws (the main light's cascades), and drawing it | P7b |
+//!
+//! The order is `architecture.md` section 3.1's: views and sizes (`render-plan`, before `plan`), visibility (the cull,
+//! then occlusion), LOD, batch and sort, light and caster lists, and the palettes last of the extraction. A stub stage
+//! publishes the default of its `Out`, which leaves every stage after it doing what it did before the stub existed.
 //!
 //! A stage's state is its own: plain structs over columns, no trait object, no heap object for a drawable and no
-//! hash lookup for a drawable (architecture.md section 1.2). **The tables' memory is the scene's** (ruling R38): all
-//! 13 tables, the lists the later stages fill included, are sized in [`scene::reserve`] and answered by
+//! hash lookup for a drawable (architecture.md section 1.2). **The tables' memory is the scene's** (ruling R38): every
+//! declared table, the lists the later stages fill included, are sized in [`scene::reserve`] and answered by
 //! `table_column_ptr`; a stage keeps only its scratch. What a later stage needs of an earlier one is **published** in
 //! the [`FrameContext`]: each stage has an `<Stage>Out` struct there, defined in the stage's own file. The scene's
 //! ([`scene::SceneOut`]) holds the tables, the frame's written rows, and each list's columns for the stage that fills
-//! it; the others hold the counts of what their stage wrote. So a task fills its own module's files and opens
-//! neither this file nor `frame.rs`.
+//! it; the others hold the counts of what their stage wrote and, for a stage whose output is per view and per drawable
+//! (LOD, occlusion, lights, skin), the columns of its own scratch it publishes ([`published::Published`]). So a task
+//! fills its own module's files and opens neither this file nor `frame.rs`.
 //!
 //! [`frame::frame_open`] opens the write window ([`scene::open`], once a plan; R55), and [`frame::frame_begin`] opens
 //! it once every reserve has succeeded when nothing did since the last plan (R42); a free the host queued takes
@@ -48,9 +57,14 @@ pub mod batch;
 pub mod casters;
 pub mod cull;
 pub mod frame;
+pub mod lights;
+pub mod lod;
+pub mod occlusion;
 pub mod passes;
+pub mod published;
 pub mod results;
 pub mod scene;
+pub mod skin;
 
 pub use frame::{Clock, FrameArena, FrameContext, Stage};
 pub use render_abi::Status;
@@ -64,8 +78,12 @@ pub struct Core {
     pub config: CoreConfig,
     pub scene: scene::SceneState,
     pub cull: cull::CullState,
+    pub occlusion: occlusion::OcclusionState,
+    pub lod: lod::LodState,
     pub batch: batch::BatchState,
+    pub lights: lights::LightsState,
     pub casters: casters::CastersState,
+    pub skin: skin::SkinState,
     pub passes: passes::PassesState,
     /// What the stages share for one frame, and the frame arena.
     pub frame: FrameContext,
@@ -93,8 +111,12 @@ impl Core {
             config,
             scene: scene::SceneState::default(),
             cull: cull::CullState::default(),
+            occlusion: occlusion::OcclusionState::default(),
+            lod: lod::LodState::default(),
             batch: batch::BatchState::default(),
+            lights: lights::LightsState::default(),
             casters: casters::CastersState::default(),
+            skin: skin::SkinState::default(),
             passes: passes::PassesState::default(),
             frame,
         })
