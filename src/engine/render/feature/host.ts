@@ -109,6 +109,8 @@ export interface BuiltinFeatures {
   sky: SkyBuiltinOptions;
   terrain: TerrainBuiltinOptions;
   ui: UIBuiltinOptions;
+  /** The world-space canvas's light warm-up alone (ADR 0154), without the UI feature's drawing. */
+  uiWorldCanvas: UIWorldCanvasBuiltinOptions;
   water: WaterBuiltinOptions;
 }
 /** A built-in drawer's key. */
@@ -128,6 +130,7 @@ export interface TerrainBuiltinOptions {
   readonly feature: (drawing: TerrainDrawingHost) => RenderFeature;
 }
 export interface UIBuiltinOptions {}
+export interface UIWorldCanvasBuiltinOptions {}
 export interface WaterBuiltinOptions {}
 export interface SkyBuiltinOptions {
   /** The World's live sky control (the Sky plugin's `Sky` component, ADR 0135), or null to draw the asset as saved. */

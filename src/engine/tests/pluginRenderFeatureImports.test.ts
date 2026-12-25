@@ -47,10 +47,7 @@ const BUILTIN_PLUGINS = [
     name: "ui",
     feature: "uiFeature.ts",
     factory: async () => (await (await import("../../plugins/ui/runtime/uiFeature")).loadUIFeature()) as RenderFeatureFactory,
-    // The light warm-up of world-space canvases (`loadWarm`): it needs `worldCanvasWarm(scene, content)`, which has no
-    // render-interface form (a `uiWorldCanvas` drawer kind, or a warm drawer on the `ui` key that doesn't load the whole
-    // UI feature). It stays on the Babylon host until one exists (A7's report).
-    exempt: ["plugins/ui/runtime/uiWarm.ts"],
+    exempt: [] as string[],
   },
 ] as const;
 
