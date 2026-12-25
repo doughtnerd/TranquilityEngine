@@ -166,6 +166,29 @@ export function offerBatchFeed(scene: object, batches: MeshBatches, loaded: (fee
 }
 
 /**
+ * Gap G7 (plan §12): a World with no `engine.LODGroup` has no visibility service, so the mesh feature never lists its
+ * views and never offers {@link offerBatchFeed}: the core lists nothing in such a World, whatever the switches say.
+ * The mesh feature offers this in its place while `Graphics.renderCore.extraction` is on there, so the host knows the
+ * part has its feed, and this says once (the first frame a host runs it) why nothing is listed. It does nothing else:
+ * it asks for no capacity and reads nothing. Returns the call that takes it back (the World has a LOD group again, the
+ * switch went off, or the feature is gone).
+ */
+export function offerListlessFeed(scene: object): () => void {
+  let said = false;
+  return offerCoreFeed(scene, {
+    part: "extraction",
+    prepare() {
+      if (said) return;
+      said = true;
+      console.warn("[myco] Graphics.renderCore.extraction is on, but this World has no LOD group (engine.LODGroup), so it has no visibility service and the render core lists nothing in it: its meshes are listed as with the switch off.");
+    },
+    write() {},
+    apply() {},
+    detach() {},
+  });
+}
+
+/**
  * The thin batches whose pass sources the core's lists fill in `scene` (the ones {@link offerBatchFeed} was given), or
  * null when the scene has none. The caster feed asks them which source of the frame's caster list is which batch's
  * (`MeshBatches.keyOf`, `claims`).

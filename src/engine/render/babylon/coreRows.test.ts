@@ -431,14 +431,16 @@ describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
     expect(host.diagnostics().staleWrites).toBe(0);
   });
 
-  it("writes through the drawable writer only what changed: a steady frame makes no writer call and logs nothing, N moved renderer meshes make N transform writes (task B2)", () => {
+  it("writes through the drawable writer only what changed: a steady frame makes no writer call and logs nothing, N moved renderer meshes make N transform writes of the World's doubles (tasks B2, B7)", () => {
     const renderers = Array.from({ length: 6 }, (_, i) => group(`g${i}`, 3 + i, [{ mesh: i % 2 ? CUBE : ROCK }])[0]!);
     frame();
     frame();
     const writer = host.drawables;
     const methods = ["create", "release", "setTransform", "setPalette", "setFlags", "setLevels", "setMaterials", "setParams", "setOwner"] as const;
     const spies = methods.map((name) => vi.spyOn(writer, name));
-    const calls = (): number => spies.reduce((n, spy) => n + spy.mock.calls.length, 0);
+    // A row's matrix goes to the transform part as the World's doubles (task B7), not through `setTransform`.
+    const worlds = vi.spyOn(host.transforms, "writeWorld");
+    const calls = (): number => spies.reduce((n, spy) => n + spy.mock.calls.length, 0) + worlds.mock.calls.length;
     const logged: number[][] = [];
     const stop = offerCoreFeed(scene, {
       part: null,
@@ -458,10 +460,11 @@ describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
     const moved = [renderers[0]!, renderers[3]!, renderers[4]!];
     for (const r of moved) r.node.parent!.transform!.position.x += 1;
     frame();
-    const transforms = spies[methods.indexOf("setTransform")]!;
-    expect(transforms).toHaveBeenCalledTimes(moved.length);
+    expect(spies[methods.indexOf("setTransform")]!).not.toHaveBeenCalled();
+    expect(worlds).toHaveBeenCalledTimes(moved.length);
     expect(calls()).toBe(moved.length);
-    expect(new Set(transforms.mock.calls.map((c) => c[1]))).toEqual(new Set(moved.map((r) => r.node.entity)));
+    expect(new Set(worlds.mock.calls.map((c) => c[2] / 16))).toEqual(new Set(moved.map((r) => r.node.entity)));
+    for (const c of worlds.mock.calls) expect(c[1]).toBe(engine.world.worldMatrix64(c[2] / 16));
     expect(logged[5]!.sort((a, b) => a - b)).toEqual(moved.map((r) => rowsOf(r)[0]!).sort((a, b) => a - b));
 
     // and steady again
