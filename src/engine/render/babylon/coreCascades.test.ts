@@ -28,6 +28,7 @@ import {
 import { allocationsIn } from "../../tests/allocationProfile";
 import { CoreHost } from "../core/CoreHost";
 import type { CoreFeed } from "../core/feeds";
+import type { DeviceFailure } from "../core/gpu/DeviceOwner";
 import { ImportSlots } from "../core/ImportSlots";
 import { CoreCascades } from "./coreCascades";
 import { coreCascadeSeamsOf, coreFeedsOf, offerCascadeFeed, offerCoreFeed } from "./coreFeeds";
@@ -99,7 +100,25 @@ describe("the render core's depth group in an engine that shares its device (tas
   ) => {
     // Everything the feed calls each frame answers with objects made once: a steady frame's allocations are the feed's.
     const engine = { frameId: 0, useReverseDepthBuffer: false, flushes: 0, flushFramebuffer: () => void engine.flushes++, onDisposeObservable: { addOnce() {} } };
-    bindSharedDevice(engine, { state: "ready", grant: null, provide: async () => Promise.reject(new Error("unused")), attachCore: async () => STATUS_OK, onStateChange: () => () => {}, dispose() {} });
+    // The device's owner, as far as the feed uses it; `fail` is the owner telling of a failure on the device (task C2).
+    const failureListeners = new Set<(failure: DeviceFailure) => void>();
+    const device = {
+      state: "ready" as const,
+      grant: null,
+      generation: 1,
+      failures: 0,
+      provide: async () => Promise.reject(new Error("unused")),
+      attachCore: async () => STATUS_OK,
+      onStateChange: () => () => {},
+      addRestoreStep: () => () => {},
+      onFailure: (listener: (failure: DeviceFailure) => void) => (failureListeners.add(listener), () => void failureListeners.delete(listener)),
+      dispose() {},
+      fail: (kind: DeviceFailure["kind"]) => {
+        device.failures++;
+        for (const listener of [...failureListeners]) listener({ kind, generation: 1, message: "" });
+      },
+    };
+    bindSharedDevice(engine, device);
     const map = { depthStencilTexture: { _hardwareTexture: { underlyingResource: { format: "depth32float" } } } };
     const identity = Matrix.Identity(), projection = { m: [1] }, light = { getDepthMinZ: () => 0, getDepthMaxZ: () => 100 };
     const generator = {
@@ -311,7 +330,7 @@ describe("the render core's depth group in an engine that shares its device (tas
     const rows = () => host.table(MATERIAL as never);
     const mapSlot = () => host.table(CASCADE_VIEW as never).textureSlot![0]!;
     const table = (id: { id: number }) => host.table(id as never);
-    return Object.assign(step, { meshRows, answers, cache, slots, calls, record, material, rows, mapSlot, log, table, written: layers });
+    return Object.assign(step, { meshRows, answers, cache, slots, calls, record, material, rows, mapSlot, log, table, written: layers, device });
   };
 
   it("writes each layer's rows into the depth group as one chain on the map's layer, in the cache's order", async () => {
@@ -402,6 +421,23 @@ describe("the render core's depth group in an engine that shares its device (tas
     // From then on the frames are Babylon's whole: no call, no claim, while this device is the core's.
     run.answers.status = () => null;
     for (let f = 0; f < 3; f++) expect(run(all)).toMatchObject({ drew: false, groups: 0, left: null, claimed: false });
+    warn.mockRestore();
+  });
+
+  it("turns the group off on a device whose owner tells of a failure (an uncaptured error or a loss), and has the cache redraw", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const run = await rig();
+    const all = [{ pass: 1, count: 3 }];
+    expect(run(all)).toMatchObject({ drew: true, groups: 1 });
+    run.device.fail("error"); // between frames: Babylon's or the core's, the device can't say
+    expect(run.device.failures).toBe(1);
+    expect(run.cache.redraw).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.filter(([m]) => String(m).includes("depth group failed"))).toHaveLength(1);
+    for (let f = 0; f < 2; f++) expect(run(all)).toMatchObject({ drew: false, groups: 0, claimed: false, coreDrew: [] });
+    // A second failure on the same device is counted by the owner and said no more.
+    run.device.fail("lost");
+    expect(run.device.failures).toBe(2);
+    expect(warn.mock.calls.filter(([m]) => String(m).includes("depth group failed"))).toHaveLength(1);
     warn.mockRestore();
   });
 

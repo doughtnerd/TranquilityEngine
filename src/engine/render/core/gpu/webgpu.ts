@@ -17,6 +17,11 @@ export interface GpuDevice {
   /** Settles when the device is lost, whatever the reason (`"destroyed"` when someone called `destroy`). */
   readonly lost: Promise<{ readonly reason?: string; readonly message?: string } | undefined>;
   destroy(): void;
+  /**
+   * `GPUDevice` is an event target: `"uncapturederror"` is dispatched for an error no error scope caught (a validation
+   * error, an out-of-memory). Babylon adds its own listener the same way; neither replaces the other.
+   */
+  addEventListener(type: "uncapturederror", listener: (event: { readonly error?: { readonly message?: string } }) => void): void;
 }
 
 /** What a device is requested with. */

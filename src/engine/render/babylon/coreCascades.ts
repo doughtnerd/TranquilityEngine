@@ -640,10 +640,12 @@ export class CoreCascades implements CascadeFeed {
   }
 
   /**
-   * **When the group fails on the device** (`STATUS_DEVICE`: the device refused a call). The core may have drawn part
-   * of the frame's cascades; Babylon draws them all this frame (nothing held, no clear skipped), the cache redraws every
-   * layer from a cleared one from the next frame (its copy included), and nothing is held while the core has this
-   * device (`failedOn`): a lost device given back, or a new host, tries the core again.
+   * **When the group fails on the device** (`STATUS_DEVICE`: the device refused a call; or the device's owner told of a
+   * failure, `DeviceProvider.onFailure`: an error no scope caught, whoever's call it was, or the device lost). The core
+   * may have drawn part of the frame's cascades; Babylon draws them all this frame (nothing held, no clear skipped), the
+   * cache redraws every layer from a cleared one from the next frame (its copy included), and nothing is held while the
+   * core has this device (`failedOn`): a lost device given back, or a new host, tries the core again. The owner counts
+   * the failures (`DeviceProvider.failures`, the host's `groupFailures`).
    */
   private groupFailed(status: number): void {
     this.failedOn = this.deviceNumber;
@@ -741,10 +743,21 @@ export class CoreCascades implements CascadeFeed {
       console.warn("[myco] Graphics.renderCore.cascades is on, and this engine does not share its GPU device with the render core (the switch was off when it was made): Babylon draws the cascades.");
       return;
     }
-    this.stopWatching ??= shared.onStateChange((state) => {
-      if (state === "ready" && this.device !== "absent") this.device = "none"; // a new device: attached again next frame
-      else if (state !== "ready") this.device = state === "lost" ? "none" : "absent";
-    });
+    if (!this.stopWatching) {
+      // Task C2: a failure on the device (an error no scope caught, or its loss; the owner counts it) turns the group
+      // off on it. Told before the state listeners, so a loss turns off the device the core drew on.
+      const stopFailures = shared.onFailure(() => {
+        if (this.host !== null && this.device === "attached") this.groupFailed(STATUS_DEVICE);
+      });
+      const stopStates = shared.onStateChange((state) => {
+        if (state === "ready" && this.device !== "absent") this.device = "none"; // a new device: attached again next frame
+        else if (state !== "ready") this.device = state === "lost" ? "none" : "absent";
+      });
+      this.stopWatching = () => {
+        stopFailures();
+        stopStates();
+      };
+    }
     if (shared.state !== "ready") return;
     this.device = "attaching";
     shared.attachCore((device, queue) => host.attachDevice(device, queue)).then(

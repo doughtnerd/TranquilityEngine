@@ -9,15 +9,23 @@ import { createDeviceProvider, type DeviceGrant, type DeviceState } from "./Devi
 import type { GpuDeviceDescriptor } from "./webgpu";
 
 function standInDevice() {
-  let settle!: (info: { reason: string }) => void;
-  const lost = new Promise<{ reason: string }>((resolve) => (settle = resolve));
+  let settle!: (info: { reason: string; message?: string }) => void;
+  const lost = new Promise<{ reason: string; message?: string }>((resolve) => (settle = resolve));
+  type ErrorListener = (event: { error?: { message?: string } }) => void;
+  const listeners: ErrorListener[] = [];
   const device = {
     queue: { of: "this device" },
     lost,
     /** As `GPUDevice.destroy()`: the device is lost, with the reason `"destroyed"`. */
     destroy: vi.fn(() => settle({ reason: "destroyed" })),
     /** The browser loses the device (a driver reset, the GPU process restarted). */
-    lose: () => settle({ reason: "unknown" }),
+    lose: (message = "") => settle({ reason: "unknown", message }),
+    /** `GPUDevice` is an event target; the owner listens for `uncapturederror` (and so does Babylon). */
+    addEventListener: (type: "uncapturederror", listener: ErrorListener) => void (type === "uncapturederror" && listeners.push(listener)),
+    /** The browser dispatches an error no error scope caught. */
+    uncaptured: (message: string) => {
+      for (const listener of listeners) listener({ error: { message } });
+    },
   };
   return device;
 }
@@ -178,6 +186,32 @@ describe("the render core's GPU device (ADR 0827 R14, task C1)", () => {
     expect(provider.state).toBe("ready");
     expect(provider.grant?.device).toBe(devices[2]);
     expect(provider.generation).toBe(3);
+  });
+
+  it("counts an uncaptured error and a loss as failures, tells them with the device's generation, a loss before the state listeners (task C2)", async () => {
+    const { gpu, devices } = standInGpu();
+    const provider = await createDeviceProvider(gpu);
+    const heard: string[] = [];
+    const stop = provider.onFailure((f) => heard.push(`${f.kind} ${f.generation} ${f.message}`));
+    provider.onStateChange((state) => heard.push(state));
+    expect(provider.failures).toBe(0);
+    devices[0].uncaptured("Invalid CommandBuffer");
+    expect(provider.failures).toBe(1);
+    devices[0].lose("the GPU process restarted");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard).toEqual(["error 1 Invalid CommandBuffer", "lost 1 the GPU process restarted", "lost", "ready"]);
+    expect(provider.failures).toBe(2);
+    // the lost device's late errors are not the owner's any more; the replacement's are, with its generation
+    devices[0].uncaptured("late");
+    devices[1].uncaptured("on the new device");
+    expect(heard.slice(4)).toEqual(["error 2 on the new device"]);
+    // a listener that stopped hears nothing; the owner's own dispose is no failure
+    stop();
+    devices[1].uncaptured("unheard");
+    expect(provider.failures).toBe(4);
+    provider.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(provider.failures).toBe(4);
   });
 
   it("dispose destroys the device once, and ends a recovery that was under way", async () => {

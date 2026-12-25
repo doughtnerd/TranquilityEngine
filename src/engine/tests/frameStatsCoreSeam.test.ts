@@ -55,7 +55,7 @@ describe("Graphics.frameStats.coreSeamMs (ADR 0831)", () => {
    */
   const feed = async () => {
     const babylon = engines[0]!;
-    bindSharedDevice(babylon, { state: "ready", grant: null, provide: async () => Promise.reject(new Error("unused")), attachCore: async () => STATUS_OK, onStateChange: () => () => {}, dispose() {} });
+    bindSharedDevice(babylon, { state: "ready", grant: null, generation: 1, failures: 0, provide: async () => Promise.reject(new Error("unused")), attachCore: async () => STATUS_OK, onStateChange: () => () => {}, addRestoreStep: () => () => {}, onFailure: () => () => {}, dispose() {} });
     const map = { depthStencilTexture: { _hardwareTexture: { underlyingResource: { format: "depth32float" } } } };
     const identity = Matrix.Identity(), projection = { m: [1] }, light = { getDepthMinZ: () => 0, getDepthMaxZ: () => 100 };
     const generator = { bias: 0, depthClamp: false, filter: 0, _cachedDirection: { x: 0, y: -1, z: 0 }, getShadowMap: () => map, getCascadeTransformMatrix: () => identity, getCascadeProjectionMatrix: () => projection, getLight: () => light };
