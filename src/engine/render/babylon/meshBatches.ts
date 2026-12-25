@@ -140,6 +140,14 @@ const PASS_RETAIN_SECONDS = 3;
 const CASCADE_RETAIN_SECONDS = 30;
 /** Seconds between looks for pass sources to dispose. */
 const SWEEP_SECONDS = 0.5;
+/**
+ * The retain times in sweep periods, which is what a pass's, a query's and a view's last use is stamped in (`sweeps`),
+ * so each is kept its time and up to one period more. Whole numbers on purpose: the sweep runs too seldom for V8 to
+ * optimise it, and there a number with a fraction read from a field is boxed (48 bytes for one `now - used`), which a
+ * steady frame may not allocate.
+ */
+const PASS_RETAIN_SWEEPS = Math.ceil(PASS_RETAIN_SECONDS / SWEEP_SECONDS);
+const CASCADE_RETAIN_SWEEPS = Math.ceil(CASCADE_RETAIN_SECONDS / SWEEP_SECONDS);
 
 const ids = new WeakMap<object, number>();
 let nextId = 1;
@@ -214,7 +222,7 @@ interface ThinPass extends CorePass {
   readonly list: ThinDrawable[];
   /** Instances uploaded (the core's and the feature's); in a pass the GPU culls, not 0 while its view sees one. */
   count: number;
-  /** When it last drew (seconds). */
+  /** When it last drew, in sweeps (`sweeps` then). */
   used: number;
   /** Filled on demand (a cascade), not by `endPasses`. */
   readonly deferred: boolean;
@@ -650,6 +658,8 @@ export class MeshBatches implements CascadeExpander {
   private readonly passOwner = new WeakMap<AbstractMesh, ThinBatch>();
   private readonly casterOwner = new WeakMap<AbstractMesh, ThinBatch>();
   private now = 0;
+  /** The clock of every `used`: the frame's time in whole sweep periods (`SWEEP_SECONDS`), set with it. */
+  private sweeps = 0;
   /** Frames so far (`setTime` starts one). */
   frame = 0;
   /** `flush` calls so far: what free instances' ages count in. */
@@ -732,6 +742,7 @@ export class MeshBatches implements CascadeExpander {
   setTime(now: number): void {
     this.frame++;
     this.now = now;
+    this.sweeps = Math.floor(now / SWEEP_SECONDS);
   }
 
   /**
@@ -770,7 +781,7 @@ export class MeshBatches implements CascadeExpander {
       if (!camera || v.kind === "sceneView") continue; // no camera: a probe's capture, drawn once
       let view = this.cullViews.get(v.key);
       if (!view) this.cullViews.set(v.key, (view = { index: gpu.culling.addView(), planes: [], used: 0 }));
-      view.used = this.now;
+      view.used = this.sweeps;
       let seen: SeenDepth | null = null;
       if (tested === null && v.occlusion && v.projection === "perspective" && Graphics.tier.occlusionBuffer !== "off") {
         tested = v.key;
@@ -1104,19 +1115,19 @@ export class MeshBatches implements CascadeExpander {
   private readonly sweepPass = (p: ThinPass, key: PassKey, passes: Map<PassKey, ThinPass>): void => {
     // A cascade's source is filled while its shadow map draws (`expand`), which marks it used.
     // (A core range whose entries all mirror draws through its twin: the source the core's feed holds is kept with it.)
-    if ((!p.deferred && (p.count > 0 || (p.twin !== null && !p.twin.gone && p.twin.count > 0))) || this.now - p.used <= (p.deferred ? CASCADE_RETAIN_SECONDS : PASS_RETAIN_SECONDS)) return;
+    if ((!p.deferred && (p.count > 0 || (p.twin !== null && !p.twin.gone && p.twin.count > 0))) || this.sweeps - p.used <= (p.deferred ? CASCADE_RETAIN_SWEEPS : PASS_RETAIN_SWEEPS)) return;
     this.disposePass(p);
     passes.delete(key);
   };
 
   private readonly sweepQuery = (q: { readonly used: number; readonly view: CullView | null }, key: PassKey, queries: Map<PassKey, unknown>): void => {
-    if (this.now - q.used <= CASCADE_RETAIN_SECONDS) return;
+    if (this.sweeps - q.used <= CASCADE_RETAIN_SWEEPS) return;
     if (q.view) this.gpu?.culling.removeView(q.view.index);
     queries.delete(key);
   };
 
   private readonly sweepCullView = (v: CullView, key: PassKey, views: Map<PassKey, CullView>): void => {
-    if (this.now - v.used <= PASS_RETAIN_SECONDS || this.anyPass(key)) return;
+    if (this.sweeps - v.used <= PASS_RETAIN_SWEEPS || this.anyPass(key)) return;
     this.gpu?.culling.removeView(v.index);
     views.delete(key);
   };
@@ -1132,7 +1143,7 @@ export class MeshBatches implements CascadeExpander {
     if (casters) casters.casters++;
     if (drew !== p.count > 0) {
       this.drawing = null;
-      p.used = this.now;
+      p.used = this.sweeps;
     }
   };
 
@@ -1402,7 +1413,7 @@ export class MeshBatches implements CascadeExpander {
       while (taken.has(query)) query++;
       this.queries.set(pass, (q = { query, used: 0, view: null }));
     }
-    q.used = this.now;
+    q.used = this.sweeps;
     this.planes.length = 0;
     for (let i = 0; i < planes.length; i++) {
       const p = planes[i]!;
@@ -1474,7 +1485,7 @@ export class MeshBatches implements CascadeExpander {
         if (this.gpu!.culling.setItems(p.draw, items)) this.gpu!.bind(p.source, p.draw);
         p.count = items.length; // what the GPU may draw (all of them may cast through clusters)
       }
-      p.used = this.now;
+      p.used = this.sweeps;
       if (answer.counts[b.owner] && p.count > 0) out.push(p.source);
       return true;
     }
@@ -1488,7 +1499,7 @@ export class MeshBatches implements CascadeExpander {
       if (picked) this.pick(p, from!, c!, answer.inside, clustered, which);
       this.upload(p, p.list, 0, picked ? p.core : 0);
     }
-    p.used = this.now;
+    p.used = this.sweeps;
     if (p.count > 0) out.push(p.source);
     return true;
   }
@@ -1547,7 +1558,7 @@ export class MeshBatches implements CascadeExpander {
       this.gpu!.bind(source, draw);
       source.setEnabled(deferred);
     }
-    return { gone: false, stale: true, batch: b, key, source, core: 0, culled: null, coreSeen: false, fed: false, cast: null, regrown: false, rebound: false, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.now, deferred, filled: -1, answered: -1, draw, seen: 0, bounds, twin: null, split: false };
+    return { gone: false, stale: true, batch: b, key, source, core: 0, culled: null, coreSeen: false, fed: false, cast: null, regrown: false, rebound: false, buffer, previous: null, held: new Float64Array(16), fades, sts, list: [], count: 0, used: this.sweeps, deferred, filled: -1, answered: -1, draw, seen: 0, bounds, twin: null, split: false };
   }
 
   // --- Pass sources the render core's lists fill (ADR 0827, the proof's task P5) ---------------------------------------
@@ -1755,7 +1766,7 @@ export class MeshBatches implements CascadeExpander {
     if (p.count > 0 !== n > 0) {
       p.source.setEnabled(n > 0);
       this.drawing = null;
-      p.used = this.now;
+      p.used = this.sweeps;
     }
     p.count = n;
   }
@@ -1796,7 +1807,7 @@ export class MeshBatches implements CascadeExpander {
     if (this.upload(p, p.list, lo, hi)) this.moving.add(p);
     if (!drew) {
       this.drawing = null;
-      p.used = this.now;
+      p.used = this.sweeps;
     }
     const c = p.cast;
     if (!c?.onGpu) return;
