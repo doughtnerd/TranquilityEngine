@@ -116,6 +116,11 @@ fn alloc_to(core: &mut render_core::Core, table: u32, row: u32) {
 
 /// Begins a frame for the case (number 1, capacities from its rows) and writes its rows, as the host would.
 pub fn load(core: &mut render_core::Core, case: &Case) {
+    load_with(core, case, 0);
+}
+
+/// [`load`], the frame's `FrameSettings.flags` being `flags`.
+pub fn load_with(core: &mut render_core::Core, case: &Case, flags: u32) {
     let max_row = |rows: &Vec<Vec<String>>| rows.iter().map(|r| n(&r[0])).max().unwrap_or(0);
     let capacities = Capacities {
         drawables: max_row(&case.drawables) + 2,
@@ -129,6 +134,7 @@ pub fn load(core: &mut render_core::Core, case: &Case) {
     };
     let settings = FrameSettings {
         frame: 1,
+        flags,
         view_count: case.views as u16,
         shadow_quality: case.shadow_quality,
         fog_flags: case.fog_flags,

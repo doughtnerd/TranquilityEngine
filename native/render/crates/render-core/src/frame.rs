@@ -3,9 +3,21 @@
 //! that calls their `reserve` and `run` (seam S2 of the proof's build plan), so a stage's task never opens it.
 //!
 //! **The fixed order**, for `reserve` in [`frame_begin`] and for `run` in [`plan`] (`architecture.md` section 3.1):
-//! [`scene`], [`cull`] (bounds, then the cull), [`occlusion`], [`lod`], [`batch`] (lists, then streams), [`lights`],
-//! [`casters`], [`skin`], [`passes`]. Occlusion, LOD, lights and skin are seam T3's stubs until tasks B5, B4, B9 and
-//! B8 fill them; each publishes the default of its `Out`, so the stages after it run as they did without it.
+//! [`scene`], [`cull`] (bounds, then the cull), [`lod`], [`occlusion`], [`batch`] (lists, then streams), [`lights`],
+//! [`casters`], [`skin`], [`gpu`], [`pipeline`], [`passes`]. **LOD runs before occlusion** (layout revision 7): the
+//! TypeScript selects levels and then occludes over them (`render/visibility/service.ts`), so occlusion never uses a
+//! level the core's LOD replaced. A stage that is off, or a stub (skin, gpu, pipeline), publishes the default of its
+//! `Out`, so the stages after it run as they did without it.
+//!
+//! **This file is the adapter from the layout to the stages** (`docs/plans/2026-12-render-core-stages-rev7.md`
+//! section 5). A stage's own interface does not change: its switch is read from `FrameSettings.flags` (`LOD_SELECT`,
+//! `OCCLUSION`, `LIGHTS`, `LOCAL_CASTERS`) and its inputs from the tables, and handed to the stage's input functions.
+//! **A switch is edge-triggered**: [`frame_begin`] calls the stage's switch only when the flag differs from the last
+//! frame's, so a host that never sets a flag leaves the stage as its own switch left it (the stages' oracle tests turn
+//! them on directly). **Inputs are fed only while the flag is set**: the tier values in [`frame_begin`] (occlusion
+//! sizes its buffer from them in its reserve), the views, the LOD groups, the drawables' occlusion inputs and the local
+//! lights' words in [`plan`], before the stage runs: the rows written this frame, or every live row on the first
+//! frame after the flag was set and when the table was read whole.
 //!
 //! **`prev_world` spans two frames** (ruling R36). The host writes `world` in place between `frame_begin` and
 //! `plan`, so by `plan` the value before the write is gone. [`scene::run`] (in `plan`) therefore only reads this
@@ -29,9 +41,17 @@ use alloc::vec::Vec;
 use render_device::Device;
 
 use crate::plan_flags;
-use crate::{batch, casters, cull, lights, lod, occlusion, passes, results, scene, skin};
-use crate::{frame_flags, Capacities, Core, FrameSettings, PlanSummary, Status};
-use render_abi::WireRecord;
+use crate::scene::handles;
+use crate::{batch, casters, cull, gpu, lights, lod, occlusion, passes, pipeline, results, scene};
+use crate::{frame_flags, skin, Capacities, Core, FrameSettings, PlanSummary, Status};
+use render_abi::tables::{light_flags, lod_group_flags, tier_flags, view_flags};
+use render_abi::{drawable_flags, Drawable, Light, LodGroup, View, ViewParams, WireRecord};
+
+/// The frame flags that switch a stage on (layout revision 7), each read by [`frame_begin`] on its edge.
+const SWITCHES: u32 = frame_flags::LOD_SELECT
+    | frame_flags::OCCLUSION
+    | frame_flags::LIGHTS
+    | frame_flags::LOCAL_CASTERS;
 
 /// The summary as the host reads it: the record's wire bytes (R34), on an 8-byte boundary so a typed array can sit
 /// on it. Written by [`plan`], which allocates nothing: the bytes live here.
@@ -42,10 +62,11 @@ struct SummaryBytes([u8; PlanSummary::STRIDE as usize]);
 /// The host's clock, in microseconds from any fixed start. The stage timers are differences of two reads.
 pub type Clock = fn() -> u64;
 
-/// The timed stages of [`plan`] (`proof-layouts.md` section 3.4), by their index in [`PlanSummary::stage_us`].
+/// The timed stages of [`plan`] (`proof-layouts.md` section 3.4): 0 to 5 by their index in
+/// [`PlanSummary::stage_us`], 6 to 11 (layout revision 7) by their index less 6 in `PlanSummary::stage_us_more`.
 /// The module that does a stage times it with [`FrameContext::now_micros`] and [`FrameContext::stage_end`]:
 /// `scene` times `Log`; `cull` times `Bounds` and `Cull`; `batch` times `Lists` and `Streams`; `casters` times
-/// `Casters`.
+/// `Casters`. This file times 6 to 11 around the stage's `run` (and the feeding of its inputs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Stage {
@@ -61,6 +82,18 @@ pub enum Stage {
     Streams = 4,
     /// Caster rows and the moved list.
     Casters = 5,
+    /// Occlusion (revision 7).
+    Occlusion = 6,
+    /// LOD selection (revision 7).
+    Lod = 7,
+    /// The light lists (revision 7).
+    Lights = 8,
+    /// The skin palettes (revision 7).
+    Skin = 9,
+    /// The GPU context (revision 7).
+    Gpu = 10,
+    /// The pipeline manager (revision 7).
+    Pipeline = 11,
 }
 
 /// The frame arena (`api-and-models.md` section 2.2, `arena_ptr`): one block the host and the stages write a frame's
@@ -195,6 +228,10 @@ pub struct FrameContext {
     pub casters: casters::CastersOut,
     /// What [`skin::run`] published.
     pub skin: skin::SkinOut,
+    /// What [`gpu::run`] published.
+    pub gpu: gpu::GpuOut,
+    /// What [`pipeline::run`] published.
+    pub pipeline: pipeline::PipelineOut,
     /// What [`passes::run`] published.
     pub passes: passes::PassesOut,
     /// The group call's masks block (layout revision 7, `seam_masks_ptr`): `leave` then `done`, each
@@ -203,6 +240,11 @@ pub struct FrameContext {
     clock: Clock,
     /// The last `frame_begin` returned a status other than `Ok`.
     refused: bool,
+    /// The stage switches ([`SWITCHES`]) as the last `frame_begin` read them: a flag calls its stage's switch only
+    /// when it differs from this.
+    switches: u32,
+    /// The switches turned on and not yet fed whole: the next [`plan`] feeds every live row of their inputs.
+    unfed: u32,
 }
 
 impl FrameContext {
@@ -235,10 +277,14 @@ impl FrameContext {
             lights: lights::LightsOut::default(),
             casters: casters::CastersOut::default(),
             skin: skin::SkinOut::default(),
+            gpu: gpu::GpuOut::default(),
+            pipeline: pipeline::PipelineOut::default(),
             passes: passes::PassesOut::default(),
             masks: SeamMasks::default(),
             clock,
             refused: false,
+            switches: 0,
+            unfed: 0,
         }
     }
 
@@ -253,7 +299,11 @@ impl FrameContext {
     #[inline]
     pub fn stage_end(&mut self, stage: Stage, started: u64) {
         let micros = self.now_micros().saturating_sub(started);
-        let slot = &mut self.summary.stage_us[stage as usize];
+        let at = stage as usize;
+        let slot = match self.summary.stage_us.get_mut(at) {
+            Some(slot) => slot,
+            None => &mut self.summary.stage_us_more[at - self.summary.stage_us.len()],
+        };
         *slot = slot.saturating_add(u32::try_from(micros).unwrap_or(u32::MAX));
     }
 }
@@ -280,12 +330,38 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
         lights,
         casters,
         skin,
+        gpu,
+        pipeline,
         passes,
         frame,
         ..
     } = core;
     frame.capacities = *capacities;
     frame.settings = *settings;
+
+    // The stages' switches, on their edges, and the tier values a stage's reserve reads (layout revision 7).
+    let switches = settings.flags & SWITCHES;
+    let changed = switches ^ frame.switches;
+    if changed & frame_flags::LOD_SELECT != 0 {
+        lod::set_selecting(lod, switches & frame_flags::LOD_SELECT != 0);
+    }
+    if changed & frame_flags::OCCLUSION != 0 {
+        occlusion::set_occluding(occlusion, switches & frame_flags::OCCLUSION != 0);
+    }
+    if changed & frame_flags::LIGHTS != 0 {
+        lights::set_lighting(lights, switches & frame_flags::LIGHTS != 0);
+    }
+    if changed & frame_flags::LOCAL_CASTERS != 0 {
+        casters::set_local_casters(casters, switches & frame_flags::LOCAL_CASTERS != 0);
+    }
+    frame.unfed = (frame.unfed | (changed & switches)) & switches;
+    frame.switches = switches;
+    if switches & frame_flags::LOD_SELECT != 0 {
+        lod::set_tier(lod, lod_tier(settings));
+    }
+    if switches & frame_flags::OCCLUSION != 0 {
+        occlusion::set_tier(occlusion, occlusion_tier(settings));
+    }
 
     // The settings count the view, pass and cascade rows the host writes this frame: more than the capacities hold
     // is not a frame the stages can read, whatever the memory.
@@ -323,10 +399,10 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
         status = cull::reserve(cull, capacities);
     }
     if status.is_ok() {
-        status = occlusion::reserve(occlusion, capacities);
+        status = lod::reserve(lod, capacities);
     }
     if status.is_ok() {
-        status = lod::reserve(lod, capacities);
+        status = occlusion::reserve(occlusion, capacities);
     }
     if status.is_ok() {
         status = batch::reserve(batch, capacities);
@@ -339,6 +415,12 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
     }
     if status.is_ok() {
         status = skin::reserve(skin, capacities);
+    }
+    if status.is_ok() {
+        status = gpu::reserve(gpu, capacities);
+    }
+    if status.is_ok() {
+        status = pipeline::reserve(pipeline, capacities);
     }
     if status.is_ok() {
         status = passes::reserve(passes, capacities);
@@ -382,6 +464,8 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
         lights,
         casters,
         skin,
+        gpu,
+        pipeline,
         passes,
         frame,
         ..
@@ -396,6 +480,8 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
         frame.lights = lights::LightsOut::default();
         frame.casters = casters::CastersOut::default();
         frame.skin = skin::SkinOut::default();
+        frame.gpu = gpu::GpuOut::default();
+        frame.pipeline = pipeline::PipelineOut::default();
         frame.passes = passes::PassesOut::default();
         frame.summary = PlanSummary {
             frame: settings.frame,
@@ -420,16 +506,256 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
 
     scene::run(scene, frame);
     cull::run(cull, frame);
-    occlusion::run(occlusion, frame);
+    // a switch turned on is fed whole once; a full resync feeds every switch whole
+    let whole = if settings.flags & frame_flags::FULL_RESYNC != 0 {
+        frame.switches
+    } else {
+        frame.unfed
+    };
+    frame.unfed = 0;
+
+    let started = frame.now_micros();
+    if frame.switches & frame_flags::LOD_SELECT != 0 {
+        feed_lod(lod, frame, whole & frame_flags::LOD_SELECT != 0);
+    }
     lod::run(lod, frame);
+    frame.stage_end(Stage::Lod, started);
+
+    let started = frame.now_micros();
+    if frame.switches & frame_flags::OCCLUSION != 0 {
+        feed_occlusion(occlusion, frame, whole & frame_flags::OCCLUSION != 0);
+    }
+    occlusion::run(occlusion, frame);
+    frame.stage_end(Stage::Occlusion, started);
+
     batch::run(batch, frame);
+
+    let started = frame.now_micros();
     lights::run(lights, frame);
+    frame.stage_end(Stage::Lights, started);
+
+    if frame.switches & frame_flags::LOCAL_CASTERS != 0 {
+        feed_local_casters(casters, frame);
+    }
     casters::run(casters, frame);
+
+    let started = frame.now_micros();
     skin::run(skin, frame);
+    frame.stage_end(Stage::Skin, started);
+    let started = frame.now_micros();
+    gpu::run(gpu, frame);
+    frame.stage_end(Stage::Gpu, started);
+    let started = frame.now_micros();
+    pipeline::run(pipeline, frame);
+    frame.stage_end(Stage::Pipeline, started);
+
     passes::run(passes, frame);
 
     frame.publish_summary();
     &frame.summary
+}
+
+// --- The adapter: the layout's inputs, handed to the stages' input functions (layout revision 7) -----------------
+
+/// The LOD tier from the frame's settings. A `lod_bias` of 0 (a host that wrote none) is no bias, 1.
+fn lod_tier(settings: &FrameSettings) -> lod::LodTier {
+    lod::LodTier {
+        lod_bias: if settings.lod_bias == 0.0 {
+            1.0
+        } else {
+            settings.lod_bias
+        },
+        first_level: settings.lod_first_level,
+        shadow_distance: settings.shadow_distance,
+        crossfade: settings.tier_flags & tier_flags::LOD_CROSSFADE != 0,
+    }
+}
+
+/// The occlusion tier from the frame's settings.
+fn occlusion_tier(settings: &FrameSettings) -> occlusion::OcclusionTier {
+    occlusion::OcclusionTier {
+        buffer: match settings.occlusion_buffer {
+            1 => occlusion::Buffer::Low,
+            2 => occlusion::Buffer::High,
+            _ => occlusion::Buffer::Off,
+        },
+        budget: settings.occluder_budget,
+        views: u32::from(settings.occlusion_views),
+    }
+}
+
+/// The frame's view rows a stage reads: the settings' count, at most what the tables hold and [`cull::MAX_VIEWS`].
+fn view_rows(frame: &FrameContext) -> usize {
+    let held = frame
+        .scene
+        .rows(View::DESC.id)
+        .min(frame.scene.rows(ViewParams::DESC.id));
+    u32::from(frame.settings.view_count)
+        .min(held)
+        .min(cull::MAX_VIEWS) as usize
+}
+
+/// Every view's LOD input from the view table and the views' parameters; then the LOD groups written this frame (or,
+/// `whole`, every live one), and the rows freed forgotten. A group row the stage has no room for is refused by it.
+fn feed_lod(state: &mut lod::LodState, frame: &FrameContext, whole: bool) {
+    let (views, params) = (frame.scene.views(), frame.scene.view_params());
+    // SAFETY: inside `plan`, after the scene published its tables; each column is read once at a time.
+    unsafe {
+        let flags = views.column(View::flags);
+        let (eye, fov_y, ortho) = (
+            params.column(ViewParams::eye),
+            params.column(ViewParams::fov_y),
+            params.column(ViewParams::ortho_half_height),
+        );
+        let (offset, parent) = (
+            params.column(ViewParams::level_offset),
+            params.column(ViewParams::lod_parent),
+        );
+        let (preview_group, preview_level) = (
+            params.column(ViewParams::preview_group),
+            params.column(ViewParams::preview_level),
+        );
+        for v in 0..view_rows(frame) {
+            let input = lod::LodView {
+                position: eye[v],
+                fov_y: fov_y[v],
+                ortho_half_height: ortho[v],
+                orthographic: flags[v] & view_flags::ORTHOGRAPHIC != 0,
+                persistent: flags[v] & view_flags::TRANSIENT == 0,
+                level_offset: offset[v],
+                parent: match parent[v] {
+                    0 => lod::NO_PARENT,
+                    n => n - 1,
+                },
+                preview_group: preview_group[v],
+                preview_level: preview_level[v],
+            };
+            let _ = lod::set_view(state, v as u32, input);
+        }
+    }
+
+    let table = frame.scene.lod_groups();
+    let written = frame.scene.written(LodGroup::DESC.id);
+    // SAFETY: as above; the written rows are this plan's.
+    unsafe {
+        let flags = table.column(LodGroup::flags);
+        let (sphere, size, heights) = (
+            table.column(LodGroup::sphere),
+            table.column(LodGroup::size),
+            table.column(LodGroup::heights),
+        );
+        let (count, force, fade) = (
+            table.column(LodGroup::count),
+            table.column(LodGroup::force_level),
+            table.column(LodGroup::fade_duration),
+        );
+        let mut feed = |row: usize| {
+            if flags
+                .get(row)
+                .is_some_and(|f| f & lod_group_flags::LIVE != 0)
+            {
+                let group = lod::LodGroup {
+                    sphere: sphere[row],
+                    size: size[row],
+                    heights: heights[row],
+                    count: count[row],
+                    force_level: force[row],
+                    fade_duration: fade[row],
+                };
+                let _ = lod::set_group(state, row as u32, &group);
+            }
+        };
+        if whole || written.whole {
+            (1..flags.len()).for_each(&mut feed);
+        } else {
+            written.rows().iter().for_each(|&row| feed(row as usize));
+        }
+        for &row in written.freed() {
+            lod::forget_group(state, row);
+        }
+    }
+}
+
+/// Every view's occlusion input from the view table and the views' parameters; then each drawable written this frame
+/// (or, `whole`, every live one): its role, whether its bounds are known, and its occluder.
+fn feed_occlusion(state: &mut occlusion::OcclusionState, frame: &FrameContext, whole: bool) {
+    let (views, params) = (frame.scene.views(), frame.scene.view_params());
+    // SAFETY: inside `plan`, after the scene published its tables; each column is read once at a time.
+    unsafe {
+        let flags = views.column(View::flags);
+        let (eye, near, far) = (
+            params.column(ViewParams::eye),
+            params.column(ViewParams::near),
+            params.column(ViewParams::far),
+        );
+        let (sx, sy) = (params.column(ViewParams::sx), params.column(ViewParams::sy));
+        for v in 0..view_rows(frame) {
+            let input = occlusion::OcclusionView {
+                occlude: flags[v] & view_flags::OCCLUDE != 0
+                    && flags[v] & view_flags::ORTHOGRAPHIC == 0,
+                eye: eye[v],
+                near: near[v],
+                far: far[v],
+                sx: sx[v],
+                sy: sy[v],
+            };
+            let _ = occlusion::set_view(state, v as u32, input);
+        }
+    }
+
+    let table = frame.scene.drawables();
+    let written = frame.scene.written(Drawable::DESC.id);
+    // SAFETY: as above; the written rows are this plan's.
+    unsafe {
+        let flags = table.column(Drawable::flags);
+        let gens = table.column(Drawable::gen);
+        let (role, occluder) = (
+            table.column(Drawable::occlusion_role),
+            table.column(Drawable::occluder),
+        );
+        let mut feed = |row: usize| {
+            if flags
+                .get(row)
+                .is_some_and(|f| f & drawable_flags::LIVE != 0)
+            {
+                let input = occlusion::OcclusionRow {
+                    role: role[row],
+                    bounds: flags[row] & drawable_flags::BOUNDS_PENDING == 0,
+                    occluder: occluder[row],
+                };
+                let _ = occlusion::set_row(state, handles::handle(row as u32, gens[row]), input);
+            }
+        };
+        if whole || written.whole {
+            (1..flags.len()).for_each(&mut feed);
+        } else {
+            written.rows().iter().for_each(|&row| feed(row as usize));
+        }
+    }
+}
+
+/// Each light row's word to the local caster lists, from its `SHADOW_*` flags and `shadow_caster_budget`. Every row
+/// the stage holds, each frame (a freed row's columns are zero: no flag, no budget).
+fn feed_local_casters(state: &mut casters::CastersState, frame: &FrameContext) {
+    let table = frame.scene.lights();
+    // SAFETY: inside `plan`, after the scene published its tables; each column is read once at a time.
+    unsafe {
+        let flags = table.column(Light::flags);
+        let budget = table.column(Light::shadow_caster_budget);
+        for (row, (&f, &b)) in flags.iter().zip(budget).enumerate() {
+            let mut word = 0;
+            if f & light_flags::SHADOW_SPLIT != 0 {
+                word |= casters::local::SPLIT;
+            }
+            if f & light_flags::SHADOW_CLUSTERS != 0 {
+                word |= casters::local::CLUSTERS;
+            }
+            if f & light_flags::SHADOW_LEFT != 0 {
+                word |= casters::local::LEFT;
+            }
+            let _ = casters::set_local_light(state, row as u32, word, b);
+        }
+    }
 }
 
 /// `execute` (class A2): moves the device's asynchronous work along, draws the planned passes, and ends the device's

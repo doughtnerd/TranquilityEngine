@@ -21,18 +21,23 @@
 //!
 //! | Order | Module | Does | Task |
 //! |---|---|---|---|
-//! | 1 | [`scene`] | the memory of every declared table (R38; 18 at layout revision 6), the handles and the logs; the frees, the log and `prev_world` | P3, T3 |
+//! | 1 | [`scene`] | the memory of every declared table (R38; 20 at layout revision 7), the handles and the logs; the frees, the log and `prev_world` | P3, T3 |
 //! | 2 | [`cull`] | world bounds of written rows; each view's frustum cull | P4a |
-//! | 3 | [`occlusion`] | each view's occluded drawables (stub until B5) | B5 |
-//! | 4 | [`lod`] | each view's level and crossfade for each drawable (stub until B4: the host's levels) | B4 |
+//! | 3 | [`lod`] | each view's level and crossfade for each drawable (with `frame_flags::LOD_SELECT`; else the host's levels) | B4 |
+//! | 4 | [`occlusion`] | each view's occluded drawables (with `frame_flags::OCCLUSION`) | B5 |
 //! | 5 | [`batch`] | every pass's instance lists, then the instance streams | P4b |
-//! | 6 | [`lights`] | each view's lights, the cluster grid, fog volumes and probes (stub until B9) | B9 |
-//! | 7 | [`casters`] | caster rows and the list of the ones that moved | P4c |
+//! | 6 | [`lights`] | each view's lights, the cluster grid, fog volumes and probes (with `frame_flags::LIGHTS`) | B9 |
+//! | 7 | [`casters`] | caster rows and the list of the ones that moved; the local lights' face lists (with `LOCAL_CASTERS`) | P4c, C18 |
 //! | 8 | [`skin`] | the skinning palettes, copied once a frame (stub until B8) | B8 |
-//! | 9 | [`passes`] | what the core draws (the main light's cascades), and drawing it | P7b |
+//! | 9 | [`gpu`] | the GPU context, the frame's GPU-side state (stub until C3) | C3 |
+//! | 10 | [`pipeline`] | the pipeline manager (stub until C4a) | C4a |
+//! | 11 | [`passes`] | what the core draws (the main light's cascades), and drawing it | P7b |
 //!
-//! The order is `architecture.md` section 3.1's: views and sizes (`render-plan`, before `plan`), visibility (the cull,
-//! then occlusion), LOD, batch and sort, light and caster lists, and the palettes last of the extraction. A stub stage
+//! The order is `architecture.md` section 3.1's: views and sizes (`render-plan`, before `plan`), visibility (the cull),
+//! LOD, then occlusion over the levels LOD chose (layout revision 7; the TypeScript's order, and the wave 2 review's
+//! finding 2), batch and sort, light and caster lists, and the palettes last of the extraction; then the GPU context
+//! and the pipelines the passes need. A stage's switch and inputs are read from the layout by [`frame`], which calls the
+//! stage's own input functions (`docs/plans/2026-12-render-core-stages-rev7.md` section 5). A stub stage
 //! publishes the default of its `Out`, which leaves every stage after it doing what it did before the stub existed.
 //!
 //! A stage's state is its own: plain structs over columns, no trait object, no heap object for a drawable and no
@@ -57,10 +62,12 @@ pub mod batch;
 pub mod casters;
 pub mod cull;
 pub mod frame;
+pub mod gpu;
 pub mod lights;
 pub mod lod;
 pub mod occlusion;
 pub mod passes;
+pub mod pipeline;
 pub mod published;
 pub mod results;
 pub mod scene;
@@ -84,6 +91,8 @@ pub struct Core {
     pub lights: lights::LightsState,
     pub casters: casters::CastersState,
     pub skin: skin::SkinState,
+    pub gpu: gpu::GpuState,
+    pub pipeline: pipeline::PipelineState,
     pub passes: passes::PassesState,
     /// What the stages share for one frame, and the frame arena.
     pub frame: FrameContext,
@@ -117,6 +126,8 @@ impl Core {
             lights: lights::LightsState::default(),
             casters: casters::CastersState::default(),
             skin: skin::SkinState::default(),
+            gpu: gpu::GpuState::default(),
+            pipeline: pipeline::PipelineState::default(),
             passes: passes::PassesState::default(),
             frame,
         })

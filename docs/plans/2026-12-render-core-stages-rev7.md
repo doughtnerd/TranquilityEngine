@@ -213,7 +213,9 @@ passes.
 
 LOD before occlusion is the TypeScript's order (`render/visibility/service.ts`: `selectLevels` or `followLevels`,
 then `occlusion.run` over their output) and the wave 2 review's finding 2: occlusion must not use a level the core's LOD
-replaced. With `LOD_SELECT` set occlusion reads the core's levels (`LodOut`); clear, the host's view inputs, as before.
+replaced. The order is in place at revision 7; occlusion still reads the levels from the view inputs (table 6) by
+visibility slot, not `LodOut`. Reading `LodOut` by drawable row when `frame.lod.source == LevelSource::Core` is a change
+to `occlusion/mod.rs`, a stage file, and is left to the occlusion task (the T10 report gives the text).
 `gpu` (C3, `GpuContext`) and `pipeline` (C4a, the pipeline manager) are stubs at revision 7.
 
 ## 5. How the frame feeds the stages (`frame.rs`, the adapter)
@@ -225,11 +227,20 @@ stage's existing input functions.
   stage's switch (`set_selecting`, `set_occluding`, `set_lighting`, `set_local_casters`) only when it changed, before
   the stage's `reserve`. A flag that is never set leaves the stage as it is (off, as today; a test that turns a stage
   on through its own switch keeps it on).
-- **Inputs are fed in `plan`, before the stage's `run`, only while its flag is set.** LOD: `set_tier` from
-  `FrameSettings`, `set_view` for each view row from tables 7 and 20, `set_group` for the rows of table 19 written this
+- **The tiers are set in `frame_begin`, before `reserve`, while the flag is set** (occlusion's `reserve` reads its
+  tier): LOD's from `lod_bias` (0, a host that wrote none, is read as 1), `lod_first_level`, `shadow_distance` and
+  `tier_flags::LOD_CROSSFADE`; occlusion's from `occlusion_buffer`, `occluder_budget` and `occlusion_views`.
+- **Inputs are fed in `plan`, before the stage's `run`, only while its flag is set.** LOD: `set_view` for each view
+  row (the first `min(view_count, MAX_VIEWS)`) from tables 7 and 20 (`TRANSIENT` clear is persistent; `lod_parent`
+  0 is none, n is view n − 1), `set_group` for the rows of table 19 written this
   frame (every live row on the first frame after the flag was set, and on a `FULL_RESYNC`), `forget_group` for a row
-  freed or taken by a new group. Occlusion: `set_tier`, `set_view`, and `set_row` for the drawable rows written this
-  frame (every live row on the first frame and on a resync). Local casters: `set_local_light` for every live light row.
+  freed or taken by a new group. Occlusion: `set_view` (`occlude` is `OCCLUDE` and not `ORTHOGRAPHIC`), and `set_row`
+  for the drawable rows written this frame (every live row on the first frame and on a resync; `bounds` is
+  `BOUNDS_PENDING` clear). Local casters: `set_local_light` for every light row the table holds, each frame (a freed
+  row's columns are zero: no word, no budget), its word from `SHADOW_SPLIT`, `SHADOW_CLUSTERS`, `SHADOW_LEFT`.
+- The four switches are tested through `frame` in `render-core/tests/frame_{lod,occlusion,lights,local_casters}_switch.rs`:
+  set, the frame equals a core given the same inputs through the stage's own functions (the core the oracle tests
+  hold to the vectors); clear, the layout's inputs change nothing.
 - Nothing here allocates: the inputs go into what the stages' `reserve` grew.
 
 ## 6. What wave 4 can do without touching `render-abi`
