@@ -3,8 +3,8 @@
  * (`assetsMeshes.ts`: the bytes, the kept-copy flags `gpuOnly`, `keptForPicking`, `keptGenerated`), the textures
  * (`assetsTextures.ts`: the GPU texture, its re-fetch handle, the re-fetch after a lost device), and the **GPU memory
  * report** over both ({@link Assets.memory}): what was uploaded, counted as it was handed over, so the report equals
- * the bytes the core was given for the device it has, plus what it keeps on the CPU for its queries and what it holds
- * staged for want of a device.
+ * the bytes the core was given for the device it has, plus what it keeps on the CPU for its queries (a commit with no
+ * device stages nothing: task C8b).
  *
  * One per core host. Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
@@ -26,8 +26,6 @@ export interface AssetMemory {
   readonly gpuBytes: number;
   /** The CPU copies the core keeps for its queries (12 bytes a vertex, 4 an index). */
   readonly keptBytes: number;
-  /** Mesh bytes the core holds staged because there was no device to commit them to. */
-  readonly stagedBytes: number;
 }
 
 /** See the file's header. */
@@ -50,7 +48,7 @@ export class Assets<D extends MeshPositions = MeshPositions> {
 
   /** The GPU memory report, now. */
   memory(): AssetMemory {
-    const meshes: MeshMemory = { meshes: 0, gpuBytes: 0, keptBytes: 0, stagedBytes: 0 };
+    const meshes: MeshMemory = { meshes: 0, gpuBytes: 0, keptBytes: 0 };
     this.meshes.measure(meshes);
     const textures: TextureMemory = { textures: 0, gpuBytes: 0 };
     this.textures.measure(textures);
@@ -61,7 +59,6 @@ export class Assets<D extends MeshPositions = MeshPositions> {
       textureBytes: textures.gpuBytes,
       gpuBytes: meshes.gpuBytes + textures.gpuBytes,
       keptBytes: meshes.keptBytes,
-      stagedBytes: meshes.stagedBytes,
     };
   }
 }

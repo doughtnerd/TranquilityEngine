@@ -15,9 +15,19 @@
  * {@link coreMeshRowsOf} (which batch row is which draw, which model mesh has which mesh row) and
  * {@link coreViewRowsOf} (which view and pass has which row).
  *
+ * **The meshes' residency** (task C8b; `api-and-models.md` section 5.4, ruling R12). Where the editor picks
+ * ({@link keepMeshesForPicking}: the renderer's editor context is in use) every mesh is `keptForPicking`: the core keeps
+ * a CPU copy of its positions and indices, and its ray query answers the editor's picking on triangles
+ * (`editorViewport.ts`). In a game no mesh is kept, and nothing is handed over for it. The mesh feed offers, right
+ * after itself, the picking geometry feed (`core/assetsMeshes.ts`'s `PickingGeometryFeed`), which with `extraction`
+ * on and no device in the core hands the kept meshes' positions over, and otherwise writes their rows' `HAS_CPU_COPY`
+ * alone, before the cascades' feed commits their bytes on the core's device.
+ *
  * Internal: never part of the public API.
  */
+import type { PickingGeometryFeed } from "../core/assetsMeshes";
 import type { CoreFeed } from "../core/feeds";
+import type { MeshData } from "../../scene/models";
 import type { CoreBatchFeed } from "./coreBatchFeed";
 import type { CascadeSource, CoreCascades } from "./coreCascades";
 import type { CoreCasterFeed } from "./coreCasterFeed";
@@ -40,6 +50,31 @@ const thin = new WeakMap<object, MeshBatches>();
  * whose lists the batch feed applied to the batches' sources ({@link coreListsFilled}).
  */
 const lists = new WeakMap<object, { frame: number; filled: number }>();
+/** By scene: whether its meshes are kept for picking ({@link keepMeshesForPicking}), and a count of its changes. */
+const residencies = new WeakMap<object, { kept: boolean; version: number }>();
+/**
+ * By scene: the engine of its cascades' feed while one is offered ({@link offerCascadeFeed}). Where that engine shares
+ * its device, the core may hold the device, and the meshes' bytes are the cascades' to hand over.
+ */
+const cascadeEngines = new WeakMap<object, object>();
+
+function residencyOf(scene: object): { kept: boolean; version: number } {
+  let r = residencies.get(scene);
+  if (!r) residencies.set(scene, (r = { kept: false, version: 0 }));
+  return r;
+}
+
+/**
+ * The renderer's, once its editor context is in use (the editor's picking, `editorViewport.ts`): every mesh of `scene`
+ * is `keptForPicking` from then on, so the render core keeps a CPU copy of it and answers the editor's picking on its
+ * triangles. Never called in a game, whose meshes the core keeps no copy of. Costs nothing while no core host runs.
+ */
+export function keepMeshesForPicking(scene: object): void {
+  const r = residencyOf(scene);
+  if (r.kept) return;
+  r.kept = true;
+  r.version++;
+}
 
 /** The feeds offered for `scene`, in the order they were offered: the list itself, which a host of the scene runs. */
 export function coreFeedsOf(scene: object): readonly CoreFeed[] {
@@ -80,13 +115,25 @@ export function coreViewRowsOf(scene: object): CoreViewRows | null {
 export function offerMeshFeed(scene: object, source: RowSource & ViewSource, loaded: (meshes: CoreMeshRows | null, views: CoreViewRows | null) => void): () => void {
   let meshes: CoreMeshRows | null = null;
   let views: CoreViewRows | null = null;
+  let picking: PickingGeometryFeed<MeshData> | null = null;
   let loading: Promise<void> | null = null;
   let gone = false;
+  const residency = residencyOf(scene);
+  /** The residency's change count the picking feed last looked at. */
+  let looked = 0;
   const load = (): Promise<void> =>
-    (loading ??= Promise.all([import("./coreMeshRows"), import("./coreViewRows")]).then(([m, v]) => {
+    (loading ??= Promise.all([import("./coreMeshRows"), import("./coreViewRows"), import("../core/assetsMeshes"), import("./sharedDevice")]).then(([m, v, a, d]) => {
       if (gone) return;
       meshes = new m.CoreMeshRows(source);
       views = new v.CoreViewRows(source, meshes);
+      picking = new a.PickingGeometryFeed<MeshData>(
+        meshes,
+        () => (residency.kept ? "keptForPicking" : "gpuOnly"),
+        () => {
+          const engine = cascadeEngines.get(scene);
+          return engine !== undefined && d.sharedDeviceOf(engine) !== null ? 1 : 0;
+        },
+      );
       rows.set(scene, { meshes, views });
       loaded(meshes, views);
     }));
@@ -112,12 +159,35 @@ export function offerMeshFeed(scene: object, source: RowSource & ViewSource, loa
       views?.detach();
     },
   });
+  // Right after the mesh feed, whose rows it reads in the same `write`, and before the cascades' feed, whose commit
+  // reads the flags it writes. Runs whichever switch is on; does nothing in a game (no mesh is kept, and the rows'
+  // default is no copy).
+  const takePicking = offerCoreFeed(scene, {
+    part: null,
+    load,
+    prepare() {},
+    write(host) {
+      if (picking === null || !residency.kept) return;
+      if (looked !== residency.version) {
+        looked = residency.version;
+        picking.residencyChanged();
+      }
+      picking.write(host);
+    },
+    apply() {},
+    detach() {
+      picking?.detach();
+      looked = 0;
+    },
+  });
   return () => {
     gone = true;
     take();
+    takePicking();
     meshes?.detach(null);
     views?.detach();
-    meshes = views = null;
+    picking?.detach();
+    meshes = views = picking = null;
     rows.delete(scene);
     loaded(null, null);
   };
@@ -279,6 +349,7 @@ export function coreCascadeSeamsOf(scene: object): CascadeSeams | null {
  * graph's seams find it through {@link coreCascadeSeamsOf} and do nothing until then.
  */
 export function offerCascadeFeed(scene: object, source: CascadeSource): () => void {
+  cascadeEngines.set(scene, source.engine);
   let feed: CoreCascades | null = null;
   let loading: Promise<void> | null = null;
   let gone = false;
@@ -331,6 +402,7 @@ export function offerCascadeFeed(scene: object, source: CascadeSource): () => vo
     take();
     feed?.detach(null);
     if (feed && seams.get(scene) === feed) seams.delete(scene);
+    if (cascadeEngines.get(scene) === source.engine) cascadeEngines.delete(scene);
     feed = null;
   };
 }

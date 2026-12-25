@@ -137,12 +137,12 @@ describe("the GPU memory report (task C8)", () => {
       const quad = { positions: Float32Array.of(0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0), indices: Uint32Array.of(0, 1, 2, 0, 2, 3) };
       expect(assets.meshes.sync(host, [{ data: quad, handle: mesh, residency: "keptForPicking" }], provider.generation)).toBe(1);
       assets.textures.declare({}, 65536, 1);
-      expect(assets.memory()).toEqual({ meshes: 1, meshBytes: 4 * 12 + 6 * 4, textures: 1, textureBytes: 65536, gpuBytes: 4 * 12 + 6 * 4 + 65536, keptBytes: 4 * 12 + 6 * 4, stagedBytes: 0 });
+      expect(assets.memory()).toEqual({ meshes: 1, meshBytes: 4 * 12 + 6 * 4, textures: 1, textureBytes: 65536, gpuBytes: 4 * 12 + 6 * 4 + 65536, keptBytes: 4 * 12 + 6 * 4 });
       host.plan();
 
       devices[0]!.lose();
       await vi.advanceTimersByTimeAsync(0);
-      expect(assets.memory()).toEqual({ meshes: 1, meshBytes: 0, textures: 0, textureBytes: 0, gpuBytes: 0, keptBytes: 4 * 12 + 6 * 4, stagedBytes: 0 });
+      expect(assets.memory()).toEqual({ meshes: 1, meshBytes: 0, textures: 0, textureBytes: 0, gpuBytes: 0, keptBytes: 4 * 12 + 6 * 4 });
 
       // The meshes go to the new device at the next sync.
       expect(host.beginFrame(capacities(), inputs(2))).toBe(true);
