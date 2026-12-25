@@ -162,7 +162,7 @@ describe.skipIf(!existsSync(nativeVisibility))("occlusion core source hash", () 
 
   it("takes the shared vector crate's sources, and none of its checks", () => {
     const keys = hashedFilesWithShared(nativeVisibility).map(([key]) => key).filter((key) => key.startsWith(`${SHARED_KEY_PREFIX}/`));
-    expect(keys).toEqual(["common/simd/Cargo.toml", "common/simd/src/lib.rs", "common/simd/src/scalar.rs", "common/simd/src/sse.rs", "common/simd/src/wasm.rs"]);
+    expect(keys).toEqual(["common/simd/Cargo.toml", "common/simd/src/lib.rs", "common/simd/src/neon.rs", "common/simd/src/scalar.rs", "common/simd/src/sse.rs", "common/simd/src/wasm.rs"]);
   });
 
   for (const m of modules) {
