@@ -26,6 +26,7 @@ const LOADERS: { readonly [K in BuiltinFeatureKey]: () => Promise<{ make: Builti
   terrain: () => import("./builtinTerrain"),
   sky: () => import("./builtinSky"),
   ui: () => import("./builtinUI"),
+  uiWorldCanvas: () => import("./builtinUIWorldCanvas"),
   water: () => import("./builtinWater"),
 };
 
