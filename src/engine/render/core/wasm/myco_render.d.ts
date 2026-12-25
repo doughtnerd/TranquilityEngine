@@ -34,6 +34,8 @@ export interface InitOutput {
     readonly arena_ptr: () => number;
     readonly args_ptr: () => number;
     readonly asset_declare: (a: number, b: number) => number;
+    readonly batch_writes: () => number;
+    readonly batch_written: (a: number, b: number) => number;
     readonly core_dispose: () => void;
     readonly core_init: (a: number, b: number) => number;
     readonly device_attach_web: (a: any, b: any, c: any) => any;
@@ -41,9 +43,12 @@ export interface InitOutput {
     readonly errors_ack: (a: number) => void;
     readonly errors_ptr: () => number;
     readonly execute: () => number;
+    readonly execute_group: (a: number) => number;
     readonly execute_seam: (a: number, b: number) => number;
     readonly frame_begin: (a: number, b: number) => number;
     readonly frame_open: () => void;
+    readonly lights_block: (a: number, b: number) => number;
+    readonly local_casters: (a: number) => number;
     readonly log_ptr: (a: number) => number;
     readonly mesh_alloc: (a: number, b: number, c: number, d: number) => number;
     readonly mesh_commit: (a: number) => void;
@@ -61,6 +66,7 @@ export interface InitOutput {
     readonly results_ptr: () => number;
     readonly scene_create: (a: number) => number;
     readonly scene_reserve: (a: number, b: number) => number;
+    readonly seam_masks_ptr: () => number;
     readonly seam_texture_import: (a: number, b: any, c: number) => number;
     readonly seam_texture_release: (a: number) => number;
     readonly shader_layout: (a: number, b: number, c: number) => number;
@@ -75,6 +81,10 @@ export interface InitOutput {
     readonly texture_alloc: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly texture_import: (a: number, b: any) => void;
     readonly texture_write: (a: number, b: number, c: number, d: number) => void;
+    readonly skin_palette_ptr: () => number;
+    readonly occlusion_geometry: (a: number, b: number) => number;
+    readonly occlusion_occluder: (a: number, b: number) => number;
+    readonly occlusion_block: (a: number) => number;
     readonly query_probe_ray_down: (a: number, b: number) => number;
     readonly query_rect: (a: number, b: number, c: number, d: number) => number;
     readonly surface_create: (a: number) => number;
