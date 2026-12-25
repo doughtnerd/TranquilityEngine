@@ -32,11 +32,18 @@
 //! | `scene_create`, `surface_create`, `table_*`, `scene_reserve`, `log_ptr` | `render_core::scene` (P3) |
 //! | `asset_declare`, `mesh_*`, `texture_alloc`, `texture_write`, `shader_*`, `pipeline_*` | `render_core::passes` (P7b) |
 //! | `results_*`, `errors_*`, `diagnostics` | `render_core::results` |
-//! | `plan_views`, `query_*` | `render_plan` (stage b) |
+//! | `plan_views` | `render_plan` (stage b; B16) |
+//! | `query_*` | `exports/queries.rs`, over `render_plan::query` (B10) |
 //! | `device_attach_web`, `texture_import` | `device.rs` (P7a) |
-//! | `execute_seam`, `seam_texture_import` | `seam.rs` (P7b) |
-//! | `packet_pack`, `packet_apply` | `worker.rs` (P8) |
+//! | `execute_seam`, `seam_texture_import`, `seam_texture_release` | `seam.rs` (P7b; the release T3, B20) |
+//! | `packet_pack`, `packet_apply` | `exports/packets.rs` (P8; B17) |
 //! | `panic_ptr` | `panic.rs` |
+//!
+//! **One file an export group** (seam T3), so a task of stage (b) fills its own file and never opens this one:
+//! `exports/lists.rs` (B6a), `exports/lights.rs` (B9), `exports/queries.rs` (B10), `exports/packets.rs` (B17) and
+//! `exports/skin.rs` (B8). Section 5.1 names no export of its own for the lists, the lights or the palettes, so those
+//! three files hold no export yet: each says what its group answers from and what a layout revision would have to
+//! add first. Every export stays declared here.
 //!
 //! Not in section 5.1 and added here: `args_ptr`, `table_capacity`, `table_stale` and `frame_open` (below). In section 5.1 and not here:
 //! `device_attach_native`, which is the native host's (`render-capi`, section 5.3), not this module's.
@@ -52,7 +59,15 @@ use render_abi::WireRecord;
 mod device;
 mod panic;
 mod seam;
-mod worker;
+
+/// The export groups' glue, one file a group (seam T3; see the module's documentation).
+mod exports {
+    pub(crate) mod lights;
+    pub(crate) mod lists;
+    pub(crate) mod packets;
+    pub(crate) mod queries;
+    pub(crate) mod skin;
+}
 
 /// The source hash `build.rs` embedded.
 static SOURCE_HASH: [u8; 16] = *include_bytes!(concat!(env!("OUT_DIR"), "/source_hash.bin"));
@@ -353,13 +368,20 @@ pub extern "C" fn execute_seam(seam: u32, leave: u32) -> u32 {
     with(Status::NotInitialised, |i| seam::execute(i, seam, leave)).code()
 }
 
+/// `seam_texture_release(slot) -> u32` (A2; revision 6): ends the core's hold on the texture in `slot`, between
+/// frames or after a frame's last seam (section 4.5). Releasing a free slot is `Ok`. Returns a status.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn seam_texture_release(slot: u32) -> u32 {
+    with(Status::NotInitialised, |i| seam::release_texture(i, slot)).code()
+}
+
 /// `packet_pack(out_ptr, cap) -> u32` (A0): the worker transport's packet of this frame's written rows, into `cap`
 /// bytes at `out_ptr`. Returns the bytes written.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn packet_pack(out_ptr: u32, cap: u32) -> u32 {
     // SAFETY: the boundary's contract (see `bytes`).
     let out = unsafe { bytes_mut(out_ptr, cap) };
-    with(0, |i| worker::packet_pack(i, out))
+    with(0, |i| exports::packets::packet_pack(i, out))
 }
 
 /// `packet_apply(in_ptr, len)` (A1): applies a packet to the tables.
@@ -367,7 +389,7 @@ pub extern "C" fn packet_pack(out_ptr: u32, cap: u32) -> u32 {
 pub extern "C" fn packet_apply(in_ptr: u32, len: u32) {
     // SAFETY: the boundary's contract (see `bytes`).
     let packet = unsafe { bytes(in_ptr, len) };
-    with((), |i| worker::packet_apply(i, packet));
+    with((), |i| exports::packets::packet_apply(i, packet));
 }
 
 /// `results_ptr() -> u32` (A0): the results ring's header, 0 while there is none (section 3.6).
@@ -504,27 +526,27 @@ pub extern "C" fn pipeline_stats() -> u32 {
 /// how many.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn query_ray(ray_ptr: u32, mask: u32, out_ptr: u32, cap: u32) -> u32 {
-    render_plan::query::ray(pointer(ray_ptr), mask, pointer(out_ptr), cap)
+    exports::queries::ray(ray_ptr, mask, out_ptr, cap)
 }
 
 /// `query_bounds(drawable, out_ptr) -> u32` (A0): a drawable's world box at `out_ptr`. Returns 1 when written, 0
 /// for a handle that is not live.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn query_bounds(drawable: u32, out_ptr: u32) -> u32 {
-    render_plan::query::bounds(drawable, pointer(out_ptr))
+    exports::queries::bounds(drawable, out_ptr)
 }
 
 /// `query_rect(rect_ptr, mask, out_ptr, cap) -> u32` (A0): the drawables in a screen rectangle, into `cap` records.
 /// Returns how many.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn query_rect(rect_ptr: u32, mask: u32, out_ptr: u32, cap: u32) -> u32 {
-    render_plan::query::rect(pointer(rect_ptr), mask, pointer(out_ptr), cap)
+    exports::queries::rect(rect_ptr, mask, out_ptr, cap)
 }
 
 /// `query_probe_ray_down(grid_ptr, out_ptr) -> u32` (A0): one downward ray a cell of a grid. Returns how many hit.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn query_probe_ray_down(grid_ptr: u32, out_ptr: u32) -> u32 {
-    render_plan::query::probe_ray_down(pointer(grid_ptr), pointer(out_ptr))
+    exports::queries::probe_ray_down(grid_ptr, out_ptr)
 }
 
 /// `diagnostics(out_ptr, cap) -> u32` (A0): the diagnostics record into `cap` bytes at `out_ptr`. Returns the bytes

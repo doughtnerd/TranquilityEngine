@@ -1,6 +1,11 @@
 //! The worker transport's packet (transport T2; `api-and-models.md` section 3.7, `proof-layouts.md` section 5; task
 //! P8): `packet_pack` on the page and `packet_apply` in the worker. The packet itself, and what it does to a core's
 //! tables, is the scene's (`render_core::scene::packet`); these are the module's two exports of it.
+//!
+//! **Task B17's file** (seam T3 moved it here from `worker.rs`, unchanged): the packet merge (a packet that replaces
+//! one the worker has not read, `packet_flags::MERGED`, its rows OR-ed in and later values winning) and the two
+//! counters it keeps (`Diagnostics.packets_dropped`, `packets_merged`). Section 5.1 names no new export for it: the
+//! merge happens inside `packet_pack` and `packet_apply`, which `lib.rs` keeps and which delegate here.
 
 use render_core::scene::packet;
 

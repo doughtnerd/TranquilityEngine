@@ -48,6 +48,7 @@ const PLAIN_EXPORTS = [
   "arena_ptr",
   "execute",
   "execute_seam",
+  "seam_texture_release",
   "packet_pack",
   "packet_apply",
   "results_ptr",
@@ -155,6 +156,7 @@ test("before core_init: the version and the static blocks answer, and nothing el
   const [capacities, settings] = writeFrameRecords({ frame: 1, arenaBytes: 0 });
   assert.equal(wasm.frame_begin(capacities, settings), Status.NotInitialised);
   assert.equal(wasm.execute(), Status.NotInitialised);
+  assert.equal(wasm.seam_texture_release(0), Status.NotInitialised);
 });
 
 test("core_init refuses a configuration that is not its record, and makes no core", () => {
@@ -251,6 +253,9 @@ test("a frame_begin the module cannot hold is refused, and plan skips its frame"
 
 test("without a device, execute says so", () => {
   assert.equal(wasm.execute(), Status.NoDevice);
+  // seam_texture_release checks the slot first: past `import_slots` (the backend's 4,096 while that is 0), then the device
+  assert.equal(wasm.seam_texture_release(4096), Status.BadArgument);
+  assert.equal(wasm.seam_texture_release(0), Status.NoDevice);
 });
 
 test("core_dispose drops the core, and core_init makes another", () => {
@@ -298,22 +303,24 @@ function readDiagnostics() {
   return (name, lane = 0) => view().getUint32(at + DIAGNOSTICS.fields[name].offset + lane * 4, true);
 }
 
-const SCENE_ROWS = { drawables: 64, batches: 8, meshes: 8, submeshes: 8, materials: 8, views: 2, passes: 4, cascades: 4, visSlots: 32, instances: 128, ranges: 16, casters: 24, logRows: 16 };
+const SCENE_ROWS = { drawables: 64, batches: 8, meshes: 8, submeshes: 8, materials: 8, views: 2, passes: 4, cascades: 4, visSlots: 32, instances: 128, ranges: 16, casters: 24, lights: 8, probes: 4, fogVolumes: 2, overlayVertices: 96, overlayRanges: 6, logRows: 16 };
 
 test("frame_begin reserves every table at its capacity, and the columns are where the layout rule puts them", () => {
   assert.equal(wasm.core_init(...writeConfig({ resultRingBytes: 4096, errorRingBytes: 1024 })), Status.Ok);
   assert.equal(wasm.results_ptr(), 0, "no ring before the first frame_begin");
   const [capacities, settings] = writeFrameRecords({ frame: 1, arenaBytes: 65536, rows: SCENE_ROWS });
   assert.equal(wasm.frame_begin(capacities, settings), Status.Ok);
-  // by table id: R44 for the lists; 0 for the tables layout revision 6 declared and the scene does not hold yet (14 to 18)
-  const rows = [0, 64, 8, 8, 8, 8, 2 * 32, 2, 4, 4, 16, 24, 24, 128];
+  // by table id: R44 for the lists; the tables layout revision 6 declared (14 to 18) by their own counts
+  const rows = [0, 64, 8, 8, 8, 8, 2 * 32, 2, 4, 4, 16, 24, 24, 128, 8, 4, 2, 96, 6];
   for (const table of TABLES) {
     assert.equal(wasm.table_capacity(table.id), rows[table.id] ?? 0, table.name);
     // makeViews checks each address against the column's alignment and the memory's size
     const views = tableViews(table);
     for (const column of table.columns) assert.equal(views[column.name].length, (rows[table.id] ?? 0) * column.lanes, `${table.name}.${column.name}`);
     assert.equal(wasm.table_column_ptr(table.id, table.columns.length), 0, `${table.name}: no column past the last`);
-    assert.equal(wasm.log_ptr(table.id) !== 0, table.id <= 5, `${table.name}: a log for a row table only`);
+    // the row tables: 1 to 5, and the light, probe and fog volume tables (14 to 16)
+    const rowTable = table.id <= 5 || (table.id >= 14 && table.id <= 16);
+    assert.equal(wasm.log_ptr(table.id) !== 0, rowTable, `${table.name}: a log for a row table only`);
   }
   // the rings: the header is in bytes
   for (const [ring, bytes] of [[wasm.results_ptr(), 4096], [wasm.errors_ptr(), 1024]]) {

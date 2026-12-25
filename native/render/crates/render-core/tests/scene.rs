@@ -658,8 +658,9 @@ fn scene_reserve_grows_one_table_ahead_of_a_load() {
         scene::reserve_rows(&mut core.scene, 0, 1),
         Status::BadArgument
     );
+    // (the first id past the tables the layout declares; 14 to 18 are revision 6's, which the scene holds)
     assert_eq!(
-        scene::reserve_rows(&mut core.scene, 14, 1),
+        scene::reserve_rows(&mut core.scene, FAMILY.tables.len() as u32 + 1, 1),
         Status::BadArgument
     );
     // the frame after asks for less and keeps it
@@ -764,8 +765,9 @@ fn what_a_plan_published_is_empty_once_the_scene_reserves_again() {
     // a table that does not exist reserves nothing and leaves what is published alone
     assert_eq!(begin(&mut core, &capacities, 2), Status::Ok);
     frame::plan(&mut core);
+    // (the first id past the tables the layout declares; 14 to 18 are revision 6's, which the scene holds)
     assert_eq!(
-        scene::reserve_rows(&mut core.scene, 14, 1),
+        scene::reserve_rows(&mut core.scene, FAMILY.tables.len() as u32 + 1, 1),
         Status::BadArgument
     );
     assert_eq!(core.frame.scene.rows(DRAWABLE), 200_000);

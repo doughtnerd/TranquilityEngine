@@ -31,6 +31,53 @@ pub(crate) fn execute(instance: &mut Instance, seam: u32, leave: u32) -> Status 
     }
 }
 
+/// The slots the backend holds while `Capacities.import_slots` is 0: `render-wgpu/src/backend.rs`'s fixed
+/// `IMPORT_SLOTS`, which the design makes the default once B20 grows the list from `import_slots`
+/// (`api-and-models.md` section 4.5, revision 6).
+const DEFAULT_IMPORT_SLOTS: u32 = 4096;
+
+/// `seam_texture_release` (class A2; `api-and-models.md` section 4.5, revision 6, ADR 0831): ends the core's hold on
+/// the texture in `slot`. The texture is its maker's, as for an import that replaces one; the backend drops only its
+/// own entry, and the id and the views made of it are dead. Releasing a slot that holds nothing is `Ok`.
+///
+/// The statuses, in the order they are decided: `NotInitialised` without a core (the export's `with`),
+/// `BadArgument` for a slot at or past `Capacities.import_slots` of the last `frame_begin` (the backend's 4,096 while
+/// that is 0), `NoDevice` before an attach or after a loss, then `Ok`. The host calls it between frames or after a
+/// frame's last seam, never inside a write window (section 4.5); nothing here checks that.
+///
+/// **What it does now** (seam T3): the release itself, through the device interface the import already has
+/// (`texture_imported`, then `texture_destroy`, which for an imported texture only empties the slots holding it;
+/// texture ids carry a generation, so a pass's cached id of the released texture can never match a later import).
+///
+/// **What task B20 fills** (the design's table of tasks, `render-wasm/src/seam.rs` and `render-wgpu/src/backend.rs`):
+/// - `frame_begin` grows the backend's slot list to `Capacities.import_slots`, and the backend's fixed 4,096 becomes
+///   the default (then [`DEFAULT_IMPORT_SLOTS`] here is the same number read from the backend, or goes);
+/// - the cascade pass drops its cached bind group and view of a material whose slot no longer holds the texture they
+///   name at the release, not at that material's next draw: today they stay held (keeping the `GPUTexture` alive
+///   from the core's side) until the row is drawn again or the pass is dropped;
+/// - the host's `ImportSlots` table (`render/core/ImportSlots.ts`) that calls this at `frame_begin` for a slot whose
+///   count stayed 0 for a whole frame, and `alpha_slot` read as a slot (the fixed alpha slots go).
+pub(crate) fn release_texture(instance: &mut Instance, slot: u32) -> Status {
+    use render_device::Device;
+
+    let declared = instance.core.frame.capacities.import_slots;
+    let slots = if declared == 0 {
+        DEFAULT_IMPORT_SLOTS
+    } else {
+        declared
+    };
+    if slot >= slots {
+        return Status::BadArgument;
+    }
+    let Some(device) = instance.device.device_mut() else {
+        return Status::NoDevice;
+    };
+    if let Some(texture) = device.texture_imported(slot) {
+        device.texture_destroy(texture);
+    }
+    Status::Ok
+}
+
 /// `seam_texture_import` (class A2): makes `slot` hold `texture`, a `GPUTexture` of the shared device that Babylon
 /// samples and the core draws into. The host calls it only when the texture a slot should hold has changed.
 ///

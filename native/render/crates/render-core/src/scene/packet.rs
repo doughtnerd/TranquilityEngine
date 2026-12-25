@@ -18,7 +18,7 @@
 //! - `PacketHeader`, a wire record.
 //! - The frame section: a `PacketSection` with `table = 0`, flagged `WHOLE`, then the page's `Capacities` and
 //!   `FrameSettings` records ([`CAPACITIES_AT`], [`SETTINGS_AT`]).
-//! - For each row table (1 to 5), sections of written rows: the `PacketSection`, `row_index: u32[rows]`,
+//! - For each row table (1 to 5, then 14 to 16: the scene's `ROW_TABLE_IDS`, in that order), sections of written rows: the `PacketSection`, `row_index: u32[rows]`,
 //!   `dirty: u8[rows]` padded to 4, then for each column of `column_mask`, in declaration order, `rows` values padded
 //!   to 4. The rows of one section share one dirty mask, so a table has a section for each mask written, and a
 //!   section's columns are exactly the columns of its mask's groups. `gen` (column 1) is in every such section: the
@@ -28,7 +28,8 @@
 //!   any other), `gen`, and every column TypeScript writes. The page holds no row at or above that mark, so the
 //!   worker frees any it holds live there.
 //! - The view inputs and the view, pass and cascade rows (tables 6 to 9): one `WHOLE` section each, the frame's rows
-//!   of every column TypeScript writes.
+//!   of every column TypeScript writes. The overlay's two lists (tables 17 and 18) are not packed: the layout gives the
+//!   core no count of the rows the editor filled (task B17 decides; a worker build has no editor overlay).
 //!
 //! The columns come from the family's descriptors, read into tables of numbers when this compiles: a descriptor read
 //! at run time would keep every column's name and documentation in the module.
@@ -53,7 +54,7 @@ use render_abi::{
 
 use super::handles::{handle, index_of, Slot, LAST_GENERATION};
 use super::storage::Store;
-use super::{RowTable, SceneState, Written, DIRTY, GEN, ROW_TABLES, TABLES};
+use super::{row_slot, RowTable, SceneState, Written, DIRTY, GEN, ROW_TABLE_IDS, TABLES};
 use crate::Core;
 
 /// `PacketHeader.magic`.
@@ -389,10 +390,13 @@ impl Packet<'_> {
         )
     }
 
-    /// Row table `table`'s sections: what the scene's stage just read as written and freed.
-    fn row_table(&mut self, state: &SceneState, table: usize, written: Written) -> Option<()> {
+    /// The sections of the row table at `slot` (`ROW_TABLE_IDS`): what the scene's stage just read as written and
+    /// freed.
+    fn row_table(&mut self, state: &SceneState, slot: usize, written: Written) -> Option<()> {
+        // the table's index among the stores: its id minus one
+        let table = ROW_TABLE_IDS[slot] as usize - 1;
         let store = &state.stores[table];
-        let row_table = &state.rows[table];
+        let row_table = &state.rows[slot];
         let reserved = store.rows().min(row_table.handles.rows());
         if reserved == 0 {
             return Some(());
@@ -494,11 +498,14 @@ fn pack_into(core: &mut Core, out: &mut [u8]) -> Option<usize> {
     settings.encode_into(settings_out).ok()?;
     packet.close(0, 0, 0, FRAME_SECTION, section_flags::WHOLE)?;
 
-    for table in 0..ROW_TABLES {
-        let written = core.frame.scene.written(table as u32 + 1);
-        packet.row_table(state, table, written)?;
+    for (slot, &id) in ROW_TABLE_IDS.iter().enumerate() {
+        let written = core.frame.scene.written(id);
+        packet.row_table(state, slot, written)?;
     }
-    for (table, store) in state.stores.iter().enumerate().skip(ROW_TABLES) {
+    for (table, store) in state.stores.iter().enumerate() {
+        if row_slot(table as u32 + 1).is_some() {
+            continue;
+        }
         let columns = COLUMNS[table].ts;
         let rows = frame_rows(table, &capacities, &settings, store.rows());
         if columns != 0 && rows != 0 {
@@ -569,7 +576,8 @@ fn section_fits(state: &SceneState, section: &PacketSection) -> bool {
     }
     let whole = section.flags & section_flags::WHOLE != 0;
     let ts = COLUMNS[table].ts;
-    let (allowed, required, reserved) = match state.rows.get(table) {
+    let (allowed, required, reserved) = match row_slot(section.table).map(|slot| &state.rows[slot])
+    {
         Some(row_table) => {
             let reserved = store.rows().min(row_table.handles.rows());
             if whole {
@@ -910,7 +918,7 @@ pub fn apply(core: &mut Core, packet: &[u8]) -> bool {
         at += length;
         let table = section.table as usize - 1;
         let store = &stores[table];
-        let Some(row_table) = rows.get_mut(table) else {
+        let Some(row_table) = row_slot(section.table).map(|slot| &mut rows[slot]) else {
             apply_whole(store, &section, body);
             continue;
         };

@@ -2,8 +2,10 @@
 //! writes, [`plan`], then [`execute`]. This file owns the order in which the stage modules run; it is the only place
 //! that calls their `reserve` and `run` (seam S2 of the proof's build plan), so a stage's task never opens it.
 //!
-//! **The fixed order**, for `reserve` in [`frame_begin`] and for `run` in [`plan`]:
-//! [`scene`], [`cull`] (bounds, then the cull), [`batch`] (lists, then streams), [`casters`], [`passes`].
+//! **The fixed order**, for `reserve` in [`frame_begin`] and for `run` in [`plan`] (`architecture.md` section 3.1):
+//! [`scene`], [`cull`] (bounds, then the cull), [`occlusion`], [`lod`], [`batch`] (lists, then streams), [`lights`],
+//! [`casters`], [`skin`], [`passes`]. Occlusion, LOD, lights and skin are seam T3's stubs until tasks B5, B4, B9 and
+//! B8 fill them; each publishes the default of its `Out`, so the stages after it run as they did without it.
 //!
 //! **`prev_world` spans two frames** (ruling R36). The host writes `world` in place between `frame_begin` and
 //! `plan`, so by `plan` the value before the write is gone. [`scene::run`] (in `plan`) therefore only reads this
@@ -27,7 +29,7 @@ use alloc::vec::Vec;
 use render_device::Device;
 
 use crate::plan_flags;
-use crate::{batch, casters, cull, passes, results, scene};
+use crate::{batch, casters, cull, lights, lod, occlusion, passes, results, scene, skin};
 use crate::{frame_flags, Capacities, Core, FrameSettings, PlanSummary, Status};
 use render_abi::WireRecord;
 
@@ -129,10 +131,18 @@ pub struct FrameContext {
     pub scene: scene::SceneOut,
     /// What [`cull::run`] published.
     pub cull: cull::CullOut,
+    /// What [`occlusion::run`] published.
+    pub occlusion: occlusion::OcclusionOut,
+    /// What [`lod::run`] published.
+    pub lod: lod::LodOut,
     /// What [`batch::run`] published.
     pub batch: batch::BatchOut,
+    /// What [`lights::run`] published.
+    pub lights: lights::LightsOut,
     /// What [`casters::run`] published.
     pub casters: casters::CastersOut,
+    /// What [`skin::run`] published.
+    pub skin: skin::SkinOut,
     /// What [`passes::run`] published.
     pub passes: passes::PassesOut,
     clock: Clock,
@@ -164,8 +174,12 @@ impl FrameContext {
             results: results::Results::default(),
             scene: scene::SceneOut::default(),
             cull: cull::CullOut::default(),
+            occlusion: occlusion::OcclusionOut::default(),
+            lod: lod::LodOut::default(),
             batch: batch::BatchOut::default(),
+            lights: lights::LightsOut::default(),
             casters: casters::CastersOut::default(),
+            skin: skin::SkinOut::default(),
             passes: passes::PassesOut::default(),
             clock,
             refused: false,
@@ -204,8 +218,12 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
     let Core {
         scene,
         cull,
+        occlusion,
+        lod,
         batch,
+        lights,
         casters,
+        skin,
         passes,
         frame,
         ..
@@ -246,10 +264,22 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
         status = cull::reserve(cull, capacities);
     }
     if status.is_ok() {
+        status = occlusion::reserve(occlusion, capacities);
+    }
+    if status.is_ok() {
+        status = lod::reserve(lod, capacities);
+    }
+    if status.is_ok() {
         status = batch::reserve(batch, capacities);
     }
     if status.is_ok() {
+        status = lights::reserve(lights, capacities);
+    }
+    if status.is_ok() {
         status = casters::reserve(casters, capacities);
+    }
+    if status.is_ok() {
+        status = skin::reserve(skin, capacities);
     }
     if status.is_ok() {
         status = passes::reserve(passes, capacities);
@@ -287,8 +317,12 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
     let Core {
         scene,
         cull,
+        occlusion,
+        lod,
         batch,
+        lights,
         casters,
+        skin,
         passes,
         frame,
         ..
@@ -297,8 +331,12 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
     if frame.refused {
         frame.scene = scene::SceneOut::default();
         frame.cull = cull::CullOut::default();
+        frame.occlusion = occlusion::OcclusionOut::default();
+        frame.lod = lod::LodOut::default();
         frame.batch = batch::BatchOut::default();
+        frame.lights = lights::LightsOut::default();
         frame.casters = casters::CastersOut::default();
+        frame.skin = skin::SkinOut::default();
         frame.passes = passes::PassesOut::default();
         frame.summary = PlanSummary {
             frame: settings.frame,
@@ -323,8 +361,12 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
 
     scene::run(scene, frame);
     cull::run(cull, frame);
+    occlusion::run(occlusion, frame);
+    lod::run(lod, frame);
     batch::run(batch, frame);
+    lights::run(lights, frame);
     casters::run(casters, frame);
+    skin::run(skin, frame);
     passes::run(passes, frame);
 
     frame.publish_summary();

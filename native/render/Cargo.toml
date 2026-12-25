@@ -11,7 +11,8 @@
 #   render-null    a headless device that records passes and draws into a DrawLog (tests).
 #   render-wgpu    the wgpu backend of render-device (web: the `webgpu` backend only).
 #   render-wasm    the WebAssembly boundary: the exports of api-and-models.md section 5.1, the composition root.
-# Later stages add render-shader, render-webgpu-raw, render-assets, render-capi and render-bench.
+#   render-shader  the shader composer and pack loader (task C5); no GPU dependency. Empty until C5 (seam T3).
+# Later stages add render-webgpu-raw, render-assets, render-capi and render-bench.
 #
 # Dependencies point one way: render-wasm -> render-core -> render-device; backends implement render-device.
 [workspace]
@@ -30,6 +31,8 @@ render-core = { path = "crates/render-core" }
 render-device = { path = "crates/render-device" }
 render-null = { path = "crates/render-null" }
 render-plan = { path = "crates/render-plan" }
+# The shader composer and pack loader (task C5); seam T3 made the crate, and no crate depends on it yet.
+render-shader = { path = "crates/render-shader" }
 render-wgpu = { path = "crates/render-wgpu" }
 
 # The boundary-record mechanism (api-and-models.md section 4.1). Task P2 adds its `gen` feature; the coordinator turns

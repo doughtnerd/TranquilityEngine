@@ -355,22 +355,29 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 /// - `memory_bytes`: the bytes the tables, logs, handle lists and rings hold (a stage's scratch and the frame arena
 ///   are not in it);
 /// - `grow_count`: how many times one of those blocks was made or grew;
-/// - `rows_live`, by table id: the live rows of tables 1 to 5; for the others the rows the last frame used (views,
-///   passes and cascades from the frame's settings, the view inputs `view_count × vis_slots`, the lists from the
-///   plan summary);
+/// - `rows_live`, by table id: the live rows of the row tables (1 to 5, the light table 14 and the probe table 15);
+///   for the others the rows the last frame used (views, passes and cascades from the frame's settings, the view
+///   inputs `view_count × vis_slots`, the lists from the plan summary);
 /// - `pipelines_pending`, `pipelines_done`, `pipelines_failed`: the pipeline cache's counts, as `pipeline_stats`
 ///   gives them (the cascade pass's pipelines, as the last `execute` or `execute_seam` found them; layout revision 6,
 ///   task B1: before it these were left at zero);
 /// - `results_lost`, `errors_lost`: each ring's `lost`;
 /// - `packets_dropped`, `packets_merged` (layout revision 6): zero, filled by task B17 (the worker packet's merge);
-/// - `rows_live` 14 and 15 (the light and probe tables) and `rows_live_high` (tables 16 to 18): zero while the scene
-///   does not hold those tables.
+/// - `rows_live_high`, by table id less 16: the live rows of the fog volume table (16); 0 for the overlay's two lists
+///   (17 and 18), whose filled rows the layout gives the core no count of.
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     let counts = scene::counts(&core.scene);
     let frame = &core.frame;
     let (settings, summary) = (&frame.settings, &frame.summary);
+    // the row tables' live handles, by id: ids 0 to 15 in `rows_live`, 16 and up in `rows_live_high`
     let mut rows_live = [0u32; 16];
-    rows_live[1..=scene::ROW_TABLES].copy_from_slice(&counts.live[1..]);
+    let mut rows_live_high = [0u32; 16];
+    for (id, &live) in counts.live.iter().enumerate() {
+        match rows_live.get_mut(id) {
+            Some(slot) => *slot = live,
+            None => rows_live_high[id - 16] = live,
+        }
+    }
     rows_live[6] = u32::from(settings.view_count).saturating_mul(frame.capacities.vis_slots);
     rows_live[7] = u32::from(settings.view_count);
     rows_live[8] = u32::from(settings.pass_count);
@@ -395,6 +402,7 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         memory_bytes: u32::try_from(counts.bytes + rings.bytes()).unwrap_or(u32::MAX),
         grow_count: counts.grow_count + made,
         rows_live,
+        rows_live_high,
         pipelines_pending,
         pipelines_done,
         pipelines_failed,
