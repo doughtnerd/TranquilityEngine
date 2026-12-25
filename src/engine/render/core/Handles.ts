@@ -127,6 +127,21 @@ export class Handles {
     this.freedNow[table]++;
   }
 
+  /**
+   * Has the core reserve `table` now for `objects` more objects (`scene_reserve`, class A1: it can grow the memory, so
+   * views taken before it are stale), for a loader about to make a scene's objects before the frame that creates them
+   * (section 3.2, "Supply": a level of 20,000 drawables reserved once). True when the core reserved them; false when it
+   * refused (its error is in the error ring). Not inside a write window.
+   *
+   * Not built: throws until task B15 fills it, and calls nothing until then. B15 also decides how a reserve counts
+   * toward {@link rowsFor} (the design: the next `frame_begin` keeps at least what was reserved).
+   */
+  reserve(table: RowTableId, objects: number): boolean {
+    void table;
+    void objects;
+    throw new Error("The render core's scene reserve (scene_reserve) is not built until B15 (api-and-models.md section 3.2).");
+  }
+
   /** Fills `table`'s pool again from the core; `scratch` is an address the core may write the handles at. */
   private refill(table: RowTableId, scratch: number): void {
     const pool = this.pools[table]!;

@@ -31,8 +31,17 @@
  * records at the next `beginFrame`.
  *
  * **How long a view or a list holds.** Until the next call on the core's may-grow list (`frame_begin` is one,
- * refused or not; so are `alloc` past the pool, `importSeamTexture` and `executeSeam`) or the next growth of the
- * memory. Take it again after any of those; don't keep it across frames.
+ * refused or not; so are `alloc` past the pool, `importSeamTexture` and `executeSeam`, and, once built, `reserve`,
+ * `textureSlot` on a texture's first use and `releaseTextureSlot`) or the next growth of the memory. Take it again
+ * after any of those; don't keep it across frames.
+ *
+ * **The stages' surface** (seam T4 of the stages' plan): the methods waves 2 and 3 call are here as signatures whose
+ * parts throw "not built until B<n>" until that task fills its own file, and call nothing of the module before:
+ * `reserve` (B15, `Handles.ts`), `frameStats` (B11, `Results.ts`), `requestView`, `planViews`, `plannedViews` (B16,
+ * `ViewRequests.ts`), `textureSlot`, `useTextureSlot`, `releaseTextureSlot` (B20, `ImportSlots.ts`) and
+ * {@link CoreHost.drawables} (B2, `DrawableWriter.ts`). Two calls each frame already reach those parts and do nothing
+ * until filled: the import slots' release before `frame_begin` (with their high-water mark in `Capacities.import_slots`,
+ * 0 until then) and their reset after a device attach.
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
@@ -53,11 +62,15 @@ import {
 } from "./abi";
 import { CoreMemory, type CoreTable, type RowTableId } from "./CoreMemory";
 import type { CoreFeed, CorePart } from "./feeds";
+import type { MutableFrameStats } from "../frameStats";
+import { DrawableWriter } from "./DrawableWriter";
 import { renderCoreSwitches } from "./flags";
 import { Handles } from "./Handles";
+import { ImportSlots } from "./ImportSlots";
 import { MeshWriter } from "./MeshWriter";
 import { Results, type CoreDiagnostics } from "./Results";
 import type { RingVisitor } from "./rings";
+import { ViewRequests, type PlannedViews, type ViewRequest } from "./ViewRequests";
 
 export type { CoreDiagnostics } from "./Results";
 
@@ -206,6 +219,12 @@ export class CoreHost {
 
   /** The scene's rows: tables 1 to 5. */
   readonly meshes: MeshWriter;
+  /**
+   * Task B2: a mesh renderer's drawable row as column writes (`DrawableWriter.ts`), with B12's transforms and B8's
+   * palettes as the parts it is made with (null until the seam's refresh before wave 4 passes theirs). Its methods
+   * throw until B2 fills them; nothing calls them before.
+   */
+  readonly drawables: DrawableWriter;
   /** The capacities `frame` hands the feeds: zero at the start of each frame. */
   readonly capacities: FrameCapacities = noCapacities();
   /** The settings `frame` hands the feeds. */
@@ -228,6 +247,10 @@ export class CoreHost {
   private readonly handles: Handles;
   /** The rings and the diagnostics record. */
   private readonly results: Results;
+  /** The frame's view requests and the views planned from them (task B16). */
+  private readonly views: ViewRequests;
+  /** The texture import slots (task B20). */
+  private readonly slots: ImportSlots;
   /** The largest capacity asked so far of each of `LIST_FIELDS`, and of the logs. */
   private readonly asked = new Uint32Array(LIST_FIELDS.length);
   private logRows = 0;
@@ -247,6 +270,9 @@ export class CoreHost {
     this.meshes = new MeshWriter(memory, this.open);
     this.handles = new Handles(memory);
     this.results = new Results(memory);
+    this.views = new ViewRequests(memory);
+    this.slots = new ImportSlots(memory);
+    this.drawables = new DrawableWriter(memory, this.meshes, this.handles, { transforms: null, palettes: null });
     this.ranges = { count: 0, columns: memory.views(PASS_RANGE) };
     this.instances = { count: 0, columns: memory.views(INSTANCE) };
     this.casters = { count: 0, columns: memory.views(CASTER) };
@@ -327,6 +353,10 @@ export class CoreHost {
     const memory = this.memory;
     // What the feeds read of the last frame's results is done with.
     this.results.acknowledge();
+    // A new frame's requests; the import slots no row named for a whole frame are released (task B20; a call on the
+    // may-grow list, before any view of this frame is taken).
+    this.views.reset();
+    this.slots.beforeFrame();
 
     const at = memory.call.args_ptr() >>> 0;
     // `FrameSettings` holds f64 fields: it starts on an 8-byte boundary.
@@ -352,6 +382,8 @@ export class CoreHost {
     this.logRows = Math.max(this.logRows, capacities.logRows, drawableRows);
     data.setUint32(at + fields.logRows.offset, this.logRows, true);
     sent.logRows = this.logRows;
+    // Revision 6: the import slots' high-water mark (0 until task B20 hands slots out: the backend's default).
+    data.setUint32(at + fields.importSlots.offset, this.slots.highWater, true);
 
     writeHeader(data, settingsAt, FRAME_SETTINGS);
     const f = FRAME_SETTINGS.fields;
@@ -457,6 +489,15 @@ export class CoreHost {
   }
 
   /**
+   * Task B15: reserves `table` now for `objects` more objects (`scene_reserve`), for a loader about to make a scene's
+   * objects before the frame that creates them. True when the core reserved them. A call on the may-grow list; never
+   * inside a write window. Throws until B15 fills `Handles.reserve`.
+   */
+  reserve(table: RowTableId, objects: number): boolean {
+    return this.handles.reserve(table, objects);
+  }
+
+  /**
    * The views of a table as they now are, to write the frame's rows of the tables the feeds own (views, passes,
    * cascade views, view inputs) in `write`. They hold until the next call on the may-grow list.
    */
@@ -499,6 +540,65 @@ export class CoreHost {
   }
 
   /**
+   * Task B11: fills the frame statistics the core measures into `out` (the renderer's `FrameStats`) from the results
+   * ring and the last `plan`'s summary. After `plan`. Throws until B11 fills `Results.frameStats`.
+   */
+  frameStats(out: MutableFrameStats): void {
+    this.results.frameStats(out, this.summary);
+  }
+
+  /**
+   * Task B16: adds a camera that may draw this frame (`ViewRequest`, copied: the caller keeps and refills its object).
+   * Its index in request order, or -1 when the frame holds no more. After `beginFrame`, before {@link planViews}.
+   * Throws until B16 fills `ViewRequests.add`.
+   */
+  requestView(request: ViewRequest): number {
+    return this.views.add(request);
+  }
+
+  /**
+   * Task B16: the core plans this frame's requests into view rows from row 0, in draw order (`plan_views`, A0: views
+   * taken before stay good). The count of rows written, or -1 when refused. Throws until B16 fills `ViewRequests.plan`.
+   */
+  planViews(): number {
+    return this.views.plan();
+  }
+
+  /**
+   * Task B16: the view rows the last {@link planViews} wrote. The object is the host's; its columns hold until the next
+   * call on the may-grow list. Throws until B16 fills `ViewRequests.planned`.
+   */
+  plannedViews(): PlannedViews {
+    return this.views.planned();
+  }
+
+  /**
+   * Task B20: the import slot that holds `texture` (a `GPUTexture` on the shared device, by identity), imported now if
+   * none does (a call on the may-grow list); counts as a use this frame. 0 when refused or every slot is held. Slot 0
+   * is never handed out (it is "none" in a material's `alpha_slot`). Throws until B20 fills `ImportSlots.acquire`.
+   */
+  textureSlot(texture: unknown, desc = 0): number {
+    return this.slots.acquire(texture, desc);
+  }
+
+  /**
+   * Task B20: a row names `slot` this frame, which keeps it past the next `beginFrame` (a slot no row named for a whole
+   * frame is released there). Throws until B20 fills `ImportSlots.use`.
+   */
+  useTextureSlot(slot: number): void {
+    this.slots.use(slot);
+  }
+
+  /**
+   * Task B20: ends the core's hold on `slot`'s texture now (`seam_texture_release`, a call on the may-grow list) and
+   * frees the slot; the core's status. Between frames or after the last seam. Throws until B20 fills
+   * `ImportSlots.release`.
+   */
+  releaseTextureSlot(slot: number): number {
+    return this.slots.release(slot);
+  }
+
+  /**
    * Task P7b: gives the core the renderer's `GPUDevice` and its queue (`device_attach_web`; the renderer presents, so
    * the core gets no canvas). Resolves to the core's status code (0: attached). Asked again after the device is lost
    * and replaced: the core forgets everything of the device before (its geometry, its imported textures, its
@@ -506,7 +606,11 @@ export class CoreHost {
    */
   async attachDevice(device: unknown, queue: unknown): Promise<number> {
     const status = (await this.memory.call.device_attach_web(device, queue, undefined)) >>> 0;
-    if (!this.disposed) this.readErrors();
+    if (!this.disposed) {
+      // The core forgot its imports with the device before: so do the import slots (task B20).
+      this.slots.forget();
+      this.readErrors();
+    }
     return status;
   }
 

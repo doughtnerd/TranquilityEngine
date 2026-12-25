@@ -13,6 +13,7 @@
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
+import type { MutableFrameStats } from "../frameStats";
 import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT } from "./abi";
 import type { CoreMemory } from "./CoreMemory";
 import { readRing, type RingVisitor } from "./rings";
@@ -31,6 +32,19 @@ export interface CoreDiagnostics {
   pipelinesFailed: number;
   resultsLost: number;
   errorsLost: number;
+}
+
+/**
+ * What {@link Results.frameStats} reads of the last `plan`'s summary: the part of `CoreHost`'s `PlanResult` it needs,
+ * named here so this module does not import the host. The host passes its summary object.
+ */
+export interface PlanCounts {
+  /** `frame_begin` was refused and the plan is empty. */
+  readonly refused: boolean;
+  readonly drawCalls: number;
+  readonly triangles: number;
+  /** Microseconds of each stage of the plan. */
+  readonly stageUs: Uint32Array;
 }
 
 /** See the file's header. */
@@ -95,6 +109,20 @@ export class Results {
     out.resultsLost = data.getUint32(at + f.resultsLost.offset, true);
     out.errorsLost = data.getUint32(at + f.errorsLost.offset, true);
     return out;
+  }
+
+  /**
+   * Task B11: fills the frame statistics the core measures (`FrameStats`, ADR 0780: the 28 its acceptance names) from
+   * the results ring's records and the plan's summary, into `out`, which the renderer owns. It reads the records
+   * {@link read} gives, so it runs after `plan` and before the next frame's {@link acknowledge}; a stat the core does
+   * not measure is left as the renderer wrote it. Allocates nothing.
+   *
+   * Not built: throws until task B11 fills it, and calls nothing until then. B11 decides which fields it owns.
+   */
+  frameStats(out: MutableFrameStats, plan: PlanCounts): void {
+    void out;
+    void plan;
+    throw new Error("The render core's frame statistics are not built until B11 (api-and-models.md section 3.6).");
   }
 
   private readonly sayError: RingVisitor = (opcode, data, at) => {
