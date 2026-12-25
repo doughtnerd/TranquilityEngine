@@ -19,7 +19,7 @@ import type { World } from "../../core/World";
 import type { WarmContent } from "../../scene/warmUp";
 import type { UIViewportQueries } from "../../ui/draw/contract";
 import type { FrameArena, PlanSummary } from "../feature/arena";
-import type { RenderFeatureFactory, RenderWarmFactory } from "../feature/host";
+import { isRenderFeatureFactory, type RenderFeatureFactory, type RenderWarmFactory } from "../feature/host";
 import type { ViewDrawing } from "../feature/view";
 import type { PartTimes } from "../partTimes";
 import type { QuadBatch } from "../quadBatches";
@@ -75,7 +75,12 @@ function pluginSlot(p: PluginFeature, host: BabylonRenderHost): FeatureSlot[] {
   if (!p.factory) {
     const warm =
       loadWarm &&
-      ((cancelled: () => boolean) => Promise.all([loadWarm(), loadBuiltins(builtins)]).then(([f]) => (cancelled() ? null : buildWarm(f as RenderWarmFactory | BabylonWarmFactory, host, registration))));
+      ((cancelled: () => boolean) =>
+        loadWarm()
+          // The drawers load for a warm factory that can make one (one written against the render interface); a
+          // backend's own warm factory is the light path (ADR 0154) and must not pull the feature's drawers in early.
+          .then((f) => (isRenderFeatureFactory(f) ? loadBuiltins(builtins).then(() => f) : f))
+          .then((f) => (cancelled() ? null : buildWarm(f as RenderWarmFactory | BabylonWarmFactory, host, registration))));
     return [lazyFeature(spec, (cancelled) => Promise.all([load(), loadBuiltins(builtins)]).then(([f]) => (cancelled() ? null : buildFeature(f as RenderFeatureFactory | BabylonFeatureFactory, host, registration))), warm)];
   }
   try {
