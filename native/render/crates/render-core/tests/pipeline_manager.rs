@@ -1,0 +1,710 @@
+//! The pipeline manager (task C4a) through its own interface, over the recording device and a clock the test moves:
+//! creation is spread over frames (two a frame, one after a slow frame), so 400 shaders never hold a frame over the
+//! 250 ms gate; a key asked twice is made once, and keys of the same text share a module; a draw whose pipeline is
+//! not ready uses its fallback and is counted; at most eight compile at once; every module and pipeline is made
+//! through the GPU context with a three-part label; a new device's attach asks for every key again.
+//!
+//! [`Timed`] wraps the null device with a model of the GPU process (`boot/README.md`): making a module is 13 ms of
+//! work that holds the next frame back (a large one 160 ms), starting a pipeline 22 ms (so two a frame give the
+//! measured "200 pipelines in about 9 s"), and a compile is ready 300 ms after it was started.
+
+use std::any::Any;
+use std::cell::Cell;
+use std::collections::HashMap;
+
+use render_core::gpu::{self, GpuState, Label};
+use render_core::pipeline::{self, KeyState, PipelineSource, PipelineState, NO_SLOT};
+use render_core::FrameContext;
+use render_device::{
+    BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BufferDesc, BufferId, Caps,
+    CullMode, Device, DeviceResult, EncoderId, FrontFace, PassCommand, PipelineId,
+    PipelineState as Made, RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc,
+    ShaderId, SurfaceDesc, SurfaceId, TextureDesc, TextureFormat, TextureId, TextureViewDesc,
+    TextureViewId, TextureWrite, Timestamp, Topology,
+};
+use render_null::NullDevice;
+
+thread_local! {
+    static NOW: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The host's clock, as the core reads it: microseconds the test moves.
+fn clock() -> u64 {
+    NOW.with(Cell::get)
+}
+
+fn advance(micros: u64) {
+    NOW.with(|now| now.set(now.get() + micros));
+}
+
+const MS: u64 = 1_000;
+/// A frame with nothing to make (50 Hz, as the spike's display).
+const FRAME: u64 = 20 * MS;
+const MODULE_COST: u64 = 13 * MS;
+const LARGE_MODULE_COST: u64 = 160 * MS;
+const START_COST: u64 = 22 * MS;
+const COMPILE_LATENCY: u64 = 300 * MS;
+
+/// The null device with the GPU process's costs, and a record of what was made.
+struct Timed {
+    inner: NullDevice,
+    /// GPU-process work queued since the last frame: it holds the next frame back.
+    busy: u64,
+    /// When each pipeline's compile is done.
+    ready_at: HashMap<PipelineId, u64>,
+    /// Every module and pipeline made: its kind and label.
+    made: Vec<(&'static str, String)>,
+    shaders: u32,
+    pipelines: u32,
+}
+
+impl Timed {
+    fn new() -> Self {
+        Timed {
+            inner: NullDevice::new(),
+            busy: 0,
+            ready_at: HashMap::new(),
+            made: Vec::new(),
+            shaders: 0,
+            pipelines: 0,
+        }
+    }
+
+    /// Pipelines started and not yet done.
+    fn in_flight(&self) -> usize {
+        let now = clock();
+        self.ready_at.values().filter(|&&at| at > now).count()
+    }
+}
+
+impl Device for Timed {
+    fn caps(&self) -> Caps {
+        self.inner.caps()
+    }
+    fn epoch(&self) -> u32 {
+        self.inner.epoch()
+    }
+    fn poll(&mut self) {
+        self.inner.poll()
+    }
+    fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
+        self.inner.buffer_create(desc)
+    }
+    fn buffer_write(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> DeviceResult<()> {
+        self.inner.buffer_write(buffer, offset, data)
+    }
+    fn buffer_destroy(&mut self, buffer: BufferId) {
+        self.inner.buffer_destroy(buffer)
+    }
+    fn texture_create(&mut self, desc: &TextureDesc<'_>) -> DeviceResult<TextureId> {
+        self.inner.texture_create(desc)
+    }
+    fn texture_write(
+        &mut self,
+        texture: TextureId,
+        write: &TextureWrite,
+        data: &[u8],
+    ) -> DeviceResult<()> {
+        self.inner.texture_write(texture, write, data)
+    }
+    fn texture_view_create(
+        &mut self,
+        texture: TextureId,
+        desc: &TextureViewDesc<'_>,
+    ) -> DeviceResult<TextureViewId> {
+        self.inner.texture_view_create(texture, desc)
+    }
+    fn texture_import(
+        &mut self,
+        slot: u32,
+        source: &dyn Any,
+        desc: Option<&TextureDesc<'_>>,
+    ) -> DeviceResult<TextureId> {
+        self.inner.texture_import(slot, source, desc)
+    }
+    fn texture_imported(&self, slot: u32) -> Option<TextureId> {
+        self.inner.texture_imported(slot)
+    }
+    fn texture_view_destroy(&mut self, view: TextureViewId) {
+        self.inner.texture_view_destroy(view)
+    }
+    fn texture_destroy(&mut self, texture: TextureId) {
+        self.inner.texture_destroy(texture)
+    }
+    fn sampler_create(&mut self, desc: &SamplerDesc<'_>) -> DeviceResult<SamplerId> {
+        self.inner.sampler_create(desc)
+    }
+    fn sampler_destroy(&mut self, sampler: SamplerId) {
+        self.inner.sampler_destroy(sampler)
+    }
+    fn shader_create(&mut self, desc: &ShaderDesc<'_>) -> DeviceResult<ShaderId> {
+        self.made.push(("shader", String::from(desc.label)));
+        self.shaders += 1;
+        self.busy += if desc.wgsl.contains("// large") {
+            LARGE_MODULE_COST
+        } else {
+            MODULE_COST
+        };
+        self.inner.shader_create(desc)
+    }
+    fn shader_destroy(&mut self, shader: ShaderId) {
+        self.inner.shader_destroy(shader)
+    }
+    fn bind_group_layout_create(
+        &mut self,
+        desc: &BindGroupLayoutDesc<'_>,
+    ) -> DeviceResult<BindGroupLayoutId> {
+        self.inner.bind_group_layout_create(desc)
+    }
+    fn bind_group_layout_destroy(&mut self, layout: BindGroupLayoutId) {
+        self.inner.bind_group_layout_destroy(layout)
+    }
+    fn bind_group_create(&mut self, desc: &BindGroupDesc<'_>) -> DeviceResult<BindGroupId> {
+        self.inner.bind_group_create(desc)
+    }
+    fn bind_group_destroy(&mut self, group: BindGroupId) {
+        self.inner.bind_group_destroy(group)
+    }
+    fn render_pipeline_request(
+        &mut self,
+        desc: &RenderPipelineDesc<'_>,
+    ) -> DeviceResult<PipelineId> {
+        self.made.push(("pipeline", String::from(desc.label)));
+        self.pipelines += 1;
+        self.busy += START_COST;
+        let pipeline = self.inner.render_pipeline_request(desc)?;
+        self.ready_at.insert(pipeline, clock() + COMPILE_LATENCY);
+        Ok(pipeline)
+    }
+    fn render_pipeline_state(&self, pipeline: PipelineId) -> Made {
+        match self.ready_at.get(&pipeline) {
+            Some(&at) if at > clock() => Made::Pending,
+            _ => self.inner.render_pipeline_state(pipeline),
+        }
+    }
+    fn pipeline_error(&self, pipeline: PipelineId) -> Option<&str> {
+        self.inner.pipeline_error(pipeline)
+    }
+    fn render_pipeline_destroy(&mut self, pipeline: PipelineId) {
+        self.inner.render_pipeline_destroy(pipeline)
+    }
+    fn encoder_begin(&mut self, label: &str) -> DeviceResult<EncoderId> {
+        self.inner.encoder_begin(label)
+    }
+    fn render_pass(
+        &mut self,
+        encoder: EncoderId,
+        desc: &RenderPassDesc<'_>,
+        commands: &[PassCommand],
+        dynamic_offsets: &[u32],
+    ) -> DeviceResult<()> {
+        self.inner
+            .render_pass(encoder, desc, commands, dynamic_offsets)
+    }
+    fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()> {
+        self.inner.submit(encoder)
+    }
+    fn frame_end(&mut self) -> DeviceResult<()> {
+        self.inner.frame_end()
+    }
+    fn surface_create(&mut self, target: &dyn Any) -> DeviceResult<SurfaceId> {
+        self.inner.surface_create(target)
+    }
+    fn surface_format(&self, surface: SurfaceId) -> DeviceResult<TextureFormat> {
+        self.inner.surface_format(surface)
+    }
+    fn surface_configure(&mut self, surface: SurfaceId, desc: &SurfaceDesc) -> DeviceResult<()> {
+        self.inner.surface_configure(surface, desc)
+    }
+    fn surface_acquire(&mut self, surface: SurfaceId) -> DeviceResult<TextureViewId> {
+        self.inner.surface_acquire(surface)
+    }
+    fn surface_destroy(&mut self, surface: SurfaceId) {
+        self.inner.surface_destroy(surface)
+    }
+    fn timestamps_take(&mut self, out: &mut [Timestamp]) -> usize {
+        self.inner.timestamps_take(out)
+    }
+}
+
+/// A pass's shaders: key `k` is module `k` (named `k<k>`), but for the keys `shared` maps onto another's text, the
+/// keys whose text is `large`, and the keys with no text (`broken`), whose pipelines fail.
+#[derive(Default)]
+struct Shaders {
+    names: HashMap<u32, String>,
+    shared: HashMap<u32, u32>,
+    large: Vec<u32>,
+    broken: Vec<u32>,
+}
+
+impl Shaders {
+    fn with_keys(keys: impl IntoIterator<Item = u32>) -> Self {
+        let mut shaders = Shaders::default();
+        for key in keys {
+            shaders.names.insert(key, format!("k{key}"));
+        }
+        shaders
+    }
+}
+
+impl PipelineSource for Shaders {
+    fn module_key(&self, key: u32) -> u64 {
+        u64::from(key)
+    }
+    fn module_text(&self, key: u32, text: &mut String) -> bool {
+        if self.broken.contains(&key) {
+            return true; // no text: the device fails what is made of it
+        }
+        let of = self.shared.get(&key).copied().unwrap_or(key);
+        text.push_str(&format!("// module {of}\n"));
+        if self.large.contains(&of) {
+            text.push_str("// large\n");
+        }
+        text.push_str(
+            "@vertex fn vertex_all() -> @builtin(position) vec4f { return vec4f(0.0); }\n",
+        );
+        true
+    }
+    fn label(&self, key: u32) -> Label<'_> {
+        Label::new(
+            "test",
+            "shaders",
+            self.names.get(&key).map_or("none", String::as_str),
+        )
+    }
+    fn describe<R>(
+        &self,
+        _key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
+    ) -> R {
+        make(&RenderPipelineDesc {
+            label: "ignored",
+            shader,
+            vertex_entry: "vertex_all",
+            fragment_entry: None,
+            layouts: &[],
+            vertex_buffers: &[],
+            topology: Topology::TriangleList,
+            cull: CullMode::Back,
+            front_face: FrontFace::Ccw,
+            depth: None,
+            color_targets: &[],
+            samples: 1,
+        })
+    }
+}
+
+/// The core's two stages as a frame drives them: the GPU context, then the manager.
+struct Core {
+    gpu: GpuState,
+    pipeline: PipelineState,
+    frame: FrameContext,
+}
+
+/// What one frame did.
+#[derive(Debug, Default)]
+struct Frame {
+    /// Since the last frame began.
+    gap: u64,
+    /// What `run` published for the frame before.
+    out: pipeline::PipelineOut,
+    /// The pipelines the frame's draws were drawn with, by slot.
+    drawn: Vec<PipelineId>,
+}
+
+impl Core {
+    fn new() -> Self {
+        let mut core = Core {
+            gpu: GpuState::default(),
+            pipeline: PipelineState::default(),
+            frame: FrameContext::new(clock),
+        };
+        let capacities = render_core::Capacities::default();
+        assert_eq!(
+            gpu::reserve(&mut core.gpu, &capacities),
+            render_core::Status::Ok
+        );
+        assert_eq!(
+            pipeline::reserve(&mut core.pipeline, &capacities),
+            render_core::Status::Ok
+        );
+        core
+    }
+
+    /// One frame: the GPU process's queued work holds it back, then `plan`'s stages, then `execute`'s poll and the
+    /// manager's service, then a draw of each of `draws`.
+    fn frame(&mut self, device: &mut Timed, source: &Shaders, draws: &[u32]) -> Frame {
+        let gap = FRAME + std::mem::take(&mut device.busy);
+        advance(gap);
+        gpu::run(&mut self.gpu, &mut self.frame);
+        pipeline::run(&mut self.pipeline, &mut self.frame);
+        let out = self.frame.pipeline;
+        device.poll();
+        pipeline::service(
+            &mut self.pipeline,
+            &mut self.gpu.context,
+            &mut self.frame,
+            device,
+            source,
+        )
+        .expect("the device is not lost");
+        let drawn = draws
+            .iter()
+            .map(|&slot| self.pipeline.pipelines.resolve(slot))
+            .collect();
+        Frame { gap, out, drawn }
+    }
+}
+
+#[test]
+fn four_hundred_shaders_never_hold_a_frame_over_250_ms() {
+    let mut device = Timed::new();
+    let mut shaders = Shaders::with_keys(0..=400);
+    // large shaders, two of them side by side twice
+    shaders.large = vec![36, 100, 101, 250, 251, 252];
+    let mut core = Core::new();
+    let fallback = core.pipeline.pipelines.request(0, NO_SLOT);
+    let slots: Vec<u32> = (1..=400)
+        .map(|key| core.pipeline.pipelines.request(key, fallback))
+        .collect();
+
+    let mut longest = 0;
+    let mut frames = 0;
+    let (mut fallback_draws, mut skipped_draws) = (0u64, 0u64);
+    while core.pipeline.pipelines.stats()[1] < 401 {
+        let frame = core.frame(&mut device, &shaders, &slots);
+        frames += 1;
+        assert!(frames < 2_000, "400 shaders are made within 2,000 frames");
+        if frames > 1 {
+            longest = longest.max(frame.gap);
+        }
+        assert!(
+            frame.out.requested <= 2,
+            "at most two pipelines started a frame"
+        );
+        assert!(frame.out.modules <= 2, "at most two modules made a frame");
+        assert!(device.in_flight() <= 8, "at most eight compiling at once");
+        fallback_draws += u64::from(frame.out.fallback_draws);
+        skipped_draws += u64::from(frame.out.skipped_draws);
+    }
+    let last = core.frame(&mut device, &shaders, &slots);
+    fallback_draws += u64::from(last.out.fallback_draws);
+    skipped_draws += u64::from(last.out.skipped_draws);
+
+    assert!(
+        longest <= 250 * MS,
+        "the longest frame gap was {} ms",
+        longest / MS
+    );
+    assert_eq!(device.pipelines, 401, "each key made once");
+    assert_eq!(device.shaders, 401, "each module made once");
+    assert_eq!(core.pipeline.pipelines.stats(), &[0, 401, 0]);
+    // The fallback is started first and ready after its compile: until then every draw is skipped, after it every
+    // draw whose own pipeline is not ready uses it.
+    assert!(
+        fallback_draws > 0,
+        "draws used the fallback while compiling"
+    );
+    assert!(
+        skipped_draws <= 400 * (COMPILE_LATENCY / FRAME + 1),
+        "draws were skipped only until the fallback was ready ({skipped_draws})"
+    );
+    assert!(
+        last.drawn.iter().all(|id| !id.is_null()),
+        "once every key is ready, every draw has its pipeline"
+    );
+    assert_eq!(last.out.missing, 0);
+}
+
+#[test]
+fn a_key_asked_twice_is_made_once_and_one_text_is_one_module() {
+    let mut device = Timed::new();
+    let mut shaders = Shaders::with_keys([7, 8, 9]);
+    // 9's text is 8's: another module key, the same module
+    shaders.shared.insert(9, 8);
+    let mut core = Core::new();
+    let seven = core.pipeline.pipelines.request(7, NO_SLOT);
+    assert_eq!(core.pipeline.pipelines.request(7, NO_SLOT), seven);
+    let eight = core.pipeline.pipelines.request(8, NO_SLOT);
+    let nine = core.pipeline.pipelines.request(9, NO_SLOT);
+    assert_eq!(core.pipeline.pipelines.len(), 3);
+    for _ in 0..40 {
+        core.frame(&mut device, &shaders, &[seven, eight, nine, seven]);
+        // asked again while it compiles, and once it is ready
+        assert_eq!(core.pipeline.pipelines.request(7, NO_SLOT), seven);
+    }
+    assert_eq!(device.pipelines, 3, "three keys, three pipelines");
+    assert_eq!(device.shaders, 2, "keys 8 and 9 share their text's module");
+    for slot in [seven, eight, nine] {
+        assert_eq!(core.pipeline.pipelines.state(slot), Some(KeyState::Ready));
+    }
+}
+
+#[test]
+fn a_draw_not_ready_uses_the_fallback_and_is_counted() {
+    let mut device = Timed::new();
+    let mut shaders = Shaders::with_keys([0, 1, 2]);
+    shaders.broken = vec![2];
+    let mut core = Core::new();
+    let fallback = core.pipeline.pipelines.request(0, NO_SLOT);
+    let key = core.pipeline.pipelines.request(1, fallback);
+    let broken = core.pipeline.pipelines.request(2, fallback);
+    let draws = [key, key, broken];
+
+    // Frame 1 starts the fallback and key 1 (two a frame, the fallback first); nothing is ready: skipped.
+    let first = core.frame(&mut device, &shaders, &draws);
+    assert_eq!(first.drawn, vec![PipelineId::NULL; 3]);
+    let second = core.frame(&mut device, &shaders, &draws);
+    assert_eq!(second.out.requested, 2, "the fallback and key 1");
+    assert_eq!(second.out.skipped_draws, 3);
+    assert_eq!(second.out.fallback_draws, 0);
+    assert_eq!(
+        second.out.missing, 2,
+        "two keys missing, each counted once a frame"
+    );
+    // Key 2 has no text: started in frame 2, it fails at the next poll.
+
+    // The fallback and key 1 compile together; wait them out (key 2 fails meanwhile).
+    while core.pipeline.pipelines.state(fallback) != Some(KeyState::Ready)
+        || core.pipeline.pipelines.state(broken) != Some(KeyState::Failed)
+    {
+        core.frame(&mut device, &shaders, &draws);
+    }
+    let ready = core.frame(&mut device, &shaders, &draws);
+    let fallback_id = ready.drawn[2];
+    assert!(
+        !fallback_id.is_null(),
+        "the failed key draws with the fallback"
+    );
+    assert_eq!(
+        core.pipeline.pipelines.state(broken),
+        Some(KeyState::Failed)
+    );
+    assert_eq!(core.pipeline.pipelines.state(key), Some(KeyState::Ready));
+    assert_ne!(
+        ready.drawn[0], fallback_id,
+        "a ready key draws with its own"
+    );
+    let next = core.frame(&mut device, &shaders, &draws);
+    assert_eq!(next.out.fallback_draws, 1, "the failed key's draw, counted");
+    assert_eq!(next.out.skipped_draws, 0);
+    assert_eq!(next.out.failed, 1);
+}
+
+#[test]
+fn the_fallback_draws_while_a_key_compiles() {
+    let mut device = Timed::new();
+    let shaders = Shaders::with_keys([0, 1]);
+    let mut core = Core::new();
+    let fallback = core.pipeline.pipelines.request(0, NO_SLOT);
+    // the fallback alone first, until it is ready
+    while core.pipeline.pipelines.state(fallback) != Some(KeyState::Ready) {
+        core.frame(&mut device, &shaders, &[]);
+    }
+    let key = core.pipeline.pipelines.request(1, fallback);
+    let asked = core.frame(&mut device, &shaders, &[key]);
+    let fallback_id = asked.drawn[0];
+    assert!(!fallback_id.is_null());
+    assert_eq!(
+        core.pipeline.pipelines.state(key),
+        Some(KeyState::Compiling)
+    );
+    let compiling = core.frame(&mut device, &shaders, &[key]);
+    assert_eq!(compiling.drawn[0], fallback_id);
+    assert_eq!(compiling.out.fallback_draws, 1);
+    assert_eq!(compiling.out.missing, 1);
+    while core.pipeline.pipelines.state(key) != Some(KeyState::Ready) {
+        core.frame(&mut device, &shaders, &[key]);
+    }
+    let ready = core.frame(&mut device, &shaders, &[key]);
+    assert_ne!(ready.drawn[0], fallback_id);
+    assert!(!ready.drawn[0].is_null());
+}
+
+#[test]
+fn at_most_eight_compile_at_once() {
+    let mut device = Timed::new();
+    let shaders = Shaders::with_keys(0..32);
+    let mut core = Core::new();
+    for key in 0..32 {
+        core.pipeline.pipelines.request(key, NO_SLOT);
+    }
+    // frames shorter than any compile: nothing finishes
+    for _ in 0..10 {
+        gpu::run(&mut core.gpu, &mut core.frame);
+        pipeline::run(&mut core.pipeline, &mut core.frame);
+        pipeline::service(
+            &mut core.pipeline,
+            &mut core.gpu.context,
+            &mut core.frame,
+            &mut device,
+            &shaders,
+        )
+        .unwrap();
+        device.busy = 0;
+        advance(10 * MS);
+    }
+    assert_eq!(device.pipelines, 8);
+    assert_eq!(device.in_flight(), 8);
+    assert_eq!(core.pipeline.pipelines.stats(), &[32, 0, 0]);
+}
+
+#[test]
+fn the_draws_of_this_frame_are_started_before_the_warm_up() {
+    let mut device = Timed::new();
+    let shaders = Shaders::with_keys(0..20);
+    let mut core = Core::new();
+    let slots: Vec<u32> = (0..20)
+        .map(|key| core.pipeline.pipelines.request(key, NO_SLOT))
+        .collect();
+    // keys 17 and 18 are drawn: started in the frame after the one their draw asked in
+    core.frame(&mut device, &shaders, &[slots[17], slots[18]]);
+    assert_eq!(
+        core.pipeline.pipelines.state(slots[0]),
+        Some(KeyState::Compiling)
+    );
+    core.frame(&mut device, &shaders, &[slots[17], slots[18]]);
+    assert_eq!(
+        core.pipeline.pipelines.state(slots[17]),
+        Some(KeyState::Compiling)
+    );
+    assert_eq!(
+        core.pipeline.pipelines.state(slots[18]),
+        Some(KeyState::Compiling)
+    );
+    assert_eq!(
+        core.pipeline.pipelines.state(slots[2]),
+        Some(KeyState::Requested),
+        "the warm-up waits"
+    );
+}
+
+#[test]
+fn every_module_and_pipeline_is_made_through_the_context_with_a_label() {
+    let mut device = Timed::new();
+    let shaders = Shaders::with_keys(0..6);
+    let mut core = Core::new();
+    for key in 0..6 {
+        core.pipeline.pipelines.request(key, NO_SLOT);
+    }
+    let mut made = 0;
+    for _ in 0..30 {
+        core.frame(&mut device, &shaders, &[]);
+        made += core.frame.gpu.made;
+    }
+    gpu::run(&mut core.gpu, &mut core.frame);
+    made += core.frame.gpu.made;
+    assert_eq!(device.made.len(), 12, "six modules and six pipelines");
+    assert_eq!(made, 12, "the context counted each");
+    for (kind, label) in &device.made {
+        let parts: Vec<&str> = label.split('/').collect();
+        assert_eq!(parts.len(), 3, "{kind} labelled {label:?}");
+        assert!(parts.iter().all(|part| !part.is_empty()));
+        assert!(
+            label.starts_with("test/shaders/k"),
+            "{kind} labelled {label:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unlabelled_key_is_refused_and_fails() {
+    let mut device = Timed::new();
+    let mut shaders = Shaders::with_keys([0]);
+    shaders.names.insert(0, String::new());
+    let mut core = Core::new();
+    let slot = core.pipeline.pipelines.request(0, NO_SLOT);
+    core.frame(&mut device, &shaders, &[]);
+    assert!(device.made.is_empty(), "nothing made without a label");
+    assert_eq!(core.pipeline.pipelines.state(slot), Some(KeyState::Failed));
+}
+
+#[test]
+fn a_new_device_asks_for_every_key_again() {
+    let mut device = Timed::new();
+    let shaders = Shaders::with_keys(0..4);
+    let mut core = Core::new();
+    let slots: Vec<u32> = (0..4)
+        .map(|key| core.pipeline.pipelines.request(key, NO_SLOT))
+        .collect();
+    for _ in 0..40 {
+        core.frame(&mut device, &shaders, &slots);
+    }
+    assert_eq!(core.pipeline.pipelines.stats(), &[0, 4, 0]);
+
+    let mut replaced = Timed::new();
+    assert_ne!(replaced.epoch(), device.epoch());
+    let frame = core.frame(&mut replaced, &shaders, &slots);
+    assert!(
+        frame.drawn.iter().all(|id| id.is_null()),
+        "no id of the old device is drawn with"
+    );
+    for _ in 0..40 {
+        core.frame(&mut replaced, &shaders, &slots);
+    }
+    assert_eq!(
+        replaced.pipelines, 4,
+        "each key asked again on the new device"
+    );
+    assert_eq!(replaced.shaders, 4);
+    assert_eq!(core.pipeline.pipelines.stats(), &[0, 4, 0]);
+}
+
+#[test]
+fn the_pipeline_budget_caps_the_frame() {
+    let mut device = Timed::new();
+    let shaders = Shaders::with_keys(0..10);
+    let mut core = Core::new();
+    for key in 0..10 {
+        core.pipeline.pipelines.request(key, NO_SLOT);
+    }
+    core.frame.settings.pipeline_budget = 1;
+    core.frame(&mut device, &shaders, &[]);
+    assert_eq!(device.pipelines, 1);
+}
+
+#[test]
+fn the_budget_is_two_one_after_a_slow_frame_and_two_after_thirty_calm_ones() {
+    use render_core::pipeline::Pacing;
+    let mut pacing = Pacing::default();
+    let mut now = 0;
+    let mut step = |pacing: &mut Pacing, gap: u64| {
+        now += gap;
+        pacing.next(now, 0)
+    };
+    assert_eq!(step(&mut pacing, 0), 2, "the first frame has no gap");
+    assert_eq!(step(&mut pacing, 16 * MS), 2);
+    assert_eq!(step(&mut pacing, 100 * MS), 2, "100 ms is not over 100 ms");
+    assert_eq!(step(&mut pacing, 101 * MS), 1, "a gap over 100 ms");
+    for _ in 0..29 {
+        assert_eq!(step(&mut pacing, 16 * MS), 1);
+    }
+    assert_eq!(
+        step(&mut pacing, 60 * MS),
+        1,
+        "a frame of 40 ms or more starts the count again"
+    );
+    for _ in 0..29 {
+        assert_eq!(step(&mut pacing, 39 * MS), 1);
+    }
+    assert_eq!(
+        step(&mut pacing, 39 * MS),
+        2,
+        "the thirtieth calm frame in a row"
+    );
+    assert_eq!(step(&mut pacing, 16 * MS), 2);
+}
+
+#[test]
+fn the_host_budget_is_the_ceiling() {
+    use render_core::pipeline::Pacing;
+    let mut pacing = Pacing::default();
+    assert_eq!(pacing.next(0, 4), 4);
+    assert_eq!(pacing.next(16 * MS, 1), 1);
+    assert_eq!(
+        pacing.next(200 * MS, 4),
+        1,
+        "a slow page starts one, whatever the host allows"
+    );
+}

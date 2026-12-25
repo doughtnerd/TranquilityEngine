@@ -1,0 +1,544 @@
+//! The pipeline manager's keys, modules and queue ([`Pipelines`]).
+//!
+//! **A key** is a `u32` a pass gives (its own variant bits, or a hash of them: the cascade pass's `caster_key`); the
+//! pass answers for its keys through [`PipelineSource`], so the manager never knows what a key means. Each key gets a
+//! **slot** once ([`Pipelines::request`]: asking again answers the same slot, so a key asked twice is made once),
+//! and a draw names its slot ([`Pipelines::resolve`]): no lookup per draw.
+//!
+//! **A key's way** (`architecture.md` section 2.3): requested, then its module (made at most
+//! [`MODULES_A_FRAME`] a frame, and found again by the hash of its resolved text, so two keys whose text is the same
+//! share one), then started (at most the frame's budget, [`super::pacing`], and at most [`COMPILING_AT_ONCE`] in
+//! flight), then ready or failed. Started in this order: fallbacks first, then keys a draw asked for this frame or
+//! the last (the visible set), then the rest (the warm-up), each in the order they were asked for.
+//!
+//! **The fallback.** A key may name another key's slot as its fallback when it is asked for. A draw whose pipeline
+//! is not ready, or failed, is drawn with the fallback's if that one is ready, and counted
+//! ([`Pipelines::resolve`]); with neither it is skipped and counted. Nothing waits for a compile.
+//!
+//! **Attaches.** Ids are the device's (`render-device`'s module notes): a device of another epoch drops every
+//! pipeline and module unasked, and every key is asked again on it.
+//!
+//! **Memory.** [`Pipelines::reserve`] makes room for [`KEY_ROOM`] keys (more after a frame that ran out); asking,
+//! resolving and the frame's counts allocate nothing. Making a module resolves its text into a scratch string
+//! reserved for [`TEXT_ROOM`] bytes, which grows only for a longer text: that is the device's work anyway, once a key.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use render_abi::{Error, PipelineDone, Status};
+use render_device::{Device, DeviceError, DeviceResult, PipelineId, PipelineState as Made};
+use render_device::{RenderPipelineDesc, ShaderId};
+
+use super::index::Index;
+use crate::gpu::{GpuContext, Label};
+use crate::FrameContext;
+
+/// The slot no key has.
+pub const NO_SLOT: u32 = u32::MAX;
+/// Shader modules made a frame (`architecture.md` section 5.2: 13 ms of GPU-process work each).
+pub const MODULES_A_FRAME: u32 = 2;
+/// Pipelines compiling at once (`architecture.md` section 5.2, estimated: keeps the GPU process's queue short).
+pub const COMPILING_AT_ONCE: u32 = 8;
+/// Keys the manager holds without growing.
+pub const KEY_ROOM: usize = 512;
+/// Bytes of resolved shader text the scratch string holds without growing.
+pub const TEXT_ROOM: usize = 64 * 1024;
+
+/// `PipelineDone.status` of a pipeline made.
+pub const DONE_READY: u32 = 0;
+/// `PipelineDone.status` of a pipeline that will not be.
+pub const DONE_FAILED: u32 = 1;
+/// `Error.severity` of a pipeline that failed: the draws that need it use the fallback until the text changes.
+const ERROR_SEVERITY_PASS: u8 = 1;
+
+/// What a pass tells the manager of its keys. The manager asks only when it makes a key's module or pipeline.
+pub trait PipelineSource {
+    /// Which module `key`'s pipeline is made of: keys that answer the same share a module without its text being
+    /// resolved again. Two keys that answer differently but resolve to the same text share one too.
+    fn module_key(&self, key: u32) -> u64;
+    /// Writes the WGSL of `key`'s module into `text` (empty when asked). False when there is none (the key fails).
+    fn module_text(&self, key: u32, text: &mut String) -> bool;
+    /// The label of `key`'s module and pipeline (`<pass>/<feature>/<asset-or-view>`).
+    fn label(&self, key: u32) -> Label<'_>;
+    /// Calls `make` with `key`'s pipeline, made of `shader`, and answers what it answers. The descriptor's own label
+    /// is not used ([`Self::label`] is).
+    fn describe<R>(
+        &self,
+        key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
+    ) -> R;
+}
+
+/// Where a key is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum KeyState {
+    /// Asked for; its module or its start is still to come.
+    Requested,
+    /// Asked of the device; not done.
+    Compiling,
+    Ready,
+    /// The module has no text, the device refused the pipeline, or the compile failed.
+    Failed,
+}
+
+/// The frame's counts, published by [`Pipelines::begin_frame`] for the frame before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Pipelines started on the device.
+    pub started: u32,
+    /// Shader modules made.
+    pub modules: u32,
+    /// Keys a draw asked for that were not ready (each key once a frame).
+    pub missing: u32,
+    /// Draws drawn with their key's fallback.
+    pub fallback_draws: u32,
+    /// Draws skipped: neither their pipeline nor its fallback ready.
+    pub skipped_draws: u32,
+}
+
+/// The pipeline manager.
+#[derive(Debug, Default)]
+pub struct Pipelines {
+    // One entry a slot.
+    keys: Vec<u32>,
+    states: Vec<KeyState>,
+    pipelines: Vec<PipelineId>,
+    /// The module's entry, or [`NO_SLOT`] until it is known.
+    modules: Vec<u32>,
+    fallbacks: Vec<u32>,
+    /// Whether another key names this one as its fallback: started first.
+    is_fallback: Vec<bool>,
+    /// The host's clock when the device was asked (microseconds).
+    asked: Vec<u64>,
+    /// The frame a draw last asked for the key while it was not ready; 0: never.
+    needed: Vec<u32>,
+    index: Index,
+
+    // One entry a module.
+    shaders: Vec<ShaderId>,
+    /// `PipelineSource::module_key` to module entry.
+    module_index: Index,
+    /// The resolved text's hash to module entry.
+    text_index: Index,
+    text: String,
+
+    /// The epoch of the device the ids are of; 0 before the first.
+    epoch: u32,
+    /// The frame, counted by [`Self::begin_frame`]; 0 before the first.
+    frame: u32,
+    budget: u32,
+    waiting: u32,
+    compiling: u32,
+    ready: u32,
+    failed: u32,
+    counts: Counts,
+    /// Keys refused for want of room since the last [`Self::reserve`].
+    refused: u32,
+    /// Pipelines pending, done and failed: `pipeline_stats`' shape.
+    stats: [u32; 3],
+}
+
+/// 64-bit FNV-1a of a resolved text: the module's identity.
+fn text_hash(text: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in text.as_bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+impl Pipelines {
+    /// Makes room for [`KEY_ROOM`] keys, or twice what it holds when a key was refused since the last call, and for
+    /// [`TEXT_ROOM`] bytes of text. The only place the manager allocates, but for a text longer than that.
+    pub fn reserve(&mut self) -> Status {
+        let held = self.keys.capacity();
+        let want = if held < KEY_ROOM {
+            KEY_ROOM
+        } else if self.refused > 0 {
+            held * 2
+        } else {
+            held
+        };
+        let fits = (|| -> Result<(), ()> {
+            let more = want.saturating_sub(self.keys.len());
+            self.keys.try_reserve_exact(more).map_err(drop)?;
+            self.states.try_reserve_exact(more).map_err(drop)?;
+            self.pipelines.try_reserve_exact(more).map_err(drop)?;
+            self.modules.try_reserve_exact(more).map_err(drop)?;
+            self.fallbacks.try_reserve_exact(more).map_err(drop)?;
+            self.is_fallback.try_reserve_exact(more).map_err(drop)?;
+            self.asked.try_reserve_exact(more).map_err(drop)?;
+            self.needed.try_reserve_exact(more).map_err(drop)?;
+            let more = want.saturating_sub(self.shaders.len());
+            self.shaders.try_reserve_exact(more).map_err(drop)?;
+            self.index.reserve(want)?;
+            self.module_index.reserve(want)?;
+            self.text_index.reserve(want)?;
+            self.text
+                .try_reserve_exact(TEXT_ROOM.saturating_sub(self.text.len()))
+                .map_err(drop)
+        })();
+        match fits {
+            Ok(()) => {
+                self.refused = 0;
+                Status::Ok
+            }
+            Err(()) => Status::MemoryRefused,
+        }
+    }
+
+    /// The slot of `key`, asking for it if it is new. `fallback` is the slot of the key whose pipeline draws in its
+    /// place until it is ready (or after it failed), or [`NO_SLOT`]; a key asked again keeps its slot, and takes
+    /// `fallback` only if it had none. [`NO_SLOT`] when there is no room (the next [`Self::reserve`] makes more).
+    /// Allocates nothing; calls no device.
+    pub fn request(&mut self, key: u32, fallback: u32) -> u32 {
+        let fallback = if (fallback as usize) < self.keys.len() {
+            fallback
+        } else {
+            NO_SLOT
+        };
+        if let Some(slot) = self.index.get(u64::from(key)) {
+            let at = slot as usize;
+            if self.fallbacks[at] == NO_SLOT && fallback != NO_SLOT && fallback != slot {
+                self.fallbacks[at] = fallback;
+                self.is_fallback[fallback as usize] = true;
+            }
+            return slot;
+        }
+        if self.keys.len() == self.keys.capacity() || !self.index.has_room() {
+            self.refused = self.refused.saturating_add(1);
+            return NO_SLOT;
+        }
+        let slot = self.keys.len() as u32;
+        self.keys.push(key);
+        self.states.push(KeyState::Requested);
+        self.pipelines.push(PipelineId::NULL);
+        self.modules.push(NO_SLOT);
+        self.fallbacks.push(fallback);
+        self.is_fallback.push(false);
+        self.asked.push(0);
+        self.needed.push(0);
+        self.index.insert(u64::from(key), slot);
+        if fallback != NO_SLOT {
+            self.is_fallback[fallback as usize] = true;
+        }
+        self.waiting += 1;
+        slot
+    }
+
+    /// The pipeline a draw of `slot` is drawn with this frame: its own when ready, else its fallback's when that is
+    /// ready (counted in [`Counts::fallback_draws`]), else none ([`PipelineId::NULL`]: skip the draw, counted in
+    /// [`Counts::skipped_draws`]). A key not ready is started ahead of the warm-up. Allocates nothing.
+    pub fn resolve(&mut self, slot: u32) -> PipelineId {
+        let at = slot as usize;
+        let Some(&state) = self.states.get(at) else {
+            self.counts.skipped_draws = self.counts.skipped_draws.saturating_add(1);
+            return PipelineId::NULL;
+        };
+        if state == KeyState::Ready {
+            return self.pipelines[at];
+        }
+        if self.needed[at] != self.frame {
+            self.needed[at] = self.frame;
+            self.counts.missing += 1;
+        }
+        let fallback = self.fallbacks[at] as usize;
+        if self.states.get(fallback) == Some(&KeyState::Ready) {
+            self.counts.fallback_draws = self.counts.fallback_draws.saturating_add(1);
+            self.pipelines[fallback]
+        } else {
+            self.counts.skipped_draws = self.counts.skipped_draws.saturating_add(1);
+            PipelineId::NULL
+        }
+    }
+
+    /// Where `slot`'s key is; `None` for no slot.
+    pub fn state(&self, slot: u32) -> Option<KeyState> {
+        self.states.get(slot as usize).copied()
+    }
+
+    /// Keys held.
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Whether no key is held.
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// Pipelines pending (requested or compiling), ready and failed, as the last [`Self::service`] left them: what
+    /// `pipeline_stats` and `Diagnostics.pipelines_*` show.
+    pub fn stats(&self) -> &[u32; 3] {
+        &self.stats
+    }
+
+    /// Starts frame `budget`'s count: what it may start ([`super::pacing`]). Returns the frame before's counts and
+    /// clears them. Allocates nothing.
+    pub fn begin_frame(&mut self, budget: u32) -> Counts {
+        self.frame = self.frame.wrapping_add(1).max(1);
+        self.budget = budget;
+        core::mem::take(&mut self.counts)
+    }
+
+    /// The frame's budget, as [`Self::begin_frame`] set it.
+    pub fn budget(&self) -> u32 {
+        self.budget
+    }
+
+    /// Forgets every id when `device` is another attach than the one they were made on: nothing is destroyed (the
+    /// ids are dead with their device), every key is asked again.
+    fn sync<D: Device>(&mut self, device: &D) {
+        let epoch = device.epoch();
+        if epoch == self.epoch {
+            return;
+        }
+        self.epoch = epoch;
+        self.requeue();
+    }
+
+    /// Every key back to requested, with no module and no pipeline.
+    fn requeue(&mut self) {
+        self.states.fill(KeyState::Requested);
+        self.pipelines.fill(PipelineId::NULL);
+        self.modules.fill(NO_SLOT);
+        self.shaders.clear();
+        self.module_index.clear();
+        self.text_index.clear();
+        self.waiting = self.keys.len() as u32;
+        self.compiling = 0;
+        self.ready = 0;
+        self.failed = 0;
+        self.count();
+    }
+
+    /// Destroys every pipeline and module on `device` and asks for every key again: the passes' shader text changed
+    /// (`shader_register`). Ids of another device are only forgotten.
+    pub fn remake<D: Device>(&mut self, device: &mut D) {
+        if device.epoch() == self.epoch {
+            self.destroy(device);
+        }
+        self.epoch = device.epoch();
+        self.requeue();
+    }
+
+    /// Destroys every pipeline and module on `device` and forgets every key (the core's teardown).
+    pub fn clear<D: Device>(&mut self, device: &mut D) {
+        if device.epoch() == self.epoch {
+            self.destroy(device);
+        }
+        self.keys.clear();
+        self.states.clear();
+        self.pipelines.clear();
+        self.modules.clear();
+        self.fallbacks.clear();
+        self.is_fallback.clear();
+        self.asked.clear();
+        self.needed.clear();
+        self.index.clear();
+        self.requeue();
+    }
+
+    fn destroy<D: Device>(&mut self, device: &mut D) {
+        for pipeline in &mut self.pipelines {
+            if !pipeline.is_null() {
+                device.render_pipeline_destroy(core::mem::take(pipeline));
+            }
+        }
+        for shader in &self.shaders {
+            if !shader.is_null() {
+                device.shader_destroy(*shader);
+            }
+        }
+    }
+
+    fn count(&mut self) {
+        self.stats = [self.waiting + self.compiling, self.ready, self.failed];
+    }
+
+    /// Moves the keys along on `device` (from `execute`, after `Device::poll`): reads what became of the compiling
+    /// ones, then makes modules and starts pipelines within the frame's budget, through `gpu` with `source`'s labels.
+    /// `frame`'s rings take a `PipelineDone` for each pipeline that finished, and an `Error` for each that failed.
+    /// Called more than once a frame (each seam), it starts no more than the budget over the frame.
+    ///
+    /// Refused with [`DeviceError::Lost`] when the device is lost; any other refusal fails the key it was for.
+    pub fn service<D: Device, S: PipelineSource>(
+        &mut self,
+        device: &mut D,
+        gpu: &mut GpuContext,
+        frame: &mut FrameContext,
+        source: &S,
+    ) -> DeviceResult<()> {
+        self.sync(device);
+        let now = frame.now_micros();
+        if self.compiling > 0 {
+            for at in 0..self.keys.len() {
+                if self.states[at] != KeyState::Compiling {
+                    continue;
+                }
+                let micros = u32::try_from(now.saturating_sub(self.asked[at])).unwrap_or(u32::MAX);
+                match device.render_pipeline_state(self.pipelines[at]) {
+                    Made::Pending => {}
+                    Made::Ready => {
+                        self.states[at] = KeyState::Ready;
+                        self.compiling -= 1;
+                        self.ready += 1;
+                        frame.results.push(&PipelineDone {
+                            key_hash: self.keys[at],
+                            status: DONE_READY,
+                            micros,
+                        });
+                    }
+                    Made::Failed => {
+                        self.compiling -= 1;
+                        self.fail(at, frame, micros);
+                    }
+                }
+            }
+        }
+        // fallbacks, then the visible set, then the warm-up
+        for class in 0..3u8 {
+            if self.waiting == 0 || self.counts.started >= self.budget {
+                break;
+            }
+            let mut at = 0;
+            while at < self.keys.len()
+                && self.counts.started < self.budget
+                && self.compiling < COMPILING_AT_ONCE
+            {
+                if self.states[at] == KeyState::Requested && self.class(at) == class {
+                    self.start(at, device, gpu, frame, source, now)?;
+                }
+                at += 1;
+            }
+        }
+        self.count();
+        Ok(())
+    }
+
+    /// 0: a fallback; 1: asked for by a draw this frame or the last; 2: the warm-up.
+    fn class(&self, at: usize) -> u8 {
+        if self.is_fallback[at] {
+            0
+        } else if self.needed[at] != 0 && self.frame.wrapping_sub(self.needed[at]) <= 1 {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Makes `at`'s module if it has none and the frame may make one, then starts its pipeline.
+    fn start<D: Device, S: PipelineSource>(
+        &mut self,
+        at: usize,
+        device: &mut D,
+        gpu: &mut GpuContext,
+        frame: &mut FrameContext,
+        source: &S,
+        now: u64,
+    ) -> DeviceResult<()> {
+        let key = self.keys[at];
+        if self.modules[at] == NO_SLOT {
+            let module_key = source.module_key(key);
+            match self.module_index.get(module_key) {
+                Some(module) => self.modules[at] = module,
+                None => {
+                    if self.counts.modules >= MODULES_A_FRAME {
+                        return Ok(());
+                    }
+                    let mut text = core::mem::take(&mut self.text);
+                    text.clear();
+                    let found = source.module_text(key, &mut text);
+                    let made = if found {
+                        self.module(&text, module_key, device, gpu, source.label(key))
+                    } else {
+                        Err(DeviceError::BadDescriptor)
+                    };
+                    self.text = text;
+                    match made {
+                        Ok(module) => self.modules[at] = module,
+                        Err(DeviceError::Lost) => return Err(DeviceError::Lost),
+                        Err(_) => {
+                            self.waiting -= 1;
+                            self.fail(at, frame, 0);
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+        let shader = self.shaders[self.modules[at] as usize];
+        let label = source.label(key);
+        let made = source.describe(key, shader, |desc| gpu.render_pipeline(device, label, desc));
+        if made == Err(DeviceError::Lost) {
+            // the key stays requested: the next device's attach asks for it again
+            return Err(DeviceError::Lost);
+        }
+        self.waiting -= 1;
+        self.counts.started += 1;
+        self.asked[at] = now;
+        match made {
+            Ok(pipeline) => {
+                self.pipelines[at] = pipeline;
+                self.states[at] = KeyState::Compiling;
+                self.compiling += 1;
+                Ok(())
+            }
+            Err(_) => {
+                self.fail(at, frame, 0);
+                Ok(())
+            }
+        }
+    }
+
+    /// The module of `text`: the one made of the same text if there is one, else a new one. Counted in
+    /// [`Counts::modules`] when made.
+    fn module<D: Device>(
+        &mut self,
+        text: &str,
+        module_key: u64,
+        device: &mut D,
+        gpu: &mut GpuContext,
+        label: Label<'_>,
+    ) -> DeviceResult<u32> {
+        let hash = text_hash(text);
+        let module = match self.text_index.get(hash) {
+            Some(module) => module,
+            None => {
+                if self.shaders.len() == self.shaders.capacity() || !self.text_index.has_room() {
+                    return Err(DeviceError::OutOfMemory);
+                }
+                let shader = gpu.shader(device, label, text)?;
+                self.counts.modules += 1;
+                let module = self.shaders.len() as u32;
+                self.shaders.push(shader);
+                self.text_index.insert(hash, module);
+                module
+            }
+        };
+        if self.module_index.has_room() {
+            self.module_index.insert(module_key, module);
+        }
+        Ok(module)
+    }
+
+    /// `at`'s key will not be: a `PipelineDone` and an `Error` in the rings, once.
+    fn fail(&mut self, at: usize, frame: &mut FrameContext, micros: u32) {
+        self.states[at] = KeyState::Failed;
+        self.failed += 1;
+        let key = self.keys[at];
+        frame.results.push(&PipelineDone {
+            key_hash: key,
+            status: DONE_FAILED,
+            micros,
+        });
+        frame.results.push_error(&Error {
+            severity: ERROR_SEVERITY_PASS,
+            code: Status::Device as u16,
+            text_id: 0,
+            arg: key,
+        });
+    }
+}
