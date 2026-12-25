@@ -9,6 +9,12 @@
  * with its name, priority and defines, sets its fields, then calls `register()` last. It also declares
  * the shader languages a plugin supports: Babylon's two, WGSL and GLSL, unless the subclass narrows it.
  *
+ * A plugin's shader code is a `SlotContribution` (ADR 0827 §6.2), data the core's composer reads too: a subclass gives
+ * it in `slotContribution()`, and this class hands Babylon its entries (`getCustomCode`, through `slotInjections`),
+ * its uniforms and its samplers, unless the subclass overrides those itself. `register()` refuses a contribution the
+ * composer's lint fails (a lighting slot reading what the slot does not provide). A subclass not yet moved to a
+ * contribution overrides `getCustomCode` as before.
+ *
  * Not public API (ADR 0010): Babylon never appears in the engine's public types.
  */
 import type { Material } from "@babylonjs/core/Materials/material.js";
@@ -19,6 +25,9 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
+import type { SlotContribution } from "../feature/slots";
+import { lintContribution } from "../feature/slotRegistry";
+import { slotInjections, slotUniforms } from "./slotInjection";
 
 /** @internal A Babylon material plugin registered after its subclass's fields are set. */
 export abstract class MycoMaterialPlugin extends MaterialPluginBase {
@@ -35,8 +44,35 @@ export abstract class MycoMaterialPlugin extends MaterialPluginBase {
    * subclass constructor: Babylon reads the plugin's code and defines here, so its fields must be set.
    */
   protected register(): void {
+    const contribution = this.slotContribution?.();
+    const faults = contribution ? lintContribution(contribution) : [];
+    if (faults.length > 0) throw new Error(`The shader composer refuses the plugin "${this.name}": ${faults.join("; ")}`);
     this._pluginManager._addPlugin(this);
     this._enable(true);
+  }
+
+  /**
+   * The plugin's shader code as slots (ADR 0827 §6.2), asked for whenever Babylon asks for the code (at registration,
+   * then once a stage each time an effect is built), so it may read the plugin's fields as `getCustomCode` did.
+   */
+  slotContribution?(): SlotContribution;
+
+  /** The contribution's code, as Babylon's points take it (`slotInjections`); none without a contribution. */
+  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [pointName: string]: string } | null {
+    const contribution = this.slotContribution?.();
+    if (!contribution || (shaderType !== "vertex" && shaderType !== "fragment")) return null;
+    return slotInjections(contribution, shaderType, shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl");
+  }
+
+  /** The contribution's uniforms, in its order (Babylon declares them in the material's uniform block). */
+  override getUniforms(_shaderLanguage?: ShaderLanguage): ReturnType<MaterialPluginBase["getUniforms"]> {
+    const contribution = this.slotContribution?.();
+    return contribution?.uniforms ? { ubo: slotUniforms(contribution) } : {};
+  }
+
+  /** The contribution's textures' samplers. */
+  override getSamplers(samplers: string[]): void {
+    for (const t of this.slotContribution?.().textures ?? []) samplers.push(t.name);
   }
 
   /**
