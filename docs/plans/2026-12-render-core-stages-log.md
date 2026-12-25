@@ -179,6 +179,53 @@ rules, the checks, the report). Local `master` is at `39b1112c4` (SM1).
 - **A4 can outrun A3:** where a plugin needs a service that still throws, it moves the feature against the declared
   interface, tests it with a fake host, and names the one line that makes it live; the coordinator flips it after A3.
 
+- **A9 (merge `98b75a773`, Sonnet, 3 planned days, about 2 by its report; 12 minutes, 180k tokens).** A render
+  surface is an opaque `SurfaceHandle` (`render/feature/surfaceHandle.ts`); the one web-host conversion module is
+  `render/webSurface.ts` (`surfaceOf`, `canvasOf`, `htmlCanvasOf`); a guard test keeps canvas types out of
+  `RenderSurface.ts` and `render/feature`. About 20 files were on the renderer's path, not the design's 12.
+  Checked after the merge: `npm run typecheck` clean, 71 tests of what it touched and the guards pass.
+  - **It departed from the design, at the brief's word:** `RenderSurface.canvas` is replaced by `surface`, where
+    the design kept `canvas` beside an optional `surface`. The public `myco` API names neither.
+  - **It edited two lines of `BabylonRenderer.ts`** (`create`'s signature and its call of `createEngine`), in a
+    commit of its own; taken, since the type move cannot compile without them.
+  - **Left for after A3's merge:** `TextureSource`'s canvas member in `render/feature/services.ts` becomes a
+    `SurfaceHandle`, and `"feature/services.ts"` leaves the guard's `OWNED_ELSEWHERE` list.
+- **A4 (finished, held for A2; Sonnet, 3 planned days, about 1.5 by its report; 7 minutes, 161k tokens).** Decals,
+  lines and tilemaps import from `render/feature` only, their factories marked; a guard
+  (`pluginRenderFeatureImports.test.ts`) follows their imports and builds the three features from a host that
+  throws on any member beyond the five they need. None needs a service A3 is building. **Held:** the product hands a
+  marked factory the Babylon host until A2 routes it through the adapter.
+- **B4 (merge `47586eda8`, Opus, 5 planned days, about 5 by its report; 22 minutes, 321k tokens).** `lod/`:
+  `select` and `follow` reproduce `selectLevels` and `followLevels` operation for operation; per-view state by
+  view key. More than 10,000 values over 10 scenes written out of the TypeScript: levels and flags equal, fades to
+  the bit.
+  - **Doubles, not floats:** the TypeScript compares heights in doubles, and one vector scene picks another level in
+    f32. So the stage has its own two-lane f64 type (`lod/f2.rs`) with simd128, SSE2 and scalar backends, and
+    revision 7's view columns for it must be f64.
+  - **Off by default with no switch in revision 6:** `lod::set_selecting`. While off it reserves nothing and
+    publishes the host's levels.
+  - **For revision 7 (seam T10):** a frame flag `LOD_SELECT`; a LOD group table (`sphere`, `size`, `heights[8]`,
+    `count`, `force_level`, `fade_duration`) with `Capacities.lod_groups`; view columns `position [f64;3]`,
+    `fov_y`, `ortho_half_height`, a persistent flag, `level_offset`, `parent`, `preview_group`,
+    `preview_level`; tier values `lod_bias`, `first_level`, `shadow_distance`, a cross-fade flag. The host
+    must write `VisibilityService.now` into `FrameSettings.time`.
+- **B6a (merge `cd34628c0`, Opus, 3 planned days, about 3 by its report; 22 minutes, 365k tokens).** The batch
+  stage reads levels from `LodOut` and occlusion from `OcclusionOut` when their source is the core, and stays on
+  the host's inputs otherwise. A script drives the real `MeshBatches` (3 and 6 views, a depth pre-pass,
+  cross-fades, hidden and occluded slots, mirrored instances, rows freed and added, a view gone for 5 s) and the
+  Rust equals its lists instance for instance.
+  - **Order differs on the TypeScript-only path:** `MeshBatches` orders a pass by acquisition, the core by
+    `sort_id`; they match only when drawables are acquired in `sort_id` order. For B7.
+  - **For revision 7:** with the core's occlusion on, the page's `coreBatchFeed.sees` reads only the host's
+    `hidden`: it needs `OcclusionOut` exported or a range flag `SEEN`.
+- **Checked by the coordinator after B4 and B6a:** `cargo test --workspace` 258 pass; wasm rebuilt and committed
+  (`8400eef0b`; **375,950 bytes raw, 122,877 brotli**, up from 340,377 and 111,936: B4's f64 lanes and selection);
+  the built module's tests 37 of 37; the host's tests 92 pass. **Fixed at the merge:** B6a's vectors check compared
+  the file's bytes, and failed on this checkout's CRLF line endings; it compares lines now.
+- **Both Opus agents signed their commits as the model that wrote them** (an Opus trailer), not with the trailer the
+  brief gave. Left as written: it is accurate.
+- **Launched as places freed:** B11, B15 (Sonnet), then B5, B9 (Opus). Waiting: B17.
+
 ## Lessons
 
 - **A new export is a single-writer edit.** Every wasm export is listed in `render-abi/src/exports.rs`, and the built
@@ -190,5 +237,8 @@ rules, the checks, the report). Local `master` is at `39b1112c4` (SM1).
 - **A spec that imports a tool module needs its `.d.mts`** beside the module: the build's typecheck covers
   `tests/e2e`, and `npx tsc --noEmit` alone does not. Run `npm run typecheck` after adding a spec.
 - **A heavy sample does not start in the editor's Play inside a spec's time:** use the exported game for Night City.
+- **A check that compares a committed text file compares lines, not bytes:** a Windows checkout holds it with CRLF.
+- **A task that moves a plugin onto the interface merges after the task that routes the product through it** (A4
+  after A2), even when its own tests pass.
 - **A layout task finds what no task owns** (the scene holding its new tables). Ask every lead for "what no task
   owns" in its report.
