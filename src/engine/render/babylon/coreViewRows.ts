@@ -32,6 +32,7 @@
  * Loaded with the core (`coreFeeds.ts`): never in the product while every switch of `Graphics.renderCore` is off.
  */
 import { PASS, PASS_FLAGS, PASS_KIND_CASTERS, PASS_KIND_VIEW, VIEW, VIEW_FLAGS, VIEW_INPUTS, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW, VIEW_KIND_PROBE, VIEW_KIND_SCENE, VIEW_KIND_TEXTURE } from "../core/abi";
+import { fnv1aUtf16 } from "../../core/hash";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../core/CoreHost";
 import { LOD_CULLED, type VisibilityResult, type VisibilityView } from "../visibility/types";
 import type { CoreMeshRows } from "./coreMeshRows";
@@ -58,12 +59,8 @@ const EVERY_LAYER = 0xffffffff;
 
 const KINDS: Record<VisibilityView["kind"], number> = { camera: VIEW_KIND_CAMERA, texture: VIEW_KIND_TEXTURE, sceneView: VIEW_KIND_SCENE, preview: VIEW_KIND_PREVIEW, probe: VIEW_KIND_PROBE };
 
-/** A key's hash (FNV-1a over its UTF-16 units), as the rows' `key_hash`. */
-function hashKey(key: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
-  return h >>> 0;
-}
+/** A key's hash, as the rows' `key_hash`: over its UTF-16 units, because that reads the string in place (the UTF-8 hash encodes it first, an allocation a frame; the value is never stored). */
+const hashKey = fnv1aUtf16;
 
 /** `from`'s first `n` values to `to` from `at`: the whole array where that is what it holds, so nothing is made. */
 function put<T extends Uint8Array | Float32Array>(to: T, from: T, at: number, n: number): void {

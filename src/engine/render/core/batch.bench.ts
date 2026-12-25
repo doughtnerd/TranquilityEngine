@@ -40,6 +40,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, test } from "vitest";
+import { FNV1A_OFFSET, fnv1aWord } from "../../core/hash";
 import { BATCH, BATCH_FLAGS, CAPACITIES, checkAbiVersion, CORE_CONFIG, DRAWABLE, DRAWABLE_FLAGS, FRAME_FLAGS, FRAME_SETTINGS, INSTANCE, makeViews, PASS, PASS_FLAGS, PASS_KIND_CASTERS, PASS_KIND_VIEW, PASS_RANGE, PLAN_SUMMARY, RANGE_FLAGS, STATUS_OK, VIEW_INPUTS, WIRE_HEADER, type TableShape, type TableViews } from "./abi";
 
 type Glue = typeof import("./wasm/myco_render.js");
@@ -280,9 +281,9 @@ class Arm {
   /** A hash of everything the stage wrote for this frame: the ranges, and each stream's entries. */
   bits(ranges: number, instances: number): number {
     const range = tableViews(this.raw, PASS_RANGE), stream = tableViews(this.raw, INSTANCE);
-    let h = 0x811c9dc5;
+    let h = FNV1A_OFFSET;
     const add = (words: Uint32Array | Uint16Array, count: number): void => {
-      for (let i = 0; i < count; i++) h = Math.imul(h ^ words[i]!, 0x01000193) >>> 0;
+      for (let i = 0; i < count; i++) h = fnv1aWord(h, words[i]!);
     };
     add(range.pass, ranges);
     add(range.flags, ranges);
@@ -293,7 +294,7 @@ class Arm {
     add(words(stream.instWorld), instances * 16);
     add(words(stream.instPrev), instances * 16);
     add(stream.instRow, instances);
-    return h;
+    return h >>> 0;
   }
 }
 

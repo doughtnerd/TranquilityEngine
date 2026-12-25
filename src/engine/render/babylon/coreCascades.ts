@@ -77,6 +77,7 @@ import { cascadeNormalBias } from "../lights/lightRules";
 import { meshBounds, transformAabb } from "../visibility/bounds";
 import { CasterGeometry } from "./casterGeometry";
 import type { CoreMeshRows } from "./coreMeshRows";
+import { fnv1aUtf16 } from "../../core/hash";
 import type { CoreViewRows } from "./coreViewRows";
 import { drawKey, type DrawKey, type MeshBatches } from "./meshBatches";
 import { shadowMoves } from "./movingShadows";
@@ -151,12 +152,8 @@ function gpuTextureOf(internal: unknown): { readonly format?: string } | null {
 /** Block-compressed formats: their UVs Babylon corrects in the texture matrix, which a material row doesn't carry. */
 const COMPRESSED = /^(bc|etc2|eac|astc)/;
 
-/** A key's hash (FNV-1a over its UTF-16 units), as the rows' `key_hash`. */
-function hashKey(key: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
-  return h >>> 0;
-}
+/** A key's hash, as the rows' `key_hash`: over its UTF-16 units, because that reads the string in place (the UTF-8 hash encodes it first, an allocation a frame; the value is never stored). */
+const hashKey = fnv1aUtf16;
 
 const PASS_KEYS: string[] = [];
 function passKey(layer: number, which: number): string {
