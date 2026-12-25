@@ -220,6 +220,8 @@ interface MeshEntry {
   at: number;
   /** Whether what's in front of it may hide it, when last listed. */
   occludable: boolean;
+  /** Its `occlusion` when last listed: the render core's rows are written again when it changes (layout revision 7's role). */
+  occlusion: OcclusionRole;
   /** Whether it was drawn, and cast shadows, when last synced. */
   active: boolean;
   casts: boolean;
@@ -793,10 +795,12 @@ export class BabylonMeshes implements BabylonFeature {
       }
       e.chosen = null;
       e.at = frame;
-      const occludable = r.occlusion !== "none";
-      // ADR 0827: the render core's rows say whether it may be hidden; nothing else reports that change.
-      if (occludable !== e.occludable && this.coreRows !== null) this.coreRows.changed(e, false);
-      e.occludable = occludable;
+      // ADR 0827: the render core's rows say whether it may be hidden, and its role; nothing else reports that change.
+      if (r.occlusion !== e.occlusion) {
+        this.coreRows?.changed(e, false);
+        e.occlusion = r.occlusion;
+      }
+      e.occludable = r.occlusion !== "none";
       this.leaving.occludable = e.occludable;
       eachDrawable(e, leaveAll, this.leaving);
       e.shown.begin();
@@ -1032,11 +1036,11 @@ export class BabylonMeshes implements BabylonFeature {
       e.shown.begin();
       e.shown.end();
     }
-    const occludable = r.occlusion !== "none";
-    if (occludable !== e.occludable) {
+    if (r.occlusion !== e.occlusion) {
       this.coreRows?.changed(e, false);
-      e.occludable = occludable;
+      e.occlusion = r.occlusion;
     }
+    e.occludable = r.occlusion !== "none";
     const clusters = e.clusters;
     let any = false;
     for (let i = 0; i < clusters.length; i++) if (clusters[i]) any = true;
@@ -1631,7 +1635,7 @@ export class BabylonMeshes implements BabylonFeature {
     const { materials, probes } = this.host;
     let entry = known;
     if (!entry) {
-      entry = { renderer: r, synced: null, chosen: null, choice: { slot: NOWHERE, membership: -1, occlusion: r.occlusion }, index: this.entries.length, checked: -1, at: -1, occludable: true, active: false, casts: false, reflecting: [], meshes: [], shown: new Refill(), levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null, clusters: [], ownLook: null, core: null };
+      entry = { renderer: r, synced: null, chosen: null, choice: { slot: NOWHERE, membership: -1, occlusion: r.occlusion }, index: this.entries.length, checked: -1, at: -1, occludable: true, occlusion: "auto", active: false, casts: false, reflecting: [], meshes: [], shown: new Refill(), levels: [], fades: new Map(), tints: new Map(), reserved: [], keys: [], sources: null, material: null, slotList: [], matrix: null, lightmaps: [], areas: null, clusters: [], ownLook: null, core: null };
       this.meshRenderers.set(r, entry);
       this.entries.push(entry);
     }

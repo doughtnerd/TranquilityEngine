@@ -93,6 +93,8 @@ export class MeshWriter {
   private matCount: Uint16Array = new Uint16Array(0);
   private skinPalette: Uint32Array = NO_ROWS;
   private skinMeshInstance: Uint32Array = NO_ROWS;
+  private occlusionRole: Uint8Array = new Uint8Array(0);
+  private occluder: Uint32Array = NO_ROWS;
 
   /**
    * `open` opens the write window, before the first write after a `plan` (ruling R55): it is called before any write
@@ -134,6 +136,8 @@ export class MeshWriter {
     this.matCount = d.matCount;
     this.skinPalette = d.skinPalette;
     this.skinMeshInstance = d.skinMeshInstance;
+    this.occlusionRole = d.occlusionRole;
+    this.occluder = d.occluder;
   }
 
   /** The writes skipped for a stale handle on `table` since the last call, which it sets back to 0. */
@@ -207,6 +211,18 @@ export class MeshWriter {
     this.sortId[row] = sortId;
     this.sortOffset[row] = sortOffset;
     this.renderLayer[row] = renderLayer;
+  }
+
+  /**
+   * A drawable's part in the core's occlusion (group `FLAGS`, layout revision 7): its role, one of the
+   * `OCCLUSION_ROLE_*` constants (the renderer's `occlusion`), and the occluder it occludes with (an id
+   * `occlusion_occluder` declared; 0: none).
+   */
+  setOcclusion(handle: number, role: number, occluder: number): void {
+    const row = this.touch(handle, FLAGS);
+    if (row === 0) return;
+    this.occlusionRole[row] = role;
+    this.occluder[row] = occluder;
   }
 
   /**

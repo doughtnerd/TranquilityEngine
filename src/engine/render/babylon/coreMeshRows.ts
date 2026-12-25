@@ -73,6 +73,10 @@ import {
   MESH,
   MESH_FLAGS,
   MESH_INDEX_FORMAT_U32,
+  OCCLUSION_ROLE_AUTO,
+  OCCLUSION_ROLE_NONE,
+  OCCLUSION_ROLE_OCCLUDEE,
+  OCCLUSION_ROLE_OCCLUDER,
   SUBMESH,
 } from "../core/abi";
 import type { CoreHost, FrameCapacities } from "../core/CoreHost";
@@ -123,6 +127,8 @@ export interface EntryRows {
   /** The renderer's visibility slot and entity its rows were last written with. */
   slot: number;
   owner: number;
+  /** The occlusion role (`OCCLUSION_ROLE_*`) its rows were last written with; -1: none yet. */
+  role: number;
 }
 
 /** What the rows ask of the mesh feature. */
@@ -230,6 +236,11 @@ const NO_LEVELS = new Uint32Array(DRAWABLE_LEVELS);
 function writeWorld(w: DrawableWriter, handles: readonly number[], entity: number, m: Float32Array | null): void {
   if (m === null) return;
   for (let i = 0; i < handles.length; i++) w.setTransform(handles[i]!, entity, m, 0);
+}
+
+/** A renderer's `occlusion` as the core's `OCCLUSION_ROLE_*` (`render_core::occlusion::role`); anything else is `AUTO`. */
+function occlusionRole(occlusion: string): number {
+  return occlusion === "occluder" ? OCCLUSION_ROLE_OCCLUDER : occlusion === "occludee" ? OCCLUSION_ROLE_OCCLUDEE : occlusion === "none" ? OCCLUSION_ROLE_NONE : OCCLUSION_ROLE_AUTO;
 }
 
 /** A material's slots: a multi-material's sub-materials, else itself. */
@@ -423,7 +434,7 @@ export class CoreMeshRows {
     if (writer === null) return;
     let s = e.core;
     if (s === null || s.epoch !== this.epoch) {
-      s = e.core = { handles: [], epoch: this.epoch, pending: false, count: 0, keys: [], wanted: [], written: [], sortIds: [], flags: [], st: [], slot: -2, owner: -1 };
+      s = e.core = { handles: [], epoch: this.epoch, pending: false, count: 0, keys: [], wanted: [], written: [], sortIds: [], flags: [], st: [], slot: -2, owner: -1, role: -1 };
     }
     if (moved) writeWorld(writer, s.handles, e.renderer.node.entity, e.matrix);
     if (!s.pending) {
@@ -591,6 +602,7 @@ export class CoreMeshRows {
     let base: number = DRAWABLE_FLAGS.LIVE;
     if (r.isActiveAndEnabled) base |= DRAWABLE_FLAGS.VISIBLE;
     if (r.occlusion !== "none") base |= DRAWABLE_FLAGS.OCCLUDABLE;
+    const role = occlusionRole(r.occlusion);
     let done = true;
     for (let i = 0; i < n; i++) {
       const set = s.wanted[i]!;
@@ -626,6 +638,9 @@ export class CoreMeshRows {
         w.setFlags(handle, flags, set.layerMask, slot < 0 ? NO_VIS_SLOT : slot, s.sortIds[i]!, set.sortOffset, 0);
         s.flags[i] = flags;
       }
+      // Layout revision 7: the renderer's occlusion role; no occluder is declared to the core yet (task B5's
+      // `occlusion_occluder`), so 0. A row made reuses a row another drawable had: its role is written whatever it is.
+      if (fresh || role !== s.role) w.setOcclusion(handle, role, 0);
       const st = (set.lightmapped ? e.lightmaps[i]?.scaleOffset : undefined) ?? NO_ST;
       const at = i * 4;
       if (st[0] !== s.st[at] || st[1] !== s.st[at + 1] || st[2] !== s.st[at + 2] || st[3] !== s.st[at + 3]) {
@@ -638,6 +653,7 @@ export class CoreMeshRows {
     if (!done) return false;
     s.slot = slot;
     s.owner = owner;
+    s.role = role;
     s.pending = false;
     return true;
   }

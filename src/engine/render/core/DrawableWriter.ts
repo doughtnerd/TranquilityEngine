@@ -13,7 +13,7 @@
  *
  * **A write** goes into the drawable table's columns in place (`MeshWriter`), sets its group's bit in the row's `dirty`
  * byte and logs the row once a frame (section 3.1). The groups: `TRANSFORM` (`world`), `FLAGS` (`flags`, `layer_mask`,
- * `vis_slot`, `sort_id`, `sort_offset`, `render_layer`), `MESH` (`level_batch`, `caster_batch`, `mesh`), `MATERIAL`
+ * `vis_slot`, `sort_id`, `sort_offset`, `render_layer`; revision 7's `occlusion_role` and `occluder`), `MESH` (`level_batch`, `caster_batch`, `mesh`), `MATERIAL`
  * (`mat_first`, `mat_count`), `PARAMS` (`params`), `IDENTITY` (`owner`, and the palette columns through B8's part).
  *
  * **Handles** are the core's (section 3.2), taken from and given back to `Handles` (the pool, then `table_try_alloc`):
@@ -107,6 +107,15 @@ export class DrawableWriter {
    */
   setFlags(handle: number, flags: number, layerMask: number, visSlot: number, sortId: number, sortOffset: number, renderLayer: number): void {
     this.meshes.setFlags(handle, flags, layerMask, visSlot, sortId, sortOffset, renderLayer);
+  }
+
+  /**
+   * Group `FLAGS` (layout revision 7): the drawable's occlusion role, one of `OCCLUSION_ROLE_*` (the renderer's
+   * `occlusion`), and the occluder it occludes with (an id `occlusion_occluder` declared; 0: none). Its
+   * `BOUNDS_PENDING` bit is one of {@link setFlags}' flags.
+   */
+  setOcclusion(handle: number, role: number, occluder: number): void {
+    this.meshes.setOcclusion(handle, role, occluder);
   }
 
   /**
