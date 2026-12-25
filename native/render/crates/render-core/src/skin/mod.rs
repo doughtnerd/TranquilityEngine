@@ -9,8 +9,10 @@
 //! **Where it runs**: last of the stages that read the scene (`architecture.md` section 1: rc-extract ends with the
 //! palettes), after the caster stage, before the passes, so it covers exactly the skinned rows the lists drew.
 //!
-//! **Not declared yet** (seam T3 adds no layout; `render-abi` is frozen at revision 6): the arena's size has no
-//! `Capacities` field and its address no export, so B8 declares both (in a layout revision) with the copy.
+//! **Declared by layout revision 7, not yet filled:** the arena's size is `Capacities.palette_joints` (joints, at
+//! [`FLOATS_PER_JOINT`] floats a joint) and its address the export `skin_palette_ptr() -> u32` (class A0; 0 while
+//! there is no arena). Both are B8's to fill in wave 4: [`reserve`] sizes the arena from `palette_joints`, and the
+//! export's body (`render-wasm`'s `exports/skin.rs`, a stub returning 0 today) gives its address.
 
 use render_abi::{Capacities, Status};
 

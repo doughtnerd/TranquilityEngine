@@ -18,7 +18,8 @@
 //! - `PacketHeader`, a wire record.
 //! - The frame section: a `PacketSection` with `table = 0`, flagged `WHOLE`, then the page's `Capacities` and
 //!   `FrameSettings` records ([`CAPACITIES_AT`], [`SETTINGS_AT`]).
-//! - For each row table (1 to 5, then 14 to 16: the scene's `ROW_TABLE_IDS`, in that order), sections of written rows: the `PacketSection`, `row_index: u32[rows]`,
+//! - For each row table (1 to 5, then 14 to 16 and the LOD groups' 19: the scene's `ROW_TABLE_IDS`, in that order),
+//!   sections of written rows: the `PacketSection`, `row_index: u32[rows]`,
 //!   `dirty: u8[rows]` padded to 4, then for each column of `column_mask`, in declaration order, `rows` values padded
 //!   to 4. The rows of one section share one dirty mask, so a table has a section for each mask written, and a
 //!   section's columns are exactly the columns of its mask's groups. `gen` (column 1) is in every such section: the
@@ -27,14 +28,12 @@
 //!   every row below the page's high-water mark, no indices, the columns `dirty` (every group for a live row, 0 for
 //!   any other), `gen`, and every column TypeScript writes. The page holds no row at or above that mark, so the
 //!   worker frees any it holds live there.
-//! - The view inputs and the view, pass and cascade rows (tables 6 to 9): one `WHOLE` section each, the frame's rows
-//!   of every column TypeScript writes.
-//! - **The overlay's two lists (tables 17 and 18) are not packed** (task B17's decision): layout revision 6 gives the
-//!   core no count of the rows the editor filled, so a packet could only carry them at their whole capacity every
-//!   frame, and a worker build has no editor overlay. Revision 7 adds the two counts (`FrameSettings`'
-//!   `overlay_vertex_count` and `overlay_range_count`, `u32`, the rows filled this frame); then [`frame_rows`] answers
-//!   them for tables 17 and 18, they travel as tables 6 to 9 do, and the merge already takes the later packet's
-//!   lists whole ([`merge`]).
+//! - The tables TypeScript rewrites each frame ([`frame_rows`]): the view inputs and the view, pass and cascade rows
+//!   (tables 6 to 9), then the overlay's two lists (17 and 18: `FrameSettings.overlay_vertex_count` and
+//!   `overlay_range_count` rows, the rows the editor filled, layout revision 7) and the views' parameters (20:
+//!   `view_count` rows, revision 7). One `WHOLE` section each, the frame's rows of every column TypeScript writes; a
+//!   table with no row this frame has no section. The merge takes the later packet's sections of these whole
+//!   ([`merge`]).
 //!
 //! # Merging (task B17)
 //!
@@ -42,20 +41,22 @@
 //! the merged packet, applied once, leaves the worker's tables as the two applied in order would, and carries
 //! `packet_flags::MERGED`. One kind of row only a merged packet carries: a row the page freed and handed out again
 //! between the worker's packets. It arrives as a written row of a newer generation than the worker's, and [`apply`]
-//! takes it as a whole table's row is taken: the page's generation, every group dirty, and for a drawable
-//! `prev_world = world`, as for any row written for the first time (R36). Its free is not among the frees the
-//! worker's plan reports, exactly as for a row of a table read whole.
+//! takes the page's generation and makes the row fresh again, so the worker's plan reads it as any row written for
+//! the first time: every group, and for a drawable `prev_world = world` (R36), written by the plan, not the packet.
+//! Its free is not among the frees the worker's plan reports, exactly as for a row of a table read whole.
 //!
 //! The columns come from the family's descriptors, read into tables of numbers when this compiles: a descriptor read
 //! at run time would keep every column's name and documentation in the module.
 //!
 //! # What a packet cannot do to the worker
 //!
-//! [`apply`] checks the whole packet's structure before it writes a byte: the header's magic, layout version and
-//! frame, and each section's table, column mask, row count and length against the worker's own tables. A packet that
+//! [`apply`] checks the whole packet's structure before it writes a byte: the header's magic, layout version, frame
+//! and flags (a bit `packet_flags` does not name refuses it), and each section's table, column mask, row count and length against the worker's own tables. A packet that
 //! fails is dropped whole and counted in `Diagnostics.packets_dropped` (layout revision 6). Inside a sound packet a
-//! row outside its table, or one whose generation is not the worker's, is skipped and counted in
-//! `Diagnostics.stale_writes`.
+//! row outside its table, one whose generation is not the worker's, or one of a generation no page row can hold (past
+//! the last, or a written row at it) is skipped and counted in `Diagnostics.stale_writes`. So no packet writes a
+//! column only the core writes, and none retires a row the page holds live: a full resync always brings the worker's
+//! live rows back to the page's.
 //!
 //! **A packet applied twice is harmless, not refused** (the design refuses only a packet of another frame, and the
 //! worker's host may begin the same frame again from the same records). Its written rows write the same values; its
@@ -79,8 +80,8 @@ use core::ptr;
 
 use render_abi::tables::section_flags;
 use render_abi::{
-    frame_flags, packet_flags, Capacities, Drawable, FrameSettings, PacketHeader, PacketSection,
-    Status, WireRecord, ABI_VERSION, CONSTS, FAMILY,
+    frame_flags, packet_flags, Capacities, FrameSettings, PacketHeader, PacketSection, Status,
+    WireRecord, ABI_VERSION, CONSTS, FAMILY,
 };
 
 use super::handles::{handle, index_of, Slot, LAST_GENERATION};
@@ -144,6 +145,18 @@ const FRAME_SECTION: usize = SECTION + Capacities::STRIDE as usize + FrameSettin
 pub const CAPACITIES_AT: usize = HEADER + SECTION;
 /// Where the page's `FrameSettings` record is in a packet, in bytes from its start.
 pub const SETTINGS_AT: usize = CAPACITIES_AT + Capacities::STRIDE as usize;
+
+/// Every bit of `PacketHeader.flags` the layout names (`packet_flags`).
+const PACKET_FLAGS: u32 = {
+    let bits = packet_flags::DESC.bits;
+    let mut all = 0;
+    let mut i = 0;
+    while i < bits.len() {
+        all |= 1 << bits[i].bit;
+        i += 1;
+    }
+    all
+};
 
 /// The most dirty groups a table has (`myco-wire`'s limit: the mask is a byte).
 const GROUPS: usize = 8;
@@ -533,8 +546,9 @@ impl Packet<'_> {
     }
 }
 
-/// How many rows of table `table` (0-based, 5 to 8: the view inputs and the view, pass and cascade rows) the frame
-/// holds: what TypeScript rewrote.
+/// How many rows of table `table` (0-based) without handles the frame holds: what TypeScript rewrote. The view
+/// inputs and the view, pass and cascade rows (5 to 8), the overlay's two lists (16 and 17: the rows the editor
+/// filled, layout revision 7) and the views' parameters (19: a row a view, revision 7). None of the core's lists.
 fn frame_rows(
     table: usize,
     capacities: &Capacities,
@@ -543,13 +557,22 @@ fn frame_rows(
 ) -> u32 {
     let rows = match table {
         5 => u32::from(settings.view_count).saturating_mul(capacities.vis_slots),
-        6 => u32::from(settings.view_count),
+        6 | 19 => u32::from(settings.view_count),
         7 => u32::from(settings.pass_count),
         8 => u32::from(settings.cascade_count),
+        16 => settings.overlay_vertex_count,
+        17 => settings.overlay_range_count,
         _ => 0,
     };
     rows.min(reserved)
 }
+
+// the tables `frame_rows` names, by id minus one
+const _: () = {
+    assert!(FAMILY.tables[5].id == 6 && FAMILY.tables[8].id == 9);
+    assert!(FAMILY.tables[16].id == 17 && FAMILY.tables[17].id == 18);
+    assert!(FAMILY.tables[19].id == 20);
+};
 
 fn pack_into(core: &mut Core, out: &mut [u8]) -> Option<usize> {
     // The page's end of frame: the scene's own stage reads the logs, applies the frees and clears the dirty bytes,
@@ -615,10 +638,10 @@ fn pack_into(core: &mut Core, out: &mut [u8]) -> Option<usize> {
 /// masks written this frame (at most 2 to the number of groups):
 ///
 /// ```text
-/// 660
+/// 668
 /// + for each row table: (rows written + rows freed) × (7 + ts_bytes) + (masks + 1) × (24 + 3 × (columns + 1))
 /// + for a row table read whole instead: 24 + high-water rows × (3 + ts_bytes) + 3 × columns
-/// + for tables 6 to 9: 24 + the frame's rows × ts_bytes + 3 × columns
+/// + for tables 6 to 9, 17, 18 and 20 (each with rows this frame): 24 + the frame's rows × ts_bytes + 3 × columns
 /// ```
 ///
 /// The page holds every number in it: it wrote the logs' counts and made the frees.
@@ -696,6 +719,10 @@ fn structure(state: &SceneState, packet: &[u8]) -> Option<PacketHeader> {
     if header.magic != MAGIC || header.abi_version != ABI_VERSION {
         return None;
     }
+    // a bit the layout does not name is no packet's: refused, as a section's unknown flag is
+    if header.flags & !PACKET_FLAGS != 0 {
+        return None;
+    }
     let end = header.byte_length as usize;
     if end > packet.len() || header.section_count == 0 {
         return None;
@@ -753,30 +780,27 @@ fn hand_out(row_table: &mut RowTable, gens: &[u16], row: usize) {
     }
 }
 
-/// Where the values of column `column` start in a section's columns (`gen` first), when the section has it.
-fn column_at(store: &Store, column_mask: u32, rows: usize, column: usize) -> Option<usize> {
-    if column_mask & (1 << column) == 0 {
-        return None;
+/// Whether a page could have sent `generation` for a row: below [`LAST_GENERATION`] for a row it writes (`live`), at
+/// most that for one it freed (a row retired by its free).
+#[inline]
+fn generation_fits(live: bool, generation: u16) -> bool {
+    if live {
+        generation < LAST_GENERATION
+    } else {
+        generation <= LAST_GENERATION
     }
-    let mut at = 0;
-    for earlier in GEN..column {
-        if column_mask & (1 << earlier) != 0 {
-            at += pad4(rows * store.stride(earlier));
-        }
-    }
-    Some(at)
 }
 
-/// A section of written and freed rows of row table `table` (0-based). Returns the rows it refused.
+/// A section of written and freed rows of a row table. Returns the rows it refused.
 ///
 /// `merged`: the packet is a merge ([`merge`]), so a row may have been freed and handed out again on the page since
 /// this core's last packet. A written row of a generation other than the live row's here is then that new row, and
 /// a freed row of a generation more than one past this core's was such a row, freed again; both take the page's
-/// generation, as the rows of a table read whole do.
+/// generation, as the rows of a table read whole do. The new row is made fresh again, so this core's plan reads it
+/// as a row written for the first time; the packet writes no column only the core writes (`prev_world` included).
 fn apply_rows(
     store: &Store,
     row_table: &mut RowTable,
-    table: usize,
     log_rows: u32,
     merged: bool,
     section: &PacketSection,
@@ -794,21 +818,13 @@ fn apply_rows(
     let (dirty, gens) = unsafe { (store.slice::<u8>(DIRTY), store.slice::<u16>(GEN)) };
     let log = row_table.log.ptr().cast::<u32>();
     let limit = log_rows.min(row_table.log.capacity());
-    // a drawable written anew in a merged packet gets `prev_world = world` here (R36), as one created does in the
-    // plan: the plan cannot tell it from a row that moved
-    const WORLD: usize = Drawable::world.index();
-    const PREV_WORLD: usize = Drawable::prev_world.index();
-    let world = match (merged, table) {
-        (true, 0) => column_at(store, section.column_mask, rows, WORLD),
-        _ => None,
-    };
 
     let mut refused = 0;
     let mut freed = false;
     for (i, &mask) in masks.iter().enumerate().take(rows) {
         let row = get_u32(indices, 4 * i) as usize;
         let generation = get_u16(generations, 2 * i);
-        if row == 0 || row >= reserved || log.is_null() {
+        if row == 0 || row >= reserved || log.is_null() || !generation_fits(mask != 0, generation) {
             refused += 1;
             continue;
         }
@@ -840,23 +856,14 @@ fn apply_rows(
         }
         match slot {
             // a row this core holds nothing in takes the page's generation
-            Slot::Fresh => gens[row] = generation.min(LAST_GENERATION - 1),
+            Slot::Fresh => gens[row] = generation,
             Slot::Live if gens[row] == generation => {}
             // freed and handed out again on the page since this core's last packet: the new row
+            // (fresh again, so this core's plan reads it as a row written for the first time: every group, and for
+            // a drawable `prev_world = world`, R36, which the plan writes, not the packet)
             Slot::Live if merged => {
-                gens[row] = generation.min(LAST_GENERATION - 1);
-                if let Some(at) = world {
-                    let stride = store.stride(WORLD);
-                    let from = &columns[at + i * stride..at + (i + 1) * stride];
-                    // SAFETY: the row is inside the table, and `prev_world` has `world`'s stride.
-                    unsafe {
-                        ptr::copy_nonoverlapping(
-                            from.as_ptr(),
-                            store.column(PREV_WORLD).add(row * stride),
-                            stride,
-                        );
-                    }
-                }
+                gens[row] = generation;
+                row_table.handles.renew(row as u32);
             }
             _ => {
                 refused += 1;
@@ -924,6 +931,11 @@ fn apply_whole_rows(
     let mut refused = 0;
     for (row, &state) in states.iter().enumerate().take(rows).skip(1) {
         let generation = get_u16(generations, 2 * row);
+        // no page row holds a generation past the last, nor a live one at it: a damaged packet's, refused
+        if !generation_fits(state != 0, generation) {
+            refused += 1;
+            continue;
+        }
         if state != 0 {
             hand_out(row_table, gens, row);
             match row_table.handles.slot(row as u32) {
@@ -985,6 +997,7 @@ fn apply_whole_rows(
         let base = store.column(column);
         for (row, &state) in states.iter().enumerate().take(rows).skip(1) {
             let taken = state != 0
+                && gens[row] == get_u16(generations, 2 * row)
                 && matches!(row_table.handles.slot(row as u32), Slot::Fresh | Slot::Live);
             if taken {
                 // SAFETY: `check` found `rows` no more than the table holds, and `values` holds `rows` values.
@@ -1069,7 +1082,7 @@ pub fn apply(core: &mut Core, packet: &[u8]) -> bool {
             }
             refused
         } else {
-            apply_rows(store, row_table, table, *log_rows, merged, &section, body)
+            apply_rows(store, row_table, *log_rows, merged, &section, body)
         };
         *stale_writes = stale_writes.saturating_add(refused);
     }

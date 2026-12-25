@@ -61,8 +61,8 @@
 //!
 //! # Memory
 //!
-//! [`reserve`] grows every column; [`run`] allocates nothing. Groups are reserved for `Capacities.drawables` rows
-//! (revision 6 has no count of groups).
+//! [`reserve`] grows every column; [`run`] allocates nothing. Groups are reserved for `Capacities.lod_groups` rows
+//! (layout revision 7; row 0 included, as the group table's).
 
 use alloc::vec::Vec;
 
@@ -440,7 +440,7 @@ fn grow<T: Copy>(values: &mut Vec<T>, len: usize, fill: T) -> Result<(), Status>
 }
 
 /// Grows the stage's columns to `capacities`: the groups' inputs and a block a view of each group result for
-/// `drawables` group rows, a block a slot of the state across frames, and a block a view of `drawables` entries for
+/// `lod_groups` group rows, a block a slot of the state across frames, and a block a view of `drawables` entries for
 /// each level column and `drawables.div_ceil(32)` words for each bit set. Keeps every input and every slot's state.
 /// The only place the stage allocates. On a refusal the state keeps its shape (a column that only grew keeps what it
 /// grew, which the shape does not use) and the next reserve that fits makes the new one.
@@ -460,7 +460,7 @@ pub fn reserve(state: &mut LodState, capacities: &Capacities) -> Status {
 }
 
 fn try_reserve(state: &mut LodState, capacities: &Capacities) -> Result<(), Status> {
-    let groups = capacities.drawables.max(state.group_rows);
+    let groups = capacities.lod_groups.max(state.group_rows);
     let rows = capacities.drawables.max(state.row_cap);
     let words = words_for(rows) as usize;
     let views = capacities.views.min(MAX_VIEWS).max(state.view_cap);

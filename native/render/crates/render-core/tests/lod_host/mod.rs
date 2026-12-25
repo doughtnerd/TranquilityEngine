@@ -22,6 +22,8 @@ pub const DRAWN: u16 = drawable_flags::LIVE | drawable_flags::VISIBLE;
 pub fn capacities(drawables: u32, views: u32) -> Capacities {
     Capacities {
         drawables: drawables + 1,
+        // as many groups as drawables
+        lod_groups: drawables + 1,
         views,
         log_rows: drawables + 1,
         ..Capacities::default()

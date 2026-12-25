@@ -12,7 +12,7 @@ mod common;
 use common::*;
 use render_abi::tables::section_flags;
 use render_abi::{drawable_flags, Drawable, PacketHeader, PacketSection, WireRecord, FAMILY};
-use render_core::scene::handles::{generation_of, handle, index_of};
+use render_core::scene::handles::{generation_of, handle, index_of, LAST_GENERATION};
 use render_core::scene::packet;
 use render_core::{frame, frame_flags, scene, Capacities, Core, FrameSettings, Status};
 
@@ -693,10 +693,12 @@ fn the_frame_tables_travel_whole() {
         cascade_count: 1,
         ..FrameSettings::default()
     };
-    // the rows each of tables 6 to 9 holds this frame: the view inputs are a block of `vis_slots` rows a view
-    let rows = [2 * 32, 2, 3, 1];
+    // the rows each of tables 6 to 9 and 20 holds this frame: the view inputs are a block of `vis_slots` rows a
+    // view, and the views' parameters a row a view (layout revision 7)
+    let frame_tables = [6, 7, 8, 9, 20u32];
+    let rows = [2 * 32, 2, 3, 1, 2];
     let bytes = page_frame(&mut page, &frame_settings, |host| {
-        for (table, rows) in (6..=9u32).zip(rows) {
+        for (table, rows) in frame_tables.into_iter().zip(rows) {
             let desc = &FAMILY.tables[table as usize - 1];
             for (column, c) in desc.columns.iter().enumerate() {
                 if !ts_writes(table, column) || c.name == "dirty" {
@@ -720,7 +722,8 @@ fn the_frame_tables_travel_whole() {
             (6, 64, whole),
             (7, 2, whole),
             (8, 3, whole),
-            (9, 1, whole)
+            (9, 1, whole),
+            (20, 2, whole)
         ]
     );
 
@@ -733,7 +736,7 @@ fn the_frame_tables_travel_whole() {
         Status::Ok
     );
     assert!(packet::apply(&mut worker, &bytes));
-    for table in 6..=9u32 {
+    for table in frame_tables {
         for column in 0..FAMILY.tables[table as usize - 1].columns.len() {
             if ts_writes(table, column) {
                 assert!(
@@ -743,6 +746,131 @@ fn the_frame_tables_travel_whole() {
                 );
             }
         }
+    }
+}
+
+/// Random bytes in every column TypeScript writes of rows `0..rows` of the list or table `table`, without the dirty
+/// byte or the log.
+fn fill_rows(host: &mut Host, table: u32, rows: usize) {
+    let desc = &FAMILY.tables[table as usize - 1];
+    for (column, c) in desc.columns.iter().enumerate() {
+        if !ts_writes(table, column) || c.name == "dirty" {
+            continue;
+        }
+        for row in 0..rows {
+            let bytes: Vec<u8> = (0..c.stride()).map(|_| host.random.next() as u8).collect();
+            put(&mut host.core, table, column, row, &bytes);
+        }
+    }
+}
+
+#[test]
+fn revision_7s_tables_travel_the_lod_groups_as_rows_and_the_overlay_and_view_parameters_by_their_counts(
+) {
+    const OVERLAY_VERTEX: u32 = 17;
+    const OVERLAY_RANGE: u32 = 18;
+    const LOD_GROUP: u32 = 19;
+    const VIEW_PARAMS: u32 = 20;
+    let caps = Capacities {
+        overlay_vertices: 16,
+        overlay_ranges: 8,
+        lod_groups: 8,
+        ..capacities()
+    };
+    let frame_settings = |number: u32, vertices: u32, ranges: u32| FrameSettings {
+        frame: number,
+        view_count: 2,
+        overlay_vertex_count: vertices,
+        overlay_range_count: ranges,
+        ..FrameSettings::default()
+    };
+    let mut page = Host::new(5);
+    let mut worker = core();
+    let mut groups = Vec::new();
+
+    for (number, vertices, ranges) in [(1u32, 5u32, 3u32), (2, 2, 0)] {
+        let settings = frame_settings(number, vertices, ranges);
+        assert_eq!(
+            frame::frame_begin(&mut page.core, &caps, &settings),
+            Status::Ok
+        );
+        // three groups the first frame; one of them written again, one freed the second
+        if number == 1 {
+            for _ in 0..3 {
+                let handle = scene::try_alloc(&mut page.core.scene, LOD_GROUP);
+                assert_ne!(handle, 0);
+                let Host { core, random, .. } = &mut page;
+                write_groups(core, random, LOD_GROUP, row(handle), 1);
+                groups.push(handle);
+            }
+        } else {
+            let Host { core, random, .. } = &mut page;
+            write_groups(core, random, LOD_GROUP, row(groups[1]), 1);
+            scene::free(&mut page.core.scene, LOD_GROUP, groups[2]);
+        }
+        fill_rows(&mut page, OVERLAY_VERTEX, vertices as usize);
+        fill_rows(&mut page, OVERLAY_RANGE, ranges as usize);
+        fill_rows(&mut page, VIEW_PARAMS, 2);
+        let mut bytes = vec![0u8; 1 << 16];
+        let length = packet::pack(&mut page.core, &mut bytes) as usize;
+        assert_ne!(length, 0);
+        bytes.truncate(length);
+
+        // the sections: the groups as rows, the three lists whole at the frame's counts
+        let all = sections(&bytes);
+        let of = |table: u32| -> Vec<(u32, u32)> {
+            all.iter()
+                .filter(|s| s.table == table)
+                .map(|s| (s.rows, s.flags))
+                .collect()
+        };
+        let whole = section_flags::WHOLE;
+        if number == 1 {
+            assert_eq!(of(LOD_GROUP), [(3, 0)]);
+            assert_eq!(of(OVERLAY_RANGE), [(3, whole)]);
+        } else {
+            // the free (a zero mask), then the write
+            assert_eq!(of(LOD_GROUP), [(1, 0), (1, 0)]);
+            assert_eq!(of(OVERLAY_RANGE), []);
+        }
+        assert_eq!(of(OVERLAY_VERTEX), [(vertices, whole)]);
+        assert_eq!(of(VIEW_PARAMS), [(2, whole)]);
+
+        // the worker's tables are the page's
+        assert!(worker_frame(&mut worker, &bytes), "frame {number}");
+        for table in [OVERLAY_VERTEX, OVERLAY_RANGE, VIEW_PARAMS] {
+            let desc = &FAMILY.tables[table as usize - 1];
+            let rows = match table {
+                OVERLAY_VERTEX => vertices,
+                OVERLAY_RANGE => ranges,
+                _ => 2,
+            } as usize;
+            for (column, c) in desc.columns.iter().enumerate() {
+                if ts_writes(table, column) {
+                    let length = rows * c.stride() as usize;
+                    assert!(
+                        column_bytes(&mut worker, table, column)[..length]
+                            == column_bytes(&mut page.core, table, column)[..length],
+                        "frame {number}: table {table} column {}",
+                        c.name
+                    );
+                }
+            }
+        }
+        for column in 1..FAMILY.tables[LOD_GROUP as usize - 1].columns.len() {
+            if column == 1 || ts_writes(LOD_GROUP, column) {
+                assert!(
+                    column_bytes(&mut worker, LOD_GROUP, column)
+                        == column_bytes(&mut page.core, LOD_GROUP, column),
+                    "frame {number}: table 19 column {column}"
+                );
+            }
+        }
+        assert_eq!(
+            read_rows(&worker, LOD_GROUP),
+            read_rows(&page.core, LOD_GROUP),
+            "frame {number}: table 19's written and freed rows"
+        );
     }
 }
 
@@ -914,7 +1042,26 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
         "{mark}"
     );
 
-    let mut random = Random::new(99);
+    // the resync that brings each damaged worker back
+    let resync = page_frame(&mut page, &settings(13, frame_flags::FULL_RESYNC), |_| {});
+
+    // several seeds: each draws other damage
+    for seed in DAMAGE_SEEDS {
+        damaged_rounds(&packets, &resync, &mut page, mark, seed);
+    }
+}
+
+/// The seeds [`damaged_rounds`] runs. What three of them found in a packet `apply` took:
+/// - 99, round 1178: a header whose flags gained `MERGED` and two bits no flag names, so a drawable's row of another
+///   generation was taken as one handed out again and its `prev_world` written;
+/// - 99, from round 1: whole tables' generations past the last a handle can hold, taken as they came; one row so
+///   taken (146) retired at its next free, and the resync could not bring it back;
+/// - 1145, round 561: flags of exactly `MERGED`, the first cause without the unknown bits.
+const DAMAGE_SEEDS: [u64; 8] = [99, 1145, 1, 2, 3, 5, 8, 13];
+
+/// 4000 damaged copies of `packets`, drawn from `seed`, applied to a new worker, then `resync`.
+fn damaged_rounds(packets: &[Vec<u8>], resync: &[u8], page: &mut Host, mark: u32, seed: u64) {
+    let mut random = Random::new(seed);
     let mut worker = core();
     let (mut dropped, mut applied) = (0, 0);
     let mut above_the_mark = 0;
@@ -972,7 +1119,7 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
             (d.stale_writes, d.packets_dropped)
         };
         let was_applied = packet::apply(&mut worker, &bytes);
-        let what = format!("round {round}");
+        let what = format!("seed {seed} round {round}");
         let after = diagnostics(&mut worker);
         if was_applied {
             applied += 1;
@@ -981,6 +1128,16 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
             dropped += 1;
             assert_eq!(after.packets_dropped, refused + 1, "{what}");
             assert_eq!(after.stale_writes, stale, "{what}");
+        }
+        // no row holds a generation no handle can have
+        for table in 1..=ROW_TABLES {
+            let gens = column_bytes(&mut worker, table, 1);
+            let past = gens
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .position(|g| u16::from_le_bytes(*g) > LAST_GENERATION);
+            assert_eq!(past, None, "{what}: table {table}'s generations");
         }
         assert!(before == core_columns(&mut worker), "{what}: a core column");
         assert_row_zero_untouched(&mut worker, &what);
@@ -992,23 +1149,26 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
             .count();
     }
     // both happened: packets refused whole, and packets taken with their bad rows skipped
-    assert!(dropped > 500 && applied > 500, "{dropped} {applied}");
+    assert!(
+        dropped > 500 && applied > 500,
+        "seed {seed}: {dropped} {applied}"
+    );
 
     // and the damage made rows live that the page has never handed out
-    assert!(above_the_mark > 0);
+    assert!(above_the_mark > 0, "seed {seed}");
 
     // a worker that took all that is brought back by a resync like any other: its live rows are the page's
-    let bytes = page_frame(&mut page, &settings(13, frame_flags::FULL_RESYNC), |_| {});
-    assert!(worker_frame(&mut worker, &bytes));
+    assert!(worker_frame(&mut worker, resync), "seed {seed}");
     assert_eq!(
         read_rows(&worker, DRAWABLE).0,
-        read_rows(&page.core, DRAWABLE).0
+        read_rows(&page.core, DRAWABLE).0,
+        "seed {seed}"
     );
     for table in 1..=ROW_TABLES {
         assert_eq!(
             diagnostics(&mut worker).rows_live[table as usize],
             diagnostics(&mut page.core).rows_live[table as usize],
-            "table {table}'s live rows after the resync"
+            "seed {seed}: table {table}'s live rows after the resync"
         );
     }
     let _ = handle(1, 0);

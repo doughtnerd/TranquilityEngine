@@ -50,7 +50,10 @@
 //!    each drawable of a group it proves hidden gets its bit in the view.
 //!
 //! **Drawn in the view** is the selection's answer, as the TypeScript reads it: the view inputs at the row's slot say
-//! it is not off screen (`hidden` is not 1) and not culled by LOD (`levels` is not 255). A host `hidden` of 2 (its own
+//! it is not off screen (`hidden` is not 1) and not culled by LOD (`levels` is not 255). When the core selects the
+//! levels (`LodOut::source` is `LevelSource::Core`, the frame's `LOD_SELECT`; the LOD stage runs first), the level is
+//! the core's, read by drawable row from `LodOut::levels` ([`crate::lod::NO_LEVEL`]: culled), and only `hidden` is
+//! the host's. A host `hidden` of 2 (its own
 //! occlusion) does not keep a row out: the stage tests it again. That chooses the occluders and the occludees. **A
 //! bit** is set only for a row the cull also keeps in the view, on a frame the cull ran for it (`CullOut::views`): its
 //! `vis_mask` bit; so an occluded drawable is always one the cull kept.
@@ -89,6 +92,7 @@ use myco_simd::F4;
 use render_abi::{drawable_flags, Capacities, Drawable, Status, View, ViewInputs};
 use vis_raster::{Config, Occluders, Occlusion, View as RasterView};
 
+use crate::lod::{LevelSource, NO_LEVEL};
 use crate::published::{words_for, Published};
 use crate::FrameContext;
 
@@ -127,6 +131,8 @@ const NO_SLOT: u32 = u32::MAX;
 /// The view inputs' `hidden` for a group off screen, and `levels` for one culled by LOD.
 const OFF_SCREEN: u8 = 1;
 const LOD_CULLED: u8 = 255;
+// the core's LOD stage marks a culled row as the host does
+const _: () = assert!(NO_LEVEL == LOD_CULLED);
 /// The view table's `kind` of the editor's scene view.
 const KIND_SCENE: u8 = 2;
 /// The view table's id and the view inputs'.
@@ -611,6 +617,11 @@ struct Columns<'a> {
     world_bounds: &'a [[f32; 8]],
     levels: &'a [u8],
     hidden: &'a [u8],
+    /// The core's levels (`LodOut::levels`, by drawable row, `core_rows` a view), when the core selected them this
+    /// frame; `levels` is then not read.
+    core_levels: Option<&'a [u8]>,
+    /// Entries a view takes in `core_levels`.
+    core_rows: usize,
     /// View inputs a view: the `vis_slots` the frame was given.
     slots: usize,
     /// The views the cull ran for: bit `v` of `vis_mask` is this frame's for `v` below it.
@@ -622,17 +633,27 @@ impl Columns<'_> {
     #[inline]
     fn member(&self, row: usize) -> Option<usize> {
         let slot = self.vis_slot[row];
-        if self.flags[row] & drawable_flags::LIVE == 0 || slot == NO_SLOT || slot as usize >= self.slots {
+        if self.flags[row] & drawable_flags::LIVE == 0
+            || slot == NO_SLOT
+            || slot as usize >= self.slots
+        {
             return None;
         }
         Some(slot as usize)
     }
 
-    /// Whether the selection draws slot `slot` in view `view`: not off screen, not culled by LOD.
+    /// Whether the selection draws drawable row `row`, of slot `slot`, in view `view`: not off screen (the host's
+    /// `hidden`, by slot), not culled by LOD (the core's level by row when it selected them, else the host's by slot).
     #[inline]
-    fn selected(&self, view: usize, slot: usize) -> bool {
+    fn selected(&self, view: usize, row: usize, slot: usize) -> bool {
         let at = view * self.slots + slot;
-        match (self.hidden.get(at), self.levels.get(at)) {
+        let level = match self.core_levels {
+            Some(levels) => levels
+                .get(view * self.core_rows + row)
+                .filter(|_| row < self.core_rows),
+            None => self.levels.get(at),
+        };
+        match (self.hidden.get(at), level) {
             (Some(&hidden), Some(&level)) => hidden != OFF_SCREEN && level != LOD_CULLED,
             _ => false,
         }
@@ -678,6 +699,13 @@ pub fn run(state: &mut OcclusionState, frame: &mut FrameContext) {
             world_bounds: drawables.column(Drawable::world_bounds),
             levels: inputs.column(ViewInputs::levels),
             hidden: inputs.column(ViewInputs::hidden),
+            // the LOD stage ran before this one: its levels are this frame's
+            core_levels: if frame.lod.source == LevelSource::Core {
+                Some(frame.lod.levels.get())
+            } else {
+                None
+            },
+            core_rows: frame.lod.rows as usize,
             slots: if scene.rows(VIEW_INPUTS) as usize >= views as usize * slots {
                 slots
             } else {
@@ -722,7 +750,8 @@ pub fn run(state: &mut OcclusionState, frame: &mut FrameContext) {
         }
         // every view keeps its back-off while it is drawn, whether it runs or not
         let s = backoff_slot(&mut state.backoff, keys[vu], settings.frame);
-        let asks = input.occlude && budget > 0 && state.raster.is_some() && tier.buffer.size().is_some();
+        let asks =
+            input.occlude && budget > 0 && state.raster.is_some() && tier.buffer.size().is_some();
         let limit = if kinds[vu] != KIND_SCENE && state.scene_reserved {
             tier.views.saturating_sub(1)
         } else {
@@ -733,7 +762,16 @@ pub fn run(state: &mut OcclusionState, frame: &mut FrameContext) {
                 state.backoff[s].paused -= 1;
             } else {
                 ran += 1;
-                let (culled, total) = occlude_view(state, &c, &matrices[vu], v, rows, budget, &mut placed, &mut out);
+                let (culled, total) = occlude_view(
+                    state,
+                    &c,
+                    &matrices[vu],
+                    v,
+                    rows,
+                    budget,
+                    &mut placed,
+                    &mut out,
+                );
                 back_off(&mut state.backoff[s], culled, total);
             }
         }
@@ -787,7 +825,9 @@ fn gather_groups(state: &mut OcclusionState, c: &Columns, rows: usize) {
             let g = &mut state.g_box[k];
             // SAFETY: each is 8 `f32`: lanes 0 to 3 the minimum, 4 to 7 the maximum.
             unsafe {
-                F4::load(g.as_ptr()).min(F4::load(b.as_ptr())).store(g.as_mut_ptr());
+                F4::load(g.as_ptr())
+                    .min(F4::load(b.as_ptr()))
+                    .store(g.as_mut_ptr());
                 F4::load(g.as_ptr().add(4))
                     .max(F4::load(b.as_ptr().add(4)))
                     .store(g.as_mut_ptr().add(4));
@@ -851,7 +891,7 @@ fn occlude_view(
         if role != role::AUTO && role != role::OCCLUDER {
             continue;
         }
-        if !c.selected(v, slot) {
+        if !c.selected(v, row, slot) {
             continue;
         }
         let Some(occ) = state.store.occluder(state.row_occluder[row]) else {
@@ -861,7 +901,11 @@ fn occlude_view(
             continue;
         }
         let (w, s) = renderer_bounds(&occ.local, &c.world[row]);
-        let (dx, dy, dz) = (f64::from(s[0]) - ex, f64::from(s[1]) - ey, f64::from(s[2]) - ez);
+        let (dx, dy, dz) = (
+            f64::from(s[0]) - ex,
+            f64::from(s[1]) - ey,
+            f64::from(s[2]) - ez,
+        );
         let d = (libm::sqrt(dx * dx + dy * dy + dz * dz) - f64::from(s[3])).max(input.near);
         if role == role::AUTO {
             // `occluderWidthPx`
@@ -870,7 +914,10 @@ fn occlude_view(
                 .min(f64::from(w[5]) - f64::from(w[2]));
             let width = (narrowest / d) * input.sy * (height as f64 / 2.0);
             // `!(widthPx >= 2)`: a width that is not a number (a degenerate matrix) is narrow too
-            if width.partial_cmp(&MIN_OCCLUDER_PIXELS).is_none_or(|o| o.is_lt()) {
+            if width
+                .partial_cmp(&MIN_OCCLUDER_PIXELS)
+                .is_none_or(|o| o.is_lt())
+            {
                 continue;
             }
         }
@@ -919,7 +966,7 @@ fn occlude_view(
             let Some(slot) = c.member(row) else {
                 continue;
             };
-            if !c.selected(v, slot) {
+            if !c.selected(v, row, slot) {
                 continue;
             }
             let b = &state.g_box[k];
@@ -950,7 +997,12 @@ fn occlude_view(
                 neighbors: &state.neighbors[..n * 3],
             };
             if raster
-                .occlude(&raster_view, &occ, &state.boxes[..m * 6], &mut state.hidden[..m])
+                .occlude(
+                    &raster_view,
+                    &occ,
+                    &state.boxes[..m * 6],
+                    &mut state.hidden[..m],
+                )
                 .is_ok()
             {
                 for i in 0..m {
