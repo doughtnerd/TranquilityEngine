@@ -130,7 +130,7 @@ describe("a scene file's load reserves its mesh renderers' rows first (ADR 0827)
     expect(calls).toEqual([{ counts: { drawables: 2 + 1 + 1 }, nodes: 0 }]);
   });
 
-  it("does no counting at all when the World's renderer runs no render core: a scene load and a prefab spawn (F2)", () => {
+  it("does no counting at all for a file's load when the World's renderer runs no render core (F2; a prefab spawn shares the path)", () => {
     surfaceWithoutCore(world);
     const reads: number[] = [];
     instantiateFile(world, watchedTypes(loadSceneFile("level.scene.json"), world, reads), world.root, "level.scene.json");
