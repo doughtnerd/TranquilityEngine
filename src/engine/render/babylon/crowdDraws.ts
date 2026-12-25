@@ -221,13 +221,15 @@ export class CrowdDraws {
   /** Append its carriers to a view's list when `camera` draws that view and is the main view's (the only one crowds draw in). */
   carriersInto(camera: Camera | null, out: { push(mesh: AbstractMesh): unknown }): void {
     if (camera === null || camera !== this.camera) return;
-    for (const c of this.carriers) if (!c.caster) out.push(c.mesh);
+    const carriers = this.carriers;
+    for (let i = 0; i < carriers.length; i++) if (!carriers[i]!.caster) out.push(carriers[i]!.mesh);
   }
 
   /** Append its caster twins (T25) to the frame's shadow casters, while some agent casts. */
   castersInto(out: { push(mesh: AbstractMesh): unknown }): void {
     if (!this.casterBounds.casters || !this.compiled || this.failed) return;
-    for (const c of this.carriers) if (c.caster) out.push(c.mesh);
+    const carriers = this.carriers;
+    for (let i = 0; i < carriers.length; i++) if (carriers[i]!.caster) out.push(carriers[i]!.mesh);
   }
 
   /** Agents drawn into the main view's bins last frame: the rows uploaded (the GPU's counts aren't read back). */
@@ -284,7 +286,11 @@ export class CrowdDraws {
     gpu.range.encode(encoder);
     gpu.casters.encode(encoder);
     gpu.palettesPass.encode(encoder);
-    for (const carrier of this.carriers) {
+    // By index, here and on every per-frame walk: V8's mid tier (Maglev) keeps a `for…of`'s array iterator and its
+    // results as heap objects, and a frame can run in that tier for thousands of calls after a deoptimisation.
+    const carriers = this.carriers;
+    for (let i = 0; i < carriers.length; i++) {
+      const carrier = carriers[i]!;
       const from = carrier.bin * RECORD_BYTES, to = carrier.record * RECORD_BYTES;
       const args = carrier.caster ? gpu.casterArgs : gpu.args;
       encoder.copyBufferToBuffer(args, from + 4, gpu.drawArgs, to + 4, 4);
@@ -572,7 +578,9 @@ export class CrowdDraws {
   private placeCasters(): void {
     const b = this.casterBounds.box;
     const empty = !(b[0]! <= b[3]!);
-    for (const c of this.carriers) {
+    const carriers = this.carriers;
+    for (let i = 0; i < carriers.length; i++) {
+      const c = carriers[i]!;
       if (!c.caster) continue;
       const m = c.mesh;
       if (empty) {
