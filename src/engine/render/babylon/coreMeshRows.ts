@@ -40,6 +40,19 @@
  * changed renderer is listed here once, and `write` makes and writes its rows, a new row taking its renderer's
  * matrix as it is made. A renderer that did not change costs nothing.
  *
+ * **Through the drawable writer (task B2).** Every write of a drawable row goes through the host's `DrawableWriter`
+ * (`core/DrawableWriter.ts`): `create`, `release`, `setTransform`, `setFlags`, `setLevels`, `setParams`, `setOwner`,
+ * `setPalette`. They are called from what the mesh feature's change tracking reports (`changed`, `moved`, `released`),
+ * so a steady frame makes no call and logs no drawable row, and a frame that moves N renderer meshes makes N transform
+ * writes. Two calls are the later tasks' (seam T5): `setTransform` (in `writeWorld`, and for a row made) goes through
+ * task B12's transform part, and `setPalette` (when a row's model mesh has skin data, or had) through task B8's palette
+ * part; neither task edits this file. Tables 2 to 5 are written through `MeshWriter` as before.
+ *
+ * **What a frame still goes through here, and why.** Not the renderers: `prepare` reads only the changed ones (and all
+ * of them once when the visibility service numbers its slots anew). The **materials with rows** are read every frame
+ * (`readMaterials`), because nothing reports a material's change (a script's `Material.setColor`, a texture's load);
+ * a material that reads as before is written nothing. They are as many as the materials drawn, not the renderers.
+ *
  * `MIRRORED` is not written here: the core derives it from the matrix.
  */
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
@@ -49,7 +62,6 @@ import type { ModelMesh } from "../../scene/models";
 import {
   BATCH,
   BATCH_FLAGS,
-  DRAWABLE,
   DRAWABLE_FLAGS,
   MATERIAL,
   MATERIAL_FLAGS,
@@ -63,6 +75,7 @@ import {
   SUBMESH,
 } from "../core/abi";
 import type { CoreHost, FrameCapacities } from "../core/CoreHost";
+import type { DrawableWriter } from "../core/DrawableWriter";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type MeshWriter } from "../core/MeshWriter";
 import { isBlendedQueue } from "../renderQueue";
 import { meshBounds } from "../visibility/bounds";
@@ -210,12 +223,12 @@ const NO_RUN: readonly number[] = [];
 const NO_LEVELS = new Uint32Array(DRAWABLE_LEVELS);
 
 /**
- * A renderer's matrix into each of its rows (0: a row not made yet, which the writer skips). The hot path of a
- * moving renderer: a loop of the writer's typed-array writes.
+ * A renderer's matrix into each of its rows (0: a row not made yet, which the writer skips): one transform write a row,
+ * through the drawable writer's transform part (task B12's call site, seam T5). The hot path of a moving renderer.
  */
-function writeWorld(w: MeshWriter, handles: readonly number[], m: Float32Array | null): void {
+function writeWorld(w: DrawableWriter, handles: readonly number[], entity: number, m: Float32Array | null): void {
   if (m === null) return;
-  for (let i = 0; i < handles.length; i++) w.setWorld(handles[i]!, m, 0);
+  for (let i = 0; i < handles.length; i++) w.setTransform(handles[i]!, entity, m, 0);
 }
 
 /** The rows a model mesh has in the submesh table: one a group, or one for the whole mesh. */
@@ -271,7 +284,8 @@ function readPart(material: BabylonMaterial | null): void {
 /** See the file's header. */
 export class CoreMeshRows {
   private host: CoreHost | null = null;
-  private writer: MeshWriter | null = null;
+  /** The host's drawable writer (`CoreHost.drawables`): every write of a drawable row goes through it. */
+  private writer: DrawableWriter | null = null;
   private epoch = 0;
   private membership = -1;
   /** Drawable rows made so far: a row's order key. */
@@ -415,7 +429,7 @@ export class CoreMeshRows {
     if (s === null || s.epoch !== this.epoch) {
       s = e.core = { handles: [], epoch: this.epoch, pending: false, count: 0, keys: [], wanted: [], written: [], sortIds: [], flags: [], st: [], slot: -2, owner: -1 };
     }
-    if (moved) writeWorld(writer, s.handles, e.matrix);
+    if (moved) writeWorld(writer, s.handles, e.renderer.node.entity, e.matrix);
     if (!s.pending) {
       s.pending = true;
       this.pending.push(e);
@@ -429,18 +443,18 @@ export class CoreMeshRows {
   moved(e: RowEntry): void {
     const s = e.core;
     if (s === null || s.epoch !== this.epoch) return;
-    writeWorld(this.writer!, s.handles, e.matrix);
+    writeWorld(this.writer!, s.handles, e.renderer.node.entity, e.matrix);
   }
 
   /** A renderer is gone: its rows are freed. */
   released(e: RowEntry): void {
     const s = e.core;
     e.core = null;
-    const host = this.host;
-    if (s === null || host === null || s.epoch !== this.epoch) return;
+    const writer = this.writer;
+    if (s === null || writer === null || s.epoch !== this.epoch) return;
     s.epoch = -1;
     // A move written this frame needs no taking back: the core frees the row at `plan` before it reads the log.
-    for (let i = 0; i < s.handles.length; i++) host.free(DRAWABLE.id, s.handles[i]!);
+    for (let i = 0; i < s.handles.length; i++) writer.release(s.handles[i]!);
     for (let i = 0; i < s.wanted.length; i++) if (s.wanted[i]) this.unwant(s.wanted[i]!);
     for (let i = 0; i < s.written.length; i++) if (s.written[i]) this.dropSet(s.written[i]!);
     this.held -= s.count;
@@ -480,10 +494,11 @@ export class CoreMeshRows {
     this.writeMeshes(host, w);
     this.writeBatches(host, w);
     const pending = this.pending;
+    const drawables = host.drawables;
     let kept = 0;
     for (let i = 0; i < pending.length; i++) {
       const e = pending[i]!;
-      if (!this.writeEntry(host, w, e)) pending[kept++] = e;
+      if (!this.writeEntry(drawables, e)) pending[kept++] = e;
     }
     pending.length = kept;
   }
@@ -500,7 +515,7 @@ export class CoreMeshRows {
   private attach(host: CoreHost): void {
     this.reset();
     this.host = host;
-    this.writer = host.meshes;
+    this.writer = host.drawables;
     this.membership = this.source.membership();
     this.source.each((e) => this.changed(e, true));
   }
@@ -556,13 +571,13 @@ export class CoreMeshRows {
   }
 
   /** Writes a changed renderer's rows. False while a row could not be made or what it names has no row yet: it waits for the next frame. */
-  private writeEntry(host: CoreHost, w: MeshWriter, e: RowEntry): boolean {
+  private writeEntry(w: DrawableWriter, e: RowEntry): boolean {
     const s = e.core;
     if (s === null || s.epoch !== this.epoch) return true;
     const n = s.count;
     // The rows of model meshes it no longer has.
     for (let i = n; i < s.handles.length; i++) {
-      host.free(DRAWABLE.id, s.handles[i]!);
+      w.release(s.handles[i]!);
       if (s.written[i]) this.dropSet(s.written[i]!);
     }
     if (s.handles.length > n) s.handles.length = s.written.length = s.sortIds.length = s.flags.length = n;
@@ -590,7 +605,8 @@ export class CoreMeshRows {
       let handle = s.handles[i]!;
       const fresh = handle === 0;
       if (fresh) {
-        handle = host.alloc(DRAWABLE.id);
+        // A new row, its owner written with it.
+        handle = w.create(owner);
         if (handle === 0) {
           done = false;
           continue;
@@ -602,6 +618,9 @@ export class CoreMeshRows {
       const other = fresh || had !== set;
       if (other) {
         w.setLevels(handle, set.rows ?? NO_LEVELS, set.casterRows ?? NO_LEVELS, set.mesh.handle & HANDLE_INDEX_MASK);
+        // A model mesh with skin data, or one it drew before: the palette columns, through the drawable writer's
+        // palette part (task B8's call site, seam T5; by default nothing is written, as the proof wrote nothing).
+        if (set.src.skin || had?.src.skin) w.setPalette(handle, owner, !!set.src.skin);
         set.users++;
         if (had) this.dropSet(had);
         s.written[i] = set;
@@ -614,11 +633,11 @@ export class CoreMeshRows {
       const st = (set.lightmapped ? e.lightmaps[i]?.scaleOffset : undefined) ?? NO_ST;
       const at = i * 4;
       if (st[0] !== s.st[at] || st[1] !== s.st[at + 1] || st[2] !== s.st[at + 2] || st[3] !== s.st[at + 3]) {
-        w.setParams(handle, st);
+        w.setParams(handle, 0, st[0]!, st[1]!, st[2]!, st[3]!);
         for (let c = 0; c < 4; c++) s.st[at + c] = st[c]!;
       }
-      if (fresh || owner !== s.owner) w.setOwner(handle, owner);
-      if (fresh && e.matrix) w.setWorld(handle, e.matrix, 0);
+      if (!fresh && owner !== s.owner) w.setOwner(handle, owner);
+      if (fresh && e.matrix) w.setTransform(handle, owner, e.matrix, 0);
     }
     if (!done) return false;
     s.slot = slot;

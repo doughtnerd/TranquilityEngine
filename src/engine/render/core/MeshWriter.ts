@@ -51,6 +51,7 @@ const TRANSFORM = DRAWABLE.groups.TRANSFORM;
 const MESH_GROUP = DRAWABLE.groups.MESH;
 const FLAGS = DRAWABLE.groups.FLAGS;
 const PARAMS = DRAWABLE.groups.PARAMS;
+const MATERIAL_GROUP = DRAWABLE.groups.MATERIAL;
 const IDENTITY = DRAWABLE.groups.IDENTITY;
 /** Tables 2 to 5 have one group: a written row travels whole (R39). */
 const ALL = 0x1;
@@ -88,6 +89,10 @@ export class MeshWriter {
   private mesh: Uint32Array = NO_ROWS;
   private params: Float32Array = new Float32Array(0);
   private owner: Uint32Array = NO_ROWS;
+  private matFirst: Uint32Array = NO_ROWS;
+  private matCount: Uint16Array = new Uint16Array(0);
+  private skinPalette: Uint32Array = NO_ROWS;
+  private skinMeshInstance: Uint32Array = NO_ROWS;
 
   /**
    * `open` opens the write window, before the first write after a `plan` (ruling R55): it is called before any write
@@ -125,6 +130,10 @@ export class MeshWriter {
     this.mesh = d.mesh;
     this.params = d.params;
     this.owner = d.owner;
+    this.matFirst = d.matFirst;
+    this.matCount = d.matCount;
+    this.skinPalette = d.skinPalette;
+    this.skinMeshInstance = d.skinMeshInstance;
   }
 
   /** The writes skipped for a stale handle on `table` since the last call, which it sets back to 0. */
@@ -234,10 +243,63 @@ export class MeshWriter {
     params[at + 3] = lightmapST[3]!;
   }
 
+  /**
+   * One of a drawable's four per-instance vectors (group `PARAMS`): `index` 0 the lightmap scale and offset, 1 the
+   * tint, 2 the fade (`x`), 3 user data; the other three are left as they are.
+   */
+  setParam(handle: number, index: number, x: number, y: number, z: number, w: number): void {
+    const row = this.touch(handle, PARAMS);
+    if (row === 0) return;
+    const params = this.params;
+    const at = (row << 4) + ((index & 3) << 2);
+    params[at] = x;
+    params[at + 1] = y;
+    params[at + 2] = z;
+    params[at + 3] = w;
+  }
+
   /** The entity a drawable belongs to (group `IDENTITY`): what picking returns. */
   setOwner(handle: number, owner: number): void {
     const row = this.touch(handle, IDENTITY);
     if (row !== 0) this.owner[row] = owner;
+  }
+
+  /**
+   * A drawable's material rows (group `MATERIAL`): the first of its `count` rows in the material table, one a material
+   * slot of its mesh, one after another.
+   */
+  setMaterials(handle: number, firstRow: number, count: number): void {
+    const row = this.touch(handle, MATERIAL_GROUP);
+    if (row === 0) return;
+    this.matFirst[row] = firstRow;
+    this.matCount[row] = count;
+  }
+
+  /**
+   * A skinned drawable's palette (group `IDENTITY`): the offset of its palette in the core's palette arena, and the skin
+   * instance the core keeps the palette's data for (task B8's; 0 and 0: not skinned).
+   */
+  setSkin(handle: number, palette: number, instance: number): void {
+    const row = this.touch(handle, IDENTITY);
+    if (row === 0) return;
+    this.skinPalette[row] = palette;
+    this.skinMeshInstance[row] = instance;
+  }
+
+  /**
+   * The drawable row `handle` names, or 0 for the null handle and for a stale one (counted with the stale writes:
+   * {@link takeStale}). Marks nothing written. Any time after a `plan`, as a write.
+   */
+  rowOf(handle: number): number {
+    if (this.epoch !== this.memory.epoch) this.ready();
+    const row = handle & HANDLE_INDEX_MASK;
+    if (row === 0) return 0;
+    if (row >= this.gen.length && !this.reach(row)) return 0;
+    if (this.gen[row] !== handle >>> GENERATION_SHIFT) {
+      this.stale[1]++;
+      return 0;
+    }
+    return row;
   }
 
   /**
