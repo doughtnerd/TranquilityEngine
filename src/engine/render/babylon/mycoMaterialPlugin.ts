@@ -12,8 +12,10 @@
  * A plugin's shader code is a `SlotContribution` (ADR 0827 §6.2), data the core's composer reads too: a subclass gives
  * it in `slotContribution()`, and this class hands Babylon its entries (`getCustomCode`, through `slotInjections`),
  * its uniforms and its samplers, unless the subclass overrides those itself. `register()` refuses a contribution the
- * composer's lint fails (a lighting slot reading what the slot does not provide). A subclass not yet moved to a
- * contribution overrides `getCustomCode` as before.
+ * composer's lint fails (a lighting slot reading what the slot does not provide). What a contribution cannot carry yet
+ * stays in a subclass's own `getCustomCode` (calling `super.getCustomCode` for the rest), `getUniforms` (uniforms that
+ * differ by language, arrays, GLSL declarations) and `prepareDefines`: lighting code that reads what no lighting slot provides, and points that are named
+ * and given no code while a plugin is off.
  *
  * Not public API (ADR 0010): Babylon never appears in the engine's public types.
  */
