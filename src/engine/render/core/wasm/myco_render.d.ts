@@ -71,6 +71,7 @@ export interface InitOutput {
     readonly seam_texture_release: (a: number) => number;
     readonly shader_layout: (a: number, b: number, c: number) => number;
     readonly shader_register: (a: number, b: number, c: number, d: number) => number;
+    readonly skin_palette_ptr: () => number;
     readonly source_hash: () => [number, number];
     readonly table_alloc_batch: (a: number, b: number, c: number) => number;
     readonly table_capacity: (a: number) => number;
@@ -81,7 +82,6 @@ export interface InitOutput {
     readonly texture_alloc: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly texture_import: (a: number, b: any) => void;
     readonly texture_write: (a: number, b: number, c: number, d: number) => void;
-    readonly skin_palette_ptr: () => number;
     readonly occlusion_geometry: (a: number, b: number) => number;
     readonly occlusion_occluder: (a: number, b: number) => number;
     readonly occlusion_block: (a: number) => number;

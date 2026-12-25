@@ -479,6 +479,8 @@ export class CoreHost {
     if (!this.refused) this.handles.begun(at);
     // The objects reserved for are this frame's to make: the next loader's reserve counts from what is held then.
     if (!this.refused) this.reserving.fill(0);
+    // Palettes written while the arena did not hold their run yet are copied in now (B8).
+    this.palettes.flush();
     this.results.readErrors();
     // A frame_begin that returned Ok opened the window if nothing had (R55). After a refused one the window is open
     // only if the host opened it: if not, the writer opens it at its next write.
