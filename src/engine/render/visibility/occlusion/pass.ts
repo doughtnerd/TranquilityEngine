@@ -339,12 +339,13 @@ export class OcclusionPass {
    * A latent run (ADR 0795): sends this frame's occluders and occludees to the worker unless the view's last request is
    * still there, then marks what the latest answer proved hidden, where it still applies (`ANSWER_AGE`, a cut, the same
    * membership) and the group is still drawn. The request is gathered first: it reads `out.hidden` before the answer
-   * marks it, so what the last answer hid is tested again.
+   * marks it, so what the last answer hid is tested again. The view's back-off counts the frames an answer applied in.
    */
   private occludeRemote(remote: OcclusionRemote, view: VisibilityView, scene: OcclusionScene, out: SelectionOut, backoff: OcclusionBackoff, tier: Readonly<QualityTier>, frame: number, into: OcclusionStatsRecord, width: number, height: number): OcclusionStatsRecord {
     into.ms = performance.now();
     this.lastView = view;
     this.lastHeight = height;
+    let nothingToTest = false;
     if (!remote.inFlight(view.key)) {
       const nc = this.gatherCandidates(view, scene, out, height);
       sortIndicesDescending(this.candidateOrder, nc, this.candidateSize, this.sortScratch);
@@ -364,7 +365,7 @@ export class OcclusionPass {
         g.boxes = this.occ.boxes;
         g.groups = this.occ.groups;
         remote.send(view.key, frame, scene.version, view, camera, width, height, g, n);
-      }
+      } else nothingToTest = true;
     }
     let culled = 0, tested = 0, total = 0;
     const a = remote.answer(view.key);
@@ -379,8 +380,11 @@ export class OcclusionPass {
         oh[g] = 2;
         culled++;
       }
-    }
-    backOff(backoff, culled, total);
+      // Only an answer is judged. A frame without one (the first, one after a cut, and the retry after a pause, whose
+      // answer comes a frame later) says nothing about how much occlusion hides: counted as a low frame, the retry
+      // paused the view again before its answer arrived, and a view that had backed off never woke.
+      backOff(backoff, culled, total);
+    } else if (nothingToTest) backOff(backoff, 0, 0); // no occluders or nothing to hide: a low frame, as on this thread
     into.occluders = this.sentOccluders;
     into.triangles = this.sentTriangles;
     into.tested = tested;

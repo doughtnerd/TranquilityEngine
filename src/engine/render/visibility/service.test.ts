@@ -585,6 +585,49 @@ describe("occlusion in the visibility service (ADR 0543)", () => {
     expect(group.visibility).toBe("drawn");
   });
 
+  it("with a worker, a view that backed off wakes on its retry's answer, which comes a frame later (ADR 0795)", async () => {
+    Graphics.quality = "High";
+    const { engine, service, group, renderer } = await setup();
+    service.dispose();
+    const channel = new MessageChannel();
+    serveOcclusion(channel.port2 as unknown as OcclusionPort<OcclusionRequest, OcclusionReply>, loadOcclusionCore);
+    const latent = new Service(engine.world, loadOcclusionCore, () => channel.port1 as unknown as OcclusionPort<OcclusionReply, OcclusionRequest>);
+    const hidden = () => latent.main!.hidden[latent.slotOf(renderer)];
+    const answered = () => new Promise((r) => setTimeout(r, 20));
+    try {
+      place(group, 0, 0, 8);
+      const w = wall(-4); // behind the camera: occludes nothing
+      await stepLoaded(engine);
+      const key = latent.main!.view.key;
+      // Low frames until the view pauses (answers arrive between them, as they do in a game).
+      for (let i = 0; i < 80 && latent.stats(key)!.occlusion; i++) {
+        await answered();
+        engine.step(1 / 60);
+      }
+      expect(latent.stats(key)!.occlusion).toBeNull(); // paused
+      place(w, 0, 0, 4); // now the wall hides the group
+      // The pause's 60 frames, the retry that sends the request, and the frame its answer is applied in.
+      for (let i = 0; i < 59; i++) engine.step(1 / 60);
+      let frames = 0;
+      while (hidden() !== 2 && frames < 8) {
+        await answered();
+        engine.step(1 / 60);
+        frames++;
+      }
+      expect(hidden()).toBe(2);
+      // And it stays awake: the next frames keep it hidden.
+      for (let i = 0; i < 5; i++) {
+        await answered();
+        engine.step(1 / 60);
+        expect(hidden()).toBe(2);
+      }
+    } finally {
+      latent.dispose();
+      channel.port1.close();
+      channel.port2.close();
+    }
+  });
+
   it("backs off where it culls little: after 60 frames under 10 % it pauses for 60, then retries", async () => {
     Graphics.quality = "High";
     const { engine, service, group } = await setup();
