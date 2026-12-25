@@ -16,7 +16,7 @@
 import type { Component } from "../../../../../engine/core/Component";
 import type { World } from "../../../../../engine/core/World";
 import { PICK_ORDER, type BabylonFeature, type BabylonFeatureFactory, type DrawnDescription, type DrawnNode, type FeatureView, type ViewDrawing } from "../../../../../engine/render/babylon/feature";
-import { BabylonSkinnedMeshes, type BabylonSkinnedMesh } from "../../../../../engine/render/babylon/skinnedMeshes";
+import { BabylonSkinnedMeshes, skinnedDrawable, skinnedMeshOf, type BabylonSkinnedMesh } from "../../../../../engine/render/babylon/skinnedMeshes";
 import { WARM_PREFIX, type WarmItem, type WarmParts } from "../../../../../engine/render/babylon/warmUp";
 import type { Box6 } from "../../../../../engine/render/skinning/skinBounds";
 import type { SkinnedDraws } from "../../../../../engine/render/skinning/skinnedDraws";
@@ -27,8 +27,8 @@ import { warmSkinnedOf, type WarmContent, type WarmSkinnedMesh } from "../../../
 import { SkinnedMeshRenderer } from "../../components/SkinnedMeshRenderer";
 import { skinnedSourcesOf, SkinningSync } from "./sync";
 
-/** A drawn Babylon mesh, as the feature interface names it (Babylon is imported only inside the backend, ADR 0075). */
-type AbstractMesh = Parameters<Parameters<NonNullable<BabylonFeature["casters"]>>[0]["push"]>[0];
+/** A drawn Babylon mesh, as the backend's skinned draws name it (Babylon is imported only inside the backend, ADR 0075). */
+type AbstractMesh = BabylonSkinnedMesh;
 
 type Casters = Parameters<NonNullable<BabylonFeature["casters"]>>[0];
 
@@ -69,11 +69,14 @@ class SkinningFeature implements BabylonFeature {
     private readonly draws: SkinnedDraws<BabylonSkinnedMesh>,
   ) {
     this.drawing = {
-      owns: (mesh) => this.skinning.owns(mesh as BabylonSkinnedMesh),
+      owns: (d) => {
+        const mesh = skinnedMeshOf(d); // hooks name meshes by id (ADR 0827 A2)
+        return mesh !== null && this.skinning.owns(mesh);
+      },
       meshes: (i, out) => {
         if (i >= this.viewCount) return;
         const list = this.viewLists[i]!;
-        for (let j = 0, n = this.viewCounts[i]!; j < n; j++) out.push(list[j]!);
+        for (let j = 0, n = this.viewCounts[i]!; j < n; j++) out.push(skinnedDrawable(list[j]!));
       },
       cascades: null,
     };
@@ -189,14 +192,14 @@ class SkinningFeature implements BabylonFeature {
   casters(out: Casters): void {
     if (this.prepared) {
       const meshes = this.casterMeshes;
-      for (let j = 0; j < this.casterCount; j++) out.push(meshes[j]!);
+      for (let j = 0; j < this.casterCount; j++) out.push(skinnedDrawable(meshes[j]!));
       return;
     }
     const all = this.skinning.list();
     for (let e = 0; e < all.length; e++) {
       const r = all[e]!;
       if (!r.shows || !r.renderer.castShadows) continue;
-      for (let i = 0; i < r.meshes.length; i++) out.push(r.meshes[i]!);
+      for (let i = 0; i < r.meshes.length; i++) out.push(skinnedDrawable(r.meshes[i]!));
     }
   }
 
@@ -205,12 +208,12 @@ class SkinningFeature implements BabylonFeature {
       for (const e of this.skinning.list()) {
         const own = this.shown.get(e.renderer);
         if (own && own.at === this.shownStamp && own.count > 0) {
-          yield { component: e.renderer, shape: { kind: "meshes", meshes: own.meshes.slice(0, own.count) as AbstractMesh[] }, order: PICK_ORDER.depthTested };
+          yield { component: e.renderer, shape: { kind: "meshes", drawables: (own.meshes.slice(0, own.count) as AbstractMesh[]).map(skinnedDrawable) }, order: PICK_ORDER.depthTested };
         }
       }
       return;
     }
-    for (const r of this.skinning.list()) if (r.shows) yield { component: r.renderer, shape: { kind: "meshes", meshes: r.meshes.slice() }, order: PICK_ORDER.depthTested };
+    for (const r of this.skinning.list()) if (r.shows) yield { component: r.renderer, shape: { kind: "meshes", drawables: r.meshes.map(skinnedDrawable) }, order: PICK_ORDER.depthTested };
   }
 
   describe(drawn: object): DrawnDescription | null {

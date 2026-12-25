@@ -24,6 +24,7 @@ import { SpriteBatcher, type SpriteItem } from "./layeredQuads";
 import type { BabylonMaterials2D, Material2D } from "./materials2D";
 import type { BabylonQuadBatches } from "./quadBatches";
 import { renderSpace } from "../renderOrigin";
+import { drawableOf } from "./drawableIds";
 
 /** @internal What the sprite feature needs from the renderer. */
 export interface BabylonSpriteHost {
@@ -119,7 +120,7 @@ export class BabylonSprites implements BabylonFeature {
       const mesh = e.batch ? this.host.quads.meshOf(e.batch) : null;
       const shown = e.batch ? !!mesh?.isEnabled() : e.item !== null;
       if (!shown) continue;
-      yield { component, shape: mesh ? { kind: "quad", mesh } : null, order: e.order, size: e.size };
+      yield { component, shape: mesh ? { kind: "quad", drawable: drawableOf(mesh) } : null, order: e.order, size: e.size };
     }
   }
 

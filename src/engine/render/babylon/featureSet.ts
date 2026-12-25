@@ -3,6 +3,12 @@
  * order, grouped by sync phase, and everything the renderer asks of them as one set (warm items, what they drew, their
  * shadow casters, whether they've loaded or settled, their diagnostics). The renderer names no feature; it talks to
  * this set.
+ *
+ * ADR 0827 (stage (a), task A2): features' hooks carry the render interface's ids and views; the set is where this
+ * backend resolves them for its own code. A feature's `ViewDrawing` reaches the views as a `MeshDrawing` (each id its
+ * mesh), its casters reach the shadow passes as meshes, `fit` gets the camera's `ViewInfo`, and what it drew reaches the
+ * editor's tools with meshes (`EditorDrawn`). Plugins' features are built through the render interface's adapter
+ * (`featureHost.ts`): a factory marked with `defineRenderFeature` gets a `RenderHost`, any other this backend's host.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
@@ -12,19 +18,27 @@ import type { GameObject } from "../../core/GameObject";
 import type { World } from "../../core/World";
 import type { WarmContent } from "../../scene/warmUp";
 import type { UIViewportQueries } from "../../ui/draw/contract";
+import type { FrameArena, PlanSummary } from "../feature/arena";
+import type { RenderFeatureFactory, RenderWarmFactory } from "../feature/host";
+import type { ViewDrawing } from "../feature/view";
 import type { PartTimes } from "../partTimes";
 import type { QuadBatch } from "../quadBatches";
 import type { DrawnMaterial, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
 import { _registeredRenderFeatures, byPhase, ownerOf, specNeeded, type RenderFeatureRegistration, type RenderFeatureSpec, type SyncPhase } from "../renderFeatures";
+import { drawableOf, MeshSink, meshCascadesOf, meshOfDrawable } from "./drawableIds";
 import type { EditorDrawn } from "./editorContext";
-import { describeDrawn, eagerFeature, lazyFeature, type BabylonFeatureFactory, type BabylonFeatureHost, type BabylonWarmFactory, type FeatureSlot, type FeatureSyncContext, type FeatureView, type ViewDrawing } from "./feature";
+import { describeDrawn, eagerFeature, lazyFeature, type BabylonFeatureFactory, type BabylonFeatureHost, type BabylonWarmFactory, type CameraFeatureView, type FeatureSlot, type FeatureSyncContext, type MeshDrawing } from "./feature";
+import { BabylonRenderHost, buildFeature, buildWarm } from "./featureHost";
+import { viewInfoOf } from "./featureViews";
+import type { CascadeExpander as MeshCascadeExpander } from "./shadowCulling";
 import type { VisibilityResult } from "../visibility/types";
 import type { DescribedDraw, WarmItem } from "./warmUp";
 
 /** A plugin's render feature (ADR 0135): an eager one's factory is loaded before the renderer starts; a lazy one's on first need. */
 export interface PluginFeature {
   readonly registration: RenderFeatureRegistration;
-  readonly factory: BabylonFeatureFactory | null;
+  /** Written against the render interface (marked with `defineRenderFeature`) or, until it moves, against this backend. */
+  readonly factory: RenderFeatureFactory | BabylonFeatureFactory | null;
 }
 
 /**
@@ -38,7 +52,7 @@ export async function loadPluginFeatures(world?: World): Promise<PluginFeature[]
       if (registration.spec.lazy && world && !specNeeded(registration.spec, world)) return null;
       if (registration.spec.lazy && !world) return { registration, factory: null };
       try {
-        return { registration, factory: (await registration.load()) as BabylonFeatureFactory };
+        return { registration, factory: (await registration.load()) as RenderFeatureFactory | BabylonFeatureFactory };
       } catch (err) {
         console.error(`[myco] the render feature "${registration.spec.name}" couldn't load:`, err);
         return null;
@@ -48,14 +62,14 @@ export async function loadPluginFeatures(world?: World): Promise<PluginFeature[]
   return loaded.filter((p): p is PluginFeature => p !== null);
 }
 
-function pluginSlot(p: PluginFeature, host: BabylonFeatureHost): FeatureSlot[] {
+function pluginSlot(p: PluginFeature, host: BabylonRenderHost): FeatureSlot[] {
   const { spec, load, loadWarm } = p.registration;
   if (!p.factory) {
-    const warm = loadWarm && ((cancelled: () => boolean) => loadWarm().then((f) => (cancelled() ? null : (f as BabylonWarmFactory)(host))));
-    return [lazyFeature(spec, (cancelled) => load().then((f) => (cancelled() ? null : (f as BabylonFeatureFactory)(host))), warm)];
+    const warm = loadWarm && ((cancelled: () => boolean) => loadWarm().then((f) => (cancelled() ? null : buildWarm(f as RenderWarmFactory | BabylonWarmFactory, host))));
+    return [lazyFeature(spec, (cancelled) => load().then((f) => (cancelled() ? null : buildFeature(f as RenderFeatureFactory | BabylonFeatureFactory, host))), warm)];
   }
   try {
-    return [eagerFeature(spec, p.factory(host))];
+    return [eagerFeature(spec, buildFeature(p.factory, host))];
   } catch (err) {
     console.error(`[myco] the render feature "${spec.name}" couldn't start:`, err);
     return [];
@@ -71,12 +85,17 @@ export class RenderFeatureSet {
   /** The slots of each sync phase, in run order (`byPhase`). */
   private readonly phases = new Map<SyncPhase, FeatureSlot[]>();
   /** What `prepareViews` gives, refilled each frame. */
-  private readonly drawings = new Refill<ViewDrawing>();
+  private readonly drawings = new Refill<MeshDrawing>();
+  /** Each slot's drawing as the views take it, kept while the feature hands back the same drawing (`prepareViews`). */
+  private readonly meshDrawings: (DrawingOfMeshes | undefined)[] = [];
+  /** The features' casters on their way to the backend's list (`casters`). */
+  private readonly casterMeshes = new MeshSink();
 
   /** `builtIn` first, then a slot for each of `plugged`, built from `host` (the core services, ADR 0135, 0154). */
   constructor(builtIn: readonly FeatureSlot[], plugged: readonly PluginFeature[], host: BabylonFeatureHost) {
     this.slots = [...builtIn];
-    for (const p of plugged) this.slots.push(...pluginSlot(p, host));
+    const renderHost = new BabylonRenderHost(host); // what a factory written against the render interface gets
+    for (const p of plugged) this.slots.push(...pluginSlot(p, renderHost));
     this.specs = this.slots.map((f) => f.spec);
     // Order inside a phase is registration order adjusted by the specs' `after` constraints (ADR 0130, 0135, 0140).
     for (const i of byPhase(this.specs)) {
@@ -112,28 +131,43 @@ export class RenderFeatureSet {
   }
 
   /**
-   * Before a view draws with `camera` (the sky's box, ADR 0112). A feature that follows views by key gets `view`
-   * instead, when the frame has one for it (ADR 0542 §3 `fitView`).
+   * Before a view draws with `camera` (the sky's box, ADR 0112): each feature's `fit` gets the camera's `ViewInfo`, filled
+   * now. A feature that follows views by key gets `view` instead, when the frame has one for it (ADR 0542 §3 `fitView`).
    */
-  fit(camera: TargetCamera, view?: FeatureView): void {
-    for (const slot of this.slots) {
-      const feature = slot.feature;
+  fit(camera: TargetCamera, view?: CameraFeatureView): void {
+    const info = viewInfoOf(camera); // the camera's one ViewInfo: `view.view` too, when the frame planned it
+    const slots = this.slots;
+    for (let i = 0; i < slots.length; i++) {
+      const feature = slots[i]!.feature;
       if (feature?.fitView && view) feature.fitView(view);
-      else feature?.fit?.(camera);
+      else feature?.fit?.(info);
     }
   }
 
-  /** What each feature that chooses drawables per view draws in `views` this frame (ADR 0542 §3 `prepareViews`). */
-  prepareViews(views: readonly FeatureView[], casters: VisibilityResult | null): readonly ViewDrawing[] {
-    // A list kept and refilled, walked by index: nothing made a frame (W2-A).
+  /**
+   * What each feature that chooses drawables per view draws in `views` this frame (ADR 0542 §3 `prepareViews`), each
+   * drawing with its ids resolved to meshes for the views' lists.
+   */
+  prepareViews(views: readonly CameraFeatureView[], casters: VisibilityResult | null): readonly MeshDrawing[] {
+    // A list kept and refilled, walked by index: nothing made a frame (W2-A). A feature hands back the same drawing each
+    // frame, so its mesh drawing is made once and kept.
     const out = this.drawings;
     out.begin();
-    const slots = this.slots;
+    const slots = this.slots, kept = this.meshDrawings;
     for (let i = 0; i < slots.length; i++) {
       const d = slots[i]!.feature?.prepareViews?.(views, casters);
-      if (d) out.push(d);
+      if (!d) continue;
+      let m = kept[i];
+      if (m?.drawing !== d) kept[i] = m = new DrawingOfMeshes(d);
+      out.push(m);
     }
     return out.end();
+  }
+
+  /** R1: once the frame's views are planned, each feature's `afterPlan` (ADR 0827 §2.2). */
+  afterPlan(plan: PlanSummary, arena: FrameArena): void {
+    const slots = this.slots;
+    for (let i = 0; i < slots.length; i++) slots[i]!.feature?.afterPlan?.(plan, arena);
   }
 
   /** Once a frame, before the frame graph runs (the sky's bake). */
@@ -141,10 +175,11 @@ export class RenderFeatureSet {
     for (const slot of this.slots) slot.feature?.beforeFrame?.();
   }
 
-  /** Add the features' shadow casters to `out` (ADR 0276: only the meshes feature casts). */
+  /** Add the features' shadow casters to `out`, each id resolved to its mesh (ADR 0276: only the meshes feature casts). */
   casters(out: Sink<AbstractMesh>): void {
+    const meshes = this.casterMeshes.into(out);
     const slots = this.slots;
-    for (let i = 0; i < slots.length; i++) slots[i]!.feature?.casters?.(out);
+    for (let i = 0; i < slots.length; i++) slots[i]!.feature?.casters?.(meshes);
   }
 
   /** Whether every feature's content has loaded (a lazy feature not loaded yet has nothing to load). */
@@ -190,14 +225,30 @@ export class RenderFeatureSet {
   }
 
   /**
-   * ADR 0276: what every loaded feature drew now, with quad batches (a tile layer's) resolved through `meshOf` to the
-   * meshes that draw them, so readers see meshes, quads and canvas rectangles alone. Batches are grouped by the place
-   * each reports (ADR 0445): one drawing per place, picked at it, so a tile row drawn over a sprite in a y-sorted
-   * layer picks over it too.
+   * ADR 0276: what every loaded feature drew now, with drawables resolved to their meshes and quad batches (a tile
+   * layer's) through `meshOf` to the meshes that draw them, so readers see meshes, quads and canvas rectangles alone.
+   * Batches are grouped by the place each reports (ADR 0445): one drawing per place, picked at it, so a tile row drawn
+   * over a sprite in a y-sorted layer picks over it too. A drawable whose mesh is gone is left out (a quad's drawing
+   * keeps no shape: counted, not picked).
    */
   *drawn(meshOf: (batch: QuadBatch) => AbstractMesh | null): Iterable<EditorDrawn> {
     for (const slot of this.slots) {
       for (const d of slot.feature?.drawn?.() ?? []) {
+        const shape = d.shape;
+        if (shape?.kind === "quad") {
+          const mesh = meshOfDrawable(shape.drawable);
+          yield { ...d, shape: mesh ? { kind: "quad", mesh } : null, order: d.order ?? 0 };
+          continue;
+        }
+        if (shape?.kind === "meshes") {
+          const meshes: AbstractMesh[] = [];
+          for (const id of shape.drawables) {
+            const mesh = meshOfDrawable(id);
+            if (mesh) meshes.push(mesh);
+          }
+          yield { ...d, shape: { kind: "meshes", meshes }, order: d.order ?? 0 };
+          continue;
+        }
         if (d.shape?.kind !== "quads") {
           yield d as EditorDrawn;
           continue;
@@ -241,4 +292,38 @@ export class RenderFeatureSet {
   dispose(): void {
     for (let i = this.slots.length - 1; i >= 0; i--) this.slots[i].dispose();
   }
+}
+
+/**
+ * A feature's `ViewDrawing` as the views' lists take it (`viewObjects.ts`): a mesh is asked about by its id, and the ids a
+ * view draws reach its list as their meshes, through a sink kept for it. Its expander is the backend's own when the
+ * drawing was built over one (`meshCascadesOf`).
+ */
+class DrawingOfMeshes implements MeshDrawing {
+  private readonly listed = new MeshSink();
+  private cascadesOf: CascadeExpanderPair | null = null;
+
+  constructor(readonly drawing: ViewDrawing) {}
+
+  owns(mesh: AbstractMesh): boolean {
+    return this.drawing.owns(drawableOf(mesh));
+  }
+
+  meshes(i: number, out: Sink<AbstractMesh>): void {
+    this.drawing.meshes(i, this.listed.into(out));
+  }
+
+  get cascades(): MeshCascadeExpander | null {
+    const c = this.drawing.cascades;
+    if (!c) return null;
+    let pair = this.cascadesOf;
+    if (pair?.ids !== c) this.cascadesOf = pair = { ids: c, meshes: meshCascadesOf(c) };
+    return pair.meshes;
+  }
+}
+
+/** A drawing's expander and the backend's form of it, made once. */
+interface CascadeExpanderPair {
+  readonly ids: NonNullable<ViewDrawing["cascades"]>;
+  readonly meshes: MeshCascadeExpander;
 }

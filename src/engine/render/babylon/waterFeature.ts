@@ -7,6 +7,7 @@ import { WaterSurface } from "../water/WaterSurface";
 import { PICK_ORDER, type BabylonFeature, type DrawnNode, type FeatureSyncContext } from "./feature";
 import { BabylonWater, type BabylonWaterProbe } from "./water";
 import { WaterBursts, type WaterBurstHost, type WaterBurstStats } from "./waterBursts";
+import { drawableOf } from "./drawableIds";
 
 declare module "../RenderSurface" {
   interface RenderFeatureDiagnostics {
@@ -44,7 +45,7 @@ export class WaterFeature implements BabylonFeature {
    * GeometryInstance3D with `cast_shadow` off (the queue says a surface may cast; the instance says whether it does).
    */
   *drawn(): Iterable<DrawnNode> {
-    for (const { surface, mesh } of this.water.drawn()) yield { component: surface, shape: { kind: "meshes", meshes: [mesh] }, order: PICK_ORDER.depthTested };
+    for (const { surface, mesh } of this.water.drawn()) yield { component: surface, shape: { kind: "meshes", drawables: [drawableOf(mesh)] }, order: PICK_ORDER.depthTested };
   }
 
   /** `RenderDiagnostics.features.water` (ADR 0154). */

@@ -6,7 +6,7 @@
  */
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import type { ViewDrawing } from "./feature";
+import type { MeshDrawing as ViewDrawing } from "./feature";
 import { Refill, type Sink } from "./refill";
 import type { CasterSize } from "../visibility/casterCulling";
 import type { CascadeExpander, Casters, ReachPlane } from "./shadowCulling";

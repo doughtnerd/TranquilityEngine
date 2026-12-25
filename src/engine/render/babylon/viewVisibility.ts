@@ -17,7 +17,8 @@ import { visibilityService } from "../visibility/service";
 import type { ViewKind } from "../visibility/types";
 import { cameraView as visibilityViewOf, type CameraViewOptions } from "../visibility/views";
 import { EDITOR_LAYER_MASK } from "./editorContext";
-import type { FeatureView } from "./feature";
+import type { CameraFeatureView } from "./feature";
+import { BabylonFramePlan, viewInfoOf } from "./featureViews";
 import { framePassProviders, type PlanarView } from "./framePasses";
 import type { RenderFeatureSet } from "./featureSet";
 import type { CameraView } from "./cameraView";
@@ -32,7 +33,7 @@ export interface ViewVisibilityHost {
   readonly scene: Scene;
   readonly frame: Pick<BabylonFrame, "cascades">;
   readonly probes: Pick<BabylonProbes, "captures">;
-  readonly features: Pick<RenderFeatureSet, "prepareViews">;
+  readonly features: Pick<RenderFeatureSet, "prepareViews" | "afterPlan">;
   policy(): Pick<RenderPolicy, "sceneView" | "sceneVisibility">;
   /** Refill the frame's shadow casters after the features chose theirs (`prepareViews`, then ADR 0276 `casters`). */
   refillCasters(): void;
@@ -44,11 +45,13 @@ export class ViewVisibility {
    * Each frame-graph view's visibility (`fitView`), kept from frame to frame, with the `apply` it was last given in:
    * only this frame's views are answered. Kept, not cleared: a cleared Map allocates its table again (W2-A).
    */
-  private readonly views = new Map<CameraView, { -readonly [K in keyof FeatureView]: FeatureView[K] }>();
+  private readonly views = new Map<CameraView, { -readonly [K in keyof CameraFeatureView]: CameraFeatureView[K] }>();
   private readonly viewFrames = new Map<CameraView, number>();
   private applied = 0;
   /** This frame's views, then its probe captures, refilled in place. */
-  private readonly fviews = new Refill<FeatureView>();
+  private readonly fviews = new Refill<CameraFeatureView>();
+  /** The frame as features' `afterPlan` reads it (ADR 0827 R1): its cameras' views, refilled in place. */
+  private readonly plan = new BabylonFramePlan();
   /** The visibility views' options, refilled for each view (no object a view a frame). */
   private readonly viewOptions: { kind: ViewKind; occlusion: boolean | undefined } = { kind: "camera", occlusion: undefined };
   /** How many of this frame's lists are cameras' (`exclude`). */
@@ -76,7 +79,7 @@ export class ViewVisibility {
   }
 
   /** The visibility of a frame-graph view this frame, or undefined (before `apply`, or no such view). */
-  of(view: CameraView | undefined): FeatureView | undefined {
+  of(view: CameraView | undefined): CameraFeatureView | undefined {
     return view && this.viewFrames.get(view) === this.applied ? this.views.get(view) : undefined;
   }
 
@@ -103,6 +106,8 @@ export class ViewVisibility {
     }
     const fviews = this.fviews;
     fviews.begin();
+    const plan = this.plan;
+    plan.begin();
     const options = this.viewOptions;
     for (let i = 0; i < planned.length; i++) {
       const p = planned[i]!, v = views[i]!;
@@ -116,13 +121,19 @@ export class ViewVisibility {
       // Each view's visibility view is refilled in place (`into`): no arrays or record a view a frame.
       let fv = this.views.get(v);
       const visibility = visibilityViewOf(p.camera, width, height, options as CameraViewOptions, fv?.visibility);
-      if (!fv) this.views.set(v, (fv = { camera: v.camera, visibility, result: null }));
+      // ADR 0827 (A2): what hooks see of the view, its camera's one ViewInfo, refilled now.
+      const info = viewInfoOf(v.camera, visibility, width, height);
+      if (!fv) this.views.set(v, (fv = { view: info, camera: v.camera, visibility, result: null }));
+      fv.view = info;
       fv.camera = v.camera;
       fv.visibility = visibility;
       fv.result = service ? service.select(visibility) : null;
       this.viewFrames.set(v, applied);
       fviews.push(fv);
+      plan.view(info);
     }
+    plan.end();
+    features.afterPlan(plan, plan.arena); // R1: the frame's views are planned
     if (!service) {
       fviews.end();
       return undefined;
@@ -130,7 +141,7 @@ export class ViewVisibility {
     const captures = probes.captures();
     for (let k = 0; k < captures.length; k++) {
       const visibility = probeView(captures[k]!);
-      fviews.push({ camera: null, visibility, result: service.select(visibility) });
+      fviews.push({ view: null, camera: null, visibility, result: service.select(visibility) });
     }
     // ADR 0785 T25: each camera's planar views that draw this frame, ranked and aimed now (`PlanarFramePasses.views`).
     const planarPasses = framePassProviders(this.host.scene)?.planar;
@@ -143,7 +154,7 @@ export class ViewVisibility {
         for (let k = 0; k < pv.length; k++) {
           const p = pv[k]!;
           planar.push(p);
-          fviews.push({ camera: p.camera, visibility: p.visibility, result: service.select(p.visibility, parent) });
+          fviews.push({ view: viewInfoOf(p.camera, p.visibility), camera: p.camera, visibility: p.visibility, result: service.select(p.visibility, parent) });
         }
       }
     }

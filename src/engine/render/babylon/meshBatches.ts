@@ -71,6 +71,8 @@ import { isBlendedQueue } from "../renderQueue";
 import { setMeshGeometryFlag } from "./geometryFlags";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../geometryFlags";
 import { drawMirrored, mirrors } from "./mirroredSources";
+import type { DrawableId } from "../feature/ids";
+import { meshOfDrawable } from "./drawableIds";
 
 /** What a drawable is drawn with: the batch it joins. */
 export interface DrawKey {
@@ -803,9 +805,10 @@ export class MeshBatches implements CascadeExpander {
     return this.culls && this.cullViews.has(key);
   }
 
-  /** Whether a Babylon mesh is one made here (drawables, batch and pass sources). */
-  owns(mesh: AbstractMesh): boolean {
-    return this.made.has(mesh);
+  /** Whether a drawable is a Babylon mesh made here (drawables, batch and pass sources): `ViewDrawing.owns`, ADR 0827 A2. */
+  owns(d: DrawableId): boolean {
+    const mesh = meshOfDrawable(d);
+    return mesh !== null && this.made.has(mesh);
   }
 
   /** The batch key of a mesh made here for a batch (its source, or a pass source), or null. */

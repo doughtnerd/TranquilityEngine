@@ -31,6 +31,11 @@ import type { RenderPolicy } from "../renderPolicy";
 import type { BabylonFeature, BabylonFeatureFactory, BabylonFeatureHost, BabylonWarmFactory, DrawnNode as BabylonDrawnNode, FeatureSyncContext as BabylonSyncContext } from "./feature";
 import type { LightingContribution as BabylonLightingContribution } from "./lighting";
 import type { WarmItem as BabylonWarmItem } from "./warmUp";
+import type { FrameArena, PlanSummary } from "../feature/arena";
+import type { DrawableId } from "../feature/ids";
+import type { FeatureView, Sink, ViewInfo } from "../feature/view";
+import type { VisibilityResult } from "../visibility/types";
+import { plannedViewOf } from "./featureViews";
 
 /** Thrown by a service or hook the Babylon backend doesn't offer through the render interface yet. */
 function notBuilt(what: string, task: string): never {
@@ -147,41 +152,39 @@ export class BabylonRenderHost implements RenderHost {
   }
 }
 
-/** The hooks that carry drawables or views, which this backend's hooks still take as Babylon objects (task A2 moves them). */
-const UNROUTED = ["casters", "fit", "fitView", "prepareViews", "afterPlan"] as const;
-
-/** What the Babylon renderer runs for a neutral feature: its hooks, where they have the same shape, passed through. */
+/**
+ * What the Babylon renderer runs for a neutral feature: its hooks passed through. The hooks that carry drawables or views
+ * (`casters`, `fit`, `fitView`, `prepareViews`, `afterPlan`, and the shapes `drawn` gives) take the render interface's
+ * ids and views on this backend too (task A2): the renderer's feature set resolves them (`featureSet.ts`). The sync
+ * context's `viewInfo` is the main view's camera as the frame last planned it (`featureViews.ts`).
+ */
 function asBabylonFeature(feature: RenderFeature): BabylonFeature {
-  for (const hook of UNROUTED) if (feature[hook]) notBuilt(`a render feature's \`${hook}\` hook`, "A2");
   const ctx: FeatureSyncContext = { view: null, viewInfo: null, ready: false };
   const out: BabylonFeature = {
     sync(world: World, c: BabylonSyncContext): void {
       ctx.view = c.view;
+      ctx.viewInfo = plannedViewOf(c.viewCamera);
       ctx.ready = c.ready;
       feature.sync(world, ctx);
     },
     dispose: () => feature.dispose(),
   };
+  if (feature.casters) out.casters = (sink: Sink<DrawableId>) => feature.casters!(sink);
+  if (feature.fit) out.fit = (view: ViewInfo) => feature.fit!(view);
+  if (feature.fitView) out.fitView = (view: FeatureView) => feature.fitView!(view);
+  if (feature.prepareViews) out.prepareViews = (views: readonly FeatureView[], casters: VisibilityResult | null) => feature.prepareViews!(views, casters);
+  if (feature.afterPlan) out.afterPlan = (plan: PlanSummary, arena: FrameArena) => feature.afterPlan!(plan, arena);
   if (feature.release) out.release = (c: Component) => feature.release!(c);
   if (feature.warm) out.warm = (content: WarmContent) => babylonWarmItems(feature.warm!(content));
   if (feature.state) out.state = () => feature.state!();
   if (feature.diagnostics) out.diagnostics = () => feature.diagnostics!();
   if (feature.describe) out.describe = (drawn: object) => feature.describe!(drawn);
-  if (feature.drawn) out.drawn = () => babylonDrawn(feature.drawn!());
+  if (feature.drawn) out.drawn = () => feature.drawn!();
   if (feature.loaded) out.loaded = () => feature.loaded!();
   if (feature.settled) out.settled = () => feature.settled!();
   if (feature.uiCore) out.uiCore = () => feature.uiCore!();
   if (feature.beforeFrame) out.beforeFrame = () => feature.beforeFrame!();
   return out;
-}
-
-/** A neutral feature's drawings: boxes, polylines, quad batches and batched drawings are the same; drawables need A3's table. */
-function* babylonDrawn(nodes: Iterable<DrawnNode>): Iterable<BabylonDrawnNode> {
-  for (const node of nodes) {
-    const kind = node.shape?.kind;
-    if (kind === "quad" || kind === "meshes") notBuilt("a drawing of drawables (`DrawnShape` `quad` or `meshes`)", "A3");
-    yield node as BabylonDrawnNode;
-  }
 }
 
 /**
