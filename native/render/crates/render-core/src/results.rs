@@ -362,11 +362,14 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 ///   gives them (the cascade pass's pipelines, as the last `execute` or `execute_seam` found them; layout revision 6,
 ///   task B1: before it these were left at zero);
 /// - `results_lost`, `errors_lost`: each ring's `lost`;
-/// - `packets_dropped`, `packets_merged` (layout revision 6): zero, filled by task B17 (the worker packet's merge);
+/// - `packets_dropped` (layout revision 6, task B17): packets `packet_apply` refused whole, and two for each
+///   `packet_merge` that could not be made (`scene::packet`'s doc says exactly when);
+/// - `packets_merged` (layout revision 6, task B17): unread packets `packet_merge` folded into a later one;
 /// - `rows_live_high`, by table id less 16: the live rows of the fog volume table (16); 0 for the overlay's two lists
 ///   (17 and 18), whose filled rows the layout gives the core no count of.
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     let counts = scene::counts(&core.scene);
+    let packets = scene::packet::counts(&core.scene);
     let frame = &core.frame;
     let (settings, summary) = (&frame.settings, &frame.summary);
     // the row tables' live handles, by id: ids 0 to 15 in `rows_live`, 16 and up in `rows_live_high`
@@ -408,6 +411,8 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         pipelines_failed,
         results_lost: rings.results.lost,
         errors_lost: rings.errors.lost,
+        packets_dropped: packets.dropped,
+        packets_merged: packets.merged,
         ..Diagnostics::default()
     };
     match record.encode_into(out) {

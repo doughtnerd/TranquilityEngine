@@ -222,6 +222,8 @@ pub struct SceneState {
     /// a reserve answers as empty instead of naming memory that moved. On the heap, so its address stays when the
     /// state moves.
     reserves: Rc<Cell<u32>>,
+    /// The worker packet's merge scratch and counters (task B17), sized with the tables.
+    packets: packet::PacketState,
 }
 
 impl Default for SceneState {
@@ -238,6 +240,7 @@ impl Default for SceneState {
             create_refused: 0,
             log_overflows: 0,
             grow_count: 0,
+            packets: packet::PacketState::default(),
         }
     }
 }
@@ -604,6 +607,10 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
             }
         }
     }
+    let status = packet::reserve(state);
+    if !status.is_ok() {
+        return status;
+    }
     state.log_asked = c.log_rows;
     Status::Ok
 }
@@ -890,7 +897,11 @@ pub fn reserve_rows(state: &mut SceneState, table: u32, rows: u32) -> Status {
         Err(status) => return status,
     }
     if let Some(slot) = row_slot(table) {
-        return reserve_row_table(state, slot, None);
+        let status = reserve_row_table(state, slot, None);
+        if !status.is_ok() {
+            return status;
+        }
+        return packet::reserve(state);
     }
     Status::Ok
 }

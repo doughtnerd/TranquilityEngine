@@ -28,8 +28,23 @@
 //!   any other), `gen`, and every column TypeScript writes. The page holds no row at or above that mark, so the
 //!   worker frees any it holds live there.
 //! - The view inputs and the view, pass and cascade rows (tables 6 to 9): one `WHOLE` section each, the frame's rows
-//!   of every column TypeScript writes. The overlay's two lists (tables 17 and 18) are not packed: the layout gives the
-//!   core no count of the rows the editor filled (task B17 decides; a worker build has no editor overlay).
+//!   of every column TypeScript writes.
+//! - **The overlay's two lists (tables 17 and 18) are not packed** (task B17's decision): layout revision 6 gives the
+//!   core no count of the rows the editor filled, so a packet could only carry them at their whole capacity every
+//!   frame, and a worker build has no editor overlay. Revision 7 adds the two counts (`FrameSettings`'
+//!   `overlay_vertex_count` and `overlay_range_count`, `u32`, the rows filled this frame); then [`frame_rows`] answers
+//!   them for tables 17 and 18, they travel as tables 6 to 9 do, and the merge already takes the later packet's
+//!   lists whole ([`merge`]).
+//!
+//! # Merging (task B17)
+//!
+//! When the worker has not taken the last packet, the page merges it into the next one ([`merge`], in `merge.rs`):
+//! the merged packet, applied once, leaves the worker's tables as the two applied in order would, and carries
+//! `packet_flags::MERGED`. One kind of row only a merged packet carries: a row the page freed and handed out again
+//! between the worker's packets. It arrives as a written row of a newer generation than the worker's, and [`apply`]
+//! takes it as a whole table's row is taken: the page's generation, every group dirty, and for a drawable
+//! `prev_world = world`, as for any row written for the first time (R36). Its free is not among the frees the
+//! worker's plan reports, exactly as for a row of a table read whole.
 //!
 //! The columns come from the family's descriptors, read into tables of numbers when this compiles: a descriptor read
 //! at run time would keep every column's name and documentation in the module.
@@ -38,24 +53,83 @@
 //!
 //! [`apply`] checks the whole packet's structure before it writes a byte: the header's magic, layout version and
 //! frame, and each section's table, column mask, row count and length against the worker's own tables. A packet that
-//! fails is dropped whole and counted. Inside a sound packet a row outside its table, or one whose generation is not
-//! the worker's, is skipped and counted. Both counts are `Diagnostics.stale_writes`: the record has no field of its
-//! own for a dropped packet.
+//! fails is dropped whole and counted in `Diagnostics.packets_dropped` (layout revision 6). Inside a sound packet a
+//! row outside its table, or one whose generation is not the worker's, is skipped and counted in
+//! `Diagnostics.stale_writes`.
 //!
-//! Nothing here allocates.
+//! **A packet applied twice is harmless, not refused** (the design refuses only a packet of another frame, and the
+//! worker's host may begin the same frame again from the same records). Its written rows write the same values; its
+//! frees find the row already freed at the page's generation and do nothing (or, before the worker's plan, find it
+//! already queued and are counted in `stale_writes`).
+//!
+//! # What is dropped, and counted in `Diagnostics.packets_dropped`
+//!
+//! Exactly these, each in the core that refused it:
+//! - in the worker, a packet [`apply`] refuses whole: another magic or layout revision, another frame than the one
+//!   begun, or a structure that does not fit the worker's tables (one packet each);
+//! - on the page, a [`merge`] that cannot be made: a packet of another layout revision or an unsound one, the newer
+//!   packet not of a later frame than the older, or a merged packet that does not fit the buffer given (both packets
+//!   count: two each). The page then asks for `frame_flags::FULL_RESYNC` on its next frame.
+//!
+//! [`pack`] drops nothing it counts: a packet that does not fit is not written, and the page resyncs.
+//!
+//! Nothing here allocates outside [`reserve`].
 
 use core::ptr;
 
 use render_abi::tables::section_flags;
 use render_abi::{
-    frame_flags, Capacities, FrameSettings, PacketHeader, PacketSection, WireRecord, ABI_VERSION,
-    CONSTS, FAMILY,
+    frame_flags, packet_flags, Capacities, Drawable, FrameSettings, PacketHeader, PacketSection,
+    Status, WireRecord, ABI_VERSION, CONSTS, FAMILY,
 };
 
 use super::handles::{handle, index_of, Slot, LAST_GENERATION};
 use super::storage::Store;
 use super::{row_slot, RowTable, SceneState, Written, DIRTY, GEN, ROW_TABLE_IDS, TABLES};
 use crate::Core;
+
+mod merge;
+
+pub use merge::merge;
+
+/// The packet's own state in a core: the merge's scratch, sized in [`reserve`], and the two counters of
+/// `Diagnostics` (layout revision 6).
+#[derive(Debug, Default)]
+pub struct PacketState {
+    scratch: merge::Scratch,
+    /// Packets refused: see the module's doc.
+    dropped: u32,
+    /// Packets folded into a later one by [`merge`].
+    merged: u32,
+}
+
+/// What the packet counted, for the diagnostics record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PacketCounts {
+    /// `Diagnostics.packets_dropped`: packets [`apply`] refused whole, and two for each [`merge`] that failed.
+    pub dropped: u32,
+    /// `Diagnostics.packets_merged`: packets [`merge`] folded into a later one, one a merge.
+    pub merged: u32,
+}
+
+/// What the packet counted since the core was made.
+pub fn counts(state: &SceneState) -> PacketCounts {
+    PacketCounts {
+        dropped: state.packets.dropped,
+        merged: state.packets.merged,
+    }
+}
+
+/// Sizes the merge's scratch for the rows the row tables hold (12 bytes a row of the largest one). Called by the
+/// scene's own `reserve` and `reserve_rows`, after the tables grew: the only place the packet allocates.
+pub(super) fn reserve(state: &mut SceneState) -> Status {
+    let rows = ROW_TABLE_IDS
+        .iter()
+        .map(|&id| state.stores[id as usize - 1].rows())
+        .max()
+        .unwrap_or(0);
+    state.packets.scratch.reserve(rows)
+}
 
 /// `PacketHeader.magic`.
 const MAGIC: u32 = 0x4D52_504B;
@@ -608,11 +682,17 @@ fn section_fits(state: &SceneState, section: &PacketSection) -> bool {
     length == u64::from(section.byte_length)
 }
 
-/// The packet's header, when the packet is one this core can apply to the frame numbered `frame`: the magic, the
-/// layout version, the lengths, the frame, and every section.
+/// The packet's header, when the packet is one this core can apply to the frame numbered `frame`: its structure
+/// ([`structure`]) and the frame.
 fn check(state: &SceneState, frame: u32, packet: &[u8]) -> Option<PacketHeader> {
+    structure(state, packet).filter(|header| header.frame == frame)
+}
+
+/// The packet's header, when the packet's structure is one this core's tables can take: the magic, the layout
+/// version, the lengths, and every section.
+fn structure(state: &SceneState, packet: &[u8]) -> Option<PacketHeader> {
     let header = PacketHeader::decode(packet).ok()?;
-    if header.magic != MAGIC || header.abi_version != ABI_VERSION || header.frame != frame {
+    if header.magic != MAGIC || header.abi_version != ABI_VERSION {
         return None;
     }
     let end = header.byte_length as usize;
@@ -672,11 +752,32 @@ fn hand_out(row_table: &mut RowTable, gens: &[u16], row: usize) {
     }
 }
 
-/// A section of written and freed rows of row table `table`. Returns the rows it refused.
+/// Where the values of column `column` start in a section's columns (`gen` first), when the section has it.
+fn column_at(store: &Store, column_mask: u32, rows: usize, column: usize) -> Option<usize> {
+    if column_mask & (1 << column) == 0 {
+        return None;
+    }
+    let mut at = 0;
+    for earlier in GEN..column {
+        if column_mask & (1 << earlier) != 0 {
+            at += pad4(rows * store.stride(earlier));
+        }
+    }
+    Some(at)
+}
+
+/// A section of written and freed rows of row table `table` (0-based). Returns the rows it refused.
+///
+/// `merged`: the packet is a merge ([`merge`]), so a row may have been freed and handed out again on the page since
+/// this core's last packet. A written row of a generation other than the live row's here is then that new row, and
+/// a freed row of a generation more than one past this core's was such a row, freed again; both take the page's
+/// generation, as the rows of a table read whole do.
 fn apply_rows(
     store: &Store,
     row_table: &mut RowTable,
+    table: usize,
     log_rows: u32,
+    merged: bool,
     section: &PacketSection,
     body: &[u8],
 ) -> u32 {
@@ -692,6 +793,14 @@ fn apply_rows(
     let (dirty, gens) = unsafe { (store.slice::<u8>(DIRTY), store.slice::<u16>(GEN)) };
     let log = row_table.log.ptr().cast::<u32>();
     let limit = log_rows.min(row_table.log.capacity());
+    // a drawable written anew in a merged packet gets `prev_world = world` here (R36), as one created does in the
+    // plan: the plan cannot tell it from a row that moved
+    const WORLD: usize = Drawable::world.index();
+    const PREV_WORLD: usize = Drawable::prev_world.index();
+    let world = match (merged, table) {
+        (true, 0) => column_at(store, section.column_mask, rows, WORLD),
+        _ => None,
+    };
 
     let mut refused = 0;
     let mut freed = false;
@@ -702,6 +811,13 @@ fn apply_rows(
             refused += 1;
             continue;
         }
+        if mask == 0 && generation != 0 && gens[row] == generation {
+            // freed already, at the page's generation: a packet applied a second time
+            if row_table.handles.slot(row as u32) == Slot::Free {
+                freed = true;
+                continue;
+            }
+        }
         // a row this core has not handed out is one the page handed out since the last packet
         hand_out(row_table, gens, row);
         let slot = row_table.handles.slot(row as u32);
@@ -711,7 +827,8 @@ fn apply_rows(
             freed = true;
             let before = generation.wrapping_sub(1);
             let held = matches!(slot, Slot::Fresh | Slot::Live);
-            if held && generation != 0 && gens[row] == before {
+            if held && generation != 0 && (gens[row] == before || merged) {
+                gens[row] = before;
                 row_table
                     .handles
                     .queue_free(handle(row as u32, before), gens);
@@ -724,6 +841,22 @@ fn apply_rows(
             // a row this core holds nothing in takes the page's generation
             Slot::Fresh => gens[row] = generation.min(LAST_GENERATION - 1),
             Slot::Live if gens[row] == generation => {}
+            // freed and handed out again on the page since this core's last packet: the new row
+            Slot::Live if merged => {
+                gens[row] = generation.min(LAST_GENERATION - 1);
+                if let Some(at) = world {
+                    let stride = store.stride(WORLD);
+                    let from = &columns[at + i * stride..at + (i + 1) * stride];
+                    // SAFETY: the row is inside the table, and `prev_world` has `world`'s stride.
+                    unsafe {
+                        ptr::copy_nonoverlapping(
+                            from.as_ptr(),
+                            store.column(PREV_WORLD).add(row * stride),
+                            stride,
+                        );
+                    }
+                }
+            }
             _ => {
                 refused += 1;
                 continue;
@@ -889,16 +1022,19 @@ fn apply_whole(store: &Store, section: &PacketSection, body: &[u8]) {
 ///
 /// The host has called `frame_begin` with the packet's own records ([`frame_records`]) first, so the tables hold the
 /// page's rows and the frame is the packet's. A packet that is not of this layout version, not of the frame begun,
-/// or not sound in every section is dropped whole: nothing is written and `Diagnostics.stale_writes` counts it. A
+/// or not sound in every section is dropped whole: nothing is written and `Diagnostics.packets_dropped` counts it. A
 /// row of a sound packet that this core cannot take (outside its table, or of another generation) is skipped and
-/// counted there too; a full resync brings such a core back in step.
+/// counted in `Diagnostics.stale_writes`; a full resync brings such a core back in step. A merged packet
+/// (`packet_flags::MERGED`) is applied as any other, with the rows freed and handed out again that only it carries
+/// (see the module's doc).
 pub fn apply(core: &mut Core, packet: &[u8]) -> bool {
     let settings = core.frame.settings;
     let Some(header) = check(&core.scene, settings.frame, packet) else {
-        core.scene.stale_writes = core.scene.stale_writes.saturating_add(1);
+        core.scene.packets.dropped = core.scene.packets.dropped.saturating_add(1);
         return false;
     };
     let resync = settings.flags & frame_flags::FULL_RESYNC != 0;
+    let merged = header.flags & packet_flags::MERGED != 0;
     let SceneState {
         stores,
         rows,
@@ -932,7 +1068,7 @@ pub fn apply(core: &mut Core, packet: &[u8]) -> bool {
             }
             refused
         } else {
-            apply_rows(store, row_table, *log_rows, &section, body)
+            apply_rows(store, row_table, table, *log_rows, merged, &section, body)
         };
         *stale_writes = stale_writes.saturating_add(refused);
     }
