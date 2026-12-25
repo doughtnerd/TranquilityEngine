@@ -1,8 +1,8 @@
 # Render core stages: wave 4
 
 Eight tasks (plan §10): B3, C2, T8 (B14's harness rows), B8, B10, B12, A10, C3. Each is one agent in its own worktree.
-Two start ahead of the rest because they depend on no seam: **A10** and **T8**. The others start when seam T10's
-follow-ups are merged ([T10b and T4r](2026-12-render-core-stages-t10b.md)); their sections are added then.
+**A10** and **T8** started first (they depend on no seam); **B3, B10, B12 and C3** once the page host's surface
+(T4r) merged; **B8 and C2** when the stages' follow-ups ([T10b](2026-12-render-core-stages-t10b.md)) merge.
 
 ## First, read, rules, checks, report
 
@@ -83,3 +83,89 @@ is tested with `node --test` against recorded or synthetic inputs, as the tools'
   npx tsc -p tsconfig.node.json --noEmit` if a `.d.mts` changed.
 - **Report adds:** the command line B14 will run for one row and for all, how long all rows should take (an
   estimate, said to be one), and what the coordinator must check on the first real run.
+
+## What the seams left you (B3, B8, B10, B12, C2, C3)
+
+- **Layout revision 7** ([specification](2026-12-render-core-stages-rev7.md)): its §1 lists every table, column, flag
+  and export; §2 the exports' arguments and which are stubs; §5 how `frame.rs` feeds the stages from the tables; §6
+  what each of you can now do. The committed module is built from it.
+- **The page host** (`src/engine/render/core/`, seam T4's refresh): `CoreHost.transforms` (`Transforms.ts`, B12),
+  `.palettes` (`Palettes.ts`, B8), `.queries` (`Queries.ts`, B10), each with its signatures and stub bodies;
+  `DrawableWriter` is made with the first two (`DrawableParts.ts`). Until its task is built, `Transforms.write` and
+  `Palettes.write` do what the proof did (the matrix as given, no palette), so a game is unchanged; only the new
+  methods throw, and `hostSurface.test.ts` names the task for each (remove your lines when your methods are built).
+  `CoreHost.executeGroup(group, leave)` is real over the stub export (`GroupResult { status, done, ms }`);
+  `CoreMemory.seamLeave` and `seamDone` are the masks block; `feeds.ts` declares `DepthGroupFeed`. The glue for every
+  revision 7 export is typed in `CoreMemory.ts`. **You do not edit `CoreHost.ts`, `CoreMemory.ts` or `feeds.ts`:** a
+  line you need there goes in your report as exact text.
+- **A record your exports need that the layout does not declare** (B10's query records): keep it a `repr(C)` struct in
+  your own module with its stride as a constant, write the TypeScript reader against that, and give the declaration in
+  your report; the coordinator moves it into the layout at revision 8.
+- **The feature set** loads a registration's `warmBuiltins` alone for its warm-up (the UI's light path).
+
+## B3: the parity list on the writer (Opus)
+
+Branch `stages/b3-parity`. Design §11.1 ("Parity list") and task row B3: every item of the list has a test that holds
+the core's rows equal to what `meshes.ts` and `meshBatches.ts` do today, with the writer B2 built (`DrawableWriter.ts`,
+`coreMeshRows.ts`). Read the log's B2 entry (what it left: nothing calls `setMaterials`; three casts between
+`FeatureView` and the batch code's views, whose fix it names) and the new drawable columns of revision 7
+(`occlusion_role`, `occluder`, `BOUNDS_PENDING`, `lod_group` as a row of table 19): you write them.
+
+- **Yours:** `src/engine/render/babylon/meshes.ts`, `coreMeshRows.ts`, `src/engine/render/core/DrawableWriter.ts`,
+  `MeshWriter.ts`, and the files the parity list names that no other task of this wave owns (say which in your first
+  commit's message). **Not yours:** `Transforms.ts` (B12), `Palettes.ts` and the skinning folder (B8),
+  `coreCascades.ts`, `createEngine.ts`, `sharedDevice.ts`, `frameGraph.ts` (C2), `meshBatches.ts`'s upload path only
+  if the list needs it (say so first).
+- **Acceptance:** each parity item has a test, named for the item, that fails without your change or (for an item
+  already right) pins it against a dump from the TypeScript path; with every switch off nothing changes; with
+  `extraction` on, the oracle dump of the five tables B2 left still matches where you did not mean to change it.
+- **Checks:** the TypeScript set of the wave 3 page, with `npx vitest run src/engine/render/core
+  src/engine/render/babylon/core src/engine/render/babylon/meshes src/engine/render/babylon/meshBatches`.
+
+## B12: ECS to columns, origin-relative (Opus)
+
+Branch `stages/b12-transforms`. Design row B12 and ADR 0786 (large worlds): `Transforms.ts` writes a drawable's world
+matrix into the core's columns **relative to the frame's origin** in f32, from the engine's doubles, and marks the
+transform dirty only when it changed. `setOrigin(origin)` and `writeWorld(handle, localToWorld, from)` are declared
+(T4r); B2 left the call in `coreMeshRows.ts` (`DrawableTransforms`), so you edit neither that file nor `meshes.ts`.
+
+- **Yours:** `src/engine/render/core/Transforms.ts` and its tests. Nothing else.
+- **Acceptance (the design's):** a large-world scene stays exact: a drawable 1,000 km from the world's origin, with
+  the frame's origin near the camera, has the same origin-relative matrix as one at the origin, to f32 of the
+  *relative* value (a test with numbers that fail if the subtraction is done in f32); an origin change rewrites every
+  row once and no row after; a still drawable writes nothing. Per-frame path: no allocation, no boxed number.
+- **Checks:** the TypeScript set, with `npx vitest run src/engine/render/core`.
+
+## B10: queries (Opus, one Sonnet leaf)
+
+Branch `stages/b10-queries`. Design row B10, §5.1's "Queries are live (R10)" paragraph and the query exports' rows:
+ray, bounds with on-demand recompute of dirty rows, rect, `castRaysDown`, and the CPU geometry store they read
+(§5.4, `keptForPicking`). A query sees every write made before it, in the same frame.
+
+- **Yours:** `native/render/crates/render-plan/src/query.rs` (and files beside it you add),
+  `render-wasm/src/exports/queries.rs`, `src/engine/render/core/Queries.ts`, and the editor's picking file, which you
+  name in your first commit's message before editing it. **Leaf (Sonnet), if you split:** the CPU geometry store's
+  tests to the design's cases, in a test file of its own.
+- **Acceptance (the design's):** the editor's picking uses it behind the existing core switch, and with every switch
+  off picking is what it is today; a moved selection picks at its new place in the same frame (a test through
+  `CoreHost`: write, then query, no `plan` between); results equal the TypeScript picker's on seeded scenes (vectors
+  written from it, committed with their script).
+- **Checks:** the Rust set and the TypeScript set of the wave 3 page.
+
+## C3: `GpuContext` (Opus, one Sonnet leaf)
+
+Branch `stages/c3-gpu`. Design row C3 and R24: buffer and texture pools, the bind-group cache, a label on every
+object. `render-core/src/gpu/` is a stub stage today (`reserve`, `run`, its timer slot 4).
+
+- **Yours:** `native/render/crates/render-core/src/gpu/**` and its tests. **A change to the device trait
+  (`render-device/src/lib.rs`) is C2's file this wave: make it your last step, after C2 merges, or report it as exact
+  text.** **Leaf (Sonnet), if you split:** labels on every object, with the test that finds one missing.
+- **Acceptance (the design's):** every GPU object the context makes has a label (a test over the null device's log
+  that fails for one without); pools reuse a freed buffer or texture of the same description and never hand out a
+  live one; the bind-group cache returns the same group for the same entries and a new one when an entry's
+  generation changes; `run` allocates nothing once warm.
+- **Checks:** the Rust set.
+
+## B8 and C2
+
+Start when T10b merges (both touch files it holds: `skin/mod.rs`, `frame.rs`). Their sections are added then.
