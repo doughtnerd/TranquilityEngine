@@ -42,10 +42,17 @@ test("the code editor loads in the background, says when it's opening a file, an
     }).observe(document.body, { childList: true, subtree: true });
   });
   await page.locator(".asset-folder", { hasText: /^data$/ }).click();
-  const start = Date.now();
+  // Quick because the code editor is already loaded: opening a file fetches none of its code. (A wall-clock limit
+  // measured the machine: 3 s under the suite's eight workers, well under 1 s alone.)
+  const fetched: string[] = [];
+  const note = (request: { url(): string }) => {
+    if (/\/assets\/(monaco|editor\.api)-/.test(request.url())) fetched.push(request.url());
+  };
+  page.on("request", note);
   await page.locator(".asset-tile", { hasText: "levels.json" }).dblclick();
   await expect(editor(page).locator(".view-lines")).toContainText('"speed": 4');
-  expect(Date.now() - start).toBeLessThan(2000);
+  page.off("request", note);
+  expect(fetched).toEqual([]);
   await expect(page.locator(".code-loading")).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { overlaySeen: boolean }).overlaySeen)).toBe(true);
 });
