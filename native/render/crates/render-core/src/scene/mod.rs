@@ -1,13 +1,19 @@
 //! Stage 1, the scene store (ADR 0827; `api-and-models.md` sections 3.1 to 3.3, `proof-layouts.md` section 2): the
-//! memory of **all 13 tables** (ruling R38), the handles of the row tables (first-in-first-out free list,
-//! retirement, section 3.2; [`handles`]), and each row table's dirty masks and log of written rows.
+//! memory of **every declared table** (ruling R38; the 13 of the proof and the five layout revision 6 added), the
+//! handles of the row tables (first-in-first-out free list, retirement, section 3.2; [`handles`]), and each row
+//! table's dirty masks and log of written rows.
 //!
 //! # Who owns what
 //!
-//! The scene owns every table's block and sizes it in [`reserve`] from the frame's `Capacities`: the row tables 1 to
-//! 5 and the record tables 7 to 9 by their own counts, and the lists by R44 (view inputs `views × vis_slots`, pass
-//! ranges `ranges`, casters and moved `casters`, instances `instances`). A table never shrinks. Row 0 of a row table
-//! is the null handle's and is never handed out, so a table of `n` rows holds `n − 1` objects.
+//! The scene owns every table's block and sizes it in [`reserve`] from the frame's `Capacities`: the row tables (1 to
+//! 5, and revision 6's light, probe and fog volume tables 14 to 16: [`ROW_TABLE_IDS`]) and the record tables 7 to 9
+//! by their own counts, and the lists by R44 (view inputs `views × vis_slots`, pass ranges `ranges`, casters and
+//! moved `casters`, instances `instances`) and by revision 6 (overlay vertices `overlay_vertices`, overlay ranges
+//! `overlay_ranges`). A table never shrinks. Row 0 of a row table is the null handle's and is never handed out, so a
+//! table of `n` rows holds `n − 1` objects.
+//!
+//! **A row table is named by its id everywhere** (`table_*`, `log_ptr`, [`SceneOut::written`], the diagnostics'
+//! live rows); inside this module its handles and log are at its *slot*, its place in [`ROW_TABLE_IDS`].
 //!
 //! The stages after this one never see [`SceneState`]. They read the tables through [`SceneOut`], which [`run`]
 //! publishes in the frame context: an accessor for each table, the rows written this frame with their dirty masks
@@ -47,8 +53,9 @@ use core::cell::Cell;
 use core::ptr;
 
 use render_abi::{
-    frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Material, Mesh, Moved, Pass,
-    PassRange, Status, Submesh, View, ViewInputs, FAMILY,
+    frame_flags, Batch, CascadeView, Caster, Drawable, FogVolume, Instance, Light, Material, Mesh,
+    Moved, OverlayRange, OverlayVertex, Pass, PassRange, Probe, Status, Submesh, View, ViewInputs,
+    FAMILY,
 };
 
 use crate::{Capacities, FrameContext, Stage};
@@ -60,29 +67,73 @@ mod storage;
 use handles::{Handles, Slot};
 use storage::{Log, Store};
 
-/// How many tables the scene owns: ids 1 to [`TABLES`].
-pub const TABLES: usize = 13;
-/// How many of them are row tables with handles, dirty groups and a log: ids 1 to [`ROW_TABLES`].
-pub const ROW_TABLES: usize = 5;
+/// How many tables the scene owns: ids 1 to [`TABLES`], every table the layout declares.
+pub const TABLES: usize = 18;
+/// How many of them are row tables with handles, dirty groups and a log: the ids in [`ROW_TABLE_IDS`].
+pub const ROW_TABLES: usize = 8;
+
+/// The row tables' ids, by slot: the drawable, batch, mesh, submesh and material tables of the proof, then layout
+/// revision 6's light, probe and fog volume tables. A table is here when it is written a row at a time through
+/// handles and declares dirty groups; the record tables 7 to 9 have hidden columns but no group, and are rewritten
+/// whole each frame as the lists are.
+pub const ROW_TABLE_IDS: [u32; ROW_TABLES] = [1, 2, 3, 4, 5, 14, 15, 16];
 
 /// The hidden `dirty` column's index in a row table.
 const DIRTY: usize = 0;
 /// The hidden `gen` column's index in a row table.
 const GEN: usize = 1;
 
-// Layout revision 6 declared tables 14 to 18 after these; the scene holds the first thirteen until a task gives it
-// the rest, and answers 0 for the others (`table_column_ptr`, `table_capacity`).
-const _: () =
-    assert!(FAMILY.tables.len() >= TABLES && FAMILY.tables[TABLES - 1].id as usize == TABLES);
-const _: () = assert!(Drawable::dirty.index() == DIRTY && Drawable::gen.index() == GEN);
+/// By table id: its slot in [`ROW_TABLE_IDS`], or [`NO_SLOT`] for a table without handles.
+const ROW_SLOTS: [u8; TABLES + 1] = {
+    let mut slots = [NO_SLOT; TABLES + 1];
+    let mut slot = 0;
+    while slot < ROW_TABLES {
+        slots[ROW_TABLE_IDS[slot] as usize] = slot as u8;
+        slot += 1;
+    }
+    slots
+};
+const NO_SLOT: u8 = u8::MAX;
 
-/// Every dirty group of each row table, by id minus one.
+/// The slot of row table `table` (its id), or `None` for any other id.
+#[inline]
+fn row_slot(table: u32) -> Option<usize> {
+    match ROW_SLOTS.get(table as usize) {
+        Some(&slot) if slot != NO_SLOT => Some(slot as usize),
+        _ => None,
+    }
+}
+
+// The scene holds every table the layout declares, ids 1 to `TABLES` in order; and a table has handles exactly when
+// it is a row table (hidden `dirty` and `gen` first) that declares dirty groups.
+const _: () = {
+    assert!(FAMILY.tables.len() == TABLES);
+    let mut table = 0;
+    while table < TABLES {
+        let desc = &FAMILY.tables[table];
+        assert!(desc.id as usize == table + 1);
+        let kind = desc.kind.ts_name().as_bytes();
+        let row = kind.len() == 3 && kind[0] == b'r' && kind[1] == b'o' && kind[2] == b'w';
+        let handles = row && !desc.groups.is_empty();
+        assert!(handles == (ROW_SLOTS[table + 1] != NO_SLOT));
+        table += 1;
+    }
+};
+const _: () = assert!(Drawable::dirty.index() == DIRTY && Drawable::gen.index() == GEN);
+const _: () = assert!(Light::dirty.index() == DIRTY && Light::gen.index() == GEN);
+const _: () = assert!(Probe::dirty.index() == DIRTY && Probe::gen.index() == GEN);
+const _: () = assert!(FogVolume::dirty.index() == DIRTY && FogVolume::gen.index() == GEN);
+// `prev_world` is the drawables': slot 0
+const _: () = assert!(ROW_TABLE_IDS[0] == 1);
+
+/// Every dirty group of each row table, by slot.
 const ALL_GROUPS: [u8; ROW_TABLES] = {
     let mut all = [0; ROW_TABLES];
-    let mut table = 0;
-    while table < ROW_TABLES {
-        all[table] = ((1u32 << FAMILY.tables[table].groups.len()) - 1) as u8;
-        table += 1;
+    let mut slot = 0;
+    while slot < ROW_TABLES {
+        let desc = &FAMILY.tables[ROW_TABLE_IDS[slot] as usize - 1];
+        all[slot] = ((1u32 << desc.groups.len()) - 1) as u8;
+        slot += 1;
     }
     all
 };
@@ -127,14 +178,14 @@ struct RowTable {
 }
 
 impl RowTable {
-    fn new(table: usize) -> Self {
+    fn new(slot: usize) -> Self {
         RowTable {
             handles: Handles::default(),
             log: Log::new(),
             written: Vec::new(),
             masks: Vec::new(),
             whole: false,
-            all: ALL_GROUPS[table],
+            all: ALL_GROUPS[slot],
         }
     }
 
@@ -151,7 +202,7 @@ impl RowTable {
 pub struct SceneState {
     /// Every table's block, by id minus one.
     stores: [Store; TABLES],
-    /// The row tables' handles and logs, by id minus one.
+    /// The row tables' handles and logs, by slot ([`ROW_TABLE_IDS`]).
     rows: [RowTable; ROW_TABLES],
     /// The drawables the last [`run`] read are still to be copied to `prev_world` (R36).
     kept: bool,
@@ -276,8 +327,8 @@ pub struct SceneOut {
     /// Each table's block and reserved rows, by id (entry 0 is no table's).
     blocks: [*mut u8; TABLES + 1],
     rows: [u32; TABLES + 1],
-    /// Each row table's written rows, by id (entry 0 is no table's).
-    written: [Written; ROW_TABLES + 1],
+    /// Each row table's written rows, by id (entry 0 is no table's; a table without handles has none).
+    written: [Written; TABLES + 1],
     /// The scene's count of reserves (`SceneState::reserves`), and what it was when [`run`] published this. Null
     /// for the empty value, which holds nothing that can go stale.
     reserves_at: *const Cell<u32>,
@@ -289,7 +340,7 @@ impl Default for SceneOut {
         SceneOut {
             blocks: [ptr::null_mut(); TABLES + 1],
             rows: [0; TABLES + 1],
-            written: [Written::default(); ROW_TABLES + 1],
+            written: [Written::default(); TABLES + 1],
             reserves_at: ptr::null(),
             reserves: 0,
         }
@@ -371,6 +422,19 @@ tables! {
     passes: Pass = 8;
     /// The cascade view rows (id 9).
     cascade_views: CascadeView = 9;
+    /// The light table (id 14; layout revision 6), a row table: `Capacities.lights` rows.
+    lights: Light = 14;
+    /// The probe table (id 15; layout revision 6), a row table: `Capacities.probes` rows.
+    probes: Probe = 15;
+    /// The fog volume table (id 16; layout revision 6), a row table: `Capacities.fog_volumes` rows. Its
+    /// `world_bounds` column is the core's to derive.
+    fog_volumes: FogVolume = 16;
+    /// The overlay's vertices (id 17; layout revision 6), a list the editor's overlay writer rewrites whole:
+    /// `Capacities.overlay_vertices` rows.
+    overlay_vertices: OverlayVertex = 17;
+    /// The overlay's draw ranges (id 18; layout revision 6), a list rewritten with the vertices:
+    /// `Capacities.overlay_ranges` rows.
+    overlay_ranges: OverlayRange = 18;
 }
 
 macro_rules! lists {
@@ -419,8 +483,8 @@ impl SceneOut {
         }
     }
 
-    /// The rows of row table `table` (1 to 5) written this frame; nothing for any other table, and nothing once the
-    /// scene has reserved again (the lists of written rows may have moved with the tables).
+    /// The rows of row table `table` (an id of [`ROW_TABLE_IDS`]) written this frame; nothing for any other table,
+    /// and nothing once the scene has reserved again (the lists of written rows may have moved with the tables).
     #[inline]
     pub fn written(&self, table: u32) -> Written {
         if !self.current() {
@@ -446,15 +510,15 @@ pub struct SceneCounts {
     pub bytes: usize,
     /// How many times a table or a log grew.
     pub grow_count: u32,
-    /// Live rows of each row table, by id (entry 0 is no table's).
-    pub live: [u32; ROW_TABLES + 1],
+    /// Live rows of each row table, by id (entry 0 is no table's; a table without handles counts 0 here).
+    pub live: [u32; TABLES + 1],
 }
 
 /// What the scene counted since the core was made.
 pub fn counts(state: &SceneState) -> SceneCounts {
-    let mut live = [0; ROW_TABLES + 1];
-    for (table, rows) in state.rows.iter().enumerate() {
-        live[table + 1] = rows.handles.live();
+    let mut live = [0; TABLES + 1];
+    for (slot, rows) in state.rows.iter().enumerate() {
+        live[ROW_TABLE_IDS[slot] as usize] = rows.handles.live();
     }
     SceneCounts {
         stale_writes: state.stale_writes,
@@ -467,10 +531,11 @@ pub fn counts(state: &SceneState) -> SceneCounts {
     }
 }
 
-/// Makes row table `table` (0-based) hold handles and written rows for the rows its store has.
-fn reserve_row_table(state: &mut SceneState, table: usize, log_rows: Option<u32>) -> Status {
-    let rows = state.stores[table].rows();
-    let row_table = &mut state.rows[table];
+/// Makes the row table at `slot` hold handles and written rows for the rows its store has.
+fn reserve_row_table(state: &mut SceneState, slot: usize, log_rows: Option<u32>) -> Status {
+    let rows = state.stores[ROW_TABLE_IDS[slot] as usize - 1].rows();
+    let told = state.log_rows;
+    let row_table = &mut state.rows[slot];
     let status = row_table.handles.reserve(rows);
     if !status.is_ok() {
         return status;
@@ -481,10 +546,13 @@ fn reserve_row_table(state: &mut SceneState, table: usize, log_rows: Option<u32>
     {
         return Status::MemoryRefused;
     }
-    // a log exists once its table has a row, so a writer always has a count to raise
+    // A log exists once its table has a row, so a writer always has a count to raise, and not before: a table the
+    // frame gives no row has no row to write (a light table in a project without lights). A table that gets its first
+    // rows from `scene_reserve` gets the log the host was told of, so no row it writes before the next `frame_begin`
+    // is past what the core reads.
     let log_rows = match log_rows {
-        Some(log_rows) if log_rows > 0 || rows > 0 => log_rows,
-        None if rows > 0 => row_table.log.capacity(),
+        Some(log_rows) if rows > 0 => log_rows,
+        None if rows > 0 => row_table.log.capacity().max(told),
         _ => return Status::Ok,
     };
     match row_table.log.grow(log_rows) {
@@ -503,7 +571,7 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
     // whatever was published is of the frame before, and any table may move below
     state.reserves.set(state.reserves.get().wrapping_add(1));
     let c = capacities;
-    // by table id minus one (R44 for the lists)
+    // by table id minus one (R44 for the lists; layout revision 6 for tables 14 to 18)
     let wanted: [u32; TABLES] = [
         c.drawables,
         c.batches,
@@ -518,14 +586,19 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
         c.casters,
         c.casters,
         c.instances,
+        c.lights,
+        c.probes,
+        c.fog_volumes,
+        c.overlay_vertices,
+        c.overlay_ranges,
     ];
     for (table, rows) in wanted.into_iter().enumerate() {
         match state.stores[table].grow(rows) {
             Ok(moved) => state.grow_count += u32::from(moved),
             Err(status) => return status,
         }
-        if table < ROW_TABLES {
-            let status = reserve_row_table(state, table, Some(c.log_rows));
+        if let Some(slot) = row_slot(table as u32 + 1) {
+            let status = reserve_row_table(state, slot, Some(c.log_rows));
             if !status.is_ok() {
                 return status;
             }
@@ -604,7 +677,11 @@ pub fn run(state: &mut SceneState, frame: &mut FrameContext) {
     let mut overflows = 0;
     let log_rows = state.log_rows;
 
-    for (table, (store, rows)) in state.stores.iter_mut().zip(&mut state.rows).enumerate() {
+    for (slot, rows) in state.rows.iter_mut().enumerate() {
+        let id = ROW_TABLE_IDS[slot] as usize;
+        let store = &mut state.stores[id - 1];
+        // the drawables (slot 0) keep `prev_world`
+        let table = slot;
         // SAFETY (the slices below): the columns' row types are the layout's, each slice is the only one of its
         // column, and the host does not write inside a call into the core.
         let gens = unsafe { store.slice::<u16>(GEN) };
@@ -674,7 +751,7 @@ pub fn run(state: &mut SceneState, frame: &mut FrameContext) {
         rows.whole = whole;
         debug_assert_eq!(rows.log.count(), 0);
 
-        out.written[table + 1] = Written {
+        out.written[id] = Written {
             rows: rows.written.as_ptr(),
             masks: rows.masks.as_ptr(),
             count: rows.written.len() as u32,
@@ -732,12 +809,11 @@ pub fn capacity(state: &SceneState, table: u32) -> u32 {
         .map_or(0, Store::rows)
 }
 
-/// The row table `table` (1 to 5) and its `gen` column.
+/// The row table `table` (an id of [`ROW_TABLE_IDS`]) and its `gen` column.
 fn row_table(state: &mut SceneState, table: u32) -> Option<(&mut RowTable, &mut [u16])> {
-    let at = (table as usize).wrapping_sub(1);
-    let rows = state.rows.get_mut(at)?;
+    let rows = state.rows.get_mut(row_slot(table)?)?;
     // SAFETY: `gen` is a `u16` column, this is its only slice, and the host does not write inside a call.
-    let gens = unsafe { state.stores[at].slice::<u16>(GEN) };
+    let gens = unsafe { state.stores[table as usize - 1].slice::<u16>(GEN) };
     Some((rows, gens))
 }
 
@@ -790,7 +866,7 @@ pub fn free(state: &mut SceneState, table: u32, handle: u32) {
 /// whose generation is not its row's `gen`). The host's writer makes the check and skips the write; this is how the
 /// core counts it (`Diagnostics.stale_writes`, `api-and-models.md` section 3.2). Nothing for a table without handles.
 pub fn stale(state: &mut SceneState, table: u32, count: u32) {
-    if (1..=ROW_TABLES as u32).contains(&table) {
+    if row_slot(table).is_some() {
         state.stale_writes = state.stale_writes.saturating_add(count);
     }
 }
@@ -813,8 +889,8 @@ pub fn reserve_rows(state: &mut SceneState, table: u32, rows: u32) -> Status {
         Ok(moved) => state.grow_count += u32::from(moved),
         Err(status) => return status,
     }
-    if at < ROW_TABLES {
-        return reserve_row_table(state, at, None);
+    if let Some(slot) = row_slot(table) {
+        return reserve_row_table(state, slot, None);
     }
     Status::Ok
 }
@@ -827,8 +903,8 @@ pub fn reserve_rows(state: &mut SceneState, table: u32, rows: u32) -> Status {
 /// cannot tell which logs it grew, so the core reads no further than the host was told it may write, and a count
 /// above that number is an overflow (R40).
 pub fn log_ptr(state: &mut SceneState, table: u32) -> *mut u8 {
-    match state.rows.get((table as usize).wrapping_sub(1)) {
-        Some(rows) => rows.log.ptr(),
+    match row_slot(table) {
+        Some(slot) => state.rows[slot].log.ptr(),
         None => ptr::null_mut(),
     }
 }
