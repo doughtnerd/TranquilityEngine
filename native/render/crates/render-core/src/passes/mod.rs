@@ -108,6 +108,30 @@ pub fn execute_seam<D: Device>(
     cascades.seam(frame, geometry, device, seam, leave)
 }
 
+/// `execute_group(GROUP_DEPTH)` (class A2; layout revision 7, rulings R59 to R63): the depth group's pass rows (today
+/// the main light's cascade passes, kind 2) but those `leave` leaves, in row order, into one command buffer,
+/// submitted before this returns; `done` gets each row encoded. A chain the core can't encode is decided before
+/// anything is encoded and left to the host whole ([`cascades::Cascades::group`]). Returns the status and the rows
+/// `leave` left.
+pub fn execute_group<D: Device>(
+    state: &mut PassesState,
+    frame: &mut FrameContext,
+    device: &mut D,
+    leave: &[u32],
+    done: &mut [u32],
+) -> (Status, u32) {
+    let PassesState {
+        geometry,
+        source,
+        cascades,
+    } = state;
+    if cascades.service(frame, geometry, source, device).is_err() {
+        done.fill(0);
+        return (Status::Device, 0);
+    }
+    cascades.group(frame, geometry, device, leave, done)
+}
+
 /// `asset_declare` (class A1): declares a mesh or a texture from the descriptor at `desc`. Returns its handle, 0
 /// when refused. Not in the proof: a mesh is its row, and a texture is imported.
 pub fn asset_declare(_state: &mut PassesState, _kind: u32, _desc: *const u8) -> u32 {

@@ -46,7 +46,7 @@ use alloc::vec::Vec;
 
 use render_abi::tables::{
     batch_flags, cascade_flags, caster_key, gpu, material_flags, material_surface,
-    mesh_index_format, mesh_vertex_layout, pass_which, seam,
+    mesh_index_format, mesh_vertex_layout, pass_group, pass_which, seam,
 };
 use render_abi::{
     Batch, CascadeView, Error, Instance, Material, Mesh, Pass, PassRange, PassTime, PipelineDone,
@@ -56,11 +56,12 @@ use render_device::{
     buffer_usage, shader_stage, texture_usage, AddressMode, BindGroupDesc, BindGroupEntry,
     BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId, BindingResource,
     BindingType, BufferDesc, BufferId, CompareFunction, CullMode, DepthAttachment, DepthLoad,
-    DepthState, Device, DeviceError, DeviceResult, FilterMode, FrontFace, IndexFormat, PassCommand,
-    PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc,
-    SamplerId, ShaderDesc, ShaderId, TextureAspect, TextureDesc, TextureDimension, TextureFormat,
-    TextureId, TextureSampleType, TextureViewDesc, TextureViewDimension, TextureViewId,
-    TextureWrite, Topology, VertexAttribute, VertexBufferLayout, VertexFormat, VertexStep,
+    DepthState, Device, DeviceError, DeviceResult, EncoderId, FilterMode, FrontFace, IndexFormat,
+    PassCommand, PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerBinding,
+    SamplerDesc, SamplerId, ShaderDesc, ShaderId, TextureAspect, TextureDesc, TextureDimension,
+    TextureFormat, TextureId, TextureSampleType, TextureViewDesc, TextureViewDimension,
+    TextureViewId, TextureWrite, Topology, VertexAttribute, VertexBufferLayout, VertexFormat,
+    VertexStep,
 };
 
 use super::geometry::Geometry;
@@ -101,6 +102,10 @@ const PASS_NAME_BEFORE: u32 = constant("PASS_NAME_CASCADES_BEFORE");
 const PASS_NAME_AFTER: u32 = constant("PASS_NAME_CASCADES_AFTER");
 /// The pass table's id (`SceneOut::rows`).
 const TABLE_PASS: u32 = constant("TABLE_PASS");
+/// `Pass.group` of the depth group, `execute_group`'s only group (layout revision 7).
+const GROUP_DEPTH: u8 = pass_group::DEPTH;
+/// `Pass.load_mask`'s depth bit: 1 loads what the target holds, 0 clears it.
+const LOAD_DEPTH: u8 = 1;
 
 /// The bytes between two rows of a uniform buffer: WebGPU's `minUniformBufferOffsetAlignment`, which no device
 /// lowers.
@@ -133,13 +138,45 @@ const ERROR_SEVERITY_PASS: u8 = 1;
 const PIPELINE_READY: u32 = 0;
 const PIPELINE_FAILED: u32 = 1;
 
-/// One cascade pass row of the frame.
+/// One cascade pass row of the frame, or one pass row of the depth group the core cannot encode yet (a kind other
+/// than `cascade`: `supported` false).
 #[derive(Clone, Copy, Debug, Default)]
 struct PassPlan {
     view: u16,
     which: u8,
     first_range: u32,
     ranges: u32,
+    /// `Pass.group`: 0 for the proof's seams, `GROUP_DEPTH` for the group call.
+    group: u8,
+    /// The row's place among the group's rows, in row order: its bit in the masks block. 0 outside a group.
+    bit: u32,
+    /// `Pass.load_mask` bit 0 clear: the target is cleared before the row draws. Read for a group row only; a seam
+    /// row clears by its `which`, as the proof does.
+    clear: bool,
+    /// `Pass.key_hash`: the row's `PassTime.pass_name` in the group (rule 12 of layout revision 7).
+    key: u32,
+    /// `Pass.target_slot` and `target_layer`: what a group row of another kind draws into (its chain's key).
+    target: (u16, u16),
+    /// Whether the core can encode the row: a cascade pass. Rows of kinds 3 to 6 are tasks C7a's and C17's.
+    supported: bool,
+    /// The group call's verdict for the row, decided before anything is encoded ([`Verdict`]).
+    verdict: Verdict,
+    /// The index in the plan list of the first row of the row's chain.
+    chain: u32,
+}
+
+/// What the group call decided for a row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Verdict {
+    /// Not decided yet.
+    #[default]
+    Open,
+    /// The host left the row's chain (`leave`): neither cleared nor drawn.
+    Left,
+    /// Its chain is ready: encoded, and `done`.
+    Ready,
+    /// Its chain is not ready: not encoded; the host draws it whole.
+    NotReady,
 }
 
 /// Where a pipeline is.
@@ -231,6 +268,11 @@ struct Tables<'a> {
     pass_kind: &'a [u8],
     pass_which: &'a [u8],
     pass_view: &'a [u16],
+    pass_group: &'a [u8],
+    pass_load: &'a [u8],
+    pass_key: &'a [u32],
+    pass_target_slot: &'a [u16],
+    pass_target_layer: &'a [u16],
     view_layer: &'a [u8],
     view_flags: &'a [u16],
     view_slot: &'a [u16],
@@ -310,6 +352,11 @@ impl Rows {
                 pass_kind: &self.passes.column(Pass::kind)[..p],
                 pass_which: &self.passes.column(Pass::which)[..p],
                 pass_view: &self.passes.column(Pass::view)[..p],
+                pass_group: &self.passes.column(Pass::group)[..p],
+                pass_load: &self.passes.column(Pass::load_mask)[..p],
+                pass_key: &self.passes.column(Pass::key_hash)[..p],
+                pass_target_slot: &self.passes.column(Pass::target_slot)[..p],
+                pass_target_layer: &self.passes.column(Pass::target_layer)[..p],
                 view_layer: &self.views.column(CascadeView::layer)[..v],
                 view_flags: &self.views.column(CascadeView::flags)[..v],
                 view_slot: &self.views.column(CascadeView::texture_slot)[..v],
@@ -721,18 +768,39 @@ impl Cascades {
         let spans = frame.casters.spans();
         let (mut range_low, mut range_high) = (u32::MAX, 0u32);
         let (mut instance_low, mut instance_high) = (u32::MAX, 0u32);
-        for (pass, &span) in spans.iter().enumerate().take(t.pass_kind.len()) {
-            if t.pass_kind[pass] != PASS_CASCADE || self.plans.len() == self.plans.capacity() {
+        // The group's rows are numbered in row order, whatever their kind: a row's number is its bit in the masks block.
+        let mut group_rows = 0u32;
+        for pass in 0..t.pass_kind.len() {
+            let group = t.pass_group[pass];
+            let bit = group_rows;
+            if group == GROUP_DEPTH {
+                group_rows += 1;
+            }
+            let cascade = t.pass_kind[pass] == PASS_CASCADE;
+            if (!cascade && group != GROUP_DEPTH) || self.plans.len() == self.plans.capacity() {
                 continue;
             }
             // what the lists hold, whatever the span says
+            let span = spans.get(pass).copied().unwrap_or_default();
             let first_range = span.first_range.min(self.ranges_total);
-            let ranges = span.ranges.min(self.ranges_total - first_range);
+            let ranges = if cascade {
+                span.ranges.min(self.ranges_total - first_range)
+            } else {
+                0
+            };
             self.plans.push(PassPlan {
                 view: t.pass_view[pass],
                 which: t.pass_which[pass],
                 first_range,
                 ranges,
+                group,
+                bit: if group == GROUP_DEPTH { bit } else { 0 },
+                clear: t.pass_load[pass] & LOAD_DEPTH == 0,
+                key: t.pass_key[pass],
+                target: (t.pass_target_slot[pass], t.pass_target_layer[pass]),
+                supported: cascade,
+                verdict: Verdict::Open,
+                chain: 0,
             });
             if ranges != 0 {
                 range_low = range_low.min(first_range);
@@ -1421,15 +1489,15 @@ impl Cascades {
         Ok(Some(group))
     }
 
-    /// Whether everything every cascade pass of the frame draws with is there; when it is, the frame's uniforms
-    /// and instances are on the device.
+    /// Whether everything every cascade pass of the proof's seams (the rows in no group) draws with is there; when
+    /// it is, the frame's uniforms and instances are on the device.
     fn decide<D: Device>(
         &mut self,
         t: &Tables<'_>,
         geometry: &Geometry,
         device: &mut D,
     ) -> DeviceResult<bool> {
-        if self.plans.is_empty() {
+        if !self.plans.iter().any(|plan| plan.group == 0) {
             return Ok(true);
         }
         self.ensure_gpu(device)?;
@@ -1437,10 +1505,34 @@ impl Cascades {
         if self.instance_count > gpu.instance_rows {
             return Ok(false);
         }
-        let bases = (self.range_base, self.instance_base);
         let mut highest = 0usize;
         for at in 0..self.plans.len() {
             let plan = self.plans[at];
+            if plan.group != 0 {
+                continue;
+            }
+            if !self.plan_ready(t, geometry, device, &gpu, &plan)? {
+                return Ok(false);
+            }
+            highest = highest.max(plan.view as usize);
+        }
+        self.upload(t, device, &gpu, highest)
+    }
+
+    /// Whether everything one cascade pass draws with is there: its view, its layer's view, each draw's pipeline and
+    /// mesh, each cutout material's group. Writes the view's uniforms into the scratch row ([`Self::upload`] sends
+    /// them). Makes on the device only what the pass keeps (a layer's view, a material's group): nothing is encoded.
+    fn plan_ready<D: Device>(
+        &mut self,
+        t: &Tables<'_>,
+        geometry: &Geometry,
+        device: &mut D,
+        gpu: &Gpu,
+        plan: &PassPlan,
+    ) -> DeviceResult<bool> {
+        let bases = (self.range_base, self.instance_base);
+        let plan = *plan;
+        {
             let view = plan.view as usize;
             if view >= t.view_flags.len()
                 || view as u32 >= gpu.view_rows
@@ -1455,7 +1547,6 @@ impl Cascades {
             {
                 return Ok(false);
             }
-            highest = highest.max(view);
             let light = t.view_light[view];
             let flip = if t.view_flags[view] & cascade_flags::FLIP_Y != 0 {
                 -1.0
@@ -1538,7 +1629,18 @@ impl Cascades {
                 }
             }
         }
-        // Ready: this frame's numbers go to the device, once for both seams.
+        Ok(true)
+    }
+
+    /// Ready: this frame's numbers go to the device, the view uniforms of rows 0 to `highest` and the frame's cascade
+    /// instances, once for the frame's seams (or its group). False when the streams no longer hold the instances.
+    fn upload<D: Device>(
+        &mut self,
+        t: &Tables<'_>,
+        device: &mut D,
+        gpu: &Gpu,
+        highest: usize,
+    ) -> DeviceResult<bool> {
         let rows = (highest + 1) * UNIFORM_STRIDE as usize;
         device.buffer_write(gpu.view_buffer, 0, &self.uniforms[..rows])?;
         if self.instance_count != 0 {
@@ -1564,33 +1666,71 @@ impl Cascades {
         leave: u32,
     ) -> DeviceResult<()> {
         let gpu = self.gpu.ok_or(DeviceError::BadHandle)?;
-        let bases = (self.range_base, self.instance_base);
         let mut encoder = None;
         let mut result = Ok(());
         for at in 0..self.plans.len() {
             let plan = self.plans[at];
-            if (plan.which == pass_which::MOVING) == before {
+            if plan.group != 0 || (plan.which == pass_which::MOVING) == before {
+                // a group's row is the group call's
                 continue;
             }
             if !before && plan.ranges == 0 {
                 // nothing to draw over what the layer holds
                 continue;
             }
-            let view = plan.view as usize;
-            let layer = u32::from(t.view_layer[view]);
+            let layer = u32::from(t.view_layer[plan.view as usize]);
             if layer < u32::BITS && leave & (1 << layer) != 0 {
                 continue;
             }
+            let encoder = match encoder {
+                Some(encoder) => encoder,
+                None => match device.encoder_begin("cascades") {
+                    Ok(begun) => *encoder.insert(begun),
+                    Err(error) => {
+                        result = Err(error);
+                        break;
+                    }
+                },
+            };
+            result = self.draw_plan(t, geometry, device, &gpu, encoder, &plan, before);
+            if result.is_err() {
+                break;
+            }
+        }
+        // The encoder is closed whatever happened, so the device holds none of this seam's.
+        if let Some(encoder) = encoder {
+            let submitted = device.submit(encoder);
+            result = result.and(submitted);
+        }
+        result
+    }
+
+    /// Records one cascade pass into `encoder`: its layer cleared to the far depth first (`clear`) or loaded, then
+    /// its draws, in as many device passes as its commands take (the later ones load what the first drew).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_plan<D: Device>(
+        &mut self,
+        t: &Tables<'_>,
+        geometry: &Geometry,
+        device: &mut D,
+        gpu: &Gpu,
+        encoder: EncoderId,
+        plan: &PassPlan,
+        clear: bool,
+    ) -> DeviceResult<()> {
+        let gpu = *gpu;
+        let plan = *plan;
+        let bases = (self.range_base, self.instance_base);
+        let mut result = Ok(());
+        {
+            let view = plan.view as usize;
+            let layer = u32::from(t.view_layer[view]);
             let slot = u32::from(t.view_slot[view]);
             let Some(target) = self.layer_view(device, slot, layer)? else {
                 return Err(DeviceError::BadHandle);
             };
-            let encoder = match encoder {
-                Some(encoder) => encoder,
-                None => *encoder.insert(device.encoder_begin("cascades")?),
-            };
             let offsets = [view as u32 * UNIFORM_STRIDE];
-            let mut load = if before {
+            let mut load = if clear {
                 DepthLoad::Clear(1.0)
             } else {
                 DepthLoad::Load
@@ -1715,14 +1855,6 @@ impl Cascades {
                     &offsets,
                 );
             }
-            if result.is_err() {
-                break;
-            }
-        }
-        // The encoder is closed whatever happened, so the device holds none of this seam's.
-        if let Some(encoder) = encoder {
-            let submitted = device.submit(encoder);
-            result = result.and(submitted);
         }
         result
     }
@@ -1740,8 +1872,8 @@ impl Cascades {
         if which != seam::CASCADES_BEFORE && which != seam::CASCADES_AFTER {
             return Status::BadArgument;
         }
-        if self.plans.is_empty() {
-            // a frame without a cascade pass: nothing is asked of the core
+        if !self.plans.iter().any(|plan| plan.group == 0) {
+            // a frame without a cascade pass of the seams (none, or only the group's): nothing is asked of them
             return Status::Ok;
         }
         let started = frame.now_micros();
@@ -1778,5 +1910,207 @@ impl Cascades {
             frame: self.frame,
         });
         Status::Ok
+    }
+
+    /// The depth group's call (`execute_group(GROUP_DEPTH)`; layout revision 7, rulings R59 to R63): every pass row
+    /// of the group but those the host left, in row order, into one command buffer, submitted before this returns.
+    /// The pipelines have been moved along already ([`Self::service`]).
+    ///
+    /// `leave` and `done` are the masks block's halves: bit `i` is the group's `i`-th row. A row's **chain** is the
+    /// rows that draw into the same target (a cached layer's restore, stills, save and movers); every other row is
+    /// a chain of one. A leave bit on any row leaves its whole chain. Each chain is then ready or not as a whole,
+    /// decided before anything is encoded (R62): a chain with a row the core can't encode (kinds 3 to 6 until tasks
+    /// C7a and C17), or whose pipelines, meshes, layer views or material groups are not there yet, is not encoded,
+    /// and the host draws it whole. `done` gets the bit of every row encoded, and only those.
+    ///
+    /// Returns the status and how many rows were left by `leave`: `Ok` when every row not left was encoded,
+    /// [`Status::Partial`] when some chains were and some were not, [`Status::NotReady`] when rows were to be
+    /// encoded and none was, [`Status::Device`] when the device refused a call (then `done` is all clear).
+    pub fn group<D: Device>(
+        &mut self,
+        frame: &mut FrameContext,
+        geometry: &Geometry,
+        device: &mut D,
+        leave: &[u32],
+        done: &mut [u32],
+    ) -> (Status, u32) {
+        done.fill(0);
+        let started = frame.now_micros();
+        let Some(rows) = Rows::of(frame, self.ranges_total, self.instances_total) else {
+            // the scene's tables moved after the plan: nothing of it can be read
+            return (Status::NotReady, 0);
+        };
+        let t = rows.tables();
+        let bit_of = |words: &[u32], bit: u32| {
+            words
+                .get((bit / 32) as usize)
+                .is_some_and(|word| word & (1 << (bit % 32)) != 0)
+        };
+
+        // The chains: a row's chain is the first group row with the same target.
+        for at in 0..self.plans.len() {
+            let plan = self.plans[at];
+            if plan.group != GROUP_DEPTH {
+                continue;
+            }
+            let target = self.target_of(&t, &plan);
+            let mut chain = at as u32;
+            for before in 0..at {
+                let other = self.plans[before];
+                if other.group == GROUP_DEPTH && self.target_of(&t, &other) == target {
+                    chain = other.chain;
+                    break;
+                }
+            }
+            let plan = &mut self.plans[at];
+            plan.chain = chain;
+            plan.verdict = Verdict::Open;
+        }
+        // A leave bit leaves its chain.
+        let mut left = 0u32;
+        for at in 0..self.plans.len() {
+            let plan = self.plans[at];
+            if plan.group == GROUP_DEPTH && bit_of(leave, plan.bit) {
+                self.set_chain(plan.chain, Verdict::Left);
+            }
+        }
+        for plan in &self.plans {
+            if plan.group == GROUP_DEPTH && plan.verdict == Verdict::Left {
+                left += 1;
+            }
+        }
+        if !self
+            .plans
+            .iter()
+            .any(|plan| plan.group == GROUP_DEPTH && plan.verdict == Verdict::Open)
+        {
+            // nothing for the core: every row left, or none in the group
+            return (Status::Ok, left);
+        }
+
+        // Each chain ready or not, as a whole, before anything is encoded.
+        let gpu = match self
+            .ensure_gpu(device)
+            .and_then(|()| self.gpu.ok_or(DeviceError::BadHandle))
+        {
+            Ok(gpu) => gpu,
+            Err(_) => return (Status::Device, left),
+        };
+        let room = self.instance_count <= gpu.instance_rows;
+        let mut highest = 0usize;
+        for at in 0..self.plans.len() {
+            let plan = self.plans[at];
+            if plan.group != GROUP_DEPTH || plan.verdict != Verdict::Open {
+                continue;
+            }
+            let ready = room
+                && plan.supported
+                && match self.plan_ready(&t, geometry, device, &gpu, &plan) {
+                    Ok(ready) => ready,
+                    Err(_) => return (Status::Device, left),
+                };
+            if ready {
+                highest = highest.max(plan.view as usize);
+                if self.plans[at].verdict == Verdict::Open {
+                    self.plans[at].verdict = Verdict::Ready;
+                }
+            } else {
+                // the whole chain: rows before this one may have been marked ready
+                self.set_chain(plan.chain, Verdict::NotReady);
+            }
+        }
+        let (mut ready, mut not_ready) = (0u32, 0u32);
+        for plan in &self.plans {
+            if plan.group == GROUP_DEPTH {
+                match plan.verdict {
+                    Verdict::Ready => ready += 1,
+                    Verdict::NotReady => not_ready += 1,
+                    _ => {}
+                }
+            }
+        }
+        if ready == 0 {
+            return (Status::NotReady, left);
+        }
+        match self.upload(&t, device, &gpu, highest) {
+            Ok(true) => {}
+            Ok(false) => return (Status::NotReady, left),
+            Err(_) => return (Status::Device, left),
+        }
+
+        // Encoded: every ready row, in row order, one encoder, one submit.
+        let mut encoder = None;
+        let mut result = Ok(());
+        let mut last = started;
+        for at in 0..self.plans.len() {
+            let plan = self.plans[at];
+            if plan.group != GROUP_DEPTH || plan.verdict != Verdict::Ready {
+                continue;
+            }
+            if let Some(word) = done.get_mut((plan.bit / 32) as usize) {
+                *word |= 1 << (plan.bit % 32);
+            }
+            if plan.clear || plan.ranges != 0 {
+                // a row that loads and draws nothing leaves the target as it is: done with no device pass
+                let encoder = match encoder {
+                    Some(encoder) => encoder,
+                    None => match device.encoder_begin("depth group") {
+                        Ok(begun) => *encoder.insert(begun),
+                        Err(error) => {
+                            result = Err(error);
+                            break;
+                        }
+                    },
+                };
+                result = self.draw_plan(&t, geometry, device, &gpu, encoder, &plan, plan.clear);
+                if result.is_err() {
+                    break;
+                }
+            }
+            let now = frame.now_micros();
+            frame.results.push(&PassTime {
+                pass_name: plan.key,
+                micros: u32::try_from(now.saturating_sub(last)).unwrap_or(u32::MAX),
+                frame: self.frame,
+            });
+            last = now;
+        }
+        // The encoder is closed whatever happened, so the device holds none of this call's.
+        if let Some(encoder) = encoder {
+            let submitted = device.submit(encoder);
+            result = result.and(submitted);
+        }
+        if result.is_err() {
+            done.fill(0);
+            return (Status::Device, left);
+        }
+        let status = if not_ready == 0 {
+            Status::Ok
+        } else {
+            Status::Partial
+        };
+        (status, left)
+    }
+
+    /// What a group row draws into, its chain's key: the pass's `target_slot` and `target_layer` when the host wrote
+    /// them, else (a cascade pass) its view's map and layer.
+    fn target_of(&self, t: &Tables<'_>, plan: &PassPlan) -> (u16, u16) {
+        if plan.target.0 != 0 || !plan.supported {
+            return plan.target;
+        }
+        let view = plan.view as usize;
+        match (t.view_slot.get(view), t.view_layer.get(view)) {
+            (Some(&slot), Some(&layer)) => (slot, u16::from(layer)),
+            _ => plan.target,
+        }
+    }
+
+    /// Gives every group row of chain `chain` the verdict `verdict`.
+    fn set_chain(&mut self, chain: u32, verdict: Verdict) {
+        for plan in &mut self.plans {
+            if plan.group == GROUP_DEPTH && plan.chain == chain {
+                plan.verdict = verdict;
+            }
+        }
     }
 }
