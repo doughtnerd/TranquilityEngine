@@ -501,6 +501,12 @@ Four defects, two rule breaks and seven left-overs; it read the feature host and
 - **Found, not this build's:** `ui-css.spec.ts:552` (the rich text capture) fails about one run in three alone, on SM1's commit too (3 of 12; 7 of 12 at wave 2's end): the spaces between styled runs go missing ("You have42 coins"), so the layout wraps elsewhere. A defect in the UI's inline text layout, intermittent, older than this build. Put to the owner as its own task.
 - **Watch list at this exit:** `codefiles.spec.ts:32` (3,006 ms against a 2,000 ms limit under load; third milestone end in a row, so it is due a task); `graphics.spec.ts:41` (the Quality menu's preview read 1 for 0.75 once in three cache-off runs); `lod-fade.spec.ts:92`.
 
+### After the exit (2026-12-25)
+
+- **SM2 is on local `master`** (`7ddd39dab`, a fast-forward; nothing pushed).
+- **`codefiles.spec.ts:32` no longer times a wall clock** (`f3185dbe5`): it checks that opening a file fetches none of the code editor's chunks, which is what "loaded in the background" means. Listening from the page's open sees `monaco` and `editor.api` fetched; after the double-click, none (4 of 4 runs).
+- **Seam T10 launched** (one Opus lead, its own worktree, branch `stages/t10-rev7` from `4afd5b81d`; brief `2026-12-render-core-stages-t10.md`): layout revision 7 whole (§4.5's group call, the stages' inputs as frame flags and columns, what the page-side tasks listed), the stages reading it through `frame.rs` with LOD before occlusion, and the Rust half of T3's refresh. It commits the specification (`2026-12-render-core-stages-rev7.md`) before code. T4's refresh (the page host's files for B8, B10, B12 and `executeGroup`) follows its merge.
+
 ## Lessons
 
 - **A new export is a single-writer edit.** Every wasm export is listed in `render-abi/src/exports.rs`, and the built
