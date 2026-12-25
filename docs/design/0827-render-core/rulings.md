@@ -107,3 +107,21 @@ Checked by the coordinator before ruling: the engine is left-handed (ADR 0164; t
 7. wgpu fork: decided at the end of stage (c), as planned.
 8. Total: 128.1 person-weeks plus 21 reserve; about 136 with the worker build and pacing. Gates provisional.
 
+### The owner's answers to the 2026-12 revision (2026-12-24, [ADR 0832](../../decisions/0832-the-render-cores-stages-after-the-proof-are-c1-c2-d1-to-d4-then-the-worker-on-an-estimate-that-carries-the-proofs-overruns.md))
+
+"I agree with your recommendations", on the twelve merged decisions (M1 to M12 of
+[review-revision-architect.md](review-revision-architect.md), put on one page in
+[the owner's page](../../plans/2026-12-render-core-revision-decisions.md)):
+
+1. M11: the plan is held to the calibrated total, about 237 person-weeks (219 to 281) plus 28 reserve; raw days kept.
+2. M2: "no row slower" measures CPU, GPU where the card is the limit, and drawn resolution (option c).
+3. M3: the geometry pass in c2, with R60's ladder if the depth test fails.
+4. M9: the worker's machinery built beside (d), from c2.
+5. M1: the core's lists in (b) only on rows where measured faster.
+6. M4: no page-build pacing before the worker.
+7. M5: a copied message to the worker each frame; no shared-memory transport.
+8. M6: no editor worker.
+9. M7: Android keeps the page build until the worker is checked on a device.
+10. M8: no core-only game before d4.
+11. M10: `Graphics.deviceState` at (c), the worker's frame stats at (w), each with its own record first.
+12. M12: a frame with several cameras ends in one group in d1.

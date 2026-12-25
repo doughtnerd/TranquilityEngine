@@ -7,6 +7,11 @@
   [review](review-round2-engineer.md); the [Resolutions](#resolutions) table at the end maps each to a section
 - **Implements:** [ADR 0827](../../decisions/0827-stage-5-takes-path-b-a-rust-render-core-on-wgpu-webgpu-only-that-also-runs-on-a-native-gpu.md)
 
+**Accepted by the owner, 2026-12-24 ([ADR 0832](../../decisions/0832-the-render-cores-stages-after-the-proof-are-c1-c2-d1-to-d4-then-the-worker-on-an-estimate-that-carries-the-proofs-overruns.md)):** the twelve decisions of
+[the owner's page](../../plans/2026-12-render-core-revision-decisions.md), as recommended (M1 (a), M2 (c), M3 (a) with
+R60's ladder, M4 (a), M5 (a), M6 (a), M7 (a), M8 (a), M9 (b), M10 (b), M11 the calibrated total of R65 and R69, M12
+(a)). Where this document says a choice "is the owner's", that is the answer.
+
 **Revision 2026-12 (ADR 0831).** After the proof stage ([proof.md](proof.md)) the owner decided that passes move into
 the core in contiguous groups with as few hand-overs as possible, and that the worker build and its pacing come
 forward ([ADR 0831](../../decisions/0831-the-render-core-goes-ahead-after-its-proof-with-passes-moved-in-groups-and-the-worker-brought-forward.md)).

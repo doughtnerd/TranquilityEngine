@@ -1,7 +1,8 @@
 # 0831. The render core goes ahead after its proof, with passes moved in groups and the worker brought forward
 
 - **Status:** Accepted (owner, 2026-12-24: "I agree with your recommendations", on the seven decisions of the proof
-  report)
+  report); amended by 0832 (the worker lands after Babylon leaves the game frame, its machinery built beside stage (d);
+  a hand-over gate counts pairs)
 - **Date:** 2026-12-24
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

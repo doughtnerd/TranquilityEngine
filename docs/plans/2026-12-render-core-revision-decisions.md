@@ -7,6 +7,9 @@ Two authors revised and cross-reviewed it; the coordinator ruled where they disa
 [rulings.md](../design/0827-render-core/rulings.md)) and checked the result. Every figure below that is not marked
 measured is an estimate.
 
+**Decided, 2026-12-24:** "I agree with your recommendations", on all twelve. Recorded in
+[ADR 0832](../decisions/0832-the-render-cores-stages-after-the-proof-are-c1-c2-d1-to-d4-then-the-worker-on-an-estimate-that-carries-the-proofs-overruns.md).
+
 ## What the revision says
 
 | Step | What moves to the new core | Night City renderer CPU, High / Low (ms) |

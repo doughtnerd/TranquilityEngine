@@ -1,6 +1,6 @@
 # 0828. ADR 0827's technical design is accepted, and frame pacing is part of the render core
 
-- **Status:** Accepted (owner, 2026-12-23); amended by 0831 (the worker build is decided and comes forward; the pacing gate has numbers)
+- **Status:** Accepted (owner, 2026-12-23); amended by 0831 (the worker build is decided and comes forward; the pacing gate has numbers) and by 0832 (the task table's stages; the total and the reserve)
 - **Date:** 2026-12-23
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (amends 0827: it answers that record's open owner questions)
