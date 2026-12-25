@@ -640,7 +640,7 @@ export class BabylonMeshes implements BabylonFeature {
     this.perView = !!visibilityService(world);
     this.syncs++;
     this.batches.setPassMode(this.perView);
-    if (Graphics.renderCore.extraction ? !this.perView : this.dropListless !== null) this.listless();
+    if ((Graphics.renderCore.extraction && !this.perView) !== (this.dropListless !== null)) this.listless();
     if (!this.perView) {
       this.stats = null;
       this.occlusion = null;
