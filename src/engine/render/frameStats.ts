@@ -41,6 +41,16 @@ export interface FrameStats {
    * (`Graphics.renderCore`, ADR 0829) built them. 0 on a frame that built none.
    */
   readonly drawListsMs: number;
+  /**
+   * A developer stat (ms; ADR 0831): the CPU time, on the renderer's thread, of the render core's seams in the frame,
+   * summed over them. With `Graphics.renderCore.cascades` (ADR 0829) on, the core draws shadow casters at points in the
+   * middle of the frame (a seam: one before the sun's cascaded shadow pass, one after it); a seam's time runs from its
+   * decision whether the core draws (which batches the core holds) through ending the renderer's open GPU work, the
+   * core's encoding and submit of its passes, to handing the frame back to the shadow pass. Building the core's lists for
+   * those passes is not in it (that is in `drawListsMs`). Counted inside `passesMs`, not beside it. 0 in a frame in
+   * which no seam ran (the core's seams decided against, or the switch off).
+   */
+  readonly coreSeamMs: number;
   /** Shader programs created during the frame, and pipelines made in a draw that waited for them (each stalls the frame). */
   readonly shadersMade: number;
   readonly pipelinesMade: number;
@@ -109,6 +119,7 @@ export function createFrameStats(): MutableFrameStats {
     passesMs: 0,
     submitMs: 0,
     drawListsMs: 0,
+    coreSeamMs: 0,
     shadersMade: 0,
     pipelinesMade: 0,
     drawCalls: 0,

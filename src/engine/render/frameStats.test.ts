@@ -23,6 +23,7 @@ describe("Graphics.frameStats", () => {
       passesMs: 0,
       submitMs: 0,
       drawListsMs: 0,
+      coreSeamMs: 0,
       shadersMade: 0,
       pipelinesMade: 0,
       drawCalls: 0,
