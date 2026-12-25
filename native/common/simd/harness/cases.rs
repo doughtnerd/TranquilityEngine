@@ -1,4 +1,5 @@
-//! The backend-equality harness's cases, shared by `tests/*.rs` (host: `sse::F4` against `scalar::F4`) and
+//! The backend-equality harness's cases, shared by `tests/*.rs` (host: `sse::F4` on x86_64 and `neon::F4` on aarch64,
+//! each against `scalar::F4`) and
 //! `wasm-check/` (wasm: `wasm::F4` against `scalar::F4`), both of which include this file with `#[path]`. It is not
 //! part of the `myco-simd` crate. Core only (no heap), so the wasm module needs no allocator.
 //!
@@ -158,6 +159,8 @@ impl_vec4!(myco_simd::scalar::F4);
 impl_vec4!(myco_simd::sse::F4);
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 impl_vec4!(myco_simd::wasm::F4);
+#[cfg(target_arch = "aarch64")]
+impl_vec4!(myco_simd::neon::F4);
 
 /// How a case's two zeros may be paired (`min` and `max` exclude opposite-sign zero pairs; so do the horizontals).
 #[derive(Clone, Copy, PartialEq)]
@@ -594,7 +597,44 @@ const KNOWN: &[(&str, [f32; 4], [f32; 4], [f32; 4], Out)] = &[
     ("from_f64_pair", [2.0, 3.0, 9.0, 9.0], [0.5, -1.0, 9.0, 9.0], Z4, fb([1.0, -3.0, 0.0, 0.0])),
     ("from_f64_pair", [1e30, -1e30, 0.0, 0.0], [1e30, 1e30, 0.0, 0.0], Z4, fb([INF, NINF, 0.0, 0.0])),
     ("from_f64_pair", [1e-30, 1.0, 0.0, 0.0], [1e-30, 1.0, 0.0, 0.0], Z4, fb([0.0, 1.0, 0.0, 0.0])),
+    // Edge rows (task C14, for the NEON backend and every other): denormals are kept, never flushed to zero; ties
+    // round to even; a NaN that is only copied or masked keeps its payload; NaN and infinity in the masks.
+    // (1 + 2^-12)^2 = 1 + 2^-11 + 2^-24, a tie that rounds down to even; one ulp more in `b` rounds up; 2^-127 is
+    // a denormal f32 (no flush to zero in the conversion); lane 3 is +0.0 whatever the inputs.
+    ("from_f64_pair", [fbits(0x3F80_0800), fbits(0x3F80_0800), 9.0, 9.0], [fbits(0x3F80_0800), fbits(0x3F80_0801), 9.0, 9.0],
+        Z4, fb([fbits(0x3F80_1000), fbits(0x3F80_1002), 0.0, 0.0])),
+    ("from_f64_pair", [f32::MIN_POSITIVE, -f32::MIN_POSITIVE, 0.0, 0.0], [0.5, 0.5, 0.0, 0.0], Z4,
+        fb([fbits(0x0040_0000), fbits(0x8040_0000), 0.0, 0.0])),
+    // The smallest denormal doubled; -tiny + tiny is +0.0; overflow to infinity; -0.0 + 0.0 is +0.0.
+    ("add", [fbits(1), fbits(0x8000_0001), f32::MAX, -0.0], [fbits(1), fbits(1), f32::MAX, 0.0], Z4,
+        fb([fbits(2), 0.0, INF, 0.0])),
+    // A denormal result, its negative, half the smallest denormal (a tie: to even, which is +0.0), overflow.
+    ("mul", [f32::MIN_POSITIVE, -f32::MIN_POSITIVE, fbits(1), f32::MAX], [0.5, 0.5, 0.5, -2.0], Z4,
+        fb([fbits(0x0040_0000), fbits(0x8040_0000), 0.0, NINF])),
+    // Denormals compare as numbers (with flush to zero, the first two lanes would be false).
+    ("lt", [fbits(1), fbits(0x8000_0001), 0.0, NAN], [fbits(2), 0.0, fbits(1), NAN], Z4, fb([T, T, T, 0.0])),
+    ("ge", [fbits(2), 0.0, -0.0, NINF], [fbits(1), fbits(0x8000_0001), 0.0, NINF], Z4, fb([T, T, T, T])),
+    // NaN payloads survive abs and neg (a negative quiet NaN with a payload, a signalling NaN), and so do denormals.
+    ("abs", [fbits(0xFFC0_0001), fbits(0x7F80_0001), fbits(0x8000_0001), -1e-40], Z4, Z4,
+        fb([fbits(0x7FC0_0001), fbits(0x7F80_0001), fbits(1), 1e-40])),
+    ("neg", [fbits(0xFFC0_0001), fbits(0x7F80_0001), fbits(1), 0.0], Z4, Z4,
+        fb([fbits(0x7FC0_0001), fbits(0xFF80_0001), fbits(0x8000_0001), -0.0])),
+    // A selected or copied NaN keeps its bits.
+    ("select", [T, 0.0, T, 0.0], [fbits(0x7F80_0001), 1.0, fbits(0xFFC0_0001), 2.0], [3.0, fbits(0x7FC0_1234), 4.0, 5.0],
+        fb([fbits(0x7F80_0001), fbits(0x7FC0_1234), fbits(0xFFC0_0001), 5.0])),
+    ("movehl", [fbits(0x7F80_0001), 2.0, -0.0, 4.0], [5.0, 6.0, fbits(0xFFC0_0001), fbits(1)], Z4,
+        fb([fbits(0xFFC0_0001), fbits(1), -0.0, 4.0])),
+    // Sign bits of a negative NaN, a positive NaN, -0.0 and -inf.
+    ("bitmask", [fbits(0xFFC0_0001), NAN, -0.0, NINF], Z4, Z4, [0b1101, 0, 0, 0]),
+    // The horizontals with infinities and denormals.
+    ("hmin", [INF, fbits(0x8000_0001), 0.0, fbits(1)], Z4, Z4, [0x8000_0001, 0, 0, 0]),
+    ("hmax", [NINF, fbits(1), fbits(0x8000_0001), -f32::MAX], Z4, Z4, [1, 0, 0, 0]),
 ];
+
+/// An `f32` from its bits (for the edge rows of [`KNOWN`]).
+const fn fbits(b: u32) -> f32 {
+    f32::from_bits(b)
+}
 
 /// Where a hand-computed answer disagreed.
 #[derive(Clone, Copy)]
