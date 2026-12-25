@@ -4,7 +4,9 @@
 import { ASSET_READY, COUNTERS, DEVICE_LOST, DEVICE_RESTORED, FRAME_DONE, PASS_TIME, PIPELINE_DONE, READBACK, RING_HEADER, WIRE_HEADER } from "../render/core/abi";
 import type { CoreMemory } from "../render/core/CoreMemory";
 import type { PlanCounts } from "../render/core/Results";
-import { resultStride } from "../render/core/ResultsRing";
+
+/** A record's size by its opcode, from the generated layout (the rig lays records out itself, as the core does). */
+const STRIDES = new Map<number, number>([PASS_TIME, PIPELINE_DONE, FRAME_DONE, COUNTERS, READBACK, ASSET_READY, DEVICE_LOST, DEVICE_RESTORED].map((r) => [r.opcode, r.stride]));
 
 const RING = 1024;
 const RING_DATA = 32;
@@ -68,7 +70,7 @@ export function rig(capacity = 512) {
     consume(n: number): void {
       for (let i = 0; i < n; i++) {
         if (capacity - tail < 4 || data.getUint16(base + tail, true) === 0) tail = 0;
-        tail += resultStride(data.getUint16(base + tail, true));
+        tail += STRIDES.get(data.getUint16(base + tail, true)) ?? 0;
         if (tail >= capacity) tail = 0;
       }
       header();

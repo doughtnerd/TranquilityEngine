@@ -103,15 +103,67 @@ export type MutableFrameStats = { -readonly [K in keyof FrameStats]: FrameStats[
 /** Per stats object: whether its `gpuMs` (or `passMs`) and its `lightEnergy` were read since the renderer last asked. */
 const gpuReads = new WeakMap<FrameStats, { read: boolean; energyRead: boolean }>();
 
+/** What an observed member keeps, on the stats object under a symbol (not enumerable): its numbers are in a typed array, which stores without boxing. */
+interface Observed {
+  readonly state: { read: boolean; energyRead: boolean };
+  readonly numbers: Float64Array; // gpuMs, lightEnergy
+  passMs: PassMs | null;
+}
+const OBSERVED = Symbol("observed");
+type WithObserved = { readonly [OBSERVED]: Observed };
+
+// One accessor pair per member for every stats object (a pair made for each object is a function V8 does not inline into
+// the renderer's stores, and each of its calls boxes the number it is given).
+const GPU_MS: PropertyDescriptor = {
+  enumerable: true,
+  configurable: true,
+  get(this: WithObserved): number {
+    const o = this[OBSERVED];
+    o.state.read = true;
+    return o.numbers[0]!;
+  },
+  set(this: WithObserved, ms: number) {
+    this[OBSERVED].numbers[0] = ms;
+  },
+};
+const PASS_MS: PropertyDescriptor = {
+  enumerable: true,
+  configurable: true,
+  get(this: WithObserved): PassMs | null {
+    const o = this[OBSERVED];
+    o.state.read = true; // the passes are timed with the GPU: reading them is reading `gpuMs`
+    return o.passMs;
+  },
+  set(this: WithObserved, v: PassMs | null) {
+    this[OBSERVED].passMs = v;
+  },
+};
+const LIGHT_ENERGY: PropertyDescriptor = {
+  enumerable: true,
+  configurable: true,
+  get(this: WithObserved): number {
+    const o = this[OBSERVED];
+    o.state.energyRead = true;
+    return o.numbers[1]!;
+  },
+  set(this: WithObserved, v: number) {
+    this[OBSERVED].numbers[1] = v;
+  },
+};
+
 /**
  * A fresh stats object. Its `gpuMs` notes each read, so the renderer times the GPU only while someone reads it (timing
  * every pass costs a read-back per pass): the first read after a quiet spell gives NaN, then the time a few frames on.
  */
 export function createFrameStats(): MutableFrameStats {
-  const stats: MutableFrameStats = {
+  // The object stays in V8's fast mode, so a number stored into it is written in place and allocates nothing (a
+  // dictionary-mode object boxes every number it is given, `writeFrameStats`' stores included). Three things keep it
+  // so: the three observed members are *added* by `defineProperty` after the plain ones (defining an accessor over a
+  // member the literal already has, or putting one in the literal, makes the object a dictionary), so their keys come
+  // last; one accessor pair serves every object (a pair made for each object is not inlined into the renderer's
+  // stores, and each call boxes its number); and their numbers live in a typed array, not in a closure variable.
+  const stats = {
     cpuMs: 0,
-    gpuMs: Number.NaN,
-    passMs: null,
     frameMs: 0,
     syncMs: 0,
     syncParts: "",
@@ -136,44 +188,14 @@ export function createFrameStats(): MutableFrameStats {
     sampledLights: 0,
     lightGridIndices: 0,
     lightPagesRequested: 0,
-    lightEnergy: 0,
     lightReferenceFrames: 0,
     lightCountersLate: 0,
-  };
+  } as unknown as MutableFrameStats;
   const state = { read: false, energyRead: false };
-  let gpuMs = Number.NaN;
-  Object.defineProperty(stats, "gpuMs", {
-    enumerable: true,
-    get: () => {
-      state.read = true;
-      return gpuMs;
-    },
-    set: (ms: number) => {
-      gpuMs = ms;
-    },
-  });
-  let passMs: PassMs | null = null;
-  Object.defineProperty(stats, "passMs", {
-    enumerable: true,
-    get: () => {
-      state.read = true; // the passes are timed with the GPU: reading them is reading `gpuMs`
-      return passMs;
-    },
-    set: (v: PassMs | null) => {
-      passMs = v;
-    },
-  });
-  let lightEnergy = 0;
-  Object.defineProperty(stats, "lightEnergy", {
-    enumerable: true,
-    get: () => {
-      state.energyRead = true;
-      return lightEnergy;
-    },
-    set: (v: number) => {
-      lightEnergy = v;
-    },
-  });
+  Object.defineProperty(stats, OBSERVED, { value: { state, numbers: new Float64Array([Number.NaN, 0]), passMs: null } satisfies Observed });
+  Object.defineProperty(stats, "gpuMs", GPU_MS);
+  Object.defineProperty(stats, "passMs", PASS_MS);
+  Object.defineProperty(stats, "lightEnergy", LIGHT_ENERGY);
   gpuReads.set(stats, state);
   return stats;
 }

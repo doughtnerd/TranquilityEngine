@@ -5,8 +5,7 @@
  *
  * **The results ring** is the feeds' to read ({@link Results.read}, raw; {@link Results.readDecoded}, the four records of
  * layout revision 6 decoded); several feeds may read the same records, since they are acknowledged only at the next
- * frame's start ({@link Results.acknowledge}). `ResultsRing.ts` walks all eight kinds (`rings.ts` does not know the four
- * of revision 6). **The error ring** is read to its head after every call that can put an error in it
+ * frame's start ({@link Results.acknowledge}). `rings.ts` walks all eight kinds. **The error ring** is read to its head after every call that can put an error in it
  * ({@link Results.readErrors}), and each kind of error (its code) is warned of once. **`Diagnostics`** is read on demand
  * into one object filled again by every call ({@link Results.diagnostics}): every field of the record.
  *
@@ -29,7 +28,7 @@
  * | `backend` | the page's: the device it holds |
  * | `gpuMs` | `FrameDone.gpuMicros` of the newest `FrameDone` in the ring, ms (late) |
  * | `passMs` | `PassTime.passName`, `.micros` of the ring's records, summed by name, ms; set with `gpuMs`, as `passMs` is null where `gpuMs` is NaN. The names are the two the layout gives (`PASS_NAME_CASCADES_*`: `core / cascadesBefore`, `core / cascadesAfter`) and `core / pass <id>` for any other id |
- * | `drawListsMs` | `PlanSummary.stageUs` of `Lists`, `Streams` and `Casters` (the plan's batching, sorting, instance streams and caster rows), ms |
+ * | `drawListsMs` | `PlanSummary.stageUs` of `Lists`, `Streams` and `Casters` (the plan's batching, sorting, instance streams and caster rows), ms. `BabylonRenderer.writeFrameStats` puts the page's own figure back after this call (ADR 0830: the page's clock around the whole core frame, `coreMs`, which contains these stages: adding both would count them twice) |
  * | `drawCalls`, `triangles` | `PlanSummary.drawCalls`, `.triangles` |
  * | `pipelinesMade` | the count of `PipelineDone` records with `status` `STATUS_OK` in the ring this frame |
  * | `clusterInstances`, `clusters`, `clusterTriangles` | `Counters` of kind `COUNTERS_KIND_CLUSTERS`, lanes 0 to 2 (late; `counterLanes.ts`) |
@@ -47,7 +46,6 @@ import type { CoreMemory } from "./CoreMemory";
 import { FrameStatsWriter } from "./FrameStatsWriter";
 import { ResultDecoder, type ResultSink } from "./ResultRecords";
 import { readRing, type RingVisitor } from "./rings";
-import { walkResults } from "./ResultsRing";
 
 /** The core's `Diagnostics` record. One object, filled again by every `diagnostics`. */
 export interface CoreDiagnostics {
@@ -123,7 +121,7 @@ export class Results {
   read(visit: RingVisitor): number {
     const ring = this.memory.call.results_ptr() >>> 0;
     this.memory.sync();
-    return walkResults(this.memory.data, ring, visit);
+    return readRing(this.memory.data, ring, visit);
   }
 
   /**
@@ -147,7 +145,7 @@ export class Results {
     const memory = this.memory;
     const results = memory.call.results_ptr() >>> 0;
     memory.sync();
-    const read = walkResults(memory.data, results, null);
+    const read = readRing(memory.data, results, null);
     if (read) memory.call.results_ack(read);
   }
 

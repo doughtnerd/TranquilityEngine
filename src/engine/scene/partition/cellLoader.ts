@@ -16,6 +16,7 @@ import type { AssetResidency } from "./assetResidency";
 import type { BufferPool } from "./bufferPool";
 import type { CellLoader, CellLoadSink } from "./service";
 import type { CellKey, PartitionManifest } from "./types";
+import type { World } from "../../core/World";
 
 /** A row section as u32 and f32 views over the cell's buffer. */
 export interface CellRows {
@@ -56,6 +57,11 @@ export interface CellLoaderOptions {
   readonly pool: BufferPool;
   /** Asset references per cell; none: cells don't wait for their assets. */
   readonly residency?: AssetResidency | null;
+  /**
+   * The World the cells are for (ADR 0827, task B15): a cell's draw rows are told to its renderer
+   * (`RenderSurface.reserveObjects`) as the cell loads, before activation makes their drawables. None: nothing is told.
+   */
+  readonly world?: World;
 }
 
 /** Opens the archive in the worker (its head and TOC) and resolves with the loader. */
@@ -96,6 +102,7 @@ export class StreamedCellLoader implements CellLoader {
   private readonly pool: BufferPool;
   private readonly residency: AssetResidency | null;
   private readonly manifest: PartitionManifest;
+  private readonly world: World | null;
 
   constructor(
     options: CellLoaderOptions,
@@ -106,6 +113,7 @@ export class StreamedCellLoader implements CellLoader {
     this.pool = options.pool;
     this.residency = options.residency ?? null;
     this.manifest = options.manifest;
+    this.world = options.world ?? null;
     keys.forEach((k, i) => this.rawLength.set(k, rawLengths[i]!));
     this.port.onmessage = (event) => this.receive(event.data);
   }
@@ -190,6 +198,8 @@ export class StreamedCellLoader implements CellLoader {
         colliders: rowsOf(bytes, m.header, "colliders", COLLIDER_ROW.BYTES),
       };
       load.bytesDone = true;
+      const draws = load.cell.draws;
+      if (draws && draws.rows > 0) this.world?.render?.reserveObjects?.({ drawables: draws.rows }); // before activation makes them
       this.settle(load);
     } else this.fail(load, m.type === "failed" ? m.reason : "cancelled");
   }

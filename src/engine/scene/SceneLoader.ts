@@ -534,9 +534,42 @@ export function applyTransform(node: GameObject, data: Record<string, unknown>):
   if (data.scale !== undefined) t.scale = data.scale as number[];
 }
 
+const MESH_RENDERER_ID = "engine.MeshRenderer";
+
+/**
+ * How many of `file`'s own nodes carry a MeshRenderer: the drawable rows the render core is asked to reserve before the
+ * file's nodes are made (`RenderSurface.reserveObjects`, ADR 0827). The nodes of a prefab the file instances are not
+ * counted (their file is read when they are made): the core's next `frame_begin` reserves for what the writers then hold.
+ * One pass over the file's flat node list; allocates nothing.
+ */
+function meshRendererNodes(file: SceneFile): number {
+  const nodes = file.nodes;
+  let count = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const components = nodes[i]!.components;
+    if (components === undefined) continue;
+    for (let c = 0; c < components.length; c++) {
+      if (resolveComponentId(components[c]!.type) === MESH_RENDERER_ID) {
+        count++;
+        break;
+      }
+    }
+  }
+  return count;
+}
+
+/** Tells the World's renderer, if it takes the word, how many drawables `file` is about to make. */
+function reserveFor(world: World, file: SceneFile): void {
+  const render = world.render;
+  if (render?.reserveObjects === undefined) return;
+  const drawables = meshRendererNodes(file);
+  if (drawables > 0) render.reserveObjects({ drawables });
+}
+
 /** @internal Instantiate every node of `file` under `parent`, then run awake/onEnable in tree order. */
 export function instantiateFile(world: World, file: SceneFile, parent: GameObject, path: string, hooks?: InstantiateHooks): GameObject[] {
   world._assertOwns(parent, `${path}: parent`);
+  reserveFor(world, file); // before the first node is made
   return world._batch(() => {
     const job = new Instantiation(world, hooks);
     try {
@@ -566,6 +599,7 @@ function instantiatePrefab(world: World, path: string, options: InstantiateOptio
   world._assertOwns(options.parent, `${path}: parent`);
   const file = loadSceneFile(path);
   const parent = options.parent ?? world._defaultParent();
+  reserveFor(world, file); // before the first node is made
   return world._batch(() => {
     const job = new Instantiation(world);
     try {

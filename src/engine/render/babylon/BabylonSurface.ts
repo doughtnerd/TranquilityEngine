@@ -214,6 +214,10 @@ export class BabylonSurface implements RenderSurface {
     return this.renderer?.settingsReadiness(world, deadlineAt) ?? null; // not started: its first frames are made in the tier
   }
 
+  reserveObjects(counts: { drawables?: number; meshes?: number; submeshes?: number; materials?: number }): void {
+    this.renderer?.reserveObjects(counts); // not started: no core host yet, and its first frame's capacities say what is held
+  }
+
   _setVariantReport(on: boolean): void {
     this.variantReport = on;
     this.renderer?.setVariantReport(on);

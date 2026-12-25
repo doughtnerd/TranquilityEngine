@@ -254,6 +254,13 @@ export interface RenderSurface {
    * change). Absent: the surface never has.
    */
   settingsReadiness?(world: World, deadlineAt: number): Promise<void> | null;
+  /**
+   * A loader's word, before it makes objects, of how many it is about to make (ADR 0827; task B15): the render core,
+   * where one runs, reserves that many rows in its tables at once, so the frame that creates them is not refused for
+   * lack of room. `drawables` for mesh renderers and the like, `meshes` and `submeshes` for a parsed model's, `materials`
+   * for its materials. A count left out is none. A surface without a render core ignores it (and loads nothing for it).
+   */
+  reserveObjects?(counts: { drawables?: number; meshes?: number; submeshes?: number; materials?: number }): void;
   /** @internal Editor play mode: log shader variants compiled after loading, naming their prefab (ADR 0080). */
   _setVariantReport?(on: boolean): void;
   /** The renderer's state now, as engine facts (tests, play mode's Stats). */
