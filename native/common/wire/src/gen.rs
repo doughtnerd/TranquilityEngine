@@ -8,9 +8,12 @@
 //! TypeScript, with the offsets Rust computes at capacity 1,000 so a test can compare the two.
 //!
 //! The output is deterministic: declaration order, no timestamps or paths, LF line endings. The C header of
-//! `api-and-models.md` section 4.1 (`render.h`) is not generated yet.
+//! `api-and-models.md` section 4.1 (`render.h`) is [`c`]'s, from the same descriptors; nothing here calls it, so
+//! [`outputs`] is the TypeScript file alone.
 //!
 //! `anim-wire`'s own generator is untouched; its output stays byte-identical.
+
+pub mod c;
 
 use std::fmt::Write as _;
 use std::fs;
