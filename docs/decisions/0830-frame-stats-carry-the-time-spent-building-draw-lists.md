@@ -1,6 +1,6 @@
 # 0830. Frame stats carry the time spent building draw lists
 
-- **Status:** Accepted (owner, 2026-12-23)
+- **Status:** Accepted (owner, 2026-12-23); amended by 0831 (a second stat beside it, `coreSeamMs`)
 - **Date:** 2026-12-23
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
