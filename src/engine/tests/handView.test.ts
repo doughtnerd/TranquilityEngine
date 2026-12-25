@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 interface FakeSurface {
   readonly id: number;
-  readonly canvas: { style: { display: string } };
+  readonly surface: { style: { display: string } };
   drew: string[];
   disposed: boolean;
 }
@@ -17,7 +17,8 @@ vi.mock("../render/babylon/BabylonSurface", async (importOriginal) => {
   const original = await importOriginal<typeof import("../render/babylon/BabylonSurface")>();
   class FakeBabylonSurface {
     readonly id = surfaces.length;
-    readonly canvas = { style: { display: "block" } };
+    /** The surface's handle: a page canvas as far as the engine asks (a style, and an event target). */
+    readonly surface = { style: { display: "block" }, addEventListener(): void {}, removeEventListener(): void {} };
     drew: string[] = [];
     disposed = false;
     constructor() {
@@ -81,7 +82,7 @@ describe("Engine._handView", () => {
     });
     expect(surfaces).toHaveLength(2);
     const matchSurface = surfaces[1];
-    expect(menuSurface.canvas.style.display).toBe("none"); // kept, hidden: the Match surface takes its place
+    expect(menuSurface.surface.style.display).toBe("none"); // kept, hidden: the Match surface takes its place
     expect(menuSurface.disposed).toBe(false);
     engine.step(1 / 60);
     expect(menuSurface.drew).toEqual(["Menu"]);
@@ -98,7 +99,7 @@ describe("Engine._handView", () => {
       Match: { main: false, input: false },
     });
     expect(matchSurface.disposed).toBe(true);
-    expect(menuSurface.canvas.style.display).toBe("block");
+    expect(menuSurface.surface.style.display).toBe("block");
     engine.step(1 / 60);
     expect(menuSurface.drew).toEqual(["Menu", "Menu"]);
     expect(matchSurface.drew).toEqual(["Match"]);
@@ -130,7 +131,7 @@ describe("Engine._handView", () => {
 // drawn each frame, and `_handView` later shows that same surface.
 describe("Engine._prepareView", () => {
   type Canvas = { style: Record<string, string>; tabIndex?: number };
-  const canvasOf = (s: FakeSurface) => s.canvas as unknown as Canvas;
+  const canvasOf = (s: FakeSurface) => s.surface as unknown as Canvas;
   const views = (engine: EngineInstance) => Object.fromEntries(engine._viewStates().map((s) => [s.name, s]));
 
   it("gives a World a hidden surface in the container that it draws to each frame, held or playing, and _handView shows it", async () => {

@@ -68,6 +68,8 @@ describe("Graphics.frameStats.coreSeamMs (ADR 0831)", () => {
     let ranges = { count: 0, columns: { pass: [0], batch: [0], first: [0], count: [0] } };
     const host = {
       sent: { ranges: 4096, instances: 4096 },
+      memory: { log: () => new Uint32Array(1), logRows: 16 }, // no material row written
+      textureSlot: () => 1, // the cascade map's import slot
       table: () => table,
       importSeamTexture: () => STATUS_OK,
       executeSeam: () => STATUS_OK,
