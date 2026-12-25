@@ -20,7 +20,6 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
@@ -31,7 +30,7 @@ import type { ModelImpostor } from "../../scene/lod/types";
 import { IMPOSTOR_SHADING } from "../impostorShading";
 import { pbr } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections } from "./pbrInjection";
+import type { SlotCode, SlotContribution } from "../feature/slots";
 
 const COLOR = "mycoImpostorColor";
 const NORMAL = "mycoImpostorNormal";
@@ -193,30 +192,24 @@ function fragmentBegin(language: "wgsl" | "glsl"): string {
   return lines.join("\n");
 }
 
-/** The plugin's code in one language. */
-export function impostorCode(shaderType: string, language: ShaderLanguage): { [point: string]: string } | null {
-  const lang = language === ShaderLanguage.WGSL ? "wgsl" : "glsl";
-  const g = GLUE[lang];
-  if (shaderType === "vertex") {
-    return {
-      CUSTOM_VERTEX_DEFINITIONS: VARYINGS.map(g.varying).join("\n"),
-      CUSTOM_VERTEX_UPDATE_WORLDPOS: vertexCode(lang),
-    };
-  }
-  return {
-    CUSTOM_FRAGMENT_DEFINITIONS: [
-      ...VARYINGS.map(g.varying),
-      g.sampler(COLOR),
-      g.sampler(NORMAL),
-      g.global("v3", "mycoImpAlbedo"),
-      g.global("v3", "mycoImpNormalW"),
-      IMPOSTOR_SHADING.text(lang),
-    ].join("\n"),
-    CUSTOM_FRAGMENT_MAIN_BEGIN: fragmentBegin(lang),
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: "#ifdef MYCO_IMPOSTOR\nsurfaceAlbedo = mycoImpAlbedo;\n#endif",
-    ...pbrInjections(lang, "fragment", { albedoBlock: "#ifdef MYCO_IMPOSTOR\nnormalW = mycoImpNormalW;\n#endif" }),
-  };
+/** The vertex shader's varyings. */
+const vertexDefinitions = (language: "wgsl" | "glsl"): string => VARYINGS.map(GLUE[language].varying).join("\n");
+
+/** The fragment shader's varyings, atlases, globals and the impostor's maths. */
+function fragmentDefinitions(language: "wgsl" | "glsl"): string {
+  const g = GLUE[language];
+  return [...VARYINGS.map(g.varying), g.sampler(COLOR), g.sampler(NORMAL), g.global("v3", "mycoImpAlbedo"), g.global("v3", "mycoImpNormalW"), IMPOSTOR_SHADING.text(language)].join("\n");
 }
+
+/** The plugin's code as slots (ADR 0827 §6.2). */
+const IMPOSTOR_SLOTS: readonly SlotCode[] = [
+  { slot: "vertex.definitions", wgsl: vertexDefinitions("wgsl"), glsl: vertexDefinitions("glsl") },
+  { slot: "vertex.world", wgsl: vertexCode("wgsl"), glsl: vertexCode("glsl") },
+  { slot: "fragment.definitions", wgsl: fragmentDefinitions("wgsl"), glsl: fragmentDefinitions("glsl") },
+  { slot: "fragment.begin", wgsl: fragmentBegin("wgsl"), glsl: fragmentBegin("glsl") },
+  { slot: "fragment.alpha", wgsl: "#ifdef MYCO_IMPOSTOR\nsurfaceAlbedo = mycoImpAlbedo;\n#endif" },
+  { slot: "albedoBlock", wgsl: "#ifdef MYCO_IMPOSTOR\nnormalW = mycoImpNormalW;\n#endif" },
+];
 
 /** @internal The impostor's plugin on its material (see the file comment). */
 export class MycoImpostorPlugin extends MycoMaterialPlugin {
@@ -241,21 +234,6 @@ export class MycoImpostorPlugin extends MycoMaterialPlugin {
   }
   override prepareDefines(defines: MaterialDefines): void {
     defines.MYCO_IMPOSTOR = true;
-  }
-  override getSamplers(samplers: string[]): void {
-    samplers.push(COLOR, NORMAL);
-  }
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; vertex: string; fragment: string } {
-    return {
-      ubo: [
-        { name: "mycoImpostorA", size: 4, type: "vec4" },
-        { name: "mycoImpostorB", size: 4, type: "vec4" },
-        // The dither's index, new each frame: a value of the view, not of the material (`viewValues.ts`).
-        { name: "mycoImpostorTick", size: 4, type: "vec4" },
-      ],
-      vertex: "",
-      fragment: "",
-    };
   }
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine): void {
     const i = this.impostor;
@@ -284,8 +262,21 @@ export class MycoImpostorPlugin extends MycoMaterialPlugin {
   override hasTexture(texture: BaseTexture): boolean {
     return texture === this.color || texture === this.normal;
   }
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    return impostorCode(shaderType, shaderLanguage ?? ShaderLanguage.GLSL);
+  override slotContribution(): SlotContribution {
+    return {
+      owner: this.name,
+      uniforms: [
+        { name: "mycoImpostorA", type: "vec4f" },
+        { name: "mycoImpostorB", type: "vec4f" },
+        // The dither's index, new each frame: a value of the view, not of the material (`viewValues.ts`).
+        { name: "mycoImpostorTick", type: "vec4f" },
+      ],
+      textures: [
+        { name: COLOR, dim: "2d" },
+        { name: NORMAL, dim: "2d" },
+      ],
+      slots: IMPOSTOR_SLOTS,
+    };
   }
 }
 

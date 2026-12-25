@@ -48,7 +48,8 @@ import { HASHED_ALPHA } from "../hashedAlpha";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { hairPlugin } from "./hairMaterial";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
-import { pbrInjections, type PbrLanguage } from "./pbrInjection";
+import type { PbrLanguage } from "./pbrInjection";
+import type { SlotCode, SlotContribution } from "../feature/slots";
 
 /** The plugin's name on a material. */
 export const CUTOUT_PLUGIN = "MycoCutout";
@@ -138,21 +139,22 @@ const beforeFragColor = (language: PbrLanguage, when: string): string => {
 /** How a material's alpha is tested: Babylon's alpha test (`ALPHATEST`), or a clip in the material's own code (a graph's). */
 export type CutoutTest = "babylon" | "clip";
 
-/** The plugin's code in one language, for Babylon's `getCustomCode`. */
-export function cutoutFragmentCode(language: PbrLanguage, test: CutoutTest = "babylon"): { [point: string]: string } {
+/** The plugin's code as slots (ADR 0827 §6.2), where the material tests alpha as `test` says. */
+function cutoutSlots(test: CutoutTest): SlotCode[] {
+  const definitions: SlotCode = { slot: "fragment.definitions", wgsl: DEFINITIONS.text("wgsl"), glsl: DEFINITIONS.text("glsl") };
   if (test === "clip") {
-    return {
-      CUSTOM_FRAGMENT_DEFINITIONS: DEFINITIONS.text(language),
-      CUSTOM_FRAGMENT_MAIN_BEGIN: hashCode(language),
-      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: beforeFragColor(language, "defined(MYCO_CUTOUT_A2C)"),
-    };
+    return [
+      definitions,
+      { slot: "fragment.begin", wgsl: hashCode("wgsl"), glsl: hashCode("glsl") },
+      { slot: "fragment.beforeOutput", wgsl: beforeFragColor("wgsl", "defined(MYCO_CUTOUT_A2C)"), glsl: beforeFragColor("glsl", "defined(MYCO_CUTOUT_A2C)") },
+    ];
   }
-  return {
-    CUSTOM_FRAGMENT_DEFINITIONS: DEFINITIONS.text(language),
-    CUSTOM_FRAGMENT_MAIN_BEGIN: mainBegin(language),
-    CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: beforeFragColor(language, "defined(ALPHATEST) && defined(MYCO_CUTOUT_A2C)"),
-    ...pbrInjections(language, "fragment", { alphaTestCutoff: "mycoCutoutTest(alpha)" }),
-  };
+  return [
+    definitions,
+    { slot: "fragment.begin", wgsl: mainBegin("wgsl"), glsl: mainBegin("glsl") },
+    { slot: "fragment.beforeOutput", wgsl: beforeFragColor("wgsl", "defined(ALPHATEST) && defined(MYCO_CUTOUT_A2C)"), glsl: beforeFragColor("glsl", "defined(ALPHATEST) && defined(MYCO_CUTOUT_A2C)") },
+    { slot: "alphaTestCutoff", wgsl: "mycoCutoutTest(alpha)" },
+  ];
 }
 
 /**
@@ -239,10 +241,6 @@ export class MycoCutoutPlugin extends MycoMaterialPlugin {
     defines.MYCO_CUTOUT_CLIP = this.where === "clip";
   }
 
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return { ubo: [{ name: "mycoCutoutParams", size: 4, type: "vec4" }], fragment: "" };
-  }
-
   /** Whether this draw covers by alpha: compiled for it, and drawing into a multisampled target. */
   private covers(engine: AbstractEngine): boolean {
     return this.compiled === "coverage" && ((engine as unknown as CoverageEngine).currentSampleCount ?? 1) > 1;
@@ -280,13 +278,19 @@ export class MycoCutoutPlugin extends MycoMaterialPlugin {
     if (this.covers(engine)) this.cover(engine);
   }
 
+  override slotContribution(): SlotContribution {
+    return { owner: this.name, uniforms: [{ name: "mycoCutoutParams", type: "vec4f" }], slots: cutoutSlots(this.where) };
+  }
+
+  /**
+   * The contribution's code, but none while the material is hair. Hair tests alpha with its own threshold at the same
+   * point (ADR 0691 §3). The points stay named (empty), because Babylon collects a material's points only when a plugin is
+   * added: a material that stops being hair gets the code again in the program it compiles next. A contribution has no
+   * form for a point that is named and has no code.
+   */
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const code = cutoutFragmentCode(shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl", this.where);
-    // Hair tests alpha with its own threshold at the same point (ADR 0691 §3): while the material is hair, no code. The
-    // points stay named (empty), because Babylon collects a material's points only when a plugin is added: a material
-    // that stops being hair gets the code again in the program it compiles next.
-    if (this.hair()) for (const point of Object.keys(code)) code[point] = "";
+    const code = super.getCustomCode(shaderType, shaderLanguage);
+    if (code && this.hair()) for (const point of Object.keys(code)) code[point] = "";
     return code;
   }
 

@@ -48,6 +48,7 @@ import { shaderSource } from "../shaderSource/shaderSource";
 import { Graphics } from "../Graphics";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections, type PbrLanguage } from "./pbrInjection";
+import type { SlotCode, SlotContribution } from "../feature/slots";
 import { surfaceOf } from "../surfaceRules";
 import { stampSurface } from "./queues";
 
@@ -221,20 +222,19 @@ function environment(language: PbrLanguage): string {
   ].join("\n");
 }
 
-/** The plugin's code in one language, for Babylon's `getCustomCode`. */
-export function hairFragmentCode(language: PbrLanguage): { [point: string]: string } {
-  return {
-    CUSTOM_FRAGMENT_DEFINITIONS: definitions(language),
-    CUSTOM_FRAGMENT_MAIN_BEGIN: mainBegin(language),
-    CUSTOM_FRAGMENT_BEFORE_LIGHTS: beforeLights(language),
-    ...pbrInjections(language, "fragment", {
-      alphaTestCutoff: "mycoHairCut",
-      directDiffuse: DIRECT_DIFFUSE,
-      directSpecular: DIRECT_SPECULAR,
-      finalDiffuse: environment(language),
-    }),
-  };
-}
+/**
+ * The plugin's code as slots (ADR 0827 §6.2), but for the environment's specular, which `environment` builds and
+ * `MycoHairPlugin.getCustomCode` adds: it samples the environment's cube along each lobe's own tilted normal, which the
+ * lighting slots' context (`slots.ts`) has no term for (it gives the one radiance Babylon sampled along the surface's).
+ */
+const HAIR_SLOTS: readonly SlotCode[] = [
+  { slot: "fragment.definitions", wgsl: definitions("wgsl"), glsl: definitions("glsl") },
+  { slot: "fragment.begin", wgsl: mainBegin("wgsl"), glsl: mainBegin("glsl") },
+  { slot: "fragment.beforeLights", wgsl: beforeLights("wgsl"), glsl: beforeLights("glsl") },
+  { slot: "alphaTestCutoff", wgsl: "mycoHairCut" },
+  { slot: "directDiffuse", wgsl: DIRECT_DIFFUSE, reads: ["color", "atten", "view_dir", "dir", "diffuse"] },
+  { slot: "directSpecular", wgsl: DIRECT_SPECULAR, reads: ["color", "atten", "view_dir", "dir", "albedo", "specular"] },
+];
 
 // --- The scene's hair: visibility and the depth prepass ------------------------------------------------------------
 
@@ -396,23 +396,6 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
     defines.MYCO_HAIR_FLOW = this.on && !!this.flow;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(FLOW_SAMPLER);
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return {
-      ubo: [
-        { name: "mycoHairLobes", size: 4, type: "vec4" },
-        { name: "mycoHairParams", size: 4, type: "vec4" },
-        { name: "mycoHairRim", size: 4, type: "vec4" },
-        // The hashed test's salt, new each frame: a value of the view, not of the material (`viewValues.ts`).
-        { name: "mycoHairTick", size: 4, type: "vec4" },
-      ],
-      fragment: "",
-    };
-  }
-
   /**
    * Every draw: records that hair drew, and does the depth prepass's part (ADR 0691 §3). A draw in the prepass marks its
    * submesh with the prepass's run; in the render pass that follows, a submesh so marked draws without writing depth
@@ -495,13 +478,34 @@ export class MycoHairPlugin extends MycoMaterialPlugin {
     super.dispose(forceDisposeTextures);
   }
 
+  override slotContribution(): SlotContribution {
+    return {
+      owner: this.name,
+      uniforms: [
+        { name: "mycoHairLobes", type: "vec4f" },
+        { name: "mycoHairParams", type: "vec4f" },
+        { name: "mycoHairRim", type: "vec4f" },
+        // The hashed test's salt, new each frame: a value of the view, not of the material (`viewValues.ts`).
+        { name: "mycoHairTick", type: "vec4f" },
+      ],
+      textures: [{ name: FLOW_SAMPLER, dim: "2d" }],
+      slots: HAIR_SLOTS,
+    };
+  }
+
+  /**
+   * The contribution's code and the environment's specular (`HAIR_SLOTS`). A material that stopped being hair: no code, so
+   * its alpha test is the cut-out plugin's again (ADR 0760 §2; the two would replace the same comparison). The points
+   * stay named (empty): Babylon collects them only when a plugin is added, and a contribution has no form for a point
+   * that is named and has no code.
+   */
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const code = hairFragmentCode(shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl");
-    // A material that stopped being hair: no code, so its alpha test is the cut-out plugin's again (ADR 0760 §2; the two
-    // would replace the same comparison). The points stay named (empty): Babylon collects them only when a plugin is added.
-    if (!this.on) for (const point of Object.keys(code)) code[point] = "";
-    return code;
+    const code = super.getCustomCode(shaderType, shaderLanguage);
+    if (shaderType !== "fragment") return code;
+    const language = shaderLanguage === ShaderLanguage.WGSL ? "wgsl" : "glsl";
+    const all = { ...code, ...pbrInjections(language, "fragment", { finalDiffuse: environment(language) }) };
+    if (!this.on) for (const point of Object.keys(all)) all[point] = "";
+    return all;
   }
 
   /** A clone's plugin (Babylon's `_clonePlugins`) takes the values and shares the flow map. */
