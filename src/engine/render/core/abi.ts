@@ -8,6 +8,15 @@ import { ABI_VERSION } from "./abi.generated";
 
 export * from "./abi.generated";
 
+/**
+ * Words in each half of the group call's masks block (`seam_masks_ptr`, layout revision 7;
+ * `docs/plans/2026-12-render-core-stages-rev7.md` section 2) for a frame whose `Capacities.passes` is `passes`: one bit
+ * a pass row, `leave` in words `0..W` and `done` in words `W..2W`.
+ */
+export function seamMaskWords(passes: number): number {
+  return Math.ceil(passes / 32);
+}
+
 /** What the core's `abi_version()` returned, as the unsigned number the generated constant is (a raw wasm export is a signed `i32`). */
 function unsigned(version: number): number {
   return version >>> 0;

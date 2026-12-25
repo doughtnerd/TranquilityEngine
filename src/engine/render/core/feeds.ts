@@ -69,3 +69,18 @@ export interface CasterFeed extends CoreFeed {
 export interface CascadeFeed extends CoreFeed {
   readonly part: "cascades";
 }
+
+/**
+ * The depth group (layout revision 7; `api-and-models.md` section 4.5, "What changes for the host", revision 7; tasks
+ * C2, C7a, C17): `render/babylon/coreDepthGroup.ts`, which replaces the cascades' two seams. In `write` it writes the
+ * pass rows of kinds 2 to 6 (`group` `GROUP_DEPTH`) and the shadow view rows of the local lights, with the matrices of
+ * Babylon's generators this frame; then, at the one task placed before the first shadow task, {@link execute} fills
+ * `leave` by chain, calls `CoreHost.executeGroup(GROUP_DEPTH, leave)` through `runSeam`, reads `done`, and tells
+ * Babylon's shadow tasks which passes are theirs to draw whole after the group. It runs under the cascades' switch
+ * until a switch of its own is added (`flags.ts`).
+ */
+export interface DepthGroupFeed extends CoreFeed {
+  readonly part: "cascades";
+  /** The frame-graph task before the first shadow task, after `apply`: the group call and what it leaves to Babylon. */
+  execute(host: CoreHost): void;
+}
