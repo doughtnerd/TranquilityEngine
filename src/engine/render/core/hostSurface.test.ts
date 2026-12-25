@@ -1,7 +1,7 @@
 // The host's surface for the stages' tasks (seam T4 and its refresh before wave 4, T4r). Every method wave 4 filled is
 // built now (B8, B10, B12), so no "unbuilt" case is left; the calls a frame already makes into those parts change nothing.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BATCH, CAPACITIES, DRAWABLE, EXPORT_CLASS, FRAME_SETTINGS } from "./abi";
+import { BATCH, CAPACITIES, DRAWABLE, EXPORT_CLASS, FRAME_FLAGS, FRAME_SETTINGS } from "./abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 import { renderCoreSwitches } from "./flags";
 import { HANDLE_INDEX_MASK } from "./MeshWriter";
@@ -145,6 +145,39 @@ describe("the host's surface for the stages' tasks", () => {
         "core_dispose()",
       ]
     `);
+  });
+
+  it("a stage a feed asks for is set in the next frame's flags, while extraction is on, for that one frame (T13)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const stages = FRAME_FLAGS.LOD_SELECT | FRAME_FLAGS.OCCLUSION | FRAME_FLAGS.LIGHTS | FRAME_FLAGS.LOCAL_CASTERS;
+    // a feed asks in its prepare, as the host's frame runs it
+    let ask = 0;
+    const host = await CoreHost.create([{ part: null, prepare: (h) => h.requestStages(ask), write() {}, apply() {}, detach() {} }]);
+    made.push(host);
+    const flags: number[] = [];
+    const frameBegin = host.memory.call.frame_begin;
+    vi.spyOn(host.memory.call, "frame_begin").mockImplementation((at: number, settingsAt: number) => {
+      flags.push(host.memory.data.getUint32(settingsAt + FRAME_SETTINGS.fields.flags.offset, true));
+      return frameBegin(at, settingsAt);
+    });
+    const frame = (n: number): void => void host.frame({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0] });
+    // extraction off: asked or not, no stage bit
+    ask = FRAME_FLAGS.LIGHTS;
+    frame(1);
+    renderCoreSwitches.extraction = true;
+    // on: what was asked, and only the stages' bits (a switch's or full_resync's bit is not a feed's to set)
+    ask = FRAME_FLAGS.LIGHTS | FRAME_FLAGS.LOCAL_CASTERS | FRAME_FLAGS.FULL_RESYNC | FRAME_FLAGS.CASCADES | 0x8000_0000;
+    frame(2);
+    // asked for one frame: nothing asked, nothing set
+    ask = 0;
+    frame(3);
+    // two requests in one frame add up
+    host.requestStages(FRAME_FLAGS.OCCLUSION);
+    ask = FRAME_FLAGS.LOD_SELECT;
+    frame(4);
+    expect(flags.map((f) => f & ~FRAME_FLAGS.EXTRACTION)).toEqual([0, FRAME_FLAGS.LIGHTS | FRAME_FLAGS.LOCAL_CASTERS, 0, FRAME_FLAGS.LOD_SELECT | FRAME_FLAGS.OCCLUSION]);
+    expect(flags.map((f) => f & FRAME_FLAGS.EXTRACTION)).toEqual([0, FRAME_FLAGS.EXTRACTION, FRAME_FLAGS.EXTRACTION, FRAME_FLAGS.EXTRACTION]);
+    expect(flags.every((f) => (f & ~stages & ~FRAME_FLAGS.EXTRACTION) === 0)).toBe(true);
   });
 
   it("runs frames as before: the import slots' release and high-water mark do nothing until built", async () => {
