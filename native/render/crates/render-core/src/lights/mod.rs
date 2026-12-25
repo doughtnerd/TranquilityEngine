@@ -23,6 +23,10 @@ use render_abi::{Capacities, Status};
 use crate::published::Published;
 use crate::FrameContext;
 
+pub mod fog;
+
+pub use fog::{fog_values, FogValues};
+
 /// The stage's scratch. Empty until B9, which keeps here the columns [`LightsOut`] names.
 #[derive(Debug, Default)]
 pub struct LightsState {}
