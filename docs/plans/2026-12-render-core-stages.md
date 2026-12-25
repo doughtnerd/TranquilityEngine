@@ -337,8 +337,8 @@ Wave 1 measures, and the log records:
   gives `lightmaps/runtime/index.ts` to A5 and `water/editor/shorelineBake.ts` to A7 (half a day together, est.), and
   A10's guard allows the three audio files until E6. A10's acceptance in the source reads "no Babylon import in
   `src/plugins/**`"; the table should say "but audio, which is E6".
-- **G2, record 0833** (`Graphics.deviceState`, ADR 0832 item 9) must be accepted before C13 in wave 5. It is written
-  and Proposed. It drops the design's "event": the engine has no event system (ADR 0017).
+- **G2, record 0833** (`Graphics.deviceState`, ADR 0832 item 9) must be accepted before C13 in wave 5. **Accepted by
+  the owner on 2026-12-25.** It drops the design's "event": the engine has no event system (ADR 0017).
 - **G4, the plugin guard and tests.** The design's guard is "no `@babylonjs` or `render/babylon` import under
   `src/plugins/**`", which counts tests. Each of A4 to A8 moves its plugins' tests with them; A10 takes
   `src/plugins/renderPlugins.test.ts`; audio's tests wait for E6 with its sources.
@@ -363,7 +363,7 @@ Wave 1 measures, and the log records:
   freezes.
 - **O-3** (before SM2's exit): which aarch64 machine or CI job can run C14's tests. Without one, C14 is built and its
   equality check stays open.
-- **O-4** (before wave 5): record 0833's acceptance.
+- **O-4** (before wave 5): record 0833's acceptance. **Done 2026-12-25.**
 
 ## 13. The independent review, and what was done
 

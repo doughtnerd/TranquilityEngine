@@ -1,6 +1,6 @@
 # 0833. `Graphics.deviceState` tells a game when the graphics device is lost or gone for good, as a field it reads
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-25; not built: task C13)
 - **Date:** 2026-12-25
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

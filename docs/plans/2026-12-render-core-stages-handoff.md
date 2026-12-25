@@ -42,8 +42,8 @@ the exports rule). The steps below were wave 1's and are done:
 3. After the merge: seams T3 and T4 (the module stubs with the stage outputs; the handle pools and results reader
    moved out of `CoreHost.ts`, then its signatures), the smoke spec's first case (T7), the pilot's measures (plan
    §11), then wave 2.
-4. Record 0833 (`Graphics.deviceState`, a field and no event) is written and **Proposed**: it needs the owner's
-   acceptance before C13 in wave 5.
+4. Record 0833 (`Graphics.deviceState`, a field and no event) was **accepted by the owner on 2026-12-25**. Nothing of
+   it is built; the owner asked whether it is needed now, and it is not: build C13 beside the loss recovery (C22).
 
 ## Settled: do not reopen
 
