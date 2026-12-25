@@ -693,10 +693,12 @@ fn the_frame_tables_travel_whole() {
         cascade_count: 1,
         ..FrameSettings::default()
     };
-    // the rows each of tables 6 to 9 holds this frame: the view inputs are a block of `vis_slots` rows a view
-    let rows = [2 * 32, 2, 3, 1];
+    // the rows each of tables 6 to 9 and 20 holds this frame: the view inputs are a block of `vis_slots` rows a
+    // view, and the views' parameters a row a view (layout revision 7)
+    let frame_tables = [6, 7, 8, 9, 20u32];
+    let rows = [2 * 32, 2, 3, 1, 2];
     let bytes = page_frame(&mut page, &frame_settings, |host| {
-        for (table, rows) in (6..=9u32).zip(rows) {
+        for (table, rows) in frame_tables.into_iter().zip(rows) {
             let desc = &FAMILY.tables[table as usize - 1];
             for (column, c) in desc.columns.iter().enumerate() {
                 if !ts_writes(table, column) || c.name == "dirty" {
@@ -720,7 +722,8 @@ fn the_frame_tables_travel_whole() {
             (6, 64, whole),
             (7, 2, whole),
             (8, 3, whole),
-            (9, 1, whole)
+            (9, 1, whole),
+            (20, 2, whole)
         ]
     );
 
@@ -733,7 +736,7 @@ fn the_frame_tables_travel_whole() {
         Status::Ok
     );
     assert!(packet::apply(&mut worker, &bytes));
-    for table in 6..=9u32 {
+    for table in frame_tables {
         for column in 0..FAMILY.tables[table as usize - 1].columns.len() {
             if ts_writes(table, column) {
                 assert!(
@@ -743,6 +746,131 @@ fn the_frame_tables_travel_whole() {
                 );
             }
         }
+    }
+}
+
+/// Random bytes in every column TypeScript writes of rows `0..rows` of the list or table `table`, without the dirty
+/// byte or the log.
+fn fill_rows(host: &mut Host, table: u32, rows: usize) {
+    let desc = &FAMILY.tables[table as usize - 1];
+    for (column, c) in desc.columns.iter().enumerate() {
+        if !ts_writes(table, column) || c.name == "dirty" {
+            continue;
+        }
+        for row in 0..rows {
+            let bytes: Vec<u8> = (0..c.stride()).map(|_| host.random.next() as u8).collect();
+            put(&mut host.core, table, column, row, &bytes);
+        }
+    }
+}
+
+#[test]
+fn revision_7s_tables_travel_the_lod_groups_as_rows_and_the_overlay_and_view_parameters_by_their_counts(
+) {
+    const OVERLAY_VERTEX: u32 = 17;
+    const OVERLAY_RANGE: u32 = 18;
+    const LOD_GROUP: u32 = 19;
+    const VIEW_PARAMS: u32 = 20;
+    let caps = Capacities {
+        overlay_vertices: 16,
+        overlay_ranges: 8,
+        lod_groups: 8,
+        ..capacities()
+    };
+    let frame_settings = |number: u32, vertices: u32, ranges: u32| FrameSettings {
+        frame: number,
+        view_count: 2,
+        overlay_vertex_count: vertices,
+        overlay_range_count: ranges,
+        ..FrameSettings::default()
+    };
+    let mut page = Host::new(5);
+    let mut worker = core();
+    let mut groups = Vec::new();
+
+    for (number, vertices, ranges) in [(1u32, 5u32, 3u32), (2, 2, 0)] {
+        let settings = frame_settings(number, vertices, ranges);
+        assert_eq!(
+            frame::frame_begin(&mut page.core, &caps, &settings),
+            Status::Ok
+        );
+        // three groups the first frame; one of them written again, one freed the second
+        if number == 1 {
+            for _ in 0..3 {
+                let handle = scene::try_alloc(&mut page.core.scene, LOD_GROUP);
+                assert_ne!(handle, 0);
+                let Host { core, random, .. } = &mut page;
+                write_groups(core, random, LOD_GROUP, row(handle), 1);
+                groups.push(handle);
+            }
+        } else {
+            let Host { core, random, .. } = &mut page;
+            write_groups(core, random, LOD_GROUP, row(groups[1]), 1);
+            scene::free(&mut page.core.scene, LOD_GROUP, groups[2]);
+        }
+        fill_rows(&mut page, OVERLAY_VERTEX, vertices as usize);
+        fill_rows(&mut page, OVERLAY_RANGE, ranges as usize);
+        fill_rows(&mut page, VIEW_PARAMS, 2);
+        let mut bytes = vec![0u8; 1 << 16];
+        let length = packet::pack(&mut page.core, &mut bytes) as usize;
+        assert_ne!(length, 0);
+        bytes.truncate(length);
+
+        // the sections: the groups as rows, the three lists whole at the frame's counts
+        let all = sections(&bytes);
+        let of = |table: u32| -> Vec<(u32, u32)> {
+            all.iter()
+                .filter(|s| s.table == table)
+                .map(|s| (s.rows, s.flags))
+                .collect()
+        };
+        let whole = section_flags::WHOLE;
+        if number == 1 {
+            assert_eq!(of(LOD_GROUP), [(3, 0)]);
+            assert_eq!(of(OVERLAY_RANGE), [(3, whole)]);
+        } else {
+            // the free (a zero mask), then the write
+            assert_eq!(of(LOD_GROUP), [(1, 0), (1, 0)]);
+            assert_eq!(of(OVERLAY_RANGE), []);
+        }
+        assert_eq!(of(OVERLAY_VERTEX), [(vertices, whole)]);
+        assert_eq!(of(VIEW_PARAMS), [(2, whole)]);
+
+        // the worker's tables are the page's
+        assert!(worker_frame(&mut worker, &bytes), "frame {number}");
+        for table in [OVERLAY_VERTEX, OVERLAY_RANGE, VIEW_PARAMS] {
+            let desc = &FAMILY.tables[table as usize - 1];
+            let rows = match table {
+                OVERLAY_VERTEX => vertices,
+                OVERLAY_RANGE => ranges,
+                _ => 2,
+            } as usize;
+            for (column, c) in desc.columns.iter().enumerate() {
+                if ts_writes(table, column) {
+                    let length = rows * c.stride() as usize;
+                    assert!(
+                        column_bytes(&mut worker, table, column)[..length]
+                            == column_bytes(&mut page.core, table, column)[..length],
+                        "frame {number}: table {table} column {}",
+                        c.name
+                    );
+                }
+            }
+        }
+        for column in 1..FAMILY.tables[LOD_GROUP as usize - 1].columns.len() {
+            if column == 1 || ts_writes(LOD_GROUP, column) {
+                assert!(
+                    column_bytes(&mut worker, LOD_GROUP, column)
+                        == column_bytes(&mut page.core, LOD_GROUP, column),
+                    "frame {number}: table 19 column {column}"
+                );
+            }
+        }
+        assert_eq!(
+            read_rows(&worker, LOD_GROUP),
+            read_rows(&page.core, LOD_GROUP),
+            "frame {number}: table 19's written and freed rows"
+        );
     }
 }
 

@@ -18,7 +18,8 @@
 //! - `PacketHeader`, a wire record.
 //! - The frame section: a `PacketSection` with `table = 0`, flagged `WHOLE`, then the page's `Capacities` and
 //!   `FrameSettings` records ([`CAPACITIES_AT`], [`SETTINGS_AT`]).
-//! - For each row table (1 to 5, then 14 to 16: the scene's `ROW_TABLE_IDS`, in that order), sections of written rows: the `PacketSection`, `row_index: u32[rows]`,
+//! - For each row table (1 to 5, then 14 to 16 and the LOD groups' 19: the scene's `ROW_TABLE_IDS`, in that order),
+//!   sections of written rows: the `PacketSection`, `row_index: u32[rows]`,
 //!   `dirty: u8[rows]` padded to 4, then for each column of `column_mask`, in declaration order, `rows` values padded
 //!   to 4. The rows of one section share one dirty mask, so a table has a section for each mask written, and a
 //!   section's columns are exactly the columns of its mask's groups. `gen` (column 1) is in every such section: the
@@ -27,14 +28,12 @@
 //!   every row below the page's high-water mark, no indices, the columns `dirty` (every group for a live row, 0 for
 //!   any other), `gen`, and every column TypeScript writes. The page holds no row at or above that mark, so the
 //!   worker frees any it holds live there.
-//! - The view inputs and the view, pass and cascade rows (tables 6 to 9): one `WHOLE` section each, the frame's rows
-//!   of every column TypeScript writes.
-//! - **The overlay's two lists (tables 17 and 18) are not packed** (task B17's decision): layout revision 6 gives the
-//!   core no count of the rows the editor filled, so a packet could only carry them at their whole capacity every
-//!   frame, and a worker build has no editor overlay. Revision 7 adds the two counts (`FrameSettings`'
-//!   `overlay_vertex_count` and `overlay_range_count`, `u32`, the rows filled this frame); then [`frame_rows`] answers
-//!   them for tables 17 and 18, they travel as tables 6 to 9 do, and the merge already takes the later packet's
-//!   lists whole ([`merge`]).
+//! - The tables TypeScript rewrites each frame ([`frame_rows`]): the view inputs and the view, pass and cascade rows
+//!   (tables 6 to 9), then the overlay's two lists (17 and 18: `FrameSettings.overlay_vertex_count` and
+//!   `overlay_range_count` rows, the rows the editor filled, layout revision 7) and the views' parameters (20:
+//!   `view_count` rows, revision 7). One `WHOLE` section each, the frame's rows of every column TypeScript writes; a
+//!   table with no row this frame has no section. The merge takes the later packet's sections of these whole
+//!   ([`merge`]).
 //!
 //! # Merging (task B17)
 //!
@@ -547,8 +546,9 @@ impl Packet<'_> {
     }
 }
 
-/// How many rows of table `table` (0-based, 5 to 8: the view inputs and the view, pass and cascade rows) the frame
-/// holds: what TypeScript rewrote.
+/// How many rows of table `table` (0-based) without handles the frame holds: what TypeScript rewrote. The view
+/// inputs and the view, pass and cascade rows (5 to 8), the overlay's two lists (16 and 17: the rows the editor
+/// filled, layout revision 7) and the views' parameters (19: a row a view, revision 7). None of the core's lists.
 fn frame_rows(
     table: usize,
     capacities: &Capacities,
@@ -557,13 +557,22 @@ fn frame_rows(
 ) -> u32 {
     let rows = match table {
         5 => u32::from(settings.view_count).saturating_mul(capacities.vis_slots),
-        6 => u32::from(settings.view_count),
+        6 | 19 => u32::from(settings.view_count),
         7 => u32::from(settings.pass_count),
         8 => u32::from(settings.cascade_count),
+        16 => settings.overlay_vertex_count,
+        17 => settings.overlay_range_count,
         _ => 0,
     };
     rows.min(reserved)
 }
+
+// the tables `frame_rows` names, by id minus one
+const _: () = {
+    assert!(FAMILY.tables[5].id == 6 && FAMILY.tables[8].id == 9);
+    assert!(FAMILY.tables[16].id == 17 && FAMILY.tables[17].id == 18);
+    assert!(FAMILY.tables[19].id == 20);
+};
 
 fn pack_into(core: &mut Core, out: &mut [u8]) -> Option<usize> {
     // The page's end of frame: the scene's own stage reads the logs, applies the frees and clears the dirty bytes,
@@ -629,10 +638,10 @@ fn pack_into(core: &mut Core, out: &mut [u8]) -> Option<usize> {
 /// masks written this frame (at most 2 to the number of groups):
 ///
 /// ```text
-/// 660
+/// 668
 /// + for each row table: (rows written + rows freed) × (7 + ts_bytes) + (masks + 1) × (24 + 3 × (columns + 1))
 /// + for a row table read whole instead: 24 + high-water rows × (3 + ts_bytes) + 3 × columns
-/// + for tables 6 to 9: 24 + the frame's rows × ts_bytes + 3 × columns
+/// + for tables 6 to 9, 17, 18 and 20 (each with rows this frame): 24 + the frame's rows × ts_bytes + 3 × columns
 /// ```
 ///
 /// The page holds every number in it: it wrote the logs' counts and made the frees.
