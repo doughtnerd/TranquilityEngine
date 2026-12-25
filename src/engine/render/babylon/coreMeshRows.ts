@@ -87,6 +87,8 @@ import type { CoreHost, FrameCapacities } from "../core/CoreHost";
 import type { DrawableWriter } from "../core/DrawableWriter";
 import type { Transforms } from "../core/Transforms";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type MeshWriter } from "../core/MeshWriter";
+import { Occluders } from "../core/Occluders";
+import { rendererOccluder } from "../visibility/occlusion/occluders";
 import { isBlendedQueue } from "../renderQueue";
 import { meshBounds } from "../visibility/bounds";
 import { casterLayout, type GeometryRow } from "./casterGeometry";
@@ -97,7 +99,7 @@ import { queueOfMaterial, surfaceOfMaterial } from "./queues";
 
 /** What the rows read of a renderer's entry in the mesh feature (`MeshEntry`), and the one field they keep on it. */
 export interface RowEntry {
-  readonly renderer: { readonly isActiveAndEnabled: boolean; readonly occlusion: string; readonly node: { readonly entity: number } };
+  readonly renderer: { readonly isActiveAndEnabled: boolean; readonly occlusion: string; readonly materials: readonly string[]; readonly material: string; readonly node: { readonly entity: number } };
   /** Per model mesh, the batch it wants at LOD0. The same object while the draw is the same. */
   readonly keys: readonly DrawKey[];
   readonly sources: readonly ModelMesh[] | null;
@@ -353,6 +355,16 @@ export class CoreMeshRows {
   /** Bumped when an id is given a texture or let go (`textureVersion`), and when a mesh row is made or freed. */
   private textureChanges = 0;
   private meshChanges = 0;
+  /**
+   * Task B25: what each renderer occludes with, declared to the core; a renderer's first row names it (`occluder`).
+   * Whoever asks the core to occlude (the stage, the tier, the views' inputs) reads the results through it.
+   */
+  readonly occluders = new Occluders();
+  /** An entry whose occluder the core holds from this frame: its first row names it (B25). */
+  private readonly occluderDeclared = (owner: object, id: number): void => {
+    const s = (owner as RowEntry).core, w = this.writer;
+    if (s !== null && w !== null && s.epoch === this.epoch && s.handles[0] && s.role >= 0) w.setOcclusion(s.handles[0], s.role, id);
+  };
 
   constructor(private readonly source: RowSource) {}
 
@@ -484,6 +496,7 @@ export class CoreMeshRows {
   released(e: RowEntry): void {
     const s = e.core;
     e.core = null;
+    this.occluders.release(e);
     const writer = this.writer;
     if (s === null || writer === null || s.epoch !== this.epoch) return;
     s.epoch = -1;
@@ -517,6 +530,7 @@ export class CoreMeshRows {
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
     capacities.submeshes = Math.max(capacities.submeshes, this.submeshes + submeshRuns);
     capacities.materials = Math.max(capacities.materials, this.slots + slotRuns);
+    this.occluders.prepare(capacities);
   }
 
   write(host: CoreHost): void {
@@ -527,6 +541,7 @@ export class CoreMeshRows {
     this.writeMaterials(host, w);
     this.writeMeshes(host, w);
     this.writeBatches(host, w);
+    this.occluders.flush(host, this.occluderDeclared);
     const pending = this.pending;
     const drawables = host.drawables;
     let kept = 0;
@@ -548,6 +563,7 @@ export class CoreMeshRows {
   /** A host this object has not seen: every row it held is another core's. Every renderer is queued whole. */
   private attach(host: CoreHost): void {
     this.reset();
+    this.occluders.reset();
     this.host = host;
     this.writer = host.drawables;
     this.membership = this.source.membership();
@@ -580,6 +596,11 @@ export class CoreMeshRows {
     const s = e.core;
     if (s === null || s.epoch !== this.epoch) return;
     const sources = e.sources, keys = e.keys;
+    // What it occludes with, declared before `frame_begin` sizes the arena, so its rows name it this frame (B25).
+    if (sources) {
+      const o = rendererOccluder(e.renderer.materials, e.renderer.material, sources);
+      this.occluders.occluder(e, o.geometries, o.local, o.opaque);
+    }
     const n = Math.min(drawableRows(sources), keys.length);
     this.held += n - s.count;
     s.count = n;
@@ -675,9 +696,10 @@ export class CoreMeshRows {
         w.setFlags(handle, flags, set.layerMask, slot < 0 ? NO_VIS_SLOT : slot, s.sortIds[i]!, set.sortOffset, 0);
         s.flags[i] = flags;
       }
-      // Layout revision 7: the renderer's occlusion role; no occluder is declared to the core yet (task B5's
-      // `occlusion_occluder`), so 0. A row made reuses a row another drawable had: its role is written whatever it is.
-      if (fresh || role !== s.role) w.setOcclusion(handle, role, 0);
+      // Layout revision 7: the renderer's occlusion role, and on its first row the occluder it occludes with (task B25;
+      // the id is the renderer's for as long as it has rows). A row made reuses a row another drawable had: its role is
+      // written whatever it is.
+      if (fresh || role !== s.role) w.setOcclusion(handle, role, i === 0 ? this.occluders.idOf(e) : 0);
       const st = (set.lightmapped ? e.lightmaps[i]?.scaleOffset : undefined) ?? NO_ST;
       const at = i * 4;
       if (st[0] !== s.st[at] || st[1] !== s.st[at + 1] || st[2] !== s.st[at + 2] || st[3] !== s.st[at + 3]) {

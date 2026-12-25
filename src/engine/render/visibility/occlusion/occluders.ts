@@ -21,7 +21,7 @@ import type { ModelMesh } from "../../../scene/models";
 import { materialAssetSurface } from "../../materialSurface";
 import { queueOf } from "../../renderQueue";
 import { resolveSurface, surfaceRule } from "../../surfaceRules";
-import { maxScale } from "../bounds";
+import { maxScale, meshBounds } from "../bounds";
 import { edgeNeighbors, NO_NEIGHBOR } from "./neighbors";
 
 /** Most triangles a mesh occludes with itself, without an import-time stand-in (ADR 0543 §3). */
@@ -91,6 +91,37 @@ export function opaqueMaterial(path: string, meshes: readonly ModelMesh[]): bool
     }
   }
   return true;
+}
+
+/** What a renderer occludes with ({@link rendererOccluder}). */
+export interface RendererOccluder {
+  /** Its meshes' geometries, in order; a mesh with none is left out. */
+  readonly geometries: readonly OccluderGeometry[];
+  /** The model-space box of every mesh it draws (`RendererBounds.local`): min x, y, z, max x, y, z. */
+  readonly local: Float32Array;
+  readonly opaque: boolean;
+}
+
+/**
+ * What a renderer drawing `meshes` occludes with, as the occlusion pass works it out (`pass.ts`, `occluderFacts` and
+ * `RendererBounds.local`): its meshes' occluder geometries, the box of their bounds, and whether its material is opaque
+ * (its slot 0 material asset, else its material asset, else the models' own surfaces: `opaqueMaterial`). What the render
+ * core is told of a renderer (`core/Occluders.ts`, task B25). Allocates: read it when the renderer changes.
+ */
+export function rendererOccluder(materials: readonly string[], material: string, meshes: readonly ModelMesh[]): RendererOccluder {
+  const geometries: OccluderGeometry[] = [];
+  const local = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+  for (const mesh of meshes) {
+    const g = occluderGeometry(mesh);
+    if (g) geometries.push(g);
+    const b = meshBounds(mesh);
+    for (let i = 0; i < 3; i++) {
+      if (b[i] < local[i]) local[i] = b[i];
+      if (b[i + 3] > local[i + 3]) local[i + 3] = b[i + 3];
+    }
+  }
+  if (meshes.length === 0) local.fill(0);
+  return { geometries, local, opaque: opaqueMaterial(materials[0] || material, meshes) };
 }
 
 /** A renderer's occluder triangles in world space, as the core takes them. */
