@@ -19,6 +19,13 @@ Arguments pass through: `npm run test:e2e -- assetbrowser` runs one file, `-- as
 one test. A `@slow` spec isn't in the default project: run it with `npm run test:e2e:slow -- thumbnails`.
 Concurrent runs (another checkout, a master worktree) need their own `E2E_PORT`.
 
+On Windows with a GPU the run uses Playwright's full Chromium build, whose shader compiler is DXC (the headless
+shell has only FXC, which stalled frames for seconds after a quality change); `E2E_FXC=1` runs the shell with
+FXC instead. That run retries a failed test once (`E2E_RETRIES=0` turns it off): on the reference machine two
+browser processes of one executable that each play a 3D game at the High tier can stop each other's GPU process,
+and a retry runs in a new browser (`playwright.config.ts` has the measurements). A test listed as flaky at the
+end of a run passed on its retry: look at why before calling it this.
+
 ## What's tagged `@slow`
 
 Specs that take long and whose code rarely changes: the game exports (`export.spec.ts`,

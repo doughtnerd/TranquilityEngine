@@ -1872,3 +1872,61 @@ source by the coordinator (the old file checked out, the new test run, the file 
 **Checks on the merged tree (`0523da9e2`, quiet):** `npm run typecheck` passes (with the declarations check);
 **`npm test`, all of it: 1,940 files, 19,466 tests, none failing** (4 files failed before this round); `cargo test`
 in `native/render`: 214 pass; the harness's tests: 102 pass.
+
+### The browser suite (2026-12-24 and 25, coordinator, no agent running)
+
+The round's first whole run of the browser suite on the merged tree: **270 pass, 39 fail** (17.1 min, 8 workers; 261
+and 48 before the engine fixes above). Every one was followed to a cause. The last run on `48f9ddb28`: **309 pass,
+none fail, none flaky, 1 skipped, 6.2 min**; `npm test` on the same tree: **1,940 files, 19,472 tests, none failing**;
+`npx tsc --noEmit` clean.
+
+**The test browser.**
+- **Shaders compile with DXC (`6c34b712c`).** Playwright's headless shell has no `dxcompiler.dll`, so the suite ran
+  Chromium with FXC, and a quality tier chosen in a spec stalled frames for about 14 s while the GPU process
+  compiled. Playwright's full Chromium build ships the DLL: the local GPU run now uses it (`channel: "chromium"`).
+  The same tree went from 270 pass in 17.1 min to 297 pass in 6.5 min. `E2E_FXC=1` runs the old way (FXC still
+  catches WGSL that DXC lets through).
+- **Two browsers of one executable stall each other (open, not ours to fix).** On the reference machine (Radeon
+  8060S, driver 32.0.32031.5009 of 2026-12-12), when two browser processes of the same executable each play a 3D
+  game at the High tier, both GPU processes stop for good: no animation frame in any tab of either browser (a blank
+  tab included), no CPU and no GPU use, and no recovery after the other browser closes. Measured: 5 of 5 pairs when
+  the second starts 10 s after the first; the headless shell and the full build alike; **Chromium beside Edge: no
+  stall**; two at Low and Medium: no stall; 65 GB of dedicated memory, so not memory. The page makes no pipeline,
+  shader or bind group on a steady frame at High (counted with a wrapper in the spec): High adds 13 compute
+  passes, 3 buffer read-backs and a query resolve a frame over Medium. So the suspect is the driver, keyed by
+  executable name. The suite gets **one retry on the local GPU run** (`a711f7eb9`; a failed test's worker starts
+  a new browser; the report lists it as flaky; `E2E_RETRIES=0` turns it off). **For the owner to check: the
+  desktop editor playing beside an exported desktop game, both in WebView2 (one executable name).**
+
+**Defects in the product, each with a test that failed before.**
+- **Shader Graph (`4bebcab53`).** Hue and Saturate called `saturate` on a vector, which Babylon's WGSL includes
+  declare for a scalar only: the material didn't compile. Reciprocal's unconnected input was 0, a constant division
+  by zero that WGSL refuses; it is 1, as in Unity. A new node landed under the preview card. A preview hidden in one
+  graph came back in the next.
+- **A paused game's view (`42bc2821d`).** A paused game drew one frame after a change, and its temporal passes
+  blend each frame into the ones before: a pose scrubbed in the animation debugger left a ghost of itself after
+  Live (500 to 940 pixels off). Pausing, a step and a redraw are now followed by 96 frames of the same instant, as
+  Unreal's paused viewport keeps drawing (57 pixels off the settled image after 50 frames, 24 after 75, none after
+  96). In the pre-proof baseline.
+- **Occlusion on a playing World (`af729d814`, ADR 0795).** A view that had backed off never woke: its retry frame
+  sends the request, the answer comes a frame later, and the retry frame, having no answer, counted as a low frame
+  and paused the view again. Only a frame with an answer (or with nothing to test) is judged now. It showed as an
+  object that stayed drawn behind a wall after its `occlusion` went from "none" back to "auto" (2 of 4 runs). In
+  the pre-proof baseline.
+- **The message log (`ae500521d`).** Its focus and Escape key were set in an effect, a frame or more after the log
+  appeared: on a busy page Escape pressed in between left it open (8 of 16 runs across 8 workers). A layout effect
+  now.
+- **Mesh batches (`48f9ddb28`).** The sweep compared `now - used` in code V8 doesn't optimise (it runs twice a
+  second), which boxes three numbers, 48 bytes: the mirrored-instance steady-frame test failed 1 run in 3. Last-use
+  stamps are whole sweep periods now (a pass, a query and a view are kept their time and up to half a second more).
+  10 of 10 runs pass.
+
+**Specs that were wrong.** The component spec read a data badge without its row size (ADR 0680); the snap spec
+compared views with the pointer over the popover's checkbox (its 13 by 13 pixels were the whole difference); the
+rhythm spec required a lower *output* latency, which is the device's own moving measurement; the shader preview
+helper read one centre pixel; the LOD and particles specs read a value once before the thing it measures had
+arrived. `upscaling.spec.ts:114` and `three-d.spec.ts:252` were the stall above.
+
+**Still open from this round:** `lightingVirtualSteadyFrame`'s intermittent allocation (not seen in the two whole
+runs here); the instanced casters' box, not yet looked at on a GPU; `lod-fade.spec.ts:92` failed once in the first
+DXC trial (a silhouette 4,655 pixels against at least 4,729 at 0.1 s of the fade) and not since.
