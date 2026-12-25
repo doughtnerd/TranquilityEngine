@@ -166,6 +166,63 @@ object. `render-core/src/gpu/` is a stub stage today (`reserve`, `run`, its time
   generation changes; `run` allocates nothing once warm.
 - **Checks:** the Rust set.
 
-## B8 and C2
+**B8 and C2 start when T10b merges** (both touch files it holds: `skin/mod.rs`, `frame.rs`).
 
-Start when T10b merges (both touch files it holds: `skin/mod.rs`, `frame.rs`). Their sections are added then.
+## B8: skin palettes (Opus)
+
+Branch `stages/b8-palettes`. Design row B8, §4's "Skin and instance arenas" and R13: the core's palette arena
+(`Capacities.palette_joints` joints, 12 floats a joint) is filled by **one copy a frame** from the animation module's
+memory; the page writes each skinned drawable's offset. T4r declared `Palettes.ts` (`joints`, `allocate`, `free`,
+`writePalette`, 12 floats a joint) and B2 left its call (`setPalette(handle, owner, skinned)`, `DrawablePalettes`);
+revision 7 declared `skin_palette_ptr` (a stub in `render-wasm/src/exports/skin.rs`).
+
+- **Yours:** `native/render/crates/render-core/src/skin/**`, `render-wasm/src/exports/skin.rs`,
+  `src/engine/render/core/Palettes.ts`, `src/plugins/animation/runtime/features/skinning/**` (the palette path only;
+  A8 moved this folder onto the render interface: keep its imports inside it, `pluginBackendImports.test.ts` guards
+  them). **Not yours:** `coreMeshRows.ts`, `meshes.ts`, `DrawableWriter.ts` (B3), `frame.rs`.
+- **Acceptance (the design's):** the palettes in the arena equal the animation module's output, joint for joint, for
+  single characters and for the crowd path; the copy's cost is recorded by a bench file beside the code (a Vitest
+  `*.bench.ts`, as `core/batch.bench.ts`: joints copied a frame against time; the coordinator's timed run in the
+  browser confirms it), and **the modules are linked only if the copy costs over 0.1 ms p50 (R13): do not link**;
+  a skinned drawable freed gives its joints back; `reserve` allocates and the frame's copy allocates nothing.
+- **Checks:** the Rust set and the TypeScript set, with `npx vitest run src/plugins/animation src/engine/render/core`.
+
+## C2: the group call (Opus)
+
+Branch `stages/c2-group`. Design row C2, §4.5's revision 7 text (the table, the `execute_group` paragraph, the three
+"Revision 7" bullets on the feed) and §5.2: one call a frame, `execute_group(GROUP_DEPTH)`, runs every pass row of the
+depth group in row order into one command buffer and submits it; the host writes `leave` after `plan`, the core
+answers `done`; chains the core could not encode are decided **before encoding anything** (`STATUS_PARTIAL`, R62) and
+Babylon draws those whole. At this task the group's rows are the cascade passes the proof draws (kind 2): kinds 3 to 6
+are declared and belong to C7a and C17.
+
+- **Read first:** [the revision 7 specification](2026-12-render-core-stages-rev7.md) §1.1, §2 (the masks block is
+  sized from `Capacities.passes`, `leave` then `done`); how the proof draws the cascades through two seams
+  (`babylon/coreCascades.ts`, `render-wasm/src/seam.rs`, `render-core/src/passes/`); `CoreHost.executeGroup` and
+  `DepthGroupFeed` (T4r); the log's C1 entry ("For C2: widen `sharedDeviceOf` to `DeviceProvider` to reach
+  `addRestoreStep`, and update the two fakes") and "Milestone SM2's exit" (one core host a page; a renderer takes the
+  core only for a switch it can serve).
+- **Build:** the core's `execute_group` (`render-core/src/frame.rs`'s `execute_group` and `SeamMasks`,
+  `render-wasm/src/exports/group.rs`, `seam.rs`); the feed `babylon/coreDepthGroup.ts` in place of `coreCascades.ts`'s
+  two seams, calling `executeGroup` through `runSeam` at **one task placed before the first shadow task**
+  (`frameGraph.ts` `addTasks`: that hunk is yours); the texture wrap and re-wrap on resize and dynamic resolution; the
+  two diagnostics words (`seams_last_frame` counts hand-over pairs: 1 in a game frame); the pass time rule (#12);
+  **the host's path for GPU-side failures** (R62, R68): the device's `onuncapturederror` and `lost` counted as
+  `groupFailures` in the host's own diagnostics, the group turned off on that device, every cache marked for a
+  redraw. **A lost device does not recover on Babylon today** (the wave's rules): show "counted, and the group off";
+  leave recovery to C22.
+- **Yours:** `src/engine/render/core/gpu/**`, `babylon/createEngine.ts`, `sharedDevice.ts`, `coreCascades.ts`,
+  `coreDepthGroup.ts` (new), the `addTasks` hunk of `frameGraph.ts`, `native/render/crates/render-wasm/src/seam.rs`
+  and `src/exports/group.rs`, `render-device/src/lib.rs`, `render-wgpu/src/**`, `render-null/src/**`,
+  `render-core/src/passes/**`, and `execute_group` with `SeamMasks` in `render-core/src/frame.rs` (no other part of
+  that file). You may add cases to `tests/e2e/render-core-device.spec.ts` (typecheck them with
+  `npx tsc -p tsconfig.node.json --noEmit`; you do not run them: the coordinator does, and the cascades case there is
+  the picture check). **Not yours:** `CoreHost.ts`, `CoreMemory.ts`, `feeds.ts`, `BabylonRenderer.ts`, `flags.ts`,
+  `render-core/src/gpu/**` (C3).
+- **Acceptance (the design's):** `seams_last_frame` is 1 in every frame the group runs (a test through the built
+  module and the null device); `done` names exactly the rows encoded, and a row the core cannot encode is refused
+  before any is encoded (`STATUS_PARTIAL`; Babylon draws that chain whole); a `leave` bit keeps a row Babylon's; the
+  cascades' picture with `Graphics.renderCore.cascades` on equals the proof's (the coordinator's browser run: say
+  what it must look at); a failure on the device is counted and turns the group off.
+- **Checks:** the Rust set and the TypeScript set, with `npx vitest run src/engine/render/core
+  src/engine/render/babylon/core src/engine/render/babylon/shadowPasses.test.ts src/engine/render/babylon/frameGraph`.
