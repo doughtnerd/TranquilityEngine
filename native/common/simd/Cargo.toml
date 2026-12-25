@@ -7,7 +7,7 @@
 # `wasm-check/` is an unshipped check crate that runs the backend-equality harness inside a wasm module (see test.mjs).
 [package]
 name = "myco-simd"
-description = "Myco's 4-wide f32 vector (wasm simd128, SSE, scalar), no_std, no fused multiply-add, bit-identical across backends."
+description = "Myco's 4-wide f32 vector (wasm simd128, SSE, NEON, scalar), no_std, no fused multiply-add, bit-identical across backends."
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0 OR MIT"

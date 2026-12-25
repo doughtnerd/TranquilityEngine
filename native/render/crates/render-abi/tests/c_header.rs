@@ -3,8 +3,8 @@
 //! compiler with `_Static_assert`s of every record's offsets and size and every column's element size (skipped with a
 //! message when no compiler is found: set `CC`, or put `cl`, `clang`, `gcc` or `cc` on `PATH`).
 //!
-//! The header is not committed until the build writes it (the coordinator's line in `native/render/build.mjs`); once
-//! it is, a test beside `generated.rs`'s should compare the committed file, as that one does for the TypeScript.
+//! The header is committed (`native/render/include/render.h`; `native/render/build.mjs` writes it), and the first test
+//! here fails when the committed file differs, as `generated.rs`'s does for the TypeScript.
 
 #[path = "../../../../common/wire/tests/support/c_check.rs"]
 mod c_check;
@@ -12,7 +12,22 @@ mod c_check;
 use std::path::Path;
 
 use myco_wire::gen::c::{header, output, RENDER_H};
+use myco_wire::gen::write_or_check;
 use render_abi::{ABI_VERSION, FAMILY};
+
+#[test]
+fn the_committed_header_is_what_the_generator_writes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    let stale = write_or_check(&root, &[output(&FAMILY)], true).unwrap();
+    let report: Vec<String> = stale
+        .iter()
+        .map(|s| format!("{}: {}", s.path.display(), s.summary))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "stale render.h; run `cargo run -p render-abi --bin render-abi-gen -- --c-header` (npm run build:render): {report:?}"
+    );
+}
 
 #[test]
 fn two_runs_are_byte_identical_and_carry_the_version() {

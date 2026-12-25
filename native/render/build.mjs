@@ -394,6 +394,9 @@ async function main() {
   // The TypeScript side of the boundary, from the same declarations the module was just built from (api-and-models.md
   // section 7.4). render-abi's tests/generated.rs fails when the committed file differs (`npm run test:render`).
   run("cargo", ["run", "--quiet", "--locked", "-p", "render-abi", "--bin", "render-abi-gen"]);
+  // The C side, for native hosts (task C14): native/render/include/render.h, committed; tests/c_header.rs fails when
+  // the committed file differs.
+  run("cargo", ["run", "--quiet", "--locked", "-p", "render-abi", "--bin", "render-abi-gen", "--", "--c-header"]);
   const tools = toolsHash(root, lockedBinaryen());
   const moduleSha = sha256(wasm);
   const record = { sourceHash: embedded, toolsHash: tools, bytes: { [`${OUT_NAME}.wasm`]: bytes }, sha256: { [`${OUT_NAME}.wasm`]: moduleSha } };
