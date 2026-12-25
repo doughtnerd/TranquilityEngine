@@ -40,11 +40,10 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use crate::checks;
 use crate::pool::Pool;
+use crate::slots::ImportSlots;
 
-/// The most slots [`Device::texture_import`] takes: a seam has a handful of maps the core draws into, and one slot
-/// for each alpha texture a cutout caster tests (`render_abi`'s `IMPORT_SLOT_ALPHA_FIRST`). The table of slots grows
-/// to the highest one used.
-const IMPORT_SLOTS: usize = 4096;
+/// A texture's [`Texture::slot`] when no import slot holds it (one this device made, or a surface's).
+const NO_SLOT: u32 = u32::MAX;
 /// How many devices have been attached: the next one's [`Device::epoch`] is one more.
 static EPOCHS: AtomicU32 = AtomicU32::new(0);
 /// The most colour targets of a pass (WebGPU's `maxColorAttachments` is 8 on every device).
@@ -55,6 +54,8 @@ struct Texture {
     format: TextureFormat,
     /// Made by something else and imported, or a surface's texture of one frame: never destroyed here.
     imported: bool,
+    /// The import slot that holds it ([`NO_SLOT`]: none), so a release empties that slot alone, in constant time.
+    slot: u32,
 }
 
 struct View {
@@ -112,8 +113,8 @@ pub struct WgpuDevice {
     buffers: Pool<wgpu::Buffer>,
     textures: Pool<Texture>,
     views: Pool<View>,
-    /// The texture id each import slot holds, 0 for none.
-    slots: Vec<u32>,
+    /// The texture id each import slot holds, sized from `Capacities.import_slots` ([`Self::reserve_import_slots`]).
+    slots: ImportSlots,
     samplers: Pool<wgpu::Sampler>,
     shaders: Pool<wgpu::ShaderModule>,
     layouts: Pool<wgpu::BindGroupLayout>,
@@ -171,7 +172,7 @@ impl WgpuDevice {
             buffers: Pool::default(),
             textures: Pool::default(),
             views: Pool::default(),
-            slots: Vec::new(),
+            slots: ImportSlots::default(),
             samplers: Pool::default(),
             shaders: Pool::default(),
             layouts: Pool::default(),
@@ -205,6 +206,14 @@ impl WgpuDevice {
             // Nothing reaches the browser here (it presents the canvas itself); wgpu marks the texture presented.
             self.queue.present(frame.texture);
         }
+    }
+
+    /// Grows the import slots to `capacity` (the host's `Capacities.import_slots` of the last `frame_begin`; 0: the
+    /// default, [`crate::DEFAULT_IMPORT_SLOTS`]), so an import never allocates the list. Never shrinks it. Task B20.
+    pub fn reserve_import_slots(&mut self, capacity: u32) -> DeviceResult<()> {
+        self.slots
+            .reserve(capacity)
+            .map_err(|()| DeviceError::OutOfMemory)
     }
 
     /// Whether the browser has said the GPU device is lost. From then on every call that would use it is refused
@@ -606,6 +615,7 @@ impl Device for WgpuDevice {
             texture,
             format: desc.format,
             imported: false,
+            slot: NO_SLOT,
         };
         match self.textures.insert(entry) {
             Some(id) => Ok(TextureId(id)),
@@ -685,8 +695,11 @@ impl Device for WgpuDevice {
         _desc: Option<&TextureDesc<'_>>,
     ) -> DeviceResult<TextureId> {
         self.alive()?;
-        let slot = slot as usize;
-        if slot >= IMPORT_SLOTS {
+        if self.slots.capacity() == 0 {
+            // imported into before any capacity was given: the default
+            self.reserve_import_slots(0)?;
+        }
+        if slot >= self.slots.capacity() {
             return Err(DeviceError::BadDescriptor);
         }
         let source = source
@@ -727,25 +740,24 @@ impl Device for WgpuDevice {
             texture,
             format: named,
             imported: true,
+            slot,
         };
         let id = self
             .textures
             .insert(entry)
             .ok_or(DeviceError::OutOfMemory)?;
-        if self.slots.len() <= slot {
-            self.slots.resize(slot + 1, 0);
-        }
+        // Inside the capacity, checked above.
+        let held = self
+            .slots
+            .put(slot, id)
+            .map_err(|_| DeviceError::BadDescriptor)?;
         // The texture the slot held is its maker's: only this device's hold on it ends.
-        self.textures.remove(self.slots[slot]);
-        self.slots[slot] = id;
+        self.textures.remove(held);
         Ok(TextureId(id))
     }
 
     fn texture_imported(&self, slot: u32) -> Option<TextureId> {
-        match self.slots.get(slot as usize) {
-            Some(&id) if id != 0 => Some(TextureId(id)),
-            _ => None,
-        }
+        self.slots.get(slot).map(TextureId)
     }
 
     fn texture_view_destroy(&mut self, view: TextureViewId) {
@@ -757,11 +769,8 @@ impl Device for WgpuDevice {
             return;
         };
         if entry.imported {
-            for held in &mut self.slots {
-                if *held == texture.0 {
-                    *held = 0;
-                }
-            }
+            // Only the slot's hold on it ends (a surface's texture is in no slot).
+            self.slots.clear(entry.slot, texture.0);
         } else {
             entry.texture.destroy();
         }
@@ -1343,6 +1352,7 @@ impl Device for WgpuDevice {
             texture: texture.texture.clone(),
             format: desc.format,
             imported: true,
+            slot: NO_SLOT,
         };
         let texture_id = self
             .textures

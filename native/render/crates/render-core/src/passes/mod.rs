@@ -19,8 +19,8 @@
 //!   many are pending, made and failed.
 //!
 //! A cutout's alpha texture is not allocated here in the proof: it is the host's own texture, imported into the slot
-//! its material row names (`render_abi`'s `IMPORT_SLOT_ALPHA_FIRST`), as the cascade map is. [`texture_alloc`]
-//! and [`texture_write`] stay refused.
+//! its material row's `alpha_slot` names (layout revision 6), as the cascade map is; [`texture_release`] ends a
+//! slot's hold on one (task B20). [`texture_alloc`] and [`texture_write`] stay refused.
 
 mod cascades;
 mod geometry;
@@ -133,6 +133,19 @@ pub fn mesh_alloc(
 /// here, a frame that draws the mesh is not ready.
 pub fn mesh_commit<D: Device>(state: &mut PassesState, device: &mut D, mesh: u32) {
     state.geometry.commit(device, mesh);
+}
+
+/// `seam_texture_release`'s body (class A2; layout revision 6, task B20), and what an import over a slot does first:
+/// ends `device`'s hold on the texture import slot `slot` holds, and destroys what the passes made of it (a cutout
+/// material's bind group and view, a map layer's view) now, so a slot that takes another texture is never drawn
+/// with the one before. The texture is its maker's: the device drops only its own entry, and the texture's id is
+/// dead from here (ids carry a generation, so it never names a later import). An empty slot, or one past the
+/// device's slots, is left as it is. The capacity and the device are the caller's to check.
+pub fn texture_release<D: Device>(state: &mut PassesState, device: &mut D, slot: u32) {
+    if let Some(texture) = device.texture_imported(slot) {
+        state.cascades.texture_released(device, texture);
+        device.texture_destroy(texture);
+    }
 }
 
 /// `texture_alloc` (class A2): a texture of the given size, format and mip count. Returns its handle, 0 when

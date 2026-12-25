@@ -60,3 +60,32 @@ fn a_core_is_made_once_and_can_be_made_again_after_it_is_disposed() {
     assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
     render_wasm::core_dispose();
 }
+
+#[test]
+fn a_texture_slot_is_released_inside_the_capacity_and_only_with_a_device() {
+    // Layout revision 6, task B20: `seam_texture_release`'s statuses in the order they are decided.
+    assert_eq!(
+        render_wasm::seam_texture_release(1),
+        Status::NotInitialised.code()
+    );
+    assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
+    // No `frame_begin` yet, so `Capacities.import_slots` is 0: the backend's default number of slots.
+    let slots = render_wgpu::DEFAULT_IMPORT_SLOTS;
+    assert_eq!(
+        render_wasm::seam_texture_release(slots),
+        Status::BadArgument.code(),
+        "a slot at the capacity"
+    );
+    assert_eq!(
+        render_wasm::seam_texture_release(u32::MAX),
+        Status::BadArgument.code()
+    );
+    // inside it: refused only for want of a device (the slots are the device's)
+    for slot in [0, 1, slots - 1] {
+        assert_eq!(
+            render_wasm::seam_texture_release(slot),
+            Status::NoDevice.code()
+        );
+    }
+    render_wasm::core_dispose();
+}

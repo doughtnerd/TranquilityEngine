@@ -30,7 +30,13 @@
 //! (`Device::epoch`) and forgets every id when it is handed another: nothing of the old device is destroyed on the
 //! new one, the pipelines are asked for again, and the meshes are not committed any more. A view of a map layer and
 //! a material's bind group are of the texture an import slot held when they were made; each is made again when the
-//! slot holds another (`Device::texture_imported`).
+//! slot holds another (`Device::texture_imported`), and each is destroyed as soon as the slot lets the texture go
+//! ([`Cascades::texture_released`], task B20: `seam_texture_release`, or an import over it), so the pass never keeps
+//! a texture alive past its slot, and a slot reused for another texture is never drawn with the group of the one
+//! before.
+//!
+//! **A material's alpha texture** is the one imported into the slot its row's `alpha_slot` names (layout revision 6;
+//! 0: none). The host hands the slots out (`ImportSlots.ts`).
 //!
 //! **Memory.** [`Cascades::reserve`] sizes every scratch list from the capacities. The plan and a seam allocate
 //! nothing; what a seam makes on the device (a pipeline, a view, a bind group, a grown buffer) it makes the first
@@ -40,7 +46,7 @@ use alloc::vec::Vec;
 
 use render_abi::tables::{
     batch_flags, cascade_flags, caster_key, gpu, material_flags, material_surface,
-    mesh_index_format, mesh_vertex_layout, pass_which, seam, IMPORT_SLOT_ALPHA_FIRST,
+    mesh_index_format, mesh_vertex_layout, pass_which, seam,
 };
 use render_abi::{
     Batch, CascadeView, Error, Instance, Material, Mesh, Pass, PassRange, PassTime, PipelineDone,
@@ -638,6 +644,42 @@ impl Cascades {
         match fits {
             Ok(()) => Status::Ok,
             Err(_) => Status::MemoryRefused,
+        }
+    }
+
+    /// Task B20: `texture` is no longer an import slot's (released by the host, or imported over). Every material
+    /// group and layer view made of it is destroyed now, not at the material's next draw, so nothing the pass keeps
+    /// holds the texture, and a slot that takes another texture is drawn with a group made of that one. Ids of a
+    /// device the pass has not served are left alone: they are forgotten when it serves the new one.
+    ///
+    /// Calls the device only to destroy; allocates nothing. A frame whose verdict was given is decided again at its
+    /// next seam when something it drew with went (the host releases between frames, so that is a safeguard).
+    pub fn texture_released<D: Device>(&mut self, device: &mut D, texture: TextureId) {
+        if texture.is_null() || device.epoch() != self.epoch {
+            return;
+        }
+        let mut dropped = false;
+        for held in &mut self.materials {
+            if !held.group.is_null() && held.texture == texture {
+                device.bind_group_destroy(held.group);
+                device.texture_view_destroy(held.view);
+                held.group = BindGroupId::NULL;
+                held.view = TextureViewId::NULL;
+                held.texture = TextureId::NULL;
+                dropped = true;
+            }
+        }
+        let mut at = 0;
+        while at < self.layers.len() {
+            if self.layers[at].texture == texture {
+                device.texture_view_destroy(self.layers.swap_remove(at).view);
+                dropped = true;
+            } else {
+                at += 1;
+            }
+        }
+        if dropped {
+            self.decided = 0;
         }
     }
 
@@ -1318,8 +1360,8 @@ impl Cascades {
         if at >= self.materials.len() || row >= gpu.material_rows {
             return Ok(None);
         }
-        let slot = IMPORT_SLOT_ALPHA_FIRST.saturating_add(t.material_texture[at].saturating_sub(1));
-        let Some(texture) = device.texture_imported(slot) else {
+        // Revision 6: the row names the import slot itself.
+        let Some(texture) = device.texture_imported(t.material_texture[at]) else {
             return Ok(None);
         };
         let bits = t.material_flags[at];

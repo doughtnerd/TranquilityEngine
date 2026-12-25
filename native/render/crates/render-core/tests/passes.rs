@@ -10,7 +10,7 @@ use passes_host::casters_host::cull_host::translation;
 use passes_host::{cube, cut, Part, Scene, View};
 use render_abi::tables::{
     batch_flags, cascade_flags, caster_key, material_flags, material_surface, mesh_vertex_layout,
-    pass_which, seam, IMPORT_SLOT_ALPHA_FIRST,
+    pass_which, seam,
 };
 use render_core::{passes, scene, Status};
 use render_device::{
@@ -20,6 +20,8 @@ use render_device::{
 use render_null::{NullDevice, PassRecord};
 
 const MAP_SLOT: u16 = 3;
+/// The import slot of the alpha texture the tests' cutout materials name (`alpha_slot`, layout revision 6).
+const ALPHA_SLOT: u32 = 1;
 const FULL: u16 = mesh_vertex_layout::POSITION_NORMAL_UV;
 const BEFORE: u32 = seam::CASCADES_BEFORE;
 const AFTER: u32 = seam::CASCADES_AFTER;
@@ -334,7 +336,7 @@ fn what_a_draw_needs_and_lacks_keeps_the_frame_not_ready() {
     scene.pass(near, pass_which::ALL);
     scene.begin();
     let mesh = cube_mesh(&mut scene, &mut device, FULL);
-    // a cutout whose alpha texture is id 5
+    // a cutout whose alpha texture is in import slot 5 (revision 6: the row names the slot)
     let cutout = scene.material(
         material_surface::CUTOUT,
         material_flags::CASTS,
@@ -356,7 +358,7 @@ fn what_a_draw_needs_and_lacks_keeps_the_frame_not_ready() {
     assert_eq!(scene.seam(&mut device, BEFORE), Status::NotReady);
     assert!(device.log().passes.is_empty());
     // both are
-    let alpha = import(&mut device, IMPORT_SLOT_ALPHA_FIRST + 5 - 1);
+    let alpha = import(&mut device, 5);
     scene.frame(|_| {});
     assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);
     let draw = device.log().passes[0].draws[0];
@@ -447,7 +449,7 @@ fn another_device_gets_none_of_the_ids_of_the_one_before() {
 fn a_texture_imported_again_gets_new_views() {
     let mut device = NullDevice::new();
     let map = import(&mut device, u32::from(MAP_SLOT));
-    let alpha = import(&mut device, IMPORT_SLOT_ALPHA_FIRST);
+    let alpha = import(&mut device, ALPHA_SLOT);
     let mut scene = Scene::new(capacities(16, 4, 32, 64, 256));
     let near = scene.view(view(0));
     scene.pass(near, pass_which::ALL);
@@ -485,11 +487,96 @@ fn a_texture_imported_again_gets_new_views() {
     assert_eq!(sampled(&device, &device.log().passes[1]), alpha);
 
     // The alpha texture too: the material's bind group is made again with a view of the new one.
-    let new_alpha = import(&mut device, IMPORT_SLOT_ALPHA_FIRST);
+    let new_alpha = import(&mut device, ALPHA_SLOT);
     scene.frame(|_| {});
     assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);
     assert_eq!(target(&device, &device.log().passes[2]), (new_map, 0));
     assert_eq!(sampled(&device, &device.log().passes[2]), new_alpha);
+}
+
+#[test]
+fn a_released_slot_drops_what_the_pass_made_of_its_texture_at_once() {
+    // Layout revision 6, task B20: `seam_texture_release`'s body. The material's bind group and view of the texture go
+    // at the release, not at the material's next draw; the slot can then take another texture.
+    let mut device = NullDevice::new();
+    import(&mut device, u32::from(MAP_SLOT));
+    let alpha = import(&mut device, ALPHA_SLOT);
+    let mut scene = Scene::new(capacities(16, 4, 32, 64, 256));
+    let near = scene.view(view(0));
+    scene.pass(near, pass_which::ALL);
+    scene.begin();
+    let mesh = cube_mesh(&mut scene, &mut device, FULL);
+    let cutout = scene.material(
+        material_surface::CUTOUT,
+        material_flags::CASTS,
+        0.5,
+        ALPHA_SLOT,
+        [1.0, 1.0, 0.0, 0.0],
+    );
+    let batch = scene.batch(0, mesh, cutout, 1, &WHOLE);
+    scene.instance(batch, translation(0.0, 0.0, 0.0), 0, 0.0);
+    scene.plan();
+    warm(&mut scene, &mut device);
+    assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);
+    let group = device.log().passes[0].draws[0].bind_groups[1];
+    let sampled = |device: &NullDevice, group| {
+        let entries = device.bind_group(group).expect("a live group");
+        let BindingResource::TextureView(view) = entries[1].resource else {
+            panic!("binding 1 is the alpha texture");
+        };
+        device.view(view).expect("a live view").texture
+    };
+    assert_eq!(sampled(&device, group), alpha);
+
+    // Released: the slot is empty, the group made of the texture is gone now, and the texture's id is dead (a view
+    // of it is refused).
+    passes::texture_release(&mut scene.host.core.passes, &mut device, ALPHA_SLOT);
+    assert_eq!(device.texture_imported(ALPHA_SLOT), None);
+    assert!(
+        device.bind_group(group).is_none(),
+        "the material's group went with the release"
+    );
+    assert!(device
+        .texture_view_create(alpha, &render_device::TextureViewDesc::layer("stale", 0))
+        .is_err());
+    // A frame that draws with the empty slot is not ready, and draws nothing.
+    let passes_before = device.log().passes.len();
+    scene.frame(|_| {});
+    assert_eq!(scene.seam(&mut device, BEFORE), Status::NotReady);
+    assert_eq!(device.log().passes.len(), passes_before);
+
+    // The slot takes another texture: the material is drawn with a group of that one.
+    let other = import(&mut device, ALPHA_SLOT);
+    assert_ne!(other, alpha);
+    scene.frame(|_| {});
+    assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);
+    let regrouped = device.log().passes[passes_before].draws[0].bind_groups[1];
+    assert_eq!(sampled(&device, regrouped), other);
+
+    // Releasing a slot that holds nothing changes nothing: the material's group stays.
+    passes::texture_release(&mut scene.host.core.passes, &mut device, 9);
+    passes::texture_release(&mut scene.host.core.passes, &mut device, u32::MAX);
+    assert_eq!(sampled(&device, regrouped), other);
+    assert_eq!(device.texture_imported(ALPHA_SLOT), Some(other));
+
+    // The map's slot released: the layer's view goes, and the next frame waits for a map.
+    passes::texture_release(
+        &mut scene.host.core.passes,
+        &mut device,
+        u32::from(MAP_SLOT),
+    );
+    assert_eq!(device.texture_imported(u32::from(MAP_SLOT)), None);
+    let passes_before = device.log().passes.len();
+    scene.frame(|_| {});
+    assert_eq!(scene.seam(&mut device, BEFORE), Status::NotReady);
+    assert_eq!(device.log().passes.len(), passes_before);
+    let map = import(&mut device, u32::from(MAP_SLOT));
+    scene.frame(|_| {});
+    assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);
+    assert_eq!(
+        target(&device, &device.log().passes[passes_before]),
+        (map, 0)
+    );
 }
 
 #[test]
@@ -520,7 +607,7 @@ fn a_seam_polls_the_device() {
 fn a_draws_pipeline_follows_its_mesh_material_batch_and_handedness() {
     let mut device = NullDevice::new();
     import(&mut device, u32::from(MAP_SLOT));
-    import(&mut device, IMPORT_SLOT_ALPHA_FIRST + 6);
+    import(&mut device, 7);
     let mut scene = Scene::new(capacities(32, 8, 64, 64, 256));
     // a view that is neither clamped nor upside down
     let mut plain = view(0);

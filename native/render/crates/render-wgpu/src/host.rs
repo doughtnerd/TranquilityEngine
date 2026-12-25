@@ -24,6 +24,11 @@ impl WgpuDevice {
         false
     }
 
+    /// Grows the import slots to the host's `Capacities.import_slots` (task B20). Refused, here.
+    pub fn reserve_import_slots(&mut self, _capacity: u32) -> DeviceResult<()> {
+        Err(DeviceError::NotImplemented)
+    }
+
     /// The surface made on the canvas the device was attached with. None, here.
     pub fn attached_surface(&self) -> Option<SurfaceId> {
         None
