@@ -5,24 +5,25 @@
  * row order into one command buffer and submits it.
  *
  * **Where it runs.** One frame-graph task ({@link addDepthGroupTask}), placed before the first shadow task, in an engine
- * that shares its device with the core. It asks the cascade feed (`coreCascadeSeamsOf`) to decide the frame as seam 0
- * did (the fallback rule, `CoreCascades.before`), and the feed makes the call through {@link DepthGroupCall}: Babylon's
+ * that shares its device with the core. It asks the engine's cascade feed ({@link bindDepthGroup}) to decide the frame
+ * (the fallback rule, `CoreCascades.group`), and the feed makes the call through {@link DepthGroupCall}: Babylon's
  * flush, then the core's submit (`runSeam`'s flush rule).
  *
- * **Chains** (R62). A cascade layer's rows form one chain: a cached layer's restore or clear, its still casters, the
- * save and its movers; a layer drawn whole is a chain of one row. The host leaves a chain by a bit on any of its rows
- * (`leave`, set here for every row of a layer the feed leaves); the core decides before it encodes anything which
- * chains it can encode, and answers `done` for the rows it did. A layer is the core's only when every row of it is
- * done; any other layer Babylon's shadow task draws whole, its clear included.
+ * **Which frames.** Only a frame whose every cascade is drawn whole (`all`): its rows are the group's. Until task C17
+ * a frame with a cached cascade (still casters drawn again, or kept) is drawn as the proof drew it, by the proof's two
+ * seams around Babylon's shadow task, with rows in no group (`api-and-models.md` section 4.5: `execute_seam` stays until
+ * C17 retires it); the task makes no call then.
  *
- * Until task C17 the core encodes no cache copy (kinds 5 and 6), so a cached layer's chain is refused (`Partial`, or
- * `NotReady` when no other chain is there) and Babylon draws it as with the switch off: the picture is the proof's.
+ * **Chains** (R62). The rows drawing into one target (the map's layer) form one chain; a layer drawn whole is a chain
+ * of one row. The host leaves a chain by a bit on any of its rows (`leave`, set here for every row of a layer the feed
+ * leaves); the core decides before it encodes anything which chains it can encode, and answers `done` for the rows it
+ * did. A layer is the core's only when every row of it is done; any other layer Babylon's shadow task draws whole, its
+ * clear included.
  */
 import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import { GROUP_DEPTH, STATUS_OK, STATUS_PARTIAL } from "../core/abi";
 import type { CoreHost } from "../core/CoreHost";
-import { coreCascadeSeamsOf } from "./coreFeeds";
 import { runSeam, type SeamHost } from "./sharedDevice";
 
 /**
@@ -85,23 +86,37 @@ export class DepthGroupCall {
   }
 }
 
+/** What draws an engine's depth group: its cascade feed (`CoreCascades.group`). */
+export interface DepthGroupRunner {
+  /** Decides the frame for the cascaded task of `generator` and makes the group call; true when the core drew. */
+  group(generator: object): boolean;
+}
+
+/** By Babylon engine: the feed that draws its depth group. */
+const runners = new WeakMap<object, DepthGroupRunner>();
+
+/** Notes that `runner` draws the depth group of `engine` (the last one bound wins: a feed offered again). */
+export function bindDepthGroup(engine: object, runner: DepthGroupRunner): void {
+  runners.set(engine, runner);
+}
+
 /** Something with a cascaded shadow generator: Babylon's cascaded task, as `shadowPasses.ts` reads it. */
 type GeneratorTask = object;
 
 /**
- * Task C2's one frame-graph task: before the first shadow task, it has the cascade feed of `scene` decide the frame
- * and make the group call (`CoreCascades.before`), for the first of `tasks()` whose generator is the feed's. A task
- * that throws is logged once, and Babylon's shadow tasks draw on.
+ * Task C2's one frame-graph task: before the first shadow task, it has the depth group's feed of `engine` decide the
+ * frame and make the group call ({@link DepthGroupRunner.group}), for the first of `tasks()` whose generator is the
+ * feed's. A task that throws is logged once, and Babylon's shadow tasks draw on.
  */
-export function addDepthGroupTask(graph: FrameGraph, scene: object, tasks: () => readonly GeneratorTask[]): void {
+export function addDepthGroupTask(graph: FrameGraph, engine: object, tasks: () => readonly GeneratorTask[]): void {
   graph.addTask(
     new DepthGroupTask("core_depth_group", graph, () => {
-      const feed = coreCascadeSeamsOf(scene);
+      const feed = runners.get(engine);
       if (!feed) return;
       const list = tasks();
       for (let i = 0; i < list.length; i++) {
         const generator = (list[i] as { _shadowGenerator?: object })._shadowGenerator;
-        if (generator && feed.before(generator)) return;
+        if (generator && feed.group(generator)) return;
       }
     }),
   );

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Graphics } from "../../index";
 import { GROUP_DEPTH, STATUS_DEVICE, STATUS_NOT_READY, STATUS_OK, STATUS_PARTIAL } from "../core/abi";
 import { CoreHost } from "../core/CoreHost";
+import type { CoreCascades } from "./coreCascades";
 import { addDepthGroupTask, DepthGroupCall } from "./coreDepthGroup";
 import { coreCascadeSeamsOf, coreFeedsOf, offerCascadeFeed } from "./coreFeeds";
 import { MeshBatches } from "./meshBatches";
@@ -88,27 +89,31 @@ describe("the depth group's frame-graph task (task C2)", () => {
     bias: 0.001, normalBias: 0.02, lightSizeUV: 0, casterThreshold: 0,
   });
 
-  it("runs once, before the shadow tasks, for the cascaded task's generator", async () => {
+  it("runs once, before the shadow tasks and their seams, asking the engine's cascade feed for the cascaded task's generator", async () => {
     Graphics.renderCore.cascades = true;
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const batches = new MeshBatches(scene);
     const drop = offerCascadeFeed(scene, { engine: engine as never, batches: () => batches, meshRows: () => null, viewRows: () => null, cascades: () => null });
     const host = await CoreHost.create(coreFeedsOf(scene));
-    const feed = coreCascadeSeamsOf(scene)!;
+    // The feed the scene's seams find is the one the engine's group task asks (it is loaded by the host's first ask).
+    const feed = coreCascadeSeamsOf(scene)! as unknown as CoreCascades;
     const asked: object[] = [];
-    vi.spyOn(feed, "before").mockImplementation((generator) => (asked.push(generator), false));
+    vi.spyOn(feed, "group").mockImplementation((generator) => (asked.push(generator), false));
+    const before = vi.spyOn(feed, "before");
     const camera = new FreeCamera("camera", new Vector3(0, 5, -10), scene);
     const sun = new DirectionalLight("sun", new Vector3(-1, -2, 1), scene);
     const casters = { meshes: [CreateBox("b", { size: 1 }, scene)], particleSystems: [] } as unknown as FrameGraphObjectList;
     const graph = new FrameGraph(scene);
     let tasks: ReturnType<typeof addShadowTask>[] = [];
-    addDepthGroupTask(graph, scene, () => tasks);
-    tasks = [addShadowTask(graph, request(sun), 0, camera, casters)];
+    addDepthGroupTask(graph, engine, () => tasks);
+    tasks = [addShadowTask(graph, request(sun), 0, camera, casters, true)];
     await graph.buildAsync(false); // the shadow task makes its generator as it records
-    expect(graph.tasks.map((t) => t.name)).toEqual(["core_depth_group", "shadow0"]); // no seam tasks any more
+    // The group first; the proof's seams around the shadow task stay for a frame with a cached cascade (until C17).
+    expect(graph.tasks.map((t) => t.name)).toEqual(["core_depth_group", "shadow0_core0", "shadow0", "shadow0_core1"]);
     (graph.getTaskByName("core_depth_group") as unknown as { _execute(): void })._execute();
     const generator = (tasks[0] as unknown as { _shadowGenerator: object })._shadowGenerator;
     expect(asked).toEqual([generator]);
+    expect(before).not.toHaveBeenCalled();
     host.dispose();
     drop();
     batches.dispose();

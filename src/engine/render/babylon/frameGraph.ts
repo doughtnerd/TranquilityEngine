@@ -645,10 +645,12 @@ export class BabylonFrame implements SceneFrame {
     // ADR 0784 §4–§5: GI's world lighting over it, right after (it runs only when the tier wants it).
     addGiWorldTask(graph, this.scene, views[0].camera);
     const targets = views.map((v, i) => addViewTargets(graph, { index: i, size: { width: viewports[i].allocatedWidth, height: viewports[i].allocatedHeight }, plan: plans[i], samples, depth: v.target?.depth !== false, overdraw: !!v.overdraw }));
-    // Task C2: the render core's depth group, one task before the first shadow task (in place of the cascades' two
-    // seams), only in an engine that shares its device with the core and draws a cascaded map.
-    if (sharedDeviceOf(engine) !== null && shadows.some((s) => s.cascaded)) addDepthGroupTask(graph, this.scene, () => this.shadowTasks);
-    this.shadowTasks = shadows.map((s, i) => addShadowTask(graph, s, i, views[0].camera, this.casterList));
+    // Task P7b: the render core's cascade seams, only in an engine that shares its device with the core. Task C2: and
+    // the core's depth group, one task before the first shadow task, for a frame whose every cascade is drawn whole
+    // (a frame with a cached cascade is the seams', until task C17).
+    const seams = sharedDeviceOf(engine) !== null;
+    if (seams && shadows.some((s) => s.cascaded)) addDepthGroupTask(graph, engine, () => this.shadowTasks);
+    this.shadowTasks = shadows.map((s, i) => addShadowTask(graph, s, i, views[0].camera, this.casterList, seams));
     this.buildShadows = shadows;
     this.buildSamples = samples;
     this.views = views.map((v, i) => {
