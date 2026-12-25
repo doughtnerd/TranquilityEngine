@@ -1644,3 +1644,40 @@ Babylon or the core in `index.ts`. Not covered: the Rust side beyond `HOST_CASTS
 
 **Launched 2026-12-25** (from `2905b83f5`, two Opus agents, disjoint files): **P5h** (`proof/p5h-feeds`: findings
 6 and 7) and **P7h** (`proof/p7h-cascade-feed`: findings 1 to 5).
+
+**P5h merged 2026-12-25** (`proof/p5h-feeds`, merge `91136620a`; one Opus agent, 21 min). All three of the
+review's claims confirmed by a failing test first.
+- **Finding 6:** the core lists a range in drawable-row order and the feature in its own (R52), so the caster feed
+  asked about the wrong entry in a frame the feature listed itself (extraction off after it was on; also the
+  frame the batch feed first learns of a new host). Now the batch feed records the frame whose lists it applied and
+  `CoreCasterFeed.begin` refuses any other frame. **So `casterFeed` takes nothing without `extraction`** (it took
+  nothing before either unless `extraction` had been on); its hand-over is one frame later (frame 3, not 2).
+- **Paused:** who runs the core's frame is asked once a drawn frame (`coreFrameTaken`), not by the World's frame
+  count; a test runs every switch combination, paused and running, own device and shared, and counts
+  `CoreHost.frame` calls (before: "switches 2, frame 37 (paused): 0 core frames, not 1").
+- **A feed that throws:** its frame is taken as refused (a throw while writing still runs `plan`, to close the
+  write window), said once a feed (`console.error("[myco] …")`), the next frame runs; the batch feed rests and
+  leaves no source filled (with only the host's half of the fix a frame drew doubled instances).
+- **Checks (one agent working):** typecheck; Vitest 695 pass, the known `crowdDraws` failure. Fails before, by the
+  coordinator: with the old `CoreHost.ts` the new host test fails; with the old feeds the new caster test fails.
+  **Not verified:** the wrong rows hidden through clusters (no clusters in a NullEngine); `BabylonRenderer` itself
+  (the test rig copies its `coreFrame`).
+
+**P7h merged 2026-12-25** (`proof/p7h-cascade-feed`, merge `d7ce8c927`; one Opus agent, 20 min; no Rust). All five
+claims confirmed; each has a test that failed on the old files.
+- **1:** a steady frame allocates nothing and walks nothing (one reused record; geometry and alpha textures synced
+  only when `CoreMeshRows.geometryVersion` / `textureVersion`, the device or a pending row changed).
+- **2:** with two cascaded lights seam 1 ran twice (`[0, 1, 1]`, three flushes); now only right after the seam 0
+  that drew.
+- **3:** readiness is decided once a plan, at the frame's first seam, so after seam 0 drew seam 1 can fail only on a
+  device error. On one: the next frame every layer is redrawn (`CascadeCache.redraw`) and the cascades stay
+  Babylon's while that device is attached; the warning says so. Never seen on a real device.
+- **4:** a frame whose rows are not settled is Babylon's. **5:** alpha-texture ids are counted by the rows that name
+  them, freed and reused. **Open:** the core's import slot is not released (no call for it in the ABI; a freed slot
+  keeps its texture handle until the id is used again): a task for stage (b), noted in the report.
+- Removed, read by nothing: `CoreCascades.complete`, `texturesComplete`.
+- **The coordinator's addition** (`b: the gap P5h reported`): the cascade feed leaves a frame to Babylon when a
+  later feed made it refused after this feed applied it (test first, failing; then the fix).
+- **Checks at the merge (quiet):** typecheck; Vitest **101 files, 701 pass, none fail** (`crowdDraws`' steady-frame
+  test passed in this run: not claimed fixed, watched); `test:render` (cargo 214, hash ok, module 335,236 B);
+  proof tools 94. The agent's station load (one, under load): picture pass with all three switches.
