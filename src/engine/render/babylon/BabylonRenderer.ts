@@ -106,7 +106,7 @@ import { benchLightsReference } from "../lights/manyLightsBench";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 import type { CoreHost } from "../core/CoreHost";
-import { coreBatchesOf, coreFeedsOf, coreFramePlannedAt, coreMeshRowsOf, coreViewRowsOf, offerCascadeFeed } from "./coreFeeds";
+import { coreBatchesOf, coreFeedsOf, coreFrameTaken, coreMeshRowsOf, coreViewRowsOf, offerCascadeFeed } from "./coreFeeds";
 import type { CascadeExpander } from "./shadowCulling";
 import type { CascadeSource } from "./coreCascades";
 import { MeshBatches } from "./meshBatches";
@@ -311,6 +311,11 @@ export class BabylonRenderer {
 
   /** The core's frame (`CoreHost.frame`: its feeds write the scene's rows, and the core plans), once the views are prepared. */
   private coreFrame(world: World): void {
+    // The proof's task P5: with `extraction` on, the mesh feature ran this drawn frame's core frame while it listed its
+    // views (it draws from the core's lists, `coreBatchFeed.ts`); its time is in the views' list time. Asked first, in
+    // every drawn frame, so that no answer outlives its frame: not the World's frame number, which an edit while paused
+    // draws again and again (`World.redraw`), nor a host that was dropped since.
+    const taken = coreFrameTaken(this.scene);
     if (!renderCoreWanted()) {
       // In an engine that shares its device with the core (made with the cascades switch on, task P7b), the host is
       // kept, idle, while every switch is off: the switch flips at run time (the seam station swaps it every few dozen
@@ -330,10 +335,8 @@ export class BabylonRenderer {
       if (host === null && !this.coreRefused && !this.coreBusy && !this.disposed) void this.loadCore();
       return;
     }
+    if (taken) return;
     const clock = this.coreClock, time = world.time, origin = renderSpace(world).frame;
-    // The proof's task P5: with `extraction` on, the mesh feature ran this frame's core frame while it listed its
-    // views (it draws from the core's lists, `coreBatchFeed.ts`); its time is in the views' list time.
-    if (coreFramePlannedAt(this.scene) === time.frameCount) return;
     clock.frame = time.frameCount;
     clock.dt = time.deltaTime;
     clock.time = time.time;

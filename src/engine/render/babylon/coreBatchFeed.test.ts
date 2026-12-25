@@ -2,7 +2,7 @@
 // draw the instances the render core listed, and what Babylon is given is what it is given with the switch off.
 //
 // A `BabylonMeshes` feature on Babylon's NullEngine, driven as the renderer drives it: `sync`, `prepareViews`, then
-// the core's frame unless the feature ran it (`coreFramePlannedAt`, the renderer's own question); the core's host is
+// the core's frame unless the feature ran it (`coreFrameTaken`, the renderer's own question); the core's host is
 // made after the first frame's views are listed, with the feeds the scene's features have offered by then. The same seeded
 // scene is played twice, switch off and switch on, and each frame's passes are read where the product reads them:
 // the meshes `prepareViews`' drawing gives each view and the feature's `casters`, each thin source's instance count,
@@ -40,7 +40,7 @@ import type { CoreFeed } from "../core/feeds";
 import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/service";
 import type { VisibilityView } from "../visibility/types";
 import { makeView } from "../visibility/views";
-import { coreFeedsOf, coreFramePlannedAt, offerCoreFeed } from "./coreFeeds";
+import { coreFeedsOf, coreFramePlannedAt, coreFrameTaken, offerCoreFeed } from "./coreFeeds";
 import type { FeatureView } from "./feature";
 import { LIGHTMAP_ST_ATTRIBUTE } from "./lightmapPlugin";
 import { LOD_FADE_ATTRIBUTE } from "./lodFade";
@@ -49,6 +49,9 @@ import { BabylonMeshes } from "./meshes";
 import { fakeGpu } from "../manyLights/fakeGpu.testSupport";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import type { Casters, ReachPlane } from "./shadowCulling";
+
+/** Whether a switch of `Graphics.renderCore` is on: the renderer wants the core's host then. */
+const anySwitch = (): boolean => Graphics.renderCore.extraction || Graphics.renderCore.casterFeed || Graphics.renderCore.cascades;
 
 /** The frames (from 1) in which the engine was given every drawing source again: the lists are new, or changed hands. */
 const handovers = (shots: readonly Snapshot[]): number[] => shots.flatMap((shot, f) => (shot.rewritten ? [f + 1] : []));
@@ -172,6 +175,15 @@ class Rig {
   refused = 0;
   /** What the test's own feed does to a frame before `frame_begin`: null, nothing. */
   meddle: ((capacities: FrameCapacities, settings: FrameInputs) => void) | null = null;
+  /** Whether frames are drawn with the World paused: an edit's redraw (`World.redraw`), which does not step it. */
+  paused = false;
+  /**
+   * Whether the host follows the switches as the renderer's does in an engine that does not share its device with the
+   * core: dropped in a frame every switch of `Graphics.renderCore` is off, made again after one in which one is on.
+   */
+  follows = false;
+  /** With `follows`: the engine shares its device with the core, so the host is kept, idle, while every switch is off. */
+  shared = false;
 
   /** With `gpu`, the engine has a (fake) GPU device, so the batches cull camera views there (ADR 0740) once `settleGpu` ran. */
   static async make(on: boolean, meddle: Rig["meddle"] = null, gpu = false): Promise<Rig> {
@@ -324,7 +336,7 @@ class Rig {
   /** One frame as the renderer runs it, and the host made after the first (`BabylonRenderer.loadCore`). */
   async step(views: readonly FeatureView[], shots: readonly Shot[]): Promise<void> {
     this.frame(views, shots);
-    if (!this.wanted || this.host !== null) return;
+    if (!(this.follows ? anySwitch() : this.wanted) || this.host !== null) return;
     // A feed of the test's own, after the features': it can cut a frame's lists short or have the core refuse it.
     const feed: CoreFeed = { part: null, prepare: (_host, capacities, settings) => this.meddle?.(capacities, settings), write() {}, apply() {}, detach() {} };
     offerCoreFeed(this.scene, feed);
@@ -343,15 +355,23 @@ class Rig {
   private list(views: readonly FeatureView[], shots: readonly Shot[]): void {
     const { engine, feature, service } = this;
     this.frames++;
-    engine.step(1 / 60);
+    if (!this.paused) engine.step(1 / 60);
     feature.sync(engine.world);
     for (let k = 0; k < shots.length; k++) (views[k] as { result: FeatureView["result"] }).result = service.select(shots[k]!.visibility);
     this.drawing = feature.prepareViews(views, views[0]!.result);
-    const host = this.host;
-    if (host === null) return;
     // `BabylonRenderer.coreFrame`: the core's frame once the views are listed, unless the mesh feature ran it
     const time = engine.world.time;
-    if (coreFramePlannedAt(this.scene) === time.frameCount) {
+    const taken = coreFrameTaken(this.scene);
+    if (this.follows && !anySwitch()) {
+      if (this.host !== null && !this.shared) {
+        this.host.dispose();
+        this.host = null;
+      }
+      return;
+    }
+    const host = this.host;
+    if (host === null) return;
+    if (taken) {
       this.early++;
       return;
     }
@@ -570,6 +590,8 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     rig?.dispose();
     rig = null;
     Graphics.renderCore.extraction = false;
+    Graphics.renderCore.casterFeed = false;
+    Graphics.renderCore.cascades = false;
     setLodHost(null);
     Assets.clearSources();
     vi.restoreAllMocks();
@@ -1043,6 +1065,52 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     expect([instances(), items()], "two frames after").toEqual([[], 0]);
     expect(made.early).toBeGreaterThan(10);
     expect(warnings).toEqual([]);
+  }, 120_000);
+
+  it("runs one core frame in every drawn frame, paused or running, through every combination of the switches, the host dropped and made again", async () => {
+    // Each combination of the three switches, reached from all off and from another combination, drawn with the World
+    // paused (an edit's redraw: frames with one number) and running; the host follows the switches as the renderer's
+    // does (`follows`), or is kept while all are off, as in an engine that shares its device with the core. A drawn
+    // frame runs exactly one `CoreHost.frame` while there is a host and a switch is on, whoever runs it, and none
+    // otherwise. (The caster and cascade switches have no feed here: the host says once that they are not built.)
+    const ran = vi.spyOn(CoreHost.prototype, "frame");
+    const combos = [1, 0, 1, 3, 0, 3, 2, 0, 2, 6, 0, 6, 4, 0, 4, 5, 0, 5, 7, 0, 7, 3, 1, 5, 4, 6, 2, 7, 0];
+    const set = (c: number): void => {
+      Graphics.renderCore.extraction = (c & 1) !== 0;
+      Graphics.renderCore.casterFeed = (c & 2) !== 0;
+      Graphics.renderCore.cascades = (c & 4) !== 0;
+    };
+    for (const shared of [false, true]) {
+      const made = (rig = await Rig.make(false));
+      made.follows = true;
+      made.shared = shared;
+      for (let i = 0; i < 6; i++) {
+        const cube = GameObject.create(`cube-${i}`);
+        cube.transform!.position.set(i - 3, 0, 6);
+        cube.addBehavior(MeshRenderer, { mesh: CUBE, material: i < 4 ? GREEN : RED });
+      }
+      const shots: Shot[] = [{ visibility: viewAt("a/camera", 0, 0), camera: null }];
+      const views: FeatureView[] = [{ camera: null, visibility: shots[0]!.visibility, result: null }];
+      const wrong: string[] = [];
+      let drawn = 0;
+      for (const c of combos) {
+        set(c);
+        // paused, running, paused: the first paused frames have the number of the last frames of the combination before
+        for (const paused of [true, true, true, false, true, true]) {
+          made.paused = paused;
+          const want = anySwitch() && made.host !== null ? 1 : 0;
+          const before = ran.mock.calls.length;
+          await made.step(views, shots);
+          drawn++;
+          const got = ran.mock.calls.length - before;
+          if (got !== want) wrong.push(`${shared ? "shared" : "own"} device, switches ${c}, frame ${drawn} (${paused ? "paused" : "running"}): ${got} core frames, not ${want}`);
+        }
+      }
+      expect(wrong.slice(0, 5)).toEqual([]);
+      expect(made.early, "the mesh feature ran the core's frames of the frames it listed from the core's lists").toBeGreaterThan(40);
+      made.dispose();
+      rig = null;
+    }
   }, 120_000);
 
   it("offers nothing to draw from with the switch off: no host, no core source, and the feature's own lists", async () => {

@@ -45,7 +45,7 @@ import type { VsmBinDraw } from "../vsm/index";
 import { CASTER, CASTER_FLAGS, DIRTY } from "../vsm/layout";
 import type { VsmRasterBin } from "../vsm/raster";
 import type { CoreCasterFeed } from "./coreCasterFeed";
-import { coreFeedsOf, coreFramePlannedAt, offerCasterFeed, offerCoreFeed } from "./coreFeeds";
+import { coreFeedsOf, coreFrameTaken, offerCasterFeed, offerCoreFeed } from "./coreFeeds";
 import type { FeatureView } from "./feature";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
@@ -255,7 +255,7 @@ class Rig {
     for (let k = 0; k < shots.length; k++) (views[k] as { result: FeatureView["result"] }).result = service.select(shots[k]!);
     feature.prepareViews(views, views[0]!.result);
     const time = engine.world.time;
-    if (host !== null && coreFramePlannedAt(this.scene) !== time.frameCount && host.frame({ frame: time.frameCount, dt: time.deltaTime, time: time.time, origin: [0, 0, 0] }).refused) this.refused++;
+    if (!coreFrameTaken(this.scene) && host !== null && host.frame({ frame: time.frameCount, dt: time.deltaTime, time: time.time, origin: [0, 0, 0] }).refused) this.refused++;
     const casters = this.casters;
     casters.length = 0;
     feature.casters(casters);

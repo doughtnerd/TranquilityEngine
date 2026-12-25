@@ -38,7 +38,7 @@
  * **Who runs the core's frame.** The feature needs the core's lists before it would build its own, which is before
  * the renderer runs the core's frame. So with the switch on the feature runs that frame itself, through
  * {@link CoreBatchFeed.frame}, while it lists its views, and the renderer leaves that frame alone
- * (`coreFramePlannedAt`). A frame the renderer runs (the first after a host is made, which is how this feed learns
+ * (`coreFrameTaken`, asked once a drawn frame). A frame the renderer runs (the first after a host is made, which is how this feed learns
  * of the host; one in which no view was listed) applies nothing here.
  *
  * Loaded with the core (`offerBatchFeed`), never with every switch off. Internal: never part of the public API.

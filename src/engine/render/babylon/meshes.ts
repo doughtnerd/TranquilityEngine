@@ -969,7 +969,7 @@ export class BabylonMeshes implements BabylonFeature {
   /**
    * ADR 0827, the proof's task P5: has the render core list this frame's thin renderers. The core's frame runs here,
    * from the views `prepareViews` is listing (the renderer, which runs it after the views are listed, leaves this one
-   * alone: `coreFramePlannedAt`), and the batch feed fills the batches' core sources from its lists. True when it did:
+   * alone: `coreFrameTaken`), and the batch feed fills the batches' core sources from its lists. True when it did:
    * `prepareViews` then lists no thin renderer. False when the frame is this feature's to list whole: the feed's code
    * or the core's host is not there yet, the core refused the frame or cut a list short, a renderer's rows are not
    * written, or a view is tinted (a tinted view has no pass in the core).
