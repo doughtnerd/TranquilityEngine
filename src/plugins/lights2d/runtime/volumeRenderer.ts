@@ -10,7 +10,7 @@ import type { Component } from "../../../engine/core/Component";
 import type { World } from "../../../engine/core/World";
 import type { Point2 } from "../../../engine/physics/polygon";
 import { Light2D } from "../../../engine/render/components";
-import type { BabylonFeature, BabylonFeatureFactory } from "../../../engine/render/babylon/feature";
+import { defineRenderFeature, type RenderFeature, type RenderFeatureFactory } from "../../../engine/render/feature";
 import type { QuadBatch, QuadBatchHost } from "../../../engine/render/quadBatches";
 import { spriteLightQuad } from "../../../engine/render/lights2D/spriteLight";
 import { MAX_ORDER_IN_LAYER } from "../../../engine/render/sortOrder";
@@ -32,7 +32,7 @@ interface Entry {
 }
 
 /** @internal Light volumes: the Lights 2D plugin's render feature. */
-export class Lights2DVolumes implements BabylonFeature {
+export class Lights2DVolumes implements RenderFeature {
   private readonly entries = new Map<Light2D, Entry>();
 
   constructor(private readonly host: VolumesHost) {}
@@ -130,4 +130,4 @@ declare module "../../../engine/render/RenderSurface" {
 }
 
 /** @internal Builds the feature from the renderer's quad batches and render policy. */
-export const createLights2DFeature: BabylonFeatureFactory = (host) => new Lights2DVolumes({ quads: host.quads, lit: () => host.policy().lighting2D !== false });
+export const createLights2DFeature: RenderFeatureFactory = defineRenderFeature((host) => new Lights2DVolumes({ quads: host.quads, lit: () => host.policy().lighting2D !== false }));

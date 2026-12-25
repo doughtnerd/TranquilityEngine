@@ -4,13 +4,13 @@
 // Skinned sprites are picked like sprites, by draw order (ADR 0276).
 import type { Component } from "../../../../../engine/core/Component";
 import type { World } from "../../../../../engine/core/World";
-import type { BabylonFeature, BabylonFeatureFactory, DrawnDescription, DrawnNode } from "../../../../../engine/render/babylon/feature";
+import { defineRenderFeature, type DrawnDescription, type DrawnNode, type RenderFeature, type RenderFeatureFactory } from "../../../../../engine/render/feature";
 import { SpriteRenderer } from "../../../../../engine/render/components";
 import { claimSprites } from "../../../../../engine/render/spriteClaims";
 import { claimSpriteOutlines } from "../../../../../engine/render/lights2D/outlineClaims";
 import { claimsSkinnedSprite, SkinnedSprites } from "./skinnedSprites";
 
-class SkinnedSpritesFeature implements BabylonFeature {
+class SkinnedSpritesFeature implements RenderFeature {
   private readonly unclaim = claimSprites(claimsSkinnedSprite);
   /** ADR 0415: 2D shadow casters on skinned sprites cast from the deformed outline. */
   private readonly unclaimOutlines: () => void;
@@ -44,4 +44,4 @@ class SkinnedSpritesFeature implements BabylonFeature {
 }
 
 /** @internal Builds the feature from the renderer's shared services: only the quad batches. */
-export const createSkinnedSpritesFeature: BabylonFeatureFactory = (host) => new SkinnedSpritesFeature(new SkinnedSprites(host.quads));
+export const createSkinnedSpritesFeature: RenderFeatureFactory = defineRenderFeature((host) => new SkinnedSpritesFeature(new SkinnedSprites(host.quads)));

@@ -25,6 +25,7 @@ import { BabylonRenderer } from "./BabylonRenderer";
 import type { BabylonFeature, BabylonFeatureFactory, BabylonFeatureHost, BabylonWarmFactory, CameraFeatureView } from "./feature";
 import { BabylonRenderHost, buildFeature, buildWarm } from "./featureHost";
 import { RenderFeatureSet, type PluginFeature } from "./featureSet";
+import { loadBuiltins } from "./hostBuiltins";
 
 /** The plugin features `registerRenderFeature` adds (ADR 0135): every one must load through the adapter. */
 const PLUGIN_FEATURES = ["decals", "lightProbeVolumes", "lights2dVolumes", "lines", "meshes", "particles", "skinnedSprites", "skinning", "sky", "sprites", "terrain", "tilemaps", "ui", "water"];
@@ -81,6 +82,7 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
   it("loads every registered plugin feature through the adapter, and the renderer syncs them", async () => {
     const registrations = _registeredRenderFeatures().filter((r) => PLUGIN_FEATURES.includes(r.spec.name));
     expect(registrations.map((r) => r.spec.name).sort()).toEqual(PLUGIN_FEATURES);
+    await loadBuiltins(registrations.flatMap((r) => r.builtins ?? [])); // as the feature set does before it builds them (T11)
     const built = new Map<string, BabylonFeature>();
     const factories = await Promise.all(registrations.map(async (r) => ({ name: r.spec.name, spec: r.spec, factory: (await r.load()) as RenderFeatureFactory | BabylonFeatureFactory })));
     renderWith(
