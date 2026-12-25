@@ -32,8 +32,10 @@
 //! # What it does, view by view (`OcclusionPass.occlude`, the frame's own run: no worker, no latency)
 //!
 //! 1. **Which views.** In view-row order, a view runs when it asks, the tier has a buffer and a budget, fewer than the
-//!    tier's views ran this frame (one fewer for a view that is not the scene view when a scene view of this frame
-//!    asks: the scene view keeps one for itself), and the view's back-off (by `key_hash`) is not pausing it. A view
+//!    tier's views ran this frame (one fewer for a view that is not the scene view while the scene view keeps one for
+//!    itself: from the last scene view row reached that asks, in this frame or an earlier one, until a scene view row
+//!    that does not ask or [`VIEW_EXPIRY_FRAMES`] frames without one, as the TypeScript's `reserveForSceneView`), and
+//!    the view's back-off (by `key_hash`, kept while the view is in the frame) is not pausing it. A view
 //!    that ran culled under 10 % of what it tested for [`BACKOFF_FRAMES`] frames in a row pauses for as many, then
 //!    retries for one.
 //! 2. **Occluders.** Every live drawable with a visibility slot that is drawn in the view (below) and whose role is
@@ -257,6 +259,10 @@ pub struct OcclusionState {
 
     /// [`BACKOFF_SLOTS`] of them once reserved.
     backoff: Vec<Backoff>,
+    /// A scene view keeps one of the tier's views (set when a scene view row is reached, to whether it asks), and the
+    /// frame one was last reached.
+    scene_reserved: bool,
+    scene_seen: u32,
 
     // Groups, by key (`lod_group`, or `row_cap + vis_slot`): this frame's union box, state, first row, and the views
     // that tested or hid it (a bit a view).
@@ -693,7 +699,10 @@ pub fn run(state: &mut OcclusionState, frame: &mut FrameContext) {
 
     let tier = state.tier;
     let budget = tier.budget.min(state.budget_cap);
-    let scene_reserved = (0..views as usize).any(|v| kinds[v] == KIND_SCENE && state.views_in[v].occlude);
+    // The scene view's reservation lasts from frame to frame, as the TypeScript's: until its view expires.
+    if state.scene_reserved && settings.frame.wrapping_sub(state.scene_seen) > VIEW_EXPIRY_FRAMES {
+        state.scene_reserved = false;
+    }
     let mut out = OcclusionOut {
         rows: rows as u32,
         words: words as u32,
@@ -706,14 +715,20 @@ pub fn run(state: &mut OcclusionState, frame: &mut FrameContext) {
     for v in 0..views {
         let vu = v as usize;
         let input = state.views_in[vu];
+        if kinds[vu] == KIND_SCENE {
+            // set as the view is reached, as `VisibilityService.run` sets it when the scene view is selected
+            state.scene_reserved = input.occlude;
+            state.scene_seen = settings.frame;
+        }
+        // every view keeps its back-off while it is drawn, whether it runs or not
+        let s = backoff_slot(&mut state.backoff, keys[vu], settings.frame);
         let asks = input.occlude && budget > 0 && state.raster.is_some() && tier.buffer.size().is_some();
-        let limit = if kinds[vu] != KIND_SCENE && scene_reserved {
+        let limit = if kinds[vu] != KIND_SCENE && state.scene_reserved {
             tier.views.saturating_sub(1)
         } else {
             tier.views
         };
         if asks && ran < limit {
-            let s = backoff_slot(&mut state.backoff, keys[vu], settings.frame);
             if state.backoff[s].paused > 0 {
                 state.backoff[s].paused -= 1;
             } else {
