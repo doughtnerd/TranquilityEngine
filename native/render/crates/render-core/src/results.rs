@@ -413,6 +413,9 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         errors_lost: rings.errors.lost,
         packets_dropped: packets.dropped,
         packets_merged: packets.merged,
+        // The hand-overs since `frame_begin` and the rows the last group call left to the host (C2, R63).
+        seams_last_frame: frame.masks.seams(),
+        group_passes_left_last_frame: frame.masks.left(),
         ..Diagnostics::default()
     };
     match record.encode_into(out) {
