@@ -25,7 +25,6 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { Constants } from "@babylonjs/core/Engines/constants.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { PBRBaseMaterial } from "@babylonjs/core/Materials/PBR/pbrBaseMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
@@ -36,6 +35,7 @@ import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { queueOfDraw } from "./queues";
 import { sceneColor } from "./sceneDepthRegistry";
+import type { SlotContribution } from "../feature/slots";
 
 const TEX = "mycoSceneColor";
 /** Godot's level at roughness 1 (`ROUGHNESS * 8.0`), or the copy's coarsest when it has fewer. */
@@ -136,20 +136,6 @@ export class MycoRefractionPlugin extends MycoMaterialPlugin {
     return (defines as unknown as Record<string, unknown>).MYCO_REFRACTION ? 1 : 0;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(TEX);
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return {
-      ubo: [
-        { name: "mycoSceneColorInfo", size: 4, type: "vec4" },
-        { name: "mycoRefraction", size: 4, type: "vec4" },
-      ],
-      fragment: "",
-    };
-  }
-
   /** Every draw: the camera's copy when the draw is into a target of its size, else a texel; the material's IOR and thickness. */
   override hardBindForSubMesh(ubo: UniformBuffer, scene: Scene, engine: AbstractEngine, subMesh: SubMesh): void {
     if (!(subMesh?.materialDefines as RefractionDefines | null)?.MYCO_REFRACTION) return;
@@ -188,10 +174,19 @@ export class MycoRefractionPlugin extends MycoMaterialPlugin {
     if (source.refractionThick !== undefined) this.thick = source.refractionThick;
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
-    return { CUSTOM_FRAGMENT_DEFINITIONS: wgsl ? WGSL_DEFINITIONS : GLSL_DEFINITIONS, CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: apply(wgsl) };
+  override slotContribution(): SlotContribution {
+    return {
+      owner: this.name,
+      uniforms: [
+        { name: "mycoSceneColorInfo", type: "vec4f" },
+        { name: "mycoRefraction", type: "vec4f" },
+      ],
+      textures: [{ name: TEX, dim: "2d" }],
+      slots: [
+        { slot: "fragment.definitions", wgsl: WGSL_DEFINITIONS, glsl: GLSL_DEFINITIONS },
+        { slot: "fragment.beforeOutput", wgsl: apply(true), glsl: apply(false) },
+      ],
+    };
   }
 }
 

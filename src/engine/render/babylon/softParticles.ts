@@ -12,13 +12,13 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import type { SlotContribution } from "../feature/slots";
 
 /** Where the scene's depth comes from (`SceneDepth` in `gpuParticles.ts`). */
 export interface DepthSource {
@@ -53,14 +53,6 @@ export class MycoSoftParticlePlugin extends MycoMaterialPlugin {
     defines.MYCO_SOFT_PARTICLES = this.softness > 0;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push("mycoSoftDepth");
-  }
-
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[]; fragment: string } {
-    return { ubo: [{ name: "mycoSoft", size: 4, type: "vec4" }], fragment: "" };
-  }
-
   override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
     // The camera drawing now: each camera has its own depth (ADR 0109).
     const map = this.depth.map(scene.activeCamera);
@@ -73,14 +65,15 @@ export class MycoSoftParticlePlugin extends MycoMaterialPlugin {
     ubo.setTexture("mycoSoftDepth", map);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+  override slotContribution(): SlotContribution {
     const c = this.pbr ? "finalColor" : "color";
-    return wgsl
-      ? {
-          CUSTOM_FRAGMENT_DEFINITIONS: "#ifdef MYCO_SOFT_PARTICLES\nvar mycoSoftDepth: texture_2d<f32>;\nvar mycoSoftDepthSampler: sampler;\n#endif\n",
-          CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `#ifdef MYCO_SOFT_PARTICLES
+    return {
+      owner: this.name,
+      uniforms: [{ name: "mycoSoft", type: "vec4f" }],
+      textures: [{ name: "mycoSoftDepth", dim: "2d" }],
+      slots: [
+        { slot: "fragment.definitions", wgsl: "#ifdef MYCO_SOFT_PARTICLES\nvar mycoSoftDepth: texture_2d<f32>;\nvar mycoSoftDepthSampler: sampler;\n#endif\n", glsl: "#ifdef MYCO_SOFT_PARTICLES\nuniform sampler2D mycoSoftDepth;\n#endif\n" },
+        { slot: "fragment.beforeOutput", wgsl: `#ifdef MYCO_SOFT_PARTICLES
 if (uniforms.mycoSoft.w > 0.5) {
   let mycoDims = vec2f(textureDimensions(mycoSoftDepth));
   let mycoPx = vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), mycoDims - 1.0));
@@ -95,11 +88,7 @@ if (uniforms.mycoSoft.w > 0.5) {
 #endif
 }
 #endif
-`,
-        }
-      : {
-          CUSTOM_FRAGMENT_DEFINITIONS: "#ifdef MYCO_SOFT_PARTICLES\nuniform sampler2D mycoSoftDepth;\n#endif\n",
-          CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `#ifdef MYCO_SOFT_PARTICLES
+`, glsl: `#ifdef MYCO_SOFT_PARTICLES
 if (mycoSoft.w > 0.5) {
   float mycoScene = abs(texture2D(mycoSoftDepth, gl_FragCoord.xy / mycoSoft.yz).r);
   if (mycoScene == 0.0) { mycoScene = 1e9; }
@@ -112,7 +101,8 @@ if (mycoSoft.w > 0.5) {
 #endif
 }
 #endif
-`,
-        };
+` },
+      ],
+    };
   }
 }
