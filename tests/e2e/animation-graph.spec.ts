@@ -97,6 +97,9 @@ test("the live debugger follows the Animator picked in the live Hierarchy, edits
   await expect(debuggerBar.getByLabel("Scrubbed time")).not.toHaveText("live");
   await expect.poll(async () => pixelsChanged(paused, await captureView(gameView(page))), { timeout: 15_000, message: "pixels the recorded pose changes in the paused game view" }).toBeGreaterThan(150);
   await debuggerBar.getByRole("button", { name: "Live", exact: true }).click();
-  await expect.poll(async () => pixelsChanged(paused, await captureView(gameView(page))), { timeout: 15_000, message: "pixels off the paused game's own pose after Live" }).toBeLessThan(60);
+  // The paused view settles over about a hundred frames (temporal anti-aliasing), and two settled stills of one pose
+  // differ at their edges: 29 to 70 pixels measured, where a ghost of the scrubbed pose left 500 to 940 and the
+  // scrubbed pose itself 7,700.
+  await expect.poll(async () => pixelsChanged(paused, await captureView(gameView(page))), { timeout: 15_000, message: "pixels off the paused game's own pose after Live" }).toBeLessThan(250);
   expect(errors).toEqual([]);
 });

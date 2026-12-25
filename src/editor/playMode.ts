@@ -75,6 +75,12 @@ export interface PlayOptions {
 
 /** How often conditions are applied again while playing, to reach links made since (a World created at runtime). */
 const CONDITIONS_REFRESH_MS = 250;
+/**
+ * Frames drawn after a paused game's image changes (it pauses, steps, or is drawn again), for its temporal passes to
+ * settle on the still: measured in the animation debugger's sample, a bent column was 57 pixels off its settled image
+ * after 50 frames, 24 after 75 and none after 96.
+ */
+const SETTLE_FRAMES = 96;
 
 /**
  * Start playing `scene`. Throws (with the editor resumed) if the Engine or the scene can't start,
@@ -118,8 +124,33 @@ export async function startPlay({ editor, scene, project, container, netPlay: ne
   const startLoop = () => {
     if (container && frame === 0 && !stopped && (thin || conditions)) frame = requestAnimationFrame(loop);
   };
+  // A paused game's Engine doesn't run, and the frame's temporal passes (anti-aliasing, upscaling) blend each frame into
+  // the ones before it: one frame drawn after a change showed the old image through the new (a pose scrubbed in the
+  // animation debugger left its ghost), and the frame a game paused on kept its motion's smear. So whatever changes a
+  // paused game's image (pausing, a step, a redraw) is followed by more frames of the same instant, one an animation
+  // frame, until the image has settled, as a paused viewport in Unreal keeps drawing.
+  let settleLeft = 0;
+  let settleFrame = 0;
+  const settle = () => {
+    settleFrame = 0;
+    if (stopped || !runtime || settleLeft <= 0) return;
+    settleLeft--;
+    redrawEngine(runtime);
+    if (settleLeft > 0) settleFrame = requestAnimationFrame(settle);
+  };
+  const settleSoon = () => {
+    if (stopped || !container) return;
+    settleLeft = SETTLE_FRAMES;
+    if (!settleFrame) settleFrame = requestAnimationFrame(settle);
+  };
+  const endSettle = () => {
+    settleLeft = 0;
+    if (settleFrame) cancelAnimationFrame(settleFrame);
+    settleFrame = 0;
+  };
   const resume = (resumeEditor = true) => {
     if (frame) cancelAnimationFrame(frame);
+    endSettle();
     game?.dispose(); // the Engine, then the overlay
     view?.dispose();
     if (!resumeEditor) return;
@@ -161,8 +192,11 @@ export async function startPlay({ editor, scene, project, container, netPlay: ne
     if (stopped || value === paused.peek()) return;
     paused.value = value;
     if (!container) return; // headless (tests): the caller steps the Engine
-    if (value) engine.stop();
-    else engine.start(); // the loop's clock restarts now, so the pause isn't one long frame
+    endSettle(); // the running loop draws from here on
+    if (value) {
+      engine.stop();
+      settleSoon();
+    } else engine.start(); // the loop's clock restarts now, so the pause isn't one long frame
   };
   return {
     engine,
@@ -178,13 +212,17 @@ export async function startPlay({ editor, scene, project, container, netPlay: ne
       setPaused(true);
       thin?.update();
       engine.step(STEP_SECONDS);
+      settleSoon();
     },
     stepWorld(name) {
       if (stopped) return;
       stepEngineWorld(engine, name, STEP_SECONDS);
+      if (paused.peek()) settleSoon();
     },
     redraw() {
-      if (!stopped && container) redrawEngine(engine);
+      if (stopped || !container) return;
+      redrawEngine(engine);
+      if (paused.peek()) settleSoon();
     },
     setConditions(c) {
       if (stopped) return;
