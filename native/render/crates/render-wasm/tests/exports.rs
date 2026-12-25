@@ -81,9 +81,16 @@ fn layout_revision_7s_exports_answer_what_not_built_answers() {
     assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
     let not_implemented = Status::NotImplemented.code();
     assert_eq!(render_wasm::execute_group(1), Status::NoDevice.code());
-    assert_eq!(render_wasm::occlusion_geometry(1, 0), not_implemented);
-    assert_eq!(render_wasm::occlusion_occluder(1, 0), not_implemented);
-    assert_eq!(render_wasm::occlusion_block(0), not_implemented);
+    // B25: the occlusion exports are built; a record at no address, or no block address, is refused
+    assert_eq!(
+        render_wasm::occlusion_geometry(1, 0),
+        Status::BadArgument.code()
+    );
+    assert_eq!(
+        render_wasm::occlusion_occluder(1, 0),
+        Status::BadArgument.code()
+    );
+    assert_eq!(render_wasm::occlusion_block(0), Status::BadArgument.code());
     // B24: the light lists' reader is built; a null address is refused
     assert_eq!(render_wasm::lights_block(0, 0), Status::BadArgument.code());
     assert_eq!(render_wasm::local_casters(0), not_implemented);
