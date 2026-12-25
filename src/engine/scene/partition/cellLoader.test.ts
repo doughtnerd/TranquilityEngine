@@ -183,7 +183,8 @@ describe("the cell loader (ADR 0786 §1.5, T13)", () => {
     const archive = await writeCellArchive([{ key: A, bytes: entry(A, 3) }, { key: B, bytes: entry(B, 5) }]);
     const told: { drawables?: number; loaded: string[] }[] = [];
     let events: string[] = [];
-    const world = { render: { reserveObjects: (c: { drawables?: number }) => told.push({ drawables: c.drawables, loaded: [...events] }) } } as unknown as World;
+    const reserveObjects = <T,>(count: (source: T) => { drawables?: number }, source: T) => told.push({ drawables: count(source).drawables, loaded: [...events] });
+    const world = { render: { reserveObjects } } as unknown as World;
     const t = await setup(archive, { world });
     events = t.events;
     let done = t.next();

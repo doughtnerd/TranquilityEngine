@@ -25,6 +25,7 @@ import type { World } from "../core/World";
 import { LIGHTMAP_UV_SUFFIX, splitSpriteRef, type ImportSettings } from "./importSettings";
 import { IMPOSTOR_SUFFIX, type Bounds6, type ModelLods } from "./lod/types";
 import { onceWarner } from "../core/onceWarnings";
+import { countModelRows, type ModelRowCounts } from "./modelRows";
 
 /** @internal True for a model file the engine imports. */
 export const isModelPath = (path: string): boolean => MODEL_EXTENSIONS.test(splitSpriteRef(path).path);
@@ -336,16 +337,13 @@ export function loadModel(ref: string, world?: World): Promise<ModelData> {
 }
 
 function reserveWhenParsed(world: World, promise: Promise<ModelData>): void {
-  if (world.render?.reserveObjects) void promise.then((data) => reserveModelRows(world, data), () => undefined);
+  // Told once parsed (a model already parsed, at the next microtask); counted by the renderer only while a core runs.
+  if (world.render?.reserveObjects) void promise.then((data) => world.render?.reserveObjects?.(modelRowCounts, data), () => undefined);
 }
 
-/** The meshes and submeshes (one per geometry group) of a parsed model, told to `world`'s renderer. */
-function reserveModelRows(world: World, data: ModelData): void {
-  const render = world.render;
-  if (!render?.reserveObjects) return;
-  let submeshes = 0;
-  for (let i = 0; i < data.meshes.length; i++) submeshes += data.meshes[i]!.surfaces.length;
-  render.reserveObjects({ meshes: data.meshes.length, submeshes });
+/** The mesh and submesh rows a parsed model's meshes take (`modelRows.ts`): what a renderer of it makes. */
+function modelRowCounts(data: ModelData): ModelRowCounts {
+  return countModelRows(data.meshes, { meshes: 0, submeshes: 0 });
 }
 
 function loadModelOnce(ref: string): Promise<ModelData> {

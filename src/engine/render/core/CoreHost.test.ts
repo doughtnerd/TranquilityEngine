@@ -652,6 +652,43 @@ describe("a frame and its feeds", () => {
   });
 });
 
+describe("a loader's reserve (task B15)", () => {
+  it("adds up the reserves loaders ask between two frames: the table has room for all of them", async () => {
+    const host = await makeHost();
+    expect(host.beginFrame(capacities(), settings(1))).toBe(true);
+    host.plan();
+    // a scene load and a streamed cell, one after the other before the next frame
+    expect(host.reserve(DRAWABLE.id, 3000)).toBe(true);
+    expect(host.reserve(DRAWABLE.id, 3000)).toBe(true);
+    expect(host.allocRun(DRAWABLE.id, 6000)).toHaveLength(6000);
+    expect(host.diagnostics().createRefused).toBe(0);
+  });
+
+  it("is not made inside the write window, which a row given back after the plan opens: it waits for the next frame_begin, ahead of the frame that creates", async () => {
+    const host = await makeHost();
+    expect(host.beginFrame(capacities({ drawables: 1 }), settings(1))).toBe(true);
+    const handle = host.drawables.create(7);
+    host.drawables.setFlags(handle, DRAWABLE_FLAGS.LIVE, 1, NO_VIS_SLOT, 0, 0, 0);
+    host.plan();
+    // a renderer destroyed at the frame's end gives its row back: the first write after the plan opens the window
+    host.drawables.release(handle);
+    const reserved = vi.spyOn(host.memory.call, "scene_reserve");
+    const bytes = host.memory.memory.buffer.byteLength;
+    // a loader that finishes now (a scene load at the frame's end, a model's parse)
+    expect(host.reserve(DRAWABLE.id, 5000)).toBe(true);
+    expect(reserved).not.toHaveBeenCalled();
+    expect(host.memory.memory.buffer.byteLength).toBe(bytes);
+    // the next frame makes it before its frame_begin, and creates them all
+    expect(host.beginFrame(capacities(), settings(2))).toBe(true);
+    expect(reserved).toHaveBeenCalledTimes(1);
+    expect(host.sent.drawables).toBeGreaterThanOrEqual(1 + 5000);
+    expect(host.allocRun(DRAWABLE.id, 5000)).toHaveLength(5000);
+    host.plan();
+    expect(host.diagnostics().createRefused).toBe(0);
+    expect(host.diagnostics().staleWrites).toBe(0);
+  });
+});
+
 describe("the module", () => {
   it("is loaded once", async () => {
     expect(await CoreMemory.load()).toBe(await CoreMemory.load());

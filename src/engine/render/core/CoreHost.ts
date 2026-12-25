@@ -31,7 +31,7 @@
  * records at the next `beginFrame`.
  *
  * **How long a view or a list holds.** Until the next call on the core's may-grow list (`frame_begin` is one,
- * refused or not; so are `alloc` past the pool, `importSeamTexture` and `executeSeam`, and, once built, `reserve`,
+ * refused or not; so are `alloc` past the pool, `importSeamTexture` and `executeSeam`, `reserve` outside the write window,
  * `textureSlot` on a texture's first use and `releaseTextureSlot`) or the next growth of the memory. Take it again
  * after any of those; don't keep it across frames.
  *
@@ -254,6 +254,13 @@ export class CoreHost {
   /** The largest capacity asked so far of each of `LIST_FIELDS`, and of the logs. */
   private readonly asked = new Uint32Array(LIST_FIELDS.length);
   private logRows = 0;
+  /**
+   * By row table id: the objects the loaders said they are about to make since the last `frame_begin` that returned Ok
+   * ({@link reserve}), all of which the table must have room for beside what is held; and whether the reserve waits for
+   * the next `beginFrame` because the write window was open when it was asked.
+   */
+  private readonly reserving = new Float64Array(ROW_TABLES + 1);
+  private readonly reserveWaits = new Uint8Array(ROW_TABLES + 1);
 
   private readonly summary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(6) };
   private readonly ranges: CoreList<typeof PASS_RANGE>;
@@ -357,6 +364,14 @@ export class CoreHost {
     // may-grow list, before any view of this frame is taken).
     this.views.reset();
     this.slots.beforeFrame();
+    // The reserves asked while the write window was open (task B15) are made here, the one place inside the window where
+    // a table may move: `frame_begin` below moves every table itself (what the window wrote moves with them, R55), and
+    // the writers' views are bound again after it. No writer holds a view between this reserve and that bind.
+    for (let t = 1; t <= ROW_TABLES; t++) {
+      if (this.reserveWaits[t] === 0) continue;
+      this.reserveWaits[t] = 0;
+      this.handles.reserve(t as RowTableId, this.reserving[t]!);
+    }
 
     const at = memory.call.args_ptr() >>> 0;
     // `FrameSettings` holds f64 fields: it starts on an 8-byte boundary.
@@ -405,6 +420,8 @@ export class CoreHost {
     this.refused = memory.call.frame_begin(at, settingsAt) !== STATUS_OK;
     // What was freed two frames ago is back in the core's supply by now (R41); the pools are filled again.
     if (!this.refused) this.handles.begun(at);
+    // The objects reserved for are this frame's to make: the next loader's reserve counts from what is held then.
+    if (!this.refused) this.reserving.fill(0);
     this.results.readErrors();
     // A frame_begin that returned Ok opened the window if nothing had (R55). After a refused one the window is open
     // only if the host opened it: if not, the writer opens it at its next write.
@@ -489,12 +506,25 @@ export class CoreHost {
   }
 
   /**
-   * Task B15: reserves `table` now for `objects` more objects (`scene_reserve`), for a loader about to make a scene's
-   * objects before the frame that creates them. True when the core reserved them. A call on the may-grow list; never
-   * inside a write window. Throws until B15 fills `Handles.reserve`.
+   * Task B15: reserves `table` for `objects` more objects (`scene_reserve`), for a loader about to make a scene's
+   * objects before the frame that creates them. Reserves since the last `frame_begin` add up: the table has room for
+   * all of them beside the rows held, as several loaders between two frames want. A call on the may-grow list.
+   *
+   * **Not inside the write window.** The window opens at the first write after a `plan` and may stay open past the
+   * frame (a renderer destroyed at the frame's end gives its row back after the plan), so a loader that finishes then
+   * (a scene load at the frame's end, a model's parse, a streamed cell) asks inside it. Such a reserve is not made now:
+   * it waits for the next {@link beginFrame}, which makes it before `frame_begin`, ahead of the frame that creates the
+   * objects; true then means it was taken (a refusal is in the error ring once made). Otherwise true when the core
+   * reserved them.
    */
   reserve(table: RowTableId, objects: number): boolean {
-    return this.handles.reserve(table, objects);
+    if (!(objects > 0)) return true;
+    this.reserving[table] += Math.floor(objects);
+    if (this.opened) {
+      this.reserveWaits[table] = 1;
+      return true;
+    }
+    return this.handles.reserve(table, this.reserving[table]!);
   }
 
   /**

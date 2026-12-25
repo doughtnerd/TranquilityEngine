@@ -199,7 +199,7 @@ export class StreamedCellLoader implements CellLoader {
       };
       load.bytesDone = true;
       const draws = load.cell.draws;
-      if (draws && draws.rows > 0) this.world?.render?.reserveObjects?.({ drawables: draws.rows }); // before activation makes them
+      if (draws && draws.rows > 0) this.world?.render?.reserveObjects?.(cellDrawables, draws); // before activation makes them
       this.settle(load);
     } else this.fail(load, m.type === "failed" ? m.reason : "cancelled");
   }
@@ -229,6 +229,11 @@ export class StreamedCellLoader implements CellLoader {
       load.buffer = null;
     } else if (this.inWorker.has(load.id)) this.port.postMessage({ type: "cancel", id: load.id });
   }
+}
+
+/** A cell's draw rows, as the drawables its activation makes (`RenderSurface.reserveObjects`; asked only while a core runs). */
+function cellDrawables(draws: CellRows): { drawables: number } {
+  return { drawables: draws.rows };
 }
 
 function rowsOf(bytes: Uint8Array, header: CellHeader, kind: CellSectionKind, rowBytes: number): CellRows | null {

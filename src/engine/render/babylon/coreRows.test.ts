@@ -11,7 +11,7 @@ import { Assets, Color, Engine, GameObject, Material, SceneManager } from "../..
 import { memoryLodCache, setLodHost } from "../../models/lod/cache";
 import { generateLods } from "../../models/lod/generate";
 import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
-import { loadMeshes, type ModelMesh } from "../../scene/models";
+import { loadMeshes, loadModel, type ModelData, type ModelMesh } from "../../scene/models";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import {
   BATCH,
@@ -71,7 +71,19 @@ function bumpyObj(rows = 16, columns = 24): string {
   return `${lines.join("\n")}\n`;
 }
 
+/** Two bumpy spheres as two objects of one OBJ, side by side: a model of two meshes, each with levels and no groups. */
+function pairObj(): string {
+  const one = bumpyObj();
+  const vertices = one.split("\n").filter((line) => line.startsWith("v ")).length;
+  const two = one
+    .replace("o Rock", "o Other")
+    .replace(/^v (\S+)/gm, (_, x: string) => `v ${(Number(x) + 2).toFixed(5)}`)
+    .replace(/^f .*$/gm, (line) => line.replace(/\d+/g, (n) => String(Number(n) + vertices)));
+  return one + two;
+}
+
 const ROCK = "asset:models/rock.obj";
+const PAIR = "asset:models/pair.obj";
 const CUBE = "builtin:cube";
 const GREEN = "asset:materials/green.material.json";
 const BLUE = "asset:materials/blue.material.json";
@@ -99,6 +111,9 @@ describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
         "s.json": { format: "myco.scene@1", nodes: [] },
         "models/rock.obj": `data:text/plain;base64,${Buffer.from(bumpyObj()).toString("base64")}`,
         "models/rock.obj.meta.json": { format: "myco.import@1", lod: DEFAULT_LOD_SETTINGS },
+        "models/pair.obj": `data:text/plain;base64,${Buffer.from(pairObj()).toString("base64")}`,
+        "models/pair.obj.meta.json": { format: "myco.import@1", lod: DEFAULT_LOD_SETTINGS },
+        "pair.prefab.json": { format: "myco.scene@1", nodes: [{ id: "p", name: "Pair", components: [{ type: "engine.MeshRenderer", data: { mesh: PAIR } }] }] },
         "materials/green.material.json": { format: "myco.material@1", color: "#00ff00" },
         "materials/blue.material.json": { format: "myco.material@1", color: "#0000ff" },
         "materials/off.material.json": { format: "myco.material@1", color: "#ff0000", instancing: "off" },
@@ -228,6 +243,42 @@ describe("the mesh feature's rows in the render core (ADR 0827, 0829)", () => {
 
     expect(live(DRAWABLE)).toBe(2);
     expect(host.diagnostics().staleWrites).toBe(0);
+    expect(host.diagnostics().createRefused).toBe(0);
+  });
+
+  it("makes no more rows than the loaders reserved: a model of several meshes under one renderer, meshes without groups, their LOD levels (ADR 0827, B15)", async () => {
+    // what the loaders tell the World's surface, counted as a surface with a core counts
+    type Counts = { drawables?: number; meshes?: number; submeshes?: number };
+    const told: Counts = { drawables: 0, meshes: 0, submeshes: 0 };
+    const world = engine.world;
+    world.render = {
+      reserveObjects: <T,>(count: (source: T) => Counts, source: T) => {
+        const c = count(source);
+        told.drawables! += c.drawables ?? 0;
+        told.meshes! += c.meshes ?? 0;
+        told.submeshes! += c.submeshes ?? 0;
+      },
+      release: () => undefined,
+    } as unknown as typeof world.render;
+    let model: ModelData;
+    try {
+      model = await loadModel(PAIR, world); // as a scene load's assets phase does
+      await Promise.resolve();
+      GameObject.instantiate("pair.prefab.json"); // its renderer draws the whole model
+    } finally {
+      world.render = null;
+    }
+    // the model is what the test means: two meshes, each with levels and without geometry groups
+    expect(model.meshes.length).toBe(2);
+    for (const m of model.meshes) {
+      expect(m.data.groups.length).toBe(0);
+      expect(m.lods!.levels.length).toBeGreaterThanOrEqual(3);
+    }
+    frame();
+    frame();
+    expect(live(DRAWABLE)).toBe(2);
+    expect(live(MESH)).toBe(2 + model.meshes.reduce((n, m) => n + m.lods!.levels.length - 1, 0));
+    expect(told).toEqual({ drawables: live(DRAWABLE), meshes: live(MESH), submeshes: live(SUBMESH) });
     expect(host.diagnostics().createRefused).toBe(0);
   });
 

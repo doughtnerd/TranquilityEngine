@@ -17,7 +17,7 @@ import type { World, WorldKind } from "../../core/World";
 import { CanvasCssSize } from "../canvasCssSize";
 import { fitCanvas } from "../canvasFit";
 import { ViewportHandle, type EditorViewport } from "../editorViewport";
-import { appliedPixelRatio, noRenderDiagnostics, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderSurface } from "../RenderSurface";
+import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderSurface } from "../RenderSurface";
 import { GAME_POLICY, previewInset, type RenderPolicy, type RenderPolicyPort } from "../renderPolicy";
 import type { BabylonRenderer } from "./BabylonRenderer";
 import type { SurfaceHandle } from "../feature/surfaceHandle";
@@ -214,8 +214,8 @@ export class BabylonSurface implements RenderSurface {
     return this.renderer?.settingsReadiness(world, deadlineAt) ?? null; // not started: its first frames are made in the tier
   }
 
-  reserveObjects(counts: { drawables?: number; meshes?: number; submeshes?: number; materials?: number }): void {
-    this.renderer?.reserveObjects(counts); // not started: no core host yet, and its first frame's capacities say what is held
+  reserveObjects<T>(count: (source: T) => ObjectCounts, source: T): void {
+    this.renderer?.reserveObjects(count, source); // not started: no core host yet, and its first frame's capacities say what is held
   }
 
   _setVariantReport(on: boolean): void {

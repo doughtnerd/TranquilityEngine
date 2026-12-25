@@ -38,15 +38,17 @@ describe("BabylonRenderer.reserveObjects with every render core switch off (ADR 
     Assets.clearSources();
   });
 
-  it("does nothing, and the core's module is never imported, before or after frames (run first: the control loads it)", async () => {
-    expect(() => renderer.reserveObjects({ drawables: 5000, meshes: 10, submeshes: 20, materials: 30 })).not.toThrow();
+  it("does nothing, counts nothing, and the core's module is never imported, before or after frames (run first: the control loads it)", async () => {
+    const count = vi.fn(() => ({ drawables: 5000, meshes: 10, submeshes: 20, materials: 30 }));
+    expect(() => renderer.reserveObjects(count, null)).not.toThrow();
     for (let i = 0; i < 2; i++) {
       engine.step(1 / 60);
       renderer.sync(World.require());
       renderer.render(World.require());
-      renderer.reserveObjects({ drawables: 5000 });
+      renderer.reserveObjects(count, null);
     }
     await new Promise((r) => setTimeout(r, 20));
+    expect(count).not.toHaveBeenCalled(); // the loader's count is never asked for
     expect(loaded.coreHost).toBe(0);
   });
 

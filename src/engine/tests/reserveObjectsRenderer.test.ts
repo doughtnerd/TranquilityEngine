@@ -61,7 +61,7 @@ describe("BabylonRenderer.reserveObjects with the render core on (ADR 0827)", ()
 
   it("reserves the drawables, meshes and submeshes a loader names, so the creates after it are all made", () => {
     expect(host).not.toBeNull();
-    renderer.reserveObjects({ drawables: 3000, meshes: 400, submeshes: 900 });
+    renderer.reserveObjects((c) => c, { drawables: 3000, meshes: 400, submeshes: 900 });
     expect(host!.allocRun(DRAWABLE.id, 3000)).toHaveLength(3000);
     expect(host!.allocRun(MESH.id, 400)).toHaveLength(400);
     expect(host!.allocRun(SUBMESH.id, 900)).toHaveLength(900);
@@ -69,7 +69,7 @@ describe("BabylonRenderer.reserveObjects with the render core on (ADR 0827)", ()
   });
 
   it("a count left out reserves nothing for that table", () => {
-    renderer.reserveObjects({ drawables: 3000 });
+    renderer.reserveObjects((c) => c, { drawables: 3000 });
     expect(host!.allocRun(DRAWABLE.id, 3000)).toHaveLength(3000);
     expect(host!.allocRun(MESH.id, 3000)).toHaveLength(0);
   });

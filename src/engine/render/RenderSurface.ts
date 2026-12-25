@@ -198,6 +198,18 @@ export function appliedPixelRatio(renderScale = 1, devicePixelRatio = typeof win
   return Math.min(dpr, MAX_PIXEL_RATIO) * renderScale;
 }
 
+/**
+ * @internal How many objects of each kind a loader is about to make (`RenderSurface.reserveObjects`): `drawables` for
+ * mesh renderers and the like, `meshes` and `submeshes` for a parsed model's, `materials` for its materials. A count
+ * left out is none.
+ */
+export interface ObjectCounts {
+  readonly drawables?: number;
+  readonly meshes?: number;
+  readonly submeshes?: number;
+  readonly materials?: number;
+}
+
 /** @internal One World's drawing surface (ADR 0032, 0075, 0128). */
 export interface RenderSurface {
   /** What the World draws on (the web host's page canvas, `webSurface.ts`); input listens to it. */
@@ -255,12 +267,14 @@ export interface RenderSurface {
    */
   settingsReadiness?(world: World, deadlineAt: number): Promise<void> | null;
   /**
-   * A loader's word, before it makes objects, of how many it is about to make (ADR 0827; task B15): the render core,
-   * where one runs, reserves that many rows in its tables at once, so the frame that creates them is not refused for
-   * lack of room. `drawables` for mesh renderers and the like, `meshes` and `submeshes` for a parsed model's, `materials`
-   * for its materials. A count left out is none. A surface without a render core ignores it (and loads nothing for it).
+   * A loader's word, before it makes objects, that it is about to make some (ADR 0827; task B15): where a render core
+   * runs for this surface, it calls `count(source)` for how many and reserves that many rows in its tables at once, so
+   * the frame that creates them is not refused for lack of room. Where none runs (every `Graphics.renderCore` switch
+   * off, the default) `count` is never called, so a load does no counting, and nothing is loaded for it. `count` reads
+   * `source` (what the loader is making: a file, a parsed model) and should be a function made once, not a closure per
+   * call. The counts in `scene/modelRows.ts` are the ones the core's row writers make.
    */
-  reserveObjects?(counts: { drawables?: number; meshes?: number; submeshes?: number; materials?: number }): void;
+  reserveObjects?<T>(count: (source: T) => ObjectCounts, source: T): void;
   /** @internal Editor play mode: log shader variants compiled after loading, naming their prefab (ADR 0080). */
   _setVariantReport?(on: boolean): void;
   /** The renderer's state now, as engine facts (tests, play mode's Stats). */
