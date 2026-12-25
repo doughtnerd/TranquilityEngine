@@ -34,7 +34,7 @@
 //! | `results_*`, `errors_*`, `diagnostics` | `render_core::results` |
 //! | `plan_views`, `query_*` | `render_plan` (stage b) |
 //! | `device_attach_web`, `texture_import` | `device.rs` (P7a) |
-//! | `execute_seam`, `seam_texture_import` | `seam.rs` (P7b) |
+//! | `execute_seam`, `seam_texture_import`, `seam_texture_release` | `seam.rs` (P7b; the release T3, B20) |
 //! | `packet_pack`, `packet_apply` | `worker.rs` (P8) |
 //! | `panic_ptr` | `panic.rs` |
 //!
@@ -351,6 +351,13 @@ pub extern "C" fn execute() -> u32 {
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn execute_seam(seam: u32, leave: u32) -> u32 {
     with(Status::NotInitialised, |i| seam::execute(i, seam, leave)).code()
+}
+
+/// `seam_texture_release(slot) -> u32` (A2; revision 6): ends the core's hold on the texture in `slot`, between
+/// frames or after a frame's last seam (section 4.5). Releasing a free slot is `Ok`. Returns a status.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn seam_texture_release(slot: u32) -> u32 {
+    with(Status::NotInitialised, |i| seam::release_texture(i, slot)).code()
 }
 
 /// `packet_pack(out_ptr, cap) -> u32` (A0): the worker transport's packet of this frame's written rows, into `cap`

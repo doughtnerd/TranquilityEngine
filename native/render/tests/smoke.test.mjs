@@ -48,6 +48,7 @@ const PLAIN_EXPORTS = [
   "arena_ptr",
   "execute",
   "execute_seam",
+  "seam_texture_release",
   "packet_pack",
   "packet_apply",
   "results_ptr",
@@ -155,6 +156,7 @@ test("before core_init: the version and the static blocks answer, and nothing el
   const [capacities, settings] = writeFrameRecords({ frame: 1, arenaBytes: 0 });
   assert.equal(wasm.frame_begin(capacities, settings), Status.NotInitialised);
   assert.equal(wasm.execute(), Status.NotInitialised);
+  assert.equal(wasm.seam_texture_release(0), Status.NotInitialised);
 });
 
 test("core_init refuses a configuration that is not its record, and makes no core", () => {
@@ -251,6 +253,9 @@ test("a frame_begin the module cannot hold is refused, and plan skips its frame"
 
 test("without a device, execute says so", () => {
   assert.equal(wasm.execute(), Status.NoDevice);
+  // seam_texture_release checks the slot first: past `import_slots` (the backend's 4,096 while that is 0), then the device
+  assert.equal(wasm.seam_texture_release(4096), Status.BadArgument);
+  assert.equal(wasm.seam_texture_release(0), Status.NoDevice);
 });
 
 test("core_dispose drops the core, and core_init makes another", () => {
