@@ -110,6 +110,12 @@ export interface RenderFeatureRegistration<Host = never, Feature = unknown> {
    * before it builds the feature (or what warms it), so `makeBuiltin` can answer at once; a key not listed here throws.
    */
   readonly builtins?: readonly BuiltinFeatureKey[];
+  /**
+   * The drawers what warms the feature (`loadWarm`) builds with, when they are not the feature's own: the renderer
+   * loads these alone before the warm-up, so a light warm-up (ADR 0154) doesn't pull the feature's drawers in early.
+   * Without it, a warm factory written against the render interface gets `builtins`.
+   */
+  readonly warmBuiltins?: readonly BuiltinFeatureKey[];
 }
 
 const registered: RenderFeatureRegistration[] = [];

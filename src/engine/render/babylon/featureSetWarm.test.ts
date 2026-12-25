@@ -38,12 +38,13 @@ describe("a lazy feature's warm path and its declared built-in drawers (ADR 0154
   });
 
   /** A lazy feature the World doesn't need, whose spec warms the content, with `loadWarm`; a renderer that has run its warm-up for it. */
-  async function warmed(name: string, key: BuiltinFeatureKey, warmFactory: RenderWarmFactory | BabylonWarmFactory, warmRan: () => boolean): Promise<void> {
+  async function warmed(name: string, key: BuiltinFeatureKey, warmFactory: RenderWarmFactory | BabylonWarmFactory, warmRan: () => boolean, warmKeys?: BuiltinFeatureKey[]): Promise<void> {
     const spec: RenderFeatureSpec = { name, phase: "content", types: [], lazy: true, needed: () => false, warms: () => true };
     unregister.push(
       _registerRenderFeature({
         spec,
         builtins: [key],
+        ...(warmKeys ? { warmBuiltins: warmKeys } : {}),
         load: async () => (() => ({ sync: () => {}, dispose: () => {} })) as never,
         loadWarm: async () => warmFactory as never,
       }),
@@ -95,5 +96,20 @@ describe("a lazy feature's warm path and its declared built-in drawers (ADR 0154
     await warmed("warm.neutral", "probeVolumes", neutral, () => ran);
     expect(built).not.toBeNull();
     expect(drawerLoaded("probeVolumes")).toBe(true);
+  });
+
+  // The UI plugin's case: its warm-up makes the world canvas's light drawer, and must not load the UI feature's own
+  // (the GUI layer, Yoga, the font) before the feature is needed.
+  it("loads only the warm factory's own drawers when the registration names them, leaving the feature's unloaded", async () => {
+    let ran = false;
+    let built: RenderFeature | null = null;
+    const neutral = defineRenderFeature<RenderWarmFactory>((h) => {
+      ran = true;
+      built = h.makeBuiltin("probeVolumes", {} as never);
+      return { warm: () => [] };
+    });
+    await warmed("warm.own", "water", neutral, () => ran, ["probeVolumes"]);
+    expect(built).not.toBeNull();
+    expect(drawerLoaded("water")).toBe(false);
   });
 });

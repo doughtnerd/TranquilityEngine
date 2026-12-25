@@ -184,14 +184,14 @@ function asBabylonFeature(feature: RenderFeature): BabylonFeature {
 }
 
 /** What a feature is built under: its registration's name and the built-in drawers it declares. */
-export type FeatureDeclaration = Pick<RenderFeatureRegistration, "spec" | "builtins">;
+export type FeatureDeclaration = Pick<RenderFeatureRegistration, "spec" | "builtins" | "warmBuiltins">;
 
 /**
  * `host` as the feature of one registration sees it: every service the same, and `makeBuiltin` answering only for the
  * keys the registration declares (`builtins`, whose drawers the feature set loaded before building the feature).
  */
 function hostOfFeature(host: BabylonRenderHost, declared: FeatureDeclaration): RenderHost {
-  const keys = declared.builtins ?? [];
+  const keys = [...(declared.builtins ?? []), ...(declared.warmBuiltins ?? [])]; // the feature's drawers and its warm-up's own
   const own = Object.create(host) as BabylonRenderHost; // the host's services and methods, through its prototype
   own.makeBuiltin = <K extends BuiltinFeatureKey>(key: K, options: BuiltinFeatures[K]): RenderFeature => {
     if (!keys.includes(key)) {

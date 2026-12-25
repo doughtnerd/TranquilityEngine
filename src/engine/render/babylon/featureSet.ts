@@ -71,15 +71,16 @@ export async function loadPluginFeatures(world?: World): Promise<PluginFeature[]
  */
 function pluginSlot(p: PluginFeature, host: BabylonRenderHost): FeatureSlot[] {
   const registration = p.registration;
-  const { spec, load, loadWarm, builtins } = registration;
+  const { spec, load, loadWarm, builtins, warmBuiltins } = registration;
   if (!p.factory) {
     const warm =
       loadWarm &&
       ((cancelled: () => boolean) =>
         loadWarm()
-          // The drawers load for a warm factory that can make one (one written against the render interface); a
-          // backend's own warm factory is the light path (ADR 0154) and must not pull the feature's drawers in early.
-          .then((f) => (isRenderFeatureFactory(f) ? loadBuiltins(builtins).then(() => f) : f))
+          // The drawers load for a warm factory that can make one (one written against the render interface): its own
+          // (`warmBuiltins`) when the registration names them, else the feature's. A backend's own warm factory is the
+          // light path (ADR 0154); neither it nor a warm-up with drawers of its own pulls the feature's drawers in early.
+          .then((f) => (isRenderFeatureFactory(f) ? loadBuiltins(warmBuiltins ?? builtins).then(() => f) : f))
           .then((f) => (cancelled() ? null : buildWarm(f as RenderWarmFactory | BabylonWarmFactory, host, registration))));
     return [lazyFeature(spec, (cancelled) => Promise.all([load(), loadBuiltins(builtins)]).then(([f]) => (cancelled() ? null : buildFeature(f as RenderFeatureFactory | BabylonFeatureFactory, host, registration))), warm)];
   }

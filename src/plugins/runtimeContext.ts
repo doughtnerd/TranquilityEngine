@@ -23,6 +23,8 @@ export interface RenderFeatureContribution {
   loadWarm?: RenderFeatureRegistration["loadWarm"];
   /** The built-in drawers the feature makes through `host.makeBuiltin` (ADR 0827): loaded before the factory is called. */
   builtins?: RenderFeatureRegistration["builtins"];
+  /** The drawers the warm factory (`loadWarm`) builds with, when they are not the feature's own (ADR 0154). */
+  warmBuiltins?: RenderFeatureRegistration["warmBuiltins"];
 }
 
 /**
@@ -181,7 +183,7 @@ function activateRuntimePlugin(plugin: RuntimePlugin, plugins: PluginsView = { i
     registerWorldService: (service) => void undo.push(_registerWorldService(service)),
     registerRenderFeature: (f) => {
       const after = [...(f.spec.after ?? []), ...(f.after ?? [])];
-      undo.push(_registerRenderFeature({ spec: after.length ? { ...f.spec, after } : f.spec, load: f.load, ...(f.loadWarm ? { loadWarm: f.loadWarm } : {}), ...(f.builtins ? { builtins: f.builtins } : {}) }));
+      undo.push(_registerRenderFeature({ spec: after.length ? { ...f.spec, after } : f.spec, load: f.load, ...(f.loadWarm ? { loadWarm: f.loadWarm } : {}), ...(f.builtins ? { builtins: f.builtins } : {}), ...(f.warmBuiltins ? { warmBuiltins: f.warmBuiltins } : {}) }));
     },
     contribute: (point, value) => void undo.push(point.register(value)),
     debugLink: { topic: (topic, load) => void undo.push(registerDebugTopic(topic, load)) },

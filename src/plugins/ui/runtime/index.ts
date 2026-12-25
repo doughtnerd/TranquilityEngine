@@ -47,7 +47,8 @@ export const uiRuntimePlugin: RuntimePlugin = {
     context.registerComponents([UICanvas, UIPanel, UIText, UIImage, UIButton, UIInputField, UITextArea, UIToggle, UIRadio, UISlider, UISelect, UIOption, UIProgress, UIMeter, UILabel, UIForm, UISvg, UIVideo, UIAudio, UICanvasElement, UIControlMapper, UIView]);
     context.registerRenderFeature({
       spec: UI_SPEC,
-      builtins: ["ui", "uiWorldCanvas"],
+      builtins: ["ui"],
+      warmBuiltins: ["uiWorldCanvas"], // the light warm-up's own drawer: the GUI layer waits for the feature
       load: () => import("./uiFeature").then((m) => m.loadUIFeature()),
       loadWarm: () => import("./uiWarm").then((m) => m.createUIWarm),
     });
