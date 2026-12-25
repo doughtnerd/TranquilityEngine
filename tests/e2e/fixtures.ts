@@ -33,6 +33,28 @@ const editFps = Number(process.env.E2E_EDIT_FPS ?? Math.min(fps, 5));
  */
 const httpCacheOff = gpuAngle !== null && !process.env.E2E_HTTP_CACHE;
 
+/**
+ * `E2E_RENDER_CORE=lists`: every page runs with the render core's lists on (`Graphics.renderCore.extraction` and
+ * `casterFeed`, ADR 0829), set through the public `myco` API the moment the engine publishes itself. For the run of
+ * the whole suite with the lists forced on (the render core's stages plan, wave 6); a spec that sets the switches
+ * itself still does.
+ */
+const forceCoreLists = process.env.E2E_RENDER_CORE === "lists";
+
+/** Init script: turns the core's lists on when the engine is published as `globalThis.__myco` (the player, the editor's script target). */
+function forceLists(): void {
+  let engine: unknown;
+  Object.defineProperty(globalThis, "__myco", {
+    configurable: true,
+    get: () => engine,
+    set(value: unknown) {
+      engine = value;
+      const switches = (value as { Graphics?: { renderCore?: { extraction: boolean; casterFeed: boolean } } } | undefined)?.Graphics?.renderCore;
+      if (switches) switches.extraction = switches.casterFeed = true;
+    },
+  });
+}
+
 /** A spec's own cap, `at least` frames a second, unless frames aren't capped at all. */
 export const fpsAtLeast = (atLeast: number): number => (fps === 0 ? 0 : Math.max(fps, atLeast));
 
@@ -101,6 +123,7 @@ export const test = base.extend<{ fps: number; editFps: number; codePreload: boo
     // nothing, is how Playwright turns it off.
     if (httpCacheOff) await context.route("**/__e2e-no-such-request__", (route) => route.continue());
     if (fps > 0) await context.addInitScript(capFrames, { play: fps, edit: editFps || fps });
+    if (forceCoreLists) await context.addInitScript(forceLists);
     if (!codePreload) {
       await context.addInitScript(() => {
         try {

@@ -38,13 +38,31 @@ const setLists = (page: Page, on: boolean) =>
   );
 const stopClock = (page: Page) => page.evaluate((k) => void ((globalThis as unknown as Record<string, Myco>)[k].Time.timeScale = 0), myco);
 
-/** The page's errors, and the engine's warnings that a renderer never got the core. */
-function watch(page: Page): { errors: string[]; fallbacks: string[] } {
-  const seen = { errors: [] as string[], fallbacks: [] as string[] };
+/** What the page said and fetched that tells whether the core's lists ran. */
+interface Seen {
+  errors: string[];
+  /** The engine's warnings that a renderer never got the core. */
+  fallbacks: string[];
+  /** The engine's warning that a World has no LOD group, so the core lists nothing in it (`coreFeeds.ts`, gap G7). */
+  listless: string[];
+  /** Requests for the core's wasm module (made only once a switch is on). */
+  modules: string[];
+}
+
+/** The engine's line for a World the core lists nothing in (keep in step with `offerListlessFeed`). */
+const LISTLESS = /^\[myco\] Graphics\.renderCore\.extraction is on, but this World has no LOD group/;
+
+/** The page's errors, the engine's warnings about the core, and its requests for the core's module. */
+function watch(page: Page): Seen {
+  const seen: Seen = { errors: [], fallbacks: [], listless: [], modules: [] };
   page.on("pageerror", (err) => seen.errors.push(err.message));
+  page.on("request", (request) => {
+    if (/myco_render[^/]*\.wasm(\?|$)/.test(request.url())) seen.modules.push(request.url());
+  });
   page.on("console", (msg) => {
     const text = msg.text();
     if (coreFallbackProblem(text)) seen.fallbacks.push(text);
+    else if (LISTLESS.test(text)) seen.listless.push(text);
     else if (msg.type() === "error") seen.errors.push(text);
   });
   return seen;
@@ -78,8 +96,13 @@ const median = (values: number[]): number => {
  * renderer against itself: the baseline, its largest pair), on twice, off again. The change is the median of the on
  * captures against the off ones beside them. One page load, so the baseline gets half again of headroom; a list that
  * loses an object, a transform or a material is tens of times over it.
+ *
+ * `lists` says what the World is: `"core"`, a World with an LOD group, where the core must have built the lists (its
+ * module fetched, and none of the engine's warnings for a path that leaves the lists to the TypeScript renderer);
+ * `"listless"`, a World without one, where the engine must say that the core lists nothing (gap G7: the picture is the
+ * TypeScript renderer's in both arms, and the case shows only that the switch harms nothing).
  */
-async function listsMatch(page: Page, view: Locator, seen: { errors: string[]; fallbacks: string[] }): Promise<void> {
+async function listsMatch(page: Page, view: Locator, seen: Seen, lists: "core" | "listless"): Promise<void> {
   await stopClock(page);
   const shot = async (): Promise<ViewCapture> => {
     await afterPresented(page, 30); // the temporal resolve converges on the stopped scene
@@ -103,6 +126,9 @@ async function listsMatch(page: Page, view: Locator, seen: { errors: string[]; f
   console.log(`[render-core-lists] ${test.info().titlePath.slice(1).join(" › ")}: ${numbers}`);
 
   expect(seen.fallbacks, "the render core never ran for a renderer").toEqual([]);
+  expect(seen.modules.length, "the core's module was fetched once the switch went on").toBeGreaterThan(0);
+  if (lists === "core") expect(seen.listless, "the core listed nothing in this World").toEqual([]);
+  else expect(seen.listless.length, "the engine says the core lists nothing in a World with no LOD group").toBeGreaterThan(0);
   expect(drawnOn, "Graphics.frameStats.triangles with the lists on").toBeGreaterThan(0);
   expect(change.mae, `mean error in levels (the renderer against itself: ${baseline.mae})`).toBeLessThanOrEqual(baseline.mae * 1.5 + 0.02);
   expect(change.share, `share of pixels over 8 levels (the renderer against itself: ${baseline.share})`).toBeLessThanOrEqual(baseline.share * 1.5 + 0.0005);
@@ -120,15 +146,18 @@ async function playSample(page: Page, sample: string, settleFrames: number): Pro
   return page.locator("#game-view canvas").first();
 }
 
+/** Which samples' Worlds the core lists in: Night City has LOD groups (its props); the 3D playground has none (gap G7). */
+const WORLDS = { playground3d: "listless", nightcity: "core" } as const;
+
 test("the 3D playground draws the same picture from the core's lists as from the TypeScript renderer's", async ({ page }) => {
   const seen = watch(page);
   const view = await playSample(page, "playground3d", 120);
-  await listsMatch(page, view, seen);
+  await listsMatch(page, view, seen, WORLDS.playground3d);
 });
 
 // The shipped form: the exported player has no editor around it (its own start-up, its own canvas, the samples' real
 // loading). Night City is the proof's scene (10,000 drawables, instanced and skinned), played here as a game starts it.
-for (const sample of ["playground3d", "nightcity"]) {
+for (const sample of ["playground3d", "nightcity"] as const) {
   test.describe(`the exported ${sample} game`, { tag: "@slow" }, () => {
     test.describe.configure({ timeout: 600_000 });
     let served: Served | undefined;
@@ -140,7 +169,7 @@ for (const sample of ["playground3d", "nightcity"]) {
       await page.goto(served!.url);
       await expect.poll(() => triangles(page), { timeout: 240_000 }).toBeGreaterThan(0);
       await afterPresented(page, 240);
-      await listsMatch(page, page.locator("canvas").first(), seen);
+      await listsMatch(page, page.locator("canvas").first(), seen, WORLDS[sample]);
     });
   });
 }
