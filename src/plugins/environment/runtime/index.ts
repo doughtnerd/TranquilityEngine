@@ -23,6 +23,6 @@ export const environmentRuntimePlugin: RuntimePlugin = {
   manifest: environmentManifest,
   activate(context) {
     context.registerComponents([Environment, LightProbeVolume]);
-    context.registerRenderFeature({ spec: LIGHT_PROBE_VOLUMES_SPEC, load: () => import("./probeVolumeFeature").then((m) => m.createProbeVolumeFeature) });
+    context.registerRenderFeature({ spec: LIGHT_PROBE_VOLUMES_SPEC, builtins: ["probeVolumes"], load: () => import("./probeVolumeFeature").then((m) => m.createProbeVolumeFeature) });
   },
 };

@@ -1,4 +1,4 @@
-// ADR 0827 stage (a), tasks A4 and A7: the render features of the Decals, Lines and Tilemaps plugins (A4), and the Sky, Water and UI plugins (A7), are written against the
+// ADR 0827 stage (a), tasks A4, A5 and A7: the render features of the Decals, Lines and Tilemaps plugins (A4), the Lights 2D, Environment and Meshes plugins and the Animation plugin's skinned sprites (A5), and the Sky, Water and UI plugins (A7), are written against the
 // plugin-facing render interface (`render/feature`) and name no backend. No file of the three plugin folders (sources,
 // editor code and tests alike, plan finding G4) imports Babylon or anything under `render/babylon/`, and neither do the
 // modules a render feature imports, however far the chain goes. Each feature's factory is marked `defineRenderFeature`,
@@ -19,6 +19,17 @@ const PLUGINS = [
   { name: "decals", feature: "decalRenderer.ts", factory: async () => (await import("../../plugins/decals/runtime/decalRenderer")).createDecalsFeature },
   { name: "lines", feature: "linesRenderer.ts", factory: async () => (await import("../../plugins/lines/runtime/linesRenderer")).createLinesFeature },
   { name: "tilemaps", feature: "tilemapRenderer.ts", factory: async () => (await import("../../plugins/tilemaps/runtime/tilemapRenderer")).createTilemapsFeature },
+  // A5: lights2d, the animation plugin's sprites2d feature (the rest of the animation plugin is A8's: only its `scan` folder is
+  // checked), environment's probe volumes, meshes. `builtin`: the feature asks its host for an engine drawer, not for services.
+  { name: "lights2d", feature: "volumeRenderer.ts", factory: async () => (await import("../../plugins/lights2d/runtime/volumeRenderer")).createLights2DFeature },
+  { name: "environment", feature: "probeVolumeFeature.ts", builtin: true, factory: async () => (await import("../../plugins/environment/runtime/probeVolumeFeature")).createProbeVolumeFeature },
+  { name: "meshes", feature: "meshesFeature.ts", builtin: true, factory: async () => (await import("../../plugins/meshes/runtime/meshesFeature")).createMeshesFeature },
+  {
+    name: "animation",
+    scan: "runtime/features/sprites2d",
+    feature: "features/sprites2d/renderFeature.ts",
+    factory: async () => (await import("../../plugins/animation/runtime/features/sprites2d/renderFeature")).createSkinnedSpritesFeature,
+  },
 ] as const;
 
 /**
@@ -40,15 +51,21 @@ const BUILTIN_PLUGINS = [
   },
 ] as const;
 
-const pluginDir = (name: string) => fileURLToPath(new URL(`../../plugins/${name}/`, import.meta.url));
+const pluginDir = (name: string, scan = "") => fileURLToPath(new URL(`../../plugins/${name}/${scan}`, import.meta.url));
+/** The feature's file inside its plugin's runtime folder. */
+const featureFile = (name: string, feature: string) => join(pluginDir(name), "runtime", feature);
 
 /** `src`-relative path with forward slashes, for messages. */
 const rel = (file: string) => relative(srcDir, file).split(sep).join("/");
 
-/** Every module specifier a source file names: static and type imports, re-exports, side-effect and dynamic imports. */
-function specifiers(text: string): string[] {
+/**
+ * Every module specifier a source file names: static and type imports, re-exports, side-effect and dynamic imports.
+ * `valuesOnly` leaves out `import type` and `export type` statements: erased at build, they pull in no module of their own.
+ */
+function specifiers(text: string, valuesOnly = false): string[] {
+  const statements = [...text.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gm)].filter((m) => !valuesOnly || !/^\s*(?:import|export)\s+type\b/.test(m[0]));
   return [
-    ...[...text.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gm)].map((m) => m[1]!),
+    ...statements.map((m) => m[1]!),
     ...[...text.matchAll(/^\s*import\s*["']([^"']+)["']/gm)].map((m) => m[1]!),
     ...[...text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1]!),
   ];
@@ -87,7 +104,8 @@ function walk(entries: string[]): { found: string[]; reached: Set<string> } {
     const { file, chain } = queue.shift()!;
     if (seen.has(file)) continue;
     seen.add(file);
-    for (const s of specifiers(readFileSync(file, "utf8"))) {
+    // The entry's own imports all count; further on, a type-only import (erased at build) leads nowhere.
+    for (const s of specifiers(readFileSync(file, "utf8"), chain.length > 1)) {
       if (s.startsWith("@babylonjs/")) {
         found.push(`${chain.join(" -> ")} -> ${s}`);
         continue;
@@ -102,24 +120,24 @@ function walk(entries: string[]): { found: string[]; reached: Set<string> } {
   return { found, reached: new Set([...seen].map(rel)) };
 }
 
-describe("the Decals, Lines and Tilemaps render features use the render interface only (ADR 0827 stage (a), A4)", () => {
+describe("the Decals, Lines, Tilemaps, Lights 2D, Skinned sprites, Environment and Meshes render features use the render interface only (ADR 0827 stage (a), A4)", () => {
   it("finds each plugin's files, tests among them (the scan works)", () => {
-    for (const { name, feature } of PLUGINS) {
-      const files = sources(pluginDir(name)).map(rel);
+    for (const { name, feature, ...rest } of PLUGINS) {
+      const files = sources(pluginDir(name, "scan" in rest ? rest.scan : "")).map(rel);
       expect(files).toContain(`plugins/${name}/runtime/${feature}`);
-      expect(files.some((f) => /\.test\.ts$/.test(f))).toBe(true);
+      if (["decals", "lines", "tilemaps", "lights2d"].includes(name)) expect(files.some((f) => /\.test\.ts$/.test(f))).toBe(true);
     }
     expect(specifiers(readFileSync(join(pluginDir("lines"), "runtime", "linesRenderer.ts"), "utf8"))).toContain("../../../engine/render/feature");
   });
 
-  for (const { name, feature, factory } of PLUGINS) {
+  for (const { name, feature, factory, ...rest } of PLUGINS) {
     it(`no file of the ${name} plugin, tests included, imports Babylon or render/babylon`, () => {
-      const offenders = sources(pluginDir(name)).flatMap((file) => backendImports(file).map((s) => `${rel(file)} -> ${s}`));
+      const offenders = sources(pluginDir(name, "scan" in rest ? rest.scan : "")).flatMap((file) => backendImports(file).map((s) => `${rel(file)} -> ${s}`));
       expect(offenders).toEqual([]);
     });
 
     it(`the ${name} render feature reaches no backend through what it imports`, () => {
-      const { found, reached } = walk([join(pluginDir(name), "runtime", feature)]);
+      const { found, reached } = walk([featureFile(name, feature)]);
       expect(reached).toContain("engine/render/feature/index.ts"); // it takes its types from the interface
       expect(found).toEqual([]);
     });
@@ -143,7 +161,8 @@ describe("the Decals, Lines and Tilemaps render features use the render interfac
         },
       },
     ) as unknown as RenderHost;
-    for (const { factory } of PLUGINS) {
+    for (const { factory, ...rest } of PLUGINS) {
+      if ("builtin" in rest) continue; // asks for an engine drawer, not for services (the adapter test builds it)
       const feature = ((await factory()) as RenderFeatureFactory)(host);
       expect(typeof feature.sync).toBe("function");
       feature.dispose();

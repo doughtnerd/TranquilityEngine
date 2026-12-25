@@ -18,6 +18,6 @@ export const meshesRuntimePlugin: RuntimePlugin = {
   manifest: meshesManifest,
   activate(context) {
     context.registerComponents([MeshRenderer]);
-    context.registerRenderFeature({ spec: MESHES_SPEC, load: () => import("./meshesFeature").then((m) => m.createMeshesFeature) });
+    context.registerRenderFeature({ spec: MESHES_SPEC, builtins: ["meshes"], load: () => import("./meshesFeature").then((m) => m.createMeshesFeature) });
   },
 };
