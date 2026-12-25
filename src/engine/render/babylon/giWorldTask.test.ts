@@ -6,7 +6,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Engine, GameObject, Graphics } from "../../index";
 import { Environment, Light } from "../components";
 import { FIELD_FEATURE, type FieldDevice } from "../distanceField/merge";
@@ -17,8 +17,8 @@ import { BabylonLighting } from "./lighting";
 import { lightmapsInactive } from "./lightmapPlugin";
 import { probeVolumeSource } from "./probeVolumePlugin";
 
-/** A device that makes inert objects: enough for the field and GI to be made. */
-function device(): FieldDevice {
+/** A device that makes inert objects: enough for the field and GI to be made. `scope`: what its error scopes report. */
+function device(scope?: { error: string | null }): FieldDevice {
   const made = <T>(d: T) => ({ ...d, destroy() {}, createView: (v: unknown) => ({ view: v }) });
   return {
     features: new Set([FIELD_FEATURE]),
@@ -34,6 +34,7 @@ function device(): FieldDevice {
       throw new Error("recorded into the caller's encoder");
     },
     queue: { writeBuffer() {}, writeTexture() {}, submit() {} },
+    ...(scope ? { pushErrorScope() {}, popErrorScope: async () => (scope.error === null ? null : { message: scope.error }) } : {}),
   } as FieldDevice;
 }
 
@@ -77,6 +78,33 @@ describe("GI's world task (ADR 0784 §4–§5, §8, T31)", () => {
     const camera = new TargetCamera("view", new Vector3(0, 2, -10), scene);
     lighting.sync(game.world, camera, 1000);
     lighting.dispose();
+  });
+
+  it("turns itself off, with one warning, when a pipeline fails to compile: the bake is back and nothing is made again (render core proof, ticket 2)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const scope = { error: "FXC compile failed with error: E_FAIL." as string | null };
+      Object.assign(engine, { _device: device(scope) });
+      Graphics.quality = "High";
+      frame();
+      const gi = sceneGlobalIllumination(scene);
+      expect(gi).not.toBeNull();
+      expect(await gi!.compiled).toEqual(["FXC compile failed with error: E_FAIL."]);
+      await Promise.resolve();
+      for (let f = 0; f < 3; f++) frame();
+      expect(sceneGlobalIllumination(scene)).toBeNull();
+      expect(lightmapsInactive(scene)).toBe(false);
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes("global illumination"))).toHaveLength(1);
+      expect(String(warn.mock.calls.find((c) => String(c[0]).includes("global illumination"))![0])).toMatch(/^\[myco\] global illumination is off: FXC compile failed/);
+      // A device that compiles them (a later setting, the same rules on another device) is not what refused: a change
+      // of tier asks again.
+      scope.error = null;
+      Graphics.quality = "Medium";
+      frame();
+      expect(sceneGlobalIllumination(scene)).not.toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("keeps the bake when the Environment asks for it, and when the tier has no GI", () => {

@@ -114,11 +114,14 @@ class SceneGi {
   private cookieSource: unknown = null;
   private cookieView: unknown = null;
 
+  /** The rules whose kernels didn't compile on this device: not made again. */
+  private refused: GiRules | null = null;
+
   constructor(private readonly scene: Scene) {}
 
   /** The frame's wants: the rules (null: no GI) and the field it traces. */
   prepare(rules: GiRules | null, field: DistanceField | null, readCounters: boolean): void {
-    const wanted = rules?.world && field ? rules : null;
+    const wanted = rules?.world && field && rules !== this.refused ? rules : null;
     if (wanted !== this.rules || field !== this.field || (this.gi?.lost ?? false)) this.rebuild(wanted, field);
     this.readCounters = readCounters;
   }
@@ -226,8 +229,13 @@ class SceneGi {
     if (!this.gi) return;
     this.inUse.gi = this.gi;
     this.inUse.rules = rules;
-    void this.gi.compiled.then((errors) => {
-      if (errors.length) console.warn(`[myco] global illumination: ${errors.join("; ")}`);
+    const gi = this.gi;
+    void gi.compiled.then((errors) => {
+      if (!errors.length) return;
+      // Its kernels don't compile on this device: GI is off for these rules from the next frame (the bake is back, as
+      // on a tier without GI), said once. Other rules (another tier) ask again.
+      console.warn(`[myco] global illumination is off: ${errors.join("; ")}`);
+      if (this.gi === gi) this.refused = rules;
     });
     this.materials = new GiMaterialFeed();
     this.gi.setMaterials(this.materials.table);

@@ -2,7 +2,7 @@
 // what `createGlobalIllumination` makes, which passes a frame records and with which bindings, that a steady frame
 // records only the relight share, the probes and the publish with nothing made, that only changed material rows
 // upload, and that the probe volumes follow the eye.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { GpuEncoder } from "../gpuKernels/commands";
 import type { GpuBuffer } from "../gpuKernels/webgpu";
 import type { DistanceField, DistanceFieldMerge } from "../distanceField/index";
@@ -23,7 +23,8 @@ import { GI_VIEW, GI_VIEW_BINDINGS, GI_VIEW_FLAGS, GI_VIEW_GROUP } from "./viewL
 
 const buffer = (label: string) => ({ label, destroy() {} }) as unknown as GpuBuffer;
 
-function fakeDevice() {
+/** `scope`: the device reports errors in scopes, as a GPUDevice does; `error` is what the scope around GI's making holds. */
+function fakeDevice(scope?: { error: string | null }) {
   const made = { calls: [] as string[], groups: [] as { label: string; entries: { binding: number; resource: unknown }[] }[], writes: [] as { label: string; offset: number }[], pipelines: [] as { entryPoint: string; layout: unknown }[], params: new Float32Array(0), view: new Uint32Array(0) };
   const device: GiDevice = {
     createBuffer(d) {
@@ -66,6 +67,17 @@ function fakeDevice() {
       submit() {},
     },
   };
+  if (scope) {
+    let open = 0;
+    device.pushErrorScope = (filter) => {
+      made.calls.push(`pushErrorScope ${filter}`);
+      open++;
+    };
+    device.popErrorScope = async () => {
+      if (--open < 0) throw new Error("no scope to pop");
+      return scope.error === null ? null : { message: scope.error };
+    };
+  }
   return { device, made };
 }
 
@@ -129,8 +141,8 @@ const frame = (eye: number[], cut = false): GiFrame => ({ eye, cut, sunDirection
 const rules = giRules("medium", "off", { webgpu: true, manyLights: false, indirectLighting: "auto" });
 
 /** `textured`: its view textures are GPU textures the outputs can be copied into (`GiViewTexture.gpu`). */
-function running(tier: GiRules = rules, textured = false) {
-  const { device, made } = fakeDevice();
+function running(tier: GiRules = rules, textured = false, scope?: { error: string | null }) {
+  const { device, made } = fakeDevice(scope);
   const { field, merge, step } = fakeField();
   const volumes: number[][] = [];
   const textures: string[] = [];
@@ -267,6 +279,66 @@ describe("createGlobalIllumination (ADR 0784 §4–§5, wave 3)", () => {
     gi.encodeFrame(encoder().e, frame([40, 1, 0]));
     expect(source.version).toBeGreaterThan(version);
     expect(v0.box.center[0]).toBeGreaterThan(30);
+  });
+});
+
+describe("createGlobalIllumination on a device that reports errors (render core proof, ticket 2)", () => {
+  const high = giRules("high", "high", { webgpu: true, manyLights: false, indirectLighting: "auto" });
+  const low = giRules("low", "off", { webgpu: true, manyLights: false, indirectLighting: "auto" });
+  /** What a frame and a view of it record: the passes' names. */
+  const recorded = (gi: ReturnType<typeof running>["gi"], view = cameraView()) => {
+    const { e, log } = encoder();
+    gi.encodeFrame(e, frame([0, 1, 0], true));
+    gi.encodeView(e, view);
+    return log.filter((l) => l.startsWith("gi."));
+  };
+
+  it("records every pass from the first frame (a frame skipped would miss the bricks the field merged in it), and goes on when its pipelines compiled", async () => {
+    const { gi, made, step } = running(high, false, { error: null });
+    expect(made.calls.filter((c) => c.startsWith("pushErrorScope"))).toEqual(["pushErrorScope validation"]);
+    step(1);
+    expect(recorded(gi)).toContain("gi.voxelSurface");
+    expect(await gi.compiled).toEqual([]);
+    expect(gi.failed).toBe(false);
+    step(1);
+    const passes = recorded(gi);
+    expect(passes).toContain("gi.probeTrace");
+    expect(passes).toContain("gi.reflectionTrace");
+  });
+
+  it("records nothing, in the frame or a view, once a pipeline failed to compile, and says why in `compiled`", async () => {
+    const { gi, step } = running(high, false, { error: 'FXC compile failed with error: E_FAIL. - While initializing [ComputePipeline "gi.reflectionTrace"]' });
+    expect(await gi.compiled).toEqual(['FXC compile failed with error: E_FAIL. - While initializing [ComputePipeline "gi.reflectionTrace"]']);
+    expect(gi.failed).toBe(true);
+    for (let f = 0; f < 3; f++) {
+      step(1);
+      expect(recorded(gi)).toEqual([]);
+    }
+    expect(gi.outputs(0)).toBeNull();
+  });
+
+  it("holds a debug view's module, made later at low, to the same: nothing recorded when it failed", async () => {
+    const scope = { error: null as string | null };
+    const { gi, step } = running(low, false, scope);
+    await gi.compiled;
+    step(1);
+    scope.error = "FXC compile failed with error: E_FAIL.";
+    const view = cameraView({ debug: "giScene" });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    recorded(gi, view);
+    await vi.waitFor(() => expect(gi.failed).toBe(true));
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual(["[myco] global illumination views: FXC compile failed with error: E_FAIL."]);
+    warn.mockRestore();
+    step(1);
+    expect(recorded(gi, view).filter((l) => l.startsWith("gi.giDebug"))).toEqual([]);
+    expect(gi.debugImage(0)).toBeNull();
+  });
+
+  it("is as before on a device without error scopes: recorded from the first frame", () => {
+    const { gi, step } = running(high);
+    step(1);
+    expect(recorded(gi)).toContain("gi.probeTrace");
+    expect(gi.failed).toBe(false);
   });
 });
 

@@ -198,8 +198,17 @@ export interface GiCounters {
  * gather, then reflections), whose results `outputs` names.
  */
 export interface GlobalIllumination {
+  /**
+   * What stopped its kernels compiling (none: `[]`): the modules' own errors, and on a device with error scopes what
+   * making its pipelines reported (a backend's compiler can refuse a kernel the WGSL checks pass).
+   */
   readonly compiled: Promise<string[]>;
   readonly lost: boolean;
+  /**
+   * A pipeline failed to compile (known some frames after it was made): it records nothing from then on, and hands out
+   * no outputs. Its owner turns GI off (`giWorldTask.ts`).
+   */
+  readonly failed: boolean;
 
   /** The material table GI reads each frame (set once; the feed writes into it). */
   setMaterials(table: GiMaterialSource): void;

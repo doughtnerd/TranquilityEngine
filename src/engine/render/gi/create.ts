@@ -35,6 +35,24 @@ import { GiViewPass, type GiWorldGroups } from "./viewPass";
 export interface GiDevice extends GpuDevice {
   createTexture(d: any): any;
   createSampler(d: any): any;
+  /** GPUDevice's error scopes, where the device has them (a recording device has none). */
+  pushErrorScope?(filter: "validation"): void;
+  popErrorScope?(): Promise<{ message: string } | null>;
+}
+
+/**
+ * Opens a scope for what making pipelines reports, where the device has scopes; the returned call closes it, giving
+ * the errors (`[]`: none, or no scopes). A backend's compiler can refuse a kernel that passes the WGSL checks
+ * (Direct3D's FXC did, of the reflection trace), and a pipeline made so fails every command buffer that uses it.
+ */
+function pipelineErrors(device: GiDevice): () => Promise<string[]> {
+  if (typeof device.pushErrorScope !== "function" || typeof device.popErrorScope !== "function") return () => Promise.resolve([]);
+  device.pushErrorScope("validation");
+  return () =>
+    device.popErrorScope!().then(
+      (error) => (error ? [error.message] : []),
+      () => [],
+    );
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
@@ -49,6 +67,7 @@ const TEXTURE = { TEXTURE_BINDING: 0x04 } as const;
 class GpuGlobalIllumination implements GlobalIllumination {
   readonly compiled: Promise<string[]>;
   lost = false;
+  failed = false;
   readonly probeVolumes: ProbeVolumeSource & { version: number };
 
   private readonly field: DistanceField;
@@ -147,6 +166,7 @@ class GpuGlobalIllumination implements GlobalIllumination {
     }
     this.probeVolumes = { kind: "dynamic", volumes, version: 0 };
 
+    const made = pipelineErrors(device);
     const module = device.createShaderModule({ label: "gi.world", code: giWorldKernelWgsl() });
     for (const entry of GI_ENTRY) this.pipelines.set(entry, device.createComputePipeline({ label: `gi.${entry}`, layout: "auto", compute: { module, entryPoint: entry } }));
     const worldErrors: Promise<string[]> =
@@ -156,8 +176,11 @@ class GpuGlobalIllumination implements GlobalIllumination {
     if (options.rules.gather && options.viewTexture) {
       this.viewPass = new GiViewPass(device, options.rules, this.worldGroups, options.viewTexture);
       const views = this.viewPass.compiled;
-      this.compiled = Promise.all([worldErrors, views]).then(([a, b]) => [...a, ...b]);
-    } else this.compiled = worldErrors;
+      this.compiled = Promise.all([worldErrors, views, made()]).then(([a, b, c]) => [...a, ...b, ...c]);
+    } else this.compiled = Promise.all([worldErrors, made()]).then(([a, c]) => [...a, ...c]);
+    void this.compiled.then((errors) => {
+      if (errors.length) this.failed = true;
+    });
     if (device.lost) void device.lost.then(() => (this.lost = true));
   }
 
@@ -175,7 +198,7 @@ class GpuGlobalIllumination implements GlobalIllumination {
   }
 
   encodeFrame(encoder: GpuEncoder, frame: GiFrame): void {
-    if (this.lost || this.disposed) return;
+    if (this.lost || this.disposed || this.failed) return;
     this.frameNumber++;
     const merge = this.field.merge;
     const placed = merge.frame >= 0;
@@ -221,13 +244,16 @@ class GpuGlobalIllumination implements GlobalIllumination {
   }
 
   encodeView(encoder: GpuEncoder, view: GiView): void {
-    if (this.lost || this.disposed || !this.options.viewTexture || this.frameNumber === 0) return;
+    if (this.lost || this.disposed || this.failed || !this.options.viewTexture || this.frameNumber === 0) return;
     if (!this.viewPass) {
       if (view.debug === null) return;
       // A world debug view at `low`: the view module, made once.
+      const made = pipelineErrors(this.device);
       this.viewPass = new GiViewPass(this.device, this.options.rules, this.worldGroups, this.options.viewTexture);
-      void this.viewPass.compiled.then((errors) => {
-        if (errors.length) console.warn(`[myco] global illumination views: ${errors.join("; ")}`);
+      void Promise.all([this.viewPass.compiled, made()]).then(([a, b]) => {
+        if (!a.length && !b.length) return;
+        this.failed = true;
+        console.warn(`[myco] global illumination views: ${[...a, ...b].join("; ")}`);
       });
     }
     if (this.groupsStale) this.makeGroups();
@@ -235,11 +261,11 @@ class GpuGlobalIllumination implements GlobalIllumination {
   }
 
   outputs(view: number): GiOutputs | null {
-    return this.viewPass?.outputs(view) ?? null;
+    return this.failed ? null : (this.viewPass?.outputs(view) ?? null);
   }
 
   debugImage(view: number): GiViewTexture | null {
-    return this.viewPass?.debugImage(view) ?? null;
+    return this.failed ? null : (this.viewPass?.debugImage(view) ?? null);
   }
 
   removeView(view: number): void {
