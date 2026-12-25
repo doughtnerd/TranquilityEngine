@@ -10,8 +10,8 @@
  * did. `makeBuiltin` is synchronous: a plugin lists the keys its feature asks for in its registration's `builtins`, and
  * the feature set (`featureSet.ts`) awaits `loadBuiltins` for them before it calls the factory.
  *
- * **Terrain** has no maker yet: `TerrainRenderer` is the plugin's and its drawing port names Babylon types, so its builtin
- * waits for its shape (task A6).
+ * **Terrain's** maker (`builtinTerrain.ts`, task A6) wraps the plugin's own `TerrainRenderer` over this backend's
+ * terrain and detail drawing, through the neutral ports of `feature/terrain.ts`.
  */
 import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature } from "../feature/host";
 import type { DrawableId } from "../feature/ids";
@@ -35,6 +35,7 @@ const LOADERS: { readonly [K in BuiltinFeatureKey]?: () => Promise<{ make: Built
   skinning: () => import("./builtinSkinning"),
   probeVolumes: () => import("./builtinProbeVolumes"),
   particles: () => import("./builtinParticles"),
+  terrain: () => import("./builtinTerrain"),
   sky: () => import("./builtinSky"),
   ui: () => import("./builtinUI"),
   water: () => import("./builtinWater"),

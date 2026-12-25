@@ -50,6 +50,11 @@ function notBuilt(what: string, task: string): never {
   throw new Error(`[myco] ${what} isn't available through the render interface on the Babylon backend yet (ADR 0827 stage (a), task ${task})`);
 }
 
+/** Thrown for a built-in drawer key this backend has no maker for (every key of `BuiltinFeatures` has one today). */
+function noDrawer(key: string): never {
+  throw new Error(`[myco] makeBuiltin("${key}"): the Babylon backend has no built-in drawer of that key`);
+}
+
 const stub =
   (what: string, task: string) =>
   (): never =>
@@ -133,10 +138,10 @@ export class BabylonRenderHost implements RenderHost {
   /**
    * Its drawer must have loaded first (`loadBuiltin(key)`, `hostBuiltins.ts`): the feature set loads the keys a
    * registration declares (`builtins`) before it builds the feature, and the feature's own host refuses any other
-   * (`buildFeature`). Terrain's waits for its shape (task A6).
+   * (`buildFeature`).
    */
   makeBuiltin<K extends BuiltinFeatureKey>(key: K, options: BuiltinFeatures[K]): RenderFeature {
-    return makeBuiltinFeature({ babylon: this.babylon, drawables: this.drawables }, key, options) ?? notBuilt(`makeBuiltin("${key}")`, "A6");
+    return makeBuiltinFeature({ babylon: this.babylon, drawables: this.drawables }, key, options) ?? noDrawer(key);
   }
 
   /** Free what its services made: drawables, meshes, copies of materials, textures, declared passes, layers. */

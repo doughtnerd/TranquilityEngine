@@ -224,14 +224,6 @@ describe("the engine's drawers built through the render interface (ADR 0827 A3)"
     expect(host.drawables.mesh(id)).toBeNull(); // its handle was freed with it
   });
 
-  it("terrain: says which task builds it", async () => {
-    let host: BabylonRenderHost | null = null;
-    const factory = (h: BabylonFeatureHost): BabylonFeature => ((host = new BabylonRenderHost(h)), { sync: () => {}, dispose: () => {} });
-    renderer = BabylonRenderer.forThumbnail(nullEngine, world.settings, [{ registration: { spec: { name: "probe", phase: "content", types: [], lazy: false }, load: async () => factory }, factory }], { studio: null });
-    await loadBuiltin("terrain"); // nothing to load: resolves
-    expect(() => host!.makeBuiltin("terrain", {} as never)).toThrow(/makeBuiltin\("terrain"\).*task A6/);
-  });
-
   it("asks for its drawer to be loaded before a builtin is made", async () => {
     // A fresh module registry: no maker loaded yet.
     const { vi } = await import("vitest");

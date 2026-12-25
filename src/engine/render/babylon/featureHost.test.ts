@@ -150,12 +150,8 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
     expect(seen[1]).toBe(seen[0]); // one object every call: a steady frame allocates nothing
   });
 
-  it("names the task that builds each service it doesn't offer yet", () => {
+  it("takes a cleared screen layer", () => {
     const host = new BabylonRenderHost(coreHost());
-    const calls: [() => unknown, string][] = [
-      [() => host.makeBuiltin("terrain", {} as never), "A6"],
-    ];
-    for (const [call, task] of calls) expect(call).toThrow(new RegExp(`isn't available through the render interface on the Babylon backend yet .*task ${task}\\)`));
     expect(() => host.setScreenLayer(null)).not.toThrow();
   });
 
