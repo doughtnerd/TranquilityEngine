@@ -18,13 +18,14 @@
  * **The render core's lists** (ADR 0827 stage (b), task B24). While `Graphics.renderCore.extraction` is on and a core
  * host runs for the scene, the container offers the host a feed ({@link CoreLights}) that writes one row of the core's
  * light table for each light the container holds (`LightWriter`: its position and reach, a point or spot light that
- * lights every layer, casts nothing and has no cookie, so the core clusters it), asks for the core's `LIGHTS` stage,
- * and writes the view matrix and projection of each view row whose camera drew the tile mask (the core's light lists
- * read them; the mesh feature's view rows give the planes, near and far). Then, for a camera whose view has a row and
- * lists, the view's lights, their order, the depth slicing and the slices' ranges are the core's (`lights_block`) in
- * place of the culling above: the light data still holds each light's 20 floats as above, in the core's order. The
- * TypeScript culling is the off arm, and draws any view the core has no list for (no row for its camera, a light the
- * core has no row for yet, a frame whose core frame did not run before it drew). Off, nothing of this runs.
+ * lights every layer, casts nothing and has no cookie, so the core clusters it) and asks for the core's `LIGHTS` stage.
+ * The mesh feature's view rows give the core each view's planes, near, far, view matrix and projection, the last two
+ * its camera's (`coreViewRows.ts`; task B26 took this feed's own matrix writes out). Then, for a camera that draws a
+ * view row of the frame (`CoreViewRows.cameraRowOf`) with lists, the view's lights, their order, the depth slicing and
+ * the slices' ranges are the core's (`lights_block`) in place of the culling above: the light data still holds each
+ * light's 20 floats as above, in the core's order. The TypeScript culling is the off arm, and draws any view the core
+ * has no list for (no row drawn by its camera, a light the core has no row for yet, a frame whose core frame did not
+ * run before it drew). Off, nothing of this runs.
  */
 import type { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/clusteredLightContainer.js";
 import type { Light } from "@babylonjs/core/Lights/light.js";
@@ -35,7 +36,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { CoreHost, FrameCapacities } from "../core/CoreHost";
 import type { CoreFeed } from "../core/feeds";
 import type { LightRow, LightWriter } from "../core/LightWriter";
-import { LIGHT_FLAGS, LIGHT_KIND_POINT, LIGHT_KIND_SPOT, VIEW } from "../core/abi";
+import { LIGHT_FLAGS, LIGHT_KIND_POINT, LIGHT_KIND_SPOT } from "../core/abi";
 import { coreViewRowsOf, offerCoreFeed } from "./coreFeeds";
 
 /** Floats per light in Babylon's light data (`vLightData`, diffuse, specular, direction, falloff: five vec4s). */
@@ -195,7 +196,6 @@ export function cullClusteredLights(container: ClusteredLightContainer): void {
       valuesFrame = frame;
       valuesCount = n;
     }
-    core.saw(camera);
     if (core.lists(this, camera, n, values)) return publish(this, scene, core.listed);
     // The view's lights: those whose range sphere reaches inside every plane of its frustum.
     const cam = camera as Camera & { _updateFrustumPlanes(): void; _frustumPlanes: Plane[] };
@@ -266,12 +266,10 @@ function publish(c: ContainerInternals, scene: ContainerInternals["_scene"], cou
 const CORE_SLICES = 16;
 /** The core's largest reach (`list::MAX_RANGE`): a container that reaches further keeps the TypeScript culling. */
 const CORE_MAX_RANGE = 16383;
-/** Rows a camera's view may have and still have its matrices written (more views than this draw on the off arm). */
-const MATRIX_ROWS = 64;
 
 /**
- * The container's feed of the render core (see the head of this file): its lights' rows, the `LIGHTS` stage, the view
- * matrices of the cameras that draw its mask, and, at the draw, the core's lists in place of the culling. One a
+ * The container's feed of the render core (see the head of this file): its lights' rows, the `LIGHTS` stage, and, at
+ * the draw, the core's lists in place of the culling. One a
  * container, offered to the scene's host (`coreFeeds.ts`); its writer is loaded when a host first asks.
  */
 class CoreLights implements CoreFeed {
@@ -295,9 +293,6 @@ class CoreLights implements CoreFeed {
   /** The core's lists are this frame's: set by `apply`, taken by the first draw of the next Babylon frame. */
   private pending = false;
   private listFrame = -1;
-  /** The cameras that drew the mask, and the view rows whose matrices the last `write` wrote. */
-  private readonly cameras: Camera[] = [];
-  private readonly matrixRows = new Uint8Array(MATRIX_ROWS);
   /** The lights of the view the last {@link lists} filled. */
   listed = 0;
   /** The row written, refilled for each light. */
@@ -380,7 +375,6 @@ class CoreLights implements CoreFeed {
     }
     this.mirrored = n;
     this.complete = complete;
-    this.writeMatrices(host);
   }
 
   apply(host: CoreHost): void {
@@ -403,13 +397,6 @@ class CoreLights implements CoreFeed {
     this.writer = this.make !== null && !this.gone ? this.make() : null;
   }
 
-  /** The draw: `camera` drew the mask, so its view's matrices are written from the next frame on. */
-  saw(camera: Camera): void {
-    const cameras = this.cameras;
-    for (let i = 0; i < cameras.length; i++) if (cameras[i] === camera) return;
-    cameras.push(camera);
-  }
-
   /**
    * The draw, for `camera`'s view: fills the light data and the slices from the core's lists when it has this frame's
    * for the view, and every light it lists is one of the container's `n` (whose 20 floats are in `values`, by place).
@@ -424,9 +411,10 @@ class CoreLights implements CoreFeed {
     const host = this.host, writer = this.writer;
     if (host === null || writer === null || this.listFrame !== frame || n !== this.mirrored) return false;
     if (c._depthSlices !== CORE_SLICES || c.maxRange > CORE_MAX_RANGE) return false;
+    // Only a view row this camera draws holds its view matrix and projection (the view rows write them from it).
     const rows = coreViewRowsOf(c._scene);
-    const view = rows ? rows.viewRowOf(camera.id) : -1;
-    if (view < 0 || view >= MATRIX_ROWS || this.matrixRows[view] === 0) return false;
+    const view = rows ? rows.cameraRowOf(camera) : -1;
+    if (view < 0) return false;
     if (!writer.read(host) || view >= writer.views) return false;
     const count = writer.clustered(view);
     const buf = c._lightDataBuffer;
@@ -444,24 +432,6 @@ class CoreLights implements CoreFeed {
     writer.sliceRanges(view, c._sliceRanges, CORE_SLICES);
     this.listed = count;
     return true;
-  }
-
-  /** The view rows of the cameras that drew the mask: their view matrix and projection, as Babylon draws them. */
-  private writeMatrices(host: CoreHost): void {
-    const flags = this.matrixRows;
-    flags.fill(0);
-    const rows = coreViewRowsOf(this.c._scene);
-    if (rows === null || this.cameras.length === 0) return;
-    const t = host.table(VIEW);
-    const capacity = t.viewMatrix.length / 16;
-    for (let i = 0; i < this.cameras.length; i++) {
-      const camera = this.cameras[i]!;
-      const row = rows.viewRowOf(camera.id);
-      if (row < 0 || row >= capacity || row >= MATRIX_ROWS) continue;
-      t.viewMatrix.set(camera.getViewMatrix().m, row * 16);
-      t.projection.set(camera.getProjectionMatrix().m, row * 16);
-      flags[row] = 1;
-    }
   }
 
   /** Whether the container holds the lights it held at the last write, in the same places (more may follow). */

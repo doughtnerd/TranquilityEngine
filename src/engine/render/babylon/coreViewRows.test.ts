@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LOD_GROUP, LOD_GROUP_FLAGS, VIEW, VIEW_FLAGS, VIEW_KIND_CAMERA, VIEW_KIND_SCENE, VIEW_PARAMS } from "../core/abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "../core/CoreHost";
 import { renderCoreSwitches } from "../core/flags";
+import { Occluders } from "../core/Occluders";
 import type { VisibilityResult, VisibilityView } from "../visibility/types";
 import { makeView } from "../visibility/views";
 import type { CoreMeshRows } from "./coreMeshRows";
@@ -23,8 +24,8 @@ function inputs(frame: number, viewCount = 0): FrameInputs {
   return { frame, dt: 1 / 60, time: frame / 60, viewCount, passCount: 0, cascadeCount: 0, renderOrigin: new Float64Array(3), settleFrames: 0, fullResync: false };
 }
 
-/** No drawables: the rows of views alone. */
-const meshes = { drawables: 0, fading: 0, batchCount: 0, submeshesMost: 0 } as unknown as CoreMeshRows;
+/** No drawables: the rows of views alone (and an occluders' writer with nothing to declare, for the occlusion stage). */
+const meshes = { drawables: 0, fading: 0, batchCount: 0, submeshesMost: 0, occluders: new Occluders() } as unknown as CoreMeshRows;
 
 function source(plan: boolean): ViewSource {
   return { culledOnGpu: () => false, slots: () => 4, fadeLevels: () => null, main: () => null, planViews: () => plan };

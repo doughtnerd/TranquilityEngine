@@ -33,7 +33,7 @@
  *   with no camera (a probe's capture, the casters' own) keeps the plan's, or by hand has the identity and its
  *   view-projection.
  * - Flags of revision 7: `ORTHOGRAPHIC` for an orthographic view, `TRANSIENT` for one that is not `persistent`,
- *   `OCCLUDE` for one that asks for occlusion.
+ *   `OCCLUDE` for one that asks for occlusion (not the casters' own row, which no view draws).
  * - Each row's parameters (table 20, `ViewParams`) are written whole every frame: the eye, field of view or
  *   orthographic half height, near, far, projection scales, the layers drawn, the drawn size, the level offset, the
  *   earlier row whose levels the view took (`levelsFrom: "parent"`, as the service's `followed` says), and for the
@@ -47,6 +47,13 @@
  * the view inputs'. That holds only while the core has selected every frame the service has: after a frame it did not
  * run (refused, a feed that threw before the writes, extraction off), it is not asked again on that host, and the lists
  * take the view inputs' levels, which are the service's.
+ *
+ * **The occlusion stage** (task B26). While `extraction` is on, the World runs its visibility stage, the quality tier
+ * occludes and a view row asks, the core is asked for `OCCLUSION` with the tier's fields; the mesh rows declare what
+ * each renderer occludes with (`CoreMeshRows.occluders`) and name it on its row, and the rows here carry each view's
+ * occlusion inputs. The core's lists then leave out what its occlusion hides as well as what the view inputs' `hidden`
+ * says: the TypeScript pass still runs and still writes its `hidden` 2 (other features read it, and it is the off arm),
+ * so a drawable is left out where either hides it.
  *
  * **The requests path** (task B16; on while {@link ViewSource.planViews} says so, off by default). When this feed's
  * view rows start at row 0 and number at most `MAX_VIEW_REQUESTS`, `write` sends the core one view request a row
@@ -70,6 +77,7 @@ import { fnv1aUtf16 } from "../../core/hash";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../core/CoreHost";
 import { LOD_GROUP_LEVELS, LodWriter, lodGroupRow, type LodGroupRow } from "../core/LodWriter";
 import { HANDLE_INDEX_MASK } from "../core/MeshWriter";
+import { occlusionTier } from "../core/Occluders";
 import { MAX_VIEW_REQUESTS, type ViewRequest } from "../core/ViewRequests";
 import { Graphics } from "../Graphics";
 import type { SelectionGroups } from "../visibility/select";
@@ -429,6 +437,17 @@ export class CoreViewRows {
   }
 
   /**
+   * The row of the view `camera` draws in the frame last prepared, whose `view_matrix` and `projection` are that
+   * camera's (`write` writes them for every row with a camera), or -1: no row of this frame is drawn by it. The lights
+   * stage's reader (`clusteredLightCulling.ts`) takes the core's lists only for such a row.
+   */
+  cameraRowOf(camera: object): number {
+    const cameras = this.rowCameras;
+    for (let i = 0; i < cameras.length; i++) if (cameras[i] === camera) return this.firstView + i;
+    return -1;
+  }
+
+  /**
    * The row of the pass with this key in the frame last prepared (a view's key, or `CASTERS_PASS`), or -1: the pass
    * has no row, and its list is the feature's own. A range of the core's lists names its pass by this row.
    */
@@ -512,7 +531,9 @@ export class CoreViewRows {
         const v = casters ? casters.view : views[0]!.visibility;
         rowViews.push(v);
         rowResults.push(casters);
-        rowFlags.push(viewFlagsOf(v));
+        // No view draws this row's inputs (its pass is the casters', which occlusion leaves alone): it asks for no
+        // occlusion, so it takes none of the tier's occluding views (task B26).
+        rowFlags.push(viewFlagsOf(v) & ~VIEW_FLAGS.OCCLUDE);
         rowCameras.push(null);
         rowMasks.push(EVERY_LAYER);
       } else this.tooMany();
@@ -547,6 +568,30 @@ export class CoreViewRows {
     // Task B23: the service's groups have rows, and the core selects their levels for these views.
     this.lod = source.lod?.() ?? null;
     this.groups.prepare(host, capacities, settings, this.lod);
+    this.askOcclusion(host, capacities, settings);
+  }
+
+  /**
+   * Task B26: the core's occlusion stage (`core/Occluders.ts`, task B25) for this frame, asked for while `extraction`
+   * is on, the World runs its visibility stage, the quality tier occludes (a buffer, a budget, a view) and a view row
+   * asks (`OCCLUDE` on a perspective view): the stage, the tier's fields in the frame's settings, and the arena's room
+   * for the occluders' declarations waiting (the mesh rows declare them in their `write`, after `frame_begin`). Each
+   * view row's occlusion inputs are what `write` writes for every row: its `OCCLUDE` flag in the view table and its eye,
+   * near, far and projection scales in its parameters (the columns `writeOcclusionView` writes). The core then leaves
+   * out of a view's lists what its occlusion hides, beside what the view inputs' `hidden` says.
+   */
+  private askOcclusion(host: CoreHost, capacities: FrameCapacities, settings: FrameInputs): void {
+    if (this.lod === null || !Graphics.renderCore.extraction) return;
+    const tier = Graphics.tier;
+    if (tier.occlusionBuffer === "off" || tier.occluderBudget <= 0 || tier.occlusionViews <= 0) return;
+    const flags = this.rowFlags;
+    let asks = false;
+    for (let i = 0; i < flags.length && !asks; i++) asks = (flags[i]! & (VIEW_FLAGS.OCCLUDE | VIEW_FLAGS.ORTHOGRAPHIC)) === VIEW_FLAGS.OCCLUDE;
+    if (!asks) return;
+    const occluders = this.meshes.occluders;
+    occluders.request(host);
+    occlusionTier(tier, settings);
+    occluders.prepare(capacities);
   }
 
   write(host: CoreHost): void {
