@@ -23,6 +23,7 @@
 
 mod bind;
 mod label;
+mod pipelines;
 mod pool;
 
 use render_abi::{Capacities, Status};
