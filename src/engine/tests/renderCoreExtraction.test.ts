@@ -7,6 +7,7 @@
 //
 // What a frame wrote is read where a feed of the same scene reads it: a feed offered for the renderer's scene, which
 // the host runs after the renderer's own; in `write` the frame's rows are written and `plan` has not emptied the log.
+import type { SurfaceHandle } from "../render/feature/surfaceHandle";
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../core/World";
@@ -103,7 +104,7 @@ describe("Graphics.renderCore: the renderer meshes in the render core's memory (
   });
 
   const makeRenderer = async (): Promise<BabylonRenderer> => {
-    const made = await BabylonRenderer.create({} as HTMLCanvasElement, World.require().settings);
+    const made = await BabylonRenderer.create({} as SurfaceHandle, World.require().settings);
     renderers.push(made);
     return made;
   };

@@ -10,6 +10,7 @@
 // asked the adapter for a device itself or took the host's through the patch's provider, at start and after a loss.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEngine } from "../render/babylon/createEngine";
+import { surfaceOf } from "../render/webSurface";
 import { sharedDeviceOf } from "../render/babylon/sharedDevice";
 import { renderCoreSwitches } from "../render/core/flags";
 
@@ -34,7 +35,7 @@ function fakeCanvas() {
     removeEventListener: () => undefined,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 300, height: 150 }),
   };
-  return { canvas: canvas as unknown as HTMLCanvasElement, asked };
+  return { canvas: surfaceOf(canvas as unknown as HTMLCanvasElement), asked };
 }
 
 /** `navigator.gpu` with an adapter whose device can't be made (a blocklisted or lost GPU). */
@@ -63,7 +64,7 @@ function anything(known: Record<string, unknown> = {}): any {
 
 /** A canvas whose "webgpu" context answers anything. */
 function gpuCanvas() {
-  return { ...fakeCanvas().canvas, getContext: (kind: string) => (kind === "webgpu" ? anything() : null) } as unknown as HTMLCanvasElement;
+  return surfaceOf({ ...fakeCanvas().canvas, getContext: (kind: string) => (kind === "webgpu" ? anything() : null) } as unknown as HTMLCanvasElement);
 }
 
 /**

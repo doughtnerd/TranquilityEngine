@@ -166,6 +166,7 @@ export {
   type PosedPreviewSpec,
   type PreviewBackground,
   type PreviewMesh,
+  surfaceOf,
   type ThumbnailKind,
   type ThumbnailPreview,
   type ThumbnailRenderer,

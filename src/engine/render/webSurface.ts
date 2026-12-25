@@ -8,9 +8,11 @@ import type { SurfaceHandle } from "./feature/surfaceHandle";
 
 export type WebCanvas = HTMLCanvasElement | OffscreenCanvas;
 
-/** A canvas or an OffscreenCanvas (also in a worker) is an event target; a native window handle or a number is not. */
+/** A canvas or an OffscreenCanvas (also in a worker) draws through `getContext` and is an event target; a native window handle is neither. */
 function isWebCanvas(value: unknown): value is WebCanvas {
-  return typeof value === "object" && value !== null && typeof (value as { addEventListener?: unknown }).addEventListener === "function";
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as { getContext?: unknown; addEventListener?: unknown };
+  return typeof v.getContext === "function" || typeof v.addEventListener === "function";
 }
 
 /** The handle of a page canvas (or an OffscreenCanvas): the same object. */

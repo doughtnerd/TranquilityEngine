@@ -2,6 +2,7 @@
 // `clusterTriangles`), written by the game's renderer after each frame from the totals the scene's cluster draws gather
 // (`render/clusters/counters.ts`, the same readback the editor's `RenderStats` shows), and 0 while `Graphics.clusters`
 // is off. A game renderer made by `BabylonRenderer.create`, its engine a NullEngine from the engine factory.
+import type { SurfaceHandle } from "../render/feature/surfaceHandle";
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../core/World";
@@ -24,7 +25,7 @@ describe("Graphics.frameStats' cluster counters (ADR 0788)", () => {
     Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
     engine = await Engine.create({ headless: true });
     await SceneManager.load("s.json");
-    renderer = await BabylonRenderer.create({} as HTMLCanvasElement, World.require().settings);
+    renderer = await BabylonRenderer.create({} as SurfaceHandle, World.require().settings);
   });
   afterEach(() => {
     Graphics.clusters = true;

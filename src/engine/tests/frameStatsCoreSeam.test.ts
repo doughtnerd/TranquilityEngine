@@ -5,6 +5,7 @@
 // feed is the one the renderer's frame graph calls (`CoreCascades`), between a host of the test's own that answers every
 // seam Ok and that engine, which the test says shares its device with the core. The clock is the product's own
 // (`performance.now`), stepped 1 ms a read so the times are exact.
+import type { SurfaceHandle } from "../render/feature/surfaceHandle";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,7 +32,7 @@ describe("Graphics.frameStats.coreSeamMs (ADR 0831)", () => {
     Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
     engine = await Engine.create({ headless: true });
     await SceneManager.load("s.json");
-    renderer = await BabylonRenderer.create({} as HTMLCanvasElement, World.require().settings);
+    renderer = await BabylonRenderer.create({} as SurfaceHandle, World.require().settings);
   });
   afterEach(() => {
     vi.restoreAllMocks();

@@ -107,10 +107,8 @@ export class Camera extends Component {
     if (canvas) return grid(canvas.width, canvas.height, 1, false);
     const render = this._world.render;
     if (render) {
-      if (render.pixelGrid) {
-        const g = render.pixelGrid();
-        if (g.width > 0 && g.height > 0) return grid(g.width, g.height, g.pixelRatio, false);
-      } else if (render.canvas && render.canvas.clientWidth > 0 && render.canvas.clientHeight > 0) return grid(render.canvas.clientWidth, render.canvas.clientHeight, 1, false);
+      const g = render.pixelGrid();
+      if (g.width > 0 && g.height > 0) return grid(g.width, g.height, g.pixelRatio, false);
     }
     const display = this._world.settings.display;
     return grid(display.width, display.height, 1, false);

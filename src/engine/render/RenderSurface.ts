@@ -7,6 +7,7 @@
  * Three parts: the runtime core the Engine drives each frame, one diagnostics snapshot (tests,
  * play mode's Stats), and the editor's viewport handle (`editorViewport.ts`), which games never ask for.
  */
+import type { SurfaceHandle } from "./feature/surfaceHandle";
 import type { WarmContent } from "../scene/warmUp";
 import type { Component } from "../core/Component";
 import type { World } from "../core/World";
@@ -199,15 +200,14 @@ export function appliedPixelRatio(renderScale = 1, devicePixelRatio = typeof win
 
 /** @internal One World's drawing surface (ADR 0032, 0075, 0128). */
 export interface RenderSurface {
-  /** The canvas the World draws to; input listens to it. */
-  readonly canvas: HTMLCanvasElement;
+  /** What the World draws on (the web host's page canvas, `webSurface.ts`); input listens to it. */
+  readonly surface: SurfaceHandle;
   /**
    * The device-pixel grid of this view (ADR 0154): the canvas's CSS size (`clientWidth` x
    * `clientHeight`, kept up to date without forcing a layout per call, `CanvasCssSize`) and the pixel
-   * ratio applied to it. The camera's maths reads it many times a frame. Surfaces without it are read
-   * through `canvas` directly, at pixel ratio 1.
+   * ratio applied to it. The camera's maths reads it many times a frame.
    */
-  pixelGrid?(): PixelGrid;
+  pixelGrid(): PixelGrid;
   /**
    * Resolves once the renderer has started (true) or failed to (false); frames before then draw
    * nothing. The desktop editor shows its window after this, so the scene view opens drawn (ADR 0082).

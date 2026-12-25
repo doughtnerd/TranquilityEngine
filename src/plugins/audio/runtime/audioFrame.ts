@@ -19,6 +19,7 @@
  * mixer's that configured the backend (the page mixer's in a game; a rig's own mixer's in a test).
  */
 import type { AudioSettings } from "../../../engine/audio/settings";
+import { htmlCanvasOf } from "../../../engine/render/webSurface";
 import type { AudioBackend } from "./backend";
 import { isSpatialPassHost, isStagedFrameHost, type ListenerFrame } from "./core/spatial";
 import { takeTap } from "./capture/takeTap";
@@ -27,7 +28,7 @@ import { takeTap } from "./capture/takeTap";
 export function runAudioFrame(backend: AudioBackend, frame: ListenerFrame, dt: number, settings: AudioSettings): void {
   // ADR 0348: a recording take reads the listener's and the emitters' poses once per frame (30 Hz, changes only).
   // and, when it takes pictures, the canvas the World renders into (none headless).
-  if (takeTap.sink) takeTap.sink.frame(frame.node ? frame : null, frame.world?.render?.canvas ?? null);
+  if (takeTap.sink) takeTap.sink.frame(frame.node ? frame : null, frame.world?.render ? htmlCanvasOf(frame.world.render.surface) : null);
   if (isStagedFrameHost(backend)) {
     const view = backend.spatialVoices;
     backend.frameAttenuate(dt); // 1. attenuation

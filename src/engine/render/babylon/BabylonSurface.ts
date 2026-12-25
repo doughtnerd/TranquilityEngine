@@ -20,10 +20,15 @@ import { ViewportHandle, type EditorViewport } from "../editorViewport";
 import { appliedPixelRatio, noRenderDiagnostics, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderSurface } from "../RenderSurface";
 import { GAME_POLICY, previewInset, type RenderPolicy, type RenderPolicyPort } from "../renderPolicy";
 import type { BabylonRenderer } from "./BabylonRenderer";
+import type { SurfaceHandle } from "../feature/surfaceHandle";
+import { surfaceOf } from "../webSurface";
 
 /** @internal The Babylon.js render surface (ADR 0075). */
 export class BabylonSurface implements RenderSurface {
-  readonly canvas: HTMLCanvasElement;
+  /** What the World draws on: the page canvas this surface owns, as the web host's handle (`webSurface.ts`). */
+  readonly surface: SurfaceHandle;
+  /** The page canvas this surface creates, lays out and removes (the DOM is this surface's; the renderer gets `surface`). */
+  private readonly canvas: HTMLCanvasElement;
   private renderer: BabylonRenderer | null = null;
   private readonly resizeObserver: ResizeObserver;
   /** The canvas's CSS size, for the camera's maths without a layout read per call. */
@@ -62,6 +67,7 @@ export class BabylonSurface implements RenderSurface {
     kind: WorldKind = "runtime",
   ) {
     this.canvas = document.createElement("canvas");
+    this.surface = surfaceOf(this.canvas);
     this.canvas.tabIndex = 0;
     this.canvas.style.display = "block";
     this.canvas.style.outline = "none";
@@ -74,7 +80,7 @@ export class BabylonSurface implements RenderSurface {
     this.resizeObserver.observe(container);
     this.resize();
     this.started = import("./BabylonRenderer")
-      .then((m) => m.BabylonRenderer.create(this.canvas, settings))
+      .then((m) => m.BabylonRenderer.create(this.surface, settings))
       .then(async (r) => {
         // Policy first (ADR 0129): the editor tools read it as they build (an editor World's grid). Handed
         // over once, the particle preview with it (ADR 0154); later changes reach the renderer directly.

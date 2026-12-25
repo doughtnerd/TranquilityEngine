@@ -2,7 +2,7 @@
 // `shaderGraph/graphEdit.ts`; the parts are views: `ShaderGraphToolbar.tsx`, `ShaderNodeView.tsx`, `ShaderNodeSearch.tsx`
 // and `ShaderGraphSide.tsx` (Blackboard, keywords, sub-graph outputs, Custom Function).
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { MaterialPreview, NodePreviewRenderer } from "../../../engine/editor";
+import { MaterialPreview, NodePreviewRenderer, surfaceOf } from "../../../engine/editor";
 import { compileShaderGraph, nodePreviewGraph, shaderGraphListing, type CompiledShaderGraph } from "../../../engine/render/shaderGraph/compile";
 import type { PortDef } from "../../../engine/render/shaderGraph/nodes";
 import { GRAPH_PREVIEW_MESHES, nodePreviewShape, portRef, splitPortRef, type GraphGroup, type GraphNode, type GraphPreviewMesh, type ShaderGraph } from "../../../engine/scene/shaderGraph";
@@ -248,7 +248,7 @@ function GraphEditor(props: { project: EditorProject; path: string }) {
       renderer.begin();
       for (const canvas of pane.current.querySelectorAll<HTMLCanvasElement>("canvas[data-preview]")) {
         const g = previewGraphsRef.current.get(canvas.dataset.preview!);
-        if (g) canvas.classList.toggle("failed", !renderer.draw(g, canvas, previewShapesRef.current.get(canvas.dataset.preview!)));
+        if (g) canvas.classList.toggle("failed", !renderer.draw(g, surfaceOf(canvas), previewShapesRef.current.get(canvas.dataset.preview!)));
       }
       renderer.end();
     };

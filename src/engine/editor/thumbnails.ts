@@ -7,6 +7,8 @@ import { createThumbnailRenderer as createRenderer } from "../render/previewRout
 import type { SceneInstantiator, ThumbnailRendererApi } from "../render/previewTypes";
 import { instantiateDocument, instantiateNodes } from "./sceneNodes";
 
+/** The web host's canvas-to-surface conversion: the editor's DOM canvases reach the renderer through it (ADR 0827 §2.5). */
+export { surfaceOf } from "../render/webSurface";
 export { MaterialPreview, NodePreviewRenderer, loadParticleEffectPreview, type PreviewMesh } from "../render/previewRouting";
 export type { ParticleEffectPreviewApi as ParticleEffectPreview, PreviewBackground } from "../render/previewTypes";
 export type { BakedImpostor, PosedPreviewSpec, ThumbnailKind, ThumbnailPreview, ThumbnailRendererApi as ThumbnailRenderer } from "../render/previewTypes";
