@@ -15,6 +15,7 @@ import { BabylonMaterialLibrary } from "../render/babylon/materialLibrary";
 import { BabylonMeshes } from "../render/babylon/meshes";
 import { geometryFlagsOf } from "../render/babylon/geometryFlags";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../render/geometryFlags";
+import { meshesOfIds } from "../render/babylon/featureIds.testSupport";
 
 const RED = "asset:materials/red.material.json";
 const THIN = "asset:materials/thin.material.json";
@@ -58,7 +59,7 @@ describe("MeshRenderer.receiveDecals (ADR 0785 §6.3)", () => {
   const meshOf = (r: MeshRenderer): AbstractMesh => {
     const shape = [...meshes.drawn()].find((d) => d.component === r)?.shape;
     if (shape?.kind !== "meshes") throw new Error("no meshes");
-    return shape.meshes[0]!;
+    return meshesOfIds(shape.drawables)[0]!;
   };
   const flags = (r: MeshRenderer): number => {
     const drawn = drawnWith(r);

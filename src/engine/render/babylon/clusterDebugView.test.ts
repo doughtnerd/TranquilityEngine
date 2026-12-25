@@ -25,6 +25,7 @@ import { ClusterDebugView, clusterDebugCamera, clusterIdView } from "./clusterDe
 import { clustersUnsupported } from "./clusterDraws";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
+import { viewFor } from "./featureIds.testSupport";
 
 /** A bumpy sphere as an OBJ (latitude-longitude grid with normals and UVs), as `clusterDraws.test.ts`'s. */
 function bumpyObj(rows = 16, columns = 24): string {
@@ -192,7 +193,7 @@ describe("the scene view's cluster debug views (ADR 0781 §5)", () => {
     const visibility = makeView({ key, kind, position: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 4, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: false });
     let camera = cameras.get(key);
     if (!camera) cameras.set(key, (camera = new FreeCamera(key, Vector3.Zero(), scene)));
-    return { camera, visibility, result: s.select(visibility) };
+    return { view: viewFor(camera), camera, visibility, result: s.select(visibility) };
   };
   const frame = () => {
     engine.step(1 / 60);

@@ -16,6 +16,7 @@ import { uiDrawProvider } from "../ui/drawProvider";
 import type { UICore } from "../ui/UICore";
 import { _registeredRenderFeatures, ownerOf, specNeeded } from "../render/renderFeatures";
 import { DomInput } from "./domInput";
+import { meshesOfIds } from "../render/babylon/featureIds.testSupport";
 
 /** A plugin's render feature spec, as its activation registered it. */
 const registeredSpec = (name: string) => _registeredRenderFeatures().find((f) => f.spec.name === name)!.spec;
@@ -128,7 +129,7 @@ describe("BabylonUIFeature", () => {
     byId(buildUI(`<Canvas id="Sign" mode="world"/>`), "Sign", UICanvas);
     const brightness = () => {
       const drawn = [...f.drawn()][0]!;
-      const mesh = drawn.shape?.kind === "meshes" ? drawn.shape.meshes[0]! : null;
+      const mesh = drawn.shape?.kind === "meshes" ? meshesOfIds(drawn.shape.drawables)[0]! : null;
       const material = mesh?.material as PBRMaterial;
       expect(material).toBeInstanceOf(PBRMaterial);
       expect(material.unlit).toBe(true);

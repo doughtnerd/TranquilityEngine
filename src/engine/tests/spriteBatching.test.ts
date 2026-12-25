@@ -22,6 +22,8 @@ import { nullEngine, shaderText } from "./pbrShaderSource";
 import { _registeredRenderFeatures } from "../render/renderFeatures";
 import { claimSprites } from "../render/spriteClaims";
 import { drawPlace, sortingOrder } from "../render/sortOrder";
+import { meshOfId } from "../render/babylon/featureIds.testSupport";
+import type { DrawableId } from "../render/feature/ids";
 
 /** A plugin's render feature spec, as its activation registered it. */
 const registeredSpec = (name: string) => _registeredRenderFeatures().find((f) => f.spec.name === name)!.spec;
@@ -166,7 +168,7 @@ describe("the sprite feature (ADR 0108, 0130)", () => {
   /** The sprites drawn by a mesh of their own (ADR 0276: drawn as a quad). */
   const own = (f: BabylonSprites): SpriteRenderer[] => [...f.drawn()].filter((d) => d.shape?.kind === "quad").map((d) => d.component as SpriteRenderer);
   /** The quad meshes of the sprites drawn by a mesh of their own. */
-  const quads = (f: BabylonSprites) => [...f.drawn()].flatMap((d) => (d.shape?.kind === "quad" ? [d.shape.mesh] : []));
+  const quads = (f: BabylonSprites) => [...f.drawn()].flatMap((d) => (d.shape?.kind === "quad" ? [meshOfId(d.shape.drawable)] : []));
   /** The nodes with a sprite drawn now, batched or not (`RenderDiagnostics.drawn`). */
   const drawnNodes = (f: BabylonSprites) => [...f.drawn()].map((d) => d.component.node);
   const make = (): BabylonSprites => {
@@ -380,7 +382,7 @@ describe("the sprite feature (ADR 0108, 0130)", () => {
     const high = at("high", 3), low = at("low", -1);
     f.sync(world, ctx);
     const placed = new Map([...f.drawn()].map((d) => [d.component, d]));
-    const mesh = (r: SpriteRenderer) => (placed.get(r)!.shape as { mesh: AbstractMesh }).mesh;
+    const mesh = (r: SpriteRenderer) => meshOfId((placed.get(r)!.shape as { drawable: DrawableId }).drawable);
     expect(mesh(high).alphaIndex).toBeLessThan(mesh(low).alphaIndex);
     expect(placed.get(high)!.order).toBe(mesh(high).alphaIndex);
     expect(placed.get(low)!.order).toBe(mesh(low).alphaIndex);
@@ -404,7 +406,7 @@ describe("the sprite feature (ADR 0108, 0130)", () => {
     const lone = placed.get(sliced)!;
     expect(lone.shape?.kind).toBe("quad"); // its own quad: the batcher's quads can't draw a 9-slice
     expect(placed.get(plain)!.shape).toBeNull(); // batched
-    const mesh = (lone.shape as { mesh: AbstractMesh }).mesh;
+    const mesh = meshOfId((lone.shape as { drawable: DrawableId }).drawable);
     const [atHeight, below] = batches(scene); // the batcher's runs, higher first
     // Draws at the batched sprite's place, and picks at it.
     expect(mesh.alphaIndex).toBe(atHeight!.alphaIndex);

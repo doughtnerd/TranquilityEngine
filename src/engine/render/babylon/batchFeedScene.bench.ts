@@ -81,7 +81,7 @@ async function arm(count: number, on: boolean): Promise<Reading[]> {
     nodes.push(node);
   }
   const visibility = makeView({ key: "a/camera", kind: "camera", position: [0, 30, -20], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: false });
-  const views: { camera: null; visibility: typeof visibility; result: FeatureView["result"] }[] = [{ camera: null, visibility, result: null }];
+  const views: { view: null; visibility: typeof visibility; result: FeatureView["result"] }[] = [{ view: null, visibility, result: null }];
   let host: CoreHost | null = null;
   let coreFrames = 0, listsMs = 0, syncMs = 0, frames = 0;
   // Where the switch-on arm's time goes: a feed of the bench's own, run after the feature's rows' feed and before the

@@ -6,7 +6,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ViewDrawing } from "./feature";
+import type { MeshDrawing as ViewDrawing } from "./feature";
 import { aabbInPlanes, type CascadeExpander } from "./shadowCulling";
 import { CascadeUnion, ViewObjectLists } from "./viewObjects";
 

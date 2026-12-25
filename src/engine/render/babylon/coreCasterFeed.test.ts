@@ -50,6 +50,7 @@ import type { FeatureView } from "./feature";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
 import { VsmCasterFeed } from "./virtualShadowCasters";
+import { meshesInto, viewFor } from "./featureIds.testSupport";
 
 /** A NullEngine whose vertex and index buffers carry a stand-in GPU buffer each (a WebGPU engine's have a GPUBuffer). */
 class BufferedNullEngine extends NullEngine {
@@ -169,6 +170,8 @@ class Rig {
   /** Casters the renderer lists beside the mesh feature's (lines, trails: `dynamicMeshes.casters`). */
   readonly extras: AbstractMesh[] = [];
   private readonly casters: AbstractMesh[] = [];
+  /** The feature's caster ids into `casters`, as the feature set takes them: one sink, so a frame makes none. */
+  private readonly casterIds = meshesInto(this.casters);
   /** The rows the GPU would hold by caster id, and what was written since the last `read`. */
   private readonly rows = new Map<number, Uint32Array>();
   private boxes: number[][] = [];
@@ -258,7 +261,7 @@ class Rig {
     if (!coreFrameTaken(this.scene) && host !== null && host.frame({ frame: time.frameCount, dt: time.deltaTime, time: time.time, origin: [0, 0, 0] }).refused) this.refused++;
     const casters = this.casters;
     casters.length = 0;
-    feature.casters(casters);
+    feature.casters(this.casterIds);
     for (let i = 0; i < this.extras.length; i++) casters.push(this.extras[i]!);
     this.scene.incrementRenderId(); // each update is a frame: Babylon keeps a world matrix computed in the same render
     this.vsm.update(casters, undefined, Infinity, null, this.core);
@@ -498,7 +501,7 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
       Graphics.renderCore.extraction = extraction(f);
       made.meddle = meddle(f);
       const shot = [viewAt("a/camera", 0, z)];
-      await made.step(shot.map((visibility) => ({ camera: null, visibility, result: null })), shot);
+      await made.step(shot.map((visibility) => ({ view: viewFor(null), camera: null, visibility, result: null })), shot);
       shots.push(made.read());
       // The cutout material is given its texture when the file is read, some turns after the material is made. The
       // caster table reads a part's texture when it builds the part (and a pass's source is the same mesh whoever
@@ -660,7 +663,7 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
         lone.transform!.position.set(Math.sin(f * 0.3) * 2, 0, 4);
         Graphics.renderCore.casterFeed = feed(f);
         const shot = [viewAt("a/camera", 0, 0)];
-        await made.step(shot.map((visibility) => ({ camera: null, visibility, result: null })), shot);
+        await made.step(shot.map((visibility) => ({ view: viewFor(null), camera: null, visibility, result: null })), shot);
         shots.push(made.read());
       }
       return shots;
@@ -690,7 +693,7 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     }
     group("rocks", 0, 8, [0.5, 0.2, 0.05], [{ mesh: ROCK }, { mesh: CUBE, material: GREEN }]);
     const shots = [viewAt("a/camera", 0, 0)];
-    const views: FeatureView[] = shots.map((visibility) => ({ camera: null, visibility, result: null }));
+    const views: FeatureView[] = shots.map((visibility) => ({ view: viewFor(null), camera: null, visibility, result: null }));
     for (let f = 0; f < 6; f++) await made.step(views, shots);
     made.read();
     made.frame(views, shots);

@@ -20,6 +20,7 @@ import { parallaxPlugin, setParallax } from "../parallax";
 import type { WarmCustom, WarmParts } from "../warmUp";
 import { BabylonTerrainDetails, BUILTIN_GRASS_MESH, type DetailDrawKind, type DetailMeshSources } from "./detailDrawing";
 import type { MycoWindPlugin } from "./detailMaterial";
+import { meshesInto } from "../featureIds.testSupport";
 
 const kind = (patch: Partial<DetailDrawKind> = {}): DetailDrawKind => ({
   mesh: BUILTIN_GRASS_MESH,
@@ -134,7 +135,7 @@ describe("BabylonTerrainDetails (ADR 0761)", () => {
     expect(meshes()).toEqual([mesh]);
     expect(mesh!.thinInstanceCount).toBe(8);
     const casters: AbstractMesh[] = [];
-    d.casters(casters);
+    d.casters(meshesInto(casters));
     expect(casters).toEqual([]);
     d.setVisible(false);
     expect(mesh!.isEnabled()).toBe(false);
@@ -165,7 +166,7 @@ describe("BabylonTerrainDetails (ADR 0761)", () => {
     expect(drawn.shadowDepthWrapper).not.toBeNull();
     expect(base.shadowDepthWrapper ?? null).toBeNull();
     const casters: AbstractMesh[] = [];
-    d.casters(casters);
+    d.casters(meshesInto(casters));
     expect(casters).toEqual([mesh]);
     // A second chunk shares the kind's copy.
     d.setChunk(1, 0, 2, instances(2).matrices, instances(2).params, box);

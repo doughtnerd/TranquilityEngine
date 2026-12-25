@@ -10,6 +10,7 @@ import { heightfieldCasterOf } from "../heightfieldCasters";
 import { thinInstancesVersion } from "../localShadows";
 import { thinVersion } from "../steadyDraws";
 import { BabylonTerrainDrawing } from "./terrainDrawing";
+import { meshesInto } from "../featureIds.testSupport";
 
 const geometry = { positions: patchPositions(), indices: (mask: number) => patchIndices(mask) };
 const patches = (list: [level: number, ix: number, iz: number, stitch: number, low?: number, high?: number][]) => ({
@@ -50,7 +51,7 @@ describe("BabylonTerrainDrawing (ADR 0689 §2)", () => {
     // Four quarter patches over a 2-cell grid, two of them stitched on their −x side (mask 1).
     d.setPatches(patches([[1, 0, 0, 0], [1, 1, 0, 1], [1, 0, 1, 0], [1, 1, 1, 1]]), 2, () => 2);
     const casters: AbstractMesh[] = [];
-    d.casters(casters);
+    d.casters(meshesInto(casters));
     expect(casters.length).toBe(2);
     const byMask = new Map(casters.map((m) => [m.name, m as Mesh]));
     const plain = byMask.get("terrain:t:0")!, stitched = byMask.get("terrain:t:1")!;
@@ -70,7 +71,7 @@ describe("BabylonTerrainDrawing (ADR 0689 §2)", () => {
     const list: [number, number, number, number][] = [[1, 0, 0, 0], [1, 1, 0, 1], [1, 0, 1, 0], [1, 1, 1, 1]];
     d.setPatches(patches(list), 2, () => 2);
     const casters: AbstractMesh[] = [];
-    d.casters(casters);
+    d.casters(meshesInto(casters));
     const byMask = new Map(casters.map((m) => [m.name, m as Mesh]));
     const plain = byMask.get("terrain:t:0")!, stitched = byMask.get("terrain:t:1")!;
     const versions = () => [thinVersion(plain), thinInstancesVersion(plain), thinVersion(stitched), thinInstancesVersion(stitched)];
@@ -104,7 +105,7 @@ describe("BabylonTerrainDrawing (ADR 0689 §2)", () => {
     // Two plain quarter patches: one over heights 0.1 to 0.5 of the 30 m range, the other over 0.2 to 1.
     d.setPatches(patches([[1, 0, 0, 0, 0.1, 0.5], [1, 1, 0, 1], [1, 0, 1, 0, 0.2, 1]]), 2, () => 2);
     const casters: AbstractMesh[] = [];
-    d.casters(casters);
+    d.casters(meshesInto(casters));
     const plain = casters.find((m) => m.name === "terrain:t:0")!, stitched = casters.find((m) => m.name === "terrain:t:1")!;
     const field = heightfieldCasterOf(plain)!;
     expect(field.heights).not.toBeNull();
@@ -135,11 +136,11 @@ describe("BabylonTerrainDrawing (ADR 0689 §2)", () => {
     d.setPatches(patches([[0, 0, 0, 0]]), 1, () => 1);
     d.setVisible(false);
     const out: AbstractMesh[] = [];
-    d.casters(out);
+    d.casters(meshesInto(out));
     expect(out).toEqual([]);
     d.setVisible(true);
     d.setCastShadows(false);
-    d.casters(out);
+    d.casters(meshesInto(out));
     expect(out).toEqual([]);
     expect(scene.meshes.length).toBeGreaterThan(0);
     d.dispose();

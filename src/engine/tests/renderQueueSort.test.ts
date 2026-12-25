@@ -29,6 +29,7 @@ import { addScenePasses } from "../render/babylon/scenePasses";
 import { MeshRenderer } from "../render/components";
 import { planCameraPasses } from "../render/passPlan";
 import { OPAQUE_SURFACE, type Surface } from "../render/renderQueue";
+import { meshesOfIds } from "../render/babylon/featureIds.testSupport";
 
 /** A NullEngine scene with a camera at the origin looking down +z, and camera 0's render pass over every mesh. */
 function setup() {
@@ -215,7 +216,7 @@ describe("MeshRenderer.sortingOffset (ADR 0779 §5)", () => {
   /** The Babylon mesh that draws a renderer's instance (its batch's source), watched; and its name. */
   const drawnBy = (r: MeshRenderer): Mesh => {
     const shape = [...meshes.drawn()].find((d) => d.component === r)?.shape;
-    const own = shape?.kind === "meshes" ? shape.meshes[0] : undefined;
+    const own = shape?.kind === "meshes" ? meshesOfIds(shape.drawables)[0] : undefined;
     expect(own).toBeDefined();
     const source = own!.isAnInstance ? (own as InstancedMesh).sourceMesh : (own as Mesh);
     s.watch(source);

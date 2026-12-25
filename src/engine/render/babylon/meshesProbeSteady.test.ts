@@ -18,6 +18,7 @@ import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
 import type { ProbeHit } from "./probes";
 import { Refill } from "./refill";
+import { meshesInto } from "./featureIds.testSupport";
 
 describe("probe-reflecting renderers between quiet syncs (ADR 0796)", () => {
   let engine: Engine;
@@ -62,7 +63,7 @@ describe("probe-reflecting renderers between quiet syncs (ADR 0796)", () => {
     }
     const s = (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
     const main = cameraView(camera, 1080, 1080);
-    const views: { camera: null; visibility: typeof main; result: FeatureView["result"] }[] = [{ camera: null, visibility: main, result: null }];
+    const views: { view: null; visibility: typeof main; result: FeatureView["result"] }[] = [{ view: null, visibility: main, result: null }];
     const fill = new Refill<AbstractMesh>();
     const frame = (): void => {
       counted.length = 0;
@@ -71,7 +72,7 @@ describe("probe-reflecting renderers between quiet syncs (ADR 0796)", () => {
       views[0]!.result = s.select(main);
       const drawing = feature.prepareViews(views, s.main)!;
       fill.begin();
-      drawing.meshes(0, fill);
+      drawing.meshes(0, meshesInto(fill));
       fill.end();
     };
     const probeCopies = () => scene.materials.filter((m) => m.name.endsWith(":probe")) as PBRMaterial[];

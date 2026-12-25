@@ -26,6 +26,7 @@ import { LOD_FADE_ATTRIBUTE } from "./lodFade";
 import { LIGHTMAP_ST_ATTRIBUTE, lightmapAtlasOf } from "./lightmapPlugin";
 import type { LightmapAtlas } from "../lightmaps/worldLightmaps";
 import { BATCH_RETAIN_SECONDS, CASTERS_PASS, MeshBatches, drawKey, sameDraw, type DrawKey, type Drawable } from "./meshBatches";
+import { drawableOf } from "./drawableIds";
 
 /** The built-in sphere with one more level: its first half of triangles (indices of its own, LOD0's vertices). */
 function sphereWithLevel(): ModelMesh {
@@ -153,7 +154,7 @@ describe("mesh batches (ADR 0108, 0542)", () => {
     expect(xs(a)).toEqual([0, 10]);
     expect(xs(b)).toEqual([10, 20, 30]);
     expect(xs(casters)).toEqual([0, 10, 20, 30]);
-    expect(batches.owns(a) && batches.owns(b) && batches.owns(casters)).toBe(true);
+    expect(batches.owns(drawableOf(a)) && batches.owns(drawableOf(b)) && batches.owns(drawableOf(casters))).toBe(true);
     // The next frame: A draws nothing, B one instance (the same source, refilled), a new pass C a moved one.
     at(ds[2], 99);
     batches.beginPasses();

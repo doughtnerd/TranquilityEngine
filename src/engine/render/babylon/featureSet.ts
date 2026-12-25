@@ -94,8 +94,10 @@ export class RenderFeatureSet {
   /** `builtIn` first, then a slot for each of `plugged`, built from `host` (the core services, ADR 0135, 0154). */
   constructor(builtIn: readonly FeatureSlot[], plugged: readonly PluginFeature[], host: BabylonFeatureHost) {
     this.slots = [...builtIn];
-    const renderHost = new BabylonRenderHost(host); // what a factory written against the render interface gets
-    for (const p of plugged) this.slots.push(...pluginSlot(p, renderHost));
+    if (plugged.length > 0) {
+      const renderHost = new BabylonRenderHost(host); // what a factory written against the render interface gets, made once
+      for (const p of plugged) this.slots.push(...pluginSlot(p, renderHost));
+    }
     this.specs = this.slots.map((f) => f.spec);
     // Order inside a phase is registration order adjusted by the specs' `after` constraints (ADR 0130, 0135, 0140).
     for (const i of byPhase(this.specs)) {

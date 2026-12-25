@@ -30,6 +30,8 @@ import { CrowdDraws } from "./crowdDraws";
 import { shadowMoves } from "./movingShadows";
 import { allocationsIn } from "../../tests/allocationProfile";
 import { BabylonMaterialLibrary } from "./materialLibrary";
+import { meshesInto, viewFor } from "./featureIds.testSupport";
+import { drawableOf } from "./drawableIds";
 
 interface FakeBuffer {
   label: string;
@@ -221,7 +223,7 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
     await settle();
     // One skinned carrier per material of the skinned part with its caster twin (T25), and the impostor card.
     expect(draws.carrierCount).toBe(3);
-    const all = scene.meshes.filter((m) => draws.owns(m)) as Mesh[];
+    const all = scene.meshes.filter((m) => draws.owns(drawableOf(m))) as Mesh[];
     expect(all.map((m) => m.name).sort()).toEqual([`crowd:${MODEL}:Body:0`, `crowd:${MODEL}:Body:0:caster`, `crowd:${MODEL}:impostor`]);
     const carriers = all.filter((m) => !m.name.endsWith(":caster"));
     expect(carriers.every((m) => m.material?.pluginManager?.getPlugin("MycoCrowdFill"))).toBe(true);
@@ -261,12 +263,12 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
   it("arms a carrier's draw with its record in the main view and with no instance in any other", async () => {
     crowd();
     await settle();
-    const carrier = scene.meshes.find((m) => draws.owns(m) && m.name.endsWith(":0")) as Mesh;
+    const carrier = scene.meshes.find((m) => draws.owns(drawableOf(m)) && m.name.endsWith(":0")) as Mesh;
     carrier.onBeforeDrawObservable.notifyObservers(carrier);
     const drawArgs = gpu.labelled("crowd draw arguments").at(-1)!;
     expect(context.indirectDrawBuffer).toBe(drawArgs);
     expect(context.indirectDrawOffset).toBe(0);
-    const card = scene.meshes.find((m) => draws.owns(m) && m.name.endsWith(":impostor")) as Mesh;
+    const card = scene.meshes.find((m) => draws.owns(drawableOf(m)) && m.name.endsWith(":impostor")) as Mesh;
     card.onBeforeDrawObservable.notifyObservers(card);
     expect(context.indirectDrawOffset).toBe(40);
     // Another camera (the scene view, a probe): no instance.
@@ -306,22 +308,22 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
       const other = new FreeCamera("other", Vector3.Zero(), scene);
       const view = (key: string, c: FreeCamera): FeatureView => {
         const visibility = makeView({ key, kind: "camera", position: [0, 1.6, -10], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 4, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: false });
-        return { camera: c, visibility, result: service.select(visibility) };
+        return { view: viewFor(c), camera: c, visibility, result: service.select(visibility) };
       };
       const drawing = feature.prepareViews([view("main", camera), view("other", other)], null)!;
       expect(drawing).not.toBeNull();
       // The crowds' carriers are the feature's own: in the main view's list, in no other.
-      expect(owned.every((m) => drawing.owns(m))).toBe(true);
+      expect(owned.every((m) => drawing.owns(drawableOf(m)))).toBe(true);
       const list = (i: number) => {
         const out: AbstractMesh[] = [];
-        drawing.meshes(i, out);
+        drawing.meshes(i, meshesInto(out));
         return out.filter((m) => m.name.startsWith("crowd:")).map((m) => m.name).sort();
       };
       expect(list(0)).toEqual(owned.map((m) => m.name).sort());
       expect(list(1)).toEqual([]);
       // The caster twin is among the frame's shadow casters (T25).
       const casters: AbstractMesh[] = [];
-      feature.casters({ push: (m: AbstractMesh) => void casters.push(m) } as never);
+      feature.casters(meshesInto(casters));
       expect(casters.map((m) => m.name)).toContain(`crowd:${MODEL}:Body:0:caster`);
     } finally {
       feature.dispose();
@@ -331,8 +333,8 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
   it("casts the agents marked to cast through caster twins: culled for casting, boxed over them, drawn in shadow passes alone", async () => {
     crowd();
     await settle();
-    const twin = scene.meshes.find((m) => draws.owns(m) && m.name.endsWith(":caster")) as Mesh;
-    const carrier = scene.meshes.find((m) => draws.owns(m) && m.name.endsWith(":0")) as Mesh;
+    const twin = scene.meshes.find((m) => draws.owns(drawableOf(m)) && m.name.endsWith(":caster")) as Mesh;
+    const carrier = scene.meshes.find((m) => draws.owns(drawableOf(m)) && m.name.endsWith(":0")) as Mesh;
     // The frame's casters are the twins; the views' lists are the carriers.
     const casters: AbstractMesh[] = [];
     draws.castersInto(casters);

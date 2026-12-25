@@ -71,7 +71,7 @@ export class HandleRows<T extends Disposable> {
       grown.set(this.generations);
       this.generations = grown;
     }
-    const handle = index + this.generations[index]! * (1 << INDEX_BITS);
+    const handle = index | (this.generations[index]! << INDEX_BITS); // bit operations: an int32, kept as a small integer (a sum with a product of doubles can be kept as a boxed double)
     (object as unknown as Record<symbol, number>)[this.key] = handle;
     object.onDisposeObservable.add(this.release);
     return handle;

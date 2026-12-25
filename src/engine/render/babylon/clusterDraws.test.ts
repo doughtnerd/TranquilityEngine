@@ -42,6 +42,8 @@ import { clusterShadowsOf } from "./clusterShadows";
 import { cascadeCasterList } from "./shadowCulling";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMeshes } from "./meshes";
+import { meshesInto, viewFor } from "./featureIds.testSupport";
+import { drawableOf, meshCascadesOf } from "./drawableIds";
 
 /** The memory budgets the cluster scene is made with and given (ADR 0781 §6), through its own interface. */
 const budgets = vi.hoisted(() => [] as (number | undefined)[]);
@@ -293,7 +295,7 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     const visibility = makeView({ key, kind, position: o.position ?? [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection, fovY: Math.PI / 2, orthoHalfHeight: 4, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: !!o.occlusion });
     let camera = cameras.get(key);
     if (!camera) cameras.set(key, (camera = new FreeCamera(key, Vector3.Zero(), scene)));
-    return { camera, visibility, result: s.select(visibility) };
+    return { view: viewFor(camera), camera, visibility, result: s.select(visibility) };
   };
   const frame = () => {
     engine.step(1 / 60);
@@ -301,7 +303,7 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
   };
   const listOf = (drawing: ViewDrawing | null, i: number): AbstractMesh[] => {
     const out: AbstractMesh[] = [];
-    drawing!.meshes(i, out);
+    drawing!.meshes(i, meshesInto(out));
     return out;
   };
   const isCarrier = (m: AbstractMesh) => m.name.startsWith("clusters:");
@@ -331,7 +333,7 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     const inGame = listOf(drawing, 0), inScene = listOf(drawing, 1);
     expect(inGame.length).toBe(1);
     expect(isCarrier(inGame[0]!)).toBe(true);
-    expect(drawing!.owns(inGame[0]!)).toBe(true);
+    expect(drawing!.owns(drawableOf(inGame[0]!))).toBe(true);
     expect(inScene.length).toBeGreaterThan(0);
     expect(inScene.some(isCarrier)).toBe(false);
     // The carrier's material draws the cluster variant (`clusterVertexPull.ts`), reading Babylon storage buffers.
@@ -347,7 +349,7 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
   it("draws clusters in a render texture's view and a probe capture's (ADR 0781 wave 5); previews stay classic", async () => {
     rock("a", 3);
     const s = await service();
-    const capture = (): FeatureView => ({ ...view(s, "probe:1", "probe"), camera: null });
+    const capture = (): FeatureView => ({ ...view(s, "probe:1", "probe"), view: null, camera: null });
     const drawing = await settle(() => [view(s, "game", "camera"), view(s, "mirror", "texture"), capture(), view(s, "thumb", "preview")]);
     expect([0, 1, 2, 3].map((i) => listOf(drawing, i).some(isCarrier))).toEqual([true, true, true, false]);
   });
@@ -355,7 +357,7 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
   it("arms a probe capture's carrier draws with its own view while it draws, then the camera's again", async () => {
     rock("a", 3);
     const s = await service();
-    const capture = (): FeatureView => ({ ...view(s, "probe:1", "probe"), camera: null });
+    const capture = (): FeatureView => ({ ...view(s, "probe:1", "probe"), view: null, camera: null });
     let game!: FeatureView;
     const drawing = await settle(() => [(game = view(s, "game", "camera")), capture()]);
     const carrier = listOf(drawing, 1).find(isCarrier) as Mesh;
@@ -806,8 +808,8 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
   /** The casters every shadow map gets, and what a cascade lists of them while it draws cluster casters or not. */
   const shadowLists = (drawing: ViewDrawing | null, clustered: boolean) => {
     const casters: AbstractMesh[] = [];
-    feature.casters(casters);
-    const list = cascadeCasterList(() => everywhere, () => drawing?.cascades ?? null, () => null, () => null, null, () => clustered);
+    feature.casters(meshesInto(casters));
+    const list = cascadeCasterList(() => everywhere, () => (drawing?.cascades ? meshCascadesOf(drawing.cascades) : null), () => null, () => null, null, () => clustered);
     return { casters, cascade: [...(list(0, casters, casters.length) ?? [])] };
   };
 

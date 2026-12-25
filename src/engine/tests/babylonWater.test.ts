@@ -33,6 +33,7 @@ import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { waterTime } from "../render/water/WaterSurface";
 import { nullEngine, shaderText, type ShaderText } from "./pbrShaderSource";
+import { meshesInto, meshesOfIds } from "../render/babylon/featureIds.testSupport";
 
 type ShaderCode = { [point: string]: string };
 /** The code the water material's wave plugin gives Babylon's PBR shaders, and its uniform buffer: read through Babylon's plugin API. */
@@ -226,13 +227,13 @@ describe("water surfaces on Babylon (ADR 0075 stage 6)", () => {
     for (const opacity of [1, 0.5]) {
       w.opacity = opacity;
       feature.sync(world());
-      const drawn = [...feature.drawn()].flatMap((d) => (d.shape?.kind === "meshes" ? d.shape.meshes : []));
+      const drawn = [...feature.drawn()].flatMap((d) => (d.shape?.kind === "meshes" ? meshesOfIds(d.shape.drawables) : []));
       expect(drawn.length).toBe(1);
       const mesh = drawn[0]!;
       expect(mesh.receiveShadows).toBe(true);
       expect(drawTakesPart(mesh, mesh.material!, "receiveLighting")).toBe(true);
       const casters: AbstractMesh[] = [];
-      (feature as BabylonFeature).casters?.(casters); // the renderer's caster hook (ADR 0276), which water leaves out
+      (feature as BabylonFeature).casters?.(meshesInto(casters)); // the renderer's caster hook (ADR 0276), which water leaves out
       expect(casters).toEqual([]);
     }
     feature.dispose();
