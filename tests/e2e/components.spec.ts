@@ -1,6 +1,8 @@
 import { expect, test, type Page, openEditor, type Hooks } from "./fixtures";
 
 const row = (page: Page, key: string) => page.locator(`.tree .row[data-key="${key}"]`);
+/** A data component's badge after its title: "data", or "data · 8 B" with its row size (ADR 0680). */
+const DATA_BADGE = /data(?: · \d+ B)?$/;
 const cards = (page: Page) => page.locator(".inspector-body .component h3");
 /** The Add Component list (the Assets panel has options too). */
 const menuOptions = (page: Page) => page.getByRole("dialog", { name: "Add component" }).getByRole("option");
@@ -123,7 +125,7 @@ test("dragging a number field's label scrubs it as one undo step; Escape during 
 test("components reorder by dragging the grip, or with Alt+arrow keys", async ({ page }) => {
   await openEditor(page, { sample: "flappy" });
   await row(page, "bird").click();
-  const titles = async () => (await cards(page).allTextContents()).map((t) => t.replace(/[⠿✕]|\{ \}|Edit Collider/g, "").trim().replace(/data$/, ""));
+  const titles = async () => (await cards(page).allTextContents()).map((t) => t.replace(/[⠿✕]|\{ \}|Edit Collider/g, "").trim().replace(DATA_BADGE, ""));
   expect(await titles()).toEqual(["Transform", "RigidBody2D", "CircleCollider2D", "Bird"]);
 
   // Drag RigidBody2D's grip below the Bird script.
@@ -164,7 +166,7 @@ test("on a plain node, data components reorder among the rest", async ({ page })
     await page.getByRole("searchbox", { name: "Search components" }).fill(name);
     await menuOptions(page).filter({ hasText: new RegExp(`^${name}$`) }).click();
   }
-  const titles = async () => (await cards(page).allTextContents()).map((t) => t.replace(/[⠿✕]|\{ \}|Edit Collider|data/g, "").trim());
+  const titles = async () => (await cards(page).allTextContents()).map((t) => t.replace(/[⠿✕]|\{ \}|Edit Collider/g, "").trim().replace(DATA_BADGE, ""));
   expect(await titles()).toEqual(["Transform", "BoxCollider2D", "Scroller", "Bird"]);
   await page.getByRole("button", { name: "Reorder Scroller" }).focus();
   await page.keyboard.press("Alt+ArrowDown");

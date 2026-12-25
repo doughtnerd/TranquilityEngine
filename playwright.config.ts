@@ -9,6 +9,7 @@
 // `npm run test:e2e:all` runs every project. Specs import `test` from tests/e2e/fixtures.ts, which
 // caps render loops' frame rate with software GL.
 import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { availableParallelism } from "node:os";
 import { chromium, defineConfig, devices } from "@playwright/test";
 import { gpuAngle } from "./tests/e2e/gpu";
@@ -23,19 +24,26 @@ const port = Number(process.env.E2E_PORT ?? 4174);
 // it off. WebKit has no such switch and stays on the CPU.
 //
 // On the GPU the engine gets a WebGPU device (Dawn on Direct3D 12). Playwright's headless shell
-// doesn't ship dxcompiler.dll, so Dawn's default shader compiler (DXC) fails to load and
-// requestDevice throws ("dxcompiler.dll Windows Error: 87"), which failed ~90 specs.
-// `use_dxc` off makes Dawn compile with FXC (d3dcompiler_47.dll, part of Windows) instead.
+// doesn't ship dxcompiler.dll, so there Dawn's default shader compiler (DXC) fails to load and
+// requestDevice throws ("dxcompiler.dll Windows Error: 87"), which failed ~90 specs. Playwright's
+// full Chromium build does ship it, so the run uses that build (`channel: "chromium"`, the new
+// headless mode) and compiles with DXC, as Edge and WebView2 do. Where the DLL is missing, or with
+// E2E_FXC=1, `use_dxc` off makes Dawn compile with FXC (d3dcompiler_47.dll, part of Windows) in
+// the headless shell instead. FXC is far slower on the engine's larger shaders: in 2026-12 a
+// tier switch in the 3D Playground stalled frames for 14 s under FXC, and 12 specs that count
+// frames or wait for a picture failed on that alone. An FXC run is still worth making now and
+// then: FXC rejects some WGSL that DXC accepts (a `workgroupBarrier()` after an early return).
 // With software GL the cost of a frame is SwiftShader filling pixels in the GPU process (the
 // page's own work is about a millisecond a frame), so pages render at half the device scale: the
 // layout is the same in CSS pixels and canvases have a quarter of the pixels (the Flappy scene view
 // went from 11 to 50 frames a second, the 3D Playground from 5 to 11). E2E_SCALE overrides it.
 const scale = Number(process.env.E2E_SCALE ?? (gpuAngle ? 1 : 0.5));
-const chromiumArgs = gpuAngle ? ["--enable-gpu", `--use-angle=${gpuAngle}`, "--ignore-gpu-blocklist", "--disable-dawn-features=use_dxc"] : [];
+const dxc = !!gpuAngle && !process.env.E2E_FXC && !process.env.E2E_CHROMIUM && existsSync(join(dirname(chromium.executablePath()), "dxcompiler.dll"));
+const chromiumArgs = gpuAngle ? ["--enable-gpu", `--use-angle=${gpuAngle}`, "--ignore-gpu-blocklist", ...(dxc ? [] : ["--disable-dawn-features=use_dxc"])] : [];
 // A machine with another Chromium build than this Playwright's (cloud containers ship one in
 // /opt/pw-browsers) uses that one when Playwright's own isn't installed; E2E_CHROMIUM picks one.
 const chromiumPath = process.env.E2E_CHROMIUM ?? (!existsSync(chromium.executablePath()) && existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined);
-const chromiumUse = { ...devices["Desktop Chrome"], deviceScaleFactor: scale, launchOptions: { args: chromiumArgs, ...(chromiumPath ? { executablePath: chromiumPath } : {}) } };
+const chromiumUse = { ...devices["Desktop Chrome"], deviceScaleFactor: scale, ...(dxc ? { channel: "chromium" } : {}), launchOptions: { args: chromiumArgs, ...(chromiumPath ? { executablePath: chromiumPath } : {}) } };
 const webkitUse = { ...devices["Desktop Safari"] };
 const slow = /@slow/;
 
