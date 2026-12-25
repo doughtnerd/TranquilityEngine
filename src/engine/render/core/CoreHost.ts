@@ -24,7 +24,8 @@
  * freed in the last two frames, which the core has not returned to its supply yet (ruling R41); it grows by half as
  * much again at least, and never shrinks. What it asked the core for is in {@link CoreHost.sent}.
  *
- * **The logs** hold as many rows as the drawable table, so no log overflows (R40) at four bytes a row.
+ * **The logs** hold as many rows as the largest of the drawable, light and LOD group tables, so none of those
+ * overflows (R40) at four bytes a row.
  *
  * **The rings.** The error ring is read after every call that can put an error in it, and each kind of error is
  * warned of once. The results ring is the feeds' to read ({@link CoreHost.readResults}); the host acknowledges its
