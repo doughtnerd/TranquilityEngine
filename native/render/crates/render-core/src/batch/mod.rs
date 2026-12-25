@@ -145,8 +145,11 @@ use crate::{frame_flags, Capacities, FrameContext, Stage};
 
 mod copies;
 mod delta;
+mod dirty;
 mod lists;
 mod streams;
+
+pub use dirty::{Stream, Writes, Written, GAP, MOST};
 
 use lists::{Block, Columns, CoreInputs, Listed, PassRow, RowLevels, Sink};
 use streams::Piece;
@@ -212,8 +215,15 @@ const PIECES: u16 = 0x2000;
 /// A scratch range's private flag: its batch row was written this frame, so none of its entries is said to hold the
 /// values it had (`streams::carry`). Never published.
 const REWRITTEN: u16 = 0x1000;
+/// A scratch range's private flag: the range holds last frame's instances, in the same order, where they were (its
+/// entries of the streams are last frame's but for its rows with new values). Never published.
+const IN_PLACE: u16 = 0x0800;
+/// A scratch range's private flag, kept from frame to frame: the range's entries of `inst_from` and `inst_run` are
+/// in the form `streams::carry_in_place` writes, as `BatchState::book` says, since they were last written whole (the
+/// range has stayed in place since). Never published.
+const BOOK: u16 = 0x0400;
 /// The private flags, which table 10 never holds.
-const PRIVATE: u16 = WRITE | WRITE_ROWS | PIECES | REWRITTEN;
+const PRIVATE: u16 = WRITE | WRITE_ROWS | PIECES | REWRITTEN | IN_PLACE | BOOK;
 
 /// `counts`, by batch row, while a pass's instances are placed: the batch has no range (table 10 was full).
 const NO_RANGE: u32 = u32::MAX;
@@ -431,6 +441,13 @@ pub struct BatchState {
     /// made from, for its `rows` drawable rows.
     kept: bool,
     rows: u32,
+    /// What this frame wrote to the streams (`dirty.rs`), and one bit an entry of the streams: its `inst_from` holds
+    /// `INST_WRITTEN` in a range kept in the form [`BOOK`] says.
+    log: dirty::Dirty,
+    book: Vec<u32>,
+    /// Whether table 10's rows `0..out_ranges` hold what the last run wrote there, and what the last run wrote.
+    table_kept: bool,
+    writes: Writes,
     /// How a frame whose lists are made from last frame's brings the streams up to date (`delta::Lists::pieces`).
     /// As long as table 10 and the streams together.
     pieces: Vec<Piece>,
@@ -479,8 +496,11 @@ pub struct BatchOut {
     pub ranges_left_out: u32,
     /// Instances that were left out: the streams had no entry for them, or their range had no row.
     pub instances_left_out: u32,
+    /// What this frame wrote to table 10 and the streams (task B6b): zero on a frame that changed nothing.
+    pub writes: Writes,
     spans: *const PassSpan,
     passes: u32,
+    dirty: *const dirty::Dirty,
 }
 
 impl Default for BatchOut {
@@ -491,8 +511,10 @@ impl Default for BatchOut {
             truncated: false,
             ranges_left_out: 0,
             instances_left_out: 0,
+            writes: Writes::default(),
             spans: ptr::null(),
             passes: 0,
+            dirty: ptr::null(),
         }
     }
 }
@@ -509,9 +531,23 @@ impl BatchOut {
             truncated,
             ranges_left_out: 0,
             instances_left_out: 0,
+            writes: Writes::default(),
             spans: spans.as_ptr(),
             passes: spans.len() as u32,
+            dirty: ptr::null(),
         }
+    }
+
+    /// The entries of `stream` batching wrote this frame, as runs in ascending order (merged, at most [`MOST`] of
+    /// them; see `dirty.rs`): what an upload of the stream's entries `0..instances` takes, the rest of them holding
+    /// what was uploaded last frame. Every write is in a run, moves included. Empty before the first [`run`], on a
+    /// skipped frame and on a frame that wrote nothing.
+    pub fn written(&self, stream: Stream) -> &[Written] {
+        if self.dirty.is_null() {
+            return &[];
+        }
+        // SAFETY: as `spans`: the scratch holds the runs until the next `frame_begin`.
+        unsafe { (*self.dirty).runs(stream) }
     }
 
     /// Each pass's span, by pass row. Empty before the first [`run`] and on a skipped frame.
@@ -562,8 +598,9 @@ pub fn reserve(state: &mut BatchState, capacities: &Capacities) -> Status {
         grow(&mut state.inputs.fade_levels, slots),
         grow(&mut state.inputs.caster_levels, slots),
         grow(&mut state.inputs.fade, slots),
+        grow(&mut state.book, instances.div_ceil(32)),
     ];
-    if !grown.iter().all(|status| status.is_ok()) {
+    if !grown.iter().all(|status| status.is_ok()) || !state.log.reserve(instances) {
         return Status::MemoryRefused;
     }
     // The rows' bits only spare uploads, so a refusal of theirs does not refuse the frame: a row past the bits reads
@@ -578,9 +615,7 @@ pub fn reserve(state: &mut BatchState, capacities: &Capacities) -> Status {
     let rows = capacities.drawables as usize;
     let views = capacities.views as usize;
     let _ = state.rules.reserve(rows);
-    let _ = state
-        .chains
-        .reserve(capacities.vis_slots as usize, rows);
+    let _ = state.chains.reserve(capacities.vis_slots as usize, rows);
     let _ = state.touched.reserve(views, rows);
     // (the copy of the core's stages' inputs only once a frame had some: until then they cost no memory)
     if !state.shape.inputs.host_only() {
@@ -794,15 +829,24 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
 
     if same {
         // Nothing new: last frame's lists and streams stand, and no range is changed.
+        // (the rows flagged `changed` last frame are cleared: their flags, and no other word, are written)
+        state.writes = Writes::default();
+        state.log.clear();
         if state.any_changed {
             if let Some(table) = scene.pass_ranges(state.out_ranges) {
                 // SAFETY: as above; the rows are the ones the last run wrote.
-                for flags in unsafe { table.column_mut(PassRange::flags) } {
-                    *flags &= !range_flags::CHANGED;
+                let flags = unsafe { table.column_mut(PassRange::flags) };
+                let ranges = &mut state.ranges[state.last][..state.out_ranges as usize];
+                for (flags, range) in flags.iter_mut().zip(ranges) {
+                    if range.flags & range_flags::CHANGED != 0 {
+                        *flags &= !range_flags::CHANGED;
+                        range.flags &= !range_flags::CHANGED;
+                        state.writes.ranges += 1;
+                    }
                 }
-            }
-            for range in &mut state.ranges[state.last][..state.out_ranges as usize] {
-                range.flags = 0;
+            } else {
+                // (what the table holds is no longer known: the next run writes every row)
+                state.table_kept = false;
             }
             state.any_changed = false;
         }
@@ -874,6 +918,12 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         (ranges_a, &*ranges_b, placed_a, &*placed_b)
     } else {
         (ranges_b, &*ranges_a, placed_b, &*placed_a)
+    };
+    // What table 10 holds of the last run's rows, whatever this frame reads (a row the same as it is not written).
+    let previous: &[Range] = if state.ran && state.table_kept {
+        &ranges_before[..state.out_ranges as usize]
+    } else {
+        &[]
     };
     // A table read whole (a full resync, or a log that overflowed) says nothing of what changed: every range is new.
     let ranges_before = if state.ran && !written.whole && !batches_written.whole {
@@ -966,6 +1016,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                     columns: &columns,
                     before: &kept_columns,
                     passes: &state.passes[..pass_count],
+                    view_lists: shape.view_lists,
                     touched: &state.touched,
                     words,
                     inputs: &view_inputs,
@@ -1003,10 +1054,13 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     let mut any_changed = false;
     // how many of `state.pieces` are this frame's: the delta's, or the walk's
     let mut pieces = 0usize;
+    // and the rows the rules were asked about
+    let mut asked = 0usize;
     if let Some(built) = built {
         (range_count, instance_count) = (built.ranges, built.instances);
         any_changed = built.any_changed;
         pieces = built.pieces;
+        asked = built.asked;
     }
     // Or from every row: each pass's walk.
     let walked = if built.is_some() { 0 } else { pass_count };
@@ -1024,6 +1078,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         {
             continue;
         }
+        asked += rows.saturating_sub(1);
         // The view's block of the inputs; a view without one gives every row the inputs of a row without a slot.
         let block = inputs.view(row.view as usize, vis_slots);
         // SAFETY: inside the `plan` that published them.
@@ -1138,6 +1193,10 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                     if runs.fits {
                         *from = was.first;
                         write = rows_marked;
+                        if was_first == first {
+                            // where it was: its bookkeeping may stay in the form it was written in
+                            write |= IN_PLACE | (was.flags & BOOK);
+                        }
                     }
                 } else {
                     // Another membership (task B6b): the instances it kept are moved as runs from where they were
@@ -1214,7 +1273,9 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         state.kept = fits && levels_fit;
     }
     state.rows = rows as u32;
-    // Table 10: the ranges as the host reads them.
+    // Table 10: the ranges as the host reads them; a row that holds what it held is not written again.
+    let mut table_rows = 0u32;
+    let table_held = range_table.is_some();
     if let Some(table) = range_table {
         // SAFETY: as above; `range_count` is at most the rows the accessor holds.
         let (passes, flags, batch, first, count) = unsafe {
@@ -1227,13 +1288,27 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             )
         };
         for (at, range) in ranges[..range_count].iter().enumerate() {
+            let published = range.flags & !PRIVATE;
+            if previous.get(at).is_some_and(|was| {
+                (
+                    was.pass,
+                    was.flags & !PRIVATE,
+                    was.batch,
+                    was.first,
+                    was.count,
+                ) == (range.pass, published, range.batch, range.first, range.count)
+            }) {
+                continue;
+            }
             passes[at] = range.pass;
-            flags[at] = range.flags & !PRIVATE;
+            flags[at] = published;
             batch[at] = range.batch;
             first[at] = range.first;
             count[at] = range.count;
+            table_rows += 1;
         }
     }
+    state.table_kept = table_held;
     frame.stage_end(Stage::Lists, started);
 
     // 4. The streams of the ranges that are new, changed or moved.
@@ -1255,6 +1330,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                     row: table.column_mut(Instance::inst_row),
                     from: table.column_mut(Instance::inst_from),
                     run: table.column_mut(Instance::inst_run),
+                    log: &mut state.log,
                 },
             )
         };
@@ -1302,8 +1378,21 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         let mut before = 0usize;
         for range in &mut ranges[..range_count] {
             let rewritten = range.flags & REWRITTEN != 0;
-            range.flags &= !REWRITTEN;
+            let (in_place, book) = (range.flags & IN_PLACE != 0, range.flags & BOOK != 0);
+            range.flags &= !(REWRITTEN | IN_PLACE | BOOK);
             if range.flags & range_flags::CHANGED == 0 {
+                // (not read this frame: what it holds stands while the range stays where it is)
+                if in_place && book {
+                    range.flags |= BOOK;
+                }
+                continue;
+            }
+            if in_place && !rewritten {
+                // last frame's instances where they were: the form whose chunks are written as they change
+                let first = range.first as usize;
+                let now = &placed[first..first + range.count as usize];
+                streams::carry_in_place(&mut out, now, first, &state.dirty, &mut state.book, book);
+                range.flags |= BOOK;
                 continue;
             }
             let key = (range.pass, range.batch);
@@ -1326,6 +1415,11 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             streams::carry(&mut out, now, had, first, &state.dirty, rewritten);
         }
     }
+    state.writes = Writes {
+        ranges: table_rows,
+        asked: asked as u32,
+        ..state.log.publish()
+    };
     frame.stage_end(Stage::Streams, started);
 
     state.last = now;
@@ -1355,5 +1449,7 @@ fn publish(state: &BatchState, frame: &mut FrameContext, pass_count: usize) {
     };
     out.ranges_left_out = state.ranges_left_out;
     out.instances_left_out = state.instances_left_out;
+    out.writes = state.writes;
+    out.dirty = &state.log;
     frame.batch = out;
 }

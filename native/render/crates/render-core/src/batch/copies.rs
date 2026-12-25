@@ -348,7 +348,8 @@ impl Levels {
                 // one byte a row of the 32, every row compared with no way out, so the loop is compiled in lanes;
                 // then packed into the word
                 let at = base + start..base + start + count;
-                let (levels, levels_now) = (&self.levels[at.clone()], &now.levels[start..start + count]);
+                let (levels, levels_now) =
+                    (&self.levels[at.clone()], &now.levels[start..start + count]);
                 let (from, from_now) = (
                     &self.fade_levels[at.clone()],
                     &now.fade_levels[start..start + count],
@@ -396,7 +397,10 @@ impl Touched {
     /// Grows the sets to `views` views of `rows` rows. Returns whether they hold them.
     pub fn reserve(&mut self, views: usize, rows: usize) -> bool {
         let words = rows.div_ceil(32);
-        let Some(len) = views.checked_add(1).and_then(|sets| sets.checked_mul(words)) else {
+        let Some(len) = views
+            .checked_add(1)
+            .and_then(|sets| sets.checked_mul(words))
+        else {
             return false;
         };
         if !grow(&mut self.bits, len).is_ok() {

@@ -35,7 +35,8 @@ use super::copies::Touched;
 use super::lists::{self, Block, Columns, CoreInputs, InputsOf, Listed, PassRow};
 use super::streams::{Piece, NEW};
 use super::{
-    PassSpan, Placed, Range, KIND_CASTERS, KIND_VIEW, PIECES, ROW_VALUES, WRITE, WRITE_ROWS,
+    PassSpan, Placed, Range, BOOK, IN_PLACE, KIND_CASTERS, KIND_VIEW, PIECES, ROW_VALUES, WRITE,
+    WRITE_ROWS,
 };
 
 /// How many slots [`changed_slots`] compares at once.
@@ -93,6 +94,8 @@ pub(super) struct Frame<'a> {
     pub columns: &'a Columns<'a>,
     pub before: &'a Columns<'a>,
     pub passes: &'a [PassRow],
+    /// Whether the view passes are listed (`super::views_listed`): when not, each lists nothing.
+    pub view_lists: bool,
     /// The rows each pass asks for: its view's set and the rows the log named (`copies::Touched`), `words` words
     /// each; a view past `views` has only the second.
     pub touched: &'a Touched,
@@ -134,6 +137,8 @@ pub(super) struct Built {
     pub any_changed: bool,
     /// How many of [`Lists::pieces`] are this frame's.
     pub pieces: usize,
+    /// Rows the rules were asked about, every pass's.
+    pub asked: usize,
 }
 
 /// This frame's lists from last frame's. `edits` is scratch for one pass's edits: the instances taken out from its
@@ -151,7 +156,9 @@ pub(super) fn run(frame: &Frame, lists: &mut Lists, edits: &mut [Listed]) -> Opt
             first_instance: built.instances as u32,
             instances: 0,
         };
-        if row.kind != KIND_VIEW && row.kind != KIND_CASTERS {
+        if row.kind != KIND_VIEW && row.kind != KIND_CASTERS
+            || row.kind == KIND_VIEW && !frame.view_lists
+        {
             continue;
         }
         let casters = row.kind == KIND_CASTERS;
@@ -170,6 +177,7 @@ pub(super) fn run(frame: &Frame, lists: &mut Lists, edits: &mut [Listed]) -> Opt
                 if at == 0 || at >= rows {
                     continue;
                 }
+                built.asked += 1;
                 let old = before.inputs(at, kept.vis_slot[at] as usize);
                 let new = now.inputs(at, columns.vis_slot[at] as usize);
                 let listed = lists::row_of(kept, row, casters, at, old);
@@ -309,6 +317,10 @@ fn merge(
                 0
             };
             from = was.first;
+            if was.first as usize == first {
+                // where it was: its bookkeeping may stay in the form it was written in
+                flags |= IN_PLACE | (was.flags & BOOK);
+            }
             pieces.push(first, was.first as usize, count, batch);
         } else {
             // All three in the range's order, in which an instance has one place: its `sort_id`, its row and its
