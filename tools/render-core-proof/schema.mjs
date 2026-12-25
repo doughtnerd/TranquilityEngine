@@ -87,7 +87,7 @@ export const PICTURE = {
   t: "object",
   nullable: true,
   fields: {
-    views: { t: "array", of: object({ at: number(), loads: number(), coreVsTs: COMPARISON, baseline: COMPARISON, why: { t: "string", nullable: true }, verdict: PICTURE_VERDICT }) },
+    views: { t: "array", of: object({ at: number(), loads: number(), coreVsTs: COMPARISON, baseline: COMPARISON, baselineMax: COMPARISON, why: { t: "string", nullable: true }, verdict: PICTURE_VERDICT }) },
     verdict: PICTURE_VERDICT,
   },
 };
@@ -97,8 +97,8 @@ const PAIRED_ENTRY =object({ perRun: { t: "array", of: nullableNumber }, n: numb
 /** The headline result file. */
 export const RESULT_SCHEMA = object({
   schema: string({ const: "render-core-proof-result" }),
-  /** 2: `fixed.cold` (the unrecorded first passes) joined `fixed.pairs`, `block` and `settle`. 3: check 1's picture (`perRun[].pictures`, `picture`). */
-  version: number({ const: 3 }),
+  /** 2: `fixed.cold` (the unrecorded first passes) joined `fixed.pairs`, `block` and `settle`. 3: check 1's picture (`perRun[].pictures`, `picture`). 4: `picture.views[].baselineMax`, the baseline's largest value over the loads, which the verdict reads (the median stays in `baseline`). */
+  version: number({ const: 4 }),
   /** When the run finished (ISO 8601) and the label the run directory carries. */
   generated: string(),
   label: string(),

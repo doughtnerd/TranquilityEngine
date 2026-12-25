@@ -5,8 +5,9 @@
 // THE MEASURE. Two captures of one view are compared by the mean absolute error in levels (of 255) over the colour
 // channels and the share of pixels that differ by more than PICTURE_LEVELS in some channel. A view is captured three
 // times in a row, time stopped: side A, side B, side A again. B against A is the change; A again against A is the renderer
-// against itself (its temporal effects), the baseline the change is read against. The rule: the change no worse than the
-// baseline on both numbers.
+// against itself (its temporal effects), the baseline the change is read against. The rule: the change's median over the
+// loads no higher than the baseline's largest value over the loads (the baseline varies from load to load; owner, 2026-12-24),
+// on both numbers. With one load that is the change no worse than the baseline.
 import { median, round } from "./stats.mjs";
 
 /** The picture rule's ceiling for Babylon against itself (architecture §10.2): 13 % of pixels over 8 levels. Shown beside the numbers; the rule compares with the measured baseline. */
@@ -85,12 +86,15 @@ export function summarizeCorePictures(perRun, armsMode) {
   const views = ats.map((at) => {
     const seen = taken.map((p) => p.find((v) => v.at === at)).filter(Boolean);
     const bad = seen.find((v) => !v.ok) ?? (seen.length < taken.length ? { why: "a run took no capture of this view" } : null);
-    if (bad) return { at, loads: seen.length, coreVsTs: null, baseline: null, why: bad.why, verdict: NOT_YET };
+    if (bad) return { at, loads: seen.length, coreVsTs: null, baseline: null, baselineMax: null, why: bad.why, verdict: NOT_YET };
     const m = (side, key) => round(median(seen.map((v) => v[side][key])), key === "share" ? 5 : 4);
+    const top = (key) => round(Math.max(...seen.map((v) => v.baseline[key])), key === "share" ? 5 : 4);
     const coreVsTs = { mae: m("coreVsTs", "mae"), share: m("coreVsTs", "share") };
     const baseline = { mae: m("baseline", "mae"), share: m("baseline", "share") };
-    const verdict = armsMode !== "ab" ? NOT_YET : withinBaseline(coreVsTs, baseline) ? "PASS" : "FAIL";
-    return { at, loads: seen.length, coreVsTs, baseline, why: armsMode !== "ab" ? `arms ${armsMode}: both sides ran one path` : null, verdict };
+    const baselineMax = { mae: top("mae"), share: top("share") };
+    // The change's median against the baseline's largest value over the loads (the baseline itself varies from load to load).
+    const verdict = armsMode !== "ab" ? NOT_YET : withinBaseline(coreVsTs, baselineMax) ? "PASS" : "FAIL";
+    return { at, loads: seen.length, coreVsTs, baseline, baselineMax, why: armsMode !== "ab" ? `arms ${armsMode}: both sides ran one path` : null, verdict };
   });
   const verdict = views.some((v) => v.verdict === NOT_YET) ? NOT_YET : views.every((v) => v.verdict === "PASS") ? "PASS" : "FAIL";
   return { views, verdict };
@@ -100,11 +104,11 @@ export function summarizeCorePictures(perRun, armsMode) {
 export function corePictureLines(picture) {
   if (!picture) return [];
   const pct = (s) => `${(s * 100).toFixed(2)} %`;
-  const lines = [`  ${picture.verdict.toUpperCase().padEnd(18)} the same picture (core against ts no worse than ts against itself, MAE and share over ${PICTURE_LEVELS} levels; §10.2's reference ceiling ${PICTURE_REFERENCE_SHARE * 100} %)`];
+  const lines = [`  ${picture.verdict.toUpperCase().padEnd(18)} the same picture (core against ts, median over the loads, no higher than the baseline's largest over the loads: ts against itself; MAE and share over ${PICTURE_LEVELS} levels; §10.2's reference ceiling ${PICTURE_REFERENCE_SHARE * 100} %)`];
   for (const v of picture.views) {
     const at = `path ${v.at.toFixed(3)}`;
     if (!v.coreVsTs) lines.push(`    ${at}: ${v.why}`);
-    else lines.push(`    ${at}: core vs ts MAE ${v.coreVsTs.mae.toFixed(3)}, ${pct(v.coreVsTs.share)}; ts vs ts MAE ${v.baseline.mae.toFixed(3)}, ${pct(v.baseline.share)}: ${v.verdict}${v.why ? ` (${v.why})` : ""} (${v.loads} load(s))`);
+    else lines.push(`    ${at}: core vs ts MAE ${v.coreVsTs.mae.toFixed(3)}, ${pct(v.coreVsTs.share)}; ts vs ts median MAE ${v.baseline.mae.toFixed(3)}, ${pct(v.baseline.share)}, largest MAE ${v.baselineMax.mae.toFixed(3)}, ${pct(v.baselineMax.share)} (the verdict used the largest): ${v.verdict}${v.why ? ` (${v.why})` : ""} (${v.loads} load(s))`);
   }
   return lines;
 }
