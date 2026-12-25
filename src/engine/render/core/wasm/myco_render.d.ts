@@ -61,7 +61,9 @@ export interface InitOutput {
     readonly plan: () => number;
     readonly plan_views: (a: number, b: number) => number;
     readonly query_bounds: (a: number, b: number) => number;
+    readonly query_probe_ray_down: (a: number, b: number) => number;
     readonly query_ray: (a: number, b: number, c: number, d: number) => number;
+    readonly query_rect: (a: number, b: number, c: number, d: number) => number;
     readonly results_ack: (a: number) => void;
     readonly results_ptr: () => number;
     readonly scene_create: (a: number) => number;
@@ -85,8 +87,6 @@ export interface InitOutput {
     readonly occlusion_geometry: (a: number, b: number) => number;
     readonly occlusion_occluder: (a: number, b: number) => number;
     readonly occlusion_block: (a: number) => number;
-    readonly query_probe_ray_down: (a: number, b: number) => number;
-    readonly query_rect: (a: number, b: number, c: number, d: number) => number;
     readonly surface_create: (a: number) => number;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_192ba869b3f139ce___JsError___true_: (a: number, b: number, c: any) => [number, number];

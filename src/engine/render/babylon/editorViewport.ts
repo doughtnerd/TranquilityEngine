@@ -57,8 +57,8 @@ function worldMeshes(d: EditorDrawn): AbstractMesh[] {
 
 /**
  * @internal What picking asks of the renderer beyond its editor context: the render core's host while one runs for
- * the scene (a switch of `Graphics.renderCore` is on, ADR 0829), else null or absent. The renderer's context gives it
- * once its `core` member is wired (task B10's report); until then picking is the TypeScript picker's alone.
+ * the scene (a switch of `Graphics.renderCore` is on, ADR 0829), else null or absent: picking is then the TypeScript
+ * picker's alone.
  */
 export interface CorePickingContext {
   core?(): CoreHost | null;

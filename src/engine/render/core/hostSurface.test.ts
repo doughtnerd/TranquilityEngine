@@ -1,6 +1,5 @@
-// The host's surface for the stages' tasks (seam T4 and its refresh before wave 4, T4r): every method a later task
-// fills says which task, and calls nothing of the module until then (the coordinator removes a task's lines when it is
-// built); the calls a frame already makes into those parts change nothing.
+// The host's surface for the stages' tasks (seam T4 and its refresh before wave 4, T4r). Every method wave 4 filled is
+// built now (B8, B10, B12), so no "unbuilt" case is left; the calls a frame already makes into those parts change nothing.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CAPACITIES, DRAWABLE, EXPORT_CLASS } from "./abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";

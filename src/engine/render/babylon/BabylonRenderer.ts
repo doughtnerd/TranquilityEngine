@@ -41,7 +41,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { UtilityLayerRenderer } from "@babylonjs/core/Rendering/utilityLayerRenderer.js";
 import { EDITOR_LAYER_MASK, type BabylonEditorContext, type EditorDrawn } from "./editorContext";
-import type { BabylonEditorViewport } from "./editorViewport";
+import type { BabylonEditorViewport, CorePickingContext } from "./editorViewport";
 import { parseHex } from "../../core/colorSpace";
 import type { Component } from "../../core/Component";
 import type { ProjectSettings } from "../../core/settings";
@@ -602,7 +602,7 @@ export class BabylonRenderer {
   }
 
   /** What the editor helpers read (editorContext.ts). */
-  private editorContext(overlay: UtilityLayerRenderer): BabylonEditorContext {
+  private editorContext(overlay: UtilityLayerRenderer): BabylonEditorContext & CorePickingContext {
     const self = this;
     return {
       scene: this.scene,
@@ -616,6 +616,8 @@ export class BabylonRenderer {
       viewCameras: () => (this.owner ? this.cameras.viewCameras(this.owner) : []),
       babylonCamera: (c) => this.cameras.babylon(c),
       drawn: () => this.drawn(),
+      // Picking asks the render core while this renderer holds the page's host (B10); null otherwise.
+      core: () => this.core ?? null,
       renderer: {
         setClearColor: (color) => this.setClearColor(color),
         ui: () => this.uiState(),

@@ -18,8 +18,6 @@
 //! it, so a core made again never reads a copy kept for the one before.
 
 // The hooks and the store they feed are dead code until `lib.rs` calls them (task B10's report).
-#![allow(dead_code)]
-
 use std::cell::RefCell;
 
 use render_abi::tables::mesh_flags;

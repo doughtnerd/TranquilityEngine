@@ -226,6 +226,7 @@ pub extern "C" fn core_init(cfg_ptr: u32, cfg_len: u32) -> u32 {
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn core_dispose() {
     INSTANCE.with(|cell| cell.borrow_mut().take());
+    exports::queries::disposed();
 }
 
 /// `scene_create(kind) -> u32` (A1): a scene handle, 0 when refused.
@@ -498,13 +499,10 @@ pub extern "C" fn asset_declare(kind: u32, desc_ptr: u32) -> u32 {
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn mesh_alloc(mesh: u32, vertex_bytes: u32, index_bytes: u32, layout: u32) -> u32 {
     with(0, |i| {
-        address(passes::mesh_alloc(
-            &mut i.core.passes,
-            mesh,
-            vertex_bytes,
-            index_bytes,
-            layout,
-        ))
+        let at = passes::mesh_alloc(&mut i.core.passes, mesh, vertex_bytes, index_bytes, layout);
+        // The queries keep where the mesh's bytes are until its commit (B10).
+        exports::queries::mesh_allocated(mesh, at, vertex_bytes, index_bytes, layout);
+        address(at)
     })
 }
 
@@ -512,6 +510,8 @@ pub extern "C" fn mesh_alloc(mesh: u32, vertex_bytes: u32, index_bytes: u32, lay
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn mesh_commit(mesh: u32) {
     with((), |i| {
+        // Before the device takes the bytes: the queries keep a copy of a mesh marked for picking (B10).
+        exports::queries::mesh_committing(i, mesh);
         if let Some(device) = i.device.device_mut() {
             passes::mesh_commit(&mut i.core.passes, device, mesh);
         }
