@@ -14,7 +14,9 @@ use render_abi::tables::{batch_flags, drawable_flags, pass_flags};
 use render_abi::{Batch, Drawable, Instance, Pass, PassRange, ViewInputs};
 use render_core::lod::LodOut;
 use render_core::occlusion::OcclusionOut;
-use render_core::{batch, cull, frame, scene, Capacities, Core, FrameSettings, PlanSummary, Status};
+use render_core::{
+    batch, cull, frame, scene, Capacities, Core, FrameSettings, PlanSummary, Status,
+};
 
 pub const DRAWABLE: u32 = 1;
 pub const BATCH: u32 = 2;

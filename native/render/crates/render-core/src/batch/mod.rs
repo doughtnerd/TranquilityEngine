@@ -319,9 +319,7 @@ unsafe fn core_inputs<'a>(
                 fade_levels: lod.view_block(&lod.fade_levels, view),
                 fade: lod.view_block(&lod.fade, view),
                 caster_levels: lod.view_block(&lod.caster_levels, view),
-                fading: words
-                    .get(start..start + lod.words as usize)
-                    .unwrap_or(&[]),
+                fading: words.get(start..start + lod.words as usize).unwrap_or(&[]),
             }
         }
     });
@@ -891,7 +889,9 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             instances: 0,
         };
         state.spans[pass] = span;
-        if row.kind != KIND_VIEW && row.kind != KIND_CASTERS || row.kind == KIND_VIEW && !shape.view_lists {
+        if row.kind != KIND_VIEW && row.kind != KIND_CASTERS
+            || row.kind == KIND_VIEW && !shape.view_lists
+        {
             continue;
         }
         // The view's block of the inputs; a view without one gives every row the inputs of a row without a slot.

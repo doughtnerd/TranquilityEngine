@@ -104,10 +104,7 @@ fn parse() -> Vec<Scene> {
                 views: num(1),
                 ..Scene::default()
             }),
-            "batch" => scene
-                .unwrap()
-                .batches
-                .push((num(0), num(1) as u16, num(2))),
+            "batch" => scene.unwrap().batches.push((num(0), num(1) as u16, num(2))),
             "drawable" => {
                 let mut levels = [0; 8];
                 let mut casters = [0; 8];
@@ -282,7 +279,8 @@ impl Run {
                 self.slot_of.insert(d.id, d.slot);
             }
             Edit::World { id, mirrored, y } => {
-                self.host.set_world(self.handle_of[&id], world(id, mirrored, y));
+                self.host
+                    .set_world(self.handle_of[&id], world(id, mirrored, y));
                 self.mirrored.insert(id, mirrored);
             }
             Edit::Free(id) => {
@@ -333,7 +331,7 @@ impl Run {
         if core_levels || core_occlusion {
             for view in 0..u32::from(frame.views) {
                 for (&id, &slot) in &self.slot_of {
-                    let at = row(self.handle_of[&id]) as u32;
+                    let at = row(self.handle_of[&id]);
                     // a renderer without a slot reads level 0, steady, casting at 0, as the host's rule has it
                     let input = if slot == NO_SLOT {
                         Input::at(0)
@@ -374,7 +372,8 @@ impl Run {
             let mut parts: [Vec<Inst>; 2] = [Vec::new(), Vec::new()];
             for at in range.first..range.first + range.count {
                 let id = self.id_of_row[&self.host.inst_row(at)];
-                let fade = (flags & batch_flags::FADE != 0).then(|| self.host.inst_fade(at).to_bits());
+                let fade =
+                    (flags & batch_flags::FADE != 0).then(|| self.host.inst_fade(at).to_bits());
                 let st = (flags & batch_flags::LIGHTMAP != 0)
                     .then(|| self.host.inst_st(at).map(f32::to_bits));
                 let mirrored = self.mirrored.get(&id).copied().unwrap_or(false);
@@ -397,7 +396,11 @@ fn first_difference(core: &[List], vectors: &[List]) -> String {
             return format!("list {at}: the core's {:?} against the vectors' {:?}", a, b);
         }
     }
-    format!("{} lists against the vectors' {}", core.len(), vectors.len())
+    format!(
+        "{} lists against the vectors' {}",
+        core.len(),
+        vectors.len()
+    )
 }
 
 #[test]
@@ -479,7 +482,10 @@ fn a_list_too_small_leaves_out_the_last_rows_and_batches_of_mesh_batches_lists()
             let cut = (0..frame.passes.len() as u16)
                 .find(|&p| {
                     let of = |l: &[List]| -> usize {
-                        l.iter().filter(|(k, _)| k.0 == p).map(|(_, i)| i.len()).sum()
+                        l.iter()
+                            .filter(|(k, _)| k.0 == p)
+                            .map(|(_, i)| i.len())
+                            .sum()
                     };
                     of(&lists) != of(&frame.lists)
                 })
@@ -493,7 +499,7 @@ fn a_list_too_small_leaves_out_the_last_rows_and_batches_of_mesh_batches_lists()
                 }
             }
             // in the pass cut, every row listed comes before every row left out (the walk is by row)
-            let row_of = |id: u32| row(run.handle_of[&id]) as u32;
+            let row_of = |id: u32| row(run.handle_of[&id]);
             let listed_rows: Vec<u32> = lists
                 .iter()
                 .filter(|(k, _)| k.0 == cut)
@@ -516,7 +522,10 @@ fn a_list_too_small_leaves_out_the_last_rows_and_batches_of_mesh_batches_lists()
                 })
                 .map(|(r, _)| *r);
             for r in left_out {
-                assert!(r >= last, "{what}: row {r} left out before row {last} listed");
+                assert!(
+                    r >= last,
+                    "{what}: row {r} left out before row {last} listed"
+                );
             }
         }
         assert!(cut_frames > 3, "{cut_frames} frames cut");
@@ -528,14 +537,18 @@ fn a_list_too_small_leaves_out_the_last_rows_and_batches_of_mesh_batches_lists()
             let lists = run.lists();
             let what = format!("ranges, frame {}, {how:?}", frame.number);
             let out = run.host.core.frame.batch;
-            assert!(out.truncated && out.ranges == 40 && out.ranges_left_out > 0, "{what}");
+            assert!(
+                out.truncated && out.ranges == 40 && out.ranges_left_out > 0,
+                "{what}"
+            );
             // every batch listed is the vectors' whole list of it
             for (key, insts) in &lists {
                 let whole = frame.lists.iter().find(|(k, _)| k == key).map(|(_, i)| i);
                 assert_eq!(whole, Some(insts), "{what}: {key:?}");
             }
             // and they are the first 40 ranges in the order pass, then batch
-            let mut ranges: Vec<(u16, u32)> = frame.lists.iter().map(|((p, b, _), _)| (*p, *b)).collect();
+            let mut ranges: Vec<(u16, u32)> =
+                frame.lists.iter().map(|((p, b, _), _)| (*p, *b)).collect();
             ranges.dedup();
             let listed: Vec<(u16, u32)> = {
                 let mut l: Vec<(u16, u32)> = lists.iter().map(|((p, b, _), _)| (*p, *b)).collect();

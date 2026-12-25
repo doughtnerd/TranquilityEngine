@@ -476,7 +476,12 @@ pub(super) fn row_of(
 }
 
 /// A view pass (kind 0): rule 1, for every row, with the inputs `block` gives.
-pub(super) fn view_pass<I: InputsOf>(columns: &Columns, block: &I, pass: &PassRow, sink: &mut Sink) {
+pub(super) fn view_pass<I: InputsOf>(
+    columns: &Columns,
+    block: &I,
+    pass: &PassRow,
+    sink: &mut Sink,
+) {
     for row in 1..columns.flags.len() {
         if columns.flags[row] & DRAWN != DRAWN {
             continue;

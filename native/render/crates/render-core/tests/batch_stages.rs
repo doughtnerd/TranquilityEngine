@@ -6,7 +6,10 @@
 mod batch_host;
 
 use batch_host::stages::Stages;
-use batch_host::{capacities, row, translation, Host, Input, DRAWN, FADES, KIND_CASTERS, KIND_VIEW, NONE, SEEN_ONLY};
+use batch_host::{
+    capacities, row, translation, Host, Input, DRAWN, FADES, KIND_CASTERS, KIND_VIEW, NONE,
+    SEEN_ONLY,
+};
 use render_abi::tables::{batch_flags, range_flags};
 
 const ALL_LAYERS: u32 = 0xFFFF_FFFF;
