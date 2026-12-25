@@ -9,8 +9,8 @@ Check the repository before you rely on anything here: a handoff is a claim.
   their calibrated estimate (ADR 0832): about 237 person-weeks remaining (219 to 281) plus 28 of reserve, estimates.
 - **The fix round after the proof is done.** `npm test`: 1,940 files, 19,472 tests, none failing. The browser suite:
   309 pass, 1 skipped, none flaky, 6.2 minutes. `npx tsc --noEmit` clean. All on `48f9ddb28`.
-- **Branch:** `claude/zen-neumann-0c5df7`. Local `master` is fast-forwarded to `07babd489`; the plan's commits sit on
-  the branch after it. **Nothing is pushed**, and the owner has not asked for a push or a pull request.
+- **Branch:** `claude/zen-neumann-0c5df7`. Local `master` is fast-forwarded to the branch after each round (check with
+  `git log master -1`). **Nothing is pushed**, and the owner has not asked for a push or a pull request.
 - **In the product:** every `Graphics.renderCore` switch is off by default (ADR 0829).
 - **The build plan for what is next is written and reviewed:** [the plan](2026-12-render-core-stages.md),
   [the tree](2026-12-render-core-stages-tree.md), [the ground rules](2026-12-render-core-stages-ground-rules.md).
