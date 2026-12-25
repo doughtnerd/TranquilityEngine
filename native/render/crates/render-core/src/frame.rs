@@ -783,6 +783,10 @@ fn feed_local_casters(state: &mut casters::CastersState, frame: &FrameContext) {
 pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
     device.poll();
     let status = passes::execute(&mut core.passes, &mut core.frame, device);
+    // What the context pooled and nothing used for a few frames goes back to the device (C3). Nothing is made through
+    // the context yet; a frame the host draws through the seams or the group call has no call here until the pass that
+    // first uses the context moves onto it (C17).
+    core.gpu.context.collect(device, gpu::KEEP_FRAMES);
     match device.frame_end() {
         Err(_) if status.is_ok() => Status::Device,
         _ => status,
