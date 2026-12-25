@@ -28,6 +28,6 @@ export const waterRuntimePlugin: RuntimePlugin = {
     setWaterPhysics(context.plugins.isActive("myco.physics"));
     // Splashes and impacts reach scripts in late update, on the frame their bursts play (ADR 0663 §3).
     context.registerEngineSystems([WATER_DEPTH_MAPS_SYSTEM, WATER_DISTURBERS_SYSTEM, WATER_EVENTS_SYSTEM]);
-    context.registerRenderFeature({ spec: WATER_SPEC, load: () => import("./waterFeature").then((m) => m.createWaterFeature) });
+    context.registerRenderFeature({ spec: WATER_SPEC, builtins: ["water"], load: () => import("./waterFeature").then((m) => m.createWaterFeature) });
   },
 };

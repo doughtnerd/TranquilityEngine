@@ -1,9 +1,10 @@
-// ADR 0827 stage (a), task A4: the render features of the Decals, Lines and Tilemaps plugins are written against the
+// ADR 0827 stage (a), tasks A4 and A7: the render features of the Decals, Lines and Tilemaps plugins (A4), and the Sky, Water and UI plugins (A7), are written against the
 // plugin-facing render interface (`render/feature`) and name no backend. No file of the three plugin folders (sources,
 // editor code and tests alike, plan finding G4) imports Babylon or anything under `render/babylon/`, and neither do the
 // modules a render feature imports, however far the chain goes. Each feature's factory is marked `defineRenderFeature`,
 // so the backend hands it a `RenderHost`.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -18,6 +19,25 @@ const PLUGINS = [
   { name: "decals", feature: "decalRenderer.ts", factory: async () => (await import("../../plugins/decals/runtime/decalRenderer")).createDecalsFeature },
   { name: "lines", feature: "linesRenderer.ts", factory: async () => (await import("../../plugins/lines/runtime/linesRenderer")).createLinesFeature },
   { name: "tilemaps", feature: "tilemapRenderer.ts", factory: async () => (await import("../../plugins/tilemaps/runtime/tilemapRenderer")).createTilemapsFeature },
+] as const;
+
+/**
+ * Task A7's three plugins: sky, water and ui draw with the engine's own drawers, asked of the host by key
+ * (`makeBuiltin`), so the features are built from a host that serves them (`skyWaterUiFeatures.test.ts` builds them
+ * through the Babylon adapter). `exempt` names the files of a plugin that stay on the Babylon host for now, and why.
+ */
+const BUILTIN_PLUGINS = [
+  { name: "sky", feature: "skyFeature.ts", factory: async () => (await import("../../plugins/sky/runtime/skyFeature")).createSkyFeature, exempt: [] as string[] },
+  { name: "water", feature: "waterFeature.ts", factory: async () => (await import("../../plugins/water/runtime/waterFeature")).createWaterFeature, exempt: [] as string[] },
+  {
+    name: "ui",
+    feature: "uiFeature.ts",
+    factory: async () => (await (await import("../../plugins/ui/runtime/uiFeature")).loadUIFeature()) as RenderFeatureFactory,
+    // The light warm-up of world-space canvases (`loadWarm`): it needs `worldCanvasWarm(scene, content)`, which has no
+    // render-interface form (a `uiWorldCanvas` drawer kind, or a warm drawer on the `ui` key that doesn't load the whole
+    // UI feature). It stays on the Babylon host until one exists (A7's report).
+    exempt: ["plugins/ui/runtime/uiWarm.ts"],
+  },
 ] as const;
 
 const pluginDir = (name: string) => fileURLToPath(new URL(`../../plugins/${name}/`, import.meta.url));
@@ -127,6 +147,41 @@ describe("the Decals, Lines and Tilemaps render features use the render interfac
       const feature = ((await factory()) as RenderFeatureFactory)(host);
       expect(typeof feature.sync).toBe("function");
       feature.dispose();
+    }
+  });
+
+  for (const { name, feature, factory, exempt } of BUILTIN_PLUGINS) {
+    it(`no file of the ${name} plugin, tests included, imports Babylon or render/babylon${exempt.length ? " (but its named exemption)" : ""}`, () => {
+      const offenders = sources(pluginDir(name)).filter((file) => !(exempt as readonly string[]).includes(rel(file))).flatMap((file) => backendImports(file).map((s) => `${rel(file)} -> ${s}`));
+      expect(offenders).toEqual([]);
+    });
+
+    it(`the ${name} render feature reaches no backend through what it imports`, () => {
+      const { found, reached } = walk([join(pluginDir(name), "runtime", feature)]);
+      expect(reached).toContain("engine/render/feature/index.ts");
+      expect(found).toEqual([]);
+    });
+
+    it(`the ${name} render feature's factory is marked for the interface and asks its host for the ${name} drawer`, async () => {
+      const make = await factory();
+      expect(isRenderFeatureFactory(make)).toBe(true);
+      const asked: string[] = [];
+      const made = { sync: () => {}, dispose: () => {} };
+      const host = new Proxy({}, { get: (_t, key) => (key === "makeBuiltin" ? (k: string) => (asked.push(k), made) : (() => { throw new Error(`a render feature asked its host for ${String(key)}`); })()) }) as unknown as RenderHost;
+      expect((make as RenderFeatureFactory)(host)).toBe(made);
+      expect(asked).toEqual([name]);
+    });
+  }
+
+  it("the scan reports a Babylon import and an import of render/babylon (the guard bites)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "a7-guard-"));
+    try {
+      const probe = join(dir, "probe.ts");
+      writeFileSync(probe, 'import type { Scene } from "@babylonjs/core/scene.js";\n');
+      expect(backendImports(probe)).toEqual(["@babylonjs/core/scene.js"]);
+      expect(walk([probe]).found).toEqual([`${rel(probe)} -> @babylonjs/core/scene.js`]);
+    } finally {
+      rmSync(dir, { recursive: true });
     }
   });
 });
