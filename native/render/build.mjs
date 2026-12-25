@@ -29,6 +29,9 @@ const scalarOut = fileURLToPath(new URL("../../test-results/render-core/scalar/"
 const TARGET = "wasm32-unknown-unknown";
 const CRATE = "render-wasm";
 const OUT_NAME = "myco_render";
+// The page-side module (task B18): the views and the queries with no GPU crate, and no glue (it imports nothing).
+const PAGE_CRATE = "render-page";
+const PAGE_OUT_NAME = "myco_render_page";
 const SIMD = "+simd128";
 
 /**
@@ -289,7 +292,7 @@ function buildWasm(dir, { scalar }) {
   const flags = scalar ? withoutSimd(config) : config;
   // The scalar build has its own target directory, so neither build throws the other's cache away.
   const targetDir = scalar ? "target/scalar" : (process.env.CARGO_TARGET_DIR ?? "target");
-  const cargo = ["build", "-p", CRATE, "--target", TARGET, "--release", "--locked", "--target-dir", targetDir];
+  const cargo = ["build", "-p", CRATE, "-p", PAGE_CRATE, "--target", TARGET, "--release", "--locked", "--target-dir", targetDir];
   // The scalar build needs no cargo feature: without +simd128, myco-simd selects its array backend by itself (seam S3).
   const started = performance.now();
   run("cargo", cargo, wasmBuildEnv(flags));
@@ -319,15 +322,17 @@ function buildWasm(dir, { scalar }) {
   copyFileSync(join(staging, `${OUT_NAME}.js`), `${dir}${OUT_NAME}.js`);
   copyFileSync(join(staging, `${OUT_NAME}.d.ts`), `${dir}${OUT_NAME}.d.ts`);
   copyFileSync(join(staging, `${OUT_NAME}_bg.wasm.d.ts`), `${dir}${OUT_NAME}.wasm.d.ts`);
+  // The page-side module has no wasm-bindgen glue: cargo's output goes straight to wasm-opt.
+  run(process.execPath, [wasmOptScript(), "-O3", ...features, ...(keepNames ? ["-g"] : ["--strip-debug", "--strip-producers"]), `${targetDir}/${TARGET}/release/${PAGE_CRATE.replace(/-/g, "_")}.wasm`, "-o", `${dir}${PAGE_OUT_NAME}.wasm`]);
   return wasm;
 }
 
-/** Prints the wasm's raw and brotli sizes; returns the raw size. */
-function report(path) {
+/** Prints the wasm's raw and brotli sizes under `name`; returns the raw size. */
+function report(path, name = OUT_NAME) {
   const bytes = readFileSync(path);
   const brotli = brotliCompressSync(bytes, { params: { [zlib.BROTLI_PARAM_QUALITY]: zlib.BROTLI_MAX_QUALITY, [zlib.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
   const kb = (n) => (n / 1024).toFixed(1);
-  console.log(`[build:render] ${OUT_NAME}.wasm: ${bytes.length} bytes raw (${kb(bytes.length)} KB), ${brotli.length} bytes brotli (${kb(brotli.length)} KB)`);
+  console.log(`[build:render] ${name}.wasm: ${bytes.length} bytes raw (${kb(bytes.length)} KB), ${brotli.length} bytes brotli (${kb(brotli.length)} KB)`);
   return bytes.length;
 }
 
@@ -344,7 +349,9 @@ function check() {
   const hashFile = `${out}hash.json`;
   const wasm = `${out}${OUT_NAME}.wasm`;
   const rebuild = "run `npm run build:render` and commit src/engine/render/core/wasm/";
+  const pageWasm = `${out}${PAGE_OUT_NAME}.wasm`;
   if (!existsSync(hashFile) || !existsSync(wasm)) fail(`${existsSync(hashFile) ? wasm : hashFile} is missing: ${rebuild}.`);
+  if (!existsSync(pageWasm)) fail(`${pageWasm} is missing: ${rebuild}.`);
   const recorded = JSON.parse(readFileSync(hashFile, "utf8"));
   const live = sourceHash(root);
   if (recorded.sourceHash !== live) {
@@ -358,12 +365,16 @@ function check() {
     );
   }
   const bytes = statSync(wasm).size;
-  if (recorded.bytes?.[`${OUT_NAME}.wasm`] !== bytes) {
-    fail(`${OUT_NAME}.wasm is ${bytes} bytes, hash.json records ${recorded.bytes?.[`${OUT_NAME}.wasm`]}: they are not of one build; ${rebuild}.`);
-  }
   const moduleSha = sha256(wasm);
-  if (recorded.sha256?.[`${OUT_NAME}.wasm`] !== moduleSha) {
-    fail(`${OUT_NAME}.wasm has SHA-256 ${moduleSha}, hash.json records ${recorded.sha256?.[`${OUT_NAME}.wasm`]}: they are not of one build; ${rebuild}.`);
+  for (const [name, path] of [[OUT_NAME, wasm], [PAGE_OUT_NAME, pageWasm]]) {
+    const size = statSync(path).size;
+    if (recorded.bytes?.[`${name}.wasm`] !== size) {
+      fail(`${name}.wasm is ${size} bytes, hash.json records ${recorded.bytes?.[`${name}.wasm`]}: they are not of one build; ${rebuild}.`);
+    }
+    const sha = sha256(path);
+    if (recorded.sha256?.[`${name}.wasm`] !== sha) {
+      fail(`${name}.wasm has SHA-256 ${sha}, hash.json records ${recorded.sha256?.[`${name}.wasm`]}: they are not of one build; ${rebuild}.`);
+    }
   }
   console.log(`[build:render] hash ok: sources ${live}, tools ${tools} (${OUT_NAME}.wasm, ${bytes} bytes, SHA-256 ${moduleSha})`);
 }
@@ -380,6 +391,8 @@ async function main() {
   const dir = scalar ? scalarOut : out;
   const wasm = buildWasm(dir, { scalar });
   const bytes = report(wasm);
+  const pageWasm = `${dir}${PAGE_OUT_NAME}.wasm`;
+  const pageBytes = report(pageWasm, PAGE_OUT_NAME);
 
   // The module's own hash (its build script's) must be the one this script computes: the two rules are one rule.
   const embedded = await readSourceHash(dir, wasm);
@@ -399,7 +412,12 @@ async function main() {
   run("cargo", ["run", "--quiet", "--locked", "-p", "render-abi", "--bin", "render-abi-gen", "--", "--c-header"]);
   const tools = toolsHash(root, lockedBinaryen());
   const moduleSha = sha256(wasm);
-  const record = { sourceHash: embedded, toolsHash: tools, bytes: { [`${OUT_NAME}.wasm`]: bytes }, sha256: { [`${OUT_NAME}.wasm`]: moduleSha } };
+  const record = {
+    sourceHash: embedded,
+    toolsHash: tools,
+    bytes: { [`${OUT_NAME}.wasm`]: bytes, [`${PAGE_OUT_NAME}.wasm`]: pageBytes },
+    sha256: { [`${OUT_NAME}.wasm`]: moduleSha, [`${PAGE_OUT_NAME}.wasm`]: sha256(pageWasm) },
+  };
   writeFileSync(`${dir}hash.json`, JSON.stringify(record, null, 2) + "\n");
   console.log(`[build:render] source hash ${embedded}, tools hash ${tools}, SHA-256 ${moduleSha}; wrote ${dir}`);
 }

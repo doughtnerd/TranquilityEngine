@@ -22,4 +22,4 @@ function step(name, cmd, args) {
 
 step("cargo test (host)", "cargo", ["test", "--locked"]);
 step("the committed module matches the sources", process.execPath, ["build.mjs", "--check"]);
-step("the built module in Node", process.execPath, ["--test", "tests/smoke.test.mjs", "tests/device.test.mjs"]);
+step("the built module in Node", process.execPath, ["--test", "tests/smoke.test.mjs", "tests/device.test.mjs", "crates/render-page/tests/parity.test.mjs"]);
