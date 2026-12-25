@@ -27,6 +27,29 @@ interface ControlInternals {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ControlClass = new (...args: any[]) => Control;
 
+/** What a `Drawn` control adds to its base for its callers: what `applyFilter` and `applyBackdrop` set, and its matrix. */
+export interface DrawnMembers {
+  /** Its full matrix from its parent control's frame, or null for Babylon's own left/top, rotation and scales. */
+  affine: UIAffine | null;
+  /** Its CSS filter as the context's `filter` text, lengths in texture pixels ("" for none). */
+  filter: string;
+  /** The filter's steps, lengths in texture pixels: the offscreen fallback's. */
+  filterSteps: readonly UIFilterStep[];
+  /** How far the filter draws outside its box, in texture pixels. */
+  filterReach: number;
+  /** ADR 0432: its backdrop filter, or null. */
+  backdrop: Backdrop | null;
+}
+
+/**
+ * The class `Drawn` adds to its base, as a mixin constructor type (one rest parameter of `any[]`), so `Drawn(Base)` is
+ * typed `typeof Base & DrawnClass`: a class extending it gets `Base`'s members, protected ones included, and these. Naming
+ * it keeps the class's own private state out of the type, which a declaration file can't express for a class made inside
+ * a function (TS4094).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type DrawnClass = new (...args: any[]) => DrawnMembers;
+
 /** True when a Canvas2D context draws `filter` itself (ADR 0430): `CanvasRenderingContext2D.filter` is a string there. */
 function drawsFilters(ctx: ICanvasRenderingContext): boolean {
   return typeof (ctx as unknown as { filter?: unknown }).filter === "string";
@@ -49,8 +72,8 @@ function drawsFilters(ctx: ICanvasRenderingContext): boolean {
  *   too and drawn back scaled up (ADR 0700 §3, as Unreal's Slate blur): a full-screen `blur(10px) saturate(1.3)` took 6.2 ms at
  *   1280×800 on Edge's CPU canvas, and 2.6 ms shrunk by 4 (most of it the scaling back up).
  */
-export function Drawn<T extends ControlClass>(Base: T) {
-  class DrawnControl extends Base {
+export function Drawn<T extends ControlClass>(Base: T): T & DrawnClass {
+  class DrawnControl extends Base implements DrawnMembers {
     affine: UIAffine | null = null;
     filter = "";
     /** The filter's steps, lengths in texture pixels: the offscreen fallback's. */
@@ -233,7 +256,7 @@ export const DrawnRectangle = Drawn(Rectangle);
 export const DrawnImage = Drawn(Image);
 
 /** ADR 0432: a control's backdrop filter as `Drawn` draws it. */
-interface Backdrop {
+export interface Backdrop {
   /** The filter as drawn on the shrunk copy: CSS text and steps, lengths in texture pixels divided by `shrink`. */
   readonly text: string;
   readonly steps: readonly UIFilterStep[];
