@@ -232,6 +232,8 @@ export class CoreCascades implements CascadeFeed {
   private readonly passViews: number[] = [];
   /** This frame's record (`record`, written again each frame), or null when no rows were written this frame. */
   private written: Written | null = null;
+  /** The summary of the frame `apply` last took (the host's own record): a feed after this one may still refuse it. */
+  private summary: PlanResult | null = null;
   private readonly record: Written = { frame: -1, frameOf: null, decisions: [], map: null, planned: false, settled: false, movers: 0 };
   /** A list the core cut short: the frames after ask this much more of the instance and range lists. */
   private extraInstances = 0;
@@ -394,6 +396,7 @@ export class CoreCascades implements CascadeFeed {
   apply(host: CoreHost, summary: PlanResult): void {
     const w = this.written;
     if (!w || w.frame !== this.source.engine.frameId || summary.refused) return;
+    this.summary = summary;
     const sent = host.sent;
     if (summary.rangeCount >= sent.ranges || summary.instanceCount >= sent.instances) {
       // A list was cut short: this frame is Babylon's, and the next asks for more.
@@ -485,6 +488,9 @@ export class CoreCascades implements CascadeFeed {
     // Rows a renderer's change still waits on: the core's passes may list a caster as it was (a ghost shadow, or the
     // wrong casters for a batch it holds). And a device whose seam 1 failed: Babylon draws until the core has another.
     if (!w.settled || this.failedOn === this.deviceNumber) return false;
+    // A feed that threw after this one applied the frame: the host took the frame as refused, and the renderer draws
+    // it whole without the core (`CoreHost.frame`).
+    if (this.summary !== null && this.summary.refused) return false;
     const cache = w.frameOf!.cache;
     // Ruling R59: a cascade whose decision changed since the rows were written (the cache heard of a change late in the
     // frame) is left to Babylon's task, which draws it whole; the core draws the others. All of them changed: Babylon's.

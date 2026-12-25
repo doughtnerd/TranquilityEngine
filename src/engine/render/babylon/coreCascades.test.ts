@@ -154,7 +154,7 @@ describe("the render core's cascade seams in an engine that shares its device (t
     const leaves: number[] = [];
     let ran = 0;
     /** What the core answers a seam (Ok unless a test says otherwise). */
-    const answers = { status: (_seam: number): number => STATUS_OK };
+    const answers = { status: (_seam: number): number => STATUS_OK, laterFeedThrew: false };
     const streams = { columns: { instWorld: new Float32Array(16 * 64) } };
     const host = {
       sent: { ranges: 4096, instances: 4096 },
@@ -183,7 +183,10 @@ describe("the render core's cascade seams in an engine that shares its device (t
       const settings = { cascadeCount: 0, passCount: 1 }; // pass row 0 is the casters pass
       feed.prepare(host as never, capacities as never, settings as never);
       feed.write(host as never);
-      feed.apply(host as never, { refused: false, rangeCount: list.length, instanceCount: 0 } as never);
+      const summary = { refused: false, rangeCount: list.length, instanceCount: 0 };
+      feed.apply(host as never, summary as never);
+      // A feed after this one threw in its `apply`: the host marks the frame's summary refused (`CoreHost.frame`).
+      if (answers.laterFeedThrew) summary.refused = true;
       // What this frame's rows say of the thin batch, as the core planned with them: marked, Babylon's (R58).
       const marked = thin ? (host.table(BATCH as never).flags![thin.row] ?? 0) & BATCH_FLAGS.HOST_CASTS : 0;
       if (late) decisions = [...late];
@@ -245,6 +248,15 @@ describe("the render core's cascade seams in an engine that shares its device (t
     run.meshRows.settled = false; // a full table left a renderer's change pending
     expect(run([{ pass: 1, count: 3 }, { pass: 2, count: 1 }])).toMatchObject({ drew: false, seams: [], left: null, coreDrew: [] });
     run.meshRows.settled = true;
+    expect(run([{ pass: 1, count: 3 }])).toMatchObject({ drew: true, seams: [SEAM_CASCADES_BEFORE] });
+  });
+
+  it("leaves the cascades to Babylon in a frame a later feed made refused after this feed applied it", async () => {
+    const run = await rig();
+    expect(run([{ pass: 1, count: 3 }])).toMatchObject({ drew: true });
+    run.answers.laterFeedThrew = true;
+    expect(run([{ pass: 1, count: 3 }, { pass: 2, count: 1 }])).toMatchObject({ drew: false, seams: [], left: null, coreDrew: [] });
+    run.answers.laterFeedThrew = false;
     expect(run([{ pass: 1, count: 3 }])).toMatchObject({ drew: true, seams: [SEAM_CASCADES_BEFORE] });
   });
 
