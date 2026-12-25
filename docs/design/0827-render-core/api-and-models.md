@@ -21,6 +21,25 @@ changed and why). My contracts for the architecture are in
 [contracts-revision-engineer.md](contracts-revision-engineer.md); my review of the architect's revision is
 [review-revision-engineer.md](review-revision-engineer.md).
 
+**Second pass of the revision (2026-12-24), under the coordinator's rulings R60 to R68** ([rulings.md](rulings.md);
+the architect's answer and findings RR-A1 to RR-A15 are in [review-revision-architect.md](review-revision-architect.md)).
+Passages changed in this pass say "(revised 2026-12, ADR 0831; second pass)". §4.5 revision 7: `done` and
+`STATUS_PARTIAL` report only what the core decided before it encoded, per chain (R62); `execute_group` takes the group
+only and `seam_encode_us_last_frame` is gone (R63); `group_failures_total` becomes the host's counter (R62);
+`seams_last_frame` counts hand-over pairs (R63). §5.1, §5.2 and §5.5 follow. §10.2 (iv) and C29: the depth ladder
+(R60). §10.4: the GPU gate in `architecture.md` §11's words (R64). §10.6: one visibility answer tested by its source
+(R61), the encode-time partial case and a lost device through `GPUDevice.destroy()` (R62), hand-overs (R63), the
+mirrored batch, the depth bias and the redraw frame between d1 and d2 (R68, R67). §10.7: W4′'s early pacing check
+(R66). §11: the calibration R 1.3, M 1.75, I 2.5 (band 2.0 to 3.5), nothing called measured, the proof's parts adding
+to 89 days, and the class changes of RR-A6 (R65); every calibrated figure, the people-and-weeks lines and the
+dependency chain recomputed with the raw days kept beside them. §11.5: C1 and C2 (CR-E6, the host's failure count),
+C9 and C30 class I, C17 keeps Babylon's cache path (R67), C28 on the chain before C7b (R68), C29's ladder and its bias
+day (R60), C30 makes the colour pass read the core's lists (R61). §11.6.1: D23's redraw-frame tests and a new
+measurement D30 at d1's start (R67); stage (w)'s order from c2, W1 on a core-only test frame with CR-E6, W3 after E1,
+a new W10 for keeping the machinery passing while (d) changes the core's frame, the gain stated as 1.6 to 6.8 weeks by
+staffing (R66). §11.7.1, §11.8 and §11.10.1 recomputed; new §12.5 maps R60 to R68. Where the two documents still
+differ after this pass is listed in [contracts-revision-engineer.md](contracts-revision-engineer.md), "Second pass".
+
 Terms follow ADR 0827's glossary. Every count cites a file, a spike README or a record, or says "(est.)". Sources:
 **R** = `spikes/render-core/README.md`, **SM** = `shared-memory/README.md`, **B** = `boot/README.md`,
 **SURF** = `research/babylon-surface.md`, **SH** = `research/shader-carryover.md`, **PS** = `baseline/profile-split.md`.
@@ -605,29 +624,50 @@ default).
 
 | Where | Change | Type | Writer | Read by | Additive |
 |---|---|---|---|---|---|
-| export | `execute_group(group: u32, masks: u32) -> u32` | | host | core | new export |
+| export | `execute_group(group: u32) -> u32` *(second pass, R63: no masks argument; the core reads its own block at `seam_masks_ptr()`)* | | host | core | new export |
 | export | `seam_masks_ptr() -> u32` | | | host | new export |
 | 8 pass | kinds 3 `local_spot`, 4 `local_point_face`, 5 `cache_restore`, 6 `cache_save` (kind 2 `cascade` stays) | u8 values | TS | core | yes |
 | 8 pass | columns `target_slot`, `target_layer`, `source_slot`, `source_layer` | u16 ×4 | TS | the group's passes | yes |
 | 8 pass | column `load_mask` (bit 0 depth, bits 1 to 6 colour targets: 1 load, 0 clear) | u8 | TS | the group's passes | yes |
 | 8 pass | column `group` (0 none, 1 the depth group G1) | u8 | TS | `plan`, `execute_group` | yes |
 | 9 cascade view, read as **shadow view** | flags bit 4 `local_spot`, bit 5 `local_point`; column `light_pos` (xyz, w the range: the point map's distance depth) after `light_dir` | f32×4 | TS | the local passes | yes |
-| `Diagnostics` | `seams_last_frame`, `group_passes_left_last_frame`, `group_failures_total`, `seam_encode_us_last_frame` (the last four reserved words) | u32 | core | host, `diagnostics()` | yes |
-| status | `STATUS_PARTIAL` (9): the group call completed some of its passes; the `done` bitset says which | | core | host | yes |
+| `Diagnostics` | `seams_last_frame` (hand-over pairs this frame), `group_passes_left_last_frame` (two of the four reserved words left after revision 6; two stay reserved). *(Second pass: `seam_encode_us_last_frame` removed, R63, the host times its own call; `group_failures_total` removed, R62, the core never hears of a GPU-side failure, so the host counts it)* | u32 | core | host, `diagnostics()` | yes |
+| status | `STATUS_PARTIAL` (9): *(second pass, R62)* the core decided, before encoding anything, that some chains not left could not be encoded; the `done` bitset names the rows it encoded | | core | host | yes |
 | constants | `GROUP_DEPTH` (1); `PASS_KIND_*` for kinds 3 to 6 | | | | yes |
 | rule | a group pass's `PassTime` record carries its pass row's `key_hash` as `pass_name` | | core | host (`passMs` key) | rule only |
 
-`execute_group(group, masks)` (class A2): runs, in pass-row order, every pass row of the frame whose `group` column is
-`group`, encodes them into one command buffer and submits it before it returns (the flush rule, `sharedDevice.ts`,
-unchanged: the host calls it through `runSeam`). `masks` is the address `seam_masks_ptr()` returned: two bitsets of
+`execute_group(group)` (class A2; *second pass, R63:* the group only, since the masks' address is the core's own):
+runs, in pass-row order, every pass row of the frame whose `group` column is `group`, encodes them into one command
+buffer and submits it before it returns (the flush rule, `sharedDevice.ts`, unchanged: the host calls it through
+`runSeam`). The masks block, at the address `seam_masks_ptr()` returns, holds two bitsets of
 `ceil(group_pass_rows / 32)` words each, **`leave`** (written by the host after `plan`, before the call) and **`done`**
 (written by the core). Bit `i` is the `i`-th pass row of the group in row order; a pass row is one cascade layer and
 `which`, one local spot map, one point face, one cache copy, or (revision 8) the geometry pass, so R59's per-layer mask
 and the architect's per-face and per-pass mask (CR-A10) are the same bitset. A row whose `leave` bit is set is neither
-cleared nor drawn; the host has Babylon draw that pass whole, clear on, after the hand-over out. A row the core could
-not complete (a pipeline, mesh or texture not there, or a device error mid-group) has its `done` bit clear: `Ok` when
-every row not left is done, `STATUS_PARTIAL` when some are not, `STATUS_NOT_READY` when none was drawn (R49's meaning:
-the host draws the group's passes itself). The block is sized from `Capacities.passes` by `frame_begin` and its address
+cleared nor drawn; the host has Babylon draw that pass whole, clear on, after the hand-over out.
+
+*(Revised 2026-12, ADR 0831; second pass, R62.)* **What `done` reports.** The core decides readiness for every row
+before it encodes the first, and decides it **per chain**: a cached layer's or face's rows (its restore or stale clear,
+its stills, the save, its movers) form one chain, and every other pass row is a chain of one. A chain is ready (every
+pipeline, mesh and texture its rows name is there at the call) or it is not drawn at all: the proof's "ready, or
+nothing" (`passes/cascades.rs`) applied per chain instead of per frame. The host writes `leave` by chain too: a bit
+set on one row of a chain leaves the whole chain, which the core enforces. `done` is set for the rows of the chains the
+core then encodes, and is final before anything is submitted. The status: `Ok` when every row not left is done,
+`STATUS_PARTIAL` when some chain not left was found not ready at the call, `STATUS_NOT_READY` when none was encoded
+(R49's meaning: the host draws the group's passes itself). The host has Babylon draw every row not done whole, clear on,
+after the hand-over out; a cached chain not done is Babylon's through its own cache path (task C17). **What `done`
+cannot report:** anything the GPU finds. WebGPU reports a validation error or a lost device after the call has returned
+(`onuncapturederror`, `device.lost`), and a command buffer with a validation error runs none of its commands, so no
+such failure clears a bit in the frame it happens. Those take the host's path (`architecture.md` §9, last row): the host
+counts them (`groupFailures` in the surface's diagnostics record, a host counter, not an ABI word), turns the group off
+on that device and has every cache redrawn from a cleared layer, as the proof's seam 1 does (`coreCascades.ts`
+`after`); a lost device takes the loss path for both renderers, since they share it.
+
+**What `seams_last_frame` counts** (second pass, R63): **hand-over pairs**, not calls. In stage (c) one `execute_group`
+call is one pair (Babylon to the core and back). From d1, where the core hosts, the core's frame runs up to Babylon's
+slot, returns, and resumes after it: two calls around one slot, still one pair. The gates read this count.
+
+The block is sized from `Capacities.passes` by `frame_begin` and its address
 is re-read after any `MAY_GROW` call. No table row is written after `plan` (R59's rule holds: the masks block is not a
 table). The proof's `execute_seam(seam, leave)` stays until task C17 retires the proof's two seams, then leaves §5.1.
 
@@ -712,7 +752,7 @@ memory (`MAY_GROW`); **A2** also creates GPU objects (and so is in `MAY_GROW` to
 | `arena_ptr` | `() -> u32` | A0 | the frame arena (§2.2 `FrameArena`): plugin features write `wire_record!`s into it after `plan` |
 | `execute` | `() -> u32` | A2 | runs the frame graph; encodes and submits; returns status |
 | `execute_seam` | `(seam: u32, leave: u32) -> u32` | A2 | stage (c): runs the core's passes up to seam `seam` while Babylon is the guest (§5.5), but those of the cascade layers in the mask `leave` (ruling R59). *(Revised 2026-12, ADR 0831:)* the proof's two cascade seams only; retired by task C17 when `execute_group` replaces them |
-| `execute_group` | `(group: u32, masks: u32) -> u32` | A2 | *(revised 2026-12, ADR 0831; layout revision 7)* stage (c) and (d): one call a frame runs every pass row of group `group` in row order into one command buffer and submits; `masks` holds the `leave` bitset (host) and the `done` bitset (core) over the group's pass rows; `Ok`, `STATUS_PARTIAL`, `STATUS_NOT_READY` (§4.5) |
+| `execute_group` | `(group: u32) -> u32` | A2 | *(revised 2026-12, ADR 0831; layout revision 7; second pass, R63)* stage (c): one call a frame runs every pass row of group `group` in row order into one command buffer and submits; it reads the `leave` bitset (host) and writes the `done` bitset (core, decided per chain before encoding, R62) in the block at `seam_masks_ptr()`; `Ok`, `STATUS_PARTIAL`, `STATUS_NOT_READY` (§4.5). From d1 the core hosts and the inverted seam's export replaces it for the frame (D23) |
 | `seam_masks_ptr` | `() -> u32` | A0 | *(revised 2026-12, ADR 0831; revision 7)* the address of the `leave` and `done` bitsets, sized by `frame_begin` from `Capacities.passes`; re-read after any `MAY_GROW` call |
 | `seam_texture_import` | `(slot: u32, texture: externref, desc: u32) -> u32` | A2 | as built in the proof (`render-wasm/src/seam.rs`); *(revised 2026-12, ADR 0831)* slots allocated by the host's `ImportSlots` (§4.5) |
 | `seam_texture_release` | `(slot: u32) -> u32` | A2 | *(revised 2026-12, ADR 0831; revision 6)* ends the core's hold on a slot's texture; between frames or after the frame's last seam (§4.5) |
@@ -752,13 +792,17 @@ plan()         { const s = this.wasm.plan(); return readPlanSummary(this.cur, s)
 afterPlan(s)   { /* plugin features read the plan; write arena records and per-view rows only (no column of a table) */ }
 execute()      { const r = this.wasm.execute(); this.cur = this.mem.acquire(); return r; }   // A2: re-acquire at one check
 // stage (c): executeSeam(n) is called by the Babylon adapter between Babylon's passes (§5.5)
-// (revised 2026-12, ADR 0831) stage (c) and (d): one group a frame, through runSeam (sharedDevice.ts)
+// (revised 2026-12, ADR 0831; second pass, R62, R63) stage (c): one group a frame, through runSeam (sharedDevice.ts)
 executeGroup(group, leave: Uint32Array) {   // A2
-  this.mem.acquire().seamLeave.set(leave);                    // the leave bitset, written after plan, not a table row
-  const status = this.wasm.execute_group(group, this.wasm.seam_masks_ptr());
+  this.mem.acquire().seamLeave.set(leave);                    // the leave bitset, by chain, written after plan, not a table row
+  const t0 = performance.now();
+  const status = this.wasm.execute_group(group);              // the core reads its own masks block (seam_masks_ptr)
+  this.seamCallMs += performance.now() - t0;                  // the host times its own call (R63), as it does for coreSeamMs
   this.cur = this.mem.acquire();                              // re-acquire: the call may grow memory
-  return { status, done: this.cur.seamDone };                 // the passes the core completed; the rest are Babylon's
+  return { status, done: this.cur.seamDone };                 // the chains the core encoded; the rest are Babylon's, whole
 }
+// GPU-side failures never come back through the call: the device's onuncapturederror and lost handlers count them
+// (groupFailures), turn the group off on that device and mark every cache for a redraw (R62).
 ```
 The frame is `beginFrame`, `plan`, `afterPlan` hooks, `execute`, as the architect's §2.1. `[E3]` is settled by the rule that after `beginFrame` the tables are read-only to features; only the arena and the per-view rows take writes.
 
@@ -781,8 +825,10 @@ Seam ids are the order of Babylon's frame (shadows, geometry, render, post, over
 `webgpuEngine.pure.js:2382-2405`; the engine already calls it mid-frame, `clusteredLightCulling.ts:222`; it is `@internal`, re-checked on each Babylon upgrade), then `execute_seam(n)`; queue order is submit order. At most 4 seams a frame. The textures a core pass writes
 that Babylon samples are imported once and identity-checked each frame; buffers Babylon binds must be core-made `GPUBuffer`s exported to it (whether wgpu's web backend can hand out a `GPUBuffer` is settled by P7b; fallback: the raw-bindings backend, §7.3).
 
-*(Revised 2026-12, ADR 0831.)* **One group call a frame, not up to four seams.** A game frame has at most one hand-over
-each way (`architecture.md` §3.2, "Groups"). In stage (c) the call is `execute_group(GROUP_DEPTH, masks)` at one task
+*(Revised 2026-12, ADR 0831; second pass, R63.)* **One hand-over each way a frame, not up to four seams.** A game
+frame has at most one hand-over each way (`architecture.md` §3.2, "Groups"); what is counted and gated is hand-overs
+(`seams_last_frame`, pairs), not calls: in stage (c) that is one group call, and from d1 two calls around Babylon's one
+slot. In stage (c) the call is `execute_group(GROUP_DEPTH)` at one task
 placed before Babylon's first shadow task, after Babylon's remaining clears and, on a frame that redraws a cached layer
 with Babylon still casters in it, Babylon's stale-layer clears and still leftovers (task C17). The proof's two cascade
 seams (`SEAM_CASCADES_BEFORE`, `_AFTER`) are replaced, not kept beside it. Only textures cross in stage (c) (the cascade
@@ -1033,9 +1079,26 @@ across renderers, new.** From step c2 until step d4 a batch can be drawn by the 
 Babylon in the colour pass, which tests against that depth (ADR 0743; the engine relies on
 `Material.ForceVertexOutputInvariant`, `geometryPasses.ts:9` and `:36`, so that two shaders give a vertex the same depth).
 The test (task C29, extended per content kind in d2): on a seeded scene and on Night City's four views, the core's
-geometry-pass depth is **bit-equal** to Babylon's own geometry pass's for every held batch, read back with the
+geometry-pass depth against Babylon's own geometry pass's for every held batch in the same frame, read back with the
 harness's WebGPU readback (`tools/render-core-proof/depthCompare.mjs` compares within one step today; this test
-compares exactly), and the colour pass shows no pixel of the clear colour where the TypeScript arm shows a surface.
+compares exactly and records the sign of every difference), and ADR 0743's own check: the colour pass over a magenta
+clear shows no pixel of the clear colour where the TypeScript arm shows a surface. *(Revised 2026-12, ADR 0831; second
+pass, R60.)* Babylon's colour pass tests less-or-equal (its default; no engine material changes it), so what the
+picture needs is one-sided: the core's depth **never nearer** than Babylon's. The acceptance is a ladder, each rung
+tried only if the one before fails, on the same inputs (Babylon's `Float32Array` matrices of this frame, the jitter in
+the projection, the render origin applied on the CPU), the same clip-position expression in Babylon's operation order,
+and `@invariant` on the core's position output:
+1. **bit-equal** for every held batch (the target, tested first);
+2. else **never nearer**, shown over the whole test set (every difference has the core's depth farther);
+3. else **a constant depth bias** away from the camera on the core's geometry pipelines (WebGPU `depthBias`, a few steps
+   of the depth format, its sign following the depth convention in use), with a capture that shows no visible gain in
+   overdraw artefacts against the TypeScript arm under the picture rule; the bias is then part of the geometry
+   pipelines' key;
+4. else **the vertex path that fails stays Babylon's**: that object kind is a leftover in the geometry pass, as a
+   material the core cannot compose is, and c2's held share falls by it (C28 measures the share);
+5. **c2 stops**, and the geometry pass waits for the colour pass (owner decision M3 (b)), **only if the plain static thin
+   batches fail with the bias.**
+Whether `@invariant` survives Tint and Direct3D 12's compiler is not known; C29 is the measurement.
 
 ### 10.3 What replaces the 177 NullEngine tests
 177 tests construct a `NullEngine`, 157 `new Scene(` (SURF §7); most check which draws, materials and counters a surface made. After:
@@ -1055,16 +1118,26 @@ no budget is set that the model itself misses. The budgets and the per-stage exp
 *(Revised 2026-12, ADR 0831.)* The gates of each stage are CR-A21 to CR-A25 and the acceptance columns of §11.3 to
 §11.6. What the groups add to the method, all on the built player in Edge on LudumVitae, quiet, the change toggled in
 one page (the proof's method), SIMD build:
-- **No row slower** (CR-A21, OD-2): on every sample and tier, renderer CPU p50 no higher than the step before; a step
-  that measures slower on a row ships switched off on that row. *My addition* (CR-E10): on a row whose GPU p50 is at
-  or above its renderer CPU p50, GPU p50 no higher than the step before (+0.1 ms) as well, because a hand-over adds GPU
-  time (about 0.3 ms on High, `proof.md` §3) and a GPU-bound row then loses frame rate while its CPU line passes.
-- **Hand-overs per frame**: read from `Diagnostics.seams_last_frame` (revision 7), every frame of the run: at most one
-  group call a game frame, so at most one hand-over each way.
-- **The seam's CPU cost, net of the core's encode** (CR-E4): `coreSeamMs` − `seam_encode_us_last_frame` p50 no higher
-  than 0.53 ms (the proof's per-frame figure, `check2-low-seamstat-2026-12-24.json`). Gating `coreSeamMs` whole at
-  0.53 (as CR-A23 words it) fails by construction once the group draws more than the cascades: the encode of the
-  geometry pass's draws is inside the stat (review RR-E2).
+- **No row slower** (CR-A21; *revised 2026-12, ADR 0831; second pass, R64:* in `architecture.md` §11's words, which
+  every gate row of §11.3 to §11.6.1 uses). On every sample and tier, against the step before: (1) renderer CPU p50 no
+  higher; (2) GPU p50 no higher than +0.1 ms (the timer's spread) on a row where GPU p50 is within 1 ms of the page
+  thread's busy time a frame (the harness's whole-thread measure, task P6) or above it, because there a GPU rise costs
+  frame rate; (3) on a row with dynamic resolution on (ADR 0780), the median drawn scale no lower, because there a GPU
+  rise shows as a smaller picture, not a slower frame, and the owner's rule is that performance work never lowers
+  quality. A step that fails any of the three on a row ships switched off on that row. The 1 ms margin is an estimate,
+  set from the first readings so a row near the bound counts as bound. Which rows are GPU-bound is read in each gate
+  run, not assumed (check 1's High reading had GPU p50 14.0 ms, below that row's renderer CPU). This replaces my first
+  pass's comparison of GPU p50 with renderer CPU p50 (CR-E10): a frame is bound by the slower of the whole page thread
+  and the GPU, not by the renderer's share of the thread.
+- **Hand-overs per frame** (second pass, R63): read from `Diagnostics.seams_last_frame` (revision 7: hand-over pairs),
+  every frame of the run: at most one pair in a game frame, so at most one hand-over each way, whether that is one group
+  call (stage (c)) or two calls around one Babylon slot (from d1).
+- **The seam's CPU cost** (CR-E4; second pass, R63): the host times its own `execute_group` call around the wasm boundary
+  (as it already does for `coreSeamMs`, `coreCascades.ts`), which gives the core's encode and submit with no clock in
+  the core and no ABI word; the gate is `coreSeamMs` less that call's time, p50 no higher than 0.53 ms (the proof's
+  per-frame figure, `check2-low-seamstat-2026-12-24.json`). The call is the moved work and is charged in
+  `architecture.md` §11.1's table. Gating `coreSeamMs` whole at 0.53 (as CR-A23 words it) would fail by construction
+  once the group draws more than the cascades.
 - **Draws by pass** (CR-A13): counted by the harness from Babylon's per-pass draw counter, not a public stat; from
   step c2 on, every gate report lists them.
 
@@ -1081,25 +1154,49 @@ step's milestone end (c1, c2, d1 to d4).
 ### 10.6 Hybrid-frame tests (revised 2026-12, ADR 0831)
 Through the interfaces callers use: `cargo test` over `render-null` for the core's side, the feeds' Vitest over
 `CoreHost` with the real wasm module, and the harness on LudumVitae for what needs a real device.
-- **The group call.** `render-null` records the order of a group's passes against its pass rows; `leave` bits leave
-  exactly those rows undrawn and uncleared; a pass made to fail mid-group returns `STATUS_PARTIAL` with `done` naming
-  the rows completed; `NOT_READY` draws nothing (as R49).
-- **On a real device** (the proof's open item, `proof.md` §6; task C22): on LudumVitae, a forced failure of the group
-  call and a forced per-layer and per-face `leave` keep the picture under the rule as decided. They are provoked by
+- **The group call** (revised 2026-12, ADR 0831; second pass, R62). `render-null` records the order of a group's passes
+  against its pass rows; `leave` bits leave exactly those rows undrawn and uncleared, and a bit on one row of a cached
+  chain leaves the whole chain; the encode-time case: a chain whose pipeline, mesh or texture is not there at the call
+  (a material registered after its pipelines were requested, a real condition) is not encoded, the call returns
+  `STATUS_PARTIAL` and `done` names the rows of the chains encoded, a cached chain always whole or not at all;
+  `NOT_READY` draws nothing (as R49). No test expects a GPU-side failure to clear a `done` bit: it cannot.
+- **On a real device** (the proof's open item, `proof.md` §6; task C22): on LudumVitae, an encode-time `PARTIAL` and
+  `NOT_READY`, and a per-layer and per-face `leave`, keep the picture under the rule as decided. They are provoked by
   real conditions, not a test-only member (CLAUDE.md): a material brought in mid-run whose pipelines are not made yet
-  (`NOT_READY`, then `PARTIAL` when only some passes lack one), and the late cascade decision that leaves a layer to
+  (`NOT_READY`, then `PARTIAL` when only some chains lack one), and the late cascade decision that leaves a layer to
   Babylon on its own in about a quarter of frames with `extraction` on (`proof.md` §3), counted through
-  `group_passes_left_last_frame`.
+  `group_passes_left_last_frame`. *(Second pass, R62:)* **the GPU-side case is a lost device** provoked through the
+  browser's own `GPUDevice.destroy()` (the harness page keeps the device it sees through WebGPU's own entry points;
+  nothing in the engine exposes it): both renderers take the loss path, the host's `groupFailures` counts it, every
+  cache redraws, and the picture returns under the rule.
 - **The cache order** (CR-A1, rule 3 of `architecture.md` §3.2): seeded frames that redraw a cached layer with Babylon
   still leftovers, with none, and with a restore, compared layer by layer with the TypeScript arm's maps
   (`depthCompare.mjs`).
 - **Leftovers** (CR-A3): every Babylon leftover kind (skinned, crowds, clusters, static blocks, per-object, blended
   casters, held-and-unheld batches of R59) drawn once, by one side; counted instance for instance as the proof did.
-- **Depth equality across renderers** (§10.2 (iv)).
-- **One visibility answer** (CR-E1): in a frame where the core's lists feed the geometry pass and TypeScript's lists
-  feed the colour pass, the two hold the same instances, levels and crossfade values (the batch oracle,
-  `batchOracle.test.ts`, extended).
-- **Diagnostics**: `seams_last_frame` is 1 in every game frame with the group on and 0 with it off.
+- **Depth equality across renderers** (§10.2 (iv)), each rung of its ladder a case of its own. *(Second pass, R60,
+  R68:)* **the depth bias case**: with the bias on the core's geometry pipelines, the colour pass over a magenta clear
+  shows no clear-colour pixel on every held batch, the core's depth is never nearer than Babylon's over the test set,
+  and a capture of the lit frame shows no visible gain in overdraw artefacts against the TypeScript arm.
+- **One visibility answer** (CR-E1; *revised 2026-12, ADR 0831; second pass, R61:* the test asserts the source, not
+  agreement). On every frame where the core draws the geometry pass for a row, Babylon's colour pass draws from the
+  core's lists through the adapter. The adapter's Vitest seeds a frame where TypeScript's answer and the core's differ
+  (a crossfade at a different phase on the real-time clock, `proof.md` §2) and checks, through Babylon's own mesh API,
+  that the colour pass's thin-instance buffers hold the core's instances, levels and fade values; with the geometry
+  pass off on that row, the row's B19 default holds. Agreement on seeded frames was my first pass's test and is not
+  enough: two answers can differ for a frame, and a difference between the pass that lays depth and the pass that
+  shades is a hole.
+- **A mirrored batch** (c2; second pass, R68): the adapter already draws a mirrored thin instance with the other front
+  face (`fda2cab40`, 2026-12-24; `proof-data/mirrored-thin-instance-*.png`), so no task fixes it; c2's test is a
+  capture of a mirrored batch drawn through both renderers (the core's geometry pass, Babylon's colour pass) showing no
+  hole and no clear-colour pixel.
+- **A redraw frame between d1 and d2** (second pass, R67, R68): from d1 the core starts the frame, so a cached layer or
+  face that must be redrawn while Babylon still holds still casters in it is Babylon's whole on that frame, through
+  Babylon's own cache path (`cascadeCache.ts`, `cascadeCopy.ts`) into the texture the core restores from. D23's test:
+  seeded frames that redraw such a layer, one that redraws none, and the frame after each, compared layer by layer with
+  the TypeScript arm's maps (`depthCompare.mjs`), the left layer counted in `group_passes_left_last_frame`.
+- **Diagnostics** (second pass, R63): `seams_last_frame` (hand-over pairs) is 1 in every game frame with the group on
+  and 0 with it off, in stage (c) (one call) and from d1 (two calls around one slot).
 
 ### 10.7 The worker and the pacing gate (revised 2026-12, ADR 0831)
 - **Packets** (stage (b), B17): a `cargo test` round trip (pack on one store, apply on another, the stores equal) for
@@ -1107,6 +1204,11 @@ Through the interfaces callers use: `cargo test` over `render-null` for the core
   `FULL_RESYNC`; a refused packet counted in `packets_dropped`.
 - **The device is not shared across threads** (B22): a page on Edge 159 and WebView2 tries to post a `GPUDevice` and a
   `GPUTexture` to a worker and records the error; the result is written to the build log before stage (c) starts.
+- **The early pacing check** (W4′; *second pass, R66:* a test in its own right, so the pacing gate is met twice): from
+  c2, on a core-only test frame in an exported build presenting from the worker, under the proof's synthetic GPU load
+  of 1.5 refresh periods, under Tauri and in Edge: at most 1 % of the time in frames longer than twice the median
+  interval and p99 within 5 % of the median. It is re-run inside every d step's gate on the test-frame job (W10), so the
+  machinery does not rot while (d) changes the core's frame; the second meeting is on the game at (w) (below).
 - **Stage (w)'s gate** (CR-A25), on the exported game (`npm run export`, the built player), under Tauri and in Edge, on
   LudumVitae: at most one frame of added latency (the proof's stamp method, `spikes/render-core/worker/`); a T2 packet
   of 10,000 changed rows at most 0.3 ms p50; `crossOriginIsolated` where T1 is used; **the pacing gate** (ADR 0831 item
@@ -1132,15 +1234,18 @@ on:
 
 | Class | What it is | Factor | Basis |
 |---|---|---:|---|
-| **R** | core-side or TypeScript-side work proven against an oracle, a layout test or an image test, which does not meet Babylon's frame at a seam | **1.2** | the only human-day figure the build log records: milestone PM1, about 12 days against 10 (`2026-12-render-core-proof-log.md`, "Human-day equivalents"); P4a to P4c landed on their oracles without follow-up tasks |
-| **I** | work that meets Babylon's frame: a feed, a seam or group, a pass drawn beside Babylon's leftovers, a slot boundary, a cut-over | **2.0** (band 1.5 to 3) | P5 (4 days planned) needed P5b to P5h after it, and P7b (5 days) needed P7b part 2 and P7d to P7h, before check 1 and check 2 could be read; I judge those chains at about 15 and 17 human-days (est., from what each follow-up built; the log gives agent minutes, not days for them) |
-| **M** | measurement, harness and gate runs | **1.5** | P6 needed P6b to P6d; check 1 took six readings of record (`proof.md` §2) |
+| **R** | core-side or TypeScript-side work proven against an oracle, a layout test or an image test, which does not meet Babylon's frame at a seam | **1.3** *(second pass, R65; was 1.2)* | my per-chain estimates of the proof's R-type work (§11.2): the foundations 12 against 10, P3 9 against 4, P4a to P4c 12 against 11, P8 6 against 5: 39 against 30, **1.3** (est.). The build log's passage is headed "Human-day equivalents (estimates)", and its "about 12 against 10" includes P7a, the Babylon patch, which is I-type work, so my first pass was wrong to call 1.2 measured |
+| **I** | work that meets Babylon's frame: a feed, a seam or group, a pass drawn beside Babylon's leftovers, a slot boundary, a cut-over | **2.5** (band 2.0 to 3.5) *(second pass, R65; was 2.0, band 1.5 to 3)* | P5 (4 days planned) needed P5b to P5h after it, and P7b (5 days) needed P7b part 2 and P7d to P7h; I judge those chains at about 15 and 17 human-days (est.), readings of 3.75 and 3.4, together 32 against 9, **3.6**. The central 2.5 assumes the next seam work learns from what P5 and P7b found, which is reasonable and unshown. The band's upper end (3.5) holds P7b's reading (3.4) but not P5's (3.75) nor the pooled 3.6; I note that in `contracts-revision-engineer.md`, "Second pass", and apply R65's band as ruled |
+| **M** | measurement, harness and gate runs | **1.75** *(second pass, R65; was 1.5)* | P6 7 against 4, P7c 4 against 2, the report 3 against 2: 14 against 8, **1.75** (est.); check 1 took six readings of record (`proof.md` §2) |
 
-Over the proof as a whole I estimate about 87 human-days against 47 planned (**about 1.85**; est., from the log's task
-list: 14 planned tasks, about 20 more that the build found it needed). The factors are estimates and are labelled so;
-the raw days stay in the tables so that a reader can apply other factors. The log dates the proof's build to
-2026-12-23 and 2026-12-24 with agents doing the work, so person-weeks here measure work, not calendar; no calendar
-factor for agents is derived.
+Over the proof as a whole I estimate about **89** human-days against 47 planned (**about 1.9**; est., from the log's
+task list: 14 planned tasks, about 20 more that the build found it needed). *(Second pass, R65:)* my first pass said 87;
+the parts of §11.2 add to 89 (12 + 9 + 12 + 15 + 7 + 17 + 4 + 6 + 3 + 4). **No factor here is measured**: every one is
+my estimate from the log's task list, and the raw days stay in every table so that a reader can apply other factors.
+The log dates the proof's build to 2026-12-23 and 2026-12-24 with agents doing the work, so person-weeks here measure
+work, not calendar; no calendar factor for agents is derived. *(Second pass, R65: class changes.)* B8 (palette copy) and
+B10 (queries) never meet Babylon's frame and are R; B20 (import slots at the seam), C9 (a split pass's timer around
+the flush) and C30 (the colour pass fed from the core's lists, R61) meet it and are I.
 
 ### 11.1 Parity list (feeds tasks B2 to B4; from the headers of `meshes.ts` and ADR 0738; **8 days**, R21)
 Sync only what changed (`Synced`); pooled drawables kept 4 frames (`POOL_FRAMES`); crossfade batches and the fade buffers; the three drawing modes (`auto` Babylon `InstancedMesh`, `thin`, `off`) and the editor's per-object policy (these keep Babylon objects until (d), R17); scene-view tints;
@@ -1177,9 +1282,10 @@ the foundations (P1, P2, P2b, P7a) about 12 human-days against 10, the log's own
 P3c (the write window, R55) about 9 against 4; the stages P4a to P4c about 12 against 11; the batch feed P5 with P5b to
 P5h about 15 against 4; the harness P6 with P6b to P6d about 7 against 4; the cascade pass P7b with its part 2 and P7d to
 P7h about 17 against 5; P7c's readings about 4 against 2; the worker P8 (parts A and B) about 6 against 5; the report
-about 3 against 2; reviews, fixes and the first ABI revision about 4 not planned. **About 87 human-days, 17.4 pw,
-against 47 (9.4 pw).** The overrun sits where the core met Babylon's frame (P5, P7b) and in the measurements, not in
-the core's own code. That is the calibration of §11's classes.
+about 3 against 2; reviews, fixes and the first ABI revision about 4 not planned. **About 89 human-days, 17.8 pw,
+against 47 (9.4 pw)** (est.; *second pass, R65:* the first pass printed 87 and 17.4, an addition error). The overrun
+sits where the core met Babylon's frame (P5, P7b) and in the measurements, not in the core's own code. That is the
+calibration of §11's classes; every figure in this paragraph is an estimate.
 
 ### 11.3 Stage (a): the plugin interface (valuable without the core): **53 days = 10.6 pw**
 
@@ -1202,8 +1308,8 @@ the core's own code. That is the calibration of §11's classes.
 
 (senior review: 3 to 5 pw for the host only; A11 to A14 are the shader half.)
 
-*(Revised 2026-12, ADR 0831.)* Unchanged in scope and days. Every task is class R: 53 days raw, **63.6 calibrated
-(12.7 pw)**. Stage (a) has not started; it runs beside (b), and B2 uses A1's and A3's host types, so A1 and A3 go first.
+*(Revised 2026-12, ADR 0831; second pass, R65.)* Unchanged in scope and days. Every task is class R: 53 days raw ×
+1.3 = **68.9 calibrated days (13.8 pw)**, est. (first pass: 63.6, 12.7 pw). Stage (a) has not started; it runs beside (b), and B2 uses A1's and A3's host types, so A1 and A3 go first.
 
 ### 11.4 Stage (b): the flat render scene and extraction feeding today's draw path (R17): **77 days = 15.4 pw**
 Scope (R17): meshes, shadow casters and light lists, for steady thin batches. The editor's per-object path and the other content kinds keep Babylon objects until (d). Babylon's thin-instance buffers are re-pointed after memory growth (B7).
@@ -1217,7 +1323,7 @@ Scope (R17): meshes, shadow casters and light lists, for steady thin batches. Th
 | B5 | Occlusion: link `vis-raster`; per-view occluder and occludee lists | `render-core/occlusion` | P4a | S | 5 | equals `native/visibility` output |
 | B6a | Per-view, per-pass draw lists; fade buffers. *(Revised 2026-12, ADR 0831: 5 → 3 days. Per-cascade compaction was built in the proof, `render-core/src/casters/cascades.rs`, P7d to P7h; local lights' caster lists move to C18 with the local maps)* | `render-core/batch` | P4b | S | 3 | equals `MeshBatches` |
 | B6b | Steady state: rows unchanged are not rewritten; GPU upload dirty ranges | same | B6a | S | 5 | writes proportional to changes |
-| B7 | `MeshBatches` and quads read the core's lists; **re-point thin-instance buffers after growth**; delete the TS builders. *(Revised 2026-12, ADR 0831: 6 → 5 days; the proof's batch feed, `coreBatchFeed.ts` and `coreMeshRows.ts`, already re-points after growth, P5 to P5h)* | `babylon/*` | B6b | M | 5 | all e2e baselines unchanged; a forced growth mid-run keeps the picture; per row, on or off by B19's default |
+| B7 | `MeshBatches` and quads read the core's lists; **re-point thin-instance buffers after growth**; delete the TS builders. *(Revised 2026-12, ADR 0831: 6 → 5 days; the proof's batch feed, `coreBatchFeed.ts` and `coreMeshRows.ts`, already re-points after growth, P5 to P5h)* | `babylon/*` | B6b | M | 5 | all e2e baselines unchanged; a forced growth mid-run keeps the picture; per row, on or off by B19's default *(second pass, R61: until c2 on rows where c2 ships on; there the colour pass reads the core's lists, C30)* |
 | B8 | Skin palettes: **copy** from `anim-wasm` memory once a frame; measure; crowds' palette path | `render-core/skin`, `plugins/animation` | B2 | S | 3 | palettes equal anim output; copy cost recorded (link only if over 0.1 ms p50, R13) |
 | B9 | Light lists, cluster grid, fog values, probe lookup | `render-core/lights` | B1 | M | 5 | equals `clusteredLightCulling.ts`, `fog.ts` |
 | B10 | Queries (live, R10): ray, bounds with on-demand recompute, rect, `castRaysDown`; CPU geometry store | `render-plan/query` | B2 | S | 6 | editor picking uses it; a moved selection picks at its new place the same frame |
@@ -1229,75 +1335,90 @@ Scope (R17): meshes, shadow casters and light lists, for steady thin batches. Th
 | B16 | `plan_views` in `render-plan`; `ViewRequest` writers; the page-side module shape (links without GPU) | `render-plan`, `render/core/ViewRequests.ts` | B1 | S | 3 | views equal `planFrame()` on seeded cases; the crate builds with no GPU dependency |
 | **B17** | *New 2026-12 (ADR 0831; the architect's W5).* Packet merge by OR-ing masks, later values win; `MERGED` flag; `packets_dropped` and `packets_merged` (layout revision 6) | `render-core/src/scene/packet.rs`, `render-abi` | P8 | S | 3 | §10.7's round trip, merged and resync cases |
 | **B18** | *New (the architect's W4).* The page-side module's build: `render-plan` and the queries filled, a wasm target that links no GPU crate, its size recorded | `render-plan`, `build:render` | B16, B10 | S | 2 | builds without `render-wgpu`/`render-device`; queries equal the core's on seeded cases |
-| **B19** | *New (OD-1, CR-A5).* Per-row default for the main view's lists: Low with extraction alone where it is faster, measured per sample and tier, written as the developer switch's default table | harness, `render/babylon/coreFeeds.ts` | B7 | M | 2 | every row's default backed by a reading; no row slower |
+| **B19** | *New (OD-1, CR-A5).* Per-row default for the main view's lists: Low with extraction alone where it is faster, measured per sample and tier, written as the developer switch's default table | harness, `render/babylon/coreFeeds.ts` | B7 | M | 2 | every row's default backed by a reading; no row slower (`architecture.md` §11's three conditions); *(second pass, R61)* the default table holds until c2, and from c2 only on rows where c2 ships off |
 | **B20** | *New (CR-A9; the proof's open item).* Layout revision 6: `seam_texture_release`, `Capacities.import_slots`, `alpha_slot`; the host's `ImportSlots` table; the cascade feed's fixed slots go | `render-wasm/src/seam.rs`, `render-wgpu/src/backend.rs`, `render/core/ImportSlots.ts`, `coreCascades.ts` | P7h | S | 2 | a run that streams 10,000 alpha textures in and out keeps the slot count flat; the picture unchanged |
 | **B21** | *New (the after-proof handoff's first engine defect).* The instanced casters' box defect fixed before c1 builds on the cascade path | `render/babylon/*` (where the ticket points) | — | M | 1 | the ticket's repro passes; captures unchanged elsewhere |
 | **B22** | *New (CR-A20, moved forward from (w)).* Confirm that a `GPUDevice` and a `GPUTexture` cannot be posted to a worker on Edge 159 and WebView2 | a page under `tools/render-core-proof/` | — | M | 1 | §10.7's result in the build log before c1 starts |
 
-*(Revised 2026-12, ADR 0831.)* **Stage (b) now: 85 days raw = 17.0 pw** (77 − 3 + 11). Classes (§11): M for B14, B19,
-B22; I for B7, B8, B10, B21; R for the rest. R 64, I 15, M 6 days: **115.8 calibrated = 23.2 pw**. B14's acceptance is
-the stage gate as decided: no row slower (renderer CPU p50, and GPU p50 on GPU-bound rows, §10.4), the picture rule as
-decided on every view, and `architecture.md` §11.1's per-row CPU table filled with what was measured beside what was
-expected. Why B20 is in (b) and not c1 (CR-A9 says c1): (b)'s Low column in `architecture.md` §11.1 takes the proof's
+*(Revised 2026-12, ADR 0831.)* **Stage (b) now: 85 days raw = 17.0 pw** (77 − 3 + 11). *(Second pass, R65:)* classes
+(§11): M for B14, B19, B22; I for B7, B20, B21 (B20 moved from R; B8 and B10 moved to R); R for the rest. **R 71, I 8,
+M 6 days**: 71 × 1.3 = 92.3, 8 × 2.5 = 20.0, 6 × 1.75 = 10.5, **122.8 calibrated days = 24.6 pw** (band 23.8 to 26.2
+with I at 2.0 and 3.5), est. (first pass: R 64, I 15, M 6; 115.8 = 23.2 pw). B14's acceptance is the stage gate as
+decided: no row slower in `architecture.md` §11's words (renderer CPU p50; GPU p50 no higher than +0.1 ms on a row
+whose GPU p50 is within 1 ms of the page thread's busy time or above it; the median drawn scale no lower on a
+dynamic-resolution row; §10.4) and, as `architecture.md` §11's (b) row adds, GPU time no higher (+0.1 ms) on every row,
+because (b) adds no hand-over; `coreSeamMs` no higher than the proof's on rows that draw the proof's cascades and 0
+elsewhere; the picture rule as decided on every view; and `architecture.md` §11.1's per-row CPU table filled with what
+was measured beside what was expected. Why B20 is in (b) and not c1 (CR-A9 says c1): (b)'s Low column in `architecture.md` §11.1 takes the proof's
 cascades as on, and a game that streams materials grows the 4,096-slot list until the import fails (`backend.rs:47`);
 the after-proof handoff also names (b).
 
-### 11.5 Stage (c): the core draws its first passes inside Babylon's frame: ~~71 days = 14.2 pw~~ (revised 2026-12, ADR 0831): **c1 91 days, c2 36 days: 127 days = 25.4 pw raw, 39.0 pw calibrated**
+### 11.5 Stage (c): the core draws its first passes inside Babylon's frame: ~~71 days = 14.2 pw~~ (revised 2026-12, ADR 0831; second pass): **c1 91 days, c2 37 days: 128 days = 25.6 pw raw, 47.8 pw calibrated** (est.; first pass: 127 days, 25.4 raw, 39.0 calibrated)
 
 *(Revised 2026-12, ADR 0831.)* The stage is now two steps (`architecture.md` §11): **c1**, the depth group's shadow
 passes (the main light's cascades with their cache, and the local spot and point maps) in one group call, with the
 device and the core's GPU plumbing under them; **c2**, the first camera's geometry pass joining the same group (OD-3
 (a), the architect's recommendation, which I share with the condition of C29). Ids that survive are kept; "moved",
-"split" and "new" say what changed. Class is §11's (R 1.2, I 2.0, M 1.5).
+"split" and "new" say what changed. Class is §11's (*second pass, R65:* R 1.3, I 2.5, M 1.75).
 
 **c1: the depth group's shadow passes.**
 
 | ID | Task | Files | Depends | Lvl | Class | Days | Acceptance |
 |---|---|---|---|---|---|---:|---|
-| C1 | Core owns the device; Babylon is its guest through the provider; device-loss path v1 (the core re-attaches after loss, which `sharedDevice.ts` says is not built) | `render/core/gpu/*`, `createEngine.ts`, `sharedDevice.ts` | P7a | S | I | 5 | loss test recovers, Babylon included |
-| C2 | *Revised:* the group call. `execute_group` and the masks block (layout revision 7, §4.5); flush at the group through `runSeam`; one injected task before the first shadow task; texture wrap and re-wrap on resize and dynamic resolution | same, `render-wasm/src/seam.rs` | C1, B20 | S | I | 8 | `seams_last_frame` 1 in every game frame; no ordering artefacts; `STATUS_PARTIAL` path drawn by Babylon whole |
+| C1 | Core owns the device; Babylon is its guest through the provider; device-loss path v1 (the core re-attaches after loss, which `sharedDevice.ts` says is not built) | `render/core/gpu/*`, `createEngine.ts`, `sharedDevice.ts` | P7a | S | I | 5 | loss test recovers, Babylon included; *(second pass, R68, CR-E6)* where the core makes the device it asks for the adapter's features and limits as `sharedDevice.ts` `deviceDescriptor` does, and a pipeline with six colour targets and a depth validates |
+| C2 | *Revised:* the group call. `execute_group(group)` and the masks block (layout revision 7, §4.5); `done` decided per chain before encoding (R62); flush at the group through `runSeam`, the host timing its own call (R63); one injected task before the first shadow task; texture wrap and re-wrap on resize and dynamic resolution; *(second pass, R62, R68)* the host's path for GPU-side failures: `onuncapturederror` and `device.lost` counted in `groupFailures`, the group off on that device, every cache redrawn | same, `render-wasm/src/seam.rs` | C1, B20 | S | I | 8 | `seams_last_frame` (hand-over pairs) 1 in every game frame; no ordering artefacts; the encode-time `STATUS_PARTIAL` path drawn by Babylon whole, chain by chain; a lost device counted and recovered (§10.6) |
 | C3 | `GpuContext`: buffer and texture pools, bind-group cache, labels (R24) | `render-core/gpu` | C1 | S | R | 5 | every object has a label |
 | C4a | Pipeline manager: async creation two a frame, key dedupe, fallback material | `render-core/pipeline` | C3 | S | R | 5 | no gap over 250 ms at 400 shaders |
 | C4b | Warm-up API, readiness records; decision on the wgpu fork | same | C4a | M | R | 4 | gate recorded |
 | C5 | Composer v0: includes and defines on plain WGSL; shader pack loader | `render-shader`, `build:shaders` | P1 | S | R | 5 | 23 spike files compile; pack builds |
 | C7a | *Split and revised:* local spot maps and point faces in the core, pass rows 3 and 4, shadow view rows; per-face `leave` (the VSM page raster moved to d3, D8b′) | `render-core/passes/local.rs`, `coreDepthGroup.ts` | C2, C18 | S | I | 6 | maps equal Babylon's (`depthCompare.mjs`), face by face |
 | C8 | Asset upload: meshes, textures; kept-copy flags and re-fetch handles (§5.4) | `render/core/assets*` | C1 | M | R | 5 | GPU memory report; a device loss re-fetches textures |
-| C9 | Per-pass timing from the core (ADR 0825); a split pass's key is the sum of its core and Babylon parts | `render-core/timing` | C2 | M | R | 3 | `passMs` equal in keys |
+| C9 | Per-pass timing from the core (ADR 0825); a split pass's key is the sum of its core and Babylon parts | `render-core/timing` | C2 | M | I *(second pass, R65; was R: the timer closes around Babylon's flush)* | 3 | `passMs` equal in keys |
 | C10 | Image harness: native WARP captures beside the proof's web harness (`tools/render-core-proof/picture.mjs` built the rule; 5 → 4 days) | tools | C2 | M | M | 4 | numbers recorded |
 | C11a | *Split:* c1's gate run | harness | C17, C7a, C20 | M | M | 3 | the gates below |
 | C12 | `render-null` draw log and `diagnostics().draws` | `render-null`, `RenderSurface.ts` | C3 | M | R | 5 | a first test group moves off NullEngine |
 | C13 | *Revised:* public record `Graphics.deviceState` and its event (the `FrameStats` additions are the owner's, OE-10) | `Graphics.ts`, `docs/decisions/` | C1 | M | R | 2 | the record accepted; the field behaves as specified |
 | C14 | NEON backend in `myco-simd`; C header emitted by the generator (`render.h`) | `native/common/simd`, `myco-wire/gen` | P2b | M | R | 2 | `cargo test` on aarch64 (CI) equals the scalar results; header builds with a C compiler |
-| **C17** | *New (CR-A1, CR-A16).* The cascade cache in the core (pass rows 5 and 6, per layer and face); Babylon's shadow tasks split into a half before the group (stale-layer clears and still leftovers of a redrawn cached layer) and a half after (moving leftovers, clear off); the proof's two seams retired | `render-core/passes/cache.rs`, `shadowPasses.ts`, `coreCascades.ts` | C2, C4a | S | I | 6 | cache order tests (§10.6) pass; Night City's cascades equal the TypeScript arm's layer by layer |
+| **C17** | *New (CR-A1, CR-A16).* The cascade cache in the core (pass rows 5 and 6, per layer and face); Babylon's shadow tasks split into a half before the group (stale-layer clears and still leftovers of a redrawn cached layer) and a half after (moving leftovers, clear off); the proof's two seams retired | `render-core/passes/cache.rs`, `shadowPasses.ts`, `coreCascades.ts` | C2, C4a | S | I | 6 | cache order tests (§10.6) pass; Night City's cascades equal the TypeScript arm's layer by layer; *(second pass, R67)* Babylon's own cache path (`cascadeCache.ts`, `cascadeCopy.ts`) kept working as the fallback for a chain not done or left, through d2, writing into the texture the core restores from |
 | **C18** | *Moved from B6a.* Local lights' caster lists and per-face compaction in the core | `render-core/src/casters/` | B6a | S | R | 4 | equal to Babylon's per-face lists, instance for instance |
 | **C19** | *New.* Layout revision 7 in the generator and layout tests; `layouts.md` written | `render-abi`, `myco-wire/gen` | C2 | M | R | 2 | layout tests; `ABI_VERSION` changes |
 | **C20** | *New (CR-A2).* The distance field and GI world tasks moved after the group; Babylon's remaining clears before it | `frameGraph.ts` `addTasks` | C2 | S | I | 3 | captures of DF and GI scenes unchanged under the picture rule |
 | **C21** | *New (CR-A11).* Near-empty group's hand-over GPU cost and `seams_last_frame` read every frame | harness | C2 | M | M | 2 | the cost recorded per row |
-| **C22** | *New (the proof's open item, `proof.md` §6).* The failed group and per-layer and per-face `leave` on LudumVitae, provoked by real conditions (§10.6) | harness | C17, C7a | M | M | 2 | the picture under the rule in each case |
+| **C22** | *New (the proof's open item, `proof.md` §6).* The failed group and per-layer and per-face `leave` on LudumVitae, provoked by real conditions (§10.6); *(second pass, R62)* the encode-time `PARTIAL` and `NOT_READY`, and a lost device through `GPUDevice.destroy()` | harness | C17, C7a | M | M | 2 | the picture under the rule in each case |
 | **C23** | *New (the proof's open item).* Cause of the hand-over's GPU cost (about 0.3 ms on High, `proof.md` §3); first clue the existing mid-frame flush at `clusteredLightCulling.ts:222`; timeboxed | harness, a GPU-process trace | C2 | S | M | 4 | the cause written in the build log, or the timebox's findings |
 | **C24** | *New (the proof's open item).* Review of the Rust side as built, device loss in the core, and the cluster and static-block leftovers' paths | `native/render/`, `coreCascades.ts` | C2 | S | M | 3 | findings filed as tickets |
 | **C25** | *New (CR-A18 and R51).* Whether wgpu's web backend can hand a core-made `GPUBuffer` to Babylon; the raw backend if not | `render-wgpu` | C3 | S | R | 2 | the answer in the build log before d3 |
-| **C26** | *New (the architect's W6).* The product isolation check: an exported game and the editor run with the core switched off and the core's files absent | harness | C11a | M | M | 1 | both run; sizes recorded |
+| **C26** | *New (the architect's W6).* The product isolation check: an exported game and the editor run with the core switched off and the core's files absent | harness | C11a | M | M | 1 | both run; sizes recorded; *(second pass, to match `architecture.md` §4's W6 and §11's (c) exit gate)* `crossOriginIsolated` read and recorded in the product's configuration (the export's server, its generated desktop app, the editor) |
 
-**c1's gate (C11a).** Picture rule as decided on every view; no row slower (renderer CPU p50; GPU p50 on GPU-bound
-rows, §10.4); `seams_last_frame` at most 1; `coreSeamMs` net of the core's encode no dearer than measured (0.53 ms p50,
-the proof's per-frame figure; CR-E4); the per-row CPU table of `architecture.md` §11.1 filled with c1's column measured.
-**c1: 91 days raw** (I 28, R 44, M 19) = 18.2 pw; **137.3 calibrated = 27.5 pw**. C6 moved to c2; C7b and C11b are c2's.
+**c1's gate (C11a)** (*second pass, R63, R64*). Picture rule as decided on every view; no row slower in
+`architecture.md` §11's words (renderer CPU p50; GPU p50 no higher than +0.1 ms on a row whose GPU p50 is within 1 ms
+of the page thread's busy time or above it; the median drawn scale no lower on a dynamic-resolution row; §10.4);
+`seams_last_frame` (hand-over pairs) at most 1; `coreSeamMs` less the host's own timing of its `execute_group` call no
+dearer than measured (0.53 ms p50, the proof's per-frame figure; CR-E4); on rows that are not GPU-bound, GPU time
+within the step's own allowance as `architecture.md` §11's (c) row has it (c1 no higher than the proof's cascade arm
+on the same row; c2 at most one hand-over, 0.3 ms est., above c1 plus no more than the passes it moves); the per-row CPU
+table of `architecture.md` §11.1 filled with c1's column measured.
+**c1: 91 days raw** (*second pass, R65:* I 31, R 41, M 19, with C9 moved to I) = 18.2 pw; 41 × 1.3 = 53.3, 31 × 2.5 =
+77.5, 19 × 1.75 = 33.25: **164.1 calibrated days = 32.8 pw** (band 29.7 to 39.0), est. (first pass: I 28, R 44, M 19;
+137.3 = 27.5 pw). C6 moved to c2; C7b and C11b are c2's.
 
 **c2: the first camera's geometry pass in the group.**
 
 | ID | Task | Files | Depends | Lvl | Class | Days | Acceptance |
 |---|---|---|---|---|---|---:|---|
-| C28 | *New; c2's first task (CR-A13).* Babylon's draws per pass on every sample and tier, the share of the geometry pass's draws whose materials have the `core_composes` bit, and a per-draw probe arm (the cost of one more draw in each pass) | harness | C11a | M | M | 3 | the table in the build log; c2 goes ahead on a row only where the held share makes it faster (OD-1) |
+| C28 | *New; c2's first task (CR-A13).* Babylon's draws per pass on every sample and tier, the share of the geometry pass's draws whose materials have the `core_composes` bit, and a per-draw probe arm (the cost of one more draw in each pass) | harness | C11a | M | M | 3 | the table in the build log; c2 goes ahead on a row only where the held share makes it faster (OD-1); *(second pass, R68)* this go or no-go is on c2's chain, before C7b |
 | C6 | Frame graph v0: passes declared from TS (`PassSpec`), executed in the core | `render-core/graph` | C3 | S | R | 5 | two passes run |
 | **C15** | *Moved from D3 (its geometry half).* The PBR surface template's geometry outputs: albedo, normal maps, metal and roughness to reflectivity, cutout, geometry flags, reactive, velocity | `render-shader`, `shaders/geometry.wgsl` | C5 | S | R | 6 | each output equals Babylon's for the material kinds held, under the picture rule |
 | **C16** | *Moved from D21 (its surface half).* Layout revision 8's material surface columns and their writers in `coreMeshRows.ts`; `core_composes` | `render-abi`, `coreMeshRows.ts` | C19 | S | I | 5 | layout tests; the bit matches C28's count |
-| C7b | *Revised:* the geometry pass in the core (pass row 7, `load_mask`, the view row's new fields), Babylon's geometry task skipping held batches and its clear, its after-task hooks kept | `render-core/passes/geometry.rs`, `geometryPasses.ts`, `coreDepthGroup.ts` | C15, C16, C17 | S | I | 7 | targets equal Babylon's for held batches; the cluster late pass and `viewDepthDrawn` hooks run on the finished depth |
-| **C29** | *New (CR-E2; review RR-E1).* Depth equality across renderers: the core's geometry-pass depth bit-equal to Babylon's for every held batch (§10.2 (iv)); written test-first, before C7b's last step | harness, `geometry.wgsl` | C15 | S | I | 4 | bit-equal; no clear-colour pixel in the colour pass. If it cannot be met, c2 stops and OD-3 (b) applies |
-| **C30** | *New (CR-E1; review RR-E2).* One visibility answer a frame: the core's lists for the geometry pass and the TypeScript lists for the colour pass hold the same instances, levels and crossfade values | `render-core/batch`, `batchOracle.test.ts` | C7b | S | R | 3 | §10.6's test |
-| C11b | *Split:* c2's gate run | harness | C7b, C29, C30 | M | M | 3 | c1's gates, plus the per-row CPU table's c2 column, and draws per pass reported |
+| C7b | *Revised:* the geometry pass in the core (pass row 7, `load_mask`, the view row's new fields), Babylon's geometry task skipping held batches and its clear, its after-task hooks kept | `render-core/passes/geometry.rs`, `geometryPasses.ts`, `coreDepthGroup.ts` | C15, C16, C17, C28 *(second pass)*; its last step waits for C29 | S | I | 7 | targets equal Babylon's for held batches; the cluster late pass and `viewDepthDrawn` hooks run on the finished depth |
+| **C29** | *New (CR-E2; review RR-E1; revised second pass, R60).* Depth across renderers (§10.2 (iv)): written test-first, beside C7b from c2's start and finished before C7b's last step; the ladder's rungs in order, the depth bias step included (+1 day, est.) | harness, `geometry.wgsl` | C15 | S | I | 5 | the ladder of §10.2 (iv): bit-equal; else never nearer shown over the test set; else a depth bias with a capture showing no visible gain in overdraw artefacts; else the failing object kind stays Babylon's; ADR 0743's magenta-clear check clean at whichever rung passes. **c2 stops only if plain static batches fail with the bias** |
+| **C30** | *New (CR-E1; review RR-E2; revised second pass, R61).* One visibility answer a frame: on every frame where the core draws the geometry pass for a row, Babylon's colour pass draws from the core's lists through the adapter, whatever that row's B19 default was | `render/babylon/coreFeeds.ts`, `coreBatchFeed.ts`, `meshBatches.ts` | C7b | S | I *(second pass, R65; was R: it meets Babylon's frame)* | 3 | §10.6's test asserts the source: on a frame where the two answers differ, the colour pass's instance buffers are the core's |
+| C11b | *Split:* c2's gate run | harness | C7b, C29, C30 | M | M | 3 | c1's gates, plus the per-row CPU table's c2 column, and draws per pass reported; *(second pass)* the mirrored-batch capture through both renderers (§10.6) |
 
-**c2: 36 days raw** (R 14, I 16, M 6) = 7.2 pw; **57.8 calibrated = 11.6 pw**.
+**c2: 37 days raw** (*second pass, R60, R65:* C29 +1 day for the bias step; C30 moved to I: R 11, I 20, M 6) = 7.4 pw;
+11 × 1.3 = 14.3, 20 × 2.5 = 50.0, 6 × 1.75 = 10.5: **74.8 calibrated days = 15.0 pw** (band 13.0 to 19.0), est. (first
+pass: 36 days, R 14, I 16, M 6; 57.8 = 11.6 pw). Night City Low's c2 figure in `architecture.md` §11.1 charges the
+adapter that C30 makes the colour pass use (14.5 ms, est.).
 
 ### 11.6 Stages (d) and (e): work packages (each at most 3 weeks), with the size they rest on
 
@@ -1350,14 +1471,18 @@ plugin halves come with it); **d3** G2, the lighting inputs; **d4** G3, colour, 
 split across steps is marked with primes (D11b′ in d1, D11c in d3, SSR in d4); weeks are raw person-weeks; the class
 is §11's. Packages moved into (c): D3's geometry half (1.2, C15), D21's surface half (1, C16), D7's local maps and
 cache (2, C7a and C17), D10's geometry pass (1, C7b). Moved in: E1 (UI is in G4) and the VSM page raster (1, from the
-first plan's C7a). Every step ends with a gate run (0.6 pw, M): the picture rule as decided, no row slower (CPU, and
-GPU on GPU-bound rows), at most one hand-over each way (after d4: none), the seam's CPU cost net of encode no dearer
-than measured, and the per-row CPU table's column for the step measured beside the expected one.
+first plan's C7a). Every step ends with a gate run (0.6 pw, M): the picture rule as decided, no row slower in
+`architecture.md` §11's words (*second pass, R64:* renderer CPU p50; GPU p50 no higher than +0.1 ms on a row whose GPU
+p50 is within 1 ms of the page thread's busy time or above it; the median drawn scale no lower on a dynamic-resolution
+row), at most one hand-over each way by `seams_last_frame`'s count of pairs (after d4: none), the seam's CPU cost less
+the host's own timing of the core's calls no dearer than measured, the worker's test-frame job green with its pacing
+check (W10, from c2), and the per-row CPU table's column for the step measured beside the expected one.
 
 | Step | ID | Package | Class | Weeks |
 |---|---|---|---|---:|
 | d1 | D1 | Frame graph complete (36 pass kinds, resource pool, history textures) | R | 3 |
-| d1 | **D23** | *New.* The seam inverted: the core runs its graph to Babylon's slot, Babylon draws into core-made textures, the core resumes for G4 and presents; every camera's chain ends in G4 (review RR-E3) | I | 2.5 |
+| d1 | **D30** | *New (second pass, R67).* At d1's start: how often a cached layer or face with Babylon still casters is redrawn on the samples (from c1's and c2's `group_passes_left_last_frame` and the cache's redraw count); if those fallback frames are frequent enough to show in the CPU table, the d1-before-d2 order is reopened with that number | M | 0.2 |
+| d1 | **D23** | *New.* The seam inverted: the core runs its graph to Babylon's slot, Babylon draws into core-made textures, the core resumes for G4 and presents; every camera's chain ends in G4 (review RR-E3); `seams_last_frame` counts the slot as one pair (R63). *(Second pass, R67: 2.5 → 2.8.)* Its tests cover a redraw frame between d1 and d2: a cached layer with Babylon still casters is Babylon's whole on that frame through its own cache path (§10.6) | I | 2.8 |
 | d1 | D10′ | TAA and upscaler (the geometry pass went to c2) | I | 2 |
 | d1 | D11a | Post chain A | R | 2 |
 | d1 | D11b′ | DoF, motion blur | R | 1.5 |
@@ -1404,37 +1529,51 @@ than measured, and the per-row CPU table's column for the step measured beside t
 | d4 | **D29** | *New.* The colour group's cut-over: Babylon's colour pass gone, the last hand-over removed | I | 2 |
 | d4 | | gate | M | 0.6 |
 
-| Step | Raw pw (R / I / M) | Calibrated pw |
-|---|---|---:|
-| d1 | 14.6 (9.5 / 4.5 / 0.6) | 21.3 |
-| d2 | 23.4 (14.3 / 8.5 / 0.6) | 35.1 |
-| d3 | 9.6 (5.5 / 3.5 / 0.6) | 14.5 |
-| d4 | 24.6 (22 / 2 / 0.6) | 31.3 |
-| **(d)** | **72.2** (62.5 − 5.2 moved to (c) + 4 moved in + 10.9 new) | **102.2** |
+*(Revised 2026-12, ADR 0831; second pass, R65, R67.)* Calibrated = R × 1.3 + I × 2.5 + M × 1.75; the band takes I at
+2.0 and 3.5; every calibrated figure is an estimate. The first pass's figures (R 1.2, I 2.0, M 1.5) are kept beside.
+
+| Step | Raw pw (R / I / M) | Arithmetic | Calibrated pw (band) | First pass: raw, calibrated |
+|---|---|---|---:|---|
+| d1 | 15.1 (9.5 / 4.8 / 0.8) | 12.35 + 12.0 + 1.4 | **25.8** (23.4 to 30.6) | 14.6, 21.3 |
+| d2 | 23.4 (14.3 / 8.5 / 0.6) | 18.59 + 21.25 + 1.05 | **40.9** (36.6 to 49.4) | 23.4, 35.1 |
+| d3 | 9.6 (5.5 / 3.5 / 0.6) | 7.15 + 8.75 + 1.05 | **17.0** (15.2 to 20.5) | 9.6, 14.5 |
+| d4 | 24.6 (22 / 2 / 0.6) | 28.6 + 5.0 + 1.05 | **34.7** (33.7 to 36.7) | 24.6, 31.3 |
+| **(d)** | **72.7** (51.3 / 18.8 / 2.6): 62.5 − 5.2 moved to (c) + 4 moved in + 10.9 new + 0.5 second pass (D23 +0.3, D30 0.2) | 66.69 + 47.0 + 4.55 | **118.2** (108.8 to 137.0) | 72.2, 102.2 |
 
 **Stage (w): the worker build** (new as a stage; ADR 0831 items 3 and 5; the architect's W1 to W9; days raw):
 
 | ID | Task | Depends | Class | Days | Acceptance |
 |---|---|---|---|---:|---|
-| W1 | Worker host: the core module in a worker, `OffscreenCanvas` with WebGPU, present | (b), C1 | I | 5 | an exported game presents from the worker |
+| W1 | Worker host: the core module in a worker, `OffscreenCanvas` with WebGPU, present | (b), C1, C6 *(second pass, R66: frame graph v0, so the earliest start is c2)* | I | 5 | *(second pass, R66)* a core-only test frame in an exported build presents from the worker (the proof's stamp method), not a game; the worker's device asks for the adapter's features and limits as `sharedDevice.ts` `deviceDescriptor` does (CR-E6) |
 | W2 | The page side wired: TypeScript writers into the page-side store (B18), packets each frame, live queries and editor picking over it | d4, B17, B18 | I | 4 | queries answer the same frame; §10.7 |
-| W3 | Host textures and UI canvases to the worker as `ImageBitmap` | W1 | R | 3 | UI and video textures equal the page build's captures |
-| W4′ | Pacing policy: `max_frames_in_flight`, `FrameDone`, merge on a late frame | W1, B17 | R | 5 | the pacing gate on the synthetic load |
+| W3 | Host textures and UI canvases to the worker as `ImageBitmap` | W1, E1 *(second pass, R66: the game UI off Babylon's GUI, step d1)* | R | 3 | UI and video textures equal the page build's captures |
+| W4′ | Pacing policy: `max_frames_in_flight`, `FrameDone`, merge on a late frame | W1, B17 | R | 5 | the pacing gate on the synthetic load, on the test frame from c2 (§10.7's early pacing check); met again on the game at W7′ |
 | W5′ | Worker restart and device loss in the worker | W1 | I | 3 | §10.7's failure cases |
 | W6′ | T2 test matrix (web, Tauri; Android when OD-7 says) | W2 | M | 3 | matrix recorded |
 | W7′ | Stage gate (CR-A25) | W6′ | M | 3 | §10.7's gate |
 | W8′ | Export pipeline and player loader choose the worker build | W1 | R | 2 | `npm run export` produces both; the loader falls back to the page build |
 | W9′ | Input, resize, visibility forwarding | W1 | I | 3 | pointer, keyboard, resize behave as the page build |
+| **W10** | *New (second pass, R66).* The test-frame job: the worker machinery (W1, W4′, W5′, W8′, W9′) run on the core-only test frame in an exported build by a CI job, set up once (1 day) and kept passing inside each d step's gate while (d) changes the core's frame (0.5 day a step, d1 to d4) | W1 | M | 3 | the job green at every d step's gate, the early pacing check included (§10.7) |
 
-**(w): 31 days raw = 6.2 pw** (I 15, R 10, M 6); **51 calibrated = 10.2 pw**. The first plan's option (28 days, §11.8)
-moves partly into (b): packets (B17) and the page-side module (B16, B18). T1 and its headers are out unless OD-5 says
-T1 (+4 days raw, R). **Order (CR-E8, review RR-E6):** W1, W3, W4′, W5′, W8′ and W9′ need only a frame the core draws
-alone, which a test frame (one pass, the UI) gives from c1 on; they are built beside (d). Only W2, W6′ and W7′ wait for
-d4, when a game's whole frame is the core's: 17 days calibrated (3.4 weeks) after d4, not 51 (10.2 weeks), so the
-worker and its pacing ship about 6.8 weeks earlier (the dependency chain barely moves, because (e) runs beside (w)).
+**(w): 34 days raw = 6.8 pw** (*second pass, R65, R66:* I 15, R 10, M 9 with W10): 10 × 1.3 = 13.0, 15 × 2.5 = 37.5,
+9 × 1.75 = 15.75: **66.3 calibrated days = 13.3 pw** (band 11.8 to 16.3), est. (first pass: 31 days, I 15, R 10, M 6;
+51 = 10.2 pw). The first plan's option (28 days, §11.8) moves partly into (b): packets (B17) and the page-side module
+(B16, B18). T1 and its headers are out unless OD-5 says T1 (+4 days raw, R). **Order (CR-E8, review RR-E6; revised
+second pass, R66):** W1 needs C6 (frame graph v0) as well as (b) and C1, so the machinery is built **from c2**, not c1,
+on a core-only test frame; W4′, W5′, W8′ and W9′ follow W1 there; W3 waits for E1 (d1), because before d1 the game UI
+is Babylon's GUI; W10 keeps all of it passing through (d). Only W2, W6′ and W7′ wait for d4, when a game's whole frame
+is the core's. **The gain from building beside (d) is 1.6 to 6.8 weeks, by staffing** (R66, on the first pass's
+factors): 6.8 weeks if one person would otherwise build (w) serially after d4 (10.2 weeks against 3.4), 1.6 if people
+are free after d4 to build W3 to W9′ beside one another (about 5 weeks against 3.4). *Recomputed at R65's factors*
+(est.): after d4 the remaining W2 → W6′ → W7′ take 10 + 5.25 + 5.25 = 20.5 calibrated days, **4.1 weeks**; all of
+(w) built after d4 by one person 13.3 weeks less W10's 0.6 (not needed then), 12.7, a gain of about 8.6; with people
+free, W1 (12.5 days) → the parallel W3 to W9′ (at most 7.5) → W6′ → W7′ (5.25 each), W2 beside, about 30.5 days, 6.1
+weeks, a gain of about 2.0. So **2.0 to 8.6 weeks at the new factors** (est.), against W10's cost of 3 raw days. The
+dependency chain does not move, because (e) runs beside (w)'s last part.
 
 **Stage (e), less E1** (moved to d1): E2 editor 3 (R), E3 previews 2 (R), E4a and E4b tests 5 (R), E5 cut-over 2 (I),
-E6 audio 1 (R): **13 pw raw, 17.2 calibrated**.
+E6 audio 1 (R): **13 pw raw** (R 11, I 2); *(second pass, R65)* 11 × 1.3 = 14.3, 2 × 2.5 = 5.0: **19.3 calibrated**
+(band 18.3 to 21.3), est. (first pass: 17.2).
 
 ### 11.7 Totals, critical path, reserve, comparison
 
@@ -1463,48 +1602,71 @@ At 128.1 to 149 person-weeks that is about 2.7 to 3.1 people for 11 months. One 
 The table above is the first plan's. **A note on its sum:** the coordinator's brief and some summaries give 127.9 pw;
 the table's own rows add to 128.1 (9.4 + 10.6 + 15.4 + 14.2 + 62.5 + 16.0), which is the figure used here.
 
-| Part | First plan, pw | Now, raw pw | Now, calibrated pw (est.) | What changed |
-|---|---:|---:|---:|---|
-| Proof stage | 9.4 | done | done (about 17.4 actual, est., §11.2) | built |
-| (a) plugin interface | 10.6 | 10.6 | 12.7 | nothing |
-| (b) flat scene and extraction | 15.4 | 17.0 | 23.2 | B17 to B22 new; B6a, B7 smaller (§11.4) |
-| (c) c1 depth group's shadow passes | 14.2 (whole (c)) | 18.2 | 27.5 | the group call, cache, local maps, the proof's open items, measurements (§11.5) |
-| (c) c2 geometry pass | | 7.2 | 11.6 | moved forward from (d) (OD-3 (a)), C28 to C30 |
-| (d) d1 to d4 | 62.5 | 72.2 | 102.2 | groups: 5.2 moved to (c), E1 and VSM raster in, 10.9 new (§11.6.1) |
-| (w) worker build | option 5.6, pacing 1.5 to 2 | 6.2 | 10.2 | in scope (ADR 0831); part in (b) |
-| (e) less E1 | 16.0 | 13.0 | 17.2 | E1 to d1 |
-| **Remaining** | **118.7** (128.1 less the proof) | **144.4** | **204.5** (band 187 to 240) | |
-| Reserve, named (below) | 21 | | 28 | |
-| **Remaining with reserve** | **about 140** | | **about 232** | |
+*(Revised 2026-12, ADR 0831; second pass, R65.)* Every calibrated figure below is an estimate on estimates: R × 1.3,
+I × 2.5 (band 2.0 to 3.5), M × 1.75, over the raw days, which are kept so that a reader can apply other factors. The
+first pass's figures (R 1.2, I 2.0 with 1.5 to 3, M 1.5) stand beside them.
 
-On the first plan's basis (the proof's 9.4 as planned), the whole is **153.8 pw raw against 128.1**, or against about
-136 with the worker and pacing that ADR 0828 put in scope. The overall calibration factor on what remains is **1.42**
-(204.5 / 144.4), from the classes of §11: R 1.2 (measured, PM1), I 2.0 (band 1.5 to 3, from P5's and P7b's chains,
-est.), M 1.5 (est.). The band of 187 to 240 is the I factor at 1.5 and at 3 over the 35.3 raw pw of class I; every
-calibrated number here is an estimate and is labelled so.
+| Part | First plan, pw | Raw pw now (R / I / M) | Arithmetic (pw) | Calibrated pw now (band) | First pass: raw, calibrated | What changed |
+|---|---:|---|---|---:|---|---|
+| Proof stage | 9.4 | done | | done (about 17.8 actual, est., §11.2) | done, 17.4 | built |
+| (a) plugin interface | 10.6 | 10.6 (10.6 / 0 / 0) | 13.78 | **13.8** | 10.6, 12.7 | nothing; factor |
+| (b) flat scene and extraction | 15.4 | 17.0 (14.2 / 1.6 / 1.2) | 18.46 + 4.0 + 2.1 | **24.6** (23.8 to 26.2) | 17.0, 23.2 | B17 to B22 new; B6a, B7 smaller (§11.4); classes of B8, B10, B20 |
+| (c) c1 depth group's shadow passes | 14.2 (whole (c)) | 18.2 (8.2 / 6.2 / 3.8) | 10.66 + 15.5 + 6.65 | **32.8** (29.7 to 39.0) | 18.2, 27.5 | the group call, cache, local maps, the proof's open items, measurements (§11.5); C9 to I |
+| (c) c2 geometry pass | | 7.4 (2.2 / 4.0 / 1.2) | 2.86 + 10.0 + 2.1 | **15.0** (13.0 to 19.0) | 7.2, 11.6 | moved forward from (d) (OD-3 (a)), C28 to C30; C29's bias day; C30 to I |
+| (d) d1 to d4 | 62.5 | 72.7 (51.3 / 18.8 / 2.6) | 66.69 + 47.0 + 4.55 | **118.2** (108.8 to 137.0) | 72.2, 102.2 | groups: 5.2 moved to (c), E1 and VSM raster in, 10.9 new (§11.6.1); D23 +0.3, D30 0.2 |
+| (w) worker build | option 5.6, pacing 1.5 to 2 | 6.8 (2.0 / 3.0 / 1.8) | 2.6 + 7.5 + 3.15 | **13.3** (11.8 to 16.3) | 6.2, 10.2 | in scope (ADR 0831); part in (b); W10 |
+| (e) less E1 | 16.0 | 13.0 (11.0 / 2.0 / 0) | 14.3 + 5.0 | **19.3** (18.3 to 21.3) | 13.0, 17.2 | E1 to d1 |
+| **Remaining** | **118.7** (128.1 less the proof) | **145.7** (99.5 / 35.6 / 10.6) | 129.35 + 89.0 + 18.55 | **236.9** (219.1 to 272.5) | **144.4, 204.5** (187 to 240) | |
+| Reserve, named (below) | 21 | | | 28 | 28 | |
+| **Remaining with reserve** | **about 140** | | | **about 265** | about 232 | |
 
-**Reserve, named (28 pw, about 14 % of the calibrated remainder):** wgpu fork fails, raw backend (4); PBR slot port
+How the bands are formed: the R and M parts are the same at both ends; the I part is taken at 2.0 and at 3.5. Over the
+whole remainder: 129.35 + 35.6 × 2.0 + 18.55 = 219.1 and 129.35 + 35.6 × 3.5 + 18.55 = 272.5. Raw, the second pass adds
+1.3 pw (C29 +0.2, D23 +0.3, D30 +0.2, W10 +0.6). On the first plan's basis (the proof's 9.4 as planned), the whole is
+**155.1 pw raw against 128.1**, or against about 136 with the worker and pacing that ADR 0828 put in scope. The overall
+calibration factor on what remains is **1.63** (236.9 / 145.7; first pass 1.42).
+
+**Reserve, named (28 pw, about 12 % of the calibrated remainder):** wgpu fork fails, raw backend (4); PBR slot port
 overruns beyond the R factor (3, was 5, the factor now carries part of it); dual maintenance of ADR 0821's gaps in both
 renderers (5); wgpu rebases, Tint and naga differences (3); Android WebGPU findings (2); kernel declarations at the top
-of D8's range (2); **new:** depth equality across renderers fails at C29 or per kind in d2, and the geometry pass waits
-for the colour pass (3); the hand-over's GPU cost grows with the group (C23 finds no remedy) and rows ship off (2);
-WebGPU on `OffscreenCanvas` behaves differently under WebView2 (2); the core as host with Babylon as guest in d1 needs
-more of the patch than D23 holds (2).
+of D8's range (2); **new:** *(second pass, R60)* depth across renderers reaches the ladder's lower rungs at C29 or per
+kind in d2: kinds left to Babylon lower c2's held share, or, at worst, plain static batches fail with the bias and the
+geometry pass waits for the colour pass (3); the hand-over's GPU cost grows with the group (C23 finds no remedy) and
+rows ship off (2); WebGPU on `OffscreenCanvas` behaves differently under WebView2 (2); the core as host with Babylon as
+guest in d1 needs more of the patch than D23 holds (2).
 
-**Critical path, the pure dependency chain** (calibrated weeks, people enough that nothing waits for a person; est.):
-(b) B2 → B6a → B6b → B7 → B14, **6.0** (C1, C2, C3, C4a and C5 run beside it; they need P7a, not (b)); c1 after B7:
-C17 and C7a beside each other → C20 → C22 → C11a, **5.1**; c2: C7b → C29 → C11b, **5.3** (C6, C15, C16, C28 beside);
-d1: D23 → gate, **5.9** (D1, D11a, E1 built beside from c2 on); d2: the I packages D14, D17a, D24 beside each other →
-gate, **5.0** (D2, D5a, D6 beside from c1's composer on); d3: D25 → D28 → gate, **4.9**; d4: D29 → gate, **4.9** (the
-colour packages ported beside, on the core's own test frames); then (e) E4 → E5, **10.0**, with (w)'s last part (W2 →
-W6′ → W7′, 3.4) beside it. **Sum about 47 weeks, plus about 2 weeks of owner decisions between steps: about 49 weeks**
-(the first plan: 48). The chain hardly moves because the groups add steps but take (d)'s serial composer and PBR chain
-off it; it holds only if (d)'s R packages are built beside the chain, which takes about five people during (d).
+**Critical path, the pure dependency chain** (*revised second pass, R65, R60, R68:* calibrated weeks at R 1.3, I 2.5,
+M 1.75, people enough that nothing waits for a person; est.; each link shows raw days × factor):
+- (b) B2 → B6a → B6b → B7 → B14: (5 + 3 + 5) × 1.3 + 5 × 2.5 + 3 × 1.75 = 16.9 + 12.5 + 5.25 = 34.65 days, **6.9**
+  (C1, C2, C3, C4a and C5 run beside it; they need P7a and B20, not B7).
+- c1 after B7: C17 and C7a beside each other → C20 → C22 → C11a: 6 × 2.5 + 3 × 2.5 + 2 × 1.75 + 3 × 1.75 = 15 + 7.5 +
+  3.5 + 5.25 = 31.25 days, **6.3**.
+- c2: **C28 → C7b → C30 → C11b**, with **C29 beside C7b from c2's start and finished before C7b's last step** (R60):
+  3 × 1.75 + 7 × 2.5 + 3 × 2.5 + 3 × 1.75 = 5.25 + 17.5 + 7.5 + 5.25 = 35.5 days, **7.1**. C29 takes 5 × 2.5 = 12.5 days
+  against C7b's 17.5, so it ends before C7b's last step at the central factor and also at 3.5 (17.5 against 24.5); C28,
+  the per-row go or no-go, now heads the chain (R68); C30 follows C7b because its test asserts the colour pass's source
+  on frames where the geometry pass is on (C6, C15, C16 beside, from c1).
+- d1: D30 → D23 → gate: 0.2 × 1.75 + 2.8 × 2.5 + 0.6 × 1.75 = 0.35 + 7.0 + 1.05, **8.4** (D1, D11a, E1 built beside from
+  c2 on).
+- d2: the I packages D14, D17a, D24 beside each other → gate: 2 × 2.5 + 1.05, **6.05** (D2, D5a, D6 beside from c1's
+  composer on).
+- d3: D25 → D28 → gate: 2.5 + 2.5 + 1.05, **6.05**.
+- d4: D29 → gate: 5.0 + 1.05, **6.05** (the colour packages ported beside, on the core's own test frames).
+- (e) E4 → E5: 5 × 1.3 + 2 × 2.5 = 6.5 + 5.0, **11.5**, with (w)'s last part (W2 → W6′ → W7′: 4 × 2.5 + 3 × 1.75 +
+  3 × 1.75 = 20.5 days, 4.1 weeks) beside it.
 
-**The staffing chain.** 204.5 calibrated pw over three people is about **68 weeks**, work-bound, not chain-bound; four
-people about 52 to 55 weeks; five reach the dependency chain. With the reserve, three people take about 77 weeks.
-Person-weeks here measure work; the proof was built in two calendar days with agents (the build log's dates), and no
-calendar factor for agents is derived from that.
+**Sum 6.9 + 6.3 + 7.1 + 8.4 + 6.05 + 6.05 + 6.05 + 11.5 = about 58.3 weeks, plus about 2 weeks of owner decisions
+between steps: about 60 weeks** (est.; band with I at 2.0 and 3.5: about 50.5 and 73.9 weeks before the decisions; the
+first pass: 47.1, about 49; the first plan: 48). The chain is 38 raw days of R, 78 of I and 27 of M, so it is
+dominated by I links and lengthens most with that factor. It holds only if (d)'s R packages are built beside it, which
+takes four to five people during (d).
+
+**The staffing chain** (second pass, est.). 236.9 calibrated pw over three people is about **79 weeks**, work-bound, not
+chain-bound (first pass: 68); with the reserve (264.9), about **88 weeks** (first pass: 77). Four people: about 59
+weeks, 66 with the reserve, which is about the dependency chain's 60: four people reach the chain. Five people are held
+by the chain at about 60 weeks (47 work-bound). Person-weeks here measure work; the proof was built in two calendar days
+with agents (the build log's dates), and no calendar factor for agents is derived from that. **Which total the plan is
+held to is the owner's (M11)**; this section says only what the design's estimate is (R65).
 
 ### 11.8 Options, priced separately (not in the total; the owner's answers are in ADR 0828)
 
@@ -1519,11 +1681,12 @@ calendar factor for agents is derived from that.
 *(Revised 2026-12, ADR 0831.)* The worker build and frame pacing are no longer options: they are stage (w) (§11.6.1)
 and part of (b) (B16 to B18). Options left, with the owner's open decisions that carry a cost
 ([contracts-revision-architect.md](contracts-revision-architect.md) OD-n; my costs in
-[contracts-revision-engineer.md](contracts-revision-engineer.md)): T1 shared memory beside T2 (OD-5, +4 days raw,
-R: 0.96 pw calibrated); interim pacing in the page build before (w) (OD-4, 2 to 3 pw, outcome uncertain); a core-only
-frame per World before d4 (OD-8, about 2 to 3 pw, est.); the geometry pass left to (d) (OD-3 (b): c2's 11.6 calibrated
-pw move to d2, which then grows by the same amount less C28's measurement); the deferred base pass, the ECS option and
-the native host as above.
+[contracts-revision-engineer.md](contracts-revision-engineer.md); *second pass:* the merged list is M1 to M12 of
+[review-revision-architect.md](review-revision-architect.md)): T1 shared memory beside T2 (M5 (b), +4 days raw, R:
+1.04 pw calibrated at R65's factor, est.; first pass 0.96); interim pacing in the page build before (w) (M4 (b), 2 to 3
+pw, outcome uncertain); a core-only frame per World before d4 (M8 (b), about 2 to 3 pw, est.); the geometry pass left to
+(d) (M3 (b): c2's 15.0 calibrated pw, est., first pass 11.6, move to d2, which then grows by the same amount less C28's
+measurement, 1.05 pw); the deferred base pass, the ECS option and the native host as above.
 
 ### 11.9 Option: the ECS's transform arrays live in the core's memory (priced for the owner; ADR 0545's original plan; touches ECS storage, ADR 0012)
 **Where the transforms live today** (`src/engine/core/World.ts`): `tPos` `Float64Array` (3 a node, since ADR 0786), `tRot` `Float32Array` (4), `tScl` `Float32Array` (3), `tWorld` `Float64Array` (16, composed on demand), a private `tWorld32` `Float32Array` (16, written when a world
@@ -1571,15 +1734,45 @@ The architect estimated +3 to +5 pw net; mine is +7.7, because (b) is wider than
 | (d) | 62.5 | 72.2 | 5.2 moved into (c); E1 (3) and the VSM raster (1) moved in; new: the inverted seam (D23), static blocks and the rest in the core's depth passes (D24), buffer hand-over (D25), the slot boundary (D28), the colour cut-over (D29), four gate runs (2.4) |
 | (w) | option 5.6 + pacing 1.5 to 2 | 6.2 | in scope (ADR 0831); packets and the page-side module moved to (b); T1 left to OD-5; restart, input forwarding, export and the pacing gate added |
 | (e) | 16.0 | 13.0 | E1 to d1 |
-| Remaining | 118.7 | 144.4 raw, **204.5 calibrated** | +25.7 raw from the groups and the worker; the calibration (×1.42 overall, est.) from the proof's actuals |
+| Remaining | 118.7 | 144.4 raw, **204.5 calibrated** (first pass; the second pass's figures are below) | +25.7 raw from the groups and the worker; the calibration (×1.42 overall, est.) from the proof's actuals |
 | Reserve | 21 | 28 | four named risks of the groups and the worker added; the PBR overrun partly carried by the R factor |
+
+**The second pass (2026-12-24, rulings R60 to R68): what changed and why.** Old and new side by side; every calibrated
+figure is an estimate.
+
+| Figure | Old plan (ADR 0828) | First pass (2026-12) | Second pass (now) | Why the second pass differs from the first |
+|---|---:|---:|---:|---|
+| Remaining, raw pw | 118.7 (of 128.1) | 144.4 | **145.7** | +1.3: C29's depth-bias day (R60), D23's redraw-frame tests and D30's measurement at d1's start (R67), W10, the test-frame job that keeps the worker's machinery passing through (d) (R66) |
+| Factors | none (raw) | R 1.2 ("measured"), I 2.0 (1.5 to 3), M 1.5 | **R 1.3, I 2.5 (2.0 to 3.5), M 1.75** | R65: the build log labels its human-day figures estimates, and my own per-chain figures give R 1.3, I 3.6, M 1.75; the first pass's I band (1.5 to 3) held neither of the proof's readings (3.4, 3.75); R65's 2.0 to 3.5 holds the first |
+| Class changes | | | B8, B10 to R; B20, C9, C30 to I | R65 (RR-A6): net about zero raw days moved (9 days I→R, 8 R→I) |
+| Remaining, calibrated pw | (118.7) | 204.5 (187 to 240) | **236.9 (219.1 to 272.5)** | +29.7 from the factors on the first pass's raw days (234.3 at R65's factors over the first pass's 144.4 raw pw with the class changes: 99.5 × 1.3 + 35.1 × 2.5 + 9.8 × 1.75), +2.6 from the added rows (C29 0.5, D23 0.75, D30 0.35, W10 1.05) |
+| Reserve, named pw | 21 | 28 | **28** | unchanged; one line reworded to the depth ladder (R60) |
+| With reserve | about 140 | about 232 | **about 265** | |
+| Overall factor | | 1.42 | **1.63** | |
+| Proof, actual (est.) | 9.4 planned | 87 days, 17.4 pw | **89 days, 17.8 pw** | R65: the parts add to 89 |
+| Dependency chain, weeks | about 48 | 47.1 + 2 = about 49 | **58.3 + 2 = about 60** (50.5 to 73.9 before decisions) | the I links at 2.5 (B7, C17/C7a, C20, C7b, C30, D23, D14/D17a/D24, D25, D28, D29, E5), C28 at the head of c2 (R68), C30 on the chain after C7b now that it is I and asserts the source (R61), D30 at d1's start (R67); C29 beside C7b, before its last step (R60) |
+| Three people, weeks | 2.7 to 3.1 people for 11 months | 68 (77 with reserve) | **79 (88 with reserve)** | the factors |
+| Four people, weeks | | 52 to 55 | **about 59 (66)** | four now reach the chain |
+| Worker's gain from building beside (d) | | 6.8 weeks | **1.6 to 6.8 by staffing** (R66; 2.0 to 8.6 at R65's factors, est.) | built from c2, not c1 (W1 needs C6); W3 after E1; the gain depends on who is free after d4 |
+| Ships after d4 | | 3.4 weeks | **4.1 weeks** | W2 → W6′ → W7′ at R65's factors |
+| c2's Night City Low figure (`architecture.md` §11.1) | 16.1 (as designed) | 14.1 | **14.5** (est.) | R61: the colour pass reads the core's lists from c2, so Low pays the adapter |
+
+Beside the numbers, the second pass changed what the ABI says (§4.5 revision 7: `execute_group(group)`, `done` per
+chain and decided before encoding, two diagnostics words not four, `seams_last_frame` as hand-over pairs; R62, R63), what
+the tests assert (§10.6: the colour pass's source, not agreement; an encode-time partial and a lost device; the depth
+ladder's rungs; a mirrored batch; a redraw frame between d1 and d2; §10.7: the early pacing check), and how every gate
+words "no row slower" (§10.4: GPU time against the page thread's busy time with a 1 ms margin, and the drawn scale on
+dynamic-resolution rows; R64).
 
 Why the raw figure grows: a hand-over each way per group, rather than per pass, is cheaper to run (one seam measured
 0.26 to 0.53 ms of CPU, `proof.md` §3) but dearer to build, because each group boundary needs Babylon's tasks split,
 cleared and re-ordered around it (C17, C20, D23, D28, D29), and each group must pass the gates before the next starts.
 Why the calibrated figure grows more: the proof shows that the tasks where the core meets Babylon's frame are the ones
-that overran, and the groups plan is made largely of them (35.3 raw pw of class I). The dependency chain stays near the
-first plan's (about 49 weeks against 48); the staffing chain at three people grows to about 68 weeks.
+that overran, and the groups plan is made largely of them (35.3 raw pw of class I in the first pass, 35.6 now). In the
+first pass the dependency chain stayed near the first plan's (about 49 weeks against 48) and three people took about
+68 weeks. *(Second pass, R65:)* at the architect's factors, which the design now takes as its central estimate, the
+chain is about 60 weeks and three people take about 79 (the table above); the chain grows because most of its links
+are I work, which the proof says is where estimates overrun.
 
 ## 12. Resolutions
 
@@ -1685,3 +1878,16 @@ Status: **taken**, **taken with changes**, or **rejected** (with the reason). No
 | E19 dynamic resolution | taken | §3.5 (`FrameDone` GPU time, a frame late in the worker build) |
 | E21 shader pack | taken | §6.1, §6.6 |
 | "What my document must add" (simd128, scalar-against-SIMD arm, cascades with before/after, stage cost columns, A3, A26, queries, the two Babylon checks) | taken | §7.2, §11.2, §11 intro (cites the architecture's table), §5.1, §3.3, §5.5 |
+
+### 12.5 Rulings R60 to R68 (revised 2026-12, ADR 0831; second pass)
+| Ruling | Status | Applied in |
+|---|---|---|
+| R60 the depth ladder | taken | §10.2 (iv) (the five rungs), §10.6 (the bias case), C29 (acceptance, +1 day, beside C7b and before its last step), C7b (depends), §11.7.1 (chain, reserve line) |
+| R61 one visibility answer by source | taken | C30 (the colour pass reads the core's lists on core-geometry frames; class I), §10.6 (the source asserted), B7 and B19 (the per-row default until c2 where c2 ships on) |
+| R62 `done` and `STATUS_PARTIAL` at encode time, per chain | taken | §4.5 revision 7 (what `done` reports and cannot; `group_failures_total` to the host as `groupFailures`), §5.2, C2, C22, §10.6 (render-null partial case; a lost device through `GPUDevice.destroy()`) |
+| R63 the host times the seam; hand-over pairs | taken | §4.5 revision 7 (`seam_encode_us_last_frame` removed; `execute_group(group)`; `seams_last_frame` pairs), §5.1, §5.2, §5.5, §10.4, §10.6, C2, C11a, D23; contracts CR-E3 and CR-E4 by dated notes |
+| R64 the GPU gate | taken | §10.4 in `architecture.md` §11's words; B14, B19, C11a, §11.6.1's gate runs |
+| R65 the calibration | taken | §11 (factors, basis, 89 days, classes), §11.2, §11.3 to §11.7.1 (raw and calibrated by class, bands, arithmetic), the chain, the staffing lines, §11.8, §11.10.1 |
+| R66 stage (w) | taken | W1 (C6, c2, core-only test frame, CR-E6), W3 (E1), W4′ and §10.7 (the early pacing check), new W10 (the test-frame job), §11.6.1's order paragraph (1.6 to 6.8 weeks by staffing), B22 unchanged in (b) |
+| R67 Babylon's cache path between d1 and d2 | taken | C17 (kept as the fallback through d2), D23 (+0.3 pw, the redraw-frame tests), new D30 (the measurement at d1's start), §10.6 |
+| R68 the rest | taken | RR-A11 (C28 heads c2's chain), RR-A12 (C29's bias, C17's fallback, CR-E6 in C1 and W1, the host's failure count in C2; no winding task: `fda2cab40`), RR-A14 (§10.6's mirrored batch, bias and redraw cases; §10.7's W4′) |
