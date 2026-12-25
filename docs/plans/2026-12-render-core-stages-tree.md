@@ -26,11 +26,19 @@ Files two tasks of one wave would touch, or that a later task rewrites, and what
 
 | Found | Tasks | Fix |
 |---|---|---|
-| `render-abi/src/tables.rs`, one file for every layout | B1, B17, B20 (later C19, C16) | Seam T1: B1 declares revision 6 whole in wave 1; later revisions go through the coordinator |
+| `render-abi/src/tables.rs`, one file for every layout | B1, B17, B20, C2 (later C16) | Seam T1: B1 declares revision 6 whole in wave 1. Seam T10: the coordinator declares revision 7 before C2. C19 is its tests |
+| `render-core/src/results.rs` | B1, B17 (its counters) | waves 1 and 2 |
+| The stage outputs in `FrameContext` that B6a reads | B4, B5, B6a, all wave 2 | Seam T3 declares `LodOut` and `OcclusionOut` first |
+| `coreMeshRows.ts`, the proof's drawable writer | B2, B3, B7 (B12 by its subject) | Seam T5: one writer a wave; B12 writes through the call B2 leaves |
+| `coreViewRows.ts` | B16 | its own |
+| `render-device/src/lib.rs` (the trait) | C2, C3 | C2's in wave 4; C3's change after C2 merges |
+| `render-wgpu/**` | B20, C4a, C25 | waves 2 and 5; C25 reads only |
+| The loss path in `core/gpu/**` | C2, C8, C13 | C8 and C13 moved to wave 5 |
 | `render-core/src/lib.rs`, `frame.rs`, `render-wasm/src/lib.rs`: every new module adds a line | B4, B5, B9, B17, B8, C3, C4a | Seam T3: the coordinator lands the lines and stub modules between waves |
 | `render-plan/src/lib.rs` holds `query` inline | B16, B10, B18 | Seam T3 moves it to `query.rs`; B16 owns `views.rs`; B18 follows both |
-| `CoreHost.ts` | B2, B8, B10, B11, B12, B15, B16, B20 | Seam T4: signatures first, one new file a task |
+| `CoreHost.ts` (it holds the handle pools and the results reader today) | B2, B8, B10, B11, B12, B15, B16, B20, C2, C8 | Seam T4: the coordinator moves the pools and the reader to their files, then signatures first, one new file a task; refreshed before wave 4 |
 | `meshes.ts` | A2, B2, B3, B7 (and B8, B12 by the source's file lists) | Seam T5: one writer a wave; B2 leaves the calls B8 and B12 fill from their own files |
+| A2's hook signatures, implemented or called in `meshBatches.ts`, `BabylonRenderer.ts`, `lighting.ts` and about ten implementers | A2 alone in wave 2 | two named hunks and a list A2's lead writes first |
 | `featureHost.ts` | A1, A3 | sequential by dependency (waves 1 and 2) |
 | `feature.ts` | A1, A2 | sequential (waves 1 and 2) |
 | `plugins/animation/**` | A5 (`features/sprites2d`), A8 (`features/skinning`), B8 (the palette path) | A5 and A8 own different folders in wave 3; B8 follows A8 in wave 4 |
@@ -45,8 +53,8 @@ Files two tasks of one wave would touch, or that a later task rewrites, and what
 | `native/common/**` (hash-covered by three other wasm modules) | C14 | alone in its wave on those files; the coordinator rebuilds the wasm folders |
 | `Graphics.ts` | C13, B19's default table | the coordinator applies both |
 
-**Rework checked:** B7 deletes the TypeScript builders that B2 and B3 feed in waves 3 and 4. That is the design's order
-(the writer first, the reader second), not rework: B2 and B3 change what is written, B7 what reads it. A12 to A14 move
+**Rework checked:** B2 and B3 change what the writer writes (waves 3 and 4), B7 what reads it (wave 5): the design's
+order, not rework. B7 keeps the TypeScript builders as the off arm; they go at d4 (plan section 3). A12 to A14 move
 files that d2's D5a later ports; the move is what makes the port mechanical.
 
 ## 3. The tree
@@ -101,19 +109,20 @@ Days are raw. "Keeps" is what the lead writes itself. Leaves own whole files.
 | A10 (J, 2) | Sonnet | the guard | none |
 | C2 (S, 8, I) ◆ | Opus or the strongest | the group call, the masks block, the failure path | none: every part meets the seam |
 | C3 (S, 5) | Opus | the pools, the bind-group cache | one Sonnet leaf: labels on every object, with the test that finds one missing |
-| C8 (M, 5) | Opus | uploads, kept-copy flags | none |
-| C13 (M, 2) | Sonnet | the member to record 0833's text | none |
 | T8 | Opus | the rows and the result columns | none |
 | B7 (M, 5, I) ◆ | Opus or the strongest | the readers, the re-point after growth, the deletion | none |
 | B18 (S, 2) | Sonnet | the target | none |
 | C4a (S, 5) | Opus | the manager | none |
 | C12 (M, 5) | Opus | the draw log | one Sonnet leaf: the first test group moved off `NullEngine` |
-| C19 (M, 2) | Sonnet | the declarations, through the coordinator | none |
+| C8 (M, 5) | Opus | uploads, kept-copy flags | none |
+| C13 (M, 2) | Sonnet | the member to record 0833's text | none |
+| C19 (M, 2) | Sonnet | the generator's tests, `layouts.md`'s text (the declarations are T10's) | none |
 | C25 (S, 2) | Opus | the answer | none |
 | B14, B19 | the coordinator | the runs, the table | none |
 
 ## 4. What it changes (estimates)
 
-52 tasks in SM1 to SM3 (the 22 open tasks of (b) and the 14 of (a), 15 of c1, and T8): 37 Opus leads, 15 Sonnet
-leads, about 12 leaves. The strongest model coordinates and is a candidate lead for three tasks (C1, C2, B7). No
+49 rows in SM1 to SM3 (the 14 tasks of (a), the 22 open ones of (b), 12 of c1, and T8): 31 Opus leads, 16 Sonnet
+leads, 2 the coordinator's (B14, B19), 13 leaves. The strongest model coordinates and is a candidate lead for three
+tasks (C1, C2, B7). No
 derived saving is claimed: the pilot measures tokens by model before any is.
