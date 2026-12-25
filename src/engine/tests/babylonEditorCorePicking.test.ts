@@ -13,7 +13,7 @@ import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { UtilityLayerRenderer } from "@babylonjs/core/Rendering/utilityLayerRenderer.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../core/World";
 import { Assets, Camera, Engine, GameObject, Graphics, Material, SceneManager } from "../index";
 import { MeshRenderer } from "../render/components";
@@ -22,11 +22,30 @@ import { coreFeedsOf, keepMeshesForPicking } from "../render/babylon/coreFeeds";
 import type { BabylonEditorContext, EditorDrawn } from "../render/babylon/editorContext";
 import { BabylonMaterialLibrary } from "../render/babylon/materialLibrary";
 import { BabylonMeshes } from "../render/babylon/meshes";
+import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
+import type { SurfaceHandle } from "../render/feature/surfaceHandle";
 import { PICK_ORDER } from "../render/babylon/feature";
 import { BabylonEditorViewport, type CorePickingContext } from "../render/babylon/editorViewport";
 import { DRAWABLE_FLAGS, MESH, MESH_FLAGS, MESH_INDEX_FORMAT_U32, MESH_VERTEX_LAYOUT_POSITION } from "../render/core/abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "../render/core/CoreHost";
 import { HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../render/core/MeshWriter";
+
+// The idle host's case: a game renderer from the engine factory, its engine a NullEngine that shares its device with the
+// render core (as one made with `Graphics.renderCore.cascades` on), so its host is kept, idle, while every switch is off.
+const engines = vi.hoisted(() => [] as NullEngine[]);
+vi.mock("../render/babylon/createEngine", async () => {
+  const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+  const { bindSharedDevice } = await import("../render/babylon/sharedDevice");
+  return {
+    createEngine: async () => {
+      const made = engines[engines.push(new NullEngine()) - 1]!;
+      bindSharedDevice(made, { state: "ready", grant: null, generation: 1, failures: 0, provide: async () => Promise.reject(new Error("unused")), attachCore: async () => 0, onStateChange: () => () => {}, addRestoreStep: () => () => {}, onFailure: () => () => {}, dispose() {} });
+      return made;
+    },
+  };
+});
+// NullEngine can't decode the studio room's HDR: a room that never gets ready.
+vi.mock("../render/babylon/studioCube", () => ({ createStudioTexture: () => ({ isReady: () => false, dispose() {} }) }));
 
 const capacities: FrameCapacities = { drawables: 8, batches: 0, meshes: 2, submeshes: 2, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0 };
 let frameNumber = 0;
@@ -273,5 +292,61 @@ describe("editor picking on the triangles of meshes kept for picking (task C8b)"
     keepMeshesForPicking(scene);
     await run(3);
     expect(viewport.pick(400, 300)).toEqual([sphere, cube]);
+  });
+});
+
+describe("an idle host answers no pick (wave 4's review, task C8b)", () => {
+  let engine: Engine;
+  let renderer: BabylonRenderer | null = null;
+
+  beforeEach(async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+    engine = await Engine.create({ headless: true, project: { display: { width: 800, height: 600 } } });
+    await SceneManager.load("s.json");
+  });
+
+  afterEach(() => {
+    Graphics.renderCore.extraction = false;
+    renderer?.dispose();
+    renderer = null;
+    Material._resetShared();
+    for (const e of engines.splice(0)) e.dispose();
+    engine.dispose();
+  });
+
+  const frame = (r: BabylonRenderer) => {
+    engine.step(1 / 60);
+    r.sync(World.require());
+    r.render(World.require());
+  };
+
+  it("a host kept with every switch off, holding its last frame's rows, is not asked: a mesh changed since is picked as it is", async () => {
+    Graphics.renderCore.extraction = true;
+    const r = (renderer = await BabylonRenderer.create({} as SurfaceHandle, World.require().settings));
+    r.setPixelGrid(() => ({ width: 800, height: 600, pixelRatio: 1 }));
+    const viewport = (await r.loadEditorTools())!;
+    keepMeshesForPicking(r.scene); // the renderer's, once its editor context is in use
+    await loadMeshes("builtin:sphere");
+    const eye = GameObject.create("cam"); // at z = -10, looking along +Z (ADR 0164)
+    eye.transform!.position.set(0, 0, -10);
+    eye.addBehavior(Camera, { projection: "orthographic", orthographicSize: 5 });
+    // Two unit cubes on the ray (x = y = 0), 0.45 inside their corner.
+    const cubeAt = (name: string, z: number) => {
+      const node = GameObject.create(name);
+      node.transform!.position.set(-0.45, -0.45, z);
+      return [node, node.addComponent(MeshRenderer, { mesh: "builtin:cube" })] as const;
+    };
+    const [near, nearRenderer] = cubeAt("near", -2), [far] = cubeAt("far", 2);
+    for (let i = 0; i < 3; i++) frame(r);
+    expect(viewport.pick(400, 300)).toEqual([near, far]);
+
+    // Every switch off: the host is kept (the engine shares its device) and runs no frame, so a renderer's change waits
+    // for a frame that never comes: its row still names the cube. The near node now draws a sphere (radius 0.5), which
+    // the ray misses (0.64 from its centre).
+    Graphics.renderCore.extraction = false;
+    nearRenderer.mesh = "builtin:sphere";
+    for (let i = 0; i < 2; i++) frame(r);
+    expect(viewport.pick(400, 300)).toEqual([far]);
   });
 });
