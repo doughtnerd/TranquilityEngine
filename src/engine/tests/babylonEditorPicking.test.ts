@@ -160,6 +160,22 @@ describe("Babylon editor viewport picking and queries (ADR 0075 stage 8, 0128)",
     expect(queries.pick(x + 60, y)).toEqual([]); // one unit right: past its half-unit side
   });
 
+  it("orders scaled meshes by their distance in the world, not in their own units", () => {
+    camera();
+    const near = box("near", [0, 0, -2]);
+    // A box a tenth the size, behind the first: measured in its own units it would seem ten times closer.
+    const small = GameObject.create("small");
+    const mesh = MeshBuilder.CreateBox("small", { size: 2 }, scene);
+    mesh.freezeWorldMatrix(Matrix.Scaling(0.1, 0.1, 0.1).multiply(Matrix.Translation(0, 0, 2)));
+    drawn.push({ component: { node: small } as never, shape: { kind: "meshes", meshes: [mesh as Mesh] }, order: PICK_ORDER.depthTested });
+    // And one ten times the size, in front of both: in its own units it would seem ten times farther.
+    const large = GameObject.create("large");
+    const big = MeshBuilder.CreateBox("large", { size: 0.2 }, scene);
+    big.freezeWorldMatrix(Matrix.Scaling(10, 10, 10).multiply(Matrix.Translation(0, 0, -6)));
+    drawn.push({ component: { node: large } as never, shape: { kind: "meshes", meshes: [big as Mesh] }, order: PICK_ORDER.depthTested });
+    expect(queries.pick(400, 300)).toEqual([large, near, small]);
+  });
+
   it("picks a mesh whose vertices live only on the GPU (a GPU-skinned draw) by its bounding box, nearest first (T18)", () => {
     camera();
     // A skinned draw skinned on the GPU has no CPU positions: only indices, and the bounds the skinning feature sets.

@@ -431,14 +431,15 @@ function nearestHit(ray: BabylonRay, origin: BabylonVector3, meshes: readonly Ab
     if (!visible(mesh)) continue;
     const world = mesh.getWorldMatrix();
     const local = BabylonRay.Transform(ray, world.clone().invert());
-    let distance: number | null;
     if (mesh.getVerticesData(VertexBuffer.PositionKind)) {
+      // Babylon takes the ray in the mesh's space and answers the distance in the world's, from the ray's origin.
       const info = mesh.intersects(local, false);
-      distance = info.hit ? info.distance : null;
-    } else {
-      const box = mesh.getBoundingInfo().boundingBox;
-      distance = rayBoxDistance(local, box.minimum, box.maximum);
+      if (info.hit) nearest = Math.min(nearest, info.distance);
+      continue;
     }
+    // The box's distance is in the mesh's own units: the point goes back to the world to be measured there.
+    const box = mesh.getBoundingInfo().boundingBox;
+    const distance = rayBoxDistance(local, box.minimum, box.maximum);
     if (distance === null) continue;
     const point = BabylonVector3.TransformCoordinates(local.origin.add(local.direction.scale(distance)), world);
     nearest = Math.min(nearest, BabylonVector3.Distance(origin, point));
