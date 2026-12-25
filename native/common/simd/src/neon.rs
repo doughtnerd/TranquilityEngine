@@ -31,8 +31,8 @@
 //!   Rust's `as` does on aarch64; lanes 2 and 3 are `vdup_n_f32(0.0)`, all bits zero.
 //! - **`div`** is `FDIV` (`vdivq_f32`), correctly rounded; aarch64 has it, so there is no reciprocal estimate.
 //!
-//! The operations float-to-int conversion and variable shifts, where wasm's `simd128` and NEON differ most, have no
-//! counterpart in `F4`'s contract.
+//! `F4` has no float-to-int conversion and no shift by a variable count, the operations where wasm's `simd128` and
+//! NEON differ most (saturation, out-of-range counts), so nothing here has to reconcile them.
 // `add`, `mul`, `sub`, `div`, `and` and `or` mirror the intrinsics (no operator traits: nothing here is generic over them).
 #![allow(clippy::missing_safety_doc, clippy::should_implement_trait)]
 
