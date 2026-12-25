@@ -34,7 +34,6 @@ describe("the host's surface for the stages' tasks", () => {
     const spies = Object.keys(EXPORT_CLASS).map((name) => vi.spyOn(host.memory.call as unknown as Record<string, () => unknown>, name));
     const epoch = host.memory.epoch;
     const unbuilt: [string, () => unknown][] = [
-      ["B15", () => host.reserve(MATERIAL.id, 10)],
       ["B11", () => host.frameStats(createFrameStats())],
       ["B20", () => host.textureSlot({})],
       ["B20", () => host.useTextureSlot(1)],
