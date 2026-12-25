@@ -773,7 +773,9 @@ fn a_packet_of_another_layout_version_is_dropped_and_counted() {
     );
     assert!(!packet::apply(&mut worker, &bytes));
     frame::plan(&mut worker);
-    assert_eq!(diagnostics(&mut worker).stale_writes, 1);
+    // counted as a dropped packet (layout revision 6), not as a stale write
+    assert_eq!(diagnostics(&mut worker).packets_dropped, 1);
+    assert_eq!(diagnostics(&mut worker).stale_writes, 0);
     assert!(written(&worker, DRAWABLE).is_empty());
     assert_eq!(world(&mut worker, handles[2]), matrix(2.0));
 
@@ -785,7 +787,8 @@ fn a_packet_of_another_layout_version_is_dropped_and_counted() {
     assert!(packet::apply(&mut worker, &good));
     frame::plan(&mut worker);
     assert_eq!(world(&mut worker, handles[2]), matrix(3.0));
-    assert_eq!(diagnostics(&mut worker).stale_writes, 1);
+    assert_eq!(diagnostics(&mut worker).packets_dropped, 1);
+    assert_eq!(diagnostics(&mut worker).stale_writes, 0);
 }
 
 #[test]
@@ -802,7 +805,8 @@ fn a_packet_is_applied_to_its_own_frame_only() {
     assert!(!packet::apply(&mut worker, &bytes));
     frame::plan(&mut worker);
     assert_eq!(world(&mut worker, handles[2]), matrix(2.0));
-    assert_eq!(diagnostics(&mut worker).stale_writes, 1);
+    assert_eq!(diagnostics(&mut worker).packets_dropped, 1);
+    assert_eq!(diagnostics(&mut worker).stale_writes, 0);
 }
 
 #[test]
@@ -962,14 +966,20 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
             Status::Ok
         );
         let before = core_columns(&mut worker);
-        let stale = diagnostics(&mut worker).stale_writes;
+        let (stale, refused) = {
+            let d = diagnostics(&mut worker);
+            (d.stale_writes, d.packets_dropped)
+        };
         let was_applied = packet::apply(&mut worker, &bytes);
         let what = format!("round {round}");
+        let after = diagnostics(&mut worker);
         if was_applied {
             applied += 1;
+            assert_eq!(after.packets_dropped, refused, "{what}");
         } else {
             dropped += 1;
-            assert_eq!(diagnostics(&mut worker).stale_writes, stale + 1, "{what}");
+            assert_eq!(after.packets_dropped, refused + 1, "{what}");
+            assert_eq!(after.stale_writes, stale, "{what}");
         }
         assert!(before == core_columns(&mut worker), "{what}: a core column");
         assert_row_zero_untouched(&mut worker, &what);

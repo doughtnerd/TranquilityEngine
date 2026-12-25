@@ -416,11 +416,12 @@ test("a frame packed on the page is applied in a worker: packet_pack, packet_app
   const workerView = () => new DataView(worker.memory.buffer);
   const u8 = (instance, at, length) => new Uint8Array(instance.memory.buffer, at, length);
   const viewsOf = (instance, table) => makeViews(instance.memory, table, { ptr: table.columns.map((_, column) => instance.table_column_ptr(table.id, column)), capacity: instance.table_capacity(table.id) });
-  const staleWrites = (instance) => {
+  const counter = (instance, name) => {
     const at = instance.arena_ptr();
     assert.equal(instance.diagnostics(at, DIAGNOSTICS.stride), DIAGNOSTICS.stride);
-    return new DataView(instance.memory.buffer).getUint32(at + DIAGNOSTICS.fields.staleWrites.offset, true);
+    return new DataView(instance.memory.buffer).getUint32(at + DIAGNOSTICS.fields[name].offset, true);
   };
+  const staleWrites = (instance) => counter(instance, "staleWrites");
 
   assert.equal(wasm.core_init(...writeConfig()), Status.Ok);
   const config = worker.args_ptr();
@@ -517,10 +518,13 @@ test("a frame packed on the page is applied in a worker: packet_pack, packet_app
   const wrong = third.slice();
   wrong[PACKET_HEADER.fields.abiVersion.offset] ^= 1;
   workerFrame(wrong);
-  assert.equal(staleWrites(worker), 1);
+  // counted as a dropped packet (layout revision 6, task B17), not as a stale write
+  assert.equal(counter(worker, "packetsDropped"), 1);
+  assert.equal(staleWrites(worker), 0);
   assert.equal(viewsOf(worker, DRAWABLE).world[handles[3] * 16], 4);
   workerFrame(third);
-  assert.equal(staleWrites(worker), 1);
+  assert.equal(counter(worker, "packetsDropped"), 1);
+  assert.equal(staleWrites(worker), 0);
   assert.equal(viewsOf(worker, DRAWABLE).world[handles[3] * 16], 40);
 
   // a packet that does not fit is not written
