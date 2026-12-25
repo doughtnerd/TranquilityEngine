@@ -902,6 +902,45 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     expect(warnings).toEqual([]);
   }, 120_000);
 
+  it("gives the engine, with the switch on, the mirrored instances it is given with it off: a batch split by handedness, an instance that turns over and back (ruling R54; task B7's parity list)", async () => {
+    const run = async (on: boolean): Promise<Snapshot[]> => {
+      const made = (rig = await Rig.make(on));
+      made.scene.needsPreviousWorldMatrices = true;
+      const cubes: GameObject[] = [];
+      for (let i = 0; i < 6; i++) {
+        const cube = GameObject.create(`cube-${i}`);
+        cube.transform!.position.set(i - 3, 0, 6);
+        if (i % 3 === 1) cube.transform!.scale.set(-1, 1, 1); // mirrored from the start
+        cube.addBehavior(MeshRenderer, { mesh: CUBE, material: GREEN });
+        cubes.push(cube);
+      }
+      group("rocks", 0, 8, [0.5, 0.2, 0.05], [{ mesh: ROCK }]).forEach((r) => r.node.parent!.transform!.scale.set(1, 1, -1));
+      const shots: Shot[] = [{ visibility: viewAt("a/camera", 0, 0), camera: null }];
+      const views: FeatureView[] = [{ view: viewFor(null), camera: null, visibility: shots[0]!.visibility, result: null }];
+      const out: Snapshot[] = [];
+      for (let f = 0; f < 30; f++) {
+        // cube 0 turns over at frame 10 and back at frame 20; cube 2 moves while mirrored from frame 12
+        if (f === 10) cubes[0]!.transform!.scale.set(1, -1, 1);
+        if (f === 20) cubes[0]!.transform!.scale.set(1, 1, 1);
+        if (f === 12) cubes[2]!.transform!.scale.set(1, 1, -1);
+        if (f >= 12) cubes[2]!.transform!.position.set(-1, 0.1 * (f - 12), 6);
+        await made.step(views, shots);
+        out.push(made.read(shots));
+      }
+      if (on) expect(made.early).toBe(28);
+      made.dispose();
+      rig = null;
+      return out;
+    };
+    const off = await run(false);
+    const on = await run(true);
+    const tally = tallyOf();
+    for (let f = 0; f < 30; f++) compare(`frame ${f + 1}`, off[f]!, on[f]!, tally);
+    expect(tally.different.slice(0, 5)).toEqual([]);
+    expect(tally.instances).toBeGreaterThan(200);
+    expect(warnings).toEqual([]);
+  }, 120_000);
+
   it("keeps the picture through forced growth mid-run: the core's memory grown under the lists, and the batches' buffers grown and pointed at again (task B7)", async () => {
     // Frame 31: the test's feed asks for far more rows than the scene has, so `frame_begin` grows the core's memory
     // and lays the tables out again; frame 41: it grows the memory itself before the frame. From frame 51, forty more
