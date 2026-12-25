@@ -1849,3 +1849,14 @@ source by the coordinator (the old file checked out, the new test run, the file 
   by accident in `9f20a4946`; its 10 tests are back, with 2 for the engine's info lines.
 - **UI capture specs (`85bb5a67e`).** Only Linux baselines were committed, so the 8 specs failed on Windows. The 10
   Windows captures were compared with their Linux twins by eye and committed.
+- **Ticket 3, mirrored thin instances (`fix/f3-mirrored-instances` from `c45492699`, merge `fda2cab40`, Opus).**
+  Babylon turns the front face for a whole mesh, never for a thin instance (its lines are cited in
+  `mirroredSources.ts`). As Unreal does, a batch's mirrored instances draw through a twin batch whose sources
+  Babylon is told mirror, so every pass turns their front face; an instance whose matrix changes sign moves between
+  the two at the next flush; ranges the render core lists are split by sign; a batch with none mirrored pays one
+  set-size check a frame. Relies on a Babylon internal (`_getWorldMatrixDeterminant`): re-check on upgrades. All 5
+  new tests fail on the old `meshBatches.ts`. **Seen on the GPU** (the 3D playground in play, its crates given a
+  thin-instanced material, crates 2 and 4 mirrored in the scene file for the run): before, crate 2 shows its inner
+  faces, dark; after, it is lit like the others (`docs/design/0827-render-core/proof-data/mirrored-thin-instance-
+  {before,after}-2026-12-24.png`). A first try that changed the material and scale from script in play showed no
+  difference before and after, so it was not drawing thin batches; the scene-file version is the one that counts.

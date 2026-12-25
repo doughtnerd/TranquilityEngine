@@ -1,7 +1,7 @@
 # Engine defects found during the render core proof: ticket drafts
 
-**Status, 2026-12-24:** tickets 1, 2 and 4 are fixed on the integration branch (see the build log's "fix round"
-section for commits and checks); ticket 3 is being fixed.
+**Status, 2026-12-24:** all four tickets are fixed on the integration branch (see the build log's "fix round"
+section for commits and checks).
 
 For the owner. Each is a defect of the engine on `master`, outside the proof, noticed while building it and not
 fixed at the time of writing. They are drafts: file them wherever you track work. The first two are the ones agreed on 2026-12-24; the
