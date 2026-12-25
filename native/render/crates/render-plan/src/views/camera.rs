@@ -62,7 +62,11 @@ pub(crate) fn camera_view(c: &CameraIn<'_>) -> CameraOut {
     let (ux, uy, uz) = (axis[3], axis[4], axis[5]);
     let (fx, fy, fz) = (axis[6], axis[7], axis[8]);
     let (near, far, width_px, height_px) = (c.near, c.far, c.width, c.height);
-    let aspect = if width_px > 0.0 && height_px > 0.0 { width_px / height_px } else { 1.0 };
+    let aspect = if width_px > 0.0 && height_px > 0.0 {
+        width_px / height_px
+    } else {
+        1.0
+    };
     let perspective = !c.orthographic;
 
     let mut pl = [0.0f64; 24];
@@ -122,8 +126,16 @@ pub(crate) fn camera_view(c: &CameraIn<'_>) -> CameraOut {
         sy = 1.0 / max(hh, 1e-9);
     }
     let range = max(far - near, 1e-9);
-    let a = if perspective { far / range } else { 1.0 / range };
-    let b = if perspective { (-near * far) / range } else { -near / range };
+    let a = if perspective {
+        far / range
+    } else {
+        1.0 / range
+    };
+    let b = if perspective {
+        (-near * far) / range
+    } else {
+        -near / range
+    };
 
     let mut vp = [0.0f64; 16];
     vp[0] = sx * rx;
@@ -143,7 +155,9 @@ pub(crate) fn camera_view(c: &CameraIn<'_>) -> CameraOut {
     vp[11] = if perspective { fz } else { 0.0 };
     vp[15] = if perspective { -fp } else { 1.0 };
 
-    let view = [rx, ux, fx, 0.0, ry, uy, fy, 0.0, rz, uz, fz, 0.0, -rp, -up, -fp, 1.0];
+    let view = [
+        rx, ux, fx, 0.0, ry, uy, fy, 0.0, rz, uz, fz, 0.0, -rp, -up, -fp, 1.0,
+    ];
     let mut proj = [0.0f64; 16];
     proj[0] = sx;
     proj[5] = sy;

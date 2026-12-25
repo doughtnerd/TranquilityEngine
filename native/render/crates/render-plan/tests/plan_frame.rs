@@ -16,12 +16,20 @@ struct Line<'a> {
 
 impl<'a> Line<'a> {
     fn new(line: &'a str) -> Self {
-        Line { tokens: line.split_whitespace().collect(), at: 1 }
+        Line {
+            tokens: line.split_whitespace().collect(),
+            at: 1,
+        }
     }
 
     /// The `n` tokens after `label`, which must come next.
     fn take(&mut self, label: &str, n: usize) -> &[&'a str] {
-        assert_eq!(self.tokens.get(self.at), Some(&label), "expected `{label}` in {:?}", self.tokens);
+        assert_eq!(
+            self.tokens.get(self.at),
+            Some(&label),
+            "expected `{label}` in {:?}",
+            self.tokens
+        );
         let from = self.at + 1;
         self.at = from + n;
         &self.tokens[from..from + n]
@@ -32,7 +40,9 @@ impl<'a> Line<'a> {
     }
 
     fn int(&mut self, label: &str) -> u32 {
-        self.word(label).parse().unwrap_or_else(|_| panic!("`{label}` is not a number"))
+        self.word(label)
+            .parse()
+            .unwrap_or_else(|_| panic!("`{label}` is not a number"))
     }
 
     fn f32s<const N: usize>(&mut self, label: &str) -> [f32; N] {
@@ -183,14 +193,18 @@ fn table(capacity: u32, fill: u8) -> Table {
     let mut block = vec![Align([fill; 64]); bytes / 64 + 1];
     // SAFETY: the block holds `block_bytes(capacity)` bytes on a 64-byte boundary and lives as long as the accessor.
     let views = unsafe { View::from_block(block.as_mut_ptr().cast(), capacity) };
-    Table { _block: block, views }
+    Table {
+        _block: block,
+        views,
+    }
 }
 
 fn requests_block(requests: &[(bool, ViewRequest)]) -> Vec<u8> {
     let mut block = vec![0xcd; block_bytes(requests.len() as u32).unwrap()];
     for (i, (ok, r)) in requests.iter().enumerate() {
         let at = i * ViewRequest::STRIDE as usize;
-        r.encode_into(&mut block[at..at + ViewRequest::STRIDE as usize]).unwrap();
+        r.encode_into(&mut block[at..at + ViewRequest::STRIDE as usize])
+            .unwrap();
         if !ok {
             // another record's opcode: not a ViewRequest
             block[at] ^= 0x7f;
@@ -221,9 +235,20 @@ fn every_case_equals_plan_frame_and_camera_view() {
         let status = plan_block(&mut planner, &mut block, n, &case.settings, &[], &t.views);
         assert_eq!(status, case.status, "{name}: status");
         let outcome = n as usize * ViewRequest::STRIDE as usize;
-        let counts = [read_u32(&block, outcome), read_u32(&block, outcome + 4), read_u32(&block, outcome + 8)];
-        assert_eq!(counts, case.counts, "{name}: views, left out, refused (after the requests in the block)");
-        assert_eq!(case.views.len() as u32, case.counts[0], "{name}: the vectors list every row");
+        let counts = [
+            read_u32(&block, outcome),
+            read_u32(&block, outcome + 4),
+            read_u32(&block, outcome + 8),
+        ];
+        assert_eq!(
+            counts, case.counts,
+            "{name}: views, left out, refused (after the requests in the block)"
+        );
+        assert_eq!(
+            case.views.len() as u32,
+            case.counts[0],
+            "{name}: the vectors list every row"
+        );
 
         let v = &t.views;
         // SAFETY: the table's own columns, read after the call that wrote them.
@@ -231,38 +256,103 @@ fn every_case_equals_plan_frame_and_camera_view() {
             let ids = v.column(View::view_id);
             for (row, want) in case.views.iter().enumerate() {
                 let at = format!("{name}: row {row}");
-                assert_eq!(v.column(View::key_hash)[row], want.key, "{at}: key_hash (the view's order)");
+                assert_eq!(
+                    v.column(View::key_hash)[row],
+                    want.key,
+                    "{at}: key_hash (the view's order)"
+                );
                 assert_eq!(v.column(View::kind)[row], want.kind, "{at}: kind");
                 assert_eq!(v.column(View::flags)[row], want.flags, "{at}: flags");
-                assert_eq!((v.column(View::width)[row], v.column(View::height)[row]), (want.width, want.height), "{at}: drawn size");
-                assert_eq!(v.column(View::near)[row].to_bits(), want.near.to_bits(), "{at}: near");
-                assert_eq!(v.column(View::far)[row].to_bits(), want.far.to_bits(), "{at}: far");
-                assert_eq!(v.column(View::fov_y)[row].to_bits(), want.fov.to_bits(), "{at}: fov_y");
-                assert_eq!(bits(&v.column(View::rect)[row]), bits(&want.rect), "{at}: rect");
-                assert_eq!(bits(&v.column(View::clear)[row]), bits(&want.clear), "{at}: clear");
-                assert_eq!(bits(&v.column(View::backdrop)[row]), bits(&want.backdrop), "{at}: backdrop");
+                assert_eq!(
+                    (v.column(View::width)[row], v.column(View::height)[row]),
+                    (want.width, want.height),
+                    "{at}: drawn size"
+                );
+                assert_eq!(
+                    v.column(View::near)[row].to_bits(),
+                    want.near.to_bits(),
+                    "{at}: near"
+                );
+                assert_eq!(
+                    v.column(View::far)[row].to_bits(),
+                    want.far.to_bits(),
+                    "{at}: far"
+                );
+                assert_eq!(
+                    v.column(View::fov_y)[row].to_bits(),
+                    want.fov.to_bits(),
+                    "{at}: fov_y"
+                );
+                assert_eq!(
+                    bits(&v.column(View::rect)[row]),
+                    bits(&want.rect),
+                    "{at}: rect"
+                );
+                assert_eq!(
+                    bits(&v.column(View::clear)[row]),
+                    bits(&want.clear),
+                    "{at}: clear"
+                );
+                assert_eq!(
+                    bits(&v.column(View::backdrop)[row]),
+                    bits(&want.backdrop),
+                    "{at}: backdrop"
+                );
                 assert_eq!(v.column(View::post)[row], want.post, "{at}: post");
-                assert_eq!(bits(&v.column(View::view_projection)[row]), bits(&want.vp), "{at}: view_projection, to the bit");
-                assert_eq!(bits(&v.column(View::planes)[row]), bits(&want.planes), "{at}: planes, to the bit");
+                assert_eq!(
+                    bits(&v.column(View::view_projection)[row]),
+                    bits(&want.vp),
+                    "{at}: view_projection, to the bit"
+                );
+                assert_eq!(
+                    bits(&v.column(View::planes)[row]),
+                    bits(&want.planes),
+                    "{at}: planes, to the bit"
+                );
                 assert_eq!(v.column(View::dr_scale)[row], 1.0, "{at}: dr_scale");
                 assert_eq!(v.column(View::jitter)[row], [0.0, 0.0], "{at}: jitter");
                 assert_eq!(v.column(View::cascade_count)[row], 0, "{at}: cascade_count");
                 // The pass writer's layer mask is the request's, found by the row's key.
-                let request = case.requests.iter().find(|(_, r)| r.key_hash == want.key).unwrap().1;
-                assert_eq!(request.layer_mask, want.layer, "{at}: layer mask of the row's request");
+                let request = case
+                    .requests
+                    .iter()
+                    .find(|(_, r)| r.key_hash == want.key)
+                    .unwrap()
+                    .1;
+                assert_eq!(
+                    request.layer_mask, want.layer,
+                    "{at}: layer mask of the row's request"
+                );
                 // The core's own columns are not the planner's.
-                assert_eq!(v.column(View::draws_per_queue)[row], [0xabab_abab; 8], "{at}: draws_per_queue untouched");
-                assert_eq!(v.column(View::lod_counts)[row], [0xabab_abab; 4], "{at}: lod_counts untouched");
+                assert_eq!(
+                    v.column(View::draws_per_queue)[row],
+                    [0xabab_abab; 8],
+                    "{at}: draws_per_queue untouched"
+                );
+                assert_eq!(
+                    v.column(View::lod_counts)[row],
+                    [0xabab_abab; 4],
+                    "{at}: lod_counts untouched"
+                );
                 // An id of its own, index in the low 22 bits from 1.
                 assert_ne!(ids[row] & 0x3f_ffff, 0, "{at}: view_id");
                 assert!(!ids[..row].contains(&ids[row]), "{at}: view_id is its own");
                 // projection × view_matrix is view_projection: exact in f64 before rounding, so within f32 rounding here.
-                let (p, m, vp) = (v.column(View::projection)[row], v.column(View::view_matrix)[row], v.column(View::view_projection)[row]);
+                let (p, m, vp) = (
+                    v.column(View::projection)[row],
+                    v.column(View::view_matrix)[row],
+                    v.column(View::view_projection)[row],
+                );
                 for c in 0..4 {
                     for r in 0..4 {
-                        let product: f64 = (0..4).map(|k| p[k * 4 + r] as f64 * m[c * 4 + k] as f64).sum();
+                        let product: f64 = (0..4)
+                            .map(|k| p[k * 4 + r] as f64 * m[c * 4 + k] as f64)
+                            .sum();
                         let want = vp[c * 4 + r] as f64;
-                        let scale = (0..4).map(|k| (p[k * 4 + r] as f64 * m[c * 4 + k] as f64).abs()).sum::<f64>().max(1e-30);
+                        let scale = (0..4)
+                            .map(|k| (p[k * 4 + r] as f64 * m[c * 4 + k] as f64).abs())
+                            .sum::<f64>()
+                            .max(1e-30);
                         assert!((product - want).abs() <= scale * 3e-7, "{at}: (projection × view)[{c}][{r}] = {product}, view_projection {want}");
                     }
                 }
@@ -271,8 +361,16 @@ fn every_case_equals_plan_frame_and_camera_view() {
             // No row past the last written.
             let written = case.counts[0] as usize;
             if written < case.capacity as usize {
-                assert_eq!(v.column(View::key_hash)[written], 0xabab_abab, "{name}: the row after the last is untouched");
-                assert_eq!(v.column(View::view_projection)[written][0].to_bits(), 0xabab_abab, "{name}: its matrix too");
+                assert_eq!(
+                    v.column(View::key_hash)[written],
+                    0xabab_abab,
+                    "{name}: the row after the last is untouched"
+                );
+                assert_eq!(
+                    v.column(View::view_projection)[written][0].to_bits(),
+                    0xabab_abab,
+                    "{name}: its matrix too"
+                );
             }
         }
     }
@@ -283,11 +381,26 @@ fn every_case_equals_plan_frame_and_camera_view() {
 fn a_block_too_short_for_the_outcome_is_refused_and_untouched() {
     let t = table(4, 0);
     let mut planner = ViewPlanner::default();
-    let r = ViewRequest { target_width: 100, target_height: 100, rect: [0.0, 0.0, 1.0, 1.0], ..ViewRequest::default() };
+    let r = ViewRequest {
+        target_width: 100,
+        target_height: 100,
+        rect: [0.0, 0.0, 1.0, 1.0],
+        ..ViewRequest::default()
+    };
     let mut block = requests_block(&[(true, r)]);
     block.truncate(block.len() - 1);
     let before = block.clone();
-    assert_eq!(plan_block(&mut planner, &mut block, 1, &FrameSettings::default(), &[], &t.views), Status::BadArgument);
+    assert_eq!(
+        plan_block(
+            &mut planner,
+            &mut block,
+            1,
+            &FrameSettings::default(),
+            &[],
+            &t.views
+        ),
+        Status::BadArgument
+    );
     assert_eq!(block, before);
     assert_eq!(OUTCOME_BYTES, 12);
 }
@@ -299,7 +412,17 @@ fn frame(planner: &mut ViewPlanner, keys: &[u32]) -> Vec<u32> {
         .iter()
         .enumerate()
         .map(|(i, &key)| {
-            let mut r = ViewRequest { key_hash: key, depth: i as f32, target_width: 64, target_height: 64, rect: [0.0, 0.0, 1.0, 1.0], fov_y: 1.0, near: 0.1, far: 10.0, ..ViewRequest::default() };
+            let mut r = ViewRequest {
+                key_hash: key,
+                depth: i as f32,
+                target_width: 64,
+                target_height: 64,
+                rect: [0.0, 0.0, 1.0, 1.0],
+                fov_y: 1.0,
+                near: 0.1,
+                far: 10.0,
+                ..ViewRequest::default()
+            };
             r.world[0] = 1.0;
             r.world[5] = 1.0;
             r.world[10] = 1.0;
@@ -308,7 +431,17 @@ fn frame(planner: &mut ViewPlanner, keys: &[u32]) -> Vec<u32> {
         })
         .collect();
     let mut block = requests_block(&requests);
-    assert_eq!(plan_block(planner, &mut block, keys.len() as u32, &FrameSettings::default(), &[], &t.views), Status::Ok);
+    assert_eq!(
+        plan_block(
+            planner,
+            &mut block,
+            keys.len() as u32,
+            &FrameSettings::default(),
+            &[],
+            &t.views
+        ),
+        Status::Ok
+    );
     // SAFETY: the table's own column, after the call.
     unsafe { t.views.column(View::view_id)[..keys.len()].to_vec() }
 }
@@ -322,8 +455,15 @@ fn a_views_id_is_kept_by_its_key_and_freed_in_a_call_that_does_not_name_it() {
     assert!(!first.contains(&second[1]), "key 30 gets an id of its own");
     let third = frame(&mut planner, &[10, 20, 30]);
     assert_eq!(&third[1..], &second[..], "20 and 30 keep theirs");
-    assert_ne!(third[0], first[0], "key 10 was freed in the second call: it comes back with a new id");
-    assert_eq!(third[0] & 0x3f_ffff, first[0] & 0x3f_ffff, "in the entry it had, a generation on");
+    assert_ne!(
+        third[0], first[0],
+        "key 10 was freed in the second call: it comes back with a new id"
+    );
+    assert_eq!(
+        third[0] & 0x3f_ffff,
+        first[0] & 0x3f_ffff,
+        "in the entry it had, a generation on"
+    );
     // Two rows of one key in a call get two ids.
     let twice = frame(&mut planner, &[40, 40]);
     assert_ne!(twice[0], twice[1]);

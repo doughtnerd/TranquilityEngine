@@ -76,7 +76,9 @@
 //! `frame_begin` (`frame_begin` refuses a count past the capacity), and calls `plan_views` after it, before `plan`.
 
 use render_abi::tables::{fog_flags, view_flags, view_projection, view_request_flags};
-use render_abi::{frame_flags, Capacities, FrameDone, FrameSettings, Status, View, ViewRequest, WireRecord};
+use render_abi::{
+    frame_flags, Capacities, FrameDone, FrameSettings, Status, View, ViewRequest, WireRecord,
+};
 
 mod camera;
 mod math;
@@ -243,7 +245,11 @@ enum Output {
 /// `lod_counts`), the hidden `dirty` and `gen`, or a row past the last it writes.
 ///
 /// [`Status::BadArgument`] for more than [`MAX_VIEW_REQUESTS`] requests (nothing written, the ids kept).
-pub fn plan_views(planner: &mut ViewPlanner, input: &ViewPlanIn<'_>, views: &View) -> Result<ViewPlanOut, Status> {
+pub fn plan_views(
+    planner: &mut ViewPlanner,
+    input: &ViewPlanIn<'_>,
+    views: &View,
+) -> Result<ViewPlanOut, Status> {
     let requests = &input.requests;
     let n = requests.len();
     if n > MAX_VIEW_REQUESTS {
@@ -307,7 +313,9 @@ pub fn plan_views(planner: &mut ViewPlanner, input: &ViewPlanIn<'_>, views: &Vie
     }
 
     // The scene view's post: the first camera request with post settings.
-    let scene_post = (0..n).find(|&i| is_camera(i) && has(req(i), view_request_flags::POST)).map_or(0, |i| req(i).post);
+    let scene_post = (0..n)
+        .find(|&i| is_camera(i) && has(req(i), view_request_flags::POST))
+        .map_or(0, |i| req(i).post);
 
     let rows = views.capacity().min(MAX_VIEWS) as usize;
     let written = planned.min(rows);
@@ -359,7 +367,10 @@ pub fn plan_views(planner: &mut ViewPlanner, input: &ViewPlanIn<'_>, views: &Vie
         let background = background_of(cam, settings);
 
         let (w, h) = match output {
-            Output::Canvas(_) => (pixels(cam.rect[2], cam.target_width), pixels(cam.rect[3], cam.target_height)),
+            Output::Canvas(_) => (
+                pixels(cam.rect[2], cam.target_width),
+                pixels(cam.rect[3], cam.target_height),
+            ),
             Output::Texture => (cam.target_width as f64, cam.target_height as f64),
             Output::Preview(_) => {
                 let h = pixels(request.rect[3], request.target_height);
@@ -373,7 +384,11 @@ pub fn plan_views(planner: &mut ViewPlanner, input: &ViewPlanIn<'_>, views: &Vie
         };
         let (w, h) = (w.min(65535.0), h.min(65535.0));
 
-        let mut bits = if orthographic { view_flags::ORTHOGRAPHIC } else { 0 };
+        let mut bits = if orthographic {
+            view_flags::ORTHOGRAPHIC
+        } else {
+            0
+        };
         let (row_clear, row_backdrop, row_post, row_rect);
         match output {
             Output::Canvas(k) => {
@@ -381,7 +396,11 @@ pub fn plan_views(planner: &mut ViewPlanner, input: &ViewPlanIn<'_>, views: &Vie
                 if first {
                     bits |= view_flags::MAIN;
                 }
-                let ui = if overlay { first } else { k + 1 == canvas_count };
+                let ui = if overlay {
+                    first
+                } else {
+                    k + 1 == canvas_count
+                };
                 if ui {
                     bits |= view_flags::UI_SCREEN;
                 }
@@ -393,8 +412,16 @@ pub fn plan_views(planner: &mut ViewPlanner, input: &ViewPlanIn<'_>, views: &Vie
                 }
                 let own_background = has(cam, view_request_flags::BACKGROUND);
                 let own_post = has(cam, view_request_flags::POST);
-                row_clear = if first || own_background { Some(background) } else { None };
-                row_backdrop = if scene_view && first && !own_background && !own_post { Some(background) } else { None };
+                row_clear = if first || own_background {
+                    Some(background)
+                } else {
+                    None
+                };
+                row_backdrop = if scene_view && first && !own_background && !own_post {
+                    Some(background)
+                } else {
+                    None
+                };
                 row_post = if own_post {
                     cam.post
                 } else if scene_view && first {
@@ -407,7 +434,11 @@ pub fn plan_views(planner: &mut ViewPlanner, input: &ViewPlanIn<'_>, views: &Vie
             Output::Texture => {
                 row_clear = Some(background);
                 row_backdrop = None;
-                row_post = if has(cam, view_request_flags::POST) { cam.post } else { 0 };
+                row_post = if has(cam, view_request_flags::POST) {
+                    cam.post
+                } else {
+                    0
+                };
                 row_rect = [0.0, 0.0, 1.0, 1.0];
             }
             Output::Preview(_) => {
@@ -416,7 +447,11 @@ pub fn plan_views(planner: &mut ViewPlanner, input: &ViewPlanIn<'_>, views: &Vie
                 }
                 row_clear = Some(background);
                 row_backdrop = None;
-                row_post = if has(cam, view_request_flags::POST) { cam.post } else { 0 };
+                row_post = if has(cam, view_request_flags::POST) {
+                    cam.post
+                } else {
+                    0
+                };
                 row_rect = request.rect;
             }
         }
@@ -425,7 +460,11 @@ pub fn plan_views(planner: &mut ViewPlanner, input: &ViewPlanIn<'_>, views: &Vie
             world: &cam.world,
             orthographic,
             fov_y: cam.fov_y as f64,
-            half_height: if orthographic { cam.ortho_size as f64 } else { 0.0 },
+            half_height: if orthographic {
+                cam.ortho_size as f64
+            } else {
+                0.0
+            },
             near: cam.near as f64,
             far: cam.far as f64,
             width: w,
@@ -468,7 +507,9 @@ pub fn plan_views(planner: &mut ViewPlanner, input: &ViewPlanIn<'_>, views: &Vie
 /// The bytes `plan_views(requests_ptr, n)` reads and writes at `requests_ptr`: `n` records, then [`OUTCOME_BYTES`].
 /// `None` when that overflows.
 pub fn block_bytes(n: u32) -> Option<usize> {
-    (n as usize).checked_mul(ViewRequest::STRIDE as usize)?.checked_add(OUTCOME_BYTES)
+    (n as usize)
+        .checked_mul(ViewRequest::STRIDE as usize)?
+        .checked_add(OUTCOME_BYTES)
 }
 
 /// The export's body: [`plan_views`] over the `count` records at the start of `block` (`block_bytes(count)` bytes at
@@ -491,7 +532,15 @@ pub fn plan_block(
     let (records, rest) = block.split_at_mut(needed - OUTCOME_BYTES);
     let outcome = &mut rest[..OUTCOME_BYTES];
     let result = ViewRequests::new(records, count).and_then(|requests| {
-        plan_views(planner, &ViewPlanIn { requests, settings, frame_times }, views)
+        plan_views(
+            planner,
+            &ViewPlanIn {
+                requests,
+                settings,
+                frame_times,
+            },
+            views,
+        )
     });
     let (status, out) = match result {
         Ok(out) => (Status::Ok, out),
@@ -509,7 +558,9 @@ pub fn plan_block(
 fn sort_by_depth(entries: &mut [(u32, Output)], requests: &[ViewRequest]) {
     for k in 1..entries.len() {
         let mut j = k;
-        while j > 0 && requests[entries[j - 1].0 as usize].depth > requests[entries[j].0 as usize].depth {
+        while j > 0
+            && requests[entries[j - 1].0 as usize].depth > requests[entries[j].0 as usize].depth
+        {
             entries.swap(j - 1, j);
             j -= 1;
         }
@@ -519,7 +570,11 @@ fn sort_by_depth(entries: &mut [(u32, Output)], requests: &[ViewRequest]) {
 /// `planFrame()`'s `backgroundOf`: the camera's background, else the frame's clear colour, blended towards the fog's
 /// colour by its sky amount when fog affects the sky; in `f64`, as the TypeScript computes it.
 fn background_of(cam: &ViewRequest, settings: &FrameSettings) -> [f64; 3] {
-    let bg = if cam.flags & view_request_flags::BACKGROUND != 0 { cam.background } else { settings.clear_color };
+    let bg = if cam.flags & view_request_flags::BACKGROUND != 0 {
+        cam.background
+    } else {
+        settings.clear_color
+    };
     let mut out = [bg[0] as f64, bg[1] as f64, bg[2] as f64];
     if settings.fog_flags & fog_flags::AFFECTS_SKYBOX != 0 {
         let a = settings.fog_distance[3] as f64;

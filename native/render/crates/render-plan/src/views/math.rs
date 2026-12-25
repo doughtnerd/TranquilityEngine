@@ -233,10 +233,31 @@ mod tests {
             let x = f64::from_bits(next(&mut state) & !(1u64 << 63));
             let want = std::primitive::f64::sqrt(x);
             let got = sqrt(x);
-            assert!(want.to_bits() == got.to_bits() || (want.is_nan() && got.is_nan()), "sqrt({x:e}) = {got:e}, want {want:e}");
+            assert!(
+                want.to_bits() == got.to_bits() || (want.is_nan() && got.is_nan()),
+                "sqrt({x:e}) = {got:e}, want {want:e}"
+            );
         }
-        for x in [0.0, -0.0, 1.0, 2.0, 4.0, 0.25, f64::MIN_POSITIVE, 5e-324, f64::MAX, f64::INFINITY, 1e-310, 3.0, 0.1] {
-            assert_eq!(sqrt(x).to_bits(), std::primitive::f64::sqrt(x).to_bits(), "sqrt({x:e})");
+        for x in [
+            0.0,
+            -0.0,
+            1.0,
+            2.0,
+            4.0,
+            0.25,
+            f64::MIN_POSITIVE,
+            5e-324,
+            f64::MAX,
+            f64::INFINITY,
+            1e-310,
+            3.0,
+            0.1,
+        ] {
+            assert_eq!(
+                sqrt(x).to_bits(),
+                std::primitive::f64::sqrt(x).to_bits(),
+                "sqrt({x:e})"
+            );
         }
         assert!(sqrt(-1.0).is_nan() && sqrt(f64::NAN).is_nan());
     }
@@ -247,9 +268,17 @@ mod tests {
         let vectors = include_str!("../../../../testdata/views/vectors.txt");
         let mut checked = 0;
         for line in vectors.lines().filter(|l| l.starts_with("tan ")) {
-            let mut t = line.split_whitespace().skip(1).map(|h| f64::from_bits(u64::from_str_radix(h, 16).unwrap()));
+            let mut t = line
+                .split_whitespace()
+                .skip(1)
+                .map(|h| f64::from_bits(u64::from_str_radix(h, 16).unwrap()));
             let (x, want) = (t.next().unwrap(), t.next().unwrap());
-            assert_eq!(tan(x).to_bits(), want.to_bits(), "tan({x:e}) = {:e}, V8 {want:e}", tan(x));
+            assert_eq!(
+                tan(x).to_bits(),
+                want.to_bits(),
+                "tan({x:e}) = {:e}, V8 {want:e}",
+                tan(x)
+            );
             checked += 1;
         }
         assert!(checked > 4000, "{checked} tan lines");
@@ -261,7 +290,10 @@ mod tests {
         let mut x = -2.3;
         while x < 2.3 {
             let (got, want) = (tan(x), std::primitive::f64::tan(x));
-            assert!((got - want).abs() <= want.abs() * 4e-16 + 1e-300, "tan({x}) = {got}, want {want}");
+            assert!(
+                (got - want).abs() <= want.abs() * 4e-16 + 1e-300,
+                "tan({x}) = {got}, want {want}"
+            );
             x += 0.000_731;
         }
         assert!(tan(3.0).is_nan() && tan(f64::INFINITY).is_nan());
