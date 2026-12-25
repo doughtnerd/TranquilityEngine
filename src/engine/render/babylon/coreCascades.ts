@@ -155,9 +155,20 @@ const COMPRESSED = /^(bc|etc2|eac|astc)/;
 /** A key's hash, as the rows' `key_hash`: over its UTF-16 units, because that reads the string in place (the UTF-8 hash encodes it first, an allocation a frame; the value is never stored). */
 const hashKey = fnv1aUtf16;
 
-const PASS_KEYS: string[] = [];
-function passKey(layer: number, which: number): string {
-  return (PASS_KEYS[layer * 3 + which] ??= `cascade:${layer}:${which}`);
+/**
+ * By `layer * 3 + which`: the hash of the pass's key (`cascade:<layer>:<which>`), made once and read in place
+ * (`writeRows`). 0: not made yet (a key whose hash is 0 is hashed again each frame, which is still right). A typed list,
+ * because a hash is a 32-bit number past V8's small integers: one handed back by a call, or kept in a plain list, is a
+ * heap number made each frame in the mid tier (Maglev); one read from a `Uint32Array` and written to a table is not.
+ */
+let passHashes = new Uint32Array(12);
+function passHashAt(index: number, layer: number, which: number): void {
+  if (index >= passHashes.length) {
+    const grown = new Uint32Array(Math.max(index + 1, passHashes.length * 2));
+    grown.set(passHashes);
+    passHashes = grown;
+  }
+  passHashes[index] = hashKey(`cascade:${layer}:${which}`);
 }
 
 /**
@@ -175,7 +186,10 @@ function kindOfPart(material: BabylonMaterial | null): Kind {
 /** How a batch's draw stands (`Kind`): a slot drawn wrongly makes it wrong; one left to Babylon leaves it to Babylon. */
 function casterKind(draw: Pick<DrawKey, "material">): Kind {
   const material = draw.material;
-  const parts = material instanceof MultiMaterial ? material.subMaterials : [material];
+  // One slot read as itself, never wrapped in a list: a list made per claim is an allocation a frame in V8's mid tier
+  // (Maglev), which keeps it on the heap where the top tier's escape analysis removes it only when it inlines this.
+  if (!(material instanceof MultiMaterial)) return kindOfPart(material ?? null);
+  const parts = material.subMaterials;
   let kind = Kind.Core;
   for (let i = 0; i < parts.length; i++) {
     const k = kindOfPart(parts[i] ?? null);
@@ -793,7 +807,9 @@ export class CoreCascades implements CascadeFeed {
       passes.view[row] = this.firstView + this.passViews[p]!;
       passes.layerMaskLo[row] = EVERY_LAYER;
       passes.layerMaskHi[row] = EVERY_LAYER;
-      passes.keyHash[row] = hashKey(passKey(this.passLayers[p]!, this.passWhich[p]!));
+      const layer = this.passLayers[p]!, which = this.passWhich[p]!, at = layer * 3 + which;
+      if (at >= passHashes.length || passHashes[at] === 0) passHashAt(at, layer, which);
+      passes.keyHash[row] = passHashes[at]!;
     }
   }
 }
