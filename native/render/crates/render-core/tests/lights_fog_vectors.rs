@@ -24,15 +24,27 @@ fn same(name: &str, field: &str, got: &[f32], want: &[&str]) {
             continue;
         }
         let w = bits(w);
-        assert_eq!(g.to_bits(), w.to_bits(), "{name}: {field}[{i}] is {g} ({:#x}), the TypeScript has {w} ({:#x})", g.to_bits(), w.to_bits());
+        assert_eq!(
+            g.to_bits(),
+            w.to_bits(),
+            "{name}: {field}[{i}] is {g} ({:#x}), the TypeScript has {w} ({:#x})",
+            g.to_bits(),
+            w.to_bits()
+        );
     }
 }
 
 #[test]
 fn fog_values_equal_the_typescripts() {
     let mut cases = 0;
-    for line in VECTORS.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        let (inputs, expected) = line.split_once(" => ").expect("a case has its expected values");
+    for line in VECTORS
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let (inputs, expected) = line
+            .split_once(" => ")
+            .expect("a case has its expected values");
         let i: Vec<&str> = inputs.split_whitespace().collect();
         let e: Vec<&str> = expected.split_whitespace().collect();
         assert_eq!(i[0], "case");
@@ -56,7 +68,12 @@ fn fog_values_equal_the_typescripts() {
         let got = fog_values(&s);
         assert_eq!(e.len(), 41, "{name}: expected values");
         assert_eq!(got.mode, e[0].parse::<u32>().unwrap(), "{name}: mode");
-        same(name, "start, end, density", &[got.start, got.end, got.density], &e[1..4]);
+        same(
+            name,
+            "start, end, density",
+            &[got.start, got.end, got.density],
+            &e[1..4],
+        );
         same(name, "color", &got.color, &e[4..7]);
         same(name, "linear", &got.linear, &e[7..10]);
         same(name, "sky", &[got.sky], &e[10..11]);

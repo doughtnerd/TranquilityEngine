@@ -69,7 +69,11 @@ fn min(a: f64, b: f64) -> f64 {
 
 /// `Color3.toLinearSpaceToRef` (not exact: `Math.pow(c, 2.2)`; the engine's `useExactSrgbConversions` is off).
 fn to_linear(c: [f64; 3]) -> [f64; 3] {
-    [libm::pow(c[0], 2.2), libm::pow(c[1], 2.2), libm::pow(c[2], 2.2)]
+    [
+        libm::pow(c[0], 2.2),
+        libm::pow(c[1], 2.2),
+        libm::pow(c[2], 2.2),
+    ]
 }
 
 /// `Color3.toGammaSpaceToRef` (not exact: `Math.pow(c, 1 / 2.2)`).
@@ -147,7 +151,11 @@ pub fn fog_values(settings: &FrameSettings) -> FogValues {
         g[0] = albedo[0] as f32;
         g[1] = albedo[1] as f32;
         g[2] = albedo[2] as f32;
-        g[4] = if height_on { max(0.0, hf[0]) as f32 } else { 0.0 };
+        g[4] = if height_on {
+            max(0.0, hf[0]) as f32
+        } else {
+            0.0
+        };
         g[5] = hf[1] as f32;
         g[6] = height_falloff as f32;
         g[8] = min(1.0, max(0.0, vf[3])) as f32;
