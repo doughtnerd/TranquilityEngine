@@ -14,6 +14,10 @@
  * the objects asked or held (the larger), the pool and the rows not yet back; it grows by half as much again at
  * least, and never shrinks.
  *
+ * **When both are used up.** `alloc` answers 0 (handle 0 is never valid): the core counts the refusal
+ * (`Diagnostics.createRefused`), this warns once, and the row is not made. That is a missing {@link Handles.reserve},
+ * a bug in a loader, not a wait: the next `frame_begin` reserves for what the writers hold, and a reserve makes room at once.
+ *
  * **The memory rule.** Past the pool {@link Handles.alloc} calls `table_try_alloc` (class A0, so it never grows the
  * memory as built; the host's header still lists it among the calls after which a view is taken again), and
  * {@link Handles.begun} reads the handles the core wrote through the memory as it is after `table_alloc_batch` (A1):
@@ -23,6 +27,7 @@
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
+import { STATUS_OK } from "./abi";
 import type { CoreMemory, RowTableId } from "./CoreMemory";
 import { HANDLE_INDEX_MASK } from "./MeshWriter";
 
@@ -133,13 +138,19 @@ export class Handles {
    * (section 3.2, "Supply": a level of 20,000 drawables reserved once). True when the core reserved them; false when it
    * refused (its error is in the error ring). Not inside a write window.
    *
-   * Not built: throws until task B15 fills it, and calls nothing until then. B15 also decides how a reserve counts
-   * toward {@link rowsFor} (the design: the next `frame_begin` keeps at least what was reserved).
+   * `objects` is how many objects the loader is about to make beside the handles held now. The rows asked of the core
+   * are the ones {@link rowsFor} counts (row 0, held and new objects, the pool, the rows not yet back), exactly and
+   * without the half again: a loader knows its count. The number is kept as what was asked, so the next `frame_begin`
+   * reserves at least that (it never shrinks) and the log it sends covers the rows the loader writes. A refused reserve
+   * keeps nothing. The reserve does not touch the logs: the frame that creates the objects is the one after it
+   * (`beginFrame` sends the larger log), as the design has it.
    */
   reserve(table: RowTableId, objects: number): boolean {
-    void table;
-    void objects;
-    throw new Error("The render core's scene reserve (scene_reserve) is not built until B15 (api-and-models.md section 3.2).");
+    if (!(objects > 0)) return true;
+    const rows = 1 + this.live[table]! + Math.floor(objects) + POOL_ROWS + this.freedNow[table]! + this.freedBefore[table]!;
+    if (this.memory.call.scene_reserve(table, rows) !== STATUS_OK) return false;
+    if (rows > this.reserved[table]!) this.reserved[table] = rows;
+    return true;
   }
 
   /** Fills `table`'s pool again from the core; `scratch` is an address the core may write the handles at. */
