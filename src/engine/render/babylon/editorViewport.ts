@@ -38,6 +38,9 @@ import { shapeWorldBox, type MeshShape as DrawnShape } from "./feature";
 import { BabylonEditorGuides } from "./editorGuides";
 import { BabylonEditorIcons } from "./editorIcons";
 import { renderSpace } from "../renderOrigin";
+import { DRAWABLE } from "../core/abi";
+import type { CoreHost } from "../core/CoreHost";
+import type { RayHits } from "../core/Queries";
 
 /** Icons (camera, light and particle system) draw above every sprite. */
 const ICON_ORDER = 1e9;
@@ -52,6 +55,20 @@ function worldMeshes(d: EditorDrawn): AbstractMesh[] {
   return [];
 }
 
+/**
+ * @internal What picking asks of the renderer beyond its editor context: the render core's host while one runs for
+ * the scene (a switch of `Graphics.renderCore` is on, ADR 0829), else null or absent. The renderer's context gives it
+ * once its `core` member is wired (task B10's report); until then picking is the TypeScript picker's alone.
+ */
+export interface CorePickingContext {
+  core?(): CoreHost | null;
+}
+
+/** Hits one core ray query keeps for picking: more than a click ever lies under. */
+const CORE_PICK_HITS = 64;
+/** A drawable handle's row bits. */
+const HANDLE_ROW = (1 << 22) - 1;
+
 /** @internal The Babylon editor viewport adapter (ADR 0128). */
 export class BabylonEditorViewport implements ViewportAdapter {
   private readonly guides: BabylonEditorGuides;
@@ -59,7 +76,7 @@ export class BabylonEditorViewport implements ViewportAdapter {
   private readonly gizmo: BabylonEditorGizmo;
   private disposed = false;
 
-  constructor(private readonly ctx: BabylonEditorContext) {
+  constructor(private readonly ctx: BabylonEditorContext & CorePickingContext) {
     // A utility layer scene starts with image processing on; the overlay colours are sRGB values drawn to the canvas as they are.
     ctx.overlay.utilityLayerScene.imageProcessingConfiguration.isEnabled = false;
     this.guides = new BabylonEditorGuides(ctx);
@@ -196,6 +213,10 @@ export class BabylonEditorViewport implements ViewportAdapter {
     const f = renderSpace(this.ctx.world()!).frame;
     const o = ray && new BabylonVector3(ray.origin[0] - f.x, ray.origin[1] - f.y, ray.origin[2] - f.z), dir = ray && new BabylonVector3(...ray.direction);
     const bray = o && dir && new BabylonRay(o, dir, 1e9);
+    // With the render core running for the scene, its live ray query (task B10) answers the meshes it holds a CPU copy
+    // of: the nearest hit a node, against the rows as written this frame. A node it has no answer for, or answers on a
+    // box only, is the TypeScript picker's as before.
+    const core = o && dir ? this.corePicks(o, dir) : null;
 
     for (const d of this.ctx.drawn()) {
       if (d.pickable === false || !d.shape) continue;
@@ -207,7 +228,7 @@ export class BabylonEditorViewport implements ViewportAdapter {
         distance = this.polylineHit(shape, x, y);
       } else if (o && dir && bray) {
         if (shape.kind === "quad") distance = visible(shape.mesh) ? rayQuadDistance(o, dir, shape.mesh.getWorldMatrix()) : null;
-        else distance = nearestHit(bray, o, shape.meshes);
+        else distance = core?.get(d.component.node.entity) ?? nearestHit(bray, o, shape.meshes);
       }
       if (distance !== null) hits.push({ node: d.component.node, order: d.order, distance });
     }
@@ -216,6 +237,27 @@ export class BabylonEditorViewport implements ViewportAdapter {
     hits.sort((a, b) => b.order - a.order || a.distance - b.distance);
     const seen = new Set<number>();
     return hits.filter((h) => !seen.has(h.node.entity) && seen.add(h.node.entity)).map((h) => h.node);
+  }
+
+  /**
+   * The render core's answer to a pick ray (render space): each node's nearest hit, by entity (a drawable row's
+   * `owner`), for the nodes whose every hit is on kept triangles; null without a core. A node with a hit on a box
+   * (its mesh has no CPU copy in the core) is left out, for the TypeScript picker to measure.
+   */
+  private corePicks(o: BabylonVector3, dir: BabylonVector3): Map<number, number> | null {
+    const host = this.ctx.core?.() ?? null;
+    if (!host) return null;
+    const out: RayHits = { count: 0, drawables: new Uint32Array(CORE_PICK_HITS), submeshes: new Uint32Array(CORE_PICK_HITS), distances: new Float32Array(CORE_PICK_HITS), boxes: new Uint8Array(CORE_PICK_HITS) };
+    const n = host.queries.ray({ origin: [o.x, o.y, o.z], direction: [dir.x, dir.y, dir.z], length: 1e9 }, 0xffffffff, out);
+    const owner = host.table(DRAWABLE).owner;
+    const nearest = new Map<number, number>(), boxed = new Set<number>();
+    for (let i = 0; i < n; i++) {
+      const entity = owner[out.drawables[i]! & HANDLE_ROW]!;
+      if (out.boxes![i]) boxed.add(entity);
+      else if (!nearest.has(entity)) nearest.set(entity, out.distances[i]!); // nearest first
+    }
+    for (const entity of boxed) nearest.delete(entity);
+    return nearest;
   }
 
   /**
