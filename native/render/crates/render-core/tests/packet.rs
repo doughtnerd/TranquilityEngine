@@ -12,7 +12,7 @@ mod common;
 use common::*;
 use render_abi::tables::section_flags;
 use render_abi::{drawable_flags, Drawable, PacketHeader, PacketSection, WireRecord, FAMILY};
-use render_core::scene::handles::{generation_of, handle, index_of};
+use render_core::scene::handles::{generation_of, handle, index_of, LAST_GENERATION};
 use render_core::scene::packet;
 use render_core::{frame, frame_flags, scene, Capacities, Core, FrameSettings, Status};
 
@@ -914,7 +914,26 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
         "{mark}"
     );
 
-    let mut random = Random::new(99);
+    // the resync that brings each damaged worker back
+    let resync = page_frame(&mut page, &settings(13, frame_flags::FULL_RESYNC), |_| {});
+
+    // several seeds: each draws other damage
+    for seed in DAMAGE_SEEDS {
+        damaged_rounds(&packets, &resync, &mut page, mark, seed);
+    }
+}
+
+/// The seeds [`damaged_rounds`] runs. What three of them found in a packet `apply` took:
+/// - 99, round 1178: a header whose flags gained `MERGED` and two bits no flag names, so a drawable's row of another
+///   generation was taken as one handed out again and its `prev_world` written;
+/// - 99, from round 1: whole tables' generations past the last a handle can hold, taken as they came; one row so
+///   taken (146) retired at its next free, and the resync could not bring it back;
+/// - 1145, round 561: flags of exactly `MERGED`, the first cause without the unknown bits.
+const DAMAGE_SEEDS: [u64; 8] = [99, 1145, 1, 2, 3, 5, 8, 13];
+
+/// 4000 damaged copies of `packets`, drawn from `seed`, applied to a new worker, then `resync`.
+fn damaged_rounds(packets: &[Vec<u8>], resync: &[u8], page: &mut Host, mark: u32, seed: u64) {
+    let mut random = Random::new(seed);
     let mut worker = core();
     let (mut dropped, mut applied) = (0, 0);
     let mut above_the_mark = 0;
@@ -972,7 +991,7 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
             (d.stale_writes, d.packets_dropped)
         };
         let was_applied = packet::apply(&mut worker, &bytes);
-        let what = format!("round {round}");
+        let what = format!("seed {seed} round {round}");
         let after = diagnostics(&mut worker);
         if was_applied {
             applied += 1;
@@ -981,6 +1000,16 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
             dropped += 1;
             assert_eq!(after.packets_dropped, refused + 1, "{what}");
             assert_eq!(after.stale_writes, stale, "{what}");
+        }
+        // no row holds a generation no handle can have
+        for table in 1..=ROW_TABLES {
+            let gens = column_bytes(&mut worker, table, 1);
+            let past = gens
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .position(|g| u16::from_le_bytes(*g) > LAST_GENERATION);
+            assert_eq!(past, None, "{what}: table {table}'s generations");
         }
         assert!(before == core_columns(&mut worker), "{what}: a core column");
         assert_row_zero_untouched(&mut worker, &what);
@@ -992,23 +1021,26 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
             .count();
     }
     // both happened: packets refused whole, and packets taken with their bad rows skipped
-    assert!(dropped > 500 && applied > 500, "{dropped} {applied}");
+    assert!(
+        dropped > 500 && applied > 500,
+        "seed {seed}: {dropped} {applied}"
+    );
 
     // and the damage made rows live that the page has never handed out
-    assert!(above_the_mark > 0);
+    assert!(above_the_mark > 0, "seed {seed}");
 
     // a worker that took all that is brought back by a resync like any other: its live rows are the page's
-    let bytes = page_frame(&mut page, &settings(13, frame_flags::FULL_RESYNC), |_| {});
-    assert!(worker_frame(&mut worker, &bytes));
+    assert!(worker_frame(&mut worker, resync), "seed {seed}");
     assert_eq!(
         read_rows(&worker, DRAWABLE).0,
-        read_rows(&page.core, DRAWABLE).0
+        read_rows(&page.core, DRAWABLE).0,
+        "seed {seed}"
     );
     for table in 1..=ROW_TABLES {
         assert_eq!(
             diagnostics(&mut worker).rows_live[table as usize],
             diagnostics(&mut page.core).rows_live[table as usize],
-            "table {table}'s live rows after the resync"
+            "seed {seed}: table {table}'s live rows after the resync"
         );
     }
     let _ = handle(1, 0);

@@ -202,6 +202,20 @@ impl Handles {
         }
     }
 
+    /// Makes a live row [`Slot::Fresh`] again, as if it had just been handed out: its next write is a first write.
+    /// For a row freed and handed out again elsewhere (a merged packet's, `packet::apply`). True when it was live.
+    #[inline]
+    pub fn renew(&mut self, index: u32) -> bool {
+        match self.slots.get_mut(index as usize) {
+            Some(slot) if *slot == Slot::Live => {
+                *slot = Slot::Fresh;
+                self.live -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Applies the queued frees (the start of `plan`, R41): each row's generation is bumped in `gens`, and the row
     /// cools until [`Self::release_cooled`], or is retired at [`LAST_GENERATION`]. Returns the rows freed, which
     /// stay readable until the host frees a row again.
