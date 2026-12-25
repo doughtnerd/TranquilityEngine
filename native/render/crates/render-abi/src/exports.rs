@@ -71,6 +71,7 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("execute_seam", Class::A2),
     export("packet_pack", Class::A0),
     export("packet_apply", Class::A1),
+    export("packet_merge", Class::A0),
     export("results_ptr", Class::A0),
     export("results_ack", Class::A0),
     export("errors_ptr", Class::A0),

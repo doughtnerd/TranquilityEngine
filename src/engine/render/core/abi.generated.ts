@@ -2580,6 +2580,7 @@ export const EXPORT_CLASS = {
   execute_seam: "A2",
   packet_pack: "A0",
   packet_apply: "A1",
+  packet_merge: "A0",
   results_ptr: "A0",
   results_ack: "A0",
   errors_ptr: "A0",

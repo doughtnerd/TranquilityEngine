@@ -51,6 +51,7 @@ const PLAIN_EXPORTS = [
   "seam_texture_release",
   "packet_pack",
   "packet_apply",
+  "packet_merge",
   "results_ptr",
   "errors_ptr",
   "results_ack",

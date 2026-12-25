@@ -48,6 +48,7 @@ export interface InitOutput {
     readonly mesh_alloc: (a: number, b: number, c: number, d: number) => number;
     readonly mesh_commit: (a: number) => void;
     readonly packet_apply: (a: number, b: number) => void;
+    readonly packet_merge: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly packet_pack: (a: number, b: number) => number;
     readonly panic_ptr: () => number;
     readonly pipeline_request: (a: number, b: number) => void;

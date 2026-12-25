@@ -36,7 +36,7 @@
 //! | `query_*` | `exports/queries.rs`, over `render_plan::query` (B10) |
 //! | `device_attach_web`, `texture_import` | `device.rs` (P7a) |
 //! | `execute_seam`, `seam_texture_import`, `seam_texture_release` | `seam.rs` (P7b; the release T3, B20) |
-//! | `packet_pack`, `packet_apply` | `exports/packets.rs` (P8; B17) |
+//! | `packet_pack`, `packet_apply`, `packet_merge` | `exports/packets.rs` (P8; B17) |
 //! | `panic_ptr` | `panic.rs` |
 //!
 //! **One file an export group** (seam T3), so a task of stage (b) fills its own file and never opens this one:
@@ -415,6 +415,28 @@ pub extern "C" fn packet_apply(in_ptr: u32, len: u32) {
     // SAFETY: the boundary's contract (see `bytes`).
     let packet = unsafe { bytes(in_ptr, len) };
     with((), |i| exports::packets::packet_apply(i, packet));
+}
+
+/// `packet_merge(older_ptr, older_len, newer_ptr, newer_len, out_ptr, cap) -> u32` (A0): the page's packet queue
+/// folds two unsent packets into one at `out_ptr` (B17). Returns the bytes written, or 0 when they cannot be merged:
+/// the page then sends neither and asks for a full resync on its next frame.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn packet_merge(
+    older_ptr: u32,
+    older_len: u32,
+    newer_ptr: u32,
+    newer_len: u32,
+    out_ptr: u32,
+    cap: u32,
+) -> u32 {
+    with(0, |i| {
+        exports::packets::packet_merge(
+            i,
+            (older_ptr, older_len),
+            (newer_ptr, newer_len),
+            (out_ptr, cap),
+        )
+    })
 }
 
 /// `results_ptr() -> u32` (A0): the results ring's header, 0 while there is none (section 3.6).

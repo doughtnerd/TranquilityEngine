@@ -38,7 +38,6 @@ pub(crate) fn packet_apply(instance: &mut Instance, packet: &[u8]) {
 /// Each argument is an address and a length in the module's memory, as the boundary gives them. The three spans must
 /// not overlap (`out` is written while both are read): a call whose `out` overlaps either is refused as a failed
 /// merge. Allocates nothing: the merge's scratch is sized by `frame_begin`.
-#[allow(dead_code)] // until the coordinator adds the export line
 pub(crate) fn packet_merge(
     instance: &mut Instance,
     (older_ptr, older_len): (u32, u32),
