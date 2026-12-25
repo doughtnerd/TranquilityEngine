@@ -1,0 +1,379 @@
+/**
+ * The occluders' writer (ADR 0827; task B25): the page's side of the core's occlusion stage (`render_core::occlusion`,
+ * task B5), which finds each view's occluded drawables as the TypeScript pass does (`visibility/occlusion/pass.ts`).
+ *
+ * **Declarations.** What a renderer occludes with (`occluders.ts`: its meshes' occluder geometries, the model-space
+ * box of every mesh it draws, whether its material is opaque) is declared to the core once, and again only when it
+ * changes, by ids this writer hands out: {@link Occluders.occluder} gives an owner (a renderer) its occluder's id,
+ * which the caller writes in the owner's drawable row (`Drawable.occluder`, one row a renderer: the core rasterises a
+ * row's occluder once for each row that names it), and {@link Occluders.release} gives it back. A geometry is declared
+ * once a core, by identity (`occluderGeometry` keeps one object a mesh), whatever renderers use it. The declarations
+ * wait in a queue until {@link Occluders.flush}, after `beginFrame` and before `plan`, copies each record and its
+ * arrays into the frame arena (`arena_ptr`; {@link Occluders.prepare} asks the frame for the room) and calls
+ * `occlusion_geometry` / `occlusion_occluder`, which copy them into the stage's store. An occluder declared in a
+ * frame is used by that frame's `plan`. Declarations are made only while `Graphics.renderCore.extraction` is on (the
+ * core occludes for no one else): the queue keeps them until it is.
+ *
+ * **The stage.** The core occludes only in a frame a feed asks for the `OCCLUSION` stage ({@link Occluders.request},
+ * in its `prepare`; only while `extraction` is on, `CoreHost.requestStages`), with the tier's buffer, budget and views
+ * in the frame's settings ({@link occlusionTier}) and, for each view that asks, its occlusion inputs in its view rows
+ * ({@link writeOcclusionView}). After the frame's `plan`, {@link Occluders.read} looks up the occluded bit sets
+ * (`occlusion_block`) and {@link Occluders.occluded} reads them in place. What `read` found holds until the next
+ * `frame_begin` and until the memory grows.
+ *
+ * Allocates nothing per frame: a frame with nothing to declare makes no call. A declaration allocates (a view of the
+ * memory, the core's copy), as an asset load does. Internal to the render core: never part of the public API. Imports
+ * nothing of the renderer.
+ */
+import { FRAME_FLAGS, OCCLUDER, OCCLUDER_GEOMETRY, OCCLUSION_BUFFER_HIGH, OCCLUSION_BUFFER_LOW, OCCLUSION_BUFFER_OFF, STATUS_OK, VIEW, VIEW_FLAGS, VIEW_PARAMS, WIRE_HEADER } from "./abi";
+import type { CoreHost, FrameCapacities } from "./CoreHost";
+import { renderCoreSwitches } from "./flags";
+
+/** One mesh's occluder geometry in model space, as `occluders.ts` gives it (`OccluderGeometry`). */
+export interface OccluderGeometrySource {
+  readonly positions: Float32Array;
+  readonly indices: Uint32Array;
+  /** Per triangle, its error as a share of `diagonal`, before doubling. */
+  readonly errors: Float32Array;
+  /** Per triangle, the triangle across edges a→b, b→c, c→a, or `0xFFFFFFFF`. */
+  readonly neighbors: Uint32Array;
+  readonly diagonal: number;
+}
+
+/** A view's occlusion inputs (`VisibilityView`'s `occlusion`, `position`, `near`, `far`, `sx`, `sy`). */
+export interface OcclusionViewInput {
+  /** The view asks for occlusion; the core runs it only for a perspective view (the view row's `ORTHOGRAPHIC` clear). */
+  readonly occlude: boolean;
+  /** The camera's position, origin-relative metres. */
+  readonly eye: ArrayLike<number>;
+  readonly near: number;
+  readonly far: number;
+  /** The projection's x and y scale: `cot(fovY / 2) / aspect` and `cot(fovY / 2)`. */
+  readonly sx: number;
+  readonly sy: number;
+}
+
+/** The quality tier's occlusion fields (`QualityTier`). */
+export interface OcclusionTierInput {
+  readonly occlusionBuffer: "off" | "low" | "high";
+  readonly occluderBudget: number;
+  readonly occlusionViews: number;
+}
+
+/** Where the frame's occlusion tier goes: `FrameSettings.occlusion_buffer`, `occluder_budget`, `occlusion_views`. */
+export interface OcclusionTierFields {
+  occlusionBuffer?: number;
+  occluderBudget?: number;
+  occlusionViews?: number;
+}
+
+/** The most triangles a view's budget holds (`render_core::occlusion::MAX_BUDGET`). */
+const MAX_BUDGET = 200_000;
+/** The words `occlusion_block` writes. */
+const BLOCK_WORDS = 6;
+const NO_WORDS = new Uint32Array(0);
+const NO_GEOMETRIES: readonly OccluderGeometrySource[] = [];
+
+/** The tier's occlusion fields into the frame's settings, as the layout has them. */
+export function occlusionTier(tier: OcclusionTierInput, out: OcclusionTierFields): void {
+  out.occlusionBuffer = tier.occlusionBuffer === "high" ? OCCLUSION_BUFFER_HIGH : tier.occlusionBuffer === "low" ? OCCLUSION_BUFFER_LOW : OCCLUSION_BUFFER_OFF;
+  out.occluderBudget = Math.max(0, Math.min(MAX_BUDGET, Math.floor(tier.occluderBudget)));
+  out.occlusionViews = Math.max(0, Math.min(255, Math.floor(tier.occlusionViews)));
+}
+
+/**
+ * View row `row`'s occlusion inputs: its `OCCLUDE` flag in the view table, and its eye, planes and scales in the view
+ * parameters (table 20). Written by whoever writes the frame's view rows, in the feeds' `write`.
+ */
+export function writeOcclusionView(host: CoreHost, row: number, view: OcclusionViewInput): void {
+  const v = host.table(VIEW);
+  v.flags[row] = view.occlude ? v.flags[row]! | VIEW_FLAGS.OCCLUDE : v.flags[row]! & ~VIEW_FLAGS.OCCLUDE;
+  const p = host.table(VIEW_PARAMS);
+  p.eye[row * 3] = view.eye[0]!;
+  p.eye[row * 3 + 1] = view.eye[1]!;
+  p.eye[row * 3 + 2] = view.eye[2]!;
+  p.near[row] = view.near;
+  p.far[row] = view.far;
+  p.sx[row] = view.sx;
+  p.sy[row] = view.sy;
+}
+
+/** An occluder's declaration as it was last queued. */
+interface Declared {
+  /** The geometries, by identity: numbered for the core as the occluder is declared (a new core numbers them anew). */
+  geometries: readonly OccluderGeometrySource[];
+  readonly local: Float32Array;
+  opaque: boolean;
+  /** It was queued at least once (a new declaration is never "the same as before"). */
+  made: boolean;
+}
+
+/** See the file's header. */
+export class Occluders {
+  /** Geometry ids by geometry, this core's; and the next id. */
+  private geometryIds = new WeakMap<OccluderGeometrySource, number>();
+  private nextGeometry = 1;
+  /** Occluder ids by owner, each id's declaration, the ids given back, and the next new id. */
+  private ids = new WeakMap<object, number>();
+  private readonly declared: (Declared | undefined)[] = [];
+  private readonly free: number[] = [];
+  private nextOccluder = 1;
+  /** Declarations waiting for {@link flush}: geometries (with their ids), then occluder ids. */
+  private readonly pendingGeometries: OccluderGeometrySource[] = [];
+  private readonly pendingIds: number[] = [];
+  private readonly pendingOccluders: number[] = [];
+  private readonly queued: boolean[] = [];
+  // What the last `read` found.
+  private viewsRead = 0;
+  private rowsRead = 0;
+  private wordsRead = 0;
+  private bitsAt = 0;
+  private testedRead = 0;
+  private occludedRead = 0;
+  private words: Uint32Array = NO_WORDS;
+
+  /**
+   * The occluder `owner` occludes with: its meshes' `geometries` (in order; an empty list occludes with nothing), the
+   * model-space box of every mesh it draws (`local`: min x, y, z, max x, y, z) and whether its material is `opaque`.
+   * Returns its id (1 and up), the same for the owner until {@link release}; queued for declaration when it is new or
+   * says otherwise than it last did.
+   */
+  occluder(owner: object, geometries: readonly OccluderGeometrySource[], local: ArrayLike<number>, opaque: boolean): number {
+    let id = this.ids.get(owner);
+    if (id === undefined) {
+      id = this.free.pop() ?? this.nextOccluder++;
+      this.ids.set(owner, id);
+    }
+    let d = this.declared[id];
+    if (!d) d = this.declared[id] = { geometries: NO_GEOMETRIES, local: new Float32Array(6), opaque: false, made: false };
+    let same = d.made && d.opaque === opaque && d.geometries.length === geometries.length;
+    for (let k = 0; same && k < 6; k++) same = d.local[k] === Math.fround(local[k]!);
+    for (let k = 0; same && k < geometries.length; k++) same = d.geometries[k] === geometries[k];
+    if (same) return id;
+    d.geometries = geometries.slice();
+    for (let k = 0; k < 6; k++) d.local[k] = local[k]!;
+    d.opaque = opaque;
+    d.made = true;
+    this.queue(id);
+    return id;
+  }
+
+  /**
+   * Gives back `owner`'s occluder id: it is declared again as occluding with nothing (a row still naming it hides
+   * nothing), and handed to the next new owner.
+   */
+  release(owner: object): void {
+    const id = this.ids.get(owner);
+    if (id === undefined) return;
+    this.ids.delete(owner);
+    const d = this.declared[id]!;
+    d.geometries = NO_GEOMETRIES;
+    d.opaque = false;
+    this.queue(id);
+    this.free.push(id);
+  }
+
+  /**
+   * A new core (a host made again): every declaration was the old core's. The owners keep their ids, and every
+   * occluder is declared again, its geometries numbered anew, at the next {@link flush}.
+   */
+  reset(): void {
+    this.geometryIds = new WeakMap();
+    this.nextGeometry = 1;
+    this.pendingGeometries.length = this.pendingIds.length = this.pendingOccluders.length = 0;
+    this.queued.length = 0;
+    this.viewsRead = 0;
+    for (let id = 1; id < this.declared.length; id++) if (this.declared[id]?.made) this.queue(id);
+  }
+
+  /** Whether declarations wait for {@link flush}. */
+  get pending(): boolean {
+    return this.pendingIds.length + this.pendingOccluders.length > 0;
+  }
+
+  /** Arena bytes the largest declaration waiting needs: what {@link prepare} asks the frame for. */
+  get bytes(): number {
+    this.number();
+    let most = 0;
+    for (let k = 0; k < this.pendingGeometries.length; k++) most = Math.max(most, geometryBytes(this.pendingGeometries[k]!));
+    for (let k = 0; k < this.pendingOccluders.length; k++) most = Math.max(most, OCCLUDER.stride + 4 * this.declared[this.pendingOccluders[k]!]!.geometries.length);
+    return most;
+  }
+
+  /** A feed's `prepare`: the frame arena holds the largest declaration waiting (only while `extraction` is on). */
+  prepare(capacities: FrameCapacities): void {
+    if (!renderCoreSwitches.extraction || !this.pending) return;
+    capacities.arenaBytes = Math.max(capacities.arenaBytes, this.bytes);
+  }
+
+  /**
+   * Declares what waits and fits in the frame arena, between `beginFrame` and `plan` (a feed's `write`), only while
+   * `extraction` is on: the geometries first, then the occluders. A declaration that does not fit, or that the core
+   * refused, waits for the next frame, and so does an occluder whose geometries wait (it would count them as no
+   * triangles). True when nothing waits any more.
+   */
+  flush(host: CoreHost): boolean {
+    if (!renderCoreSwitches.extraction || !this.pending) return !this.pending;
+    this.number();
+    const room = host.sent.arenaBytes;
+    let kept = 0;
+    for (let k = 0; k < this.pendingGeometries.length; k++) {
+      const g = this.pendingGeometries[k]!, id = this.pendingIds[k]!;
+      // A geometry the core refused (its arrays disagree; no memory) is not asked again: it counts no triangles.
+      if (geometryBytes(g) > room || !declareGeometry(host, id, g)) {
+        this.pendingGeometries[kept] = g;
+        this.pendingIds[kept++] = id;
+      }
+    }
+    this.pendingGeometries.length = this.pendingIds.length = kept;
+    kept = 0;
+    for (let k = 0; k < this.pendingOccluders.length; k++) {
+      const id = this.pendingOccluders[k]!, d = this.declared[id]!;
+      if (this.waitsOn(d) || OCCLUDER.stride + 4 * d.geometries.length > room || !this.declareOccluder(host, id, d)) this.pendingOccluders[kept++] = id;
+      else this.queued[id] = false;
+    }
+    this.pendingOccluders.length = kept;
+    return !this.pending;
+  }
+
+  /** Asks the host for the `OCCLUSION` stage this frame (a feed's `prepare`; only while `extraction` is on). */
+  request(host: CoreHost): void {
+    host.requestStages(FRAME_FLAGS.OCCLUSION);
+  }
+
+  /**
+   * Looks up the occluded bit sets of the last `plan` (`occlusion_block`). False when the core occluded in no view this
+   * frame (the stage not asked for, `extraction` off, no view that asks, the frame refused) or the module does not
+   * answer: {@link occluded} then reads false for every drawable.
+   */
+  read(host: CoreHost): boolean {
+    const memory = host.memory;
+    const out = memory.call.args_ptr() >>> 0;
+    memory.sync();
+    this.viewsRead = 0;
+    if (memory.call.occlusion_block(out) !== STATUS_OK) return false;
+    const w = memory.u32, at = out >>> 2;
+    const views = w[at]!, bits = w[at + 3]!;
+    this.rowsRead = w[at + 1]!;
+    this.wordsRead = w[at + 2]!;
+    this.testedRead = w[at + 4]!;
+    this.occludedRead = w[at + 5]!;
+    if (views === 0 || bits === 0) return false;
+    this.bitsAt = bits >>> 2;
+    this.words = w;
+    this.viewsRead = views;
+    return true;
+  }
+
+  /** Views the last {@link read} found bit sets for (view rows `0..views`); 0 when it found none. */
+  get views(): number {
+    return this.viewsRead;
+  }
+
+  /** Drawable rows the bit sets cover: a row past them is not occluded. */
+  get rows(): number {
+    return this.viewsRead ? this.rowsRead : 0;
+  }
+
+  /** Drawables tested and found occluded, summed over the views, as the last {@link read} found them. */
+  get tested(): number {
+    return this.viewsRead ? this.testedRead : 0;
+  }
+  get occludedCount(): number {
+    return this.viewsRead ? this.occludedRead : 0;
+  }
+
+  /** Whether drawable row `row` is occluded in view row `view`, as the last {@link read} found. */
+  occluded(view: number, row: number): boolean {
+    if (view < 0 || view >= this.viewsRead || row < 0 || row >= this.rowsRead) return false;
+    return ((this.words[this.bitsAt + view * this.wordsRead + (row >>> 5)]! >>> (row & 31)) & 1) !== 0;
+  }
+
+  /** Geometry `g`'s id, numbered and queued on its first use with this core. */
+  private geometryId(g: OccluderGeometrySource): number {
+    let id = this.geometryIds.get(g);
+    if (id === undefined) {
+      id = this.nextGeometry++;
+      this.geometryIds.set(g, id);
+      this.pendingGeometries.push(g);
+      this.pendingIds.push(id);
+    }
+    return id;
+  }
+
+  /** Numbers, for this core, every geometry a waiting occluder names (one not numbered yet waits to be declared). */
+  private number(): void {
+    for (let k = 0; k < this.pendingOccluders.length; k++) {
+      const geometries = this.declared[this.pendingOccluders[k]!]!.geometries;
+      for (let j = 0; j < geometries.length; j++) this.geometryId(geometries[j]!);
+    }
+  }
+
+  /** Whether occluder `d` names a geometry still waiting. */
+  private waitsOn(d: Declared): boolean {
+    if (this.pendingGeometries.length === 0) return false;
+    for (let k = 0; k < d.geometries.length; k++) if (this.pendingGeometries.includes(d.geometries[k]!)) return true;
+    return false;
+  }
+
+  /** Occluder `id`'s record and its geometries' ids into the frame arena, and `occlusion_occluder`; false when there is no arena. */
+  private declareOccluder(host: CoreHost, id: number, d: Declared): boolean {
+    const memory = host.memory;
+    const at = memory.call.arena_ptr() >>> 0;
+    if (at === 0) return false;
+    memory.sync();
+    const f = OCCLUDER.fields, data = memory.data, buffer = memory.memory.buffer;
+    const ids = at + OCCLUDER.stride;
+    new Uint8Array(buffer, at, OCCLUDER.stride).fill(0);
+    for (let k = 0; k < d.geometries.length; k++) data.setUint32(ids + k * 4, this.geometryId(d.geometries[k]!), true);
+    data.setUint16(at + WIRE_HEADER.opcode, OCCLUDER.opcode, true);
+    data.setUint16(at + WIRE_HEADER.version, OCCLUDER.version, true);
+    data.setUint32(at + f.geometries.offset, ids, true);
+    data.setUint32(at + f.geometryCount.offset, d.geometries.length, true);
+    for (let k = 0; k < 6; k++) data.setFloat32(at + f.local.offset + k * 4, d.local[k]!, true);
+    data.setUint32(at + f.opaque.offset, d.opaque ? 1 : 0, true);
+    memory.call.occlusion_occluder(id, at);
+    return true;
+  }
+
+  /** Occluder `id` into the queue, once. */
+  private queue(id: number): void {
+    if (this.queued[id]) return;
+    this.queued[id] = true;
+    this.pendingOccluders.push(id);
+  }
+}
+
+/** The arena bytes a geometry's declaration takes: its record, then its four arrays. */
+function geometryBytes(g: OccluderGeometrySource): number {
+  return OCCLUDER_GEOMETRY.stride + 4 * (g.positions.length + g.indices.length + g.errors.length + g.neighbors.length);
+}
+
+/** `g`'s record and arrays into the frame arena, and `occlusion_geometry`; false when there is no arena (a refusal is not asked again). */
+function declareGeometry(host: CoreHost, id: number, g: OccluderGeometrySource): boolean {
+  const memory = host.memory;
+  const at = memory.call.arena_ptr() >>> 0;
+  if (at === 0) return false;
+  memory.sync();
+  const f = OCCLUDER_GEOMETRY.fields, data = memory.data, buffer = memory.memory.buffer;
+  let next = at + OCCLUDER_GEOMETRY.stride;
+  const place = (values: Float32Array | Uint32Array): number => {
+    const from = next;
+    if (values instanceof Float32Array) new Float32Array(buffer, from, values.length).set(values);
+    else new Uint32Array(buffer, from, values.length).set(values);
+    next += values.length * 4;
+    return from;
+  };
+  new Uint8Array(buffer, at, OCCLUDER_GEOMETRY.stride).fill(0);
+  data.setUint16(at + WIRE_HEADER.opcode, OCCLUDER_GEOMETRY.opcode, true);
+  data.setUint16(at + WIRE_HEADER.version, OCCLUDER_GEOMETRY.version, true);
+  data.setUint32(at + f.positions.offset, place(g.positions), true);
+  data.setUint32(at + f.vertexCount.offset, g.positions.length / 3, true);
+  data.setUint32(at + f.indices.offset, place(g.indices), true);
+  data.setUint32(at + f.triangleCount.offset, g.errors.length, true);
+  data.setUint32(at + f.errors.offset, place(g.errors), true);
+  data.setUint32(at + f.neighbors.offset, place(g.neighbors), true);
+  data.setFloat64(at + f.diagonal.offset, g.diagonal, true);
+  memory.call.occlusion_geometry(id, at);
+  return true;
+}
