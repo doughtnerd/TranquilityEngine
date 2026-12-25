@@ -45,6 +45,7 @@ import { drawsGeometryOnly } from "./geometryOnly";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
 import { drawTakesPart, queueOfDraw } from "./queues";
+import type { SlotContribution } from "../feature/slots";
 
 /**
  * @internal The planar views' render feature (`planarReflections.ts`, lazy: loaded once the World has a
@@ -217,10 +218,6 @@ export class MycoPlanarReceiverPlugin extends MycoMaterialPlugin {
     return (defines as unknown as Record<string, unknown>).MYCO_PLANAR ? 1 : 0;
   }
 
-  override getSamplers(samplers: string[]): void {
-    samplers.push(PLANAR_ATLAS);
-  }
-
   override getUniforms(): { ubo: { name: string; size: number; type: string; arraySize?: number }[]; fragment: string } {
     return {
       ubo: [
@@ -250,14 +247,29 @@ export class MycoPlanarReceiverPlugin extends MycoMaterialPlugin {
     ubo.setTexture(PLANAR_ATLAS, v?.texture ?? placeholder(scene, s));
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderType !== "fragment") return null;
-    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+  /**
+   * The atlas and its definitions (ADR 0827 §6.2). The uniforms stay in `getUniforms`: the probes' is an array, which a
+   * contribution's uniform cannot be yet.
+   */
+  override slotContribution(): SlotContribution {
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: definitions(wgsl),
-      // Layer 1: after the probe blend's code at the same point (ADR 0222), so the planar texel goes over the blend.
-      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { probeReflection: wgsl ? WGSL : GLSL }, { layer: 1 }),
+      owner: this.name,
+      textures: [{ name: PLANAR_ATLAS, dim: "2d" }],
+      slots: [{ slot: "fragment.definitions", wgsl: definitions(true), glsl: definitions(false) }],
     };
+  }
+
+  /**
+   * The contribution's code, and the read the contribution cannot carry yet: the `probeReflection` slot (`slots.ts`) gives
+   * its code the position, normal, roughness and radiance, but the lookup also reads the camera's position
+   * (`vEyePosition`), which the G-buffer's `view_dir` (a direction) and the slot's context do not hold.
+   */
+  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
+    const code = super.getCustomCode(shaderType, shaderLanguage);
+    if (shaderType !== "fragment") return code;
+    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+    // Layer 1: after the probe blend's code at the same point (ADR 0222), so the planar texel goes over the blend.
+    return { ...code, ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { probeReflection: wgsl ? WGSL : GLSL }, { layer: 1 }) };
   }
 }
 
