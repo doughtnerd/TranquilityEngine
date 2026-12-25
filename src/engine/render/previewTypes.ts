@@ -3,6 +3,7 @@
  * implemented by the Babylon.js classes in `render/babylon/previews/`. Type-only: nothing here loads a
  * renderer.
  */
+import type { SurfaceHandle } from "./feature/surfaceHandle";
 import type { ParticleProgram } from "../scene/particleCompile";
 import type { BuiltinMesh } from "../scene/models";
 import type { World } from "../core/World";
@@ -83,11 +84,11 @@ export interface ThumbnailRendererApi {
   /** Whether the asset animates on hover: particle effects, and shader graphs (or their materials) that use Time. */
   canAnimate(kind: ThumbnailKind, path: string): boolean;
   /** Draw the asset live into `target` at about 30 fps, until the returned function is called. */
-  animate(kind: ThumbnailKind, path: string, target: HTMLCanvasElement, onFrame?: () => void): () => void;
+  animate(kind: ThumbnailKind, path: string, target: SurfaceHandle, onFrame?: () => void): () => void;
   /** An orbitable preview of the asset in `target`. */
-  preview(kind: ThumbnailKind, path: string, target: HTMLCanvasElement): ThumbnailPreview;
+  preview(kind: ThumbnailKind, path: string, target: SurfaceHandle): ThumbnailPreview;
   /** An orbitable preview of a World a plugin describes, stepped every frame (see `PosedPreviewSpec`), in `target`. */
-  previewPosed(spec: PosedPreviewSpec, target: HTMLCanvasElement): ThumbnailPreview;
+  previewPosed(spec: PosedPreviewSpec, target: SurfaceHandle): ThumbnailPreview;
   /** Forget every loaded texture (another project opened). */
   clearCaches(): void;
   /** Bakes a model's octahedral impostor (ADR 0770 §2) with `settings`. */
@@ -97,7 +98,7 @@ export interface ThumbnailRendererApi {
 
 /** The particle effect preview in the particle graph editor (ADR 0060). */
 export interface ParticleEffectPreviewApi {
-  readonly canvas: HTMLCanvasElement;
+  readonly surface: SurfaceHandle;
   /** Playback speed multiplier. */
   speed: number;
   /** Force one-shot effects to repeat after a short gap. */

@@ -2,7 +2,7 @@
 // One service per project, kept in `.myco/thumbnails/` for a writable project folder and in memory
 // otherwise; the engine's thumbnail renderer is loaded the first time something needs drawing.
 import { effect } from "@preact/signals";
-import { createThumbnailRenderer, type BakedImpostor, type PosedPreviewSpec, type ThumbnailKind, type ThumbnailPreview, type ThumbnailRenderer } from "../../engine/editor";
+import { createThumbnailRenderer, surfaceOf, type BakedImpostor, type PosedPreviewSpec, type ThumbnailKind, type ThumbnailPreview, type ThumbnailRenderer } from "../../engine/editor";
 import { projectFileKind } from "../../engine/scene/projectFiles";
 import type { ImpostorSettings } from "../../engine/scene/lod/types";
 import type { EditorProject } from "../projects";
@@ -174,7 +174,7 @@ export function animateThumbnail(path: string, canvas: HTMLCanvasElement, onFram
   let stop: (() => void) | null = null;
   let cancelled = false;
   void getRenderer().then((r) => {
-    if (!cancelled) stop = r.animate(kind as ThumbnailKind, path, canvas, () => !cancelled && onFrame?.());
+    if (!cancelled) stop = r.animate(kind as ThumbnailKind, path, surfaceOf(canvas), () => !cancelled && onFrame?.());
   });
   return () => {
     cancelled = true;
@@ -205,7 +205,7 @@ export function previewAsset(path: string, canvas: HTMLCanvasElement): AssetPrev
   const ready = getRenderer()
     .then((r) => {
       if (stopped) return false;
-      live = r.preview(kind as ThumbnailKind, path, canvas);
+      live = r.preview(kind as ThumbnailKind, path, surfaceOf(canvas));
       return live.ready;
     })
     .catch(previewFailed);
@@ -233,7 +233,7 @@ export function previewPosed(spec: PosedPreviewSpec, canvas: HTMLCanvasElement):
   const ready = getRenderer()
     .then((r) => {
       if (stopped) return false;
-      live = r.previewPosed(spec, canvas);
+      live = r.previewPosed(spec, surfaceOf(canvas));
       return live.ready;
     })
     .catch(previewFailed);

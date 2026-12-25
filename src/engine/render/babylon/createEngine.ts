@@ -17,6 +17,8 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import { limitBindGroups } from "./bindGroupLimit";
 import { keepDrawBundles } from "./drawBundles";
 import { renderCoreSwitches } from "../core/flags";
+import type { SurfaceHandle } from "../feature/surfaceHandle";
+import { htmlCanvasOf } from "../webSurface";
 import { bindSharedDevice, createSharedDevice, type SharedDevice } from "./sharedDevice";
 
 /** @internal How an engine draws. */
@@ -36,7 +38,8 @@ export interface EngineOptions {
 }
 
 /** @internal A Babylon engine drawing into `canvas`. Rejects only if neither WebGPU nor WebGL2 starts. */
-export async function createEngine(canvas: HTMLCanvasElement, options: EngineOptions = {}): Promise<AbstractEngine> {
+export async function createEngine(surface: SurfaceHandle, options: EngineOptions = {}): Promise<AbstractEngine> {
+  const canvas = htmlCanvasOf(surface); // the web host hands Babylon its canvas
   const antialias = options.antialias ?? true;
   if (await WebGPUEngine.IsSupportedAsync) {
     let gpu: WebGPUEngine | null = null;

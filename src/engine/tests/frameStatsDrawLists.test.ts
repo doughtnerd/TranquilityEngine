@@ -3,6 +3,7 @@
 // `prepareMs` and `passesMs`. A game renderer made by `BabylonRenderer.create`, its engine a NullEngine from the
 // engine factory. Lists are chosen per view only in a World that runs the visibility stage, which a World with an
 // `LODGroup` does. The clock is the product's own (`performance.now`), stepped 1 ms a read so the times are exact.
+import type { SurfaceHandle } from "../render/feature/surfaceHandle";
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../core/World";
@@ -27,7 +28,7 @@ describe("Graphics.frameStats.drawListsMs (ADR 0830)", () => {
     Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
     engine = await Engine.create({ headless: true });
     await SceneManager.load("s.json");
-    renderer = await BabylonRenderer.create({} as HTMLCanvasElement, World.require().settings);
+    renderer = await BabylonRenderer.create({} as SurfaceHandle, World.require().settings);
     reads = 0;
     vi.spyOn(performance, "now").mockImplementation(() => ++reads);
   });

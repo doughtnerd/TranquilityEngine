@@ -7,6 +7,7 @@ import { Input } from "../input/Input";
 import { ViewportHandle, type EditorOverlay, type EditorViewport } from "../render/editorViewport";
 import type { RenderPolicyPort } from "../render/renderPolicy";
 import type { RenderDiagnostics } from "../render/RenderSurface";
+import { htmlCanvasOf } from "../render/webSurface";
 
 export type { EditorColors, EditorGrid, EditorOverlay, EditorViewport, GizmoHandlers, GizmoOptions, ScreenRect, ViewRay, WorldBox } from "../render/editorViewport";
 export type { RenderDiagnostics, RenderStats } from "../render/RenderSurface";
@@ -18,7 +19,7 @@ export { sceneLightmapSettings } from "../render/lightmaps/settings";
 
 /** The canvas the World renders into, or null when headless. */
 export function viewportCanvas(world: World): HTMLCanvasElement | null {
-  return world.render?.canvas ?? null;
+  return world.render ? htmlCanvasOf(world.render.surface) : null;
 }
 
 const headlessViewports = new WeakMap<World, EditorViewport>();
@@ -50,8 +51,7 @@ export function renderDiagnostics(world: World): RenderDiagnostics | null {
 /** Give keyboard and pointer input back to this World's canvas and make it the active World (after play mode). */
 export function resumeEditorWorld(world: World): void {
   World.active = world;
-  const canvas = world.render?.canvas;
-  if (canvas) Input.attach(canvas);
+  if (world.render) Input.attach(htmlCanvasOf(world.render.surface));
 }
 
 // --- Overlays --------------------------------------------------------------------------------------

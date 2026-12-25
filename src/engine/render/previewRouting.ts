@@ -11,6 +11,8 @@
  */
 import type { GraphValue, NodePreviewShape, ShaderGraph } from "../scene/shaderGraph";
 import { Graphics } from "./Graphics";
+import type { SurfaceHandle } from "./feature/surfaceHandle";
+import { surfaceOf } from "./webSurface";
 import type { PreviewMesh } from "./previewTypes";
 import type { ParticleEffectPreviewApi, SceneInstantiator, ThumbnailRendererApi } from "./previewTypes";
 import { compileShaderGraph, type CompiledShaderGraph } from "./shaderGraph/compile";
@@ -33,7 +35,7 @@ export async function loadParticleEffectPreview(): Promise<{ ParticleEffectPrevi
 
 /** What a shader graph preview does. */
 interface MaterialPreviewImpl {
-  readonly canvas: HTMLCanvasElement;
+  readonly surface: SurfaceHandle;
   onShaderError: ((message: string | null) => void) | null;
   setMesh(kind: PreviewMesh): void;
   setGraph(graph: ShaderGraph, properties?: Record<string, GraphValue>): CompiledShaderGraph;
@@ -43,7 +45,9 @@ interface MaterialPreviewImpl {
 
 /** A live preview of a shader graph on a built-in mesh in a canvas of its own (ADR 0046, 0047). */
 export class MaterialPreview {
-  readonly canvas: HTMLCanvasElement;
+  /** What it draws on: the page canvas it makes in its container. */
+  readonly surface: SurfaceHandle;
+  private readonly canvas: HTMLCanvasElement;
   private impl: MaterialPreviewImpl | null = null;
   private errorHandler: ((message: string | null) => void) | null = null;
   private mesh: PreviewMesh | null = null;
@@ -52,10 +56,11 @@ export class MaterialPreview {
 
   constructor(container: HTMLElement) {
     this.canvas = document.createElement("canvas");
+    this.surface = surfaceOf(this.canvas);
     container.appendChild(this.canvas);
     void import("./babylon/previews/MaterialPreview").then(({ MaterialPreview: Babylon }) => {
       if (this.disposed) return;
-      const impl: MaterialPreviewImpl = new Babylon(container, this.canvas);
+      const impl: MaterialPreviewImpl = new Babylon(container, this.surface);
       this.impl = impl;
       impl.onShaderError = this.errorHandler;
       if (this.mesh) impl.setMesh(this.mesh);
@@ -101,7 +106,7 @@ export class MaterialPreview {
 
 interface NodePreviewImpl {
   begin(): void;
-  draw(graph: ShaderGraph, target: HTMLCanvasElement, shape?: NodePreviewShape): boolean;
+  draw(graph: ShaderGraph, target: SurfaceHandle, shape?: NodePreviewShape): boolean;
   end(): void;
   dispose(): void;
 }
@@ -123,7 +128,7 @@ export class NodePreviewRenderer {
   }
 
   /** Draw `graph` (a node's preview graph) into `target`. False if its shader didn't compile. */
-  draw(graph: ShaderGraph, target: HTMLCanvasElement, shape: NodePreviewShape = "quad"): boolean {
+  draw(graph: ShaderGraph, target: SurfaceHandle, shape: NodePreviewShape = "quad"): boolean {
     return this.impl ? this.impl.draw(graph, target, shape) : true; // still loading: the next pass draws
   }
 

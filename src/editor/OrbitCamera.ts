@@ -149,7 +149,7 @@ export class OrbitCamera extends GameBehavior {
 
   /** Drag the scene with the pointer: move the focus point against the drag, in the view plane. */
   private pan(dx: number, dy: number): void {
-    const pixels = this._world.render?.canvas.clientHeight || 720;
+    const pixels = this._world.render?.pixelGrid().height || 720;
     const perPixel = this.viewHeight / pixels;
     const yaw = this.yaw * DEG2RAD, pitch = this.pitch * DEG2RAD;
     const right = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));

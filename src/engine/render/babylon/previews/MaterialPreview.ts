@@ -24,6 +24,8 @@ import { createGraphMaterial, type BabylonGraphMaterial, type GraphShared } from
 import { meshOf } from "../modelVertices";
 import type { BabylonMaterialLibrary } from "../materialLibrary";
 import { createStudioTexture, previewMaterials, renderFrame, renderFrameChecked, useWhenReady } from "./common";
+import type { SurfaceHandle } from "../../feature/surfaceHandle";
+import { htmlCanvasOf, surfaceOf } from "../../webSurface";
 import { PreviewStage } from "./previewStage";
 
 export type PreviewMesh = Extract<BuiltinMesh, "sphere" | "cube" | "capsule" | "plane" | "quad">;
@@ -37,7 +39,9 @@ function watchShaderErrors(g: BabylonGraphMaterial, onError: (message: string) =
 }
 
 export class MaterialPreview {
-  readonly canvas: HTMLCanvasElement;
+  /** What the preview draws on: the page canvas it was given or made. */
+  readonly surface: SurfaceHandle;
+  private readonly canvas: HTMLCanvasElement;
   /** Called with the shader compiler's log when the generated shader fails to compile (a compiler bug), or null once one compiles. */
   onShaderError: ((message: string | null) => void) | null = null;
   private readonly stage: PreviewStage;
@@ -55,8 +59,9 @@ export class MaterialPreview {
   private unchecked = false;
   private disposed = false;
 
-  constructor(container: HTMLElement, canvas?: HTMLCanvasElement) {
-    this.canvas = canvas ?? document.createElement("canvas");
+  constructor(container: HTMLElement, surface?: SurfaceHandle) {
+    this.canvas = surface ? htmlCanvasOf(surface) : document.createElement("canvas");
+    this.surface = surfaceOf(this.canvas);
     this.stage = new PreviewStage(this.canvas, {
       name: "shader graph preview",
       host: container,
@@ -220,7 +225,8 @@ export class NodePreviewRenderer {
   }
 
   /** Draw `graph` (a node's preview graph) into `target`, on `shape`. False if its shader didn't compile. */
-  draw(graph: ShaderGraph, target: HTMLCanvasElement, shape: NodePreviewShape = "quad"): boolean {
+  draw(graph: ShaderGraph, surface: SurfaceHandle, shape: NodePreviewShape = "quad"): boolean {
+    const target = htmlCanvasOf(surface);
     const scene = this.stage.scene, engine = this.stage.engine, mesh = this.meshFor(shape);
     if (!scene || !engine || !mesh || this.disposed) return true; // still starting: the next pass draws
     const level = Graphics.tier.shaderLevel;

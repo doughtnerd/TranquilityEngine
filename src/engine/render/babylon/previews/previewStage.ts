@@ -15,6 +15,7 @@ import { appliedPixelRatio } from "../../RenderSurface";
 import { draggedOrbit, orbitPosition, wheeledOrbit, type Orbit } from "../../thumbnailMath";
 import { createEngine } from "../createEngine";
 import { addDefaultLights } from "../defaultRig";
+import { surfaceOf } from "../../webSurface";
 import { aimCamera, createPreviewScene, renderFrame, renderFrameChecked } from "./common";
 
 /** A stage's perspective camera, orbiting a point. */
@@ -163,7 +164,7 @@ export class PreviewStage {
   private async start(): Promise<boolean> {
     const { name, orbit } = this.options;
     try {
-      const engine = await createEngine(this.canvas, { antialias: this.options.antialias ?? true, transparent: true });
+      const engine = await createEngine(surfaceOf(this.canvas), { antialias: this.options.antialias ?? true, transparent: true });
       if (this.disposed) {
         engine.dispose(); // the preview went while the engine was starting
         return false;

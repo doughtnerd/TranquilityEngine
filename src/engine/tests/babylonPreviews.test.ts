@@ -3,6 +3,7 @@
 // meshes, materials, lights, camera, particle systems) is checked here. Pixels are not: NullEngine draws
 // nothing, so the GPU output is checked by hand in a browser with WebGPU (see the stage 7 notes in
 // docs/decisions/0075).
+import type { SurfaceHandle } from "../render/feature/surfaceHandle";
 import { readFileSync } from "node:fs";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
@@ -246,7 +247,7 @@ describe("Babylon preview renderers (ADR 0075 stage 7)", () => {
 
   describe("hover animation and the Inspector's preview", () => {
     /** A stand-in for a 2D canvas: the renderer only reads its size and whether it's in the document. */
-    const target = (w = 64, h = 64) => ({ width: w, height: h, isConnected: true, getContext: () => null }) as unknown as HTMLCanvasElement;
+    const target = (w = 64, h = 64) => ({ width: w, height: h, isConnected: true, getContext: () => null }) as unknown as HTMLCanvasElement & SurfaceHandle;
 
     it("runs an animation until it's stopped, and calls onFrame after the first frame", async () => {
       vi.useFakeTimers();

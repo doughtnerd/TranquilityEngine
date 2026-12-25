@@ -4,6 +4,7 @@
 // the night-city bench's route (`lights/manyLightsBench.ts`) turns reference mode on for the game's camera. A game
 // renderer made by `BabylonRenderer.create`, its engine a NullEngine (no WebGPU, so the pass itself never runs: the
 // many-lights task's scene switches are watched where the renderer calls them).
+import type { SurfaceHandle } from "../render/feature/surfaceHandle";
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../core/World";
@@ -49,7 +50,7 @@ describe("Graphics.frameStats' many-lights counters (ADR 0783 §10–11)", () =>
     Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [{ id: "cam", components: [{ type: "engine.Transform", data: { position: [0, 2, 10] } }, { type: "engine.Camera", data: { projection: "perspective", fieldOfView: 40, depth: 0 } }] }] } }));
     engine = await Engine.create({ headless: true });
     await SceneManager.load("s.json");
-    renderer = await BabylonRenderer.create({} as HTMLCanvasElement, World.require().settings);
+    renderer = await BabylonRenderer.create({} as SurfaceHandle, World.require().settings);
     task.counters = null;
     task.energy.length = 0;
     task.reference.length = 0;

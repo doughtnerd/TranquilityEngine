@@ -19,6 +19,8 @@ import type { GraphShared } from "../graphMaterial";
 import { EffectPlayer, EffectResources, libraryEffectHost } from "../effectPlayer";
 import { previewMaterials } from "./common";
 import type { BabylonMaterialLibrary } from "../materialLibrary";
+import type { SurfaceHandle } from "../../feature/surfaceHandle";
+import { surfaceOf } from "../../webSurface";
 import { PreviewStage } from "./previewStage";
 
 export type { PreviewBackground } from "../../previewTypes";
@@ -52,7 +54,9 @@ function gridLines(scene: Scene, center: string, other: string): LinesMesh {
 }
 
 export class ParticleEffectPreview implements ParticleEffectPreviewApi {
-  readonly canvas: HTMLCanvasElement;
+  /** What the preview draws on: the page canvas it makes and puts in its container. */
+  readonly surface: SurfaceHandle;
+  private readonly canvas: HTMLCanvasElement;
   /** Playback speed multiplier. */
   speed = 1;
   /** Force one-shot effects to repeat after a short gap. */
@@ -76,6 +80,7 @@ export class ParticleEffectPreview implements ParticleEffectPreviewApi {
 
   constructor(container: HTMLElement) {
     this.canvas = document.createElement("canvas");
+    this.surface = surfaceOf(this.canvas);
     this.stage = new PreviewStage(this.canvas, {
       name: "particle preview",
       host: container,

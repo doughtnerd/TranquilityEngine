@@ -9,7 +9,7 @@ import type { RenderSurface } from "../render/RenderSurface";
 interface FakeSurface {
   readonly id: number;
   readonly element: string;
-  readonly canvas: { id: number; style: { display: string } };
+  readonly canvas: { id: number; style: { display: string }; addEventListener(): void };
   disposed: boolean;
   released: boolean;
   variantReport: boolean;
@@ -22,10 +22,10 @@ function setup(headless = false) {
     container: headless ? null : ({ id: "main" } as unknown as HTMLElement),
     createSurface: (element) => {
       const id = surfaces.length;
-      const s: FakeSurface = { id, element: (element as unknown as { id: string }).id, canvas: { id, style: { display: "block" } }, disposed: false, released: false, variantReport: false };
+      const s: FakeSurface = { id, element: (element as unknown as { id: string }).id, canvas: { id, style: { display: "block" }, addEventListener: () => {} }, disposed: false, released: false, variantReport: false };
       surfaces.push(s);
       return {
-        canvas: s.canvas,
+        surface: s.canvas,
         dispose: () => void (s.disposed = true),
         releaseWorld: () => void (s.released = true),
         _setVariantReport: (on: boolean) => void (s.variantReport = on),
@@ -44,7 +44,7 @@ function setup(headless = false) {
     views.add(world, { renders: true, input: undefined, ...wish });
     return world;
   };
-  const surfaceId = (w: World) => (views.surfaceOf(w)?.canvas as unknown as { id: number } | undefined)?.id ?? null;
+  const surfaceId = (w: World) => (views.surfaceOf(w)?.surface as unknown as { id: number } | undefined)?.id ?? null;
   const states = () => Object.fromEntries([...worlds].map(([n, w]) => [n, views.state(w)]));
   const takesInput = (...ws: World[]) => ws.map((w) => views.state(w).takesInput);
   return { views, surfaces, input, add, surfaceId, states, takesInput };

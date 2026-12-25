@@ -22,6 +22,8 @@ import type { ImpostorSettings } from "../../../scene/lod/types";
 import { bakeImpostor } from "./impostorBaker";
 import { aimCamera, ensureCanvasSize, readGraph, readMaterial, renderFrame, usesTime } from "./common";
 import { PreviewStage } from "./previewStage";
+import type { SurfaceHandle } from "../../feature/surfaceHandle";
+import { htmlCanvasOf } from "../../webSurface";
 import { ThumbnailScenes, type ThumbnailOptions, type ThumbnailScene } from "./thumbnailScenes";
 
 export { frameView } from "../../thumbnailMath";
@@ -177,7 +179,8 @@ export class ThumbnailRenderer implements ThumbnailRendererApi {
    * is called, another animation starts, or `target` leaves the document. One at a time.
    * `onFrame` runs after the first frame is drawn (nothing is drawn while a preview is open).
    */
-  animate(kind: ThumbnailKind, path: string, target: HTMLCanvasElement, onFrame?: () => void): () => void {
+  animate(kind: ThumbnailKind, path: string, surface: SurfaceHandle, onFrame?: () => void): () => void {
+    const target = htmlCanvasOf(surface);
     if (this.live.size || this.lost) return () => undefined; // a live preview has the renderer: tiles stay stills
     this.animation?.stop();
     let stopped = false;
@@ -223,13 +226,13 @@ export class ThumbnailRenderer implements ThumbnailRendererApi {
    * An orbitable preview of the asset in `target` (a 2D canvas, sized by the caller to its pixels).
    * It takes the renderer from any hover animation; other open previews keep drawing beside it.
    */
-  preview(kind: ThumbnailKind, path: string, target: HTMLCanvasElement): ThumbnailPreview {
-    return this.startPreview(() => this.scenes.prepare(kind, path, true), this.canAnimate(kind, path), target);
+  preview(kind: ThumbnailKind, path: string, target: SurfaceHandle): ThumbnailPreview {
+    return this.startPreview(() => this.scenes.prepare(kind, path, true), this.canAnimate(kind, path), htmlCanvasOf(target));
   }
 
   /** An orbitable preview of the World `spec` describes, drawn continuously: its World steps every frame (ADR 0373, T18b). */
-  previewPosed(spec: PosedPreviewSpec, target: HTMLCanvasElement): ThumbnailPreview {
-    return this.startPreview(() => this.scenes.prepareWorld(spec), true, target);
+  previewPosed(spec: PosedPreviewSpec, target: SurfaceHandle): ThumbnailPreview {
+    return this.startPreview(() => this.scenes.prepareWorld(spec), true, htmlCanvasOf(target));
   }
 
   private startPreview(prepare: () => Promise<ThumbnailScene | null>, animates: boolean, target: HTMLCanvasElement): ThumbnailPreview {

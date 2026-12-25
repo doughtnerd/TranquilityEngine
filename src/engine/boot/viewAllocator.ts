@@ -1,5 +1,6 @@
 import type { RenderSurface } from "../render/RenderSurface";
 import type { World } from "../core/World";
+import { htmlCanvasOf } from "../render/webSurface";
 
 /** Where local input listens (ADR 0034): the Engine passes `Input`; tests pass a fake. */
 export interface ViewInputPort {
@@ -160,7 +161,7 @@ export class ViewAllocator {
     if (from) {
       from.render = null;
       surface = this.main;
-      if (surface) surface.canvas.style.display = "none";
+      if (surface) htmlCanvasOf(surface.surface).style.display = "none";
       this.main = null;
     }
     const handOver: HandOver = { from, surface, to: world };
@@ -225,7 +226,7 @@ export class ViewAllocator {
       // Its renderer objects live in this surface and go with it; the World runs on without one.
       world.render = null;
       surface.dispose();
-      if (this.inputCanvas === surface.canvas) this.inputCanvas = null;
+      if (this.inputCanvas === htmlCanvasOf(surface.surface)) this.inputCanvas = null;
       if (this.inputWorld === world) this.inputWorld = null; // no surface to point at: input goes back to the main view
       this.applyInput();
     };
@@ -312,7 +313,7 @@ export class ViewAllocator {
       if (h.to.render === this.main) h.to.render = null;
       this.main?.dispose(); // the given World's renderer objects live in it and go with it
       this.main = h.surface;
-      if (this.main) this.main.canvas.style.display = "block";
+      if (this.main) htmlCanvasOf(this.main.surface).style.display = "block";
       h.from.render = this.main;
       this.mainWorld = h.from;
       this.inputWorld = null;
@@ -324,7 +325,8 @@ export class ViewAllocator {
     const focused = this.inputWorld && !this.prepared.has(this.inputWorld) ? this.inputWorld : null;
     const target = focused ?? this.mainWorld;
     for (const world of this.worlds) world._takesInput = this.wishes.get(world)?.input ?? world === target;
-    const canvas = target ? this.surfaceOf(target)?.canvas : undefined;
+    const surface = target ? this.surfaceOf(target) : null;
+    const canvas = surface ? htmlCanvasOf(surface.surface) : undefined;
     if (canvas && canvas !== this.inputCanvas) {
       if (this.inputCanvas) this.options.input.retarget(canvas);
       else this.options.input.attach(canvas);
@@ -341,7 +343,7 @@ export class ViewAllocator {
 
 /** Keep a surface's canvas laid out at its size (so it draws at the main view's size) but unseen and out of input's way. */
 function hide(surface: RenderSurface): void {
-  const canvas = surface.canvas;
+  const canvas = htmlCanvasOf(surface.surface);
   Object.assign(canvas.style, { position: "fixed", left: "0", top: "0", visibility: "hidden", pointerEvents: "none" });
   canvas.tabIndex = -1;
   canvas.setAttribute?.("aria-hidden", "true");
@@ -349,7 +351,7 @@ function hide(surface: RenderSurface): void {
 
 /** Undo `hide`: the canvas takes the main view's place in the container. */
 function show(surface: RenderSurface): void {
-  const canvas = surface.canvas;
+  const canvas = htmlCanvasOf(surface.surface);
   Object.assign(canvas.style, { position: "", left: "", top: "", visibility: "", pointerEvents: "", display: "block" });
   canvas.tabIndex = 0;
   canvas.removeAttribute?.("aria-hidden");

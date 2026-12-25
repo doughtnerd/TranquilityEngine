@@ -24,6 +24,8 @@ import {
   type WorldBox,
 } from "./editorViewport";
 import { appliedPixelRatio, noRenderDiagnostics, type PixelGrid, type RenderDiagnostics, type RenderSurface } from "./RenderSurface";
+import type { SurfaceHandle } from "./feature/surfaceHandle";
+import { surfaceOf } from "./webSurface";
 import { GAME_POLICY, type RenderPolicy, type RenderPolicyPort } from "./renderPolicy";
 
 /** @internal A render policy port that records what the editor asked for (ADR 0129). */
@@ -224,7 +226,9 @@ function fakeCanvas(adapter: FakeViewportAdapter): HTMLCanvasElement {
 export class FakeRenderSurface implements RenderSurface {
   readonly adapter = new FakeViewportAdapter();
   readonly policyPort = new FakeRenderPolicyPort();
+  /** The fake canvas (an event target with a size), which tests dispatch pointer events on. */
   readonly canvas: HTMLCanvasElement;
+  readonly surface: SurfaceHandle;
   readonly started = Promise.resolve(true);
   loaded: boolean;
   syncs = 0;
@@ -239,6 +243,7 @@ export class FakeRenderSurface implements RenderSurface {
     this.devicePixelRatio = options.devicePixelRatio ?? 1;
     this.renderScale = options.renderScale ?? 1;
     this.canvas = fakeCanvas(this.adapter);
+    this.surface = surfaceOf(this.canvas);
   }
 
   sync(_world: World): void {
