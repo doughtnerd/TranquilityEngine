@@ -24,3 +24,17 @@ fn without_the_scalar_feature_f4_is_the_sse_backend_on_x86_64() {
     );
     assert_eq!(myco_simd::BACKEND, "x86-sse");
 }
+
+#[cfg(all(not(feature = "scalar"), target_arch = "aarch64"))]
+#[test]
+fn without_the_scalar_feature_f4_is_the_neon_backend_on_aarch64() {
+    assert_eq!(
+        TypeId::of::<myco_simd::F4>(),
+        TypeId::of::<myco_simd::neon::F4>()
+    );
+    assert_ne!(
+        TypeId::of::<myco_simd::F4>(),
+        TypeId::of::<myco_simd::scalar::F4>()
+    );
+    assert_eq!(myco_simd::BACKEND, "aarch64-neon");
+}

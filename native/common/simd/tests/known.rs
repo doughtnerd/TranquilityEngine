@@ -1,5 +1,6 @@
 //! Hand-computed answers, one backend at a time (`harness/cases.rs`), so a leaf can check its own backend alone:
-//! `scalar_known` for `scalar.rs` (P2b-L1) and `sse_known` for `sse.rs` (P2b-L3). The wasm backend's are run by
+//! `scalar_known` for `scalar.rs` (P2b-L1), `sse_known` for `sse.rs` (P2b-L3) and `neon_known` for `neon.rs` (C14,
+//! aarch64 only). The wasm backend's are run by
 //! `wasm-check/`. A case can carry `= "reason"` to be ignored while its operation has no body.
 
 #[path = "../harness/cases.rs"]
@@ -45,4 +46,11 @@ mod scalar_known {
 mod sse_known {
     use super::*;
     all_ops!(myco_simd::sse::F4);
+}
+
+/// `neon.rs` (task C14), on an aarch64 host.
+#[cfg(target_arch = "aarch64")]
+mod neon_known {
+    use super::*;
+    all_ops!(myco_simd::neon::F4);
 }

@@ -2,7 +2,8 @@
 //! crate for `wasm32-unknown-unknown` with `-C target-feature=+simd128`, instantiates the raw module and calls
 //! [`run_all`]. Two checks per operation, as in `tests/`:
 //!
-//! - equality: the subject backend (`wasm::F4`; on a host build `sse::F4`) against `scalar::F4`;
+//! - equality: the subject backend (`wasm::F4`; on a host build `sse::F4`, or `neon::F4` on aarch64) against
+//!   `scalar::F4`;
 //! - known answers: the subject backend alone against the hand-computed table.
 //!
 //! The operations P2b added are skipped until their body exists: the lists below name them with the leaves that supply
@@ -19,9 +20,12 @@ use myco_simd::scalar;
 type Subject = myco_simd::wasm::F4;
 #[cfg(target_arch = "x86_64")]
 type Subject = myco_simd::sse::F4;
+#[cfg(target_arch = "aarch64")]
+type Subject = myco_simd::neon::F4;
 #[cfg(not(any(
     all(target_arch = "wasm32", target_feature = "simd128"),
-    target_arch = "x86_64"
+    target_arch = "x86_64",
+    target_arch = "aarch64"
 )))]
 type Subject = myco_simd::scalar::F4;
 
