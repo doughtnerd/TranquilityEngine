@@ -33,6 +33,11 @@ Quoted where a brief must state them as requirements.
   (P3's write time, P4a's speed-up) still stops that track for the owner; the tracks that do not depend on it go on.
   No new dependency and no public API without the owner; nothing is pushed.
 
+- **2026-12-24, on SIMD:** "One note, unless it's a significant slowdown, we should always prefer simd". The
+  `simd128` build is the one that ships; scalar stays a measurement arm and a test oracle. A reading in which SIMD
+  equals scalar is a fact about that path and no reason to choose scalar. Quoted in every later brief that touches
+  `native/`.
+
 ## Gates
 
 | Gate | Kind | Value |
@@ -1474,13 +1479,13 @@ over 5 loads, all four views** (core against ts: MAE 0.82, 0.85, 0.74, 0.07; ts 
 - Vitest, quiet: the three render folders, 667 pass, the known `crowdDraws` failure; `lightingVirtualSteadyFrame`
   passes (its one failure was under load).
 
-**Launched 2026-12-25, early** (two agents on Opus, own worktrees from `8fbeebe84`):
+**Launched 2026-12-24, afternoon** (two agents on Opus, own worktrees from `8fbeebe84`):
 - **P7f** (`proof/p7f-fallback`): R59: the mark only for a batch unheld 30 frames in a row (Low's 120 held draws
   back), the fallback by cascade (a layer mask to the core before seam 0); a report on the early fit's bounds.
 - **P5g** (`proof/p5g-apply`): the JavaScript in the core arm's list time: the casters' pass uploads (240 KB a
   frame), the instance buffers written again, the material poll, `apply`'s loop, the casters stage of `plan`.
 
-**P7f merged 2026-12-25** (`proof/p7f-fallback`, merge `ab01919e4`; one Opus agent, 33 min).
+**P7f merged 2026-12-24** (`proof/p7f-fallback`, merge `ab01919e4`; one Opus agent, 33 min).
 - **The coordinator's reading of Low's regression was wrong, and the entry above that blames R58's mark is
   corrected here.** By the agent's counters: the old mark held 3.0 to 3.6 batches a frame, all persistently
   unheld (their counts agreed 0.0 times a frame; runs of 30 frames, the block's length); narrowing it changed no
@@ -1512,7 +1517,7 @@ over 5 loads, all four views** (core against ts: MAE 0.82, 0.85, 0.74, 0.07; ts 
   Low all three **−0.95** (was +0.71); High all three +0.43; picture pass on all four; GPU lines not readable
   under load.
 
-**P5g merged 2026-12-25** (`proof/p5g-apply`, merge `73dd6720e`; one Opus agent, 60 min; `meshBatches.ts` and
+**P5g merged 2026-12-24** (`proof/p5g-apply`, merge `73dd6720e`; one Opus agent, 60 min; `meshBatches.ts` and
 its test only). A changed range of a plain pass copies and uploads only the span of entries that are new, written
 or moved (`fillPlain`, `uploadSpan`); the casters' pass (`castCore`) carries runs of kept entries by
 `inst_from` / `inst_run` without comparing matrices, in place when nothing came or went.
@@ -1535,8 +1540,8 @@ or moved (`fillPlain`, `uploadSpan`); the casters' pass (`castCore`) carries run
   ([512 × 4] bytes against [64 × 4] on the old file). **Not verified:** the picture after this change (the
   reading below takes captures); `uploadSpan` on a buffer that cannot be partly updated falls back to whole.
 
-**Readings of record, 2026-12-25** (quiet, no agent running; commit `aec14b41e`; 5 loads each; data in
-`proof-data/*-2026-12-25.json`).
+**Readings of record, 2026-12-24** (quiet, no agent running; commit `aec14b41e`; 5 loads each; data in
+`proof-data/*-2026-12-24.json`).
 
 *Check 1, fifth reading* (Night City High, 1920×1080, Edge):
 
@@ -1582,17 +1587,17 @@ these loads: the off side's CPU 22.1 ms on High against 20.8 in the earlier read
   cascades' preparation and passes now sit in that time), and the passes give back 1.0 ms where `cascades` alone
   gives 1.8 (27 % of frames leave a cascade to Babylon; 494 draws against 460). Not broken down further.
 
-**Layouts document brought up to the code, 2026-12-25** (`proof-layouts.md`): revision 4 (`inst_from`,
+**Layouts document brought up to the code, 2026-12-24** (`proof-layouts.md`): revision 4 (`inst_from`,
 `inst_run`, §3.2 and §9 item 26), **revision 5** (the batch flag `host_casts`, bit 9: P7e added it and the
 boundary's hash changed with it, `ABI_VERSION 0x08612d4d`; the log's P7e entry did not call it a revision, and it
 is one), and `execute_seam(seam, leave)` (§9 item 28; an export's signature, outside the hash).
 
-**Launched 2026-12-25, morning** (from `1767de36b`): **P7g** (`proof/p7g-bounds`, Opus: the early fit reads this
+**Launched 2026-12-24, evening** (from `1767de36b`): **P7g** (`proof/p7g-bounds`, Opus: the early fit reads this
 frame's caster bounds in an extraction frame); **P6c** (`proof/p6c-guard`, Sonnet: the harness fails a load whose
 core arm never ran the core, and refuses a scalar module built from other sources); **a review** (Opus, read
 only: where the proof's pieces meet, across the eight switch combinations).
 
-**P6c merged 2026-12-25** (`proof/p6c-guard`, merge `53cc99651`; one Sonnet agent, 2 min; `tools/render-core-proof/`
+**P6c merged 2026-12-24** (`proof/p6c-guard`, merge `53cc99651`; one Sonnet agent, 2 min; `tools/render-core-proof/`
 only). A load fails (exit 1, no result written) when the page prints either of the engine's two warnings that a
 renderer draws without the core (`loadCore`'s texts, matched from their start; checked by the coordinator against
 `BabylonRenderer.ts:301, 308`); a scalar module is swapped in only if it holds the current sources' hash (the 16
@@ -1642,10 +1647,10 @@ Babylon or the core in `index.ts`. Not covered: the Rust side beyond `HOST_CASTS
    draws everything meanwhile); a mesh, batch or caster feed that throws leaves a partial fill and escapes
    `render`. → P5h. Unused: `CoreCascades.complete`, `texturesComplete`. → P7h.
 
-**Launched 2026-12-25** (from `2905b83f5`, two Opus agents, disjoint files): **P5h** (`proof/p5h-feeds`: findings
+**Launched 2026-12-24** (from `2905b83f5`, two Opus agents, disjoint files): **P5h** (`proof/p5h-feeds`: findings
 6 and 7) and **P7h** (`proof/p7h-cascade-feed`: findings 1 to 5).
 
-**P5h merged 2026-12-25** (`proof/p5h-feeds`, merge `91136620a`; one Opus agent, 21 min). All three of the
+**P5h merged 2026-12-24** (`proof/p5h-feeds`, merge `91136620a`; one Opus agent, 21 min). All three of the
 review's claims confirmed by a failing test first.
 - **Finding 6:** the core lists a range in drawable-row order and the feature in its own (R52), so the caster feed
   asked about the wrong entry in a frame the feature listed itself (extraction off after it was on; also the
@@ -1663,7 +1668,7 @@ review's claims confirmed by a failing test first.
   **Not verified:** the wrong rows hidden through clusters (no clusters in a NullEngine); `BabylonRenderer` itself
   (the test rig copies its `coreFrame`).
 
-**P7h merged 2026-12-25** (`proof/p7h-cascade-feed`, merge `d7ce8c927`; one Opus agent, 20 min; no Rust). All five
+**P7h merged 2026-12-24** (`proof/p7h-cascade-feed`, merge `d7ce8c927`; one Opus agent, 20 min; no Rust). All five
 claims confirmed; each has a test that failed on the old files.
 - **1:** a steady frame allocates nothing and walks nothing (one reused record; geometry and alpha textures synced
   only when `CoreMeshRows.geometryVersion` / `textureVersion`, the device or a pending row changed).
@@ -1681,3 +1686,48 @@ claims confirmed; each has a test that failed on the old files.
 - **Checks at the merge (quiet):** typecheck; Vitest **101 files, 701 pass, none fail** (`crowdDraws`' steady-frame
   test passed in this run: not claimed fixed, watched); `test:render` (cargo 214, hash ok, module 335,236 B);
   proof tools 94. The agent's station load (one, under load): picture pass with all three switches.
+
+**A correction of dates.** The entries from "Launched 2026-12-24, afternoon" (P7f, P5g) to here were first written
+as 2026-12-25 and "morning": the coordinator lost track of the day. All of it happened on 2026-12-24; the entries
+and the result files' names are corrected.
+
+**Final readings, 2026-12-24, night** (quiet, no agent running; commit `8c97e97b4`, after the review's fixes; 5
+loads each; `proof-data/*-final-*-2026-12-24.json`).
+
+*Check 1:*
+
+| core − ts | SIMD | scalar |
+|---|---|---|
+| `cpuMs` p50, median of loads | **−0.96 ms** (−1.30, −0.82, −0.97, −0.93, −1.21; sd 0.20) | **−0.81 ms** (−0.79, −1.02, −0.81, −0.77, −1.16) |
+| `drawListsMs` p50, ts / core | 4.04 / 2.53: 1.60 times | 3.97 / 2.57: 1.55 times |
+| sync / prepare / passes, core − ts | +0.10 / −0.40 / −0.68 | +0.22 / −0.37 / −0.83 |
+| picture | views 0.083, 0.250, 0.500 pass; **view 0.723 fails** (core against ts MAE 0.0757, share 0.007 %; ts against itself 0.0783, 0.006 %) | not taken |
+
+- **The CPU line is not clearly met.** The five readings of record: −0.94, −1.18, −0.98, −1.24, −0.96. Over the 20
+  loads of the last four the mean is −1.10 ms (sd about 0.19) and 13 are at or under −1.0. The reading before this
+  one ("met, every load") was the best of them, not the level. The list time has not moved (2.50 → 2.53 ms), and
+  the difference between the two readings sits in the passes' part in the SIMD run and in the sync part in the
+  scalar run: no part moved in both, so it reads as load-to-load spread, not as a change the fixes made. **Not
+  separated:** P5h hands the caster table over one frame later after each flip (about 1.5 ms on one frame in 30:
+  0.05 ms by arithmetic).
+- **The picture line fails on one view by 21 pixels of 2,073,600** (the share over 8 levels: 145 against 124
+  pixels, means of 5 loads), with the mean difference lower for the core. In the reading before, the same view read
+  0.004 % against 0.013 % (pass). The harness's rule has no allowance for the spread of its own baseline; the
+  record's bound (13 % of pixels) is far off. **Not changed by the coordinator:** a gate's rule is not loosened by
+  the one it fails. Proposed for the owner: the verdict takes the baseline's spread over the loads (the largest of
+  the five, or mean plus two deviations) in place of its mean.
+
+*Check 2 and the three switches* (on − off, medians of 5):
+
+| | Low, `cascades` | Low, all three | High, `cascades` | High, all three |
+|---|---|---|---|---|
+| picture | pass | pass | pass | pass |
+| `cpuMs` p50 | **−2.90** (sd 0.15) | **−1.66** (sd 0.38) | **−0.32** (sd 0.37) | **−0.23** (sd 0.18; inside the floor) |
+| sync / prepare / passes | −0.98 / +1.09 / −3.19 | −0.78 / +1.23 / −2.24 | +0.33 / +1.11 / −1.80 | +0.52 / −0.01 / −0.82 |
+| draw calls | 1739 → 1371 | 1738 → 1531 | 612 → 461 | 612 → 493 |
+| shadow passes' `passMs` | +0.127 | +0.170 | +0.026 | +0.108 |
+| all passes' `passMs` | +0.135 | +0.255 | +0.447 | +0.381 |
+| `gpuMs` p50 | +0.168 | +0.251 | +0.387 | +0.352 |
+
+As the reading before: CPU lower (thin on High), GPU time over the rule in all four, the picture the same.
+The scalar run went through P6c's guard (the swap took the module; the load ran the core).

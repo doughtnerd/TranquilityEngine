@@ -21,7 +21,7 @@ needs, so task P2 transcribes it into `render-abi` and no later task designs a l
   section 6, so every offset and every bit of revision 2 is where it was. `ABI_VERSION` is `0xb127c2e8`.
 - **Revision 4** (2026-12-24, task P5d) is made: places it changed are marked **(rev 4)**. It only **adds** (section
   9, item 26): two columns after the instance streams' last and two constants. `ABI_VERSION` was `0x4be2b1e0`.
-- **Revision 5** (2026-12-25, task P7e; ruling R58, narrowed by R59) is made: places it changed are marked **(rev
+- **Revision 5** (2026-12-24, task P7e; ruling R58, narrowed by R59) is made: places it changed are marked **(rev
   5)**. It only **adds** one batch flag bit (section 9, item 27). `ABI_VERSION` is `0x08612d4d`. Ruling R59's
   argument to `execute_seam` (item 28) is an export's signature, which the hash does not cover.
 - **Unused in the proof** means declared, zero, and not read: it holds the column's place for stage (b).

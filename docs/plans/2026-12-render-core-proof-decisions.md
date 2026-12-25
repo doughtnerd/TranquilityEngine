@@ -4,31 +4,32 @@ For the owner. Newest state first; each entry says what was chosen, why, and how
 [the log](2026-12-render-core-proof-log.md); what is merged is in
 [the status document](../architecture/implementation-status.md) (rows 0827 to 0830).
 
-## Where the build is (2026-12-25, morning)
+## Where the build is (2026-12-24, night)
 
 - **Milestone 1 (Foundations)** is on your local `master` (not pushed).
-- **Milestone 2 (the extraction check): met on two of three lines; the third is yours to read.** Night City
-  High, quiet, 5 paired loads (2026-12-25). **Picture: the same** (four views). **Renderer CPU: 1.24 ms lower**
-  (every load between 1.15 and 1.36; without SIMD 1.17; rule 1.0). **List time, rule "the moved code 1.8 times
-  faster":** the public stat, which also holds about 0.7 ms of work the proof never moved, reads **1.61 times**;
-  the moved code alone, by temporary timers and one assumption (the unmoved work costs the same in both arms),
-  **2.07 to 2.44 times**. I have used the stat all along and have not switched; **not merged to master until you
-  say which reading the rule means.** Also: the measuring station flips the switch every 30 frames, which costs
-  the core arm about 0.5 ms a product would not pay (with flips every 300 frames: 1.73 ms lower, 1.68 times).
-  SIMD makes no difference on this path: the wasm is 0.62 ms of the core's 1.39; the rest is JavaScript writing
-  the core's results into Babylon's buffers.
+- **Milestone 2 (the extraction check): at the line; not merged to master.** Night City High, quiet, 5 paired
+  loads a reading. **Renderer CPU:** the last four readings' medians are 1.18, 0.98, 1.24 and (final, after the
+  review's fixes) **0.96 ms lower**; over their 20 loads the mean is 1.10 ms and 13 loads are at or over the rule's
+  1.0. I told you "1.24, every load over 1.0" after one of them; the fair figure is **about 1.1 ms, with readings on
+  both sides of the line**. **Picture:** three of four views pass the harness's rule (the core differs from
+  TypeScript no more than TypeScript does from itself); the fourth, where both differences are at the noise floor,
+  fails by 21 pixels of 2 million (0.007 % against 0.006 %; it passed in the reading before by more). Every view
+  is far inside the record's own bound (13 %). **List time, rule "the moved code 1.8 times faster":** the public
+  stat reads 1.60 times; the moved code alone, by temporary timers and one assumption, 2.07 to 2.44 times. **Yours
+  to say:** which reading the 1.8 rule means, and whether "at the line" passes. SIMD and scalar read alike on this
+  path (the wasm is 0.62 ms of the core's 1.39); by your rule of 2026-12-24 the SIMD build stays the one that ships.
 - **The stop rules, on a quiet machine:** culling meets its 1.3 times (5.5 to 11 times the TypeScript with SIMD).
   The write-time rule holds at 10,000 objects in every case after your write-window change (0.78 to 0.87 of an
   in-place write); at 100,000 two cases are over 1.5 (2.41, 2.04), and there an in-place write made at the same
   point of the engine's loop costs as much: it is the order the engine visits its objects in, not the write.
-- **Milestone 3 (the seam check): not met, and its GPU line cannot be while Babylon hosts the frame.** Quiet, 5
-  loads (2026-12-25), cascades switch alone. Picture the same on both tiers. Renderer CPU: Low **2.97 ms lower**,
-  High **0.26 ms lower** (at the noise floor). GPU time: **+0.18 and +0.21 ms** (rule: 0.1).
+- **Milestone 3 (the seam check): not met, and its GPU line cannot be while Babylon hosts the frame.** Final
+  reading, quiet, 5 loads, cascades switch alone. Picture the same on both tiers. Renderer CPU: Low **2.90 ms
+  lower**, High **0.32 ms lower** (sd 0.37: at the noise floor). GPU time: **+0.17 and +0.39 ms** (rule: 0.1).
   - *The GPU cost is the hand-over, not the drawing:* the core draws exactly Babylon's instances into each
     cascade; each point where Babylon's commands are submitted early costs the next pass about 0.3 ms. Skipping
     the submit was built and measured: the cost moves onto the core's pass. Why a submit costs that is not known.
-  - *All three switches together (what a product would run):* Low **1.33 ms lower** than all off, High **0.26 ms
-    lower**; GPU +0.14 and +0.43 ms. On High they save no more than the cascades switch alone: with cascaded
+  - *All three switches together (what a product would run), final reading:* Low **1.66 ms lower** than all
+    off, High **0.23 ms lower** (inside the noise floor); GPU +0.25 and +0.35 ms. On High they save no more than the cascades switch alone: with cascaded
     shadows the big saving of milestone 2 (the virtual shadow maps' caster table) does not exist.
   - *Corrected on the way:* a regression on Low (my first account of its cause was wrong: it was a frame counter
     advanced twice, making every point and spot light's map redraw; fixed); 29 % of frames falling back to
