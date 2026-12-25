@@ -2,6 +2,11 @@
 // (`CorePickingContext.core`, a switch of `Graphics.renderCore` on), a node whose drawable rows have kept geometry is
 // measured by the core's live ray query against the rows as written this frame; without one, or for a node the core
 // answers on a box only, picking is the TypeScript picker's, as before. NullEngine, real Babylon meshes, a real core.
+//
+// Task C8b: with `extraction` alone, the mesh feature's feed hands the core the positions of every mesh kept for
+// picking (where the editor picks, `keepMeshesForPicking`), so a mesh behind another's box is answered on triangles; in a
+// game nothing is kept. And a host kept idle with every switch off answers no pick (wave 4's review): a game renderer's
+// editor context, its engine one that shares its device with the core.
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder.js";
@@ -10,8 +15,13 @@ import { UtilityLayerRenderer } from "@babylonjs/core/Rendering/utilityLayerRend
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { World } from "../core/World";
-import { Assets, Camera, Engine, GameObject, SceneManager } from "../index";
+import { Assets, Camera, Engine, GameObject, Graphics, Material, SceneManager } from "../index";
+import { MeshRenderer } from "../render/components";
+import { loadMeshes } from "../scene/models";
+import { coreFeedsOf, keepMeshesForPicking } from "../render/babylon/coreFeeds";
 import type { BabylonEditorContext, EditorDrawn } from "../render/babylon/editorContext";
+import { BabylonMaterialLibrary } from "../render/babylon/materialLibrary";
+import { BabylonMeshes } from "../render/babylon/meshes";
 import { PICK_ORDER } from "../render/babylon/feature";
 import { BabylonEditorViewport, type CorePickingContext } from "../render/babylon/editorViewport";
 import { DRAWABLE_FLAGS, MESH, MESH_FLAGS, MESH_INDEX_FORMAT_U32, MESH_VERTEX_LAYOUT_POSITION } from "../render/core/abi";
@@ -143,5 +153,125 @@ describe("editor picking through the render core (task B10)", () => {
     const h = await core(false, [[near, 6], [far, -6]]);
     expect(viewport.pick(400, 300)).toEqual([near, far]);
     h.plan();
+  });
+});
+
+/**
+ * A sphere (radius 0.5) whose box the pick ray crosses and whose triangles it misses, and a small cube behind it on the
+ * ray, as the World places them: the core's rows. The Babylon meshes the TypeScript picker measures (the editor's drawn
+ * list) are elsewhere on purpose, the sphere's in front of the cube's, so the order says who measured: the core on
+ * triangles gives [cube, sphere] (it misses the sphere, which the TypeScript picker then measures); the core on boxes, or
+ * no core, gives [sphere, cube].
+ */
+describe("editor picking on the triangles of meshes kept for picking (task C8b)", () => {
+  let engine: Engine;
+  let babylon: NullEngine;
+  let scene: Scene;
+  let layer: UtilityLayerRenderer;
+  let lib: BabylonMaterialLibrary;
+  let feature: BabylonMeshes;
+  let host: CoreHost | null;
+  let viewport: BabylonEditorViewport;
+  let sphere: GameObject;
+  let cube: GameObject;
+  let frames = 0;
+
+  beforeEach(async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+    engine = await Engine.create({ headless: true, project: { display: { width: 800, height: 600 } } });
+    await SceneManager.load("s.json");
+    await loadMeshes("builtin:sphere");
+    await loadMeshes("builtin:cube");
+    babylon = new NullEngine();
+    scene = new Scene(babylon);
+    layer = new UtilityLayerRenderer(scene);
+    lib = new BabylonMaterialLibrary(scene, { editorPicking: () => false });
+    feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, version: 0, lookup: () => null } });
+    host = null;
+    frames = 0;
+    const cameras: Camera[] = [];
+    const drawn: EditorDrawn[] = [];
+    viewport = new BabylonEditorViewport({
+      scene,
+      overlay: layer,
+      editor: true,
+      settings: World.require().settings,
+      canvasSize: () => ({ width: 800, height: 600 }),
+      world: () => World.require(),
+      viewCameras: () => cameras,
+      babylonCamera: () => null,
+      drawn: () => drawn,
+      core: () => host,
+    } as unknown as BabylonEditorContext & CorePickingContext);
+    const eye = GameObject.create("cam"); // at z = -10, looking along +Z (ADR 0164)
+    eye.transform!.position.set(0, 0, -10);
+    cameras.push(eye.addBehavior(Camera, { projection: "orthographic", orthographicSize: 5 }));
+    sphere = GameObject.create("sphere");
+    sphere.transform!.position.set(-0.45, -0.45, 0); // the ray (x = y = 0) is in its box, 0.64 from its centre
+    sphere.addComponent(MeshRenderer, { mesh: "builtin:sphere" });
+    cube = GameObject.create("cube");
+    cube.transform!.position.set(0, 0, 2);
+    cube.transform!.scale.set(0.2, 0.2, 0.2);
+    cube.addComponent(MeshRenderer, { mesh: "builtin:cube" });
+    const stand = (node: GameObject, z: number) => {
+      const mesh = MeshBuilder.CreateBox(`${node.name}-drawn`, { size: 2 }, scene);
+      mesh.freezeWorldMatrix(Matrix.Translation(0, 0, z));
+      drawn.push({ component: { node } as never, shape: { kind: "meshes", meshes: [mesh as Mesh] }, order: PICK_ORDER.depthTested });
+    };
+    stand(sphere, 5);
+    stand(cube, 8);
+  });
+
+  afterEach(() => {
+    host?.dispose();
+    Graphics.renderCore.extraction = false;
+    Material._resetShared();
+    viewport.dispose();
+    feature.dispose();
+    lib.dispose();
+    layer.dispose();
+    scene.dispose();
+    babylon.dispose();
+    engine.dispose();
+  });
+
+  /** A core host for the scene's feeds, and `n` frames as the renderer runs them: the World stepped and synced, the core's frame. */
+  async function run(n: number): Promise<void> {
+    host ??= await CoreHost.create(coreFeedsOf(scene));
+    for (let i = 0; i < n; i++) {
+      engine.step(1 / 60);
+      feature.sync(engine.world);
+      frames++;
+      host.frame({ frame: frames, dt: 1 / 60, time: frames / 60, origin: [0, 0, 0] });
+    }
+  }
+
+  it("with extraction alone where the editor picks, the core answers on triangles: the cube behind the sphere's box", async () => {
+    Graphics.renderCore.extraction = true;
+    keepMeshesForPicking(scene);
+    await run(3);
+    expect(viewport.pick(400, 300)).toEqual([cube, sphere]);
+  });
+
+  it("the editor's picking that starts after the meshes have rows has them handed over then", async () => {
+    Graphics.renderCore.extraction = true;
+    await run(3);
+    expect(viewport.pick(400, 300)).toEqual([sphere, cube]);
+    keepMeshesForPicking(scene);
+    await run(1);
+    expect(viewport.pick(400, 300)).toEqual([cube, sphere]);
+  });
+
+  it("in a game no mesh is kept: the core answers on boxes, and the TypeScript picker measures", async () => {
+    Graphics.renderCore.extraction = true;
+    await run(3);
+    expect(viewport.pick(400, 300)).toEqual([sphere, cube]);
+  });
+
+  it("with extraction off nothing is handed over, the editor's picking or not", async () => {
+    keepMeshesForPicking(scene);
+    await run(3);
+    expect(viewport.pick(400, 300)).toEqual([sphere, cube]);
   });
 });
