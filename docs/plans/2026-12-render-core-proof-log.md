@@ -1860,3 +1860,15 @@ source by the coordinator (the old file checked out, the new test run, the file 
   faces, dark; after, it is lit like the others (`docs/design/0827-render-core/proof-data/mirrored-thin-instance-
   {before,after}-2026-12-24.png`). A first try that changed the material and scale from script in play showed no
   difference before and after, so it was not drawing thin batches; the scene-file version is the one that counts.
+- **The cascade feed's steady-frame test (`fix/f7-cascade-steady` from `47ed8baef`, merge `0523da9e2`, Opus).**
+  Intermittent in folder runs (2 of 5), reported by the allocation agent above. Two real allocations in
+  `coreCascades.ts`, seen only in V8's mid tier: `casterKind` wrapped a single material in a list on every claim
+  (about 56 B a frame), and `writeRows` hashed each pass key again every frame, the 32-bit hash boxed as a heap
+  number (about 33 B a frame). A single material is read as itself; the hashes are kept in a `Uint32Array`. The old
+  source fails every time with `--no-turbofan`; the new passes there, with `--no-turbo-inlining` and with
+  `--no-maglev`. **Open, same signature, not ours:** `lightingVirtualSteadyFrame` (`lighting.ts:intensityOf <-
+  syncLight`, about 4 KB a run) failed in 2 of the agent's 9 folder runs.
+
+**Checks on the merged tree (`0523da9e2`, quiet):** `npm run typecheck` passes (with the declarations check);
+**`npm test`, all of it: 1,940 files, 19,466 tests, none failing** (4 files failed before this round); `cargo test`
+in `native/render`: 214 pass; the harness's tests: 102 pass.
