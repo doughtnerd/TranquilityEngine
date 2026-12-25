@@ -199,7 +199,7 @@ const EYE_SLOTS: readonly SlotCode[] = [
   { slot: "fragment.end", wgsl: mainEnd("wgsl"), glsl: mainEnd("glsl") },
   // The skin plugin on the same material holds the lighting points at layer 0. It reads the light's direction, the surface's
   // normal, and the diffuse it scales.
-  { slot: "directDiffuse", wgsl: DIRECT_DIFFUSE, layer: 1, reads: ["dir", "normal_w", "diffuse"] },
+  { slot: "directDiffuse", wgsl: DIRECT_DIFFUSE, layer: 1, reads: ["dir", "normal_w", "diffuse", "params"] },
 ];
 
 /** Whether `t` holds gamma-space colour the shader must make linear (a hardware sRGB texture is linear when sampled). */

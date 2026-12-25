@@ -232,8 +232,8 @@ const HAIR_SLOTS: readonly SlotCode[] = [
   { slot: "fragment.begin", wgsl: mainBegin("wgsl"), glsl: mainBegin("glsl") },
   { slot: "fragment.beforeLights", wgsl: beforeLights("wgsl"), glsl: beforeLights("glsl") },
   { slot: "alphaTestCutoff", wgsl: "mycoHairCut" },
-  { slot: "directDiffuse", wgsl: DIRECT_DIFFUSE, reads: ["color", "atten", "view_dir", "dir", "diffuse"] },
-  { slot: "directSpecular", wgsl: DIRECT_SPECULAR, reads: ["color", "atten", "view_dir", "dir", "albedo", "specular"] },
+  { slot: "directDiffuse", wgsl: DIRECT_DIFFUSE, reads: ["color", "atten", "view_dir", "dir", "diffuse", "params"] },
+  { slot: "directSpecular", wgsl: DIRECT_SPECULAR, reads: ["color", "atten", "view_dir", "dir", "albedo", "specular", "params"] },
 ];
 
 // --- The scene's hair: visibility and the depth prepass ------------------------------------------------------------

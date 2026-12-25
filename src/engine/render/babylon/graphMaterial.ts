@@ -92,7 +92,8 @@ import { iorF0 } from "../subsurface";
 import { SKIN_DIFFUSION_PROFILE } from "../../scene/diffusionProfile";
 import { onceWarner } from "../../core/onceWarnings";
 import { DEFAULT_EYE_PARAMS, eyeResolveCode, setEye } from "./eyeMaterial";
-import { pbrInjections, type PbrCode, type PbrPoint } from "./pbrInjection";
+import type { PbrCode, PbrPoint } from "./pbrInjection";
+import { SLOTS, type SlotCode, type SlotContribution, type SlotName, type SlotText } from "../feature/slots";
 import { DEFAULT_RIG, DEFAULT_SUN_TOWARD } from "./defaultRig";
 import { allKeywordDefines, keywordDefines, type KeywordValue } from "../../scene/shaderKeywords";
 import { srgbToLinear } from "../../core/colorSpace";
@@ -208,17 +209,20 @@ const FRAGMENT_COLOR = [
   "",
 ].join("\n");
 
+/** A language's code for one stage of a graph, by slot, in the order the slots go to Babylon (`SlotContribution`'s text). */
+type SlotTexts = { [slot in SlotName]?: SlotText };
+
 /**
- * @internal Where a compiled graph's WGSL goes in Babylon's PBR shaders, by injection point (keys starting
- * with "!" are regular expressions Babylon replaces; see the file's header).
+ * @internal Where a compiled graph's WGSL goes in Babylon's PBR shaders, by slot (ADR 0827 §6.2: the named points of
+ * `pbrInjection.ts` are slots by the same names, the whole-stage points `vertex.*` and `fragment.*`; see the file's header).
  */
-function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: string]: string } {
+function graphSlotTexts(c: CompiledShaderGraph, shaderType: string): SlotTexts {
   if (shaderType === "vertex") {
     const v = c.vertex;
     return {
-      CUSTOM_VERTEX_DEFINITIONS: v.declarations,
+      "vertex.definitions": v.declarations,
       // Before the world position's computation, so the offset moves the vertex first (ADR 0222).
-      ...pbrInjections("wgsl", "vertex", { worldPosition: { before: [
+      worldPosition: { before: [
         // The position before the offset: the compiler's varyings add the offset themselves.
         "let mycoVPos: vec3f = positionUpdated;",
         "#ifdef NORMAL",
@@ -234,24 +238,28 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
         ...(usesColor(v.body, v.varyings, v.offset ?? "") ? VERTEX_COLOR_VERTEX : []),
         v.body,
         v.offset ? `positionUpdated = positionUpdated + (${v.offset});` : "",
-      ].join("\n"), after: v.varyings } }),
+      ].join("\n"), after: v.varyings },
     };
   }
   const f = c.fragment;
   if (c.target.startsWith("sprite-")) return spriteGraphCode(c);
-  const code: { [point: string]: string } = {
-    CUSTOM_FRAGMENT_DEFINITIONS: `${f.declarations}\n${f.normal || f.physical?.clearcoatNormal ? TANGENT_FRAME : ""}`,
-    CUSTOM_FRAGMENT_MAIN_BEGIN: f.eye
-      ? `${usesColor(f.eye.prelude, f.body) ? FRAGMENT_COLOR : ""}${f.eye.prelude}\n${eyeGraphResolve(f.eye.outputs)}\n${f.body.replaceAll(GRAPH_UV, "mycoEyeUv")}`
-      : `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? (clipsAsCutout(c) ? cutoutClipCode("wgsl", f.alphaClip) : `if (alpha < ${f.alphaClip}) { discard; }`) : "", graphGlass(f.physical?.transmission), graphRefraction(f.refraction)].join("\n"),
+  let definitions = `${f.declarations}\n${f.normal || f.physical?.clearcoatNormal ? TANGENT_FRAME : ""}`;
+  let begin = f.eye
+    ? `${usesColor(f.eye.prelude, f.body) ? FRAGMENT_COLOR : ""}${f.eye.prelude}\n${eyeGraphResolve(f.eye.outputs)}\n${f.body.replaceAll(GRAPH_UV, "mycoEyeUv")}`
+    : `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`;
+  const code: SlotTexts = {
+    "fragment.definitions": definitions,
+    "fragment.begin": begin,
+    "fragment.alpha": [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.hair ? hairGraphClip(f.alphaClip) : f.alphaClip ? (clipsAsCutout(c) ? cutoutClipCode("wgsl", f.alphaClip) : `if (alpha < ${f.alphaClip}) { discard; }`) : "", graphGlass(f.physical?.transmission), graphRefraction(f.refraction)].join("\n"),
   };
-  if (f.hair) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = hairGraphCode(f.hair);
-  if (f.skin) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = skinGraphCode(f.skin.outputs, !!f.skin.diffusionProfile);
-  if (f.subsurface?.mask) code.CUSTOM_FRAGMENT_BEFORE_LIGHTS = `mycoSssMaskValue = clamp(${f.subsurface.mask}, 0.0, 1.0);`;
+  if (f.hair) code["fragment.beforeLights"] = hairGraphCode(f.hair);
+  if (f.skin) code["fragment.beforeLights"] = skinGraphCode(f.skin.outputs, !!f.skin.diffusionProfile);
+  if (f.subsurface?.mask) code["fragment.beforeLights"] = `mycoSssMaskValue = clamp(${f.subsurface.mask}, 0.0, 1.0);`;
   if (f.decal) {
-    code.CUSTOM_FRAGMENT_DEFINITIONS += `\n${DECAL_GRAPH_GLOBALS}`;
-    code.CUSTOM_FRAGMENT_MAIN_BEGIN += `\n${decalGraphValues(f.decal, f.emission)}`;
+    definitions += `\n${DECAL_GRAPH_GLOBALS}`;
+    begin += `\n${decalGraphValues(f.decal, f.emission)}`;
+    code["fragment.definitions"] = definitions;
+    code["fragment.begin"] = begin;
   }
   if (c.target === "lit" || c.target === "physical" || c.target === "hair" || c.target === "skin" || c.target === "eye" || c.target === "subsurface" || c.target === "decal") {
     const points: { [P in PbrPoint]?: PbrCode } = {};
@@ -262,7 +270,7 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
       const iorF0 = ior ? `${ior}, pow((${ior} - 1.0) / (${ior} + 1.0), 2.0)` : "uniforms.vReflectivityColor.zw";
       points.reflectivity = `vec4f(${f.metalness ?? "uniforms.vReflectivityColor.x"}, ${f.roughness ?? "uniforms.vReflectivityColor.y"}, ${iorF0})`;
     }
-    if (f.emission) code.CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION = `finalEmissive = ${f.emission};`;
+    if (f.emission) code["fragment.beforeFinalColor"] = `finalEmissive = ${f.emission};`;
     if (f.normal) points.albedoBlock = `normalW = normalize(mycoBabylonTangentFrame(normalW, fragmentInputs.vPositionW, fragmentInputs.vMycoUv) * (${f.normal}));`;
     if (f.physical) Object.assign(points, physicalPoints(f.physical));
     if (f.skin?.translucent) {
@@ -272,7 +280,7 @@ function graphCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: 
       points.thicknessParam = f.skin.diffusionProfile ? profileThickness(f.skin.outputs.skinThickness) : `vec2f(0.0, ${f.skin.outputs.skinThickness})`;
     }
     if (f.subsurface?.thickness) points.thicknessParam = profileThickness(f.subsurface.thickness);
-    Object.assign(code, pbrInjections("wgsl", "fragment", points));
+    Object.assign(code, points);
   }
   return code;
 }
@@ -352,12 +360,12 @@ function eyeGraphResolve(e: Record<EyeInput, string>): string {
  * and mask go to private variables the 2D light plugin reads (`lights2DMaterial.ts`, `MYCO_L2D_GRAPH_*`); a Sprite
  * Custom Lit graph's 2D Light nodes call that plugin's functions, and the plugin then leaves the colour to the graph.
  */
-function spriteGraphCode(c: CompiledShaderGraph): { [point: string]: string } {
+function spriteGraphCode(c: CompiledShaderGraph): SlotTexts {
   const f = c.fragment;
   return {
-    CUSTOM_FRAGMENT_DEFINITIONS: [f.declarations, "var<private> mycoSpriteN: vec3f = vec3f(0.0, 0.0, 1.0);", "var<private> mycoSpriteMask: vec4f = vec4f(1.0);"].join("\n"),
-    CUSTOM_FRAGMENT_MAIN_BEGIN: `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: [
+    "fragment.definitions": [f.declarations, "var<private> mycoSpriteN: vec3f = vec3f(0.0, 0.0, 1.0);", "var<private> mycoSpriteMask: vec4f = vec4f(1.0);"].join("\n"),
+    "fragment.begin": `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
+    "fragment.alpha": [
       `surfaceAlbedo = (${f.baseColor}) * uniforms.vAlbedoColor.rgb;`,
       `alpha = (${f.alpha}) * uniforms.vAlbedoColor.a;`,
       "#ifdef VERTEXCOLOR",
@@ -455,14 +463,14 @@ const fl = (n: number): string => (Number.isInteger(n) ? `${n}.0` : `${n}`);
  * holes and a `depthPrepass` surface's dither reads the graph's alpha (Babylon's soft transparent shadow reads `alpha`).
  * No other surface code runs in the shadow pass.
  */
-function graphShadowCustomCode(c: CompiledShaderGraph, shaderType: string): { [point: string]: string } {
-  if (shaderType === "vertex") return graphCustomCode(c, "vertex");
+function graphShadowSlotTexts(c: CompiledShaderGraph, shaderType: string): SlotTexts {
+  if (shaderType === "vertex") return graphSlotTexts(c, "vertex");
   const f = c.fragment;
-  if (!shadowReadsAlpha(c)) return { CUSTOM_FRAGMENT_DEFINITIONS: f.declarations };
+  if (!shadowReadsAlpha(c)) return { "fragment.definitions": f.declarations };
   return {
-    CUSTOM_FRAGMENT_DEFINITIONS: f.declarations,
-    CUSTOM_FRAGMENT_MAIN_BEGIN: `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, shadowClip(c, f.alphaClip)].join("\n"),
+    "fragment.definitions": f.declarations,
+    "fragment.begin": `${usesColor(f.body) ? FRAGMENT_COLOR : ""}${f.body}`,
+    "fragment.alpha": [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, shadowClip(c, f.alphaClip)].join("\n"),
   };
 }
 
@@ -470,14 +478,14 @@ function graphShadowCustomCode(c: CompiledShaderGraph, shaderType: string): { [p
  * @internal Where a shader asset's GLSL (ADR 0106, WebGL2) goes in Babylon's GLSL PBR shaders: the same
  * points as `graphCustomCode`'s, spelled as the GLSL shaders spell them.
  */
-function glslCustomCode(c: CompiledShaderGraph, shaderType: string, depth = false): { [point: string]: string } {
+function glslSlotTexts(c: CompiledShaderGraph, shaderType: string, depth = false): SlotTexts {
   const g = c.glsl;
   if (!g) return {};
   if (shaderType === "vertex") {
     const v = g.vertex;
     return {
-      CUSTOM_VERTEX_DEFINITIONS: v.declarations,
-      ...pbrInjections("glsl", "vertex", { worldPosition: { before: [
+      "vertex.definitions": v.declarations,
+      worldPosition: { before: [
         "vec3 mycoVPos = positionUpdated;",
         "#ifdef NORMAL",
         "vec3 mycoVNormal = normalUpdated;",
@@ -491,27 +499,27 @@ function glslCustomCode(c: CompiledShaderGraph, shaderType: string, depth = fals
         "#endif",
         v.body,
         v.offset ? `positionUpdated = positionUpdated + (${v.offset});` : "",
-      ].join("\n"), after: v.varyings } }),
+      ].join("\n"), after: v.varyings },
     };
   }
   const f = g.fragment;
   if (depth) {
-    // As `graphShadowCustomCode`: the body, alpha and plain clip where the alpha shapes the shadow.
-    if (!shadowReadsAlpha(c, f.alphaClip)) return { CUSTOM_FRAGMENT_DEFINITIONS: f.declarations };
-    return { CUSTOM_FRAGMENT_DEFINITIONS: f.declarations, CUSTOM_FRAGMENT_MAIN_BEGIN: f.body, CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, shadowClip(c, f.alphaClip)].join("\n") };
+    // As `graphShadowSlotTexts`: the body, alpha and plain clip where the alpha shapes the shadow.
+    if (!shadowReadsAlpha(c, f.alphaClip)) return { "fragment.definitions": f.declarations };
+    return { "fragment.definitions": f.declarations, "fragment.begin": f.body, "fragment.alpha": [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, shadowClip(c, f.alphaClip)].join("\n") };
   }
-  const code: { [point: string]: string } = {
-    CUSTOM_FRAGMENT_DEFINITIONS: f.declarations,
-    CUSTOM_FRAGMENT_MAIN_BEGIN: f.body,
+  const code: SlotTexts = {
+    "fragment.definitions": f.declarations,
+    "fragment.begin": f.body,
     // A cutout shader asset (ADR 0779 §3) clips at its `alphaClip`, the cut-out edge as a graph's (ADR 0760 §2).
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.alphaClip ? (clipsAsCutout(c) ? cutoutClipCode("glsl", f.alphaClip) : `if (alpha < ${f.alphaClip}) { discard; }`) : ""].join("\n"),
+    "fragment.alpha": [`surfaceAlbedo = ${f.baseColor};`, `alpha = ${f.alpha};`, f.alphaClip ? (clipsAsCutout(c) ? cutoutClipCode("glsl", f.alphaClip) : `if (alpha < ${f.alphaClip}) { discard; }`) : ""].join("\n"),
   };
   if (c.target === "lit" || c.target === "physical") {
     const points: { [P in PbrPoint]?: PbrCode } = {};
     if (f.metalness || f.roughness) points.reflectivity = `vec4(${f.metalness ?? "vReflectivityColor.x"}, ${f.roughness ?? "vReflectivityColor.y"}, vReflectivityColor.zw)`;
-    if (f.emission) code.CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION = `finalEmissive = ${f.emission};`;
+    if (f.emission) code["fragment.beforeFinalColor"] = `finalEmissive = ${f.emission};`;
     if (f.normal) points.albedoBlock = `normalW = normalize(mycoBabylonTangentFrame(normalW, vPositionW, vMycoUv) * (${f.normal}));`;
-    Object.assign(code, pbrInjections("glsl", "fragment", points));
+    Object.assign(code, points);
   }
   return code;
 }
@@ -531,18 +539,6 @@ export interface GraphState {
   textures: Map<string, BaseTexture>;
   /** The keyword defines that are on (ADR 0106). */
   defines: Set<string>;
-}
-
-/** @internal The plugin's uniform buffer entries: the shared time and resolution, then the graph's non-texture uniforms. */
-function graphUniformBuffer(c: CompiledShaderGraph): { name: string; size: number; type: string }[] {
-  const ubo: { name: string; size: number; type: string }[] = [
-    { name: SHARED_UNIFORMS.time, size: 1, type: "float" },
-    { name: SHARED_UNIFORMS.resolution, size: 2, type: "vec2" },
-    { name: MAIN_LIGHT_UNIFORMS.direction, size: 3, type: "vec3" },
-    { name: MAIN_LIGHT_UNIFORMS.color, size: 3, type: "vec3" },
-  ];
-  for (const u of c.uniforms) if (u.type !== "sampler2D") ubo.push({ name: u.name, size: UBO_SIZE[u.type], type: u.type });
-  return ubo;
 }
 
 /** Whether the plugin can draw a compiled graph in a shading language: graphs in WGSL; shader assets in what they ship (ADR 0106). */
@@ -619,14 +615,6 @@ class MycoGraphPlugin extends MycoMaterialPlugin {
 
   private usesUv: boolean | undefined;
 
-  override getUniforms(): { ubo: { name: string; size: number; type: string }[] } {
-    return { ubo: graphUniformBuffer(this.compiled) };
-  }
-
-  override getSamplers(samplers: string[]): void {
-    for (const u of this.compiled.uniforms) if (u.type === "sampler2D") samplers.push(u.name);
-  }
-
   /** The graph's uniforms and textures by name: a shader asset's are its properties' names, which no fixed list holds. */
   private names: Set<string> | undefined;
 
@@ -690,11 +678,42 @@ class MycoGraphPlugin extends MycoMaterialPlugin {
     return [...this.state.textures.values()].includes(texture);
   }
 
-  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
-    if (shaderLanguage === ShaderLanguage.GLSL) return this.compiled.glsl ? glslCustomCode(this.compiled, shaderType, this.depth) : null;
-    if (shaderLanguage !== ShaderLanguage.WGSL) return null;
-    return this.depth ? graphShadowCustomCode(this.compiled, shaderType) : graphCustomCode(this.compiled, shaderType);
+  /** The graph's code, uniforms and textures (ADR 0827 §6.2): the compiled graph does not change, so it is made once. */
+  private contribution: SlotContribution | undefined;
+
+  override slotContribution(): SlotContribution {
+    return (this.contribution ??= graphContribution(this.name, this.compiled, this.depth));
   }
+}
+
+/** The uniform types of a compiled graph's uniforms (`CompiledUniform.type`) as a contribution has them. */
+const UNIFORM_TYPE = { float: "f32", vec2: "vec2f", vec3: "vec3f", vec4: "vec4f" } as const;
+
+/**
+ * A compiled graph's contribution (ADR 0827 §6.2): its WGSL code, and its GLSL where it has some (shader assets), at the
+ * slots Babylon's points are; the shared uniforms, then its properties; its textures. `depth`: the code of the shadow-depth
+ * material, which draws the graph's vertex code and, where its alpha shapes the shadow, its alpha.
+ */
+function graphContribution(owner: string, c: CompiledShaderGraph, depth: boolean): SlotContribution {
+  const wgsl: SlotTexts = { ...(depth ? graphShadowSlotTexts(c, "vertex") : graphSlotTexts(c, "vertex")), ...(depth ? graphShadowSlotTexts(c, "fragment") : graphSlotTexts(c, "fragment")) };
+  const glsl: SlotTexts = c.glsl ? { ...glslSlotTexts(c, "vertex", depth), ...glslSlotTexts(c, "fragment", depth) } : {};
+  const slots: SlotCode[] = [...new Set([...Object.keys(wgsl), ...Object.keys(glsl)])].map((name) => {
+    const slot = name as SlotName;
+    // The graph's emission is its own expression of the graph's per-pixel values, which a lighting slot reads as `params`.
+    return { slot, wgsl: wgsl[slot] ?? null, glsl: glsl[slot] ?? null, ...(SLOTS[slot].half === "lighting" ? { reads: ["emissive", "params"] } : {}) };
+  });
+  return {
+    owner,
+    uniforms: [
+      { name: SHARED_UNIFORMS.time, type: "f32" },
+      { name: SHARED_UNIFORMS.resolution, type: "vec2f" },
+      { name: MAIN_LIGHT_UNIFORMS.direction, type: "vec3f" },
+      { name: MAIN_LIGHT_UNIFORMS.color, type: "vec3f" },
+      ...c.uniforms.filter((u) => u.type !== "sampler2D").map((u) => ({ name: u.name, type: UNIFORM_TYPE[u.type as keyof typeof UNIFORM_TYPE] })),
+    ],
+    textures: c.uniforms.filter((u) => u.type === "sampler2D").map((u) => ({ name: u.name, dim: "2d" as const })),
+    slots,
+  };
 }
 
 /** A hair graph's material at the hair shader's defaults, which the graph's outputs replace (ADR 0691 §3). */
