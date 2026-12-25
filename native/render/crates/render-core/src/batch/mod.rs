@@ -645,6 +645,11 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     };
     let words = rows.div_ceil(32);
     let core = !from.host_only();
+    // The views a stage of the core gave inputs for (a pass reads its view's whatever the frame's view count).
+    let core_views = view_count
+        .max(shape.level_views as usize)
+        .max(shape.occlusion_views as usize)
+        * usize::from(core);
     // View `view`'s inputs from the core's stages, as `core_inputs` reads them: none from a stage that gave none, or
     // that has no block for the view.
     // SAFETY (both): inside the `plan` that published them.
@@ -741,8 +746,8 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         && !written.whole
         && !batches_written.whole
         && state.rules.len() >= rows
-        && state.touched.fits(view_count, rows)
-        && (!core || state.levels.kept && state.levels.fits(view_count, rows))
+        && state.touched.fits(view_count.max(core_views), rows)
+        && (!core || state.levels.kept && state.levels.fits(core_views, rows))
         && (!from.levels || lod.rows as usize >= rows && lod.words as usize >= words)
         && (!from.occlusion || occlusion.words as usize >= words);
     // The slots whose inputs are not last frame's, while last frame's lists stand and the slots are few; the copy
@@ -765,7 +770,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     if changed.is_some() {
         state.touched.clear(words);
         if core {
-            for view in 0..view_count {
+            for view in 0..core_views {
                 let (levels_now, occluded_now) = (level_view(view), occluded_view(view));
                 if levels_now.is_none() && occluded_now.is_none() {
                     continue;
@@ -996,9 +1001,12 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     // last frame's ranges are in the same order, so one walk of them finds each of this frame's
     let mut before = 0usize;
     let mut any_changed = false;
+    // how many of `state.pieces` are this frame's: the delta's, or the walk's
+    let mut pieces = 0usize;
     if let Some(built) = built {
         (range_count, instance_count) = (built.ranges, built.instances);
         any_changed = built.any_changed;
+        pieces = built.pieces;
     }
     // Or from every row: each pass's walk.
     let walked = if built.is_some() { 0 } else { pass_count };
@@ -1107,23 +1115,42 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             let marked = range.flags as u8;
             let (mut changed, mut write) = (true, WRITE);
             *from = range.first;
-            if let Some(was) = ranges_before.get(before) {
-                if (was.pass, was.batch) == key && was.count == range.count {
-                    let was_first = was.first as usize;
-                    let same = instances[..] == placed_before[was_first..was_first + count];
-                    // (the same instances somewhere else are the same range to the adapter)
-                    changed = marked != 0 || !same;
-                    write = if !same || marked & BATCH_WRITTEN != 0 {
-                        WRITE
-                    } else {
-                        // its entries are in the streams, here or where the range was: they are moved, not made
+            if let Some(was) = ranges_before
+                .get(before)
+                .filter(|was| (was.pass, was.batch) == key)
+            {
+                let was_first = was.first as usize;
+                let kept = &placed_before[was_first..was_first + was.count as usize];
+                let same = instances[..] == *kept;
+                // (the same instances somewhere else are the same range to the adapter)
+                changed = marked != 0 || !same;
+                let rows_marked = if marked & ROW_VALUES != 0 {
+                    WRITE_ROWS
+                } else {
+                    0
+                };
+                if marked & BATCH_WRITTEN != 0 {
+                    // its batch's flags may say other streams: written whole
+                } else if same {
+                    // its entries are in the streams, here or where the range was: they are moved, not made
+                    let mut runs = delta::Pieces::new(&mut state.pieces, &mut pieces);
+                    runs.push(first, was_first, count, range.batch);
+                    if runs.fits {
                         *from = was.first;
-                        if marked != 0 {
-                            WRITE_ROWS
-                        } else {
-                            0
-                        }
-                    };
+                        write = rows_marked;
+                    }
+                } else {
+                    // Another membership (task B6b): the instances it kept are moved as runs from where they were
+                    // and only the ones it gained are written, as in a range made from last frame's lists.
+                    let start = pieces;
+                    let mut runs = delta::Pieces::new(&mut state.pieces, &mut pieces);
+                    delta::diff(kept, instances, was_first, first, range.batch, &mut runs);
+                    let fits = runs.fits;
+                    if fits {
+                        write = PIECES | rows_marked;
+                    } else {
+                        pieces = start;
+                    }
                 }
             }
             any_changed |= changed;
@@ -1159,7 +1186,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             state.rules.copy_row(&columns, row);
         }
         if core {
-            for view in 0..view_count {
+            for view in 0..core_views {
                 let (levels_now, occluded_now) = (level_view(view), occluded_view(view));
                 let set = state.touched.view(view, words);
                 state
@@ -1174,9 +1201,9 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         if fits {
             state.rules.copy_all(&columns, state.rows as usize);
         }
-        let levels_fit = !core || state.levels.fits(view_count, rows);
+        let levels_fit = !core || state.levels.fits(core_views, rows);
         if core && levels_fit {
-            for view in 0..view_count {
+            for view in 0..core_views {
                 let (levels_now, occluded_now) = (level_view(view), occluded_view(view));
                 state
                     .levels
@@ -1232,21 +1259,9 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             )
         };
         // the entries that hold last frame's instances somewhere else first: a write below may land on what they were
-        let pieces = match built {
-            Some(built) => &state.pieces[..built.pieces],
-            None => &[],
-        };
-        if built.is_some() {
-            streams::shift_pieces(&mut out, pieces, columns.batch_flags);
-        } else {
-            streams::shift(
-                &mut out,
-                &ranges[..range_count],
-                &state.from[..range_count],
-                columns.batch_flags,
-            );
-        }
-        // the instances new in a range made from last frame's
+        let pieces = &state.pieces[..pieces];
+        streams::shift_pieces(&mut out, pieces, columns.batch_flags);
+        // the instances new in a range whose membership changed
         for piece in pieces.iter().filter(|piece| piece.from == streams::NEW) {
             let (first, count) = (piece.to as usize, piece.count as usize);
             let flags = columns.batch_flags[piece.batch as usize];

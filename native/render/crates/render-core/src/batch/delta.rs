@@ -391,20 +391,57 @@ fn merge(
     (take == taken.len()).then_some(())
 }
 
-/// The pieces of one range as [`merge`] finds them.
-struct Pieces<'a> {
+/// The pieces of one range as [`merge`] (or the walk, [`diff`]) finds them.
+pub(super) struct Pieces<'a> {
     list: &'a mut [Piece],
     len: &'a mut usize,
     /// The range's first piece.
     from: usize,
     /// Whether every piece had room.
-    fits: bool,
+    pub fits: bool,
 }
 
-impl Pieces<'_> {
+/// The pieces of the range that starts at entry `first` with the instances `now`, from last frame's range of the
+/// same pass row and batch row, which was at entry `was_first` with the instances `kept` (both in a range's order):
+/// an instance both have, with the same fade value, holds last frame's entry, moved; any other is written. Used by
+/// the walk for a range whose membership changed, so it writes what a range made from last frame's lists does.
+pub(super) fn diff(
+    kept: &[Placed],
+    now: &[Placed],
+    was_first: usize,
+    first: usize,
+    batch: u32,
+    pieces: &mut Pieces,
+) {
+    let mut old = 0;
+    for (at, instance) in now.iter().enumerate() {
+        let key = (instance.sort_id, instance.row);
+        while old < kept.len() && (kept[old].sort_id, kept[old].row) < key {
+            old += 1;
+        }
+        if kept.get(old) == Some(instance) {
+            pieces.push(first + at, was_first + old, 1, batch);
+            old += 1;
+        } else {
+            pieces.push(first + at, NEW as usize, 1, batch);
+        }
+    }
+}
+
+impl<'a> Pieces<'a> {
+    /// The pieces of a range, from entry `*len` of `list` on.
+    pub fn new(list: &'a mut [Piece], len: &'a mut usize) -> Pieces<'a> {
+        let from = *len;
+        Pieces {
+            list,
+            len,
+            from,
+            fits: true,
+        }
+    }
     /// Entries `to..to + count` hold last frame's `from..from + count`, or are to be written (`from` [`NEW`]). A
     /// run already where it was needs nothing; one that follows the range's last piece as it moves is that piece.
-    fn push(&mut self, to: usize, from: usize, count: usize, batch: u32) {
+    pub fn push(&mut self, to: usize, from: usize, count: usize, batch: u32) {
         if count == 0 || from == to {
             return;
         }
