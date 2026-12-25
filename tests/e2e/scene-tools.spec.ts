@@ -66,12 +66,21 @@ test("snap settings set the grid and steps; Always snap toggles; settings are re
   await popover.getByRole("textbox", { name: "Move step" }).fill("2");
   await popover.getByRole("textbox", { name: "Move step" }).press("Enter");
   await expect.poll(() => changedSince(page, atOne), { message: "a coarser grid is drawn" }).toBeGreaterThan(300);
+  // The popover lies over the view, so its controls are in the captures: a control under the pointer or with the focus
+  // is drawn differently (the Show grid checkbox's 13 by 13 pixels were the whole difference). Each capture that is
+  // compared exactly is taken with the pointer off the popover and nothing focused.
+  const rest = async () => {
+    await page.mouse.move(2, 2);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  };
+  await rest();
   const atFour = await steadyView(view);
   await popover.getByRole("checkbox", { name: "Show grid" }).uncheck();
   await expect.poll(() => changedSince(page, atFour), { message: "the grid is hidden" }).toBeGreaterThan(300);
   // Shown again at 4, the view is as it was; hidden again for the reload below.
   const hidden = await steadyView(view);
   await popover.getByRole("checkbox", { name: "Show grid" }).check();
+  await rest();
   await expect.poll(() => changedSince(page, atFour)).toBeLessThan(60);
   await popover.getByRole("checkbox", { name: "Show grid" }).uncheck();
   await expect.poll(() => changedSince(page, hidden)).toBeLessThan(60);
