@@ -687,14 +687,23 @@ fn a_range_whose_rows_only_moved_has_those_rows_entries_written_and_no_other() {
     assert_eq!(host.inst_prev(first + 1), at(20.0));
     assert_eq!(host.inst_world(first + 2), mark);
 
-    // a row joins the range: every entry is written
+    // a row joins the range (task B6b): its entry is written, and the others hold what they held
     let d = host.drawable(DRAWN, x, at(4.0));
     host.frame();
     assert_eq!(host.rows_of(0, x), rows(&[a, b, c, d]));
-    assert_eq!(host.inst_world(first), at(1.0));
+    assert_eq!(host.inst_world(first), mark);
     assert_eq!(host.inst_world(first + 1), at(20.0));
-    assert_eq!(host.inst_world(first + 2), at(3.0));
+    assert_eq!(host.inst_world(first + 2), mark);
     assert_eq!(host.inst_world(first + 3), at(4.0));
+    assert_eq!(host.inst_st(first + 3), [0.0; 4]);
+
+    // a row leaves it: the entries after it move up, and none is written from the rows
+    host.free(b);
+    host.frame();
+    assert_eq!(host.rows_of(0, x), rows(&[a, c, d]));
+    assert_eq!(host.inst_world(first), mark);
+    assert_eq!(host.inst_world(first + 1), mark);
+    assert_eq!(host.inst_world(first + 2), at(4.0));
 }
 
 #[test]

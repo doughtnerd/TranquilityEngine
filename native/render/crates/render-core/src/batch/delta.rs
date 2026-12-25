@@ -1,15 +1,16 @@
-//! The lists of a frame that changes no row's part in them: only view inputs, matrices and parameters.
+//! The lists of a frame made from last frame's: what changed is a few rows' part in them.
 //!
-//! A camera that moves changes the inputs of a few slots a view (a level, a crossfade's value, seen or not) and no
-//! row of the drawable table. Such a frame's lists are last frame's but for the rows of those slots, so they are
-//! made from last frame's, which batching keeps, instead of from a walk of every row a pass:
+//! A camera that moves changes the inputs of a few slots a view (a level, a crossfade's value, seen or not); a game
+//! moves, shows, hides, makes and frees a few drawables, or gives them other batches; the core's level-of-detail and
+//! occlusion stages give a few rows other levels or bits. Such a frame's lists are last frame's but for those rows,
+//! so they are made from last frame's, which batching keeps, instead of from a walk of every row a pass:
 //!
-//! 1. **The slots that differ** ([`changed_slots`]): the view inputs against the copy of last frame's.
-//! 2. **The rows of a slot** ([`index`]): a chain a slot through the drawn rows, made once and good until a row's
-//!    flags, slot, order or batches are written or a row is freed.
-//! 3. **What they listed and what they list** ([`run`]): [`lists::row_of`], the rule the walk uses, with last
-//!    frame's inputs and with this frame's. Where the two differ, the instance last frame listed is taken out and
-//!    the one this frame lists is put in.
+//! 1. **The rows to ask** (`copies.rs`): by view, the rows of the slots whose host inputs differ
+//!    ([`changed_slots`], the view inputs against the copy of last frame's, then the slots' chains), the rows whose
+//!    inputs from the core's stages differ, and the rows the frame's log names (written or freed), in every view.
+//! 2. **What they listed and what they list** ([`run`]): [`lists::row_of`], the rule the walk uses, with last
+//!    frame's columns and inputs (the copies) and with this frame's. Where the two differ, the instance last frame
+//!    listed is taken out (with the `sort_id` it had) and the one this frame lists is put in.
 //! 4. **The ranges**: a pass's ranges of last frame and those edits, both in order by batch row and then as a range
 //!    has its instances, merged into this frame's. A range without an edit keeps its instances (one block copy) and
 //!    is not changed; a range with one is changed; a range left empty is gone, and a batch that had none gets one.
@@ -30,7 +31,8 @@
 
 use render_abi::tables::range_flags;
 
-use super::lists::{self, Block, Columns, Listed, PassRow};
+use super::copies::Touched;
+use super::lists::{self, Block, Columns, CoreInputs, InputsOf, Listed, PassRow};
 use super::streams::{Piece, NEW};
 use super::{
     PassSpan, Placed, Range, KIND_CASTERS, KIND_VIEW, PIECES, ROW_VALUES, WRITE, WRITE_ROWS,
@@ -85,35 +87,18 @@ pub(super) fn changed_slots(before: &Block, now: &Block, out: &mut [u32]) -> Opt
     Some(found)
 }
 
-/// The drawn rows of each visibility slot, as chains: `head` has a slot's first row and `next` a row's next of the
-/// same slot (0: none). A row without a slot is in no chain: its inputs are always the same.
-pub(super) fn index(columns: &Columns, head: &mut [u32], next: &mut [u32]) {
-    head.fill(0);
-    for row in (1..columns.flags.len()).rev() {
-        if columns.flags[row] & lists::DRAWN != lists::DRAWN {
-            continue;
-        }
-        if let Some(first) = head.get_mut(columns.vis_slot[row] as usize) {
-            next[row] = *first;
-            *first = row as u32;
-        }
-    }
-}
-
 /// What a frame's lists are made from.
 pub(super) struct Frame<'a> {
+    /// The rule columns as they are (`columns`) and as last frame's lists were made from (`before`).
     pub columns: &'a Columns<'a>,
+    pub before: &'a Columns<'a>,
     pub passes: &'a [PassRow],
-    /// How many slots a view has.
-    pub vis_slots: usize,
-    /// Every view's inputs, last frame's and this frame's.
-    pub before: Block<'a>,
-    pub now: Block<'a>,
-    /// The slots of `now` that differ from `before`, ascending: [`changed_slots`].
-    pub changed: &'a [u32],
-    /// The rows of each slot: [`index`].
-    pub head: &'a [u32],
-    pub next: &'a [u32],
+    /// The rows each pass asks for: its view's set and the rows the log named (`copies::Touched`), `words` words
+    /// each; a view past `views` has only the second.
+    pub touched: &'a Touched,
+    pub words: usize,
+    /// A view's inputs, last frame's and this frame's, as the rules read them.
+    pub inputs: &'a dyn Fn(u16) -> [CoreInputs<'a>; 2],
     /// One bit a drawable row: its matrix, its previous matrix or its parameters changed since the last frame.
     /// `None` when no row's did.
     pub dirty: Option<&'a [u32]>,
@@ -155,7 +140,7 @@ pub(super) struct Built {
 /// start on, the ones put in from its end back. `None`: the lists are not made, and the walk has to; `lists.marks`
 /// may then hold bits of a pass.
 pub(super) fn run(frame: &Frame, lists: &mut Lists, edits: &mut [Listed]) -> Option<Built> {
-    let columns = frame.columns;
+    let (columns, kept) = (frame.columns, frame.before);
     let rows = columns.flags.len();
     let mut built = Built::default();
     for (pass, row) in frame.passes.iter().enumerate() {
@@ -170,37 +155,31 @@ pub(super) fn run(frame: &Frame, lists: &mut Lists, edits: &mut [Listed]) -> Opt
             continue;
         }
         let casters = row.kind == KIND_CASTERS;
-        let view = row.view as usize;
-        let before = frame.before.view(view, frame.vis_slots);
-        let now = frame.now.view(view, frame.vis_slots);
+        let [before, now] = (frame.inputs)(row.view);
 
-        // The edits: what the rows of the view's changed slots listed, and what they list.
+        // The edits: what the rows asked for listed with last frame's columns and inputs, and what they list with
+        // this frame's.
         let (mut removes, mut inserts) = (0, edits.len());
-        let base = view * frame.vis_slots;
-        let slots = if now.levels.is_empty() {
-            &[]
-        } else {
-            let from = frame
-                .changed
-                .partition_point(|&slot| (slot as usize) < base);
-            let to = frame
-                .changed
-                .partition_point(|&slot| (slot as usize) < base + frame.vis_slots);
-            &frame.changed[from..to]
-        };
-        for &slot in slots {
-            let slot = slot as usize - base;
-            let (old, new) = (before.at(slot), now.at(slot));
-            let mut at = frame.head[slot] as usize;
-            while at != 0 {
-                let sort_id = columns.sort_id[at];
-                let listed = lists::row_of(columns, row, casters, at, old);
+        let view_set = frame.touched.view(row.view as usize, frame.words);
+        let named = frame.touched.named(frame.words);
+        for (word_at, &named_bits) in named.iter().enumerate() {
+            let mut bits = named_bits | view_set.get(word_at).copied().unwrap_or(0);
+            while bits != 0 {
+                let at = word_at * 32 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if at == 0 || at >= rows {
+                    continue;
+                }
+                let old = before.inputs(at, kept.vis_slot[at] as usize);
+                let new = now.inputs(at, columns.vis_slot[at] as usize);
+                let listed = lists::row_of(kept, row, casters, at, old);
                 let lists_now = lists::row_of(columns, row, casters, at, new);
+                let (sort_was, sort_id) = (kept.sort_id[at], columns.sort_id[at]);
                 for copy in 0..2 {
                     let (a, b) = (listed.batch[copy], lists_now.batch[copy]);
                     let (fade_a, fade_b) =
                         (listed.fade[copy].to_bits(), lists_now.fade[copy].to_bits());
-                    if a == b && (a == 0 || fade_a == fade_b) {
+                    if a == b && (a == 0 || fade_a == fade_b && sort_was == sort_id) {
                         continue;
                     }
                     let key = (at as u32) << 1 | copy as u32;
@@ -210,7 +189,7 @@ pub(super) fn run(frame: &Frame, lists: &mut Lists, edits: &mut [Listed]) -> Opt
                         }
                         edits[removes] = Listed {
                             batch: a,
-                            sort_id,
+                            sort_id: sort_was,
                             row: key,
                             fade: fade_a,
                         };
@@ -229,7 +208,6 @@ pub(super) fn run(frame: &Frame, lists: &mut Lists, edits: &mut [Listed]) -> Opt
                         };
                     }
                 }
-                at = frame.next[at] as usize;
             }
         }
         // The batches of the rows with new values, where the pass lists them.
@@ -241,7 +219,7 @@ pub(super) fn run(frame: &Frame, lists: &mut Lists, edits: &mut [Listed]) -> Opt
                 if at == 0 || at >= rows {
                     continue;
                 }
-                let inputs = now.at(columns.vis_slot[at] as usize);
+                let inputs = now.inputs(at, columns.vis_slot[at] as usize);
                 for batch in lists::row_of(columns, row, casters, at, inputs).batch {
                     if batch != 0 {
                         lists.marks[batch as usize] |= ROW_VALUES;
