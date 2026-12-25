@@ -32,6 +32,7 @@ export const results_ptr: () => number;
 export const scene_create: (a: number) => number;
 export const scene_reserve: (a: number, b: number) => number;
 export const seam_texture_import: (a: number, b: any, c: number) => number;
+export const seam_texture_release: (a: number) => number;
 export const shader_layout: (a: number, b: number, c: number) => number;
 export const shader_register: (a: number, b: number, c: number, d: number) => number;
 export const source_hash: () => [number, number];

@@ -47,10 +47,7 @@ type GlueCalls = Pick<Glue, (typeof GLUE_CALLS)[number]>;
  * Every export of the module (`api-and-models.md` section 5.1), by its name there. A pointer comes back as the
  * signed `i32` WebAssembly returns: read it with `>>> 0`.
  */
-export type CoreCalls = Pick<Omit<Raw, keyof GlueCalls> & GlueCalls, Exclude<ExportName, DeclaredAhead>>;
-
-/** Exports a layout revision declared before the module has them: revision 6's `seam_texture_release` (task B20). */
-type DeclaredAhead = "seam_texture_release";
+export type CoreCalls = Pick<Omit<Raw, keyof GlueCalls> & GlueCalls, ExportName>;
 
 /** A generated table: an entry of `TABLES`. */
 export type CoreTable = (typeof TABLES)[number];

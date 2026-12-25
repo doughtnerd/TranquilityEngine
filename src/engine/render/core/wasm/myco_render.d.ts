@@ -61,6 +61,7 @@ export interface InitOutput {
     readonly scene_create: (a: number) => number;
     readonly scene_reserve: (a: number, b: number) => number;
     readonly seam_texture_import: (a: number, b: any, c: number) => number;
+    readonly seam_texture_release: (a: number) => number;
     readonly shader_layout: (a: number, b: number, c: number) => number;
     readonly shader_register: (a: number, b: number, c: number, d: number) => number;
     readonly source_hash: () => [number, number];
