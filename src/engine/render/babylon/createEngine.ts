@@ -13,6 +13,10 @@
  * (the Babylon patch's `deviceProvider` option), at start and after a lost device, and never requests or destroys one.
  * Previews, thumbnails, the WebGL2 engine and every engine made with the switch off never take that path, and with
  * every switch off the core's module is not loaded.
+ *
+ * **`Graphics.deviceState`** (ADR 0833) follows a World's surface's device only, never a preview's or a thumbnail's: the
+ * core's owner where it made the device (`followDeviceOwner`), else Babylon's own notifications, on WebGPU and WebGL2
+ * alike (`followBabylonDevice`).
  */
 import { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -23,6 +27,8 @@ import type { SurfaceHandle } from "../feature/surfaceHandle";
 import { htmlCanvasOf } from "../webSurface";
 import { createDeviceProvider, type DeviceProvider } from "../core/gpu/DeviceOwner";
 import { bindSharedDevice } from "./sharedDevice";
+import { followDeviceOwner } from "../deviceState";
+import { followBabylonDevice } from "./babylonDeviceState";
 
 /** @internal How an engine draws. */
 export interface EngineOptions {
@@ -57,6 +63,8 @@ export async function createEngine(surface: SurfaceHandle, options: EngineOption
       keepDrawBundles(gpu);
       limitBindGroups(gpu);
       if (shared) bindSharedDevice(gpu, shared);
+      if (shared) followDeviceOwner(gpu, shared);
+      else if (options.worldSurface) followBabylonDevice(gpu);
       return gpu;
     } catch (err) {
       shared?.dispose(); // the core's device goes with the engine that couldn't start on it
@@ -69,5 +77,7 @@ export async function createEngine(surface: SurfaceHandle, options: EngineOption
     }
   }
   const { Engine } = await import("@babylonjs/core/Engines/engine.js");
-  return new Engine(canvas, antialias, { adaptToDeviceRatio: false, ...(options.transparent ? { alpha: true, preserveDrawingBuffer: true } : {}) });
+  const engine = new Engine(canvas, antialias, { adaptToDeviceRatio: false, ...(options.transparent ? { alpha: true, preserveDrawingBuffer: true } : {}) });
+  if (options.worldSurface) followBabylonDevice(engine);
+  return engine;
 }
