@@ -1,0 +1,105 @@
+main: yes
+compatible: true
+=== vertex
+--- "CUSTOM_VERTEX_DEFINITIONS"
+// Myco shader graph
+varying vMycoUv: vec2f;
+--- end
+--- "!var\\s+worldPos\\s*:\\s*vec4f\\s*=\\s*finalWorld\\s*\\*\\s*vec4f\\(\\s*positionUpdated\\s*,\\s*1\\.0\\s*\\)\\s*;"
+let mycoVPos: vec3f = positionUpdated;
+#ifdef NORMAL
+let mycoVNormal: vec3f = normalUpdated;
+#else
+let mycoVNormal: vec3f = vec3f(0.0, 1.0, 0.0);
+#endif
+#ifdef UV1
+let mycoVUv: vec2f = uvUpdated;
+#else
+let mycoVUv: vec2f = vec2f(0.0);
+#endif
+
+
+var worldPos: vec4f = finalWorld * vec4f(positionUpdated, 1.0);
+vertexOutputs.vMycoUv = mycoVUv;
+--- end
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+// Myco shader graph
+varying vMycoUv: vec2f;
+fn mycoFaceNormal(n: vec3f) -> vec3f { return normalize(n); }
+
+--- end
+--- "CUSTOM_FRAGMENT_MAIN_BEGIN"
+var m1_out: vec2f = fragmentInputs.vMycoUv;
+var mOut_eyeIrisUv: vec2f = m1_out;
+var m2_out: f32 = 0.4;
+var mOut_irisDepth: f32 = m2_out;
+var mOut_corneaIOR: f32 = 1.376;
+var mOut_limbalRing: f32 = 0.1;
+#ifdef NORMAL
+{
+var eyeUv: vec2f = mOut_eyeIrisUv;
+var eyeP: vec3f = fragmentInputs.vPositionW;
+mycoEyeResolve(eyeUv, normalize(fragmentInputs.vNormalW), normalize(scene.vEyePosition.xyz - eyeP), dpdx(eyeP), dpdy(eyeP), dpdx(eyeUv), dpdy(eyeUv), vec4f(uniforms.mycoEyeShape.x, mOut_irisDepth, uniforms.mycoEyeShape.z, mOut_corneaIOR), mOut_limbalRing);
+}
+#endif
+var mOut_baseColor: vec3f = vec3f(1.0, 1.0, 1.0);
+var mOut_alpha: f32 = 1.0;
+var mOut_metalness: f32 = 0.0;
+var mOut_roughness: f32 = 0.5;
+var mOut_emission: vec3f = vec3f(0.0, 0.0, 0.0);
+var mOut_scatteringColor: vec3f = vec3f(0.7912983683680553, 0.43415352650826816, 0.3515326237405846);
+var mOut_scatteringRadius: f32 = 1.0;
+var mOut_skinThickness: f32 = 1.0;
+var mOut_translucency: f32 = 0.0;
+var mOut_skinSpecular: f32 = 0.7;
+var mOut_skinSecondaryRoughness: f32 = 0.6;
+var mOut_lobeMix: f32 = 0.15;
+--- end
+--- "CUSTOM_FRAGMENT_UPDATE_ALPHA"
+surfaceAlbedo = mOut_baseColor;
+alpha = mOut_alpha;
+
+
+
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_LIGHTS"
+mycoSkinD = max((mOut_scatteringColor) * max(mOut_scatteringRadius, 0.0), vec3f(0.0001));
+mycoSkinLobe = vec2f(mOut_skinSecondaryRoughness, mOut_lobeMix);
+mycoSkinSpec = mOut_skinSpecular;
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION"
+finalEmissive = mOut_emission;
+--- end
+--- "!reflectivityBlock\\(\\s*uniforms\\.vReflectivityColor"
+reflectivityBlock(vec4f(mOut_metalness, mOut_roughness, uniforms.vReflectivityColor.zw)
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "uMycoTime",
+   "size": 1,
+   "type": "float"
+  },
+  {
+   "name": "uMycoResolution",
+   "size": 2,
+   "type": "vec2"
+  },
+  {
+   "name": "uMycoMainLightDir",
+   "size": 3,
+   "type": "vec3"
+  },
+  {
+   "name": "uMycoMainLightColor",
+   "size": 3,
+   "type": "vec3"
+  }
+ ]
+}
+=== samplers
+[]
+
+shadow: none

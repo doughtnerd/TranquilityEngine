@@ -1,0 +1,57 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+
+--- end
+--- "CUSTOM_FRAGMENT_MAIN_BEGIN"
+
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_LIGHTS"
+
+--- end
+--- "!(\\balpha\\s*<\\s*)ALPHATESTVALUE\\b"
+
+--- end
+--- "!#ifdef\\s+SHADOWCSMDEBUG(\\d+)\\s+diffuseBase\\s*\\+=\\s*info\\.diffuse\\s*\\*\\s*shadowDebug\\1\\s*;"
+
+--- end
+--- "!result\\.diffuse\\s*\\+=\\s*info\\.diffuse\\s*;"
+
+--- end
+--- "!(#ifdef\\s+SHADOWCSMDEBUG(\\d+)\\s+diffuseBase\\s*\\+=\\s*info\\.diffuse\\s*\\*\\s*shadowDebug\\2\\s*;[\\s\\S]*?)(specularBase\\s*\\+=\\s*info\\.specular\\s*\\*\\s*shadow\\s*;)"
+
+--- end
+--- "!result\\.specular\\s*\\+=\\s*info\\.specular\\s*;"
+
+--- end
+--- "!finalAmbient\\s*\\*=\\s*aoOut\\.ambientOcclusionColor\\s*;\\s*finalDiffuse\\s*\\*=\\s*ambientOcclusionForDirectDiffuse\\s*;"
+
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoHairLobes",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoHairParams",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoHairRim",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoHairTick",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+["mycoHairFlow"]

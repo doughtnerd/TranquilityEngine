@@ -1,0 +1,54 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+#ifdef MYCO_REFRACTION
+var mycoSceneColorSampler: sampler;
+var mycoSceneColor: texture_2d<f32>;
+var<private> mycoRefractionOffset: vec2f = vec2f(0.0);
+#endif
+
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR"
+#ifdef MYCO_REFRACTION
+{
+let mycoPv = (scene.view * vec4f(fragmentInputs.vPositionW, 1.0)).xyz;
+let mycoNv = normalize((scene.view * vec4f(normalW, 0.0)).xyz);
+let mycoRay = refract(normalize(mycoPv), mycoNv, 1.0 / max(uniforms.mycoRefraction.x, 1.0));
+let mycoC0 = scene.projection * vec4f(mycoPv, 1.0);
+let mycoC1 = scene.projection * vec4f(mycoPv + mycoRay * uniforms.mycoRefraction.y, 1.0);
+let mycoN0 = mycoC0.xy / mycoC0.w;
+let mycoPerPixel = vec2f(dpdx(mycoN0.x), dpdy(mycoN0.y));
+let mycoSafe = select(mycoPerPixel, vec2f(1e-6), abs(mycoPerPixel) < vec2f(1e-6));
+let mycoShift = (mycoC1.xy / mycoC1.w - mycoN0) / mycoSafe;
+#ifdef UNLIT
+let mycoRough = 0.0;
+#else
+let mycoRough = reflectivityOut.roughness;
+#endif
+if (uniforms.mycoSceneColorInfo.z > 0.5) {
+let mycoUv = clamp((fragmentInputs.position.xy + mycoShift) * uniforms.mycoSceneColorInfo.xy + mycoRefractionOffset, uniforms.mycoSceneColorInfo.xy * 0.5, 1.0 - uniforms.mycoSceneColorInfo.xy * 0.5);
+let mycoBehind = textureSampleLevel(mycoSceneColor, mycoSceneColorSampler, mycoUv, mycoRough * uniforms.mycoSceneColorInfo.w).rgb;
+finalColor = vec4f(finalColor.rgb * finalColor.a + mycoBehind * (1.0 - finalColor.a), 1.0);
+}
+}
+#endif
+
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoSceneColorInfo",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoRefraction",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+["mycoSceneColor"]

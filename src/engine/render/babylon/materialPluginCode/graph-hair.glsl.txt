@@ -1,0 +1,3 @@
+main: none
+
+shadow: none

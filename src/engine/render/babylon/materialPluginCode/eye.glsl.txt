@@ -1,0 +1,182 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+#ifdef MYCO_EYE_IRISMAP
+uniform sampler2D mycoEyeIrisMap;
+#endif
+#ifdef MYCO_EYE_SCLERAMAP
+uniform sampler2D mycoEyeScleraMap;
+#endif
+
+const float MYCO_EYE_CAUSTIC = 1.5000;
+const float MYCO_EYE_EDGE = 0.0400;
+
+vec2 mycoEyeUv;
+vec2 mycoEyeIris;
+float mycoEyeMask;
+float mycoEyeRing;
+vec3 mycoEyeDir;
+
+vec3 mycoEyeRefract(vec3 I, vec3 N, float eta) {
+  float c = dot(N, I);
+  float k = 1.0 - eta * eta * (1.0 - c * c);
+  if (k < 0.0) {
+    return vec3(0.0, 0.0, 0.0);
+  }
+  return I * eta - N * (eta * c + sqrt(k));
+}
+
+float mycoEyeChamberDepth(float rho, float depth) {
+  return depth * max(1.0 - rho * rho, 0.0);
+}
+
+vec3 mycoEyeIrisOffset(vec3 V, vec3 N, float ior, float h) {
+  vec3 t = mycoEyeRefract(vec3(0.0, 0.0, 0.0) - V, N, 1.0 / max(ior, 1.0));
+  float down = max(0.0 - dot(t, N), 0.05);
+  vec3 o = t * (h / down);
+  return o - N * dot(o, N);
+}
+
+vec2 mycoEyeUvOffset(vec3 off, vec3 N, vec3 dp1, vec3 dp2, vec2 duv1, vec2 duv2) {
+  vec3 p2 = cross(dp2, N);
+  vec3 p1 = cross(N, dp1);
+  float det = dot(dp1, p2);
+  if (abs(det) < 1e-30) {
+    return vec2(0.0, 0.0);
+  }
+  vec3 gu = (p2 * duv1.x + p1 * duv2.x) / det;
+  vec3 gv = (p2 * duv1.y + p1 * duv2.y) / det;
+  return vec2(dot(off, gu), dot(off, gv));
+}
+
+vec3 mycoEyeUvDirection(vec2 d, vec3 dp1, vec3 dp2, vec2 duv1, vec2 duv2) {
+  float det = duv1.x * duv2.y - duv2.x * duv1.y;
+  vec3 w = (dp1 * (duv2.y * d.x - duv2.x * d.y) + dp2 * (duv1.x * d.y - duv1.y * d.x)) * ((det < 0.0) ? (-1.0) : (1.0));
+  float l = length(w);
+  if (l < 1e-20) {
+    return vec3(0.0, 0.0, 0.0);
+  }
+  return w / l;
+}
+
+vec2 mycoEyeIrisUv(vec2 uv, float irisRadius, float pupilScale) {
+  vec2 c = (uv - vec2(0.5, 0.5)) / max(irisRadius, 0.0001);
+  float rho = min(length(c), 1.0);
+  float s = max(pupilScale, 0.01);
+  vec2 p = c / (s + (1.0 - s) * rho);
+  return p * 0.5 + vec2(0.5, 0.5);
+}
+
+float mycoEyeIrisMask(float rho) {
+  return 1.0 - smoothstep(1.0 - MYCO_EYE_EDGE, 1.0, rho);
+}
+
+float mycoEyeLimbal(float rho, float width) {
+  return 1.0 - smoothstep(0.0, max(width, 0.0001), abs(rho - 1.0));
+}
+
+float mycoEyeCaustic(vec3 dir, vec3 L, vec3 N) {
+  vec3 lt = L - N * dot(L, N);
+  return 1.0 + MYCO_EYE_CAUSTIC * max(0.0 - dot(dir, lt), 0.0);
+}
+
+void mycoEyeResolve(vec2 uv, vec3 N, vec3 V, vec3 dp1, vec3 dp2, vec2 duv1, vec2 duv2, vec4 iris, float ringWidth) {
+  float radius = max(iris.x, 0.0001);
+  float rhoS = length(uv - vec2(0.5, 0.5)) / radius;
+  float h = mycoEyeChamberDepth(rhoS, iris.y) * 0.001;
+  vec3 off = mycoEyeIrisOffset(V, N, iris.w, h);
+  vec2 refr = uv + mycoEyeUvOffset(off, N, dp1, dp2, duv1, duv2);
+  float rhoR = length(refr - vec2(0.5, 0.5)) / radius;
+  mycoEyeMask = mycoEyeIrisMask(rhoS);
+  mycoEyeUv = mix(uv, refr, mycoEyeMask);
+  mycoEyeIris = mycoEyeIrisUv(refr, radius, iris.z);
+  mycoEyeRing = mycoEyeLimbal(mix(rhoS, rhoR, mycoEyeMask), ringWidth);
+  mycoEyeDir = mycoEyeUvDirection(refr - vec2(0.5, 0.5), dp1, dp2, duv1, duv2) * (min(rhoR, 1.0) * mycoEyeMask);
+}
+
+--- end
+--- "CUSTOM_FRAGMENT_MAIN_BEGIN"
+#ifdef MYCO_EYE
+#ifdef NORMAL
+{
+vec2 eyeUv = vMainUV1;
+vec3 eyeP = vPositionW;
+mycoEyeResolve(eyeUv, normalize(vNormalW), normalize(vEyePosition.xyz - eyeP), dFdx(eyeP), dFdy(eyeP), dFdx(eyeUv), dFdy(eyeUv), mycoEyeShape, mycoEyeLimbus.w);
+}
+#endif
+#endif
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_LIGHTS"
+#ifdef MYCO_EYE
+{
+vec3 eyeIrisC = vec3(1.0);
+#ifdef MYCO_EYE_IRISMAP
+eyeIrisC = texture(mycoEyeIrisMap, mycoEyeIris).rgb;
+#ifdef MYCO_EYE_IRIS_GAMMA
+eyeIrisC = toLinearSpace(eyeIrisC);
+#endif
+#endif
+vec3 eyeScleraC = vec3(1.0);
+#ifdef MYCO_EYE_SCLERAMAP
+eyeScleraC = texture(mycoEyeScleraMap, vMainUV1).rgb;
+#ifdef MYCO_EYE_SCLERA_GAMMA
+eyeScleraC = toLinearSpace(eyeScleraC);
+#endif
+#endif
+surfaceAlbedo = surfaceAlbedo * mix(eyeScleraC, eyeIrisC, mycoEyeMask);
+surfaceAlbedo = mix(surfaceAlbedo, mycoEyeLimbus.rgb, mycoEyeRing);
+}
+#endif
+--- end
+--- "CUSTOM_FRAGMENT_MAIN_END"
+#ifdef MYCO_EYE
+if (mycoEyeMask > 0.5) {
+#if defined(MYCO_SUBSURFACE) && defined(PREPASS_IRRADIANCE)
+WRITE_GEOMETRY_FRAGMENT_OUTPUT(PREPASS_IRRADIANCE_INDEX, vec4((vec3(0.0)), 2.0 + (-2.0)));
+#endif
+
+}
+#endif
+--- end
+--- "!(?:)#ifdef\\s+SHADOWCSMDEBUG(\\d+)\\s+diffuseBase\\s*\\+=\\s*info\\.diffuse\\s*\\*\\s*shadowDebug\\1\\s*;"
+#if !defined(CLUSTLIGHT$1) && !defined(AREALIGHT$1)
+{
+vec3 N = normalW;
+vec3 V = viewDirectionW;
+vec3 lightColor = diffuse$1.rgb;
+#ifdef MYCO_EYE
+info.diffuse = info.diffuse * mycoEyeCaustic(mycoEyeDir, preInfo.L, N);
+#endif
+}
+#endif
+#ifdef SHADOWCSMDEBUG$1
+diffuseBase+=info.diffuse*shadowDebug$1;
+--- end
+--- "!(?:)result\\.diffuse\\s*\\+=\\s*info\\.diffuse\\s*;"
+{
+float shadow = 1.0;
+vec3 lightColor = light.vLightDiffuse.rgb;
+#ifdef MYCO_EYE
+info.diffuse = info.diffuse * mycoEyeCaustic(mycoEyeDir, preInfo.L, N);
+#endif
+}
+result.diffuse+=info.diffuse;
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoEyeShape",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoEyeLimbus",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+["mycoEyeIrisMap","mycoEyeScleraMap"]

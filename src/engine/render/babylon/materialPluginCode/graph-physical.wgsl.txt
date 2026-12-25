@@ -1,0 +1,99 @@
+main: yes
+compatible: true
+=== vertex
+--- "CUSTOM_VERTEX_DEFINITIONS"
+// Myco shader graph
+--- end
+--- "!var\\s+worldPos\\s*:\\s*vec4f\\s*=\\s*finalWorld\\s*\\*\\s*vec4f\\(\\s*positionUpdated\\s*,\\s*1\\.0\\s*\\)\\s*;"
+let mycoVPos: vec3f = positionUpdated;
+#ifdef NORMAL
+let mycoVNormal: vec3f = normalUpdated;
+#else
+let mycoVNormal: vec3f = vec3f(0.0, 1.0, 0.0);
+#endif
+#ifdef UV1
+let mycoVUv: vec2f = uvUpdated;
+#else
+let mycoVUv: vec2f = vec2f(0.0);
+#endif
+
+
+var worldPos: vec4f = finalWorld * vec4f(positionUpdated, 1.0);
+--- end
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+// Myco shader graph
+fn mycoFaceNormal(n: vec3f) -> vec3f { return normalize(n); }
+
+--- end
+--- "CUSTOM_FRAGMENT_MAIN_BEGIN"
+var m1_out: vec4f = vec4f(1.0, 1.0, 1.0, 1.0);
+var mOut_baseColor: vec3f = m1_out.xyz;
+var mOut_alpha: f32 = 1.0;
+var mOut_metalness: f32 = 0.0;
+var mOut_roughness: f32 = 0.5;
+var mOut_emission: vec3f = vec3f(0.0, 0.0, 0.0);
+var mOut_clearcoat: f32 = 0.5;
+var mOut_clearcoatRoughness: f32 = 0.2;
+var mOut_transmission: f32 = 0.3;
+var mOut_thickness: f32 = 0.0;
+var m2_out: f32 = 0.4;
+var mOut_iridescence: f32 = m2_out;
+var mOut_ior: f32 = 1.2;
+var mOut_anisotropy: f32 = m2_out;
+var mOut_anisotropyDirection: vec2f = vec2f(1.0, 0.0);
+--- end
+--- "CUSTOM_FRAGMENT_UPDATE_ALPHA"
+surfaceAlbedo = mOut_baseColor;
+alpha = mOut_alpha;
+
+alpha = alpha * (1.0 - clamp(mOut_transmission, 0.0, 1.0));
+
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION"
+finalEmissive = mOut_emission;
+--- end
+--- "!reflectivityBlock\\(\\s*uniforms\\.vReflectivityColor"
+reflectivityBlock(vec4f(mOut_metalness, mOut_roughness, mOut_ior, pow((mOut_ior - 1.0) / (mOut_ior + 1.0), 2.0))
+--- end
+--- "!uniforms\\.vClearCoatParams\\b"
+vec2f(mOut_clearcoat, mOut_clearcoatRoughness)
+--- end
+--- "!uniforms\\.vRefractionInfos\\b"
+vec4f(uniforms.vRefractionInfos.x, 1.0 / mOut_ior, uniforms.vRefractionInfos.zw)
+--- end
+--- "!uniforms\\.vIridescenceParams\\b"
+vec4f(mOut_iridescence, uniforms.vIridescenceParams.yzw)
+--- end
+--- "!uniforms\\.vAnisotropy\\b"
+vec3f(mOut_anisotropyDirection, mOut_anisotropy)
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "uMycoTime",
+   "size": 1,
+   "type": "float"
+  },
+  {
+   "name": "uMycoResolution",
+   "size": 2,
+   "type": "vec2"
+  },
+  {
+   "name": "uMycoMainLightDir",
+   "size": 3,
+   "type": "vec3"
+  },
+  {
+   "name": "uMycoMainLightColor",
+   "size": 3,
+   "type": "vec3"
+  }
+ ]
+}
+=== samplers
+[]
+
+shadow: none

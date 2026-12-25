@@ -1,0 +1,52 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+#ifdef MYCO_REFRACTION
+uniform sampler2D mycoSceneColor;
+#endif
+
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR"
+#ifdef MYCO_REFRACTION
+{
+vec3 mycoPv = (view * vec4(vPositionW, 1.0)).xyz;
+vec3 mycoNv = normalize((view * vec4(normalW, 0.0)).xyz);
+vec3 mycoRay = refract(normalize(mycoPv), mycoNv, 1.0 / max(mycoRefraction.x, 1.0));
+vec4 mycoC0 = projection * vec4(mycoPv, 1.0);
+vec4 mycoC1 = projection * vec4(mycoPv + mycoRay * mycoRefraction.y, 1.0);
+vec2 mycoN0 = mycoC0.xy / mycoC0.w;
+vec2 mycoPerPixel = vec2(dFdx(mycoN0.x), dFdy(mycoN0.y));
+vec2 mycoSafe = mix(mycoPerPixel, vec2(1e-6), lessThan(abs(mycoPerPixel), vec2(1e-6)));
+vec2 mycoShift = (mycoC1.xy / mycoC1.w - mycoN0) / mycoSafe;
+#ifdef UNLIT
+float mycoRough = 0.0;
+#else
+float mycoRough = reflectivityOut.roughness;
+#endif
+if (mycoSceneColorInfo.z > 0.5) {
+vec2 mycoUv = clamp((gl_FragCoord.xy + mycoShift) * mycoSceneColorInfo.xy + vec2(0.0), mycoSceneColorInfo.xy * 0.5, 1.0 - mycoSceneColorInfo.xy * 0.5);
+vec3 mycoBehind = textureLod(mycoSceneColor, mycoUv, mycoRough * mycoSceneColorInfo.w).rgb;
+finalColor = vec4(finalColor.rgb * finalColor.a + mycoBehind * (1.0 - finalColor.a), 1.0);
+}
+}
+#endif
+
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoSceneColorInfo",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "mycoRefraction",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+["mycoSceneColor"]

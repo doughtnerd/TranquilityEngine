@@ -1,0 +1,37 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+#ifdef MYCO_SOFT_PARTICLES
+uniform sampler2D mycoSoftDepth;
+#endif
+
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR"
+#ifdef MYCO_SOFT_PARTICLES
+if (mycoSoft.w > 0.5) {
+  float mycoScene = abs(texture2D(mycoSoftDepth, gl_FragCoord.xy / mycoSoft.yz).r);
+  if (mycoScene == 0.0) { mycoScene = 1e9; }
+  float mycoMine = abs((view * vec4(vPositionW, 1.0)).z);
+  float mycoFade = clamp((mycoScene - mycoMine) / max(mycoSoft.x, 0.0001), 0.0, 1.0);
+#ifdef PREMULTIPLYALPHA
+  finalColor *= mycoFade;
+#else
+  finalColor.a *= mycoFade;
+#endif
+}
+#endif
+
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoSoft",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+["mycoSoftDepth"]

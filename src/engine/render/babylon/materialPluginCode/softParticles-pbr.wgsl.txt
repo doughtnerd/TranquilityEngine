@@ -1,0 +1,40 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+#ifdef MYCO_SOFT_PARTICLES
+var mycoSoftDepth: texture_2d<f32>;
+var mycoSoftDepthSampler: sampler;
+#endif
+
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR"
+#ifdef MYCO_SOFT_PARTICLES
+if (uniforms.mycoSoft.w > 0.5) {
+  let mycoDims = vec2f(textureDimensions(mycoSoftDepth));
+  let mycoPx = vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), mycoDims - 1.0));
+  var mycoScene = abs(textureLoad(mycoSoftDepth, mycoPx, 0).r);
+  if (mycoScene == 0.0) { mycoScene = 1e9; }
+  let mycoMine = abs((scene.view * vec4f(fragmentInputs.vPositionW, 1.0)).z);
+  let mycoFade = clamp((mycoScene - mycoMine) / max(uniforms.mycoSoft.x, 0.0001), 0.0, 1.0);
+#ifdef PREMULTIPLYALPHA
+  finalColor = finalColor * mycoFade;
+#else
+  finalColor = vec4f(finalColor.rgb, finalColor.a * mycoFade);
+#endif
+}
+#endif
+
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoSoft",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+["mycoSoftDepth"]

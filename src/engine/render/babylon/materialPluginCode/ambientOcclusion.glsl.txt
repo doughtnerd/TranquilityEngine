@@ -1,0 +1,36 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+#ifdef MYCO_SSAO
+uniform sampler2D mycoSSAO;
+float mycoSpecularOcclusion(float NdotV, float ao, float roughness) {
+  return clamp(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
+}
+#endif
+
+--- end
+--- "!finalAmbient\\s*\\*=\\s*aoOut\\.ambientOcclusionColor\\s*;\\s*finalDiffuse\\s*\\*=\\s*ambientOcclusionForDirectDiffuse\\s*;"
+finalAmbient*=aoOut.ambientOcclusionColor;finalDiffuse*=ambientOcclusionForDirectDiffuse;
+#ifdef MYCO_SSAO
+float mycoAO = texture2D(mycoSSAO, min(gl_FragCoord.xy * mycoSSAOInfo.xy, mycoSSAOInfo.zw)).r;
+finalAmbient *= mycoAO;
+#if defined(REFLECTION) && !defined(UNLIT)
+finalIrradiance *= mycoAO;
+finalRadianceScaled *= mycoSpecularOcclusion(clamp(dot(normalW, viewDirectionW), 0.0, 1.0), mycoAO, reflectivityOut.roughness);
+#endif
+#endif
+
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoSSAOInfo",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+["mycoSSAO"]

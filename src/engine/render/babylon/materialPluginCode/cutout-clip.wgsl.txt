@@ -1,0 +1,81 @@
+compatible: true
+=== vertex
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+
+fn mycoAlphaHash2(v: vec2f) -> f32 {
+  return fract(10000.0 * sin(17.0 * v.x + 0.1 * v.y) * (0.1 + abs(sin(13.0 * v.y + v.x))));
+}
+
+fn mycoAlphaHash3(v: vec3f) -> f32 {
+  return mycoAlphaHash2(vec2f(mycoAlphaHash2(vec2f(v.x, v.y)), v.z));
+}
+
+fn mycoHashedThreshold(p: vec3f, maxDeriv: f32, salt: f32) -> f32 {
+  var lg: f32 = log2(1.0 / max(maxDeriv, 0.00000001));
+  var a0: f32 = mycoAlphaHash3(floor(p * exp2(floor(lg))) + vec3f(0.0, 0.0, salt));
+  var a1: f32 = mycoAlphaHash3(floor(p * exp2(ceil(lg))) + vec3f(0.0, 0.0, salt));
+  var t: f32 = fract(lg);
+  var x: f32 = (1.0 - t) * a0 + t * a1;
+  var a: f32 = max(min(t, 1.0 - t), 0.0001);
+  var r: f32 = 0.0;
+  if (x < 1.0 - a) {
+    if (x < a) {
+      r = x * x / (2.0 * a * (1.0 - a));
+    } else {
+      r = (x - 0.5 * a) / (1.0 - a);
+    }
+  } else {
+    r = 1.0 - (1.0 - x) * (1.0 - x) / (2.0 * a * (1.0 - a));
+  }
+  return clamp(r, 0.000001, 1.0);
+}
+
+fn mycoHashedCut(h: f32, cutoff: f32) -> f32 {
+  if (h < 0.5) {
+    return 2.0 * h * cutoff;
+  }
+  return cutoff + (2.0 * h - 1.0) * (1.0 - cutoff);
+}
+
+var<private> mycoCutoutCut: f32;
+var<private> mycoCutoutAlpha: f32;
+var<private> mycoCutoutAt: f32;
+var<private> mycoCutoutHash: f32;
+
+fn mycoCutoutTest(a: f32) -> f32 {
+  mycoCutoutAlpha = a;
+  return mycoCutoutCut;
+}
+
+--- end
+--- "CUSTOM_FRAGMENT_MAIN_BEGIN"
+#ifdef MYCO_CUTOUT_HASHED
+{
+let cutoutP: vec3f = fragmentInputs.vPositionW;
+mycoCutoutHash = mycoHashedThreshold(cutoutP, max(length(dpdx(cutoutP)), length(dpdy(cutoutP))), uniforms.mycoCutoutParams.x);
+}
+#endif
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR"
+#if defined(MYCO_CUTOUT_A2C)
+{
+let cutoutWidth: f32 = max(fwidth(mycoCutoutAlpha), 0.0001);
+if (uniforms.mycoCutoutParams.y > 0.5) {
+finalColor.a = clamp((mycoCutoutAlpha - mycoCutoutAt) / cutoutWidth + 0.5, 0.0, 1.0);
+}
+}
+#endif
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoCutoutParams",
+   "size": 4,
+   "type": "vec4"
+  }
+ ]
+}
+=== samplers
+[]

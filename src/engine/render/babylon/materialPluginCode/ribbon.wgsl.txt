@@ -1,0 +1,30 @@
+compatible: true
+=== vertex
+--- "CUSTOM_VERTEX_DEFINITIONS"
+attribute mycoRibbonT: vec4f;
+attribute mycoRibbonE: vec2f;
+--- end
+--- "CUSTOM_VERTEX_UPDATE_WORLDPOS"
+var mycoRibbonDir: vec3f = (finalWorld * vec4f(vertexInputs.mycoRibbonT.xyz, 0.0)).xyz;
+mycoRibbonDir = mycoRibbonDir / max(length(mycoRibbonDir), 1e-6);
+var mycoToEye: vec3f = normalize(scene.vEyePosition.xyz - worldPos.xyz);
+if (scene.projection[3][3] > 0.5) { mycoToEye = -normalize(vec3f(scene.view[0][2], scene.view[1][2], scene.view[2][2])); }
+var mycoAcross: vec3f = cross(mycoRibbonDir, mycoToEye);
+if (length(mycoAcross) < 1e-5) { mycoAcross = cross(mycoRibbonDir, vec3f(0.0, 1.0, 0.0)); }
+if (length(mycoAcross) < 1e-5) { mycoAcross = cross(mycoRibbonDir, vec3f(1.0, 0.0, 0.0)); }
+mycoAcross = normalize(mycoAcross);
+var mycoUp: vec3f = vec3f(0.0, 1.0, 0.0) - mycoRibbonDir * mycoRibbonDir.y;
+if (abs(mycoRibbonDir.y) > 0.866) { mycoUp = vec3f(scene.view[0][0], scene.view[1][0], scene.view[2][0]); }
+if (dot(mycoAcross, mycoUp) < 0.0) { mycoAcross = -mycoAcross; }
+let mycoE: vec2f = vertexInputs.mycoRibbonE;
+worldPos = vec4f(worldPos.xyz + mycoAcross * (mycoE.x * vertexInputs.mycoRibbonT.w) + mycoRibbonDir * (mycoE.x * mycoE.y), 1.0);
+vertexOutputs.vPositionW = worldPos.xyz;
+#ifdef NORMAL
+vertexOutputs.vNormalW = mycoToEye;
+#endif
+--- end
+=== fragment
+=== uniforms
+{}
+=== samplers
+[]

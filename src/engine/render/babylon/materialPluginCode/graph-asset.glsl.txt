@@ -1,0 +1,219 @@
+main: yes
+compatible: true
+=== vertex
+--- "CUSTOM_VERTEX_DEFINITIONS"
+// Myco shader asset
+struct MycoVertex { vec3 position; vec3 normal; vec2 uv; float time; };
+struct MycoSurfaceInput { vec2 uv; vec3 position; vec3 normal; vec3 viewDir; float time; };
+struct MycoSurface { vec3 baseColor; float alpha; float metalness; float roughness; vec3 emission; vec3 normal; };
+varying vec2 vMycoUv;
+uniform sampler2D Albedo;
+vec3 vertexOffset(MycoVertex v) { return v.normal * 0.1 * sin(v.time); }
+void surface(MycoSurfaceInput s, inout MycoSurface o) {
+  o.baseColor = Tint.rgb * texture(Albedo, s.uv).rgb;
+  o.normal = vec3(0.0, 0.0, 1.0);
+#ifdef KW_RIM
+  o.emission = vec3(pow(1.0 - max(dot(s.normal, s.viewDir), 0.0), Rim));
+#endif
+}
+--- end
+--- "!vec4\\s+worldPos\\s*=\\s*finalWorld\\s*\\*\\s*vec4\\(\\s*positionUpdated\\s*,\\s*1\\.0\\s*\\)\\s*;"
+vec3 mycoVPos = positionUpdated;
+#ifdef NORMAL
+vec3 mycoVNormal = normalUpdated;
+#else
+vec3 mycoVNormal = vec3(0.0, 1.0, 0.0);
+#endif
+#ifdef UV1
+vec2 mycoVUv = uvUpdated;
+#else
+vec2 mycoVUv = vec2(0.0);
+#endif
+vec3 mycoOffset = vertexOffset(MycoVertex(mycoVPos, mycoVNormal, mycoVUv, uMycoTime));
+positionUpdated = positionUpdated + (mycoOffset);
+vec4 worldPos = finalWorld * vec4(positionUpdated, 1.0);
+vMycoUv = mycoVUv;
+--- end
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+// Myco shader asset
+struct MycoVertex { vec3 position; vec3 normal; vec2 uv; float time; };
+struct MycoSurfaceInput { vec2 uv; vec3 position; vec3 normal; vec3 viewDir; float time; };
+struct MycoSurface { vec3 baseColor; float alpha; float metalness; float roughness; vec3 emission; vec3 normal; };
+varying vec2 vMycoUv;
+uniform sampler2D Albedo;
+vec3 vertexOffset(MycoVertex v) { return v.normal * 0.1 * sin(v.time); }
+void surface(MycoSurfaceInput s, inout MycoSurface o) {
+  o.baseColor = Tint.rgb * texture(Albedo, s.uv).rgb;
+  o.normal = vec3(0.0, 0.0, 1.0);
+#ifdef KW_RIM
+  o.emission = vec3(pow(1.0 - max(dot(s.normal, s.viewDir), 0.0), Rim));
+#endif
+}
+mat3 mycoBabylonTangentFrame(vec3 n, vec3 p, vec2 uv) {
+  vec3 dp1 = dFdx(p); vec3 dp2 = dFdy(p); vec2 duv1 = dFdx(uv); vec2 duv2 = dFdy(uv);
+  vec3 dp2perp = cross(n, dp2); vec3 dp1perp = cross(dp1, n);
+  vec3 t = dp2perp * duv1.x + dp1perp * duv2.x; vec3 b = dp2perp * duv1.y + dp1perp * duv2.y;
+  float invmax = inversesqrt(max(max(dot(t, t), dot(b, b)), 1e-12));
+  return mat3(t * invmax, b * invmax, n);
+}
+--- end
+--- "CUSTOM_FRAGMENT_MAIN_BEGIN"
+MycoSurface mycoS = MycoSurface(vec3(1.0), 1.0, 0.0, 0.5, vec3(0.0), vec3(0.0, 0.0, 1.0));
+#ifdef NORMAL
+vec3 mycoN = normalize(vNormalW);
+#else
+vec3 mycoN = vec3(0.0, 1.0, 0.0);
+#endif
+surface(MycoSurfaceInput(vMycoUv, vPositionW, mycoN, normalize(vEyePosition.xyz - vPositionW), uMycoTime), mycoS);
+--- end
+--- "CUSTOM_FRAGMENT_UPDATE_ALPHA"
+surfaceAlbedo = mycoS.baseColor;
+alpha = mycoS.alpha;
+
+--- end
+--- "CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION"
+finalEmissive = mycoS.emission;
+--- end
+--- "!reflectivityBlock\\(\\s*vReflectivityColor"
+reflectivityBlock(vec4(mycoS.metalness, mycoS.roughness, vReflectivityColor.zw)
+--- end
+--- "!albedoOpacityOutParams\\s+albedoOpacityOut\\s*;"
+normalW = normalize(mycoBabylonTangentFrame(normalW, vPositionW, vMycoUv) * (mycoS.normal));
+albedoOpacityOutParams albedoOpacityOut;
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "uMycoTime",
+   "size": 1,
+   "type": "float"
+  },
+  {
+   "name": "uMycoResolution",
+   "size": 2,
+   "type": "vec2"
+  },
+  {
+   "name": "uMycoMainLightDir",
+   "size": 3,
+   "type": "vec3"
+  },
+  {
+   "name": "uMycoMainLightColor",
+   "size": 3,
+   "type": "vec3"
+  },
+  {
+   "name": "Tint",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "Rim",
+   "size": 1,
+   "type": "float"
+  }
+ ]
+}
+=== samplers
+["Albedo"]
+
+shadow: yes
+compatible: true
+=== vertex
+--- "CUSTOM_VERTEX_DEFINITIONS"
+// Myco shader asset
+struct MycoVertex { vec3 position; vec3 normal; vec2 uv; float time; };
+struct MycoSurfaceInput { vec2 uv; vec3 position; vec3 normal; vec3 viewDir; float time; };
+struct MycoSurface { vec3 baseColor; float alpha; float metalness; float roughness; vec3 emission; vec3 normal; };
+varying vec2 vMycoUv;
+uniform sampler2D Albedo;
+vec3 vertexOffset(MycoVertex v) { return v.normal * 0.1 * sin(v.time); }
+void surface(MycoSurfaceInput s, inout MycoSurface o) {
+  o.baseColor = Tint.rgb * texture(Albedo, s.uv).rgb;
+  o.normal = vec3(0.0, 0.0, 1.0);
+#ifdef KW_RIM
+  o.emission = vec3(pow(1.0 - max(dot(s.normal, s.viewDir), 0.0), Rim));
+#endif
+}
+--- end
+--- "!vec4\\s+worldPos\\s*=\\s*finalWorld\\s*\\*\\s*vec4\\(\\s*positionUpdated\\s*,\\s*1\\.0\\s*\\)\\s*;"
+vec3 mycoVPos = positionUpdated;
+#ifdef NORMAL
+vec3 mycoVNormal = normalUpdated;
+#else
+vec3 mycoVNormal = vec3(0.0, 1.0, 0.0);
+#endif
+#ifdef UV1
+vec2 mycoVUv = uvUpdated;
+#else
+vec2 mycoVUv = vec2(0.0);
+#endif
+vec3 mycoOffset = vertexOffset(MycoVertex(mycoVPos, mycoVNormal, mycoVUv, uMycoTime));
+positionUpdated = positionUpdated + (mycoOffset);
+vec4 worldPos = finalWorld * vec4(positionUpdated, 1.0);
+vMycoUv = mycoVUv;
+--- end
+=== fragment
+--- "CUSTOM_FRAGMENT_DEFINITIONS"
+// Myco shader asset
+struct MycoVertex { vec3 position; vec3 normal; vec2 uv; float time; };
+struct MycoSurfaceInput { vec2 uv; vec3 position; vec3 normal; vec3 viewDir; float time; };
+struct MycoSurface { vec3 baseColor; float alpha; float metalness; float roughness; vec3 emission; vec3 normal; };
+varying vec2 vMycoUv;
+uniform sampler2D Albedo;
+vec3 vertexOffset(MycoVertex v) { return v.normal * 0.1 * sin(v.time); }
+void surface(MycoSurfaceInput s, inout MycoSurface o) {
+  o.baseColor = Tint.rgb * texture(Albedo, s.uv).rgb;
+  o.normal = vec3(0.0, 0.0, 1.0);
+#ifdef KW_RIM
+  o.emission = vec3(pow(1.0 - max(dot(s.normal, s.viewDir), 0.0), Rim));
+#endif
+}
+mat3 mycoBabylonTangentFrame(vec3 n, vec3 p, vec2 uv) {
+  vec3 dp1 = dFdx(p); vec3 dp2 = dFdy(p); vec2 duv1 = dFdx(uv); vec2 duv2 = dFdy(uv);
+  vec3 dp2perp = cross(n, dp2); vec3 dp1perp = cross(dp1, n);
+  vec3 t = dp2perp * duv1.x + dp1perp * duv2.x; vec3 b = dp2perp * duv1.y + dp1perp * duv2.y;
+  float invmax = inversesqrt(max(max(dot(t, t), dot(b, b)), 1e-12));
+  return mat3(t * invmax, b * invmax, n);
+}
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "uMycoTime",
+   "size": 1,
+   "type": "float"
+  },
+  {
+   "name": "uMycoResolution",
+   "size": 2,
+   "type": "vec2"
+  },
+  {
+   "name": "uMycoMainLightDir",
+   "size": 3,
+   "type": "vec3"
+  },
+  {
+   "name": "uMycoMainLightColor",
+   "size": 3,
+   "type": "vec3"
+  },
+  {
+   "name": "Tint",
+   "size": 4,
+   "type": "vec4"
+  },
+  {
+   "name": "Rim",
+   "size": 1,
+   "type": "float"
+  }
+ ]
+}
+=== samplers
+["Albedo"]

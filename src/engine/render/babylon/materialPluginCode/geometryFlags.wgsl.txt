@@ -1,0 +1,21 @@
+compatible: true
+=== vertex
+=== fragment
+--- "!fragData\\[PREPASS_NORMAL_INDEX\\]\\s*=\\s*vec4f\\(([^;\\n]*),\\s*writeGeometryInfo\\s*\\)\\s*;"
+fragData[PREPASS_NORMAL_INDEX]=vec4f($1,writeGeometryInfo*uniforms.mycoGeometryTags.x);
+--- end
+--- "!fragData\\[PREPASS_VELOCITY_LINEAR_INDEX\\]\\s*=\\s*vec4f\\(\\s*velocity\\s*,\\s*0\\.0\\s*,\\s*writeGeometryInfo\\s*\\)\\s*;"
+fragData[PREPASS_VELOCITY_LINEAR_INDEX]=vec4f(velocity,writeGeometryInfo*uniforms.mycoGeometryTags.y,writeGeometryInfo);
+--- end
+=== uniforms
+{
+ "ubo": [
+  {
+   "name": "mycoGeometryTags",
+   "size": 2,
+   "type": "vec2"
+  }
+ ]
+}
+=== samplers
+[]
