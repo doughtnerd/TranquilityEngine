@@ -39,6 +39,7 @@ import { BabylonMaterialRows } from "./hostMaterials";
 import { BabylonMeshAssets } from "./hostMeshes";
 import { DeclaredPasses } from "./hostPasses";
 import { BabylonTextures } from "./hostTextures";
+import { BabylonSlotRegistry } from "./babylonSlots";
 
 /** Thrown by a service or hook the Babylon backend doesn't offer through the render interface yet. */
 function notBuilt(what: string, task: string): never {
@@ -65,7 +66,7 @@ export class BabylonRenderHost implements RenderHost {
   readonly materials: BabylonMaterialRows;
   readonly textures: BabylonTextures;
   readonly passes: DeclaredPasses;
-  readonly slots: SlotRegistry = { register: stub("slots.register", "A11") };
+  readonly slots: SlotRegistry = new BabylonSlotRegistry();
   readonly lighting: LightingHost;
   readonly probes: ProbeLookup;
   readonly quads: QuadBatchHost;

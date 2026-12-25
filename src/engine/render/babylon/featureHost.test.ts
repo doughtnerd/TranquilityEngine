@@ -144,7 +144,6 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
     const host = new BabylonRenderHost(coreHost());
     const calls: [() => unknown, string][] = [
       [() => host.makeBuiltin("terrain", {}), "A6"],
-      [() => host.slots.register({ owner: "p", slots: [] }), "A11"],
     ];
     for (const [call, task] of calls) expect(call).toThrow(new RegExp(`isn't available through the render interface on the Babylon backend yet .*task ${task}\\)`));
     expect(() => host.setScreenLayer(null)).not.toThrow();

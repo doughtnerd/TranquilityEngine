@@ -25,6 +25,7 @@ import type { TextureId } from "../feature/ids";
 import type { TextureDesc, TextureDimension, TextureHost, TextureSource } from "../feature/services";
 import type { TextureUse } from "../materialResolution";
 import { HandleTable } from "./hostHandles";
+import { canvasOf } from "../webSurface";
 
 /** What the textures read of the material library (ADR 0127): a texture asset for a use, null until it has loaded. */
 export interface TextureAssets {
@@ -145,7 +146,7 @@ export class BabylonTextures implements TextureHost {
     const texture = e.texture;
     if (source.kind === "image" || source.kind === "canvas") {
       const internal = texture?.getInternalTexture();
-      const image = source.kind === "image" ? source.image : source.canvas;
+      const image = source.kind === "image" ? source.image : canvasOf(source.canvas);
       if (internal) this.scene.getEngine().updateDynamicTexture(internal, image as HTMLCanvasElement, false);
       return;
     }

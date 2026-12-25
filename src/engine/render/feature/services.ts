@@ -6,6 +6,7 @@
 import type { MaterialValue } from "../Material";
 import type { BlendBox } from "../probeBoxes";
 import type { DrawableId, LodGroupId, MaterialId, MeshId, TextureId } from "./ids";
+import type { SurfaceHandle } from "./surfaceHandle";
 
 export { DRAWABLE_FLAGS } from "../core/abi.generated";
 
@@ -150,7 +151,7 @@ export type TextureDesc =
 export type TextureSource =
   | { readonly kind: "pixels"; readonly data: ArrayBufferView; readonly width: number; readonly height: number; readonly bytesPerRow: number; readonly layer?: number }
   | { readonly kind: "image"; readonly image: ImageBitmap }
-  | { readonly kind: "canvas"; readonly canvas: HTMLCanvasElement | OffscreenCanvas }
+  | { readonly kind: "canvas"; readonly canvas: SurfaceHandle }
   | { readonly kind: "ktx2" | "hdr"; readonly bytes: Uint8Array };
 
 export interface TextureHost {

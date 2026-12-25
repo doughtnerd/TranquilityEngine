@@ -25,12 +25,8 @@ function sourcesUnder(dir: string): string[] {
   });
 }
 
-/**
- * Files of the interface that still name a canvas type because another task owns them (A1's `feature/services.ts`:
- * `TextureSource { kind: "canvas" }`). The coordinator's merge changes the line to `SurfaceHandle` and deletes the entry:
- * the last test below fails when an entry is no longer needed, so the list can only shrink.
- */
-const OWNED_ELSEWHERE = new Set(["feature/services.ts"]);
+/** Files of the interface that still name a canvas type because another task owns them: none now. The last test below fails when an entry is no longer needed, so the list can only shrink. */
+const OWNED_ELSEWHERE = new Set<string>();
 
 describe("the renderer-facing interface names no canvas type", () => {
   const files = [join(renderDir, "RenderSurface.ts"), ...sourcesUnder(featureDir)];
