@@ -1805,4 +1805,4 @@ the coordinator (the four engine files at the pre-merge commit: the new test's t
 
 **Record 0831, the report, the status rows (0827 to 0831), the decisions file, the ticket drafts and the handoff
 (`2026-12-render-core-after-proof-handoff.md`) written.** Milestones 2 to 5 go to local `master` on the owner's
-agreement of 2026-12-24 (his answer covered the coordinator's stated next steps, the merge among them). Not pushed.
+agreement of 2026-12-24 (their answer covered the coordinator's stated next steps, the merge among them). Not pushed.
