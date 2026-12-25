@@ -15,11 +15,11 @@
  */
 
 /** Bits of the row index. */
-export const INDEX_BITS = 22;
+const INDEX_BITS = 22;
 /** The row index of a handle. */
 export const INDEX_MASK = (1 << INDEX_BITS) - 1;
 /** The generation at which a row is retired. */
-export const RETIRED_GENERATION = 1023;
+const RETIRED_GENERATION = 1023;
 
 /** A table of rows of `T`, named by generational handles. */
 export class HandleTable<T> {

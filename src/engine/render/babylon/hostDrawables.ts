@@ -1,6 +1,13 @@
 /**
  * @internal The render interface's drawables on the Babylon backend (ADR 0827 §2.2 and §3, stage (a)): `DrawableHost`
- * over Babylon meshes, each named by a `DrawableId` from a table this module owns (`hostHandles.ts`).
+ * over Babylon meshes, each named by its mesh's `DrawableId` (`drawableIds.ts`).
+ *
+ * **One id space.** The id `create` or `adopt` returns is the one `drawableOf(mesh)` gives the drawable's mesh, so a hook
+ * that names it (a caster, a drawing, a drawn shape) resolves to that mesh through `meshOfDrawable`, whichever side asks.
+ * This module keeps its own columns, in rows of its own table (`hostHandles.ts`, sized to the core's drawable reserve);
+ * `locals` maps an id's index to the local handle of the row made for it, and the row keeps the id it was made for, so
+ * resolving an id is two typed-array reads and a comparison (a stale id, whose index another mesh took, matches no row).
+ * The mesh's disposal frees its id (`handleRows.ts`): `free` of a mesh this module made disposes it, and nothing else.
  *
  * A drawable is a Babylon mesh drawing its mesh asset's geometry (`hostMeshes.ts`) with one submesh per submesh of the
  * asset and the material of that submesh's slot (`hostMaterials.ts`; a multi-material when it has several). Until every
@@ -17,7 +24,7 @@
  * - **A backend's own mesh** (a skinned draw's) can be named by a handle with `adopt`; `free` then only forgets it.
  *
  * Every per-drawable setter writes typed-array columns and the row's own Babylon objects: no allocation. Resolving a
- * handle (`mesh`) is an array index. `free` disposes at once (the core applies frees at its next plan).
+ * handle (`mesh`) is array reads. `free` disposes at once (the core applies frees at its next plan).
  */
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo.js";
 import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
@@ -33,7 +40,8 @@ import { DRAWABLE_FLAGS } from "../core/abi.generated";
 import type { DrawableId, LodGroupId, MaterialId, MeshId } from "../feature/ids";
 import type { DrawableDesc, DrawableHost } from "../feature/services";
 import { renderSpace, type RenderSpace } from "../renderOrigin";
-import { HandleTable } from "./hostHandles";
+import { drawableOf, meshOfDrawable } from "./drawableIds";
+import { HandleTable, INDEX_MASK } from "./hostHandles";
 import type { MeshAsset } from "./hostMeshes";
 import { setSortingOffset } from "./queues";
 
@@ -56,10 +64,13 @@ let listenerNames = 0;
 
 /** See the file's header. */
 export class BabylonDrawables implements DrawableHost {
-  private readonly table = new HandleTable<AbstractMesh>(CAPACITY);
+  /** The rows of this module's columns, each holding the drawable id it was made for. */
+  private readonly table = new HandleTable<DrawableId>(CAPACITY);
+  /** By drawable id index: the local handle of the row made for it (0 for none; checked against the row's id). */
+  private locals = new Uint32Array(64);
   /** By row: `DRAWABLE_FLAGS` bits (`LIVE` while live). */
   private flags = new Uint32Array(64);
-  /** By row: its live handle (0 when free), so a row's own work (a rebase, a waiting material) resolves it by index. */
+  /** By row: its drawable id (0 when free), so a row's own work (a rebase, a waiting material) resolves its mesh by index. */
   private handles = new Uint32Array(64);
   /** By row: 1 for a mesh this module made (disposed by `free`), 0 for an adopted one. */
   private owned = new Uint8Array(64);
@@ -96,15 +107,13 @@ export class BabylonDrawables implements DrawableHost {
       return null;
     }
     const mesh = new Mesh(`myco.drawable${++this.made}`, this.deps.scene);
-    const id = this.table.alloc(mesh) as DrawableId;
-    if (id === 0) {
+    const id = drawableOf(mesh);
+    const row = this.take(id);
+    if (row < 0) {
       mesh.dispose();
       this.deps.warnOnce("drawables.create.refused", `[myco] drawables.create: the drawable reserve (${CAPACITY}) is exhausted`);
       return null;
     }
-    const row = id & 0x3fffff;
-    this.ensure(row);
-    this.handles[row] = id;
     this.owned[row] = 1;
     this.lodGroups[row] = desc.lodGroup ?? 0;
     this.lodBias[row] = desc.lodBias ?? 0;
@@ -124,12 +133,13 @@ export class BabylonDrawables implements DrawableHost {
   }
 
   setMatrix(d: DrawableId, world: Float32Array | Float64Array, offset = 0): void {
-    const row = this.table.row(d);
+    const row = this.rowOf(d);
     if (row >= 0) this.writeMatrix(row, world, offset);
   }
 
   setMesh(d: DrawableId, m: MeshId): void {
-    const mesh = this.table.get(d), row = d & 0x3fffff;
+    const row = this.rowOf(d);
+    const mesh = row < 0 ? null : this.meshOfRow(row);
     if (!mesh || !this.owned[row]) return;
     const asset = this.deps.mesh(m);
     if (!asset || this.meshIds[row] === m) return;
@@ -138,7 +148,8 @@ export class BabylonDrawables implements DrawableHost {
   }
 
   setMaterials(d: DrawableId, slots: readonly MaterialId[]): void {
-    const mesh = this.table.get(d), row = d & 0x3fffff;
+    const row = this.rowOf(d);
+    const mesh = row < 0 ? null : this.meshOfRow(row);
     if (!mesh || !this.owned[row]) return;
     const own = this.rowSlots[row]!;
     let same = own.length === slots.length;
@@ -150,15 +161,15 @@ export class BabylonDrawables implements DrawableHost {
   }
 
   setFlags(d: DrawableId, set: number, clear: number): void {
-    const mesh = this.table.get(d);
+    const row = this.rowOf(d);
+    const mesh = row < 0 ? null : this.meshOfRow(row);
     if (!mesh) return;
-    const row = d & 0x3fffff;
     const live = DRAWABLE_FLAGS.LIVE;
     this.applyFlags(row, mesh, (((this.flags[row]! | set) & ~clear) | live) >>> 0);
   }
 
   setParams(d: DrawableId, i: 0 | 1 | 2 | 3, v: readonly [number, number, number, number]): void {
-    const row = this.table.row(d);
+    const row = this.rowOf(d);
     if (row < 0) return;
     const o = row * 16 + i * 4;
     this.params[o] = v[0];
@@ -168,44 +179,50 @@ export class BabylonDrawables implements DrawableHost {
   }
 
   setLod(d: DrawableId, group: LodGroupId | null): void {
-    const row = this.table.row(d);
+    const row = this.rowOf(d);
     if (row >= 0) this.lodGroups[row] = group ?? 0;
   }
 
   free(d: DrawableId): void {
-    const mesh = this.table.free(d);
-    if (!mesh) return;
-    const row = d & 0x3fffff;
-    if (this.owned[row]) mesh.dispose(false, false);
+    const row = this.rowOf(d);
+    if (row < 0) return;
+    const mesh = this.meshOfRow(row);
+    const owned = this.owned[row];
+    this.table.free(this.locals[d & INDEX_MASK]!);
+    this.locals[d & INDEX_MASK] = 0;
     this.flags[row] = 0;
     this.handles[row] = 0;
     this.waiting[row] = 0;
     this.owned[row] = 0;
     this.meshIds[row] = 0;
     if (this.rowSlots[row]) this.rowSlots[row]!.length = 0;
+    if (owned && mesh) mesh.dispose(false, false); // its disposal frees its id (`drawableIds.ts`)
   }
 
-  /** A backend's own mesh named by a drawable handle (a skinned draw's); `free` forgets it, the backend disposes it. Null when the reserve is exhausted. */
+  /**
+   * A backend's own mesh named by a drawable handle (a skinned draw's): the id `drawableOf(mesh)` gives, the same one on
+   * a second call. `free` forgets it, the backend disposes it. Null when the reserve is exhausted.
+   */
   adopt(mesh: AbstractMesh, owner = -1): DrawableId | null {
-    const id = this.table.alloc(mesh) as DrawableId;
-    if (id === 0) return null;
-    const row = id & 0x3fffff;
-    this.ensure(row);
-    this.handles[row] = id;
+    const id = drawableOf(mesh);
+    if (this.rowOf(id) >= 0) return id;
+    const row = this.take(id);
+    if (row < 0) return null;
     this.owned[row] = 0;
     this.owners[row] = owner;
     this.flags[row] = DRAWABLE_FLAGS.LIVE | (mesh.isEnabled(false) ? DRAWABLE_FLAGS.VISIBLE : 0) | (mesh.receiveShadows ? DRAWABLE_FLAGS.RECEIVE_SHADOW : 0) | (mesh.isPickable ? DRAWABLE_FLAGS.PICKABLE : 0);
     return id;
   }
 
-  /** The Babylon mesh `d` names (what a drawing or a caster list of handles draws on this backend), or null when stale. */
+  /** The Babylon mesh `d` names when it is one of this module's drawables (made or adopted), else null (stale, or not this module's). */
   mesh(d: DrawableId): AbstractMesh | null {
-    return this.table.get(d) ?? null;
+    const row = this.rowOf(d);
+    return row < 0 ? null : this.meshOfRow(row);
   }
 
   /** Free every drawable (adopted meshes are left to their owners). */
   dispose(): void {
-    this.table.forEach((_mesh, id) => this.free(id as DrawableId));
+    this.table.forEach((id) => this.free(id));
     this.unlisten?.();
     this.unlisten = null;
     if (this.pendingObserver) this.deps.scene.onBeforeRenderObservable.remove(this.pendingObserver);
@@ -213,6 +230,34 @@ export class BabylonDrawables implements DrawableHost {
   }
 
   // ---------------------------------------------------------------------------------------------------------------------
+
+  /** The row made for `d`, or −1 when it names none of this module's drawables (null, stale, or another's). */
+  private rowOf(d: DrawableId): number {
+    const i = d & INDEX_MASK;
+    if (i >= this.locals.length) return -1;
+    const local = this.locals[i]!;
+    return local !== 0 && this.table.get(local) === d ? local & INDEX_MASK : -1;
+  }
+
+  /** A row of this module's for the drawable `id` (at create or adopt, never on a per-frame path), or −1 when the reserve is full. */
+  private take(id: DrawableId): number {
+    const i = id & INDEX_MASK;
+    // A row still made for this index names a mesh disposed without `free` (its id was freed, and given again): forget it.
+    const stale = i < this.locals.length && this.locals[i] !== 0 ? this.table.get(this.locals[i]!) : undefined;
+    if (stale !== undefined) this.free(stale);
+    const local = this.table.alloc(id);
+    if (local === 0) return -1;
+    const row = local & INDEX_MASK;
+    if (i >= this.locals.length) {
+      let n = this.locals.length;
+      while (n <= i) n *= 2;
+      this.locals = grow(this.locals, n);
+    }
+    this.locals[i] = local;
+    this.ensure(row);
+    this.handles[row] = id;
+    return row;
+  }
 
   /** Columns long enough for `row` (doubling; at create, never on a per-frame path). */
   private ensure(row: number): void {
@@ -290,10 +335,10 @@ export class BabylonDrawables implements DrawableHost {
     }
   };
 
-  /** A live row's mesh, through its handle (an array index). */
+  /** A live row's mesh, through its drawable id (array reads). */
   private meshOfRow(row: number): AbstractMesh | null {
-    const handle = this.handles[row]!;
-    return handle === 0 ? null : (this.table.get(handle) ?? null);
+    const id = this.handles[row]!;
+    return id === 0 ? null : meshOfDrawable(id as DrawableId);
   }
 
   private applyFlags(row: number, mesh: AbstractMesh, flags: number): void {
@@ -343,16 +388,16 @@ export class BabylonDrawables implements DrawableHost {
     this.originWorld = world;
     this.space = world ? renderSpace(world) : null;
     if (this.space) this.unlisten = this.space.listeners.add({ name: this.listenerName, rebase: () => this.rebase() });
-    this.table.forEach((_mesh, id) => {
-      const row = id & 0x3fffff;
+    this.table.forEach((_id, local) => {
+      const row = local & INDEX_MASK;
       if (this.owned[row]) this.relative(row);
     });
   }
 
   /** The origin moved: every made row's matrix again from its doubles. */
   private rebase(): void {
-    this.table.forEach((_mesh, id) => {
-      const row = id & 0x3fffff;
+    this.table.forEach((_id, local) => {
+      const row = local & INDEX_MASK;
       if (this.owned[row]) this.relative(row);
     });
   }

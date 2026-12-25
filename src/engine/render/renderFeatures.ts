@@ -6,6 +6,7 @@
 import type { Component } from "../core/Component";
 import type { World } from "../core/World";
 import type { WarmContent } from "../scene/warmUp";
+import type { BuiltinFeatureKey } from "./feature/host";
 
 /**
  * When a feature syncs each frame, in this order. Between phases the renderer does its own steps:
@@ -104,6 +105,11 @@ export interface RenderFeatureRegistration<Host = never, Feature = unknown> {
    * 0154; the spec's `warms` says when). Without it, a warm-up loads the feature.
    */
   loadWarm?(): Promise<(host: Host) => unknown>;
+  /**
+   * The engine's own drawers the feature builds with `RenderHost.makeBuiltin` (ADR 0827 §2.3). The renderer loads each
+   * before it builds the feature (or what warms it), so `makeBuiltin` can answer at once; a key not listed here throws.
+   */
+  readonly builtins?: readonly BuiltinFeatureKey[];
 }
 
 const registered: RenderFeatureRegistration[] = [];

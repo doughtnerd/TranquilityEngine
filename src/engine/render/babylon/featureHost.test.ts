@@ -88,7 +88,7 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
         name,
         spec,
         factory: (host: BabylonFeatureHost) => {
-          const feature = buildFeature(factory, new BabylonRenderHost(host)); // as the feature set builds it
+          const feature = buildFeature(factory, new BabylonRenderHost(host), registrations.find((r) => r.spec.name === name)!); // as the feature set builds it
           built.set(name, feature);
           return feature;
         },
@@ -265,7 +265,7 @@ describe("the Babylon adapter for the render interface (ADR 0827 A1)", () => {
     const host = new BabylonRenderHost(coreHost());
     const neutral = defineRenderFeature<RenderWarmFactory>(() => ({ warm: (c) => c.effects.map((e) => ({ key: `n:${String(e)}`, build: () => null })) }));
     const old: BabylonWarmFactory = (h) => ({ warm: (c) => c.effects.map((e) => ({ key: `o:${String(e)}:${"scene" in h}`, build: () => null })) });
-    expect(buildWarm(neutral, host).warm!(EFFECTS).map((w) => ("key" in w ? w.key : null))).toEqual(["n:fx.particles.json"]);
-    expect(buildWarm(old, host).warm!(EFFECTS).map((w) => ("key" in w ? w.key : null))).toEqual(["o:fx.particles.json:true"]);
+    expect(buildWarm(neutral, host, { spec: spec("warm") }).warm!(EFFECTS).map((w) => ("key" in w ? w.key : null))).toEqual(["n:fx.particles.json"]);
+    expect(buildWarm(old, host, { spec: spec("warm") }).warm!(EFFECTS).map((w) => ("key" in w ? w.key : null))).toEqual(["o:fx.particles.json:true"]);
   });
 });
