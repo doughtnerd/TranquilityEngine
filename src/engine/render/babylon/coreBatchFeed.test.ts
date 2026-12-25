@@ -850,6 +850,58 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     expect(warnings).toEqual([]);
   }, 120_000);
 
+  it("uploads, of an instance that moves while it crossfades, its matrices alone: each stream only where the core wrote it (task B7)", async () => {
+    const made = (rig = await Rig.make(true));
+    // Groups whose crossfades last for ever (a billion seconds holds each fade at its first value, `fadeIn`'s floor):
+    // the rocks stay in their fading batches with the same fades from frame to frame.
+    const rocks: MeshRenderer[] = [];
+    for (let i = 0; i < 6; i++) {
+      const [rock] = group(`rocks-${i}`, i - 3, 8, [0.5, 0.2, 0.05], [{ mesh: ROCK }]);
+      rock!.node.parent!.getComponent(LODGroup)!.fadeDuration = 1e9;
+      rocks.push(rock!);
+    }
+    made.scene.needsPreviousWorldMatrices = true;
+    let z = 0;
+    const shots = (): Shot[] => [{ visibility: viewAt("a/camera", 0, z), camera: null }];
+    const views = (): FeatureView[] => [{ view: viewFor(null), camera: null, visibility: shots()[0]!.visibility, result: null }];
+    for (let f = 0; f < 6; f++) await made.step(views(), shots());
+    // the view steps nearer, past the groups' first level: the rocks start crossfading, and hold there
+    z = 6;
+    for (let f = 0; f < 10; f++) made.frame(views(), shots());
+    expect(made.early).toBe(14);
+    // Which buffer is which stream's: every source's, by kind.
+    const kinds = new Map<unknown, string>();
+    for (const [, sources] of made.read(shots()).sources)
+      for (const mesh of sources)
+        for (const kind of ["world0", "previousWorld0", LOD_FADE_ATTRIBUTE, LIGHTMAP_ST_ATTRIBUTE]) {
+          const buffer = mesh.getVertexBuffer(kind)?.getBuffer();
+          if (buffer) kinds.set(buffer, kind);
+        }
+    expect([...kinds.values()].includes(LOD_FADE_ATTRIBUTE), "fading batches drawn").toBe(true);
+    const tally = (): Record<string, number> => {
+      const out: Record<string, number> = {};
+      made.written.forEach((buffer, i) => {
+        const kind = kinds.get(buffer) ?? "other";
+        out[kind] = (out[kind] ?? 0) + made.writtenBytes[i]!;
+      });
+      return out;
+    };
+    made.written.length = made.writtenBytes.length = 0;
+    made.frame(views(), shots());
+    expect(tally(), "a frame in which nothing changed").toEqual({});
+    // One rock moves (its group, sideways and back by a hair): its matrices are written in every batch it draws in, its fades in none.
+    const node = rocks[2]!.node.parent!;
+    for (let f = 0; f < 3; f++) {
+      node.transform!.position.x += f % 2 === 0 ? 0.01 : -0.01;
+      made.written.length = made.writtenBytes.length = 0;
+      made.frame(views(), shots());
+      const written = tally();
+      expect(written.world0 ?? 0, `matrices written, frame ${f}: ${JSON.stringify(written)}`).toBeGreaterThan(0);
+      expect(written[LOD_FADE_ATTRIBUTE] ?? 0, `fades written, frame ${f}: ${JSON.stringify(written)}`).toBe(0);
+    }
+    expect(warnings).toEqual([]);
+  }, 120_000);
+
   it("lists a frame the core refused, and one whose list was cut short, whole in the feature, and draws from the core again the frame after", async () => {
     // Frames 2 to 8, the host's first: the test's feed leaves room for three instances, and the lists are cut short (a
     // capacity never goes down, so only a host's first frames can be short of room). Frames 31 to 33: it counts more
