@@ -1,7 +1,10 @@
 # Engine defects found during the render core proof: ticket drafts
 
+**Status, 2026-12-24:** tickets 1, 2 and 4 are fixed on the integration branch (see the build log's "fix round"
+section for commits and checks); ticket 3 is being fixed.
+
 For the owner. Each is a defect of the engine on `master`, outside the proof, noticed while building it and not
-fixed. They are drafts: file them wherever you track work. The first two are the ones agreed on 2026-12-24; the
+fixed at the time of writing. They are drafts: file them wherever you track work. The first two are the ones agreed on 2026-12-24; the
 last two were noted earlier in [the decisions file](2026-12-render-core-proof-decisions.md).
 
 ## 1. The cascaded shadow fit reads a stale or empty box for instanced casters

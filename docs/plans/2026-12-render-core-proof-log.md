@@ -1806,3 +1806,46 @@ the coordinator (the four engine files at the pre-merge commit: the new test's t
 **Record 0831, the report, the status rows (0827 to 0831), the decisions file, the ticket drafts and the handoff
 (`2026-12-render-core-after-proof-handoff.md`) written.** Milestones 2 to 5 go to local `master` on the owner's
 agreement of 2026-12-24 (their answer covered the coordinator's stated next steps, the merge among them). Not pushed.
+
+## The fix round after the proof (2026-12-24, on the owner's "fix the defects, fix broken tests, then continue")
+
+Each fix in its own worktree from `4e986f3ce` unless said, merged `--no-ff`, its tests shown to fail on the old
+source by the coordinator (the old file checked out, the new test run, the file restored).
+
+- **Ticket 2, the reflection kernel under FXC (coordinator; `4035c6307`, `47ed8baef`).** Each kernel of the two
+  global-illumination modules was compiled alone in the test browser (Playwright's Chromium, FXC). Only
+  `reflectionTrace` failed (`E_FAIL`). Four reduced variants found the construct: **a `return` taken on
+  `workgroupUniformLoad`'s value, with a `workgroupBarrier` after it.** The other kernels with the same early return
+  have no barrier after it. The tile now skips its work without returning (same writes, same rays counted); all 17
+  kernels compile. In the editor (3D playground, High): console warnings 250+ in 20 s to **none**, and the stall
+  before the first steady frames about 45 s to about 16 s (what is left is FXC compiling the other pipelines).
+  Second fault, same ticket: **a pipeline that fails to compile was used every frame** (every frame's command buffer
+  invalid). Making the pipelines now runs in a validation error scope whose result joins `compiled`; on an error
+  the feature records nothing more and its owner (`giWorldTask.ts`) drops it for those rules, the bake back, with
+  one `[myco]` warning. Checked in the test browser with the old kernel put back for one run: one warning, no
+  validation errors, 60 frames a second. Frames before the result is known are still recorded (a skipped frame
+  would miss the bricks the field merged in it), so a broken device can still show a few invalid frames first.
+  5 new unit tests, all failing on the old code.
+- **Ticket 1, instanced casters' shadow box (`fix/f1-caster-box`, merge `ab8998241`, Opus).** The casters' pass
+  source keeps an engine-owned union box (`instanceBounds.ts`), fed by the entries `upload` writes, rebuilt when
+  instances go or all are written, and 30 frames after an overwrite; a steady frame transforms nothing. Found on
+  the way: Babylon's own refresh ran over every slot of the buffer's capacity, so removed instances stayed in the
+  box. 4 of the 6 new tests fail on the old `meshBatches.ts` (the other 2 guard the steady frame against a
+  rebuild-every-frame fix). Not yet seen on a GPU.
+- **Ticket 4, the engine library's declarations (`fix/f4-declarations`, merge `639c8e12f`, Opus).** 645 errors to
+  0. 641 were one cause: `Drawn(Base)` returned a class made inside the function, which a `.d.ts` cannot write
+  (broken since `da088547f`, 2026-11-29); it has a nameable return type now. 4 were the proof's benches inside the
+  declaration program; `tsconfig.engine.json` leaves out tests and benches anywhere in `src`. **Guard added
+  (`c45492699`): `npm run typecheck` also runs `tsc -p tsconfig.engine.json --noEmit`** (about 110 s in all, from
+  about 60), so this fails the check every agent runs and not only the build.
+- **Steady-frame allocation tests (`fix/f5-steady-frames`, merge `e22363eb6`, Opus).** Both were real allocations,
+  seen only when V8 ran the function in its mid tier (Maglev) after an earlier test deoptimised it: a `for…of`
+  iterator in `CrowdDraws.sync`, and a closure's context made on entry to `GiViewPass.ensure`, before its early
+  return. A third (copy descriptors built per frame) was hidden by the test's fake encoder being inlined. Both
+  tests fail on the old sources and pass now. **Lesson: an allocation test that fails in a folder run and passes
+  alone is the engine allocating in another tier, not a flake; run it with `--no-maglev` and
+  `--no-turbo-inlining` to see it.**
+- **The editor log's tests (`fix/f6-messages-test`, merge `ef1656d56`, Sonnet).** `messages.test.ts` was emptied
+  by accident in `9f20a4946`; its 10 tests are back, with 2 for the engine's info lines.
+- **UI capture specs (`85bb5a67e`).** Only Linux baselines were committed, so the 8 specs failed on Windows. The 10
+  Windows captures were compared with their Linux twins by eye and committed.
