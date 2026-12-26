@@ -212,6 +212,7 @@ function fakeDom(): HTMLElement {
 class FakeWorker implements WorkerLike {
   onmessage: ((event: { readonly data: unknown }) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
+  onmessageerror: ((event: unknown) => void) | null = null;
   readonly sent: ToWorker[] = [];
   terminated = false;
   hold = false;
