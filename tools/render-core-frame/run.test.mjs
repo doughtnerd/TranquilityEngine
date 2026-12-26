@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { call, checkBuildProject, coreFileName, loadOrder, parseArgs, recompare, usage } from "./run.mjs";
+import { actSource, call, checkBuildProject, coreFileName, loadOrder, parseArgs, recompare, usage } from "./run.mjs";
 
 test("the defaults: both arms, two loads each, two captures, two stations, both sets, the harness tier, the paused start", () => {
   const o = parseArgs(["--build", "out/pg"]);
@@ -114,4 +114,26 @@ test("a build of another project is refused; a stale one is noted; a scene the b
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("--sets shadows and --sequence: the cache sequence's steps by default, none, or some in order", () => {
+  const o = parseArgs(["--build", "b", "--sets", "shadows"]);
+  assert.deepEqual(o.sets, ["shadows"]);
+  assert.deepEqual(o.sequence, ["drawn", "enter", "restore", "settled"]);
+  assert.deepEqual(parseArgs(["--build", "b", "--sets", "shadows", "--sequence", "none"]).sequence, []);
+  assert.deepEqual(parseArgs(["--build", "b", "--sequence", "enter,restore"]).sequence, ["enter", "restore"]);
+  assert.throws(() => parseArgs(["--build", "b", "--sequence", "wobble"]), /--sequence wants none or some of/);
+  assert.match(usage(), /--sequence LIST/);
+  assert.match(usage(), /shadows \(task H1\)/);
+});
+
+test("a sequence step's action runs in the page as one function: the step, then the station held again where the step says", () => {
+  assert.equal(actSource(null, { name: "scene" }), "null");
+  assert.equal(actSource({ name: "settled", act: null }, { name: "scene" }), "null");
+  const drawn = actSource({ name: "drawn", act: { away: false }, hold: true }, { name: "scene", yaw: 0, pitch: 0 });
+  assert.match(drawn, /^\(\) => \{ const moved = \(function applyStep\(engine, a\)/);
+  assert.match(drawn, /\(function holdStation\(engine, s\)[\s\S]*\(globalThis\.__myco, \{"name":"scene","yaw":0,"pitch":0\}\);/);
+  assert.match(drawn, /"away":false/);
+  assert.equal(typeof new Function(`return ${drawn}`)(), "function", "it parses as a function");
+  assert.doesNotMatch(actSource({ name: "enter", act: { move: 1 } }, { name: "scene" }), /holdStation/);
 });
