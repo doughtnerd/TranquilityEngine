@@ -86,7 +86,7 @@ import {
   WIRE_HEADER,
   type TableViews,
 } from "./abi";
-import { CoreMemory, ROW_TABLE_IDS, type CoreDevice, type CoreTable, type RowTableId } from "./CoreMemory";
+import { CoreMemory, ROW_TABLE_IDS, type CoreBuild, type CoreDevice, type CoreTable, type RowTableId } from "./CoreMemory";
 import type { CoreFeed, CorePart } from "./feeds";
 import type { MutableFrameStats } from "../frameStats";
 import { DrawableWriter } from "./DrawableWriter";
@@ -288,9 +288,10 @@ const WHAT: Record<CorePart, string> = {
 };
 
 /** Each build's host (a build's module holds one core), and what settles when it goes. */
-const hosts: Record<CoreDevice, { current: CoreHost | null; released: Promise<void> | null; release: (() => void) | null }> = {
+const hosts: Record<CoreBuild, { current: CoreHost | null; released: Promise<void> | null; release: (() => void) | null }> = {
   gpu: { current: null, released: null, release: null },
   null: { current: null, released: null, release: null },
+  page: { current: null, released: null, release: null },
 };
 
 /** How a host is made ({@link CoreHost.create}). */
@@ -300,7 +301,7 @@ export interface CoreHostOptions {
    * `GPUDevice` ({@link CoreHost.attachDevice}); `"null"` the recording device ({@link CoreHost.attachNullDevice}), for
    * unit tests and headless runs. Each build has its own core, so a host of each may live at once.
    */
-  readonly device?: CoreDevice;
+  readonly device?: CoreBuild;
   /**
    * The host serves the core frame (ADR 0834, `Graphics.renderCore.frame`; `frame/CoreSurface.ts`), which draws the
    * whole frame itself, rather than Babylon's: the three hybrid switches (`extraction`, `casterFeed`, `cascades`) are
@@ -437,7 +438,7 @@ export class CoreHost {
     /** The module and the tables' views. */
     readonly memory: CoreMemory,
     /** The module's build this host's core runs on: which attach gives it a device. */
-    readonly device: CoreDevice,
+    readonly device: CoreBuild,
     /** The host serves the core frame and ignores the hybrid switches (`CoreHostOptions.wholeFrame`). */
     private readonly wholeFrame: boolean,
     /** The host's frames end with the worker's packet (`CoreHostOptions.packets`). */

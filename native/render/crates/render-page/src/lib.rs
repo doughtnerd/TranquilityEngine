@@ -1,24 +1,40 @@
 //! The render core's page-side module (ADR 0827, ADR 0831; `architecture.md` section 4, "Worker build", and its W4;
-//! design row B18): view planning and the live queries of `render-plan`, over a store of the four tables they read,
-//! built to WebAssembly **without any GPU crate** (no `render-core`, `render-device`, `render-wgpu`, `wgpu` or
-//! `web-sys`; `tests/dependencies.rs` reads the resolved dependency tree). In the worker build the page plans its views
-//! and answers queries here without waiting on the worker; in the page build the core answers the same calls.
+//! design rows B18 and W2): the staging store of the worker build (every table of the family, the row tables'
+//! handles, dirty masks and logs, the write window), the worker's packet writer, view planning and the live queries of
+//! `render-plan`, built to WebAssembly **without any GPU crate** (no `render-core`, `render-device`, `render-wgpu`,
+//! `wgpu` or `web-sys`; `tests/dependencies.rs` reads the resolved dependency tree). With the core frame in a worker,
+//! the page's row writers write into this module's tables, its frame ends with `packet_pack` and the packet goes to
+//! the worker; the page plans its views and answers queries here without waiting on the worker. In the page build the
+//! core answers the same calls.
+//!
+//! # The scene is the core's own source
+//!
+//! The store, the handles, the logs and the packet are `render-core`'s `scene` module (`render-core/src/scene/`),
+//! compiled into this crate from that source (`#[path]` below), not a copy and not a dependency on the crate: the core
+//! links its device, which this module must not. So a row written here and packed is, byte for byte, what the page
+//! core of W1 packed (`tests/parity.test.mjs` compares the two modules' packets), and the worker's `packet_apply`
+//! takes it unchanged. The module names three things of the core's crate root, which `frame.rs` gives it.
 //!
 //! # Calling convention
 //!
 //! The core module's (`render-wasm`): plain C ABI, `u32` in and out, a pointer an address in this module's memory and
 //! a length in bytes. No `wasm-bindgen`: the module is instantiated with `WebAssembly.instantiate` and needs no
 //! import. **An export named as one of the core's has the core's contract** (arguments, records, status codes, what 0
-//! means), so the host's calls and its typed-array views serve both modules; the tables are laid out by the same rule
-//! (`store.rs`). Until `page_init` has run, an export that reports a status answers [`Status::NotInitialised`] and one
-//! that returns an address or a count answers 0.
+//! means), so the host's calls, its handle pool and its typed-array views serve both modules; the tables are laid out
+//! by the same rule. Until `core_init` (or `page_init`) has run, an export that reports a status answers
+//! [`Status::NotInitialised`] and one that returns an address or a count answers 0.
 //!
 //! | Export | Class | Body |
 //! |---|---|---|
 //! | `args_ptr`, `abi_version` | A0 | here, as the core's |
-//! | `page_init`, `page_dispose` | A1 | here (the core's `core_init` and `core_dispose`; the page reads no configuration) |
-//! | `scene_reserve`, `frame_begin` | A1 | [`Page::reserve`], [`Page::frame_begin`] |
-//! | `table_column_ptr`, `table_capacity` | A0 | [`Page::column_ptr`], [`Page::capacity`] |
+//! | `core_init`, `core_dispose` (and `page_init`, `page_dispose`) | A1 | here (the page reads no configuration) |
+//! | `scene_reserve`, `frame_begin`, `table_alloc_batch` | A1 | [`Page::reserve`], [`Page::frame_begin`], [`Page::alloc_batch`] |
+//! | `table_column_ptr`, `table_capacity`, `log_ptr` | A0 | [`Page::column_ptr`], [`Page::capacity`], [`Page::log_ptr`] |
+//! | `frame_open`, `table_try_alloc`, `table_free`, `table_stale` | A0 | the scene's, as the core's |
+//! | `arena_ptr`, `packet_pack` | A0 | the frame arena, [`Page::pack`] (the scene's stage and the packet) |
+//! | `diagnostics` | A0 | [`Page::diagnostics`] |
+//! | `results_ptr`, `errors_ptr`, `seam_masks_ptr`, `skin_palette_ptr` | A0 | 0: the page has none of them |
+//! | `results_ack`, `errors_ack` | A0 | nothing |
 //! | `plan_views` | A0 | [`Page::plan_views`] (`render_plan::views::plan_block`) |
 //! | `mesh_alloc`, `mesh_commit` | A1 | [`Page::mesh_alloc`], [`Page::mesh_commit`] (the geometry store) |
 //! | `query_ray`, `query_bounds`, `query_rect`, `query_probe_ray_down` | A0 | [`Page`]'s queries (`render_plan::query`) |
@@ -31,13 +47,22 @@
 //! As the core's (section 4.4): an **A0** export never allocates, so it never grows the memory; after an **A1** one a
 //! typed-array view the host made over this memory is stale and must be made again.
 
+extern crate alloc;
+
+pub use render_abi::Capacities;
 pub use render_abi::Status;
-use render_abi::{Capacities, FrameSettings, WireRecord};
+use render_abi::{FrameSettings, WireRecord};
 use render_plan::query::{DownGrid, QueryRay, QueryRect, RayHit, DOWN_BYTES_PER_RAY};
 
+mod frame;
 mod page;
-mod store;
+/// The core's scene module, from its own source (see the crate's doc). Parts of it the page never calls (the packet's
+/// `apply` and `merge`, the published table accessors) are compiled and left unused.
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../render-core/src/scene/mod.rs"]
+mod scene;
 
+use frame::{Core, FrameContext, Stage};
 pub use page::Page;
 
 use std::cell::{RefCell, UnsafeCell};
@@ -134,29 +159,147 @@ pub extern "C" fn page_dispose() {
     PAGE.with(|cell| cell.borrow_mut().take());
 }
 
-/// `scene_reserve(table, rows) -> u32` (A1): grows table 1, 3, 4 or 7. Returns a status ([`Status::BadArgument`] for
-/// any other table: the page holds none).
+/// `core_init(cfg_ptr, cfg_len) -> u32` (A1): the core's name for [`page_init`], so a host that makes a core makes the
+/// page. The page reads no configuration: the record is not read ([`Status::BadArgument`] for a length at the null
+/// address, as the core answers).
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn core_init(cfg_ptr: u32, cfg_len: u32) -> u32 {
+    if cfg_ptr == 0 && cfg_len != 0 {
+        return Status::BadArgument.code();
+    }
+    page_init()
+}
+
+/// `core_dispose()` (A1): the core's name for [`page_dispose`].
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn core_dispose() {
+    page_dispose();
+}
+
+/// `scene_reserve(table, rows) -> u32` (A1): grows a table ahead of a load, as the core's. Returns a status
+/// ([`Status::BadArgument`] for a table that does not exist).
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn scene_reserve(table: u32, rows: u32) -> u32 {
     with(Status::NotInitialised, |p| p.reserve(table, rows)).code()
 }
 
-/// `table_column_ptr(table, column) -> u32` (A0): a column's base address, 0 for one the page does not hold. Read it
+/// `table_column_ptr(table, column) -> u32` (A0): a column's base address, 0 for one that does not exist. Read it
 /// again after any A1 call.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn table_column_ptr(table: u32, column: u32) -> u32 {
     with(0, |p| address(p.column_ptr(table, column)))
 }
 
-/// `table_capacity(table) -> u32` (A0): the rows each of the table's column addresses holds; 0 for a table the page
-/// does not hold.
+/// `table_capacity(table) -> u32` (A0): the rows each of the table's column addresses holds; 0 for a table that does
+/// not exist.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn table_capacity(table: u32) -> u32 {
     with(0, |p| p.capacity(table))
 }
 
+/// `log_ptr(table) -> u32` (A0): the row table's log of written rows (`u32 count, u32 rows[]`), 0 for a table without
+/// one and before the table has a row.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn log_ptr(table: u32) -> u32 {
+    with(0, |p| address(p.log_ptr(table)))
+}
+
+/// `table_alloc_batch(table, n, out_ptr) -> u32` (A1): up to `n` fresh handles as `u32` at `out_ptr` (the host's pool
+/// refill). Returns how many.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn table_alloc_batch(table: u32, n: u32, out_ptr: u32) -> u32 {
+    let out = records::<u32>(out_ptr, n as usize);
+    if out.is_empty() {
+        return 0;
+    }
+    with(0, |p| p.alloc_batch(table, out))
+}
+
+/// `table_try_alloc(table) -> u32` (A0): one handle from the rows already reserved, 0 when they are used up.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn table_try_alloc(table: u32) -> u32 {
+    with(0, |p| p.try_alloc(table))
+}
+
+/// `table_free(table, handle)` (A0): queues the handle to be freed at the next `packet_pack` (R41).
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn table_free(table: u32, handle: u32) {
+    with((), |p| p.free(table, handle));
+}
+
+/// `table_stale(table, n)` (A0): the host's writer skipped `n` writes through stale handles of `table`.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn table_stale(table: u32, n: u32) {
+    with((), |p| p.stale(table, n));
+}
+
+/// `frame_open()` (A0, ruling R55): opens the write window, once a pack.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn frame_open() {
+    with((), Page::frame_open);
+}
+
+/// `arena_ptr() -> u32` (A0): the frame arena's address, 0 while nothing is reserved. Stale after the next
+/// `frame_begin`.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn arena_ptr() -> u32 {
+    with(0, |p| address(p.arena_ptr()))
+}
+
+/// `packet_pack(out_ptr, cap) -> u32` (A0): the page's end of frame (the scene's stage, in place of `plan`) and the
+/// worker's packet of it into `cap` bytes at `out_ptr` (the frame arena's, or any span of this module's memory).
+/// Returns the bytes written, 0 when they did not fit.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn packet_pack(out_ptr: u32, cap: u32) -> u32 {
+    // SAFETY: the boundary's contract (see `bytes_mut`).
+    let out = unsafe { bytes_mut(out_ptr, cap as usize) };
+    with(0, |p| p.pack(out))
+}
+
+/// `diagnostics(out_ptr, cap) -> u32` (A0): the `Diagnostics` record into `cap` bytes at `out_ptr`. Returns the bytes
+/// written.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn diagnostics(out_ptr: u32, cap: u32) -> u32 {
+    // SAFETY: the boundary's contract (see `bytes_mut`).
+    let out = unsafe { bytes_mut(out_ptr, cap as usize) };
+    with(0, |p| p.diagnostics(out))
+}
+
+/// `results_ptr() -> u32` (A0): 0, the page has no results ring (a core answers 0 while it has none).
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn results_ptr() -> u32 {
+    0
+}
+
+/// `results_ack(n)` (A0): nothing to acknowledge.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn results_ack(_n: u32) {}
+
+/// `errors_ptr() -> u32` (A0): 0, the page has no error ring.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn errors_ptr() -> u32 {
+    0
+}
+
+/// `errors_ack(n)` (A0): nothing to acknowledge.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn errors_ack(_n: u32) {}
+
+/// `seam_masks_ptr() -> u32` (A0): 0, the page runs no group call.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn seam_masks_ptr() -> u32 {
+    0
+}
+
+/// `skin_palette_ptr() -> u32` (A0): 0, the page has no palette arena (the core answers 0 while it has none).
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn skin_palette_ptr() -> u32 {
+    0
+}
+
 /// `frame_begin(capacities_ptr, settings_ptr) -> u32` (A1): reads the `Capacities` and `FrameSettings` wire records
-/// (header and payload) at the two addresses, latches the settings and grows the page's tables. Returns a status.
+/// (header and payload) at the two addresses, latches them and grows the frame arena, the tables and the view
+/// planner, as the core's. Returns a status.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn frame_begin(capacities_ptr: u32, settings_ptr: u32) -> u32 {
     // SAFETY: the boundary's contract (see `bytes_mut`); read only.

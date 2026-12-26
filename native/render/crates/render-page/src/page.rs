@@ -1,28 +1,41 @@
 //! [`Page`]: what the page-side module holds and answers, as typed calls. The exports in `lib.rs` turn addresses into
 //! slices and records and delegate here, as `render-wasm`'s exports delegate to the core; the native tests call these.
 //!
-//! **The same contract as the core's exports of the same names** (`render-wasm/src/lib.rs` and
-//! `render-wasm/src/exports/queries.rs`), over the page's own tables instead of the core's scene:
+//! **The same contract as the core's exports of the same names** (`render-wasm/src/lib.rs`,
+//! `render-wasm/src/exports/queries.rs` and `packets.rs`), over the page's own scene instead of the core's:
 //!
-//! - `frame_begin` latches the `FrameSettings` view planning reads and grows the four tables to the `Capacities`;
-//! - `plan_views` writes view rows into the page's view table with `render_plan::views::plan_block`;
+//! - the scene is the core's scene module itself (`render-core/src/scene`, compiled into this crate): every table of
+//!   the family laid out by the same rule, the row tables' handles (first-in-first-out free list, retirement), their
+//!   dirty masks and logs, the write window (`frame_open`, R55) and the frees' timing (R41). So the host's writers,
+//!   its handle pool and its views serve this module exactly as they serve the core;
+//! - `frame_begin` refuses what the core refuses for its records (more view, pass or cascade rows than the capacities
+//!   hold), grows the frame arena, the scene and the view planner, and opens the window as the core does (R42);
+//! - `packet_pack` is the page's end of frame in place of `plan`: the scene's own stage, then the worker's packet
+//!   (`render_core::scene::packet::pack`, the same code), into the frame arena or any span the host gives;
+//! - `plan_views` writes view rows into the scene's view table with `render_plan::views::plan_block`;
 //! - `mesh_alloc` and `mesh_commit` give the decoder room for a mesh's bytes and, at the commit, keep a copy of its
 //!   positions and indices when the mesh row has `mesh_flags::HAS_CPU_COPY` (and drop the copy when it has not), so
 //!   the queries test rays against triangles; the room is given back at the commit (there is no device to upload to);
-//! - the queries are `render_plan::query`'s, over a `Scene` made of the page's columns as they are when asked.
+//! - the queries are `render_plan::query`'s, over a `Scene` made of the scene's columns as they are when asked.
 //!
-//! **What the page does not do (stage (w)'s staging store).** It hands out no handles and keeps no written-row log:
-//! the writer writes `gen`, `flags` and the hidden `dirty` mask itself. Nothing clears `dirty`, because the page runs
-//! no `plan`: a row written since the table was made is recomputed by every query that reads its box (the queries'
-//! rule for a row written since the last `plan`), so the answers are the core's whatever `world_bounds` holds.
+//! **World boxes.** `world_bounds` is a column only the core's plan writes, and the page runs no plan: every query
+//! recomputes a drawable's box from its matrix and its mesh's local box (the queries' rule for a row written since the
+//! last `plan`, here read as true for every mesh row), so the answers are the core's whatever `world_bounds` holds.
+//!
+//! **What the page does not have:** the core's planning stages (culling, LOD selection, batching, lights, casters),
+//! the device, the rings (their addresses are 0, as a core's before its first frame), the skin palette arena and the
+//! group call's masks. What depends on them is the worker's.
 
 use render_abi::tables::mesh_flags;
-use render_abi::{Capacities, Drawable, FrameSettings, Mesh, Status, Submesh, View};
+use render_abi::{
+    Capacities, Diagnostics, Drawable, FrameSettings, Mesh, Status, Submesh, View, WireRecord,
+};
 use render_plan::query::store::{GeometryStore, INDEX_MASK};
 use render_plan::query::{self, DownGrid, QueryRay, QueryRect, RayHit, Scene};
 use render_plan::views::{self, ViewPlanner};
 
-use crate::store::Tables;
+use crate::frame::Core;
+use crate::scene::{self, packet, SceneOut, SceneState};
 
 /// The room `mesh_alloc` gave a mesh row, until its commit.
 #[derive(Debug, Default)]
@@ -41,15 +54,38 @@ const fn words(bytes: u32) -> usize {
     (bytes as usize).div_ceil(4)
 }
 
+/// 64 bytes on a 64-byte boundary: the frame arena's unit, as the core's (a matrix column's alignment).
+#[derive(Clone, Copy, Debug)]
+#[repr(C, align(64))]
+struct Line([u8; 64]);
+
 /// The page-side module's state. See the module's documentation.
 #[derive(Debug, Default)]
 pub struct Page {
-    tables: Tables,
-    settings: FrameSettings,
+    core: Core,
+    /// The frame arena (`arena_ptr`): where the host has `packet_pack` write the packet.
+    arena: Vec<Line>,
     planner: ViewPlanner,
     picking: GeometryStore,
     /// Each mesh row's room, by row.
     rooms: Vec<Room>,
+    /// A non-zero byte for each mesh row: the queries read every mesh row as written since the last plan, so they
+    /// recompute every world box (see the module's doc).
+    recompute: Vec<u8>,
+}
+
+/// Column `column` of table `table` in `scene` as a slice of its rows (empty before the table has any).
+fn column<'a, T>(scene: &'a mut SceneState, table: u32, column: usize) -> &'a [T] {
+    let rows = scene::capacity(scene, table) as usize;
+    let at = scene::column_ptr(scene, table, column as u32);
+    if at.is_null() || rows == 0 {
+        return &[];
+    }
+    debug_assert!(at.cast::<T>().is_aligned());
+    // SAFETY: the column holds `capacity` rows of its row type from an address on the column's alignment, at least
+    // `T`'s for the columns the callers name; the host writes between calls, never during one, and nothing in the
+    // page writes the column while the slice lives (one call).
+    unsafe { core::slice::from_raw_parts(at.cast::<T>(), rows) }
 }
 
 impl Page {
@@ -58,43 +94,184 @@ impl Page {
         Self::default()
     }
 
-    /// `scene_reserve(table, rows)`: grows table `table` (1, 3, 4 or 7) to `rows` rows.
+    /// `scene_reserve(table, rows)`: grows table `table` (any of the family) to at least `rows` rows.
     pub fn reserve(&mut self, table: u32, rows: u32) -> Status {
-        self.tables.reserve(table, rows)
+        let status = scene::reserve_rows(&mut self.core.scene, table, rows);
+        if status.is_ok() && table == Mesh::DESC.id {
+            return self.grow_recompute();
+        }
+        status
     }
 
-    /// `table_capacity(table)`: the rows reserved for `table`, 0 for a table the page does not hold.
+    /// `table_capacity(table)`: the rows reserved for `table`, 0 for a table that does not exist.
     pub fn capacity(&self, table: u32) -> u32 {
-        self.tables.capacity(table)
+        scene::capacity(&self.core.scene, table)
     }
 
-    /// `table_column_ptr(table, column)`: a column's first byte, null for one the page does not hold.
-    pub fn column_ptr(&self, table: u32, column: u32) -> *mut u8 {
-        self.tables.column_ptr(table, column)
+    /// `table_column_ptr(table, column)`: a column's first byte, null for one that does not exist and before the
+    /// table has rows.
+    pub fn column_ptr(&mut self, table: u32, column: u32) -> *mut u8 {
+        scene::column_ptr(&mut self.core.scene, table, column)
     }
 
-    /// `frame_begin`: latches `settings` and grows the drawable, mesh, submesh and view tables to `capacities`.
+    /// `log_ptr(table)`: a row table's log of written rows (`u32 count, u32 rows[]`), null for any other table and
+    /// before the table has a row.
+    pub fn log_ptr(&mut self, table: u32) -> *mut u8 {
+        scene::log_ptr(&mut self.core.scene, table)
+    }
+
+    /// `frame_begin`: latches the records, then grows the frame arena, the scene and the view planner; opens the write
+    /// window when every reserve succeeded (R42). A refusal leaves every row as it was.
     pub fn frame_begin(&mut self, capacities: &Capacities, settings: &FrameSettings) -> Status {
-        self.settings = *settings;
-        let wanted = [
-            (Drawable::DESC.id, capacities.drawables),
-            (Mesh::DESC.id, capacities.meshes),
-            (Submesh::DESC.id, capacities.submeshes),
-            (View::DESC.id, capacities.views),
-        ];
-        for (table, rows) in wanted {
-            let status = self.tables.reserve(table, rows);
-            if status != Status::Ok {
-                return status;
+        let frame = &mut self.core.frame;
+        // what the last pack published names memory a reserve below may move
+        frame.scene = SceneOut::default();
+        frame.capacities = *capacities;
+        frame.settings = *settings;
+        if u32::from(settings.view_count) > capacities.views
+            || u32::from(settings.pass_count) > capacities.passes
+            || u32::from(settings.cascade_count) > capacities.cascades
+        {
+            return Status::BadArgument;
+        }
+        let lines = (capacities.arena_bytes as usize).div_ceil(64);
+        if lines > self.arena.len() {
+            if self
+                .arena
+                .try_reserve_exact(lines - self.arena.len())
+                .is_err()
+            {
+                return Status::MemoryRefused;
+            }
+            self.arena.resize(lines, Line([0; 64]));
+        }
+        let status = scene::reserve(&mut self.core.scene, capacities);
+        if !status.is_ok() {
+            return status;
+        }
+        let status = views::reserve(&mut self.planner, capacities);
+        if !status.is_ok() {
+            return status;
+        }
+        let status = self.grow_recompute();
+        if !status.is_ok() {
+            return status;
+        }
+        scene::accept(&mut self.core.scene);
+        Status::Ok
+    }
+
+    /// The mesh rows' recompute bytes, as many as the mesh table has rows.
+    fn grow_recompute(&mut self) -> Status {
+        let rows = self.capacity(Mesh::DESC.id) as usize;
+        if rows > self.recompute.len() {
+            if self
+                .recompute
+                .try_reserve_exact(rows - self.recompute.len())
+                .is_err()
+            {
+                return Status::MemoryRefused;
+            }
+            self.recompute.resize(rows, 1);
+        }
+        Status::Ok
+    }
+
+    /// `frame_open`: opens the write window, once a pack (R55): the rows the last pack freed go back to the supply.
+    pub fn frame_open(&mut self) {
+        scene::open(&mut self.core.scene);
+    }
+
+    /// `table_alloc_batch`: fresh handles of row table `table` into `out`; how many.
+    pub fn alloc_batch(&mut self, table: u32, out: &mut [u32]) -> u32 {
+        scene::alloc_batch(&mut self.core.scene, table, out)
+    }
+
+    /// `table_try_alloc`: one handle of row table `table`, 0 when its reserved rows are used up (counted).
+    pub fn try_alloc(&mut self, table: u32) -> u32 {
+        scene::try_alloc(&mut self.core.scene, table)
+    }
+
+    /// `table_free`: queues `handle` of row table `table` to be freed at the next pack (R41).
+    pub fn free(&mut self, table: u32, handle: u32) {
+        scene::free(&mut self.core.scene, table, handle);
+    }
+
+    /// `table_stale`: the host skipped `count` writes through stale handles of `table` (counted).
+    pub fn stale(&mut self, table: u32, count: u32) {
+        scene::stale(&mut self.core.scene, table, count);
+    }
+
+    /// `arena_ptr`: the frame arena's first byte, null while nothing is reserved.
+    pub fn arena_ptr(&mut self) -> *mut u8 {
+        if self.arena.is_empty() {
+            core::ptr::null_mut()
+        } else {
+            self.arena.as_mut_ptr().cast()
+        }
+    }
+
+    /// `packet_pack`: the page's end of frame, in place of `plan` (the scene's stage), and the worker's packet into
+    /// `out`. Its length, or 0 when `out` is too small (the host then resyncs).
+    pub fn pack(&mut self, out: &mut [u8]) -> u32 {
+        packet::pack(&mut self.core, out)
+    }
+
+    /// `diagnostics`: the `Diagnostics` record into `out` (the scene's counters and the packet's; the page has no
+    /// pipelines and no rings). The bytes written, 0 when `out` is too small.
+    pub fn diagnostics(&self, out: &mut [u8]) -> u32 {
+        let counts = scene::counts(&self.core.scene);
+        let packets = packet::counts(&self.core.scene);
+        let settings = &self.core.frame.settings;
+        let mut rows_live = [0u32; 16];
+        let mut rows_live_high = [0u32; 16];
+        for (id, &live) in counts.live.iter().enumerate() {
+            match rows_live.get_mut(id) {
+                Some(slot) => *slot = live,
+                None => rows_live_high[id - 16] = live,
             }
         }
-        views::reserve(&mut self.planner, capacities)
+        rows_live[6] =
+            u32::from(settings.view_count).saturating_mul(self.core.frame.capacities.vis_slots);
+        rows_live[7] = u32::from(settings.view_count);
+        rows_live[8] = u32::from(settings.pass_count);
+        rows_live[9] = u32::from(settings.cascade_count);
+        let record = Diagnostics {
+            stale_writes: counts.stale_writes,
+            create_refused: counts.create_refused,
+            log_overflows: counts.log_overflows,
+            memory_bytes: u32::try_from(counts.bytes).unwrap_or(u32::MAX),
+            grow_count: counts.grow_count,
+            rows_live,
+            rows_live_high,
+            packets_dropped: packets.dropped,
+            packets_merged: packets.merged,
+            ..Diagnostics::default()
+        };
+        match record.encode_into(out) {
+            Ok(()) => Diagnostics::STRIDE,
+            Err(_) => 0,
+        }
     }
 
     /// `plan_views`: the view rows of the `count` requests at the start of `block`, with the outcome after them.
     pub fn plan_views(&mut self, block: &mut [u8], count: u32) -> Status {
-        let views = self.tables.views();
-        views::plan_block(&mut self.planner, block, count, &self.settings, &[], &views)
+        let table = View::DESC.id;
+        let rows = self.capacity(table);
+        let mut bases = [core::ptr::null_mut::<u8>(); View::COLUMNS];
+        for (c, base) in bases.iter_mut().enumerate() {
+            *base = self.column_ptr(table, c as u32);
+        }
+        // SAFETY: each address is the scene's column of the view table, holding `rows` rows.
+        let views = unsafe { View::from_bases(bases, rows) };
+        views::plan_block(
+            &mut self.planner,
+            block,
+            count,
+            &self.core.frame.settings,
+            &[],
+            &views,
+        )
     }
 
     /// `mesh_alloc`: room for mesh `mesh`'s bytes (`vertex_bytes` of vertices in `layout`, then `index_bytes` of
@@ -150,13 +327,14 @@ impl Page {
         if room.mesh != mesh || mesh == 0 {
             return;
         }
-        let flags = self
-            .tables
-            .column::<u16>(Mesh::DESC.id, Mesh::flags.index());
-        let format = self
-            .tables
-            .column::<u8>(Mesh::DESC.id, Mesh::index_format.index());
-        let (Some(&flags), Some(&format)) = (flags.get(row), format.get(row)) else {
+        let scene = &mut self.core.scene;
+        let flags = column::<u16>(scene, Mesh::DESC.id, Mesh::flags.index())
+            .get(row)
+            .copied();
+        let format = column::<u8>(scene, Mesh::DESC.id, Mesh::index_format.index())
+            .get(row)
+            .copied();
+        let (Some(flags), Some(format)) = (flags, format) else {
             return;
         };
         if flags & mesh_flags::HAS_CPU_COPY == 0 {
@@ -173,51 +351,72 @@ impl Page {
         let _ = self.picking.keep(mesh, room.layout, vertex, format, index);
     }
 
-    /// The scene's rows the queries read, as they are now.
-    fn scene(&self) -> Scene<'_> {
-        let t = &self.tables;
-        let (d, m, s, v) = (
-            Drawable::DESC.id,
-            Mesh::DESC.id,
-            Submesh::DESC.id,
-            View::DESC.id,
-        );
-        Scene {
-            dirty: t.column(d, Drawable::dirty.index()),
-            gen: t.column(d, Drawable::gen.index()),
-            flags: t.column(d, Drawable::flags.index()),
-            layer_mask: t.column(d, Drawable::layer_mask.index()),
-            world: t.column(d, Drawable::world.index()),
-            world_bounds: t.column(d, Drawable::world_bounds.index()),
-            mesh: t.column(d, Drawable::mesh.index()),
-            mesh_dirty: t.column(m, Mesh::dirty.index()),
-            mesh_gen: t.column(m, Mesh::gen.index()),
-            local_bounds: t.column(m, Mesh::local_bounds.index()),
-            submesh_first: t.column(m, Mesh::submesh_first.index()),
-            submesh_count: t.column(m, Mesh::submesh_count.index()),
-            index_start: t.column(s, Submesh::index_start.index()),
-            index_count: t.column(s, Submesh::index_count.index()),
-            view_projection: t.column(v, View::view_projection.index()),
-        }
-    }
-
     /// `query_ray`: the hits of `ray` among visible drawables on a layer of `mask`, nearest first, into `out`.
-    pub fn query_ray(&self, ray: &QueryRay, mask: u32, out: &mut [RayHit]) -> u32 {
-        query::ray(&self.scene(), &self.picking, ray, mask, out)
+    pub fn query_ray(&mut self, ray: &QueryRay, mask: u32, out: &mut [RayHit]) -> u32 {
+        let scene = scene_of(&mut self.core.scene, &self.recompute);
+        query::ray(&scene, &self.picking, ray, mask, out)
     }
 
     /// `query_bounds`: a live drawable's world box (min x, y, z, max x, y, z), or `None`.
-    pub fn query_bounds(&self, drawable: u32) -> Option<[f32; 6]> {
-        query::bounds(&self.scene(), drawable)
+    pub fn query_bounds(&mut self, drawable: u32) -> Option<[f32; 6]> {
+        query::bounds(&scene_of(&mut self.core.scene, &self.recompute), drawable)
     }
 
     /// `query_rect`: the visible drawables on a layer of `mask` inside `rect`, into `out`.
-    pub fn query_rect(&self, rect: &QueryRect, mask: u32, out: &mut [u32]) -> u32 {
-        query::rect(&self.scene(), rect, mask, out)
+    pub fn query_rect(&mut self, rect: &QueryRect, mask: u32, out: &mut [u32]) -> u32 {
+        query::rect(
+            &scene_of(&mut self.core.scene, &self.recompute),
+            rect,
+            mask,
+            out,
+        )
     }
 
     /// `query_probe_ray_down`: one downward ray a cell of `grid`, answered in `out` (`render_plan::query`'s layout).
-    pub fn query_probe_ray_down(&self, grid: &DownGrid, out: &mut [u64]) -> u32 {
-        query::probe_ray_down(&self.scene(), &self.picking, grid, out)
+    pub fn query_probe_ray_down(&mut self, grid: &DownGrid, out: &mut [u64]) -> u32 {
+        let scene = scene_of(&mut self.core.scene, &self.recompute);
+        query::probe_ray_down(&scene, &self.picking, grid, out)
     }
+}
+
+/// The scene's rows the queries read, as they are now, with every mesh row read as written (`recompute`).
+fn scene_of<'a>(scene: &mut SceneState, recompute: &'a [u8]) -> Scene<'a> {
+    let (d, m, s, v) = (
+        Drawable::DESC.id,
+        Mesh::DESC.id,
+        Submesh::DESC.id,
+        View::DESC.id,
+    );
+    let mesh_rows = scene::capacity(scene, m) as usize;
+    // SAFETY (each `rows`): the slices only read, during the one call that made them, the scene's columns, which
+    // live in blocks of their own (not in `SceneState`) and which nothing writes meanwhile (see `column`).
+    unsafe {
+        Scene {
+            dirty: rows(scene, d, Drawable::dirty.index()),
+            gen: rows(scene, d, Drawable::gen.index()),
+            flags: rows(scene, d, Drawable::flags.index()),
+            layer_mask: rows(scene, d, Drawable::layer_mask.index()),
+            world: rows(scene, d, Drawable::world.index()),
+            world_bounds: rows(scene, d, Drawable::world_bounds.index()),
+            mesh: rows(scene, d, Drawable::mesh.index()),
+            mesh_dirty: &recompute[..mesh_rows.min(recompute.len())],
+            mesh_gen: rows(scene, m, Mesh::gen.index()),
+            local_bounds: rows(scene, m, Mesh::local_bounds.index()),
+            submesh_first: rows(scene, m, Mesh::submesh_first.index()),
+            submesh_count: rows(scene, m, Mesh::submesh_count.index()),
+            index_start: rows(scene, s, Submesh::index_start.index()),
+            index_count: rows(scene, s, Submesh::index_count.index()),
+            view_projection: rows(scene, v, View::view_projection.index()),
+        }
+    }
+}
+
+/// [`column`] with a lifetime of the caller's choosing: the slice names the column's block, not the scene.
+///
+/// # Safety
+/// The slice is read only while nothing reserves the scene (no call into the module grows a table) and nothing writes
+/// the column.
+unsafe fn rows<'a, T>(scene: &mut SceneState, table: u32, c: usize) -> &'a [T] {
+    let rows = column::<T>(scene, table, c);
+    core::slice::from_raw_parts(rows.as_ptr(), rows.len())
 }

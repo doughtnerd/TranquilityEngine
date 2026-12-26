@@ -97,7 +97,7 @@ fn parse() -> Vec<Case> {
 }
 
 /// Column `column` of table `table` as the host sees it: `capacity` rows at `column_ptr`.
-fn column<'a, T>(page: &Page, table: u32, column: usize) -> &'a mut [T] {
+fn column<'a, T>(page: &mut Page, table: u32, column: usize) -> &'a mut [T] {
     let at = page.column_ptr(table, column as u32);
     assert!(!at.is_null(), "table {table} column {column}");
     // SAFETY: the column holds `capacity` rows of its type, and nothing else touches it until the next call.
@@ -121,24 +121,24 @@ fn page_of(c: &Case) -> Page {
     );
     let (d, m) = (Drawable::DESC.id, Mesh::DESC.id);
     for (k, (b, ..)) in c.meshes.iter().enumerate() {
-        column::<[f32; 6]>(&page, m, Mesh::local_bounds.index())[k + 1] = *b;
+        column::<[f32; 6]>(&mut page, m, Mesh::local_bounds.index())[k + 1] = *b;
     }
     for (k, (mesh, world)) in c.draws.iter().enumerate() {
         let row = k + 1;
-        column::<u8>(&page, d, Drawable::dirty.index())[row] = 1;
-        column::<u16>(&page, d, Drawable::flags.index())[row] =
+        column::<u8>(&mut page, d, Drawable::dirty.index())[row] = 1;
+        column::<u16>(&mut page, d, Drawable::flags.index())[row] =
             drawable_flags::LIVE | drawable_flags::VISIBLE;
-        column::<u32>(&page, d, Drawable::layer_mask.index())[row] = 1;
-        column::<[f32; 16]>(&page, d, Drawable::world.index())[row] = *world;
-        column::<u32>(&page, d, Drawable::mesh.index())[row] = *mesh as u32 + 1;
+        column::<u32>(&mut page, d, Drawable::layer_mask.index())[row] = 1;
+        column::<[f32; 16]>(&mut page, d, Drawable::world.index())[row] = *world;
+        column::<u32>(&mut page, d, Drawable::mesh.index())[row] = *mesh as u32 + 1;
     }
     for (k, (_, positions, indices)) in c.meshes.iter().enumerate() {
         let (Some(positions), Some(indices)) = (positions, indices) else {
             continue;
         };
         let mesh = k as u32 + 1;
-        column::<u16>(&page, m, Mesh::flags.index())[k + 1] = mesh_flags::HAS_CPU_COPY;
-        column::<u8>(&page, m, Mesh::index_format.index())[k + 1] = mesh_index_format::U32;
+        column::<u16>(&mut page, m, Mesh::flags.index())[k + 1] = mesh_flags::HAS_CPU_COPY;
+        column::<u8>(&mut page, m, Mesh::index_format.index())[k + 1] = mesh_index_format::U32;
         let (vertex_bytes, index_bytes) = (positions.len() as u32 * 4, indices.len() as u32 * 4);
         let room = page
             .mesh_alloc(
@@ -165,7 +165,7 @@ fn the_page_answers_the_seeded_cases_as_the_typescript_picker() {
     assert_eq!(cases.len(), 4);
     let (mut hits_checked, mut boxes_checked, mut cells_checked) = (0, 0, 0);
     for c in &cases {
-        let page = page_of(c);
+        let mut page = page_of(c);
         for (r, (o, d, want)) in c.rays.iter().enumerate() {
             let ray = QueryRay {
                 origin: *o,
@@ -284,7 +284,7 @@ fn a_mesh_committed_without_the_flag_is_hit_on_its_box() {
         direction: [0.0, -1.0, 0.0],
         pad: 0,
     };
-    let flags_of = |page: &Page| {
+    let flags_of = |page: &mut Page| {
         let mut out = [RayHit::default(); 64];
         let n = page.query_ray(&ray, 1, &mut out) as usize;
         out[..n]
@@ -294,13 +294,13 @@ fn a_mesh_committed_without_the_flag_is_hit_on_its_box() {
     };
     commit(&mut page, 0);
     assert_eq!(
-        flags_of(&page),
+        flags_of(&mut page),
         Some(RAY_HIT_BOX),
         "without the flag the box answers"
     );
     commit(&mut page, mesh_flags::HAS_CPU_COPY);
     assert_ne!(
-        flags_of(&page),
+        flags_of(&mut page),
         Some(RAY_HIT_BOX),
         "with the flag the triangles answer (or miss)"
     );

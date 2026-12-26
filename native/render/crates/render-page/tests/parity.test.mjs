@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const repo = new URL("../../../../../", import.meta.url);
 const wasmDir = new URL("src/engine/render/core/wasm/", repo);
-const { ABI_VERSION, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, FRAME_SETTINGS, MESH, MESH_FLAGS, MESH_INDEX_FORMAT_U32, MESH_VERTEX_LAYOUT_POSITION, SUBMESH, VIEW, VIEW_REQUEST, VIEW_KIND_CAMERA, WIRE_HEADER, makeViews } = await import(new URL("../abi.generated.ts", wasmDir).href);
+const { ABI_VERSION, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, FRAME_FLAGS, FRAME_SETTINGS, LIGHT, MATERIAL, MESH, MESH_FLAGS, MESH_INDEX_FORMAT_U32, MESH_VERTEX_LAYOUT_POSITION, SUBMESH, VIEW, VIEW_REQUEST, VIEW_KIND_CAMERA, WIRE_HEADER, makeViews } = await import(new URL("../abi.generated.ts", wasmDir).href);
 
 const glue = await import(new URL("myco_render.js", wasmDir).href);
 const core = glue.initSync({ module: readFileSync(fileURLToPath(new URL("myco_render.wasm", wasmDir))) });
@@ -257,6 +257,148 @@ test("the page plans the core's views and answers B10's seeded cases with the co
     page.page_dispose();
   }
   // the cases were not empty: B10's file has 208 hits over the four seeds
-  assert.ok(hits > 100 && inside > 0 && selected > 0, `${compared} answers, ${hits} ray hits, ${inside} down hits, ${selected} selected`);
+  assert.ok(hits > 100 && inside > 0 && selected > 0, `${compared} answers, ${hits} ray hits, ${inside} down hits, ${selected} drawables box-selected`);
   console.log(`[parity] ${compared} answers compared: ${hits} ray hits, ${inside} down-ray hits, ${selected} drawables box-selected`);
+});
+
+// Task W2: the page module is the worker build's staging store and packet writer. Driven through the same calls as
+// the core (each hands out its own handles, `table_alloc_batch` and `table_try_alloc`; the rows written through
+// views, their dirty bits and the logs as a host's writer writes them; `table_free`, `frame_open`, `scene_reserve`;
+// `packet_pack` into the frame arena in place of `plan`), every frame's packet must be the core's, byte for byte.
+// Frames: rows made in four row tables, moves and flag changes, a free and the reuse of its row after the cooling of
+// R41, a table grown past its capacity, a log that overflows, a full resync, and the view rows TypeScript rewrites.
+
+/** A writer of one module: writes a row's column values, sets its dirty bit and logs it as `MeshWriter` does. */
+function writer(h) {
+  return {
+    /** Column `name` of row `handle` of table `desc` set to `values`, with dirty group `group`. */
+    write(desc, handle, name, values, group) {
+      const t = h.table(desc);
+      const row = handle & ((1 << INDEX_BITS) - 1);
+      const column = t[name];
+      const lanes = column.length / h.x.table_capacity(desc.id);
+      column.set(values, row * lanes);
+      const was = t.dirty[row];
+      t.dirty[row] = was | group;
+      if (was === 0) {
+        const at = h.x.log_ptr(desc.id);
+        const log = new Uint32Array(h.x.memory.buffer, at, 2);
+        const count = log[0];
+        if (count < logRows) new Uint32Array(h.x.memory.buffer, at + 4 + 4 * count, 1)[0] = row;
+        new Uint32Array(h.x.memory.buffer, at, 1)[0] = count + 1;
+      }
+    },
+  };
+}
+
+let logRows = 0;
+
+/** `frame_begin` with these capacities and settings; the status. */
+function begin(h, frame, rows, { flags = 0, viewCount = 0 } = {}) {
+  const capacities = h.args();
+  const settings = capacities + Math.ceil(CAPACITIES.stride / 8) * 8;
+  writeHeader(h, CAPACITIES, capacities);
+  writeHeader(h, FRAME_SETTINGS, settings);
+  for (const [name, n] of Object.entries(rows)) h.view().setUint32(capacities + CAPACITIES.fields[name].offset, n, true);
+  h.view().setUint32(settings + FRAME_SETTINGS.fields.frame.offset, frame, true);
+  h.view().setUint32(settings + FRAME_SETTINGS.fields.flags.offset, flags, true);
+  h.view().setUint16(settings + FRAME_SETTINGS.fields.viewCount.offset, viewCount, true);
+  return h.x.frame_begin(capacities, settings);
+}
+
+/** The frame's packet, packed into the frame arena: its bytes. */
+function pack(h, room) {
+  const at = h.x.arena_ptr();
+  const n = h.x.packet_pack(at, room);
+  return h.bytes(at, n);
+}
+
+/** `n` handles of table `id` from module `h`'s supply. */
+function alloc(h, id, n) {
+  const at = h.args() + 2048;
+  const got = h.x.table_alloc_batch(id, n, at);
+  return [...new Uint32Array(h.x.memory.buffer, at, got)];
+}
+
+test("the page packs the core's packet, frame after frame", () => {
+  const C = host(core), P = host(page);
+  assert.equal(core.core_init(0, 0), Status.Ok);
+  assert.equal(page.core_init(0, 0), Status.Ok, "core_init makes the page");
+  const both = (run) => {
+    const c = run(C), p = run(P);
+    assert.deepEqual(p, c);
+    return c;
+  };
+  const room = 1 << 16;
+  logRows = 16;
+  let rows = { drawables: 33, meshes: 9, submeshes: 9, materials: 9, lights: 5, views: 2, passes: 2, visSlots: 1, arenaBytes: room, logRows };
+  const packets = [];
+  const frame = (n, write, options) => {
+    for (const h of [C, P]) h.x.frame_open();
+    const status = both((h) => begin(h, n, rows, options));
+    assert.equal(status, Status.Ok, `frame ${n} begins`);
+    for (const h of [C, P]) write(h, writer(h));
+    const c = pack(C, room), p = pack(P, room);
+    assert.ok(c.length > 0, `frame ${n}: a packet`);
+    assert.deepEqual(p, c, `frame ${n}: the page's packet is the core's`);
+    packets.push(c.length);
+  };
+
+  // frame 1: rows of four tables, written for the first time
+  const handles = both((h) => ({ d: alloc(h, DRAWABLE.id, 12), m: alloc(h, MESH.id, 3), s: alloc(h, SUBMESH.id, 3), mat: alloc(h, MATERIAL.id, 2) }));
+  frame(1, (h, w) => {
+    handles.m.forEach((m, k) => {
+      w.write(MESH, m, "localBounds", [-k, -1, -1, k + 1, 1, 1], MESH.groups.ALL);
+      w.write(MESH, m, "flags", [MESH_FLAGS.LIVE], MESH.groups.ALL);
+    });
+    handles.d.forEach((d, k) => {
+      w.write(DRAWABLE, d, "world", Array.from({ length: 16 }, (_, i) => (i % 5 === 0 ? 1 : 0) + (i === 12 ? k : 0)), DRAWABLE.groups.TRANSFORM);
+      w.write(DRAWABLE, d, "flags", [DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.VISIBLE], DRAWABLE.groups.FLAGS);
+      w.write(DRAWABLE, d, "mesh", [handles.m[k % 3]], DRAWABLE.groups.MESH);
+    });
+    handles.mat.forEach((m, k) => w.write(MATERIAL, m, "alphaCutoff", [0.25 * (k + 1)], MATERIAL.groups.ALL));
+    // the view row TypeScript rewrites each frame (none this frame: viewCount 0)
+  });
+
+  // frame 2: three moves, two flag changes, a free, one view row
+  frame(
+    2,
+    (h, w) => {
+      for (const k of [1, 4, 7]) w.write(DRAWABLE, handles.d[k], "world", Array.from({ length: 16 }, (_, i) => i + k), DRAWABLE.groups.TRANSFORM);
+      for (const k of [2, 4]) w.write(DRAWABLE, handles.d[k], "flags", [DRAWABLE_FLAGS.LIVE], DRAWABLE.groups.FLAGS);
+      h.x.table_free(DRAWABLE.id, handles.d[9]);
+      h.table(VIEW).viewProjection.set(Array.from({ length: 16 }, (_, i) => i * 0.5), 0);
+    },
+    { viewCount: 1 },
+  );
+
+  // frames 3 and 4: the freed row cools (R41), then a light table asked for on demand and new drawables
+  frame(3, () => {});
+  rows = { ...rows, lights: 5 };
+  const more = both((h) => ({ d: alloc(h, DRAWABLE.id, 4), l: alloc(h, LIGHT.id, 2) }));
+  frame(4, (h, w) => {
+    more.d.forEach((d, k) => w.write(DRAWABLE, d, "world", Array.from({ length: 16 }, () => k + 0.5), DRAWABLE.groups.TRANSFORM));
+    more.l.forEach((l, k) => w.write(LIGHT, l, "intensity", [k + 2], LIGHT.groups.ALL));
+  });
+
+  // frame 5: the drawable table grown past its capacity between frames (`scene_reserve`), then more rows than the log
+  // holds: the table travels whole
+  both((h) => h.x.scene_reserve(DRAWABLE.id, 80));
+  rows = { ...rows, drawables: 80 };
+  const many = both((h) => alloc(h, DRAWABLE.id, 40));
+  frame(5, (h, w) => many.forEach((d, k) => w.write(DRAWABLE, d, "world", Array.from({ length: 16 }, () => k), DRAWABLE.groups.TRANSFORM)));
+
+  // frame 6: a full resync
+  frame(6, () => {}, { flags: FRAME_FLAGS.FULL_RESYNC });
+
+  // the two modules counted the same
+  const diag = (h) => {
+    const at = h.args();
+    h.x.diagnostics(at, 256);
+    return h.bytes(at, 64);
+  };
+  assert.deepEqual(diag(P).slice(0, 12), diag(C).slice(0, 12), "stale writes, refused creates, log overflows");
+  core.core_dispose();
+  page.core_dispose();
+  console.log(`[parity] six frames' packets equal: ${packets.join(", ")} bytes`);
 });
