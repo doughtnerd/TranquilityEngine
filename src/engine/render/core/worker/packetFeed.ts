@@ -1,8 +1,9 @@
 /**
- * @internal The page's end of a frame for the core frame in a worker (ADR 0834 decision 7; task W1): a feed of the
- * page core's host (`feeds.ts`), whose frames end with the worker's packet in place of `plan`
- * (`CoreHostOptions.packets`; `render_core::scene::packet`, `protocol.ts` says what travels), and the copy of that
- * packet out of the core's memory into a buffer the surface transfers to the worker.
+ * @internal The page's end of a frame for the core frame in a worker (ADR 0834 decision 7; tasks W1 and W2): a feed of
+ * the page's host over the page-side module (`feeds.ts`; `CoreMemory`'s build `"page"`), whose frames end with the
+ * worker's packet in place of `plan` (`CoreHostOptions.packets`; `render_core::scene::packet`, which the page module
+ * compiles from the core's own source; `protocol.ts` says what travels), and the copy of that packet out of the
+ * module's memory into a buffer the surface transfers to the worker.
  *
  * **Before `frame_begin`** ({@link PacketFeed.prepare}) it asks the frame arena, where the host packs, for the room a
  * packet needs, and asks for a full resync (`FrameInputs.fullResync`) when the worker must be brought whole to the
@@ -15,8 +16,11 @@
  * **Room:** the arena is asked for {@link FIRST_ROOM} bytes, doubled after a packet that did not fit (up to
  * {@link MOST_ROOM}); the host keeps the largest capacity a frame asked for.
  *
- * A frame allocates two typed-array views (the buffer handed back arrives as a new object; the packet's bytes) and no
- * buffer once the surface's pool holds them (it hands them back after the worker has taken them).
+ * **A steady frame allocates nothing here** (the same rows written each frame: the same length at the same place in
+ * the arena, into buffers the pool holds): the view of the packet's bytes is kept until the memory, the arena or the
+ * length moves, and a view of each buffer while the buffer lives. A buffer the worker handed back through a real
+ * transfer arrives as a new object, so with a worker each frame makes that one view of it; no frame makes a buffer
+ * once the surface's pool holds them.
  */
 import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../CoreHost";
@@ -53,8 +57,11 @@ export class PacketFeed implements CoreFeed {
   /** The next frame is a full resync. */
   private resync = true;
   private readonly packet: Packet = { buffer: new ArrayBuffer(0), length: 0 };
-  /** The core's memory as bytes: made again only when the memory grew. */
+  /** The last packet's bytes in the module's memory, at {@link heapAt}: made again when the memory, the arena or the length moved. */
   private heap: Uint8Array | null = null;
+  private heapAt = 0;
+  /** A view of each buffer the sink gave, while the buffer lives. */
+  private readonly views = new WeakMap<ArrayBuffer, Uint8Array>();
 
   constructor(private readonly sink: PacketSink) {}
 
@@ -96,11 +103,18 @@ export class PacketFeed implements CoreFeed {
     const memory = host.memory;
     const at = memory.call.arena_ptr() >>> 0;
     const heap = memory.memory.buffer;
-    if (this.heap?.buffer !== heap) this.heap = new Uint8Array(heap);
+    // The packet's bytes in the module's memory: the view is made again only when the memory, the arena or the
+    // packet's length moved (a steady frame packs the same length at the same place).
+    if (this.heap?.buffer !== heap || this.heapAt !== at || this.heap.length !== length) {
+      this.heap = new Uint8Array(heap, at, length);
+      this.heapAt = at;
+    }
     const buffer = this.sink.buffer(length);
-    // A view of the buffer the worker handed back (each arrives as a new object), and one of the packet's bytes.
-    const bytes = new Uint8Array(buffer, 0, length);
-    bytes.set(this.heap.subarray(at, at + length));
+    // A view of the whole buffer, kept while the buffer is: one the worker handed back arrives as a new object (a
+    // transfer), which is the one view a frame makes then.
+    let bytes = this.views.get(buffer);
+    if (!bytes) this.views.set(buffer, (bytes = new Uint8Array(buffer)));
+    bytes.set(this.heap);
     // The page core writes no frames-in-flight byte (the page build reads none): the packet's copy carries the bound.
     if (length > MOST_IN_FLIGHT_AT) bytes[MOST_IN_FLIGHT_AT] = this.sink.mostInFlight;
     this.packet.buffer = buffer;
