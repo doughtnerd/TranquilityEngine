@@ -47,7 +47,7 @@ use crate::{
     batch, casters, cull, gpu, graph, lights, lod, occlusion, passes, pipeline, results, scene,
 };
 use crate::{frame_flags, skin, Capacities, Core, FrameSettings, PlanSummary, Status};
-use render_abi::tables::{light_flags, lod_group_flags, tier_flags, view_flags};
+use render_abi::tables::{caster_flags, light_flags, lod_group_flags, tier_flags, view_flags};
 use render_abi::{drawable_flags, Drawable, Light, LodGroup, View, ViewParams, WireRecord};
 
 /// The frame flags that switch a stage on (layout revision 7), each read by [`frame_begin`] on its edge.
@@ -259,6 +259,11 @@ pub struct FrameContext {
     /// The group call's masks block (layout revision 7, `seam_masks_ptr`): `leave` then `done`, each
     /// [`SeamMasks::words`] `u32`. Grown and zeroed by [`frame_begin`].
     pub masks: SeamMasks,
+    /// The core frame's shadow plan (task F8, `render_plan::shadows`): its caches and its caster feed, run by [`plan`]
+    /// on a frame with `frame_flags::CORE_FRAME`.
+    pub shadow_plan: render_plan::shadows::ShadowPlanner,
+    /// The device [`execute_frame`] last drew on (`Device::epoch`): the shadow plan lets its caches go on a new one.
+    pub device_epoch: u32,
     clock: Clock,
     /// The last `frame_begin` returned a status other than `Ok`.
     refused: bool,
@@ -306,6 +311,8 @@ impl FrameContext {
             pipeline: pipeline::PipelineOut::default(),
             passes: passes::PassesOut::default(),
             masks: SeamMasks::default(),
+            shadow_plan: render_plan::shadows::ShadowPlanner::default(),
+            device_epoch: 0,
             clock,
             refused: false,
             planned: false,
@@ -478,6 +485,9 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
         status = graph::reserve(graph, capacities);
     }
     if status.is_ok() {
+        status = frame.shadow_plan.reserve(capacities);
+    }
+    if status.is_ok() {
         // R42: only now is a row touched, and only if `frame_open` did not open the window since the last plan (R55)
         scene::accept(scene);
     }
@@ -571,6 +581,10 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
     occlusion::run(occlusion, frame);
     frame.stage_end(Stage::Occlusion, started);
 
+    // A core frame's shadow rows (task F8) before batching, which lists the casters' row they add.
+    if settings.flags & frame_flags::CORE_FRAME != 0 {
+        plan_shadows(frame);
+    }
     batch::run(batch, frame);
 
     let started = frame.now_micros();
@@ -581,6 +595,9 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
         feed_local_casters(casters, frame);
     }
     casters::run(casters, frame);
+    if settings.flags & frame_flags::CORE_FRAME != 0 {
+        feed_shadow_plan(frame);
+    }
 
     let started = frame.now_micros();
     skin::run(skin, frame);
@@ -597,6 +614,83 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
     frame.planned = true;
     frame.publish_summary();
     &frame.summary
+}
+
+// --- The core frame's shadow plan (task F8) --------------------------------------------------------------------
+
+/// Runs `render_plan::shadows` on a core frame: the cascade view rows from row 0 and the casters' and shadow pass rows
+/// after the host's, then the settings' and the summary's counts of both, so batching, the casters stage and the
+/// passes read the plan's rows as they read the host's. The casters' box (Babylon's casters' bounding info, which
+/// tightens each cascade's depth range) is the union of the casting drawables' `world_bounds`, which culling wrote.
+fn plan_shadows(frame: &mut FrameContext) {
+    let views_written = view_rows(frame) as u32;
+    let scene = &frame.scene;
+    let drawables = scene.drawables();
+    let cast = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW;
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    // SAFETY: read only; no other slice of these columns is alive while this runs.
+    let (flags, bounds) = unsafe {
+        (
+            drawables.column(Drawable::flags),
+            drawables.column(Drawable::world_bounds),
+        )
+    };
+    for (f, b) in flags.iter().zip(bounds) {
+        if f & (cast | drawable_flags::BOUNDS_PENDING) == cast {
+            for a in 0..3 {
+                lo[a] = lo[a].min(b[a] as f64);
+                hi[a] = hi[a].max(b[4 + a] as f64);
+            }
+        }
+    }
+    let casters = (lo[0] <= hi[0]).then_some((lo, hi));
+    let input = render_plan::shadows::ShadowIn {
+        settings: &frame.settings,
+        lights: &scene.lights(),
+        views: &scene.views(),
+        view_rows: views_written,
+        pass_first: u32::from(frame.settings.pass_count),
+        casters,
+        epoch: frame.device_epoch,
+    };
+    let out = render_plan::shadows::plan_shadows(
+        &mut frame.shadow_plan,
+        &input,
+        &scene.passes(),
+        &scene.cascade_views(),
+    );
+    let passes = (u32::from(frame.settings.pass_count) + out.passes).min(u32::from(u16::MAX));
+    let cascades = out.cascades.min(u32::from(u16::MAX));
+    frame.settings.pass_count = passes as u16;
+    frame.settings.cascade_count = cascades as u16;
+    frame.summary.pass_count = passes;
+    frame.summary.cascade_count = cascades;
+}
+
+/// After the casters stage: its rows feed the next frame's shadow plan, the still casters that moved or came (`moved`
+/// without `moving`) as changed boxes, the moving ones as movers. One frame late: the shadow rows are written before
+/// the casters stage classifies this frame's casters.
+fn feed_shadow_plan(frame: &mut FrameContext) {
+    let rows = frame.casters.casters;
+    let feed = frame.shadow_plan.feed();
+    feed.clear();
+    let Some(list) = frame.scene.casters(rows) else {
+        return;
+    };
+    // SAFETY: read only; the casters stage wrote these rows this frame and holds no slice of them now.
+    let (flags, bounds) = unsafe {
+        (
+            list.column(render_abi::Caster::flags),
+            list.column(render_abi::Caster::bounds),
+        )
+    };
+    for (f, b) in flags.iter().zip(bounds) {
+        if f & caster_flags::MOVING != 0 {
+            feed.mover(*b);
+        } else if f & caster_flags::MOVED != 0 {
+            feed.changed(*b);
+        }
+    }
 }
 
 // --- The adapter: the layout's inputs, handed to the stages' input functions (layout revision 7) -----------------
@@ -833,6 +927,8 @@ pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
 pub fn execute_frame<D: Device>(core: &mut Core, device: &mut D, surface: u32) -> Status {
     device.poll();
     pass_times(core, device);
+    // the shadow plan's caches hold nothing of a new device's maps (read by the next plan)
+    core.frame.device_epoch = device.epoch();
     if !core.frame.planned {
         return Status::NotReady;
     }

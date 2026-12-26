@@ -1,0 +1,968 @@
+//! The core frame's shadow plan (task F8 of milestone CM2; layout revision 10, `layouts.md` section 11, ruling R79):
+//! on a frame with `frame_flags::CORE_FRAME`, [`plan_shadows`] writes every cascade view row (table 9) from row 0 and
+//! appends the casters' pass row and the shadow pass rows (table 8) after the host's, by the contract
+//! `render-core/src/passes/shadows.rs` heads with. Babylon's path is the reference for every value:
+//!
+//! - a cascaded light's cascades are `CascadedShadowGenerator`'s as the engine configures it (`babylon/shadowPasses.ts`:
+//!   stabilised, `lambda` from `FrameSettings.cascade_lambda`, `shadowMaxZ` the tier's `shadow_distance`, the depth clamp
+//!   on unless the light's filter is PCSS, WebGPU's half-Z depth), with the cascade cache's guard ([`views`]); the row's
+//!   other values are the hybrid writer's (`babylon/coreCascades.ts`' `writeRows`: the near plane opened, the camera's
+//!   position and the small-caster threshold, the normal bias grown by the cascade's texel, `light_dir`);
+//! - a spot light's view and a point light's six faces are `ShadowGenerator.getTransformMatrix`'s, near 0.05 m and far
+//!   the light's range (`babylon/lighting.ts`' `LOCAL_SHADOW_NEAR`);
+//! - what each layer draws, saves and restores is the cascade cache's decision ([`cache`]).
+//!
+//! **Order.** Cascade view rows: the cascaded lights (`light_flags::CASCADED`, at most `FrameSettings.cascaded_lights`),
+//! the main light first, the rest in light row order, a light's cascades nearest first; then the local lights in light
+//! row order (a spot light one row, a point light six). Pass rows from `ShadowIn::pass_first`: the casters' row (kind
+//! 1), then a light at a time, in cascade view row order, each of its layers' rows in [`cache::Draw`]'s order.
+//!
+//! **Budgets.** A light whose rows do not all fit in the cascade view table or the pass table is left out whole and
+//! counted ([`ShadowOut::left_out`]); nothing is written past a table.
+//!
+//! **Memory.** [`ShadowPlanner::reserve`] grows the kept state and the caster feed; [`plan_shadows`] allocates nothing.
+
+extern crate alloc;
+
+use alloc::vec::Vec;
+
+use render_abi::tables::{
+    cascade_flags, frame_flags, light_flags, light_kind, pass_kind, pass_which, shadow_filter,
+    shadow_quality, shadow_target, tier_flags, view_flags, CascadeView, Light, Pass, View,
+    CASCADED_LIGHTS_MOST, CASCADES_MOST,
+};
+use render_abi::{Capacities, FrameSettings, Status};
+
+mod babylon;
+mod cache;
+mod pow;
+mod views;
+
+use babylon::{frustum_planes, Mat};
+use cache::{decide, CachedCascade, Draw, FaceCache, Wanted};
+use views::{
+    cascade, cascade_planes, light_direction, point_face, shadow_max_z, splits, spot_view,
+    CascadeIn, Followed, LocalView, Split,
+};
+
+/// `lighting.ts`' `LOCAL_SHADOW_NEAR`: a local light's shadow camera starts this far from it, in metres.
+pub const LOCAL_SHADOW_NEAR: f64 = 0.05;
+/// A directional light's map is at least this wide (`DIRECTIONAL_MIN_MAP`).
+pub const DIRECTIONAL_MIN_MAP: u32 = 1024;
+/// A spot or point light's map is at least this wide (`localShadowMapSize`).
+pub const LOCAL_MIN_MAP: u32 = 256;
+/// The engine's `lambda` (`shadowPasses.ts`), for a `cascade_lambda` that says nothing.
+pub const DEFAULT_LAMBDA: f64 = 0.8;
+
+const SLOTS: usize = CASCADED_LIGHTS_MOST as usize;
+const CASCADES: usize = CASCADES_MOST as usize;
+/// Layer masks of a pass that draws every layer.
+const EVERY_LAYER: u16 = 0xFFFF;
+
+/// The casters' changes the cache reads, fed by the caller once a frame ([`ShadowPlanner::feed`]): the boxes of still
+/// casters that changed (came, moved, settled) and of the casters that move, world-space `min xyz, max xyz`.
+#[derive(Debug, Default)]
+pub struct CasterFeed {
+    changed: Vec<[f32; 6]>,
+    movers: Vec<[f32; 6]>,
+    /// More than the reserve held: every layer is drawn again (nothing is known about the boxes left out).
+    overflow: bool,
+}
+
+impl CasterFeed {
+    /// Empties the feed for the next frame's boxes.
+    pub fn clear(&mut self) {
+        self.changed.clear();
+        self.movers.clear();
+        self.overflow = false;
+    }
+
+    /// A still caster whose box changed.
+    pub fn changed(&mut self, b: [f32; 6]) {
+        if self.changed.len() < self.changed.capacity() {
+            self.changed.push(b);
+        } else {
+            self.overflow = true;
+        }
+    }
+
+    /// A moving caster's box.
+    pub fn mover(&mut self, b: [f32; 6]) {
+        if self.movers.len() < self.movers.capacity() {
+            self.movers.push(b);
+        } else {
+            self.overflow = true;
+        }
+    }
+}
+
+/// A cascaded light's kept state, by its slot.
+#[derive(Clone, Copy, Debug)]
+struct Sun {
+    /// The light's row in the light table; `u32::MAX`: the slot is free.
+    light: u32,
+    /// What redraws the light's cascades when it changes (`cascadeCache.ts`' settings: bias, normal bias, kernel,
+    /// threshold), hashed.
+    settings: u32,
+    caches: [CachedCascade; CASCADES],
+    /// The cascades as drawn, which a kept cascade's row keeps.
+    drawn: [Option<views::Cascade>; CASCADES],
+}
+
+impl Default for Sun {
+    fn default() -> Self {
+        Sun {
+            light: u32::MAX,
+            settings: 0,
+            caches: [CachedCascade::new(0, 0, 1); CASCADES],
+            drawn: [None; CASCADES],
+        }
+    }
+}
+
+/// A local light's kept state, by its light row.
+#[derive(Clone, Copy, Debug, Default)]
+struct Local {
+    /// What redraws all its faces when it changes: kind, position, direction, range, angle, size, biases, hashed; 0
+    /// for a row that had no map.
+    key: u32,
+    faces: [FaceCache; 6],
+}
+
+/// What the shadow plan keeps from frame to frame: the cascades' and faces' caches and the caster feed.
+#[derive(Debug, Default)]
+pub struct ShadowPlanner {
+    /// The frame's signature the caches are valid for (device epoch, tier values, the shadowed lights): any change
+    /// lets everything go.
+    signature: Option<u32>,
+    suns: [Sun; SLOTS],
+    locals: Vec<Local>,
+    feed: CasterFeed,
+}
+
+impl ShadowPlanner {
+    /// Grows the kept state for `capacities` (a light row each, the feed a caster row each). The only place the plan
+    /// allocates; [`Status::MemoryRefused`] when the memory is refused (what was kept stays).
+    pub fn reserve(&mut self, capacities: &Capacities) -> Status {
+        let lights = capacities.lights as usize;
+        if self.locals.len() < lights {
+            if self
+                .locals
+                .try_reserve_exact(lights - self.locals.len())
+                .is_err()
+            {
+                return Status::MemoryRefused;
+            }
+            self.locals.resize(lights, Local::default());
+        }
+        let boxes = capacities.casters as usize;
+        for list in [&mut self.feed.changed, &mut self.feed.movers] {
+            if list.capacity() < boxes && list.try_reserve_exact(boxes - list.len()).is_err() {
+                return Status::MemoryRefused;
+            }
+        }
+        Status::Ok
+    }
+
+    /// The caster feed the next [`plan_shadows`] reads.
+    pub fn feed(&mut self) -> &mut CasterFeed {
+        &mut self.feed
+    }
+}
+
+/// What [`plan_shadows`] reads.
+#[derive(Clone, Copy, Debug)]
+pub struct ShadowIn<'a> {
+    pub settings: &'a FrameSettings,
+    /// The light table (14), every row reserved.
+    pub lights: &'a Light,
+    /// The view table (7) and its rows written this frame (`FrameSettings.view_count`).
+    pub views: &'a View,
+    pub view_rows: u32,
+    /// The first pass row after the host's (`FrameSettings.pass_count`).
+    pub pass_first: u32,
+    /// The casters' box in the world, origin-relative (`min`, `max`); `None` when nothing casts.
+    pub casters: Option<([f64; 3], [f64; 3])>,
+    /// The device the maps live on (a new one holds none of them).
+    pub epoch: u32,
+}
+
+/// What [`plan_shadows`] wrote.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShadowOut {
+    /// Cascade view rows `0..cascades`.
+    pub cascades: u32,
+    /// Pass rows `pass_first..pass_first + passes`.
+    pub passes: u32,
+    /// Shadowed lights left out because their rows did not fit.
+    pub left_out: u32,
+}
+
+/// FNV-1a over UTF-16 code units, as `core/hash.ts`' `fnv1aUtf16` (the adapter's pass keys), fed piece by piece.
+struct Key(u32);
+
+impl Key {
+    fn new() -> Self {
+        Key(0x811c_9dc5)
+    }
+    fn text(mut self, s: &str) -> Self {
+        for c in s.encode_utf16() {
+            self.0 = (self.0 ^ c as u32).wrapping_mul(0x0100_0193);
+        }
+        self
+    }
+    fn number(mut self, n: u32) -> Self {
+        let mut digits = [0u8; 10];
+        let mut k = 0;
+        let mut v = n;
+        loop {
+            digits[k] = b'0' + (v % 10) as u8;
+            k += 1;
+            v /= 10;
+            if v == 0 {
+                break;
+            }
+        }
+        while k > 0 {
+            k -= 1;
+            self.0 = (self.0 ^ digits[k] as u32).wrapping_mul(0x0100_0193);
+        }
+        self
+    }
+    fn word(mut self, w: u32) -> Self {
+        self.0 = (self.0 ^ w).wrapping_mul(0x0100_0193);
+        self
+    }
+}
+
+/// A light's map size before the rules for its kind: its own `shadow_size_log2`, or the tier's.
+fn base_size(own_log2: u8, tier_log2: u8) -> u32 {
+    let log2 = if own_log2 != 0 { own_log2 } else { tier_log2 };
+    1u32 << log2.min(15)
+}
+
+/// The map size of a light of `kind` (`lighting.ts`' `localShadowMapSize`, ADR 0719's directional minimum).
+fn map_size(kind: u8, base: u32) -> u32 {
+    match kind {
+        light_kind::DIRECTIONAL => base.max(DIRECTIONAL_MIN_MAP),
+        light_kind::SPOT => (base / 2).max(LOCAL_MIN_MAP),
+        _ => (base / 4).max(LOCAL_MIN_MAP),
+    }
+    .min(1 << 15)
+}
+
+/// `shadowKernel(softness)`'s normal-bias texels (`NORMAL_BIAS_TEXELS`): low 1, medium 1.5, high 2.
+fn kernel_texels(softness: f32, pcss: bool) -> f64 {
+    if pcss {
+        return 1.5;
+    }
+    if softness < 0.15 {
+        1.0
+    } else if softness <= 0.6 {
+        1.5
+    } else {
+        2.0
+    }
+}
+
+/// `cascadeNormalBias(normalBias, projectionScaleX, mapSize, kernel)`.
+fn cascade_normal_bias(normal_bias: f64, scale_x: f64, size: f64, texels: f64) -> f64 {
+    let scale = scale_x.abs();
+    if !(scale > 0.0) || !(size > 0.0) {
+        return normal_bias;
+    }
+    normal_bias + (texels * 2.0) / (scale * size)
+}
+
+/// A value of `FrameSettings` that is finite, above 0 and at most 1, else `default`. The `f32` is read as the
+/// shortest decimal that rounds to it, the number the host wrote (`0.8`, not `0.800000011920929`): Babylon's
+/// generator is given that number as a JavaScript `f64`.
+fn share_or(v: f32, default: f64) -> f64 {
+    if v.is_finite() && v > 0.0 && v <= 1.0 {
+        decimal(v)
+    } else {
+        default
+    }
+}
+
+/// `v` as the `f64` of its shortest round-trip decimal (`core::fmt`'s `Display` of an `f32`, parsed back as `f64`).
+fn decimal(v: f32) -> f64 {
+    use core::fmt::Write;
+    struct Text {
+        bytes: [u8; 64],
+        len: usize,
+    }
+    impl Write for Text {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let end = self.len + s.len();
+            if end > self.bytes.len() {
+                return Err(core::fmt::Error);
+            }
+            self.bytes[self.len..end].copy_from_slice(s.as_bytes());
+            self.len = end;
+            Ok(())
+        }
+    }
+    let mut text = Text {
+        bytes: [0; 64],
+        len: 0,
+    };
+    if write!(text, "{v}").is_err() {
+        return v as f64;
+    }
+    core::str::from_utf8(&text.bytes[..text.len])
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(v as f64)
+}
+
+/// A box against inward planes: false when it is wholly behind one.
+fn box_in_planes(b: &[f32; 6], planes: &[[f64; 4]; 6]) -> bool {
+    planes.iter().all(|p| {
+        let x = if p[0] >= 0.0 { b[3] } else { b[0] } as f64;
+        let y = if p[1] >= 0.0 { b[4] } else { b[1] } as f64;
+        let z = if p[2] >= 0.0 { b[5] } else { b[2] } as f64;
+        p[0] * x + p[1] * y + p[2] * z + p[3] >= 0.0
+    })
+}
+
+/// The pass rows' writer: the columns of table 8 and the next row.
+struct Passes<'a> {
+    kind: &'a mut [u8],
+    which: &'a mut [u8],
+    flags: &'a mut [u16],
+    view: &'a mut [u16],
+    lo: &'a mut [u16],
+    hi: &'a mut [u16],
+    key: &'a mut [u32],
+    target_slot: &'a mut [u16],
+    target_layer: &'a mut [u16],
+    source_slot: &'a mut [u16],
+    source_layer: &'a mut [u16],
+    load: &'a mut [u8],
+    group: &'a mut [u8],
+    graph_target: &'a mut [u8],
+    next: usize,
+}
+
+/// One pass row's values.
+#[derive(Clone, Copy)]
+struct Row {
+    kind: u8,
+    which: u8,
+    view: u16,
+    target: u8,
+    layer: u16,
+    source: u16,
+    load: bool,
+    key: u32,
+}
+
+impl Passes<'_> {
+    fn room(&self) -> usize {
+        self.kind.len().saturating_sub(self.next)
+    }
+
+    fn push(&mut self, r: Row) {
+        let i = self.next;
+        self.kind[i] = r.kind;
+        self.which[i] = r.which;
+        self.flags[i] = 0;
+        self.view[i] = r.view;
+        self.lo[i] = EVERY_LAYER;
+        self.hi[i] = EVERY_LAYER;
+        self.key[i] = r.key;
+        self.target_slot[i] = 0;
+        self.target_layer[i] = r.layer;
+        self.source_slot[i] = 0;
+        self.source_layer[i] = r.source;
+        self.load[i] = r.load as u8;
+        self.group[i] = 0;
+        self.graph_target[i] = r.target;
+        self.next += 1;
+    }
+
+    /// A layer's rows for `draw`: `draw_kind` draws (2, 3 or 4), saves and restores into `target`'s cache.
+    fn layer(&mut self, draw: &Draw, draw_kind: u8, target: u8, layer: u16, view: u16) {
+        let name = match draw_kind {
+            pass_kind::CASCADE => "cascade:",
+            pass_kind::LOCAL_SPOT => "spot:",
+            _ => "point:",
+        };
+        let drawn = |which: u8, load: bool| Row {
+            kind: draw_kind,
+            which,
+            view,
+            target,
+            layer,
+            source: 0,
+            load,
+            key: Key::new()
+                .text(name)
+                .number(layer as u32)
+                .text(":")
+                .number(which as u32)
+                .0,
+        };
+        let copy = |kind: u8| Row {
+            kind,
+            which: pass_which::ALL,
+            view,
+            target,
+            layer,
+            source: layer,
+            load: false,
+            key: Key::new()
+                .text(if kind == pass_kind::CACHE_SAVE {
+                    "save:"
+                } else {
+                    "restore:"
+                })
+                .text(name)
+                .number(layer as u32)
+                .0,
+        };
+        if draw.all {
+            self.push(drawn(pass_which::ALL, false));
+        }
+        if draw.still {
+            self.push(drawn(pass_which::STILL, false));
+        }
+        if draw.save {
+            self.push(copy(pass_kind::CACHE_SAVE));
+        }
+        if draw.restore {
+            self.push(copy(pass_kind::CACHE_RESTORE));
+        }
+        if draw.moving {
+            self.push(drawn(pass_which::MOVING, true));
+        }
+    }
+}
+
+/// The cascade view rows' writer.
+struct Views<'a> {
+    light: &'a mut [u32],
+    layer: &'a mut [u8],
+    plane_count: &'a mut [u8],
+    flags: &'a mut [u16],
+    map_size: &'a mut [u16],
+    texture_slot: &'a mut [u16],
+    view_projection: &'a mut [[f32; 16]],
+    planes: &'a mut [[f32; 64]],
+    caster_size: &'a mut [[f32; 4]],
+    depth_bias: &'a mut [f32],
+    normal_bias: &'a mut [f32],
+    min_z: &'a mut [f32],
+    max_z: &'a mut [f32],
+    light_dir: &'a mut [[f32; 4]],
+    light_pos: &'a mut [[f32; 4]],
+    split: &'a mut [[f32; 2]],
+    next: usize,
+}
+
+/// One cascade view row's values.
+struct ViewRow {
+    light: u32,
+    layer: u8,
+    flags: u16,
+    map_size: u16,
+    transform: Mat,
+    planes: [[f64; 4]; 6],
+    caster_size: [f32; 4],
+    depth_bias: f32,
+    normal_bias: f32,
+    min_z: f32,
+    max_z: f32,
+    light_dir: [f64; 3],
+    light_pos: [f32; 4],
+    split: [f32; 2],
+}
+
+impl Views<'_> {
+    fn room(&self) -> usize {
+        self.light.len().saturating_sub(self.next)
+    }
+
+    fn push(&mut self, r: &ViewRow) -> u16 {
+        let i = self.next;
+        self.light[i] = r.light;
+        self.layer[i] = r.layer;
+        self.plane_count[i] = 6;
+        self.flags[i] = r.flags;
+        self.map_size[i] = r.map_size;
+        self.texture_slot[i] = 0;
+        self.view_projection[i] = r.transform;
+        let mut planes = [0.0f32; 64];
+        for (k, p) in r.planes.iter().enumerate() {
+            for (a, v) in p.iter().enumerate() {
+                planes[k * 4 + a] = *v as f32;
+            }
+        }
+        self.planes[i] = planes;
+        self.caster_size[i] = r.caster_size;
+        self.depth_bias[i] = r.depth_bias;
+        self.normal_bias[i] = r.normal_bias;
+        self.min_z[i] = r.min_z;
+        self.max_z[i] = r.max_z;
+        self.light_dir[i] = [
+            r.light_dir[0] as f32,
+            r.light_dir[1] as f32,
+            r.light_dir[2] as f32,
+            0.0,
+        ];
+        self.light_pos[i] = r.light_pos;
+        self.split[i] = r.split;
+        self.next += 1;
+        i as u16
+    }
+}
+
+/// Writes the frame's cascade view rows and shadow pass rows (the module's notes) and returns what it wrote. Allocates
+/// nothing. Off a core frame it writes nothing.
+pub fn plan_shadows(
+    planner: &mut ShadowPlanner,
+    input: &ShadowIn<'_>,
+    passes: &Pass,
+    cascade_views: &CascadeView,
+) -> ShadowOut {
+    let s = input.settings;
+    if s.flags & frame_flags::CORE_FRAME == 0 {
+        return ShadowOut::default();
+    }
+    let pass_first = (input.pass_first as usize).min(passes.capacity() as usize);
+    // SAFETY: the columns are the tables', each slice the only one of its column while this runs, and the host does
+    // not write inside a call into the core.
+    let mut p = unsafe {
+        Passes {
+            kind: &mut passes.column_mut(Pass::kind)[pass_first..],
+            which: &mut passes.column_mut(Pass::which)[pass_first..],
+            flags: &mut passes.column_mut(Pass::flags)[pass_first..],
+            view: &mut passes.column_mut(Pass::view)[pass_first..],
+            lo: &mut passes.column_mut(Pass::layer_mask_lo)[pass_first..],
+            hi: &mut passes.column_mut(Pass::layer_mask_hi)[pass_first..],
+            key: &mut passes.column_mut(Pass::key_hash)[pass_first..],
+            target_slot: &mut passes.column_mut(Pass::target_slot)[pass_first..],
+            target_layer: &mut passes.column_mut(Pass::target_layer)[pass_first..],
+            source_slot: &mut passes.column_mut(Pass::source_slot)[pass_first..],
+            source_layer: &mut passes.column_mut(Pass::source_layer)[pass_first..],
+            load: &mut passes.column_mut(Pass::load_mask)[pass_first..],
+            group: &mut passes.column_mut(Pass::group)[pass_first..],
+            graph_target: &mut passes.column_mut(Pass::graph_target)[pass_first..],
+            next: 0,
+        }
+    };
+    // SAFETY: as above.
+    let mut v = unsafe {
+        Views {
+            light: cascade_views.column_mut(CascadeView::light),
+            layer: cascade_views.column_mut(CascadeView::layer),
+            plane_count: cascade_views.column_mut(CascadeView::plane_count),
+            flags: cascade_views.column_mut(CascadeView::flags),
+            map_size: cascade_views.column_mut(CascadeView::map_size),
+            texture_slot: cascade_views.column_mut(CascadeView::texture_slot),
+            view_projection: cascade_views.column_mut(CascadeView::view_projection),
+            planes: cascade_views.column_mut(CascadeView::planes),
+            caster_size: cascade_views.column_mut(CascadeView::caster_size),
+            depth_bias: cascade_views.column_mut(CascadeView::depth_bias),
+            normal_bias: cascade_views.column_mut(CascadeView::normal_bias),
+            min_z: cascade_views.column_mut(CascadeView::min_z),
+            max_z: cascade_views.column_mut(CascadeView::max_z),
+            light_dir: cascade_views.column_mut(CascadeView::light_dir),
+            light_pos: cascade_views.column_mut(CascadeView::light_pos),
+            split: cascade_views.column_mut(CascadeView::split),
+            next: 0,
+        }
+    };
+
+    // The views: the one the cascades follow (the first `MAIN`), and the one the casters' levels are of.
+    let view_rows = input.view_rows.min(input.views.capacity()) as usize;
+    // SAFETY: read only, the host writes nothing during the call.
+    let (vflags, vmatrix, vproj, vnear, vfar) = unsafe {
+        (
+            &input.views.column(View::flags)[..view_rows],
+            &input.views.column(View::view_matrix)[..view_rows],
+            &input.views.column(View::projection)[..view_rows],
+            &input.views.column(View::near)[..view_rows],
+            &input.views.column(View::far)[..view_rows],
+        )
+    };
+    let main = vflags.iter().position(|f| f & view_flags::MAIN != 0);
+    let casters_view = vflags
+        .iter()
+        .position(|f| f & view_flags::CASTERS != 0)
+        .or(main)
+        .unwrap_or(0);
+    let mut out = ShadowOut::default();
+    if p.room() > 0 {
+        p.push(Row {
+            kind: pass_kind::CASTERS,
+            which: pass_which::ALL,
+            view: casters_view as u16,
+            target: shadow_target::IMPORT,
+            layer: 0,
+            source: 0,
+            load: false,
+            key: Key::new().text("casters").0,
+        });
+    }
+    let followed = main.map(|m| {
+        Followed::of_row(
+            &vmatrix[m],
+            &vproj[m],
+            vnear[m],
+            vfar[m],
+            vflags[m] & view_flags::ORTHOGRAPHIC != 0,
+        )
+    });
+
+    if s.shadow_quality == shadow_quality::OFF || s.shadow_map_log2 == 0 {
+        planner.signature = None;
+        out.passes = p.next as u32;
+        return out;
+    }
+
+    // The shadowed lights: the cascaded ones by slot (main first), then the local ones in row order.
+    let lights = input.lights;
+    let rows = lights.capacity() as usize;
+    // SAFETY: read only.
+    let (lflags, lkind, lpos, ldir, langles, lfilter, lsize, lcount, lparams) = unsafe {
+        (
+            lights.column(Light::flags),
+            lights.column(Light::kind),
+            lights.column(Light::position_range),
+            lights.column(Light::direction),
+            lights.column(Light::spot_angles),
+            lights.column(Light::shadow_filter),
+            lights.column(Light::shadow_size_log2),
+            lights.column(Light::cascade_count),
+            lights.column(Light::shadow_params),
+        )
+    };
+    let casting = light_flags::LIVE | light_flags::ENABLED | light_flags::CASTS_SHADOWS;
+    let tier_cascades = (s.shadow_cascades as usize).clamp(1, CASCADES);
+    let most_suns = (s.cascaded_lights as usize).clamp(1, SLOTS);
+    let mut suns = [0u32; SLOTS];
+    let mut sun_count = 0;
+    if followed.is_some() {
+        let cascaded = |r: usize| {
+            lflags[r] & (casting | light_flags::CASCADED) == casting | light_flags::CASCADED
+                && lkind[r] == light_kind::DIRECTIONAL
+        };
+        let first_main = (0..rows).find(|&r| cascaded(r) && lflags[r] & light_flags::MAIN != 0);
+        if let Some(m) = first_main {
+            suns[0] = m as u32;
+            sun_count = 1;
+        }
+        for r in 0..rows {
+            if sun_count == most_suns {
+                break;
+            }
+            if cascaded(r) && Some(r) != first_main {
+                suns[sun_count] = r as u32;
+                sun_count += 1;
+            }
+        }
+    }
+    let local = |r: usize| {
+        lflags[r] & (casting | light_flags::SHADOW_LEFT) == casting
+            && (lkind[r] == light_kind::SPOT || lkind[r] == light_kind::POINT)
+    };
+
+    // The signature: the device, the tier's values, which lights cast and with what maps.
+    let mut sig = Key::new()
+        .word(input.epoch)
+        .word(s.shadow_map_log2 as u32)
+        // the raw values, as the cascade pass reads them to remake its arrays
+        .word(s.shadow_cascades as u32)
+        .word(s.cascaded_lights as u32)
+        .word(s.cascade_lambda.to_bits())
+        .word((s.shadow_distance as f32).to_bits())
+        .word(s.shadow_quality as u32)
+        .word((s.tier_flags & tier_flags::SOFT_SHADOWS) as u32);
+    for &sun in &suns[..sun_count] {
+        let r = sun as usize;
+        sig = sig.word(sun).word(lsize[r] as u32).word(lcount[r] as u32);
+    }
+    for r in 0..rows {
+        if local(r) {
+            sig = sig
+                .word(r as u32)
+                .word(lkind[r] as u32)
+                .word(lsize[r] as u32);
+        }
+    }
+    if planner.signature != Some(sig.0) || planner.feed.overflow {
+        planner.signature = Some(sig.0);
+        for sun in planner.suns.iter_mut() {
+            *sun = Sun::default();
+        }
+        for l in planner.locals.iter_mut() {
+            *l = Local::default();
+        }
+    }
+    let (changed, movers) = (&planner.feed.changed[..], &planner.feed.movers[..]);
+    let soft = s.tier_flags & tier_flags::SOFT_SHADOWS != 0;
+    let threshold = s.shadow_caster_threshold;
+
+    // Cascades.
+    if let Some(cam) = followed {
+        let lambda = share_or(s.cascade_lambda, DEFAULT_LAMBDA);
+        let max_z = shadow_max_z(s.shadow_distance, cam.near, cam.far);
+        let far = if cam.far != 0.0 { cam.far } else { max_z };
+        let corners = cam.corners(far);
+        let camera_range = far - cam.near;
+        for (slot, &sun) in suns[..sun_count].iter().enumerate() {
+            let r = sun as usize;
+            let count = if lcount[r] != 0 {
+                (lcount[r] as usize).min(tier_cascades)
+            } else {
+                tier_cascades
+            };
+            let passes_most = count * 3;
+            if v.room() < count || p.room() < passes_most {
+                out.left_out += 1;
+                continue;
+            }
+            let size = map_size(
+                light_kind::DIRECTIONAL,
+                base_size(lsize[r], s.shadow_map_log2),
+            );
+            let pcss = lfilter[r] == shadow_filter::PCSS && soft;
+            let params = lparams[r];
+            let texels = kernel_texels(params[2], pcss);
+            let settings = Key::new()
+                .word(params[0].to_bits())
+                .word(params[1].to_bits())
+                .word((texels * 2.0) as u32)
+                .word(threshold.to_bits())
+                .word(pcss as u32)
+                .0;
+            let kept = &mut planner.suns[slot];
+            if kept.light != sun {
+                *kept = Sun::default();
+                kept.light = sun;
+                for i in 0..count {
+                    kept.caches[i] = CachedCascade::new(size, i as u32, count as u32);
+                }
+                kept.settings = settings;
+            } else if kept.settings != settings {
+                kept.settings = settings;
+                for c in kept.caches[..count].iter_mut() {
+                    c.forget();
+                }
+            }
+            let d = ldir[r];
+            let dir = light_direction([d[0] as f64, d[1] as f64, d[2] as f64]);
+            let parts = splits(cam.near, cam.far, max_z, lambda, count);
+            let mut flags = cascade_flags::FLIP_Y;
+            if !pcss {
+                flags |= cascade_flags::DEPTH_CLAMP;
+            }
+            let caster_size = if threshold > 0.0 {
+                [
+                    cam.eye[0] as f32,
+                    cam.eye[1] as f32,
+                    cam.eye[2] as f32,
+                    threshold,
+                ]
+            } else {
+                [0.0; 4]
+            };
+            for (i, part) in parts[..count].iter().enumerate() {
+                let want = cascade(
+                    &corners,
+                    &CascadeIn {
+                        split: *part,
+                        light_dir: dir,
+                        map_size: size as f64,
+                        casters: input.casters,
+                        pcss,
+                        guard: true,
+                    },
+                );
+                let cache = &mut kept.caches[i];
+                cache.changed(changed);
+                let stays = cache.place(&Wanted {
+                    view: want.view,
+                    centre: want.centre,
+                    radius: want.max[0] / (1.0 + cache::GUARD),
+                    near: want.min[2],
+                    far: want.max[2],
+                });
+                let drawn = match (stays, kept.drawn[i]) {
+                    (true, Some(was)) => was,
+                    _ => {
+                        kept.drawn[i] = Some(want);
+                        want
+                    }
+                };
+                let (first, draw) = decide(cache, movers);
+                let layer = (slot * tier_cascades + i) as u8;
+                let row = v.push(&ViewRow {
+                    light: sun,
+                    layer,
+                    flags: flags
+                        | if first == cache::First::Nothing {
+                            cascade_flags::CACHED
+                        } else {
+                            0
+                        },
+                    map_size: size as u16,
+                    transform: drawn.transform,
+                    planes: cascade_planes(&drawn.transform),
+                    caster_size,
+                    depth_bias: params[0],
+                    normal_bias: cascade_normal_bias(
+                        params[1] as f64,
+                        drawn.projection[0] as f64,
+                        size as f64,
+                        texels,
+                    ) as f32,
+                    // `DirectionalLight.getDepthMinZ` and `getDepthMaxZ` on WebGPU (half-Z, forward depth)
+                    min_z: 0.0,
+                    max_z: 1.0,
+                    light_dir: dir,
+                    light_pos: [0.0; 4],
+                    split: split_of(part, cam.near, camera_range),
+                });
+                p.layer(
+                    &draw,
+                    pass_kind::CASCADE,
+                    shadow_target::CASCADES,
+                    layer as u16,
+                    row,
+                );
+            }
+        }
+    }
+
+    // Local lights.
+    // Without a range, the camera's depth: a spot light takes it as it is (`SpotLight`), a point light through
+    // `getDepthMinZ` and `getDepthMaxZ` (`minZ || 0`, `maxZ || 10000`).
+    let (cam_near, cam_far) = match followed {
+        Some(c) => (c.near, c.far),
+        None => (0.0, 0.0),
+    };
+    let (mut spots, mut points) = (0u32, 0u32);
+    for r in 0..rows {
+        let kept = planner.locals.get_mut(r);
+        if !local(r) {
+            if let Some(k) = kept {
+                k.key = 0;
+            }
+            continue;
+        }
+        let Some(kept) = kept else { continue };
+        let spot = lkind[r] == light_kind::SPOT;
+        let faces = if spot { 1 } else { 6 };
+        if v.room() < faces || p.room() < faces * 3 {
+            out.left_out += 1;
+            kept.key = 0;
+            continue;
+        }
+        let size = map_size(lkind[r], base_size(lsize[r], s.shadow_map_log2));
+        let pr = lpos[r];
+        let d = ldir[r];
+        let params = lparams[r];
+        let pos = [pr[0] as f64, pr[1] as f64, pr[2] as f64];
+        let range = pr[3] as f64;
+        let (near, far) = if range > 0.0 {
+            (LOCAL_SHADOW_NEAR, range)
+        } else if spot {
+            (cam_near, cam_far)
+        } else {
+            (cam_near, if cam_far != 0.0 { cam_far } else { 10_000.0 })
+        };
+        let key = Key::new()
+            .word(lkind[r] as u32 + 1)
+            .word(pr[0].to_bits())
+            .word(pr[1].to_bits())
+            .word(pr[2].to_bits())
+            .word(pr[3].to_bits())
+            .word(if spot { d[0].to_bits() } else { 0 })
+            .word(if spot { d[1].to_bits() } else { 0 })
+            .word(if spot { d[2].to_bits() } else { 0 })
+            .word(if spot { langles[r][0].to_bits() } else { 0 })
+            .word(size)
+            .word(params[0].to_bits())
+            .word(params[1].to_bits())
+            .0
+            | 1;
+        if kept.key != key {
+            kept.key = key;
+            for f in kept.faces.iter_mut() {
+                f.forget();
+            }
+        }
+        let (place, target, draw_kind, flag) = if spot {
+            spots += 1;
+            (
+                spots - 1,
+                shadow_target::SPOT,
+                pass_kind::LOCAL_SPOT,
+                cascade_flags::LOCAL_SPOT,
+            )
+        } else {
+            points += 1;
+            (
+                points - 1,
+                shadow_target::POINT,
+                pass_kind::LOCAL_POINT_FACE,
+                cascade_flags::LOCAL_POINT,
+            )
+        };
+        for face in 0..faces {
+            let view: LocalView = if spot {
+                spot_view(
+                    pos,
+                    [d[0] as f64, d[1] as f64, d[2] as f64],
+                    langles[r][0] as f64,
+                    near,
+                    far,
+                )
+            } else {
+                point_face(pos, face, near, far)
+            };
+            let planes = frustum_planes(&view.transform);
+            let reaches = |boxes: &[[f32; 6]]| boxes.iter().any(|b| box_in_planes(b, &planes));
+            let draw = kept.faces[face].decide(reaches(changed), reaches(movers), !spot);
+            let layer = place as usize * faces + face;
+            let row = v.push(&ViewRow {
+                light: r as u32,
+                layer: layer.min(255) as u8,
+                flags: cascade_flags::FLIP_Y
+                    | flag
+                    | if draw.kept() {
+                        cascade_flags::CACHED
+                    } else {
+                        0
+                    },
+                map_size: size as u16,
+                transform: view.transform,
+                planes,
+                caster_size: [0.0; 4],
+                depth_bias: params[0],
+                normal_bias: params[1],
+                min_z: near as f32,
+                max_z: far as f32,
+                light_dir: view.direction,
+                light_pos: pr,
+                split: [0.0; 2],
+            });
+            p.layer(&draw, draw_kind, target, layer as u16, row);
+        }
+    }
+
+    out.cascades = v.next as u32;
+    out.passes = p.next as u32;
+    out
+}
+
+/// A cascade's split as the row holds it: its near and far in metres along the followed view's +Z.
+fn split_of(part: &Split, near: f64, camera_range: f64) -> [f32; 2] {
+    [
+        (part.prev * camera_range + near) as f32,
+        (part.brk * camera_range + near) as f32,
+    ]
+}
