@@ -494,6 +494,57 @@ table is full at 32 columns and needs no split:** later per-view inputs go to `V
   shader slot in the position path must be filled identically in both scene passes or Equal fails (D5a); physical
   materials' F90 (D4).
 
+### Wave 4's fix round and the lit comparison on the fixture
+
+- **Merged:** `cm1/f5-fixes-core` (the clear colour and each fill are written to the power 2.2, as Babylon's clear
+  task writes them, `clearTextureTask.js` 83 to 85 with `convertColorToLinearSpace`; the pass clears to transparent
+  black behind and beside the views, which is what Babylon's path leaves where no camera draws; a light row whose
+  mask is 0 lights nothing but still counts as a light for the default rig, as on Babylon's path; the three
+  test-only constants left `render_shader::colour`; about 1.5 human-days, est.), `cm1/f5-fixes-host` (seven
+  cannot-draw rows, each said once a World: `transparentMaterials` CM5, `studioLight` CM4,
+  `extraDirectionalLights` CM4, `materialOverrides` CM5, `lightmaps` CM4, `lightLayers` CM4,
+  `materialVariants` CM5; the table holds 60 rows; about 2 human-days, est.), `cm1/harness-basic` (the fixture
+  project `tools/render-core-frame/fixtures/basic3d`, written by `basic3d.mjs`, and `--project`; about 3
+  human-days, est.).
+- **The coordinator's fixes:** thin glass resolves as a blended surface on the core's path, as Babylon's builtin
+  material resolves it (`materialRows.ts` `assetSurface`: it was written as an opaque row; the agent found it);
+  the stub frame's clear test; `draws.test.ts` expects the first camera's background fill; **the normal map's
+  frame** (below).
+- **The fixture** (38 renderers: roughness and metalness steps, each texture slot with mips off and on, tiling, a
+  point filter, a two-sided cutout seen from both sides, the three wrap modes, a mirrored scale, grazing surfaces;
+  the studio room's light off through the scene's own `Environment` at intensity 0, no post, one sun and an
+  ambient) **against Babylon, Edge, both stations** (`docs/design/0827-render-core/cm1-data/`):
+  - *Found and fixed:* a normal map's bumps were turned inside out. Babylon draws its targets the other way up, so
+    its `dFdy` runs against the core's and the cotangent frame's x and y came out negated (a flat texel gave
+    +0.004 on Babylon and -0.004 on the core). `geometry.wgsl` negates the y derivative where its direction is
+    read (the frame and the face normal of a mesh with no normals). After it the normal target differs on 5 texels
+    of silhouette (0.26 % over 1e-5, all under 0.007 but those).
+  - *Equal:* every surface with no colour texture: the spheres, the floor, the plain and mirrored cubes, the
+    metal-roughness map, the normal map, the background (the HDR scene colour differs by more than 0.001 on no
+    texel of these but a few of the sharpest highlights' edges). Velocity 0; depth and view depth as wave 3 left
+    them.
+  - *Different by decision (the coordinator's, to revert: sample colour textures as unorm and decode with
+    `pow(c, 2.2)` in `geometry.wgsl`):* **colour textures** (base colour and emissive). Babylon's builtin
+    materials sample them undecoded, filter in gamma space and decode with `pow(c, 2.2)`
+    (`materialResolution.ts` `textureLoad`: `decode: "shader"`); the core binds them as sRGB formats, so
+    the GPU decodes exactly and filters in linear light, which is what Unreal and Unity do and what the engine's
+    own shader graphs already do on Babylon's path (`decode: "srgb"`). Measured: albedo within 2 levels of 255
+    on 6.4 % of texels (the flat texels: 195 against 194, 4 against 5, as the two curves give for texels 226 and
+    38), more at texel edges and in the mip-mapped copies (1 %). The cut-over therefore changes a textured
+    builtin material's picture by up to 2 levels and removes the dark fringe of gamma-space filtering.
+  - *Different, named:* the mip-mapped copies (the core's box filter in linear light against Babylon's chain), the
+    cutout card's mips (no coverage-keeping mips on the core yet: carried, before the cut-over).
+  - Whole picture: MAE 0.58 levels, 2.5 % of pixels over 8 levels (the edges of colour texels), from 19 levels and
+    52 % before the fixes.
+- **ADR 0743's check** on the captures of both projects and both stations: of 204,717 to 471,457 texels the
+  geometry pass drew, **0** were left at the clear colour by the colour pass, and 0 were lit without geometry.
+- **The playground** after the fixes: the background is equal; 22 % of texels differ (every lit surface: the studio
+  room's light, the point light, bloom, ambient occlusion and the vignette, each said by a cannot-draw row; the
+  Pillar's shader graph).
+- **A build note:** `npm run build` ran out of memory in Node's default heap once (the typecheck step); with
+  `NODE_OPTIONS=--max-old-space-size=8192` it builds. Playwright empties `test-results/` when it starts, so
+  the harness's output is copied out before a spec runs.
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
