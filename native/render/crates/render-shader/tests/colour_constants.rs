@@ -1,7 +1,8 @@
 //! F5's constants (`render_shader::colour`): what the colour pass draws `colour.wgsl` by, checked against naga's
 //! reflection of the composed module (validated as `tests/naga.rs` does: every check, every capability); the
-//! `Lighting` block's bytes for one hand-computed input; Babylon's BRDF table's length and a few texels decoded by hand
-//! from the PNG's bytes.
+//! `Lighting` block's bytes for one hand-computed input; the shadow receiver's `Shadows` block (seam S0a of milestone
+//! CM2) by its offsets and a packed input; Babylon's BRDF table's length and a few texels decoded by hand from the PNG's
+//! bytes.
 
 use naga::proc::Layouter;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -9,8 +10,10 @@ use naga::{
     AddressSpace, Binding, ImageClass, ImageDimension, Module, ScalarKind, ShaderStage, TypeInner,
 };
 use render_shader::colour::{
-    bind, brdf, compose, entry, lighting_offset, pack_lighting, stage, BindingKind, LightingInputs,
-    GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, MODULE, SOURCE,
+    bind, brdf, compose, entry, lighting_offset, pack_lighting, pack_shadows, shadows_offset,
+    stage, BindingKind, LightingInputs, ShadowLightInputs, ShadowsInputs, GROUP_LIGHTING_ENTRIES,
+    LIGHTING_BYTES, MODULE, SHADOWS_BYTES, SHADOW_CASCADES, SHADOW_LIGHTS, SHADOW_LIGHT_BYTES,
+    SOURCE,
 };
 use render_shader::geometry::{self, GeometryVariant, TargetFormat};
 use render_shader::COLOUR_SOURCE;
@@ -123,8 +126,23 @@ fn group_three_reflects_as_the_constants_say() {
                     ),
                     "{variant:?}: {ty:?}"
                 ),
-                BindingKind::FilteringSampler => assert!(
+                BindingKind::FilteringSampler | BindingKind::NonFilteringSampler => assert!(
                     matches!(ty, TypeInner::Sampler { comparison: false }),
+                    "{variant:?}: {ty:?}"
+                ),
+                BindingKind::ComparisonSampler => assert!(
+                    matches!(ty, TypeInner::Sampler { comparison: true }),
+                    "{variant:?}: {ty:?}"
+                ),
+                BindingKind::DepthTexture2dArray => assert!(
+                    matches!(
+                        ty,
+                        TypeInner::Image {
+                            dim: ImageDimension::D2,
+                            arrayed: true,
+                            class: ImageClass::Depth { multi: false },
+                        }
+                    ),
                     "{variant:?}: {ty:?}"
                 ),
             }
@@ -145,10 +163,13 @@ fn group_three_reflects_as_the_constants_say() {
                         constant.binding
                     );
                 }
+                // The shadow receiver's bindings (3 to 6) are bound from seam S0a on and read from task D7′ on,
+                // which replaces the fragment's `let shadow = 1.0`; until then the fragment reads none of them.
+                let shadow_binding = constant.binding >= bind::SHADOWS;
                 if ep.name == entry::FRAGMENT {
-                    assert!(
-                        reads,
-                        "{variant:?}: colour reads binding {}",
+                    assert_eq!(
+                        reads, !shadow_binding,
+                        "{variant:?}: colour reads binding {} (the receiver's: not before D7′)",
                         constant.binding
                     );
                 }
@@ -243,6 +264,170 @@ fn pack_lighting_writes_the_hand_computed_bytes() {
     assert_eq!(&off[28..32], &[0, 0, 0, 0]);
     assert_eq!(&off[..28], &expected[..28]);
     assert_eq!(&off[32..], &expected[32..]);
+}
+
+#[test]
+fn the_shadow_bindings_follow_the_lighting_ones() {
+    // Seam S0a: the receiver's four bindings after the three of CM1, in this order, all the fragment's.
+    assert_eq!(
+        [
+            bind::SHADOWS,
+            bind::SHADOW_CASCADES,
+            bind::SHADOW_COMPARE,
+            bind::SHADOW_DEPTH_SAMPLER
+        ],
+        [3, 4, 5, 6]
+    );
+    assert_eq!(GROUP_LIGHTING_ENTRIES.len(), 7);
+    let kinds: Vec<_> = GROUP_LIGHTING_ENTRIES[3..].iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            BindingKind::Uniform {
+                min_size: SHADOWS_BYTES as u64
+            },
+            BindingKind::DepthTexture2dArray,
+            BindingKind::ComparisonSampler,
+            BindingKind::NonFilteringSampler
+        ]
+    );
+    assert!(GROUP_LIGHTING_ENTRIES
+        .iter()
+        .all(|e| e.visibility == stage::FRAGMENT));
+    // Four lights of four cascades: the layout's `CASCADED_LIGHTS_MOST` and `CASCADES_MOST` (`render-core`'s
+    // `passes/shadows.rs` holds the two to each other: this crate has no layout dependency).
+    assert_eq!((SHADOW_LIGHTS, SHADOW_CASCADES), (4, 4));
+}
+
+#[test]
+fn the_shadows_block_reflects_as_the_offsets_say() {
+    for bits in VARIANTS {
+        let (module, _) = validated(GeometryVariant::new(bits));
+        let mut layouter = Layouter::default();
+        layouter.update(module.to_ctx()).unwrap();
+        let find = |name: &str| {
+            let (handle, ty) = module
+                .types
+                .iter()
+                .find(|(_, t)| t.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("no struct {name}"));
+            let TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("{name} is a struct")
+            };
+            (handle, members.clone(), *span as usize)
+        };
+        let (shadows, members, span) = find("Shadows");
+        assert_eq!(span, SHADOWS_BYTES);
+        assert_eq!(layouter[shadows].size as usize, SHADOWS_BYTES);
+        let at = |members: &[naga::StructMember], name: &str| {
+            members
+                .iter()
+                .find(|m| m.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("no member {name}"))
+                .offset as usize
+        };
+        assert_eq!(at(&members, "counts"), shadows_offset::COUNT);
+        assert_eq!(at(&members, "lights"), shadows_offset::LIGHTS);
+        let lights = members
+            .iter()
+            .find(|m| m.name.as_deref() == Some("lights"))
+            .unwrap();
+        let TypeInner::Array { size, stride, .. } = module.types[lights.ty].inner else {
+            panic!("lights is an array")
+        };
+        assert_eq!(
+            size,
+            naga::ArraySize::Constant(core::num::NonZeroU32::new(SHADOW_LIGHTS as u32).unwrap())
+        );
+        assert_eq!(stride as usize, SHADOW_LIGHT_BYTES);
+        let (light, members, span) = find("ShadowLight");
+        assert_eq!(span, SHADOW_LIGHT_BYTES);
+        assert_eq!(layouter[light].size as usize, SHADOW_LIGHT_BYTES);
+        for (name, offset) in [
+            ("matrices", shadows_offset::MATRICES),
+            ("view_frustum_z", shadows_offset::VIEW_FRUSTUM_Z),
+            ("frustum_lengths", shadows_offset::FRUSTUM_LENGTHS),
+            (
+                "light_size_uv_correction",
+                shadows_offset::LIGHT_SIZE_UV_CORRECTION,
+            ),
+            ("depth_correction", shadows_offset::DEPTH_CORRECTION),
+            ("info", shadows_offset::INFO),
+            ("depth_values", shadows_offset::DEPTH_VALUES),
+            ("params", shadows_offset::PARAMS),
+            ("light", shadows_offset::LIGHT),
+        ] {
+            assert_eq!(at(&members, name), offset, "ShadowLight.{name}");
+        }
+        assert_eq!(members.len(), 9);
+    }
+}
+
+#[test]
+fn pack_shadows_writes_every_byte_where_the_offsets_say() {
+    // No light: every byte zero, from a pattern none of them has.
+    let mut out = [0xAA_u8; SHADOWS_BYTES];
+    pack_shadows(&ShadowsInputs::default(), &mut out);
+    assert!(out.iter().all(|&b| b == 0));
+
+    // Two lights, the second in slot 1: each value at its offset, little-endian.
+    let mut second = ShadowLightInputs {
+        view_frustum_z: [10.0, 30.0, 70.0, 150.0],
+        frustum_lengths: [9.0, 20.0, 40.0, 80.0],
+        light_size_uv_correction: [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]],
+        depth_correction: [0.5, 0.25, 0.125, 0.0625],
+        info: [0.0, 2048.0, 1.0 / 2048.0, 0.1],
+        depth_values: [-10.0, 190.0],
+        cascade_blend_factor: 10.0,
+        penumbra_darkness: 1.0,
+        cascade_count: 4,
+        first_layer: 4,
+        filter: 1,
+        kernel: 2,
+        light: 7,
+        ..ShadowLightInputs::default()
+    };
+    second.matrices[3][15] = 1.0;
+    second.matrices[0][0] = -2.0;
+    let inputs = ShadowsInputs {
+        count: 2,
+        lights: [
+            ShadowLightInputs::default(),
+            second,
+            ShadowLightInputs::default(),
+            ShadowLightInputs::default(),
+        ],
+    };
+    let mut out = [0xAA_u8; SHADOWS_BYTES];
+    pack_shadows(&inputs, &mut out);
+    let f = |at: usize| f32::from_le_bytes(out[at..at + 4].try_into().unwrap());
+    let u = |at: usize| u32::from_le_bytes(out[at..at + 4].try_into().unwrap());
+    assert_eq!([u(0), u(4), u(8), u(12)], [2, 0, 0, 0]);
+    let base = shadows_offset::LIGHTS + SHADOW_LIGHT_BYTES;
+    assert_eq!(f(base + shadows_offset::MATRICES), -2.0);
+    assert_eq!(f(base + shadows_offset::MATRICES + 3 * 64 + 60), 1.0);
+    assert_eq!(f(base + shadows_offset::VIEW_FRUSTUM_Z + 12), 150.0);
+    assert_eq!(f(base + shadows_offset::FRUSTUM_LENGTHS + 4), 20.0);
+    // cascade 2's correction is the second vec4f's x and y
+    assert_eq!(f(base + shadows_offset::LIGHT_SIZE_UV_CORRECTION + 16), 5.0);
+    assert_eq!(f(base + shadows_offset::LIGHT_SIZE_UV_CORRECTION + 28), 8.0);
+    assert_eq!(f(base + shadows_offset::DEPTH_CORRECTION + 8), 0.125);
+    assert_eq!(f(base + shadows_offset::INFO + 4), 2048.0);
+    assert_eq!(
+        [0, 4, 8, 12].map(|k| f(base + shadows_offset::DEPTH_VALUES + k)),
+        [-10.0, 190.0, 10.0, 1.0]
+    );
+    assert_eq!(
+        [0, 4, 8, 12].map(|k| u(base + shadows_offset::PARAMS + k)),
+        [4, 4, 1, 2]
+    );
+    assert_eq!(
+        [0, 4, 8, 12].map(|k| u(base + shadows_offset::LIGHT + k)),
+        [7, 0, 0, 0]
+    );
+    // the slots it was not given are zero, every byte
+    assert!(out[shadows_offset::LIGHTS..base].iter().all(|&b| b == 0));
+    assert!(out[base + SHADOW_LIGHT_BYTES..].iter().all(|&b| b == 0));
 }
 
 #[test]

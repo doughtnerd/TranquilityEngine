@@ -84,6 +84,51 @@ struct Lighting {
 @group(3) @binding(1) var environment_brdf: texture_2d<f32>;
 @group(3) @binding(2) var environment_brdf_sampler: sampler;
 
+// THE SHADOW RECEIVER'S CONTRACT (milestone CM2's seam S0a; `render_shader::colour::pack_shadows`, `shadows_offset`).
+// Bindings 3 to 6 are declared and bound from S0a on; nothing reads them until task D7' replaces `let shadow = 1.0`
+// in `colour` below with Babylon's cascaded receiver (`ShadersWGSL/ShadersInclude/shadowsFragmentFunctions.js`'
+// `computeShadowWithCSMPCF1`, `PCF3`, `PCF5` and `computeShadowWithCSMPCSS16`; `shadowsFragment.js` for the cascade
+// choice and the blend into the next). The values are the ones Babylon's `CascadedShadowGenerator.bindShadowLight`
+// binds a light (`cascadedShadowGenerator.pure.js` 675-727), named as there.
+
+// One cascaded light (400 bytes).
+struct ShadowLight {
+    // A cascade's light matrix (`lightMatrix{X}[i]`): world space to the cascade's clip space.
+    matrices: array<mat4x4f, 4>,
+    // A cascade's far split in the followed view's space (`viewFrustumZ{X}`), a lane a cascade.
+    view_frustum_z: vec4f,
+    // A cascade's far less near split (`frustumLengths{X}`).
+    frustum_lengths: vec4f,
+    // A cascade's PCSS light size correction (`lightSizeUVCorrection{X}`): cascades 0 and 1 in [0], 2 and 3 in [1].
+    light_size_uv_correction: array<vec4f, 2>,
+    // A cascade's PCSS depth correction (`depthCorrection{X}`).
+    depth_correction: vec4f,
+    // `shadowsInfo{X}`: PCF (darkness, map size, 1 / map size, frustum edge falloff); PCSS (darkness, 1 / map size,
+    // light size UV ratio times map size, frustum edge falloff).
+    info: vec4f,
+    // x, y `depthValues{X}` (near, near + far); z `cascadeBlendFactor{X}`; w `penumbraDarkness{X}`.
+    depth_values: vec4f,
+    // x cascades (1 to 4), y the first layer in `shadow_cascades`, z the filter (0 PCF, 1 PCSS), w PCF's kernel (0
+    // PCF1, 1 PCF3, 2 PCF5).
+    params: vec4u,
+    // x the light's row in the light table; y, z, w 0.
+    light: vec4u,
+}
+
+// The frame's cascaded lights (1,616 bytes): `counts.x` of them, slot 0 the main light when it has cascades.
+struct Shadows {
+    counts: vec4u,
+    lights: array<ShadowLight, 4>,
+}
+
+@group(3) @binding(3) var<uniform> shadows: Shadows;
+// `shadow.cascades`: every cascaded light's cascades, a layer each (a 1x1 layer at the far plane with none).
+@group(3) @binding(4) var shadow_cascades: texture_depth_2d_array;
+// PCF's comparison sampler (less, linear, clamped).
+@group(3) @binding(5) var shadow_compare: sampler_comparison;
+// PCSS's blocker search reads the same depth through a non-filtering sampler.
+@group(3) @binding(6) var shadow_depth_sampler: sampler;
+
 // Babylon's base diffuse roughness for a built-in material (above): 0, with which the EON diffuse is Lambert's but for
 // its multiple-scattering term's epsilon.
 const DIFFUSE_ROUGHNESS: f32 = 0.0;
@@ -241,7 +286,8 @@ fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
     let sun_roughness = light_roughness(surface.roughness, lighting.sun_direction.w, sun.w);
     let sun_diffuse = diffuse_lighting(surface.albedo, DIFFUSE_ROUGHNESS, sun_n_dot_l, n_dot_v, dot(sun.xyz, v), lighting.sun_radiance.rgb);
     let sun_specular = specular_lighting(n, v, sun.xyz, sun_n_dot_l, n_dot_v, sun_roughness, aa.x, surface.f0, surface.f90, lighting.sun_radiance.rgb);
-    // The sun's shadow (lightFragment 340: 1 for a light without a shadow generator). The slot of CM2's cascades.
+    // The sun's shadow (lightFragment 340: 1 for a light without a shadow generator). The slot of CM2's cascades:
+    // task D7' reads `shadows` (group 3, bindings 3 to 6, above) here.
     let shadow = 1.0;
 
     // The ambient light (lightFragment 41-137, HEMILIGHT): its diffuse mix and, with the specular term on, its specular

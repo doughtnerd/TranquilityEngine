@@ -14,7 +14,9 @@
 //! | 2 | [`Pass::Colour`] | `0x0200_0000..0x0300_0000` | F5, in `passes/colour.rs` |
 //! | 3 | [`Pass::Tonemap`] | `0x0300_0000..0x0400_0000` | D11a′, in `passes/tonemap.rs` |
 //! | 4 | [`Pass::Present`] | `0x0400_0000..0x0500_0000` | D23, in `passes/present.rs` |
-//! | 5 to 255 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a line in the dispatching source each |
+//! | 5 | [`Pass::Shadows`] | `0x0500_0000..0x0600_0000` | C17, in `passes/shadows.rs` (seam S0a made the id and the stub) |
+//! | 6 | [`Pass::LocalShadows`] | `0x0600_0000..0x0700_0000` | C7a, in `passes/local_shadows.rs` (seam S0a made the id and the stub) |
+//! | 7 to 255 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a line in the dispatching source each |
 //!
 //! Pure data: no state, nothing allocated, no device.
 
@@ -27,7 +29,7 @@ pub const LOCAL_BITS: u32 = 24;
 /// The mask of a key's own bits.
 pub const LOCAL_MASK: u32 = (1 << LOCAL_BITS) - 1;
 /// The first pass id no pass has: room for the passes after f1 (D1's pass kinds).
-pub const FIRST_FREE_ID: u8 = 5;
+pub const FIRST_FREE_ID: u8 = 7;
 
 /// A pass that owns a range of pipeline keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -43,15 +45,22 @@ pub enum Pass {
     Tonemap = 3,
     /// Each camera's finish over the canvas (D23).
     Present = 4,
+    /// The core frame's cascades: every cascaded light's, into `shadow.cascades`, with the cascade cache (C17).
+    Shadows = 5,
+    /// The core frame's local shadow maps: spot lights into `shadow.spot`, point lights' faces into `shadow.point`
+    /// (C7a).
+    LocalShadows = 6,
 }
 
 /// Every pass with a range, by id.
-pub const PASSES: [Pass; 5] = [
+pub const PASSES: [Pass; 7] = [
     Pass::Cascades,
     Pass::Gbuffer,
     Pass::Colour,
     Pass::Tonemap,
     Pass::Present,
+    Pass::Shadows,
+    Pass::LocalShadows,
 ];
 
 impl Pass {
@@ -69,6 +78,8 @@ impl Pass {
             Pass::Colour => "colour",
             Pass::Tonemap => "tonemap",
             Pass::Present => "present",
+            Pass::Shadows => "shadows",
+            Pass::LocalShadows => "localShadows",
         }
     }
 
@@ -80,6 +91,8 @@ impl Pass {
             2 => Some(Pass::Colour),
             3 => Some(Pass::Tonemap),
             4 => Some(Pass::Present),
+            5 => Some(Pass::Shadows),
+            6 => Some(Pass::LocalShadows),
             _ => None,
         }
     }
@@ -154,6 +167,19 @@ mod tests {
             assert_eq!(pair[0].keys().end, pair[1].keys().start);
         }
         assert_eq!(PASSES.len(), usize::from(FIRST_FREE_ID));
+    }
+
+    #[test]
+    fn the_shadow_passes_have_ids_5_and_6() {
+        // seam S0a: the core frame's cascades (C17) and local shadow maps (C7a), after CM1's four
+        assert_eq!((Pass::Shadows.id(), Pass::LocalShadows.id()), (5, 6));
+        assert_eq!(pass_of(0x0500_0000), Some(Pass::Shadows));
+        assert_eq!(pass_of(0x06FF_FFFF), Some(Pass::LocalShadows));
+        assert_eq!(
+            (Pass::Shadows.name(), Pass::LocalShadows.name()),
+            ("shadows", "localShadows")
+        );
+        assert_eq!(FIRST_FREE_ID, 7);
     }
 
     #[test]

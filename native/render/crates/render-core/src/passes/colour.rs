@@ -79,6 +79,13 @@
 //! The dispatcher (`super::execute_core_frame`) calls, every frame of the core frame and second of its passes:
 //! [`setup`] (declare into the graph, ask for the keys), then, after the graph compiled, [`execute`]. [`reserve`] is
 //! called from `frame_begin` (`super::reserve`): the only place the pass allocates. Timed as `pass_name::COLOUR`.
+//!
+//! **The shadow receiver's bindings** (seam S0a of milestone CM2; `render_shader::colour`'s bindings 3 to 6). Group 3
+//! also holds the `Shadows` uniform, written from what the cascade pass hands this pass each frame ([`receive_shadows`],
+//! called by the dispatcher between the passes' `setup` and their `execute`; no light, count 0, until task C17 fills
+//! it), in a buffer of its own written only when its bytes change; the cascades' depth array, a 1×1 depth array
+//! holding the far plane (made and written once a device) until task D7′ binds the frame graph's `shadow.cascades`;
+//! PCF's comparison sampler and PCSS's non-filtering one. The fragment reads none of them until D7′.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -95,8 +102,8 @@ use render_device::{
     VertexFormat, VertexStep,
 };
 use render_shader::colour::{
-    bind as lighting_bind, brdf, entry as colour_entry, pack_lighting, BindingKind, LightingInputs,
-    GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES,
+    bind as lighting_bind, brdf, entry as colour_entry, pack_lighting, pack_shadows, BindingKind,
+    LightingInputs, ShadowsInputs, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES,
 };
 use render_shader::geometry::{bind, GeometryVariant};
 
@@ -141,6 +148,13 @@ fn fill_fragment() -> @location(0) vec4f {
 ";
 /// Bytes of the fill's uniform.
 const FILL_BYTES: u64 = 16;
+
+/// The cascades' depth array while no light has cascades: a 1×1 `Depth16Unorm` array of two layers (two, so the pool
+/// makes its whole view a 2D array, `TextureSpec::whole_view`), each texel the far plane. `Depth16Unorm` because a
+/// depth texture is written by the queue only in that format (WebGPU: `depth32float` is not a copy destination).
+const SHADOW_FALLBACK_LAYERS: u32 = 2;
+/// Its bytes: the far plane (65,535) in each layer's texel.
+const SHADOW_FALLBACK_TEXELS: [u8; 4] = [0xFF; 4];
 
 /// The commands one device pass takes; a frame with more is drawn in several, the later ones loading.
 const COMMANDS: usize = 4096;
@@ -200,6 +214,16 @@ pub struct ColourState {
     fills: Vec<Option<[f32; 4]>>,
     /// The device pass's commands.
     commands: Vec<PassCommand>,
+    /// The shadow receiver's (the module's notes): what the cascade pass handed this frame, the `Shadows` uniform's
+    /// bytes, whether they changed since its buffer was written, the buffer, the fallback depth array and the two
+    /// samplers (made once a device).
+    shadows: ShadowsInputs,
+    shadows_bytes: [u8; SHADOWS_BYTES],
+    shadows_dirty: bool,
+    shadows_uniform: Option<PooledBuffer>,
+    shadow_fallback: Option<PooledTexture>,
+    shadow_compare: SamplerId,
+    shadow_depth_sampler: SamplerId,
 }
 
 impl Default for ColourState {
@@ -224,8 +248,21 @@ impl Default for ColourState {
             clear: CLEAR,
             fills: Vec::new(),
             commands: Vec::new(),
+            shadows: ShadowsInputs::default(),
+            shadows_bytes: [0; SHADOWS_BYTES],
+            shadows_dirty: true,
+            shadows_uniform: None,
+            shadow_fallback: None,
+            shadow_compare: SamplerId::NULL,
+            shadow_depth_sampler: SamplerId::NULL,
         }
     }
+}
+
+/// What the cascade pass hands the colour pass for the frame's `Shadows` uniform (the module's notes): the dispatcher
+/// calls it every core frame after the passes' `setup` and before their `execute`. Allocates nothing.
+pub fn receive_shadows(state: &mut ColourState, shadows: &ShadowsInputs) {
+    state.shadows = *shadows;
 }
 
 /// The pass's key of `generation` and `local`.
@@ -461,6 +498,14 @@ pub fn setup(
         return;
     }
 
+    // the shadow receiver's uniform, written to its buffer only when it changed
+    let mut shadows = [0u8; SHADOWS_BYTES];
+    pack_shadows(&state.shadows, &mut shadows);
+    if shadows != state.shadows_bytes {
+        state.shadows_bytes = shadows;
+        state.shadows_dirty = true;
+    }
+
     // the uniform: the lights in row 0, each view's fill in its row after
     let mut lighting = [0u8; LIGHTING_BYTES];
     pack_lighting(&lighting_of(frame), &mut lighting);
@@ -563,6 +608,15 @@ fn attach<D: Device>(state: &mut ColourState, frame: &mut CoreFrame<'_, D>) -> S
                     multisampled: false,
                 },
                 BindingKind::FilteringSampler => BindingType::Sampler(SamplerBinding::Filtering),
+                BindingKind::DepthTexture2dArray => BindingType::Texture {
+                    sample: TextureSampleType::Depth,
+                    dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                BindingKind::ComparisonSampler => BindingType::Sampler(SamplerBinding::Comparison),
+                BindingKind::NonFilteringSampler => {
+                    BindingType::Sampler(SamplerBinding::NonFiltering)
+                }
             },
         };
     }
@@ -644,6 +698,13 @@ fn attach<D: Device>(state: &mut ColourState, frame: &mut CoreFrame<'_, D>) -> S
         frame.device.sampler_destroy(sampler);
         return Status::Device;
     }
+    let Some((fallback, compare, depth_sampler)) = attach_shadows(frame) else {
+        frame.gpu.texture_release(table);
+        frame.device.bind_group_layout_destroy(lighting);
+        frame.device.bind_group_layout_destroy(fill_layout);
+        frame.device.sampler_destroy(sampler);
+        return Status::Device;
+    };
     state.epoch = epoch;
     state.layouts[3] = lighting;
     state.fill_layout = fill_layout;
@@ -651,7 +712,79 @@ fn attach<D: Device>(state: &mut ColourState, frame: &mut CoreFrame<'_, D>) -> S
     state.brdf = Some(table);
     state.uniform = None;
     state.uniform_bytes = 0;
+    state.shadow_fallback = Some(fallback);
+    state.shadow_compare = compare;
+    state.shadow_depth_sampler = depth_sampler;
+    state.shadows_uniform = None;
+    state.shadows_dirty = true;
     Status::Ok
+}
+
+/// The shadow receiver's device objects (the module's notes): the fallback depth array, written once, PCF's
+/// comparison sampler (less, linear, clamped: Babylon's shadow map sampler with its comparison on) and PCSS's
+/// non-filtering one (nearest, clamped). `None` when the device refused one; nothing it made is kept.
+fn attach_shadows<D: Device>(
+    frame: &mut CoreFrame<'_, D>,
+) -> Option<(PooledTexture, SamplerId, SamplerId)> {
+    let spec = TextureSpec {
+        width: 1,
+        height: 1,
+        depth_or_layers: SHADOW_FALLBACK_LAYERS,
+        format: TextureFormat::Depth16Unorm,
+        usage: texture_usage::TEXTURE_BINDING | texture_usage::COPY_DST,
+        ..TextureSpec::default()
+    };
+    let label = Label::new(keys::Pass::Colour.name(), "shadows", "none");
+    let fallback = frame.gpu.texture(frame.device, label, &spec).ok()?;
+    let written = frame.device.texture_write(
+        fallback.texture,
+        &TextureWrite {
+            mip: 0,
+            origin: [0; 3],
+            size: [1, 1, SHADOW_FALLBACK_LAYERS],
+            bytes_per_row: 2,
+            rows_per_image: 1,
+        },
+        &SHADOW_FALLBACK_TEXELS,
+    );
+    let sampler = |device: &mut D, label, filter, compare| {
+        device
+            .sampler_create(&SamplerDesc {
+                label,
+                address: [AddressMode::ClampToEdge; 3],
+                mag: filter,
+                min: filter,
+                mip: FilterMode::Nearest,
+                compare,
+                lod_min: 0.0,
+                lod_max: 0.0,
+                anisotropy: 1,
+            })
+            .ok()
+    };
+    let compare = written.ok().and_then(|()| {
+        sampler(
+            frame.device,
+            "colour/shadows/compare",
+            FilterMode::Linear,
+            Some(CompareFunction::Less),
+        )
+    });
+    let Some(compare) = compare else {
+        frame.gpu.texture_release(fallback);
+        return None;
+    };
+    let Some(depth_sampler) = sampler(
+        frame.device,
+        "colour/shadows/depth",
+        FilterMode::Nearest,
+        None,
+    ) else {
+        frame.gpu.texture_release(fallback);
+        frame.device.sampler_destroy(compare);
+        return None;
+    };
+    Some((fallback, compare, depth_sampler))
 }
 
 /// The uniform at the size [`reserve`] asked for, this frame's bytes in it, group 3 and the fill's group. `None` when
@@ -690,6 +823,32 @@ fn upload<D: Device>(
             &state.scratch[..state.used.max(LIGHTING_BYTES)],
         )
         .ok()?;
+    let shadows = match state.shadows_uniform {
+        Some(held) => held,
+        None => {
+            let label = Label::new(keys::Pass::Colour.name(), "shadows", "scene");
+            let made = frame
+                .gpu
+                .buffer(
+                    frame.device,
+                    label,
+                    SHADOWS_BYTES as u64,
+                    buffer_usage::UNIFORM | buffer_usage::COPY_DST,
+                )
+                .ok()?;
+            state.shadows_uniform = Some(made);
+            state.shadows_dirty = true;
+            made
+        }
+    };
+    if state.shadows_dirty {
+        frame
+            .device
+            .buffer_write(shadows.id, 0, &state.shadows_bytes)
+            .ok()?;
+        state.shadows_dirty = false;
+    }
+    let fallback = state.shadow_fallback?;
     let table = state.brdf?;
     let lighting = frame
         .gpu
@@ -716,6 +875,31 @@ fn upload<D: Device>(
                 BindEntry {
                     binding: lighting_bind::ENVIRONMENT_BRDF_SAMPLER,
                     resource: BindingResource::Sampler(state.sampler),
+                    generation: state.epoch,
+                },
+                BindEntry {
+                    binding: lighting_bind::SHADOWS,
+                    resource: BindingResource::Buffer {
+                        buffer: shadows.id,
+                        offset: 0,
+                        size: SHADOWS_BYTES as u64,
+                    },
+                    generation: shadows.generation,
+                },
+                // the fallback until D7′ binds `shadow.cascades`
+                BindEntry {
+                    binding: lighting_bind::SHADOW_CASCADES,
+                    resource: BindingResource::TextureView(fallback.view),
+                    generation: fallback.generation,
+                },
+                BindEntry {
+                    binding: lighting_bind::SHADOW_COMPARE,
+                    resource: BindingResource::Sampler(state.shadow_compare),
+                    generation: state.epoch,
+                },
+                BindEntry {
+                    binding: lighting_bind::SHADOW_DEPTH_SAMPLER,
+                    resource: BindingResource::Sampler(state.shadow_depth_sampler),
                     generation: state.epoch,
                 },
             ],

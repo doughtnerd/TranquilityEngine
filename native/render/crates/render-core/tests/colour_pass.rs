@@ -4,7 +4,8 @@
 //! draws the geometry pass's draws in each view's rectangle with its own pipelines (the lit fragment, one rgba16float
 //! target), over the geometry pass's depth (loaded, tested equal, never written); a cutout and an opaque batch draw on
 //! different pipelines, a transparent one not at all; each view's background fills its rectangle; the `Lighting`
-//! uniform is the light rows' (Babylon's default rig with no light on); the plan is made once a frame.
+//! uniform is the light rows' (Babylon's default rig with no light on); the plan is made once a frame; group 3 binds the
+//! shadow receiver (seam S0a): the `Shadows` block of no light, the 1×1 fallback depth array and the two samplers.
 
 mod gbuffer_host;
 
@@ -860,4 +861,138 @@ fn the_plan_is_made_once_a_frame_for_both_passes() {
             .count();
         assert_eq!(count, 1, "buffer {id}: {count} writes");
     }
+}
+
+#[test]
+fn group_three_binds_the_shadow_receiver_of_no_light_and_the_fallback_depth_array() {
+    use render_device::{texture_usage, BindingResource};
+    use render_shader::colour::{bind, SHADOWS_BYTES};
+
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera(WHOLE)], 0);
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    let backgrounds = Backgrounds::default();
+    settle(&mut host, &mut device, &backgrounds);
+    let made = |device: &Watched, kind: MadeKind, label: &str| {
+        device
+            .inner
+            .log()
+            .made_of(kind)
+            .filter(|made| made.label == label)
+            .map(|made| made.id)
+            .collect::<Vec<_>>()
+    };
+    // made once on the device, over three frames
+    let shadows = made(&device, MadeKind::Buffer, "colour/shadows/scene");
+    assert_eq!(shadows.len(), 1, "one Shadows buffer");
+    assert_eq!(
+        made(&device, MadeKind::Texture, "colour/shadows/none").len(),
+        1
+    );
+    assert_eq!(
+        made(&device, MadeKind::Sampler, "colour/shadows/compare").len(),
+        1
+    );
+    assert_eq!(
+        made(&device, MadeKind::Sampler, "colour/shadows/depth").len(),
+        1
+    );
+    let compare = made(&device, MadeKind::Sampler, "colour/shadows/compare")[0];
+    let depth = made(&device, MadeKind::Sampler, "colour/shadows/depth")[0];
+    // the block was written once, every byte, count 0: it holds no light and did not change after
+    let writes = device.take_writes();
+    let written: Vec<_> = writes
+        .iter()
+        .filter(|(buffer, _, _)| buffer.0 == shadows[0])
+        .collect();
+    assert_eq!(written.len(), 1, "written once while it holds");
+    assert_eq!(written[0].1, 0);
+    assert_eq!(written[0].2.len(), SHADOWS_BYTES);
+    assert!(written[0].2.iter().all(|&b| b == 0), "count 0, no light");
+    device.inner.take_log();
+    frame(&mut host, &mut device, &backgrounds);
+    assert!(
+        device
+            .take_writes()
+            .iter()
+            .all(|(buffer, _, _)| buffer.0 != shadows[0]),
+        "not written again in a frame it did not change"
+    );
+
+    // the draw's group 3: bindings 3 to 6 are the block, the fallback and the two samplers
+    let log = device.inner.log();
+    let draw = indexed(pass(&log.passes, COLOUR_LABEL))[0];
+    let entries = device
+        .inner
+        .bind_group(draw.bind_groups[3])
+        .expect("group 3")
+        .to_vec();
+    assert_eq!(entries.len(), 7);
+    let resource = |binding: u32| {
+        entries
+            .iter()
+            .find(|entry| entry.binding == binding)
+            .unwrap_or_else(|| panic!("no binding {binding}"))
+            .resource
+    };
+    match resource(bind::SHADOWS) {
+        BindingResource::Buffer {
+            buffer,
+            offset,
+            size,
+        } => assert_eq!(
+            (buffer.0, offset, size),
+            (shadows[0], 0, SHADOWS_BYTES as u64)
+        ),
+        other => panic!("binding 3: {other:?}"),
+    }
+    let BindingResource::TextureView(view) = resource(bind::SHADOW_CASCADES) else {
+        panic!("binding 4 is a view")
+    };
+    let view = device.inner.view(view).expect("a live view");
+    let texture = device.inner.texture(view.texture).expect("the fallback");
+    assert_eq!(texture.format, TextureFormat::Depth16Unorm);
+    assert_eq!(
+        (texture.width, texture.height, texture.depth_or_layers),
+        (1, 1, 2)
+    );
+    assert_eq!(
+        texture.usage,
+        texture_usage::TEXTURE_BINDING | texture_usage::COPY_DST
+    );
+    assert!(
+        matches!(resource(bind::SHADOW_COMPARE), BindingResource::Sampler(s) if s.0 == compare)
+    );
+    assert!(
+        matches!(resource(bind::SHADOW_DEPTH_SAMPLER), BindingResource::Sampler(s) if s.0 == depth)
+    );
+}
+
+#[test]
+fn the_fallback_depth_array_is_written_once_a_device_at_the_far_plane() {
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera(WHOLE)], 0);
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    settle(&mut host, &mut device, &Backgrounds::default());
+    let log = device.inner.log();
+    let fallback = log
+        .made_of(MadeKind::Texture)
+        .find(|made| made.label == "colour/shadows/none")
+        .expect("the fallback")
+        .id;
+    let writes: Vec<_> = log
+        .texture_writes
+        .iter()
+        .filter(|write| write.texture.0 == fallback)
+        .collect();
+    assert_eq!(writes.len(), 1, "once a device");
+    // two layers of one 16-bit texel, each the far plane (bytes checked by the pass's constant)
+    assert_eq!(
+        (writes[0].mip, writes[0].size, writes[0].bytes),
+        (0, [1, 1, 2], 4)
+    );
 }
