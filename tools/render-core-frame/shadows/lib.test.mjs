@@ -304,10 +304,11 @@ test("a layer's passes in order, in words; the pair's compared format; a frame's
   assert.equal(comparedFormat("shadow.point", "r16float"), comparedFormat("shadow.point", "rgba16float"));
   assert.notEqual(comparedFormat("shadow.point", "rgba32float"), comparedFormat("shadow.point", "rgba16float"));
   assert.equal(comparedFormat("shadow.spot", "depth32float"), "depth32float");
-  const log = (frames, warnings = []) => ({ frames: frames.map(([frame, p, s]) => ({ frame, pipelinesMade: p, shadersMade: s, drawCalls: 3, deviceState: "ready" })), warnings });
+  const log = (frames, warnings = []) => ({ frames: frames.map(([frame, p, s]) => ({ frame, pipelinesMade: p, shadersMade: s, drawCalls: 3 + frame, triangles: 12 * frame, deviceState: "ready" })), warnings });
   const first = { frame: { before: 99, after: 100 }, frameLog: log([[98, 0, 0], [99, 0, 0], [100, 2, 1]]) };
   const second = { frame: { before: 104, after: 105 }, frameLog: log([[101, 0, 0], [102, 1, 0], [103, 0, 0], [104, 0, 0], [105, 0, 0]], [{ text: "[myco] cannot draw yet: x", frame: 102 }, { text: "[myco] cannot draw yet: x", frame: 103 }]) };
-  assert.deepEqual(stepFrames(first), { framesBefore: null, armed: 1, logged: 3, pipelinesMade: 2, shadersMade: 1, framesWithPipelines: 1, armedPipelines: 2, armedShaders: 1, deviceStates: ["ready"], warnings: [] });
+  // the armed frame's draws are the logged frame's own (task H5: the frame log follows the draws, indirect ones counted)
+  assert.deepEqual(stepFrames(first), { framesBefore: null, armed: 1, logged: 3, pipelinesMade: 2, shadersMade: 1, framesWithPipelines: 1, armedPipelines: 2, armedShaders: 1, armedDrawCalls: 103, armedTriangles: 1200, deviceStates: ["ready"], warnings: [] });
   const f = stepFrames(second, first);
   assert.deepEqual([f.framesBefore, f.armed, f.pipelinesMade, f.framesWithPipelines, f.armedPipelines, f.warnings], [4, 1, 1, 1, 0, ["[myco] cannot draw yet: x"]]);
   const caps = [

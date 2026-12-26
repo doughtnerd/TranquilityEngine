@@ -18,6 +18,7 @@ const passesText = (list) => (list?.length ? list.map((s) => `load ${s.load}: ${
 export function stepFramesText(f) {
   const parts = [`${f.framesBefore ?? "?"} engine frame(s) since the previous step`, `armed ${f.armed ?? "?"} frame(s)`];
   parts.push(`${f.pipelinesMade} pipeline(s) and ${f.shadersMade} shader(s) made over ${f.logged} logged frame(s) (${f.framesWithPipelines} making pipelines; the armed frame ${f.armedPipelines ?? "?"})`);
+  if (f.armedDrawCalls !== null && f.armedDrawCalls !== undefined) parts.push(`the armed frame drew ${f.armedDrawCalls} call(s), ${f.armedTriangles ?? "?"} triangle(s)`);
   if (f.deviceStates.some((d) => d !== "ready")) parts.push(`device ${f.deviceStates.join(", ")}`);
   if (f.warnings.length) parts.push(`warnings: ${f.warnings.join(" | ")}`);
   return parts.join("; ");

@@ -51,7 +51,8 @@ export function holdStation(engine, s) {
     const t = camera.gameObject.transform;
     if (!poses.has(camera)) poses.set(camera, { p: [t.position.x, t.position.y, t.position.z], q: [t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w] });
     const pose = poses.get(camera);
-    t.position = pose.p;
+    // A kind's own station (stations.mjs `ownStation`) moves the authored camera first, in world axes.
+    t.position = s.move ? pose.p.map((v, k) => v + s.move[k]) : pose.p;
     const q = t.rotation;
     if (typeof engine.Quaternion === "function") t.rotation = new engine.Quaternion(...pose.q);
     else {
