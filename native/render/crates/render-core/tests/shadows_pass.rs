@@ -1306,6 +1306,46 @@ fn the_cache_redraws_on_the_frame_a_caster_appears_starts_moving_and_stops_as_ba
 }
 
 #[test]
+fn a_cascades_mover_is_drawn_from_the_frame_it_first_moves_until_it_stops_and_kept_with_it() {
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
+    let material = scene.opaque();
+    scene.caster(material, 0.0, 400.0);
+    let mover = scene.caster(material, 2.0, 350.0);
+    scene.settle();
+    assert!(ours(&scene.frame()).is_empty(), "kept");
+
+    // frames N, N + 1 and N + 2: each layer's moving pass draws the mover (one instance) over the still casters
+    for (step, x) in [2.5f32, 3.0, 3.5].into_iter().enumerate() {
+        scene.begin();
+        scene.place(mover, big(x, 350.0));
+        let log = scene.end();
+        let moving: Vec<(u32, u32)> = ours(&log)
+            .iter()
+            .filter(|pass| pass.depth_load == Some(DepthLoad::Load))
+            .map(|pass| {
+                (
+                    layer_of(pass).1,
+                    pass.draws.iter().map(|d| d.instance_count).sum(),
+                )
+            })
+            .collect();
+        assert_eq!(moving, vec![(0, 1), (1, 1)], "frame N + {step}");
+    }
+    // it stops: the layers are drawn whole with it once, then kept
+    let mut last = None;
+    for _ in 0..PATIENCE {
+        let log = scene.frame();
+        if ours(&log).is_empty() && log.copies.is_empty() {
+            break;
+        }
+        last = Some(rows_of(&log, cascades_texture(&scene)));
+    }
+    assert_eq!(last, Some((vec![(0, true, 2), (1, true, 2)], vec![])));
+    assert!(ours(&scene.frame()).is_empty(), "then kept");
+}
+
+#[test]
 fn a_new_device_restores_nothing_it_never_held_and_draws_every_cascade() {
     let mut scene = Scene::new(Tier::of(1, 2, 10));
     scene.sun(shadow_filter::PCF, 0.3, true);

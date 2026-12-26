@@ -878,6 +878,101 @@ fn a_mover_redraws_only_the_face_it_touches_and_moves_on_over_its_restored_layer
     assert_eq!(pipeline.color_formats, vec![TextureFormat::Rgba16Float]);
 }
 
+/// Face `face`'s passes in `log`: (whether it loads, instances drawn), in the order recorded.
+fn face_passes(log: &render_null::DrawLog, face: u32) -> Vec<(bool, u32)> {
+    labelled(log, POINT)
+        .into_iter()
+        .filter(|pass| point_layer(pass).1 == face)
+        .map(|pass| (pass.color_load == vec![ColorLoad::Load], instances(pass)))
+        .collect()
+}
+
+#[test]
+fn a_mover_is_in_its_face_from_the_frame_it_first_moves_until_it_stops_and_the_face_keeps_it() {
+    let mut scene = Scene::new();
+    scene.point(POINT_AT);
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+    // beside the light on +X: face 0 alone, settled before it moves
+    let mover = scene.caster(material, [6.0, 3.0, 0.0], 2.0);
+    scene.settle();
+
+    // frames N, N + 1 and N + 2: it moves, and face 0's moving pass draws it each frame (the pass over the still
+    // casters' layer has the mover's pipeline ready from its first frame, as Babylon's warm-up draws make its own)
+    for (step, x) in [6.5f32, 7.0, 7.5].into_iter().enumerate() {
+        scene.begin();
+        scene.place(mover, cube_at([x, 3.0, 0.0], 2.0));
+        let log = scene.end();
+        let face = face_passes(&log, 0);
+        assert_eq!(
+            face.last(),
+            Some(&(true, 1)),
+            "frame N + {step}: the moving pass draws the mover over the still layer: {face:?}"
+        );
+        let draws: usize = labelled(&log, POINT)
+            .iter()
+            .filter(|pass| point_layer(pass).1 == 0 && pass.color_load == vec![ColorLoad::Load])
+            .map(|pass| pass.draws.len())
+            .sum();
+        assert_eq!(draws, 1, "frame N + {step}: one draw, of the mover");
+    }
+
+    // it stops: once its settle frames are over the face is drawn whole with it, then kept
+    let mut last = None;
+    for _ in 0..PATIENCE {
+        let log = scene.frame();
+        let face = face_passes(&log, 0);
+        if face.is_empty() && log.copies.is_empty() {
+            break;
+        }
+        last = Some(face);
+    }
+    assert_eq!(
+        last,
+        Some(vec![(false, 1)]),
+        "the face's last draw: the still pass, the mover among its casters"
+    );
+    let log = scene.frame();
+    assert!(ours(&log).is_empty(), "then kept");
+}
+
+#[test]
+fn a_spot_map_draws_its_mover_from_the_frame_it_first_moves_and_keeps_it_once_it_stops() {
+    let mut scene = Scene::new();
+    scene.spot(SPOT_AT);
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+    let mover = scene.caster(material, [3.0, 0.0, 0.0], 2.0);
+    scene.settle();
+
+    // a spot map is never split: each frame the mover moves the map is drawn whole, the mover in it from frame N
+    for (step, x) in [3.5f32, 4.0, 4.5].into_iter().enumerate() {
+        scene.begin();
+        scene.place(mover, cube_at([x, 0.0, 0.0], 2.0));
+        let log = scene.end();
+        let map: Vec<u32> = labelled(&log, SPOT).iter().map(|p| instances(p)).collect();
+        assert_eq!(
+            map,
+            vec![2],
+            "frame N + {step}: both casters, the mover too"
+        );
+    }
+    let mut last = None;
+    for _ in 0..PATIENCE {
+        let log = scene.frame();
+        let map: Vec<u32> = labelled(&log, SPOT).iter().map(|p| instances(p)).collect();
+        if map.is_empty() {
+            break;
+        }
+        last = Some(map);
+    }
+    assert!(
+        matches!(last.as_deref(), None | Some([2])),
+        "drawn with the mover, if again: {last:?}"
+    );
+    assert!(ours(&scene.frame()).is_empty(), "then kept");
+}
+
 #[test]
 fn a_light_that_leaves_frees_its_layers_and_the_last_its_arrays() {
     let mut scene = Scene::new();
