@@ -16,23 +16,23 @@ import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector.j
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseGraphics } from "../../../core/graphics";
-import { World } from "../../../core/World";
-import { Assets, Engine, GameObject, SceneManager } from "../../../index";
-import { meshesIfLoaded } from "../../../scene/models";
-import { InstanceBounds } from "../../babylon/instanceBounds";
-import { Camera } from "../../camera";
-import { Light } from "../../components";
-import { Graphics } from "../../Graphics";
-import { CASCADE_LAMBDA } from "../../lights/cascadedLights";
-import { CASCADE_GUARD } from "../../lights/cachedCascade";
-import { MeshRenderer } from "../../meshRenderer";
-import { renderSpace } from "../../renderOrigin";
-import { meshBounds } from "../../visibility/bounds";
-import { CASCADE_VIEW } from "../abi";
-import { CoreSurface } from "./CoreSurface";
-import { registerRowWriter, type RowWriter } from "./hooks";
-import "./parts";
+import { parseGraphics } from "../../core/graphics";
+import { World } from "../../core/World";
+import { Assets, Engine, GameObject, SceneManager } from "../../index";
+import { meshesIfLoaded } from "../../scene/models";
+import { InstanceBounds } from "./instanceBounds";
+import { Camera } from "../camera";
+import { Light } from "../components";
+import { Graphics } from "../Graphics";
+import { CASCADE_LAMBDA } from "../lights/cascadedLights";
+import { CASCADE_GUARD } from "../lights/cachedCascade";
+import { MeshRenderer } from "../meshRenderer";
+import { renderSpace } from "../renderOrigin";
+import { meshBounds } from "../visibility/bounds";
+import { CASCADE_VIEW } from "../core/abi";
+import { CoreSurface } from "../core/frame/CoreSurface";
+import { registerRowWriter, type RowWriter } from "../core/frame/hooks";
+import "../core/frame/parts";
 
 /** Just enough DOM for a surface in Node (as `coreShadows.test.ts`): an 800 × 450 CSS canvas at ratio 1. */
 function fakeDom(): HTMLElement {
