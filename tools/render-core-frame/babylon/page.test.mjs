@@ -191,6 +191,21 @@ test("a frame's targets are found by pass label and texture label, copied at the
   await assert.rejects(capture.read("cam0.depth"), /no collected target/);
 });
 
+test("disarm keeps the armed frame's copies and copies no later frame; it is not stop", async () => {
+  const { g, copies, context, t, capture } = setUp();
+  capture.arm();
+  drawFrame(g, t, context, 2);
+  const armed = copies.length;
+  capture.disarm();
+  t.viewDepth.fill = 42;
+  drawFrame(g, t, context, 3);
+  assert.equal(copies.length, armed, "a frame after disarm copies nothing");
+  const found = await capture.collect();
+  assert.equal(found.targets.find((x) => x.key === "cam0.gbuffer.view_depth").pass, "[2|0] - geometry0 - RenderPass");
+  assert.equal(Buffer.from(await capture.read("cam0.gbuffer.view_depth"), "base64")[0], 1);
+  assert.equal(capture.stop, undefined, "captureOneFrame stops only captures with stop");
+});
+
 test("the last pass that writes a target in the frame wins, into one buffer", async () => {
   const { g, copies, context, t, capture } = setUp();
   capture.arm();

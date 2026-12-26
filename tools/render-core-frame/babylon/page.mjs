@@ -315,6 +315,11 @@ export function installTargetCapture(g) {
       state.finishes.clear();
       state.armed = true;
     },
+    // Copies nothing more, keeping what the armed frames copied for collect (kinds/page.mjs `captureAtPhase`: one
+    // engine frame at a chosen point of a cycle). Not `stop`: captureOneFrame stops only the captures that copy at stop.
+    disarm() {
+      state.armed = false;
+    },
     async collect() {
       state.armed = false;
       for (const camera of state.finishes) if (!state.scene.has(camera)) note(`cam${camera}.scene_colour: no pass that draws the finish sampled an rgba16float texture`);

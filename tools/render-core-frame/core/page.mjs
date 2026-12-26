@@ -248,6 +248,11 @@ export function installCoreCapture(g) {
       state.canvasPasses = 0;
       state.armed = true;
     },
+    // Copies nothing more, keeping what the armed frames copied for collect (kinds/page.mjs `captureAtPhase`: one
+    // engine frame at a chosen point of a cycle). Not `stop`: captureOneFrame stops only the captures that copy at stop.
+    disarm() {
+      state.armed = false;
+    },
     async collect() {
       state.armed = false;
       // A live target no armed render pass drew into: read after the frame, on an encoder of its own.

@@ -163,6 +163,20 @@ test("the core's targets are found by label, copied at the end of the passes tha
   await assert.rejects(capture.read("surface.finish"), /no collected target/);
 });
 
+test("disarm keeps the armed frame's copies and copies no later frame; it is not stop", async () => {
+  const { copies, device, context, t, capture } = setUp();
+  capture.arm();
+  drawFrame(device, t, context);
+  const armed = copies.length;
+  capture.disarm();
+  drawFrame(device, t, context);
+  assert.equal(copies.length, armed, "a frame after disarm copies nothing");
+  const found = await capture.collect();
+  assert.equal(found.targets.length, 5);
+  assert.equal(await firstByte(capture, "surface.finish"), 4);
+  assert.equal(capture.stop, undefined, "captureOneFrame stops only captures with stop");
+});
+
 test("a live target no render pass of the capture drew is read after the frame, on its own submitted encoder, and said", async () => {
   const { copies, submitted, device, context, t, capture } = setUp();
   capture.arm();
