@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { CAMERA, yawPitch } from "../fixtures/basic3d.mjs";
 import { BULB, objects } from "../fixtures/shadows3d.mjs";
 import { cascadeHistory, heldPoses, layerReference, lightRow, loadScene } from "./scene.mjs";
+import { spotView } from "./views.mjs";
 
 const DIR = fileURLToPath(new URL("../fixtures/shadows3d/", import.meta.url));
 const scene = await loadScene(DIR, "scenes/main.scene.json");
@@ -38,6 +39,18 @@ test("the scene file's casters, materials and lights", () => {
   const row = lightRow(spot);
   assert.ok(Math.abs(row.direction[1] + 1) < 1e-6, `${row.direction}`);
   assert.equal(scene.camera.fieldOfView, 55);
+});
+
+test("a light pitched straight down looks as the World turns it: the file's rotation normalised, stored as f32", () => {
+  // H6's GPU run: every spot texel off, the map turned half a turn, until the reference read the rotation as the
+  // scene loader and the World do (SceneLoader `rotationFromFile` normalises; World stores it as f32). The file's
+  // (0.7071068, 0, 0, 0.7071068) gives the node's +Z a z of -5e-8, the World's +6e-8, and that sign picks the view's
+  // up for a forward parallel to +Y.
+  const spot = scene.lights.find((l) => l.name === "Spot");
+  const row = lightRow(spot);
+  assert.ok(row.direction[2] > 0 && row.direction[2] < 1e-7, `${row.direction}`);
+  const view = spotView(row.position, row.direction, row.angle, 0.05, row.range).view;
+  assert.deepEqual([view[0], view[6], view[9]], [1, -1, 1], "x to the world's +X; looking down; the map's up toward +Z");
 });
 
 test("held poses are read back from the capture's lines", () => {
