@@ -24,12 +24,18 @@
 extern crate alloc;
 
 pub mod check;
+pub mod chunk;
 pub mod compose;
+pub mod context;
 mod expr;
+pub mod fill;
 pub mod geometry;
+pub mod key;
+pub mod layout;
 pub mod pack;
 pub mod slots;
 mod text;
+pub mod variant;
 
 pub use compose::{
     compose, is_module_name, ComposeError, ComposeErrorKind, Composed, Define, Includes, LineRun,
