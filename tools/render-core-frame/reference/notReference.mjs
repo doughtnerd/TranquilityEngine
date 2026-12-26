@@ -19,6 +19,12 @@ export const NOT_REFERENCE = Object.freeze([
     date: "2026-12-26",
   }),
   Object.freeze({
+    sample: "shadows3d",
+    target: "^shadow\\.cascades/Sun/cascade3$",
+    evidence: "a cascade's map by cache history: Babylon's list of every caster tests the camera's shadowed sides and its still list does not (src/engine/render/babylon/shadowCulling.ts `cascadeCasterList`: the sides unless `which` is \"still\"), so the local bays' casters inside cascade 3's box are in its map when the still list drew it last and not when the list of every caster did (H6's GPU run: the core, which then did the same, 2 texels off the scene one way and 1,147 the other); R113 gives the core one map, every still caster in the box",
+    date: "2026-12-26",
+  }),
+  Object.freeze({
     sample: "crowds3d",
     target: "^shadow\\.",
     evidence: "the shadows of a crowd's baked-animation and impostor tiers: Babylon casts none, the core casts them as Unreal's vertex-animated and impostor meshes do (plan R107 item 3, D8c′); the scene reference knows only built-in shapes, so these rows say \"not judged\" until a reference for the kind exists",

@@ -11,9 +11,10 @@
 //! is plain 32-bit arithmetic over columns, which the compiler vectorises (simd128 in the module); it has no fused
 //! product and uses no `myco-simd` vector, so every build gives the same bits.
 //!
-//! **Which instances a pass takes** (`meshBatches.ts`'s `wanted`): the ones the cascade keeps; of those, with `which`
-//! still or moving, the ones that are (the caster rows' `moving`: moved within their settle frames, skinned, fading
-//! or `shadow_moves`); and with the `clusters` flag, not the drawables flagged `clustered` (unless their batch is an impostor), which the cluster
+//! **Which instances a pass takes** (`meshBatches.ts`'s `wanted`): the ones the cascade keeps (a still pass and a pass
+//! of every caster by the view's six box planes alone, a moving pass by the camera's shadowed sides after them too:
+//! R113); of those, with `which` still or moving, the ones that are (the caster rows' `moving`: moved within their
+//! settle frames, skinned, fading or `shadow_moves`); and with the `clusters` flag, not the drawables flagged `clustered` (unless their batch is an impostor), which the cluster
 //! passes draw. A batch flagged `host_casts` (R58: the host's own shadow pass draws its casters this frame) gives a
 //! cascade pass none of its instances; the casters pass still lists them.
 //!
@@ -103,6 +104,13 @@ pub(super) struct Tables<'a> {
     /// The cascade views' matrices and map sizes, for a cascade's texel (task D24).
     pub view_projection: &'a [[f32; 16]],
     pub map_size: &'a [u16],
+    /// The cascade views' layers, and the first layer of a plain map (`render_plan::shadows::cascade_layers`): a row
+    /// at or past it is a plain map, drawn every frame and never kept (R113a).
+    pub layer: &'a [u8],
+    pub plain_first: u32,
+    /// The cascade views' splits (near and far metres along the followed view): a kept cascade's small-caster rule
+    /// is held at its near split (R113a).
+    pub split: &'a [[f32; 2]],
     /// The drawables' static block rows (`Drawable.block`, 0 none) and the static block table's `caster_texel` (task
     /// D24): an HLOD proxy casts only into a cascade whose texel is at least its own.
     pub drawable_block: &'a [u32],
@@ -194,7 +202,7 @@ pub(super) fn build(
     let range_room = tables.range_pass.len();
     let entry_room = tables.world.to.len();
     // the cascade view and the planes of it the answer in `cull` is of
-    let mut culled = (usize::MAX, 0usize);
+    let mut culled = (usize::MAX, 0usize, false);
     for pass in 0..tables.kind.len().min(spans.len()) {
         let kind = tables.kind[pass];
         if !kinds.contains(&kind) {
@@ -217,23 +225,44 @@ pub(super) fn build(
             spans[pass] = span;
             continue;
         }
-        // A still pass tests the view's six box planes only; the planes after them, the camera's shadowed sides (task
-        // C18: `shadowPasses.ts`' `shadowedSides`, which `cascadeCasterList` adds unless `which` is "still"), only the
-        // passes of every caster and of the moving ones.
+        // R113 (one scene, one shadow map): a pass whose layer may be kept (the still casters', every caster's) tests
+        // the view's six box planes alone, so what a kept layer holds is a function of its box and its casters, never
+        // of the camera that was there when it was drawn. The planes after them, the camera's shadowed sides (task C18:
+        // `shadowPasses.ts`' `shadowedSides`), only the moving pass, drawn over a restored copy and used in its frame
+        // alone, where they cannot change a texel the camera sees. (Babylon's `cascadeCasterList` adds them unless
+        // `which` is "still": its list of every caster gives another map than its still list, R107.)
         let mut planes = (tables.plane_count[view] as usize).min(MOST_PLANES);
-        if tables.which[pass] == pass_which::STILL {
+        if tables.which[pass] != pass_which::MOVING {
             planes = planes.min(BOX_PLANES);
         }
-        if culled != (view, planes) {
-            let [x, y, z, threshold] = tables.caster_size[view];
-            let size = (threshold > 0.0).then_some(vis_cull::Size {
+        // R113a: the same pass of a cascade (not a plain map, which is drawn every frame and never kept) drops a small
+        // caster by the layer alone (`render_plan::shadows::layer_big_enough`: its radius against the threshold at the
+        // cascade's near split), not by the camera's eye (`vis-cull`'s rule, which the moving pass and a plain map keep)
+        let [x, y, z, threshold] = tables.caster_size[view];
+        let cascaded = tables.layer.get(view).is_some_and(|&l| u32::from(l) < tables.plain_first);
+        let by_layer = kinds.first() == Some(&kind)
+            && cascaded
+            && tables.which[pass] != pass_which::MOVING
+            && threshold > 0.0;
+        if culled != (view, planes, by_layer) {
+            let size = (threshold > 0.0 && !by_layer).then_some(vis_cull::Size {
                 eye: [x, y, z],
                 threshold,
             });
             cull.cull(0, slots as usize, &tables.planes[view][..planes * 4], size);
-            culled = (view, planes);
+            culled = (view, planes, by_layer);
         }
         let inside = cull.inside(0);
+        // the boxes' six columns (min x, y, z, max x, y, z), each `column` long
+        let column = cull.boxes.len() / 6;
+        let near = tables.split.get(view).map_or(0.0, |s| s[0]);
+        let resolves = |slot: usize| {
+            if !by_layer {
+                return true;
+            }
+            let b = [0, 1, 2, 3, 4, 5].map(|c| cull.boxes[c * column + slot]);
+            render_plan::shadows::layer_big_enough(&b, near, threshold)
+        };
         // a local light's view splits by the local maps' mover rule, a cascade by its own
         let moves = if kinds.first() == Some(&kind) {
             MOVING
@@ -280,7 +309,8 @@ pub(super) fn build(
                     inside != 0
                         && bits & reject == 0
                         && bits & require == require
-                        && casts_at(tables, entry, texel),
+                        && casts_at(tables, entry, texel)
+                        && resolves(from + i),
                 );
             }
             if kept == 0 {

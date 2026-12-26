@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CAMERA, yawPitch } from "../fixtures/basic3d.mjs";
 import { BULB, objects } from "../fixtures/shadows3d.mjs";
-import { cascadeHistory, heldPoses, layerReference, lightRow, loadScene } from "./scene.mjs";
+import { cascadeHistory, heldPoses, layerReference, lightRow, loadScene, movingAt } from "./scene.mjs";
 import { spotView } from "./views.mjs";
 
 const DIR = fileURLToPath(new URL("../fixtures/shadows3d/", import.meta.url));
@@ -97,6 +97,47 @@ test("each layer kind holds the casters the README puts in it", () => {
   assert.ok(Math.abs(t - ((d + 0.05) / (0.05 + BULB.range) + 0.0005)) < 2 ** -10, `${t}`);
   const plain = at({ map: "shadow.plain", light: "Sun", width: 1024, height: 1024 });
   assert.ok(plain.reference.id.some((i) => i >= 0));
+});
+
+test("R113: cascade 3 holds the local bays' casters its box holds, though the camera's shadowed sides leave them out", () => {
+  // H6's GPU run: the core's cascade 3 was 2 texels off with them and 1,147 off without them, by cache history; the
+  // reference expects the one map, whatever drew it, and says nothing of two lists
+  const c = capture();
+  const history = cascadeHistory(scene, [c]);
+  const c3 = layerReference(scene, c, { map: "shadow.cascades", light: "Sun", cascade: 3, width: 1024, height: 1024 }, history);
+  assert.ok(count(c3, "spot-caster") > 0, "spot-caster in cascade 3");
+  assert.deepEqual(c3.notes, []);
+  assert.equal("alternate" in c3, false);
+});
+
+test("R113a: a kept cascade's small-caster rule is held at its near split, not at the camera's eye", () => {
+  const c = capture();
+  const history = cascadeHistory(scene, [c]);
+  const at = (cascade) => layerReference(scene, c, { map: "shadow.cascades", light: "Sun", cascade, width: 1024, height: 1024 }, history);
+  // cascade 3 begins 13.16 m out: Medium's 0.04 asks a radius of 0.53 m; the bay's 0.5 m sphere and 0.4 m cubes (0.35
+  // m radius), 8 m from the camera, are under it though the eye-based rule (0.04 × 8 m) keeps them
+  const c3 = at(3);
+  for (const name of ["spot-caster-2", "point-caster-px"]) assert.equal(count(c3, name), 0, `${name} not in cascade 3`);
+  // cascade 2 begins 5.61 m out (0.22 m): the 0.35 m mover, which the eye-based rule drops at 8 m, is kept
+  assert.ok(count(at(2), "mover-local") > 0, "mover-local in cascade 2");
+  // and the camera's place within the guard changes nothing: a camera turned 2° holds the same cascade 3 casters
+  const turned = capture({ yaw: 2 });
+  const t3 = layerReference(scene, turned, { map: "shadow.cascades", light: "Sun", cascade: 3, width: 1024, height: 1024 }, cascadeHistory(scene, [c, turned]));
+  const names = (r) => [...new Set(r.reference.id.filter((i) => i >= 0).map((i) => r.names[i]))].sort();
+  assert.deepEqual(names(t3), names(c3));
+});
+
+test("a mover at a moving step is drawn by the moving pass (the box and the camera's shadowed sides), else as a still caster", () => {
+  const mover = { name: "mover-sun" };
+  for (const step of ["enter", "restore", "next", "still"]) assert.equal(movingAt({ step }, mover), true, step);
+  for (const step of [null, "drawn", "settled"]) assert.equal(movingAt({ step }, mover), false, String(step));
+  assert.equal(movingAt({ step: "restore" }, { name: "spot-caster" }), false, "only the sequence's movers move");
+  // the sun's mover, in view, is inside the sides: in cascade 2 while it moves and once it has settled
+  const layer = { map: "shadow.cascades", light: "Sun", cascade: 2, width: 1024, height: 1024 };
+  for (const step of ["restore", "settled"]) {
+    const c = capture({ step, moved: 1 });
+    assert.ok(count(layerReference(scene, c, layer, cascadeHistory(scene, [c])), "mover-sun") > 0, step);
+  }
 });
 
 test("the movers are where the capture held them: the point face's mover texels move", () => {

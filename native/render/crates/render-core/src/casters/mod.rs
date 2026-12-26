@@ -976,10 +976,12 @@ pub fn run_with(
             )
         };
         // SAFETY: as above; read only.
-        let (p_layer, v_light) = unsafe {
+        let (p_layer, v_light, v_layer, v_split) = unsafe {
             (
                 &passes.column(Pass::target_layer)[..pass_count],
                 &cascade_views.column(CascadeView::light)[..cascade_count],
+                &cascade_views.column(CascadeView::layer)[..cascade_count],
+                &cascade_views.column(CascadeView::split)[..cascade_count],
             )
         };
         let plan = &mut frame.shadow_plan;
@@ -1010,6 +1012,9 @@ pub fn run_with(
             caster_size,
             view_projection,
             map_size,
+            layer: v_layer,
+            plain_first: render_plan::shadows::cascade_layers(&settings),
+            split: v_split,
             drawable_block,
             block_texel,
             batch_flags: batch_bits,
