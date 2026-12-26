@@ -1150,8 +1150,15 @@ fn a_point_face_keeps_its_casters_until_one_within_reach_changes() {
     assert_eq!(out.passes, 1 + 6, "every face drawn the first frame");
     let out = run(&mut p, &t, &s, 0);
     assert_eq!(out.passes, 1, "kept");
-    // a still caster changes on the +X side: face 0 alone draws again
+    // the cascades' changes and movers are not a point face's: kept
     p.feed().changed([4.0, 1.0, -0.5, 5.0, 3.0, 0.5]);
+    p.feed().mover([4.0, 1.0, -0.5, 5.0, 3.0, 0.5]);
+    p.feed().touched([4.0, 1.0, -0.5, 5.0, 3.0, 0.5]);
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(out.passes, 1, "kept");
+    // a still caster changes on the +X side (the local maps' rule): face 0 alone draws again
+    p.feed().clear();
+    p.feed().local_changed([4.0, 1.0, -0.5, 5.0, 3.0, 0.5]);
     let out = run(&mut p, &t, &s, 0);
     assert_eq!(
         t.pass_rows(1, out.passes as usize - 1),
@@ -1167,7 +1174,7 @@ fn a_point_face_keeps_its_casters_until_one_within_reach_changes() {
     );
     // out of reach: nothing
     p.feed().clear();
-    p.feed().changed([40.0, 1.0, -0.5, 41.0, 3.0, 0.5]);
+    p.feed().local_changed([40.0, 1.0, -0.5, 41.0, 3.0, 0.5]);
     let out = run(&mut p, &t, &s, 0);
     assert_eq!(out.passes, 1);
     // the light moves: every face draws again

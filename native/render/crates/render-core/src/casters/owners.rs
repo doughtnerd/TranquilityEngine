@@ -7,6 +7,10 @@
 //! `FrameSettings.settle_frames`, so one that fidgets stays a mover instead of leaving and joining the still casters
 //! over and over. Here a frame is one run of the stage.
 //!
+//! **The local maps' rule** is another (`localShadows.ts`' `SETTLE_FRAMES`, task C19): a point or spot light's map
+//! counts a caster as a mover while it moved within `settle_frames` frames, never doubled. [`Owner::moved_at`] keeps
+//! when it last moved, for that rule (`super::local_moving`).
+//!
 //! **Moved** means the matrix written this frame is not the one the row had (`prev_world`, which the scene keeps for
 //! every row, R36): a write of the same matrix is not a move, as in the feed today (ADR 0812). On a frame the render
 //! origin changed, every matrix is written again in the new space; a row is then where it was when its matrix is the
@@ -45,6 +49,8 @@ pub(super) struct Owner {
     pub quiet_from: u32,
     /// The stage's frame count when the log last named its matrix or its mesh.
     pub changed: u32,
+    /// The stage's frame count when its matrix last moved; 0: never since it was first seen (counts as settled).
+    pub moved_at: u32,
     /// How many times its settle time was doubled.
     pub doubled: u8,
     /// [`SEEN`], [`MIRRORED`], [`ALWAYS`].
@@ -56,6 +62,7 @@ pub(super) const EMPTY: Owner = Owner {
     head: NONE,
     quiet_from: 0,
     changed: 0,
+    moved_at: 0,
     doubled: 0,
     bits: 0,
 };
@@ -147,6 +154,7 @@ pub(super) fn read(
                 owner.doubled += 1;
             }
             owner.quiet_from = tick.saturating_add(u32::from(settle) << owner.doubled);
+            owner.moved_at = tick;
         }
         if mask & (log.transform | log.mesh) != 0 {
             owner.changed = tick;

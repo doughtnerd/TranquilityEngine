@@ -937,6 +937,31 @@ fn a_mover_is_in_its_face_from_the_frame_it_first_moves_until_it_stops_and_the_f
 }
 
 #[test]
+fn a_point_faces_mover_settles_after_the_settle_frames_never_doubled_as_babylons_local_maps() {
+    // `localShadows.ts`: a caster is a mover of a local map while it moved within `SETTLE_FRAMES` map frames, a fixed
+    // count; the cascades' rule doubles a settle time (a first move after first sight among them), the local maps' never
+    let mut scene = Scene::new();
+    scene.point(POINT_AT);
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+    let mover = scene.caster(material, [6.0, 3.0, 0.0], 2.0);
+    scene.settle();
+    scene.begin();
+    scene.place(mover, cube_at([6.5, 3.0, 0.0], 2.0));
+    let log = scene.end();
+    assert_eq!(face_passes(&log, 0), vec![(false, 0), (true, 1)], "frame N");
+    let mut frames = vec![];
+    for _ in 1..2 * usize::from(SETTLE) + 1 {
+        frames.push(face_passes(&scene.frame(), 0));
+    }
+    let mut want = vec![vec![(true, 1)]; usize::from(SETTLE) - 1];
+    // settled `SETTLE` frames after its move: the face drawn whole with it, then kept
+    want.push(vec![(false, 1)]);
+    want.resize(2 * usize::from(SETTLE), vec![]);
+    assert_eq!(frames, want, "frames N + 1 to N + {}", 2 * SETTLE);
+}
+
+#[test]
 fn a_spot_map_draws_its_mover_from_the_frame_it_first_moves_and_keeps_it_once_it_stops() {
     let mut scene = Scene::new();
     scene.spot(SPOT_AT);
@@ -957,20 +982,14 @@ fn a_spot_map_draws_its_mover_from_the_frame_it_first_moves_and_keeps_it_once_it
             "frame N + {step}: both casters, the mover too"
         );
     }
-    let mut last = None;
-    for _ in 0..PATIENCE {
-        let log = scene.frame();
-        let map: Vec<u32> = labelled(&log, SPOT).iter().map(|p| instances(p)).collect();
-        if map.is_empty() {
-            break;
-        }
-        last = Some(map);
+    // Babylon's spot map keeps no still casters apart and has no movers: its key (each caster in reach, with its
+    // matrix's version) is the same the frame after the last move, so it is kept from then, the mover still settling
+    for frame in 1..2 * u32::from(SETTLE) + 2 {
+        assert!(
+            ours(&scene.frame()).is_empty(),
+            "frame {frame} after its last move: kept"
+        );
     }
-    assert!(
-        matches!(last.as_deref(), None | Some([2])),
-        "drawn with the mover, if again: {last:?}"
-    );
-    assert!(ours(&scene.frame()).is_empty(), "then kept");
 }
 
 #[test]

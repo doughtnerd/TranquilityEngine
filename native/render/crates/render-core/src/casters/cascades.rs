@@ -31,9 +31,12 @@ use render_abi::tables::{batch_flags, pass_flags, pass_which, range_flags};
 
 use crate::batch::PassSpan;
 
-/// A casting instance's bits in the split scratch: it moves, and its batch is drawn through clusters.
+/// A casting instance's bits in the split scratch: it moves (the cascades' rule), its batch is drawn through clusters,
+/// and it moves by the local maps' rule (task C19: moved within the settle frames, never doubled), which a local light's
+/// still and moving passes split by.
 pub(super) const MOVING: u8 = 1;
 pub(super) const CLUSTERED: u8 = 2;
+pub(super) const LOCAL_MOVING: u8 = 4;
 
 /// The planes a cascade view holds.
 const MOST_PLANES: usize = 16;
@@ -198,9 +201,15 @@ pub(super) fn build(
             culled = (view, planes);
         }
         let inside = cull.inside(0);
+        // a local light's view splits by the local maps' mover rule, a cascade by its own
+        let moves = if kinds.first() == Some(&kind) {
+            MOVING
+        } else {
+            LOCAL_MOVING
+        };
         let (mut reject, require) = match tables.which[pass] {
-            pass_which::STILL => (MOVING, 0),
-            pass_which::MOVING => (0, MOVING),
+            pass_which::STILL => (moves, 0),
+            pass_which::MOVING => (0, moves),
             _ => (0, 0),
         };
         if tables.flags[pass] & pass_flags::CLUSTERS != 0 {
