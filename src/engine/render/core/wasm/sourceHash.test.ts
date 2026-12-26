@@ -24,7 +24,7 @@ const SKIPPED_DIRS: readonly string[] = ["target", "vectors", "tests"];
 /** File names hashed whatever their extension. */
 const HASHED_NAMES: readonly string[] = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "config.toml"];
 /** File name endings hashed: Rust sources, and the shaders the passes include. */
-const HASHED_ENDINGS: readonly string[] = [".rs", ".wgsl"];
+const HASHED_ENDINGS: readonly string[] = [".rs", ".wgsl", ".bin"];
 /** What the module is built from outside its root, relative to it; an entry that does not exist adds nothing. */
 const SHARED: readonly string[] = ["../common/simd", "../common/wire", "../visibility/Cargo.toml", "../visibility/crates/vis-cull", "../visibility/crates/vis-raster"];
 /** The digest of the fixture both this test and render-wasm's tests/source_hash.rs check. */

@@ -5,7 +5,7 @@
 //! match them byte for byte.
 //!
 //! The rule:
-//! - Files: every `*.rs` and `*.wgsl`, and every `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` and `config.toml`
+//! - Files: every `*.rs`, `*.wgsl` and `*.bin` (data a crate includes: `data/environment_brdf.bin`), and every `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` and `config.toml`
 //!   (`.cargo/config.toml` sets `+simd128`) under the root (`native/render/`), skipping any directory named
 //!   `target`, `vectors` or `tests` at any depth.
 //! - Path dependencies ([`SHARED`]): the same files under each listed directory beside the root, with the same
@@ -35,8 +35,8 @@ pub const HASHED_NAMES: [&str; 4] = [
     "config.toml",
 ];
 
-/// File name endings hashed: Rust sources, and the shaders the passes include.
-pub const HASHED_ENDINGS: [&str; 2] = [".rs", ".wgsl"];
+/// File name endings hashed: Rust sources, the shaders the passes include, and the data files a crate includes.
+pub const HASHED_ENDINGS: [&str; 3] = [".rs", ".wgsl", ".bin"];
 
 /// What the module is built from outside the root, relative to it: the path dependencies of the workspace manifest
 /// (`myco-wire`, `vis-cull`, `vis-raster`, and `myco-simd` from wave 2 of the proof's build plan, which hashes as

@@ -62,7 +62,7 @@ const SKIPPED_DIRS = ["target", "vectors", "tests"];
 /** File names hashed whatever their extension. */
 const HASHED_NAMES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "config.toml"];
 /** File name endings hashed. */
-const HASHED_ENDINGS = [".rs", ".wgsl"];
+const HASHED_ENDINGS = [".rs", ".wgsl", ".bin"];
 /** What the module is built from outside native/render, relative to it; an entry that does not exist adds nothing. */
 const SHARED = ["../common/simd", "../common/wire", "../visibility/Cargo.toml", "../visibility/crates/vis-cull", "../visibility/crates/vis-raster"];
 
