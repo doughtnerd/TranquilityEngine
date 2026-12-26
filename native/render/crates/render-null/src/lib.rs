@@ -310,8 +310,10 @@ pub struct NullDevice {
     clock: u64,
     /// The timed passes recorded and not yet submitted: their encoder, slot, begin query and time.
     timed: Vec<TimedPass>,
-    /// Every slot's queries, [`QUERIES_PER_FRAME`] a slot: what the GPU would have written into its query set.
-    queries: Vec<u64>,
+    /// Every slot's queries, [`QUERIES_PER_FRAME`] a slot: what the GPU would have written into its query set. Held
+    /// in the device itself, so making a null device allocates nothing (a test may make one where it counts or
+    /// refuses allocations).
+    queries: [u64; TIMING_FRAMES * QUERIES_PER_FRAME as usize],
     /// The slots on their way back, with the polls left before they arrive.
     returning: Vec<(usize, u32)>,
 }
@@ -352,7 +354,7 @@ impl NullDevice {
             timing: TimingRing::new(),
             clock: CLOCK_START,
             timed: Vec::new(),
-            queries: vec![0; TIMING_FRAMES * QUERIES_PER_FRAME as usize],
+            queries: [0; TIMING_FRAMES * QUERIES_PER_FRAME as usize],
             returning: Vec::new(),
             epoch: EPOCHS
                 .fetch_add(1, Ordering::Relaxed)
