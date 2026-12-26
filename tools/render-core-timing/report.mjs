@@ -173,11 +173,11 @@ export function reportText(r) {
   const main = r.rows.filter((x) => !x.column.startsWith(PASS_PREFIX));
   const passes = r.rows.filter((x) => x.column.startsWith(PASS_PREFIX));
   if (inPage) {
-    lines.push("| Measure | Babylon p50 / p95 | Core p50 / p95 | Core − Babylon (95 %) | β from A/A (95 %) | β from A/B | A/A floor | Claim |");
+    lines.push("| Measure | Babylon p50 / p95 | Core p50 / p95 | Core − Babylon (95 %) | β from A/A (95 %) | β from A/B (95 %) | A/A floor | Claim |");
     lines.push("|---|---:|---:|---|---|---:|---:|---|");
     for (const x of main) {
       const d = digits(x.column);
-      lines.push(`| ${label(x.column)} | ${fmt(x.arms.babylon.p50, d)} / ${fmt(x.arms.babylon.p95, d)} | ${fmt(x.arms.core.p50, d)} / ${fmt(x.arms.core.p95, d)} | ${signed(x.coreMinusBabylon.estimate, d)} (${ci(x.coreMinusBabylon, d)}) | ${signed(x.slotBiasAA.estimate, d)} (${ci(x.slotBiasAA, d)}) | ${signed(x.slotBiasAB.estimate, d)} | ${fmt(x.floor, d)} | ${x.claim} |`);
+      lines.push(`| ${label(x.column)} | ${fmt(x.arms.babylon.p50, d)} / ${fmt(x.arms.babylon.p95, d)} | ${fmt(x.arms.core.p50, d)} / ${fmt(x.arms.core.p95, d)} | ${signed(x.coreMinusBabylon.estimate, d)} (${ci(x.coreMinusBabylon, d)}) | ${signed(x.slotBiasAA.estimate, d)} (${ci(x.slotBiasAA, d)}) | ${signed(x.slotBiasAB.estimate, d)} (${ci(x.slotBiasAB, d)}) | ${fmt(x.floor, d)} | ${x.claim} |`);
     }
   } else {
     lines.push("| Measure | Babylon p50 / p95 (launch sd) | Core p50 / p95 (launch sd) | Core − Babylon (95 %) | A/A floor | Claim |");

@@ -7,10 +7,12 @@
 // difference of a column is the p50 of its slot-1 frames minus the p50 of its slot-0 frames; a launch's difference is
 // the median of its units' differences, with a distribution-free 95 % interval (binomial order statistics). Across
 // launches: in an `ab` launch the core frame is slot 1, so slot 1 − slot 0 is core − Babylon plus the slot bias β; in a
-// `ba` launch it is −(core − Babylon) plus β; in an `aa` launch (Babylon in both slots) it is β alone. So
-//   core − Babylon  = the mean over the A/B launches of their (core − Babylon) readings (ab's as read, ba's negated); with
-//                     as many ab as ba launches β cancels; the interval is Student's t over those launch readings
-//   β from A/B      = (mean slot difference of ab + that of ba) / 2: the core's slot bias, as near as one page can read it
+// `ba` launch it is −(core − Babylon) plus β; in an `aa` launch (Babylon in both slots) it is β alone. So, with s the
+// launches' slot readings,
+//   core − Babylon  = (mean s of ab − mean s of ba) / 2: β cancels, and stays out of the interval (Welch's, over the two
+//                     groups of launches; with fewer than two of either, Student's t over the launches' core − Babylon)
+//   β from A/B      = (mean s of ab + mean s of ba) / 2, with Welch's interval: the core's slot bias, as near as one page
+//                     can read it (the core frame cannot be in both slots of a page)
 //   β from A/A      = the mean slot difference of the aa launches, with its t interval (one launch: its own interval)
 // and the A/A floor is |β_AA| + its interval's half-width: a core − Babylon difference whose interval excludes 0 is
 // claimed only when its size is above that floor ("resolved"); inside it, it is "within the slot bias".
@@ -72,16 +74,34 @@ export function medianCI(values) {
   return { n, estimate: round(m), lo: round(lo), hi: round(hi), half: round(Math.max(m - lo, hi - m)) };
 }
 
-/** The difference of two means with Welch's 95 % interval: `{ n: [n1, n2], estimate, lo, hi, half }` (a − b). */
-export function welchCI(a, b) {
+/**
+ * `(mean(a) + sign · mean(b)) · scale` with Welch's 95 % interval (the same standard error for a sum or a difference
+ * of two independent means, scaled): `{ n: [n1, n2], estimate, lo, hi, half }`; no interval unless each side has two.
+ */
+function welchCombination(a, b, sign, scale) {
   const x = sortedFinite(a), y = sortedFinite(b);
-  const est = x.length && y.length ? mean(x) - mean(y) : null;
+  const est = x.length && y.length ? (mean(x) + sign * mean(y)) * scale : null;
   if (x.length < 2 || y.length < 2) return { n: [x.length, y.length], estimate: round(est), lo: null, hi: null, half: null };
   const va = stdev(x) ** 2 / x.length, vb = stdev(y) ** 2 / y.length;
   const se = Math.sqrt(va + vb);
   const df = se > 0 ? (va + vb) ** 2 / (va ** 2 / (x.length - 1) + vb ** 2 / (y.length - 1)) : x.length + y.length - 2;
-  const half = t975(df) * se;
+  const half = t975(df) * se * scale;
   return { n: [x.length, y.length], estimate: round(est), lo: round(est - half), hi: round(est + half), half: round(half) };
+}
+
+/** The difference of two means with Welch's 95 % interval: `{ n: [n1, n2], estimate, lo, hi, half }` (a − b). */
+export function welchCI(a, b) {
+  return welchCombination(a, b, -1, 1);
+}
+
+/** Half the difference of two means, (a − b) / 2, with Welch's interval: core − Babylon from ab's and ba's slot readings. */
+export function halfDifferenceCI(a, b) {
+  return welchCombination(a, b, -1, 0.5);
+}
+
+/** Half the sum of two means, (a + b) / 2, with Welch's interval: the slot bias from ab's and ba's slot readings. */
+export function halfSumCI(a, b) {
+  return welchCombination(a, b, 1, 0.5);
 }
 
 // --- One launch ----------------------------------------------------------------------------------------------------------
@@ -172,19 +192,22 @@ export function analyseColumn(launches, column) {
   // The arms' medians and p95 over the A/B launches (each launch's slot of that arm), Babylon's in A/A beside them.
   const armOf = (arm, from) => {
     const sums = from.flatMap((l) => reading(l).slots.filter((s) => s.arm === arm));
-    return { launches: sums.length, p50: round(median(sums.map((s) => s.p50))), p95: round(median(sums.map((s) => s.p95))), frames: sums.reduce((n, s) => n + s.n, 0) };
+    return { readings: sums.length, p50: round(median(sums.map((s) => s.p50))), p95: round(median(sums.map((s) => s.p95))), frames: sums.reduce((n, s) => n + s.n, 0) };
   };
+  const slotOf = (mode) => ab.filter((l) => l.mode === mode).map((l) => reading(l).slotDiff.estimate).filter((v) => v !== null);
+  const sAb = slotOf("ab"), sBa = slotOf("ba");
   const coreReadings = ab.map((l) => coreSign(l.mode) * (reading(l).slotDiff.estimate ?? NaN)).filter(Number.isFinite);
   let coreMinusBabylon;
-  if (coreReadings.length >= 2) coreMinusBabylon = { ...meanCI(coreReadings), basis: "across A/B launches (t)" };
+  if (sAb.length >= 2 && sBa.length >= 2) {
+    const h = halfDifferenceCI(sAb, sBa);
+    coreMinusBabylon = { n: sAb.length + sBa.length, estimate: h.estimate, lo: h.lo, hi: h.hi, half: h.half, basis: "(ab − ba) / 2 over the launches' slot readings (Welch): the slot bias removed" };
+  } else if (coreReadings.length >= 2) coreMinusBabylon = { ...meanCI(coreReadings), basis: "across A/B launches (t); too few of ab or ba to remove the slot bias from the interval" };
   else if (ab.length === 1) {
     const d = reading(ab[0]).slotDiff, s = coreSign(ab[0].mode);
     const flip = (v) => (v === null ? null : round(s * v));
     coreMinusBabylon = { n: d.n, estimate: flip(d.estimate), lo: s > 0 ? d.lo : flip(d.hi), hi: s > 0 ? d.hi : flip(d.lo), half: d.half, basis: "within one launch (units, sign test): the slot bias is not cancelled" };
   } else coreMinusBabylon = { n: 0, estimate: null, lo: null, hi: null, half: null, basis: "no A/B launch" };
-  const slotOf = (mode) => ab.filter((l) => l.mode === mode).map((l) => reading(l).slotDiff.estimate).filter((v) => v !== null);
-  const sAb = slotOf("ab"), sBa = slotOf("ba");
-  const slotBiasAB = sAb.length && sBa.length ? { estimate: round((mean(sAb) + mean(sBa)) / 2), launches: [sAb.length, sBa.length] } : { estimate: null, launches: [sAb.length, sBa.length] };
+  const slotBiasAB = { ...halfSumCI(sAb, sBa), basis: "(ab + ba) / 2 over the launches' slot readings (Welch)" };
   const sAa = aa.map((l) => reading(l).slotDiff.estimate).filter((v) => v !== null);
   let slotBiasAA;
   if (sAa.length >= 2) slotBiasAA = { ...meanCI(sAa), basis: "across A/A launches (t)" };
