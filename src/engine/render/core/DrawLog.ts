@@ -12,28 +12,27 @@
  * World redrawn without a step) are one frame's here. Layout revision 9 appends the viewport and scissor in force at
  * the draw, each read only where its flag (`VIEWPORT_SET`, `SCISSOR_SET`) says the device recorded it.
  *
- * **Labels from ids.** A draw's `pass` is its pass's name (`PASS_NAME_*`: `geometry`, `colour`, `tonemap`, `present`,
- * `cascadesBefore`, `cascadesAfter`; another id is `pass <id>`, as `PassRecord.ts` names them). Its `pipeline` is the
- * key's pass range by the name the core labels that pass's pipelines with (`render_core::pipeline::keys::Pass::name`:
- * `cascades`, `gbuffer`, `colour`, `tonemap`, `present`), then `/` and the key's own 24 bits in hexadecimal; a key
- * whose own bits are all set (`UNKNOWN_LOCAL` in `drawlog.rs`: the core cannot say which of the pass's pipelines it
- * was) is the range's name alone, and a draw with no pipeline key is `""`.
+ * **Labels from ids.** A draw's `pass` is its pass's name (`PASS_NAME_*`: the fixed passes, `shadow<i>` and the kinds'
+ * passes; another id is `pass <id>`), from `passNames.ts`, the table `PassRecord.ts` names them with too. Its `pipeline`
+ * is the key's range (its high byte) by the name the core labels that pass's pipelines with
+ * (`render_core::pipeline::keys::Pass::name`, all 18 ranges, in `passNames.ts`), then `/` and the key's low 24 bits in
+ * hexadecimal; a key whose low bits are all set (`UNKNOWN_LOCAL` in `drawlog.rs`: the core cannot say which of the
+ * pass's pipelines it was) is the range's name alone, and a draw with no pipeline key is `""`.
+ *
+ * **What the low 24 bits are.** For the passes that draw the kinds' records (`gbuffer`, `colour`, `shadows`,
+ * `localShadows`) they are `index << 10 | echo`: `index` is the place of the draw's full key in the pass's key table
+ * (from 1, in the order keys were first asked for, so **per session**, not stable from run to run) and `echo` the low
+ * ten bits of the key's first feature word (the variant). So `colour/1c05` is index 7, variant echo 5: print the
+ * variant as `local & 0x3ff`, never compare the index across sessions. Other ranges keep their own bits (the
+ * cascades' `caster_key`; a compute, tone map or present variant).
  *
  * **Memory.** Nothing is read, and nothing allocated, while nobody asks: the log is drained only by {@link DrawLog.last}.
  * On the browser's build (`CoreHost.device === "gpu"`) there is no log, and {@link DrawLog.last} answers undefined.
  *
- * Imports only the host's type and the generated layout.
+ * Imports only the host's type, the generated layout and the shared pass names.
  */
-import {
-  DRAW_LOG_ENTRY,
-  DRAW_LOG_FLAGS,
-  PASS_NAME_CASCADES_AFTER,
-  PASS_NAME_CASCADES_BEFORE,
-  PASS_NAME_COLOUR,
-  PASS_NAME_GEOMETRY,
-  PASS_NAME_PRESENT,
-  PASS_NAME_TONEMAP,
-} from "./abi";
+import { DRAW_LOG_ENTRY, DRAW_LOG_FLAGS } from "./abi";
+import { keyRangeLabel, passNameLabel } from "./passNames";
 import type { CoreHost } from "./CoreHost";
 import type { RenderDraw } from "../RenderSurface";
 
@@ -46,7 +45,10 @@ export interface CoreDraw extends RenderDraw {
   readonly frame: number;
   /** The pass's name id (`PASS_NAME_*`). */
   readonly passName: number;
-  /** The pipeline's key (`pass << 24 | local`); 0: none. See the file's header for what the core can say of it. */
+  /**
+   * The pipeline's key (`range << 24 | local`); 0: none. `local` is, for the passes drawing the kinds' records,
+   * `index << 10 | echo` (index per session, echo the variant's low ten bits); see the file's header.
+   */
   readonly pipelineKey: number;
   /** Vertices, or indices of an indexed draw. */
   readonly count: number;
@@ -86,29 +88,12 @@ export interface CoreDrawViewport extends CoreDrawRect {
 const ARGS_BYTES = 4096;
 const RECORDS_A_CALL = Math.floor(ARGS_BYTES / DRAW_LOG_ENTRY.stride);
 
-/** The pass names of `PASS_NAME_*`, as `PassRecord.ts` gives them. */
-const PASS_NAMES = new Map<number, string>([
-  [PASS_NAME_CASCADES_BEFORE, "cascadesBefore"],
-  [PASS_NAME_CASCADES_AFTER, "cascadesAfter"],
-  [PASS_NAME_GEOMETRY, "geometry"],
-  [PASS_NAME_COLOUR, "colour"],
-  [PASS_NAME_TONEMAP, "tonemap"],
-  [PASS_NAME_PRESENT, "present"],
-]);
-
-/** The pipeline key ranges' names, by the key's high byte (`render_core::pipeline::keys::Pass::name`). */
-const KEY_RANGES = ["cascades", "gbuffer", "colour", "tonemap", "present"];
 const LOCAL_MASK = 0x00ff_ffff;
-
-/** The name of pass id `id`. */
-function passLabel(id: number): string {
-  return PASS_NAMES.get(id) ?? `pass ${id}`;
-}
 
 /** The label of pipeline key `key` (see the file's header). */
 function pipelineLabel(key: number): string {
   if (key === 0) return "";
-  const range = KEY_RANGES[key >>> 24] ?? `pass ${key >>> 24}`;
+  const range = keyRangeLabel(key >>> 24);
   const local = key & LOCAL_MASK;
   return local === LOCAL_MASK ? range : `${range}/${local.toString(16)}`;
 }
@@ -167,7 +152,7 @@ export class DrawLog {
             ? undefined
             : { x: data.getUint32(sc, true), y: data.getUint32(sc + 4, true), width: data.getUint32(sc + 8, true), height: data.getUint32(sc + 12, true) };
         newest!.push({
-          pass: passLabel(passName),
+          pass: passNameLabel(passName),
           pipeline: pipelineLabel(pipelineKey),
           firstInstance: data.getUint32(r + f.firstInstance.offset, true),
           instances: data.getUint32(r + f.instanceCount.offset, true),
