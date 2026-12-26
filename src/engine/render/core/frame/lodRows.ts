@@ -40,6 +40,8 @@ export class LodRows {
   /** Some index's row must be reconciled with its group (a rebuild, or an index reset), or a group waits for a row. */
   private stale = false;
   private versionNow = 0;
+  /** `Graphics.tier.lodCrossfade` at the last write. */
+  private crossfade = Graphics.tier.lodCrossfade;
   /** By group index: the row's handle (0: none), the `LODGroup` it is for, its node, and what the row was last written with. */
   private handles = new Uint32Array(16);
   private owners: (LODGroup | null)[] = [];
@@ -53,8 +55,9 @@ export class LodRows {
   constructor(private readonly host: CoreHost) {}
 
   /**
-   * A changing number: it moves whenever {@link groupRowOf} may answer otherwise for some renderer (a renderer joined or
-   * left a group, a group's row was made, freed or made again). The mesh rows compare it each frame and rewrite their
+   * A changing number: it moves whenever {@link groupRowOf} or {@link crossfades} may answer otherwise for some renderer
+   * (a renderer joined or left a group, a group's row was made, freed or made again, a group's `fade` or duration
+   * started or stopped its crossfade, the tier's crossfade switch moved). The mesh rows compare it each frame and rewrite their
    * drawables' `lod_group` only when it moved.
    */
   get version(): number {
@@ -97,6 +100,12 @@ export class LodRows {
     const membership = this.membership, host = this.host;
     if (membership === null) return;
     const n = this.indices;
+    // The tier's crossfade switch changes `crossfades` for every group's members.
+    const crossfade = Graphics.tier.lodCrossfade;
+    if (crossfade !== this.crossfade) {
+      this.crossfade = crossfade;
+      this.versionNow++;
+    }
     if (this.stale) {
       let missing = 0;
       for (let g = 0; g < n; g++) {
@@ -122,6 +131,9 @@ export class LodRows {
       same = same && values[at + 4] === size[g] && values[at + 13] === count && values[at + 14] === forceLevel[g] && values[at + 15] === (fadeDuration[g] ?? 0);
       for (let k = 0; k < count && same; k++) same = values[at + 5 + k] === heights[h + k];
       if (same) continue;
+      // A group that starts or stops crossfading (its `fade` or duration changed alone) changes what `crossfades`
+      // answers for its members: the mesh rows re-ask, so their drawables' FADE flag and fade twins follow at once.
+      if (this.written[g] === 1 && this.entities[g] === entity && values[at + 15]! > 0 !== (fadeDuration[g] ?? 0) > 0) this.versionNow++;
       row.x = values[at] = sphere[s]!;
       row.y = values[at + 1] = sphere[s + 1]!;
       row.z = values[at + 2] = sphere[s + 2]!;

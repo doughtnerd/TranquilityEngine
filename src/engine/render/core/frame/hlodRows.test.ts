@@ -168,4 +168,32 @@ describe("a crossfading LOD group's rows on the core frame (task D24, R109)", ()
     expect(d.flags[rowOf(r)]! & DRAWABLE_FLAGS.FADE).toBe(0);
     expect(b.fadeBatch[d.levelBatch[rowOf(r) * 8]!]).toBe(0);
   });
+
+  it("follows the group's `fade` changed alone, and the tier's switch, with no other change in the World (task D24b)", async () => {
+    const world = World.require();
+    const node = GameObject.create("group");
+    const group = node.addBehavior(LODGroup, { levels: [0.5, 0.2, 0.05], size: 2 }) as LODGroup;
+    group.fade = "crossfade";
+    const r = GameObject.create("m", { parent: node }).addBehavior(MeshRenderer, { mesh: "builtin:cube" }) as MeshRenderer;
+    const s = await start(world);
+    await frames(s, world, 3);
+    const fades = (): boolean => {
+      const t = host!.table(DRAWABLE);
+      for (let row = 1; row < t.owner.length; row++) if (t.owner[row] === r.node.entity && t.flags[row]! & DRAWABLE_FLAGS.LIVE) return (t.flags[row]! & DRAWABLE_FLAGS.FADE) !== 0;
+      throw new Error("no row");
+    };
+    expect(fades()).toBe(true);
+    group.fade = "none"; // alone: no membership change
+    await frames(s, world, 2);
+    expect(fades()).toBe(false);
+    group.fade = "crossfade";
+    await frames(s, world, 2);
+    expect(fades()).toBe(true);
+    Graphics._apply("Low"); // the tier's switch alone
+    await frames(s, world, 2);
+    expect(fades()).toBe(false);
+    Graphics._apply("High");
+    await frames(s, world, 2);
+    expect(fades()).toBe(true);
+  });
 });
