@@ -249,7 +249,9 @@ mod tests {
 
     #[test]
     fn every_shadow_name_is_distinct_from_every_other_name_and_has_its_prefix() {
-        let names = ALL.iter().chain(SHADOW_FORMATS.iter().map(|(name, _)| name));
+        let names = ALL
+            .iter()
+            .chain(SHADOW_FORMATS.iter().map(|(name, _)| name));
         let all: [&str; 15] = core::array::from_fn(|at| *names.clone().nth(at).unwrap());
         for (at, name) in all.iter().enumerate() {
             assert!(all[..at].iter().all(|other| other != name), "{name} twice");
@@ -263,21 +265,46 @@ mod tests {
     #[test]
     fn the_shadow_maps_take_babylons_sizes_from_the_tier_and_their_layers_from_the_lights() {
         // the tiers' map sizes (`SHADOW_MAP_SIZE`): low, medium, high, ultra
-        assert_eq!([512, 1024, 2048, 4096].map(cascade_size), [1024, 1024, 2048, 4096]);
-        assert_eq!([512, 1024, 2048, 4096].map(spot_size), [256, 512, 1024, 2048]);
-        assert_eq!([512, 1024, 2048, 4096].map(point_size), [256, 256, 512, 1024]);
+        assert_eq!(
+            [512, 1024, 2048, 4096].map(cascade_size),
+            [1024, 1024, 2048, 4096]
+        );
+        assert_eq!(
+            [512, 1024, 2048, 4096].map(spot_size),
+            [256, 512, 1024, 2048]
+        );
+        assert_eq!(
+            [512, 1024, 2048, 4096].map(point_size),
+            [256, 256, 512, 1024]
+        );
         let cascades = shadow_cascades(2048, MAX_CASCADED_LIGHTS, MAX_CASCADES);
         assert_eq!(cascades.layers, 16);
-        assert_eq!(cascades.size, Size::Fixed { width: 2048, height: 2048 });
+        assert_eq!(
+            cascades.size,
+            Size::Fixed {
+                width: 2048,
+                height: 2048
+            }
+        );
         assert_eq!(cascades.format, TextureFormat::Depth32Float);
         assert_eq!(cascades.lifetime, Lifetime::Persistent);
         assert_eq!(cascades.usage, SHADOW_USAGE);
         assert_eq!(cascade_layer(2, 4, 1), 9);
         assert_eq!(shadow_point(1024, 3).layers, 18);
         assert_eq!(shadow_point(1024, 3).format, TextureFormat::Rgba16Float);
-        assert_eq!(shadow_spot(1024, 0).layers, 1, "an array of no lights is one layer");
+        assert_eq!(
+            shadow_spot(1024, 0).layers,
+            1,
+            "an array of no lights is one layer"
+        );
         assert_eq!(shadow_point_depth(4096).lifetime, Lifetime::Frame);
-        assert_eq!(shadow_cascades_saved(512, 2).size, Size::Fixed { width: 1024, height: 1024 });
+        assert_eq!(
+            shadow_cascades_saved(512, 2).size,
+            Size::Fixed {
+                width: 1024,
+                height: 1024
+            }
+        );
     }
 
     #[test]

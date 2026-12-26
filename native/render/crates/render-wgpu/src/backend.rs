@@ -37,11 +37,11 @@ use std::sync::Arc;
 use render_device::{
     buffer_usage, shader_stage, texture_usage, AddressMode, BindGroupDesc, BindGroupId,
     BindGroupLayoutDesc, BindGroupLayoutId, BindingResource, BindingType, Blend, BlendFactor,
-    BufferDesc, BufferId, Caps, ColorLoad, CompareFunction, CopyTarget, CullMode, DepthLoad, Device,
-    DeviceError, DeviceResult, EncoderId, FilterMode, FrontFace, IndexFormat, PassCommand,
+    BufferDesc, BufferId, Caps, ColorLoad, CompareFunction, CopyTarget, CullMode, DepthLoad,
+    Device, DeviceError, DeviceResult, EncoderId, FilterMode, FrontFace, IndexFormat, PassCommand,
     PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc,
-    SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureAspect, TextureCopy, TextureDesc,
-    TextureDimension, TextureFormat, TextureId, TextureSampleType, TextureViewDesc,
+    SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureAspect, TextureCopy,
+    TextureDesc, TextureDimension, TextureFormat, TextureId, TextureSampleType, TextureViewDesc,
     TextureViewDimension, TextureViewId, TextureWrite, Timestamp, Topology, VertexFormat,
     VertexStep,
 };

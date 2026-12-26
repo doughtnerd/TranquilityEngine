@@ -92,9 +92,22 @@
 //! [`GraphErrorKind::BadResolve`] otherwise). The device's render pass takes no resolve target yet
 //! (`render_device::ColorAttachment`): until it does, a pass can declare the resolve and not perform it.
 //!
-//! **Still to come** (D1's remaining list): mip and layer views (a mip chain's passes, a cube's faces), buffers as
-//! graph resources (indirect arguments, readbacks), the resolve target in the device's colour attachment (F28's
-//! crate).
+//! **Parts of a resource** (CM2, seam S0b; ruling R80). An access may name a part of a texture
+//! ([`Subresource`]): [`PassBuilder::colour_at`] and [`PassBuilder::depth_at`] draw one layer of one level (a
+//! shadow array's cascade, a cube's face), [`PassBuilder::sample_at`] reads a range as a `D2Array`, a cube or a cube
+//! array, and a copy pass ([`PassWork::Copy`]) copies whole layers with [`PassBuilder::copy`] (its n-th source into its
+//! n-th destination: one level each, as many layers, same format and level size, not overlapping within one texture;
+//! [`GraphErrorKind::BadCopy`] otherwise), which [`copy`] records through `Device::texture_copy`. A part outside the
+//! texture, a view of the wrong shape or an attachment of more than one layer or level is
+//! [`GraphErrorKind::BadSubresource`]. Two uses of one resource in a pass are refused only when their parts overlap.
+//! A part's view is made once by the pool and kept with its texture ([`crate::gpu::GpuContext::texture_view`]); a
+//! whole access keeps the pool's view. Drawing one layer never ends the need for what earlier passes drew into the
+//! others (the cull clears a resource's need only for an overwrite of all of it). A persistent resource still declared
+//! keeps its texture in a frame no running pass uses it, so a cache survives frames that do not draw it; a size,
+//! format or layer change (a tier change) or a new device makes it again, with nothing to read.
+//!
+//! **Still to come** (D1's remaining list): buffers as graph resources (indirect arguments, readbacks), the resolve
+//! target in the device's colour attachment (F28's crate).
 //!
 //! # Example: a pass that draws to a colour target and depth, and a later pass that samples it
 //!
@@ -349,9 +362,7 @@ impl PassTargets<'_> {
     /// of one level each ([`PassBuilder::copy`]; [`compile`] checked that they pair). What [`copy`] performs.
     pub fn copies(&self) -> impl Iterator<Item = TextureCopy> + '_ {
         let of = |wanted: fn(&Access) -> bool| {
-            self.bound
-                .iter()
-                .filter(move |bound| wanted(&bound.access))
+            self.bound.iter().filter(move |bound| wanted(&bound.access))
         };
         of(|access| matches!(access, Access::CopySource))
             .zip(of(|access| matches!(access, Access::CopyDestination)))

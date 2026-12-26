@@ -175,7 +175,8 @@ impl GraphState {
                 let part = &access.sub;
                 if !part.is_whole() {
                     let spec = &self.specs[at];
-                    let Some([_, layers, _, mips]) = part.resolve(spec.depth_or_layers, spec.mip_levels)
+                    let Some([_, layers, _, mips]) =
+                        part.resolve(spec.depth_or_layers, spec.mip_levels)
                     else {
                         return Err(fail(GraphErrorKind::BadSubresource));
                     };
@@ -196,8 +197,7 @@ impl GraphState {
                 let twice = self.accesses[start..start + offset]
                     .iter()
                     .any(|other| other.name == access.name && other.sub.overlaps(part));
-                if twice
-                    && (lifetime != Lifetime::History || (written != NONE && written != index))
+                if twice && (lifetime != Lifetime::History || (written != NONE && written != index))
                 {
                     return Err(fail(GraphErrorKind::UsedTwice));
                 }

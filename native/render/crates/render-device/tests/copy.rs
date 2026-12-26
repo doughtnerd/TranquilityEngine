@@ -2,8 +2,7 @@
 //! one format and sample count, the uses each end needs, inside both textures, and no overlap within one texture.
 
 use render_device::{
-    texture_usage, CopyTarget, DeviceError, TextureCopy, TextureDimension, TextureFormat,
-    TextureId,
+    texture_usage, CopyTarget, DeviceError, TextureCopy, TextureDimension, TextureFormat, TextureId,
 };
 
 /// A depth array of `layers` layers and `mips` levels at `size`, usable at both ends of a copy.
@@ -15,9 +14,7 @@ fn depth_array(size: u32, layers: u32, mips: u32) -> CopyTarget {
         layers,
         mips,
         samples: 1,
-        usage: texture_usage::COPY_SRC
-            | texture_usage::COPY_DST
-            | texture_usage::RENDER_ATTACHMENT,
+        usage: texture_usage::COPY_SRC | texture_usage::COPY_DST | texture_usage::RENDER_ATTACHMENT,
         dimension: TextureDimension::D2,
     }
 }
@@ -69,7 +66,10 @@ fn one_array_copies_a_layer_into_another_of_its_own_but_never_over_itself() {
         layers: 2,
         ..TextureCopy::layer(MAP, 2, MAP, 3)
     };
-    assert_eq!(two.extent(&array, &array, true), Err(DeviceError::BadDescriptor));
+    assert_eq!(
+        two.extent(&array, &array, true),
+        Err(DeviceError::BadDescriptor)
+    );
 }
 
 #[test]
@@ -126,7 +126,14 @@ fn a_copy_webgpu_refuses_is_a_bad_descriptor() {
     refused(TextureCopy::layer(MAP, 4, SAVED, 0), map, map);
     refused(TextureCopy::layer(MAP, 0, SAVED, 4), map, map);
     refused(TextureCopy { layers: 0, ..one }, map, map);
-    refused(TextureCopy { source_mip: 1, ..one }, map, map);
+    refused(
+        TextureCopy {
+            source_mip: 1,
+            ..one
+        },
+        map,
+        map,
+    );
     let volume = CopyTarget {
         dimension: TextureDimension::D3,
         ..map

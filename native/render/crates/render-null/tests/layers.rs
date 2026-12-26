@@ -3,8 +3,8 @@
 //! WebGPU checks it and logged where it falls among the passes; `float32_filterable` is what the device was made with.
 
 use render_device::{
-    texture_usage, Caps, CompareFunction, CullMode, DepthAttachment, DepthLoad, DepthState,
-    Device, DeviceError, FrontFace, PassCommand, RenderPassDesc, RenderPipelineDesc, ShaderDesc,
+    texture_usage, Caps, CompareFunction, CullMode, DepthAttachment, DepthLoad, DepthState, Device,
+    DeviceError, FrontFace, PassCommand, RenderPassDesc, RenderPipelineDesc, ShaderDesc,
     TextureCopy, TextureDesc, TextureDimension, TextureFormat, TextureId, TextureViewDesc,
     TextureViewDimension, Topology,
 };
@@ -125,7 +125,9 @@ fn views_of_a_range_a_cube_and_a_face_are_made_inside_the_texture_and_refused_pa
         .texture_view_create(cascades, &TextureViewDesc::layers("shadow/sampled", 0, 4))
         .unwrap();
     assert_eq!(
-        device.view(range).map(|v| (v.dimension, v.base_layer, v.layer_count)),
+        device
+            .view(range)
+            .map(|v| (v.dimension, v.base_layer, v.layer_count)),
         Some((TextureViewDimension::D2Array, 0, 4))
     );
     for refused in [
@@ -145,14 +147,18 @@ fn views_of_a_range_a_cube_and_a_face_are_made_inside_the_texture_and_refused_pa
         .texture_view_create(points, &TextureViewDesc::cube("shadow/point", 1))
         .unwrap();
     assert_eq!(
-        device.view(cube).map(|v| (v.dimension, v.base_layer, v.layer_count)),
+        device
+            .view(cube)
+            .map(|v| (v.dimension, v.base_layer, v.layer_count)),
         Some((TextureViewDimension::Cube, 6, 6))
     );
     let face = device
         .texture_view_create(points, &TextureViewDesc::face("shadow/point/face", 1, 4))
         .unwrap();
     assert_eq!(
-        device.view(face).map(|v| (v.dimension, v.base_layer, v.layer_count)),
+        device
+            .view(face)
+            .map(|v| (v.dimension, v.base_layer, v.layer_count)),
         Some((TextureViewDimension::D2, 10, 1))
     );
 }

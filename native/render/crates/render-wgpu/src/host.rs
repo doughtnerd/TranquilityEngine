@@ -8,8 +8,8 @@ use render_device::{
     BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BufferDesc, BufferId, Caps,
     Device, DeviceError, DeviceResult, EncoderId, PassCommand, PipelineId, PipelineState,
     RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc,
-    SurfaceId, TextureCopy, TextureDesc, TextureFormat, TextureId, TextureViewDesc, TextureViewId, TextureWrite,
-    Timestamp,
+    SurfaceId, TextureCopy, TextureDesc, TextureFormat, TextureId, TextureViewDesc, TextureViewId,
+    TextureWrite, Timestamp,
 };
 
 /// The backend's device on a target the proof does not draw on: nothing makes one, and every call is refused.
