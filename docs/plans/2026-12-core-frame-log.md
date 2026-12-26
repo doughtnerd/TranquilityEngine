@@ -1163,6 +1163,35 @@ their own entries above.
      anti-aliasing to resolve it; Unreal's temporal dither holds its pattern without TAA.
   Task **B1** (Opus) diagnoses and fixes 2 and 3 on Babylon's path with tests that fail before; the coordinator
   reruns the run sheet after both.
+- **Owner (2026-12-26): "Yes, push master and commit the harness changes."** `master` pushed to `origin`
+  (`af6b14e42..5186e57a2`: CM1 and CM2). **H4 committed** on its branch by the coordinator with that approval
+  (`ad5ff4868`; the agent's own commit had been refused by the permission system) **and merged** (`df2f7eb96`):
+  nine conflicts with H5a in four files, both sides kept (the plain tier beside the fade tier); the README's
+  long command shortened to the registry's form. Node tests 340 pass, 2 skipped.
+- **The plain set on the GPU (`shadows3d --sets plain`): the sun's plain map is equal within §10.2 (i) at every
+  station and every step of the cache sequence**, texel for texel, which CM2's exit could only argue (R103).
+  The spot map and the lit targets differ as before (local lights are CM4's).
+- **`clusters3d` fixed** (`bcd7f252c`): the cause is in the engine, not the fixture. Babylon draws clusters
+  only with per-view visibility (`meshes.ts` `syncCluster`), the visibility service starts only for a scene
+  with an `engine.LODGroup` (`visibility/service.ts` `neededBy`), so **a scene of cluster meshes and no LOD
+  group silently draws them as plain meshes**. The fixture carries an empty LOD group as a workaround; on the GPU
+  Babylon then draws 182 clusters, 15,849 triangles, 2 instances. Task **B2** (Opus) fixes the engine side.
+  Left over: in a browser's first load the cluster counters stayed 0 for 600 frames and read > 0 within 31
+  frames of the next tier switch (the second load: 35 frames); B2 is asked which it is, a cold compile or a
+  missing re-sync.
+- **B1 merged** (`d3af8b7c4`; Opus; about 1.5 human-days, est.), both shown to fail on the old source by the
+  coordinator:
+  1. **Crowd casters' shadow shader:** `crowdDraws.ts` built the skinned caster twin's `ShadowDepthWrapper`
+     without the WGSL remap of `vNormalW` that the graph, terrain and detail wrappers pass. **Shipped games were
+     affected:** a light's normal bias is 0.02 m by default, so any WebGPU game with crowds and cascaded shadows
+     lost the crowd's shadow draws (Medium and High included).
+  2. **Impostor dither:** it moved every frame on every tier; now only under a temporal resolve
+     (`temporalDither.ts`: Unreal's `DitherTemporalAA` rule). Low and Medium shimmered. **The core copies the
+     rule in D14**, decided a view where it can (the Babylon predicate is the tier's).
+  Seen by B1, not fixed (for the owner or a later task): only skinned crowd bins get caster twins, so the
+  baked-animation and impostor tiers of a crowd cast no shadow; the temporal predicate is a tier's, not a
+  camera's (an orthographic camera on a TAA tier still animates); `cutout.ts` and `hairMaterial.ts` repeat the
+  predicate inline.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
