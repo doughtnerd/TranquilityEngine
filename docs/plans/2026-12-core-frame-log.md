@@ -60,7 +60,41 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
     with D24's scale, CM3); 10, two pipeline counts (C17); 12, the per-view walk costs passes times rows when the
     delta path is not taken (F12's profile).
 
+- **Wave 1's first batch, merged** (`7d83bfa6f`; human-days are estimates of what a person would have taken):
+
+  | Task | What | Days, planned | Days, est. |
+  |---|---|---|---|
+  | T12 (F1) | the switch, `createRenderSurface` choosing, the surface and host as stubs, `frame/hooks.ts`, the null-device choice | 2 | 1.5 |
+  | C6 | frame graph v0: declare, compile, targets; `execute_frame` filled | 5 | 4 |
+  | C15 | `geometry.wgsl` and `render_shader::geometry`: 136 variants, records, targets | 6 | 5 |
+  | C16 | layout revision 8 (ABI `0x28a6d418`): view and material columns, records 21 to 25, the core-frame flag, pass kind 7 | 5 | 1.5 |
+  | F28 | `R16Float`, `Rg16Float`; timestamp queries in the wgpu backend; the null device in step | 3 | 3.5 |
+  | C24's fixes | findings 1, 2, 4, 7, 8, 11 | 2 | 1.5 |
+
+  Checks on the merged result: `cargo test` 594 pass, 1 ignored; `build.mjs --check` ok; the module's Node tests
+  39 pass; `tsc` clean; Vitest `src/engine/render` 315 files, 2,613 pass. Modules: `myco_render.wasm` 627,757
+  bytes (201,934 brotli); `myco_render_page.wasm` 50,618 (20,470); `myco_render_null.wasm` 492,257 (158,119).
+- **Found at the merge:** F28's null device allocated its query store when made, which aborted `arena_growth` (a
+  null device is made there with every allocation refused). F28's own run showed 528 where 534 were expected and it
+  did not look: an aborted test target prints no result, so a summed count hides it. The store is now held in the
+  device. Two seam tests still expected `execute_frame`'s stub status; they take the real one.
+- **Lines agents reported for files outside their own, taken:** the wgpu backend's format tables
+  (`checks.rs`), its header; `graph/names.rs` (`gbuffer.normal` is view-space); the four pass names in
+  `PassRecord.ts`. **Held for the task that uses them:** `query_args_ptr` (export, static, `CoreMemory.ts`, the
+  smoke test) and the query block's wire records (C9's queries); `pipeline_fallback_draws` and
+  `pipeline_skipped_draws` in `results.rs` (C7b); `palette_bytes` in the skin stage (D24);
+  `render-shader` as a dependency of `render-core` (C7b, which decides how the shader text reaches the module);
+  `graph.set_surface_size` from `present::setup` (D23); the material's `reactive`, F0 factor and per-instance
+  geometry flags, which no column holds (C15's host half and C7b).
+- **Seam T13** written (`tests/e2e/render-core-frame.spec.ts`): switch off, nothing of the core is fetched;
+  switch on, the played World runs frames, loads the GPU build and never the null build, names each missing thing
+  once with its task, and raises no error. It runs at the wave's end, with F2 merged.
+
 ## Lessons
+
+- **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
+  overflow) prints an error line and no `test result`, so a sum of the result lines looks clean. Every brief from
+  wave 1's second batch on says so; the coordinator greps for `^error` beside the sum.
 
 - **A task table made from a design's pass list inherits the list's holes.** The old group of screen-space passes had
   no task in two successive tables; only an audit from the code found it. Audit from the code before cutting waves.
