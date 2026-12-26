@@ -10,6 +10,7 @@
 // The plan's rows on a hand-written scene are `render-core/tests/shadows_pass.rs`'; here, that a real World's rows,
 // capacities and frame flags reach them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseGraphics } from "../../../core/graphics";
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { Camera } from "../../camera";
@@ -180,5 +181,47 @@ describe("a World's shadows on the core frame", () => {
     const count = (k: number): number => kinds.filter((x) => x === k).length;
     expect(kinds[0]).toBe(PASS_KIND_GEOMETRY);
     expect([count(PASS_KIND_CASTERS), count(PASS_KIND_CASCADE), count(PASS_KIND_LOCAL_SPOT), count(PASS_KIND_LOCAL_POINT_FACE)]).toEqual([1, cascades, 1, 6]);
+  });
+
+  it("gives the local lights' views room for their casters' lists: on a tier of one cascade, every point face and the spot map draw their casters", async () => {
+    // High with one cascade: no light is cascaded, so the room for the casters stage's lists is the local views' alone
+    const defaults = parseGraphics(undefined).graphics;
+    const high = defaults.tiers.find((t) => t.name === "High")!;
+    Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "OneCascade", shadowCascades: 1 }] });
+    try {
+      expect(Graphics._apply("OneCascade")).toBe(true);
+      expect(Graphics.tier.shadowCascades).toBe(1);
+      const world = World.require();
+      const camera = at(GameObject.create("camera"), 0, 2, -10);
+      camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200 } as never);
+      // in front of the camera: the spot light (its row first, so its maps' name is the first shadowed light's) over a
+      // cube, and the point light with a cube on each side of it, one in each face
+      const spot = at(GameObject.create("Spot"), 4, 4, 2);
+      spot.transform!.eulerAngles = [Math.PI / 2, 0, 0];
+      spot.addBehavior(Light, { type: "spot", spotAngle: 60, range: 8, castShadows: true } as never);
+      at(GameObject.create("Bulb"), 0, 2, 2).addBehavior(Light, { type: "point", range: 6, castShadows: true } as never);
+      const cube = (name: string, x: number, y: number, z: number): void => {
+        const node = at(GameObject.create(name), x, y, z);
+        node.transform!.scale.set(0.5, 0.5, 0.5);
+        node.addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
+      };
+      cube("spot-caster", 4, 0.5, 2);
+      for (const [x, y, z] of [[2, 2, 2], [-2, 2, 2], [0, 4, 2], [0, 0, 2], [0, 2, 4], [0, 2, 0]] as const) cube(`face-${x}-${y}-${z}`, x, y, z);
+      const s = await start(world);
+      // the render passes of light `place`'s map that drew a caster in a frame
+      const drewCasters = (draws: readonly CoreDraw[], place: number): number =>
+        new Set(draws.filter((d) => d.passName === PASS_NAME_SHADOW_FIRST + place && d.instances > 0).map((d) => d.passIndex)).size;
+      let spotDrew = 0, facesDrew = 0;
+      // the pipelines are asked on the first frames and ready after (the null device's rule); a map drawn whole is kept
+      for (let i = 0; i < 8; i++) {
+        const draws = await frame(s, world);
+        spotDrew = Math.max(spotDrew, drewCasters(draws, 0));
+        facesDrew = Math.max(facesDrew, drewCasters(draws, 1));
+      }
+      expect(spotDrew).toBe(1);
+      expect(facesDrew).toBe(6);
+    } finally {
+      Graphics._configure(defaults);
+    }
   });
 });

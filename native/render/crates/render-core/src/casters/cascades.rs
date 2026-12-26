@@ -23,7 +23,9 @@
 //! pass, copied whole (`inst_fade` where the batch has `fade`, `inst_st` where it has `lightmap`).
 //!
 //! **Full lists.** A range that finds table 10 full is left out with its instances; instances that find the streams
-//! full are left out from the end of their range. Both are counted, and nothing is written past a list's rows.
+//! full are left out from the end of their range. Both are counted, and nothing is written past a list's rows. Each
+//! pass that lost a range or an instance so is named once to the caller (`build`'s `cut`), so the layer it draws is
+//! never kept as whole by the shadow plan's cache (`super::run_with`).
 
 use render_abi::tables::{batch_flags, pass_flags, pass_which, range_flags};
 
@@ -134,6 +136,9 @@ pub(super) struct Built {
 /// local light's `casterThreshold` is 0, `lighting.ts`), so a face draws the casters pass's instances whose box reaches
 /// its frustum, split by `which`. A box outside the frustum draws nothing in Babylon's map either (no depth clamp on a
 /// local map), so the map is the same as with `localShadows.ts`' reach planes (C18's lists, [`super::local`]).
+///
+/// `cut` is called once for each pass row whose list lost a range or instances to a full table or stream (the module's
+/// notes): its list is not every caster it reaches.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build(
     kinds: &[u8],
@@ -145,6 +150,7 @@ pub(super) fn build(
     split: &[u8],
     picks: &mut [u32],
     spans: &mut [PassSpan],
+    cut: &mut dyn FnMut(usize),
 ) -> Built {
     let mut built = Built::default();
     let range_room = tables.range_pass.len();
@@ -193,6 +199,7 @@ pub(super) fn build(
             reject |= CLUSTERED;
         }
 
+        let lost_before = (built.ranges_left_out, built.instances_left_out);
         let mut slot = 0u32;
         for at in 0..source.len() {
             let (batch, first, count) = source.range(at, slot);
@@ -247,6 +254,9 @@ pub(super) fn build(
             span.instances += fits as u32;
         }
         spans[pass] = span;
+        if (built.ranges_left_out, built.instances_left_out) != lost_before {
+            cut(pass);
+        }
     }
     built
 }

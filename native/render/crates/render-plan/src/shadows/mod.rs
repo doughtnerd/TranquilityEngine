@@ -20,7 +20,8 @@
 //! the frame's casters are in the feed ([`ShadowPlanner::feed`]), so the cache decides on this frame's casters.
 //!
 //! **Budgets.** A light whose rows do not all fit in the cascade view table or the pass table is left out whole and
-//! counted ([`ShadowOut::left_out`]); nothing is written past a table.
+//! counted ([`ShadowOut::left_out`], kept as [`ShadowPlanner::left_out`], which the core's casters stage says once in
+//! its error ring); nothing is written past a table.
 //!
 //! **Memory.** [`ShadowPlanner::reserve`] grows the kept state and the caster feed; [`plan_shadows`] allocates nothing.
 
@@ -146,6 +147,9 @@ pub struct ShadowPlanner {
     /// The `shadow.cascades` layers whose draw the cascade pass could not finish ([`Self::forget_layers`]), bit `n`
     /// layer `n`: their caches let go at the next [`plan_shadow_rows`].
     forget: u32,
+    /// The shadowed lights the last [`plan_shadow_rows`] left out because their rows did not fit
+    /// ([`ShadowOut::left_out`]): what the core says once (`render-core`'s casters stage).
+    left_out: u32,
 }
 
 impl ShadowPlanner {
@@ -192,6 +196,22 @@ impl ShadowPlanner {
         if let Some(kept) = self.locals.get_mut(light as usize) {
             kept.forget |= 1u8.checked_shl(u32::from(face)).unwrap_or(0) & 0x3F;
         }
+    }
+
+    /// The frame the last [`plan_shadow_rows`] planned was not drawn (its graph did not compile, so no shadow pass ran):
+    /// every cascade and every local face it planned is let go at the next plan, as [`Self::forget_layers`] and
+    /// [`Self::forget_local`] let one go, so none is kept as drawn without having been.
+    pub fn forget_all(&mut self) {
+        self.forget = u32::MAX;
+        for kept in self.locals.iter_mut() {
+            kept.forget = 0x3F;
+        }
+    }
+
+    /// How many shadowed lights the last [`plan_shadow_rows`] left out whole because their rows did not fit the cascade
+    /// view table or the pass table ([`ShadowOut::left_out`]); 0 before the first.
+    pub fn left_out(&self) -> u32 {
+        self.left_out
     }
 }
 
@@ -634,6 +654,7 @@ pub fn plan_shadow_rows(
 ) -> ShadowOut {
     let s = input.settings;
     let forget = core::mem::take(&mut planner.forget);
+    planner.left_out = 0;
     if s.flags & frame_flags::CORE_FRAME == 0 {
         return ShadowOut::default();
     }
@@ -1060,6 +1081,7 @@ pub fn plan_shadow_rows(
 
     out.cascades = v.next as u32;
     out.passes = p.next as u32;
+    planner.left_out = out.left_out;
     out
 }
 
