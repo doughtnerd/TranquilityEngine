@@ -183,12 +183,13 @@ describe("the page half of a World drawn in a worker, through the page-side modu
 
     // the worker plans the World from the page module's packets alone: both cameras, the cubes' batch in each
     const said: FromWorker[] = [];
-    const worker = new WorkerCore((m) => void said.push(m), workerClock());
+    // a copy of each answer, as `postMessage` makes one (the worker fills its answer objects again a few frames later)
+    const worker = new WorkerCore((m) => void said.push({ ...m }), workerClock());
     await worker.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
     await worker.handle({ type: "canvas", canvas: null, width: GRID.width, height: GRID.height });
     for (const [i, p] of after.entries()) {
       const buffer = p.slice().buffer;
-      await worker.handle({ type: "frame", id: i + 1, buffer, length: p.length, width: GRID.width, height: GRID.height, uploads: null, answers: null });
+      await worker.handle({ type: "frame", id: i + 1, buffer, length: p.length, width: GRID.width, height: GRID.height, uploads: null, answers: null, spares: null });
       for (let k = 0; k < 4; k++) await tick();
     }
     await worker.handle({ type: "dispose" });

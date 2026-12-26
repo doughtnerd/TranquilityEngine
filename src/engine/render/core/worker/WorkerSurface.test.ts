@@ -14,8 +14,12 @@ import { Graphics } from "../../Graphics";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import type { RenderSurface } from "../../RenderSurface";
 import { CAPACITIES, FRAME_SETTINGS, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
-import { STATUS_OK } from "../abi";
+import { MESH_STREAMS, STATUS_OK } from "../abi";
+import { coreBuffers } from "../coreBuffers";
+import type { CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
+import { CoreSurface } from "../frame/CoreSurface";
+import { registerRowWriter } from "../frame/hooks";
 import "../frame/parts";
 import type { Gpu, GpuDeviceDescriptor } from "../gpu/webgpu";
 import { HANG_MIN_FRAMES, HANG_MS, workerClock, type WorkerClock } from "./pacing";
@@ -231,6 +235,8 @@ class FakeWorker implements WorkerLike {
   private held: FromWorker[] = [];
   /** Rewrites what the worker answers before it is posted (a test's fault). */
   rewrite: ((message: FromWorker) => FromWorker) | null = null;
+  /** Rewrites what the page posts before the worker reads it (what a page of another writer would send). */
+  outgoing: ((message: ToWorker) => ToWorker) | null = null;
   private readonly core: WorkerCore;
   /** The most frames that were ever sent and not answered at once, as the page posted them. */
   mostUnanswered = 0;
@@ -252,7 +258,8 @@ class FakeWorker implements WorkerLike {
     this.core = new WorkerCore((message) => this.reply(message), clock, gpu);
   }
 
-  postMessage(message: ToWorker): void {
+  postMessage(posted: ToWorker): void {
+    const message = this.outgoing ? this.outgoing(posted) : posted;
     this.sent.push(message);
     // A real transfer detaches the buffer; here the page may refill it once answered, so its flags are read now.
     if (message.type === "frame") {
@@ -1397,6 +1404,103 @@ describe("the core frame in a worker: mesh bytes, texture levels and answers (W1
     expect(error).not.toHaveBeenCalled();
   });
 
+  it("smoke, instances (W12a): the worker's geometry pass draws a World's instance groups as the page's core frame draws them", async () => {
+    // Two cameras, 12 crates and 5 orbs: two groups of one mesh and one material each, drawn as instances.
+    const world = World.require();
+    for (const [name, z] of [["wide", -14], ["map", -16]] as const) {
+      const node = GameObject.create(name);
+      node.transform!.position.set(0, 1, z);
+      node.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100, depth: z } as never);
+    }
+    const renderer = (name: string, mesh: string, x: number, y: number) => {
+      const node = GameObject.create(name);
+      node.transform!.position.set(x, y, 0);
+      node.addBehavior(MeshRenderer, { mesh } as never);
+    };
+    for (let i = 0; i < 12; i++) renderer(`crate${i}`, "builtin:cube", -6 + i, 0);
+    for (let i = 0; i < 5; i++) renderer(`orb${i}`, "builtin:sphere", -2 + i, 2);
+    // a draw by what it draws (the pass's index is the frame's: the page's frame runs passes the worker's does not yet)
+    const key = (d: CoreDraw) => [d.indexed, d.instances, d.count].join(" ");
+    // the page's core frame on the null build: its geometry pass's draws once they come
+    const page = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" });
+    let control: string[] = [];
+    try {
+      for (let n = 0; n < 40 && control.length === 0; n++) {
+        page.sync(world);
+        page.render(world);
+        await settle();
+        control = ((page.diagnostics().draws ?? []) as readonly CoreDraw[]).filter((d) => d.pass === "geometry").map(key).sort();
+      }
+    } finally {
+      page.dispose();
+    }
+    expect(control.length).toBeGreaterThan(0);
+    // instanced: each draw is of all 12 crates or all 5 orbs (one draw a submesh), in each camera's view
+    const instances = new Set(control.map((k) => Number(k.split(" ")[1])));
+    expect([...instances].sort((a, b) => a - b)).toEqual([5, 12]);
+    // the worker's
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 2);
+    expect(geometryDraws(s).map(key).sort()).toEqual(control);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("a mesh of several streams (R108) crosses as the mesh arena hands it and is drawn as the same mesh of one (W12a)", async () => {
+    // One World, drawn by one surface and worker, then by another whose meshes cross with streams beside them.
+    const world = World.require();
+    scene();
+    const plain = async (outgoing: FakeWorker["outgoing"]) => {
+      const worker = new FakeWorker();
+      worker.outgoing = outgoing;
+      const s = surface(world, worker);
+      expect(await s.started).toBe(true);
+      await untilDrawn(s, world);
+      await frames(s, world, 2);
+      const draws = geometryDraws(s).map((d) => [d.passIndex, d.indexed, d.instances, d.count]);
+      const meshes = uploadsOf(worker, "mesh").flat();
+      s.dispose();
+      surfaces.splice(surfaces.indexOf(s), 1);
+      await Promise.all(leaving.splice(0)); // the worker's core gone, the build's one host free again
+      return { draws, meshes };
+    };
+    const one = await plain(null);
+    expect(one.meshes.length).toBeGreaterThan(0);
+    // The same World, each mesh handed over as the mesh arena lays out a mesh with tangents, a second UV set and
+    // colours beside its interleaved vertices (`render-core`'s `passes/kinds/streams.rs`): the interleaved block, then
+    // each stream's block in bit order, the indices at the next 4-byte boundary, the stream bits in `layout`'s high 16.
+    const STRIDE = [12, 20, 24, 32, 28, 36, 40, 48];
+    const streams = MESH_STREAMS.TANGENT | MESH_STREAMS.UV2 | MESH_STREAMS.COLOR;
+    const widen = (u: Extract<Upload, { kind: "mesh" }>): Upload => {
+      const vertices = u.vertexBytes / STRIDE[u.layout & 0xffff]!;
+      const extra = vertices * (16 + 8 + 16);
+      const vertexBytes = u.vertexBytes + extra;
+      const from = new Uint8Array(u.bytes);
+      const bytes = new Uint8Array(Math.ceil(vertexBytes / 4) * 4 + u.indexBytes);
+      bytes.set(from.subarray(0, u.vertexBytes));
+      const words = new Float32Array(bytes.buffer, u.vertexBytes, extra / 4);
+      for (let v = 0; v < vertices; v++) words.set([1, 0, 0, 1], v * 4); // tangents along +x, right-handed
+      words.fill(0.5, vertices * 4, vertices * 6); // the second UV set
+      words.fill(1, vertices * 6); // white
+      bytes.set(from.subarray(Math.ceil(u.vertexBytes / 4) * 4, Math.ceil(u.vertexBytes / 4) * 4 + u.indexBytes), Math.ceil(vertexBytes / 4) * 4);
+      return { ...u, layout: (u.layout & 0xffff) | (streams << 16), vertexBytes, bytes: bytes.buffer };
+    };
+    const widened: Extract<Upload, { kind: "mesh" }>[] = [];
+    const several = await plain((m) => {
+      if (m.type !== "frame" || !m.uploads) return m;
+      const uploads = m.uploads.map((u) => (u.kind === "mesh" ? widen(u) : u));
+      for (const u of uploads) if (u.kind === "mesh") widened.push(u);
+      return { ...m, uploads };
+    });
+    expect(widened.map((u) => u.layout >>> 16)).toEqual(one.meshes.map(() => streams));
+    // drawn the same: the same draws, of the same indexed counts, in both cameras' views
+    expect(several.draws).toEqual(one.draws);
+    expect(several.draws.length).toBeGreaterThan(0);
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it("a mesh added later rides the frame that names it; a mesh destroyed stops being drawn and is never sent again", async () => {
     const world = World.require();
     scene();
@@ -1527,27 +1631,42 @@ describe("the core frame in a worker: mesh bytes, texture levels and answers (W1
   });
 });
 
-describe("the core frame in a worker: readbacks with a frame's answer (S0b)", { timeout: 30_000 }, () => {
-  it("hands the surface's reader each readback a frame's answer carries, once, and lets them go while nobody reads", async () => {
+describe("the core frame in a worker: readbacks with a frame's answer (S0b, W12a)", { timeout: 30_000 }, () => {
+  it("hands the page's buffers port each readback a frame's answer carries, once, for its reader's drain", async () => {
     const world = World.require();
     const worker = new FakeWorker();
-    const s = surface(world, worker);
-    expect(await s.started).toBe(true);
-    // The worker's answers to the second and the fourth frame carry a readback each (what its core answered then).
-    let answer = 0;
-    worker.rewrite = (m) => {
-      if (m.type !== "framed") return m;
-      answer++;
-      if (answer !== 2 && answer !== 4) return m;
-      return { ...m, readbacks: [{ channel: answer, frame: m.frame - 1, bytes: Uint8Array.of(answer, 2, 3, 4).buffer }] };
-    };
-    const seen: number[][] = [];
-    await frames(s, world, 3); // nobody reads: frame 2's is let go
-    s.onReadback((channel, frame, heap, at, length) => void seen.push([channel, frame, ...heap.subarray(at, at + length)]));
-    await frames(s, world, 3);
-    expect(seen).toHaveLength(1);
-    expect(seen[0]!.slice(0, 1)).toEqual([4]);
-    expect(seen[0]!.slice(2)).toEqual([4, 2, 3, 4]);
-    expect(error).not.toHaveBeenCalled();
+    let host: CoreHost | null = null;
+    const stop = registerRowWriter(() => (context) => ((host = context.host), { sync: () => {} }));
+    try {
+      const s = surface(world, worker);
+      expect(await s.started).toBe(true);
+      // The worker's answers to the second and the fourth frame carry a readback each (what its core answered then).
+      let answer = 0;
+      worker.rewrite = (m) => {
+        if (m.type !== "framed") return m;
+        answer++;
+        if (answer !== 2 && answer !== 4) return m;
+        return { ...m, readbacks: [{ channel: answer, frame: m.frame - 1, bytes: Uint8Array.of(answer, 2, 3, 4).buffer }] };
+      };
+      const seen: number[][] = [];
+      const read = (channel: number, frame: number, heap: Uint8Array, at: number, length: number) => void seen.push([channel, frame, ...heap.subarray(at, at + length)]);
+      await frames(s, world, 3);
+      await frames(s, world, 3);
+      expect(host).not.toBeNull();
+      // both waited in the port's inbox, oldest first; a drain hands them once
+      expect(coreBuffers(host!).drain(read)).toBe(2);
+      expect(seen.map((r) => [r[0], ...r.slice(2)])).toEqual([
+        [2, 2, 2, 3, 4],
+        [4, 4, 2, 3, 4],
+      ]);
+      expect(coreBuffers(host!).drain(read)).toBe(0);
+      // the buffers went back to the worker with the next frame sent, to be answered into again
+      await frames(s, world, 1);
+      const spares = worker.frames().at(-1)!.spares!;
+      expect(spares.map((b) => b.byteLength)).toEqual([4, 4]);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
   });
 });

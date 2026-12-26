@@ -6,8 +6,10 @@
  * **Meshes** keep their handle: the packet writes the page's mesh rows by the page's handles, so `mesh_alloc` and
  * `mesh_commit` take the handle the page sent. The core keys its geometry by the handle (`render-core`'s
  * `passes/geometry.rs`), so the bytes may come before or after the row; they come with the frame whose rows first name
- * them, before its packet is applied. A mesh row the page freed has no free here: the core has none (`mesh_free` is not
- * an export); its buffers go when its row's next mesh is committed, as on the page's own surface.
+ * them, before its packet is applied. A mesh of several streams (ruling R108) is the same upload with its stream bits in
+ * `layout`'s high 16 bits, handed over as it came (`protocol.ts`). A mesh's geometry the page freed (`meshFree`) is
+ * freed here through `mesh_free` on a build that has it (task D24's); on one without, its buffers go when its row's
+ * next mesh is committed, as on the page's own surface.
  *
  * **Textures are mapped.** The page's texture handles are the page module's (`render-page`'s `textures.rs`); the
  * worker's core hands out its own. A level of a page texture the worker has no texture for makes one (`texture_alloc`
@@ -40,6 +42,11 @@ interface TextureCalls {
   texture_free(texture: number): number;
 }
 
+/** `mesh_free` (task D24's, on a build that has it), read as a partial record of the host's calls. */
+interface MeshFreeCall {
+  mesh_free(mesh: number): number;
+}
+
 /** See the file's header. One a worker's core. */
 export class WorkerAssets {
   /** The page's texture handle → the core's. */
@@ -49,6 +56,8 @@ export class WorkerAssets {
   /** The map moved since the rows were last mapped. */
   private moved = false;
   private refusedSaid = false;
+  /** The material table's four texture columns as last listed. */
+  private columns: Uint32Array[] = [];
 
   /**
    * Hands the core a frame's uploads, in order (before `frame_begin`: each is a call on the may-grow list). Counts in
@@ -59,6 +68,7 @@ export class WorkerAssets {
     for (let i = 0; i < uploads.length; i++) {
       const u = uploads[i]!;
       if (u.kind === "mesh") this.mesh(host, u);
+      else if (u.kind === "meshFree") (host.memory.call as unknown as Partial<MeshFreeCall>).mesh_free?.(u.mesh);
       else if (u.kind === "texture") this.texture(host, calls, u);
       else if (u.kind === "textureFree") this.free(calls, u.texture);
       // the buffers' and readbacks' kinds are `workerBuffers.ts`'s
@@ -114,7 +124,11 @@ export class WorkerAssets {
     const memory = host.memory;
     memory.sync();
     const t = memory.views(MATERIAL);
-    const columns = [t.baseColorTexture, t.normalTexture, t.metalRoughTexture, t.emissiveTexture] as const;
+    // the four columns, listed again only when the views were made again (a steady frame makes no list)
+    let columns = this.columns;
+    if (columns.length === 0 || columns[0] !== t.baseColorTexture || columns[1] !== t.normalTexture || columns[2] !== t.metalRoughTexture || columns[3] !== t.emissiveTexture) {
+      columns = this.columns = [t.baseColorTexture, t.normalTexture, t.metalRoughTexture, t.emissiveTexture];
+    }
     const rows = columns[0].length;
     if (rows === 0) return;
     if (this.pageIds.length < rows * 4) {

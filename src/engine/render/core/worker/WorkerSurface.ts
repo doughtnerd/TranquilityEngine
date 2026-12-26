@@ -91,7 +91,6 @@ import { CanvasStandIn } from "./canvasStandIn";
 import type { PacketSink } from "./packetFeed";
 import { MAX_FRAMES_IN_FLIGHT, PagePacer } from "./pacing";
 import type { PageFrame } from "./pageFrame";
-import type { ReadbackSink } from "../HostBuffers";
 import { isFromWorker, WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
 import { WorkerDevice } from "./workerDevice";
 
@@ -280,8 +279,6 @@ export class WorkerSurface implements RenderSurface {
   private readonly answerPool: ArrayBuffer[] = [];
   /** The worker's draws of the last frame it answered, from its draw log (the null build's; W11): `diagnostics().draws`. */
   private draws: readonly RenderDraw[] | null = null;
-  /** What takes the readbacks the worker's core answered ({@link onReadback}); null: nobody, and they are let go. */
-  private readbackSink: ReadbackSink | null = null;
   /** The worker's statuses already said (`frameFailed`). */
   private readonly failuresSaid = new Set<number>();
   /** The page canvas and the canvases drawn in its place after a restart (`canvasStandIn.ts`). */
@@ -589,17 +586,15 @@ export class WorkerSurface implements RenderSurface {
     if (this.pool.length < POOLED) this.pool.push(data.buffer);
     const answers = data.answers;
     if (answers && this.answerPool.length < POOLED) this.answerPool.push(answers.buffer);
+    // The page's buffer writes, handed back for its next writes (W12a), whatever became of the frame.
+    if (data.spares) this.page?.answeredBuffers(null, data.spares);
     if (!this.pacer.answered(data.id)) return; // not a frame in flight (or one dropped): changes nothing
+    // The readbacks the worker's core answered, for their readers' drain (`pageBuffers.ts`), before the row writers'
+    // `apply`, which may drain them.
+    if (data.readbacks) this.page?.answeredBuffers(data.readbacks, null);
     // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
     if (answers?.planned && !data.dropped) this.page?.answered(answers, data.frame, data.views);
     if (data.draws) this.draws = data.draws;
-    const readbacks = data.readbacks, sink = this.readbackSink;
-    if (readbacks && sink) {
-      for (let i = 0; i < readbacks.length; i++) {
-        const r = readbacks[i]!;
-        sink(r.channel, r.frame, new Uint8Array(r.bytes), 0, r.bytes.byteLength);
-      }
-    }
     if (++this.healthy >= HEALTHY_FRAMES) this.attempts = 0; // a worker that lasted: its restart no longer counts
     const status = data.status, a = this.answered;
     a.workerMs = data.workerMs;
@@ -802,8 +797,9 @@ export class WorkerSurface implements RenderSurface {
       transfer.length = 0;
       transfer.push(buffer);
       if (answers) transfer.push(answers);
-      if (uploads) for (let i = 0; i < uploads.transfer.length; i++) transfer.push(uploads.transfer[i]!);
-      worker.postMessage({ type: "frame", id: this.pacer.sent(), buffer, length: packet.length, width, height, uploads: uploads?.uploads ?? null, answers }, transfer);
+      const carried = uploads?.transfer;
+      if (carried) for (let i = 0; i < carried.length; i++) transfer.push(carried[i]!);
+      worker.postMessage({ type: "frame", id: this.pacer.sent(), buffer, length: packet.length, width, height, uploads: uploads?.uploads ?? null, answers, spares: uploads?.spares ?? null }, transfer);
       this.sentWidth = width;
       this.sentHeight = height;
       this.owed = false;
@@ -862,17 +858,6 @@ export class WorkerSurface implements RenderSurface {
     this.page = null;
     this.stopWorker();
     this.stand.remove(); // the page canvas, and a canvas laid over it
-  }
-
-  /**
-   * CM3, seam S0b: `sink` takes each readback the worker's core answers (`protocol.ts`' `WorkerReadback`, with a
-   * `framed`), as `HostBuffers.drain` hands them on the page's own core: the channel and the frame they were asked
-   * under, and the bytes, here in a buffer of their own (`at` 0) that is the sink's to keep. One sink a surface; null
-   * stops it. Readbacks answered while there is none, or with a frame the surface no longer waits for (a worker
-   * replaced, a device lost), are let go: a readback is dropped, never late.
-   */
-  onReadback(sink: ReadbackSink | null): void {
-    this.readbackSink = sink;
   }
 
   diagnostics(): RenderDiagnostics {

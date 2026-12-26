@@ -1,25 +1,47 @@
 /**
- * @internal The worker's end of a frame's buffers and readbacks (CM3, seam S0b; `protocol.ts`' `Upload` kinds
- * `buffer`, `bufferFree` and `readback`, and `WorkerReadback`): the page names a buffer by a number of its own, the
- * worker's core has a handle of its own for it (`HostBuffers.ts`), and each readback the core answers goes back to
- * the page in a buffer of its own with the next `framed`.
+ * @internal The worker's end of a frame's buffers and readbacks (CM3, seam S0b and task W12a; `protocol.ts`' `Upload`
+ * kinds `buffer`, `bufferFree` and `readback`, `WorkerReadback`, and the two `spares` lists): the page names a buffer by
+ * a number of its own (`pageBuffers.ts`), the worker's core has a handle of its own for it (`HostBuffers.ts`), and each
+ * readback the core answers goes back to the page in a buffer of its own with the next `framed`.
  *
- * **In a frame:** {@link WorkerBuffers.apply} before the packet (buffers made, written and freed, in the uploads'
- * order), {@link WorkerBuffers.after} once the frame was drawn: the answered readbacks are drained, then the frame's
- * `readback` uploads are asked for, so each reads what the frame's passes wrote and is stamped with the frame's
- * number.
+ * **In a frame:** {@link WorkerBuffers.given} takes the readbacks' buffers the page handed back, {@link
+ * WorkerBuffers.apply} the buffers made, written and freed, in the uploads' order, before the packet; {@link
+ * WorkerBuffers.after}, once the frame was drawn, drains the answered readbacks, then asks for the frame's `readback`
+ * uploads, so each reads what the frame's passes wrote and is stamped with the frame's number.
  *
  * **Mapped, not the same,** as the textures are (`workerAssets.ts`): a worker started again has a core with no
  * buffer, and the page keeps its numbers. **A replaced device** ends every buffer of the core's (`HostBuffers.ts`):
- * the map is dropped when the host's attach count moves, and a `buffer` upload for a number with no buffer makes one
- * (the page sends its buffers again, as its meshes: `CoreHost.deviceReplacedElsewhere`).
+ * the map is dropped when the host's attach count moves, and a `buffer` upload for a number with no buffer makes one.
+ * The page's numbers die on the same signal (`pageBuffers.ts`), so it makes its buffers again under new numbers.
  *
- * **Memory.** A frame with no buffer upload and no answer allocates nothing here. An answered readback costs its
- * bytes' copy out of the module (an `ArrayBuffer`, transferred to the page) and one record.
+ * **Memory.** A write's bytes go into the core's staging block and their buffer back to the page with the frame's
+ * `framed` (`spares`); an answered readback's bytes are copied out of the module once, into a buffer the page handed
+ * back of that length (else a new one), transferred to the page. The lists each frame posts are reused (`reuse.ts`).
+ * So a steady frame that writes and reads back what the frame before did allocates nothing here; in a browser, the
+ * objects the message's clone makes (each buffer received is a new object, and so one view of it) are the only ones.
  */
 import type { CoreHost } from "../CoreHost";
 import { HostBuffers, type ReadbackSink } from "../HostBuffers";
 import type { Upload, WorkerReadback } from "./protocol";
+import { RING, ReusedList, SparePool } from "./reuse";
+
+/** A readback answered, as one `framed` carries it: one object, filled again {@link RING} frames later. */
+type Answered = { -readonly [K in keyof WorkerReadback]: WorkerReadback[K] };
+
+/** Readbacks at most this long are copied word by word (no view made); longer ones through one view of the module's memory. */
+const COPY_BY_WORDS = 64 * 1024;
+
+/** One frame's lists for its `framed`. */
+interface Slot {
+  readonly readbacks: ReusedList<Answered>;
+  readonly spares: ReusedList<ArrayBuffer>;
+}
+
+/** What {@link WorkerBuffers.after} hands the frame's answer (null: none of that kind). */
+export interface WorkerBufferAnswer {
+  readbacks: readonly WorkerReadback[] | null;
+  spares: readonly ArrayBuffer[] | null;
+}
 
 /** See the file's header. One a worker's core. */
 export class WorkerBuffers {
@@ -29,11 +51,32 @@ export class WorkerBuffers {
   private host: CoreHost | null = null;
   /** The host's attach count the map is of. */
   private attaches = -1;
-  /** The readbacks drained by the last {@link after}; null: none. */
-  private answered: WorkerReadback[] | null = null;
+  private readonly ring: Slot[] = Array.from({ length: RING }, () => ({ readbacks: new ReusedList<Answered>(), spares: new ReusedList<ArrayBuffer>() }));
+  private filling = 0;
+  /** The readback records, kept to be filled again. */
+  private readonly free = new ReusedList<Answered>();
+  /** Readbacks' buffers the page handed back, by length. */
+  private readonly pool = new SparePool(RING * 4);
+  /** A view of each buffer while it lives, of its bytes and of its words. */
+  private readonly views = new WeakMap<ArrayBuffer, Uint8Array>();
+  private readonly words = new WeakMap<ArrayBuffer, Uint32Array>();
+  /** The module's memory as words: made again only when the memory grew. */
+  private heapWords: Uint32Array | null = null;
+  /** What {@link after} returns: one object, filled again. */
+  private readonly answer: WorkerBufferAnswer = { readbacks: null, spares: null };
+
   private readonly sink: ReadbackSink = (channel, frame, heap, at, length) => {
-    // A buffer of its own: the page gets it by transfer, and the module's memory stays the module's.
-    (this.answered ??= []).push({ channel, frame, bytes: heap.slice(at, at + length).buffer as ArrayBuffer });
+    const bytes = this.pool.take(length) ?? new ArrayBuffer(length);
+    if (length <= COPY_BY_WORDS && at % 4 === 0) {
+      // the module's words straight into the buffer's: no view of either is made
+      const from = this.heapWordsOf(heap.buffer as ArrayBuffer), to = this.wordsOf(bytes), first = at >>> 2;
+      for (let i = 0, n = length >>> 2; i < n; i++) to[i] = from[first + i]!;
+    } else this.viewOf(bytes).set(heap.subarray(at, at + length));
+    const r = this.free.length > 0 ? this.free.pop() : ({} as Answered);
+    r.channel = channel;
+    r.frame = frame;
+    r.bytes = bytes;
+    this.ring[this.filling]!.readbacks.push(r);
   };
 
   private of(host: CoreHost): HostBuffers {
@@ -50,6 +93,11 @@ export class WorkerBuffers {
     return this.buffers!;
   }
 
+  /** The readbacks' buffers the page handed back with a frame, for the next readbacks of their lengths. */
+  given(spares: readonly ArrayBuffer[] | null): void {
+    if (spares) for (let i = 0; i < spares.length; i++) this.pool.give(spares[i]!);
+  }
+
   /** The frame's buffers, before its packet: made (once a number), written, freed, in the uploads' order. */
   apply(host: CoreHost, uploads: readonly Upload[]): void {
     let buffers: HostBuffers | null = null;
@@ -60,10 +108,12 @@ export class WorkerBuffers {
         let handle = this.handles.get(u.buffer) ?? 0;
         if (handle === 0) {
           handle = buffers.alloc(u.size, u.usage);
-          if (handle === 0) continue; // refused: its writes and readbacks answer nothing
-          this.handles.set(u.buffer, handle);
+          if (handle !== 0) this.handles.set(u.buffer, handle);
         }
-        if (u.bytes) buffers.write(handle, u.offset, new Uint8Array(u.bytes));
+        const bytes = u.bytes;
+        if (!bytes) continue;
+        if (handle !== 0) buffers.write(handle, u.offset, this.viewOf(bytes)); // refused: its writes and readbacks answer nothing
+        this.ring[this.filling]!.spares.push(bytes); // back to the page, written or not
       } else if (u.kind === "bufferFree") {
         buffers ??= this.of(host);
         const handle = this.handles.get(u.buffer);
@@ -75,13 +125,13 @@ export class WorkerBuffers {
   }
 
   /**
-   * After the frame's draw: the readbacks the core answered since the last call, for the frame's `framed` (null:
-   * none; the list is the caller's), then the frame's `readback` uploads asked for. One that names no buffer, or that
-   * the core refuses (16 on their way), is not asked again: the page asks in a later frame.
+   * After the frame's draw: the readbacks the core answered since the last call and the frame's write buffers to hand
+   * back, for the frame's `framed` (the lists are posted with it, and filled again {@link RING} frames later); then the
+   * frame's `readback` uploads asked for. One that names no buffer, or that the core refuses (16 on their way), is not
+   * asked again: the page asks in a later frame.
    */
-  after(host: CoreHost, uploads: readonly Upload[] | null): readonly WorkerReadback[] | null {
+  after(host: CoreHost, uploads: readonly Upload[] | null): WorkerBufferAnswer {
     const buffers = this.of(host);
-    this.answered = null;
     buffers.drain(this.sink);
     if (uploads) {
       for (let i = 0; i < uploads.length; i++) {
@@ -91,6 +141,42 @@ export class WorkerBuffers {
         if (handle !== undefined) buffers.request(handle, u.offset, u.size, u.channel);
       }
     }
-    return this.answered;
+    return this.close();
+  }
+
+  /** The frame ends without a draw (no device, a frame after the disposal): only its write buffers go back. */
+  skipped(): WorkerBufferAnswer {
+    return this.close();
+  }
+
+  /** The filling slot's lists, posted; the next slot emptied for the next frame. */
+  private close(): WorkerBufferAnswer {
+    const slot = this.ring[this.filling]!;
+    const answer = this.answer;
+    answer.readbacks = slot.readbacks.posted();
+    answer.spares = slot.spares.posted();
+    this.filling = (this.filling + 1) % RING;
+    const next = this.ring[this.filling]!;
+    for (let i = 0; i < next.readbacks.length; i++) this.free.push(next.readbacks.at(i));
+    next.readbacks.clear();
+    next.spares.clear();
+    return answer;
+  }
+
+  private viewOf(buffer: ArrayBuffer): Uint8Array {
+    let view = this.views.get(buffer);
+    if (!view) this.views.set(buffer, (view = new Uint8Array(buffer)));
+    return view;
+  }
+
+  private wordsOf(buffer: ArrayBuffer): Uint32Array {
+    let view = this.words.get(buffer);
+    if (!view) this.words.set(buffer, (view = new Uint32Array(buffer)));
+    return view;
+  }
+
+  private heapWordsOf(heap: ArrayBuffer): Uint32Array {
+    if (this.heapWords?.buffer !== heap) this.heapWords = new Uint32Array(heap);
+    return this.heapWords;
   }
 }
