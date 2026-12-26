@@ -67,6 +67,7 @@ import { MATERIAL_SAMPLER, MATERIAL_SAMPLER_BITS, MATERIAL_TEXTURE_BASE_COLOR, M
 import type { CoreHost } from "../CoreHost";
 import type { MaterialSurface } from "../MeshWriter";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
+import { materialTextures } from "./materialTextures";
 
 /** A texture a material reads: an image's project path (a material asset's), or a model's own texture. */
 export type MaterialTextureRef = string | TextureInfo;
@@ -448,4 +449,4 @@ export function materialRowsWith(textures: MaterialTextureSourceFactory): RowWri
 }
 
 /** The row writer for the material rows' surface columns (registered in `parts.ts`), while the core has no texture table. */
-export const materialRows: RowWriterFactory = materialRowsWith(noTextureTable);
+export const materialRows: RowWriterFactory = materialRowsWith(materialTextures);

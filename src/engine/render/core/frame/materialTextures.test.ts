@@ -1,0 +1,273 @@
+// The engine's material texture source on the core frame's path (ADR 0834, C15's texture half), through the surface on
+// the null device: the material writer (`materialRows.ts`) with this source, a row writer here standing in for the
+// World's rows (task F3) as `materialRows.test.ts` does, and the core's own material table and texture table read
+// back. Images are decoded by a decoder the test gives (Node has no `createImageBitmap`): the page's decoder is the
+// platform's.
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { World } from "../../../core/World";
+import { Assets, Engine, SceneManager } from "../../../index";
+import { DEFAULT_SLOT, type SurfaceInfo, type TextureInfo } from "../../../scene/models";
+import { MATERIAL, MATERIAL_SURFACE_OPAQUE } from "../abi";
+import { CoreSurface } from "./CoreSurface";
+import { registerRowWriter, type CoreFrameContext } from "./hooks";
+import { materialRowsWith, materialRunsOf, type MaterialTextureRef } from "./materialRows";
+import { MaterialTextures, materialTexturesOf, materialTexturesWith, type DecodedImage } from "./materialTextures";
+
+/** Just enough DOM for a surface to be made in Node (as `materialRows.test.ts`). */
+function fakeDom(): HTMLElement {
+  const canvas = { style: {}, tabIndex: 0, width: 300, height: 150, clientWidth: 800, clientHeight: 450, remove() {} };
+  vi.stubGlobal("document", { createElement: () => canvas });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe(): void {}
+      disconnect(): void {}
+    },
+  );
+  return { clientWidth: 800, clientHeight: 450, appendChild() {} } as unknown as HTMLElement;
+}
+
+const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+/** A decoder whose images arrive when the test says: each asked image waits until `arrive`. */
+class Images {
+  readonly asked: MaterialTextureRef[] = [];
+  private readonly waiting: (() => void)[] = [];
+  readonly decode = (texture: MaterialTextureRef): Promise<DecodedImage> => {
+    this.asked.push(texture);
+    return new Promise((done) => this.waiting.push(() => done({ width: 8, height: 4, data: new Uint8Array(8 * 4 * 4).fill(200) })));
+  };
+  /** Every image asked so far is decoded. */
+  async arrive(): Promise<void> {
+    for (const done of this.waiting.splice(0)) done();
+    await tick();
+  }
+}
+
+interface Run {
+  surfaces: SurfaceInfo[];
+  paths: string[];
+  handles: number[];
+}
+
+let warn: MockInstance<typeof console.warn>;
+const surfaces: CoreSurface[] = [];
+const removers: (() => void)[] = [];
+let context: CoreFrameContext;
+let images: Images;
+let runs: Run[];
+let files: Record<string, unknown>;
+
+beforeEach(async () => {
+  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  files = { "s.json": { format: "myco.scene@1", nodes: [] } };
+  Assets.clearSources();
+  Assets.addSource(Assets.fromObject(files));
+  await Engine.create({ headless: true });
+  await SceneManager.load("s.json");
+  images = new Images();
+  runs = [];
+});
+
+afterEach(() => {
+  for (const s of surfaces.splice(0)) s.dispose();
+  for (const remove of removers.splice(0)) remove();
+  Assets.clearSources();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/**
+ * Registers the material writer with this source over the test's decoder (unless `withRows` is false) and the stand-in
+ * for F3, which makes the runs' rows and tells the port (as `worldRows.ts`'s `makeRuns`).
+ */
+function register(withRows = true): void {
+  if (withRows) {
+    const writer = materialRowsWith(materialTexturesWith(images.decode));
+    removers.push(registerRowWriter(() => writer));
+  }
+  removers.push(
+    registerRowWriter(() => (c) => {
+      context = c;
+      return {
+        sync: () => {},
+        prepare: (capacities) => {
+          let n = 0;
+          for (const r of runs) n += r.surfaces.length;
+          capacities.materials = Math.max(capacities.materials, n);
+        },
+        write: () => {
+          const host = c.host;
+          for (const r of runs) {
+            if (r.handles.length) continue;
+            const made = host.allocRun(MATERIAL.id, r.surfaces.length);
+            if (made.length < r.surfaces.length) continue;
+            r.handles = [...made];
+            for (const h of r.handles) host.meshes.writeMaterial(h, MATERIAL_SURFACE_OPAQUE, 0, 0, 0, [1, 1, 0, 0], 1);
+            materialRunsOf(host).runMade(r.handles, r.surfaces, r.paths);
+          }
+        },
+      };
+    }),
+  );
+}
+
+function run(paths: string[], surfaces: SurfaceInfo[] = paths.map(() => DEFAULT_SLOT)): Run {
+  const r: Run = { surfaces, paths, handles: [] };
+  runs.push(r);
+  return r;
+}
+
+async function start(world: World): Promise<CoreSurface> {
+  const s = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" });
+  surfaces.push(s);
+  expect(await s.started).toBe(true);
+  return s;
+}
+
+function frames(s: CoreSurface, world: World, n: number): void {
+  for (let i = 0; i < n; i++) {
+    s.sync(world);
+    s.render(world);
+  }
+}
+
+/** A material row's four texture handles as the core holds them. */
+function textures(handle: number): number[] {
+  const t = context.host.table(MATERIAL);
+  const row = handle & 0x3fffff;
+  return [t.baseColorTexture[row]!, t.normalTexture[row]!, t.metalRoughTexture[row]!, t.emissiveTexture[row]!];
+}
+
+const material = (fields: Record<string, unknown>): Record<string, unknown> => ({ format: "myco.material@1", ...fields });
+
+describe("the engine's material textures on the core frame (C15's texture half)", () => {
+  it("ends a material asset's row with its texture's handle, the fallback's until the image is decoded", async () => {
+    files["m/brick.material.json"] = material({ texture: "t/albedo.png", normalMap: "t/normal.png" });
+    register();
+    const r = run(["m/brick.material.json"]);
+    const world = World.require();
+    const s = await start(world);
+    frames(s, world, 3);
+    // asked once each, decoded on the page; until then the fallback
+    expect(images.asked).toEqual(["t/albedo.png", "t/normal.png"]);
+    expect(textures(r.handles[0]!)).toEqual([0, 0, 0, 0]);
+
+    await images.arrive();
+    frames(s, world, 1);
+    const [base, normal, metal, emissive] = textures(r.handles[0]!);
+    expect(base).not.toBe(0);
+    expect(normal).not.toBe(0);
+    expect(normal).not.toBe(base);
+    expect([metal, emissive]).toEqual([0, 0]);
+    // sent once: a later frame asks nothing more
+    frames(s, world, 3);
+    expect(images.asked).toHaveLength(2);
+    expect(textures(r.handles[0]!)).toEqual([base, normal, 0, 0]);
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("a material's textures"))).toEqual([]);
+  });
+
+  it("shares one texture between two materials that read one image the same way, and not across uses", async () => {
+    files["m/a.material.json"] = material({ texture: "t/shared.png" });
+    files["m/b.material.json"] = material({ texture: "asset:t/shared.png", metalRoughMap: "t/shared.png" });
+    const model: TextureInfo = { image: null, src: "blob:model" };
+    register();
+    const a = run(["m/a.material.json"]);
+    const b = run(["m/b.material.json"]);
+    const own = run([""], [{ ...DEFAULT_SLOT, map: model }]);
+    const ownAgain = run([""], [{ ...DEFAULT_SLOT, map: model }]);
+    const world = World.require();
+    const s = await start(world);
+    frames(s, world, 3);
+    await images.arrive();
+    frames(s, world, 1);
+
+    const [aBase] = textures(a.handles[0]!);
+    const [bBase, , bMetal] = textures(b.handles[0]!);
+    expect(aBase).not.toBe(0);
+    expect(bBase).toBe(aBase);
+    // the same image as data is another texture (linear, not sRGB)
+    expect(bMetal).not.toBe(0);
+    expect(bMetal).not.toBe(aBase);
+    // a model's own texture object is shared by the surfaces that hold it
+    const [ownBase] = textures(own.handles[0]!);
+    expect(ownBase).not.toBe(0);
+    expect(textures(ownAgain.handles[0]!)[0]).toBe(ownBase);
+    // decoded once a texture: the image as colour, as data, and the model's
+    expect(images.asked).toEqual(["t/shared.png", "t/shared.png", model]);
+  });
+
+  it("frees the core's texture with its last release: its slot is the next texture's, under a new generation", async () => {
+    register(false);
+    run([]);
+    const world = World.require();
+    const s = await start(world);
+    frames(s, world, 1);
+    const source = new MaterialTextures(context, images.decode);
+    expect(materialTexturesOf(context.host)).toBe(source);
+
+    // two holders of one texture
+    expect(source.textureId("t/a.png", "color")).toBe(0);
+    expect(source.textureId("t/a.png", "color")).toBe(0);
+    const before = source.version;
+    await images.arrive();
+    expect(source.version).toBe(before + 1);
+    const first = source.textureId("t/a.png", "color");
+    expect(first).not.toBe(0);
+    source.release("t/a.png", "color");
+    const memory = { textures: 0, gpuBytes: 0 };
+    source.assets.measure(memory);
+    // an 8 × 4 texture with its chain: 8×4, 4×2, 2×1, 1×1 texels of 4 bytes
+    expect(memory).toEqual({ textures: 1, gpuBytes: (32 + 8 + 2 + 1) * 4 });
+
+    // the first release left two of three; the last two free it
+    source.release("t/a.png", "color");
+    expect(source.textureId("t/a.png", "color")).toBe(first);
+    source.release("t/a.png", "color");
+    source.release("t/a.png", "color");
+    memory.textures = memory.gpuBytes = 0;
+    source.assets.measure(memory);
+    expect(memory).toEqual({ textures: 0, gpuBytes: 0 });
+
+    // asked again: a new texture, decoded again, in the freed slot with the next generation
+    expect(source.textureId("t/b.png", "data")).toBe(0);
+    await images.arrive();
+    const next = source.textureId("t/b.png", "data");
+    expect(next & 0xffff).toBe(first & 0xffff);
+    expect(next >>> 16).not.toBe(first >>> 16);
+    expect(images.asked).toEqual(["t/a.png", "t/b.png"]);
+  });
+
+  it("drops a load whose last holder went before it landed", async () => {
+    register(false);
+    run([]);
+    const world = World.require();
+    const s = await start(world);
+    frames(s, world, 1);
+    const source = new MaterialTextures(context, images.decode);
+    source.textureId("t/gone.png", "color");
+    source.release("t/gone.png", "color");
+    const before = source.version;
+    await images.arrive();
+    expect(source.version).toBe(before);
+    const memory = { textures: 0, gpuBytes: 0 };
+    source.assets.measure(memory);
+    expect(memory.textures).toBe(0);
+  });
+
+  it("keeps an image that can't be decoded as the fallback and says so once", async () => {
+    files["m/a.material.json"] = material({ texture: "t/broken.png" });
+    const failing = (): Promise<DecodedImage> => Promise.reject(new Error("not an image"));
+    removers.push(registerRowWriter(() => materialRowsWith(materialTexturesWith(failing))));
+    register(false);
+    const r = run(["m/a.material.json", "m/a.material.json"]);
+    const world = World.require();
+    const s = await start(world);
+    frames(s, world, 2);
+    await tick();
+    frames(s, world, 2);
+    expect(textures(r.handles[0]!)).toEqual([0, 0, 0, 0]);
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("t/broken.png"))).toHaveLength(1);
+  });
+});
