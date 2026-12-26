@@ -3,8 +3,9 @@
 // completion are the test's: never wall time). Its packets are made by a page core of the module's browser build whose
 // frames end with the packet (`CoreHostOptions.packets`, `packetFeed.ts`), as the page's surface makes them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NOT_INITIALISED, STATUS_OK } from "../abi";
+import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
+import type { Gpu } from "../gpu/webgpu";
 import { PacketFeed, type PacketSink } from "./packetFeed";
 import type { WorkerClock } from "./pacing";
 import { WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
@@ -268,6 +269,106 @@ describe("the worker's resize in step with a frame (W9′)", () => {
     await w.send(frameOf(2, page.frame(2), 800, 450));
     await w.clock.vsync(33);
     expect(canvas.width).toBe(801);
+  });
+});
+
+/**
+ * A stand-in for the worker's `navigator.gpu` (as `gpu/DeviceOwner.test.ts`' own): devices the browser can lose,
+ * requests that can be made to fail (`failNext`) or wait (`hold`, which returns what lets them go on).
+ */
+function standInGpu() {
+  const devices: { lose(message?: string): void }[] = [];
+  const state = { failNext: 0, gate: null as Promise<void> | null };
+  const adapter = {
+    features: new Set<string>(),
+    limits: {},
+    requestDevice: async () => {
+      if (state.gate) await state.gate;
+      if (state.failNext > 0) {
+        state.failNext--;
+        throw new Error("device creation failed");
+      }
+      let settle!: (info: { reason: string; message?: string }) => void;
+      const lost = new Promise<{ reason: string; message?: string }>((resolve) => (settle = resolve));
+      const device = { queue: {}, lost, destroy: () => settle({ reason: "destroyed" }), lose: (message = "") => settle({ reason: "unknown", message }), addEventListener: () => {} };
+      devices.push(device);
+      return device;
+    },
+  };
+  const hold = (): (() => void) => {
+    let open!: () => void;
+    state.gate = new Promise((resolve) => (open = resolve));
+    return () => {
+      state.gate = null;
+      open();
+    };
+  };
+  return { gpu: { requestAdapter: async () => adapter } as unknown as Gpu, devices, state, hold };
+}
+
+/** The owner's replacement requests run on its timers (`setTimeout`, 0 ms for the first): a few turns of the event loop. */
+const turns = async (): Promise<void> => {
+  for (let i = 0; i < 6; i++) await new Promise((done) => setTimeout(done, 0));
+};
+
+const deviceSaid = (said: FromWorker[]) => said.filter((m): m is Extract<FromWorker, { type: "device" }> => m.type === "device").map(({ state, failures, failure }) => ({ state, failures, failure }));
+
+describe("a lost device in the worker (W5′)", () => {
+  it("tells the page the loss and the state, answers a frame dropped while lost, and says ready once the core draws again", async () => {
+    const page = await pageCore();
+    const gpu = standInGpu();
+    const clock = new FakeWorkerClock();
+    const said: FromWorker[] = [];
+    const core = new WorkerCore((m) => void said.push(m), clock, gpu.gpu);
+    workers.push(core);
+    await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
+    await core.handle({ type: "canvas", canvas: { width: 0, height: 0 } as unknown as OffscreenCanvas, width: 640, height: 360 });
+    expect(said.map((m) => m.type)).toEqual(["ready", "presenting"]);
+
+    const release = gpu.hold(); // the replacement's request waits
+    gpu.devices[0]!.lose("driver reset");
+    await turns();
+    expect(deviceSaid(said)).toEqual([
+      { state: "lost", failures: 1, failure: { kind: "lost", message: "driver reset" } },
+      { state: "lost", failures: 1, failure: null },
+    ]);
+    // While lost: a frame is answered dropped (its packet applied nothing), without running it.
+    await core.handle(frameOf(1, page.frame(1)));
+    await clock.vsync(16);
+    expect(framed(said).map((a) => [a.id, a.status, a.dropped])).toEqual([[1, STATUS_NO_DEVICE, true]]);
+
+    release();
+    await turns();
+    expect(deviceSaid(said).at(-1)).toEqual({ state: "ready", failures: 1, failure: null });
+    await core.handle(frameOf(2, page.frame(2)));
+    await clock.vsync(33);
+    expect(framed(said).map((a) => [a.id, a.status, a.dropped])).toEqual([
+      [1, STATUS_NO_DEVICE, true],
+      [2, STATUS_OK, false],
+    ]);
+  });
+
+  it("after the owner's three failed requests, says unavailable and draws nothing more", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const gpu = standInGpu();
+      const said: FromWorker[] = [];
+      const core = new WorkerCore((m) => void said.push(m), new FakeWorkerClock(), gpu.gpu);
+      workers.push(core);
+      await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
+      await core.handle({ type: "canvas", canvas: { width: 0, height: 0 } as unknown as OffscreenCanvas, width: 640, height: 360 }); // waits for the start
+      expect(said.map((m) => m.type)).toEqual(["ready", "presenting"]);
+      gpu.state.failNext = 3;
+      gpu.devices[0]!.lose();
+      await vi.advanceTimersByTimeAsync(0); // the first request, at once
+      await vi.advanceTimersByTimeAsync(1000); // the second, a second later
+      expect(deviceSaid(said).map((m) => m.state)).toEqual(["lost", "lost"]);
+      await vi.advanceTimersByTimeAsync(5000); // the third, five seconds after that
+      expect(deviceSaid(said).at(-1)).toEqual({ state: "unavailable", failures: 1, failure: null });
+      expect(gpu.devices).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

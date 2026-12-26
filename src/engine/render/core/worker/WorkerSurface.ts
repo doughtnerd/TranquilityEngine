@@ -16,7 +16,8 @@
  * **A worker that cannot start** (it cannot be made, its module fails to load, it answers `failed` or another protocol
  * before `ready`, or it does not answer within {@link START_WAIT_MS}): the canvas is still the page's, so the surface
  * says so once on the console and hands everything to its fallback (`WorkerSurfaceOptions.fallback`: the page's own
- * core frame, `CoreSurface`, made on the same canvas, which input already listens to); `started` is the fallback's.
+ * core frame, `CoreSurface`, adopting the same canvas, which input already listens to); `started` is the fallback's. A
+ * worker that fails once it has the canvas is replaced (below, "A worker that dies or hangs").
  *
  * **A frame**: `sync` runs the page half's scan and row writers; `render` runs the page core's frame, whose last feed
  * packs the frame's rows (`packetFeed.ts`), and posts the packet to the worker, which draws and presents it
@@ -48,6 +49,25 @@
  * **Visibility:** while the page is hidden nothing is built, and the worker is told (`visibility`), so it stops
  * drawing; both resume when the page is shown.
  *
+ * **A lost device in the worker** (task W5′; `protocol.ts` step 7): the worker's `device` messages are followed by
+ * `Graphics.deviceState` and the surface's device report (`workerDevice.ts`), so they read as on the page's core frame.
+ * On a loss the frames in flight are dropped (`PagePacer.dropInFlight`) and nothing is built until the worker says the
+ * device is ready again; then the next packet brings the worker's tables whole (a full resync: frames the worker
+ * answered meanwhile applied nothing) and a frame is owed. `"unavailable"`, after the owner's three requests, is gone
+ * for good, as on the page: nothing more is built, and the worker is not replaced for it.
+ *
+ * **A worker that dies or hangs** (task W5′) is replaced: its `error` or `messageerror` event, a `failed` once it
+ * presents, or {@link HANG_FRAMES} page frames in a row without room and without an answer while the page is shown
+ * (`pacing.ts`), each says once on the console what happened and that a new worker takes its place. The old worker is
+ * terminated, the frames in flight dropped (ids go on: none is ever sent twice), `Graphics.deviceState` reads `"lost"`
+ * until the new worker presents, and the new worker starts as the first did, on a canvas laid over the page's
+ * (`canvasStandIn.ts` says why the page canvas itself is never swapped: input listens to it); its first packet is whole
+ * (the World's whole state), and a frame is owed. At most {@link MAX_RESTARTS} restarts in a row (the count starts
+ * again once a worker answered {@link HEALTHY_FRAMES} frames); when the last fails, the page's own core frame
+ * (`WorkerSurfaceOptions.fallback`) draws on a canvas laid over the page canvas, which keeps its listeners, with one
+ * console warning. The page's own core frame is also the fallback when the first worker cannot start, on the page
+ * canvas itself.
+ *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
 import type { Component } from "../../../core/Component";
@@ -58,6 +78,7 @@ import type { World, WorldKind } from "../../../core/World";
 import type { WarmContent } from "../../../scene/warmUp";
 import { CanvasCssSize } from "../../canvasCssSize";
 import { fitCanvas } from "../../canvasFit";
+import { deviceReportOf, followDeviceOwner } from "../../deviceState";
 import { ViewportHandle, type EditorViewport } from "../../editorViewport";
 import type { SurfaceHandle } from "../../feature/surfaceHandle";
 import { Graphics } from "../../Graphics";
@@ -66,10 +87,12 @@ import type { RenderPolicyPort } from "../../renderPolicy";
 import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderSurface } from "../../RenderSurface";
 import { surfaceOf } from "../../webSurface";
 import type { CoreDevice } from "../CoreMemory";
+import { CanvasStandIn } from "./canvasStandIn";
 import type { PacketSink } from "./packetFeed";
-import { MAX_FRAMES_IN_FLIGHT, PagePacer } from "./pacing";
+import { HANG_FRAMES, MAX_FRAMES_IN_FLIGHT, PagePacer } from "./pacing";
 import type { PageFrame } from "./pageFrame";
 import { isFromWorker, WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
+import { WorkerDevice } from "./workerDevice";
 
 /** A worker surface's own part of its diagnostics (`RenderDiagnostics.features.coreWorker`): the worker's last answer and the pacing. */
 export interface CoreWorkerDiagnostics {
@@ -94,6 +117,8 @@ export interface CoreWorkerDiagnostics {
   readonly workerMs: number;
   readonly queuedMs: number;
   readonly gpuDoneMs: number;
+  /** Workers started in place of one that died or hung, since the surface started (task W5′). */
+  readonly restarts: number;
 }
 
 declare module "../../RenderSurface" {
@@ -109,13 +134,17 @@ export interface WorkerLike {
   terminate(): void;
   onmessage: ((event: { readonly data: unknown }) => void) | null;
   onerror: ((event: unknown) => void) | null;
+  /** A message from the worker that could not be read (a `Worker`'s; optional for a stand-in that never has one). */
+  onmessageerror?: ((event: unknown) => void) | null;
 }
 
 /** How a worker surface is made. */
 export interface WorkerSurfaceOptions {
   /**
-   * The surface drawn on the page when the worker cannot start, made on `canvas`, this surface's own (not transferred,
-   * and already the one input listens to): `createRenderSurface` gives the page's core frame (`CoreSurface`).
+   * The surface drawn on the page when the worker cannot start, or once its restarts ran out, made on `canvas`, a
+   * canvas never handed to a worker, already in the page: this surface's own (the one input listens to) when the first
+   * worker could not start, one laid over it after (`canvasStandIn.ts`). `createRenderSurface` gives the page's core
+   * frame (`CoreSurface`, adopting the canvas).
    */
   readonly fallback: (canvas: HTMLCanvasElement) => RenderSurface;
   /** Makes the worker. Default: the engine's worker module (`coreWorker.ts`). */
@@ -177,6 +206,13 @@ export function domPageClock(): PageClock {
 const START_WAIT_MS = 20_000;
 /** How long a disposed worker has to let go of its device before it is terminated anyway. */
 const DISPOSE_WAIT_MS = 1_000;
+/**
+ * Workers started in a row in place of one that died or hung before the page draws instead (the file's header). Three,
+ * as the device owner's three requests for a lost device: a fault that survives three fresh workers is the machine's.
+ */
+const MAX_RESTARTS = 3;
+/** Frames a restarted worker answers before its restart no longer counts toward {@link MAX_RESTARTS} (ten seconds at 60 Hz). */
+const HEALTHY_FRAMES = 600;
 /** `STATUS_OK`, and what the worker says of a frame it did not run (`WorkerCore.NOT_RUN`). */
 const OK = 0, NOT_RUN = -1;
 /** Packet buffers kept for reuse. */
@@ -239,8 +275,18 @@ export class WorkerSurface implements RenderSurface {
   private readonly pool: ArrayBuffer[] = [];
   /** The worker's statuses already said (`frameFailed`). */
   private readonly failuresSaid = new Set<number>();
-  /** "The worker failed" was said after it started presenting. */
-  private brokenSaid = false;
+  /** The page canvas and the canvases drawn in its place after a restart (`canvasStandIn.ts`). */
+  private readonly stand: CanvasStandIn;
+  /** The worker's GPU device as `Graphics.deviceState` follows it (`workerDevice.ts`). */
+  private readonly followed = new WorkerDevice();
+  /** The worker's device is not ready (lost, or gone for good): nothing is built. */
+  private deviceHeld = false;
+  /** A new worker is being started in place of one that died or hung. */
+  private restarting = false;
+  /** Restarts in a row (back to 0 once a worker answered `HEALTHY_FRAMES` frames), restarts in all, and the current worker's answers. */
+  private attempts = 0;
+  private restarts = 0;
+  private healthy = 0;
   /** The worker plan's counts and the core's stats from its last answer; the pipelines and shaders made summed over the answers since the last frame built. */
   private drawCalls = 0;
   private triangles = 0;
@@ -293,10 +339,12 @@ export class WorkerSurface implements RenderSurface {
     // uniformly and cropped, never stretched (the file's header, "Resize"). Equal aspects otherwise: no effect.
     this.canvas.style.objectFit = "cover";
     container.appendChild(this.canvas);
+    this.stand = new CanvasStandIn(this.canvas);
     this.cssSize = new CanvasCssSize(this.canvas);
     this.fill = kind === "editor";
     this.device = options.device ?? "gpu";
     this.clock = options.clock ?? domPageClock();
+    followDeviceOwner(this, this.followed);
     this.pacer = new PagePacer(() => this.clock.now(), MAX_FRAMES_IN_FLIGHT);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -311,40 +359,26 @@ export class WorkerSurface implements RenderSurface {
   private async start(): Promise<boolean> {
     // The page half's code loads while the worker starts.
     const pageModule = import("./pageFrame");
-    let worker: WorkerLike;
-    try {
-      worker = (this.options.spawn ?? spawnCoreWorker)();
-    } catch (err) {
-      return this.fallBack(`the worker could not be made: ${String(err)}`);
-    }
-    this.worker = worker;
-    worker.onmessage = (event) => this.message(worker, event.data);
-    worker.onerror = (event) => this.workerError(worker, event);
-    worker.postMessage({ type: "start", protocol: WORKER_PROTOCOL, device: this.device });
-    const ready = await this.next(START_WAIT_MS);
+    const failed = await this.launch();
     if (this.disposed) return false;
-    if (ready.type !== "ready") return this.fallBack(ready.type === "failed" ? ready.reason : ready.type === "gone" ? ready.reason : `it answered "${ready.type}" before "ready"`);
-    if (ready.protocol !== WORKER_PROTOCOL) return this.fallBack(`it speaks protocol ${ready.protocol} and this page ${WORKER_PROTOCOL}`);
+    if (failed !== null && !this.transferred) return this.fallBack(failed);
     try {
-      // From here the canvas is the worker's: no fallback can draw on it.
-      const offscreen = this.canvas.transferControlToOffscreen();
-      this.transferred = true;
-      this.sentWidth = this.bufferWidth;
-      this.sentHeight = this.bufferHeight;
-      worker.postMessage({ type: "canvas", canvas: offscreen, width: this.sentWidth, height: this.sentHeight }, [offscreen]);
-      const presenting = await this.next(START_WAIT_MS);
-      if (this.disposed) return false;
-      if (presenting.type !== "presenting") {
-        this.broken(presenting.type === "failed" || presenting.type === "gone" ? presenting.reason : `it answered "${presenting.type}"`);
-        return false;
+      if (failed !== null) {
+        // It failed once it had the canvas: a new worker takes its place, as for one that dies later.
+        this.restarting = true;
+        try {
+          await this.relaunch(`failed after it was given the canvas (${failed})`);
+        } finally {
+          this.restarting = false;
+        }
+        if (this.disposed) return false;
+        if (this.fallen) return await this.fallen.started;
       }
-      this.presenting = true;
-      if (this.clock.hidden()) this.visibility(); // a page hidden while the worker started: it draws nothing until shown
       const { PageFrame } = await pageModule;
       const page = await PageFrame.start({ settings: this.settings, pixelGrid: () => this.pixelGrid(), world: () => this.owner, sink: this.sink, disposal: this.disposal });
-      if (this.disposed) {
+      if (this.disposed || this.fallen) {
         page?.dispose();
-        return false;
+        return this.fallen ? await this.fallen.started : false;
       }
       this.page = page;
       return page !== null;
@@ -353,6 +387,116 @@ export class WorkerSurface implements RenderSurface {
       this.stopWorker();
       return false;
     }
+  }
+
+  /**
+   * Makes a worker, starts it and gives it a canvas never handed over (the page's own the first time, one laid over it
+   * after a restart: `canvasStandIn.ts`). Null once it presents; otherwise why not (`transferred` says whether a canvas
+   * went to it). The worker is `this.worker` from the moment it is made.
+   */
+  private async launch(): Promise<string | null> {
+    let worker: WorkerLike;
+    try {
+      worker = (this.options.spawn ?? spawnCoreWorker)();
+    } catch (err) {
+      return `the worker could not be made: ${String(err)}`;
+    }
+    this.worker = worker;
+    worker.onmessage = (event) => this.message(worker, event.data);
+    worker.onerror = (event) => this.workerError(worker, `its script failed: ${String((event as { message?: unknown })?.message ?? event)}`);
+    worker.onmessageerror = () => this.workerError(worker, "a message from it could not be read");
+    worker.postMessage({ type: "start", protocol: WORKER_PROTOCOL, device: this.device });
+    const ready = await this.next(START_WAIT_MS);
+    if (this.disposed) return "the surface was disposed";
+    if (ready.type !== "ready") return ready.type === "failed" || ready.type === "gone" ? ready.reason : `it answered "${ready.type}" before "ready"`;
+    if (ready.protocol !== WORKER_PROTOCOL) return `it speaks protocol ${ready.protocol} and this page ${WORKER_PROTOCOL}`;
+    // From here the canvas is the worker's: nobody else can ever draw on it.
+    const canvas = this.stand.fresh(this.bufferWidth, this.bufferHeight);
+    let offscreen: OffscreenCanvas;
+    try {
+      offscreen = canvas.transferControlToOffscreen();
+    } catch (err) {
+      return `its canvas could not be handed to it: ${String(err)}`;
+    }
+    this.stand.handedOver();
+    this.transferred = true;
+    this.sentWidth = this.bufferWidth;
+    this.sentHeight = this.bufferHeight;
+    worker.postMessage({ type: "canvas", canvas: offscreen, width: this.sentWidth, height: this.sentHeight }, [offscreen]);
+    const presenting = await this.next(START_WAIT_MS);
+    if (this.disposed) return "the surface was disposed";
+    if (presenting.type !== "presenting") return presenting.type === "failed" || presenting.type === "gone" ? presenting.reason : `it answered "${presenting.type}"`;
+    this.presenting = true;
+    this.healthy = 0;
+    if (this.clock.hidden()) this.visibility(); // a page hidden while the worker started: it draws nothing until shown
+    return null;
+  }
+
+  /**
+   * Starts new workers in place of the current one, which died or hung (`reason`, for the console), until one presents
+   * or {@link MAX_RESTARTS} in a row failed; then the page draws (the file's header, "A worker that dies or hangs").
+   */
+  private async relaunch(reason: string): Promise<void> {
+    for (;;) {
+      if (this.disposed || this.fallen) return;
+      if (this.attempts >= MAX_RESTARTS) {
+        this.fallBackLate(reason);
+        return;
+      }
+      this.attempts++;
+      this.restarts++;
+      console.warn(`[myco] Graphics.renderCore.worker is on, and the core frame's worker ${reason}: a new worker takes its place (restart ${this.attempts} of ${MAX_RESTARTS} in a row).`);
+      this.killWorker();
+      this.followed.set("lost");
+      this.followed.nextWorker();
+      this.deviceHeld = false;
+      const failed = await this.launch();
+      if (this.disposed) return;
+      if (failed === null) {
+        this.followed.set("ready");
+        this.page?.resyncNext(); // the new worker's core holds nothing: its first packet brings the World whole
+        this.owe();
+        return;
+      }
+      reason = `could not be started again (${failed})`;
+    }
+  }
+
+  /** The worker died or hung (`reason`, for the console): a new one takes its place, unless one is already starting. */
+  private restart(reason: string): void {
+    if (this.disposed || this.fallen || this.restarting) return;
+    this.restarting = true;
+    void this.relaunch(reason).finally(() => (this.restarting = false));
+  }
+
+  /** Terminates the worker at once, without asking it to let go (it is dead or hung), and drops what it had in flight. */
+  private killWorker(): void {
+    const worker = this.worker;
+    this.worker = null;
+    this.presenting = false;
+    this.pacer.dropInFlight();
+    if (!worker) return;
+    worker.onmessage = null;
+    worker.onerror = null;
+    worker.onmessageerror = null;
+    worker.terminate();
+  }
+
+  /**
+   * The restarts ran out (`reason`, the last failure): said once, and the page's own core frame draws from now on, on a
+   * canvas laid over the page canvas (which input still listens to). The page half lets go of the page's one core first,
+   * for the fallback to take.
+   */
+  private fallBackLate(reason: string): void {
+    console.warn(`[myco] Graphics.renderCore.worker is on, and the core frame's worker ${reason}, after ${MAX_RESTARTS} restarts in a row: this World's core frame draws on the page instead.`);
+    this.killWorker();
+    this.followed.dispose(); // the fallback's own device is followed from now on
+    this.page?.dispose();
+    this.page = null;
+    this.stopListening();
+    const canvas = this.stand.fresh(this.bufferWidth, this.bufferHeight);
+    canvas.style.objectFit = "";
+    this.fallen = this.options.fallback(canvas);
   }
 
   /** The worker's next answer to `start`, or why none came (within `waitMs`; 0: no limit). */
@@ -372,7 +516,8 @@ export class WorkerSurface implements RenderSurface {
   private fallBack(reason: string): Promise<boolean> {
     console.warn(`[myco] Graphics.renderCore.worker is on, and the core frame's worker could not start (${reason}): this World's core frame draws on the page instead.`);
     this.stopWorker();
-    // The fallback sizes and observes the canvas itself.
+    this.followed.dispose(); // the fallback's own device is followed from now on
+    // The fallback sizes and observes the canvas itself: the page canvas, never handed over.
     this.resizeObserver.disconnect();
     this.cssSize.dispose();
     this.stopListening();
@@ -393,25 +538,47 @@ export class WorkerSurface implements RenderSurface {
       this.framed(data);
       return;
     }
+    if (data.type === "device") {
+      this.deviceMessage(data);
+      return;
+    }
     if (this.answer) {
       this.answer(data);
       return;
     }
-    if (data.type === "failed") this.broken(data.reason);
+    if (data.type === "failed") this.restart(`failed once it presented (${data.reason})`);
   }
 
-  /** The worker's script threw outside a message, or failed to load. */
-  private workerError(worker: WorkerLike, event: unknown): void {
+  /** The worker's script threw outside a message or failed to load, or a message from it could not be read (`reason`). */
+  private workerError(worker: WorkerLike, reason: string): void {
     if (worker !== this.worker) return;
-    const reason = `its script failed: ${String((event as { message?: unknown })?.message ?? event)}`;
     if (this.answer) this.answer({ type: "gone", reason });
-    else this.broken(reason);
+    else this.restart(`stopped: ${reason}`);
+  }
+
+  /**
+   * The worker's device owner counted a failure or changed state (`protocol.ts` step 7): followed by
+   * `Graphics.deviceState`; a loss drops the frames in flight and holds building until the worker says ready, which
+   * resyncs and owes a frame (the file's header, "A lost device in the worker").
+   */
+  private deviceMessage(data: Extract<FromWorker, { type: "device" }>): void {
+    this.followed.told(data);
+    if (data.state === "ready") {
+      if (!this.deviceHeld) return;
+      this.deviceHeld = false;
+      this.page?.resyncNext(); // the frames answered while the device was lost applied nothing
+      this.owe();
+      return;
+    }
+    if (!this.deviceHeld) this.pacer.dropInFlight();
+    this.deviceHeld = true; // lost: until ready; unavailable: for good, as on the page
   }
 
   /** The worker drew a frame and the GPU has done its work: there is room again (the pacing rule). */
   private framed(data: Extract<FromWorker, { type: "framed" }>): void {
     if (this.pool.length < POOLED) this.pool.push(data.buffer);
-    if (!this.pacer.answered(data.id)) return; // not a frame in flight: changes nothing
+    if (!this.pacer.answered(data.id)) return; // not a frame in flight (or one dropped): changes nothing
+    if (++this.healthy >= HEALTHY_FRAMES) this.attempts = 0; // a worker that lasted: its restart no longer counts
     const status = data.status, a = this.answered;
     a.workerMs = data.workerMs;
     a.queuedMs = data.queuedMs;
@@ -445,7 +612,7 @@ export class WorkerSurface implements RenderSurface {
 
   /** Whether a frame built now would be sent: the worker presents and has room, the page is shown and the canvas has a size. */
   private room(): boolean {
-    return this.page !== null && this.presenting && this.worker !== null && this.pacer.room() && !this.clock.hidden() && this.drawable();
+    return this.page !== null && this.presenting && !this.deviceHeld && this.worker !== null && this.pacer.room() && !this.clock.hidden() && this.drawable();
   }
 
   /** The canvas is laid out with a size (not `display: none`, not zero-sized): a frame for it has views to draw. */
@@ -476,6 +643,7 @@ export class WorkerSurface implements RenderSurface {
     if (!worker || !this.presenting) return;
     const visible = !this.clock.hidden();
     worker.postMessage({ type: "visibility", visible });
+    this.pacer.clearStalls(); // the worker draws nothing while hidden: no hang is counted across it
     if (visible && this.owed) this.owe();
   }
 
@@ -488,14 +656,6 @@ export class WorkerSurface implements RenderSurface {
     if (this.failuresSaid.has(status)) return;
     this.failuresSaid.add(status);
     console.error(`[myco] the core frame was not drawn in its worker: execute_frame returned status ${status}. Said once for this status on this surface.`);
-  }
-
-  /** The worker failed once it had the canvas: said once; the World draws nothing (a restart is task W5′'s). */
-  private broken(reason: string): void {
-    if (this.brokenSaid) return;
-    this.brokenSaid = true;
-    console.error(`[myco] Graphics.renderCore.worker is on, and the core frame's worker failed after it was given the canvas (${reason}): this World draws nothing.`);
-    this.presenting = false;
   }
 
   /** Tells the worker to let go, and terminates it once it has (or after {@link DISPOSE_WAIT_MS}). */
@@ -512,6 +672,7 @@ export class WorkerSurface implements RenderSurface {
       worker.terminate();
     };
     worker.onerror = null;
+    worker.onmessageerror = null;
   }
 
   /** Fit the canvas to the container and size its drawing buffer: the canvas's own before the transfer, the worker's after. */
@@ -523,8 +684,10 @@ export class WorkerSurface implements RenderSurface {
     this.canvas.style.width = `${size.width}px`;
     this.canvas.style.height = `${size.height}px`;
     this.cssSize.invalidate();
+    this.stand.place(); // a canvas laid over the page's follows its box
     this.bufferWidth = Math.max(1, Math.round(size.width * this.pixelRatio));
     this.bufferHeight = Math.max(1, Math.round(size.height * this.pixelRatio));
+    if (this.fallen) return; // the page's own surface sizes the canvas it draws on
     if (!this.transferred) {
       if (this.canvas.width !== this.bufferWidth) this.canvas.width = this.bufferWidth;
       if (this.canvas.height !== this.bufferHeight) this.canvas.height = this.bufferHeight;
@@ -559,14 +722,17 @@ export class WorkerSurface implements RenderSurface {
     this.claim(world);
     this.building = false;
     const page = this.page;
-    if (!page || !this.presenting) return;
+    if (!page || !this.presenting || this.deviceHeld) return;
     const clock = this.clock;
     const began = clock.now();
     if (Graphics._version !== this.appliedQuality) this.applyQuality();
     // The pacing rule (`pacing.ts`): no room, no work; the World's changes wait in the World for the next packet.
     if (!this.pacer.room()) {
-      this.pacer.waited();
+      const shown = !clock.hidden();
+      this.pacer.waited(shown);
       this.owed = true;
+      // No answer for as many page frames as a hang takes, while shown: the worker is replaced (the file's header).
+      if (shown && this.pacer.stalls >= HANG_FRAMES) this.restart(`did not answer its frames for ${HANG_FRAMES} page frames`);
       return;
     }
     if (!this.room()) return; // hidden, or a canvas without a size: nothing to show
@@ -654,18 +820,18 @@ export class WorkerSurface implements RenderSurface {
     this.disposed = true;
     this.settleDisposal();
     this.answer?.({ type: "gone", reason: "the surface was disposed" });
-    if (this.fallen) {
-      this.fallen.dispose(); // it removes the canvas
-      this.fallen = null;
-      return;
-    }
     this.resizeObserver.disconnect();
     this.cssSize.dispose();
     this.stopListening();
+    this.followed.dispose();
+    if (this.fallen) {
+      this.fallen.dispose(); // it removes the canvas it draws on
+      this.fallen = null;
+    }
     this.page?.dispose();
     this.page = null;
     this.stopWorker();
-    this.canvas.remove();
+    this.stand.remove(); // the page canvas, and a canvas laid over it
   }
 
   diagnostics(): RenderDiagnostics {
@@ -675,8 +841,10 @@ export class WorkerSurface implements RenderSurface {
     const out: RenderDiagnostics = { ...noRenderDiagnostics(), started: this.page !== null && this.presenting, quality };
     if (this.transferred) {
       const p = this.pacer;
-      out.features.coreWorker = { ...this.answered, maxInFlight: p.most, inFlight: p.inFlight, waits: p.waits, presented: p.presented, presentedAgeMs: p.presentedAgeMs };
+      out.features.coreWorker = { ...this.answered, maxInFlight: p.most, inFlight: p.inFlight, waits: p.waits, presented: p.presented, presentedAgeMs: p.presentedAgeMs, restarts: this.restarts };
     }
+    const device = deviceReportOf(this);
+    if (device) out.device = device;
     return out;
   }
 

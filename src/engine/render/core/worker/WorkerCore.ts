@@ -23,9 +23,17 @@
  * nothing), with the frame's id, `execute_frame`'s status (-1 for a frame the core refused), its times and stats, and
  * hands the buffer back. **Hidden** (`visibility`): nothing is drawn until the page is shown again.
  *
- * **A lost device:** frames answer `STATUS_NO_DEVICE` while the device's owner is not `"ready"`; when its replacement
- * is ready the core is attached to it and the present surface made again on the same canvas (what `CoreSurface` does on
- * the page). A worker restarted whole is task W5′'s.
+ * **A lost device** (task W5′): the worker's device owner is the page's own module (`gpu/DeviceOwner.ts`: the same
+ * loss path, the same three requests, the same `"unavailable"` after them), and the worker tells the page each failure
+ * it counts and each state it takes (`device`, `protocol.ts` step 7). While the device is lost no packet is applied:
+ * each frame is answered `dropped` with `STATUS_NO_DEVICE`, and the page brings the worker whole once it is ready. When
+ * the replacement is ready the core is attached to it and the present surface made again on the same canvas (what
+ * `CoreSurface` does on the page); only then does the worker say `"ready"`. A worker replaced whole is the page's
+ * (`WorkerSurface.ts`).
+ *
+ * **The device's GPU** is the worker's `navigator.gpu` for the `"gpu"` build; a `Gpu` given to the constructor is used
+ * instead, by either build (the null build attaches its recording device each time the owner has a device), so a
+ * headless run follows a stand-in GPU's devices through the owner's real loss path.
  *
  * Calls the module's `frame_begin`, `arena_ptr`, `packet_apply` and `results_ack` through `CoreHost.memory.call`:
  * `CoreHost.beginFrame` writes its records from the page's own objects, and the worker's records are the packet's.
@@ -35,7 +43,8 @@ import { createFrameStats } from "../../frameStats";
 import { CoreHost, type PlanResult } from "../CoreHost";
 import type { CoreDevice } from "../CoreMemory";
 import { FrameStatsWriter } from "../FrameStatsWriter";
-import { createDeviceProvider, type DeviceProvider, type DeviceState } from "../gpu/DeviceOwner";
+import { createDeviceProvider, type DeviceFailure, type DeviceProvider, type DeviceState } from "../gpu/DeviceOwner";
+import type { Gpu } from "../gpu/webgpu";
 import { WorkerPacer, workerClock, type WorkerClock } from "./pacing";
 import { WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
 
@@ -93,10 +102,13 @@ export class WorkerCore {
   /**
    * @param post how the worker answers the page
    * @param clock the worker's time, animation frames and GPU completion (`pacing.ts`'s `workerClock()`: the worker's own)
+   * @param gpu where the device's owner requests its devices (the file's header, "The device's GPU"): the worker's
+   *   `navigator.gpu` for the `"gpu"` build when not given
    */
   constructor(
     private readonly post: PostToPage,
     private readonly clock: WorkerClock = workerClock(),
+    private readonly gpu?: Gpu,
   ) {
     this.pacer = new WorkerPacer(clock, (frame, arrivedAt) => this.frame(frame, arrivedAt));
   }
@@ -126,19 +138,23 @@ export class WorkerCore {
     if (protocol !== WORKER_PROTOCOL) return this.fail("start", `the page speaks protocol ${protocol} and this worker ${WORKER_PROTOCOL}`);
     let host: CoreHost | null = null;
     try {
-      if (device === "gpu") {
-        this.provider = await createDeviceProvider();
+      if (device === "gpu" || this.gpu) {
+        this.provider = await createDeviceProvider(this.gpu);
         if (this.disposed) return false;
       }
       host = this.host = await CoreHost.create([], { device, wholeFrame: true });
       if (this.disposed) return false;
       const core = host;
       const provider = this.provider;
-      const status = provider ? await provider.attachCore((d, q) => ((this.queue = q), core.attachDevice(d, q))) : core.attachNullDevice();
+      const status = provider ? await provider.attachCore(this.attachTo(core)) : core.attachNullDevice();
       if (this.disposed) return false;
       if (status !== STATUS_OK) return this.fail("start", `the core's device attach returned status ${status}`);
       this.attached = true;
-      provider?.onStateChange((state) => this.deviceState(state));
+      if (provider) {
+        // A loss is told to failure listeners before state listeners (the owner's order): the page hears it so too.
+        provider.onFailure((failure) => this.deviceFailed(failure));
+        provider.onStateChange((state) => this.deviceState(state));
+      }
       this.post({ type: "ready", protocol: WORKER_PROTOCOL });
       return true;
     } catch (err) {
@@ -290,7 +306,10 @@ export class WorkerCore {
     const bytes = new Uint8Array(buffer, 0, Math.min(length >>> 0, buffer.byteLength));
     r.frame = bytes.length >= PACKET_HEADER.stride ? u32At(bytes, PACKET_HEADER.fields.frame.offset) : 0;
     if (!host || this.disposed) return STATUS_NOT_INITIALISED;
-    if (!this.attached) return STATUS_NO_DEVICE;
+    if (!this.attached) {
+      r.dropped = true; // not applied: the page brings the tables whole once the device is ready (the file's header)
+      return STATUS_NO_DEVICE;
+    }
     if (bytes.length < PACKET_FRAME_END) return STATUS_BAD_ARGUMENT;
     const memory = host.memory;
     const call = memory.call;
@@ -365,6 +384,32 @@ export class WorkerCore {
     this.shadersSeen = made;
   }
 
+  /** How the owner's device is given to `core`: the browser build's `device_attach_web`, or the null build's recording device. */
+  private attachTo(core: CoreHost): (device: unknown, queue: unknown) => Promise<number> {
+    return (device, queue) => {
+      this.queue = queue;
+      return core.device === "gpu" ? core.attachDevice(device, queue) : Promise.resolve(core.attachNullDevice());
+    };
+  }
+
+  /** The device's owner counted a failure: the page is told, with the owner's state as it is now. */
+  private deviceFailed(failure: DeviceFailure): void {
+    const provider = this.provider;
+    if (!provider || this.disposed) return;
+    const state = provider.state;
+    if (state === "disposed") return;
+    // A loss is told before the owner's state moves to "lost": it is lost from here. Ready but not yet re-attached is lost too.
+    const now = failure.kind === "lost" || (state === "ready" && !this.attached) ? "lost" : state;
+    this.post({ type: "device", state: now, failures: provider.failures, failure: { kind: failure.kind, message: failure.message } });
+  }
+
+  /** Tells the page the device's state (`"ready"` only once the core draws on it again). */
+  private sayDevice(state: "ready" | "lost" | "unavailable"): void {
+    const provider = this.provider;
+    if (!provider || this.disposed) return;
+    this.post({ type: "device", state, failures: provider.failures, failure: null });
+  }
+
   /** The device's owner changed state: frames stop while it is lost, and the core follows a replacement. */
   private deviceState(state: DeviceState): void {
     const host = this.host, provider = this.provider;
@@ -375,17 +420,21 @@ export class WorkerCore {
       if (surface !== 0) host?.presentRelease(surface);
       this.queue = null; // the lost device's queue paces nothing more
       this.gpuWaitEnd?.();
+      if (state !== "disposed") this.sayDevice(state);
       return;
     }
     if (!host || !provider || this.disposed) return;
-    void provider.attachCore((d, q) => ((this.queue = q), host.attachDevice(d, q))).then(
+    void provider.attachCore(this.attachTo(host)).then(
       (status) => {
-        if (this.disposed || this.host !== host || status !== STATUS_OK) {
-          if (status !== STATUS_OK) console.error(`[myco] the core frame's worker could not attach the render core to the replacement GPU device: status ${status}.`);
-          return;
+        if (this.disposed || this.host !== host || provider.state !== "ready") return;
+        if (status !== STATUS_OK) {
+          console.error(`[myco] the core frame's worker could not attach the render core to the replacement GPU device: status ${status}.`);
+        } else {
+          this.attached = true;
+          if (this.presenting && !this.attachPresent()) console.error("[myco] the core frame's worker could not make its present surface again on the replacement GPU device.");
         }
-        this.attached = true;
-        if (this.presenting && !this.attachPresent()) console.error("[myco] the core frame's worker could not make its present surface again on the replacement GPU device.");
+        // The owner's state, as the page path reads it (`CoreSurface` follows the owner, not its own re-attach).
+        this.sayDevice("ready");
       },
       () => {}, // lost again before the attach: the owner's next "ready" tries again
     );

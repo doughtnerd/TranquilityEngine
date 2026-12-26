@@ -124,6 +124,27 @@ describe("the core frame's surface (seam T12)", () => {
     expect([stats.internalWidth, stats.internalHeight, stats.outputWidth, stats.outputHeight, stats.scale]).toEqual([canvas.width, canvas.height, canvas.width, canvas.height, 1]);
   });
 
+  it("adopts a canvas it is given (a worker surface's fallback, W5′): draws on it, sizes it, leaves its place and tab order, and takes it off the page when disposed", async () => {
+    const container = fakeDom();
+    const appended: unknown[] = [];
+    (container as unknown as { appendChild(c: unknown): void }).appendChild = (c) => void appended.push(c);
+    const made = (document as unknown as { createElement(): unknown }).createElement();
+    let removed = false;
+    const given = { style: { objectFit: "cover" } as Record<string, string>, tabIndex: -1, width: 300, height: 150, clientWidth: 800, clientHeight: 450, parentNode: container, remove: () => void (removed = true) };
+    const world = new World();
+    const s = new CoreSurface(container, world.settings, "runtime", { device: "null", canvas: given as unknown as HTMLCanvasElement });
+    surfaces.push(s);
+    expect(await s.started).toBe(true);
+    expect(s.surface).toBe(given as never); // the canvas input listens to is the one drawn on
+    expect(appended).toEqual([]); // already in the page: not appended again
+    expect(given.tabIndex).toBe(-1);
+    expect(given.style.objectFit).toBe("cover");
+    expect([given.style.width, given.style.height, given.width, given.height]).toEqual(["800px", "450px", 800, 450]);
+    expect(made).not.toBe(given);
+    s.dispose();
+    expect(removed).toBe(true);
+  });
+
   it("runs no frame before it has started", () => {
     const log: string[] = [];
     logHooks(log);

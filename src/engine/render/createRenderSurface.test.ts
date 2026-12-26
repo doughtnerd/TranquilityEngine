@@ -166,6 +166,39 @@ describe("createRenderSurface with Graphics.renderCore.worker (ADR 0834 decision
     expect(create("runtime")).toBeInstanceOf(CoreSurface);
   });
 
+  it("a worker that cannot start leaves the page's core frame drawing on the canvas input already listens to (W5′)", async () => {
+    stubWorkerHost();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          throw new Error("SecurityError");
+        }
+      },
+    );
+    renderCoreSwitches.frame = true;
+    renderCoreSwitches.worker = true;
+    const container = fakeDom();
+    // A canvas element of its own for each one made, so the one drawn on can be told from the one listened to.
+    const made: { removed: boolean; parentNode: unknown }[] = [];
+    vi.stubGlobal("document", {
+      createElement: () => {
+        const c = { style: {}, tabIndex: 0, width: 300, height: 150, clientWidth: 640, clientHeight: 360, removed: false, parentNode: null as unknown, remove: () => void (c.removed = true) };
+        made.push(c);
+        return c;
+      },
+    });
+    (container as unknown as { appendChild(c: { parentNode: unknown }): void }).appendChild = (c) => void (c.parentNode = container);
+    const s = createRenderSurface(container, new World().settings, "runtime");
+    workerMade.push(s);
+    expect(s).toBeInstanceOf(WorkerSurface);
+    await s.started; // the fallback's (its start fails here for want of a GPU, which is not what is tested)
+    expect(String(warn.mock.calls[0]![0])).toMatch(/could not start \(the worker could not be made: Error: SecurityError\)/);
+    expect(made).toHaveLength(1); // the page's core frame made no canvas of its own...
+    expect(made[0]!.removed).toBe(false); // ...and the surface's (its handle, which input listens to) stays in the page
+    expect(s.surface).toBe(made[0] as never);
+  });
+
   it.each([
     ["Worker", /no Worker/],
     ["OffscreenCanvas", /no OffscreenCanvas/],
