@@ -337,7 +337,8 @@ const FIELDS: &[Field] = &[
     (6, &ViewRequest::DESC, "reserved", U16, 1, 158),
     (25, &FrameSettings::DESC, "palette_bytes", U32, 1, 276),
     // revision 10 took four of the reserved words (revision10_additions.rs)
-    (25, &FrameSettings::DESC, "reserved", U32, 55, 296),
+    // and revision 11 eight more (revision11_additions.rs)
+    (25, &FrameSettings::DESC, "reserved", U32, 47, 328),
     (26, &QueryRay::DESC, "origin", F32, 3, 4),
     (26, &QueryRay::DESC, "length", F32, 1, 16),
     (26, &QueryRay::DESC, "direction", F32, 3, 20),
@@ -468,9 +469,10 @@ fn every_new_column_is_where_revision_8_put_it() {
         );
     }
     // they came after revision 7's last columns, and a section can still name them all; layout revision 9 appended
-    // the view's two and the material's one after them (`revision9_additions.rs`), so these are the counts it left
+    // the view's two and the material's one after them (`revision9_additions.rs`), so these are the counts it left;
+    // layout revision 11 appended the material's two more (`revision11_additions.rs`)
     assert_eq!(View::DESC.columns.len(), 32);
-    assert_eq!(Material::DESC.columns.len(), 24);
+    assert_eq!(Material::DESC.columns.len(), 26);
     assert_eq!(View::DESC.columns[29].name, "present_surface");
     assert_eq!(Material::DESC.columns[22].name, "f0_factor");
     assert_eq!(View::DESC.columns[23].name, "post");
@@ -577,7 +579,8 @@ fn every_new_record_field_is_at_its_offset() {
 fn the_records_keep_or_take_their_strides_as_revision_8_says() {
     // revision 8 took reserved words of these two, so their strides are exact
     assert_eq!(FrameSettings::STRIDE, 520);
-    assert_eq!(Diagnostics::STRIDE, 200);
+    // (revision 11 appended its counters after `shaders_made`: revision11_additions.rs)
+    assert_eq!(Diagnostics::STRIDE, 200 + 48);
     assert!(Diagnostics::DESC.fields.iter().all(|f| *f != "reserved"));
     // the view request grew after `world` by two fields and a half word, to the next word
     assert!(ViewRequest::STRIDE >= 160);

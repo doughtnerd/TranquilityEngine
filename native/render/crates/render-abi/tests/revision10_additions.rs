@@ -166,7 +166,8 @@ const FIELDS: &[Field] = &[
         1,
         292,
     ),
-    (5, &FrameSettings::DESC, "reserved", U32, 55, 296),
+    // revision 11 took eight more (revision11_additions.rs)
+    (5, &FrameSettings::DESC, "reserved", U32, 47, 328),
     (8, &FrameSettings::DESC, "max_frames_in_flight", U8, 1, 63),
 ];
 
@@ -357,7 +358,8 @@ fn the_plan_summary_grows_and_frame_settings_keep_their_stride() {
     );
     assert_eq!(PlanSummary::DESC.fields.last(), Some(&"cascade_count"));
     assert_eq!(FrameSettings::STRIDE, 520);
-    assert_eq!(296 + 55 * 4, 4 + 512);
+    // (revision 11 took eight more: 328 + 47 words)
+    assert_eq!(328 + 47 * 4, 4 + 512);
     // and both round trip with them, at their bytes
     let summary = PlanSummary {
         pass_count: 9,

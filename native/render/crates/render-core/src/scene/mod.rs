@@ -11,7 +11,8 @@
 //! [`ROW_TABLE_IDS`]) and the record tables 7 to 9
 //! by their own counts, and the lists by R44 (view inputs `views × vis_slots`, pass ranges `ranges`, casters and
 //! moved `casters`, instances `instances`) and by revision 6 (overlay vertices `overlay_vertices`, overlay ranges
-//! `overlay_ranges`) and revision 7 (the views' parameters, `views`). A table never shrinks. Row 0 of a row table is the null handle's and is never handed out, so a
+//! `overlay_ranges`) and revision 7 (the views' parameters, `views`), and layout revision 11's object kinds' tables
+//! 21 to 31, each by its own count (`Capacities.skin_instances` to `lightmaps`). A table never shrinks. Row 0 of a row table is the null handle's and is never handed out, so a
 //! table of `n` rows holds `n − 1` objects.
 //!
 //! **A row table is named by its id everywhere** (`table_*`, `log_ptr`, [`SceneOut::written`], the diagnostics'
@@ -55,9 +56,10 @@ use core::cell::Cell;
 use core::ptr;
 
 use render_abi::{
-    frame_flags, Batch, CascadeView, Caster, Drawable, FogVolume, Instance, Light, LodGroup,
-    Material, Mesh, Moved, OverlayRange, OverlayVertex, Pass, PassRange, Probe, Status, Submesh,
-    View, ViewInputs, ViewParams, FAMILY,
+    frame_flags, Batch, CascadeView, Caster, ClusterModel, ClusterPage, CrowdAgent, CrowdArchetype,
+    Drawable, FogVolume, Instance, Light, Lightmap, LodGroup, Material, Mesh, MorphWeight, Moved,
+    OverlayRange, OverlayVertex, Pass, PassRange, Probe, SkinInstance, StaticBlock, Status, Submesh,
+    Terrain, TerrainDetail, TerrainPatch, View, ViewInputs, ViewParams, FAMILY,
 };
 
 use crate::{Capacities, FrameContext, Stage};
@@ -70,15 +72,17 @@ use handles::{Handles, Slot};
 use storage::{Log, Store};
 
 /// How many tables the scene owns: ids 1 to [`TABLES`], every table the layout declares.
-pub const TABLES: usize = 20;
+pub const TABLES: usize = 31;
 /// How many of them are row tables with handles, dirty groups and a log: the ids in [`ROW_TABLE_IDS`].
-pub const ROW_TABLES: usize = 9;
+pub const ROW_TABLES: usize = 17;
 
 /// The row tables' ids, by slot: the drawable, batch, mesh, submesh and material tables of the proof, then layout
-/// revision 6's light, probe and fog volume tables, then revision 7's LOD group table. A table is here when it is written a row at a time through
+/// revision 6's light, probe and fog volume tables, then revision 7's LOD group table, then layout revision 11's object
+/// kinds' row tables (skin instances 21, static blocks 23, cluster models 24 and pages 25, crowd archetypes 26, terrain
+/// tiles 28, terrain details 30, lightmaps 31). A table is here when it is written a row at a time through
 /// handles and declares dirty groups; the record tables 7 to 9 have hidden columns but no group, and are rewritten
 /// whole each frame as the lists are.
-pub const ROW_TABLE_IDS: [u32; ROW_TABLES] = [1, 2, 3, 4, 5, 14, 15, 16, 19];
+pub const ROW_TABLE_IDS: [u32; ROW_TABLES] = [1, 2, 3, 4, 5, 14, 15, 16, 19, 21, 23, 24, 25, 26, 28, 30, 31];
 
 /// The hidden `dirty` column's index in a row table.
 const DIRTY: usize = 0;
@@ -446,6 +450,28 @@ tables! {
     /// The views' parameters (id 20; layout revision 7), a list rewritten with the view rows: `Capacities.views`
     /// rows, row `v` view row `v`'s.
     view_params: ViewParams = 20;
+    /// The skin instance table (id 21; layout revision 11), a row table: `Capacities.skin_instances` rows.
+    skin_instances: SkinInstance = 21;
+    /// The morph weights (id 22; layout revision 11), a list the host rewrites: `Capacities.morph_weights` rows.
+    morph_weights: MorphWeight = 22;
+    /// The static block table (id 23; layout revision 11), a row table: `Capacities.static_blocks` rows.
+    static_blocks: StaticBlock = 23;
+    /// The cluster model table (id 24; layout revision 11), a row table: `Capacities.cluster_models` rows.
+    cluster_models: ClusterModel = 24;
+    /// The cluster page table (id 25; layout revision 11), a row table: `Capacities.cluster_pages` rows.
+    cluster_pages: ClusterPage = 25;
+    /// The crowd archetype table (id 26; layout revision 11), a row table: `Capacities.crowd_archetypes` rows.
+    crowd_archetypes: CrowdArchetype = 26;
+    /// The crowd agents (id 27; layout revision 11), a list the host rewrites: `Capacities.crowd_agents` rows.
+    crowd_agents: CrowdAgent = 27;
+    /// The terrain table (id 28; layout revision 11), a row table: `Capacities.terrains` rows.
+    terrains: Terrain = 28;
+    /// The terrain patches (id 29; layout revision 11), a list the host rewrites: `Capacities.terrain_patches` rows.
+    terrain_patches: TerrainPatch = 29;
+    /// The terrain detail table (id 30; layout revision 11), a row table: `Capacities.terrain_details` rows.
+    terrain_details: TerrainDetail = 30;
+    /// The lightmap table (id 31; layout revision 11), a row table: `Capacities.lightmaps` rows.
+    lightmaps: Lightmap = 31;
 }
 
 macro_rules! lists {
@@ -609,6 +635,18 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
         c.overlay_ranges,
         c.lod_groups,
         c.views,
+        // layout revision 11's object kinds, 21 to 31
+        c.skin_instances,
+        c.morph_weights,
+        c.static_blocks,
+        c.cluster_models,
+        c.cluster_pages,
+        c.crowd_archetypes,
+        c.crowd_agents,
+        c.terrains,
+        c.terrain_patches,
+        c.terrain_details,
+        c.lightmaps,
     ];
     for (table, rows) in wanted.into_iter().enumerate() {
         match state.stores[table].grow(rows) {

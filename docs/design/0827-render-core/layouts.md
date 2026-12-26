@@ -61,7 +61,7 @@ group); lists are 6, 10 to 13, 17, 18 and 20.
 
 ### Table 1: `Drawable`
 
-A row table, 31 columns, dirty groups TRANSFORM, MESH, MATERIAL, FLAGS, PARAMS, IDENTITY; 374 bytes a row, 374064 bytes at 1,000 rows.
+A row table, 32 columns, dirty groups TRANSFORM, MESH, MATERIAL, FLAGS, PARAMS, IDENTITY; 378 bytes a row, 378064 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -96,10 +96,11 @@ A row table, 31 columns, dirty groups TRANSFORM, MESH, MATERIAL, FLAGS, PARAMS, 
 | 28 | `caster_batch` | u32×8 | Ts | dirty | MESH | 337056 |  |
 | 29 | `occlusion_role` | u8 | Ts | hot | FLAGS | 369056 | 7 |
 | 30 | `occluder` | u32 | Ts | hot | FLAGS | 370064 | 7 |
+| 31 | `block` | u32 | Ts | cold | IDENTITY | 374064 | 11 |
 
 ### Table 2: `Batch`
 
-A row table, 9 columns, dirty groups ALL; 25 bytes a row, 25008 bytes at 1,000 rows.
+A row table, 10 columns, dirty groups ALL; 29 bytes a row, 29008 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -112,10 +113,11 @@ A row table, 9 columns, dirty groups ALL; 25 bytes a row, 25008 bytes at 1,000 r
 | 6 | `submesh_count` | u16 | Ts | cold | ALL | 17008 |  |
 | 7 | `fade_batch` | u32 | Ts | hot | ALL | 19008 |  |
 | 8 | `material_count` | u16 | Ts | cold | ALL | 23008 |  |
+| 9 | `lightmap` | u32 | Ts | cold | ALL | 25008 | 11 |
 
 ### Table 3: `Mesh`
 
-A row table, 16 columns, dirty groups ALL; 95 bytes a row, 95024 bytes at 1,000 rows.
+A row table, 20 columns, dirty groups ALL; 107 bytes a row, 107024 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -135,6 +137,10 @@ A row table, 16 columns, dirty groups ALL; 95 bytes a row, 95024 bytes at 1,000 
 | 13 | `gpu_index` | u32 | Core | cold |  | 83024 |  |
 | 14 | `cpu_geom_offset` | u32 | Ts | cold | ALL | 87024 |  |
 | 15 | `cpu_geom_len` | u32 | Ts | cold | ALL | 91024 |  |
+| 16 | `streams` | u16 | Ts | cold | ALL | 95024 | 11 |
+| 17 | `morph_targets` | u16 | Ts | cold | ALL | 97024 | 11 |
+| 18 | `cluster_model` | u32 | Ts | cold | ALL | 99024 | 11 |
+| 19 | `gpu_streams` | u32 | Core | cold |  | 103024 | 11 |
 
 ### Table 4: `Submesh`
 
@@ -151,7 +157,7 @@ A row table, 6 columns, dirty groups ALL; 15 bytes a row, 15008 bytes at 1,000 r
 
 ### Table 5: `Material`
 
-A row table, 24 columns, dirty groups ALL; 126 bytes a row, 126032 bytes at 1,000 rows.
+A row table, 26 columns, dirty groups ALL; 159 bytes a row, 159040 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -179,6 +185,8 @@ A row table, 24 columns, dirty groups ALL; 126 bytes a row, 126032 bytes at 1,00
 | 21 | `reactive` | f32 | Ts | cold | ALL | 114032 | 8 |
 | 22 | `f0_factor` | f32 | Ts | cold | ALL | 118032 | 8 |
 | 23 | `uv_rotation` | f32 | Ts | cold | ALL | 122032 | 9 |
+| 24 | `shading_model` | u8 | Ts | cold | ALL | 126032 | 11 |
+| 25 | `shading_params` | f32×8 | Ts | cold | ALL | 127040 | 11 |
 
 ### Table 6: `ViewInputs`
 
@@ -465,6 +473,180 @@ A list, 15 columns, no dirty group; 92 bytes a row, 92016 bytes at 1,000 rows.
 | 13 | `target_height` | u16 | Ts | cold |  | 86016 | 7 |
 | 14 | `owner` | u32 | Ts | cold |  | 88016 | 7 |
 
+### Table 21: `SkinInstance`
+
+A row table, 10 columns, dirty groups ALL; 29 bytes a row, 29008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `mesh` | u32 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `palette` | u32 | Ts | hot | ALL | 9008 | 11 |
+| 5 | `joints` | u16 | Ts | hot | ALL | 13008 | 11 |
+| 6 | `morph_first` | u32 | Ts | hot | ALL | 15008 | 11 |
+| 7 | `morph_count` | u16 | Ts | hot | ALL | 19008 | 11 |
+| 8 | `output` | u32 | Core | cold |  | 21008 | 11 |
+| 9 | `owner` | u32 | Ts | cold | ALL | 25008 | 11 |
+
+### Table 22: `MorphWeight`
+
+A list, 1 columns, no dirty group; 4 bytes a row, 4000 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `weight` | f32 | Ts | hot |  | 0 | 11 |
+
+### Table 23: `StaticBlock`
+
+A row table, 9 columns, dirty groups ALL; 46 bytes a row, 46008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `layer_mask` | u32 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `fade` | f32 | Ts | hot | ALL | 9008 | 11 |
+| 5 | `bounds` | f32×6 | Ts | hot | ALL | 13008 | 11 |
+| 6 | `caster_texel` | f32 | Ts | cold | ALL | 37008 | 11 |
+| 7 | `cell` | u32 | Ts | cold | ALL | 41008 | 11 |
+| 8 | `level` | u8 | Ts | cold | ALL | 45008 | 11 |
+
+### Table 24: `ClusterModel`
+
+A row table, 9 columns, dirty groups ALL; 27 bytes a row, 27008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `nodes` | u32 | Ts | cold | ALL | 5008 | 11 |
+| 4 | `groups` | u32 | Ts | cold | ALL | 9008 | 11 |
+| 5 | `clusters` | u32 | Ts | cold | ALL | 13008 | 11 |
+| 6 | `pages` | u32 | Ts | cold | ALL | 17008 | 11 |
+| 7 | `surfaces` | u16 | Ts | cold | ALL | 21008 | 11 |
+| 8 | `data` | u32 | Ts | cold | ALL | 23008 | 11 |
+
+### Table 25: `ClusterPage`
+
+A row table, 12 columns, dirty groups ALL; 36 bytes a row, 36016 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `model` | u32 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `index` | u32 | Ts | cold | ALL | 9008 | 11 |
+| 5 | `first_group` | u32 | Ts | cold | ALL | 13008 | 11 |
+| 6 | `group_count` | u16 | Ts | cold | ALL | 17008 | 11 |
+| 7 | `level` | u8 | Ts | cold | ALL | 19008 | 11 |
+| 8 | `bytes` | u32 | Ts | cold | ALL | 20016 | 11 |
+| 9 | `pool_offset` | u32 | Core | cold |  | 24016 | 11 |
+| 10 | `wanted` | u32 | Core | cold |  | 28016 | 11 |
+| 11 | `drawn` | u32 | Core | cold |  | 32016 | 11 |
+
+### Table 26: `CrowdArchetype`
+
+A row table, 10 columns, dirty groups ALL; 53 bytes a row, 53008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `meshes` | u32×5 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `material` | u32 | Ts | cold | ALL | 25008 | 11 |
+| 5 | `impostor_material` | u32 | Ts | cold | ALL | 29008 | 11 |
+| 6 | `lod1` | f32 | Ts | hot | ALL | 33008 | 11 |
+| 7 | `max_distance` | f32 | Ts | hot | ALL | 37008 | 11 |
+| 8 | `size` | f32×2 | Ts | hot | ALL | 41008 | 11 |
+| 9 | `clips` | u32 | Ts | cold | ALL | 49008 | 11 |
+
+### Table 27: `CrowdAgent`
+
+A list, 7 columns, no dirty group; 32 bytes a row, 32000 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `position` | f32×3 | Ts | hot |  | 0 | 11 |
+| 1 | `heading` | f32 | Ts | hot |  | 12000 | 11 |
+| 2 | `clips` | u32 | Ts | hot |  | 16000 | 11 |
+| 3 | `phases` | u32 | Ts | hot |  | 20000 | 11 |
+| 4 | `look` | u32 | Ts | hot |  | 24000 | 11 |
+| 5 | `archetype` | u16 | Ts | hot |  | 28000 | 11 |
+| 6 | `flags` | u16 | Ts | hot |  | 30000 | 11 |
+
+### Table 28: `Terrain`
+
+A row table, 13 columns, dirty groups ALL; 194 bytes a row, 194016 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `origin` | f32×4 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `size` | f32×4 | Ts | hot | ALL | 21008 | 11 |
+| 5 | `height` | u32 | Ts | cold | ALL | 37008 | 11 |
+| 6 | `splat` | u32×2 | Ts | cold | ALL | 41008 | 11 |
+| 7 | `albedo` | u32 | Ts | cold | ALL | 49008 | 11 |
+| 8 | `normal` | u32 | Ts | cold | ALL | 53008 | 11 |
+| 9 | `layer_count` | u8 | Ts | cold | ALL | 57008 | 11 |
+| 10 | `layers` | f32×32 | Ts | cold | ALL | 58016 | 11 |
+| 11 | `triplanar` | f32 | Ts | cold | ALL | 186016 | 11 |
+| 12 | `owner` | u32 | Ts | cold | ALL | 190016 | 11 |
+
+### Table 29: `TerrainPatch`
+
+A list, 7 columns, no dirty group; 30 bytes a row, 30008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `terrain` | u32 | Ts | hot |  | 0 | 11 |
+| 1 | `origin` | f32×2 | Ts | hot |  | 4000 | 11 |
+| 2 | `span` | f32 | Ts | hot |  | 12000 | 11 |
+| 3 | `skirt` | f32 | Ts | hot |  | 16000 | 11 |
+| 4 | `range` | f32×2 | Ts | hot |  | 20000 | 11 |
+| 5 | `level` | u8 | Ts | hot |  | 28000 | 11 |
+| 6 | `stitch` | u8 | Ts | hot |  | 29008 | 11 |
+
+### Table 30: `TerrainDetail`
+
+A row table, 13 columns, dirty groups ALL; 86 bytes a row, 86008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `terrain` | u32 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `bounds` | f32×6 | Ts | hot | ALL | 9008 | 11 |
+| 5 | `distance` | f32 | Ts | hot | ALL | 33008 | 11 |
+| 6 | `mesh` | u32 | Ts | cold | ALL | 37008 | 11 |
+| 7 | `material` | u32 | Ts | cold | ALL | 41008 | 11 |
+| 8 | `healthy` | f32×4 | Ts | cold | ALL | 45008 | 11 |
+| 9 | `dry` | f32×4 | Ts | cold | ALL | 61008 | 11 |
+| 10 | `instance_count` | u32 | Ts | cold | ALL | 77008 | 11 |
+| 11 | `instances` | u32 | Ts | cold | ALL | 81008 | 11 |
+| 12 | `kind` | u8 | Ts | cold | ALL | 85008 | 11 |
+
+### Table 31: `Lightmap`
+
+A row table, 6 columns, dirty groups ALL; 17 bytes a row, 17008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `light` | u32 | Ts | cold | ALL | 5008 | 11 |
+| 4 | `direction` | u32 | Ts | cold | ALL | 9008 | 11 |
+| 5 | `scale` | f32 | Ts | cold | ALL | 13008 | 11 |
+
 ## 3. Records
 
 Twenty records, kinds 1 to 20 of the render family (32). `FrameSettings` and `Capacities` are written by the host
@@ -531,11 +713,16 @@ Opcode `0x2001`, 520 bytes (the 4-byte header included).
 | `cascade_lambda` | f32 | 284 | 10 |
 | `cascade_blend` | f32 | 288 | 10 |
 | `shadow_caster_threshold` | f32 | 292 | 10 |
-| `reserved` | u32×55 | 296 |  |
+| `morph_weight_count` | u32 | 296 | 11 |
+| `crowd_agent_count` | u32 | 300 | 11 |
+| `terrain_patch_count` | u32 | 304 | 11 |
+| `detail_wind` | f32×4 | 308 | 11 |
+| `detail_pulse` | f32 | 324 | 11 |
+| `reserved` | u32×47 | 328 |  |
 
 ### Record 2: `Capacities`
 
-Opcode `0x2002`, 96 bytes (the 4-byte header included).
+Opcode `0x2002`, 140 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -562,6 +749,17 @@ Opcode `0x2002`, 96 bytes (the 4-byte header included).
 | `overlay_ranges` | u32 | 84 | 6 |
 | `lod_groups` | u32 | 88 | 7 |
 | `palette_joints` | u32 | 92 | 7 |
+| `skin_instances` | u32 | 96 | 11 |
+| `morph_weights` | u32 | 100 | 11 |
+| `static_blocks` | u32 | 104 | 11 |
+| `cluster_models` | u32 | 108 | 11 |
+| `cluster_pages` | u32 | 112 | 11 |
+| `crowd_archetypes` | u32 | 116 | 11 |
+| `crowd_agents` | u32 | 120 | 11 |
+| `terrains` | u32 | 124 | 11 |
+| `terrain_patches` | u32 | 128 | 11 |
+| `terrain_details` | u32 | 132 | 11 |
+| `lightmaps` | u32 | 136 | 11 |
 
 ### Record 3: `PlanSummary`
 
@@ -662,7 +860,7 @@ Opcode `0x200a`, 16 bytes (the 4-byte header included).
 
 ### Record 11: `Diagnostics`
 
-Opcode `0x200b`, 200 bytes (the 4-byte header included).
+Opcode `0x200b`, 248 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -685,6 +883,15 @@ Opcode `0x200b`, 200 bytes (the 4-byte header included).
 | `pipeline_skipped_draws` | u32 | 128 | 8 |
 | `rows_live_high` | u32×16 | 132 | 6 |
 | `shaders_made` | u32 | 196 | 7 |
+| `gpu_culled_instances` | u32 | 200 | 11 |
+| `indirect_draws` | u32 | 204 | 11 |
+| `skinned_vertices` | u32 | 208 | 11 |
+| `cluster_pages_drawn` | u32 | 212 | 11 |
+| `cluster_pages_requested` | u32 | 216 | 11 |
+| `crowd_instances` | u32 | 220 | 11 |
+| `terrain_patches` | u32 | 224 | 11 |
+| `terrain_tiles` | u32 | 228 | 11 |
+| `reserved_kinds` | u32×4 | 232 | 11 |
 
 ### Record 12: `RingHeader`
 
@@ -911,6 +1118,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 8 | `LIGHTS` | `0x100` | 7 |
 | 9 | `LOCAL_CASTERS` | `0x200` | 7 |
 | 10 | `CORE_FRAME` | `0x400` | 8 |
+| 11 | `GPU_CULLING` | `0x800` | 11 |
 
 ### `plan_flags`
 
@@ -933,6 +1141,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 7 | `GPU_CULLED` | `0x80` |  |
 | 8 | `IMPOSTOR` | `0x100` |  |
 | 9 | `HOST_CASTS` | `0x200` |  |
+| 10 | `INDIRECT` | `0x400` | 11 |
 
 ### `mesh_flags`
 
@@ -1160,6 +1369,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 1 | `VERTEX_COLOR` | `0x2` | 8 |
 | 2 | `NORMAL_MAP_GREEN_DOWN` | `0x4` | 8 |
 | 3 | `DEPTH_PREPASS_TRANSPARENT` | `0x8` | 8 |
+| 4 | `HASHED_ALPHA` | `0x10` | 11 |
 
 ### `material_sampler`
 
@@ -1178,6 +1388,92 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 1 | `INDEX_U32` | `0x2` | 8 |
 | 2 | `VIEWPORT_SET` | `0x4` | 9 |
 | 3 | `SCISSOR_SET` | `0x8` | 9 |
+
+### `mesh_streams`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `TANGENT` | `0x1` | 11 |
+| 1 | `UV2` | `0x2` | 11 |
+| 2 | `COLOR` | `0x4` | 11 |
+| 3 | `JOINTS` | `0x8` | 11 |
+| 4 | `JOINTS_8` | `0x10` | 11 |
+| 5 | `MORPHS` | `0x20` | 11 |
+
+### `skin_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+
+### `static_block_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `PROXY` | `0x2` | 11 |
+
+### `cluster_model_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+
+### `cluster_page_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `RESIDENT` | `0x2` | 11 |
+| 2 | `PINNED` | `0x4` | 11 |
+
+### `crowd_archetype_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `CASTS` | `0x2` | 11 |
+
+### `crowd_agent_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `HIDDEN` | `0x1` | 11 |
+| 1 | `CASTS` | `0x2` | 11 |
+| 2 | `NEW` | `0x4` | 11 |
+
+### `terrain_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `CASTS` | `0x2` | 11 |
+| 2 | `HAS_ALBEDO` | `0x4` | 11 |
+| 3 | `HAS_NORMAL` | `0x8` | 11 |
+
+### `patch_stitch`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `NEG_X` | `0x1` | 11 |
+| 1 | `POS_X` | `0x2` | 11 |
+| 2 | `NEG_Z` | `0x4` | 11 |
+| 3 | `POS_Z` | `0x8` | 11 |
+
+### `terrain_detail_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `CASTS` | `0x2` | 11 |
+
+### `lightmap_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `DIRECTIONAL` | `0x2` | 11 |
+| 2 | `POINT` | `0x4` | 11 |
 
 ## 5. Constants
 
@@ -1369,6 +1665,45 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `PASS_NAME_SHADOW_MOST` | 64 | 10 |
 | `CASCADES_MOST` | 4 | 10 |
 | `CASCADED_LIGHTS_MOST` | 4 | 10 |
+| `TABLE_SKIN_INSTANCE` | 21 | 11 |
+| `TABLE_MORPH_WEIGHT` | 22 | 11 |
+| `TABLE_STATIC_BLOCK` | 23 | 11 |
+| `TABLE_CLUSTER_MODEL` | 24 | 11 |
+| `TABLE_CLUSTER_PAGE` | 25 | 11 |
+| `TABLE_CROWD_ARCHETYPE` | 26 | 11 |
+| `TABLE_CROWD_AGENT` | 27 | 11 |
+| `TABLE_TERRAIN` | 28 | 11 |
+| `TABLE_TERRAIN_PATCH` | 29 | 11 |
+| `TABLE_TERRAIN_DETAIL` | 30 | 11 |
+| `TABLE_LIGHTMAP` | 31 | 11 |
+| `OCCLUSION_ROLE_PROXY` | 4 | 11 |
+| `PASS_NAME_SKIN` | 80 | 11 |
+| `PASS_NAME_INSTANCE_CULL` | 81 | 11 |
+| `PASS_NAME_PYRAMID` | 82 | 11 |
+| `PASS_NAME_CLUSTERS_EARLY` | 83 | 11 |
+| `PASS_NAME_CLUSTERS_LATE` | 84 | 11 |
+| `PASS_NAME_CLUSTER_SHADOW_CULL` | 85 | 11 |
+| `PASS_NAME_CROWD_SHADOW_CULL` | 86 | 11 |
+| `PASS_NAME_CROWDS` | 87 | 11 |
+| `PASS_NAME_TERRAIN` | 88 | 11 |
+| `PASS_NAME_TERRAIN_DETAILS` | 89 | 11 |
+| `PASS_NAME_HAIR_PREPASS` | 90 | 11 |
+| `SHADING_MODEL_DEFAULT` | 0 | 11 |
+| `SHADING_MODEL_UNLIT` | 1 | 11 |
+| `SHADING_MODEL_HAIR` | 2 | 11 |
+| `SHADING_MODEL_SKIN` | 3 | 11 |
+| `SHADING_MODEL_EYE` | 4 | 11 |
+| `SHADING_MODEL_SUBSURFACE` | 5 | 11 |
+| `SHADING_MODEL_SPRITE` | 6 | 11 |
+| `SHADING_MODEL_IMPOSTOR` | 7 | 11 |
+| `MORPH_DELTA_STRIDE` | 24 | 11 |
+| `SKIN_OUTPUT_STRIDE` | 48 | 11 |
+| `CROWD_LOD_LOD0` | 0 | 11 |
+| `CROWD_LOD_LOD1` | 1 | 11 |
+| `CROWD_LOD_FAR` | 2 | 11 |
+| `CROWD_LOD_VAT` | 3 | 11 |
+| `CROWD_LOD_IMPOSTOR` | 4 | 11 |
+| `TERRAIN_LAYERS_MOST` | 8 | 11 |
 
 ## 6. Exports
 

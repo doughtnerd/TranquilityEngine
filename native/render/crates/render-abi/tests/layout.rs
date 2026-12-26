@@ -83,6 +83,18 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
             // revision 7
             ("LodGroup", 19),
             ("ViewParams", 20),
+            // revision 11
+            ("SkinInstance", 21),
+            ("MorphWeight", 22),
+            ("StaticBlock", 23),
+            ("ClusterModel", 24),
+            ("ClusterPage", 25),
+            ("CrowdArchetype", 26),
+            ("CrowdAgent", 27),
+            ("Terrain", 28),
+            ("TerrainPatch", 29),
+            ("TerrainDetail", 30),
+            ("Lightmap", 31),
         ]
     );
     for t in FAMILY.tables {
@@ -98,14 +110,15 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
 #[test]
 fn seven_tables_are_lists_and_the_rest_are_row_tables() {
     // R39: 6 view inputs, 10 pass ranges, 11 casters, 12 moved and 13 instances are rewritten whole each frame;
-    // revision 6 adds the overlay's vertices (17) and ranges (18), revision 7 the views' parameters (20).
+    // revision 6 adds the overlay's vertices (17) and ranges (18), revision 7 the views' parameters (20), revision 11
+    // the morph weights (22), the crowd agents (27) and the terrain patches (29).
     let lists: Vec<u32> = FAMILY
         .tables
         .iter()
         .filter(|t| t.kind == TableKind::List)
         .map(|t| t.id)
         .collect();
-    assert_eq!(lists, [6, 10, 11, 12, 13, 17, 18, 20]);
+    assert_eq!(lists, [6, 10, 11, 12, 13, 17, 18, 20, 22, 27, 29]);
     for t in FAMILY.tables {
         match t.kind {
             TableKind::Row => {
@@ -170,7 +183,8 @@ fn the_small_row_tables_have_one_dirty_group_on_every_column_typescript_writes()
         .filter(|c| c.group.is_none())
         .map(|c| c.name)
         .collect();
-    assert_eq!(outside, ["gpu_vertex", "gpu_index"]);
+    // (revision 11 adds a third, `gpu_streams`)
+    assert_eq!(outside, ["gpu_vertex", "gpu_index", "gpu_streams"]);
     // The drawable: every column TypeScript writes names a group, the cold ones `IDENTITY`.
     let d = &Drawable::DESC;
     for c in &d.columns[2..] {
@@ -187,7 +201,11 @@ fn the_small_row_tables_have_one_dirty_group_on_every_column_typescript_writes()
         .filter(|c| c.group == Some("IDENTITY"))
         .map(|c| c.name)
         .collect();
-    assert_eq!(identity, ["skin_palette", "skin_mesh_instance", "owner"]);
+    // (revision 11 adds `block`, set once when the drawable is made for its block)
+    assert_eq!(
+        identity,
+        ["skin_palette", "skin_mesh_instance", "owner", "block"]
+    );
     assert!(d
         .columns
         .iter()
@@ -273,8 +291,8 @@ fn the_generated_strides_are_the_truth() {
     // R34: a record is its 4-byte header and its payload, rounded up to its widest field (8 with an f64).
     assert_eq!(
         Capacities::STRIDE,
-        96,
-        "4 + 64, revision 6's five table capacities (20) and revision 7's two (8)"
+        96 + 44,
+        "4 + 64, revision 6's five table capacities (20) and revision 7's two (8); revision 11's eleven (44)"
     );
     assert_eq!(
         PlanSummary::STRIDE,
@@ -286,7 +304,7 @@ fn the_generated_strides_are_the_truth() {
         520,
         "4, padding to 8, and 512 payload bytes"
     );
-    assert_eq!(Capacities::DESC.stride, 96);
+    assert_eq!(Capacities::DESC.stride, 140);
     // PacketHeader: a 4-byte header, then 24 bytes of payload.
     assert_eq!(render_abi::PacketHeader::STRIDE, 28);
 }
@@ -306,8 +324,8 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     // (R39) none.
     assert_eq!(
         row_bytes(&Batch::DESC),
-        16 + 6 + 3,
-        "revision 2 added fade_batch (4) and material_count (2)"
+        16 + 6 + 3 + 4,
+        "revision 2 added fade_batch (4) and material_count (2), revision 11 lightmap (4)"
     );
     assert_eq!(
         row_bytes(&Submesh::DESC),
@@ -316,9 +334,10 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     );
     assert_eq!(
         row_bytes(&Material::DESC),
-        30 + 3 + 89 + 4,
+        30 + 3 + 89 + 4 + 33,
         "revision 8 added the surface: three f32x4 (48), three f32, the reactive mask and the F0 factor (20), four \
-         texture handles (16), two u16 (4) and a u8 (1); revision 9 the UV rotation (4)"
+         texture handles (16), two u16 (4) and a u8 (1); revision 9 the UV rotation (4); revision 11 the shading \
+         model (1) and its values (32)"
     );
     assert_eq!(row_bytes(&ViewInputs::DESC), 8);
     assert_eq!(
@@ -351,8 +370,9 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     // The spec's 96 B mesh row is 92 of columns; this is the one row the spec and the columns disagree on.
     assert_eq!(
         row_bytes(&Mesh::DESC),
-        92 + 3,
-        "the spec says 96 B: see the report"
+        92 + 3 + 12,
+        "the spec says 96 B: see the report; revision 11 added streams and morph_targets (4), cluster_model and \
+         gpu_streams (8)"
     );
 }
 
@@ -377,8 +397,9 @@ fn the_proof_records_have_the_strides_the_layouts_give() {
     assert_eq!(Error::STRIDE, 16, "4 + 1, padded to 2, 2, 4, 4: 12");
     assert_eq!(
         Diagnostics::STRIDE,
-        200,
-        "4 + 128 payload, revision 6's rows_live_high (64) and revision 7's shaders_made (4)"
+        200 + 48,
+        "4 + 128 payload, revision 6's rows_live_high (64) and revision 7's shaders_made (4); revision 11's eight \
+         kind counters (32) and four reserved words (16)"
     );
     // R45: a slot of `rows_live` for each table id, in the reserved space, so the payload is still 128 B; revision 6
     // appended `rows_live_high` for the ids from 16.
@@ -445,13 +466,16 @@ fn frame_settings_offsets() {
     // revision 10 took four more, from 280
     assert_eq!(at("shadow_map_log2"), 280);
     assert_eq!(at("shadow_caster_threshold"), 292);
-    assert_eq!(at("reserved"), 296);
+    // revision 11 took eight more, from 296
+    assert_eq!(at("morph_weight_count"), 296);
+    assert_eq!(at("detail_pulse"), 324);
+    assert_eq!(at("reserved"), 328);
     assert_eq!(
         d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()),
-        55
+        47
     );
-    // 296 + 55 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
-    assert_eq!(296 + 55 * 4, 4 + 512);
+    // 328 + 47 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
+    assert_eq!(328 + 47 * 4, 4 + 512);
     assert_eq!(FrameSettings::STRIDE, 520);
 }
 
@@ -501,6 +525,18 @@ fn the_records_round_trip_and_default_to_zero() {
         overlay_ranges: 21,
         lod_groups: 22,
         palette_joints: 23,
+        // revision 11's tables, 21 to 31
+        skin_instances: 24,
+        morph_weights: 25,
+        static_blocks: 26,
+        cluster_models: 27,
+        cluster_pages: 28,
+        crowd_archetypes: 29,
+        crowd_agents: 30,
+        terrains: 31,
+        terrain_patches: 32,
+        terrain_details: 33,
+        lightmaps: 34,
     };
     assert_eq!(Capacities::decode(&capacities.encode()), Ok(capacities));
     assert_eq!(Capacities::default().drawables, 0);
@@ -517,8 +553,9 @@ fn the_records_round_trip_and_default_to_zero() {
         settle_frames: 6,
         ..FrameSettings::default()
     };
-    // the last reserved word (revision 7 took 13 of revision 6's 73, revision 8 one more, revision 10 four)
-    settings.reserved[54] = 0xFFFF_FFFF;
+    // the last reserved word (revision 7 took 13 of revision 6's 73, revision 8 one more, revision 10 four, revision
+    // 11 eight)
+    settings.reserved[46] = 0xFFFF_FFFF;
     settings.fog_color = [0.7, 0.75, 0.8, 0.0];
     settings.height_fog = [0.05, -12.5, 0.2, 0.0];
     let bytes = settings.encode();
@@ -560,6 +597,8 @@ fn flag_bits_are_the_ones_the_plan_names() {
     assert_eq!(frame_flags::EXTRACTION, 2);
     assert_eq!(frame_flags::CASTER_FEED, 4);
     assert_eq!(frame_flags::CASCADES, 8);
+    // revision 11
+    assert_eq!(frame_flags::GPU_CULLING, 1 << 11);
     assert_eq!(plan_flags::MEMORY_REFUSED, 1);
     assert_eq!(plan_flags::FULL_RESYNC_DONE, 2);
     assert_eq!(drawable_flags::LIVE, 1);
@@ -572,7 +611,9 @@ fn flag_bits_are_the_ones_the_plan_names() {
     assert_eq!(render_abi::tables::batch_flags::GPU_CULLED, 1 << 7);
     assert_eq!(render_abi::tables::batch_flags::IMPOSTOR, 1 << 8);
     assert_eq!(render_abi::tables::batch_flags::HOST_CASTS, 1 << 9);
-    assert_eq!(render_abi::tables::batch_flags::DESC.bits.len(), 10);
+    // revision 11 adds INDIRECT (10)
+    assert_eq!(render_abi::tables::batch_flags::INDIRECT, 1 << 10);
+    assert_eq!(render_abi::tables::batch_flags::DESC.bits.len(), 11);
     assert_eq!(render_abi::tables::caster_flags::CUTOUT, 1 << 4);
     assert_eq!(render_abi::tables::caster_flags::CLUSTERED, 1 << 5);
     assert_eq!(render_abi::tables::caster_flags::DESC.bits.len(), 6);
@@ -642,6 +683,8 @@ fn revision_2_adds_columns_after_the_ones_of_revision_1() {
             "submesh_count",
             "fade_batch",
             "material_count",
+            // revision 11
+            "lightmap",
         ]
     );
     assert_eq!(
@@ -672,9 +715,9 @@ fn the_drawable_table_is_the_design_row() {
     assert_eq!(d.kind, TableKind::Row);
     // The row's bytes: the design's 296 B plus vis_slot, sort_id and level_batch (40 B) and revision 2's caster_batch
     // (32 B), counting the hidden `dirty` and `gen`: the sum of every column's stride. Revision 7 added
-    // `occlusion_role` (1 B) and `occluder` (4 B).
+    // `occlusion_role` (1 B) and `occluder` (4 B), revision 11 `block` (4 B).
     let row: u32 = d.columns.iter().map(|c| c.stride()).sum();
-    assert_eq!(row, 337 + 32 + 5);
+    assert_eq!(row, 337 + 32 + 5 + 4);
     // The hot working set of the cull loop: flags, dirty, world_bounds, layer_mask, vis_mask.
     let cull_hot: u32 = d
         .columns
@@ -723,7 +766,9 @@ fn the_drawable_column_offsets_at_a_thousand_rows() {
     // revision 7: `occlusion_role` (1 B a row, so 1,008 with the 16-byte start of the next) and `occluder` (4 B)
     assert_eq!(offsets[Drawable::occlusion_role.index()], 369_056);
     assert_eq!(offsets[Drawable::occluder.index()], 370_064);
-    assert_eq!(Drawable::block_bytes(1000), 374_064);
+    // revision 11: `block` (4 B) after them
+    assert_eq!(offsets[Drawable::block.index()], 374_064);
+    assert_eq!(Drawable::block_bytes(1000), 378_064);
     // Every column starts on 16, and no column overlaps the next.
     for i in 0..offsets.len() - 1 {
         assert_eq!(offsets[i] % 16, 0);
