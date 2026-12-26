@@ -3,7 +3,7 @@
 import { MessageChannel } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
 import { BufferPool, MAX_CLASS_BYTES, MIN_CLASS_BYTES, sizeClassBytes } from "./bufferPool";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 
 describe("the streaming buffer pool (ADR 0786 §1.5)", () => {
   it("rounds requests up to power-of-two classes from 4 KB, and refuses what no class holds", () => {
@@ -82,16 +82,7 @@ describe("the streaming buffer pool (ADR 0786 §1.5)", () => {
     };
     for (let i = 0; i < 50; i++) lap(); // warm: the first lap misses, the rest reuse
     const missesWarm = pool.stats.misses;
-    // V8's tiering (a deoptimisation and re-optimisation mid-run) now and then shows a few KB in one run; code that
-    // allocates on every call shows in every run. So: the best of five runs samples nothing at all.
-    const runs: number[] = [];
-    for (let k = 0; k < 5; k++) {
-      const sampled = await allocationsIn(/bufferPool\.ts/, () => {
-        for (let i = 0; i < 1000; i++) lap();
-      });
-      runs.push(sampled.reduce((n, [, bytes]) => n + bytes, 0));
-    }
+    expect(await steadyAllocations(/bufferPool\.ts/, lap, { frames: 1000, tries: 5 })).toEqual([]);
     expect(pool.stats.misses).toBe(missesWarm);
-    expect(Math.min(...runs)).toBe(0);
   });
 });

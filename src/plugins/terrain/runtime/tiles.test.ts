@@ -2,7 +2,7 @@
 // matched across tiles (the per-frame table), so patches across a tile edge are at most one level apart and the finer
 // side stitches; welded seams; and no allocation in a steady frame.
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../../../engine/tests/allocationProfile";
+import { steadyAllocations } from "../../../engine/tests/allocationProfile";
 import { flatHeightmap, HEIGHT_MAX, type Heightmap } from "./heightmap";
 import { PatchSelection, STITCH_NEG_X, STITCH_POS_X, TerrainTree, TileSide, type TerrainShape, type TerrainView } from "./quadtree";
 import { packTileKey, readTileKey, tileProblems, TileSet, weldTileSeams } from "./tiles";
@@ -146,13 +146,7 @@ describe("terrain tile edges (ADR 0786 §1.9)", () => {
       tiles.resolve();
     };
     for (let i = 0; i < 50; i++) frame();
-    const sampled = await allocationsIn(
-      /(tiles|quadtree)\.ts/,
-      () => {
-        for (let i = 0; i < 300; i++) frame();
-      },
-      { tries: 40 },
-    );
+    const sampled = await steadyAllocations(/(tiles|quadtree)\.ts/, frame, { tries: 40 });
     expect(sampled).toEqual([]);
   });
 });

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createPartitionService, type CellActivator, type CellLoader, type CellLoadSink, type HlodLoader, type HlodLoadSink, type PartitionService } from "./service";
 import { cellKey, cellKeyText } from "./grid";
 import { CellStateCode as S, DEFAULT_BUDGETS, DEFAULT_PARTITION, PARTITION_FORMAT, type CellKey, type CellRecord, type HlodCellRecord, type PartitionManifest, type StreamingBudgets } from "./types";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 
 const settings = { ...DEFAULT_PARTITION, enabled: true, levels: 2 };
 
@@ -313,18 +313,15 @@ describe("the streaming service (ADR 0786 §1.5)", () => {
     b.z = 300;
     b.vx = 3;
     settle(service, loader, 80);
+    let i = 0;
     const run = () => {
-      for (let i = 0; i < 300; i++) {
-        a.x = 64 + (i % 10);
-        b.z = 300 + (i % 7);
-        service.tick(2);
-      }
+      a.x = 64 + (i % 10);
+      b.z = 300 + (i % 7);
+      i++;
+      service.tick(2);
     };
-    run();
-    const runs: number[] = [];
-    for (let k = 0; k < 5; k++) runs.push((await allocationsIn(/partition\/(service|grid)\.ts/, run)).reduce((n, [, bytes]) => n + bytes, 0));
-    // V8's tiering may show a few KB in one run; code that allocates each tick shows in every run.
-    expect(Math.min(...runs)).toBe(0);
+    for (let w = 0; w < 3000; w++) run();
+    expect(await steadyAllocations(/partition\/(service|grid)\.ts/, run, { tries: 5 })).toEqual([]);
   });
 });
 
@@ -461,15 +458,12 @@ describe("the streaming service's HLOD proxies (ADR 0786 §2.1, §2.3, T21)", ()
     s.x = 64;
     s.z = 64;
     settleBoth();
+    let i = 0;
     const run = () => {
-      for (let i = 0; i < 300; i++) {
-        s.x = 64 + (i % 10);
-        service.tick(2);
-      }
+      s.x = 64 + (i++ % 10);
+      service.tick(2);
     };
-    run();
-    const runs: number[] = [];
-    for (let k = 0; k < 5; k++) runs.push((await allocationsIn(/partition\/(service|grid)\.ts/, run)).reduce((n, [, bytes]) => n + bytes, 0));
-    expect(Math.min(...runs)).toBe(0);
+    for (let w = 0; w < 3000; w++) run();
+    expect(await steadyAllocations(/partition\/(service|grid)\.ts/, run, { tries: 5 })).toEqual([]);
   });
 });

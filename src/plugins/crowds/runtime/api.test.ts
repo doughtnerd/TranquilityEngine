@@ -3,7 +3,7 @@
 // is empty) and gameplay's queries (overlap and raycast against capsules, ids refused after a respawn, reactions), all
 // without allocation in a steady frame.
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../../../engine/tests/allocationProfile";
+import { steadyAllocations } from "../../../engine/tests/allocationProfile";
 import { CrowdApi, type CrowdRaycastHit } from "./api";
 import type { HeroPort, HeroPose } from "./heroes";
 import { buildLaneGraph } from "./lanes";
@@ -202,19 +202,15 @@ describe("crowd queries (ADR 0786 §4.7)", () => {
     const at = { x: 0, y: 1, z: 0 }, dir = { x: 1, y: 0, z: 0 };
     let f = 0;
     const run = () => {
-      for (let k = 0; k < 200; k++, f++) {
-        source[0] = 100 + (f % 20) * 0.25;
-        api.step(1 / 60, source, 1);
-        at.x = 60 + (f % 10);
-        api.overlap(at, 3, out);
-        api.raycast(at, dir, 40, hit);
-      }
+      source[0] = 100 + (f % 20) * 0.25;
+      api.step(1 / 60, source, 1);
+      at.x = 60 + (f++ % 10);
+      api.overlap(at, 3, out);
+      api.raycast(at, dir, 40, hit);
     };
-    for (let w = 0; w < 30; w++) run(); // warm: the query paths reach their optimised code
+    for (let w = 0; w < 6000; w++) run(); // warm: the query paths reach their optimised code
     expect(port.made).toHaveLength(8);
-    const runs: number[] = [];
-    for (let k = 0; k < 5; k++) runs.push((await allocationsIn(/crowds\/runtime\/(api|heroes)\.ts/, run)).reduce((n, [, bytes]) => n + bytes, 0));
-    expect(Math.min(...runs)).toBe(0);
+    expect(await steadyAllocations(/crowds\/runtime\/(api|heroes)\.ts/, run, { tries: 5 })).toEqual([]);
   });
 });
 

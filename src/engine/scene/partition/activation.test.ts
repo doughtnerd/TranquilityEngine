@@ -1,7 +1,7 @@
 // ADR 0786 §1.5 step 4 (T15): cells activate in slices within the frame's budgets (colliders, actor nodes), by content
 // layer, and deactivate in reverse; a steady activation frame allocates nothing.
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { createCellActivator, type CellActorPort, type CellColliderPort, type CellRowsPort } from "./activation";
 import type { CellRows, LoadedCell } from "./cellLoader";
 import type { CellActorGroup } from "./cellSections";
@@ -134,11 +134,9 @@ describe("cell activation (ADR 0786 §1.5 step 4, T15)", () => {
     const activator = createCellActivator({ cells: { cell: () => c }, budgets: { ...DEFAULT_BUDGETS, collidersPerFrame: 4 }, clock, ...noop });
     let deadline = 1;
     const run = (): void => {
-      for (let i = 0; i < 200; i++) activator.activate(K, deadline++);
+      activator.activate(K, deadline++);
     };
-    for (let i = 0; i < 20; i++) run(); // the progress record, and V8 optimising the path
-    const runs: number[] = [];
-    for (let k = 0; k < 5; k++) runs.push((await allocationsIn(/partition\/activation\.ts/, run)).reduce((n, [, bytes]) => n + bytes, 0));
-    expect(Math.min(...runs)).toBe(0);
+    for (let i = 0; i < 4000; i++) run(); // the progress record, and V8 optimising the path
+    expect(await steadyAllocations(/partition\/activation\.ts/, run, { tries: 5 })).toEqual([]);
   });
 });
