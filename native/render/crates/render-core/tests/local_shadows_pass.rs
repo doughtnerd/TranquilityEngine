@@ -116,6 +116,8 @@ struct Scene {
     map_log2: u8,
     /// The number of the frame whose log [`Scene::settle`] returned.
     drawn: u32,
+    /// The tier's `shadow_cascades` and `cascaded_lights`.
+    tier: (u8, u8),
 }
 
 impl Scene {
@@ -152,6 +154,7 @@ impl Scene {
             number: 0,
             map_log2: 10,
             drawn: 0,
+            tier: (1, 1),
         };
         scene.begin();
         scene
@@ -164,17 +167,18 @@ impl Scene {
 
     fn begin(&mut self) {
         self.number += 1;
+        let cameras = self.host.views.len() as u16;
         let settings = FrameSettings {
             frame: self.number,
             flags: frame_flags::CORE_FRAME,
-            view_count: 1,
-            pass_count: 1,
+            view_count: cameras,
+            pass_count: cameras,
             cascade_count: 0,
             settle_frames: SETTLE,
             shadow_quality: shadow_quality::HIGH,
             shadow_map_log2: self.map_log2,
-            shadow_cascades: 1,
-            cascaded_lights: 1,
+            shadow_cascades: self.tier.0,
+            cascaded_lights: self.tier.1,
             cascade_lambda: 0.8,
             shadow_distance: 50.0,
             ..FrameSettings::default()
@@ -184,26 +188,29 @@ impl Scene {
             Status::Ok
         );
         let identity = gbuffer_host::at_x(0.0);
-        let camera = self.host.views[0];
-        self.put(VIEWS, View::kind.index(), 0, 0u8);
-        self.put(VIEWS, View::flags.index(), 0, view_flags::MAIN);
-        self.put(VIEWS, View::rect.index(), 0, camera.rect);
-        self.put(VIEWS, View::view_projection.index(), 0, identity);
-        self.put(VIEWS, View::prev_view_projection.index(), 0, identity);
-        self.put(VIEWS, View::view_matrix.index(), 0, camera_view());
-        self.put(VIEWS, View::projection.index(), 0, camera_projection());
-        self.put(VIEWS, View::planes.index(), 0, camera.planes);
-        self.put(VIEWS, View::geometry_targets.index(), 0, camera.targets);
-        self.put(VIEWS, View::near.index(), 0, 0.1f32);
-        self.put(VIEWS, View::far.index(), 0, FAR);
-        use render_abi::tables::pass_kind;
-        use render_abi::Pass;
-        self.put(PASSES, Pass::kind.index(), 0, pass_kind::GEOMETRY);
-        self.put(PASSES, Pass::which.index(), 0, 0u8);
-        self.put(PASSES, Pass::flags.index(), 0, 0u16);
-        self.put(PASSES, Pass::view.index(), 0, 0u16);
-        self.put(PASSES, Pass::layer_mask_lo.index(), 0, u16::MAX);
-        self.put(PASSES, Pass::layer_mask_hi.index(), 0, u16::MAX);
+        // the first camera is the main one; any after it (`Scene::worst`) draws over part of it
+        for (row, camera) in self.host.views.clone().into_iter().enumerate() {
+            let flags = if row == 0 { view_flags::MAIN } else { 0 };
+            self.put(VIEWS, View::kind.index(), row, 0u8);
+            self.put(VIEWS, View::flags.index(), row, flags);
+            self.put(VIEWS, View::rect.index(), row, camera.rect);
+            self.put(VIEWS, View::view_projection.index(), row, identity);
+            self.put(VIEWS, View::prev_view_projection.index(), row, identity);
+            self.put(VIEWS, View::view_matrix.index(), row, camera_view());
+            self.put(VIEWS, View::projection.index(), row, camera_projection());
+            self.put(VIEWS, View::planes.index(), row, camera.planes);
+            self.put(VIEWS, View::geometry_targets.index(), row, camera.targets);
+            self.put(VIEWS, View::near.index(), row, 0.1f32);
+            self.put(VIEWS, View::far.index(), row, FAR);
+            use render_abi::tables::pass_kind;
+            use render_abi::Pass;
+            self.put(PASSES, Pass::kind.index(), row, pass_kind::GEOMETRY);
+            self.put(PASSES, Pass::which.index(), row, 0u8);
+            self.put(PASSES, Pass::flags.index(), row, 0u16);
+            self.put(PASSES, Pass::view.index(), row, row as u16);
+            self.put(PASSES, Pass::layer_mask_lo.index(), row, u16::MAX);
+            self.put(PASSES, Pass::layer_mask_hi.index(), row, u16::MAX);
+        }
     }
 
     fn light_write<T>(&mut self, row: usize, column: usize, value: T) {
@@ -934,6 +941,154 @@ fn a_mover_is_in_its_face_from_the_frame_it_first_moves_until_it_stops_and_the_f
     );
     let log = scene.frame();
     assert!(ours(&log).is_empty(), "then kept");
+}
+
+// --- The worst frame (task C19 item 4) --------------------------------------------------------------------------
+
+/// The cameras of the worst frame: the main one, then six over part of it, each with its own target set.
+const WORST_CAMERAS: usize = 7;
+const WORST_POINTS: usize = 8;
+/// As many spots as the frame of movers everywhere still draws whole beside the rest; more defer to the next frames.
+const WORST_SPOTS: usize = 32;
+
+/// The frame's declared passes and their accesses (attachments, resolve targets, reads, storage and copy uses), and
+/// the passes that run, from the graph's interface.
+fn declared(scene: &Scene) -> (usize, usize, usize) {
+    let graph = &scene.host.core.graph;
+    let mut accesses = 0;
+    let mut running = 0;
+    for (pass, _) in graph.order() {
+        let t = graph.targets(pass).expect("a running pass's targets");
+        running += 1;
+        accesses += t.colour.len()
+            + usize::from(t.depth.is_some())
+            + t.resolve.iter().filter(|view| !view.is_null()).count()
+            + t.reads.len()
+            + t.bound.len();
+    }
+    (usize::from(graph.mark()), running, accesses)
+}
+
+/// Ultra's shadows (4 cascaded suns of 4 cascades, 4 plain maps, `WORST_POINTS` point lights and `WORST_SPOTS` spots,
+/// 4096 maps), seven cameras, a huge still caster every map holds and a huge one beside it that moves later, all from
+/// the frame after `Scene::with`'s first.
+fn worst() -> (Scene, u32) {
+    let mut scene = Scene::with(|c| {
+        c.lights = 64;
+        c.views = 8;
+        c.cascades = 128;
+        c.passes = 512;
+        c.instances = 1024;
+        c.ranges = 1024;
+        c.log_rows = 512;
+    });
+    scene.end();
+    scene.tier = (4, 4);
+    scene.map_log2 = 12;
+    scene.host.views = (0..WORST_CAMERAS)
+        .map(|k| {
+            let at = 0.05 * k as f32;
+            if k == 0 {
+                ViewRow::camera([0.0, 0.0, 1.0, 1.0])
+            } else {
+                ViewRow::camera([at, at, 0.5, 0.5])
+            }
+        })
+        .collect();
+    scene.begin();
+    for k in 0..8 {
+        let row = scene.sun() as usize;
+        let mut flags = light_flags::LIVE | light_flags::ENABLED | light_flags::CASTS_SHADOWS;
+        if k < 4 {
+            flags |= light_flags::CASCADED;
+        }
+        if k == 0 {
+            flags |= light_flags::MAIN;
+        }
+        scene.light_write(row, Light::flags.index(), flags);
+        let turn = k as f32 * 0.1;
+        scene.light_write(row, Light::direction.index(), [0.3 + turn, -1.0, 0.2, 0.0]);
+    }
+    for k in 0..WORST_POINTS {
+        scene.point([k as f32 * 3.0 - 12.0, 3.0, 5.0]);
+    }
+    for k in 0..WORST_SPOTS {
+        scene.spot([(k % 8) as f32 * 3.0 - 12.0, 10.0, (k / 8) as f32 * 3.0]);
+    }
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 400.0);
+    let mover = scene.caster(material, [1.0, 0.0, 0.0], 300.0);
+    (scene, mover)
+}
+
+#[test]
+fn ultras_worst_frames_compile_with_every_layer_drawn_and_its_save_inside_the_graphs_room() {
+    let (mut scene, mover) = worst();
+    // the first frame: every cascade and plain layer, every point face and spot map drawn whole
+    let log = scene.end();
+    let (passes, running, accesses) = declared(&scene);
+    eprintln!("first frame: {passes} passes declared, {running} run, {accesses} accesses");
+    let cascades: Vec<u32> = labelled(&log, CASCADE)
+        .iter()
+        .map(|pass| pass.depth_view.unwrap().base_layer)
+        .collect();
+    assert_eq!(
+        cascades,
+        (0..20).collect::<Vec<u32>>(),
+        "16 cascade layers, then 4 plain maps"
+    );
+    let points: Vec<u32> = labelled(&log, POINT)
+        .iter()
+        .map(|p| point_layer(p).1)
+        .collect();
+    assert_eq!(points, (0..6 * WORST_POINTS as u32).collect::<Vec<u32>>());
+    let spots: Vec<u32> = labelled(&log, SPOT)
+        .iter()
+        .map(|p| spot_layer(p).1)
+        .collect();
+    assert_eq!(spots, (0..WORST_SPOTS as u32).collect::<Vec<u32>>());
+    assert!(passes <= render_core::graph::MAX_PASSES);
+    assert!(accesses <= render_core::graph::MAX_ACCESSES);
+    // what the scene's modules declared after the shadow passes: what the shadow passes leave them room for
+    let scene_passes = scene
+        .host
+        .core
+        .graph
+        .order()
+        .filter(|(_, name)| !name.starts_with("shadows") && !name.starts_with("localShadows"))
+        .count();
+    assert_eq!(
+        scene_passes,
+        4 + 3 * (WORST_CAMERAS - 1),
+        "the passes after the shadows"
+    );
+
+    // keep everything, then the huge mover moves: every cascade layer and every point face is drawn still, saved and
+    // drawn over with its mover, every spot map and plain map drawn whole, all in one frame
+    for _ in 0..PATIENCE {
+        if ours(&scene.frame()).is_empty() {
+            break;
+        }
+    }
+    scene.begin();
+    scene.place(mover, cube_at([1.5, 0.0, 0.0], 300.0));
+    let log = scene.end();
+    let (passes, running, accesses) = declared(&scene);
+    eprintln!("movers everywhere: {passes} passes declared, {running} run, {accesses} accesses");
+    assert_eq!(
+        log.copies.len(),
+        16 + 6 * WORST_POINTS,
+        "every cascade layer and point face saved"
+    );
+    let over = labelled(&log, POINT)
+        .iter()
+        .filter(|pass| pass.color_load == vec![ColorLoad::Load])
+        .count();
+    assert_eq!(over, 6 * WORST_POINTS, "every face's mover drawn over it");
+    assert_eq!(labelled(&log, SPOT).len(), WORST_SPOTS);
+    assert_eq!(labelled(&log, CASCADE).len(), 16 * 2 + 4);
+    assert!(passes <= render_core::graph::MAX_PASSES);
+    assert!(accesses <= render_core::graph::MAX_ACCESSES);
 }
 
 #[test]
