@@ -9,7 +9,8 @@
 //
 // Variants are cut by the lines `#ifdef NAME`, `#else` and `#endif`, which the pass resolves before the text reaches
 // the device (`passes/shader.rs`): NORMAL (the mesh has normals), CUTOUT (the material tests an alpha texture; the
-// mesh has a UV set), CLAMP (the fragment stage writes the depth), FADE (the batch crossfades). One pipeline layout
+// mesh has a UV set), CLAMP (the fragment stage writes the depth), FADE (the batch crossfades), TURN (with CUTOUT, the
+// core frame's: the UV set turns before its scale and offset; the hybrid never defines it). One pipeline layout
 // serves every variant: a variant that does not read a binding does not declare it.
 
 struct Cascade {
@@ -21,7 +22,7 @@ struct Cascade {
 }
 
 struct Material {
-    // x: the alpha cutoff.
+    // x: the alpha cutoff. z, w: with TURN, the UV rotation's cosine and sine.
     alpha: vec4f,
     // Scale x, y, then offset x, y, of the UV set.
     uv: vec4f,
@@ -86,7 +87,15 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #endif
     out.position.y *= cascade.light.w;
 #ifdef CUTOUT
+#ifdef TURN
+    // The core frame's cutout (task C17): the UV set turned by the material's rotation (cosine, sine in alpha z, w)
+    // before its scale and offset, as the geometry pass's `transform_uv` turns it (Babylon's `wAng`).
+    let turn = material.alpha.zw;
+    let turned = vec2f(in.uv.x * turn.x - in.uv.y * turn.y, in.uv.x * turn.y + in.uv.y * turn.x);
+    out.uv = turned * material.uv.xy + material.uv.zw;
+#else
     out.uv = in.uv * material.uv.xy + material.uv.zw;
+#endif
 #endif
 #ifdef FADE
     out.fade = fades[in.instance];

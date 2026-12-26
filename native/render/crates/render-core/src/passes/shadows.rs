@@ -1,8 +1,7 @@
 //! The core frame's cascade pass (task C17; design row C17 of `docs/design/0827-render-core/core-frame.md` §5, milestone
 //! CM2): every cascaded light's cascades, drawn from the plan's shadow rows into the frame graph's persistent
 //! `shadow.cascades`, with the cascade cache's saves and restores; and the shadow receiver's values the colour pass
-//! binds. **Seam S0a made this file a stub with its final entry points**: it declares nothing, draws nothing and costs
-//! nothing, and hands the colour pass a receiver of no light. C17 fills it without opening the dispatcher.
+//! binds.
 //!
 //! # The contract (seam S0a; layout revision 10, `layouts.md` section 11; ruling R79)
 //!
@@ -29,72 +28,1356 @@
 //! - **Pass rows (table 8) after the host's**: the host writes the views' geometry rows (kind 7) from row 0,
 //!   `FrameSettings.pass_count` of them; F8 appends the casters' row (kind 1, which the casters stage reads first) and
 //!   then, a light at a time in cascade view row order, its shadow rows: kind 2 a cascade (`view` its cascade view row,
-//!   `which` all, still or moving), kind 3 a spot map, kind 4 a point face, kind 5 a cache save and kind 6 a cache
-//!   restore. Each with `graph_target` (`SHADOW_TARGET_CASCADES` 1 for kind 2 and the cascades' saves and restores,
+//!   `which` all, still or moving), kind 3 a spot map, kind 4 a point face, **kind 5 a cache restore and kind 6 a cache
+//!   save** (`pass_kind::CACHE_RESTORE`, `CACHE_SAVE`: S0a's stub said 5 a save and 6 a restore, which the layout's
+//!   constants, its table in `layouts.md` and the `Pass.source_layer` column's note contradict; this pass reads the
+//!   constants). Each with `graph_target` (`SHADOW_TARGET_CASCADES` 1 for kind 2 and the cascades' saves and restores,
 //!   `SPOT` 2, `POINT` 3), `target_layer` the layer it draws or restores into, `source_layer` the cache layer it saves
 //!   into or restores from (kinds 5 and 6), `load_mask` bit 0 set to draw over what the layer holds (a moving pass after
 //!   a restore), `target_slot` and `source_slot` 0, `group` 0. `PlanSummary.pass_count` counts every row, the host's
 //!   included. A frame with no shadowed light (or `FrameSettings.shadow_quality` off) has no row of kinds 2 to 6.
 //!
-//! **What this pass (C17) reads and writes.** Reads the pass rows of kinds 2, 5 and 6 whose `graph_target` is
-//! `SHADOW_TARGET_CASCADES`, their cascade view rows, and the casters stage's ranges for them (`PassRange`, the
-//! casters, the caster batches). In [`setup`] it declares one graph pass that writes the persistent `shadow.cascades`
-//! (`texture_depth_2d_array`, `FrameSettings.cascaded_lights × shadow_cascades` layers at the largest cascaded map
-//! size, kept across frames for the cache, with its cache layers beside it) and asks for its pipeline keys (the
-//! range of `keys::Pass::Shadows`); in [`execute`] it draws each cascade into its layer, saving and restoring through
-//! the device's texture-to-texture copy (ruling R80), timed under `PASS_NAME_SHADOW_FIRST + i` for the frame's
-//! shadowed light `i` (cascaded and local together, in light row order), which the host reads `shadow<i>` as Babylon's
-//! frame graph names that light's task. It fills [`receiver`]: the `Shadows` block's values a cascaded light, slot by
-//! slot in cascade view row order (`render_shader::colour::ShadowsInputs`: the cascades' light matrices, `split` as
-//! the view frustum Z and lengths, `shadowsInfo`, the depth values, the blend factor from
-//! `FrameSettings.cascade_blend`, the filter from `Light.shadow_filter` and `tier_flags::SOFT_SHADOWS`, PCF's kernel
-//! from the light's softness, the first layer and the light's row).
+//! # What this pass does
 //!
-//! **What task D7′ reads** (the colour pass's receiver): the `Shadows` block, which the dispatcher hands the colour
-//! pass from [`receiver`] each frame (`colour::receive_shadows`, between the passes' `setup` and their `execute`), and
-//! `shadow.cascades`, which D7′ declares a read of in the colour pass's `setup` and binds at group 3 binding 4 in
-//! place of the 1×1 fallback the colour pass binds from S0a on. The local maps (`shadow.spot`, `shadow.point`, task
-//! C7a, `passes/local_shadows.rs`) are received in CM4 (ruling R78).
+//! **Which rows.** The pass rows of kinds 2, 5 and 6 whose `graph_target` is `SHADOW_TARGET_CASCADES`, in row order,
+//! over the larger of `FrameSettings.pass_count` and `PlanSummary.pass_count` (so the rows a host writes itself, as the
+//! tests do until F8 lands, are read as F8's will be); the cascade view rows over the larger of the two
+//! `cascade_count`s. A row whose layer is outside the arrays, whose view is no cascade (a local view) or is reverse-Z
+//! (which Babylon's WebGPU engine never draws; the depth would clear to 0 and test greater) is passed over. **The cache
+//! decides nothing here** (ruling (a)): a row is performed as F8 wrote it.
+//!
+//! **The graph** ([`setup`]). One graph pass a row, each in `Phase::Shadows`, in row order (a pass has one depth
+//! attachment of one layer, ruling R80): a cascade draws layer `target_layer` of `shadow.cascades`, cleared to the far
+//! depth (1) or loaded as `load_mask` bit 0 says; a restore copies layer `source_layer` of `shadow.cascades.saved` into
+//! layer `target_layer`; a save copies layer `target_layer` into layer `source_layer` of the saved array. The first pass
+//! creates both, persistent: `shadow.cascades` at `FrameSettings.cascaded_lights × shadow_cascades` layers
+//! ([`names::shadow_cascades`]), the saved array as many ([`names::shadow_cascades_saved`]: a cascade has at most
+//! one cache layer), both at the largest map size of the frame (the tier's, at least 1,024, or a cascade row's own
+//! `map_size` when larger). A tier change or a new device remakes them (the graph's rule) and loses what they held.
+//! A frame with no such row declares and draws nothing, but for one whose cascade view rows keep a cascade whole
+//! (`CACHED`, nothing to draw): then one pass makes the arrays and draws nothing, so the kept layers survive and the
+//! colour pass still reads them.
+//!
+//! **Executing** ([`execute`]): one encoder, the rows in order. A copy row is the graph's copy ([`graph::copy`],
+//! `Device::texture_copy`, ruling (b)). A cascade row is one render pass (more when its commands outgrow their room,
+//! the later ones loading), its draws the casters stage's ranges for the row (`PassSpan`, table 10, the instance
+//! streams): each range once a submesh whose material casts and is opaque or a cutout, as the hybrid's pass draws them.
+//!
+//! **Which pipeline** ([`caster`]): the hybrid's caster key and shader, the mesh's colour bytes and a cutout's UV
+//! rotation besides. A cutout tests its **base colour texture**'s alpha (the core frame's texture table,
+//! `GpuContext::material_binding`, as Babylon's shadow shader samples the diffuse or albedo texture) against
+//! `alpha_cutoff`, through `uv_transform` (a zero scale read as 1) and `uv_rotation`; a cutout with no texture or no
+//! UV set is drawn solid (Babylon's), and one whose texture is not bound yet is skipped that frame (never drawn as a
+//! solid card, the geometry pass's rule). A key is asked for with the pass's layouts' generation from the frame after
+//! they are made; a draw whose pipeline is not ready is skipped and counted by the manager.
+//!
+//! **Timing.** A cascade row's first render pass is timed under `PASS_NAME_SHADOW_FIRST + i`, `i` the light's place
+//! among the frame's shadowed lights in light row order (every light with a cascade view row, cascaded or local),
+//! the last name taking the lights past `SHADOW_MOST`. Copies are not timed (the device times render passes only).
+//!
+//! **The receiver** ([`receiver`], [`receiver::light_values`]): a slot a cascaded light, in cascade view row order (a
+//! light's consecutive cascade rows), filled in `setup` whenever the pass declares the arrays; count 0 otherwise.
+//!
+//! **Left to the host or to later work:** skinned and morphed casters are drawn in their bind pose (as the geometry
+//! pass draws them); a blended surface's depth prepass casters and a `SHADOW_MOVES` material are not drawn (the
+//! hybrid's rule: their shaders are the host's).
+//!
+//! **Memory.** [`reserve`] sizes every list from the capacities; `setup` and `execute` allocate nothing on the core's
+//! heap (a module's text is the pipeline manager's, once a key).
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use render_abi::{Capacities, Status};
-use render_device::{Device, RenderPipelineDesc, ShaderId};
-use render_shader::colour::ShadowsInputs;
+use render_abi::tables::{
+    batch_flags, cascade_flags, caster_key, gpu, material_flags, material_surface,
+    mesh_index_format, mesh_vertex_layout, pass_kind, pass_name, shadow_target,
+};
+use render_abi::{
+    Batch, Capacities, CascadeView, Instance, Light, Material, Mesh, Pass, PassRange, Status,
+    Submesh,
+};
+use render_device::{
+    buffer_usage, shader_stage, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry,
+    BindGroupLayoutId, BindingResource, BindingType, CompareFunction, DepthLoad, DepthState,
+    Device, IndexFormat, PassCommand, PipelineId, RenderPassDesc, RenderPipelineDesc,
+    SamplerBinding, ShaderId, TextureFormat, TextureSampleType, TextureViewDimension, Topology,
+    VertexBufferLayout, VertexStep,
+};
+use render_shader::colour::{ShadowsInputs, SHADOW_CASCADES, SHADOW_LIGHTS};
 
-use super::CoreFrame;
-use crate::gpu::Label;
-use crate::graph::GraphState;
-use crate::pipeline::{keys, PipelineSource, Pipelines};
+use super::scene::{bytes_of, draws_of, fill, room};
+use super::{shader, CoreFrame};
+use crate::gpu::{BindEntry, Label, PooledBuffer};
+use crate::graph::{self, names, GraphState, PassId, PassWork, Phase, Subresource};
+use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
+use crate::scene::handles::index_of;
 use crate::FrameContext;
 
-/// The pass's state across frames. S0a's stub holds the receiver it hands the colour pass: no light.
-#[derive(Debug, Default)]
+mod caster;
+mod receiver;
+
+use caster::{GENERATION_SHIFT, KEY_BITS};
+use receiver::{CascadeRow, LightInputs};
+
+/// The pass's name: its graph passes', its labels' first part.
+const NAME: &str = keys::Pass::Shadows.name();
+/// The render pass, as the device labels it.
+const PASS_LABEL: &str = "shadows/casters/cascades";
+/// What a drawn layer is cleared to: the far depth (depth 0 to 1, tested less-or-equal).
+const CLEAR_DEPTH: f32 = 1.0;
+/// The bytes between two rows of a uniform buffer read at an offset (WebGPU's `minUniformBufferOffsetAlignment`).
+const UNIFORM_STRIDE: u32 = 256;
+/// The generations a key holds.
+const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - GENERATION_SHIFT);
+/// The commands one device pass takes; a cascade with more is drawn in several, the later ones loading.
+const COMMANDS: usize = 4096;
+/// The most commands one draw adds (pipeline, material group, vertex and index buffers, the draw).
+const DRAW_COMMANDS: usize = 5;
+/// `Pass.load_mask`'s depth bit: 1 loads what the layer holds, 0 clears it.
+const LOAD_DEPTH: u8 = 1;
+/// A range's instances: some do not mirror, some do.
+const PLAIN: u8 = 1;
+const MIRRORED: u8 = 2;
+/// The largest map a tier names (`1 << 15`): a larger `shadow_map_log2` is read as this.
+const LARGEST_LOG2: u8 = 15;
+
+/// One row the frame performs, in row order: a cascade's draws, or a copy.
+#[derive(Clone, Copy, Debug)]
+struct Step {
+    /// Its graph pass.
+    pass: PassId,
+    /// A copy (a save or a restore): the graph's copy, nothing drawn.
+    copy: bool,
+    /// A cascade: its draws, `draws[first..first + count]`, its uniform record's row and its timing's name.
+    first: u32,
+    count: u32,
+    uniform: u32,
+    name: u32,
+}
+
+/// One draw of a cascade, planned in `setup`.
+#[derive(Clone, Copy, Debug)]
+struct Draw {
+    /// The pipeline's slot in the manager ([`NO_SLOT`] before the layouts are on the device).
+    slot: u32,
+    mesh_row: u32,
+    mesh_handle: u32,
+    layout: u16,
+    index_u32: bool,
+    /// The cutout material row whose base colour texture the draw tests; 0: none (drawn solid).
+    material: u32,
+    index_start: u32,
+    index_count: u32,
+    /// The first instance's place in the pass's instance buffers.
+    first_instance: u32,
+    instances: u32,
+}
+
+/// What the pass keeps on the device: its buffers and the bytes each holds.
+#[derive(Clone, Copy, Debug, Default)]
+struct Buffers {
+    views: Option<PooledBuffer>,
+    materials: Option<PooledBuffer>,
+    worlds: Option<PooledBuffer>,
+    fades: Option<PooledBuffer>,
+    held: [u64; 4],
+}
+
+/// The pass's state across frames.
+#[derive(Debug)]
 pub struct ShadowsState {
-    /// The `Shadows` block's values for the colour pass (the module's notes); count 0 until C17.
+    /// The `Shadows` block's values for the colour pass (the module's notes).
     receiver: ShadowsInputs,
+
+    /// What the buffers hold at most, from the last `reserve`: uniform rows (one a cascade row), material rows,
+    /// instances.
+    want: [u32; 3],
+    /// The device the layouts and buffers are of; 0 before the first.
+    epoch: u32,
+    /// The layouts made so far (wrapping inside [`GENERATIONS`], never 0 after the first): the keys' generation.
+    generation: u32,
+    layouts: [BindGroupLayoutId; 3],
+    buffers: Buffers,
+
+    /// This frame's rows, draws and slots.
+    steps: Vec<Step>,
+    draws: Vec<Draw>,
+    /// The last key asked for and its slot: a run of draws with one key asks the manager once.
+    asked: (u32, u32),
+    /// The cascade rows' uniform records (`gpu::CascadeUniforms`), a row each.
+    uniforms: Vec<u8>,
+    uniform_rows: u32,
+    /// The cutout materials' records (`gpu::CasterMaterial`), at their material row's place; the rows written this
+    /// frame are `material_low..material_high`, and the frame each row was last written in.
+    materials: Vec<u8>,
+    material_frame: Vec<u32>,
+    material_low: u32,
+    material_high: u32,
+    /// Counts setups, never 0 after the first.
+    serial: u32,
+    /// The instances the frame's cascades draw: from `instance_base`, `instance_count` of them.
+    instance_base: u32,
+    instance_count: u32,
+    /// The device pass's commands.
+    commands: Vec<PassCommand>,
+}
+
+impl Default for ShadowsState {
+    fn default() -> Self {
+        ShadowsState {
+            receiver: ShadowsInputs::default(),
+            want: [1; 3],
+            epoch: 0,
+            generation: 0,
+            layouts: [BindGroupLayoutId::NULL; 3],
+            buffers: Buffers::default(),
+            steps: Vec::new(),
+            draws: Vec::new(),
+            asked: (u32::MAX, NO_SLOT),
+            uniforms: Vec::new(),
+            uniform_rows: 0,
+            materials: Vec::new(),
+            material_frame: Vec::new(),
+            material_low: 0,
+            material_high: 0,
+            serial: 0,
+            instance_base: 0,
+            instance_count: 0,
+            commands: Vec::new(),
+        }
+    }
 }
 
 /// Grows the pass's scratch to `capacities`: called from `frame_begin` (`super::reserve`), the only place the pass
-/// allocates. The stub has nothing to grow.
-pub fn reserve(_state: &mut ShadowsState, _capacities: &Capacities) -> Status {
-    Status::Ok
+/// allocates.
+pub fn reserve(state: &mut ShadowsState, capacities: &Capacities) -> Status {
+    let passes = capacities.passes.max(1);
+    let materials = capacities.materials.max(1);
+    state.want = [passes, materials, capacities.instances.max(1)];
+    let fits = room(&mut state.steps, passes as usize)
+        && room(&mut state.draws, draws_of(capacities))
+        && fill(&mut state.uniforms, (passes * UNIFORM_STRIDE) as usize, 0)
+        && fill(
+            &mut state.materials,
+            (materials * UNIFORM_STRIDE) as usize,
+            0,
+        )
+        && fill(&mut state.material_frame, materials as usize, 0)
+        && room(&mut state.commands, COMMANDS);
+    if fits {
+        Status::Ok
+    } else {
+        Status::MemoryRefused
+    }
 }
 
-/// Declares the frame's cascade pass into the graph and asks for its pipeline keys, before the pipeline manager is
-/// serviced; first of the core frame's passes. The stub declares nothing and asks for nothing: no graph pass, so the
-/// frame graph has no `shadow.cascades` and nothing of this pass is drawn, made or timed.
+/// The columns the pass reads, for the rows the frame holds.
+struct Columns<'a> {
+    pass_kind: &'a [u8],
+    pass_view: &'a [u16],
+    pass_target: &'a [u8],
+    pass_target_layer: &'a [u16],
+    pass_source_layer: &'a [u16],
+    pass_load: &'a [u8],
+    view_light: &'a [u32],
+    view_layer: &'a [u8],
+    view_flags: &'a [u16],
+    view_map_size: &'a [u16],
+    view_projection: &'a [[f32; 16]],
+    view_depth_bias: &'a [f32],
+    view_normal_bias: &'a [f32],
+    view_min_z: &'a [f32],
+    view_max_z: &'a [f32],
+    view_light_dir: &'a [[f32; 4]],
+    view_split: &'a [[f32; 2]],
+    light_filter: &'a [u8],
+    light_params: &'a [[f32; 4]],
+    light_source: &'a [f32],
+    batch_flags: &'a [u16],
+    batch_mesh: &'a [u32],
+    batch_material: &'a [u32],
+    batch_submesh_first: &'a [u32],
+    batch_submesh_count: &'a [u16],
+    batch_material_count: &'a [u16],
+    mesh_layout: &'a [u16],
+    mesh_index_format: &'a [u8],
+    submesh_start: &'a [u32],
+    submesh_count: &'a [u32],
+    submesh_slot: &'a [u16],
+    material_surface: &'a [u8],
+    material_flags: &'a [u8],
+    material_texture: &'a [u32],
+    material_cutoff: &'a [f32],
+    material_uv: &'a [[f32; 4]],
+    material_rotation: &'a [f32],
+}
+
+/// The scene's accessors the columns are taken from, and the frame's pass and cascade view rows (the larger of the
+/// host's and the plan's counts).
+struct Rows {
+    passes: Pass,
+    views: CascadeView,
+    lights: Light,
+    batches: Batch,
+    meshes: Mesh,
+    submeshes: Submesh,
+    materials: Material,
+    pass_rows: usize,
+    view_rows: usize,
+}
+
+impl Rows {
+    fn of(frame: &FrameContext) -> Rows {
+        let scene = &frame.scene;
+        let (passes, views) = (scene.passes(), scene.cascade_views());
+        Rows {
+            pass_rows: (u32::from(frame.settings.pass_count).max(frame.summary.pass_count))
+                .min(passes.capacity()) as usize,
+            view_rows: (u32::from(frame.settings.cascade_count).max(frame.summary.cascade_count))
+                .min(views.capacity()) as usize,
+            passes,
+            views,
+            lights: scene.lights(),
+            batches: scene.batches(),
+            meshes: scene.meshes(),
+            submeshes: scene.submeshes(),
+            materials: scene.materials(),
+        }
+    }
+}
+
+/// The frame's rows of `rows`' tables, and every row of the row tables.
+fn columns(rows: &Rows) -> Columns<'_> {
+    let (pass_rows, view_rows) = (rows.pass_rows, rows.view_rows);
+    let Rows {
+        passes,
+        views,
+        lights,
+        batches,
+        meshes,
+        submeshes,
+        materials,
+        ..
+    } = rows;
+    // SAFETY: the passes only read these columns, inside `execute_frame` after the `plan` that published them; nothing
+    // writes a table between `plan` and the frame's end, and no `&mut` of them is alive here.
+    unsafe {
+        Columns {
+            pass_kind: &passes.column(Pass::kind)[..pass_rows],
+            pass_view: &passes.column(Pass::view)[..pass_rows],
+            pass_target: &passes.column(Pass::graph_target)[..pass_rows],
+            pass_target_layer: &passes.column(Pass::target_layer)[..pass_rows],
+            pass_source_layer: &passes.column(Pass::source_layer)[..pass_rows],
+            pass_load: &passes.column(Pass::load_mask)[..pass_rows],
+            view_light: &views.column(CascadeView::light)[..view_rows],
+            view_layer: &views.column(CascadeView::layer)[..view_rows],
+            view_flags: &views.column(CascadeView::flags)[..view_rows],
+            view_map_size: &views.column(CascadeView::map_size)[..view_rows],
+            view_projection: &views.column(CascadeView::view_projection)[..view_rows],
+            view_depth_bias: &views.column(CascadeView::depth_bias)[..view_rows],
+            view_normal_bias: &views.column(CascadeView::normal_bias)[..view_rows],
+            view_min_z: &views.column(CascadeView::min_z)[..view_rows],
+            view_max_z: &views.column(CascadeView::max_z)[..view_rows],
+            view_light_dir: &views.column(CascadeView::light_dir)[..view_rows],
+            view_split: &views.column(CascadeView::split)[..view_rows],
+            light_filter: lights.column(Light::shadow_filter),
+            light_params: lights.column(Light::shadow_params),
+            light_source: lights.column(Light::source_size),
+            batch_flags: batches.column(Batch::flags),
+            batch_mesh: batches.column(Batch::mesh),
+            batch_material: batches.column(Batch::material),
+            batch_submesh_first: batches.column(Batch::submesh_first),
+            batch_submesh_count: batches.column(Batch::submesh_count),
+            batch_material_count: batches.column(Batch::material_count),
+            mesh_layout: meshes.column(Mesh::vertex_layout),
+            mesh_index_format: meshes.column(Mesh::index_format),
+            submesh_start: submeshes.column(Submesh::index_start),
+            submesh_count: submeshes.column(Submesh::index_count),
+            submesh_slot: submeshes.column(Submesh::material_slot),
+            material_surface: materials.column(Material::surface),
+            material_flags: materials.column(Material::flags),
+            material_texture: materials.column(Material::base_color_texture),
+            material_cutoff: materials.column(Material::alpha_cutoff),
+            material_uv: materials.column(Material::uv_transform),
+            material_rotation: materials.column(Material::uv_rotation),
+        }
+    }
+}
+
+/// Whether cascade view row `view` is a cascade (not a local light's view).
+fn is_cascade(c: &Columns<'_>, view: usize) -> bool {
+    c.view_flags
+        .get(view)
+        .is_some_and(|flags| flags & (cascade_flags::LOCAL_SPOT | cascade_flags::LOCAL_POINT) == 0)
+}
+
+/// Whether pass row `row` is one of this pass's: a cascade, a save or a restore of `shadow.cascades`.
+fn is_ours(c: &Columns<'_>, row: usize) -> bool {
+    let kind = c.pass_kind[row];
+    c.pass_target[row] == shadow_target::CASCADES
+        && (kind == pass_kind::CASCADE
+            || kind == pass_kind::CACHE_RESTORE
+            || kind == pass_kind::CACHE_SAVE)
+}
+
+/// Light `light`'s place among the frame's shadowed lights (every light a cascade view row names), in light row order.
+fn light_place(c: &Columns<'_>, light: u32) -> u32 {
+    let mut place = 0;
+    for (at, &other) in c.view_light.iter().enumerate() {
+        // each light below `light` once: at its first row
+        if other < light && !c.view_light[..at].contains(&other) {
+            place += 1;
+        }
+    }
+    place
+}
+
+/// Whether a matrix mirrors: the determinant of its three axes is negative.
+#[inline]
+fn mirrors(m: &[f32; 16]) -> bool {
+    let det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9])
+        + m[8] * (m[1] * m[6] - m[2] * m[5]);
+    det < 0.0
+}
+
+/// The pass's key of `generation` and `bits`.
+fn key(generation: u32, bits: u32) -> Option<u32> {
+    keys::key(keys::Pass::Shadows, generation << GENERATION_SHIFT | bits)
+}
+
+/// A key's generation and bits.
+fn parts(key: u32) -> (u32, u32) {
+    let local = keys::local(key);
+    (local >> GENERATION_SHIFT, local & KEY_BITS)
+}
+
+/// The slot of `bits`' key, asked for once a run of draws with the same key. [`NO_SLOT`] before the layouts.
+fn slot_of(state: &mut ShadowsState, pipelines: &mut Pipelines, bits: u32) -> u32 {
+    if state.generation == 0 || !caster::bits_are_valid(bits) {
+        return NO_SLOT;
+    }
+    let Some(key) = key(state.generation, bits) else {
+        return NO_SLOT;
+    };
+    if state.asked.0 != key || state.asked.1 == NO_SLOT {
+        state.asked = (key, pipelines.request(key, NO_SLOT));
+    }
+    state.asked.1
+}
+
+/// Writes cutout material row `row`'s record (`gpu::CasterMaterial`: the cutoff, the rotation's cosine and sine, the
+/// UV set's scale and offset), once a frame.
+fn write_material(state: &mut ShadowsState, c: &Columns<'_>, row: u32) {
+    let at = row as usize;
+    let Some(stamp) = state.material_frame.get_mut(at) else {
+        return;
+    };
+    if *stamp == state.serial {
+        return;
+    }
+    *stamp = state.serial;
+    let uv = c.material_uv[at];
+    let radians = c.material_rotation[at];
+    // the geometry pass's `transform_uv`: a zero scale reads 1, a rotation of 0 (or not a number) none
+    let turn = if radians != 0.0 && radians.is_finite() {
+        let turn = f64::from(radians);
+        [libm::cos(turn) as f32, libm::sin(turn) as f32]
+    } else {
+        [1.0, 0.0]
+    };
+    let scale = |s: f32| if s == 0.0 { 1.0 } else { s };
+    let record = gpu::CasterMaterial {
+        alpha: [c.material_cutoff[at], 0.0, turn[0], turn[1]],
+        uv: [scale(uv[0]), scale(uv[1]), uv[2], uv[3]],
+    };
+    let from = at * UNIFORM_STRIDE as usize;
+    let bytes = bytes_of(core::slice::from_ref(&record));
+    state.materials[from..from + bytes.len()].copy_from_slice(bytes);
+    if state.material_low >= state.material_high {
+        (state.material_low, state.material_high) = (row, row + 1);
+    } else {
+        state.material_low = state.material_low.min(row);
+        state.material_high = state.material_high.max(row + 1);
+    }
+}
+
+/// Plans cascade row `row`'s draws (its ranges, each a submesh, a range of both handednesses twice) into
+/// `state.draws`, asking for their keys. Returns how many it planned.
+fn plan_draws(
+    state: &mut ShadowsState,
+    c: &Columns<'_>,
+    frame: &FrameContext,
+    pipelines: &mut Pipelines,
+    row: usize,
+    view: usize,
+) -> u32 {
+    let scene = &frame.scene;
+    let span = frame.casters.spans().get(row).copied().unwrap_or_default();
+    let (Some(ranges), Some(instances)) = (
+        scene.pass_ranges(frame.casters.ranges),
+        scene.instances(frame.casters.instances),
+    ) else {
+        return 0;
+    };
+    // SAFETY: as `columns`'.
+    let (range_batch, range_first, range_count, inst_world) = unsafe {
+        (
+            ranges.column(PassRange::batch),
+            ranges.column(PassRange::first),
+            ranges.column(PassRange::count),
+            instances.column(Instance::inst_world),
+        )
+    };
+    let flags = c.view_flags[view];
+    let mut of_view = 0;
+    if flags & cascade_flags::DEPTH_CLAMP != 0 {
+        of_view |= caster_key::CLAMP;
+    }
+    if flags & cascade_flags::FLIP_Y != 0 {
+        of_view |= caster_key::FLIP_Y;
+    }
+    let first_range = span.first_range.min(frame.casters.ranges);
+    let last_range = first_range + span.ranges.min(frame.casters.ranges - first_range);
+    let mut planned = 0u32;
+    for range in first_range..last_range {
+        let at = range as usize;
+        let (Some(&batch), Some(&first), Some(&count)) = (
+            range_batch.get(at),
+            range_first.get(at),
+            range_count.get(at),
+        ) else {
+            continue;
+        };
+        let batch = batch as usize;
+        if count == 0 || first < state.instance_base || batch >= c.batch_flags.len() {
+            continue;
+        }
+        let mesh_handle = c.batch_mesh[batch];
+        let mesh_row = index_of(mesh_handle) as usize;
+        if mesh_row == 0 || mesh_row >= c.mesh_layout.len() {
+            continue;
+        }
+        let layout = c.mesh_layout[mesh_row];
+        if mesh_vertex_layout::stride(layout).is_none() {
+            continue;
+        }
+        let mut of_mesh = of_view;
+        if mesh_vertex_layout::has_normal(layout) {
+            of_mesh |= caster_key::NORMAL;
+        }
+        if mesh_vertex_layout::has_uv(layout) {
+            of_mesh |= caster_key::UV;
+        }
+        if mesh_vertex_layout::has_color(layout) {
+            of_mesh |= caster::COLOUR;
+        }
+        if c.batch_flags[batch] & batch_flags::FADE != 0 {
+            of_mesh |= caster_key::FADE;
+        }
+        // the range's handedness, once for all its submeshes
+        let from = (first as usize).min(inst_world.len());
+        let to = (from + count as usize).min(inst_world.len());
+        let mut kinds = 0u8;
+        for world in &inst_world[from..to] {
+            kinds |= if mirrors(world) { MIRRORED } else { PLAIN };
+        }
+        let material_base = index_of(c.batch_material[batch]);
+        let material_count = u32::from(c.batch_material_count[batch]).max(1);
+        let submesh_first = c.batch_submesh_first[batch] as usize;
+        for submesh in submesh_first..submesh_first + c.batch_submesh_count[batch] as usize {
+            let (Some(&index_start), Some(&index_count), Some(&slot)) = (
+                c.submesh_start.get(submesh),
+                c.submesh_count.get(submesh),
+                c.submesh_slot.get(submesh),
+            ) else {
+                continue;
+            };
+            if index_count == 0 {
+                continue;
+            }
+            // no material row: a solid one that casts, as the casters stage has it
+            let mut material = 0usize;
+            if material_base != 0 && u32::from(slot) < material_count {
+                let row = (material_base + u32::from(slot)) as usize;
+                if row < c.material_flags.len() {
+                    material = row;
+                }
+            }
+            let mut of_material = 0;
+            let mut tested = 0u32;
+            if material != 0 {
+                let bits = c.material_flags[material];
+                let surface = c.material_surface[material];
+                if bits & material_flags::CASTS == 0
+                    || (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
+                    || bits & material_flags::SHADOW_MOVES != 0
+                {
+                    // not a caster here: a blended surface's prepass and a moving shadow are the host's (R48)
+                    continue;
+                }
+                if bits & material_flags::DOUBLE_SIDED != 0 {
+                    of_material |= caster_key::DOUBLE_SIDED;
+                }
+                if surface == material_surface::CUTOUT
+                    && c.material_texture[material] != 0
+                    && of_mesh & caster_key::UV != 0
+                {
+                    of_material |= caster_key::CUTOUT;
+                    let radians = c.material_rotation[material];
+                    if radians != 0.0 && radians.is_finite() {
+                        of_material |= caster::TURN;
+                    }
+                    tested = material as u32;
+                    write_material(state, c, tested);
+                }
+            }
+            let mut draw = Draw {
+                slot: NO_SLOT,
+                mesh_row: mesh_row as u32,
+                mesh_handle,
+                layout,
+                index_u32: c.mesh_index_format[mesh_row] == mesh_index_format::U32,
+                material: tested,
+                index_start,
+                index_count,
+                first_instance: first - state.instance_base,
+                instances: count,
+            };
+            let bits = of_mesh | of_material;
+            let handed: [Option<u32>; 2] = if of_material & caster_key::DOUBLE_SIDED != 0 {
+                // nothing is culled, so the winding does not matter
+                [Some(bits), None]
+            } else {
+                let split = if kinds == PLAIN | MIRRORED {
+                    caster_key::SPLIT
+                } else {
+                    0
+                };
+                [
+                    (kinds & PLAIN != 0).then_some(bits | split),
+                    (kinds & MIRRORED != 0).then_some(bits | split | caster_key::MIRRORED),
+                ]
+            };
+            for bits in handed.into_iter().flatten() {
+                if state.draws.len() == state.draws.capacity() {
+                    return planned;
+                }
+                draw.slot = slot_of(state, pipelines, bits);
+                state.draws.push(draw);
+                planned += 1;
+            }
+        }
+    }
+    planned
+}
+
+/// Writes cascade view row `view`'s uniform record (`gpu::CascadeUniforms`) as the next uniform row. Returns its row.
+fn write_uniform(state: &mut ShadowsState, c: &Columns<'_>, view: usize) -> u32 {
+    let row = state.uniform_rows;
+    let light = c.view_light_dir[view];
+    let flip = if c.view_flags[view] & cascade_flags::FLIP_Y != 0 {
+        -1.0
+    } else {
+        1.0
+    };
+    let record = gpu::CascadeUniforms {
+        view_projection: c.view_projection[view],
+        light: [light[0], light[1], light[2], flip],
+        bias: [
+            c.view_depth_bias[view],
+            c.view_normal_bias[view],
+            c.view_min_z[view],
+            c.view_min_z[view] + c.view_max_z[view],
+        ],
+    };
+    let from = row as usize * UNIFORM_STRIDE as usize;
+    let bytes = bytes_of(core::slice::from_ref(&record));
+    state.uniforms[from..from + bytes.len()].copy_from_slice(bytes);
+    state.uniform_rows += 1;
+    row
+}
+
+/// The receiver's values: a slot a cascaded light, in cascade view row order.
+fn fill_receiver(state: &mut ShadowsState, c: &Columns<'_>, frame: &FrameContext, map_size: u32) {
+    let settings = &frame.settings;
+    let mut count = 0usize;
+    let mut view = 0usize;
+    while view < c.view_light.len() && count < SHADOW_LIGHTS {
+        if !is_cascade(c, view) {
+            view += 1;
+            continue;
+        }
+        let light = c.view_light[view];
+        let mut rows = [CascadeRow::default(); SHADOW_CASCADES];
+        let mut cascades = 0usize;
+        let first = view;
+        while view < c.view_light.len() && c.view_light[view] == light && is_cascade(c, view) {
+            if cascades < SHADOW_CASCADES {
+                rows[cascades] = CascadeRow {
+                    view_projection: c.view_projection[view],
+                    split: c.view_split[view],
+                    min_z: c.view_min_z[view],
+                    max_z: c.view_max_z[view],
+                };
+                cascades += 1;
+            }
+            view += 1;
+        }
+        let at = light as usize;
+        let inputs = LightInputs {
+            row: light,
+            filter: c.light_filter.get(at).copied().unwrap_or(0),
+            softness: c.light_params.get(at).map_or(0.0, |params| params[2]),
+            source_size: c.light_source.get(at).copied().unwrap_or(0.0),
+            tier_flags: settings.tier_flags,
+            cascade_blend: settings.cascade_blend,
+            map_size,
+            first_layer: u32::from(c.view_layer[first]),
+        };
+        state.receiver.lights[count] = receiver::light_values(&inputs, &rows[..cascades]);
+        count += 1;
+    }
+    state.receiver.count = count as u32;
+}
+
+/// Declares the frame's cascade rows into the graph (one pass a row, the module's notes), plans their draws and asks
+/// for their pipeline keys, before the pipeline manager is serviced; first of the core frame's passes. Fills the
+/// receiver. Allocates nothing. A frame with no row of the pass's (and no cascade kept whole) declares nothing.
 pub fn setup(
-    _state: &mut ShadowsState,
-    _graph: &mut GraphState,
-    _frame: &FrameContext,
-    _pipelines: &mut Pipelines,
+    state: &mut ShadowsState,
+    graph: &mut GraphState,
+    frame: &FrameContext,
+    pipelines: &mut Pipelines,
 ) {
+    state.serial = state.serial.wrapping_add(1).max(1);
+    state.steps.clear();
+    state.draws.clear();
+    state.asked = (u32::MAX, NO_SLOT);
+    state.uniform_rows = 0;
+    state.material_low = 0;
+    state.material_high = 0;
+    state.instance_base = 0;
+    state.instance_count = 0;
+    state.receiver = ShadowsInputs::default();
+    let rows = Rows::of(frame);
+    let c = columns(&rows);
+    let ours = (0..c.pass_kind.len()).any(|row| is_ours(&c, row));
+    let kept = (0..c.view_flags.len())
+        .any(|view| is_cascade(&c, view) && c.view_flags[view] & cascade_flags::CACHED != 0);
+    if !ours && !kept {
+        return;
+    }
+
+    // The arrays: a layer a cascade of every cascaded light the tier allows, at the largest map of the frame.
+    let settings = &frame.settings;
+    let lights = u32::from(settings.cascaded_lights).clamp(1, names::MAX_CASCADED_LIGHTS);
+    let cascades = u32::from(settings.shadow_cascades).clamp(1, names::MAX_CASCADES);
+    let layers = lights * cascades;
+    let mut map_size = names::cascade_size(1 << settings.shadow_map_log2.min(LARGEST_LOG2));
+    for view in 0..c.view_map_size.len() {
+        if is_cascade(&c, view) {
+            map_size = map_size.max(u32::from(c.view_map_size[view]).min(1 << LARGEST_LOG2));
+        }
+    }
+    let arrays = (
+        names::shadow_cascades(map_size, lights, cascades),
+        names::shadow_cascades_saved(map_size, layers),
+    );
+
+    // The instances the cascade rows draw, uploaded once.
+    let spans = frame.casters.spans();
+    let (mut low, mut high) = (u32::MAX, 0u32);
+    for row in 0..c.pass_kind.len() {
+        if is_ours(&c, row) && c.pass_kind[row] == pass_kind::CASCADE {
+            let span = spans.get(row).copied().unwrap_or_default();
+            let total = frame.casters.instances;
+            if span.ranges != 0 && span.first_instance < total {
+                low = low.min(span.first_instance);
+                high =
+                    high.max(span.first_instance + span.instances.min(total - span.first_instance));
+            }
+        }
+    }
+    if low < high {
+        state.instance_base = low;
+        state.instance_count = high - low;
+    }
+
+    let mut created = false;
+    for row in 0..c.pass_kind.len() {
+        if !is_ours(&c, row) || state.steps.len() == state.steps.capacity() {
+            continue;
+        }
+        let kind = c.pass_kind[row];
+        let target = u32::from(c.pass_target_layer[row]);
+        let source = u32::from(c.pass_source_layer[row]);
+        if target >= layers || (kind != pass_kind::CASCADE && source >= layers) {
+            continue;
+        }
+        let view = c.pass_view[row] as usize;
+        if kind == pass_kind::CASCADE
+            && (!is_cascade(&c, view) || c.view_flags[view] & cascade_flags::REVERSE_Z != 0)
+        {
+            continue;
+        }
+        let mut builder = graph.add_pass(NAME);
+        if !created {
+            builder
+                .create(names::SHADOW_CASCADES, arrays.0)
+                .create(names::SHADOW_CASCADES_SAVED, arrays.1);
+            created = true;
+        }
+        builder.phase(Phase::Shadows);
+        let (saved, map) = (names::SHADOW_CASCADES_SAVED, names::SHADOW_CASCADES);
+        let mut step = Step {
+            pass: PassId::NONE,
+            copy: kind != pass_kind::CASCADE,
+            first: 0,
+            count: 0,
+            uniform: 0,
+            name: 0,
+        };
+        if kind == pass_kind::CASCADE {
+            let load = if c.pass_load[row] & LOAD_DEPTH != 0 {
+                DepthLoad::Load
+            } else {
+                DepthLoad::Clear(CLEAR_DEPTH)
+            };
+            builder.depth_at(map, Subresource::layer(target), load, true);
+        } else {
+            builder.work(PassWork::Copy);
+            if kind == pass_kind::CACHE_RESTORE {
+                builder.copy(
+                    saved,
+                    Subresource::layer(source),
+                    map,
+                    Subresource::layer(target),
+                );
+            } else {
+                builder.copy(
+                    map,
+                    Subresource::layer(target),
+                    saved,
+                    Subresource::layer(source),
+                );
+            }
+        }
+        step.pass = builder.id();
+        if !step.copy {
+            step.first = state.draws.len() as u32;
+            step.uniform = write_uniform(state, &c, view);
+            step.count = plan_draws(state, &c, frame, pipelines, row, view);
+            let place = light_place(&c, c.view_light[view]);
+            step.name = pass_name::SHADOW_FIRST + place.min(pass_name::SHADOW_MOST - 1);
+        }
+        state.steps.push(step);
+    }
+    if !created {
+        // every cascade kept whole: the arrays are made, nothing is drawn, and what they hold survives
+        graph
+            .add_pass(NAME)
+            .create(names::SHADOW_CASCADES, arrays.0)
+            .create(names::SHADOW_CASCADES_SAVED, arrays.1)
+            .phase(Phase::Shadows);
+    }
+    fill_receiver(state, &c, frame, map_size);
 }
 
-/// Draws the frame's cascades (the module's notes). The stub draws nothing.
-pub fn execute<D: Device>(_state: &mut ShadowsState, _frame: &mut CoreFrame<'_, D>) -> Status {
+/// Makes the pass's layouts on `frame`'s device the first time it draws there (a new generation, whose keys `setup`
+/// asks for from the next frame). The ids of the device before are dead with it: nothing is destroyed here.
+fn attach<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>) -> Status {
+    let epoch = frame.device.epoch();
+    if state.epoch == epoch {
+        return Status::Ok;
+    }
+    let both = shader_stage::VERTEX | shader_stage::FRAGMENT;
+    let storage = |min_size| BindingType::StorageBuffer {
+        read_only: true,
+        dynamic_offset: false,
+        min_size,
+    };
+    let view = [BindGroupLayoutEntry {
+        binding: 0,
+        visibility: both,
+        ty: BindingType::UniformBuffer {
+            dynamic_offset: true,
+            min_size: core::mem::size_of::<gpu::CascadeUniforms>() as u64,
+        },
+    }];
+    let material = [
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: both,
+            ty: BindingType::UniformBuffer {
+                dynamic_offset: false,
+                min_size: core::mem::size_of::<gpu::CasterMaterial>() as u64,
+            },
+        },
+        BindGroupLayoutEntry {
+            binding: 1,
+            visibility: shader_stage::FRAGMENT,
+            ty: BindingType::Texture {
+                sample: TextureSampleType::Float { filterable: true },
+                dimension: TextureViewDimension::D2,
+                multisampled: false,
+            },
+        },
+        BindGroupLayoutEntry {
+            binding: 2,
+            visibility: shader_stage::FRAGMENT,
+            ty: BindingType::Sampler(SamplerBinding::Filtering),
+        },
+    ];
+    let instances = [
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: shader_stage::VERTEX,
+            ty: storage(u64::from(gpu::INSTANCE_WORLD_BYTES)),
+        },
+        BindGroupLayoutEntry {
+            binding: 1,
+            visibility: shader_stage::VERTEX,
+            ty: storage(u64::from(gpu::INSTANCE_FADE_BYTES)),
+        },
+    ];
+    let mut layouts = [BindGroupLayoutId::NULL; 3];
+    for (at, (label, entries)) in [
+        ("shadows/layout/view", &view[..]),
+        ("shadows/layout/material", &material[..]),
+        ("shadows/layout/instances", &instances[..]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match frame
+            .device
+            .bind_group_layout_create(&BindGroupLayoutDesc { label, entries })
+        {
+            Ok(layout) => layouts[at] = layout,
+            Err(_) => {
+                for made in &layouts[..at] {
+                    frame.device.bind_group_layout_destroy(*made);
+                }
+                return Status::Device;
+            }
+        }
+    }
+    state.epoch = epoch;
+    state.layouts = layouts;
+    state.buffers = Buffers::default();
+    state.generation = if state.generation + 1 >= GENERATIONS {
+        1
+    } else {
+        state.generation + 1
+    };
     Status::Ok
+}
+
+/// `held`, or a buffer of `bytes` from the pool when it holds fewer (the one held given back).
+fn buffer<D: Device>(
+    frame: &mut CoreFrame<'_, D>,
+    held: Option<PooledBuffer>,
+    feature: &'static str,
+    bytes: u64,
+    usage: u32,
+    held_bytes: &mut u64,
+) -> Option<PooledBuffer> {
+    if let Some(buffer) = held {
+        if *held_bytes >= bytes {
+            return Some(buffer);
+        }
+        frame.gpu.buffer_release(buffer);
+    }
+    let made = frame
+        .gpu
+        .buffer(
+            frame.device,
+            Label::new(NAME, feature, "cascades"),
+            bytes,
+            usage | buffer_usage::COPY_DST,
+        )
+        .ok()?;
+    *held_bytes = bytes;
+    Some(made)
+}
+
+/// The groups every cascade row draws with: the view's (read at each row's offset), the instances', and the solid
+/// draws' material group (no texture tested: the white fallback). `None` when the device refused something.
+fn upload<D: Device>(
+    state: &mut ShadowsState,
+    frame: &mut CoreFrame<'_, D>,
+) -> Option<[BindGroupId; 3]> {
+    let stride = u64::from(UNIFORM_STRIDE);
+    let [views, materials, instances] = state.want.map(u64::from);
+    let mut b = state.buffers;
+    let views = buffer(
+        frame,
+        b.views.take(),
+        "views",
+        views * stride,
+        buffer_usage::UNIFORM,
+        &mut b.held[0],
+    );
+    b.views = views;
+    let materials = buffer(
+        frame,
+        b.materials.take(),
+        "materials",
+        materials * stride,
+        buffer_usage::UNIFORM,
+        &mut b.held[1],
+    );
+    b.materials = materials;
+    let worlds = buffer(
+        frame,
+        b.worlds.take(),
+        "worlds",
+        instances * u64::from(gpu::INSTANCE_WORLD_BYTES),
+        buffer_usage::STORAGE,
+        &mut b.held[2],
+    );
+    b.worlds = worlds;
+    let fades = buffer(
+        frame,
+        b.fades.take(),
+        "fades",
+        instances * u64::from(gpu::INSTANCE_FADE_BYTES),
+        buffer_usage::STORAGE,
+        &mut b.held[3],
+    );
+    b.fades = fades;
+    state.buffers = b;
+    let (views, materials, worlds, fades) = (views?, materials?, worlds?, fades?);
+
+    let device = &mut *frame.device;
+    let uniform_bytes = state.uniform_rows as usize * UNIFORM_STRIDE as usize;
+    let material_from = state.material_low as usize * UNIFORM_STRIDE as usize;
+    let material_to = state.material_high as usize * UNIFORM_STRIDE as usize;
+    let mut written = uniform_bytes == 0
+        || device
+            .buffer_write(views.id, 0, &state.uniforms[..uniform_bytes])
+            .is_ok();
+    written = written
+        && (material_to <= material_from
+            || device
+                .buffer_write(
+                    materials.id,
+                    material_from as u64,
+                    &state.materials[material_from..material_to],
+                )
+                .is_ok());
+    if state.instance_count != 0 {
+        let scene = &frame.frame.scene;
+        let from = state.instance_base as usize;
+        let to = from + state.instance_count as usize;
+        let streams = scene.instances(frame.frame.casters.instances)?;
+        // SAFETY: as `columns`'.
+        let (world, fade) = unsafe {
+            (
+                streams.column(Instance::inst_world),
+                streams.column(Instance::inst_fade),
+            )
+        };
+        if to > world.len() || to > fade.len() {
+            return None;
+        }
+        written = written
+            && device
+                .buffer_write(worlds.id, 0, bytes_of(&world[from..to]))
+                .is_ok()
+            && device
+                .buffer_write(fades.id, 0, bytes_of(&fade[from..to]))
+                .is_ok();
+    }
+    if !written {
+        return None;
+    }
+
+    let label = |feature| Label::new(NAME, feature, "cascades");
+    let view_group = frame
+        .gpu
+        .bind_group(
+            frame.device,
+            label("view"),
+            state.layouts[0],
+            &[BindEntry {
+                binding: 0,
+                resource: BindingResource::Buffer {
+                    buffer: views.id,
+                    offset: 0,
+                    size: core::mem::size_of::<gpu::CascadeUniforms>() as u64,
+                },
+                generation: views.generation,
+            }],
+        )
+        .ok()?;
+    let whole = |buffer: PooledBuffer, binding| BindEntry {
+        binding,
+        resource: BindingResource::Buffer {
+            buffer: buffer.id,
+            offset: 0,
+            size: 0,
+        },
+        generation: buffer.generation,
+    };
+    let instance_group = frame
+        .gpu
+        .bind_group(
+            frame.device,
+            label("instances"),
+            state.layouts[2],
+            &[whole(worlds, 0), whole(fades, 1)],
+        )
+        .ok()?;
+    let solid = material_group(state, frame, 0, 0, 0)?;
+    Some([view_group, instance_group, solid])
+}
+
+/// The material group of cutout row `row` (its record, its base colour texture `handle` with the sampler its
+/// `sampler` bits name), or row 0's solid group (the white fallback). `None` for a cutout whose texture is not bound
+/// yet (the draw waits), and when the device refused something.
+fn material_group<D: Device>(
+    state: &ShadowsState,
+    frame: &mut CoreFrame<'_, D>,
+    row: u32,
+    handle: u32,
+    sampler: u32,
+) -> Option<BindGroupId> {
+    let materials = state.buffers.materials?;
+    let bound = frame
+        .gpu
+        .material_binding(frame.device, 0, handle, sampler)
+        .ok()?;
+    if row != 0 && !bound.textured {
+        return None;
+    }
+    let entries = [
+        BindEntry {
+            binding: 0,
+            resource: BindingResource::Buffer {
+                buffer: materials.id,
+                offset: u64::from(row) * u64::from(UNIFORM_STRIDE),
+                size: core::mem::size_of::<gpu::CasterMaterial>() as u64,
+            },
+            generation: materials.generation,
+        },
+        BindEntry {
+            binding: 1,
+            resource: BindingResource::TextureView(bound.view),
+            generation: bound.generation,
+        },
+        // the table makes a sampler once a device: the layouts' generation steps with the device
+        BindEntry {
+            binding: 2,
+            resource: BindingResource::Sampler(bound.sampler),
+            generation: state.generation,
+        },
+    ];
+    let feature = if row == 0 { "solid" } else { "cutout" };
+    frame
+        .gpu
+        .bind_group(
+            frame.device,
+            Label::new(NAME, feature, "cascades"),
+            state.layouts[1],
+            &entries,
+        )
+        .ok()
+}
+
+/// Performs the frame's rows in order (the module's notes): a copy row's copy, a cascade row's draws into its layer.
+/// A draw whose pipeline is not ready, or whose cutout texture is not bound, is skipped. Allocates nothing on the
+/// core's heap. A frame that declared nothing does nothing.
+pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>) -> Status {
+    if state.steps.is_empty() {
+        return Status::Ok;
+    }
+    if attach(state, frame) != Status::Ok {
+        return Status::Device;
+    }
+    let Some(groups) = upload(state, frame) else {
+        return Status::Device;
+    };
+    let Ok(encoder) = frame.device.encoder_begin(PASS_LABEL) else {
+        return Status::Device;
+    };
+    let number = frame.frame.settings.frame;
+    let materials = frame.frame.scene.materials();
+    // SAFETY: as `columns`'.
+    let (handles, samplers) = unsafe {
+        (
+            materials.column(Material::base_color_texture),
+            materials.column(Material::sampler),
+        )
+    };
+    let mut result = Ok(());
+    for at in 0..state.steps.len() {
+        let step = state.steps[at];
+        if step.copy {
+            if let Err(error) = graph::copy(frame.graph, step.pass, frame.device, encoder) {
+                result = Err(error);
+                break;
+            }
+            continue;
+        }
+        let Some(mut depth) = frame
+            .graph
+            .targets(step.pass)
+            .and_then(|targets| targets.depth)
+        else {
+            continue;
+        };
+        let offsets = [step.uniform * UNIFORM_STRIDE];
+        let timing = super::timing_tag(number, step.name);
+        let mut first_pass = true;
+        let begin = |commands: &mut Vec<PassCommand>| {
+            commands.clear();
+            commands.push(PassCommand::SetBindGroup {
+                index: 0,
+                group: groups[0],
+                offset_first: 0,
+                offset_count: 1,
+            });
+            commands.push(PassCommand::SetBindGroup {
+                index: 2,
+                group: groups[1],
+                offset_first: 0,
+                offset_count: 0,
+            });
+        };
+        let mut commands = core::mem::take(&mut state.commands);
+        begin(&mut commands);
+        // what the device pass has set: a draw sets only what differs
+        let mut set = (
+            PipelineId::NULL,
+            BindGroupId::NULL,
+            render_device::BufferId::NULL,
+        );
+        // the last cutout row asked for and its group
+        let mut cutout = (0u32, None);
+        for draw_at in step.first as usize..(step.first + step.count) as usize {
+            let draw = state.draws[draw_at];
+            // resolved once a draw, so each draw skipped is counted
+            let pipeline = frame.pipelines.resolve(draw.slot);
+            if pipeline.is_null() {
+                continue;
+            }
+            let Some(mesh) = frame.geometry.get(draw.mesh_row, draw.mesh_handle) else {
+                continue;
+            };
+            let index_bytes = if draw.index_u32 { 4 } else { 2 };
+            let end = (u64::from(draw.index_start) + u64::from(draw.index_count)) * index_bytes;
+            if mesh.layout != draw.layout || end > u64::from(mesh.index_bytes) {
+                continue;
+            }
+            let group = if draw.material == 0 {
+                groups[2]
+            } else {
+                if cutout.0 != draw.material {
+                    let row = draw.material as usize;
+                    let handle = handles.get(row).copied().unwrap_or(0);
+                    let sampler = u32::from(samplers.get(row).copied().unwrap_or(0));
+                    cutout = (
+                        draw.material,
+                        material_group(state, frame, draw.material, handle, sampler),
+                    );
+                }
+                match cutout.1 {
+                    Some(group) => group,
+                    None => continue,
+                }
+            };
+            if commands.len() + DRAW_COMMANDS > commands.capacity() {
+                // full: this much is one device pass, and the rest loads what it drew
+                let sent = frame.device.render_pass(
+                    encoder,
+                    &RenderPassDesc {
+                        label: PASS_LABEL,
+                        color: &[],
+                        depth: Some(depth),
+                        timestamp: first_pass.then_some(timing),
+                    },
+                    &commands,
+                    &offsets,
+                );
+                if let Err(error) = sent {
+                    result = Err(error);
+                    break;
+                }
+                first_pass = false;
+                depth.load = DepthLoad::Load;
+                begin(&mut commands);
+                set = (
+                    PipelineId::NULL,
+                    BindGroupId::NULL,
+                    render_device::BufferId::NULL,
+                );
+            }
+            if set.0 != pipeline {
+                commands.push(PassCommand::SetPipeline(pipeline));
+                set.0 = pipeline;
+            }
+            if set.1 != group {
+                commands.push(PassCommand::SetBindGroup {
+                    index: 1,
+                    group,
+                    offset_first: 0,
+                    offset_count: 0,
+                });
+                set.1 = group;
+            }
+            if set.2 != mesh.vertex {
+                commands.push(PassCommand::SetVertexBuffer {
+                    slot: 0,
+                    buffer: mesh.vertex,
+                    offset: 0,
+                    size: 0,
+                });
+                commands.push(PassCommand::SetIndexBuffer {
+                    buffer: mesh.index,
+                    format: if draw.index_u32 {
+                        IndexFormat::Uint32
+                    } else {
+                        IndexFormat::Uint16
+                    },
+                    offset: 0,
+                    size: 0,
+                });
+                set.2 = mesh.vertex;
+            }
+            commands.push(PassCommand::DrawIndexed {
+                first_index: draw.index_start,
+                index_count: draw.index_count,
+                base_vertex: 0,
+                first_instance: draw.first_instance,
+                instance_count: draw.instances,
+            });
+        }
+        if result.is_ok() {
+            // the row's last device pass, or its only one (which clears the layer with nothing drawn)
+            result = frame.device.render_pass(
+                encoder,
+                &RenderPassDesc {
+                    label: PASS_LABEL,
+                    color: &[],
+                    depth: Some(depth),
+                    timestamp: first_pass.then_some(timing),
+                },
+                &commands,
+                &offsets,
+            );
+        }
+        state.commands = commands;
+        if result.is_err() {
+            break;
+        }
+    }
+    let sent = frame.device.submit(encoder);
+    if result.is_ok() && sent.is_ok() {
+        Status::Ok
+    } else {
+        Status::Device
+    }
 }
 
 /// The `Shadows` block's values this pass gives the colour pass this frame (the module's notes).
@@ -102,27 +1385,75 @@ pub fn receiver(state: &ShadowsState) -> &ShadowsInputs {
     &state.receiver
 }
 
-/// The keys of `keys::Pass::Shadows`' range: none yet. Every key fails (`module_text` false), never described.
+/// The pass's pipelines: the keys of [`keys::Pass::Shadows`]' range whose generation the layouts have, each the caster
+/// shader's variant of its bits ([`caster`]). Any other key answers "no such pipeline" (`module_text` false).
 impl PipelineSource for ShadowsState {
     fn module_key(&self, key: u32) -> u64 {
-        u64::from(keys::local(key))
+        u64::from(caster::module_bits(parts(key).1))
     }
 
-    fn module_text(&self, _key: u32, _text: &mut String) -> bool {
-        false
+    fn module_text(&self, key: u32, text: &mut String) -> bool {
+        let (generation, bits) = parts(key);
+        if generation == 0
+            || generation > self.generation
+            || keys::local(key) & !(KEY_BITS | (GENERATIONS - 1) << GENERATION_SHIFT) != 0
+            || !caster::bits_are_valid(bits)
+        {
+            return false;
+        }
+        let mut names = [""; 6];
+        let count = caster::defines(bits, &mut names);
+        match shader::resolve(shader::CASTER, &names[..count]) {
+            Some(resolved) => {
+                text.push_str(&resolved);
+                true
+            }
+            None => false,
+        }
     }
 
-    fn label(&self, _key: u32) -> Label<'_> {
-        Label::new(keys::Pass::Shadows.name(), "none", "none")
+    fn label(&self, key: u32) -> Label<'_> {
+        Label::new(NAME, caster::feature(parts(key).1), "cascades")
     }
 
     fn describe<R>(
         &self,
-        _key: u32,
+        key: u32,
         shader: ShaderId,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
-        make(&keys::unmade(shader))
+        if self.layouts[0].is_null() {
+            return make(&keys::unmade(shader));
+        }
+        let bits = parts(key).1;
+        let (stride, attributes, count) = caster::vertex_attributes(bits);
+        let buffers = [VertexBufferLayout {
+            stride,
+            step: VertexStep::Vertex,
+            attributes: &attributes[..count],
+        }];
+        let (vertex_entry, cull, front_face) = caster::raster(bits);
+        make(&RenderPipelineDesc {
+            label: "",
+            shader,
+            vertex_entry,
+            fragment_entry: caster::has_fragment(bits).then_some("fragment"),
+            layouts: &self.layouts,
+            vertex_buffers: &buffers,
+            topology: Topology::TriangleList,
+            cull,
+            front_face,
+            depth: Some(DepthState {
+                format: TextureFormat::Depth32Float,
+                write: true,
+                compare: CompareFunction::LessEqual,
+                bias: 0,
+                bias_slope_scale: 0.0,
+                bias_clamp: 0.0,
+            }),
+            color_targets: &[],
+            samples: 1,
+        })
     }
 }
 
@@ -131,13 +1462,22 @@ mod tests {
     use render_abi::tables::{CASCADED_LIGHTS_MOST, CASCADES_MOST};
     use render_shader::colour::{SHADOW_CASCADES, SHADOW_LIGHTS};
 
-    use super::{receiver, ShadowsState};
+    use super::{key, parts, receiver, ShadowsState, GENERATIONS};
+    use crate::pipeline::keys;
 
     #[test]
-    fn the_receiver_holds_the_layouts_limits_and_no_light_until_c17() {
+    fn the_receiver_holds_the_layouts_limits_and_no_light_before_a_frame() {
         // the `Shadows` block's slots are the layout's limits (`render-shader` has no layout dependency to check it)
         assert_eq!(SHADOW_LIGHTS, CASCADED_LIGHTS_MOST as usize);
         assert_eq!(SHADOW_CASCADES, CASCADES_MOST as usize);
         assert_eq!(receiver(&ShadowsState::default()).count, 0);
+    }
+
+    #[test]
+    fn a_key_keeps_its_generation_and_bits_inside_the_passs_range() {
+        let most = GENERATIONS - 1;
+        let key = key(most, super::caster::KEY_BITS).unwrap();
+        assert_eq!(keys::pass_of(key), Some(keys::Pass::Shadows));
+        assert_eq!(parts(key), (most, super::caster::KEY_BITS));
     }
 }
