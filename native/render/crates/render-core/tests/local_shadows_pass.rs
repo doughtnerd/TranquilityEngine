@@ -41,6 +41,10 @@ const ALL: u8 = 1;
 const SETTLE: u16 = 2;
 /// The most frames a wait runs before it gives up.
 const PATIENCE: usize = 12;
+/// The arrays of the tier's sizes (a map size of 1,024): a spot map half of it (512), a point face a quarter (256).
+const SPOT_MAP: &str = names::SHADOW_SPOT[1];
+const POINT_MAP: &str = names::SHADOW_POINT[0];
+const POINT_SAVED: &str = names::SHADOW_POINT_SAVED[0];
 /// The point light's place, and the spot light's.
 const POINT_AT: [f32; 3] = [0.0, 3.0, 0.0];
 const SPOT_AT: [f32; 3] = [0.0, 10.0, 0.0];
@@ -281,6 +285,25 @@ impl Scene {
         row as u32
     }
 
+    /// Gives light row `row` a map size of its own, `1 << log2` before its kind's rule (`Light.shadow_size_log2`, 0 the
+    /// tier's; a spot map half of it, a point face a quarter, at least 256): its row.
+    fn sized(&mut self, row: u32, log2: u8) -> u32 {
+        self.light_write(row as usize, Light::shadow_size_log2.index(), log2);
+        row
+    }
+
+    /// [`Scene::point`] whose faces ask for size class `class` (256 × 2^class texels).
+    fn point_of(&mut self, at: [f32; 3], class: usize) -> u32 {
+        let row = self.point(at);
+        self.sized(row, 10 + class as u8)
+    }
+
+    /// [`Scene::spot`] whose map asks for size class `class`.
+    fn spot_of(&mut self, at: [f32; 3], class: usize) -> u32 {
+        let row = self.spot(at);
+        self.sized(row, 9 + class as u8)
+    }
+
     /// A directional light that casts cascaded shadows: its row.
     fn sun(&mut self) -> u32 {
         let row = self.light();
@@ -475,10 +498,11 @@ fn cleared(log: &render_null::DrawLog, target: &str) -> Vec<u32> {
 
 #[test]
 fn a_frame_whose_faces_exceed_the_graphs_room_clears_every_layer_it_does_not_draw() {
-    // a layer never drawn reads as lit (task C18): a spot, 44 point lights and a spot want more rows on their arrays'
-    // first frame than the graph's 256 passes hold (whole faces in row order, as many as fit: the last spot's map and
-    // the last point faces are left out); every layer the frame does not draw is cleared (a spot map to the far depth,
-    // a point face to the farthest distance), and the plan draws it on a later frame
+    // a layer never drawn reads as lit (task C18): a spot, 42 point lights (as many as one size class's array holds)
+    // and a spot want more rows on their arrays' first frame than the graph's 256 passes hold (whole faces in row
+    // order, as many as fit: the last spot's map and the last point faces are left out); every layer the frame does
+    // not draw is cleared (a spot map to the far depth, a point face to the farthest distance), and the plan draws it
+    // on a later frame
     let mut scene = Scene::with(|c| {
         c.lights = 64;
         c.passes = 400;
@@ -487,15 +511,15 @@ fn a_frame_whose_faces_exceed_the_graphs_room_clears_every_layer_it_does_not_dra
         c.ranges = 2048;
     });
     scene.spot(SPOT_AT);
-    for i in 0..44 {
+    for i in 0..42 {
         scene.point([i as f32 * 0.5, 3.0, 0.0]);
     }
     scene.spot([5.0, 10.0, 0.0]);
     let material = scene.opaque();
     scene.caster(material, [0.0, 0.0, 0.0], 2.0);
     let log = scene.end();
-    let points = scene.array(names::SHADOW_POINT).expect("the point array");
-    let spots = scene.array(names::SHADOW_SPOT).expect("the spot array");
+    let points = scene.array(POINT_MAP).expect("the point array");
+    let spots = scene.array(SPOT_MAP).expect("the spot array");
     let drawn = |label: &str| -> Vec<u32> {
         labelled(&log, label)
             .iter()
@@ -512,11 +536,11 @@ fn a_frame_whose_faces_exceed_the_graphs_room_clears_every_layer_it_does_not_dra
     };
     let (point_drawn, spot_drawn) = (drawn(POINT), drawn(SPOT));
     assert!(
-        point_drawn.len() + spot_drawn.len() < 266,
+        point_drawn.len() + spot_drawn.len() < 254,
         "the graph had no room for every face"
     );
     for (mut layers, done, count) in [
-        (cleared(&log, "point"), &point_drawn, 264u32),
+        (cleared(&log, "point"), &point_drawn, 252u32),
         (cleared(&log, "spot"), &spot_drawn, 2),
     ] {
         layers.extend(done);
@@ -538,7 +562,7 @@ fn a_frame_whose_faces_exceed_the_graphs_room_clears_every_layer_it_does_not_dra
         later.extend(labelled(&log, POINT).iter().map(|pass| point_layer(pass).1));
         later_spots.extend(labelled(&log, SPOT).iter().map(|pass| spot_layer(pass).1));
     }
-    for layer in 0..264 {
+    for layer in 0..252 {
         assert!(later.contains(&layer), "face {layer} drawn");
     }
     assert!(later_spots.contains(&1), "the last spot's map drawn");
@@ -562,7 +586,7 @@ fn a_spot_light_draws_its_map_into_one_layer_depth_only_cleared_and_timed() {
         (512, 512, 1, TextureFormat::Depth32Float),
         "half the tier's 1,024 (`localShadowMapSize`), a layer the frame's one spot light"
     );
-    assert_eq!(scene.array(names::SHADOW_SPOT), Some(texture));
+    assert_eq!(scene.array(SPOT_MAP), Some(texture));
     assert!(
         pass.color.is_empty(),
         "PCF turns colour writes off: depth only"
@@ -606,7 +630,7 @@ fn a_spot_light_draws_its_map_into_one_layer_depth_only_cleared_and_timed() {
     // kept: the next frame draws and copies nothing, and keeps the array
     let log = scene.frame();
     assert!(ours(&log).is_empty() && log.copies.is_empty());
-    assert_eq!(scene.array(names::SHADOW_SPOT), Some(texture));
+    assert_eq!(scene.array(SPOT_MAP), Some(texture));
     assert_eq!(scene.host.core.graph.culled_count(), 0);
 }
 
@@ -695,7 +719,7 @@ fn a_point_light_draws_its_six_faces_in_the_rows_order_into_their_layers() {
 
     let log = scene.frame();
     assert!(ours(&log).is_empty() && log.copies.is_empty(), "kept");
-    assert_eq!(scene.array(names::SHADOW_POINT), Some(texture));
+    assert_eq!(scene.array(POINT_MAP), Some(texture));
 }
 
 #[test]
@@ -792,14 +816,23 @@ fn a_face_drawn_before_its_casters_pipelines_are_ready_is_drawn_again_until_they
 
 #[test]
 fn a_mover_redraws_only_the_face_it_touches_and_moves_on_over_its_restored_layer() {
+    // the cache the same at every size class (task C20): the light's own size picks the arrays
+    for class in 0..names::POINT_CLASSES {
+        a_mover_redraws_only_its_face(class);
+    }
+}
+
+fn a_mover_redraws_only_its_face(class: usize) {
     let mut scene = Scene::new();
-    scene.point(POINT_AT);
+    // a light of another class beside it, far off, whose faces stay kept throughout
+    scene.point_of([0.0, 3.0, 60.0], (class + 1) % names::POINT_CLASSES);
+    scene.point_of(POINT_AT, class);
     let material = scene.opaque();
     scene.caster(material, [0.0, 0.0, 0.0], 2.0);
     // beside the light on +X: face 0 alone
     let mover = scene.caster(material, [6.0, 3.0, 0.0], 2.0);
     scene.settle();
-    let map = scene.array(names::SHADOW_POINT).unwrap();
+    let map = scene.array(names::SHADOW_POINT[class]).unwrap();
 
     // it starts moving: face 0's still casters drawn again without it (none), the face saved, the mover drawn over it
     scene.begin();
@@ -832,11 +865,16 @@ fn a_mover_redraws_only_the_face_it_touches_and_moves_on_over_its_restored_layer
         (map, 0, 0, 1)
     );
     let saved = save.destination;
-    assert_eq!(scene.array(names::SHADOW_POINT_SAVED), Some(saved));
+    assert_eq!(scene.array(names::SHADOW_POINT_SAVED[class]), Some(saved));
     let made = scene.device.inner.texture(saved).unwrap();
     assert_eq!(
         (made.width, made.depth_or_layers, made.format),
-        (256, 6, TextureFormat::Rgba16Float)
+        (names::class_size(class), 6, TextureFormat::Rgba16Float),
+        "class {class}"
+    );
+    assert_eq!(
+        scene.device.inner.texture(map).unwrap().width,
+        names::class_size(class)
     );
     let first_point = log.passes.iter().position(|p| p.label == POINT).unwrap();
     assert_eq!(
@@ -896,8 +934,14 @@ fn face_passes(log: &render_null::DrawLog, face: u32) -> Vec<(bool, u32)> {
 
 #[test]
 fn a_mover_is_in_its_face_from_the_frame_it_first_moves_until_it_stops_and_the_face_keeps_it() {
+    for class in 0..names::POINT_CLASSES {
+        a_mover_is_in_its_face_until_it_stops(class);
+    }
+}
+
+fn a_mover_is_in_its_face_until_it_stops(class: usize) {
     let mut scene = Scene::new();
-    scene.point(POINT_AT);
+    scene.point_of(POINT_AT, class);
     let material = scene.opaque();
     scene.caster(material, [0.0, 0.0, 0.0], 2.0);
     // beside the light on +X: face 0 alone, settled before it moves
@@ -922,6 +966,10 @@ fn a_mover_is_in_its_face_from_the_frame_it_first_moves_until_it_stops_and_the_f
             .map(|pass| pass.draws.len())
             .sum();
         assert_eq!(draws, 1, "frame N + {step}: one draw, of the mover");
+        let map = scene.array(names::SHADOW_POINT[class]);
+        assert!(labelled(&log, POINT)
+            .iter()
+            .all(|pass| Some(point_layer(pass).0) == map));
     }
 
     // it stops: once its settle frames are over the face is drawn whole with it, then kept
@@ -1111,7 +1159,7 @@ fn a_device_handed_over_unannounced_restores_no_face_from_its_new_saved_array_an
     scene.begin();
     scene.place(mover, cube_at([7.5, 3.0, 0.0], 2.0));
     let log = scene.end();
-    let saved = scene.array(names::SHADOW_POINT_SAVED).unwrap();
+    let saved = scene.array(POINT_SAVED).unwrap();
     assert!(
         log.copies.iter().all(|copy| copy.copy.source != saved),
         "no restore from the new saved array: {:?}",
@@ -1132,8 +1180,14 @@ fn a_device_handed_over_unannounced_restores_no_face_from_its_new_saved_array_an
 fn a_point_faces_mover_settles_after_the_settle_frames_never_doubled_as_babylons_local_maps() {
     // `localShadows.ts`: a caster is a mover of a local map while it moved within `SETTLE_FRAMES` map frames, a fixed
     // count; the cascades' rule doubles a settle time (a first move after first sight among them), the local maps' never
+    for class in 0..names::POINT_CLASSES {
+        a_point_faces_mover_settles(class);
+    }
+}
+
+fn a_point_faces_mover_settles(class: usize) {
     let mut scene = Scene::new();
-    scene.point(POINT_AT);
+    scene.point_of(POINT_AT, class);
     let material = scene.opaque();
     scene.caster(material, [0.0, 0.0, 0.0], 2.0);
     let mover = scene.caster(material, [6.0, 3.0, 0.0], 2.0);
@@ -1155,8 +1209,14 @@ fn a_point_faces_mover_settles_after_the_settle_frames_never_doubled_as_babylons
 
 #[test]
 fn a_spot_map_draws_its_mover_from_the_frame_it_first_moves_and_keeps_it_once_it_stops() {
+    for class in 0..names::SPOT_CLASSES {
+        a_spot_map_draws_its_mover(class);
+    }
+}
+
+fn a_spot_map_draws_its_mover(class: usize) {
     let mut scene = Scene::new();
-    scene.spot(SPOT_AT);
+    scene.spot_of(SPOT_AT, class);
     let material = scene.opaque();
     scene.caster(material, [0.0, 0.0, 0.0], 2.0);
     let mover = scene.caster(material, [3.0, 0.0, 0.0], 2.0);
@@ -1173,6 +1233,12 @@ fn a_spot_map_draws_its_mover_from_the_frame_it_first_moves_and_keeps_it_once_it
             vec![2],
             "frame N + {step}: both casters, the mover too"
         );
+        let texture = spot_layer(labelled(&log, SPOT)[0]).0;
+        assert_eq!(scene.array(names::SHADOW_SPOT[class]), Some(texture));
+        assert_eq!(
+            scene.device.inner.texture(texture).unwrap().width,
+            names::class_size(class)
+        );
     }
     // Babylon's spot map keeps no still casters apart and has no movers: its key (each caster in reach, with its
     // matrix's version) is the same the frame after the last move, so it is kept from then, the mover still settling
@@ -1182,6 +1248,407 @@ fn a_spot_map_draws_its_mover_from_the_frame_it_first_moves_and_keeps_it_once_it
             "frame {frame} after its last move: kept"
         );
     }
+}
+
+// --- Each light at its own size (task C20) ----------------------------------------------------------------------------
+
+/// The size class whose array `pass` drew into: one of the spot classes' arrays for a spot pass, of the point classes'
+/// for a point pass.
+fn class_of(scene: &Scene, pass: &PassRecord) -> usize {
+    let (texture, arrays): (TextureId, &[&str]) = if pass.label == SPOT {
+        (spot_layer(pass).0, &names::SHADOW_SPOT)
+    } else {
+        (point_layer(pass).0, &names::SHADOW_POINT)
+    };
+    arrays
+        .iter()
+        .position(|name| scene.array(name) == Some(texture))
+        .expect("one of its kind's arrays")
+}
+
+/// The render passes of `label` in `log` timed under the light whose place among the frame's shadowed lights is
+/// `place` (`pass_name::SHADOW_FIRST + place`), in frame `frame`.
+fn of_light<'a>(
+    log: &'a render_null::DrawLog,
+    label: &str,
+    frame: u32,
+    place: usize,
+) -> Vec<&'a PassRecord> {
+    labelled(log, label)
+        .into_iter()
+        .filter(|pass| pass.timestamp == Some(tag(frame, pass_name::SHADOW_FIRST + place as u32)))
+        .collect()
+}
+
+/// The error ring's reports of limited local lights (`passes/local_shadows.rs`, "Limits"): (`text_id`, light row), 1 a
+/// light drawn smaller than it asked, 2 a light left without a map.
+fn limited(host: &mut Host) -> Vec<(u32, u32)> {
+    errors(host)
+        .into_iter()
+        .filter(|error| error.code == Status::MemoryRefused as u16)
+        .map(|error| (error.text_id, error.arg))
+        .collect()
+}
+
+#[test]
+fn each_local_light_draws_at_its_own_size_into_its_classs_array_and_one_past_the_largest_is_said() {
+    let mut scene = Scene::with(|c| {
+        c.lights = 16;
+        c.cascades = 64;
+        c.passes = 96;
+    });
+    // (a spot light, the size class its own size asks for), in light row order: every class of both kinds, two lights
+    // in one class, and last a spot and a point light past their kind's largest class (4,096 and 2,048)
+    let lights = [
+        (true, 3),
+        (false, 0),
+        (true, 0),
+        (false, 2),
+        (true, 1),
+        (false, 0),
+        (true, 2),
+        (false, 1),
+        (true, 4),
+        (false, 3),
+    ];
+    let mut rows = vec![];
+    for (at, &(spot, class)) in lights.iter().enumerate() {
+        let x = at as f32 * 2.0 - 9.0;
+        rows.push(if spot {
+            scene.spot_of([x, 10.0, 0.0], class)
+        } else {
+            scene.point_of([x, 3.0, 0.0], class)
+        });
+    }
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+    let (log, _) = scene.settle();
+    // a light's passes by their timing name: its place among the frame's shadowed lights, its row order here
+    let mut taken = [[0u32; names::SPOT_CLASSES]; 2];
+    for (place, &(spot, asked)) in lights.iter().enumerate() {
+        let (label, kind, faces, most) = if spot {
+            (SPOT, 0, 1, names::SPOT_CLASSES)
+        } else {
+            (POINT, 1, 6, names::POINT_CLASSES)
+        };
+        let class = asked.min(most - 1);
+        let passes = of_light(&log, label, scene.drawn, place);
+        assert_eq!(passes.len(), faces, "light {place}: a pass a face");
+        for (face, pass) in passes.iter().enumerate() {
+            assert_eq!(class_of(&scene, pass), class, "light {place}: its class");
+            let (texture, layer, _) = if spot {
+                spot_layer(pass)
+            } else {
+                point_layer(pass)
+            };
+            assert_eq!(
+                layer,
+                taken[kind][class] + face as u32,
+                "light {place}: the next free layers of its class's array, in light row order"
+            );
+            let made = scene.device.inner.texture(texture).unwrap();
+            assert_eq!(
+                made.width,
+                names::class_size(class),
+                "light {place}: drawn at its own size"
+            );
+            if !spot {
+                // its depth buffer is its class's, at its size
+                let depth = scene
+                    .device
+                    .inner
+                    .texture(pass.depth_view.unwrap().texture)
+                    .unwrap();
+                assert_eq!(depth.width, names::class_size(class));
+            }
+        }
+        taken[kind][class] += faces as u32;
+    }
+    // each class's arrays hold its lights' layers and no more
+    for (kind, arrays) in [(0, &names::SHADOW_SPOT[..]), (1, &names::SHADOW_POINT[..])] {
+        for (class, name) in arrays.iter().enumerate() {
+            let texture = scene.array(name).expect(name);
+            let made = scene.device.inner.texture(texture).unwrap();
+            assert_eq!(
+                made.depth_or_layers, taken[kind][class],
+                "{name}'s layers"
+            );
+        }
+    }
+    // the two past the largest class are drawn at it, and said once each, by their rows
+    assert_eq!(limited(&mut scene.host), vec![(1, rows[8]), (1, rows[9])]);
+    let log = scene.frame();
+    assert!(ours(&log).is_empty(), "then kept");
+    scene.frame();
+    assert_eq!(
+        limited(&mut scene.host).len(),
+        2,
+        "said once, not a frame"
+    );
+}
+
+/// Whether every pass and copy of `log` that touches a local map touches `class`'s point arrays alone.
+fn point_class_alone(scene: &Scene, log: &render_null::DrawLog, class: usize) -> bool {
+    let map = scene.array(names::SHADOW_POINT[class]);
+    let saved = scene.array(names::SHADOW_POINT_SAVED[class]);
+    labelled(log, POINT)
+        .iter()
+        .all(|pass| Some(point_layer(pass).0) == map)
+        && labelled(log, SPOT).is_empty()
+        && log.copies.iter().all(|copy| {
+            let ends = [Some(copy.copy.source), Some(copy.copy.destination)];
+            ends.contains(&map) && ends.contains(&saved)
+        })
+}
+
+/// Ends the frame begun (`begun`) or runs a new one, then runs frames until one draws and copies nothing; returns the
+/// logs of the frames that did, the first first.
+fn until_kept(scene: &mut Scene, begun: bool) -> Vec<render_null::DrawLog> {
+    let mut logs = vec![];
+    let mut log = if begun { scene.end() } else { scene.frame() };
+    for _ in 0..PATIENCE {
+        if ours(&log).is_empty() && log.copies.is_empty() {
+            return logs;
+        }
+        logs.push(log);
+        log = scene.frame();
+    }
+    panic!("not kept in {PATIENCE} frames");
+}
+
+#[test]
+fn a_point_lights_cache_takes_the_same_steps_at_every_size_class_beside_lights_of_the_others() {
+    // the cache sequence (the harness's steps, task C20): kept; a mover starts (the face's still casters drawn,
+    // saved, the mover over them); it moves on (restored, the mover over); it stops (drawn whole, kept); a still caster
+    // goes (its face drawn whole); the light moves (every face drawn whole). The same at every class, and the lights of
+    // the other classes, far off over cubes of their own, are never touched
+    for class in 0..names::POINT_CLASSES {
+        let mut scene = Scene::new();
+        let material = scene.opaque();
+        for (k, other) in (0..names::POINT_CLASSES)
+            .filter(|&other| other != class)
+            .enumerate()
+        {
+            let x = 80.0 + 80.0 * k as f32;
+            scene.point_of([x, 3.0, 0.0], other);
+            scene.caster(material, [x, 0.0, 0.0], 2.0);
+        }
+        let light = scene.point_of(POINT_AT, class);
+        let still = scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+        let mover = scene.caster(material, [6.0, 3.0, 0.0], 2.0);
+        scene.settle();
+        let map = scene.array(names::SHADOW_POINT[class]).unwrap();
+        assert_eq!(
+            scene.device.inner.texture(map).unwrap().width,
+            names::class_size(class)
+        );
+
+        // a mover starts: face 0's still pass, its save, the mover over it
+        scene.begin();
+        scene.place(mover, cube_at([6.5, 3.0, 0.0], 2.0));
+        let log = scene.end();
+        assert_eq!(face_passes(&log, 0), vec![(false, 0), (true, 1)], "class {class}");
+        assert_eq!(log.copies.len(), 1, "class {class}: face 0 saved");
+        assert_eq!(log.copies[0].copy.source, map);
+        assert!(point_class_alone(&scene, &log, class), "class {class}");
+
+        // it moves on: face 0 restored, the mover over it
+        scene.begin();
+        scene.place(mover, cube_at([7.0, 3.0, 0.0], 2.0));
+        let log = scene.end();
+        assert_eq!(face_passes(&log, 0), vec![(true, 1)], "class {class}");
+        assert_eq!(log.copies.len(), 1, "class {class}: face 0 restored");
+        assert_eq!(log.copies[0].copy.destination, map);
+        assert!(point_class_alone(&scene, &log, class), "class {class}");
+
+        // it stops: drawn whole with it once settled, then kept
+        let logs = until_kept(&mut scene, false);
+        assert_eq!(
+            logs.last().map(|log| face_passes(log, 0)),
+            Some(vec![(false, 1)]),
+            "class {class}"
+        );
+        assert!(logs.iter().all(|log| point_class_alone(&scene, log, class)));
+
+        // a still caster goes: its face (-Y, 2) drawn whole without it, then kept
+        scene.begin();
+        scene.casts(still, false);
+        let logs = until_kept(&mut scene, true);
+        let faces: Vec<u32> = logs
+            .iter()
+            .flat_map(|log| labelled(log, POINT).into_iter().map(|p| point_layer(p).1))
+            .collect();
+        assert!(
+            !faces.is_empty() && faces.iter().all(|&face| face == 2),
+            "class {class}: face 2 alone: {faces:?}"
+        );
+        assert_eq!(face_passes(logs.last().unwrap(), 2), vec![(false, 0)]);
+        assert!(logs.iter().all(|log| point_class_alone(&scene, log, class)));
+
+        // the light moves: every face drawn whole on a clear, into the same array, then kept
+        scene.begin();
+        scene.light_write(
+            light as usize,
+            Light::position_range.index(),
+            [0.0f32, 3.5, 0.0, 20.0],
+        );
+        let logs = until_kept(&mut scene, true);
+        let mut faces: Vec<u32> = labelled(&logs[0], POINT)
+            .iter()
+            .filter(|pass| pass.color_load == vec![ColorLoad::Clear([1.0; 4])])
+            .map(|pass| point_layer(pass).1)
+            .collect();
+        faces.dedup();
+        assert_eq!(faces, vec![0, 1, 2, 3, 4, 5], "class {class}");
+        assert_eq!(scene.array(names::SHADOW_POINT[class]), Some(map));
+        assert!(logs.iter().all(|log| point_class_alone(&scene, log, class)));
+    }
+}
+
+#[test]
+fn a_spot_lights_map_takes_the_same_steps_at_every_size_class_beside_lights_of_the_others() {
+    // a spot map keeps no still casters apart: drawn whole each frame a mover moves, kept once it stops, drawn whole
+    // when a still caster goes and when the light moves; the same at every class, the other classes' lights untouched
+    for class in 0..names::SPOT_CLASSES {
+        let mut scene = Scene::new();
+        let material = scene.opaque();
+        for (k, other) in (0..names::SPOT_CLASSES)
+            .filter(|&other| other != class)
+            .enumerate()
+        {
+            let x = 80.0 + 80.0 * k as f32;
+            scene.spot_of([x, 10.0, 0.0], other);
+            scene.caster(material, [x, 0.0, 0.0], 2.0);
+        }
+        let light = scene.spot_of(SPOT_AT, class);
+        let still = scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+        let mover = scene.caster(material, [3.0, 0.0, 0.0], 2.0);
+        scene.settle();
+        let map = scene.array(names::SHADOW_SPOT[class]).unwrap();
+        assert_eq!(
+            scene.device.inner.texture(map).unwrap().width,
+            names::class_size(class)
+        );
+        let alone = |log: &render_null::DrawLog| {
+            log.copies.is_empty()
+                && labelled(log, POINT).is_empty()
+                && labelled(log, SPOT)
+                    .iter()
+                    .all(|pass| spot_layer(pass) == (map, 0, 1))
+        };
+        for x in [3.5f32, 4.0] {
+            scene.begin();
+            scene.place(mover, cube_at([x, 0.0, 0.0], 2.0));
+            let log = scene.end();
+            let drawn: Vec<u32> = labelled(&log, SPOT).iter().map(|p| instances(p)).collect();
+            assert_eq!(drawn, vec![2], "class {class}: whole, the mover in it");
+            assert!(alone(&log), "class {class}");
+        }
+        let logs = until_kept(&mut scene, false);
+        assert!(logs.iter().all(|log| alone(log)), "class {class}");
+
+        scene.begin();
+        scene.casts(still, false);
+        let logs = until_kept(&mut scene, true);
+        assert_eq!(
+            logs.last()
+                .map(|log| labelled(log, SPOT).iter().map(|p| instances(p)).collect::<Vec<_>>()),
+            Some(vec![1]),
+            "class {class}: drawn whole without the still caster"
+        );
+        assert!(logs.iter().all(|log| alone(log)), "class {class}");
+
+        scene.begin();
+        scene.light_write(
+            light as usize,
+            Light::position_range.index(),
+            [0.0f32, 11.0, 0.0, 30.0],
+        );
+        let logs = until_kept(&mut scene, true);
+        assert_eq!(labelled(&logs[0], SPOT).len(), 1, "class {class}: drawn again");
+        assert_eq!(
+            labelled(&logs[0], SPOT)[0].depth_load,
+            Some(DepthLoad::Clear(1.0))
+        );
+        assert!(logs.iter().all(|log| alone(log)), "class {class}");
+    }
+}
+
+/// 43 point lights over a floor that all ask for size class `class`: one more than a class's array holds.
+fn one_past_a_class(class: usize) -> (Scene, Vec<u32>) {
+    let mut scene = Scene::with(|c| {
+        c.lights = 64;
+        c.cascades = 320;
+        c.passes = 400;
+        c.instances = 2048;
+        c.ranges = 2048;
+    });
+    let rows = (0..43)
+        .map(|light| scene.point_of([light as f32 * 0.5 - 11.0, 3.0, 0.0], class))
+        .collect();
+    let material = scene.opaque();
+    scene.caster(material, [0.0, -1.0, 0.0], 60.0);
+    (scene, rows)
+}
+
+#[test]
+fn a_light_past_its_full_class_takes_the_next_smaller_and_is_said_once() {
+    // 42 point lights fill class 1 (512): the 43rd is drawn in class 0 (256), its six layers that array's first
+    let (mut scene, rows) = one_past_a_class(1);
+    let mut log = scene.end();
+    let mut seen = vec![];
+    for _ in 0..PATIENCE * 2 {
+        let frame = scene.number;
+        for pass in of_light(&log, POINT, frame, 42) {
+            assert_eq!(class_of(&scene, pass), 0);
+            seen.push(point_layer(pass).1);
+        }
+        for place in 0..42 {
+            for pass in of_light(&log, POINT, frame, place) {
+                assert_eq!(class_of(&scene, pass), 1, "light {place}");
+            }
+        }
+        if ours(&log).is_empty() {
+            break;
+        }
+        log = scene.frame();
+    }
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen, vec![0, 1, 2, 3, 4, 5], "the 43rd light's faces");
+    let small = scene.array(names::SHADOW_POINT[0]).unwrap();
+    assert_eq!(scene.device.inner.texture(small).unwrap().depth_or_layers, 6);
+    let full = scene.array(names::SHADOW_POINT[1]).unwrap();
+    assert_eq!(
+        scene.device.inner.texture(full).unwrap().depth_or_layers,
+        names::LOCAL_LAYERS - names::LOCAL_LAYERS % 6
+    );
+    assert_eq!(limited(&mut scene.host), vec![(1, rows[42])]);
+}
+
+#[test]
+fn a_light_no_class_has_room_for_gets_no_map_is_never_kept_and_is_said_once() {
+    // 42 point lights fill class 0, the smallest: the 43rd has no class with room
+    let (mut scene, rows) = one_past_a_class(0);
+    let mut log = scene.end();
+    for frame in 0..PATIENCE * 2 {
+        assert!(
+            of_light(&log, POINT, scene.number, 42).is_empty(),
+            "frame {frame}: the 43rd light draws nothing"
+        );
+        // its six view rows (after the 42 lights' 252) are never kept as drawn
+        for row in 252..258 {
+            let (light, _, flags) = scene.view_row(row);
+            assert_eq!(light, rows[42]);
+            assert_eq!(flags & cascade_flags::CACHED, 0, "frame {frame}");
+        }
+        log = scene.frame();
+    }
+    assert!(
+        faces_drawn(&log).is_empty(),
+        "the others drawn and kept meanwhile"
+    );
+    assert_eq!(limited(&mut scene.host), vec![(2, rows[42])]);
 }
 
 #[test]
@@ -1217,11 +1684,7 @@ fn a_light_that_leaves_frees_its_layers_and_the_last_its_arrays() {
     let log = scene.end();
     assert!(ours(&log).is_empty() && log.copies.is_empty());
     scene.frame();
-    for name in [
-        names::SHADOW_SPOT,
-        names::SHADOW_POINT,
-        names::SHADOW_POINT_SAVED,
-    ] {
+    for name in [SPOT_MAP, POINT_MAP, POINT_SAVED] {
         assert!(scene.array(name).is_none(), "{name}");
     }
     assert!(scene
@@ -1241,8 +1704,8 @@ fn a_tier_change_remakes_the_arrays_at_the_new_sizes_and_draws_every_map() {
     scene.caster(material, [0.0, 0.0, 0.0], 2.0);
     scene.settle();
     let (spot, point) = (
-        scene.array(names::SHADOW_SPOT).unwrap(),
-        scene.array(names::SHADOW_POINT).unwrap(),
+        scene.array(SPOT_MAP).unwrap(),
+        scene.array(POINT_MAP).unwrap(),
     );
     scene.map_log2 = 12;
     let log = scene.frame();
@@ -1287,7 +1750,7 @@ fn a_new_device_draws_every_face_again_and_restores_nothing_it_never_held() {
     scene.begin();
     scene.place(mover, cube_at([7.5, 3.0, 0.0], 2.0));
     let log = scene.end();
-    let map = scene.array(names::SHADOW_POINT).unwrap();
+    let map = scene.array(POINT_MAP).unwrap();
     assert!(
         log.copies.iter().all(|c| c.copy.source == map),
         "no restore from a cache layer the new device never had"
@@ -1546,10 +2009,9 @@ fn a_face_whose_list_finds_the_tables_full_is_never_kept_empty_and_the_core_says
 
 // --- More rows than the graph's passes -------------------------------------------------------------------------------
 
-/// Point lights in a row 4 m apart over a casting floor, every face a row on the first frames: 12 × 6 = 72 faces, more
-/// than the graph's 64 passes less the scene's.
-/// More point lights than the graph has passes for in one frame (`graph::MAX_PASSES`, 256): 264 faces.
-const MANY_POINTS: usize = 44;
+/// More point lights than the graph has passes for in one frame (`graph::MAX_PASSES`, 256, less the cascade pass's and
+/// the scene's): 252 faces, as many as one size class's array holds (`names::LOCAL_LAYERS`).
+const MANY_POINTS: usize = 42;
 
 fn many_points() -> Scene {
     let mut scene = Scene::with(|c| {
