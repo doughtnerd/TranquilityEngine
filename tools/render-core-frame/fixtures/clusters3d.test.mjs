@@ -26,10 +26,10 @@ test("clusters3d: the strip's far end and the far instance are in the frame at s
   assert.deepEqual(layoutProblems(), []);
 });
 
-test("clusters3d: the project loads as the export reads it; only a camera, lights, an environment, lit opaque meshes and the empty LOD group", async () => {
+test("clusters3d: the project loads as the export reads it; only a camera, lights, an environment, lit opaque meshes, no LOD group", async () => {
   const { scene, project, Assets } = await loadFixture(FIXTURE_DIR);
   const components = scene.nodes.flatMap((n) => n.components.map((c) => ({ node: n.name, ...c })));
-  const allowed = ["engine.Transform", "engine.Camera", "engine.PostProcessing", "engine.Light", "engine.Environment", "engine.MeshRenderer", "engine.LODGroup"];
+  const allowed = ["engine.Transform", "engine.Camera", "engine.PostProcessing", "engine.Light", "engine.Environment", "engine.MeshRenderer"];
   assert.deepEqual(components.filter((c) => !allowed.includes(c.type)).map((c) => `${c.node}: ${c.type}`), []);
   const lights = components.filter((c) => c.type === "engine.Light").map((c) => c.data);
   assert.deepEqual(lights.map((l) => [l.type, !!l.castShadows]), [["directional", true], ["ambient", false]]);
@@ -64,13 +64,10 @@ test("clusters3d: the export's cluster build of the ridge, and the cut each stat
 // with compute and `indirect-first-instance` (`clustersUnsupported`), the culling's shaders compiling, a pool with room.
 test("clusters3d: every condition for Babylon's cluster path that Node can check", async () => {
   const { scene, project, src, Assets } = await loadFixture(FIXTURE_DIR);
-  // 1. `this.perView`: the visibility service runs, and it starts only for a scene with an engine.LODGroup
-  //    (render/visibility/service.ts, its `neededBy`; core/worldServices.ts `servicesNeededBy` reads the scene's
-  //    component types, which SceneManager.ts `sceneComponentTypes` takes from `resolvedComponents`).
+  // 1. No LOD group anywhere: a cluster mesh needs none, its drawer starts the visibility service `this.perView` reads
+  //    (render/visibility/service.ts `requireVisibilityService`, called from render/babylon/meshes.ts).
   const { resolvedComponents } = await src("engine/scene/resolvedScene.ts");
-  assert.ok(resolvedComponents("scenes/main.scene.json").some((c) => c.type === "engine.LODGroup"), "no engine.LODGroup: the visibility service won't start and the ridges draw classic");
-  const lodNodes = scene.nodes.filter((n) => n.components.some((c) => c.type === "engine.LODGroup"));
-  assert.deepEqual(lodNodes.map((n) => [n.name, n.components.map((c) => c.type)]), [["visibility", ["engine.Transform", "engine.LODGroup"]]], "the LODGroup governs no mesh");
+  assert.deepEqual(resolvedComponents("scenes/main.scene.json").filter((c) => c.type === "engine.LODGroup"), []);
   // 2. `Graphics.clusters` (the switch `ready` reads) is on by default and nothing in the project turns it off.
   const { Graphics } = await src("engine/render/Graphics.ts");
   assert.equal(Graphics.clusters, true);
