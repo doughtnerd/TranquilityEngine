@@ -40,6 +40,12 @@ basic3d).
 | `floor` | a 60 × 100 m plane that receives and casts nothing |
 | `ridge-near` | the cluster mesh from 4 m behind the camera to 40 m out, on the screen's right (x 1.4): level 0 near, level 1 beyond about 30 m, level-0 clusters from several pages; its first metres lie below the frame's bottom edge, so part of its cut is culled |
 | `ridge-far` | a second instance of the same mesh, turned round, from 28 m to 76 m out on the left (x −6): levels 1 and 2 only |
+| `visibility` | an empty `LODGroup` (no mesh under it, so it chooses nothing), there only so the visibility service runs |
+
+Babylon draws a renderer through clusters only in a World running the visibility service
+(`src/engine/render/babylon/meshes.ts` `syncCluster`: `this.perView`, set from `visibilityService(world)`), and that
+service starts only for a scene with an `engine.LODGroup` component (`src/engine/render/visibility/service.ts`, its
+`neededBy`). A cluster mesh doesn't ask for it, so without the `visibility` node both ridges draw their classic mesh.
 
 At both stations (`scene`, `yaw15`), every page resident, the cut is (`node tools/render-core-frame/fixtures/clusters3d.mjs --cut` prints it): `ridge-near` 116 or 118 clusters of level 0 from 8 pages and 10 of level 1, 16 to 18 culled; `ridge-far` 47 of level 1 and 9 of level 2.
 
@@ -48,7 +54,10 @@ At both stations (`scene`, `yaw15`), every page resident, the cut is (`node tool
 `clusters3d.test.mjs`: the files are the script's and the folder is under a megabyte; the strip's far end and middle
 and `ridge-far` are in the frame at `scene` and `yaw15` and `ridge-near`'s start is out of it; the project loads as
 `npm run export` reads it (`readProject`, `resolveScene`) with nothing but the camera, the sun and the ambient light,
-the environment and lit opaque meshes; the ridge built as the export builds it has at least 3 levels and 4 level-0
+the environment, lit opaque meshes and the empty `LODGroup`; every condition for Babylon's cluster path that Node can
+check (the scene's component types start the visibility service, `Graphics.clusters` is on, the harness's tiers read a
+positive `clusterPixelError` and `clusterMemory`, the ridges receive decals with lit opaque materials and no lightmap,
+and the export's bake makes a `.mycoclusters` whose baked model carries `lods.clusters`); the ridge built as the export builds it has at least 3 levels and 4 level-0
 pages; and the cut each station draws, by the cluster pass's rule (`render/clusters/kernels/clusters.ts` 41-73: a
 cluster whose own error projects under the threshold, or a level-0 one, while its group's does not; the error in
 pixels as `kernels/shared.ts` `errorPixels`, `error × s × (height × sy / 2) / max(distance − radius × s, near)`, the
@@ -56,6 +65,9 @@ threshold `(1 / lodBias) × clusterPixelError`, `clusterDraws.ts` 701-702), hold
 
 ## Not verified without a GPU
 
+That Babylon takes the cluster path at all: WebGPU with compute and `indirect-first-instance`
+(`clusterDraws.ts` `clustersUnsupported`), the culling's shaders compiling, and room in the pool; `Graphics.frameStats`
+then reads `clusterInstances` 2 and `clusterTriangles` above 0.
 The cut assumes every page resident: the renderer streams pages by need (`render/clusters/streaming.ts`), so the
 first frames draw coarser clusters until the wanted pages land, and the harness must warm until streaming is idle. The
 shadow views choose their own cut (an error of one shadow texel, `clusterShadows.ts`), which the test does not compute.
