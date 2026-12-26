@@ -1030,6 +1030,18 @@ their own entries above.
 - **For CM3 (in its plan):** the core draws three times Babylon's triangles on Night City (F12); each local light's
   map at its own size (C20); skinned casters; T1.
 - **For CM7:** the timing station's control on a large scene.
+
+**CM2 is on local `master`** (`5186e57a2`, a fast-forward; nothing pushed).
+
+### CM3 (every object kind), started 2026-12-26
+
+- **The baseline is CM2's exit** (the same commit): regular browser project 321 pass, 1 flaky
+  (`render-core-device.spec.ts:124`), 2 skipped; slow 50 pass, 6 fail (`lighting.spec.ts:59`,
+  `navsample.spec.ts:60`, `techdemo-sample.spec.ts:146`, `ui-css.spec.ts:717`, a render bench case,
+  `audio-mix-listening.spec.ts:156` under load), 6 not run; `npm test` 20,235 pass, one sampled allocation test
+  failing a run; cargo workspace 1,040; smoke 9 of 9.
+- **Running:** the independent review of the CM3 plan (Opus, read-only); T1 (Sonnet: one rule for the sampled
+  zero-allocation tests). Wave 0's seams start when the review's findings are answered.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
