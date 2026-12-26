@@ -1,9 +1,11 @@
 // The core frame in a worker, the page's surface (tasks W1, W4′, W9′, W5′): its lifecycle, its frames, its pacing, its
 // resizes, a device lost in the worker and a worker that dies or hangs, with a fake `Worker` (Node has no dedicated
-// worker that takes an `OffscreenCanvas`) that runs the worker's own logic (`WorkerCore`) in this process over the core's null-device build, answering asynchronously as a worker does. Time
-// is the fakes': the page's clock (`PageClock`: its time, animation frames, visibility and pixel ratio) and, where a test
-// paces the worker, the worker's (`WorkerClock`); never wall time. The page half is the engine's: the registered row
-// writers (`frame/parts.ts`) into a page core of the module's browser build, which has no device.
+// worker that takes an `OffscreenCanvas`) that runs the worker's own logic (`WorkerCore`) in this process over the
+// core's null-device build, answering asynchronously as a worker does. Time is the fakes': the page's clock
+// (`PageClock`: its time, animation frames, visibility and pixel ratio) and, where a test paces the worker, the worker's
+// (`WorkerClock`); never wall time (the device owner's retry delays run on Vitest's fake timers). The page half is the
+// engine's: the registered row writers (`frame/parts.ts`) into a page core of the module's browser build, which has no
+// device.
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
