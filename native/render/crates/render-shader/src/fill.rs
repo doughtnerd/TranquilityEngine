@@ -331,6 +331,17 @@ pub fn check_contributions(contributions: &[Contribution<'_>]) -> Result<(), Fil
 /// `composed` with `contributions` placed (the module notes). `contributions` must have passed
 /// [`check_contributions`].
 pub(crate) fn fill(composed: &Composed, contributions: &[Contribution<'_>]) -> Lines {
+    fill_guarded(composed, contributions, &[])
+}
+
+/// [`fill`], each contribution's call under its guard: `guards[i]`, a WGSL condition, wraps contribution `i`'s call
+/// as `if (<condition>) { <call> }` (the frame's shading models, `crate::frame`: code for one model in a variant
+/// that shades several). No guard for a contribution past the list's end; a definitions slot has no call to guard.
+pub(crate) fn fill_guarded(
+    composed: &Composed,
+    contributions: &[Contribution<'_>],
+    guards: &[Option<&str>],
+) -> Lines {
     let mut lines = Lines::new(composed.modules().to_vec(), composed.text().len() + 256);
     // The contributions in placing order: layer, then given order (a stable sort of indices).
     let mut order: Vec<usize> = (0..contributions.len()).collect();
@@ -368,6 +379,10 @@ pub(crate) fn fill(composed: &Composed, contributions: &[Contribution<'_>]) -> L
             let source = lines.module(c.source);
             call.clear();
             call.push_str(indent);
+            let guard = guards.get(i).copied().flatten();
+            if let Some(condition) = guard {
+                let _ = write!(call, "if ({condition}) {{ ");
+            }
             let mut args = String::new();
             for (n, ctx) in rule.contexts.iter().enumerate() {
                 if n > 0 {
@@ -389,6 +404,9 @@ pub(crate) fn fill(composed: &Composed, contributions: &[Contribution<'_>]) -> L
                         function_name(c)
                     );
                 }
+            }
+            if guard.is_some() {
+                call.push_str(" }");
             }
             lines.emit(source, c.line, &call);
         }
