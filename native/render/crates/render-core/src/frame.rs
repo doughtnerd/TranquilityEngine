@@ -4,7 +4,8 @@
 //!
 //! **The fixed order**, for `reserve` in [`frame_begin`] and for `run` in [`plan`] (`architecture.md` section 3.1):
 //! [`scene`], [`cull`] (bounds, then the cull), [`lod`], [`occlusion`], [`batch`] (lists, then streams), [`lights`],
-//! [`casters`], [`skin`], [`gpu`], [`pipeline`], [`passes`]. **LOD runs before occlusion** (layout revision 7): the
+//! [`casters`], [`skin`], [`gpu`], [`pipeline`], [`passes`], then [`graph`]'s reserve (the core frame's graph runs in
+//! [`execute_frame`], not in `plan`). **LOD runs before occlusion** (layout revision 7): the
 //! TypeScript selects levels and then occludes over them (`render/visibility/service.ts`), so occlusion never uses a
 //! level the core's LOD replaced. A stage that is off, or a stub (skin, gpu, pipeline), publishes the default of its
 //! `Out`, so the stages after it run as they did without it.
@@ -42,7 +43,9 @@ use render_device::Device;
 
 use crate::plan_flags;
 use crate::scene::handles;
-use crate::{batch, casters, cull, gpu, lights, lod, occlusion, passes, pipeline, results, scene};
+use crate::{
+    batch, casters, cull, gpu, graph, lights, lod, occlusion, passes, pipeline, results, scene,
+};
 use crate::{frame_flags, skin, Capacities, Core, FrameSettings, PlanSummary, Status};
 use render_abi::tables::{light_flags, lod_group_flags, tier_flags, view_flags};
 use render_abi::{drawable_flags, Drawable, Light, LodGroup, View, ViewParams, WireRecord};
@@ -352,6 +355,7 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
         gpu,
         pipeline,
         passes,
+        graph,
         frame,
         ..
     } = core;
@@ -443,6 +447,10 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
     }
     if status.is_ok() {
         status = passes::reserve(passes, capacities);
+    }
+    if status.is_ok() {
+        // the core frame's graph (C6): reserved by every frame, drawn only by `execute_frame`
+        status = graph::reserve(graph, capacities);
     }
     if status.is_ok() {
         // R42: only now is a row touched, and only if `frame_open` did not open the window since the last plan (R55)
@@ -787,6 +795,40 @@ pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
     // the context yet; a frame the host draws through the seams or the group call has no call here until the pass that
     // first uses the context moves onto it (C17).
     core.gpu.context.collect(device, gpu::KEEP_FRAMES);
+    match device.frame_end() {
+        Err(_) if status.is_ok() => Status::Device,
+        _ => status,
+    }
+}
+
+/// `execute_frame` (class A2; ADR 0834, seam T14): the core frame, drawn by the core alone. Moves the device's
+/// asynchronous work along, runs the core frame's passes ([`passes::execute_core_frame`]: the graph, then geometry,
+/// colour, tone map and present, finishing on present surface `surface`, 0 for none), lets the GPU context collect
+/// what it pooled and nothing used, and ends the device's frame, which presents what the present pass acquired.
+/// Returns the passes' status, or [`Status::Device`] when they succeeded and ending the frame did not.
+///
+/// The frame's `plan` has run. Not called by the hybrid frame, whose [`execute`], [`execute_seam`] and
+/// [`execute_group`] it leaves as they are; `render-wasm`'s `exports/graph.rs` calls it once C6 fills that file.
+pub fn execute_frame<D: Device>(core: &mut Core, device: &mut D, surface: u32) -> Status {
+    device.poll();
+    let Core {
+        passes,
+        graph,
+        pipeline,
+        gpu,
+        frame,
+        ..
+    } = core;
+    let status = passes::execute_core_frame(
+        passes,
+        graph,
+        pipeline,
+        &mut gpu.context,
+        frame,
+        device,
+        surface,
+    );
+    gpu.context.collect(device, gpu::KEEP_FRAMES);
     match device.frame_end() {
         Err(_) if status.is_ok() => Status::Device,
         _ => status,

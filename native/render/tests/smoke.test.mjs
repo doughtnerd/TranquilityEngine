@@ -84,9 +84,17 @@ const PLAIN_EXPORTS = [
   "batch_writes",
   "batch_written",
   "skin_palette_ptr",
+  // the core frame (ADR 0834; seam T11 of docs/plans/2026-12-core-frame.md), and the null build's attach (seam T15)
+  "execute_frame",
+  "present_surface_configure",
+  "present_surface_release",
+  "warm_request",
+  "warm_progress",
+  "draw_log",
+  "device_attach_null",
 ];
 /** The exports that take a browser object, through the glue; and `source_hash`. */
-const GLUE_EXPORTS = ["device_attach_web", "texture_import", "seam_texture_import", "source_hash"];
+const GLUE_EXPORTS = ["device_attach_web", "texture_import", "seam_texture_import", "present_surface_attach", "source_hash"];
 
 /** `plan_flags::MEMORY_REFUSED` and `frame_flags::FULL_RESYNC`. */
 const PLAN_MEMORY_REFUSED = PLAN_FLAGS.MEMORY_REFUSED;
@@ -174,6 +182,11 @@ test("before core_init: the version and the static blocks answer, and nothing el
     assert.equal(wasm[name](1, 0), Status.NotInitialised, name);
   }
   for (const name of ["seam_masks_ptr", "batch_writes", "batch_written", "skin_palette_ptr"]) assert.equal(wasm[name](0, 0), 0, name);
+  // the core frame's (seam T11) and the null build's attach (T15): the same
+  for (const name of ["execute_frame", "present_surface_configure", "present_surface_release", "warm_request", "warm_progress", "device_attach_null"]) {
+    assert.equal(wasm[name](0, 0, 0), Status.NotInitialised, name);
+  }
+  assert.equal(wasm.draw_log(0, 0), 0, "draw_log");
 });
 
 test("core_init refuses a configuration that is not its record, and makes no core", () => {

@@ -1,0 +1,158 @@
+//! The core frame's seams (ADR 0834; seams T14 and T16 of `docs/plans/2026-12-core-frame.md`), through the interface
+//! `render-wasm` uses: `frame::execute_frame` drives the graph and the core frame's passes in frame order, and the
+//! dispatching pipeline source routes each key to its pass by range. Nothing here depends on what a pass draws: every
+//! assertion holds for the stubs and for the filled passes, but those naming "until" a task, which that task changes.
+
+use std::cell::Cell;
+
+use render_core::gpu::{self, GpuState};
+use render_core::passes::{self, PassesState, CORE_FRAME};
+use render_core::pipeline::keys::{self, Pass, LOCAL_BITS};
+use render_core::pipeline::{self, KeyState, PipelineSource, PipelineState, NO_SLOT};
+use render_core::{frame, Capacities, Core, FrameContext, FrameSettings, Status};
+use render_null::NullDevice;
+
+thread_local! {
+    static NOW: Cell<u64> = const { Cell::new(0) };
+}
+
+/// A clock 16 ms a read.
+fn clock() -> u64 {
+    NOW.with(|now| {
+        now.set(now.get() + 16_000);
+        now.get()
+    })
+}
+
+fn begin_and_plan(core: &mut Core, frame_number: u32) {
+    let settings = FrameSettings {
+        frame: frame_number,
+        ..FrameSettings::default()
+    };
+    assert_eq!(
+        frame::frame_begin(core, &Capacities::default(), &settings),
+        Status::Ok
+    );
+    frame::plan(core);
+}
+
+#[test]
+fn the_core_frame_runs_geometry_then_colour_then_tone_map_then_present() {
+    assert_eq!(
+        CORE_FRAME,
+        [Pass::Gbuffer, Pass::Colour, Pass::Tonemap, Pass::Present]
+    );
+}
+
+#[test]
+fn execute_frame_polls_and_ends_the_devices_frame_and_until_the_passes_are_filled_draws_nothing() {
+    let mut core = Core::new(&[], clock).unwrap();
+    let mut device = NullDevice::new();
+    for frame_number in 1..=2 {
+        begin_and_plan(&mut core, frame_number);
+        assert_eq!(frame::execute_frame(&mut core, &mut device, 0), Status::Ok);
+        assert_eq!(device.log().frames, frame_number);
+        assert_eq!(device.log().polls, frame_number);
+    }
+    // until C7b, F5, D11a′ and D23 fill their files
+    assert!(device.log().passes.is_empty());
+    assert!(device.log().made.is_empty());
+    assert!(device.log().presents.is_empty());
+}
+
+#[test]
+fn the_hybrid_frames_execute_is_untouched_by_the_core_frames_passes() {
+    // Two cores, one frame each through `execute`: one that has also run a core frame before, one that never has.
+    // The cascade path draws the same (nothing, with no cascade rows) and makes the same objects.
+    let mut plain = Core::new(&[], clock).unwrap();
+    let mut mixed = Core::new(&[], clock).unwrap();
+    let (mut plain_device, mut mixed_device) = (NullDevice::new(), NullDevice::new());
+    begin_and_plan(&mut mixed, 1);
+    assert_eq!(
+        frame::execute_frame(&mut mixed, &mut mixed_device, 0),
+        Status::Ok
+    );
+    mixed_device.take_log();
+    begin_and_plan(&mut plain, 2);
+    begin_and_plan(&mut mixed, 2);
+    assert_eq!(
+        frame::execute(&mut plain, &mut plain_device),
+        frame::execute(&mut mixed, &mut mixed_device)
+    );
+    let (plain_log, mixed_log) = (plain_device.log(), mixed_device.log());
+    assert_eq!(plain_log.passes, mixed_log.passes);
+    assert_eq!(plain_log.made.len(), mixed_log.made.len());
+    assert_eq!(plain_log.frames, mixed_log.frames);
+}
+
+#[test]
+fn each_key_is_routed_to_the_pass_whose_range_holds_it() {
+    let state = PassesState::default();
+    let source = passes::core_pipelines(&state);
+    for pass in CORE_FRAME {
+        let key = keys::key(pass, 7).unwrap();
+        assert_eq!(source.label(key).pass, pass.name(), "{pass:?}");
+        // until each pass's task: no such pipeline
+        let mut text = String::new();
+        assert!(!source.module_text(key, &mut text), "{pass:?}");
+        assert!(text.is_empty());
+    }
+    // the cascades keep their own pipelines; a key of no pass is routed nowhere
+    let cascade_key = keys::key(Pass::Cascades, 7).unwrap();
+    assert_eq!(source.label(cascade_key).pass, "cascades");
+    assert!(!source.module_text(cascade_key, &mut String::new()));
+    let unrouted = u32::from(keys::FIRST_FREE_ID) << LOCAL_BITS;
+    assert_eq!(source.label(unrouted).pass, "frame");
+    assert!(!source.module_text(unrouted, &mut String::new()));
+}
+
+#[test]
+fn module_keys_of_two_passes_never_meet() {
+    let state = PassesState::default();
+    let source = passes::core_pipelines(&state);
+    let mut seen: Vec<u64> = CORE_FRAME
+        .iter()
+        .map(|&pass| source.module_key(keys::key(pass, 7).unwrap()))
+        .collect();
+    seen.push(source.module_key(keys::key(Pass::Cascades, 7).unwrap()));
+    for (at, key) in seen.iter().enumerate() {
+        assert!(seen[..at].iter().all(|other| other != key), "{key:#x}");
+        assert_eq!(key & 0xff_ffff, 7, "the pass's own module key is kept");
+    }
+}
+
+#[test]
+fn the_manager_fails_a_key_whose_pass_has_no_such_pipeline() {
+    let mut gpu = GpuState::default();
+    let mut pipelines = PipelineState::default();
+    let mut frame = FrameContext::new(clock);
+    let capacities = Capacities::default();
+    assert_eq!(gpu::reserve(&mut gpu, &capacities), Status::Ok);
+    assert_eq!(pipeline::reserve(&mut pipelines, &capacities), Status::Ok);
+    let state = PassesState::default();
+    let slots: Vec<u32> = CORE_FRAME
+        .iter()
+        .map(|&pass| {
+            pipelines
+                .pipelines
+                .request(keys::key(pass, 1).unwrap(), NO_SLOT)
+        })
+        .collect();
+    let mut device = NullDevice::new();
+    for _ in 0..4 {
+        gpu::run(&mut gpu, &mut frame);
+        pipeline::run(&mut pipelines, &mut frame);
+        pipeline::service(
+            &mut pipelines,
+            &mut gpu.context,
+            &mut frame,
+            &mut device,
+            &passes::core_pipelines(&state),
+        )
+        .expect("the null device is never lost");
+    }
+    for slot in slots {
+        assert_eq!(pipelines.pipelines.state(slot), Some(KeyState::Failed));
+    }
+    assert!(device.log().made.is_empty(), "nothing was made of no text");
+}

@@ -22,21 +22,164 @@
 //! its material row's `alpha_slot` names (layout revision 6), as the cascade map is; [`texture_release`] ends a
 //! slot's hold on one (task B20). [`texture_alloc`] and [`texture_write`] stay refused.
 
+//!
+//! # The core frame (ADR 0834; seam T14 of `docs/plans/2026-12-core-frame.md`)
+//!
+//! With `Graphics.renderCore.frame` on, the core draws the whole frame: [`execute_core_frame`], called once a frame by
+//! `render_core::frame::execute_frame`, runs the passes of [`CORE_FRAME`] in that order (geometry, colour, tone map,
+//! present). Each is a module of its own file, filled by its task without opening this one:
+//!
+//! | Module | Task | State |
+//! |---|---|---|
+//! | `gbuffer` | C7b | `GbufferState` |
+//! | `colour` | F5 | `ColourState` |
+//! | `tonemap` | D11a′ | `TonemapState` |
+//! | `present` | D23 | `PresentState` |
+//!
+//! Every one has the same entry points: `reserve(&mut State, &Capacities) -> Status` (from [`reserve`], in
+//! `frame_begin`), `setup(&mut State, &mut GraphState, &FrameContext)` (declare into the graph) and
+//! `execute<D: Device>(&mut State, &mut CoreFrame<'_, D>) -> Status` (draw), and `impl PipelineSource for State` for
+//! the keys of its range ([`crate::pipeline::keys`]), which [`core_pipelines`] routes to it. The cascades path
+//! ([`run`], [`execute`], [`execute_seam`], [`execute_group`]) is the hybrid frame's and does not change.
+
 mod cascades;
+mod colour;
+mod gbuffer;
 mod geometry;
+mod present;
 mod shader;
+mod sources;
+mod tonemap;
 
 use render_abi::Status;
 use render_device::Device;
 
+use crate::gpu::GpuContext;
+use crate::graph::{self, GraphState};
+use crate::pipeline::keys::Pass;
+use crate::pipeline::{self, Pipelines, PipelineState};
 use crate::{Capacities, FrameContext};
 
-/// The passes' own state: device ids, pipelines by key, the caster geometry, the command scratch.
+pub use sources::CorePipelines;
+
+/// The passes' own state: device ids, pipelines by key, the caster geometry, the command scratch, and the core
+/// frame's passes.
 #[derive(Debug, Default)]
 pub struct PassesState {
     geometry: geometry::Geometry,
     source: shader::Source,
     cascades: cascades::Cascades,
+    gbuffer: gbuffer::GbufferState,
+    colour: colour::ColourState,
+    tonemap: tonemap::TonemapState,
+    present: present::PresentState,
+}
+
+/// The core frame's passes, in the order [`execute_core_frame`] sets them up and executes them.
+pub const CORE_FRAME: [Pass; 4] = [Pass::Gbuffer, Pass::Colour, Pass::Tonemap, Pass::Present];
+
+/// What a pass of the core frame is given to draw with, each frame ([`execute_core_frame`]).
+pub struct CoreFrame<'a, D: Device> {
+    /// The frame's context: the tables, the lists and every stage's published output, the summary, the rings.
+    pub frame: &'a mut FrameContext,
+    /// The attached device.
+    pub device: &'a mut D,
+    /// The frame graph, compiled for this frame: the targets by name ([`crate::graph::names`]).
+    pub graph: &'a mut GraphState,
+    /// The GPU context: buffer and texture pools, the bind-group cache, labels.
+    pub gpu: &'a mut GpuContext,
+    /// The pipeline manager: a pass asks for its keys ([`Pipelines::request`]) and resolves its draws' slots
+    /// ([`Pipelines::resolve`]).
+    pub pipelines: &'a mut Pipelines,
+    /// The present surface the frame finishes on (`execute_frame`'s argument; `exports/present.rs`' handle), 0 for
+    /// none: the frame draws its targets and presents nothing.
+    pub surface: u32,
+    /// The meshes' vertex and index buffers (`mesh_alloc`, `mesh_commit`), for the passes' own files.
+    #[allow(dead_code)]
+    geometry: &'a geometry::Geometry,
+}
+
+/// The core frame's dispatching pipeline source over `state`'s passes: what the manager is serviced with for the
+/// core frame ([`execute_core_frame`]). Routes each key to the source in its pass's own file by its range.
+pub fn core_pipelines(state: &PassesState) -> CorePipelines<'_> {
+    CorePipelines {
+        gbuffer: &state.gbuffer,
+        colour: &state.colour,
+        tonemap: &state.tonemap,
+        present: &state.present,
+    }
+}
+
+/// The core frame's passes for one frame (class A2; seam T14), on `device`, after `plan`: the graph's [`graph::begin`],
+/// each pass's `setup` in [`CORE_FRAME`] order, [`graph::compile`], the pipeline manager moved along with
+/// [`core_pipelines`] ([`pipeline::service`]), then each pass's `execute` in the same order. The device's frame is
+/// polled before and ended after, by the caller (`render_core::frame::execute_frame`).
+///
+/// Returns `Ok`, or the first status that was not: the graph's (and no pass runs), [`Status::Device`] when the
+/// device was lost while the pipelines moved along (and no pass runs), or the first pass's that was not `Ok` (the
+/// passes after it still run, but after [`Status::Device`]). A pass not ready skips its draws and counts them; it
+/// answers `Ok`.
+pub fn execute_core_frame<D: Device>(
+    state: &mut PassesState,
+    graph: &mut GraphState,
+    pipeline: &mut PipelineState,
+    gpu: &mut GpuContext,
+    frame: &mut FrameContext,
+    device: &mut D,
+    surface: u32,
+) -> Status {
+    graph::begin(graph, frame);
+    for pass in CORE_FRAME {
+        match pass {
+            Pass::Gbuffer => gbuffer::setup(&mut state.gbuffer, graph, frame),
+            Pass::Colour => colour::setup(&mut state.colour, graph, frame),
+            Pass::Tonemap => tonemap::setup(&mut state.tonemap, graph, frame),
+            Pass::Present => present::setup(&mut state.present, graph, frame),
+            Pass::Cascades => {}
+        }
+    }
+    let status = graph::compile(graph, frame, gpu, device);
+    if !status.is_ok() {
+        return status;
+    }
+    if pipeline::service(pipeline, gpu, frame, device, &core_pipelines(state)).is_err() {
+        return Status::Device;
+    }
+
+    let PassesState {
+        geometry,
+        gbuffer,
+        colour,
+        tonemap,
+        present,
+        ..
+    } = state;
+    let mut context = CoreFrame {
+        frame,
+        device,
+        graph,
+        gpu,
+        pipelines: &mut pipeline.pipelines,
+        surface,
+        geometry,
+    };
+    let mut first = Status::Ok;
+    for pass in CORE_FRAME {
+        let status = match pass {
+            Pass::Gbuffer => gbuffer::execute(gbuffer, &mut context),
+            Pass::Colour => colour::execute(colour, &mut context),
+            Pass::Tonemap => tonemap::execute(tonemap, &mut context),
+            Pass::Present => present::execute(present, &mut context),
+            Pass::Cascades => Status::Ok,
+        };
+        if first.is_ok() {
+            first = status;
+        }
+        if status == Status::Device {
+            break;
+        }
+    }
+    first
 }
 
 /// What [`run`] publishes. Valid until the next `frame_begin`.
@@ -50,7 +193,20 @@ pub struct PassesOut {
 
 /// Grows the command and upload scratch to `capacities`. The only place the passes allocate in a frame.
 pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
-    state.cascades.reserve(capacities)
+    let mut status = state.cascades.reserve(capacities);
+    for pass in CORE_FRAME {
+        if !status.is_ok() {
+            break;
+        }
+        status = match pass {
+            Pass::Gbuffer => gbuffer::reserve(&mut state.gbuffer, capacities),
+            Pass::Colour => colour::reserve(&mut state.colour, capacities),
+            Pass::Tonemap => tonemap::reserve(&mut state.tonemap, capacities),
+            Pass::Present => present::reserve(&mut state.present, capacities),
+            Pass::Cascades => Status::Ok,
+        };
+    }
+    status
 }
 
 /// Decides this frame's passes from the plan. Allocates nothing and calls no device. Timed in the summary's
@@ -76,6 +232,7 @@ pub fn execute<D: Device>(
         geometry,
         source,
         cascades,
+        ..
     } = state;
     match cascades.service(frame, geometry, source, device) {
         Ok(()) => Status::Ok,
@@ -101,6 +258,7 @@ pub fn execute_seam<D: Device>(
         geometry,
         source,
         cascades,
+        ..
     } = state;
     if cascades.service(frame, geometry, source, device).is_err() {
         return Status::Device;
@@ -124,6 +282,7 @@ pub fn execute_group<D: Device>(
         geometry,
         source,
         cascades,
+        ..
     } = state;
     if cascades.service(frame, geometry, source, device).is_err() {
         done.fill(0);

@@ -32,10 +32,11 @@ pub(crate) fn execute(instance: &mut Instance, seam: u32, leave: u32) -> Status 
 }
 
 /// The import slots there are this frame: the host's `Capacities.import_slots` of the last `frame_begin`, or the
-/// backend's default while that is 0 (`render_wgpu::DEFAULT_IMPORT_SLOTS`, the fixed count before revision 6).
+/// backend's default while that is 0 (`crate::device::DEFAULT_IMPORT_SLOTS`, render-wgpu's fixed count before
+/// revision 6, in both builds).
 fn import_slots(instance: &Instance) -> u32 {
     match instance.core.frame.capacities.import_slots {
-        0 => render_wgpu::DEFAULT_IMPORT_SLOTS,
+        0 => crate::device::DEFAULT_IMPORT_SLOTS,
         declared => declared,
     }
 }
@@ -65,7 +66,7 @@ pub(crate) fn release_texture(instance: &mut Instance, slot: u32) -> Status {
     let Some(device) = device.device_mut() else {
         return Status::NoDevice;
     };
-    if device.reserve_import_slots(slots).is_err() {
+    if crate::device::reserve_import_slots(device, slots).is_err() {
         return Status::MemoryRefused;
     }
     render_core::passes::texture_release(&mut core.passes, device, slot);
@@ -105,7 +106,7 @@ pub(crate) fn import_texture(
     let Some(device) = device.device_mut() else {
         return Status::NoDevice;
     };
-    if device.reserve_import_slots(slots).is_err() {
+    if crate::device::reserve_import_slots(device, slots).is_err() {
         return Status::MemoryRefused;
     }
     render_core::passes::texture_release(&mut core.passes, device, slot);

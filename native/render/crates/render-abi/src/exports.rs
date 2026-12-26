@@ -123,6 +123,21 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("batch_written", Class::A0),
     // the skin palette arena's address (B8): sized by `frame_begin`
     export("skin_palette_ptr", Class::A0),
+    // The core frame (ADR 0834; seam T11 of `docs/plans/2026-12-core-frame.md`). Declared ahead of the tasks that fill
+    // them; each has a stub body in `render-wasm/src/exports/` (or `device.rs`) that answers what "not built" answers.
+    // The frame (C6): runs the graph and the core frame's passes, encodes and submits, ends the device's frame
+    export("execute_frame", Class::A2),
+    // The present surfaces (D23): a canvas context of the core's own (web glue), sized on resize, released
+    export("present_surface_attach", Class::A2),
+    export("present_surface_configure", Class::A2),
+    export("present_surface_release", Class::A2),
+    // The warm-up (C4b): asks the pipeline manager for keys (its room may grow), then reads four words of progress
+    export("warm_request", Class::A1),
+    export("warm_progress", Class::A0),
+    // The null device's draw log (F10; its record's layout is C16's): copies records out, allocates nothing
+    export("draw_log", Class::A0),
+    // The null build's attach (seam T15): gives the core a new null device, which allocates
+    export("device_attach_null", Class::A2),
 ];
 
 /// The TypeScript for [`EXPORTS`], appended to the generated file: every export's class, and `MAY_GROW`.

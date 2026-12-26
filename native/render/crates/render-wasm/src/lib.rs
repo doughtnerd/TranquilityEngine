@@ -45,6 +45,12 @@
 //! three files hold no export yet: each says what its group answers from and what a layout revision would have to
 //! add first. Every export stays declared here.
 //!
+//! **The core frame's exports** (ADR 0834; seam T11), one file a task: `execute_frame` in `exports/graph.rs` (C6);
+//! `present_surface_attach`, `present_surface_configure` and `present_surface_release` in `exports/present.rs` (D23);
+//! `warm_request` and `warm_progress` in `exports/warm.rs` (C4b); `draw_log` in `exports/drawlog.rs` (F10); and the
+//! null build's `device_attach_null` in `device.rs` (seam T15: the `null-device` feature builds the module over
+//! `render-null`). Each is a stub until its task fills its own file.
+//!
 //! Not in section 5.1 and added here: `args_ptr`, `table_capacity`, `table_stale` and `frame_open` (below). In section 5.1 and not here:
 //! `device_attach_native`, which is the native host's (`render-capi`, section 5.3), not this module's.
 
@@ -62,13 +68,17 @@ mod seam;
 
 /// The export groups' glue, one file a group (seam T3; see the module's documentation).
 mod exports {
+    pub(crate) mod drawlog;
+    pub(crate) mod graph;
     pub(crate) mod group;
     pub(crate) mod lights;
     pub(crate) mod lists;
     pub(crate) mod occlusion;
     pub(crate) mod packets;
+    pub(crate) mod present;
     pub(crate) mod queries;
     pub(crate) mod skin;
+    pub(crate) mod warm;
 }
 
 // Layout revision 7's exports, whose bodies sit in their groups' files (the native tests call them as the others).
@@ -77,6 +87,16 @@ pub use exports::lights::lights_block;
 pub use exports::lists::{batch_writes, batch_written, local_casters};
 pub use exports::occlusion::{occlusion_block, occlusion_geometry, occlusion_occluder};
 pub use exports::skin::skin_palette_ptr;
+
+// The core frame's exports (ADR 0834; seam T11 of `docs/plans/2026-12-core-frame.md`), stubs in their tasks' files
+// until each task fills its own: the frame (C6), present surfaces (D23; the attach, which takes a canvas, is in
+// `exports/present.rs`' wasm32 glue), the warm-up (C4b), the null device's draw log (F10); and the null build's
+// attach (seam T15, `device.rs`).
+pub use device::device_attach_null;
+pub use exports::drawlog::draw_log;
+pub use exports::graph::execute_frame;
+pub use exports::present::{present_surface_configure, present_surface_release};
+pub use exports::warm::{warm_progress, warm_request};
 
 /// The source hash `build.rs` embedded.
 static SOURCE_HASH: [u8; 16] = *include_bytes!(concat!(env!("OUT_DIR"), "/source_hash.bin"));

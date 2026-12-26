@@ -19,23 +19,87 @@
 //!
 //! `texture_import` (copying a canvas or an `ImageBitmap` into a texture) is still a stub; no task of the proof
 //! stage needs it yet.
+//!
+//! **The null build** (seam T15; the `null-device` feature, off by default). The same module over
+//! `render_null::NullDevice`, so TypeScript unit tests run the core and read its draw log (`draw_log`, F10): the
+//! device is attached by [`device_attach_null`] (no `GPUDevice`), never lost, and `device_attach_web` answers
+//! `NotImplemented`. In the default build `device_attach_null` answers `NotImplemented` and nothing else here
+//! changes. [`Backend`], [`DEFAULT_IMPORT_SLOTS`] and [`reserve_import_slots`] are what the other glue files name in
+//! place of the backend's own type, so they build the same over either device.
 
-use render_wgpu::WgpuDevice;
+use render_abi::Status;
+use render_device::DeviceResult;
+
+/// The device the module draws with: the wgpu backend, or the null device in the null build.
+#[cfg(not(feature = "null-device"))]
+pub(crate) type Backend = render_wgpu::WgpuDevice;
+/// The device the module draws with: the wgpu backend, or the null device in the null build.
+#[cfg(feature = "null-device")]
+pub(crate) type Backend = render_null::NullDevice;
+
+/// The import slots there are while `Capacities.import_slots` is 0: the wgpu backend's default, in both builds.
+pub(crate) const DEFAULT_IMPORT_SLOTS: u32 = render_wgpu::DEFAULT_IMPORT_SLOTS;
+
+/// Grows `device`'s import slot list to `capacity` (the wgpu backend's `reserve_import_slots`). The null device's
+/// slots grow as they are imported into: nothing to do.
+#[cfg(not(feature = "null-device"))]
+pub(crate) fn reserve_import_slots(device: &mut Backend, capacity: u32) -> DeviceResult<()> {
+    device.reserve_import_slots(capacity)
+}
+
+/// Grows `device`'s import slot list to `capacity` (the wgpu backend's `reserve_import_slots`). The null device's
+/// slots grow as they are imported into: nothing to do.
+#[cfg(feature = "null-device")]
+pub(crate) fn reserve_import_slots(_device: &mut Backend, _capacity: u32) -> DeviceResult<()> {
+    Ok(())
+}
+
+/// Whether the browser reported `device` lost. The null device never is.
+#[cfg(not(feature = "null-device"))]
+fn is_lost(device: &Backend) -> bool {
+    device.is_lost()
+}
+
+/// Whether the browser reported `device` lost. The null device never is.
+#[cfg(feature = "null-device")]
+fn is_lost(_device: &Backend) -> bool {
+    false
+}
 
 /// The instance's device: none until an attach has finished, none again after a loss.
 #[derive(Debug, Default)]
 pub(crate) struct Slot {
-    device: Option<WgpuDevice>,
+    device: Option<Backend>,
 }
 
 impl Slot {
     /// The attached device, for the exports that draw. A device the browser has reported lost is dropped here.
-    pub(crate) fn device_mut(&mut self) -> Option<&mut WgpuDevice> {
-        if self.device.as_ref().is_some_and(WgpuDevice::is_lost) {
+    pub(crate) fn device_mut(&mut self) -> Option<&mut Backend> {
+        if self.device.as_ref().is_some_and(is_lost) {
             self.device = None;
         }
         self.device.as_mut()
     }
+}
+
+/// `device_attach_null() -> u32` (A2; seam T15): the null build's attach. Gives the core a new
+/// `render_null::NullDevice`, replacing any device it had (as an attach replaces a lost one), and returns a status:
+/// `NotInitialised` before `core_init`, `Ok` in the null build, and `NotImplemented` in the default build, which has
+/// no null device. Takes no `GPUDevice`: the null device is the module's own.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn device_attach_null() -> u32 {
+    crate::with(Status::NotInitialised, attach_null).code()
+}
+
+#[cfg(feature = "null-device")]
+fn attach_null(instance: &mut crate::Instance) -> Status {
+    instance.device.device = Some(render_null::NullDevice::new());
+    Status::Ok
+}
+
+#[cfg(not(feature = "null-device"))]
+fn attach_null(_instance: &mut crate::Instance) -> Status {
+    Status::NotImplemented
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -73,6 +137,7 @@ mod web {
     /// way), `BadArgument` for a `device` that is not an object, a `queue` that is not its queue or a `canvas` that
     /// is not a canvas, and `Device` when the page has no WebGPU, wgpu did not end up with the given device, or the
     /// canvas already has a context of another kind.
+    #[cfg(not(feature = "null-device"))]
     pub(crate) fn attach_web(device: JsValue, queue: JsValue, canvas: JsValue) -> js_sys::Promise {
         wasm_bindgen_futures::future_to_promise(async move {
             // Asked before the page is touched: a module without a core has nothing to attach to.
@@ -88,6 +153,15 @@ mod web {
             };
             Ok(JsValue::from(status.code()))
         })
+    }
+
+    /// `device_attach_web` in the null build (seam T15): there is no wgpu backend to attach a `GPUDevice` to, so the
+    /// promise resolves to `NotInitialised` before `core_init` and `NotImplemented` after; `device_attach_null` is
+    /// the null build's attach.
+    #[cfg(feature = "null-device")]
+    pub(crate) fn attach_web(_device: JsValue, _queue: JsValue, _canvas: JsValue) -> js_sys::Promise {
+        let status = crate::with(Status::NotInitialised, |_| Status::NotImplemented);
+        js_sys::Promise::resolve(&JsValue::from(status.code()))
     }
 
     /// `texture_import` (class A2): copies `source` (a canvas or an `ImageBitmap`) into `texture` with

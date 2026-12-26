@@ -22,8 +22,14 @@
 //!
 //! **Memory**, the frame's rule: [`reserve`] is the only place it allocates; [`run`], `request` and `resolve`
 //! allocate nothing, and neither does `service` once every key's module is made.
+//!
+//! **Keys a pass** (seam T16): [`keys`] gives each pass a range of keys (the high byte is the pass), and the core
+//! frame's one dispatching source (`render_core::passes::core_pipelines`) routes a key to the [`PipelineSource`] in
+//! its pass's own file. A pass adds pipelines by editing that file alone; neither this folder nor `passes/mod.rs`
+//! changes.
 
 mod index;
+pub mod keys;
 mod manager;
 pub mod pacing;
 
