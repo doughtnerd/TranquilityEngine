@@ -38,12 +38,49 @@
  * frame the packet's own records describe, applies the packet and plans (`WorkerCore.frame`).
  */
 import type { CoreDevice } from "../CoreMemory";
+import type { CoreDraw } from "../DrawLog";
 
 /**
  * The protocol's version: a worker that answers another (a stale cached chunk) is not used. 2: W4′ and W9′ (ids, sizes
- * and times with frames, visibility). 3: W5′ (`device`).
+ * and times with frames, visibility). 3: W5′ (`device`). 4: W11 (a frame's uploads; `framed`'s answers and draws).
  */
-export const WORKER_PROTOCOL = 3;
+export const WORKER_PROTOCOL = 4;
+
+/**
+ * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
+ * on the page's own surface (`CoreHost.meshAlloc` and `meshCommit`; the `texture_*` calls of `frame/materialTextures.ts`),
+ * which the page-side module takes and keeps no copy of (`render-page`: a mesh marked for picking keeps its own copy
+ * there), in the order the page made them. Each `bytes` is the page's copy, transferred: the page keeps nothing.
+ *
+ * - `mesh`: mesh row `mesh`'s bytes (its handle, the same on the page and in the worker: the packet writes the page's
+ *   rows by their handles), `vertexBytes` of vertices in vertex layout `layout`, then `indexBytes` of indices from the
+ *   next 4-byte boundary, as `mesh_alloc`'s room lays them out. The worker allocates and commits them.
+ * - `texture`: level `mip` of the page's texture `texture` (the page-side module's handle), with what the texture is
+ *   (`texture_alloc`'s size, format and mips), so a worker that has no texture for the page's handle yet (its first
+ *   level, or a worker started again) makes one. The worker's core gives its own handle, which the worker maps the
+ *   page's to in the material rows' texture columns (`workerAssets.ts`).
+ * - `textureFree`: the page freed its texture `texture`: the worker frees its own.
+ */
+export type Upload =
+  | { readonly kind: "mesh"; readonly mesh: number; readonly layout: number; readonly vertexBytes: number; readonly indexBytes: number; readonly bytes: ArrayBuffer }
+  | { readonly kind: "texture"; readonly texture: number; readonly width: number; readonly height: number; readonly format: number; readonly mips: number; readonly mip: number; readonly bytes: ArrayBuffer }
+  | { readonly kind: "textureFree"; readonly texture: number };
+
+/**
+ * **The answers a game reads of a planned frame** (task W11), from the worker's tables after its `plan`, for the page's
+ * copy of them (`pageFrame.ts`): in `buffer`, the drawable table's `vis_mask` (`drawables` little-endian `u32`, one a
+ * row), then the LOD group table's `level` and `hidden` (`groups` bytes each, one a row). `planned` false: the frame
+ * planned nothing (refused, dropped, not run) and the buffer is only handed back.
+ */
+export interface FrameAnswers {
+  readonly buffer: ArrayBuffer;
+  readonly planned: boolean;
+  readonly drawables: number;
+  readonly groups: number;
+}
+
+/** One draw of the worker core's draw log (`DrawLog.ts`' `CoreDraw`): only the null-device build keeps a log. */
+export type WorkerDraw = CoreDraw;
 
 /** The worker's GPU device as its owner has it (`DeviceOwner.ts`' `DeviceState` but `"disposed"`, which is never sent). */
 export type WorkerDeviceState = "ready" | "lost" | "unavailable";
@@ -61,8 +98,20 @@ export type ToWorker =
    * the frames it sent, from 1, never repeated and never going back (the packet's frame number is the World's, which a
    * redraw repeats); `width` and `height` the drawing buffer's size in pixels the page built the frame for, which the
    * worker gives the canvas and its present surface just before it draws this frame (W9′: in step with the frame).
+   * `uploads` (W11, {@link Upload}; null: none) are applied before the packet, so no row arrives before the bytes it
+   * names; their buffers are transferred with the packet's. `answers` is a buffer of the page's the worker may fill
+   * with the frame's answers ({@link FrameAnswers}; transferred; null: the worker makes one).
    */
-  | { readonly type: "frame"; readonly id: number; readonly buffer: ArrayBuffer; readonly length: number; readonly width: number; readonly height: number }
+  | {
+      readonly type: "frame";
+      readonly id: number;
+      readonly buffer: ArrayBuffer;
+      readonly length: number;
+      readonly width: number;
+      readonly height: number;
+      readonly uploads: readonly Upload[] | null;
+      readonly answers: ArrayBuffer | null;
+    }
   /** The page was hidden (`visible` false: the worker draws nothing until it is shown) or shown again. */
   | { readonly type: "visibility"; readonly visible: boolean }
   /** Let go of the canvas, the core and the device. */
@@ -95,6 +144,10 @@ export type FromWorker =
    * the GPU's completion of its work. **The frame stats the core answers** (`FrameStatsWriter`, as the page's core frame
    * fills them): `gpuMs` (NaN while no pass is timed) and `passMs` (null likewise), a few frames late as on the page;
    * `drawListsMs`, `pipelinesMade`, `shadersMade` this frame's.
+   *
+   * **What the page reads back** (W11): `answers`, the planned frame's visibility and LOD answers ({@link FrameAnswers};
+   * transferred; null when the page gave no buffer and nothing was planned); `draws`, the frame's draws from the null
+   * build's draw log (null on the GPU build, which keeps none), for the surface's `diagnostics().draws`.
    */
   | {
       readonly type: "framed";
@@ -116,6 +169,8 @@ export type FromWorker =
       readonly pipelinesMade: number;
       readonly shadersMade: number;
       readonly buffer: ArrayBuffer;
+      readonly answers: FrameAnswers | null;
+      readonly draws: readonly WorkerDraw[] | null;
     }
   /**
    * Step 7 (W5′): the worker's device owner counted a failure (`failure`: an error no error scope caught, or a loss; a

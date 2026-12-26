@@ -38,15 +38,17 @@
  * Calls the module's `frame_begin`, `arena_ptr`, `packet_apply` and `results_ack` through `CoreHost.memory.call`:
  * `CoreHost.beginFrame` writes its records from the page's own objects, and the worker's records are the packet's.
  */
-import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
+import { CAPACITIES, DRAWABLE, FRAME_FLAGS, FRAME_SETTINGS, LOD_GROUP, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
 import { createFrameStats } from "../../frameStats";
 import { CoreHost, type PlanResult } from "../CoreHost";
 import type { CoreDevice } from "../CoreMemory";
+import { DrawLog } from "../DrawLog";
 import { FrameStatsWriter } from "../FrameStatsWriter";
 import { createDeviceProvider, type DeviceFailure, type DeviceProvider, type DeviceState } from "../gpu/DeviceOwner";
 import type { Gpu } from "../gpu/webgpu";
 import { WorkerPacer, workerClock, type WorkerClock } from "./pacing";
-import { WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
+import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerDraw } from "./protocol";
+import { WorkerAssets } from "./workerAssets";
 
 /** A `frame` message, as the pacer holds it until its animation frame. */
 type FrameMessage = Extract<ToWorker, { type: "frame" }>;
@@ -98,6 +100,10 @@ export class WorkerCore {
   private readonly stats = createFrameStats();
   /** `Diagnostics.shaders_made` at the last frame read (a running count). */
   private shadersSeen = 0;
+  /** The page's mesh bytes and texture levels given the core, and its texture handles mapped (W11, `workerAssets.ts`). */
+  private readonly assets = new WorkerAssets();
+  /** The null build's draw log, whose draws each answer carries (null on the GPU build, which keeps none). */
+  private drawLog: DrawLog | null = null;
 
   /**
    * @param post how the worker answers the page
@@ -144,6 +150,7 @@ export class WorkerCore {
       }
       host = this.host = await CoreHost.create([], { device, wholeFrame: true });
       if (this.disposed) return false;
+      this.drawLog = host.device === "null" ? new DrawLog(host) : null;
       const core = host;
       const provider = this.provider;
       const status = provider ? await provider.attachCore(this.attachTo(core)) : core.attachNullDevice();
@@ -230,7 +237,8 @@ export class WorkerCore {
     r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = 0;
     // The frame's own size, given the canvas and the present surface in this task, just before the draw (W9′).
     if (message.width > 0 && message.height > 0 && (message.width !== this.width || message.height !== this.height)) this.resize(message.width, message.height);
-    r.code = this.run(message.buffer, message.length);
+    r.code = this.run(message.buffer, message.length, message.uploads);
+    this.takeAnswers(message);
     const drawn = clock.now();
     const queuedMs = began - arrivedAt, workerMs = drawn - began;
     const done = r.executed ? clock.workDone(this.queue) : null;
@@ -243,7 +251,7 @@ export class WorkerCore {
     const post = (): void => {
       this.gpuWaitEnd = null;
       answer.gpuDoneMs = clock.now() - drawn;
-      if (!this.disposed) this.post(answer, [message.buffer]);
+      if (!this.disposed) this.post(answer, this.transferOf(answer));
     };
     // A device lost meanwhile ends the wait too (its queue may never say it is done): `deviceState`.
     return new Promise<void>((end) => {
@@ -278,13 +286,67 @@ export class WorkerCore {
       pipelinesMade: r.pipelinesMade,
       shadersMade: r.shadersMade,
       buffer: message.buffer,
+      answers: this.answers,
+      draws: this.draws,
     };
+  }
+
+  /** What a `framed` answer transfers: the packet's buffer, and the answers' when it has one. */
+  private transferOf(answer: Extract<FromWorker, { type: "framed" }>): Transferable[] {
+    return answer.answers ? [answer.buffer, answer.answers.buffer] : [answer.buffer];
   }
 
   private answer(message: FrameMessage, queuedMs: number, workerMs: number, gpuDoneMs: number): void {
     const answer = this.answerOf(message, queuedMs, workerMs);
     answer.gpuDoneMs = gpuDoneMs;
-    this.post(answer, [message.buffer]);
+    this.post(answer, this.transferOf(answer));
+  }
+
+  /** The planned frame's answers for its `framed` (`protocol.ts`' `FrameAnswers`), made by {@link takeAnswers}; null: none. */
+  private answers: FrameAnswers | null = null;
+  /** The frame's draws from the draw log (the null build's), made by {@link takeAnswers}; null: none kept. */
+  private draws: readonly WorkerDraw[] | null = null;
+  /** The frame `run` planned (and did not refuse): its answers are read. */
+  private planned = false;
+
+  /**
+   * The answers a game reads of the frame just run (`protocol.ts`' `FrameAnswers`): the drawables' `vis_mask` and the LOD
+   * groups' `level` and `hidden` as the plan left them, into the buffer the page handed with the frame (one made when
+   * it handed none, or one too small), and the draw log's draws (the null build only).
+   */
+  private takeAnswers(message: FrameMessage): void {
+    const host = this.host;
+    const given = message.answers;
+    this.draws = null;
+    if (!host || !this.planned) {
+      this.answers = given ? { buffer: given, planned: false, drawables: 0, groups: 0 } : null;
+      return;
+    }
+    const visMask = host.table(DRAWABLE).visMask, groups = host.table(LOD_GROUP);
+    const drawables = visMask.length, count = groups.level.length;
+    const length = drawables * 4 + count * 2;
+    const buffer = given && given.byteLength >= length ? given : new ArrayBuffer(Math.max(64, Math.ceil(length * 1.5 / 8) * 8));
+    const words = this.answerWords(buffer), bytes = this.answerBytes!;
+    words.set(visMask);
+    const at = drawables * 4;
+    bytes.set(groups.level, at);
+    bytes.set(groups.hidden, at + count);
+    this.answers = { buffer, planned: true, drawables, groups: count };
+    this.draws = this.drawLog?.last() ?? null;
+  }
+
+  /** Views of the last answers buffer (each transfer brings a new object: one pair a buffer, made when it arrives). */
+  private answerBuffer: ArrayBuffer | null = null;
+  private answerWordsView: Uint32Array | null = null;
+  private answerBytes: Uint8Array | null = null;
+
+  private answerWords(buffer: ArrayBuffer): Uint32Array {
+    if (this.answerBuffer !== buffer) {
+      this.answerBuffer = buffer;
+      this.answerWordsView = new Uint32Array(buffer, 0, buffer.byteLength >>> 2);
+      this.answerBytes = new Uint8Array(buffer);
+    }
+    return this.answerWordsView!;
   }
 
   /** A frame that arrived after the disposal: answered at once, not run. */
@@ -294,13 +356,16 @@ export class WorkerCore {
     r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = 0;
     r.frame = message.length >= PACKET_HEADER.stride ? u32At(new Uint8Array(message.buffer, 0, PACKET_HEADER.stride), PACKET_HEADER.fields.frame.offset) : 0;
     r.code = status;
+    this.planned = false;
+    this.takeAnswers(message);
     this.answer(message, 0, 0, 0);
   }
 
   /** The frame `buffer`'s packet describes, drawn: `execute_frame`'s status (and `ran`'s other fields filled). */
-  private run(buffer: ArrayBuffer, length: number): number {
+  private run(buffer: ArrayBuffer, length: number, uploads: readonly Upload[] | null): number {
     const host = this.host;
     const r = this.ran;
+    this.planned = false;
     // The one object a frame allocates of its own: a view of the buffer it received (each transfer arrives as a new
     // `ArrayBuffer` object, so no view of an earlier one can be kept).
     const bytes = new Uint8Array(buffer, 0, Math.min(length >>> 0, buffer.byteLength));
@@ -310,6 +375,9 @@ export class WorkerCore {
       r.dropped = true; // not applied: the page brings the tables whole once the device is ready (the file's header)
       return STATUS_NO_DEVICE;
     }
+    // The bytes the packet's rows name, before its rows (W11, `workerAssets.ts`). Dropped while no device: the page hands
+    // them over again when one is ready.
+    if (uploads) this.assets.apply(host, uploads);
     if (bytes.length < PACKET_FRAME_END) return STATUS_BAD_ARGUMENT;
     const memory = host.memory;
     const call = memory.call;
@@ -334,11 +402,17 @@ export class WorkerCore {
       call.packet_apply(arena, bytes.length);
     }
     r.dropped = arena === 0 || room < bytes.length || host.diagnostics().packetsDropped !== droppedBefore;
+    // The page's texture handles in the material rows, as the core's (W11): every row when the packet was a resync.
+    const flags = u32At(bytes, PACKET_SETTINGS_AT + FRAME_SETTINGS.fields.flags.offset);
+    this.assets.mapRows(host, (flags & FRAME_FLAGS.FULL_RESYNC) !== 0);
+    // The frame the host runs, which its draw log reads its newest draws by (`DrawLog.ts`).
+    host.settings.frame = r.frame;
     const summary = host.plan();
     if (summary.refused) {
       this.acknowledge(host, summary);
       return NOT_RUN;
     }
+    this.planned = true;
     r.views = summary.viewCount;
     r.ranges = summary.rangeCount;
     r.instances = summary.instanceCount;

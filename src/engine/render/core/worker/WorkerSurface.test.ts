@@ -11,14 +11,15 @@ import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
-import { MeshRenderer } from "../../meshRenderer";
+import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import type { RenderSurface } from "../../RenderSurface";
 import { CAPACITIES, FRAME_SETTINGS, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import { STATUS_OK } from "../abi";
+import type { CoreDraw } from "../DrawLog";
 import "../frame/parts";
 import type { Gpu, GpuDeviceDescriptor } from "../gpu/webgpu";
 import { HANG_FRAMES, workerClock, type WorkerClock } from "./pacing";
-import type { FromWorker, ToWorker } from "./protocol";
+import type { FromWorker, ToWorker, Upload } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
 import { WorkerSurface, type PageClock, type WorkerLike } from "./WorkerSurface";
 
@@ -1136,5 +1137,211 @@ describe("the core frame in a worker: a worker that dies or hangs (W5′)", { ti
     expect(workers).toHaveLength(5);
     expect(saidOnce(warn, "(restart 2 of 3 in a row)")).toBe(2); // the third and fourth crashes count from 1 again
     expect(pacing(s).restarts).toBe(4);
+  });
+});
+
+/** The uploads (W11) of `kind` each `frame` message carried, in order. */
+function uploadsOf<K extends Upload["kind"]>(worker: FakeWorker, kind: K): Extract<Upload, { kind: K }>[][] {
+  return worker.frames().map((f) => (f.uploads ?? []).filter((u): u is Extract<Upload, { kind: K }> => u.kind === kind));
+}
+/** The mesh handles each `frame` message carried bytes for, in order. */
+const meshUploadsOf = (worker: FakeWorker): number[][] => uploadsOf(worker, "mesh").map((list) => list.map((u) => u.mesh));
+/** The draws of the worker's last answered frame, as the surface's diagnostics give them. */
+const drawsOf = (s: WorkerSurface): readonly CoreDraw[] => (s.diagnostics().draws ?? []) as readonly CoreDraw[];
+/** The worker's geometry pass draws of its last answered frame: what draws the World's meshes. */
+const geometryDraws = (s: WorkerSurface): readonly CoreDraw[] => drawsOf(s).filter((d) => d.pass === "geometry");
+
+/**
+ * Page frames until the worker's geometry pass draws (its pipelines are made over the first frames: no warm-up wait
+ * runs in the worker yet), at most 40; the frames it took.
+ */
+async function untilDrawn(s: WorkerSurface, world: World): Promise<number> {
+  for (let n = 1; n <= 40; n++) {
+    await frames(s, world, 1);
+    if (geometryDraws(s).length > 0) return n;
+  }
+  throw new Error("the worker's geometry pass drew nothing in 40 frames");
+}
+
+/** A node at `z` with an `LODGroup` (three levels, size 2) holding one renderer of the unit cube (`coreAnswers.test.ts`' shape). */
+function groupAt(name: string, z: number): LODGroup {
+  const node = GameObject.create(name);
+  node.transform!.position.set(0, 0, z);
+  const group = node.addBehavior(LODGroup, { levels: [0.5, 0.2, 0.05], size: 2 }) as LODGroup;
+  GameObject.create(`${name}-mesh`, { parent: node }).addBehavior(MeshRenderer, { mesh: "builtin:cube" });
+  return group;
+}
+
+/** Just enough of the page's image decoder for a material's texture in Node: every image is a 4 × 2 of one colour. */
+function stubImages(): { decoded: number } {
+  const seen = { decoded: 0 };
+  vi.stubGlobal("fetch", async () => new Response(new Uint8Array([1, 2, 3, 4])));
+  vi.stubGlobal("createImageBitmap", async () => {
+    seen.decoded++;
+    return { width: 4, height: 2, close() {} };
+  });
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      constructor(readonly width: number, readonly height: number) {}
+      getContext() {
+        const { width, height } = this;
+        return { translate() {}, scale() {}, drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(width * height * 4).fill(200) }) };
+      }
+    },
+  );
+  return seen;
+}
+
+describe("the core frame in a worker: mesh bytes, texture levels and answers (W11)", { timeout: 30_000 }, () => {
+  it("the worker's core draws the World's meshes: each mesh's bytes ride the first frame whose rows name it, once", async () => {
+    const world = World.require();
+    scene();
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 2);
+    // The three cubes share one mesh: its bytes went with the first packet (which names its row), and never again.
+    const sent = meshUploadsOf(worker);
+    expect(sent[0]).toHaveLength(1);
+    expect(sent.slice(1).flat()).toEqual([]);
+    // The worker's geometry pass draws the cubes in both cameras' views, three instances a draw, indexed.
+    const draws = geometryDraws(s);
+    expect(draws.length).toBeGreaterThan(0);
+    expect(draws.every((d) => d.indexed && d.instances === 3 && d.count > 0)).toBe(true);
+    expect(new Set(draws.map((d) => d.passIndex)).size).toBe(2);
+    // A steady frame carries no upload.
+    expect(worker.frames().slice(1).every((f) => f.uploads === null)).toBe(true);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("a mesh added later rides the frame that names it; a mesh destroyed stops being drawn and is never sent again", async () => {
+    const world = World.require();
+    scene();
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    const cubes = geometryDraws(s).length;
+    const before = worker.frames().length;
+
+    const ball = GameObject.create("ball");
+    ball.transform!.position.set(0, 2, 0);
+    const sphere = ball.addBehavior(MeshRenderer, { mesh: "builtin:sphere" } as never) as MeshRenderer;
+    await frames(s, world, 1);
+    const added = meshUploadsOf(worker).slice(before);
+    expect(added[0]).toHaveLength(1); // the sphere's bytes, with the packet that writes its rows
+    expect(added[0]![0]).not.toBe(meshUploadsOf(worker)[0]![0]);
+    for (let i = 0; i < 40 && geometryDraws(s).length <= cubes; i++) await frames(s, world, 1);
+    const withBall = geometryDraws(s);
+    expect(withBall.length).toBeGreaterThan(cubes);
+    expect(withBall.some((d) => d.instances === 1)).toBe(true); // the sphere's draw: one instance
+
+    s.release(sphere); // as the engine does when a renderer goes (`worldRows.test.ts`)
+    GameObject.destroy(ball);
+    await frames(s, world, 3);
+    expect(geometryDraws(s).length).toBe(cubes);
+    expect(geometryDraws(s).every((d) => d.instances === 3)).toBe(true);
+    expect(meshUploadsOf(worker).slice(before + 1).flat()).toEqual([]);
+  });
+
+  it("a material's texture: its level rides the frame after it is decoded, once, and the worker's core is handed it", async () => {
+    stubImages();
+    Assets.clearSources();
+    Assets.addSource(
+      Assets.fromObject({
+        "s.json": { format: "myco.scene@1", nodes: [] },
+        "m/brick.material.json": { format: "myco.material@1", texture: "t/albedo.png" },
+        "t/albedo.png": "image",
+      }),
+    );
+    const world = World.require();
+    scene();
+    const textured = GameObject.create("textured");
+    textured.addBehavior(MeshRenderer, { mesh: "builtin:sphere", material: "m/brick.material.json" } as never);
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await frames(s, world, 6);
+    const levels = uploadsOf(worker, "texture").flat();
+    // One level, the full chain made by the core from it: a 4 × 2 sRGB colour texture's 32 bytes.
+    expect(levels.map((u) => [u.width, u.height, u.format, u.mips, u.mip, u.bytes.byteLength])).toEqual([[4, 2, 1, 0, 0, 32]]);
+    expect(new Uint8Array(levels[0]!.bytes)[0]).toBe(200);
+    // Sent once: later frames carry nothing.
+    await frames(s, world, 3);
+    expect(uploadsOf(worker, "texture").flat()).toHaveLength(1);
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("texture"))).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("bytes are sent again once after the worker's device is replaced", async () => {
+    const world = World.require();
+    scene();
+    const gpu = standInGpu();
+    const worker = new FakeWorker(null, workerClock(), gpu.gpu);
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    expect(meshUploadsOf(worker).flat()).toHaveLength(1);
+
+    gpu.devices[0]!.lose("driver reset");
+    await settle();
+    await frames(s, world, 1); // the replacement comes ready meanwhile
+    await settle();
+    expect(Graphics.deviceState).toBe("ready");
+    await untilDrawn(s, world);
+    await frames(s, world, 3);
+    // Once before the loss and once after: the recovery's first packet (whole) carries the mesh's bytes again.
+    const sent = meshUploadsOf(worker);
+    expect(sent.flat()).toHaveLength(2);
+    const whole = wholeOf(worker);
+    const again = sent.findIndex((list, i) => i > 0 && list.length > 0);
+    expect(whole[again]).toBe(1);
+    expect(geometryDraws(s).length).toBeGreaterThan(0);
+  });
+
+  it("bytes are sent again once to a worker started in a dead one's place", async () => {
+    const world = World.require();
+    scene();
+    const workers: FakeWorker[] = [];
+    const s = surface(world, () => {
+      const w = new FakeWorker();
+      workers.push(w);
+      return w;
+    });
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    workers[0]!.onerror!({ message: "RangeError: out of memory" });
+    await settle();
+    expect(workers).toHaveLength(2);
+    await untilDrawn(s, world);
+    await frames(s, world, 3);
+    expect(meshUploadsOf(workers[0]!).flat()).toHaveLength(1);
+    const sent = meshUploadsOf(workers[1]!);
+    expect(sent[0]).toHaveLength(1); // the new worker's first packet, whole, with the bytes
+    expect(sent.slice(1).flat()).toEqual([]);
+    expect(geometryDraws(s).length).toBeGreaterThan(0);
+  });
+
+  it("answers scripts' `LODGroup.currentLevel` and `visibility` from the worker's plan, a frame or two late", async () => {
+    const world = World.require();
+    const node = GameObject.create("main");
+    node.transform!.position.set(0, 0, -10);
+    node.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, depth: 0, near: 0.1, far: 5000 } as never);
+    const near = groupAt("near", -7); // 3 units ahead: fills the view, level 0
+    const far = groupAt("far", 3000); // ahead but under the last level's size: LOD-culled
+    const behind = groupAt("behind", -30); // behind the camera: off screen
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await frames(s, world, 4);
+    expect([near.currentLevel, near.visibility]).toEqual([0, "drawn"]);
+    expect([far.currentLevel, far.visibility]).toEqual([-1, "lodCulled"]);
+    expect(behind.visibility).toBe("offScreen");
+    // Moved behind the camera: the answer follows once the worker has planned a frame with it.
+    near.node.transform!.position.set(0, 0, -40);
+    await frames(s, world, 3);
+    expect(near.visibility).toBe("offScreen");
   });
 });
