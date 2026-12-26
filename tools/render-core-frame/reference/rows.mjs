@@ -67,7 +67,7 @@ export function judgeShadowRows(rows, captures, scene, { read, sample = null } =
           }
         }
         if (j.mirroredOff < j.off) notes.push(`${j.mirroredOff} texel(s) off with the reference's rows reversed: the stored row order is not the one the reference assumes (FLIP_Y)`);
-        side.push({ load: c.load, capture: c.capture, verdict, off: j.off, silhouette: j.silhouette, acceptedAtSilhouette: j.acceptedAtSilhouette, largest: j.largest, offBy: j.offBy, missing: j.missing, extra: j.extra, mirroredOff: j.mirroredOff, notes });
+        side.push({ load: c.load, capture: c.capture, verdict, off: j.off, silhouette: j.silhouette, acceptedAtSilhouette: j.acceptedAtSilhouette, snapped: j.snapped ?? 0, largest: j.largest, offBy: j.offBy, missing: j.missing, extra: j.extra, mirroredOff: j.mirroredOff, notes });
       }
     }
     const out = { ...row, scene: judged };
@@ -127,6 +127,7 @@ export function sceneLines(row) {
       let w = `load ${s.load}: ${s.verdict}`;
       if (s.off) w += ` (largest ${s.largest.toExponential(2)}; by caster ${Object.entries(s.offBy).map(([k, v]) => `${k} ${v}`).join(", ")}; ${s.missing} missing, ${s.extra} extra)`;
       if (s.acceptedAtSilhouette) w += `, ${s.acceptedAtSilhouette} at a silhouette within a texel`;
+      if (s.snapped) w += `, ${s.snapped} within the rasteriser's snap`;
       return w;
     });
     lines.push(`    ${arm === "core" ? "the core" : "Babylon"} vs the scene: ${words.join("; ")}`);

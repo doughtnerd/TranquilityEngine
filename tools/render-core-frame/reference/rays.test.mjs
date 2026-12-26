@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { UP, add, lookAtLH, multiply, orthoOffCenterLH, perspectiveFovLH, worldMatrix } from "./matrix.mjs";
-import { biasedVertices, castMap, halfStep, rayTriangle, sampleAlpha, toHalf } from "./rays.mjs";
+import { SNAP_TEXELS, biasedVertices, castMap, halfStep, meshSurfaces, rayTriangle, sampleAlpha, toHalf } from "./rays.mjs";
 import { lightDirection } from "./views.mjs";
 
 const { builtinMeshData } = await import(new URL("../../../src/engine/scene/builtinMeshes.ts", import.meta.url).href);
@@ -142,4 +142,44 @@ test("half floats: the nearest, and the step", () => {
   assert.equal(toHalf(0.333333), 0.333251953125);
   assert.equal(halfStep(0.75), 2 ** -11);
   assert.equal(halfStep(0.3), 2 ** -12);
+});
+
+// H6's GPU run on shadows3d: off texels the two renderers agreed on, on faces nearly edge-on to the sun, at a sphere's
+// silhouette and at boxes' creases. What a rasteriser may write once it has snapped the corners (SNAP_TEXELS).
+test("the snap: a face edge-on to the light may be a slope times the snap off its exact depth", () => {
+  // a 2 m cube turned 80° about y, seen along +Z: its two visible faces at 10° and 80° to the view, the steep one's
+  // depth slope large; 64 texels over 4 m
+  const view = plain(ortho([0, 0, -10], [0, 0, 1], 2, 20));
+  const r = castMap(view, [caster("cube", { s: [2, 2, 2], q: [0, Math.sin((40 * Math.PI) / 180), 0, Math.cos((40 * Math.PI) / 180)] })], 64, 64);
+  let steep = 0;
+  for (let k = 0; k < 64 * 64; k++) {
+    if (r.id[k] < 0) continue;
+    assert.ok(r.low[k] <= r.depth[k] && r.depth[k] <= r.high[k], `texel ${k}`);
+    // inside a face, away from its edges: exactly a slope times the snap either way
+    // inside the steep face (about 0.018 a texel: tan 80° × 1/16 m over 20 m), away from its edges: exactly its slope
+    // times the snap either way
+    if (r.high[k] < 1 && r.slope[k] > 0.01 && Math.abs(r.high[k] - r.depth[k] - r.slope[k] * SNAP_TEXELS) < 1e-12 && Math.abs(r.depth[k] - r.low[k] - r.slope[k] * SNAP_TEXELS) < 1e-12) steep++;
+  }
+  assert.ok(steep > 10, `${steep} steep texels`);
+  assert.equal(SNAP_TEXELS, 1 / 512);
+});
+
+test("the snap: a texel centre within the snap of an edge may be left clear, or take the face beside it at a crease", () => {
+  // a 1 m quad facing the view exactly 8 texels wide over 16: its edges on texel boundaries at x 4 and 12; the edge
+  // texels' centres are half a texel inside, far from the snap; moved by a 2000th of a texel, a centre is within it
+  const view = plain(ortho([0, 0, -10], [0, 0, 1], 1, 20));
+  const shift = 1 / 2000, w = 16;
+  // the quad's right edge at x = 0.5 m moved so it passes 1/2000 texel right of a column's centre (column 11.5 → x
+  // = (11.5 + 1/2000) / 8 − 1 m)
+  const right = (11.5 + shift) / 8 - 1, s = right + 0.5;
+  const r = castMap(view, [caster("quad", { position: [(right - 0.5) / 2 + 0, 0, 0], s: [s, 1, 1], q: [0, 1, 0, 0], twoSided: true })], w, w);
+  const k = 8 * w + 11; // the column whose centre the edge just covers
+  assert.equal(r.id[k], 0, "the ray finds the quad at the column's centre");
+  assert.equal(r.high[k], 1, "a rasteriser may leave it clear");
+  assert.ok(Math.abs(r.low[k] - 0.5) < 1e-6);
+  const inside = 8 * w + 8;
+  assert.ok(r.high[inside] < 1, "well inside: surely covered");
+  // a box's faces are surfaces of their own (the normal bias moves them apart); a sphere's triangles are one surface
+  assert.equal(new Set(meshSurfaces(builtinMeshData("cube").indices)).size, 6);
+  assert.equal(new Set(meshSurfaces(builtinMeshData("sphere").indices)).size, 1);
 });

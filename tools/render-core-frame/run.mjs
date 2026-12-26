@@ -558,7 +558,8 @@ export async function recompare(o) {
     return 2;
   }
   const notNear = floorsNotNearZero(again.rows);
-  again.problems = [...(run.problems ?? []).filter((p) => !p.startsWith("the noise floor is not near zero")), ...(again.problems ?? []).filter((p) => !(run.problems ?? []).includes(p)), ...(notNear.length ? [`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`] : [])];
+  // the run's own problems, but the ones this comparison makes again (the noise floor, the scene reference's proof)
+  again.problems = [...(run.problems ?? []).filter((p) => !p.startsWith("the noise floor is not near zero") && !p.startsWith("the scene reference")),...(again.problems ?? []).filter((p) => !(run.problems ?? []).includes(p)), ...(notNear.length ? [`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`] : [])];
   const text = reportText(again);
   writeFileSync(join(out, "report.txt"), text);
   writeFileSync(join(out, "report.json"), JSON.stringify(again, null, 2));

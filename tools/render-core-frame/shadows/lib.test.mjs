@@ -109,6 +109,19 @@ test("the core's cascade array has a slot's room for every cascaded light the ti
   assert.deepEqual([p.layers[6].target, p.layers[6].unlit, p.layers[5].target], ["shadow.point/slot1/face0(+x)", true, "shadow.point/Bulb/face5(-z)"]);
 });
 
+test("C20's size classes: a class's array holds its lights in light row order; arrays of two classes of a kind are said", () => {
+  const sized = (map, n, layers, sizeClass) => ({ ...layer(map, n, layers), key: `${map}.${sizeClass}.layer${n}`, sizeClass, width: sizeClass, height: sizeClass });
+  const two = { lights: [...scene.lights, { name: "Spot2", type: "spot", castShadows: true, enabled: true }], tier: scene.tier };
+  // shadows3d at its tier: spot 512, point 256; the class's k-th layer (k-th six) is the kind's k-th light
+  const r = resolveLayers("core", [sized("shadow.spot", 0, 2, 512), sized("shadow.spot", 1, 2, 512), ...[0, 5].map((n) => sized("shadow.point", n, 6, 256))], two);
+  assert.deepEqual(r.notes, []);
+  assert.deepEqual(r.layers.map((l) => [l.target, l.sizeClass]), [["shadow.spot/Spot", 512], ["shadow.spot/Spot2", 512], ["shadow.point/Bulb/face0(+x)", 256], ["shadow.point/Bulb/face5(-z)", 256]]);
+  // two spot arrays at once (no light asks for a size of its own today): the harness can't say which light is where
+  const m = resolveLayers("core", [sized("shadow.spot", 0, 1, 512), sized("shadow.spot", 0, 1, 1024)], two);
+  assert.match(m.notes.join("\n"), /shadow.spot has arrays of 512, 1024 texels/);
+  assert.deepEqual(m.layers.map((l) => [l.target, l.unlit]), [["shadow.spot/512:slot0", true], ["shadow.spot/1024:slot0", true]]);
+});
+
 test("a core layer that is no light's, or a layer count that disagrees with the tier, is said", () => {
   const none = { lights: [scene.lights[0]], tier: { shadowCascades: 4, cascadedLights: 4 } };
   const r = resolveLayers("core", [layer("shadow.spot", 0, 1), layer("shadow.point", 0, 1), ...[0, 1, 2].map((n) => layer("shadow.cascades", n, 3))], none);

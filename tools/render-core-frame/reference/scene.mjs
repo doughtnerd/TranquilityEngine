@@ -45,7 +45,7 @@ const asset = (ref) => String(ref ?? "").replace(/^asset:/, "");
 /** A node's pose in the world from the scene file: parents composed (position, rotation, scale). */
 function filePose(nodes, node) {
   const t = component(node, "engine.Transform") ?? {};
-  let p = t.position ?? [0, 0, 0], q = t.rotation ?? [0, 0, 0, 1], s = t.scale ?? [1, 1, 1];
+  let p = t.position ?? [0, 0, 0], q = fileRotation(t.rotation ?? [0, 0, 0, 1]), s = t.scale ?? [1, 1, 1];
   const parent = node.parent ? nodes.find((n) => n.id === node.parent) : null;
   if (!parent) return { p, q, s };
   const up = filePose(nodes, parent);
@@ -54,6 +54,18 @@ function filePose(nodes, node) {
   q = mulQ(up.q, q);
   s = [s[0] * up.s[0], s[1] * up.s[1], s[2] * up.s[2]];
   return { p, q, s };
+}
+
+/**
+ * A rotation as the scene loader reads it (src/engine/scene/SceneLoader.ts `rotationFromFile`, 522 to 527): a
+ * quaternion normalised (`Quaternion.normalize`: each part over `Math.hypot` of the four). The file's decimals are not
+ * a unit quaternion (0.7071068 twice), and the World stores what the loader made (as f32: matrix.mjs `worldMatrix`).
+ * Euler degrees or one angle are not read here: the fixture writes quaternions.
+ */
+function fileRotation(a) {
+  if (!Array.isArray(a) || a.length < 4) throw new Error(`a rotation the reference does not read (Euler degrees or an angle): ${JSON.stringify(a)}`);
+  const l = Math.hypot(a[0], a[1], a[2], a[3]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l, a[3] / l];
 }
 
 function mulQ(a, b) {

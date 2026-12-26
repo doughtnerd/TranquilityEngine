@@ -139,8 +139,20 @@ export const round = Math.round;
  * a standard Hamilton rotation) and a scale, stored as f32: rows are the scaled, turned axes, then the translation.
  */
 export function worldMatrix(position, q, s = [1, 1, 1]) {
-  const ax = rotate(q, [1, 0, 0]), ay = rotate(q, [0, 1, 0]), az = rotate(q, [0, 0, 1]);
-  return fromValues([ax[0] * s[0], ax[1] * s[0], ax[2] * s[0], 0, ay[0] * s[1], ay[1] * s[1], ay[2] * s[1], 0, az[0] * s[2], az[1] * s[2], az[2] * s[2], 0, position[0], position[1], position[2], 1]);
+  // As the World composes it (src/engine/core/World.ts 246 to 247: rotation and scale stored as f32, the position as
+  // f64; core/mat4.ts `compose`, term for term), then stored as f32. The f32 rotation matters where a light looks
+  // straight down: a spot node pitched 90° has the rotation (0.7071068, 0, 0, 0.7071068), whose f32 0.70710677 puts the
+  // +Z axis's z at +6e-8 where the scene file's decimals give -5e-8, and the sign of that z picks the view's up
+  // (lookAtLH of a forward parallel to +Y): the map turned half a turn (H6's GPU run: every spot texel off until this).
+  const [x, y, z, w] = q.map(Math.fround), [sx, sy, sz] = s.map(Math.fround);
+  const x2 = x + x, y2 = y + y, z2 = z + z;
+  const xx = x * x2, xy = x * y2, xz = x * z2, yy = y * y2, yz = y * z2, zz = z * z2, wx = w * x2, wy = w * y2, wz = w * z2;
+  return fromValues([
+    (1 - (yy + zz)) * sx, (xy + wz) * sx, (xz - wy) * sx, 0,
+    (xy - wz) * sy, (1 - (xx + zz)) * sy, (yz + wx) * sy, 0,
+    (xz + wy) * sz, (yz - wx) * sz, (1 - (xx + yy)) * sz, 0,
+    position[0], position[1], position[2], 1,
+  ]);
 }
 
 /** `v` turned by the unit quaternion `q` (`q v q*`). */

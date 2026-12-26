@@ -62,6 +62,37 @@ test("the row order is checked: a reference upside down to the capture counts fe
   assert.ok(j.off > 0 && j.mirroredOff === 0, `${j.off} off, ${j.mirroredOff} mirrored`);
 });
 
+test("within what the rasteriser's snap allows a texel is equal (counted as snapped), outside it off", () => {
+  const ref = square(6, 1, 4);
+  // as castMap gives them: the texel (2, 2) may hold anything from 0.39 to the clear, the rest exactly its own value
+  const low = Float64Array.from(ref.depth), high = Float64Array.from(ref.depth);
+  low[2 * 6 + 2] = 0.39;
+  high[2 * 6 + 2] = 1;
+  const at = (v) => {
+    const c = Float32Array.from(ref.depth);
+    c[2 * 6 + 2] = v;
+    return judgeLayer(c, { ...ref, low, high }, 6, 6, "spot");
+  };
+  assert.deepEqual([at(1).off, at(1).snapped], [0, 1], "left clear: the edge may miss the centre");
+  assert.deepEqual([at(0.395).off, at(0.395).snapped], [0, 1]);
+  assert.equal(at(0.38).off, 1, "nearer than any triangle that may cover it");
+  assert.equal(judgeLayer(Float32Array.from(ref.depth, (v) => (v < 1 ? v + 0.001 : v)), { ...ref, low, high }, 6, 6, "spot").off, 15, "everywhere else the exact value");
+});
+
+test("a box's crease is a silhouette: two surfaces of one caster", () => {
+  // one caster (id 0), two surfaces split down the middle: a texel at the crease may hold the other surface's value
+  const w = 6, depth = new Float64Array(36), id = new Int32Array(36).fill(0), surface = new Int32Array(36);
+  for (let k = 0; k < 36; k++) {
+    surface[k] = k % w < 3 ? 0 : 1;
+    depth[k] = k % w < 3 ? 0.4 : 0.6;
+  }
+  const c = Float32Array.from(depth);
+  c[2 * w + 2] = 0.6; // the crease texel holds the face beside it
+  assert.equal(judgeLayer(c, { depth, id }, w, w, "spot").off, 1, "by caster alone: no silhouette");
+  const j = judgeLayer(c, { depth, id, surface }, w, w, "spot");
+  assert.deepEqual([j.off, j.acceptedAtSilhouette], [0, 1]);
+});
+
 test("sizes must agree", () => {
   assert.throws(() => judgeLayer(new Float32Array(10), square(4, 0, 1), 4, 4, "cascade"), /16 values/);
 });
