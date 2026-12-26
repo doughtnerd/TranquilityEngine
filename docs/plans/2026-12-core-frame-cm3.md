@@ -134,6 +134,13 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   pass binds. A shared group for all kinds would pass 8 storage buffers a stage; a fifth group does not exist.
   Task **S0f** builds it in wave 1 (the seam's author), with the null device's vertex slots raised from 4 to 8,
   before wave 2's clusters, crowds and terrain need it.
+- **R111a (S0f, as built).** A kind's own data are read-only storage buffers at bindings 8 to 11 of group 2, always
+  vertex-visible, fragment-visible by a mask, `min_size` 0. A kind states one `DataLayout` (count ≤ 4) for every
+  pass; equal statements share a layout, none means the family's own. `DrawRecord.data` names the buffers in
+  order: a record a buffer short is left out, extra ones are ignored. A template keeps at most 4 storage buffers
+  a stage as its own (WebGPU's default is 8 a stage). A statement past the limit fails the frame: `TooMany`, the
+  kind's name, `data_layout`. The null device keeps 8 vertex slots a draw. A kinds table changed on a live
+  device is unsupported.
 - **R112. A kind's graph passes do not grow with the views:** a kind declares a number of passes that does not
   depend on the view count and loops the views inside `execute` (about 20 kind passes plus 4 a target set in the
   worst frame; a pass a view would reach about 180 with 16 views and starve the shadow rows of `MAX_PASSES` 256).

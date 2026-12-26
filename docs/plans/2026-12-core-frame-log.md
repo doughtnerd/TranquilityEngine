@@ -1377,6 +1377,21 @@ their own entries above.
   accepted, twelve lines. **Known:** on the worker a readback arrives one or two frames later than on the
   page; a memory or readback-slot refusal happens in the worker and the page does not see it (a counter at
   the next layout revision). D24 is granted the `mesh_free` export.
+- **The batch after C20, D21′, W12a and the harness merges (three agents building beside it):** generated check
+  ok; cargo **1,137 / 0**; null 45; tsc clean; Vitest core + guards 567 of 568; **the smoke and device specs 12
+  pass, 1 skipped**; **`shadows3d` on the GPU with C20's core: the scene reference proven, the core equal to
+  the scene at all 190 rows** (the point light in `shadow.point.256`, as before), Babylon off at 20. The one
+  Vitest miss is `worker/pageFrame.test.ts`'s sampled steady-allocation case: failed in the batch and once
+  alone right after it, then passed 3 of 3 alone; C20's agent saw the same in its full run before W12a
+  touched the file. **Second sighting: a work item for the wave's review, not a rerun** (what it sampled is
+  to be captured the next time it fails).
+- **S0f merged (`ef8f8ee3c`; about 2 human-days, est.): R111 as built is R111a in the plan.** `kinds/data.rs`
+  (`DataLayout`, `Groups`), `Kind::data_layout()`, `DrawRecord.data`; group 2 chosen by kind in the four
+  passes; both casters share one `ready`. As Unreal's vertex factories: the type declares its bindings, the
+  draw binds them, the pass files unaware. Its worktree: 1,145 / 0, goldens unchanged, the pinned draw log's
+  digest moved only by four null slots a draw. No engine kind has data yet: **built, unseen**. **D2 launched
+  (the strongest model) from this merge.** Running: D8a, D24, D2. The coordinator's batch on this merge
+  follows.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
