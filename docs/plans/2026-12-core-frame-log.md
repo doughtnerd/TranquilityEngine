@@ -858,6 +858,11 @@ Human-days are estimates of a person's time, not agent time.
   now and then charges a builtin under `collect` a few hundred bytes once (976 under `get length`), which the
   test read as the packet's path. The assertion is now less than the smallest object a frame (200 × 16 bytes over
   the 200 frames); with a view made each frame it fails at 20,696 bytes; 12 of 12 after.
+- **After C18 on a GPU:** the smoke spec 9 of 9 (2.1 min). The shadow fixture (`cm2-data/report-shadows3d.txt`,
+  replaced; the earlier difference images removed as out of date): **cascades 2 and 3 no longer hold the casters
+  Babylon leaves out** (0 % of texels over 1e-5; what is left is 5e-7 at most, seven to nine depth steps of float
+  difference in the far cascades, where cascades 0 and 1 are bit for bit); the cache sequence's counts as before
+  (the local maps' steps are C19's).
 - **Running:** C19 (Opus: the mover missing from a point face on its first moving frame, the frame a local map
   stops being redrawn, lights whose maps Babylon does not draw, a worst frame through the real passes, C18's
   unproven paths), H4 (Sonnet: the harness's `plain` set, the wording of a core layer's movers step, which of
