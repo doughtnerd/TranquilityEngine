@@ -1058,6 +1058,24 @@ their own entries above.
   draws, copies and readbacks with the graph's room (Fable), S0d-1 fixtures `instances3d`, `skinned3d`,
   `terrain3d` (Sonnet), S0d-2 fixtures `clusters3d`, `crowds3d`, `static3d`, `impostor3d` (Opus). S0a and S0b
   are told each other's files; S0c follows both.
+- **R97 merged** (`c219c175d`; Sonnet; under 1 human-day, est.): cannot-draw rows and their detection in the World
+  scan for clusters, impostors, static blocks, HLOD proxies, LOD crossfade and morph targets; `vertexColours` now
+  names D3′ and `materialOverrides` D21′. The coordinator corrected one row at the merge: a cluster mesh is drawn
+  as its plain mesh and LOD levels, not left out (the core's rows never read `lods.clusters`). Scan tests and
+  guards: 41 pass.
+- **S0d-1 merged** (`70a0e3bd0`, fix `99d8c4a04`; Sonnet; about 5 human-days, est., against 3): fixtures
+  `instances3d` (two instance groups of 307 and 38, mirrored and out-of-view instances; instances are renderers
+  that share mesh, material and shadow settings, ADR 0108), `skinned3d` (4 and 8 influences, two poses of one
+  mesh, two morph targets; glTF written by the script), `terrain3d` (2 by 2 tiles, two splat layers, grass).
+  `node --test tools/render-core-frame/`: 211 pass, 2 skipped. **On the GPU (Babylon's arm, the coordinator):**
+  all three draw their kind; the core warns once for skinned meshes and terrain and draws `instances3d` whole.
+  **The first skinned picture showed two rigs straight:** an unanimated skeleton draws the bind pose
+  (`plugins/animation/runtime/features/skinning/sync.ts`), not the glTF's rest pose as the fixture assumed, and
+  its README had the screen order mirrored; fixed by an Animator with a constant clip on each rig and a test of
+  the order; the second picture shows four posed shapes. **Lesson: a fixture is merged only after its picture is
+  looked at; a file-level test cannot say what the engine draws.** Open: the helper `viewAt` (shared by the three
+  generators' layout checks) may have its right vector mirrored (for H5); whether the 8-influence rig is really
+  skinned with 8 at run time (for D14).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
