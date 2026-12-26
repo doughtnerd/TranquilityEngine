@@ -1232,8 +1232,40 @@ their own entries above.
   crowd still drawn after the tier goes back, noise floor near zero.** The branch is no longer worse off than
   `master`: crowds now cast on WebGPU for the first time. Still open from B1's list: the baked-animation and
   impostor tiers of a crowd cast no shadow.
-- **S0c merged** (`b6e4d5454`; the strongest model; 12–14 human-days against 7 planned, est.), no conflicts;
-  its checks are below.
+- **S0c merged** (`b6e4d5454`; the strongest model; 12–14 human-days against 7 planned, est.), no conflicts.
+  The record (`DrawRecord`, 80 bytes), the static table `kinds![…]` (tests go through the same
+  `execute_frame_with` production calls), the dispatcher (the graph's order cut into runs, one `execute` a
+  run), the key (still a u32: an index into a per-pass table of full keys, low 10 bits echoing the variant; key
+  numbers are no longer stable across sessions, so D19's warm-up must go by full key), hooks in the four shaders
+  (400 variants and the caster subsets byte-identical, the pinned draw log unchanged), three pilot kinds with
+  no edit to the four pass files, 0 steady-frame allocations.
+  **Checks after the merge (the modules rebuilt and committed):** generated check ok; cargo **1,109/0**;
+  null-device **45**; node tests 385 pass, 2 skipped; tsc clean; Vitest core + guards **471**.
+  Process slips reported by the agent: edits by Python scripts, a sub-agent ran `rustfmt` on two of its own
+  files (the review found no churn outside its scope).
+- **Wave 0's independent review (Opus, read-only, where the branches meet): 12 findings, three blockers for
+  wave 1,** four claims checked in the code by the coordinator before acting:
+  1. *Blocker.* A mesh's extra streams (revision 11's `mesh_streams`) cannot reach a draw (the record has
+     buffer 0 and the kind's one stream; slots 0 and 1 are all that is bound), and kinds were given shader
+     locations "from 4 on", which tangents, UV2, colours and joints need.
+  2. *Blocker for D24.* One kind fills a pipeline's hooks (`FullKey.kind` is one byte), so a crossfade cannot
+     be a kind: a fading skinned mesh could not carry both.
+  3. *Blocker.* C20, D2's link, D24 and W12a cannot stay in their own files (`graph/names.rs`,
+     `scene::full_key`, no stub for static blocks, `ROW_TABLE_IDS` without tables 21 to 31).
+  4–7, 9, 12, 13. No test that kind KEYs are distinct; **the index buffer is set again only when the vertex
+     buffer changes** (two records sharing a vertex buffer draw with a stale index buffer); the host's draw log
+     names 6 of 17 passes and 5 of 18 key ranges; an understated `passes_wanted` fails naming the wrong pass; a
+     full key table skips draws silently and generations still wrap at 512; two `pub` items exist only for
+     tests; the cascade upload has no once-a-frame guard.
+  8, 10, 11. Notes: the worst frame's pass count is not stated; stub headers disagree with the plan on owners;
+     **no bind group is free for a kind's own data** (needed by wave 2's clusters, crowds and terrain: to rule
+     before wave 2).
+  Sound: flags and table accessors agree between S0a and S0c; a draw is ordered after the pass that wrote its
+  buffer; `scene::prepare` runs once a frame; unfilled tables read as zero rows; the ABI version is checked on
+  both sides.
+  **Task S0e** (the seam's fixes: the strongest model, S0c's author) takes 1 to 5, 7, 9, 10, 12, 13 and writes
+  proposals for 8 and 11, with the ruling "the crossfade is a template feature, not a kind"; **task T2**
+  (Sonnet) gives the host one shared table of pass and key names (6). Wave 1 branches after both.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
