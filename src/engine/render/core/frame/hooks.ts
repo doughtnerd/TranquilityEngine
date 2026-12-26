@@ -225,7 +225,7 @@ export function coreFrameHooks(): CoreFrameHooks {
 
 // --- The tasks' registrations: one line each, added by the coordinator at the task's merge --------------------------
 // registerRowWriter(() => import("./worldRows").then((m) => m.worldRows)); // F3
-// registerRowWriter(() => import("./lightRows").then((m) => m.lightRows)); // F4
+registerRowWriter(() => import("./lightRows").then((m) => m.lightRows)); // F4
 // registerPresenter(() => import("./present").then((m) => m.presenter)); // D23
 // registerFrameStats(() => import("./frameStats").then((m) => m.frameStats)); // C9
 registerWarmWait(() => import("./warmWait").then((m) => m.warmWait)); // C4b
