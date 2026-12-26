@@ -9,7 +9,11 @@
 //!   WebGPU World has): the slice's corners, its bounding sphere (radius rounded up to 1/16 m), the light's look-at, the
 //!   casters' depth range, the orthographic projection and the texel snap of the world origin;
 //! - [`spot_view`] and [`point_face`]: `ShadowGenerator.getTransformMatrix` with `SpotLight` and `PointLight`'s
-//!   `_setDefaultShadowProjectionMatrix` (a cube's six faces by `PointLight.getShadowDirection`).
+//!   `_setDefaultShadowProjectionMatrix` (a cube's six faces by `PointLight.getShadowDirection`);
+//! - [`fit_directional_shadow`] and [`plain_view`] (task C18): a directional light's plain map, `shadowFit.ts`'
+//!   `fitDirectionalShadow` and `lighting.ts`' `fitShadowArea` with `DirectionalLight`'s projection of the box it is
+//!   given; [`shadowed_sides`] (ruling R92): `shadowCulling.ts`' `shadowedSides`, the camera's sides a cascade's
+//!   caster lists also test.
 //!
 //! The camera's frustum corners come from inverting its `f32` view-projection, as Babylon finds them (far from exact:
 //! an `f32` perspective with near 0.1 and far 1,000 places its far plane a tenth of a percent off, which moves each
@@ -137,7 +141,7 @@ impl Followed {
 
     /// Babylon's projection of the camera (`Camera.getProjectionMatrix` on WebGPU: half-Z, forward depth, vertical
     /// field of view) as far as `far`: `PerspectiveFovLH`'s elements, its scales the row's.
-    fn projection(&self, far: f64) -> Mat {
+    pub fn projection(&self, far: f64) -> Mat {
         let n = self.near;
         if self.orthographic {
             let (hx, hy) = (1.0 / self.sx as f64, 1.0 / self.sy as f64);
@@ -328,6 +332,169 @@ pub fn cascade_planes(transform: &Mat) -> [[f64; 4]; 6] {
     planes
 }
 
+/// What [`fit_directional_shadow`] reads: `shadowFit.ts`' `ShadowFitInput`.
+#[derive(Clone, Copy, Debug)]
+pub struct FitIn {
+    /// The camera's place and unit forward direction.
+    pub eye: Vec3,
+    pub forward: Vec3,
+    /// The tangent of half the camera's vertical field of view (`Math.tan(Math.max(0.01, fovY) / 2)`), and its width
+    /// over height.
+    pub tan_v: f64,
+    pub aspect: f64,
+    /// The tier's `shadowDistance`, metres.
+    pub distance: f64,
+    /// The light's `shadowArea` (the widest box), metres.
+    pub max_width: f64,
+    /// The light's direction (the way its light travels), any length.
+    pub direction: Vec3,
+    /// The map's width, texels.
+    pub map_size: f64,
+}
+
+/// `shadowFit.ts`' `fitDirectionalShadow` (ADR 0719, the plain map of a directional light when a perspective camera
+/// draws the view), operation for operation in `f64` as the TypeScript does it: the box centred on the bounding sphere
+/// of the camera's frustum out to `distance`, as wide as the sphere and at most `max_width`, its centre snapped to whole
+/// texels across the light's view. Returns the centre and half the box's width.
+pub fn fit_directional_shadow(o: &FitIn) -> (Vec3, f64) {
+    let d = if o.distance > 1.0 { o.distance } else { 1.0 };
+    let tan_v = o.tan_v;
+    let tan_h = tan_v * if o.aspect > 0.01 { o.aspect } else { 0.01 };
+    // the sphere through the far corners whose centre sits on the view axis, no further than `d`
+    let k = tan_h * tan_h + tan_v * tan_v;
+    let along = {
+        let a = (d * (1.0 + k)) / 2.0;
+        if d < a {
+            d
+        } else {
+            a
+        }
+    };
+    let radius = sqrt(d * d * k + (d - along) * (d - along));
+    let widest = (if o.max_width > 1.0 { o.max_width } else { 1.0 }) / 2.0;
+    let half = {
+        let h = if radius < widest { radius } else { widest };
+        if h > 0.5 {
+            h
+        } else {
+            0.5
+        }
+    };
+    let (eye, forward) = (o.eye, o.forward);
+    let cx = eye[0] + forward[0] * along;
+    let cy = eye[1] + forward[1] * along;
+    let cz = eye[2] + forward[2] * along;
+    // the light's right and up axes, from its direction alone, in steps of one texel
+    let direction = o.direction;
+    let dl = {
+        let l = sqrt(
+            direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2],
+        );
+        // `|| 1`: a length of 0 (or NaN) reads 1
+        if l != 0.0 && !l.is_nan() {
+            l
+        } else {
+            1.0
+        }
+    };
+    let (dx, dy, dz) = (direction[0] / dl, direction[1] / dl, direction[2] / dl);
+    let straight = dy.abs() > 0.999;
+    let (ux, uy, uz) = (
+        0.0,
+        if straight { 0.0 } else { 1.0 },
+        if straight { 1.0 } else { 0.0 },
+    );
+    let (mut rx, mut ry, mut rz) = (uy * dz - uz * dy, uz * dx - ux * dz, ux * dy - uy * dx);
+    let rl = {
+        let l = sqrt(rx * rx + ry * ry + rz * rz);
+        if l != 0.0 && !l.is_nan() {
+            l
+        } else {
+            1.0
+        }
+    };
+    rx /= rl;
+    ry /= rl;
+    rz /= rl;
+    let (vx, vy, vz) = (dy * rz - dz * ry, dz * rx - dx * rz, dx * ry - dy * rx);
+    let texel = (half * 2.0) / if o.map_size > 1.0 { o.map_size } else { 1.0 };
+    let x = round((cx * rx + cy * ry + cz * rz) / texel) * texel;
+    let y = round((cx * vx + cy * vy + cz * vz) / texel) * texel;
+    let z = cx * dx + cy * dy + cz * dz;
+    (
+        [
+            rx * x + vx * y + dx * z,
+            ry * x + vy * y + dy * z,
+            rz * x + vz * y + dz * z,
+        ],
+        half,
+    )
+}
+
+/// `DirectionalLight.shadowOrthoScale`'s default: the share of the box's width Babylon's projection adds on each side.
+pub const SHADOW_ORTHO_SCALE: f64 = 0.1;
+
+/// A directional light's plain map as `lighting.ts`' `fitShadowArea` sets the light and `ShadowGenerator.
+/// getTransformMatrix` builds it: the light placed `reach` behind the box's `centre` along its `direction` (the
+/// light's own, as it shines), `orthoLeft` to `orthoTop` ±`half` with `autoUpdateExtends` off, `shadowMinZ` 0 and
+/// `shadowMaxZ` twice the reach. `DirectionalLight._setDefaultAutoExtendShadowProjectionMatrix` then widens the box by
+/// [`SHADOW_ORTHO_SCALE`] of its width on every side (the branch that keeps the extents it was given).
+pub fn plain_view(centre: Vec3, half: f64, area: f64, direction: Vec3) -> LocalView {
+    let reach = if half * 2.0 > area / 2.0 {
+        half * 2.0
+    } else {
+        area / 2.0
+    };
+    let position = [
+        centre[0] - direction[0] * reach,
+        centre[1] - direction[1] * reach,
+        centre[2] - direction[2] * reach,
+    ];
+    let shadow_direction = light_direction(direction);
+    let view = look_at_lh(position, add(position, shadow_direction), UP);
+    let (left, right, bottom, top) = (-half, half, -half, half);
+    let x_offset = right - left;
+    let y_offset = top - bottom;
+    let projection = ortho_off_center_lh(
+        left - x_offset * SHADOW_ORTHO_SCALE,
+        right + x_offset * SHADOW_ORTHO_SCALE,
+        bottom - y_offset * SHADOW_ORTHO_SCALE,
+        top + y_offset * SHADOW_ORTHO_SCALE,
+        0.0,
+        reach * 2.0,
+    );
+    LocalView {
+        view,
+        projection,
+        transform: multiply(&view, &projection),
+        direction: shadow_direction,
+    }
+}
+
+/// The sides of the followed camera's view that a light shining along `direction` does not shine in through, moved out
+/// by [`VIEW_MARGIN`] (`shadowCulling.ts`' `shadowedSides`): of `Frustum.GetPlanesToRef(view × projection)`'s left,
+/// right, top and bottom planes, each whose normal's dot with the direction is not above 0, its `d` grown by the margin
+/// times the normal's length. Written into `out` from its start; returns how many.
+pub fn shadowed_sides(camera: &Followed, direction: Vec3, out: &mut [[f64; 4]; 4]) -> usize {
+    // the camera's own projection (the one the cascades are fitted to), far plane as it is: the sides do not depend on it
+    let transform = multiply(&camera.view, &camera.projection(camera.far));
+    let planes = frustum_planes(&transform);
+    let mut count = 0;
+    for plane in &planes[2..6] {
+        let n = [plane[0], plane[1], plane[2]];
+        let len = sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if !(len > 0.0) || n[0] * direction[0] + n[1] * direction[1] + n[2] * direction[2] > 0.0 {
+            continue;
+        }
+        out[count] = [n[0], n[1], n[2], plane[3] + VIEW_MARGIN * len];
+        count += 1;
+    }
+    count
+}
+
+/// `shadowCulling.ts`' `VIEW_MARGIN`: how far outside the view (metres) a shadow still counts.
+pub const VIEW_MARGIN: f64 = 2.0;
+
 /// A local shadow view's matrices (`ShadowGenerator.getTransformMatrix`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LocalView {
@@ -460,6 +627,227 @@ mod tests {
             let ahead = add([1.0, 2.0, 3.0], POINT_FACES[face]);
             let p = transform_coordinates(ahead, &v.transform);
             assert!(p[0].abs() < 1e-5 && p[1].abs() < 1e-5, "face {face}: {p:?}");
+        }
+    }
+
+    // The reference numbers below are what `shadowFit.ts`' `fitDirectionalShadow` and Babylon.js 9.32's
+    // `ShadowGenerator.getTransformMatrix` give for the same inputs (a `DirectionalLight` set as `lighting.ts`'
+    // `fitShadowArea` sets it, half-Z, on the NullEngine), run once under Node (task C18).
+
+    #[test]
+    fn the_plain_fit_is_the_typescripts_to_the_bit() {
+        let cases: [(FitIn, Vec3, f64); 4] = [
+            (
+                FitIn {
+                    eye: [0.0, 2.0, 0.0],
+                    forward: [0.0, 0.0, 1.0],
+                    tan_v: 0.5773502691896257,
+                    aspect: 16.0 / 9.0,
+                    distance: 30.0,
+                    max_width: 250.0,
+                    direction: [0.9945, -0.1045, 0.0],
+                    map_size: 1024.0,
+                },
+                [
+                    0.0012556354413980897,
+                    2.0119495640810565,
+                    30.015968735153301,
+                ],
+                35.329140212410323,
+            ),
+            (
+                FitIn {
+                    eye: [10.5, 3.25, -7.0],
+                    forward: [0.6, -0.2, 0.7745966692414834],
+                    tan_v: 0.4830550656165784,
+                    aspect: 1.6,
+                    distance: 80.0,
+                    max_width: 40.0,
+                    direction: [0.3, -0.9, 0.316],
+                    map_size: 2048.0,
+                },
+                [54.446524662991543, -11.393251926626718, 49.719483848156656],
+                20.0,
+            ),
+            (
+                // straight down: the light's up axis is +Z
+                FitIn {
+                    eye: [-120.0, 40.0, 33.0],
+                    forward: [0.0, 0.0, 1.0],
+                    tan_v: 0.6841368083416923,
+                    aspect: 1.25,
+                    distance: 400.0,
+                    max_width: 1000.0,
+                    direction: [0.0, -1.0, 0.0],
+                    map_size: 4096.0,
+                },
+                [-119.99628326847129, 40.0, 432.92776708624933],
+                438.06129792126416,
+            ),
+            (
+                // a zero direction and the smallest box
+                FitIn {
+                    eye: [1.0, 1.0, 1.0],
+                    forward: [0.0, 0.0, 1.0],
+                    tan_v: 0.4227932187381618,
+                    aspect: 1.0,
+                    distance: 0.5,
+                    max_width: 0.25,
+                    direction: [0.0, 0.0, 0.0],
+                    map_size: 1.0,
+                },
+                [0.0, 0.0, 0.0],
+                0.5,
+            ),
+        ];
+        for (i, (input, centre, half)) in cases.iter().enumerate() {
+            let (c, h) = fit_directional_shadow(input);
+            assert_eq!(h, *half, "case {i}");
+            assert_eq!(c, *centre, "case {i}");
+        }
+    }
+
+    fn close_to(m: &Mat, want: [f64; 16]) {
+        for k in 0..16 {
+            let tolerance = 1e-6 * want[k].abs().max(1.0);
+            assert!(
+                (m[k] as f64 - want[k]).abs() <= tolerance,
+                "element {k}: {} against {}\n{m:?}",
+                m[k],
+                want[k]
+            );
+        }
+    }
+
+    #[test]
+    fn the_plain_view_is_babylons() {
+        let v = plain_view(
+            [0.0012556354413980897, 2.0119495640810565, 30.0159687351533],
+            35.32914021241032,
+            250.0,
+            [0.9945, -0.1045, 0.0],
+        );
+        close_to(
+            &v.transform,
+            [
+                0.0,
+                0.00246497639,
+                0.00397809874,
+                0.0,
+                0.0,
+                0.0234585535,
+                -0.000418010372,
+                0.0,
+                -0.0235877056,
+                0.0,
+                0.0,
+                0.0,
+                0.708007813,
+                -0.0472005196,
+                0.500823677,
+                1.0,
+            ],
+        );
+        let v = plain_view([3.0, 0.0, -4.0], 12.5, 25.0, [0.0, -1.0, 0.0]);
+        close_to(
+            &v.transform,
+            [
+                0.0666666701,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                6.66133857e-15,
+                -0.0199999996,
+                0.0,
+                0.0,
+                0.0666666701,
+                1.99840144e-15,
+                0.0,
+                -0.200000018,
+                0.266666681,
+                0.5,
+                1.0,
+            ],
+        );
+        let v = plain_view([100.0, 5.0, 200.0], 20.0, 200.0, [-0.5, -0.7, 0.2]);
+        close_to(
+            &v.transform,
+            [
+                0.0154746119,
+                -0.0306627080,
+                -0.00283069257,
+                0.0,
+                0.0,
+                0.0254062451,
+                -0.00396296941,
+                0.0,
+                0.0386865288,
+                0.0122650824,
+                0.00113227696,
+                0.0,
+                -9.28476715,
+                0.486222953,
+                0.518016756,
+                1.0,
+            ],
+        );
+    }
+
+    /// Babylon's `FreeCamera` at (5, 10, -20) turned (0.3, 0.4, 0), fov 0.8, near 0.1, far 500 on a 16:9 view.
+    fn turned_camera() -> Followed {
+        let view = [
+            0.921060979f32,
+            0.115080997,
+            0.372025549,
+            0.0,
+            0.0,
+            0.955336511,
+            -0.295520216,
+            0.0,
+            -0.389418334,
+            0.272192150,
+            0.879923165,
+            0.0,
+            -12.3936720,
+            -4.68492699,
+            18.6935387,
+            1.0,
+        ];
+        let mut projection = [0.0f32; 16];
+        projection[0] = 1.33043766;
+        projection[5] = 2.36522245;
+        Followed::of_row(&view, &projection, 0.1, 500.0, false)
+    }
+
+    #[test]
+    fn the_shadowed_sides_are_babylons() {
+        let cam = turned_camera();
+        let mut out = [[0.0; 4]; 4];
+        let bottom = [0.250870171, 0.764842205, 0.593363766, 4.96450308];
+        let want: [(Vec3, &[[f64; 4]]); 3] = [
+            ([0.3, -0.9, 0.316], &[bottom]),
+            ([0.0, -1.0, 0.0], &[bottom]),
+            (
+                [-0.6, -0.3, -0.74],
+                &[
+                    [0.959797388, -0.177558834, 0.217397874, 3.32455880],
+                    [-0.512745583, -0.177558833, 0.839979064, 23.1388987],
+                    bottom,
+                ],
+            ),
+        ];
+        for (direction, sides) in want {
+            let count = shadowed_sides(&cam, direction, &mut out);
+            assert_eq!(count, sides.len(), "{direction:?}");
+            for (got, want) in out[..count].iter().zip(sides) {
+                for k in 0..4 {
+                    assert!(
+                        (got[k] - want[k]).abs() < 1e-5,
+                        "{direction:?}: {got:?} against {want:?}"
+                    );
+                }
+            }
         }
     }
 }
