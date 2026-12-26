@@ -67,15 +67,35 @@ describe("the core host over the null device (seam T15)", () => {
     }
   });
 
-  it("answers the present, warm-up and draw log calls with their stubs' values", async () => {
+  it("answers the present and draw log calls with their stubs' values", async () => {
     const h = await host("null");
     h.attachNullDevice();
     expect(h.presentAttach({})).toBe(0); // no surface until task D23 (and the null device has no canvas)
     expect(h.presentConfigure(1, 640, 360)).toBe(STATUS_NOT_IMPLEMENTED);
     expect(h.presentRelease(1)).toBe(STATUS_NOT_IMPLEMENTED);
     const scratch = h.memory.call.args_ptr() >>> 0;
-    expect(h.warmRequest(scratch, 0)).toBe(STATUS_NOT_IMPLEMENTED); // until task C4b
-    expect(h.warmProgress(scratch)).toBe(STATUS_NOT_IMPLEMENTED);
     expect(h.drawLog(scratch, 16)).toBe(0); // until task F10
+  });
+
+  it("warms (C4b): a key no pass owns is counted failed, and every request waits for a frame drawn after it", async () => {
+    const h = await host("null");
+    h.attachNullDevice();
+    const at = h.memory.call.args_ptr() >>> 0;
+    const progress = (): number[] => {
+      expect(h.warmProgress(at)).toBe(STATUS_OK);
+      h.memory.sync();
+      return [...h.memory.u32.subarray(at >>> 2, (at >>> 2) + 4)];
+    };
+    expect(h.frame(clock).refused).toBe(false); // `frame_begin` gives the pipeline manager its room
+    h.memory.u32[at >>> 2] = 0x0500_0000; // pass id 5: no pass's range
+    expect(h.warmRequest(at, 1)).toBe(STATUS_OK);
+    expect(progress()).toEqual([1, 0, 0, 0]); // asked, ready, failed, drained
+    expect(h.executeFrame(0)).toBe(STATUS_OK);
+    expect(progress()).toEqual([1, 0, 1, 0]); // failed in this frame's service, which had a key to start
+    expect(h.frame({ ...clock, frame: 2 }).refused).toBe(false);
+    expect(h.executeFrame(0)).toBe(STATUS_OK);
+    expect(progress()).toEqual([1, 0, 1, 1]); // a frame that compiled nothing
+    expect(h.warmRequest(at, 0)).toBe(STATUS_OK); // a load's readiness asks with no keys
+    expect(progress()).toEqual([1, 0, 1, 0]);
   });
 });
