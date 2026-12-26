@@ -1424,6 +1424,46 @@ their own entries above.
   proxy's opacity ramps, a dissolving hole; Unreal keeps both and dithers them in complement. To be scheduled
   as a fix of the engine's selection.
 - **C21 launched (Opus) from D24's merge:** R113, one scene one map. Running: D8a, D2, C21.
+- **The batch on D24's merge:** cargo 1,157 with one failure of the coordinator's making (`layouts.md` §6 lacked
+  `mesh_free`: fixed, the layout crate 104 / 0); null 45; tsc clean; Vitest core + guards **574 / 574**;
+  `static3d`, `instances3d`, `impostor3d` on the GPU without a problem. **Browser cases, each written unseen
+  and each wrong somewhere, the core right:** D24's read a fixture's `.obj` as text where the importer wants
+  bytes (fixed: its three fixtures draw: `static3d` 0.18 levels from Babylon's picture, `impostor3d` 0.44,
+  `instances3d` 1.38 with 6.6 % of pixels over 8, to be looked at in the wave's kind comparison); D21′'s acted
+  on the editor's current World, not the played one, expected a pure red a tone-mapped frame never shows, put
+  its slot override on the ground (already green), and layered a renderer's override over the instance it
+  meant to show (the renderer's wins, by design). Rewritten: before and after in both renderers, channel-led
+  shares. **Material overrides seen on the GPU: red 0.000 → 0.169 on Babylon, 0.007 → 0.168 on the core; the
+  slot's green and the instance's blue show in both.** The worker's device-loss case failed once in the batch
+  and passed 3 of 3 alone (first sighting, under three agents' load). **The node tests' counts had not been
+  printed by the batches since wave 0's close** (the summary's first character is not ASCII and the filter
+  dropped the lines; exit codes were 0): shown now, **433 tests, 431 pass, 0 fail, 2 skipped.**
+- **Disk (the owner asked):** 41 GB free of 925. The worktrees folder 132 GB (116 folders, 72 untouched since
+  before December; this session's 44, of it 20 the core's cargo target and 12 a Tauri target); Comfy-Desktop 99;
+  the recycle bin empty. The coordinator removed its own: about 10 GB of old harness captures and five merged
+  agent worktrees (51 GB free). The other sessions' worktrees and the Tauri targets wait for the owner's word.
+- **D8a merged (`a752b5046`; about 9 human-days, est., against 10).** `graph/spec/`: `PassSpec` (sources: graph,
+  per-view or given buffers; dispatches fixed, counted, sized, indirect or a draw), `SpecRun` (one graph pass
+  and one device pass whatever the repetitions, R112, by dynamic offsets; all-or-nothing on pipelines;
+  readbacks with an in-flight cap), `HostPasses` (the design's `PassHost.declare`: 8 slots);
+  `pass_declare`, `pass_free`, `pass_ran` exported and listed in the layout crate by the coordinator. The
+  pyramid is one compute spec in a test; `kinds/pyramid.rs` untouched. A real defect found by its own
+  mutation tests and fixed: an idle host draw beside a live pass refused the frame. Its worktree: 1,175 / 0.
+  **Everything of it is unseen on a GPU until this batch's `render-core-d8a.spec.ts`.** Open: no storage
+  texture binding in the device seam; `CoreMemory.ts`'s call types and `CoreRenderHost.passes`; a named key
+  range; the pass record's layout into the layout crate; W12a's several-streams case moved its pass index on
+  its larger module in 2 of 5 runs (to be watched).
+- **D2 merged (`94f4b0fde`; about 8 human-days, est., against 11 for its rest). The composer is linked; no draw
+  can carry a shader of its own yet.** `render-shader/src/frame.rs` (`Shaders::compose`: template bits,
+  keywords, features, shading models), unrolled includes, guarded slot calls; `passes/shader_key.rs` makes the
+  scene and caster text and modules from the whole full key, exports and imports key sets for D19, and its
+  header is the contract D3′, D5a, D6, D18′ and D22 fill (a stand-in of each in tests). Goldens and the
+  pinned draw log unchanged; the casters' text lost only empty lines. Shading models as Unreal's (one model
+  compiled straight, several switched on the G-buffer's model). **What it needs before wave 2's shader tasks
+  can draw, all the coordinator's: layout revision 12 (`Material.shader`, `Material.keywords`), the record's
+  shader words in `DrawRecord` and `Of`, `Kinds::shaders()`, a `KeyTable` iterator: wave 2's step 0.**
+- **All eight tasks of wave 1 are merged** (C20, S0f, D8a, D21′, D24, W12a, H6 with H5's remainder, D2); C21
+  runs. The batch on the whole and an independent review are in progress.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
