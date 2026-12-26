@@ -25,6 +25,7 @@ mod bind;
 mod label;
 mod pipelines;
 mod pool;
+mod textures;
 
 use render_abi::{Capacities, Status};
 use render_device::{
@@ -37,6 +38,7 @@ use crate::FrameContext;
 
 pub use bind::{BindEntry, MAX_ENTRIES};
 pub use label::{Label, LabelText, LABEL_BYTES};
+pub use textures::{full_chain, texture_format, MaterialBinding, GENERATE_MIPS, MAX_TEXTURES};
 
 use bind::{Groups, Resource};
 use pool::Slots;
@@ -141,6 +143,8 @@ pub struct GpuContext {
     buffers: Slots<BufferKey>,
     textures: Slots<TextureKey>,
     groups: Groups,
+    /// The material textures the host sends (`textures.rs`, C15's texture half).
+    table: textures::TextureTable,
     /// Objects made since the last [`run`].
     made: u32,
     attaches: u32,
@@ -179,6 +183,7 @@ impl GpuContext {
         for slot in 0..self.groups.len() {
             self.groups.empty(slot);
         }
+        self.table.forget_device();
     }
 
     /// Destroys every cached group that binds `resource`, before the pool destroys it.
@@ -404,6 +409,8 @@ impl GpuContext {
     /// groups not asked for since. Called once a frame from `execute`; allocates nothing.
     pub fn collect<D: Device>(&mut self, device: &mut D, keep: u32) {
         self.sync(device);
+        // the material textures' chains that wait, drawn once their pipeline is ready (`textures.rs`)
+        self.make_chains(device);
         let frame = self.frame;
         for slot in 0..self.buffers.len() {
             if self.buffers.stale(slot, frame, keep) {
@@ -439,6 +446,7 @@ impl GpuContext {
         for slot in 0..self.textures.len() {
             self.destroy_texture(device, slot);
         }
+        self.clear_textures(device);
     }
 
     /// The counts [`run`] publishes, and clears what counts a frame.

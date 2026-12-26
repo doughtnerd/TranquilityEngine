@@ -1,0 +1,65 @@
+//! The core's texture table through the boundary (C15's texture half; `core-frame.md` §5.2): the host allocates a
+//! material texture, stages each level's bytes in the module's memory, writes them, and frees the texture with its last
+//! material. The bodies are `render_core::gpu`'s table (`gpu/textures.rs`), which says what a handle, a format and the
+//! mips are, and what a pass binds.
+//!
+//! `texture_alloc` and `texture_write` are section 5.1's (their bodies moved here from `lib.rs`); `texture_stage` and
+//! `texture_free` are this task's, not yet in `render-abi`'s export list (layout revision 9 adds them: A1 and A2).
+//!
+//! Order of a texture's calls: `texture_alloc(w, h, 1, fmt, mips)`, then per level the host sends
+//! `texture_stage(len)` (an address), its bytes written there, `texture_write(tex, mip, address, len)`; last
+//! `texture_free(tex)`. On a replaced device the handle stays and the texture is drawn with the fallback until the host
+//! writes its levels again.
+
+use render_core::address;
+
+use crate::{bytes, with, Status};
+
+/// `texture_alloc(w, h, d, fmt, mips) -> u32` (A2): a material texture of `w` × `h` (`d` 1) in format `fmt`
+/// (`render_core::gpu::texture_format`: 1 `rgba8unorm-srgb` for colour, 2 `rgba8unorm` for data) with `mips` levels
+/// (0: the full chain, made by the core from level 0). Returns its handle, 0 when refused (no core, a size of 0 or past
+/// the device's largest, an unknown format, more levels than the chain). Without a device the handle is given and the
+/// texture is made on the device of its first write.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn texture_alloc(w: u32, h: u32, d: u32, fmt: u32, mips: u32) -> u32 {
+    with(0, |i| {
+        i.core
+            .gpu
+            .context
+            .texture_alloc(i.device.device_mut(), [w, h, d], fmt, mips)
+    })
+}
+
+/// `texture_stage(len) -> u32` (A1; this task's, for revision 9's list): the address of `len` bytes in the module's
+/// memory where the host writes one level before `texture_write` names it. Valid until the next `texture_stage`,
+/// `texture_write` or `texture_free`; 0 when refused or without a core.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn texture_stage(len: u32) -> u32 {
+    with(0, |i| address(i.core.gpu.context.texture_stage(len)))
+}
+
+/// `texture_write(tex, mip, ptr, len)` (A2): `len` bytes at `ptr` (a `texture_stage` block, or any of the module's
+/// memory) into level `mip` of texture `tex`: the level's texels, rows top to bottom as sampled, `width × 4` bytes a
+/// row. Does nothing without a device or for a write the table refuses (a level the core makes, a length that is not
+/// the level's: `GpuContext::texture_write`).
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn texture_write(tex: u32, mip: u32, ptr: u32, len: u32) {
+    // SAFETY: the boundary's contract (see `bytes`).
+    let data = unsafe { bytes(ptr, len) };
+    with((), |i| {
+        if let Some(device) = i.device.device_mut() {
+            let _ = i.core.gpu.context.texture_write(device, tex, mip, data);
+        }
+    });
+}
+
+/// `texture_free(tex) -> u32` (A2; this task's, for revision 9's list): ends texture `tex` (destroyed on the device);
+/// its slot goes to a later texture with a new generation. Returns a status: `NotInitialised` without a core,
+/// `BadArgument` for a handle that is not live, `Ok`.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn texture_free(tex: u32) -> u32 {
+    with(Status::NotInitialised, |i| {
+        i.core.gpu.context.texture_free(i.device.device_mut(), tex)
+    })
+    .code()
+}

@@ -288,7 +288,9 @@ fn a_pass_that_names_something_of_a_texture_that_is_gone_is_refused() {
         Some(ViewRecord {
             texture: map,
             base_layer: 1,
-            layer_count: 1
+            layer_count: 1,
+            base_mip: 0,
+            mip_count: 1,
         })
     );
     let alpha = device.texture_import(64, &(), None).unwrap();
