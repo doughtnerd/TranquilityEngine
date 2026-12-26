@@ -27,7 +27,8 @@ import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import { SHADOW_MAP_SIZE, type ShadowQuality } from "../../core/graphics";
+import { SHADOW_MAP_SIZE } from "../../core/graphics";
+import { MIN_STAGE_VARIABLES, SMALL_CASTER, cascadedLightLimit, pickCascadedLights } from "../lights/cascadedLights";
 import type { World } from "../../core/World";
 import { Light } from "../components";
 import { worldSun } from "../sunLight";
@@ -124,12 +125,6 @@ function requestOf(entry: LightEntry, light: BabylonLight & IShadowLight): Shado
  * map is about 400 MB, and the tech demo's tavern went past what WebKit's WebGL allows and lost its context.
  */
 /**
- * ADR 0710: the smallest radius over distance from the camera a caster needs to cast a sun shadow, per shadow quality:
- * Unreal's `r.Shadow.RadiusThreshold` at each of its shadow scalability levels (Low 0.06 to Epic 0.01).
- */
-const SMALL_CASTER: Record<ShadowQuality, number> = { off: 0, low: 0.06, medium: 0.04, high: 0.02, ultra: 0.01 };
-
-/**
  * A light's shadow map size on a tier whose size is `mapSize`: point lights a quarter (six faces), spot lights half, and
  * directional lights at least 1024 (ADR 0719), as Unity sizes its main light's map apart from the others: the sun
  * shades everything in view from one map, and 512 texels across a whole view left lit ground shadowing itself.
@@ -144,9 +139,6 @@ const DIRECTIONAL_MIN_MAP = 1024;
 
 /** ADR 0700 §4: whether a Light of this type keeps its shadow map parked (local lights: a directional one's cascades follow the camera). */
 const parksShadow = (type: string) => type === "point" || type === "spot";
-
-/** WebGPU's guaranteed number of values between shader stages (`maxInterStageShaderVariables`). */
-const MIN_STAGE_VARIABLES = 16;
 
 /**
  * A Light's `range` as Babylon's: metres, with 0 meaning no limit (Babylon's default, which the
@@ -482,13 +474,7 @@ export class BabylonLighting implements LightingContributions {
     // Indexed loops in this function (CPU pass 4): a `for…of` made an array iterator a frame whenever V8 didn't inline the
     // calls around it (`node --max-inlined-bytecode-size=200` showed it every run, about 56 bytes a frame).
     const worldLights = world._componentsOfType(Light);
-    if (camera && mapSize && tier.shadowCascades > 1) {
-      for (let i = 0; i < worldLights.length; i++) {
-        const l = worldLights[i]!;
-        if (cascadeFill.count >= this.cascadeLimit(tier.cascadedLights ?? 1)) break;
-        if (l.type === "directional" && l.castShadows && l.isActiveAndEnabled) cascadeFill.push(l);
-      }
-    }
+    if (camera && mapSize && tier.shadowCascades > 1) pickCascadedLights(worldLights, this.cascadeLimit(tier.cascadedLights ?? 1), cascadeFill);
     const cascadeLights = cascadeFill.end();
     let any = false;
     this.cascading = false;
@@ -877,7 +863,7 @@ export class BabylonLighting implements LightingContributions {
    */
   private cascadeLimit(wanted: number): number {
     const max = this.scene.getEngine().getCaps().maxVaryingVectors;
-    return max <= MIN_STAGE_VARIABLES ? 1 : Math.max(1, Math.min(4, wanted));
+    return cascadedLightLimit(wanted, max);
   }
 
   private syncMainLight(light: BabylonLight | null): void {
