@@ -123,15 +123,18 @@ const CLOCK_START: u64 = 1_000_000;
 /// How many devices have been made: the next one's [`Device::epoch`] is one more.
 static EPOCHS: AtomicU32 = AtomicU32::new(0);
 
-/// The bind group indices and vertex buffer slots a [`DrawRecord`] keeps.
+/// The bind group indices a [`DrawRecord`] keeps (WebGPU's default `maxBindGroups`).
 pub const SLOTS: usize = 4;
+/// The vertex buffer slots a [`DrawRecord`] keeps (WebGPU's default `maxVertexBuffers`): a mesh's layout, its three
+/// streams and a kind's own stream are five (render-core's `kinds::streams::BUFFERS_MOST`).
+pub const VERTEX_SLOTS: usize = 8;
 
 /// One draw, with the state that was set when it ran. A slot nothing was set in holds the null id.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DrawRecord {
     pub pipeline: PipelineId,
     pub bind_groups: [BindGroupId; SLOTS],
-    pub vertex_buffers: [BufferId; SLOTS],
+    pub vertex_buffers: [BufferId; VERTEX_SLOTS],
     /// Null for a draw that is not indexed.
     pub index_buffer: BufferId,
     /// `Some` for an indexed draw.

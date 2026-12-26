@@ -41,7 +41,12 @@ use render_shader::geometry::GeometryVariant;
 // --- The pinned values -------------------------------------------------------------------------------------------
 
 /// FNV-1a 64 of `format!("{:#?}", log)` of the whole log after the last frame.
-const GOLDEN: u64 = 0x931f_5908_f903_c188;
+///
+/// Pinned again once for the null device, not for a pass: task S0f raised the vertex buffer slots a draw's record
+/// keeps from four to eight (`render_null::VERTEX_SLOTS`), so each of the log's draws prints four more null slots.
+/// The text was compared before and after: the same but for those slots (the digest with four was
+/// `0x931f_5908_f903_c188`, S0c's).
+const GOLDEN: u64 = 0x41c6_8ab1_0d4e_95e8;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).
