@@ -317,8 +317,9 @@ describe("the core frame's material rows (task C15's host half)", () => {
     expect(textures.asked.some(([t]) => t === "t/n.png")).toBe(false);
     expect(coat!.f0Factor).toBeCloseTo(0.5, 6); // pbrLayers.ts 144: the physical shader's F0 factor
     const lines = said();
-    for (const key of ["graphMaterials", "unlitMaterials", "physicalMaterials", "hairSkinEyeMaterials"]) {
-      expect(lines.filter((l) => l.includes(`"${key}"`))).toHaveLength(1);
+    // each as the table (`cannotDraw.ts`) names it, with its task
+    for (const key of ["shader graph materials yet (task D6)", "unlit materials yet (task F5)", "physical material layers yet (task D4)", "hair, skin, eye and subsurface materials yet (task D18′)"]) {
+      expect(lines.filter((l) => l.includes(key))).toHaveLength(1);
     }
   });
 
@@ -427,6 +428,6 @@ describe("the core frame's material rows (task C15's host half)", () => {
     const s = await start(world);
     await settle(s, world);
     expect(columns(r.handles[0]!).textures).toEqual([0, 0, 0, 0]);
-    expect(said().filter((l) => l.includes('"materialTextures"'))).toHaveLength(1);
+    expect(said().filter((l) => l.includes("a material's textures yet (task C15)"))).toHaveLength(1);
   });
 });

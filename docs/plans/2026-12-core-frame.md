@@ -127,6 +127,8 @@ from that milestone's baseline and the files as they then are, by the same audit
 | `tools/render-core-frame/isolation/**` | wave 1: C26 |
 | `src/engine/render/core/worker/**` | wave 3: W1 (CM2's, started early) |
 | `src/engine/render/core/frame/materialRows.ts` | wave 2: C15's host half |
+| `render-core/src/gpu/textures.rs`, `render-wasm/src/exports/textures.rs`, `src/engine/render/core/frame/materialTextures.ts` | wave 3: C15's texture half |
+| `src/engine/render/core/frame/parts.ts` (the parts' registrations) | the coordinator |
 | `render-core/src/batch/**`, `render-core/src/cull/**` | wave 2: C7b's lists half |
 | `render-core/src/gpu/**`, `render-core/src/passes/geometry.rs` | the coordinator (wave 1: C24's fixes, `gpu/bind.rs`) |
 | `tests/e2e/render-core-frame.spec.ts` (new, seam T13) | the coordinator |
@@ -204,7 +206,7 @@ removing Babylon's audio waits on the owner's record about players without WebGP
 | D1 (CM2's, early) | the pass kinds and the resource pool | two: the pass-kind declarations from `architecture.md` §4; the culling and aliasing tests | `graph/**` | – |
 | D2 (CM3's, early) | slots, variants, keys | two: the shading-model tables; the pipeline cache's tests | new files in `render-shader/` | – |
 
-### Wave 3 (after wave 2): C7b, F6, F10, F5's shader half; early start W1 (3.5 + 8 + 2 + 2 of F5's 5; 5)
+### Wave 3 (after wave 2): C7b, F6, F10, F5's shader half, C15's texture half, layout revision 9; early start W1 (3.5 + 8 + 2 + 2 of F5's 5 + 5 + 2, the last two estimates; 5)
 
 | Task | Lead keeps | Leaves | Files | The coordinator's smoke case |
 |---|---|---|---|---|
@@ -213,6 +215,8 @@ removing Babylon's audio waits on the owner's record about players without WebGP
 | F10 | all (it cites ADR 0128 and 0540) | none: 2 days | `exports/drawlog.rs`, `DrawLog.ts`, tests on C7b's pass | – |
 | F5, shader half | the lit fragment | none | `shaders/colour.wgsl` | – |
 | W1 (CM2's, early) | all: a thread boundary | none | `src/engine/render/core/worker/**` | the dev player's page presents from the worker; the exported case waits for W8′ (CM2) |
+| C15's texture half (a gap found at wave 2's end: C15's row names material textures, no task built the core's texture table; about 5 days, an estimate) | the core's texture table (`texture_alloc`, `texture_write` filled; formats by use: sRGB colour, linear data; mips made on the GPU; released and made again on a new device) and the engine's `MaterialTextureSource` (image and model textures decoded and sent, the handle a material column holds, a row rewritten when its texture loads) | one: the mip chain's pass and its oracle | new files: `render-core/src/gpu/textures.rs`, `render-wasm/src/exports/textures.rs`, `src/engine/render/core/frame/materialTextures.ts`, their tests | the playground's textured materials in the albedo target, at wave 4 through F6 |
+| Layout revision 9 (the items waves 1 and 2 collected; about 2 days, an estimate) | view columns `tone_curve` and `exposure` (a camera's, as Babylon's finish reads them); a mesh vertex layout with colours; the texture rotation's column; `shadersMade`; the LOD stage's level a group, readable by the host | none | `render-abi/**` and its generated files, `layouts.md`, the writers' new columns; then `passes/tonemap.rs` reads the two view columns | the playground's tone map matches Babylon's (no curve without a post component) |
 
 ### Wave 4 (after wave 3): F5, then CM1's exit (3 of F5's 5; the exit about 2, est.)
 
