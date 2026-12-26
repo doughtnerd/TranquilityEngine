@@ -831,8 +831,17 @@ Human-days are estimates of a person's time, not agent time.
   `playground3d` in Edge runs the core frame in its worker (the worker chunk 112 KB, the module 1,541,396 bytes
   served as `application/wasm`, the page's 78 start-up chunks name none of the core, 211 frames, device ready,
   27 draws, the canvas 99.8 % lit, no console error, no failed request, no fallback line). Its first run in a browser.
-- **Running:** G1 (the graph's pass limit), C18 (plain directional maps, the view-side caster rule of R92, a spot
-  light with no range).
+- **G1 merged** (Opus, about 2): the graph holds 256 passes a frame (a private `PassSet` of four words; resource
+  sets stay `u64`); +24 KiB reserved once; a 30-pass compile 2.7 → 2.85 µs, the 215-pass shadow frame about 24 µs;
+  tests at the 63/64, 127/128 and 191/192 bit boundaries; nothing a frame allocated. **Coordinator after it:**
+  `MAX_ACCESSES` 512 → 1024 (the agent's open risk: a layer's restore, draw and save declare about seven accesses,
+  so Ultra's first frame passes 512 and the whole frame would be refused; +110 KiB, the project's own number);
+  R1's room test assumed 64 passes and now uses 44 point lights (264 faces, more than 256 passes hold). Cargo
+  workspace 1,013 pass, 0 fail; null-device 37; modules rebuilt (1,542,581 / 1,411,925 / 85,483 bytes); Vitest
+  core 428 pass. With 256 passes the product's worst frame (215) is never deferred; the deferral stays as the guard.
+  **Left:** the shadow passes' budget counts passes, not accesses (a frame over 1024 accesses is refused whole and
+  every layer forgotten): a real Ultra first frame through the real passes as a test, in C19.
+- **Running:** C18 (plain directional maps, the view-side caster rule of R92, a spot light with no range).
 
 ## Lessons
 
