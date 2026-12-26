@@ -165,3 +165,89 @@ fn a_buffer_short_of_the_frame_s_repetitions_is_refused_by_name_and_counted_each
         assert_eq!(kinds.0.run.stats().buffers_short, after.buffers_short, "{label}");
     }
 }
+
+/// A kernel over a buffer the kind gives: `SIZE` bytes a repetition, a stride apart.
+static GIVEN_STRIDED: PassSpec<'static> = PassSpec {
+    bindings: &[Binding::new(0, Source::Given(0), Bind::StorageReadWrite).each(SIZE, ALIGN)],
+    steps: &[Step {
+        entry: "main",
+        dispatch: Dispatch::Fixed([1, 1, 1]),
+    }],
+    module: "@group(0) @binding(0) var<storage, read_write> out: array<u32>;
+@compute @workgroup_size(1) fn main() { out[0] = 1u; }
+",
+    ..PassSpec::compute("specGivenStride", "specGivenStride/kernel/main", SINGLE_RANGE)
+};
+
+/// The same kernel over a stated `2 × SIZE` bytes of the given buffer, with no stride.
+static GIVEN_SIZED: PassSpec<'static> = PassSpec {
+    bindings: &[Binding::new(0, Source::Given(0), Bind::StorageReadWrite).each(2 * SIZE, 0)],
+    steps: &[Step {
+        entry: "main",
+        dispatch: Dispatch::Fixed([1, 1, 1]),
+    }],
+    module: "@group(0) @binding(0) var<storage, read_write> out: array<u32>;
+@compute @workgroup_size(1) fn main() { out[0] = 1u; }
+",
+    ..PassSpec::compute("specGivenSized", "specGivenSized/kernel/main", SINGLE_RANGE)
+};
+
+#[test]
+fn a_buffer_a_kind_gives_is_checked_like_a_graph_buffer_by_the_size_it_is_given_with() {
+    use render_core::graph::spec::Given;
+    use render_device::{buffer_usage, BufferDesc, Device};
+
+    // (the spec, its repetitions, the bytes it reads to, the bytes of a buffer one byte short)
+    for (spec, count, needed) in [
+        (&GIVEN_STRIDED, 2, ALIGN + SIZE),
+        (&GIVEN_SIZED, 1, 2 * SIZE),
+    ] {
+        let label = spec.label;
+        let mut scene = Scene::new();
+        let mut make = |size: u64| {
+            let buffer = scene
+                .device
+                .buffer_create(&BufferDesc {
+                    label: "specGiven/buffer/test",
+                    size,
+                    usage: buffer_usage::STORAGE,
+                })
+                .unwrap();
+            Given {
+                buffer,
+                generation: size as u32,
+                size,
+            }
+        };
+        let (short_buffer, whole_buffer) = (make(needed - 1), make(needed));
+        let mut single = Single::new(spec, Pass::Gbuffer);
+        single.count = count;
+        single.given = short_buffer;
+        let mut kinds: WithSingle = And(single, BuiltIn::default());
+        assert!(kinds.reserve(&scene.host.capacities));
+        scene.end(&mut kinds);
+        for _ in 0..WARM {
+            scene.frame(&mut kinds);
+        }
+        let short = Refusal::Short {
+            pass: spec.name,
+            binding: 0,
+            needed,
+            size: needed - 1,
+        };
+        assert_eq!(kinds.0.declared, Status::Ok, "{label}");
+        assert_eq!(kinds.0.run.refusal(), Some(short), "{label}: refused by name");
+        let stats = kinds.0.run.stats();
+        assert!(stats.buffers_short > 0, "{label}: counted");
+        assert_eq!(stats.ran, 0, "{label}");
+        let log = scene.device.inner.take_log();
+        assert!(log.computes.iter().all(|pass| pass.label != label), "{label}: nothing reached the device");
+
+        // a buffer that holds the bytes: the same spec runs, and nothing is refused
+        kinds.0.given = whole_buffer;
+        scene.frame(&mut kinds);
+        assert!(kinds.0.run.ran(), "{label}");
+        assert_eq!(kinds.0.run.refusal(), None, "{label}");
+        assert_eq!(kinds.0.run.stats().buffers_short, stats.buffers_short, "{label}");
+    }
+}

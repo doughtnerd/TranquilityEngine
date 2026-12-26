@@ -106,6 +106,7 @@ impl HostBuffers {
             Some(at) => render_core::graph::spec::Given {
                 buffer: self.slots[at].buffer,
                 generation: handle ^ epoch.rotate_left(24),
+                size: u64::from(self.slots[at].size),
             },
             None => Default::default(),
         }

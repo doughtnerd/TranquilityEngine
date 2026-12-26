@@ -544,6 +544,7 @@ impl Kind for Others {
             Given {
                 buffer: self.own,
                 generation: self.own_epoch,
+                size: 512,
             },
         ];
         self.given.setup(
@@ -626,6 +627,8 @@ pub struct Single {
     pub count: usize,
     pub rows: [u64; 4],
     pub before: Pass,
+    /// The buffer of the spec's `Source::Given(0)`; the default (null) for a spec that is given none.
+    pub given: Given,
     /// What the run's last `setup` and `execute` answered.
     pub declared: Status,
     pub status: Status,
@@ -640,6 +643,7 @@ impl Single {
             count: 1,
             rows: [1; 4],
             before,
+            given: Given::default(),
             declared: Status::Ok,
             status: Status::Ok,
         }
@@ -667,7 +671,7 @@ impl Kind for Single {
             let args = Args {
                 repeats: &self.repeats[..self.count.min(VIEWS_MOST)],
                 rows: self.rows,
-                given: &[],
+                given: &[self.given],
             };
             self.declared = self.run.setup(self.spec, setup, &args);
         }
