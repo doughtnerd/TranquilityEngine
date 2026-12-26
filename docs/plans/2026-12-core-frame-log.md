@@ -1392,6 +1392,38 @@ their own entries above.
   digest moved only by four null slots a draw. No engine kind has data yet: **built, unseen**. **D2 launched
   (the strongest model) from this merge.** Running: D8a, D24, D2. The coordinator's batch on this merge
   follows.
+- **The batch on S0f's merge:** generated check ok; cargo **1,147 / 0**; null 45; tsc clean; Vitest core +
+  guards **568 / 568**; `shadows3d` (the reference proven) and `instances3d` on the GPU without a problem;
+  the smoke and device specs and W12a's worker case pass (14). **Two new browser cases failed, and the cases
+  were wrong, not the core:** C20's and S0f's asserted a spot's and a point light's shadow on the floor, which
+  the colour pass does not receive until CM4 (R78); `Graphics.frameStats.passMs` times no local shadow pass
+  either, so there is no public sign of a local map being drawn. Both now switch each local light's shadows
+  off and on and assert the page says nothing, with the reason and "assert the floor in CM4" in the file; they
+  pass. **For every brief that asks for a browser case: say what the frame cannot show yet.** Open: a public
+  sign of the local shadow passes (their timings in `passMs`), or the harness run at each tier, so C20's
+  sizes at Low, High and Ultra are seen before CM4.
+- **D24 merged (`1a2c81da7`; about 7 human-days, est., against 10).** The mesh arena (a buffer a part: vertices,
+  indices, each stream; a freed buffer reused when at most a quarter larger than asked, the pool at most
+  64 MiB; `mesh_free`); the byte contract W12a carries (the layout word: vertex layout low 16 bits, stream
+  bits high 16; the interleaved block, then TANGENT 16 B, UV2 8 B, COLOR 16 B in bit order; indices at the
+  next 4-byte boundary); static blocks (`frame/staticBlockRows.ts`, a block row a content layer, show and
+  hide write block rows only); HLOD proxies (`frame/hlodRows.ts`: a block flagged PROXY, its fade minus the
+  opacity, its caster texel from the header; a proxy casts only into cascades whose texel is at least it);
+  the crossfade's rows (fade twin batches, `DRAWABLE_FLAGS.FADE`); `port.slotPath` in `worldRows.ts`
+  (D21′'s overrides now reach a World). Instanced meshes were already drawn by shared batches; the core culls
+  each instance where Babylon's thin instances cull the group as one box. Its worktree: cargo 1,148, Vitest
+  570, the pinned draw log unchanged. The coordinator added `mesh_free` (A2) to the layout crate's exports
+  and regenerated. **Built, unseen; the batch with `static3d`, `instances3d`, `impostor3d` follows; the
+  four cannot-draw rows (static blocks, proxies, crossfade, material overrides) leave when they are seen.**
+  **Not built, each needing an owner:** proxy occluder geometry is not fed, so role PROXY occludes nothing yet
+  (the design's acceptance "HLOD proxies occlude": a task for wave 2); an approximate proxy's baked atlases
+  are not bound (D5a or D21's port); statics' decals, lights and distance fields (CM4 and CM5 by their
+  kinds); `LODGroup.fade` changed alone takes effect at the next membership change; `scene.rs`'s
+  `TEMPORAL_RESOLVE` per view (CM6); `CoreHost.meshFree` so `worldRows` stops casting. **An engine defect
+  it found (R107), in shared code, both renderers:** at an HLOD fade-in the cells hide at once while the
+  proxy's opacity ramps, a dissolving hole; Unreal keeps both and dithers them in complement. To be scheduled
+  as a fix of the engine's selection.
+- **C21 launched (Opus) from D24's merge:** R113, one scene one map. Running: D8a, D2, C21.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
