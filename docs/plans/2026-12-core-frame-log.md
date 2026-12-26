@@ -873,6 +873,15 @@ Human-days are estimates of a person's time, not agent time.
   `git commit` was refused twice by the permission system and it asked the coordinator to commit for it. The
   coordinator did not (an action refused to an agent is the owner's to allow); the work is staged in the agent's
   worktree, branch `cm2/h4-harness-plain`.
+- **The timing station's first run in a browser (F9), a dry run, not a measurement** (an agent was building; one
+  short `ab` launch of Night City at High, 240 path frames): it works end to end (two Worlds in one page, both
+  slots settled after 212 warm-up frames, every stat and each pass's GPU time read on both sides, the report
+  written; it rightly refuses a claim from one unbalanced launch). **One defect found: on the core frame
+  `Graphics.frameStats.drawCalls` and `triangles` read 0** (Babylon's slot 239 and 42,540): `passes/mod.rs`
+  `run` fills the summary's counts from the proof stage's cascade planner alone, which plans nothing on the core
+  frame; the scene passes and the shadow passes count nothing. Task S1, after C19 (its files): the frame's real
+  draws and triangles, every pass. Also seen, expected: the core's slot draws at scale 1 where Babylon's is at
+  0.667 (no upscaling until CM6), so the rows are not like for like and stay "recorded, not gated".
 - **Running:** C19 (Opus: the mover missing from a point face on its first moving frame, the frame a local map
   stops being redrawn, lights whose maps Babylon does not draw, a worst frame through the real passes, C18's
   unproven paths), H4 (Sonnet: the harness's `plain` set, the wording of a core layer's movers step, which of
