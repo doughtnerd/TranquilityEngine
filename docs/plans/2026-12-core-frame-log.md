@@ -10,6 +10,11 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
 - **2026-12-25, the cuts** ("Yes, apply those cuts and size the larger lever"): two timed rows a milestone; defaults
   stay off; merge checks once a batch; both browser projects baselined at a milestone's start.
 - **2026-12-25, progress reports** say where the current stage sits and list every stage still to come.
+- **2026-12-26, overnight** ("I agree with your defaults, keep going"): (1) finish CM1's exit, merge it to local
+  `master`, then plan and build CM2 and start CM3 if CM2 closes; (2) **colour textures keep the core's exact GPU
+  decode** (sRGB formats, filtered in linear light), which differs from Babylon's builtin materials by up to 2
+  levels of 255: now the owner's decision, not to be "fixed" towards Babylon; (3) one core a page stays until CM8
+  (the editor): a shipped game draws one World, and the cut-over at CM7 is not affected.
 - **Standing:** each milestone is merged to local `master` when its checks pass; nothing is pushed; no pull request;
   browser specs at a milestone's end (the smoke spec at a wave's merge); Opus for agents, the strongest model for
   coordination; SIMD unless a significant measured slowdown; no quality traded for speed.
